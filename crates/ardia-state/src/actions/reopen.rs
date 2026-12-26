@@ -473,6 +473,15 @@ impl Tx<'_> {
             }
             self.reorder_window(&window);
         }
+        let group = groups::innermost_group_of(&self.s.groups, id.as_str()).map(|group| {
+            Arc::new(crate::tabs::RestoredGroup {
+                info: self.s.groups[&group].info(),
+                ancestors: groups::ancestors(&self.s.groups, group.as_str()),
+            })
+        });
+        if let Some(t) = self.tab_mut(&id) {
+            t.live.restored_place = Some(crate::tabs::RestoredPlace { group });
+        }
         self.activate(&id);
         self.reopened_into_emptied(&id);
         Ok(id)

@@ -209,6 +209,7 @@ pub fn regular_chain(all: &Groups, tab: &str) -> Vec<Arc<TabGroup>> {
 pub struct Pages {
     pub seen: HashMap<String, String>,
     pub from_sync: HashMap<String, HashSet<String>>,
+    pub cleaned_last: HashSet<String>,
 }
 
 #[derive(Default)]
@@ -330,6 +331,41 @@ pub fn cleaned_up_here(s: &BrowserState, profile: &ProfileId) -> HashSet<String>
         .collect()
 }
 
+fn still_where_restored(groups: &Groups, copies: &[Arc<Tab>]) -> bool {
+    copies.iter().any(|tab| {
+        let Some(place) = &tab.live.restored_place else {
+            return false;
+        };
+        let current = groups::innermost_group_of(groups, tab.id.as_str());
+        match (current, place.group.as_deref()) {
+            (None, None) => true,
+            (Some(id), Some(saved)) if id == saved.info.id => {
+                let group = &groups[&id];
+                group.name == saved.info.name
+                    && group.icon == saved.info.icon
+                    && group.color == saved.info.color
+                    && groups::ancestors(groups, id.as_str()) == saved.ancestors
+            }
+            _ => false,
+        }
+    })
+}
+
+fn details_wait(
+    cx: &CycleContext,
+    profile: &ProfileId,
+    s: &BrowserState,
+    open_at_extract: &HashSet<String>,
+) -> bool {
+    let cleaned_now = cleaned_up_here(s, profile);
+    with_pages(cx, profile, |pages| {
+        pages
+            .cleaned_last
+            .iter()
+            .any(|key| open_at_extract.contains(key) && !cleaned_now.contains(key))
+    })
+}
+
 fn cleaned_key(c: &ardia_state::closed::ClosedTab) -> Option<String> {
     c.pin_key
         .clone()
@@ -352,6 +388,176 @@ fn orphans(
             (!held.contains(&key) && !closed.contains(&key)).then_some((key, value))
         })
         .collect()
+}
+
+fn recorded_groups(state: &ScopeState) -> IndexMap<String, OpenGroupValue> {
+    let mut out = IndexMap::new();
+    for (k, r) in state.records_with(OPEN_GROUP) {
+        if r.v.is_null() {
+            continue;
+        }
+        if let Some(key) = k.strip_prefix(OPEN_GROUP)
+            && let Some(value) = open_group_value(Some(&r.v))
+        {
+            out.insert(key.to_owned(), value);
+        }
+    }
+    out
+}
+
+fn recorded_chain(
+    group: Option<&str>,
+    group_values: &IndexMap<String, OpenGroupValue>,
+) -> Vec<String> {
+    ardia_state::sync_engine::order::group_chain(
+        group_values,
+        group,
+        |value| value.p.as_deref(),
+        groups::MAX_GROUP_DEPTH,
+    )
+}
+
+fn join_recorded_group(
+    groups: &mut Groups,
+    tab: &Tab,
+    group_key: Option<&str>,
+    group_values: &IndexMap<String, OpenGroupValue>,
+    now: i64,
+) {
+    let chain = recorded_chain(group_key, group_values);
+    let local: HashMap<&str, &GroupId> = groups
+        .values()
+        .filter(|g| !g.pinned && g.profile_id == tab.profile_id && g.window_id == tab.window_id)
+        .map(|g| (g.pin_key(), &g.id))
+        .collect();
+    let (mut inner, absent) = chain
+        .iter()
+        .rposition(|key| local.contains_key(key.as_str()))
+        .map_or((None, chain.as_slice()), |at| {
+            (Some(local[chain[at].as_str()].clone()), &chain[at + 1..])
+        });
+    let mut holders: HashSet<GroupId> = inner.iter().cloned().collect();
+    if let Some(id) = &inner {
+        holders.extend(groups::ancestors(groups, id.as_str()));
+    }
+    let member = [tab.id.clone()];
+    *groups = groups::leave_groups_keeping(groups, &HashSet::from(member.clone()), &holders);
+    if let Some(id) = &inner {
+        if let Some(g) = groups.get_mut(id)
+            && !g.tab_ids.contains(&tab.id)
+        {
+            Arc::make_mut(g).tab_ids.push(tab.id.clone());
+        }
+        groups::hold_in_ancestors(groups, id, &member);
+    }
+    for key in absent {
+        let look = &group_values[key];
+        let id = if groups.contains_key(key.as_str()) {
+            new_group_id()
+        } else {
+            GroupId::new(key.as_str())
+        };
+        let mut group = TabGroup::new(
+            id.clone(),
+            tab.window_id.clone(),
+            tab.profile_id.clone(),
+            member.to_vec(),
+            now,
+        );
+        if id.as_str() != key {
+            group.pin_key = Some(key.clone());
+        }
+        group.name = look.n.clone();
+        group.icon = look.i.clone();
+        group.color = look.c;
+        group.parent_id = inner.replace(id.clone());
+        groups.insert(id, Arc::new(group));
+    }
+}
+
+fn with_recorded_details(
+    s: &BrowserState,
+    updates: &[(TabId, &OpenTabValue, bool)],
+    group_values: &IndexMap<String, OpenGroupValue>,
+) -> Option<BrowserState> {
+    let mut next = s.clone();
+    let mut all: Groups = (*s.groups).clone();
+    let mut retitled = false;
+    let mut touched: Vec<WindowId> = Vec::new();
+    for (id, value, takes_group) in updates {
+        let Some(tab) = s.tabs.get(id) else {
+            continue;
+        };
+        if unloaded(tab)
+            && tab.url == value.u
+            && tab.title != value.t
+            && let Some(tab) = Arc::make_mut(&mut next.tabs).get_mut(id)
+        {
+            Arc::make_mut(tab).title = value.t.clone();
+            retitled = true;
+        }
+        if !takes_group {
+            continue;
+        }
+        join_recorded_group(&mut all, tab, value.g.as_deref(), group_values, value.a);
+        if !touched.contains(&tab.window_id) {
+            touched.push(tab.window_id.clone());
+        }
+    }
+    let regrouped = all != *s.groups;
+    if regrouped {
+        groups::fold_past_the_limit(&mut all);
+        install_groups(&mut next, all, touched);
+    }
+    (retitled || regrouped).then_some(next)
+}
+
+fn with_restored_details(
+    s: &BrowserState,
+    profile: &ProfileId,
+    restored: &HashMap<String, OpenTabValue>,
+    group_values: &IndexMap<String, OpenGroupValue>,
+) -> Option<BrowserState> {
+    let local = local_open_tabs(s, profile);
+    let updates: Vec<(TabId, &OpenTabValue, bool)> = local
+        .by_key
+        .iter()
+        .filter_map(|(key, copies)| Some((copies, restored.get(key)?)))
+        .flat_map(|(copies, value)| {
+            let takes_group = still_where_restored(&s.groups, copies);
+            copies
+                .iter()
+                .map(move |tab| (tab.id.clone(), value, takes_group))
+        })
+        .collect();
+    with_recorded_details(s, &updates, group_values)
+}
+
+fn take_live_details(cx: &CycleContext, profile: &ProfileId, state: &ScopeState) {
+    let s = cx.host.state();
+    let cleaned_now = cleaned_up_here(&s, profile);
+    let restored: HashMap<String, OpenTabValue> = with_pages(cx, profile, |pages| {
+        std::mem::replace(&mut pages.cleaned_last, cleaned_now.clone())
+    })
+    .into_iter()
+    .filter(|key| !cleaned_now.contains(key))
+    .filter_map(|key| {
+        let record = state.records.get(&format!("{OPEN_TAB}{key}"))?;
+        Some((key, open_tab_value(Some(&record.v))?))
+    })
+    .collect();
+    if restored.is_empty() {
+        return;
+    }
+    let groups = recorded_groups(state);
+    let installed = cx
+        .host
+        .update_state(|s| (with_restored_details(s, profile, &restored, &groups), ()));
+    if installed.is_none() {
+        with_pages(cx, profile, |pages| {
+            pages.cleaned_last.extend(restored.into_keys());
+        });
+    }
 }
 
 fn adopt_matching_tabs(
@@ -394,23 +600,37 @@ fn adopted_tabs(
         return None;
     }
     let mut next = s.clone();
-    let tabs = Arc::make_mut(&mut next.tabs);
-    for t in s.tabs.values() {
-        if t.profile_id != *profile {
-            continue;
-        }
-        let Some(to) = renamed.get(t.pin_key()) else {
-            continue;
-        };
-        if let Some(tab) = tabs.get_mut(&t.id) {
-            Arc::make_mut(tab).pin_key = if *to == t.id.as_str() {
-                None
-            } else {
-                Some(to.clone())
+    {
+        let tabs = Arc::make_mut(&mut next.tabs);
+        for t in s.tabs.values() {
+            if t.profile_id != *profile {
+                continue;
+            }
+            let Some(to) = renamed.get(t.pin_key()) else {
+                continue;
             };
+            if let Some(tab) = tabs.get_mut(&t.id) {
+                Arc::make_mut(tab).pin_key = if *to == t.id.as_str() {
+                    None
+                } else {
+                    Some(to.clone())
+                };
+            }
         }
     }
-    Some(next)
+    let value_of: HashMap<&str, &OpenTabValue> =
+        missing.iter().map(|(k, v)| (k.as_str(), v)).collect();
+    let updates: Vec<(TabId, &OpenTabValue, bool)> = renamed
+        .iter()
+        .flat_map(|(key, to)| {
+            let value = value_of[to.as_str()];
+            local.by_key[key].iter().map(move |tab| {
+                let ungrouped = groups::innermost_group_of(&s.groups, tab.id.as_str()).is_none();
+                (tab.id.clone(), value, ungrouped)
+            })
+        })
+        .collect();
+    Some(with_recorded_details(&next, &updates, &recorded_groups(state)).unwrap_or(next))
 }
 
 pub fn prepare(cx: &CycleContext, profile: &ProfileId, state: &mut ScopeState) {
@@ -469,26 +689,25 @@ pub fn prepare(cx: &CycleContext, profile: &ProfileId, state: &mut ScopeState) {
             }
             let closed: HashSet<String> = closes(cx, profile).into_iter().collect();
             let missing = orphans(&s, profile, state, &closed);
-            if missing.is_empty() {
-                return;
-            }
-            adopt_matching_tabs(cx, profile, state, &missing);
-            let after = cx.host.state();
-            let mut away = closed;
-            away.extend(cleaned_up_here(&after, profile));
-            let keys: Vec<String> = orphans(&after, profile, state, &away)
-                .into_iter()
-                .map(|(k, _)| format!("{OPEN_TAB}{k}"))
-                .collect();
-            if keys.is_empty() {
-                return;
-            }
-            ardia_telemetry::counts::count("sync_open_tabs_wakes");
-            for k in keys {
-                if !state.unapplied.contains(&k) {
-                    state.unapplied.push(k);
+            if !missing.is_empty() {
+                adopt_matching_tabs(cx, profile, state, &missing);
+                let after = cx.host.state();
+                let mut away = closed;
+                away.extend(cleaned_up_here(&after, profile));
+                let keys: Vec<String> = orphans(&after, profile, state, &away)
+                    .into_iter()
+                    .map(|(k, _)| format!("{OPEN_TAB}{k}"))
+                    .collect();
+                if !keys.is_empty() {
+                    ardia_telemetry::counts::count("sync_open_tabs_wakes");
+                    for k in keys {
+                        if !state.unapplied.contains(&k) {
+                            state.unapplied.push(k);
+                        }
+                    }
                 }
             }
+            take_live_details(cx, profile, state);
         }
     }
 }
@@ -498,6 +717,7 @@ pub struct OpenTabsAdapter {
     profile: ProfileId,
     mode: Mode,
     flag: Option<String>,
+    open_at_extract: Option<HashSet<String>>,
 }
 
 pub fn adapters(cx: &CycleContext, profile: &ProfileId) -> Vec<Box<dyn Adapter>> {
@@ -510,6 +730,7 @@ pub fn adapters(cx: &CycleContext, profile: &ProfileId) -> Vec<Box<dyn Adapter>>
         profile: profile.clone(),
         mode,
         flag: flag(cx, profile),
+        open_at_extract: None,
     })]
 }
 
@@ -637,6 +858,7 @@ impl OpenTabsAdapter {
         let recorded = super::recorded_folds(&self.cx, &self.profile, cx.state(), OPEN_GROUP);
         let remote_parent =
             |g: &str| open_group_value(cx.remote(&format!("{OPEN_GROUP}{g}"))).and_then(|v| v.p);
+        let cleaned_now = cleaned_up_here(&s, &self.profile);
         let mut values: IndexMap<String, Value> = IndexMap::new();
         values.insert(OPEN_TABS_ON.to_owned(), json!({ "on": true }));
         with_pages(&self.cx, &self.profile, |pages| {
@@ -659,6 +881,10 @@ impl OpenTabsAdapter {
                 }
             }
             for (key, tab) in &local.synced {
+                let details_waiting = pages.cleaned_last.contains(key);
+                if details_waiting && !cleaned_now.contains(key) {
+                    continue;
+                }
                 let was = base_tab(key);
                 let before = pages.seen.get(key).cloned();
                 let navigated_here = before.as_ref().is_some_and(|b| *b != tab.url)
@@ -833,6 +1059,13 @@ impl Adapter for OpenTabsAdapter {
                     return None;
                 }
                 let s = self.cx.view.profile_view(&self.profile)?;
+                self.open_at_extract = Some(
+                    local_open_tabs(&s, &self.profile)
+                        .by_key
+                        .keys()
+                        .cloned()
+                        .collect(),
+                );
                 if !holds_open_tabs(&s, &self.profile) {
                     return self.closes_only(cx, s);
                 }
@@ -851,8 +1084,13 @@ impl Adapter for OpenTabsAdapter {
             Mode::Off => false,
             Mode::Retire => !switched_later(records.state(), true, self.flag.as_deref()),
             Mode::On => {
+                let s = self.cx.host.state();
                 if self.off(records.state())
-                    || !holds_open_tabs(&self.cx.host.state(), &self.profile)
+                    || !holds_open_tabs(&s, &self.profile)
+                    || self
+                        .open_at_extract
+                        .as_ref()
+                        .is_some_and(|open| details_wait(&self.cx, &self.profile, &s, open))
                 {
                     return false;
                 }
@@ -864,21 +1102,27 @@ impl Adapter for OpenTabsAdapter {
                         adopt_matching_tabs(&self.cx, &self.profile, records.state(), &missing);
                     }
                 }
+                let open_then = self.open_at_extract.take();
                 apply_open_tabs(
                     &self.cx,
                     &self.profile,
                     visible,
                     changed,
                     &closed,
-                    records.now,
+                    records,
+                    open_then.as_ref(),
                 )
             }
         }
     }
 }
 
+fn unloaded(t: &Tab) -> bool {
+    matches!(t.page.kind, PageKind::Idle | PageKind::Asleep)
+}
+
 fn synced(t: &Tab, v: &OpenTabValue) -> Option<Tab> {
-    let unloaded = matches!(t.page.kind, PageKind::Idle | PageKind::Asleep);
+    let unloaded = unloaded(t);
     let mut next = t.clone();
     let mut changed = false;
     if unloaded && t.url != v.u {
@@ -996,8 +1240,10 @@ pub(super) fn apply_open_tabs(
     visible: &IndexMap<String, Value>,
     changed: &IndexSet<String>,
     closed: &HashSet<String>,
-    now: i64,
+    records: &ApplyRecords,
+    open_at_extract: Option<&HashSet<String>>,
 ) -> bool {
+    let now = records.now;
     let seen = with_pages(cx, profile, |pages| pages.seen.clone());
     let settled = cx.host.update_state(|s| {
         let mut seen = seen.clone();
@@ -1019,12 +1265,32 @@ pub(super) fn apply_open_tabs(
     super::told_pages::forget_pages_sync_wrote(cx, profile, OPEN_TAB, wrote);
     super::note_folds(cx, profile, folds);
     with_pages(cx, profile, |pages| pages.seen = seen);
-    if !gone.is_empty() {
-        let _ = cx
+    let gone = match open_at_extract {
+        Some(open_then) => {
+            let s = cx.host.state();
+            gone.into_iter()
+                .filter(|id| {
+                    s.tab(id.as_str())
+                        .is_none_or(|t| open_then.contains(t.pin_key()))
+                })
+                .collect()
+        }
+        None => gone,
+    };
+    if gone.is_empty()
+        || cx
             .host
-            .dispatch(Action::CloseTabsClosedElsewhere { tabs: gone });
+            .dispatch(Action::CloseTabsClosedElsewhere { tabs: gone })
+            .is_ok()
+    {
+        return true;
     }
-    true
+    for key in changed {
+        if visible.contains_key(key) || !key.starts_with(OPEN_TAB) {
+            records.landed(key);
+        }
+    }
+    false
 }
 
 fn arrange(
@@ -1035,14 +1301,6 @@ fn arrange(
     now: i64,
 ) {
     let members = pinned_members(s);
-    let chain_of = |group| {
-        ardia_state::sync_engine::order::group_chain(
-            group_values,
-            group,
-            |value| value.p.as_deref(),
-            groups::MAX_GROUP_DEPTH,
-        )
-    };
     let before: Groups = (*s.groups).clone();
     let mut all: Groups = (*s.groups).clone();
     let mut touched: Vec<WindowId> = Vec::new();
@@ -1097,7 +1355,7 @@ fn arrange(
         let mut wanted: IndexMap<String, Vec<TabId>> = IndexMap::new();
         let mut roots = HashSet::new();
         for id in &sorted {
-            let chain = chain_of(value_of(id).g.as_deref());
+            let chain = recorded_chain(value_of(id).g.as_deref(), group_values);
             if let Some(root) = chain.first() {
                 roots.insert(root.clone());
             }
@@ -1188,6 +1446,10 @@ fn arrange(
         return;
     }
     groups::reparent(&mut all, &before);
+    install_groups(s, all, touched);
+}
+
+fn install_groups(s: &mut BrowserState, mut all: Groups, touched: Vec<WindowId>) {
     for id in touched {
         let Some(w) = s.windows.get(&id).cloned() else {
             continue;

@@ -62,7 +62,7 @@ pub struct SyncHost {
     open_writes: Arc<open_writes::OpenWrites>,
     #[cfg(any(test, feature = "test-hooks"))]
     pub before_install: BeforeInstall,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-hooks"))]
     pub unanswered: Arc<std::sync::atomic::AtomicUsize>,
     #[cfg(test)]
     pub empty_outcome: Arc<std::sync::atomic::AtomicUsize>,
@@ -83,7 +83,7 @@ impl SyncHost {
             open_writes: Arc::default(),
             #[cfg(any(test, feature = "test-hooks"))]
             before_install: BeforeInstall::default(),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-hooks"))]
             unanswered: Arc::default(),
             #[cfg(test)]
             empty_outcome: Arc::default(),
@@ -100,7 +100,7 @@ impl SyncHost {
             open_writes: Arc::default(),
             #[cfg(any(test, feature = "test-hooks"))]
             before_install: BeforeInstall::default(),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-hooks"))]
             unanswered: Arc::default(),
             #[cfg(test)]
             empty_outcome: Arc::default(),
@@ -219,14 +219,14 @@ impl SyncHost {
         });
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-hooks"))]
     fn goes_unanswered(&self) -> bool {
         self.unanswered
             .try_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_sub(1))
             .is_ok()
     }
 
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-hooks")))]
     fn goes_unanswered(&self) -> bool {
         false
     }

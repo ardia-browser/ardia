@@ -8,10 +8,12 @@ use ardia_state::profiles::Profile;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::sync::{ProfileLink, SyncDoc};
 use ardia_state::sync_engine::scope::{
-    Listing, ScopeOptions, ScopeState, SyncFile, SyncScopeArgs, Transport, TransportError,
-    sync_scope,
+    ApplyRecords, ExtractContext, Listing, ScopeOptions, ScopeState, SyncFile, SyncScopeArgs,
+    Transport, TransportError, sync_scope,
 };
-use ardia_state::sync_engine::{Clock, IndexMap, SyncRecord, format_hlc, parse_sync_file};
+use ardia_state::sync_engine::{
+    Clock, IndexMap, IndexSet, SyncRecord, format_hlc, parse_sync_file,
+};
 use ardia_state::tabs::Tab;
 use ardia_state::windows::{BrowserWindow, WindowKind};
 use ardia_state::{Action, BrowserState, BrowserStore, GroupId, ProfileId, TabId, WindowId};
@@ -1013,4 +1015,641 @@ fn a_cleaned_up_tab_stays_closed_here_and_open_elsewhere_after_clearing_the_hist
         assert!(!a.has_tab("t1") && b.has_tab("t1"));
         assert_eq!(a.count_url("https://one.example/"), 0);
     }
+}
+
+fn deletion_of(key: &str) -> (IndexMap<String, Value>, IndexSet<String>) {
+    let mut visible = IndexMap::new();
+    visible.insert(OPEN_TABS_ON.to_owned(), json!({ "on": true }));
+    let changed: IndexSet<String> = [format!("{OPEN_TAB}{key}")].into_iter().collect();
+    (visible, changed)
+}
+
+#[test]
+fn a_failed_close_does_not_roll_back_another_tabs_navigation_and_group() {
+    use std::sync::atomic::Ordering;
+
+    let (folder, mut a, mut b, _) = open_tabs_with_idle("mix", 2);
+    let key = format!("{OPEN_TAB}mix1");
+    a.edit_tab("mix1", |tab| {
+        tab.url = "https://next.example/".into();
+        tab.title = "Next".into();
+    });
+    create_group(&a, "mix1", "Moved");
+    assert_eq!(a.close_and_record(vec![TabId::new("mix2")]), 1);
+    a.sync(&folder);
+    let updated = a.live(&key);
+    assert_eq!(updated["u"], "https://next.example/");
+    assert!(updated["g"].is_string());
+    b.cx.host.unanswered.store(1, Ordering::Release);
+    b.sync(&folder);
+    assert!(b.has_tab("mix2"));
+    assert_eq!(b.state().tabs["mix1"].url, "https://next.example/");
+    assert_eq!(b.state().group_of("mix1").unwrap().name, "Moved");
+    sync_both(&folder, &mut b, &mut a);
+    assert!(!b.has_tab("mix2"));
+    for device in [&a, &b] {
+        assert_eq!(device.live(&key), updated);
+        assert_eq!(device.state().group_of("mix1").unwrap().name, "Moved");
+    }
+}
+
+#[test]
+fn a_failed_remote_close_leaves_the_tab_open_and_the_tombstone_unapplied() {
+    use std::sync::atomic::Ordering;
+
+    let folder = Folder::default();
+    let mut a = Device::base("devA", "wA", "https://start.example/", true);
+    let mut b = Device::base("devB", "wB", "https://start.example/", true);
+    a.add_regular("wA", "t1", "https://one.example/");
+    sync_both(&folder, &mut a, &mut b);
+    let (visible, changed) = deletion_of("t1");
+    let mut adapters = pinned::open_tabs::adapters(&b.cx, &profile());
+    let adapter = adapters.last_mut().unwrap();
+    let _ = adapter.extract(&ExtractContext::new(&b.scope, NOW));
+    b.cx.host.unanswered.store(1, Ordering::Release);
+    let never_held = || false;
+    assert!(
+        !adapter.apply(
+            &visible,
+            &changed,
+            &ApplyRecords::new(&b.scope, NOW, 0, true, &never_held),
+        ),
+        "a close the main thread didn't answer is not applied"
+    );
+    assert!(b.has_tab("t1"), "the tab is still open");
+    let again = adapter.extract(&ExtractContext::new(&b.scope, NOW));
+    let published = again.expect("the open tab is still this Mac's to publish");
+    assert!(
+        published.values.contains_key(&format!("{OPEN_TAB}t1")),
+        "forgetting the tombstone would publish t1 again under the same key"
+    );
+    assert!(adapter.apply(
+        &visible,
+        &changed,
+        &ApplyRecords::new(&b.scope, NOW, 0, true, &never_held),
+    ));
+    assert!(!b.has_tab("t1"), "the retry closes it");
+}
+
+#[test]
+fn a_restore_from_recently_cleaned_survives_a_remote_close_already_extracted() {
+    let (folder, mut a, mut b, _) = open_tabs_with_idle("w", 2);
+    b.dispatch(Action::CleanUpTabs {
+        tabs: vec![TabId::new("w2")],
+    });
+    sync_both(&folder, &mut b, &mut a);
+    let mut adapters = pinned::open_tabs::adapters(&b.cx, &profile());
+    let adapter = adapters.last_mut().unwrap();
+    let _ = adapter.extract(&ExtractContext::new(&b.scope, NOW));
+    b.restore_closed("https://w2.example/", true, "wB");
+    let (visible, changed) = deletion_of("w2");
+    let never_held = || false;
+    assert!(adapter.apply(
+        &visible,
+        &changed,
+        &ApplyRecords::new(&b.scope, NOW, 0, true, &never_held),
+    ));
+    assert!(
+        b.count_key("w2") == 1,
+        "a restore after the last extract is not closed by that cycle"
+    );
+    assert!(
+        b.state()
+            .closed
+            .tabs
+            .iter()
+            .all(|c| c.tab.url != "https://w2.example/"),
+        "the restored tab was not sent to Recently Closed"
+    );
+}
+
+#[test]
+fn a_restored_or_adopted_tab_takes_the_live_records_title_and_group() {
+    let (folder, mut a, mut b, _) = open_tabs_with_idle("d", 1);
+    b.dispatch(Action::CleanUpTabs {
+        tabs: vec![TabId::new("d1")],
+    });
+    sync_both(&folder, &mut b, &mut a);
+    a.edit_tab("d1", |t| t.title = "fresh".into());
+    let group = a
+        .store
+        .dispatch(Action::CreateGroup {
+            tabs: vec![TabId::new("d1")],
+            name: "Now".into(),
+        })
+        .unwrap()
+        .group
+        .expect("A groups d1");
+    let group_key = a.state().groups[&group].pin_key().to_owned();
+    sync_both(&folder, &mut a, &mut b);
+    b.restore_closed("https://d1.example/", true, "wB");
+    sync_both(&folder, &mut b, &mut a);
+    let b_state = b.state();
+    let restored = b_state
+        .tabs
+        .values()
+        .find(|t| t.pin_key() == "d1")
+        .map(|t| t.id.clone())
+        .expect("B restored d1");
+    assert_eq!(b_state.tabs[&restored].title, "fresh");
+    assert_eq!(
+        b_state.group_of(restored.as_str()).map(|g| g.pin_key()),
+        Some(group_key.as_str())
+    );
+    let a_state = a.state();
+    assert_eq!(a_state.tabs["d1"].title, "fresh");
+    assert_eq!(a_state.group_of("d1").map(|g| g.name.as_str()), Some("Now"));
+
+    b.edit(|s| {
+        Arc::make_mut(&mut s.tabs).shift_remove(restored.as_str());
+        if let Some(w) = Arc::make_mut(&mut s.windows).get_mut("wB") {
+            Arc::make_mut(w).tab_ids.retain(|id| id != &restored);
+        }
+    });
+    b.add_regular("wB", "mine", "https://d1.example/");
+    b.edit_tab("mine", |t| {
+        t.title = "stale".into();
+        t.page = TabPage::IDLE;
+    });
+    sync_both(&folder, &mut b, &mut a);
+    let b_state = b.state();
+    let adopted = b_state
+        .tabs
+        .get("mine")
+        .expect("B's tab is still the one it opened");
+    assert_eq!(adopted.pin_key(), "d1");
+    assert_eq!(adopted.title, "fresh");
+    assert_eq!(
+        b_state.group_of("mine").map(|g| g.pin_key()),
+        Some(group_key.as_str())
+    );
+    let a_state = a.state();
+    assert_eq!(a_state.tabs["d1"].title, "fresh");
+    assert_eq!(a_state.group_of("d1").map(|g| g.name.as_str()), Some("Now"));
+}
+
+#[test]
+fn a_tab_opened_in_a_group_here_stays_there_when_it_takes_a_live_record() {
+    let (folder, mut a, mut b, _) = open_tabs_with_idle("d", 1);
+    create_group(&a, "d1", "Theirs");
+    sync_both(&folder, &mut a, &mut b);
+    b.edit(|s| {
+        Arc::make_mut(&mut s.tabs).shift_remove("d1");
+        Arc::make_mut(&mut s.groups).clear();
+        if let Some(w) = Arc::make_mut(&mut s.windows).get_mut("wB") {
+            Arc::make_mut(w).tab_ids.retain(|id| id.as_str() != "d1");
+        }
+    });
+    b.add_regular("wB", "mine", "https://d1.example/");
+    create_group(&b, "mine", "Ours");
+    sync_both(&folder, &mut b, &mut a);
+    let b_state = b.state();
+    assert_eq!(b_state.tabs["mine"].pin_key(), "d1");
+    assert_eq!(
+        b_state.group_of("mine").map(|g| g.name.as_str()),
+        Some("Ours")
+    );
+}
+
+fn create_group(device: &Device, tab: &str, name: &str) -> GroupId {
+    let action = Action::CreateGroup {
+        tabs: vec![TabId::new(tab)],
+        name: name.into(),
+    };
+    device.store.dispatch(action).unwrap().group.unwrap()
+}
+
+#[test]
+fn a_restored_tab_joins_its_group_where_this_mac_moved_it() {
+    let (folder, mut a, mut b, _) = open_tabs_with_idle("g", 4);
+    let outer = create_group(&a, "g1", "Outer");
+    let inner = create_group(&a, "g2", "Inner");
+    a.dispatch(Action::AddToGroup {
+        tabs: vec![TabId::new("g3")],
+        group: inner.clone(),
+    });
+    a.dispatch(Action::MoveGroup {
+        group: inner.clone(),
+        before: None,
+        pinned: false,
+        parent: Some(outer.clone()),
+    });
+    let (outer, inner) = (
+        a.state().groups[&outer].pin_key().to_owned(),
+        a.state().groups[&inner].pin_key().to_owned(),
+    );
+    sync_both(&folder, &mut a, &mut b);
+    b.dispatch(Action::CleanUpTabs {
+        tabs: vec![TabId::new("g3")],
+    });
+    sync_both(&folder, &mut b, &mut a);
+    b.move_to_root(&inner, false);
+    b.restore_closed("https://g3.example/", true, "wB");
+    sync_both(&folder, &mut b, &mut a);
+    for device in [&a, &b] {
+        let s = device.state();
+        let keys_in = |group: &str| {
+            let mut keys: Vec<String> = s.groups[&device.group_keyed(group)]
+                .tab_ids
+                .iter()
+                .map(|id| s.tabs[id].pin_key().to_owned())
+                .collect();
+            keys.sort();
+            keys
+        };
+        assert_eq!(s.groups[&device.group_keyed(&inner)].parent_id, None);
+        assert_eq!(keys_in(&inner), ["g2", "g3"]);
+        assert_eq!(keys_in(&outer), ["g1"]);
+    }
+}
+
+#[test]
+fn a_restored_tab_whose_group_is_past_the_depth_limit_joins_the_deepest_one_kept() {
+    let (folder, mut a, mut b, _) = open_tabs_with_idle("d", 2);
+    b.dispatch(Action::CleanUpTabs {
+        tabs: vec![TabId::new("d2")],
+    });
+    sync_both(&folder, &mut b, &mut a);
+    let outer = create_group(&a, "d1", "Outer");
+    let inner = create_group(&a, "d2", "Inner");
+    let outer_key = a.state().groups[&outer].pin_key().to_owned();
+    a.dispatch(Action::MoveGroup {
+        group: inner,
+        before: None,
+        pinned: false,
+        parent: Some(outer),
+    });
+    sync_both(&folder, &mut a, &mut b);
+    let outer = b.group_keyed(&outer_key);
+    b.edit(|s| {
+        let all = Arc::make_mut(&mut s.groups);
+        let mut parent = None;
+        for level in 0..MAX_GROUP_DEPTH {
+            let id = GroupId::new(format!("level-{level}"));
+            let (window, tabs) = (WindowId::new("wB"), vec![TabId::new("d1")]);
+            let mut group = TabGroup::new(id.clone(), window, profile(), tabs, NOW);
+            group.parent_id = parent.replace(id.clone());
+            all.insert(id, Arc::new(group));
+        }
+        Arc::make_mut(all.get_mut(&outer).unwrap()).parent_id = parent;
+    });
+    assert!(b.within_the_limit());
+    b.restore_closed("https://d2.example/", true, "wB");
+    pinned::prepare_scope(&b.cx, &profile(), &mut b.scope);
+    assert!(b.within_the_limit());
+    let s = b.state();
+    let restored = s.tabs.values().find(|t| t.pin_key() == "d2").unwrap();
+    assert_eq!(
+        s.group_of(restored.id.as_str()).map(|g| g.id.clone()),
+        Some(outer)
+    );
+}
+
+#[test]
+fn a_restored_tab_that_navigated_or_loaded_keeps_its_pages_title() {
+    for (url, page) in [
+        ("https://next.example/", TabPage::IDLE),
+        ("https://n1.example/", TabPage::LOADED),
+    ] {
+        let (folder, mut a, mut b, _) = open_tabs_with_idle("n", 1);
+        b.dispatch(Action::CleanUpTabs {
+            tabs: vec![TabId::new("n1")],
+        });
+        sync_both(&folder, &mut b, &mut a);
+        b.restore_closed("https://n1.example/", true, "wB");
+        let restored = {
+            let s = b.state();
+            let tab = s.tabs.values().find(|t| t.pin_key() == "n1").unwrap();
+            tab.id.clone()
+        };
+        b.edit_tab(restored.as_str(), |t| {
+            t.url = url.into();
+            t.title = "next".into();
+            t.page = page.clone();
+        });
+        b.sync(&folder);
+        assert_eq!(b.state().tabs[&restored].title, "next");
+        let record = b.record(&format!("{OPEN_TAB}n1"));
+        assert_eq!(record["u"], json!(url));
+        assert_eq!(record["t"], json!("next"));
+    }
+}
+
+#[test]
+fn a_restored_tab_is_not_published_until_its_live_details_are_installed() {
+    let (folder, mut a, mut b, _) = open_tabs_with_idle("w", 1);
+    b.dispatch(Action::CleanUpTabs {
+        tabs: vec![TabId::new("w1")],
+    });
+    sync_both(&folder, &mut b, &mut a);
+    a.edit_tab("w1", |t| t.title = "remote".into());
+    sync_both(&folder, &mut a, &mut b);
+    b.restore_closed("https://w1.example/", true, "wB");
+    *b.cx.host.before_install.lock() = Some(Box::new(|store: &BrowserStore| {
+        store.replace((*store.snapshot()).clone());
+    }));
+    b.sync(&folder);
+    *b.cx.host.before_install.lock() = None;
+    assert_eq!(b.record(&format!("{OPEN_TAB}w1"))["t"], json!("remote"));
+    sync_both(&folder, &mut b, &mut a);
+    for device in [&a, &b] {
+        let s = device.state();
+        let tab = s.tabs.values().find(|t| t.pin_key() == "w1").unwrap();
+        assert_eq!(tab.title, "remote");
+    }
+}
+
+#[test]
+fn editing_a_restored_group_keeps_it_after_a_peer_ungrouped_the_tab() {
+    for edits in 0..24 {
+        let (folder, mut a, mut b, _) = open_tabs_with_idle("m", 2);
+        create_group(&b, "m1", "Before");
+        sync_both(&folder, &mut b, &mut a);
+        b.dispatch(Action::CleanUpTabs {
+            tabs: vec![TabId::new("m1")],
+        });
+        sync_both(&folder, &mut b, &mut a);
+        let group = a.state().group_of("m1").unwrap().id.clone();
+        a.dispatch(Action::Ungroup { group });
+        sync_both(&folder, &mut a, &mut b);
+        assert!(b.live(&format!("{OPEN_TAB}m1"))["g"].is_null());
+        b.restore_closed("https://m1.example/", true, "wB");
+        let s = b.state();
+        let restored = &s.tabs.values().find(|t| t.pin_key() == "m1").unwrap().id;
+        let group = s.group_of(restored.as_str()).unwrap().id.clone();
+        b.dispatch(Action::UpdateGroup {
+            group: group.clone(),
+            patch: ardia_state::GroupPatch {
+                name: (edits & 1 != 0).then(|| "Mine".into()),
+                icon: (edits & 2 != 0).then(|| Some("star".into())),
+                color: (edits & 4 != 0).then_some(Some(GroupColor::NoColor)),
+                ..Default::default()
+            },
+        });
+        if edits & 8 != 0 {
+            let parent = create_group(&b, "m2", "Parent");
+            b.dispatch(Action::MoveGroup {
+                group: group.clone(),
+                before: None,
+                pinned: false,
+                parent: Some(parent),
+            });
+        }
+        let before_sibling = |state: &BrowserState, tab: &str| {
+            let order = &state.windows[&state.tabs[tab].window_id].tab_ids;
+            order.iter().position(|id| id.as_str() == tab).unwrap()
+                < order.iter().position(|id| id.as_str() == "m2").unwrap()
+        };
+        let earlier = before_sibling(&s, restored.as_str());
+        if edits & 16 != 0 {
+            b.dispatch(Action::MoveGroup {
+                group: group.clone(),
+                before: (!earlier).then(|| TabId::new("m2")),
+                pinned: false,
+                parent: None,
+            });
+            assert_ne!(earlier, before_sibling(&b.state(), restored.as_str()));
+        }
+        let expected = b.state().groups[&group].clone();
+        sync_both(&folder, &mut b, &mut a);
+        for (device, tab) in [(&b, restored.as_str()), (&a, "m1")] {
+            let state = device.state();
+            if edits & 16 != 0 {
+                assert_ne!(earlier, before_sibling(&state, tab));
+            }
+            let actual = state.group_of(tab);
+            assert_eq!(actual.is_some(), edits != 0, "edits {edits}, tab {tab}");
+            if let Some(g) = actual {
+                assert_eq!(g.name, expected.name);
+                assert_eq!(g.icon, expected.icon);
+                assert_eq!(g.color, expected.color);
+                assert_eq!(
+                    g.parent_id
+                        .as_ref()
+                        .map(|id| state.groups[id].name.as_str()),
+                    (edits & 8 != 0).then_some("Parent")
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_restored_tab_taken_out_of_an_automatic_group_stays_out() {
+    stays_out_of_an_automatic_group(|tab, _| Action::RemoveFromGroups { tabs: vec![tab] });
+    stays_out_of_an_automatic_group(|_, group| Action::Ungroup { group });
+}
+
+fn stays_out_of_an_automatic_group(leave: fn(TabId, GroupId) -> Action) {
+    let (folder, mut a, mut b, _) = open_tabs_with_idle("o", 3);
+    let group = create_group(&b, "o1", "Opened");
+    b.dispatch(Action::AddToGroup {
+        tabs: vec![TabId::new("o2"), TabId::new("o3")],
+        group: group.clone(),
+    });
+    b.edit(|s| {
+        let group = Arc::make_mut(&mut s.groups).get_mut(&group).unwrap();
+        Arc::make_mut(group).auto_ungroup = true;
+    });
+    sync_both(&folder, &mut b, &mut a);
+    b.dispatch(Action::CleanUpTabs {
+        tabs: vec![TabId::new("o3")],
+    });
+    sync_both(&folder, &mut b, &mut a);
+    b.restore_closed("https://o3.example/", true, "wB");
+    let restored = {
+        let s = b.state();
+        let tab = s.tabs.values().find(|t| t.pin_key() == "o3").unwrap();
+        tab.id.clone()
+    };
+    assert_eq!(
+        b.state().group_of(restored.as_str()).map(|g| g.id.clone()),
+        Some(group.clone())
+    );
+    b.dispatch(leave(restored.clone(), group));
+    sync_both(&folder, &mut b, &mut a);
+    assert!(b.state().group_of(restored.as_str()).is_none());
+    assert!(a.state().group_of("o3").is_none());
+}
+
+#[test]
+fn a_waiting_restored_tab_keeps_its_new_group_when_another_tab_changes() {
+    for failures in 0..=2 {
+        for local in 0..=failures + 1 {
+            for remote in 0..=failures + 1 {
+                check_restore_retries(failures, local, remote);
+            }
+        }
+    }
+}
+
+fn check_restore_retries(failures: usize, local: usize, remote: usize) {
+    let (folder, mut a, mut b, _) = open_tabs_with_idle("v", 2);
+    b.dispatch(Action::CleanUpTabs {
+        tabs: vec![TabId::new("v1")],
+    });
+    sync_both(&folder, &mut b, &mut a);
+    a.edit_tab("v1", |t| t.title = "remote".into());
+    sync_both(&folder, &mut a, &mut b);
+    b.restore_closed("https://v1.example/", true, "wB");
+    let restored = {
+        let s = b.state();
+        let tab = s.tabs.values().find(|t| t.pin_key() == "v1").unwrap();
+        tab.id.clone()
+    };
+    let key = format!("{OPEN_TAB}v1");
+    let record = b.live(&key);
+    let title = b.state().tabs[&restored].title.clone();
+    assert_ne!(title, "remote");
+    for attempt in 0..=failures {
+        if attempt == local {
+            create_group(&b, restored.as_str(), "Mine");
+        }
+        if attempt == remote {
+            create_group(&a, "v2", "Theirs");
+            a.sync(&folder);
+        }
+        if attempt < failures {
+            let mut stale = ardia_sync::host::STALE_TRIES;
+            *b.cx.host.before_install.lock() = Some(Box::new(move |store: &BrowserStore| {
+                if stale > 0 {
+                    stale -= 1;
+                    store.replace((*store.snapshot()).clone());
+                }
+            }));
+        }
+        b.sync(&folder);
+        *b.cx.host.before_install.lock() = None;
+        let s = b.state();
+        if attempt < failures {
+            assert_eq!(b.live(&key), record);
+            assert_eq!(s.tabs[&restored].title, title);
+        }
+        assert_eq!(
+            s.group_of(restored.as_str()).map(|g| g.name.as_str()),
+            (local <= attempt).then_some("Mine")
+        );
+    }
+    sync_both(&folder, &mut b, &mut a);
+    for (device, tab) in [(&b, restored.as_str()), (&a, "v1")] {
+        let s = device.state();
+        assert_eq!(s.tabs[tab].title, "remote");
+        assert_eq!(
+            s.group_of(tab).map(|g| g.name.as_str()),
+            (local <= failures).then_some("Mine")
+        );
+        assert_eq!(
+            s.group_of("v2").map(|g| g.name.as_str()),
+            (remote <= failures).then_some("Theirs")
+        );
+    }
+}
+
+#[test]
+fn a_restored_tab_grouped_before_the_next_sync_stays_in_its_new_group() {
+    let (folder, mut a, mut b, _) = open_tabs_with_idle("r", 1);
+    b.dispatch(Action::CleanUpTabs {
+        tabs: vec![TabId::new("r1")],
+    });
+    sync_both(&folder, &mut b, &mut a);
+    b.restore_closed("https://r1.example/", true, "wB");
+    let restored = {
+        let s = b.state();
+        let tab = s.tabs.values().find(|t| t.pin_key() == "r1").unwrap();
+        tab.id.clone()
+    };
+    create_group(&b, restored.as_str(), "Mine");
+    sync_both(&folder, &mut b, &mut a);
+    for (device, tab) in [(&b, restored.as_str()), (&a, "r1")] {
+        let s = device.state();
+        assert_eq!(s.group_of(tab).map(|g| g.name.as_str()), Some("Mine"));
+    }
+}
+
+#[test]
+fn a_restored_tab_pinned_before_the_install_keeps_its_own_details() {
+    let (folder, mut a, mut b, _) = open_tabs_with_idle("p", 1);
+    b.dispatch(Action::CleanUpTabs {
+        tabs: vec![TabId::new("p1")],
+    });
+    sync_both(&folder, &mut b, &mut a);
+    a.edit_tab("p1", |t| t.title = "remote".into());
+    create_group(&a, "p1", "Remote");
+    sync_both(&folder, &mut a, &mut b);
+    b.restore_closed("https://p1.example/", true, "wB");
+    let restored = {
+        let s = b.state();
+        let tab = s.tabs.values().find(|t| t.pin_key() == "p1").unwrap();
+        tab.id.clone()
+    };
+    b.edit_tab(restored.as_str(), |t| t.title = "mine".into());
+    let (pinned, mut done) = (restored.clone(), false);
+    *b.cx.host.before_install.lock() = Some(Box::new(move |store: &BrowserStore| {
+        if !std::mem::replace(&mut done, true) {
+            let mut next = (*store.snapshot()).clone();
+            let tab = Arc::make_mut(&mut next.tabs).get_mut(&pinned).unwrap();
+            Arc::make_mut(tab).pin = Some(TabPin::Row);
+            store.replace(next);
+        }
+    }));
+    pinned::prepare_scope(&b.cx, &profile(), &mut b.scope);
+    *b.cx.host.before_install.lock() = None;
+    let s = b.state();
+    assert_eq!(s.tabs[&restored].pin, Some(TabPin::Row));
+    assert_eq!(s.tabs[&restored].title, "mine");
+    assert!(s.group_of(restored.as_str()).is_none());
+}
+
+#[test]
+fn unpinning_a_tab_keeps_its_local_title_and_group_instead_of_taking_a_stale_open_tab_record() {
+    let (folder, mut a, mut b, _) = open_tabs_with_idle("u", 1);
+    a.edit_tab("u1", |t| t.title = "remote-title".into());
+    let remote_group = a
+        .store
+        .dispatch(Action::CreateGroup {
+            tabs: vec![TabId::new("u1")],
+            name: "Remote".into(),
+        })
+        .unwrap()
+        .group
+        .expect("A groups u1");
+    let remote_group_key = a.state().groups[&remote_group].pin_key().to_owned();
+    sync_both(&folder, &mut a, &mut b);
+    b.dispatch(Action::SetPin {
+        tab: TabId::new("u1"),
+        pin: Some(TabPin::Row),
+    });
+    b.sync(&folder);
+    b.edit_tab("u1", |t| t.title = "local-unpinned-title".into());
+    b.dispatch(Action::SetPin {
+        tab: TabId::new("u1"),
+        pin: None,
+    });
+    let local_group = b
+        .store
+        .dispatch(Action::CreateGroup {
+            tabs: vec![TabId::new("u1")],
+            name: "Local".into(),
+        })
+        .unwrap()
+        .group
+        .expect("B groups u1");
+    let local_group_key = b.state().groups[&local_group].pin_key().to_owned();
+    assert_ne!(local_group_key, remote_group_key);
+    b.edit_tab("u1", |t| t.page.kind = PageKind::Loaded);
+    sync_both(&folder, &mut b, &mut a);
+    let b_state = b.state();
+    assert_eq!(b_state.tabs["u1"].title, "local-unpinned-title");
+    assert_eq!(
+        b_state.group_of("u1").map(|g| g.name.as_str()),
+        Some("Local")
+    );
+    assert_eq!(
+        b.record(&format!("{OPEN_TAB}u1"))["t"],
+        json!("local-unpinned-title")
+    );
+    assert_eq!(
+        b.record(&format!("{OPEN_TAB}u1"))["g"],
+        json!(local_group_key)
+    );
 }

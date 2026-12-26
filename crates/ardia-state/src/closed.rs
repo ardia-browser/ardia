@@ -112,6 +112,13 @@ pub struct ClosedTab {
         deserialize_with = "json::true_flag"
     )]
     pub small: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "json::is_false",
+        serialize_with = "json::serialize_true",
+        deserialize_with = "json::true_flag"
+    )]
+    pub closed_elsewhere: bool,
     #[serde(flatten)]
     pub extra: Fields,
 }
@@ -528,6 +535,13 @@ impl ClosedLists {
 
     pub fn push_tabs(&mut self, entries: impl IntoIterator<Item = ClosedTab>) {
         self.tabs.extend(entries);
+    }
+
+    pub fn push_closed_elsewhere(&mut self, entries: impl IntoIterator<Item = ClosedTab>) {
+        self.push_tabs(entries.into_iter().map(|entry| ClosedTab {
+            closed_elsewhere: true,
+            ..entry
+        }));
     }
 
     pub fn push_cleaned_batch(
@@ -947,6 +961,30 @@ mod tests {
                 .filter(|c| c.id.as_str().starts_with("first"));
             assert_eq!(left.count(), if whole > 1 { whole } else { 0 });
             assert_eq!(lists.tabs.len(), MAX_CLOSED_TABS + usize::from(whole > 1));
+        }
+    }
+
+    #[test]
+    fn a_close_only_evicts_older_entries_from_the_same_device_history() {
+        let entry = |id: &str, elsewhere: bool| -> ClosedTab {
+            serde_json::from_value(json!({"id": id, "tab": snapshot(), "windowId": "w", "index": 0, "group": null, "closedAt": 7, "closedElsewhere": elsewhere})).unwrap()
+        };
+        let mut before = ClosedLists::default();
+        for i in 0..MAX_CLOSED_TABS {
+            before.push_tabs([
+                entry(&format!("local{i}"), false),
+                entry(&format!("remote{i}"), true),
+            ]);
+        }
+        for (elsewhere, oldest, kept) in [(false, "local0", "remote0"), (true, "remote0", "local0")]
+        {
+            let mut next = before.clone();
+            next.tabs.insert(0, entry("added", elsewhere));
+            next.keep_newest(&before);
+            assert_eq!(next.tabs.len(), 2 * MAX_CLOSED_TABS);
+            assert_eq!(next.tabs[0].id.as_str(), "added");
+            assert!(next.tabs.iter().any(|c| c.id.as_str() == kept));
+            assert!(!next.tabs.iter().any(|c| c.id.as_str() == oldest));
         }
     }
 

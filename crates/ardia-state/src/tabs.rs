@@ -103,6 +103,18 @@ pub struct TabLive {
     pub opened_by_page: bool,
     pub opening_started_at: Option<Millis>,
     pub split_half: SplitHalf,
+    pub restored_place: Option<RestoredPlace>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RestoredPlace {
+    pub group: Option<Arc<RestoredGroup>>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RestoredGroup {
+    pub info: crate::groups::ClosedGroupInfo,
+    pub ancestors: Vec<crate::ids::GroupId>,
 }
 
 mod compare;

@@ -366,7 +366,7 @@ impl AppCoordinator {
         }
         let action = match action {
             Action::CloseGroup { .. } if !staying.is_empty() => {
-                self.closing_the_rest(&expected, staying, false)
+                self.closing_the_rest(action, &expected, staying)
             }
             _ => self.closing_after_asking(action.clone(), &expected, staying),
         };
@@ -453,13 +453,6 @@ impl AppCoordinator {
         expected: &[TabId],
         staying: &[TabId],
     ) -> Option<Action> {
-        let last_closes_window = matches!(
-            action,
-            Action::CloseTabs {
-                last_closes_window: true,
-                ..
-            }
-        );
         let matches_expected =
             |candidate: &Action| same_tabs(&self.pages_closed_by(candidate).all(), expected);
         if needs_every_page(&action) {
@@ -474,12 +467,12 @@ impl AppCoordinator {
                     group: group.clone(),
                 })
             }
-            _ if staying.is_empty() => Some(action),
+            _ if staying.is_empty() => Some(action.clone()),
             _ => None,
         };
         replay
             .filter(|candidate| matches_expected(candidate) && self.keeps(candidate, staying))
-            .or_else(|| self.closing_the_rest(expected, staying, last_closes_window))
+            .or_else(|| self.closing_the_rest(&action, expected, staying))
     }
 
     fn keeps(&self, candidate: &Action, staying: &[TabId]) -> bool {
@@ -489,13 +482,23 @@ impl AppCoordinator {
 
     fn closing_the_rest(
         &self,
+        action: &Action,
         expected: &[TabId],
         staying: &[TabId],
-        last_closes_window: bool,
     ) -> Option<Action> {
-        let close = |tabs: Vec<TabId>| Action::CloseTabs {
-            tabs,
-            last_closes_window,
+        let close = |tabs: Vec<TabId>| match action {
+            Action::CloseSyncedTabs { .. } => Action::CloseSyncedTabs { tabs },
+            Action::CloseTabsClosedElsewhere { .. } => Action::CloseTabsClosedElsewhere { tabs },
+            _ => Action::CloseTabs {
+                tabs,
+                last_closes_window: matches!(
+                    action,
+                    Action::CloseTabs {
+                        last_closes_window: true,
+                        ..
+                    }
+                ),
+            },
         };
         let everything = close(expected.to_vec());
         if self.keeps(&everything, staying) {

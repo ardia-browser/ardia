@@ -11,9 +11,21 @@ pub(crate) fn settle_closed_tabs(next: &mut BrowserState, before: &Arc<ClosedLis
 
 impl ClosedLists {
     pub(super) fn keep_newest(&mut self, before: &ClosedLists) {
-        let over = self.tabs.len().saturating_sub(MAX_CLOSED_TABS);
+        let remote = self.tabs.iter().filter(|c| c.closed_elsewhere).count();
+        self.keep_newest_from(before, false, self.tabs.len() - remote);
+        self.keep_newest_from(before, true, remote);
+    }
+
+    fn keep_newest_from(&mut self, before: &ClosedLists, elsewhere: bool, count: usize) {
+        let over = count.saturating_sub(MAX_CLOSED_TABS);
+        if over == 0 {
+            return;
+        }
         let known: HashSet<_> = before.tabs.iter().map(|c| &c.id).collect();
-        let mut older = (0..self.tabs.len()).filter(|at| known.contains(&self.tabs[*at].id));
+        let mut older = (0..self.tabs.len()).filter(|at| {
+            let entry = &self.tabs[*at];
+            entry.closed_elsewhere == elsewhere && known.contains(&entry.id)
+        });
         let mut leaving: Vec<usize> = older.by_ref().take(over).collect();
         let batch_of = |at: usize| self.tabs[at].close_batch.as_ref();
         if let Some(batch) = older.next().and_then(batch_of) {

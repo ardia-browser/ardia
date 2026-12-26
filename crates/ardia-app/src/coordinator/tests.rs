@@ -2562,6 +2562,54 @@ fn closing_the_newest_of_three_tabs_only_releases_the_next_newest_tab() {
     );
 }
 
+#[test]
+fn a_tab_pinned_during_a_leave_prompt_keeps_the_remote_close_guard() {
+    let (app, _) = plain_app();
+    let window = app.focused_window().unwrap();
+    let pinned = background_tab(&app, &window, "https://pinned.example/");
+    let other = background_tab(&app, &window, "https://other.example/");
+    app.dispatch_action(Action::SetPin {
+        tab: pinned.clone(),
+        pin: Some(ardia_state::model::TabPin::Row),
+    })
+    .unwrap();
+    let chosen = app
+        .closing_after_asking(
+            Action::CloseTabsClosedElsewhere {
+                tabs: vec![pinned.clone(), other.clone()],
+            },
+            &[pinned.clone(), other.clone()],
+            &[],
+        )
+        .expect("the tab that is still unpinned closes");
+    assert!(
+        matches!(chosen, Action::CloseTabsClosedElsewhere { .. }),
+        "the subset stays a remote close: {chosen:?}"
+    );
+    let closes = app.pages_closed_by(&chosen).all();
+    assert!(
+        !closes.contains(&pinned),
+        "pinning during the prompt keeps the page"
+    );
+    assert!(closes.contains(&other));
+    let stay = background_tab(&app, &window, "https://stay.example/");
+    let leave = background_tab(&app, &window, "https://leave.example/");
+    let chosen = app
+        .closing_after_asking(
+            Action::CloseSyncedTabs {
+                tabs: vec![leave.clone(), stay.clone()],
+            },
+            std::slice::from_ref(&leave),
+            std::slice::from_ref(&stay),
+        )
+        .expect("the tab that is leaving still closes");
+    assert!(
+        matches!(chosen, Action::CloseSyncedTabs { .. }),
+        "a shared-folder close does not fall back to an ordinary close: {chosen:?}"
+    );
+    assert_eq!(app.pages_closed_by(&chosen).all(), vec![leave]);
+}
+
 fn missing_page_icon(app: &AppCoordinator, profile: &ProfileId, page: &str) -> bool {
     matches!(
         app.bridge

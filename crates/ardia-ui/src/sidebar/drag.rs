@@ -101,7 +101,7 @@ mod row_spots;
 #[cfg(test)]
 mod table_reuse_tests;
 mod window_tables;
-pub use cross_window::track_cross_window;
+pub use cross_window::{incoming_row_gap, incoming_strip_gap, track_cross_window};
 mod tile_landing;
 use drop_hooks::{drop_event, in_a_group};
 pub use edge_glow::{EDGE_GLOW_FADE, EDGE_GLOW_FILL, edge_fade, edge_glow};

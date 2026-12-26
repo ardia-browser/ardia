@@ -961,7 +961,7 @@ fn keyed_row_wrapper(
             }
         })
         .when(room.above > 0.0, |this| {
-            this.child(drag::gap_of(room.above))
+            this.child(drag::incoming_row_gap(c, Some(key), room.above))
         })
         .child(list_motion::revealing(
             c.window.id.as_str(),
@@ -2066,10 +2066,8 @@ pub fn list_end_gap(c: &Chrome) -> Option<AnyElement> {
         (height, false)
     });
     (height > 0.0 || moving).then(|| {
-        div()
+        drag::incoming_row_gap(c, None, height)
             .debug_selector(|| "sidebar-list-end-gap".into())
-            .flex_none()
-            .h(Pixels::from(height))
             .when(moving, |this| this.child(frame_pump()))
             .into_any_element()
     })

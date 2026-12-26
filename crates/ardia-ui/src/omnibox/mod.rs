@@ -9,6 +9,7 @@ pub mod key_loss;
 pub mod labels;
 pub mod motion;
 pub mod organize;
+mod outcomes;
 pub mod provider_queries;
 pub mod pulse;
 mod selection;
@@ -1139,11 +1140,14 @@ impl CommandPanel {
     }
 
     pub fn move_by(&mut self, delta: i32, cx: &mut gpui::App) {
-        if self.queue_key(if delta < 0 {
-            PanelKey::Previous
-        } else {
-            PanelKey::Next
-        }) {
+        if self.queue_key(
+            if delta < 0 {
+                PanelKey::Previous
+            } else {
+                PanelKey::Next
+            },
+            cx,
+        ) {
             return;
         }
         self.step(delta);
@@ -1167,7 +1171,7 @@ impl CommandPanel {
             self.move_by(-1, cx);
             return;
         }
-        if self.queue_key(PanelKey::Tab) {
+        if self.queue_key(PanelKey::Tab, cx) {
             return;
         }
         let key = site_search_key(
@@ -1353,6 +1357,9 @@ impl CommandPanel {
         engine: &SearchEngine,
         cx: &mut gpui::App,
     ) -> Outcome {
+        if self.held_by_paste(cx) {
+            return Outcome::Stay;
+        }
         self.add_menu = None;
         let chosen = index.and_then(|at| self.result.items.get(at)).cloned();
         if chosen.is_some() || self.scope.is_none() {
@@ -1413,12 +1420,15 @@ impl CommandPanel {
         engine: &SearchEngine,
         cx: &mut gpui::App,
     ) -> Outcome {
-        if self.queue_key(PanelKey::Enter {
-            meta: disposition == Disposition::NewTab,
-            alt: disposition == Disposition::Split,
-            shift: disposition == Disposition::NewWindow,
-            ctrl: false,
-        }) {
+        if self.queue_key(
+            PanelKey::Enter {
+                meta: disposition == Disposition::NewTab,
+                alt: disposition == Disposition::Split,
+                shift: disposition == Disposition::NewWindow,
+                ctrl: false,
+            },
+            cx,
+        ) {
             return Outcome::Stay;
         }
         let index = (!self.result.items.is_empty()).then(|| self.selected_index());
@@ -1434,6 +1444,9 @@ impl CommandPanel {
         engine: &SearchEngine,
         cx: &mut gpui::App,
     ) -> Outcome {
+        if self.held_by_paste(cx) {
+            return Outcome::Stay;
+        }
         let text = if self.previewing() {
             self.field_text()
         } else {
@@ -1449,20 +1462,6 @@ impl CommandPanel {
             return self.go(url, Disposition::of(false, false, shift));
         }
         self.submit(Disposition::of(meta, alt, shift), engine, cx)
-    }
-
-    pub fn remove_selected(&self) -> Outcome {
-        match labels::removable_url(self.chosen()) {
-            Some(url) => Outcome::Remove(url.to_owned()),
-            None => Outcome::Stay,
-        }
-    }
-
-    pub fn remove_at(&self, index: usize) -> Outcome {
-        match labels::removable_url(self.result.items.get(index)) {
-            Some(url) => Outcome::Remove(url.to_owned()),
-            None => Outcome::Stay,
-        }
     }
 
     pub fn after_removal(

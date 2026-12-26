@@ -249,7 +249,7 @@ execution environment.
   every 4 to 8 hours. Main pushes alone left the cache over an hour old 31% of the time.
 - Blacksmith also drops the Arm64 app cache, within minutes to hours of a save. `main`'s Arm64 builds upload the archive they
   just packed as the unzipped artifact `windows-arm64-cargo-<toolchain>.tar.zst`, kept 3 days, after their binaries and cache.
-  `rust-env`'s `fallback_artifact` streams the newest one from `main` into `tar` only when no cache matched, while Rust installs (#17246).
+  `rust-env`'s `fallback_artifact` restores the newest one from `main` in 16 parallel parts, only when no cache matched, while Rust installs (#17246).
 - On a warm macOS or Windows test build, select `ardia-test-features` alongside the requested packages.
   Focused Windows pushes also need it on a lockfile miss so the next full PR can reuse the saved dependency
   features. Keep fresh tests for packages used only for feature unification when pruning a scoped cache.

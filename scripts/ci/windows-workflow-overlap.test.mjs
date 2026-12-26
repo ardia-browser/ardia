@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -247,16 +247,21 @@ test("a missing Cargo cache comes from main's newest copy, never a fork's or a b
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const bin = join(dir, "bin");
   for (const path of ["bin", "System32", "payload/target", "ws"]) mkdirSync(join(dir, path), { recursive: true });
-  writeFileSync(join(dir, "payload/target/marker"), "main");
+  writeFileSync(join(dir, "payload/target/marker"), "main".repeat(20000));
   const sh = (name, body) => writeFileSync(join(bin, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
   const tar = spawnSync("bash", ["--norc", "-c", "command -v tar"], { encoding: "utf8" }).stdout.trim();
   symlinkSync(tar, join(dir, "System32/tar.exe"));
   assert.equal(spawnSync(tar, ["-cf", join(dir, "copy.tar"), "-C", join(dir, "payload"), "target"]).status, 0);
   sh("cygpath", 'echo "$SYSTEMROOT"');
   sh("gh", 'echo "$2" >> "$LOG"; jq -r "$4" "$LIST"');
-  sh("curl", 'echo "${@: -1}" >> "$LOG"; cat "$BODY"');
-  const copy = (id, hour, from = {}, more = {}) => ({ id, expired: false, created_at: `2026-12-26T${hour}:00:00Z`, workflow_run: { head_branch: "main", repository_id: 1, head_repository_id: 1, ...from }, ...more });
-  const fetch = (artifacts, body = "copy.tar") => {
+  sh("curl", `while [ $# -gt 1 ]; do case $1 in -r) range=$2; shift ;; -o) out=$2; shift ;; -w) url=1; shift ;; esac; shift; done
+if [ -n "\${url:-}" ]; then echo "$1" >> "$LOG"; printf https://blob.test/copy; exit; fi
+[ "$1" = https://blob.test/copy ] || exit 9
+[ "\${range%%-*}" = 0 ] && sleep 0.3
+if [ "\${range%%-*}" != 0 ] && [ -n "\${LOSES:-}" ]; then exit 22; fi
+tail -c "+$((\${range%%-*} + 1))" "$BODY" | head -c "$((\${range#*-} - \${range%%-*} + 1))" > "$out"`);
+  const copy = (id, hour, from = {}, more = {}) => ({ id, size_in_bytes: statSync(join(dir, "copy.tar")).size, expired: false, created_at: `2026-12-26T${hour}:00:00Z`, workflow_run: { head_branch: "main", repository_id: 1, head_repository_id: 1, ...from }, ...more });
+  const fetch = (artifacts, body = "copy.tar", more = {}) => {
     const log = join(dir, "log");
     const ws = join(dir, "ws");
     rmSync(log, { force: true });
@@ -264,7 +269,7 @@ test("a missing Cargo cache comes from main's newest copy, never a fork's or a b
     writeFileSync(join(dir, "list.json"), JSON.stringify({ artifacts }));
     const run = spawnSync("bash", ["--norc", join(REPO, ".github/actions/rust-env/windows-cache.sh"), "fetch"], {
       cwd: ws, encoding: "utf8",
-      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, SYSTEMROOT: dir, RUNNER_TEMP: dir, GITHUB_WORKSPACE: ws, GITHUB_REPOSITORY: "o/r", GITHUB_API_URL: "https://api.test", GH_TOKEN: "t", ARTIFACT: "copy.tar.zst", LOG: log, LIST: join(dir, "list.json"), BODY: join(dir, body) },
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, SYSTEMROOT: dir, RUNNER_TEMP: dir, GITHUB_WORKSPACE: ws, GITHUB_REPOSITORY: "o/r", GITHUB_API_URL: "https://api.test", GH_TOKEN: "t", ARTIFACT: "copy.tar.zst", LOG: log, LIST: join(dir, "list.json"), BODY: join(dir, body), ...more },
     });
     return { status: run.status, asked: readFileSync(log, "utf8").trim().split("\n"), left: readdirSync(join(ws, ".cargo-cache-restore")), out: run.stdout + run.stderr };
   };
@@ -272,11 +277,14 @@ test("a missing Cargo cache comes from main's newest copy, never a fork's or a b
   assert.equal(good.status, 0, good.out);
   assert.deepEqual(good.asked, ["repos/o/r/actions/artifacts?name=copy.tar.zst&per_page=30", "https://api.test/repos/o/r/actions/artifacts/5/zip"]);
   assert.deepEqual(good.left, ["ready"]);
-  assert.ok(existsSync(join(dir, "ws/.cargo-cache-restore/ready/target/marker")));
+  assert.equal(readFileSync(join(dir, "ws/.cargo-cache-restore/ready/target/marker"), "utf8"), "main".repeat(20000), "16 parts arrive in order");
   const none = fetch([copy(6, "12", { head_repository_id: 2 })]);
   assert.deepEqual([none.status, none.asked.length, none.left], [0, 1, []], none.out);
   writeFileSync(join(dir, "broken"), "<html>gateway timeout</html>");
   const broken = fetch([copy(5, "11")], "broken");
   assert.notEqual(broken.status, 0);
   assert.deepEqual(broken.left, []);
+  const lost = fetch([copy(5, "11")], "copy.tar", { LOSES: "1" });
+  assert.notEqual(lost.status, 0, "a part that never arrives fails the restore");
+  assert.deepEqual([lost.left, readdirSync(dir).filter((name) => name.startsWith("cargo-copy."))], [[], []]);
 });

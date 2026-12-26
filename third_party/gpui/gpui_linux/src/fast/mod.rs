@@ -10,6 +10,8 @@
 pub(crate) mod click_count;
 #[cfg(any(feature = "wayland", feature = "x11"))]
 pub(crate) mod composition;
+#[cfg(feature = "wayland")]
+pub(crate) mod held_pointer;
 #[cfg(any(feature = "wayland", feature = "x11"))]
 pub(crate) mod popup_host;
 #[cfg(feature = "wayland")]

@@ -90,6 +90,7 @@ use super::{
 };
 
 use crate::fast::click_count::ClickCount;
+use crate::fast::held_pointer::{Enter, Entered, HeldPointer};
 use crate::linux::{
     LinuxCommon, LinuxKeyboardLayout, PIPE_READ_TIMEOUT, SCROLL_LINES, capslock_from_xkb,
     compose::Compose,
@@ -424,6 +425,7 @@ pub(crate) struct WaylandClientState {
     scroll_event_received: bool,
     enter_token: Option<()>,
     button_pressed: Option<MouseButton>,
+    held_pointer: HeldPointer,
     mouse_focused_window: Option<WaylandWindowStatePtr>,
     outside_drop: Option<OutsideDrop>,
     keyboard_focused_window: Option<WaylandWindowStatePtr>,
@@ -1651,15 +1653,84 @@ impl WaylandClientStatePtr {
             modifiers: state.modifiers,
         };
         state.cursor_hidden_window = None;
+        state.held_pointer = HeldPointer::default();
         drop(state);
+        window.keep_pointer(false);
         window.handle_input(PlatformInput::MouseExited(exited));
         window.set_hovered(false);
+    }
+
+    fn pointer_left_surface(&self) {
+        let client = self.get_client();
+        let exits = {
+            let mut state = client.borrow_mut();
+            let held = state.mouse_held();
+            state.held_pointer.left(held)
+        };
+        if exits {
+            self.pointer_left();
+        }
+    }
+
+    fn pointer_entered(&self, surface: &ObjectId) -> Enter {
+        let client = self.get_client();
+        let step = {
+            let mut state = client.borrow_mut();
+            let dragging = state.mouse_focused_window.clone();
+            let is_dragging = |window: Option<WaylandWindowStatePtr>| {
+                window
+                    .zip(dragging.as_ref())
+                    .is_some_and(|(window, dragging)| window.ptr_eq(dragging))
+            };
+            let page = super::native_view_of_surface(surface);
+            let entered = if is_dragging(crate::fast::composition::wayland::get_pointer_window(
+                &mut state, surface,
+            )) {
+                Entered::SameWindow
+            } else if is_dragging(
+                page.as_ref()
+                    .and_then(|(views, _)| get_window(&mut state, &views.parent_surface())),
+            ) {
+                Entered::ItsPage
+            } else {
+                Entered::Elsewhere
+            };
+            let step = state.held_pointer.entered(entered);
+            if step == Enter::WaitOverPage {
+                state.pointer_native_view = page;
+            }
+            step
+        };
+        match step {
+            Enter::ExitThenFresh => self.pointer_left(),
+            Enter::Fresh => {
+                let window = client.borrow().mouse_focused_window.clone();
+                if let Some(window) = window {
+                    window.keep_pointer(false);
+                }
+            }
+            Enter::KeepDragging | Enter::WaitOverPage => {}
+        }
+        step
+    }
+
+    fn released_over_page(&self) {
+        let client = self.get_client();
+        let page = client.borrow_mut().pointer_native_view.take();
+        self.pointer_left();
+        client.borrow_mut().pointer_native_view = page;
     }
 
     pub(crate) fn finish_input_batch(&self) {
         let Some(client) = self.0.upgrade() else {
             return;
         };
+        if client
+            .try_borrow_mut()
+            .is_ok_and(|mut state| state.held_pointer.batch_ended())
+        {
+            self.pointer_left();
+        }
         let leaving = {
             let Ok(mut state) = client.try_borrow_mut() else {
                 return;
@@ -2196,6 +2267,7 @@ impl WaylandConnection {
             vertical_modifier: -1.0,
             horizontal_modifier: -1.0,
             button_pressed: None,
+            held_pointer: HeldPointer::default(),
             mouse_focused_window: None,
             outside_drop: None,
             keyboard_focused_window: None,
@@ -3654,9 +3726,16 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
         _: &QueueHandle<Self>,
     ) {
         let client = this.get_client();
+        let entered = match &event {
+            wl_pointer::Event::Enter { surface, .. } => this.pointer_entered(&surface.id()),
+            _ => Enter::Fresh,
+        };
         let mut state = client.borrow_mut();
 
         match event {
+            wl_pointer::Event::Enter { serial, .. } if entered == Enter::WaitOverPage => {
+                state.serial_tracker.update(SerialKind::MouseEnter, serial);
+            }
             wl_pointer::Event::Enter {
                 serial,
                 surface,
@@ -3672,7 +3751,10 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                 );
                 state.serial_tracker.update(SerialKind::MouseEnter, serial);
                 state.mouse_location = Some(position);
-                state.button_pressed = None;
+                if entered != Enter::KeepDragging {
+                    state.button_pressed = None;
+                }
+                let pressed_button = state.button_pressed;
 
                 state.pointer_native_view = super::native_view_of_surface(&surface.id());
                 state.pointer_native_location = state
@@ -3708,15 +3790,20 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                     // a MouseMove to establish hover at the entry position.
                     window.handle_input(PlatformInput::MouseMove(MouseMoveEvent {
                         position,
-                        pressed_button: None,
+                        pressed_button,
                         modifiers,
                     }));
                 }
             }
             wl_pointer::Event::Leave { .. } => {
                 drop(state);
-                this.pointer_left();
+                this.pointer_left_surface();
             }
+            wl_pointer::Event::Motion { .. } if state.held_pointer.over_page() => {}
+            wl_pointer::Event::Button {
+                state: WEnum::Value(wl_pointer::ButtonState::Pressed),
+                ..
+            } if state.held_pointer.over_page() => {}
             wl_pointer::Event::Motion {
                 surface_x,
                 surface_y,
@@ -3861,6 +3948,9 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                         state.click.press(button, location, Instant::now());
 
                         state.button_pressed = Some(button);
+                        if let Some(window) = &state.mouse_focused_window {
+                            window.keep_pointer(true);
+                        }
                         if button == MouseButton::Left {
                             state.fast_move_gate.pressed(
                                 (f32::from(location.x), f32::from(location.y)),
@@ -3889,6 +3979,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                             host.host.cancel_tab_drag();
                         }
                         state.button_pressed = None;
+                        let over_page = state.held_pointer.released();
 
                         if let Some(window) = state.mouse_focused_window.clone() {
                             let input = PlatformInput::MouseUp(MouseUpEvent {
@@ -3898,7 +3989,11 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                                 click_count: state.click.current(),
                             });
                             drop(state);
+                            window.keep_pointer(false);
                             window.handle_input(input);
+                        }
+                        if over_page {
+                            this.released_over_page();
                         }
                     }
                     _ => {}

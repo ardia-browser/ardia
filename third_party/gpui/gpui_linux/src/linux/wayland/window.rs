@@ -177,6 +177,7 @@ pub struct WaylandWindowState {
     hosts_native_views: bool,
     native_view_input: Option<Vec<NativeViewInputStep>>,
     staged_native_view_input: Option<Option<Vec<NativeViewInputStep>>>,
+    keeps_pointer: bool,
     accesskit_adapter: Option<accesskit_unix::Adapter>,
 }
 
@@ -698,6 +699,7 @@ impl WaylandWindowState {
             hosts_native_views: false,
             native_view_input: None,
             staged_native_view_input: None,
+            keeps_pointer: false,
             accesskit_adapter: None,
         })
     }
@@ -2203,6 +2205,21 @@ impl WaylandWindowStatePtr {
         }
     }
 
+    pub(crate) fn keep_pointer(&self, keep: bool) {
+        let mut state = self.state.borrow_mut();
+        if state.keeps_pointer == keep || (keep && !self.native_views.has_views()) {
+            return;
+        }
+        state.keeps_pointer = keep;
+        apply_input_region(
+            &state.surface,
+            &state.globals.compositor,
+            &state.globals.qh,
+            state.native_view_input.as_deref().filter(|_| !keep),
+        );
+        state.surface.commit();
+    }
+
     pub(crate) fn catches_page_click(&self, position: Point<Pixels>) -> bool {
         catches_page_click(self.state.borrow().native_view_input.as_deref(), position)
     }
@@ -2784,6 +2801,7 @@ impl PlatformWindow for WaylandWindow {
         let globals = &state.globals;
         let staged_input = &mut state.staged_native_view_input;
         let applied_input = &mut state.native_view_input;
+        let keeps_pointer = state.keeps_pointer;
         let drew = present_frame(
             &mut *renderer,
             |renderer| renderer.acquire_frame(),
@@ -2797,7 +2815,14 @@ impl PlatformWindow for WaylandWindow {
             |_| {
                 native_views.place(scene);
                 if let Some(steps) = staged_input.take() {
-                    apply_input_region(surface, &globals.compositor, &globals.qh, steps.as_deref());
+                    if !keeps_pointer {
+                        apply_input_region(
+                            surface,
+                            &globals.compositor,
+                            &globals.qh,
+                            steps.as_deref(),
+                        );
+                    }
                     *applied_input = steps;
                 }
             },

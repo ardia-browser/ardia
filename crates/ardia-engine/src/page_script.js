@@ -379,11 +379,26 @@
     const now = () => apply(wallNow, Date, []);
     const linkUrl = window.HTMLAnchorElement && Object.getOwnPropertyDescriptor(HTMLAnchorElement.prototype, "href")?.get;
     const addressOf = (url) => apply(split, url, ["#"])[0];
-    const pathOf = (url) => apply(split, url, ["?"])[0];
+    const placeInVideo = /^(t|start|time_continue)=/;
+    const sameContent = (from, to) => {
+      const [path, query = ""] = apply(split, from, ["?"]);
+      const [newPath, newQuery = ""] = apply(split, to, ["?"]);
+      if (path !== newPath) return false;
+      const before = apply(split, query, ["&"]);
+      const after = apply(split, newQuery, ["&"]);
+      for (let i = 0; i < after.length; i++) {
+        if (apply(matchesPattern, placeInVideo, [after[i]])) continue;
+        const name = apply(split, after[i], ["="])[0];
+        for (let j = 0; j < before.length; j++) if (before[j] !== after[i] && apply(split, before[j], ["="])[0] === name) return false;
+      }
+      return true;
+    };
     let address = addressOf(location.href);
     let asked = false;
     let pressedAt = -Infinity;
     let opensLink = false;
+    let movedOnce = false;
+    let started = null;
     const leadsAway = (e) => {
       if (!linkUrl || (e.type === "keydown" && e.key !== "Enter")) return false;
       const path = apply(composedPath, e, []);
@@ -400,6 +415,8 @@
       asked = true;
       pressedAt = now();
       opensLink = link;
+      movedOnce = false;
+      started = null;
     };
     const press = (e) => {
       if (!e.isTrusted || (e.type === "keydown" && (e.key === "Escape" || e.metaKey))) return;
@@ -413,17 +430,26 @@
     const moved = (replaced) => {
       const from = address;
       address = addressOf(location.href);
-      if (address === from || (replaced && pathOf(address) === pathOf(from))) return;
+      if (address === from || (replaced && sameContent(from, address))) return;
       const recent = now() - PLAY_REQUEST_LIFESPAN_MS;
-      if (pressedAt > recent && !opensLink) return;
+      if (pressedAt > recent && !opensLink && !movedOnce) {
+        movedOnce = true;
+        return;
+      }
       asked = false;
       left(Math.max(pressedAt, recent));
     };
     window.navigation?.addEventListener?.("currententrychange", guard((e) => moved(e.navigationType === "replace")));
-    return { ask: () => ask(false), asked: () => asked, now };
+    const start = (media) => {
+      const at = now();
+      const chosen = asked && !opensLink && at - pressedAt < PLAY_REQUEST_LIFESPAN_MS && (!started || started === media);
+      if (chosen) started = media;
+      return { at, chosen };
+    };
+    return { ask: () => ask(false), asked: () => asked, start };
   };
   const playRequest = playRequests((since) => {
-    if (blockAutoplay) noteAutoplayBlocked(pauseUnasked([...playingMedia].filter(([, startedAt]) => startedAt >= since).map(([m]) => m), false));
+    if (blockAutoplay) noteAutoplayBlocked(pauseUnasked([...playingMedia].filter(([, play]) => !play.chosen && play.at >= since).map(([m]) => m), false));
   });
   const INHERITED_ACTIVATION_WINDOW_MS = 1000;
   const INHERITED_ACTIVATION_SETTLED_MS = 7000;
@@ -581,7 +607,7 @@
   const onMediaEvent = (e) => {
     const m = e.target;
     if (!(m instanceof HTMLMediaElement)) return;
-    if (e.type === "play" || (e.type === "playing" && !playingMedia.has(m))) playingMedia.set(m, playRequest.now());
+    if (e.type === "play" || (e.type === "playing" && !playingMedia.has(m))) playingMedia.set(m, playRequest.start(m));
     else if (e.type === "pause" || e.type === "ended" || e.type === "emptied") playingMedia.delete(m);
     if (blockAutoplay && e.type === "play" && !askedToPlay()) {
       noteAutoplayBlocked(pauseUnasked([m], false));
@@ -2518,7 +2544,7 @@
   } catch (e) {}
 
   handlers.autoplay = (config) => {
-    blockAutoplay = !!config.blocked;
+    if (config.origin === location.origin) blockAutoplay = !!config.blocked;
   };
   handlers.config = (config) => {
     handlers.peekConfig({ modifier: config.peek, split: config.split, trace: config.peekTrace, otherSites: config.peekOtherSites });

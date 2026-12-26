@@ -197,12 +197,15 @@ pub(crate) fn map_slot_ids(slots: &[SplitSlot], f: impl Fn(&TabId) -> TabId) -> 
 }
 
 pub(crate) fn mirror_split(view: &SplitView, slots: Vec<SplitSlot>) -> SplitView {
-    SplitView::new(
-        view.id.clone(),
-        view.window_id.clone(),
-        view.orientation,
-        slots,
-    )
+    SplitView {
+        compact: view.compact,
+        ..SplitView::new(
+            view.id.clone(),
+            view.window_id.clone(),
+            view.orientation,
+            slots,
+        )
+    }
 }
 
 pub(crate) fn pruned_origins(origins: &PaneOrigins, gone: &HashSet<TabId>) -> PaneOrigins {

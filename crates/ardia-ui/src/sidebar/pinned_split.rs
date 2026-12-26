@@ -26,16 +26,19 @@ pub use crate::primitives::controls::SplitSeat;
 
 pub fn split_runs<T: PartialEq>(splits: &[Option<T>], columns: usize) -> Vec<Range<usize>> {
     let columns = columns.max(1);
+    let same = |index: usize, split: &T| splits.get(index).and_then(Option::as_ref) == Some(split);
     let mut runs = Vec::new();
     let mut start = 0;
     while start < splits.len() {
         let mut end = start + 1;
+        let mut wraps = false;
         if let Some(split) = &splits[start] {
-            while end < splits.len() && end % columns != 0 && splits[end].as_ref() == Some(split) {
+            while end < splits.len() && end % columns != 0 && same(end, split) {
                 end += 1;
             }
+            wraps = (start > 0 && same(start - 1, split)) || same(end, split);
         }
-        if end - start > 1 {
+        if end - start > 1 || wraps {
             runs.push(start..end);
         }
         start = end;
@@ -111,7 +114,9 @@ pub fn split_frame(
     let setting = c.state.settings.shown_selected_top_app();
     let bare = split_bare(c, members);
     let backed = card_backed(quiet, open, bare);
-    let theme = IconTheme::Default;
+    let theme = c.active.filter(|_| open).map_or(IconTheme::Default, |tab| {
+        crate::sidebar::pinned_grid::icon_theme(c, tab)
+    });
     let selection = (open && !quiet).then(|| {
         let look = top_app_look(selected_tile_look(theme, c.look), setting, c.p);
         if glass {
@@ -277,11 +282,16 @@ mod tests {
     }
 
     #[test]
-    fn a_split_broken_by_a_row_or_another_tile_stays_apart() {
+    fn a_split_that_wraps_a_row_draws_a_card_on_each_row() {
         let a = Some("a");
         let b = Some("b");
-        assert!(split_runs(&[None, a, a], 2).is_empty());
+        assert_eq!(split_runs(&[None, a, a], 2), vec![1..2, 2..3]);
         assert!(split_runs(&[a, None, a], 3).is_empty());
+        assert!(split_runs(&[a, None, a], 2).is_empty());
+        assert_eq!(
+            split_runs(&[None, None, a, a, a, None], 3),
+            vec![2..3, 3..5]
+        );
         assert!(split_runs(&[a, b], 2).is_empty());
         assert_eq!(split_runs(&[a, a, b, b], 2), vec![0..2, 2..4]);
         assert!(split_runs::<&str>(&[None, None], 2).is_empty());

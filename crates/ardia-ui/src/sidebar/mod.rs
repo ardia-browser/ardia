@@ -3,6 +3,7 @@ pub mod app_menu;
 pub mod away_title;
 pub mod clean_up_upsell;
 pub mod clear_divider;
+pub mod compact_split;
 pub mod completed_footer;
 pub mod dock_drag;
 pub mod drag;
@@ -1210,7 +1211,7 @@ fn page(
         snapshot.player_height = player_height.to_bits();
     }
     let has_tiles = pinned_shown() && slots::tiles_shown(c, profile, sections.tiles.is_empty());
-    let cells = folders::cell_count(&sections.tiles);
+    let cells = folders::cell_count(c.state, &sections.tiles);
     let fixed = has_tiles && top_apps_fit(c, cells, page_height - player_height);
     let lift = if has_tiles && fixed {
         0.0
@@ -1687,10 +1688,10 @@ fn anchored_top_apps(c: &Chrome, slots: &[Option<usize>], page_height: f32) -> O
     }
     let fits = |profile: &ProfileId| {
         let cells = if profile == current {
-            folders::cell_count(&c.sections.tiles)
+            folders::cell_count(c.state, &c.sections.tiles)
         } else {
             let sections = model::shared_sections_for(c.state, c.window.id.as_str(), Some(profile));
-            folders::cell_count(&sections.tiles)
+            folders::cell_count(c.state, &sections.tiles)
         };
         let docked = docked_for(&format!("{}:{profile}", c.window.id));
         let player_height = crate::media::sidebar_player::player_height(c, profile, docked);

@@ -357,10 +357,8 @@ fn a_grouped_row_dropped_on_the_tiles_pins_it_out_of_its_group(cx: &mut TestAppC
     assert!(browser.state().group_of(g1.as_str()).is_some());
 }
 
-#[gpui::test]
-fn a_split_row_dropped_on_the_tiles_is_not_pinned_as_tiles(cx: &mut TestAppContext) {
-    let browser = Browser::open(cx);
-    let pinned = docked(&browser, cx, &["https://one.test/"]);
+fn split_row_scene(browser: &Browser, cx: &mut TestAppContext) -> (Vec<TabId>, TabId, TabId) {
+    let pinned = docked(browser, cx, &["https://one.test/"]);
     let a = browser.new_tab(cx, "https://a.test/");
     let b = browser.new_tab(cx, "https://b.test/");
     browser.split_tabs(
@@ -370,16 +368,33 @@ fn a_split_row_dropped_on_the_tiles_is_not_pinned_as_tiles(cx: &mut TestAppConte
     );
     browser.redraw(cx);
     browser.settle_rows(cx);
+    (pinned, a, b)
+}
+
+fn split_row(browser: &Browser, cx: &mut TestAppContext, pane: &TabId) -> Bounds<Pixels> {
+    let split = browser
+        .state()
+        .split_of(pane.as_str())
+        .expect("a split")
+        .id
+        .clone();
+    browser.drawn(
+        cx,
+        Box::leak(format!("split-row:{}", split.as_str()).into_boxed_str()),
+    )
+}
+
+#[gpui::test]
+fn a_split_row_dropped_on_the_tiles_becomes_one_split_top_app(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let (pinned, a, b) = split_row_scene(&browser, cx);
     let split = browser
         .state()
         .split_of(a.as_str())
         .expect("a split")
         .id
         .clone();
-    let row = browser.drawn(
-        cx,
-        Box::leak(format!("split-row:{}", split.as_str()).into_boxed_str()),
-    );
+    let row = split_row(&browser, cx, &a);
     let mut visual = browser.visual(cx);
     let area = grid(&browser, &mut visual);
     let at = point(area.right() - px(3.), area.center().y);
@@ -389,20 +404,58 @@ fn a_split_row_dropped_on_the_tiles_is_not_pinned_as_tiles(cx: &mut TestAppConte
         (s.aim.spot.clone(), s.aim.over_tiles)
     });
     assert!(
-        !matches!(
-            aimed.0,
-            Some(
-                crate::sidebar::drag::DropSpot::Tile(_)
-                    | crate::sidebar::drag::DropSpot::Folder(..)
-            )
-        ) && !aimed.1,
-        "a split row never aims at the tiles: {aimed:?}"
+        matches!(aimed.0, Some(crate::sidebar::drag::DropSpot::Tile(_))) && aimed.1,
+        "a split row aims at the tiles: {aimed:?}"
     );
     release(&mut visual, at);
-    assert!(!pin_of(&browser, &a).is_some_and(|p| p.is_tile()));
-    assert!(!pin_of(&browser, &b).is_some_and(|p| p.is_tile()));
-    assert_eq!(tiles(&browser), pinned);
-    assert!(browser.state().split_of(a.as_str()).is_some());
+    assert_eq!(pin_of(&browser, &a), Some(TabPin::TILE));
+    assert_eq!(pin_of(&browser, &b), Some(TabPin::TILE));
+    assert_eq!(
+        tiles(&browser),
+        vec![pinned[0].clone(), a.clone(), b.clone()]
+    );
+    let kept = browser
+        .state()
+        .split_of(a.as_str())
+        .cloned()
+        .expect("still a split");
+    assert_eq!(kept.id, split);
+    assert_eq!(kept.tab_ids(), vec![a, b]);
+    browser.settle_rows(cx);
+    assert!(
+        browser
+            .bounds(
+                cx,
+                super::support::id_selector("tile-split", split.as_str())
+            )
+            .is_some(),
+        "the two Top Apps draw as one split card"
+    );
+}
+
+#[gpui::test]
+fn a_split_row_released_on_the_first_tile_spot_lands_first_in_one_piece(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let (pinned, a, b) = split_row_scene(&browser, cx);
+    let row = split_row(&browser, cx, &a);
+    let mut visual = browser.visual(cx);
+    let area = grid(&browser, &mut visual);
+    let at = point(area.right() - px(3.), area.center().y);
+    press_and_lift(&mut visual, row.center());
+    hover(&mut visual, at);
+    crate::sidebar::drag::with_drag(browser.window.as_str(), |s| {
+        s.aim.spot = Some(crate::sidebar::drag::DropSpot::Tile(0));
+        s.aim.over_tiles = true;
+    });
+    release(&mut visual, at);
+    assert_eq!(
+        tiles(&browser),
+        vec![a.clone(), b.clone(), pinned[0].clone()]
+    );
+    assert_eq!(
+        browser.state().split_of(b.as_str()).map(|s| s.tab_ids()),
+        Some(vec![a, b])
+    );
 }
 
 #[gpui::test]
@@ -491,44 +544,6 @@ fn the_pressed_row_becomes_active_and_stays_active_as_a_tile(cx: &mut TestAppCon
         active,
         "the dragged active tab stays active as a tile"
     );
-}
-
-#[gpui::test]
-fn a_split_row_released_on_a_tile_spot_still_pins_nothing(cx: &mut TestAppContext) {
-    let browser = Browser::open(cx);
-    let pinned = docked(&browser, cx, &["https://one.test/"]);
-    let a = browser.new_tab(cx, "https://a.test/");
-    let b = browser.new_tab(cx, "https://b.test/");
-    browser.split_tabs(
-        cx,
-        vec![a.clone(), b.clone()],
-        ardia_state::model::Orientation::Horizontal,
-    );
-    browser.redraw(cx);
-    browser.settle_rows(cx);
-    let split = browser
-        .state()
-        .split_of(a.as_str())
-        .expect("a split")
-        .id
-        .clone();
-    let row = browser.drawn(
-        cx,
-        Box::leak(format!("split-row:{}", split.as_str()).into_boxed_str()),
-    );
-    let mut visual = browser.visual(cx);
-    let area = grid(&browser, &mut visual);
-    let at = point(area.right() - px(3.), area.center().y);
-    press_and_lift(&mut visual, row.center());
-    hover(&mut visual, at);
-    crate::sidebar::drag::with_drag(browser.window.as_str(), |s| {
-        s.aim.spot = Some(crate::sidebar::drag::DropSpot::Tile(1));
-        s.aim.over_tiles = true;
-    });
-    release(&mut visual, at);
-    assert!(!pin_of(&browser, &a).is_some_and(|p| p.is_tile()));
-    assert!(!pin_of(&browser, &b).is_some_and(|p| p.is_tile()));
-    assert_eq!(tiles(&browser), pinned);
 }
 
 fn pinned_rows_scene(browser: &Browser, cx: &mut TestAppContext) -> (Vec<TabId>, TabId) {

@@ -208,6 +208,10 @@ pub fn ghost_face(
         Some(GhostArt::Panes(panes)) if !tile => Some(panes.clone()),
         _ => None,
     };
+    let split_icons = match &ghost.art {
+        Some(GhostArt::Panes(panes)) if tile => Some(panes.clone()),
+        _ => None,
+    };
     let labelled = !tile && panes.is_none();
     div()
         .debug_selector(move || {
@@ -272,7 +276,20 @@ pub fn ghost_face(
                         DRAG_GHOST_BORDER,
                     ))
                 })
-                .when(tile || labelled, |d| d.child(ghost_icon(ghost, tile, h)))
+                .when((tile && split_icons.is_none()) || labelled, |d| {
+                    d.child(ghost_icon(ghost, tile, h))
+                })
+                .when_some(split_icons, |d, panes| {
+                    d.debug_selector(|| "drag-ghost-split-tile".into())
+                        .gap(px(row_look::SPACE_M))
+                        .children(panes.panes.iter().map(|pane| {
+                            crate::primitives::favicon::render_favicon(
+                                &pane.favicon,
+                                panes.icon,
+                                &ghost.p,
+                            )
+                        }))
+                })
                 .when(labelled, |d| {
                     d.child(
                         fade_label(ghost.title.clone(), ink, ghost.title_size)

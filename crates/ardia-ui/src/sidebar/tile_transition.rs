@@ -438,6 +438,7 @@ pub fn cell_key(cell: &TileCell) -> String {
     match cell {
         TileCell::Tab(tab) => tab.id.as_str().to_owned(),
         TileCell::Folder { folder, .. } => format!("folder:{}", folder.id),
+        TileCell::Split { split, .. } => format!("split:{}", split.id.as_str()),
     }
 }
 
@@ -470,7 +471,7 @@ pub fn grid_step(
         let cell = (*cell)?;
         let tab = match cell {
             TileCell::Tab(tab) => c.is_active(&tab.id).then(|| tab.clone()),
-            TileCell::Folder { members, .. } => {
+            TileCell::Folder { members, .. } | TileCell::Split { members, .. } => {
                 crate::sidebar::folders::shown_folder_tab(c, members)
             }
         }?;

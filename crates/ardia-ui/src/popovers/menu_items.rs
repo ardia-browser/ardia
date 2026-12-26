@@ -1,3 +1,4 @@
+mod compact_split;
 mod profiles;
 
 use std::sync::Arc;
@@ -315,6 +316,8 @@ pub const TAB_SYMBOLS: &[(&str, &str)] = &[
     ("copyMd", "link"),
     ("duplicate", "plus.square.on.square"),
     ("unsplit", "rectangle.split.2x1.slash"),
+    ("compactSplit", "rectangle.stack"),
+    ("expandSplit", "arrow.up.left.and.arrow.down.right"),
     ("split", "rectangle.split.2x1"),
     ("backToPin", "arrow.uturn.backward"),
     ("unpinMember", "pin.slash"),
@@ -551,15 +554,18 @@ fn pin_items(state: &BrowserState, tab: &Tab, f: &Facts) -> Vec<MenuEntry> {
 }
 
 fn split_items(state: &BrowserState, tab: &Tab, f: &Facts) -> Vec<MenuEntry> {
-    if f.split.is_some() {
-        return vec![
+    if let Some(split) = f.split.as_ref().and_then(|id| state.splits.get(id)) {
+        let mut items = Vec::new();
+        items.extend(compact_split::entry(state, split).filter(|_| f.tile));
+        items.push(
             MenuItem::new("unsplit", "Remove from Split View")
                 .icon(Icon::Split)
                 .msg(store(Action::RemoveFromSplit {
                     tab: tab.id.clone(),
                 }))
                 .entry(),
-        ];
+        );
+        return items;
     }
     if f.tile {
         return Vec::new();

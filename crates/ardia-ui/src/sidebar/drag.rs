@@ -98,6 +98,7 @@ mod edge_glow;
 mod ghost_face;
 mod pane_order;
 mod row_spots;
+mod split_tiles;
 #[cfg(test)]
 mod table_reuse_tests;
 mod window_tables;
@@ -107,12 +108,9 @@ use drop_hooks::{drop_event, in_a_group};
 pub use edge_glow::{EDGE_GLOW_FADE, EDGE_GLOW_FILL, edge_fade, edge_glow};
 pub use ghost_face::{GhostArt, GhostFace, GhostRest, ghost_face, ghost_faces, ghost_fill};
 use row_spots::visible_group;
+pub use split_tiles::{begin_leaving_split, begin_tiles, drags_split};
 
 pub type FoldedHeads = Rc<HashMap<TabId, FoldedHead>>;
-
-pub fn drags_split(s: &ActiveDrag) -> bool {
-    split_row_id(&s.tab).is_some()
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SplitRow {
@@ -486,6 +484,7 @@ pub struct ActiveDrag {
     seam_row: Option<TabId>,
     pub tile_target: Option<f32>,
     pin_gap: Option<drag_motion::Slide>,
+    pub leaves_split: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -1053,6 +1052,7 @@ impl ActiveDrag {
             seam_row: None,
             tile_target: None,
             pin_gap: None,
+            leaves_split: false,
         }
     }
 }
@@ -1502,19 +1502,14 @@ pub fn retarget(window: &str, win: &mut Window, cx: &mut App) -> bool {
             && !into
             && crate::sidebar::pinned_shown()
             && s.kind != DragKind::Group
-            && !drags_split(s)
             && s.over_grid(pointer, s.aim.over_tiles);
-        let split_over_tiles = !away
-            && crate::sidebar::pinned_shown()
-            && drags_split(s)
-            && s.over_grid(pointer, false);
         let collapse =
             (s.kind == DragKind::Row && s.aim.source.is_some()) || s.kind == DragKind::Group;
         let mut armed: Option<(TabId, SplitHalf)> = None;
         if into {
             s.aim.rest = None;
             s.aim.spot = None;
-        } else if away || split_over_tiles {
+        } else if away {
             s.aim.rest = None;
             s.aim.spot = None;
             s.aim.gap = None;
@@ -2643,7 +2638,7 @@ impl DropContext {
             Rc::new(pins),
             Rc::new(groups),
             Rc::new(
-                crate::sidebar::folders::tile_cells(&sections.tiles)
+                crate::sidebar::folders::tile_cells(state, &sections.tiles)
                     .iter()
                     .filter_map(|cell| crate::sidebar::pinned_grid::cell_head(cell).cloned())
                     .collect(),
@@ -2773,6 +2768,7 @@ impl DropContext {
             return self.pane_messages(tab, pane, state);
         }
         let mut out = self.placed_messages(tab, state);
+        self.keep_splits_whole(tab, state, &mut out);
         if !matches!(out.as_slice(), [Msg::Store(Action::DropPinnedRows { .. })])
             && let Some(block) = self.split_block(tab, state)
         {
@@ -3020,7 +3016,9 @@ impl DropContext {
         }
         let after = matches!(spot, DropSpot::AfterRow(_));
         match spot {
-            DropSpot::Tile(_) | DropSpot::Folder(..) if split_row_id(tab).is_some() => Vec::new(),
+            DropSpot::Tile(index) | DropSpot::Folder(_, index) if split_row_id(tab).is_some() => {
+                self.split_onto_tiles(moving, index)
+            }
             DropSpot::Folder(head, _) => vec![Msg::Store(Action::AddToTileFolder {
                 tabs: moving,
                 onto: head,
@@ -3807,7 +3805,7 @@ impl GridTarget {
         let total = self.cells + 1;
         let fit = fitted_grid(total, self.inner, self.balanced, self.scale);
         let Some((bounds, was_over, over)) = with_drag(&self.window, |s| {
-            let aimable = s.grip.lift.is_lifted() && s.kind != DragKind::Group && !drags_split(s);
+            let aimable = s.grip.lift.is_lifted() && s.kind != DragKind::Group;
             s.tiles_now().filter(|_| aimable).map(|bounds| {
                 (
                     bounds,

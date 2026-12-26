@@ -161,3 +161,266 @@ fn a_sleeping_split_with_no_closed_tiles_draws_no_divider(cx: &mut TestAppContex
         "the gap keeps its place"
     );
 }
+
+fn compact(
+    browser: &Browser,
+    cx: &mut TestAppContext,
+    pane: &TabId,
+    compact: bool,
+) -> &'static str {
+    let split = browser
+        .state()
+        .split_of(pane.as_str())
+        .expect("a split")
+        .id
+        .clone();
+    browser.act(
+        cx,
+        Action::SetSplitCompact {
+            split: split.clone(),
+            compact,
+        },
+    );
+    browser.settle_rows(cx);
+    browser.settle_tiles(cx);
+    selector("compact-split", split.as_str())
+}
+
+#[gpui::test]
+fn a_compacted_split_is_one_tile_showing_every_pane_logo(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let tiles = top_apps(
+        &browser,
+        cx,
+        &[
+            "https://mail.test/",
+            "https://chat-a.test/",
+            "https://chat-b.test/",
+            "https://chat-c.test/",
+        ],
+    );
+    split(&browser, cx, &[&tiles[1], &tiles[2], &tiles[3]]);
+    let card = compact(&browser, cx, &tiles[1], true);
+    let mail = browser.drawn(cx, selector("tile", tiles[0].as_str()));
+    let face = browser.drawn(cx, card);
+    assert_eq!(face.size, mail.size, "the compact split is one tile's size");
+    let mut logos = Vec::new();
+    for pane in &tiles[1..] {
+        assert_eq!(
+            browser.bounds(cx, selector("tile", pane.as_str())),
+            None,
+            "{} folds into the compact tile",
+            pane.as_str()
+        );
+        let logo = browser.drawn(cx, selector("compact-split-icon", pane.as_str()));
+        assert!(
+            face.contains(&logo.origin) && face.contains(&logo.bottom_right()),
+            "{}'s logo sits inside the tile",
+            pane.as_str()
+        );
+        logos.push(logo);
+    }
+    let (first, second, third) = (logos[0], logos[1], logos[2]);
+    assert_eq!(
+        first.top(),
+        second.top(),
+        "the first two panes share the top row"
+    );
+    assert!(first.right() <= second.left(), "in pane order");
+    assert!(
+        third.top() >= first.bottom(),
+        "the third sits on the row below"
+    );
+    let middle = |b: gpui::Bounds<gpui::Pixels>| b.left() + b.size.width / 2.0;
+    let above = (middle(first) + middle(second)) / 2.0;
+    assert!(
+        (middle(third) - above).abs() < px(1.0),
+        "and centred under the two above it"
+    );
+    assert!(browser.bounds(cx, "tile-split-divider").is_none());
+
+    browser.act(
+        cx,
+        Action::SetSplitCompact {
+            split: browser
+                .state()
+                .split_of(tiles[1].as_str())
+                .unwrap()
+                .id
+                .clone(),
+            compact: false,
+        },
+    );
+    browser.settle_rows(cx);
+    browser.settle_tiles(cx);
+    assert_eq!(
+        browser.bounds(cx, card),
+        None,
+        "expanding brings the tiles back"
+    );
+    for pane in &tiles[1..] {
+        assert!(
+            browser
+                .bounds(cx, selector("tile", pane.as_str()))
+                .is_some()
+        );
+    }
+}
+
+#[gpui::test]
+fn pressing_a_compact_split_shows_it_and_lights_it(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let tiles = top_apps(
+        &browser,
+        cx,
+        &[
+            "https://mail.test/",
+            "https://chat-a.test/",
+            "https://chat-b.test/",
+        ],
+    );
+    split(&browser, cx, &[&tiles[1], &tiles[2]]);
+    let card = compact(&browser, cx, &tiles[1], true);
+    focus(&browser, cx, &tiles[0]);
+    browser.click(cx, card);
+    browser.settle_rows(cx);
+    assert!(
+        tiles[1..].contains(&browser.active()),
+        "the press shows the split"
+    );
+}
+
+#[gpui::test]
+fn a_split_with_a_pane_outside_top_apps_does_not_compact(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let tiles = top_apps(&browser, cx, &["https://chat-a.test/"]);
+    let loose = browser.new_tab(cx, "https://notes.test/");
+    browser.settle_rows(cx);
+    browser.split_tabs(cx, vec![tiles[0].clone(), loose], Orientation::Horizontal);
+    browser.settle_rows(cx);
+    let card = compact(&browser, cx, &tiles[0], true);
+    assert_eq!(browser.bounds(cx, card), None);
+}
+
+#[gpui::test]
+fn dragging_a_compact_split_into_the_list_takes_every_pane_along(cx: &mut TestAppContext) {
+    use super::support::{creep, pin_of, release, tab_row};
+    use gpui::{Modifiers, MouseButton, point};
+
+    let browser = Browser::open(cx);
+    let tiles = top_apps(
+        &browser,
+        cx,
+        &[
+            "https://chat-a.test/",
+            "https://chat-b.test/",
+            "https://chat-c.test/",
+        ],
+    );
+    let loose = browser.new_tab(cx, "https://notes.test/");
+    browser.settle_rows(cx);
+    split(&browser, cx, &[&tiles[0], &tiles[1], &tiles[2]]);
+    let card = compact(&browser, cx, &tiles[0], true);
+    let from = browser.drawn(cx, card).center();
+    let to = tab_row(&browser, cx, &loose).center();
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    let lift = from + point(px(0.), px(12.));
+    visual.simulate_mouse_move(lift, MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+    creep(&mut visual, lift, to);
+    for _ in 0..3 {
+        visual.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+        visual.run_until_parked();
+    }
+    assert_eq!(
+        browser.bounds(cx, card).map(|_| ()),
+        None,
+        "the compact tile lifts out of Top Apps while dragged"
+    );
+    release(&mut visual, to);
+    browser.settle_rows(cx);
+    for pane in &tiles {
+        assert_eq!(
+            pin_of(&browser, pane),
+            None,
+            "{} leaves Top Apps with the rest of its split",
+            pane.as_str()
+        );
+    }
+    let state = browser.state();
+    let split = state
+        .split_of(tiles[0].as_str())
+        .expect("the split survives");
+    assert_eq!(split.pane_count(), 3);
+    let order = super::support::order(&browser);
+    let at = |tab: &TabId| {
+        order
+            .iter()
+            .position(|id| id == tab)
+            .expect("in the window")
+    };
+    let (first, beside) = (at(&tiles[0]), at(&loose));
+    assert_eq!(
+        (at(&tiles[1]), at(&tiles[2])),
+        (first + 1, first + 2),
+        "the panes land side by side"
+    );
+    assert!(
+        first + 3 <= beside,
+        "the panes land together at the drop, above the row under the pointer: {order:?}"
+    );
+}
+
+#[gpui::test]
+fn dragging_one_pane_of_a_split_top_app_into_the_list_takes_it_out_of_the_split(
+    cx: &mut TestAppContext,
+) {
+    use super::support::{creep, pin_of, release, tab_row};
+    use gpui::{Modifiers, MouseButton, point};
+
+    let browser = Browser::open(cx);
+    let tiles = top_apps(
+        &browser,
+        cx,
+        &[
+            "https://chat-a.test/",
+            "https://chat-b.test/",
+            "https://chat-c.test/",
+        ],
+    );
+    let loose = browser.new_tab(cx, "https://notes.test/");
+    browser.settle_rows(cx);
+    split(&browser, cx, &[&tiles[0], &tiles[1], &tiles[2]]);
+    let from = browser
+        .drawn(cx, selector("tile", tiles[2].as_str()))
+        .center();
+    let to = tab_row(&browser, cx, &loose).center();
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    let lift = from + point(px(0.), px(12.));
+    visual.simulate_mouse_move(lift, MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+    creep(&mut visual, lift, to);
+    for _ in 0..3 {
+        visual.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+        visual.run_until_parked();
+    }
+    release(&mut visual, to);
+    browser.settle_rows(cx);
+    let state = browser.state();
+    assert_eq!(
+        pin_of(&browser, &tiles[2]),
+        None,
+        "the pane leaves Top Apps"
+    );
+    assert!(
+        state.split_of(tiles[2].as_str()).is_none(),
+        "the pane dragged out leaves its split"
+    );
+    let rest = state
+        .split_of(tiles[0].as_str())
+        .expect("the rest stay split");
+    assert_eq!(rest.pane_count(), 2);
+    assert!(pin_of(&browser, &tiles[0]).is_some());
+}

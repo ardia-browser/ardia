@@ -1,8 +1,8 @@
 use crate::common::{World, check_invariants};
 use ardia_state::TabId;
 use ardia_state::WindowId;
-use ardia_state::actions::{Action, PageUpdate};
-use ardia_state::model::TabPin;
+use ardia_state::actions::{Action, PageUpdate, ProfileLane};
+use ardia_state::model::{Orientation, TabPin};
 use ardia_state::splits::SplitSide;
 
 fn top_app(w: &mut World, window: &WindowId, url: &str) -> TabId {
@@ -374,4 +374,65 @@ fn an_unloaded_top_app_splits_a_copy_where_waking_it_would_land() {
         assert_eq!(w.state.tabs[&mail].url, wakes_at);
         check_invariants(&w.state);
     }
+}
+
+fn tiles_in(w: &World, window: &WindowId) -> Vec<TabId> {
+    w.order(window)
+        .into_iter()
+        .filter(|tab| is_tile(w, tab))
+        .collect()
+}
+
+fn split_of_two(w: &mut World, window: &WindowId) -> (TabId, TabId) {
+    let a = w.open_tab(window, "https://chat-a.test/");
+    let b = w.open_tab(window, "https://chat-b.test/");
+    w.act(Action::SplitTabs {
+        tabs: vec![a.clone(), b.clone()],
+        orientation: Orientation::Horizontal,
+    });
+    (a, b)
+}
+
+#[test]
+fn a_split_dropped_on_the_top_apps_becomes_split_top_apps_side_by_side() {
+    let mut w = World::new();
+    let win = w.open();
+    let mail = top_app(&mut w, &win, "https://mail.test/");
+    let (a, b) = split_of_two(&mut w, &win);
+    let split = w.state.split_of(a.as_str()).expect("a split").id.clone();
+    let profile = w.state.tabs[&a].profile_id.clone();
+    w.act(Action::DropTabsInProfile {
+        tabs: vec![a.clone(), b.clone()],
+        profile,
+        before: None,
+        lane: ProfileLane::Tile,
+    });
+    assert!(is_tile(&w, &a) && is_tile(&w, &b));
+    assert_eq!(tiles_in(&w, &win), vec![mail, a.clone(), b.clone()]);
+    let kept = w.state.split_of(a.as_str()).expect("still a split");
+    assert_eq!(kept.id, split);
+    assert_eq!(kept.tab_ids(), vec![a, b]);
+    check_invariants(&w.state);
+}
+
+#[test]
+fn a_split_dropped_before_a_top_app_lands_there_in_one_piece() {
+    let mut w = World::new();
+    let win = w.open();
+    let mail = top_app(&mut w, &win, "https://mail.test/");
+    let docs = top_app(&mut w, &win, "https://docs.test/");
+    let (a, b) = split_of_two(&mut w, &win);
+    let profile = w.state.tabs[&a].profile_id.clone();
+    w.act(Action::DropTabsInProfile {
+        tabs: vec![a.clone(), b.clone()],
+        profile,
+        before: Some(docs.clone()),
+        lane: ProfileLane::Tile,
+    });
+    assert_eq!(tiles_in(&w, &win), vec![mail, a.clone(), b.clone(), docs]);
+    assert_eq!(
+        w.state.split_of(b.as_str()).map(|s| s.tab_ids()),
+        Some(vec![a, b])
+    );
+    check_invariants(&w.state);
 }

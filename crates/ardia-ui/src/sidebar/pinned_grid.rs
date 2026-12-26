@@ -37,6 +37,7 @@ use crate::primitives::icons::{Icon, icon};
 use crate::primitives::theme_bridge::hsla;
 use crate::primitives::tokens::opacity;
 use crate::primitives::unread::tile_unread;
+use crate::sidebar::compact_split;
 use crate::sidebar::drag::{self, DragKind, DropContext, Ghost, GridPlace, GridTarget};
 use crate::sidebar::drag_motion;
 use crate::sidebar::folders::{self, TileCell};
@@ -721,6 +722,7 @@ fn tile(
     let source = c.drag_source();
     let dragged = Arc::clone(tab);
     let folder_drag = folder.map(|(folder, members)| (folder.clone(), std::rc::Rc::clone(members)));
+    let in_split = c.state.split_of(tab.id.as_str()).is_some();
     let menu_emit = c.emit.clone();
     let menu_id = tab.id.clone();
     let menu_key = c.window.id.as_str().to_owned();
@@ -868,6 +870,8 @@ fn tile(
             drag::begin(&key, &id, DragKind::Tile, &begin_drops, grab, &ghost);
             if let Some((folder, members)) = folder {
                 drag::begin_folder(&key, folder, members);
+            } else if in_split {
+                drag::begin_leaving_split(&key);
             }
             hover_card::dismiss(&key, window, cx);
             window.refresh();
@@ -958,7 +962,7 @@ fn slot_tab<'a>(slot: &GridSlot<'a>) -> Option<&'a Arc<Tab>> {
     match slot {
         GridSlot::Cell(cell) => match *cell {
             TileCell::Tab(tab) => Some(tab),
-            TileCell::Folder { .. } => None,
+            TileCell::Folder { .. } | TileCell::Split { .. } => None,
         },
         GridSlot::Gap => None,
     }
@@ -1181,13 +1185,18 @@ fn cell_element(
                 .into_any_element(),
             None => folder_tile(c, glass_group, folder, members, width),
         },
+        TileCell::Split { split, members } => {
+            compact_split::compact_split_tile(c, glass_group, split, members, width)
+        }
     }
 }
 
 pub fn cell_head(cell: &TileCell) -> Option<&TabId> {
     match cell {
         TileCell::Tab(tab) => Some(&tab.id),
-        TileCell::Folder { members, .. } => members.first().map(|t| &t.id),
+        TileCell::Folder { members, .. } | TileCell::Split { members, .. } => {
+            members.first().map(|t| &t.id)
+        }
     }
 }
 
@@ -1251,26 +1260,10 @@ pub fn pinned_grid(
             s.aim.spot.is_some() || s.aim.into.is_some(),
         )
     });
-    let dragged_tile = tile.as_ref();
-    let all = folders::tile_cells(tiles);
-    let home = dragged_tile.and_then(|id| {
-        all.iter()
-            .position(|cell| matches!(cell, TileCell::Tab(tab) if &tab.id == id))
-    });
-    let home = home.or_else(|| {
-        dragged_folder.as_ref().and_then(|id| {
-            all.iter().position(
-                |cell| matches!(cell, TileCell::Folder { folder, .. } if &folder.id == id),
-            )
-        })
-    });
-    let cells: Vec<&TileCell> = all
-        .iter()
-        .filter(|cell| !matches!(cell, TileCell::Tab(tab) if Some(&tab.id) == dragged_tile))
-        .filter(|cell| {
-            !matches!(cell, TileCell::Folder { folder, .. } if Some(&folder.id) == dragged_folder.as_ref())
-        })
-        .collect();
+    let all = folders::tile_cells(c.state, tiles);
+    let dragged = |cell: &TileCell| cell.is_dragged(tile.as_ref(), dragged_folder.as_deref());
+    let home = all.iter().position(dragged);
+    let cells: Vec<&TileCell> = all.iter().filter(|cell| !dragged(cell)).collect();
     let scale = DeviceScale::of(c);
     let rows_of = |n: usize| n.div_ceil(fitted_grid(n, inner_width, balanced, scale).columns);
     let resting_gap = home
@@ -1380,8 +1373,9 @@ pub fn pinned_grid(
                     || ring.is_some()
                     || crate::sidebar::tab_badge_motion::tab_in_motion(window, &tab.id),
             ),
-            TileCell::Folder { folder, members } => {
-                let open_bit = u64::from(folders::folder_open(&c.window.id, &folder.id));
+            TileCell::Folder { members, .. } | TileCell::Split { members, .. } => {
+                let open_bit = u64::from(matches!(cell, TileCell::Folder { folder, .. }
+                    if folders::folder_open(&c.window.id, &folder.id)));
                 let status_bits = members.iter().enumerate().fold(0u64, |acc, (i, t)| {
                     acc ^ tab_status(t).rotate_left((i * 5) as u32)
                 });
@@ -1404,6 +1398,7 @@ pub fn pinned_grid(
         let tile_key = match cell {
             TileCell::Tab(t) => row_key("tile", t.id.as_str()),
             TileCell::Folder { folder, .. } => row_key("tile:folder", &folder.id),
+            TileCell::Split { split, .. } => row_key("tile:split", split.id.as_str()),
         };
         let slot = reflow::Place::slot(at, fit);
         let shown = seat.map_or_else(|| reflow.place(&tile_key, slot), |_| slot);
@@ -1558,7 +1553,7 @@ mod tests {
             make("c", Some(folder)),
             make("d", None),
         ];
-        let heads: Vec<String> = folders::tile_cells(&tiles)
+        let heads: Vec<String> = folders::tile_cells(&ardia_state::BrowserState::default(), &tiles)
             .iter()
             .filter_map(cell_head)
             .map(|id| id.to_string())

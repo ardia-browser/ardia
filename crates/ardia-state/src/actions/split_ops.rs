@@ -1,3 +1,5 @@
+mod compact;
+
 use super::*;
 
 impl Tx<'_> {

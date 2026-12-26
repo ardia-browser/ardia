@@ -11,7 +11,7 @@ use crate::ids::{
     BookmarkId, ContainerId, EntryId, GroupId, IdGen, ProfileId, SplitId, TabId, WindowId,
 };
 use crate::model::{Frame, Millis, Orientation, PageEngine, PageKind, TabLayout, TabPage, TabPin};
-use crate::omnibox::url::resolve_input;
+use crate::omnibox::url::{resolve_input, same_page};
 use crate::profiles::{ColorChoice, Profile};
 use crate::settings::{AfterClosingTab, NewTabPosition, OnLaunch, SettingsPatch};
 use crate::shortcuts::{Shortcut, reset_override, set_override};
@@ -66,7 +66,6 @@ mod top_app_mirror;
 mod window_ops;
 mod window_placement;
 
-use crate::omnibox::url::same_page;
 pub use action::{Action, GroupPatch, GroupPlace, NewTab, PageUpdate, ProfileLane, ProfilePatch};
 use changes::push_unique;
 pub(crate) use changes::settle_cast_popovers;
@@ -813,6 +812,7 @@ impl<'a> Tx<'a> {
             Action::ResizeSplit { split, sizes } => self.resize_split(split, sizes),
             Action::RestackSplit { split, stack_sizes } => self.restack_split(split, stack_sizes),
             Action::FlipSplit { split } => self.flip_split(split),
+            Action::SetSplitCompact { split, compact } => self.set_split_compact(split, compact),
             Action::ReverseSplit { split } => self.reverse_split(split),
             Action::FocusPane { window, delta } => self.focus_pane(&window, delta),
             Action::MovePane { tab, direction } => self.move_pane(&tab, direction),

@@ -1,10 +1,11 @@
+mod slot_rows;
+
 use crate::ids::{SplitId, TabId, WindowId};
 use crate::json::{self, Fields};
 use crate::macros::string_enum;
 use crate::model::Orientation;
 use crate::split_origins::{PaneOrigins, deserialize_origins, pruned_origins};
-use serde::de::Error as _;
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
@@ -144,18 +145,6 @@ pub fn slots_from_disk(value: Option<&Value>) -> Option<Vec<SplitSlot>> {
     slots.filter(|s| !s.is_empty())
 }
 
-fn deserialize_slots<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Vec<SplitSlot>, D::Error> {
-    let value = Value::deserialize(deserializer)?;
-    slots_from_disk(Some(&value))
-        .ok_or_else(|| D::Error::custom("split slots are panes or two-pane stacks"))
-}
-
-fn serialize_slots<S: Serializer>(slots: &[SplitSlot], serializer: S) -> Result<S::Ok, S::Error> {
-    Value::Array(slots.iter().map(SplitSlot::to_value).collect()).serialize(serializer)
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PaneBox {
     pub x: f64,
@@ -170,10 +159,7 @@ pub struct SplitView {
     pub id: SplitId,
     pub window_id: WindowId,
     pub orientation: Orientation,
-    #[serde(
-        deserialize_with = "deserialize_slots",
-        serialize_with = "serialize_slots"
-    )]
+    #[serde(with = "slot_rows")]
     pub slots: Vec<SplitSlot>,
     #[serde(
         default,
@@ -181,6 +167,8 @@ pub struct SplitView {
         deserialize_with = "deserialize_origins"
     )]
     pub origins: PaneOrigins,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub compact: bool,
     #[serde(flatten)]
     pub extra: Fields,
 }
@@ -252,6 +240,7 @@ impl SplitView {
             orientation,
             slots,
             origins: PaneOrigins::new(),
+            compact: false,
             extra: Fields::new(),
         }
     }

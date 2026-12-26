@@ -1,4 +1,5 @@
 mod command_bar;
+mod compact_splits;
 mod containers;
 mod copy_url;
 mod design_review;
@@ -24,6 +25,7 @@ mod tab_hover;
 mod tab_motion;
 mod tab_status;
 mod theme_ink;
+mod top_app_splits;
 mod top_apps;
 
 use fixtures::*;
@@ -466,6 +468,30 @@ pub fn main() {
             splits::shoot_the_tab_switcher_over_a_split,
         ),
         ("split-top-apps", splits::shoot_split_top_apps),
+        (
+            "split-top-app-halo",
+            top_app_splits::shoot_split_top_app_halo,
+        ),
+        (
+            "split-top-app-drag-out",
+            top_app_splits::film_a_split_top_app_dragged_out,
+        ),
+        (
+            "split-row-to-top-apps",
+            top_app_splits::film_a_split_row_dragged_onto_top_apps,
+        ),
+        (
+            "split-top-app-compact-menu",
+            top_app_splits::film_a_split_top_app_compacted_from_its_menu,
+        ),
+        (
+            "compact-split",
+            compact_splits::shoot_compact_split_top_apps,
+        ),
+        (
+            "compact-split-drag-out",
+            compact_splits::film_a_compact_split_dragged_out,
+        ),
         (
             "pinned-folder-open",
             drag_and_drop::film_a_pinned_folder_opening,

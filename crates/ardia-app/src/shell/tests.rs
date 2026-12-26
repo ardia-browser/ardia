@@ -860,13 +860,18 @@ fn closing_a_window_makes_ardia_look_again_whether_it_is_in_front(cx: &mut gpui:
         woken.fetch_add(1, Ordering::SeqCst);
     });
     cx.update(|cx| super::watch_closed_windows(app.clone(), cx));
+    let stays_open: gpui::AnyWindowHandle = cx.add_window(|_, _| Blank).into();
     let window: gpui::AnyWindowHandle = cx.add_window(|_, _| Blank).into();
+    window
+        .update(cx, |_, window, _| window.activate_window())
+        .unwrap();
     cx.run_until_parked();
-    assert!(cx.update(|cx| cx.active_window()).is_some());
+    assert_eq!(cx.update(|cx| cx.active_window()), Some(window));
     let before = wakes.load(Ordering::SeqCst);
     window
         .update(cx, |_, window, _| window.remove_window())
         .unwrap();
+    assert_eq!(cx.windows(), [stays_open]);
     assert!(
         wakes.load(Ordering::SeqCst) > before,
         "nothing else tells Ardia that another app is in front now (#17243)"

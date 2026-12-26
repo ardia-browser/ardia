@@ -86,8 +86,9 @@ export function ownedCandidate(listeners, before, commandOf, binary) {
   const candidates = listeners.length === 1 ? listeners : listeners.filter((_, i) => commandIsBinary(commands[i], binary));
   if (candidates.length !== 1) throw new Error(`port has ${listeners.length} listeners: ${listeners.join(", ")}`);
   const [pid] = candidates;
-  const command = commandOf(pid) ?? "";
   if (before.has(pid)) throw new Error(`port listener ${pid} predates the launch`);
+  const command = commandOf(pid);
+  if (command == null) return null;
   if (!commandIsBinary(command, binary)) throw new Error(`port listener ${pid} is not ${binary}: ${command}`);
   return pid;
 }

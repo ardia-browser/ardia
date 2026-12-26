@@ -33,10 +33,10 @@ const BLACKSMITH_ALLOWED = {
   },
   "android-release.yml": { release: "blacksmith-16vcpu-ubuntu-2404" },
   "engine-ci.yml": {
-    "pr-tree": "blacksmith-32vcpu-ubuntu-2404",
+    "pr-tree": "blacksmith-16vcpu-ubuntu-2404",
     "pr-mac": "blacksmith-12vcpu-macos-27",
     keepalive: "blacksmith-2vcpu-ubuntu-2404",
-    "main-tree": "blacksmith-32vcpu-ubuntu-2404",
+    "main-tree": "blacksmith-16vcpu-ubuntu-2404",
     "main-mac": "blacksmith-12vcpu-macos-27",
   },
   "engine-pgo.yml": { build: ["blacksmith-32vcpu-ubuntu-2404", "blacksmith-12vcpu-macos-27"] },

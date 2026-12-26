@@ -208,8 +208,13 @@
       press.choice = { m, source };
       return true;
     };
+    const sourceOf = (m) => m.srcObject || m.currentSrc;
+    const loaded = (m) => {
+      const grant = grants.get(m);
+      if (grant) grant.source = sourceOf(m);
+    };
     const play = (m) => {
-      const source = m.srcObject || m.currentSrc;
+      const source = sourceOf(m);
       const grant = grants.get(m);
       const kept = grant && source && grant.source === source && (grant.chosen || grant.visit === visit) ? grant : null;
       if (!asked && !kept) return m.pause();
@@ -233,16 +238,28 @@
       document.addEventListener("ardia:address-pushed", () => moved(false), true);
       addEventListener("popstate", () => moved(false));
     }
-    return {
-      ask: () => ask(false),
-      heard: (e) => {
-        if (!e.isTrusted) return;
-        look();
-        if (e.type === "play") return play(e.target);
-        if (e.type === "pause" || e.type === "ended" || e.type === "emptied") started.delete(e.target);
-        if (e.type === "ended" || e.type === "emptied") grants.delete(e.target);
-      },
+    const heard = (e) => {
+      if (!e.isTrusted) return;
+      look();
+      if (e.type === "play") return play(e.target);
+      if (e.type === "loadedmetadata") return loaded(e.target);
+      if (e.type === "pause" || e.type === "ended" || e.type === "emptied") started.delete(e.target);
+      if (e.type === "ended" || e.type === "emptied") grants.delete(e.target);
     };
+    const heardInShadow = (e) => {
+      if (e.target instanceof HTMLMediaElement) heard(e);
+    };
+    let shadowProbe = null;
+    document.addEventListener("ardia:shadow-probe", (e) => (shadowProbe = e.relatedTarget), true);
+    document.addEventListener(
+      "ardia:shadow-root",
+      () => {
+        const root = shadowProbe?.getRootNode?.();
+        if (root) for (const type of ["play", "loadedmetadata", "pause", "ended", "emptied"]) root.addEventListener(type, heardInShadow, true);
+      },
+      true,
+    );
+    return { ask: () => ask(false), heard };
   };
   let askedPlay = null;
   const listen = (m) => {

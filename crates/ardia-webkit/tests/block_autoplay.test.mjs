@@ -10,12 +10,14 @@ const rule = world.slice(from, world.indexOf("  const listen = (m) => {", from))
 const switchOn = world.slice(world.indexOf("    blockAutoplay() {"), world.indexOf("    mute(on) {"));
 const pushed = /PUSHED_ADDRESSES: &str = r#"([\s\S]*?)"#;/.exec(rust)[1];
 assert.ok(rule.includes("askedPlayback") && switchOn.includes("askedPlayback("));
-const NAMES = ["window", "location", "document", "history", "History", "EventTarget", "Event", "HTMLAnchorElement", "addEventListener", "Date"];
+const shadowRoots = /SHADOW_ROOTS: &str = r#"([\s\S]*?)"#;/.exec(rust)[1];
+const NAMES = ["Node", "Element", "MouseEvent", "HTMLMediaElement", "window", "location", "document", "history", "History", "EventTarget", "Event", "HTMLAnchorElement", "addEventListener", "Date"];
 const inPage = (code) => {
   const run = new Function(...NAMES, code);
   return (box) => run(...NAMES.map((name) => box[name]));
 };
 const tellPushes = inPage(pushed);
+const tellShadowRoots = inPage(shadowRoots);
 const theRule = inPage(` const isTop = true; const playing = (m) => !m.paused;\n${rule}\nreturn { on: { ${switchOn} }, askedPlay: () => askedPlay };`);
 
 const ofArdia = world.slice(world.indexOf("    media(action, seconds) {"), world.indexOf("    pictureInPicture(on,"));
@@ -41,8 +43,8 @@ const at = (id) => `${HOME}watch?v=${id}`;
 const page = (navigationApi) => {
   let time = 0;
   const heard = {};
-  const target = () => ({
-    addEventListener: (type, run) => (heard[type] ??= []).push(run),
+  const target = (heardHere = heard) => ({
+    addEventListener: (type, run) => (heardHere[type] ??= []).push(run),
   });
   const emit = (type, event = {}) => (heard[type] ?? []).forEach((run) => run({ type, isTrusted: true, ...event }));
   class HTMLAnchorElement {
@@ -52,7 +54,30 @@ const page = (navigationApi) => {
   }
   class EventTarget {
     dispatchEvent(event) {
-      emit(event.type);
+      emit(event.type, event);
+    }
+  }
+  class Node {
+    appendChild(child) {
+      child.root = this;
+    }
+    getRootNode() {
+      return this.root ?? this;
+    }
+  }
+  class Element extends Node {
+    attachShadow() {
+      const heardInRoot = {};
+      return Object.assign(new Node(), target(heardInRoot), { heardInRoot });
+    }
+    remove() {
+      this.root = null;
+    }
+  }
+  class HTMLMediaElement extends Element {}
+  class MouseEvent {
+    constructor(type, { relatedTarget = null } = {}) {
+      Object.assign(this, { type, relatedTarget });
     }
   }
   class History {
@@ -65,16 +90,18 @@ const page = (navigationApi) => {
   }
   const location = { href: HOME };
   const history = new History();
-  const document = Object.assign(new EventTarget(), target());
+  const document = Object.assign(new EventTarget(), target(), { createElement: () => new Element() });
   const window = { ...target(), location, document };
   if (navigationApi) window.navigation = target();
-  const box = { window, location, document, history, History, EventTarget, Event: class { constructor(type) { this.type = type; } }, HTMLAnchorElement, addEventListener: window.addEventListener, Date: { now: () => time } };
+  const box = { Node, Element, MouseEvent, HTMLMediaElement, window, location, document, history, History, EventTarget, Event: class { constructor(type) { this.type = type; } }, HTMLAnchorElement, addEventListener: window.addEventListener, Date: { now: () => time } };
   if (!navigationApi) tellPushes(box);
+  tellShadowRoots(box);
   const { on, askedPlay } = theRule(box);
   on.blockAutoplay();
-  const { heard: hears, ask } = askedPlay();
-  const video = (src) => {
-    const m = { currentSrc: src, paused: true };
+  const { heard: hearsInDocument, ask } = askedPlay();
+  const video = (src, root) => {
+    const hears = root ? (event) => (root.heardInRoot[event.type] ?? []).forEach((run) => run(event)) : hearsInDocument;
+    const m = Object.assign(new HTMLMediaElement(), { currentSrc: src, paused: true });
     m.pause = () => {
       if (m.paused) return;
       m.paused = true;
@@ -91,10 +118,15 @@ const page = (navigationApi) => {
       m.currentSrc = next;
       hears({ type: "emptied", target: m, isTrusted: true });
     };
+    m.fallBackTo = (next) => {
+      m.currentSrc = next;
+      hears({ type: "loadedmetadata", target: m, isTrusted: true });
+    };
     return m;
   };
   return {
     video,
+    shadowRoot: () => new Element().attachShadow({ mode: "closed" }),
     address: () => location.href,
     askFromArdia: ask,
     goAround: (url) => (location.href = url),
@@ -259,6 +291,38 @@ for (const navigationApi of [true, false]) {
     assert.equal(m.paused, false);
   });
 
+  test(`a video somebody chose resumes from another of its sources, and the next one still waits (${kind})`, () => {
+    for (const before of ["missing", ""]) {
+      const p = page(navigationApi);
+      const m = p.video(before);
+      p.press();
+      assert.equal(m.play(), true);
+      m.fallBackTo("a");
+      p.push(at(1));
+      p.push(at(2));
+      m.pause();
+      assert.equal(m.play(), true, `"${before}"`);
+      m.load("b");
+      m.fallBackTo("c");
+      assert.equal(m.play(), false);
+    }
+  });
+
+  test(`a video in a shadow root waits like one in the page (${kind})`, () => {
+    const p = page(navigationApi);
+    const m = p.video("a", p.shadowRoot());
+    p.press(at(1));
+    p.push(at(1));
+    assert.equal(m.play(), false);
+    p.press();
+    assert.equal(m.play(), true);
+    p.wait(60_000);
+    p.push(at(2));
+    assert.equal(m.paused, false);
+    m.load("b");
+    assert.equal(m.play(), false);
+  });
+
   test(`a video the page pauses and resumes counts from its first start (${kind})`, () => {
     const p = page(navigationApi);
     const m = p.video("a");
@@ -380,6 +444,7 @@ const STEPS = {
       if (state.choice === `${n}`) state.choice = "gone";
       Object.assign(state.players[n], { grant: null, playing: false });
     }],
+    [`source ${n}`, (p) => p.players[n].fallBackTo(`${n}-${p.count()}`)],
   ])),
 };
 
@@ -392,7 +457,7 @@ test("without the Navigation API, another video's address counts even when the p
   assert.equal(p.video("a").play(), false);
 });
 
-test("every reachable state with two players follows the rule, with and without the Navigation API", () => {
+test("every reachable state with a player in the page and one in a shadow root follows the rule, with and without the Navigation API", () => {
   const seen = new Map([[settled(start()), { state: start(), path: [] }]]);
   for (const { state, path } of seen.values()) {
     for (const step of Object.keys(STEPS)) {
@@ -401,7 +466,7 @@ test("every reachable state with two players follows the rule, with and without 
         const p = page(navigationApi);
         let count = 0;
         p.count = () => ++count;
-        p.players = [p.video("0-0"), p.video("1-0")];
+        p.players = [p.video("0-0"), p.video("1-0", p.shadowRoot())];
         for (const earlier of path) STEPS[earlier](p, clone(start()));
         STEPS[step](p, navigationApi ? next : clone(state));
         assert.deepEqual(p.players.map((m) => !m.paused), next.players.map((one) => one.playing), `${[...path, step].join(", ")} (${navigationApi})`);

@@ -27,6 +27,147 @@ gpui = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gpui)
 
 
+MISSED_INTERRUPT = """
+import importlib.util, signal, sys, tempfile, threading, time
+from pathlib import Path
+
+spec = importlib.util.spec_from_file_location("gpui_tests", sys.argv[1])
+gpui = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gpui)
+codes = []
+running = []
+stripped = []
+
+
+def child(*_, **__):
+    with gpui.tracked_child([sys.executable, "-c", "import time; time.sleep(15)"], "child") as process:
+        try:
+            if process.wait():
+                raise ValueError("stopped")
+        finally:
+            codes.append(process.wait())
+    return ""
+
+
+def lanes():
+    gpui.run_lanes([[child]])
+
+
+def beside():
+    gpui.run_lanes([], beside=child)
+
+
+def libtests():
+    job = gpui.LibtestJob("a", "b", Path("b"), Path("."), ("first",), weight=1)
+    gpui.run_libtest_jobs([job], workers=1, race_limit=1, run_job=child)
+
+
+def pack(doctests=lambda *_, **__: (0, 0)):
+    gpui.run_doctests = doctests
+    gpui.pack_with_doctests(child, [], None, None, [], ["a"], None)
+
+
+def stage():
+    gpui.strip_program = lambda: "strip"
+    gpui.stage_linux_file = child
+    with tempfile.TemporaryDirectory() as scratch:
+        root = Path(scratch).resolve()
+        with gpui.linux_staging(root, root, {"a"}) as (_, packed, _):
+            packed([root / str(name) for name in range(12)], root / "archive", root)
+
+
+def strips():
+    def strip(*_):
+        stripped.append(None)
+        time.sleep(0.5)
+
+    gpui.strip_program = lambda: "strip"
+    gpui.stage_linux_file = strip
+    gpui.pack_linux_tests = child
+    gpui.run_doctests = lambda *_, **__: (0, 0)
+    with tempfile.TemporaryDirectory() as scratch:
+        root = Path(scratch).resolve()
+        files = [root / str(name) for name in range(240)]
+        try:
+            with gpui.linux_staging(root, root, {"a"}) as (_, packed, cancel):
+                gpui.pack_with_doctests(packed, files, root / "archive", root, [], ["a"], None, cancel=cancel)
+        finally:
+            codes.append(len(stripped) < len(files))
+
+
+def failed_build():
+    def strip(*_):
+        stripped.append(None)
+        time.sleep(0.2)
+
+    gpui.strip_program = lambda: "strip"
+    gpui.stage_linux_file = strip
+    with tempfile.TemporaryDirectory() as scratch:
+        root = Path(scratch).resolve()
+        try:
+            with gpui.linux_staging(root, root, {"a"}) as (linked, _, _):
+                for name in range(240):
+                    linked(("a", "b"), (root / str(name), root), ("lib",))
+                raise ValueError("the build failed")
+        finally:
+            codes.append(len(stripped) < 240)
+
+
+def captured():
+    try:
+        gpui.capture([sys.executable, "-c", "import time; time.sleep(15)"])
+    finally:
+        codes.extend(process.returncode for process in running)
+
+
+def failed_doctests(*_, **__):
+    while not gpui.ACTIVE_PROCESSES:
+        time.sleep(0.01)
+    raise ValueError("a doctest failed")
+
+
+def listing():
+    gpui.list_libtests = child
+    gpui.list_binaries_parallel([(Path("a"), Path(".")), (Path("b"), Path("."))])
+
+
+def macos(wait):
+    def run(packages, output, streaming, **_):
+        future = streaming.native.submit(child)
+        if wait == "listed":
+            streaming.listed["entry"] = future
+        else:
+            streaming.attached = future
+        streaming.inventory([], [], True, None)
+
+    gpui.run_macos_tests = run
+    gpui.run_macos([], None)
+
+
+def interrupt():
+    while not (gpui.ACTIVE_PROCESSES or stripped):
+        time.sleep(0.01)
+    running.extend(gpui.ACTIVE_PROCESSES)
+    time.sleep(0.5)
+    signal.raise_signal(signal.SIGINT)
+
+
+signal.signal(signal.SIGINT, signal.default_int_handler)
+if not sys.argv[2].startswith("failed"):
+    threading.Thread(target=interrupt, daemon=True).start()
+try:
+    {
+        "lanes": lanes, "beside": beside, "libtests": libtests, "pack": pack, "stage": stage, "listing": listing, "strips": strips,
+        "failed doctests": lambda: pack(failed_doctests), "failed build": failed_build,
+        "captured": captured, "captured beside": lambda: gpui.run_lanes([], beside=captured),
+        "macos listed": lambda: macos("listed"), "macos attached": lambda: macos("attached"),
+    }[sys.argv[2]]()
+    print("not interrupted")
+except BaseException as error:
+    print(type(error).__name__, "children stopped" if codes and all(codes) else f"children exited {codes}")
+"""
+
+
 ET_EMPTY = SimpleNamespace(iter=lambda tag: [])
 MODULE = re.compile(r"\bmod\s+(\w+)\s*([;{])")
 INCLUDED_SOURCE = re.compile(r"\binclude!\s*\(\s*\"([^\"]+\.rs)\"\s*\)")
@@ -3042,8 +3183,9 @@ class RunnerTest(unittest.TestCase):
         for path in directory.glob("*.rs"):
             source = path.read_text()
             classes.extend(re.findall(r'#\[name = "(\w+)"\]', source))
-            if "std::env::current_exe()" in source:
-                self.assertIn(f'.arg("{path.stem}")', source)
+            for relaunch in source.split("std::env::current_exe()")[1:]:
+                command = re.split(r"\.(?:spawn|output|status)\(", relaunch)[0]
+                self.assertRegex(command, rf'\.arg\("{path.stem}"\)|\.arg0\("ardia-content-rules"\)', path.name)
         self.assertCountEqual(classes, set(classes))
 
     def test_macos_app_builds_one_target_and_dispatches_each_case_in_its_own_process(self):
@@ -3319,6 +3461,7 @@ class RunnerTest(unittest.TestCase):
                 if code is None:
                     stack.enter_context(patch.object(gpui, "TEST_DEADLINE", gpui.Deadline(1, clock=lambda: 0)))
                     timer = stack.enter_context(patch.object(threading, "Timer"))
+                    timer.return_value.is_alive.return_value = False
                 log = stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
                 if code != 0:
                     stack.enter_context(self.assertRaises(subprocess.TimeoutExpired if code is None else subprocess.CalledProcessError))
@@ -5853,7 +5996,7 @@ class WindowsArchiveTest(unittest.TestCase):
                 patch.object(gpui.subprocess, "run", side_effect=fake_run), \
                 patch.object(gpui, "pipe", side_effect=fake_pipe):
             archive.parent.mkdir()
-            with gpui.linux_staging(archive.parent, self.root, {"app"}) as (linked, pack):
+            with gpui.linux_staging(archive.parent, self.root, {"app"}) as (linked, pack, _):
                 linked(("app", "test"), (elf_ok, self.root), ("lib",))
                 linked(("app", "test"), (elf_ok, self.root), ("lib",))
                 linked(("other", "test"), (self.root / "absent", self.root), ("lib",))
@@ -7896,6 +8039,47 @@ unused = { path = "unused", optional = true }
             gpui.verify_shards("linux", [self.root / "linux-arch-1.json", self.root / "linux-arch-2.json"])
         self.assertIn("all 2 listed tests passed exactly once across 2 shards", out.getvalue())
 
+
+    def test_an_interrupt_that_does_not_wake_the_main_thread_still_stops_every_wait(self):
+        cases = ("lanes", "beside", "libtests", "pack", "failed doctests", "stage", "listing", "macos listed", "macos attached", "strips",
+                 "failed build", "captured", "captured beside")
+        running = {
+            case: subprocess.Popen(
+                [sys.executable, "-IBc", MISSED_INTERRUPT, gpui.__file__, case],
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            )
+            for case in cases
+        }
+        try:
+            for case, process in running.items():
+                with self.subTest(case=case):
+                    output, _ = process.communicate(timeout=60)
+                    error = "ValueError" if case.startswith("failed") else "KeyboardInterrupt"
+                    self.assertEqual(output.splitlines()[-1:], [f"{error} children stopped"], output)
+        finally:
+            for process in running.values():
+                process.kill()
+                process.communicate()
+
+    def test_a_timeout_raised_by_a_lane_is_its_failure_and_not_a_reason_to_keep_waiting(self):
+        polled = threading.Event()
+        wait = gpui.concurrent.futures.wait
+
+        def poll(futures, timeout):
+            done = wait(futures, timeout=timeout)
+            polled.set()
+            return done
+
+        def late():
+            self.assertTrue(polled.wait(20))
+            raise TimeoutError("the lane timed out")
+
+        def beside():
+            raise TimeoutError("the job beside it timed out")
+
+        with patch.object(gpui.concurrent.futures, "wait", poll), \
+                self.assertRaisesRegex(ValueError, "^the lane timed out\nthe job beside it timed out$"):
+            gpui.run_lanes([[late]], beside=beside)
 
     def test_interrupt_stops_active_libtest_processes_and_clears_queue(self):
         started = threading.Event()

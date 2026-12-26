@@ -484,6 +484,7 @@ fn route(message: u32, target: HWND, wparam: WPARAM, lparam: LPARAM) -> Route {
     match message {
         WM_KEYDOWN | WM_SYSKEYDOWN => {
             let repeat = lparam & (1 << 30) != 0;
+            gpui::note_key_repeats(repeat);
             let again =
                 PAGE_KEYS.with_borrow_mut(|keys| keys.pressed_again(wparam & 0xFFFF, repeat));
             if let Some(route) = again {
@@ -540,6 +541,8 @@ fn route(message: u32, target: HWND, wparam: WPARAM, lparam: LPARAM) -> Route {
             Route::Redirect(owner)
         }
         WM_KEYUP | WM_SYSKEYUP => {
+            gpui::note_key_let_go();
+            gpui::note_key_is_up(format!("virtual key {}", wparam & 0xFFFF));
             PAGE_KEYS.with_borrow_mut(|keys| keys.release(target as isize, wparam & 0xFFFF))
         }
         WM_CHAR | WM_SYSCHAR | WM_DEADCHAR | WM_SYSDEADCHAR => PAGE_KEYS
@@ -1307,6 +1310,36 @@ mod tests {
         assert!(cx.update(|cx| slot.dispose(cx)));
         ardia_ui::chrome_slots::note_recoverable_window(handle.window_id(), false);
         forget(handle);
+    }
+
+    #[gpui::test]
+    fn a_key_let_go_over_a_page_is_a_new_one_when_it_is_held_again(cx: &mut gpui::TestAppContext) {
+        let (closing, behind) = (browser(cx), browser(cx));
+        let ardia = hosted();
+        watch(ardia.owner as isize, behind, cx.to_async());
+        let runs = |cx: &mut gpui::TestAppContext, window: AnyWindowHandle, is_held| {
+            let press = gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+                keystroke: gpui::Keystroke::parse("t").expect("a key"),
+                is_held,
+                prefer_character_input: false,
+            });
+            gpui::dispatch_native_key(false, vec![format!("virtual key {T}")], || {
+                cx.update_window(window, |_, window, cx| {
+                    window.dispatch_event(press, cx).propagate
+                })
+            })
+            .expect("the window is open")
+        };
+        assert!(runs(cx, closing, false));
+        cx.update_window(closing, |_, window, _| window.remove_window())
+            .expect("the window is open");
+        assert!(
+            !runs(cx, behind, true),
+            "still held since its window closed"
+        );
+        sent(ardia.page, WM_KEYUP, T, true);
+        assert!(runs(cx, behind, true), "held again, pressed over the page");
+        forget(behind);
     }
 
     #[gpui::test]

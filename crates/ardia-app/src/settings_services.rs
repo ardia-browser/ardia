@@ -993,26 +993,25 @@ pub fn reset_install_id(data_dir: &std::path::Path) -> Result<Value, String> {
     use ardia_state::persistence::DataDir;
     use ardia_state::persistence::documents::{DocRead, read_versioned, write_versioned};
     let dir = DataDir::new(data_dir);
-    let mut doc = match read_versioned(
+    let doc = match read_versioned(
         &dir,
         crate::sharing_doc::DOC,
         "version",
         crate::sharing_doc::VERSION,
     ) {
-        DocRead::Usable { doc, .. } => Value::Object(doc.into_iter().collect()),
-        _ => json!({}),
+        DocRead::Usable { doc, .. } => doc.into_iter().collect(),
+        _ => serde_json::Map::new(),
     };
     let id = uuid::Uuid::new_v4().to_string();
-    if !doc.is_object() {
-        doc = json!({});
-    }
-    doc["installId"] = Value::from(id.clone());
+    let mut saved = ardia_telemetry::choice::Saved::from_doc(doc);
+    let session = ardia_telemetry::ids::uuidv7();
+    saved.apply(ardia_telemetry::choice::new_identity(&saved, &id, &session));
     write_versioned(
         &dir,
         crate::sharing_doc::DOC,
         "version",
         crate::sharing_doc::VERSION,
-        doc,
+        Value::Object(saved.doc().clone()),
     )
     .map_err(|e| e.to_string())?;
     let local = data_dir.join("Telemetry").join("local");
@@ -1376,9 +1375,10 @@ mod tests {
         let dir = tempfile::tempdir().expect("dir");
         std::fs::write(
             dir.path().join(crate::sharing_doc::DOC),
-            r#"{"version":2,"sharing":true,"installId":"old"}"#,
+            r#"{"version":2,"sharing":true,"installId":"old","epoch":"old","crashCursor":1,"crashesSince":1,"futureField":7}"#,
         )
         .expect("write");
+        let before = ardia_state::store::now_ms();
         let local = dir.path().join("Telemetry").join("local");
         std::fs::create_dir_all(&local).expect("local");
         std::fs::write(local.join("app-2026-11-26.jsonl"), b"{}\n").expect("line");
@@ -1392,6 +1392,15 @@ mod tests {
         )
         .expect("json");
         assert_eq!(doc["sharing"], true);
+        assert_eq!(doc["version"], 2);
+        assert_eq!(doc["futureField"], 7);
+        assert_ne!(
+            doc["epoch"], "old",
+            "nothing queued before the reset is sent"
+        );
+        for field in ["crashCursor", "crashesSince"] {
+            assert!(doc[field].as_i64() >= Some(before), "{field}");
+        }
     }
 
     #[test]

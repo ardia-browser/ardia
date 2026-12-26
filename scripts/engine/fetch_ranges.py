@@ -29,6 +29,8 @@ API = "https://api.github.com"
 CONNECTIONS = 10
 CHUNK = 8 << 20
 MISMATCH = 4
+SIGNAL_CHECK_SECONDS = 0.2
+SIGNALS_SEEN = []
 store.RATE_LIMIT_BUDGET = store.RATE_LIMIT_CAP = 60.0
 
 
@@ -46,8 +48,13 @@ def download(url, part, connections, chunk=CHUNK):
         spans = [(start, min(start + chunk, size) - 1) for start in range(0, size, chunk)]
         pool = concurrent.futures.ThreadPoolExecutor(max_workers=connections)
         try:
-            for done in concurrent.futures.as_completed([pool.submit(store.fetch_range, url, file.fileno(), *span) for span in spans]):
-                done.result()
+            pending = [pool.submit(store.fetch_range, url, file.fileno(), *span) for span in spans]
+            while pending:
+                if SIGNALS_SEEN:
+                    raise KeyboardInterrupt
+                done, pending = concurrent.futures.wait(pending, timeout=SIGNAL_CHECK_SECONDS, return_when=concurrent.futures.FIRST_COMPLETED)
+                for future in done:
+                    future.result(timeout=0)
         except BaseException:
             pool.shutdown(wait=False, cancel_futures=True)
             raise
@@ -78,7 +85,8 @@ def fetch(path, out, sha256=None, connections=CONNECTIONS):
     print(f"downloaded {size / 1048576:.0f} MB in {time.monotonic() - began:.1f} s ({used} connection{'s' if used > 1 else ''})", file=sys.stderr)
 
 
-def interrupted(*_):
+def interrupted(number, _):
+    SIGNALS_SEEN.append(number)
     raise KeyboardInterrupt
 
 
@@ -91,7 +99,9 @@ def main():
     parser.add_argument("--api", default=API)
     options = parser.parse_args()
     store.API = options.api
-    signal.signal(signal.SIGTERM, interrupted)
+    for number in (signal.SIGINT, signal.SIGTERM):
+        if signal.getsignal(number) != signal.SIG_IGN:
+            signal.signal(number, interrupted)
     try:
         fetch(options.path, options.out, options.sha256, options.connections)
         return 0

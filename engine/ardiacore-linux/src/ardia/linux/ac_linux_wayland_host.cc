@@ -41,8 +41,8 @@ bool ArdiaWaylandHostedAttach(gfx::AcceleratedWidget widget,
                               void* host_surface,
                               void* host_xdg_surface,
                               void* host_toplevel,
-                              int offset_x_dip,
-                              int offset_y_dip);
+                              int offset_x,
+                              int offset_y);
 void ArdiaWaylandHostedDetach(gfx::AcceleratedWidget widget);
 void ArdiaWaylandHostedDismissPopups(gfx::AcceleratedWidget widget);
 void ArdiaWaylandHostedExpectCommit(gfx::AcceleratedWidget widget,

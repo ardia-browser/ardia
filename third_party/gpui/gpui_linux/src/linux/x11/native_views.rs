@@ -407,6 +407,23 @@ fn clamp_offset(value: i32) -> i16 {
     clamp_position(value) as i16
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum PageBackground {
+    Fills,
+    KeepsPicture,
+}
+
+impl PageBackground {
+    fn change(self, alive: bool, shown: bool, shaped: bool) -> Option<Self> {
+        let wanted = if shown && shaped {
+            Self::KeepsPicture
+        } else {
+            Self::Fills
+        };
+        (alive && wanted != self).then_some(wanted)
+    }
+}
+
 struct AttachedView {
     id: NativeViewId,
     view: xproto::Window,
@@ -415,6 +432,7 @@ struct AttachedView {
     view_alive: bool,
     placement: Option<NativeViewPlacement>,
     view_shaped: bool,
+    background: PageBackground,
     opaque_host: bool,
     host_pixel: u32,
     radii: Corners<Pixels>,
@@ -430,6 +448,7 @@ pub(crate) struct OpaqueVisual {
 }
 
 pub(crate) const OPAQUE_HOST_UNSET_PIXEL: u32 = 0;
+const CHROMIUM_PAGE_PIXEL: u32 = 0;
 
 pub(crate) fn opaque_host_pixel(background: Hsla) -> Option<u32> {
     let Rgba { r, g, b, a } = Rgba::from(background);
@@ -496,6 +515,7 @@ pub(crate) struct X11NativeViews {
     focused_callback: Cell<Option<FocusedCallback>>,
     host_visual: Cell<Option<Option<HostVisual>>>,
     shape_stage: Cell<Option<xproto::Window>>,
+    window_mapped: Cell<bool>,
     input: RefCell<Option<Vec<NativeViewInputStep>>>,
 }
 
@@ -554,6 +574,7 @@ impl X11NativeViews {
             focused_callback: Cell::new(None),
             host_visual: Cell::new(None),
             shape_stage: Cell::new(None),
+            window_mapped: Cell::new(false),
             input: RefCell::new(None),
         })
     }
@@ -723,6 +744,7 @@ impl X11NativeViews {
             view_alive: true,
             placement: None,
             view_shaped,
+            background: PageBackground::Fills,
             opaque_host,
             host_pixel: OPAQUE_HOST_UNSET_PIXEL,
             radii: Corners::default(),
@@ -755,6 +777,7 @@ impl X11NativeViews {
         };
         attached.view_shaped = shaped;
         self.apply_container_shape(attached, true);
+        self.settle_background(attached);
         self.xcb.flush().log_err();
     }
 
@@ -844,6 +867,33 @@ impl X11NativeViews {
         true
     }
 
+    pub(crate) fn window_mapped(&self, mapped: bool) {
+        self.window_mapped.set(mapped);
+        for attached in self.views.borrow_mut().iter_mut() {
+            self.settle_background(attached);
+        }
+        self.xcb.flush().log_err();
+    }
+
+    fn settle_background(&self, attached: &mut AttachedView) {
+        let Some(background) = attached.background.change(
+            attached.view_alive,
+            self.window_mapped.get() && attached.placement.is_some(),
+            attached.view_shaped,
+        ) else {
+            return;
+        };
+        attached.background = background;
+        let attributes = xproto::ChangeWindowAttributesAux::new();
+        let attributes = match background {
+            PageBackground::Fills => attributes.background_pixel(CHROMIUM_PAGE_PIXEL),
+            PageBackground::KeepsPicture => attributes.background_pixmap(x11rb::NONE),
+        };
+        self.xcb
+            .change_window_attributes(attached.view, &attributes)
+            .log_err();
+    }
+
     fn copy_shape(&self, from: xproto::Window, to: xproto::Window, (x, y): (i16, i16)) {
         self.xcb
             .shape_combine(
@@ -890,7 +940,7 @@ impl X11NativeViews {
             match self.create_container_with(
                 host.depth,
                 host.visual,
-                &xproto::CreateWindowAux::new()
+                xproto::CreateWindowAux::new()
                     .background_pixel(OPAQUE_HOST_UNSET_PIXEL)
                     .border_pixel(0)
                     .colormap(host.colormap),
@@ -907,7 +957,7 @@ impl X11NativeViews {
         let container = self.create_container_with(
             x11rb::COPY_DEPTH_FROM_PARENT,
             x11rb::COPY_FROM_PARENT,
-            &xproto::CreateWindowAux::new(),
+            xproto::CreateWindowAux::new(),
         )?;
         Ok((container, false))
     }
@@ -944,7 +994,7 @@ impl X11NativeViews {
         &self,
         depth: u8,
         visual: xproto::Visualid,
-        aux: &xproto::CreateWindowAux,
+        aux: xproto::CreateWindowAux,
     ) -> anyhow::Result<xproto::Window> {
         let container = self.xcb.generate_id()?;
         self.xcb
@@ -959,7 +1009,7 @@ impl X11NativeViews {
                 0,
                 xproto::WindowClass::INPUT_OUTPUT,
                 visual,
-                aux,
+                &aux.event_mask(xproto::EventMask::ENTER_WINDOW | xproto::EventMask::LEAVE_WINDOW),
             )?
             .check()?;
         Ok(container)
@@ -1040,7 +1090,9 @@ impl X11NativeViews {
         self.xcb.flush().log_err();
     }
 
-    fn release(&self, attached: AttachedView) {
+    fn release(&self, mut attached: AttachedView) {
+        attached.placement = None;
+        self.settle_background(&mut attached);
         let released = !attached.view_alive || self.return_view(&attached);
         if released {
             self.xcb.destroy_window(attached.container).log_err();
@@ -1129,6 +1181,14 @@ impl X11NativeViews {
             .borrow()
             .iter()
             .find(|attached| attached.view == view)
+            .map(|attached| attached.id)
+    }
+
+    pub(crate) fn id_for_container(&self, container: xproto::Window) -> Option<NativeViewId> {
+        self.views
+            .borrow()
+            .iter()
+            .find(|attached| attached.container == container)
             .map(|attached| attached.id)
     }
 
@@ -1352,9 +1412,11 @@ impl X11NativeViews {
                     .log_err();
                 self.apply_container_shape(attached, true);
                 self.xcb.map_window(attached.container).log_err();
+                self.settle_background(attached);
             }
             None => {
                 self.xcb.unmap_window(attached.container).log_err();
+                self.settle_background(attached);
             }
         }
     }
@@ -2034,6 +2096,99 @@ mod tests {
         let shape = rounded_container_shape(&squashed, corners(20., 20.), 1.);
         assert!(shape.is_some());
         assert_exact(shape, 400, 150, [(10., 5.); 4]);
+    }
+
+    #[test]
+    fn only_a_shown_page_with_a_hole_loses_its_background_in_every_order_of_events() {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        struct Page {
+            alive: bool,
+            shown: bool,
+            mapped: bool,
+            shaped: bool,
+            known: PageBackground,
+            on_server: PageBackground,
+        }
+        let settle = |mut page: Page| {
+            if let Some(background) =
+                page.known
+                    .change(page.alive, page.mapped && page.shown, page.shaped)
+            {
+                assert!(page.alive, "a destroyed window gets no request: {page:?}");
+                assert_ne!(
+                    background, page.on_server,
+                    "nothing is asked twice: {page:?}"
+                );
+                page.known = background;
+                page.on_server = background;
+            }
+            page
+        };
+        let events: [(&str, fn(Page) -> Page); 8] = [
+            ("show", |page| Page {
+                shown: page.alive,
+                ..page
+            }),
+            ("hide", |page| Page {
+                shown: false,
+                ..page
+            }),
+            ("map the window", |page| Page {
+                mapped: true,
+                ..page
+            }),
+            ("unmap the window", |page| Page {
+                mapped: false,
+                ..page
+            }),
+            ("cut a hole", |page| Page {
+                shaped: true,
+                ..page
+            }),
+            ("close the hole", |page| Page {
+                shaped: false,
+                ..page
+            }),
+            ("detach", |page| Page {
+                shown: false,
+                ..page
+            }),
+            ("destroy", |page| Page {
+                alive: false,
+                shown: false,
+                ..page
+            }),
+        ];
+        let mut waiting: Vec<Page> = [false, true]
+            .map(|shaped| Page {
+                alive: true,
+                shown: false,
+                mapped: false,
+                shaped,
+                known: PageBackground::Fills,
+                on_server: PageBackground::Fills,
+            })
+            .into();
+        let mut seen = std::collections::HashSet::new();
+        while let Some(page) = waiting.pop() {
+            if !seen.insert(page) {
+                continue;
+            }
+            for (event, apply) in events {
+                let next = settle(apply(page));
+                if next.alive {
+                    assert_eq!(
+                        next.on_server == PageBackground::KeepsPicture,
+                        next.mapped && next.shown && next.shaped,
+                        "{event} from {page:?}"
+                    );
+                } else {
+                    assert_eq!(next.on_server, page.on_server, "{event} from {page:?}");
+                }
+                waiting.push(next);
+            }
+        }
+        assert_eq!(seen.len(), 16, "every reachable state was walked: {seen:?}");
     }
 
     #[test]

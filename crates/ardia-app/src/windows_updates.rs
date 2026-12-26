@@ -254,16 +254,20 @@ pub fn verify_offer(
         install.build,
         core_channel(channel),
     );
+    let listed = verify_windows_manifest::<RustCrypto>(
+        &feed.key,
+        manifest,
+        signature,
+        &feed.published_under,
+    );
+    let nothing_newer = match &listed {
+        Ok(listed) if listed.installer(install.cpu).is_none() => Checked::OtherFeed,
+        _ => UP_TO_DATE,
+    };
     let offered = match &update {
         Ok(update) => Ok((update.version, update.build)),
-        Err(UpdateError::NotNewer) => return Ok(UP_TO_DATE),
-        Err(UpdateError::Kind) => verify_windows_manifest::<RustCrypto>(
-            &feed.key,
-            manifest,
-            signature,
-            &feed.published_under,
-        )
-        .map(|other_cpu| (other_cpu.version, other_cpu.build)),
+        Err(UpdateError::NotNewer) => return Ok(nothing_newer),
+        Err(UpdateError::Kind) => listed.map(|listed| (listed.version, listed.build)),
         Err(error) => Err(*error),
     };
     let running = (install.version.as_str(), install.build);
@@ -271,7 +275,7 @@ pub fn verify_offer(
         .and_then(|offered| is_newer(offered, running))
         .map_err(Failure::Refused)?
     {
-        return Ok(UP_TO_DATE);
+        return Ok(nothing_newer);
     }
     let update = update.map_err(Failure::Refused)?;
     Ok(Checked::Offer(Offer {
@@ -1048,11 +1052,17 @@ pub(crate) mod tests {
                 cpu,
                 ..installed_at("0.2.51-nightly.3", 7300)
             };
-            for (version, expected) in [
-                ("0.2.51-nightly.3", Ok(UP_TO_DATE)),
-                ("0.2.51-nightly.4", Err(Failure::Refused(UpdateError::Kind))),
+            for (version, build, expected) in [
+                ("0.2.51-nightly.3", 7400, Ok(Checked::OtherFeed)),
+                ("0.2.51-nightly.3", 7300, Ok(Checked::OtherFeed)),
+                ("0.2.51-nightly.4", 7300, Ok(Checked::OtherFeed)),
+                (
+                    "0.2.51-nightly.4",
+                    7400,
+                    Err(Failure::Refused(UpdateError::Kind)),
+                ),
             ] {
-                let manifest = String::from_utf8(manifest(version, 7400, b"installer"))
+                let manifest = String::from_utf8(manifest(version, build, b"installer"))
                     .unwrap()
                     .replace("x64", listed)
                     .into_bytes();
@@ -1065,7 +1075,7 @@ pub(crate) mod tests {
                         UpdateChannel::Nightly,
                     ),
                     expected,
-                    "{version} for {listed} only"
+                    "{version} ({build}) for {listed} only"
                 );
             }
         }
@@ -1572,6 +1582,34 @@ pub(crate) mod tests {
         assert_eq!(backend.ready(UpdateChannel::Nightly), None);
         *files.lock() = release("0.2.51-nightly.4", 7400, b"installer");
         assert!(matches!(run(UpdateChannel::Nightly), Session::Ready(_)));
+        for build in [7300, 7600] {
+            let other_cpu = String::from_utf8(manifest(&installed(7300).version, build, b"arm"))
+                .unwrap()
+                .replace("x64", "arm64");
+            let mut wrong = release(&installed(7300).version, build, b"arm");
+            wrong[0].1 = reply(200, &envelope(other_cpu.as_bytes()));
+            *files.lock() = wrong;
+            assert!(
+                matches!(
+                    run(UpdateChannel::Nightly),
+                    Session::Found(Offer { build: 7400, .. })
+                ),
+                "a feed for the other processor never takes back a downloaded update"
+            );
+            assert!(backend.ready(UpdateChannel::Nightly).is_some());
+        }
+        let newer = String::from_utf8(manifest("0.2.51-nightly.5", 7700, b"arm"))
+            .unwrap()
+            .replace("x64", "arm64");
+        let mut wrong = release("0.2.51-nightly.5", 7700, b"arm");
+        wrong[0].1 = reply(200, &envelope(newer.as_bytes()));
+        *files.lock() = wrong;
+        assert_eq!(
+            run(UpdateChannel::Nightly),
+            Session::Failed(Failure::Refused(UpdateError::Kind)),
+            "a newer release without an installer for this processor is never up to date"
+        );
+        assert!(backend.ready(UpdateChannel::Nightly).is_some());
         files.lock().clear();
         assert_eq!(
             run(UpdateChannel::Nightly),

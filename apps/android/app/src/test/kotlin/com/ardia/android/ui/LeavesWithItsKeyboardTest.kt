@@ -217,6 +217,7 @@ class LeavesWithItsKeyboardTest {
                 override suspend fun glide(from: Float, to: Float, move: (Float) -> Unit) = move(to)
 
                 override suspend fun keyboardBack(room: Int) = Unit
+                override suspend fun keyboardOpens(room: Int) = Unit
             },
         )
         pull.drag(20f)

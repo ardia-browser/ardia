@@ -224,6 +224,7 @@ pub struct BrowserWindowView {
     stock_mounted: Rc<std::cell::Cell<bool>>,
     chrome_recoverable: bool,
     switch_hold: Option<SwitchHold>,
+    pub(crate) drawn_pages: super::drawn_pages::DrawnPages,
     switch_redraw: switch_redraw::SwitchRedraw,
     warmed_pages: HashMap<TabId, u64>,
     last_bar: Option<CommandBarState>,
@@ -513,6 +514,8 @@ impl BrowserWindowView {
             }),
         ];
         subscriptions.push(recovery_interceptor(window, cx));
+        let drawn_pages = super::drawn_pages::DrawnPages::default();
+        subscriptions.push(drawn_pages.tell_when_shown(&host, &window_id, window));
         subscriptions.push(Self::watch_hot_reload(window, cx));
         let extension_paste = crate::window::extension_new_tab_keys::ExtensionPaste::default();
         subscriptions.push(
@@ -653,6 +656,7 @@ impl BrowserWindowView {
             stock_mounted: Rc::new(std::cell::Cell::new(false)),
             chrome_recoverable: false,
             switch_hold: None,
+            drawn_pages,
             switch_redraw: Default::default(),
             warmed_pages: HashMap::new(),
             last_bar: None,
@@ -1273,6 +1277,8 @@ impl BrowserWindowView {
         self.sync_split_empty(window, cx);
         let state = Arc::clone(&self.state);
         let own = self.window_id.clone();
+        self.drawn_pages
+            .keep_closed(&self.natives, &state, window, cx);
         let closed_page_held_focus = self.natives.retain_handing_focus_to(
             self.gpui_window,
             |tab| {
@@ -1376,6 +1382,9 @@ impl BrowserWindowView {
     }
 
     pub(crate) fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.confirm_close.is_some() && gpui::key_repeats() {
+            return;
+        }
         let downloading = self.state.downloads.items().iter().any(|d| d.is_active());
         if downloading && self.confirm_close.is_none() {
             self.confirm_close = CloseQuestion::begin(Some(self.window_id.clone()));
@@ -4695,6 +4704,7 @@ impl BrowserWindowView {
                 _ => self.natives.round(&tab, false, shape, window, cx),
             }
             self.watch_page_focus(&tab, &view, window, cx);
+            self.drawn_pages.add(&self.natives, Some(&tab), Some(&view));
             views.insert(tab, view);
         }
         crate::window::viewports::publish(me, views);
@@ -4737,6 +4747,7 @@ impl BrowserWindowView {
         self.drop_switch_hold_that_lost_its_outgoing(cx);
         let held = self.settle_switch_hold(window);
         let mut out = HashMap::new();
+        self.drawn_pages.begin();
         let background = self.look.page_background();
         let radius = layout.page_corner_radius();
         let top = if layout.toolbar > 0.0 { 0.0 } else { radius };
@@ -4886,10 +4897,14 @@ impl BrowserWindowView {
                     .as_ref()
                     .and_then(|outgoing| self.natives.view_of(outgoing, self.gpui_window, cx));
                 if outgoing.is_none() || kept.is_some() {
+                    self.drawn_pages
+                        .add(&self.natives, outgoing.as_ref(), kept.as_ref());
                     pane.configure(&kept, !is_peek, hold);
                     out.insert(crate::window::switch_hold::held_slot(&tab.id), (kept, None));
                 }
             }
+            self.drawn_pages
+                .add(&self.natives, Some(&tab.id), page.as_ref());
             out.insert(tab.id.clone(), (page, devtools));
         }
         let page_had_focus = page_had_focus || self.picture_left_without_focus(window, cx);

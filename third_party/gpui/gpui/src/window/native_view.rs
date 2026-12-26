@@ -939,6 +939,21 @@ impl Window {
     }
 
     #[allow(missing_docs)]
+    pub fn pointer_over_page(&self) -> Option<Point<Pixels>> {
+        let hovered = match self.hovered_page? {
+            crate::HoveredPage::AtCursor => return Some(self.platform_window.mouse_position()),
+            crate::HoveredPage::View(id) => id,
+        };
+        let view = self
+            .rendered_frame
+            .scene
+            .attached_native_views()
+            .find(|native_view| native_view.id == hovered)?;
+        let shown = view.bounds.intersect(&view.content_mask.bounds);
+        Some(to_logical(shown, self.scale_factor()).center())
+    }
+
+    #[allow(missing_docs)]
     pub fn set_native_view_corner_radius(
         &self,
         view: &NativeView,

@@ -192,9 +192,9 @@ const NOT_HANDLED: i32 = -9874;
 struct HotKey {
     coordinator: Weak<AppCoordinator>,
     background: bool,
+    active: Option<bool>,
     registry: Registry<usize>,
     handler: bool,
-    watching: bool,
     layout: Option<Vec<Option<String>>>,
     wanted: Option<WantedKeys>,
 }
@@ -297,14 +297,23 @@ fn install_handler(installed: &mut bool) {
 fn watch_activation() {
     use crate::note_center::{Center, Queue, observe_forever};
     let names = [
-        (Center::App, "NSApplicationDidBecomeActiveNotification"),
-        (Center::App, "NSApplicationDidResignActiveNotification"),
-        (Center::Distributed, INPUT_SOURCE_CHANGED),
+        (
+            Center::App,
+            "NSApplicationDidBecomeActiveNotification",
+            Some(true),
+        ),
+        (
+            Center::App,
+            "NSApplicationDidResignActiveNotification",
+            Some(false),
+        ),
+        (Center::Distributed, INPUT_SOURCE_CHANGED, None),
     ];
-    for (center, name) in names {
-        let layout_changed = name == INPUT_SOURCE_CHANGED;
+    for (center, name, active) in names {
         let block = RcBlock::new(move |_: NonNull<AnyObject>| {
-            if layout_changed {
+            if active.is_some() {
+                HOT_KEY.with(|h| h.borrow_mut().active = active);
+            } else {
                 let coordinator = HOT_KEY.with(|h| h.borrow().coordinator.upgrade());
                 reset_input_source(coordinator.as_deref());
             }
@@ -341,7 +350,7 @@ fn refresh() {
         return;
     };
     let state = coordinator.store().snapshot();
-    let active = app_active();
+    let active = HOT_KEY.with(|h| h.borrow().active) == Some(true);
     let keys = wanted_keys(&state, active);
     let claims = HOT_KEY.with(|h| {
         let mut hot_key = h.borrow_mut();
@@ -380,7 +389,9 @@ pub(crate) fn sync(coordinator: &AppCoordinator) {
         let mut hot_key = h.borrow_mut();
         hot_key.coordinator = coordinator.weak();
         hot_key.background = coordinator.config.background;
-        !std::mem::replace(&mut hot_key.watching, true)
+        let first = hot_key.active.is_none();
+        hot_key.active.get_or_insert_with(app_active);
+        first
     });
     if first {
         watch_activation();

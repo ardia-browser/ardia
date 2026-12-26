@@ -1102,8 +1102,12 @@ fn concurrent_readers_always_find_the_launcher_and_both_version_pointers() {
 #[cfg(windows)]
 #[test]
 fn every_command_started_while_its_plugin_updates_runs() {
+    use parking_lot::Mutex;
+    use std::io::BufRead;
+
     const READERS: usize = 4;
     const STARTS: usize = 60;
+    const MOST_UPDATES: usize = 50_000;
     let s = scratch();
     let store = s.places.plugin_store("kit");
     let versions = ["1.0.0", "2.0.0"].map(|version| {
@@ -1112,40 +1116,48 @@ fn every_command_started_while_its_plugin_updates_runs() {
             .version
     });
     let started = s.root.join("start-often.cmd");
-    let command = runnable_path(&bin_entry(&s, "kit"));
+    let stop = s.root.join("stop");
     std::fs::write(
         &started,
-        format!("@for /l %%i in (1,1,{STARTS}) do @call \"{command}\" 2>nul || @echo failed\r\n"),
+        format!(
+            ":again\r\n@call \"{}\" 2>nul || @echo failed\r\n@if not exist \"{}\" @goto again\r\n",
+            runnable_path(&bin_entry(&s, "kit")),
+            runnable_path(&stop)
+        ),
     )
     .unwrap();
-    let mut readers: Vec<_> = (0..READERS)
-        .map(|_| {
-            std::process::Command::new("cmd")
+    let said: [Mutex<Vec<String>>; READERS] = Default::default();
+    let mut updates = 0;
+    std::thread::scope(|scope| {
+        for lines in &said {
+            let mut reader = std::process::Command::new("cmd")
                 .args(["/D", "/C"])
                 .arg(runnable_path(&started))
                 .stdout(std::process::Stdio::piped())
                 .spawn()
-                .unwrap()
-        })
-        .collect();
-    let mut updates = 0;
-    while readers
-        .iter_mut()
-        .any(|reader| reader.try_wait().unwrap().is_none())
-    {
-        updates += 1;
-        assert!(pointer::swap(&store, CURRENT, &versions[updates % 2]));
-    }
-    let said: Vec<String> = readers
-        .into_iter()
-        .flat_map(|reader| {
-            let output = reader.wait_with_output().unwrap();
-            let text = String::from_utf8(output.stdout).unwrap();
-            text.lines()
-                .map(|line| line.trim().to_owned())
-                .collect::<Vec<_>>()
-        })
-        .collect();
+                .unwrap();
+            scope.spawn(move || {
+                let output = std::io::BufReader::new(reader.stdout.take().unwrap());
+                for line in output.lines() {
+                    lines.lock().push(line.unwrap().trim().to_owned());
+                }
+                reader.wait().unwrap();
+            });
+        }
+        let ran_during_updates = |lines: &Mutex<Vec<String>>| {
+            let lines = lines.lock();
+            let ran = |version: &str| lines.iter().any(|line| line == version);
+            lines.len() >= STARTS && ran("kit 1.0.0") && ran("kit 2.0.0")
+        };
+        let mut swapped = true;
+        while swapped && updates < MOST_UPDATES && !said.iter().all(ran_during_updates) {
+            updates += 1;
+            swapped = pointer::swap(&store, CURRENT, &versions[updates % 2]);
+        }
+        std::fs::write(&stop, "").unwrap();
+        assert!(swapped);
+    });
+    let said: Vec<String> = said.into_iter().flat_map(Mutex::into_inner).collect();
     let failed = said.iter().filter(|line| *line == "failed").count();
     assert_eq!(
         failed,
@@ -1153,7 +1165,10 @@ fn every_command_started_while_its_plugin_updates_runs() {
         "of {} starts during {updates} updates",
         said.len()
     );
-    assert_eq!(said.len(), READERS * STARTS);
+    assert!(
+        updates < MOST_UPDATES,
+        "not every command ran both versions"
+    );
     assert!(
         said.iter()
             .all(|line| ["kit 1.0.0", "kit 2.0.0"].contains(&line.as_str()))

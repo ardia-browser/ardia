@@ -173,6 +173,44 @@ fn a_pointer_changes_in_one_step_and_never_leaves_its_name() {
 
 #[cfg(windows)]
 #[test]
+fn a_reader_never_puts_two_versions_together() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    const UPDATES: usize = 4000;
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let versions = [("1", 40), ("2", 90), ("3", 64)].map(|(digit, length)| digit.repeat(length));
+    assert!(pointer::swap(&root, "current", &versions[0]));
+    let updating = AtomicBool::new(true);
+    let torn = std::thread::scope(|scope| {
+        let readers = [(); 4].map(|()| {
+            scope.spawn(|| {
+                let mut torn = Vec::new();
+                while updating.load(Ordering::Acquire) {
+                    let read = pointer::read(&root, "current");
+                    if !read.as_ref().is_some_and(|read| versions.contains(read)) {
+                        torn.push(read);
+                    }
+                }
+                torn
+            })
+        });
+        let swapped =
+            (1..=UPDATES).all(|update| pointer::swap(&root, "current", &versions[update % 3]));
+        updating.store(false, Ordering::Release);
+        assert!(swapped);
+        readers.map(|reader| reader.join().unwrap()).concat()
+    });
+    assert!(
+        torn.is_empty(),
+        "{} torn reads, first {:?}",
+        torn.len(),
+        torn[0]
+    );
+}
+
+#[cfg(windows)]
+#[test]
 fn a_pointer_that_cant_change_in_one_step_is_still_replaced() {
     use std::os::windows::fs::OpenOptionsExt;
     use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_DELETE, FILE_SHARE_READ};

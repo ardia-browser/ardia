@@ -686,6 +686,58 @@ fn move_to(browser: &Browser, cx: &mut TestAppContext, at: gpui::Point<gpui::Pix
 }
 
 #[gpui::test]
+fn revealing_the_sidebar_by_hover_keeps_the_new_tab_search_box_clear(cx: &mut TestAppContext) {
+    for side in ["left", "right"] {
+        let browser = Browser::open(cx);
+        browser
+            .visual(cx)
+            .simulate_resize(gpui::size(px(760.0), px(640.0)));
+        let page = browser.new_tab(cx, "https://other-tab.test/");
+        browser.act(cx, Action::ActivateTab { tab: page });
+        browser.act(
+            cx,
+            Action::UpdateSettings {
+                patch: ardia_state::settings::SettingsPatch::new()
+                    .set("autoHideTabs", true)
+                    .set("addressBar", "sidebar")
+                    .set("sidebarWidth", 280)
+                    .set("sidebarSide", side),
+                from_sync: false,
+            },
+        );
+        let new_tab = browser.new_tab(cx, "");
+        browser.act(cx, Action::ActivateTab { tab: new_tab });
+        browser
+            .handle
+            .update(cx, |view, _, _| view.dock.snap(0.0))
+            .expect("open");
+        browser.redraw(cx);
+        assert!(browser.bounds(cx, "sidebar").is_none());
+        assert!(browser.bounds(cx, "peek-sidebar").is_none());
+        let before = browser
+            .bounds(cx, "ntp-bar")
+            .expect("the New Tab search box");
+        peek_out(&browser, cx);
+        browser.view(cx, |view| assert!(!view.sidebar_edge.empty.shown));
+
+        let sidebar = browser
+            .bounds(cx, "peek-sidebar")
+            .expect("the floating sidebar");
+        let bar = browser
+            .bounds(cx, "ntp-bar")
+            .expect("the New Tab search box");
+        let clears_sidebar = if side == "left" {
+            bar.left() >= sidebar.right()
+        } else {
+            bar.right() <= sidebar.left()
+        };
+        assert!(clears_sidebar, "{side}: {bar:?} overlaps {sidebar:?}");
+        assert_eq!(bar.origin.y, before.origin.y);
+        assert!(bar.size.width <= before.size.width);
+    }
+}
+
+#[gpui::test]
 fn leaving_the_window_from_the_floating_sidebar_lets_it_close(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let page = browser.drawn(cx, "page").center();

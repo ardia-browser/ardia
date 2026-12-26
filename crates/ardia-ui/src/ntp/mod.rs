@@ -24,8 +24,8 @@ use gpui::{
 };
 
 use crate::primitives::icons::{Icon, icon};
-use crate::window::chrome::Chrome;
-use crate::window::layout::Rect;
+use crate::window::chrome::{Chrome, SidebarReveal};
+use crate::window::layout::{ChromeLayout, Rect};
 
 pub const MARK_SIZE: f32 = 100.0;
 pub const MARK_ABOVE_BAR: f32 = 84.1;
@@ -134,6 +134,13 @@ pub fn hero_geometry(c: &Chrome, page: Rect, has_results: bool) -> NtpGeometry {
 
     let incognito = c.window.kind == WindowKind::Incognito;
     let mut geometry = geometry_with_heading(page, incognito, missing_toolbar(c.layout));
+    if c.ui.sidebar_reveal == SidebarReveal::Hover
+        && let Some(peek) = c.layout.peek
+        && c.active
+            .is_none_or(|tab| c.state.split_of(tab.id.as_str()).is_none())
+    {
+        fit_beside_sidebar(&mut geometry, page, peek, c.layout);
+    }
     let room = if incognito {
         c.layout.height - c.layout.page().y
     } else {
@@ -148,6 +155,26 @@ pub fn hero_geometry(c: &Chrome, page: Rect, has_results: bool) -> NtpGeometry {
     geometry.bar.y = geometry.bar.y.min(page.y + top.max(0.0));
     geometry.mark.y = geometry.bar.y - MARK_ABOVE_BAR;
     geometry
+}
+
+fn fit_beside_sidebar(geometry: &mut NtpGeometry, page: Rect, peek: Rect, layout: &ChromeLayout) {
+    let page_x = layout.page().x;
+    let (start, end) = if layout.trailing {
+        (0.0, (peek.x - page_x).clamp(0.0, page.w))
+    } else {
+        ((peek.right() - page_x).clamp(0.0, page.w), page.w)
+    };
+    let left = page.x + start + command_bar::NTP_MIN_X + DIA_OFFSET;
+    let right = page.x + end - command_bar::NTP_MIN_X + DIA_OFFSET;
+    if right <= left {
+        return;
+    }
+
+    let width = geometry.bar.w.min(right - left);
+    let x = geometry.bar.x.max(left).min(right - width);
+    geometry.mark.x += x - geometry.bar.x + (width - geometry.bar.w) / 2.0;
+    geometry.bar.x = x;
+    geometry.bar.w = width;
 }
 
 pub fn geometry_with_heading(page: Rect, heading: bool, under: f32) -> NtpGeometry {

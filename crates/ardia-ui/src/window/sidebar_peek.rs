@@ -13,6 +13,7 @@ use crate::sidebar::edge_peek::{
     SidebarEdgeWatch, edge_event_reveals, edge_watch, edge_watch_width, reveal_band,
 };
 use crate::window::browser_window::BrowserWindowView;
+use crate::window::chrome::SidebarReveal;
 use crate::window::layout::ChromeLayout;
 
 pub(crate) struct SidebarEdge {
@@ -532,6 +533,11 @@ impl BrowserWindowView {
                 crate::window::motion::begin_chrome_motion(window);
             }
             if wanted {
+                self.ui.sidebar_reveal = if self.sidebar_edge.empty.shown {
+                    SidebarReveal::Automatic
+                } else {
+                    SidebarReveal::Hover
+                };
                 if !reduce && cx.power_mode() == gpui::PowerMode::LowPower {
                     ardia_telemetry::counts::count("sidebar_peeks_low_power");
                 }

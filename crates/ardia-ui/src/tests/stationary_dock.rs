@@ -6,6 +6,7 @@ use gpui::{Bounds, Pixels, TestAppContext};
 use super::support::{Browser, InWindow, MacGlass, SteppedClock};
 use crate::msg::Msg;
 use crate::sidebar::motion_clock;
+use crate::window::chrome::SidebarReveal;
 
 type Patch = ardia_state::settings::SettingsPatch;
 
@@ -156,6 +157,11 @@ fn the_new_tab_search_glass_stays_behind_the_floating_sidebar(cx: &mut TestAppCo
         );
         browser.keys(cx, "cmd-t");
         peek_out(&browser, cx);
+        browser.update(cx, |view, _, cx| {
+            view.ui.sidebar_reveal = SidebarReveal::Automatic;
+            cx.notify();
+        });
+        browser.redraw(cx);
         let sidebar = browser.drawn(cx, "peek-sidebar");
         let search = browser.drawn(cx, "command-panel");
         assert!(

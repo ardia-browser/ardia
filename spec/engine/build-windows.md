@@ -472,6 +472,7 @@ a Windows build needs.
 | `chromium-ardia-linux-layer.patch` | left out (`linux`) | OS-neutral | Linux only |
 | `chromium-linux-background-windows.patch` | applies (`linux,win`) | OS-neutral | Its `--ardia-background` check stays `IS_LINUX`, so it is inert on Windows; its launch-config half is `chromium-linux-launch-config.patch`, a `linux` line Windows doesn't take |
 | `chromium-linux-launch-config.patch` | left out (`linux`) | OS-neutral | Linux only |
+| `chromium-linux-process-singleton-kill.patch` | left out (`linux`) | OS-neutral | Linux only: Windows builds `process_singleton_win.cc` instead |
 | `chromium-linux-companion-browsers.patch` | applies (`linux,win`) | OS-neutral | Null hooks (`g_ardia_linux_companion_owner`, `-present_companion`, `-is_companion`, `-window_tab_count`) in `BrowserView`, the unload controller and permission prompts |
 | `chromium-desktop-hosted-closed-tabs.patch` | applies (`linux,win`) | OS-neutral | Reads `g_ardia_win_hosts_normal_windows` (`chromium-win-hosted-browser-windows.patch`) under `IS_WIN` and `g_ardia_linux_hosts_normal_windows` under `IS_LINUX`, so a hosted normal Browser keeps its closed tabs for `ac_tab_restore_take`; `InstallWinAgentHooks` installs the shared automation-tab skip |
 | `chromium-linux-page-agent.patch` | applies (`linux,win`) | OS-neutral | `//ardia/win:page_agent` installs link handling and main-frame theme sampling in `ISOLATED_WORLD_ID_ARDIA_PAGE`. The Windows host binds `PageLinksHost` through `g_ardia_linux_page_host_binder` for watched tabs |

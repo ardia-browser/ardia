@@ -146,12 +146,25 @@ class HandOffTests(unittest.TestCase):
     def test_a_misjudged_ardia_gets_a_bounded_wait_for_its_socket_and_only_a_launch_without_flock_is_refused_when_it_stays_silent(self):
         self.run_case('profile-guard')
 
-    def test_the_engine_build_zero_initialises_locals_so_chromium_kills_nothing_when_no_singleton_lock_is_left(self):
-        args = (REPO / 'engine/patches/build/gn_defines.sh').read_text()
-        self.assertIn('  is_official_build=true\n', args)
-        self.assertIn('  dcheck_always_on=false\n', args)
-        for override in ('init_stack_vars', 'is_asan', 'is_msan', 'is_ubsan', 'use_clang_coverage'):
-            self.assertNotIn(override, args)
+    def test_chromium_kills_only_the_singleton_owner_the_launch_talked_to_and_reads_no_uninitialised_pid(self):
+        series = (PATCHES / 'series').read_text().splitlines()
+        launch = series.index('chromium chromium-linux-launch-config.patch linux')
+        self.assertEqual(series[launch + 1], 'chromium chromium-linux-process-singleton-kill.patch linux')
+        patch = (PATCHES / 'chromium-linux-process-singleton-kill.patch').read_text()
+        self.assertIn('+#if BUILDFLAG(IS_LINUX)\n+pid_t SocketPeerPid(int fd) {\n+  struct ucred peer = {};\n'
+                      '+  socklen_t length = sizeof(peer);\n'
+                      '+  if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &length) < 0 ||\n'
+                      '+      length != sizeof(peer)) {\n+    return 0;\n+  }\n+  return peer.pid;\n+}\n+#endif\n', patch)
+        self.assertIn('+#if BUILDFLAG(IS_LINUX)\n+      pid = SocketPeerPid(socket.fd());\n #endif\n       break;\n', patch)
+        self.assertEqual(patch.count('+      if (!kill_unresponsive || !KillProcessByLockPath(false, pid))\n'), 1)
+        self.assertEqual(patch.count('+    if (!kill_unresponsive || !KillProcessByLockPath(true, pid))\n'), 2)
+        self.assertIn('+bool ProcessSingleton::KillProcessByLockPath(bool is_connected_to_socket,\n'
+                      '+                                             int expected_pid) {\n   std::string hostname;\n'
+                      '-  int pid;\n+  int pid = -1;\n   ParseProcessSingletonLock(lock_path_, &hostname, &pid);\n \n'
+                      '+  if (hostname == net::GetHostName() && pid != expected_pid) {\n'
+                      '+    return true;\n+  }\n+\n   if (!hostname.empty() && hostname != net::GetHostName() &&\n', patch)
+        changed = [line for line in patch.splitlines() if line[:1] in '+-' and line[:3] not in ('+++', '---')]
+        self.assertFalse([line for line in changed if 'IsChromeProcess' in line or 'kBrowserProcessExecutableName' in line])
 
     def test_a_launch_beside_a_holder_still_starting_waits_for_its_singleton_instead_of_taking_it_first(self):
         self.run_case('starting-holder')

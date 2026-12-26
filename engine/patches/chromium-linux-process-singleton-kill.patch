@@ -1,0 +1,95 @@
+When a launch loses its connection to the singleton socket, or never gets one, KillProcessByLockPath reads
+SingletonLock again and sends SIGKILL to whatever pid it names. Within a burst of launches that is often another launch
+that linked its own SingletonLock meanwhile. It now kills, and unlinks the lock, only when the lock on this host still
+names the process the launch was talking to: the socket's peer (SO_PEERCRED), or the pid it last checked when it never
+connected; a peer it can't identify (another pid namespace) gets no kill. Otherwise the lock is left to Create, which
+hands the launch to that process. Its pid starts at -1, so a missing SingletonLock never reads an uninitialised value.
+
+--- a/chrome/browser/process_singleton.h
++++ b/chrome/browser/process_singleton.h
+@@ -220,7 +220,7 @@ class ProcessSingleton {
+   // display profile in use error dialog (on Linux). If user opted to unlock
+   // profile (on Mac OS X by default), unlink the lock file and return true.
+   // Otherwise return false.
+-  bool KillProcessByLockPath(bool is_connected_to_socket);
++  bool KillProcessByLockPath(bool is_connected_to_socket, int expected_pid);
+ 
+   // Default function to kill a process, overridable by tests.
+   void KillProcess(int pid);
+--- a/chrome/browser/process_singleton_posix.cc
++++ b/chrome/browser/process_singleton_posix.cc
+@@ -391,6 +391,18 @@ bool IsChromeProcess(pid_t pid) {
+               base::FilePath(chrome::kBrowserProcessExecutableName));
+ }
+ 
++#if BUILDFLAG(IS_LINUX)
++pid_t SocketPeerPid(int fd) {
++  struct ucred peer = {};
++  socklen_t length = sizeof(peer);
++  if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &length) < 0 ||
++      length != sizeof(peer)) {
++    return 0;
++  }
++  return peer.pid;
++}
++#endif
++
+ // A helper class to hold onto a socket.
+ class ScopedSocket {
+  public:
+@@ -806,6 +818,9 @@ ProcessSingleton::NotifyResult ProcessSingleton::NotifyOtherProcessWithTimeout(
+       // Apple Events to forward. See crbug.com/40546317.
+       std::string hostname;
+       ParseProcessSingletonLock(lock_path_, &hostname, &pid);
++#endif
++#if BUILDFLAG(IS_LINUX)
++      pid = SocketPeerPid(socket.fd());
+ #endif
+       break;
+     }
+@@ -857,7 +872,7 @@ ProcessSingleton::NotifyResult ProcessSingleton::NotifyOtherProcessWithTimeout(
+ 
+     if (retries == retry_attempts) {
+       // Retries failed.  Kill the unresponsive chrome process and continue.
+-      if (!kill_unresponsive || !KillProcessByLockPath(false))
++      if (!kill_unresponsive || !KillProcessByLockPath(false, pid))
+         return PROFILE_IN_USE;
+       internal::SendRemoteHungProcessTerminateReasonHistogram(
+           NOTIFY_ATTEMPTS_EXCEEDED);
+@@ -898,7 +913,7 @@ ProcessSingleton::NotifyResult ProcessSingleton::NotifyOtherProcessWithTimeout(
+   // Send the message
+   if (!WriteToSocket(socket.fd(), to_send)) {
+     // Try to kill the other process, because it might have been dead.
+-    if (!kill_unresponsive || !KillProcessByLockPath(true))
++    if (!kill_unresponsive || !KillProcessByLockPath(true, pid))
+       return PROFILE_IN_USE;
+     internal::SendRemoteHungProcessTerminateReasonHistogram(
+         SOCKET_WRITE_FAILED);
+@@ -915,7 +930,7 @@ ProcessSingleton::NotifyResult ProcessSingleton::NotifyOtherProcessWithTimeout(
+ 
+   // Failed to read ACK, the other process might have been frozen.
+   if (len <= 0) {
+-    if (!kill_unresponsive || !KillProcessByLockPath(true))
++    if (!kill_unresponsive || !KillProcessByLockPath(true, pid))
+       return PROFILE_IN_USE;
+     internal::SendRemoteHungProcessTerminateReasonHistogram(SOCKET_READ_FAILED);
+     return PROCESS_NONE;
+@@ -1121,11 +1136,16 @@ bool ProcessSingleton::IsSameChromeInstance(pid_t pid) {
+   return true;
+ }
+ 
+-bool ProcessSingleton::KillProcessByLockPath(bool is_connected_to_socket) {
++bool ProcessSingleton::KillProcessByLockPath(bool is_connected_to_socket,
++                                             int expected_pid) {
+   std::string hostname;
+-  int pid;
++  int pid = -1;
+   ParseProcessSingletonLock(lock_path_, &hostname, &pid);
+ 
++  if (hostname == net::GetHostName() && pid != expected_pid) {
++    return true;
++  }
++
+   if (!hostname.empty() && hostname != net::GetHostName() &&
+       !is_connected_to_socket) {
+     bool res = DisplayProfileInUseError(lock_path_, hostname, pid);

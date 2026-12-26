@@ -23,7 +23,7 @@ const DESKTOP_HOSTS_ONLY_OPS = new Map([
   ],
   [
     "profile.clearBrowsingData",
-    "macOS calls the ac_browsing_data_clear service behind it directly; ArdiaCore's own clearBrowsingData reports no result",
+    "macOS calls the ac_browsing_data_clear service behind it directly",
   ],
 ]);
 const EXTENSION_VIEW_ONLY_OPS = new Set(["setPopupMaxHeight"]);

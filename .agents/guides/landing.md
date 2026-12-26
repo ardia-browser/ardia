@@ -54,7 +54,8 @@ a Mac, keeps a hold list, or polls GitHub to see whether a PR can go in. The ori
      read it first. The gate ignores the runs it left on older PRs, whatever they say.
    - `Land` has two jobs that write verdicts. `evaluate` runs on each `pull_request_target` event and judges only that
      PR's head. Its concurrency group is per PR, so PRs never wait for each other, and a newer event on a PR replaces
-     the one still running. `sweep` runs on the 15-minute schedule and on `workflow_dispatch` (the PR shepherd
+     the one still running. When GitHub's API limit is used up it waits up to 20 minutes for the reset and judges the
+     head then, holding up no other PR. `sweep` runs on the 15-minute schedule and on `workflow_dispatch` (the PR shepherd
      dispatches it when a PR's verdict drifted or still waits and no sweep is active). It alone notices a check or a
      Codex review that finished: once a minute while a PR waits, for up to 50 minutes, `gate.serve()` lists every PR
      labelled `land` and every PR updated since its last pass, and reads in full only those whose checks, comments,

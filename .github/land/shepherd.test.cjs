@@ -1575,6 +1575,40 @@ test("a budget that drops under the reserve on any read stops the next one, and 
   }
 });
 
+test("a budget that drops under the reserve between two pages of one PR's files, threads or checks stops the next page and keeps the last board", async () => {
+  const last = (await shepherdOnce([unqueued(5)])).board;
+  const isFileRead = (query) => query.includes("headRefOid baseRefOid files(");
+  const isCheckRead = (query) => query.includes(" pullRequest(number: $number)") && !isFileRead(query) && !isThreadRead(query);
+  const files = node({ number: 1, files: ["scripts/a.sh"], moreFiles: true });
+  const filePage = (after) => ({ headRefOid: files.headRefOid, baseRefOid: files.baseRefOid, files: { pageInfo: { hasNextPage: Boolean(after), endCursor: after }, nodes: [{ path: "docs/a.md" }] } });
+  const threads = openThread(1);
+  const threadPage = threadAuthors(threads);
+  threadPage.reviewThreads = { ...threadPage.reviewThreads, totalCount: 9, pageInfo: { hasNextPage: true, endCursor: "t1" } };
+  const checks = node({ number: 1, hasNextPage: true });
+  const cases = {
+    files: [files, isFileRead, { filePages: { 1: { f1: filePage("f2"), f2: filePage(null) } } }],
+    threads: [threads, isThreadRead, { singles: { 1: threadPage } }],
+    checks: [checks, isCheckRead, { singles: { 1: checks }, contextPages: { 1: node({ number: 1 }) } }],
+  };
+  for (const [name, [pull, matches, options]] of Object.entries(cases)) {
+    const run = async (drops) => {
+      let low = false;
+      const { board, github } = await shepherdOnce([pull], last, { ...options, now: NOW + 60000, budget: (asked, query) => {
+        low = low || (drops && matches(query));
+        return { remaining: low ? gate.BUDGET_RESERVE - 1 : gate.BUDGET_RESERVE, resetAt: ago(-10) };
+      } });
+      return { board, github, pages: github.queries.filter(({ query }) => matches(query)).length };
+    };
+    const stopped = await run(true);
+    assert.equal(stopped.pages, 1, name);
+    assert.deepEqual(stopped.github.calls.filter((call) => call.kind !== "listFiles"), [], name);
+    assert.equal(stopped.board.generatedAt, last.generatedAt, name);
+    const enough = await run(false);
+    assert.ok(enough.pages > 1, name);
+    assert.equal(enough.board.generatedAt, ago(-1), name);
+  }
+});
+
 test("a green head's sibling lookup asks only for numbers, and a sibling that couldn't be read keeps the head pending", async () => {
   const shown = node({ number: 1 });
   const outside = { ...node({ number: 77 }), headRefOid: shown.headRefOid };

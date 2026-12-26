@@ -1,3 +1,4 @@
+const { waitForTheLimit } = require("../quota/quota.cjs");
 const uiSurface = require("./ui-surface.cjs");
 
 const GATE = "Land gate";
@@ -1578,22 +1579,28 @@ async function serve({ github, context, core, sha = "", numbers = "", watchdog =
   const started = now();
   const everything = !sha && Boolean(eventTargets(context.eventName, context.payload).sweep);
   const caches = { issueCache: new Map(), visualCache: new Map(), uiSurfaceCache: new Map(), judged: new Map() };
+  let eventAt = everything ? Infinity : started;
   let eventFailure = null;
   let failure = null;
-  if (!everything) {
-    arm();
-    try {
-      await run({ github, context, core, sha, numbers, caches });
-    } catch (error) {
-      eventFailure = error;
-    } finally {
-      disarm();
-    }
-  }
+  let passed = false;
   const write = (head, known) => gateHead(github, repo, head, known, core, caches);
   let since = everything ? started - SWEEP_DAYS * DAY_MS : Math.min(started, eventTime(context.payload) || started) - PASS_WINDOW_MS;
   let full = everything;
   for (;;) {
+    if (now() >= eventAt) {
+      arm();
+      try {
+        await runInFull({ github, context, core, sha, numbers, caches });
+        eventFailure = null;
+        eventAt = Infinity;
+      } catch (error) {
+        eventFailure = error;
+        eventAt = limitResetAt(error, now()) || Infinity;
+        if (core) core.warning(error.message);
+      } finally {
+        disarm();
+      }
+    }
     const at = now();
     let settled = false;
     let resumeAt = 0;
@@ -1604,6 +1611,7 @@ async function serve({ github, context, core, sha = "", numbers = "", watchdog =
       failure = null;
       resumeAt = paused;
       if (!paused) {
+        passed = true;
         since = at - PASS_OVERLAP_MS;
         full = false;
       }
@@ -1615,12 +1623,14 @@ async function serve({ github, context, core, sha = "", numbers = "", watchdog =
       disarm();
     }
     const age = now() - started;
-    if (age >= PASS_LIMIT_MS || (settled && age >= PASS_EVERY_MS)) break;
-    const pause = Math.max(PASS_EVERY_MS, resumeAt - now());
+    const eventOwed = eventAt < Infinity;
+    if (age >= PASS_LIMIT_MS || (settled && !eventOwed && age >= PASS_EVERY_MS)) break;
+    const pause = Math.max(PASS_EVERY_MS, (settled && eventOwed ? eventAt : resumeAt) - now());
     if (resumeAt && core) core.warning(`GitHub's API budget for this repository is nearly used up, so the gate leaves the rest to other checks until ${new Date(resumeAt).toISOString().slice(11, 16)} UTC`);
     if (age + pause > PASS_LIMIT_MS) break;
     await sleep(pause);
   }
+  if (passed && limitResetAt(failure)) failure = null;
   if (eventFailure || failure) throw eventFailure || failure;
 }
 
@@ -1688,6 +1698,19 @@ async function run({ github, context, core, sha = "", numbers = "", caches }) {
   }
   if (target.sweep) throw new Error("A scheduled run has no head of its own: serve it");
   await gateHead(github, repo, target.sha, target.numbers, core, caches);
+}
+
+async function runInFull(options) {
+  const github = watchBudget(options.github);
+  github[BUDGET].refusal = null;
+  await run({ ...options, github });
+  const refusal = budgetRefusal(github);
+  if (refusal) throw refusal;
+}
+
+async function runWhenAllowed({ github, context, core, clock = {} }) {
+  const waiting = waitForTheLimit({ log: core.info, ...clock });
+  await waiting(() => runInFull({ github, context, core }));
 }
 
 module.exports = {
@@ -1764,6 +1787,7 @@ module.exports = {
   serve,
   labels,
   run,
+  runWhenAllowed,
   QUERIES: { PULL_QUERY, QUEUE_QUERY, LIST_QUERY, FILES_QUERY, THREADS_QUERY, PULL_REVISIONS_QUERY, HEAD_PULLS_QUERY },
   PULL_BATCH,
   BATCHES_AT_ONCE,

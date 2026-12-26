@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const YAML = requirePackage("yaml");
+const { PATIENCE_MS } = require("../quota/quota.cjs");
 const gate = require("./gate.cjs");
 
 const WORKFLOWS = path.resolve(__dirname, "..", "workflows");
@@ -1318,7 +1319,7 @@ const VOUCH_MANAGE_INPUTS = { "issue-id": "${{ github.event.issue.number }}", "c
 const VOUCH_MANAGE_ENV = { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" };
 const METADATA_SCRIPTS = {
   "land.yml": {
-    evaluate: [[metadataScript("gate", "land/gate", "run")]],
+    evaluate: [[metadataScript("gate", "land/gate", "runWhenAllowed")]],
     sweep: [[metadataScript("gate", "land/gate", "serve", ", sha: process.env.LAND_SHA, numbers: process.env.LAND_NUMBERS"), LAND_INPUTS]],
     labels: [[metadataScript("gate", "land/gate", "labels")]],
     nudge: [[metadataScript("nudge", "land/nudge", "run", ", boardGeneratedAt: process.env.BOARD_GENERATED_AT"), { BOARD_GENERATED_AT: "${{ steps.board.outputs.generated_at }}" }]],
@@ -1481,7 +1482,7 @@ test("the privilege check catches a head checkout, an unpinned or unknown action
   assert.ok(!isPrivileged({ on: { pull_request: {}, push: {} } }));
   assert.match(privilegeProblems("x.yml", { permissions: "read-all", jobs: {} }).join("\n"), /top-level permissions/);
   const land = YAML.parse(fs.readFileSync(path.join(WORKFLOWS, "land.yml"), "utf8"));
-  for (const [name, entry] of [["evaluate", "gate.run("], ["sweep", "gate.serve("]]) {
+  for (const [name, entry] of [["evaluate", "gate.runWhenAllowed("], ["sweep", "gate.serve("]]) {
     const step = land.jobs[name].steps[1];
     const original = step.with.script;
     for (const replacement of [original.replace("/land/gate.cjs", "/cla/cla.cjs"), original.replace(entry, "gate.sweep(")]) {
@@ -2506,6 +2507,107 @@ test("a used up GraphQL budget is waited out instead of asked every minute, and 
     else await done;
     assert.equal(asked, asks);
     assert.deepEqual(writes(github), []);
+  }
+});
+
+const refusedUntil = (resetAt) => Object.assign(new Error("API rate limit already exceeded"), { errors: [{ type: "RATE_LIMIT" }], headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(resetAt / 1000) } });
+const refusing = (github, isRefused) => {
+  const ask = github.graphql;
+  github.graphql = async (query, variables) => {
+    const resetAt = isRefused(query, variables);
+    if (resetAt) throw refusedUntil(resetAt);
+    return ask(query, variables);
+  };
+  return github;
+};
+const quietCore = () => {
+  const lines = [];
+  return { lines, info: (line) => lines.push(line), warning: (line) => lines.push(line) };
+};
+const isHeadLookup = (query) => query.includes("associatedPullRequests");
+const isThreadLookup = (query) => query.includes("headRefOid reviewThreads(first:");
+
+test("evaluate waits for a reset within its patience and then writes the real verdict, and a later reset or another failure is red at once", async () => {
+  const event = { repo: REPO, eventName: "pull_request_target", payload: { pull_request: { number: 5, head: { sha: sha(5) } } } };
+  const threads = { totalCount: 1, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [{ isResolved: false }] };
+  const threadPages = { 5: { null: [sha(5), [crThread({ author: { __typename: "User", login: "someone" } })], false, undefined, 1] } };
+  for (const isLimited of [() => true, isThreadLookup]) {
+    const clock = serveClock();
+    const resetAt = clock.now() + 15 * 60_000;
+    const github = refusing(fakeGithub({ pulls: { 5: graphNode({ number: 5, reviewThreads: threads }) }, threadPages }), (query) => isLimited(query) && clock.now() < resetAt && resetAt);
+    await gate.runWhenAllowed({ github, context: event, core: quietCore(), clock: { ...clock, random: () => 0 } });
+    assert.equal(clock.minutes(), 15);
+    assert.deepEqual(written(github), ["5:in_progress", "5:success"]);
+  }
+  const clock = serveClock();
+  const late = refusing(fakeGithub(), () => clock.now() + 40 * 60_000);
+  await assert.rejects(gate.runWhenAllowed({ github: late, context: event, core: quietCore(), clock }), /used up until 01:40 UTC.*re-run the check/);
+  assert.deepEqual([clock.minutes(), written(late)], [0, ["5:in_progress"]]);
+  const down = fakeGithub({ pullError: new Error("Server Error") });
+  await assert.rejects(gate.runWhenAllowed({ github: down, context: event, core: quietCore(), clock }), /Server Error/);
+  assert.equal(clock.minutes(), 0);
+});
+
+test("evaluate's timeout leaves room for the wait, and every job checks out all the metadata code its script loads", () => {
+  const { jobs } = YAML.parse(fs.readFileSync(path.join(WORKFLOWS, "land.yml"), "utf8"));
+  assert.ok(jobs.evaluate["timeout-minutes"] * 60_000 >= PATIENCE_MS + 5 * 60_000);
+  const root = path.resolve(__dirname, "..", "..");
+  const loaded = (file, seen = new Set()) => {
+    if (seen.has(file)) return seen;
+    seen.add(file);
+    for (const [, target] of fs.readFileSync(path.join(root, file), "utf8").matchAll(/require\("(\.[^"]+)"\)/g)) loaded(path.join(path.dirname(file), target), seen);
+    return seen;
+  };
+  const checked = [];
+  for (const name of fs.readdirSync(WORKFLOWS).filter((file) => file.endsWith(".yml"))) {
+    for (const [id, job] of Object.entries(YAML.parse(fs.readFileSync(path.join(WORKFLOWS, name), "utf8")).jobs || {})) {
+      const sparse = (job.steps || []).map((step) => step.with?.["sparse-checkout"]).find(Boolean);
+      if (!sparse) continue;
+      const paths = sparse.trim().split("\n").map((line) => line.trim().replace(/^\/|\/$/g, ""));
+      for (const step of job.steps) {
+        for (const [, entry] of String(step.with?.script || "").matchAll(/GITHUB_WORKSPACE\}\/(\.github\/[\w/-]+\.cjs)/g)) {
+          checked.push(`${name} ${id}`);
+          for (const file of loaded(entry)) assert.ok(paths.some((kept) => file === kept || file.startsWith(`${kept}/`)), `${name} ${id} loads ${file} without checking it out`);
+        }
+      }
+    }
+  }
+  for (const job of ["land.yml evaluate", "land.yml sweep", "land.yml labels", "pr-shepherd.yml shepherd"]) assert.ok(checked.includes(job), job);
+});
+
+test("a dispatched head that met the limit is judged after the reset and leaves the run green, unless the reset is past the run's end", async () => {
+  const dispatch = { repo: REPO, eventName: "workflow_dispatch", payload: {} };
+  const threads = { totalCount: 1, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [{ isResolved: false }] };
+  const threadPages = { 5: { null: [sha(5), [crThread({ author: { __typename: "User", login: "someone" } })], false, undefined, 1] } };
+  for (const isLimited of [() => true, isHeadLookup, isThreadLookup]) {
+    for (const resetMinutes of [17, 55]) {
+      const clock = serveClock();
+      const resetAt = clock.now() + resetMinutes * 60_000;
+      const github = refusing(fakeGithub({ pulls: { 5: graphNode({ number: 5, reviewThreads: threads }) }, threadPages }), (query) => isLimited(query) && clock.now() < resetAt && resetAt);
+      const done = gate.serve({ github, context: dispatch, core: null, sha: sha(5), numbers: "5", ...clock });
+      if (resetMinutes === 17) await done;
+      else await assert.rejects(done, /rate limit/);
+      assert.deepEqual(written(github), resetMinutes === 17 ? ["5:in_progress", "5:success"] : ["5:in_progress"]);
+      assert.equal(clock.minutes(), resetMinutes === 17 ? 17 : 0);
+    }
+  }
+});
+
+test("a limit met after a complete pass leaves the rest to the next run with a warning, while any other failure stays red", async () => {
+  for (const [refusal, red] of [[(resetAt) => refusedUntil(resetAt), false], [() => new Error("Server Error"), true]]) {
+    const clock = serveClock();
+    const resetAt = clock.now() + 57 * 60_000;
+    const stuck = graphNode({ number: 1, contexts: [conventionsNode, coderabbitNode, runningNode, waitingGate()] });
+    const github = fakeGithub({ queue: () => {
+      if (clock.minutes() >= 40) throw refusal(resetAt);
+      return [stuck];
+    }, pulls: { 1: stuck } });
+    const core = quietCore();
+    const done = gate.serve({ github, context: { ...finishedElsewhere, eventName: "schedule" }, core, ...clock });
+    if (red) await assert.rejects(done, /Server Error/);
+    else await done;
+    assert.equal(clock.minutes(), red ? 50 : 40);
+    assert.equal(core.lines.some((line) => /until 01:57 UTC/.test(line)), !red);
   }
 });
 

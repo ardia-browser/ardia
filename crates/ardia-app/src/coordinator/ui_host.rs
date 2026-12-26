@@ -981,6 +981,10 @@ impl UiHost for AppCoordinator {
         platform::window_sight(self, window)
     }
 
+    fn space_switches(&self) -> u64 {
+        platform::space_switches()
+    }
+
     fn window_corner(&self, window: &gpui::Window) -> Option<ardia_ui::WindowCorner> {
         crate::window_corner::corner(window)
     }

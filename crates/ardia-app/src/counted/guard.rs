@@ -34,10 +34,6 @@ const REVIEWED: &[(&str, &str)] = &[
         "control_doorbell/prompt.rs present executor",
         "token-captured",
     ),
-    (
-        "control_doorbell/coordinator.rs settle_control_ask_off_main thread",
-        "token-captured",
-    ),
     ("control_events.rs queue_for thread", "per-event"),
     ("control_events.rs start_idle_thread thread", "per-event"),
     (

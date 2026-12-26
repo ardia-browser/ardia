@@ -556,7 +556,14 @@ pub fn drain_on_exit() {
                 .collect()
         })
         .unwrap_or_default();
-    for page in pages.into_iter().chain(held).chain(retiring) {
+    let left: Vec<Page> = LEFT
+        .try_with(|left| {
+            std::mem::take(&mut *left.borrow_mut())
+                .into_values()
+                .collect()
+        })
+        .unwrap_or_default();
+    for page in pages.into_iter().chain(held).chain(retiring).chain(left) {
         retire(page);
     }
     let leftover_safety: Vec<Safety> = SAFETY
@@ -602,6 +609,23 @@ pub fn hold_retiring(tab: &TabId) -> Option<NativeViewHandle> {
         retire(old);
     }
     Some(handle)
+}
+
+pub fn leave(tab: &TabId) -> Option<u64> {
+    let page = PAGES.with(|pages| pages.borrow_mut().remove(tab))?;
+    retire_dialogs(&page.delegate);
+    forget_external_asks_for_delegate(&page.delegate);
+    save_history_now(&page.delegate);
+    *page.delegate.ivars().sink.borrow_mut() = None;
+    let left = NEXT_LEFT.with(|next| next.replace(next.get() + 1));
+    LEFT.with(|pages| pages.borrow_mut().insert(left, page));
+    Some(left)
+}
+
+pub fn close_left(left: u64) {
+    if let Some(page) = LEFT.with(|pages| pages.borrow_mut().remove(&left)) {
+        retire(page);
+    }
 }
 
 pub fn retiring_view(tab: &TabId) -> Option<NativeViewHandle> {

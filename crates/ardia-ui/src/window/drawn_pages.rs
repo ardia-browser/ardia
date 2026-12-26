@@ -1,74 +1,118 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use ardia_state::{TabId, WindowId};
-use gpui::{NativeView, Subscription, Window};
+use gpui::{App, NativeView, NativeViewId, Subscription, Window};
 
 use crate::host::UiHost;
 
-struct Pages<V> {
-    drawn: Vec<TabId>,
-    maybe_shown: Vec<TabId>,
+const LEAVING_GIVE_UP: Duration = Duration::from_millis(500);
+
+#[derive(Clone)]
+struct Pages<I, V> {
+    drawn: Vec<(TabId, I)>,
+    submitted: Vec<(TabId, I)>,
+    may_show: Vec<(TabId, I)>,
     told: Vec<TabId>,
-    leaving: Vec<(TabId, V)>,
+    leaving: Vec<(I, V)>,
+    checking: bool,
 }
 
-impl<V> Default for Pages<V> {
+impl<I, V> Default for Pages<I, V> {
     fn default() -> Self {
         Self {
             drawn: Vec::new(),
-            maybe_shown: Vec::new(),
+            submitted: Vec::new(),
+            may_show: Vec::new(),
             told: Vec::new(),
             leaving: Vec::new(),
+            checking: false,
         }
     }
 }
 
-impl<V> Pages<V> {
-    fn note(&mut self, mut drawn: Vec<TabId>) {
-        drawn.sort_unstable();
-        drawn.dedup();
-        self.maybe_shown.extend(drawn.iter().cloned());
-        self.maybe_shown.sort_unstable();
-        self.maybe_shown.dedup();
-        self.drawn = drawn;
+impl<I: Copy + PartialEq, V> Pages<I, V> {
+    fn add(&mut self, tab: TabId, view: I) {
+        self.drawn.push((tab.clone(), view));
+        if !self.may_show(view) {
+            self.may_show.push((tab, view));
+        }
     }
 
-    fn waits(&self) -> bool {
-        self.maybe_shown != self.drawn || !self.leaving.is_empty()
+    fn may_show(&self, view: I) -> bool {
+        self.may_show.iter().any(|(_, shown)| *shown == view)
     }
 
-    fn settle(&mut self) -> Vec<(TabId, V)> {
-        self.maybe_shown = self.drawn.clone();
-        let drawn = &self.drawn;
+    fn settle(&mut self) -> Vec<(I, V)> {
+        self.may_show = self.submitted.clone();
+        for (tab, view) in &self.drawn {
+            if !self.may_show.iter().any(|(_, shown)| shown == view) {
+                self.may_show.push((tab.clone(), *view));
+            }
+        }
+        let may_show = &self.may_show;
         self.leaving
-            .extract_if(.., |(tab, _)| !drawn.contains(tab))
+            .extract_if(.., |(view, _)| {
+                !may_show.iter().any(|(_, shown)| shown == view)
+            })
+            .collect()
+    }
+
+    fn give_up(&mut self, view: I) -> Vec<(I, V)> {
+        self.leaving
+            .extract_if(.., |(leaving, _)| *leaving == view)
             .collect()
     }
 
     fn report(&mut self) -> Option<Vec<TabId>> {
-        (self.told != self.maybe_shown).then(|| {
-            self.told = self.maybe_shown.clone();
-            self.told.clone()
+        let mut shown: Vec<TabId> = self.may_show.iter().map(|(tab, _)| tab.clone()).collect();
+        shown.sort_unstable();
+        shown.dedup();
+        (self.told != shown).then(|| {
+            self.told = shown.clone();
+            shown
         })
     }
 }
 
 #[derive(Clone, Default)]
-pub(crate) struct DrawnPages(Rc<RefCell<Pages<NativeView>>>);
+pub(crate) struct DrawnPages(Rc<RefCell<Pages<NativeViewId, NativeView>>>);
 
 impl DrawnPages {
-    pub(super) fn note(&self, drawn: Vec<TabId>) {
-        self.0.borrow_mut().note(drawn);
+    pub(super) fn begin(&self) {
+        self.0.borrow_mut().drawn.clear();
     }
 
-    pub(super) fn may_show(&self, tab: &TabId) -> bool {
-        self.0.borrow().maybe_shown.contains(tab)
+    pub(super) fn add(&self, tab: Option<&TabId>, view: Option<&NativeView>) {
+        if let Some((tab, view)) = tab.zip(view) {
+            self.0.borrow_mut().add(tab.clone(), view.id());
+        }
     }
 
-    pub(super) fn keep_until_off_screen(&self, views: Vec<(TabId, NativeView)>) {
-        self.0.borrow_mut().leaving.extend(views);
+    pub(super) fn keep_until_off_screen(
+        &self,
+        views: Vec<(NativeViewId, NativeView)>,
+        window: &Window,
+        cx: &App,
+    ) {
+        for (page, view) in views {
+            let mut pages = self.0.borrow_mut();
+            if !pages.may_show(page) {
+                continue;
+            }
+            pages.leaving.push((page, view));
+            drop(pages);
+            let pages = self.clone();
+            window
+                .spawn(cx, async move |cx| {
+                    cx.background_executor().timer(LEAVING_GIVE_UP).await;
+                    let late = pages.0.borrow_mut().give_up(page);
+                    drop(late);
+                })
+                .detach();
+        }
     }
 
     #[cfg(test)]
@@ -83,22 +127,31 @@ impl DrawnPages {
         window: &Window,
     ) -> Subscription {
         let (pages, host, id) = (self.clone(), Arc::clone(host), id.clone());
-        window.on_frame_presented(move |_, window, _| pages.tell(&host, &id, window))
+        window.on_frame_presented(move |_, window, _| {
+            {
+                let mut pages = pages.0.borrow_mut();
+                pages.submitted = pages.drawn.clone();
+            }
+            pages.check(&host, &id, window);
+        })
     }
 
-    fn tell(&self, host: &Arc<dyn UiHost>, id: &WindowId, window: &Window) {
-        if window.native_view_placements_shown() {
-            let left = self.0.borrow_mut().settle();
-            drop(left);
-        }
+    fn check(&self, host: &Arc<dyn UiHost>, id: &WindowId, window: &Window) {
+        let shown = window.native_view_placements_shown();
+        let left = shown.then(|| self.0.borrow_mut().settle());
+        drop(left);
         let report = self.0.borrow_mut().report();
-        if let Some(shown) = report {
-            host.pages_on_screen(id, shown);
+        if let Some(tabs) = report {
+            host.pages_on_screen(id, tabs);
         }
-        if self.0.borrow().waits() {
-            let (pages, host, id) = (self.clone(), Arc::clone(host), id.clone());
-            window.on_next_frame(move |window, _| pages.tell(&host, &id, window));
+        if shown || std::mem::replace(&mut self.0.borrow_mut().checking, true) {
+            return;
         }
+        let (pages, host, id) = (self.clone(), Arc::clone(host), id.clone());
+        window.on_next_frame(move |window, _| {
+            pages.0.borrow_mut().checking = false;
+            pages.check(&host, &id, window);
+        });
     }
 }
 
@@ -110,30 +163,34 @@ mod tests {
     enum Step {
         Show(usize),
         Close(usize),
+        Reopen(usize),
         Draw,
+        DrawFails,
         Appear,
-        Tick,
+        Check,
     }
 
-    const STEPS: [Step; 9] = [
+    const STEPS: [Step; 10] = [
         Step::Show(0),
         Step::Show(1),
-        Step::Show(2),
         Step::Close(0),
         Step::Close(1),
-        Step::Close(2),
+        Step::Reopen(0),
+        Step::Reopen(1),
         Step::Draw,
+        Step::DrawFails,
         Step::Appear,
-        Step::Tick,
+        Step::Check,
     ];
 
-    #[derive(Default)]
+    #[derive(Clone, Default)]
     struct Screen {
-        pages: Pages<usize>,
-        closed: [bool; 3],
+        pages: Pages<u32, ()>,
+        open: [Option<u32>; 2],
+        last: u32,
         active: Option<usize>,
-        waiting: Vec<Option<usize>>,
-        visible: Option<usize>,
+        waiting: Option<Option<(usize, u32)>>,
+        visible: Option<(usize, u32)>,
         told: Vec<TabId>,
     }
 
@@ -142,8 +199,26 @@ mod tests {
     }
 
     impl Screen {
-        fn tell(&mut self) {
-            if self.waiting.is_empty() {
+        fn open(&mut self, index: usize) {
+            if self.open[index].is_none() {
+                self.last += 1;
+                self.open[index] = Some(self.last);
+            }
+        }
+
+        fn draw(&mut self) -> Option<(usize, u32)> {
+            self.pages.drawn.clear();
+            let shown = self
+                .active
+                .and_then(|index| Some((index, self.open[index]?)));
+            if let Some((index, view)) = shown {
+                self.pages.add(tab(index), view);
+            }
+            shown
+        }
+
+        fn check(&mut self) {
+            if self.waiting.is_none() {
                 self.pages.settle();
             }
             if let Some(told) = self.pages.report() {
@@ -153,86 +228,80 @@ mod tests {
 
         fn take(&mut self, step: Step) {
             match step {
-                Step::Show(index) if !self.closed[index] => self.active = Some(index),
-                Step::Close(index) if !self.closed[index] => {
-                    self.closed[index] = true;
-                    if self.pages.maybe_shown.contains(&tab(index)) {
-                        self.pages.leaving.push((tab(index), index));
-                    }
-                    if self.active == Some(index) {
-                        self.active = (0..3).find(|other| !self.closed[*other]);
+                Step::Show(index) => {
+                    if self.open[index].is_some() {
+                        self.active = Some(index);
                     }
                 }
+                Step::Close(index) => {
+                    if let Some(view) = self.open[index].take() {
+                        if self.pages.may_show(view) {
+                            self.pages.leaving.push((view, ()));
+                        }
+                        if self.active == Some(index) {
+                            self.active = (0..2).find(|other| self.open[*other].is_some());
+                        }
+                    }
+                }
+                Step::Reopen(index) => self.open(index),
                 Step::Draw => {
-                    self.pages.note(self.active.map(tab).into_iter().collect());
-                    self.waiting.push(self.active);
-                    self.tell();
+                    let drawn = self.draw();
+                    self.waiting = Some(drawn);
+                    self.pages.submitted = self.pages.drawn.clone();
+                    self.check();
+                }
+                Step::DrawFails => {
+                    self.draw();
                 }
                 Step::Appear => {
-                    if let Some(newest) = self.waiting.pop() {
+                    if let Some(newest) = self.waiting.take() {
                         self.visible = newest;
-                        self.waiting.clear();
                     }
                 }
-                Step::Tick => self.tell(),
-                Step::Show(_) | Step::Close(_) => {}
+                Step::Check => self.check(),
             }
         }
 
-        fn check(&self, path: &[Step]) {
-            let Some(visible) = self.visible else {
-                return;
+        fn holds(&self) -> bool {
+            let Some((index, view)) = self.visible else {
+                return true;
             };
-            let kept = self
-                .pages
-                .leaving
-                .iter()
-                .any(|(_, index)| *index == visible);
-            assert!(
-                !self.closed[visible] || kept,
-                "the page on screen lost its view: {path:?}"
-            );
-            assert!(
-                self.told.contains(&tab(visible)),
-                "the app thinks the page on screen is gone: {path:?}"
-            );
+            let kept = self.pages.leaving.iter().any(|(left, ())| *left == view);
+            (self.open[index] == Some(view) || kept) && self.told.contains(&tab(index))
+        }
+
+        fn ends_clean(mut self) -> bool {
+            for step in [Step::Draw, Step::Appear, Step::Check] {
+                self.take(step);
+            }
+            let active: Vec<TabId> = self.active.map(tab).into_iter().collect();
+            self.pages.leaving.is_empty() && self.told == active
         }
     }
 
-    fn replay(path: &[Step]) -> Screen {
-        let mut screen = Screen::default();
-        for step in [Step::Show(0), Step::Draw, Step::Appear, Step::Tick] {
-            screen.take(step);
+    fn walk(screen: &Screen, left: u32, path: &mut Vec<Step>) {
+        if left == 0 {
+            assert!(screen.clone().ends_clean(), "a closed page stays: {path:?}");
+            return;
         }
-        for (at, step) in path.iter().enumerate() {
-            screen.take(*step);
-            screen.check(&path[..=at]);
+        for step in STEPS {
+            let mut next = screen.clone();
+            next.take(step);
+            path.push(step);
+            assert!(next.holds(), "the page on screen was dropped: {path:?}");
+            walk(&next, left - 1, path);
+            path.pop();
         }
-        screen
     }
 
     #[test]
     fn no_order_of_switching_closing_and_drawing_drops_the_page_on_screen() {
-        const LENGTH: u32 = 6;
-        for number in 0..STEPS.len().pow(LENGTH) {
-            let mut rest = number;
-            let path: Vec<Step> = (0..LENGTH)
-                .map(|_| {
-                    let step = STEPS[rest % STEPS.len()];
-                    rest /= STEPS.len();
-                    step
-                })
-                .collect();
-            let mut screen = replay(&path);
-            for step in [Step::Draw, Step::Appear, Step::Tick] {
-                screen.take(step);
-            }
-            assert!(!screen.pages.waits(), "a closed page stays: {path:?}");
-            assert_eq!(
-                screen.told,
-                screen.active.map(tab).into_iter().collect::<Vec<_>>(),
-                "{path:?}"
-            );
+        let mut screen = Screen::default();
+        screen.open(0);
+        screen.open(1);
+        for step in [Step::Show(0), Step::Draw, Step::Appear, Step::Check] {
+            screen.take(step);
         }
+        walk(&screen, 6, &mut Vec::new());
     }
 }

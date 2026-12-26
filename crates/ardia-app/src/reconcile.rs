@@ -797,13 +797,7 @@ impl AppCoordinator {
                 false
             }
         };
-        let page = crate::leaving_pages::LeavingPage::Chromium {
-            page: engine_tab,
-            confirmed,
-        };
-        if !self.kept_until_off_screen(tab, page) {
-            self.close_left_page(tab, engine_tab, confirmed, engine);
-        }
+        self.leave_chromium_page(tab, engine_tab, confirmed, engine);
     }
 
     fn refresh_profile_bindings(&self, state: &BrowserState) {

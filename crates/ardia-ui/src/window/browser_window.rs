@@ -1279,10 +1279,10 @@ impl BrowserWindowView {
         let own = self.window_id.clone();
         let closed = self.natives.views_where(
             self.gpui_window,
-            |tab| state.tab(tab.as_str()).is_none() && self.drawn_pages.may_show(tab),
+            |tab| state.tab(tab.as_str()).is_none(),
             cx,
         );
-        self.drawn_pages.keep_until_off_screen(closed);
+        self.drawn_pages.keep_until_off_screen(closed, window, cx);
         let closed_page_held_focus = self.natives.retain_handing_focus_to(
             self.gpui_window,
             |tab| {
@@ -4708,6 +4708,7 @@ impl BrowserWindowView {
                 _ => self.natives.round(&tab, false, shape, window, cx),
             }
             self.watch_page_focus(&tab, &view, window, cx);
+            self.drawn_pages.add(Some(&tab), Some(&view));
             views.insert(tab, view);
         }
         crate::window::viewports::publish(me, views);
@@ -4750,7 +4751,7 @@ impl BrowserWindowView {
         self.drop_switch_hold_that_lost_its_outgoing(cx);
         let held = self.settle_switch_hold(window);
         let mut out = HashMap::new();
-        let mut drawn = Vec::new();
+        self.drawn_pages.begin();
         let background = self.look.page_background();
         let radius = layout.page_corner_radius();
         let top = if layout.toolbar > 0.0 { 0.0 } else { radius };
@@ -4900,15 +4901,14 @@ impl BrowserWindowView {
                     .as_ref()
                     .and_then(|outgoing| self.natives.view_of(outgoing, self.gpui_window, cx));
                 if outgoing.is_none() || kept.is_some() {
-                    drawn.extend(outgoing.clone().filter(|_| kept.is_some()));
+                    self.drawn_pages.add(outgoing.as_ref(), kept.as_ref());
                     pane.configure(&kept, !is_peek, hold);
                     out.insert(crate::window::switch_hold::held_slot(&tab.id), (kept, None));
                 }
             }
-            drawn.extend(page.is_some().then(|| tab.id.clone()));
+            self.drawn_pages.add(Some(&tab.id), page.as_ref());
             out.insert(tab.id.clone(), (page, devtools));
         }
-        self.drawn_pages.note(drawn);
         let page_had_focus = page_had_focus || self.picture_left_without_focus(window, cx);
         if page_had_focus && !self.natives.page_holds_focus(window, cx) {
             ardia_telemetry::counts::count("page_focus_returns_after_view_replaced");

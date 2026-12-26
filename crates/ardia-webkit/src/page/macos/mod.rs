@@ -518,6 +518,8 @@ thread_local! {
     static PAGES: RefCell<HashMap<TabId, Page>> = RefCell::new(HashMap::new());
     static HELD: RefCell<HashMap<String, Page>> = RefCell::new(HashMap::new());
     static RETIRING: RefCell<HashMap<TabId, Page>> = RefCell::new(HashMap::new());
+    static LEFT: RefCell<HashMap<u64, Page>> = RefCell::new(HashMap::new());
+    static NEXT_LEFT: Cell<u64> = const { Cell::new(0) };
     static NEXT_HELD: Cell<u64> = const { Cell::new(0) };
     static CLOSED_HELD: RefCell<std::collections::VecDeque<String>> = const { RefCell::new(std::collections::VecDeque::new()) };
     static STORES: RefCell<HashMap<String, Retained<WKWebsiteDataStore>>> = RefCell::new(HashMap::new());

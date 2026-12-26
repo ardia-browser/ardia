@@ -1,24 +1,31 @@
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ardia_engine::{BrowserEngine, EngineTabId};
 use ardia_state::{TabId, WindowId};
 
 use crate::coordinator::AppCoordinator;
 
-pub(crate) const LEAVES_SCREEN_WITHIN: Duration = Duration::from_millis(500);
+pub(crate) const LEAVING_GIVE_UP: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LeavingPage {
     Chromium { page: EngineTabId, confirmed: bool },
-    Webkit,
+    Webkit(u64),
+}
+
+struct Leaving {
+    id: u64,
+    tab: TabId,
+    page: LeavingPage,
+    until: Instant,
 }
 
 #[derive(Default)]
 pub(crate) struct LeavingPages {
     on_screen: HashMap<WindowId, Vec<TabId>>,
-    leaving: Vec<(u64, TabId, LeavingPage)>,
+    leaving: Vec<Leaving>,
     last: u64,
 }
 
@@ -27,16 +34,18 @@ impl LeavingPages {
         self.on_screen.values().any(|shown| shown.contains(tab))
     }
 
-    fn keep(&mut self, tab: &TabId, page: LeavingPage) -> Option<u64> {
-        if !self.on_screen(tab) {
-            return None;
-        }
+    fn keep(&mut self, tab: &TabId, page: LeavingPage, until: Instant) -> u64 {
         self.last += 1;
-        self.leaving.push((self.last, tab.clone(), page));
-        Some(self.last)
+        self.leaving.push(Leaving {
+            id: self.last,
+            tab: tab.clone(),
+            page,
+            until,
+        });
+        self.last
     }
 
-    fn show(&mut self, window: &WindowId, shown: Vec<TabId>) -> Vec<(TabId, LeavingPage)> {
+    fn show(&mut self, window: &WindowId, shown: Vec<TabId>) -> Vec<Leaving> {
         if shown.is_empty() {
             self.on_screen.remove(window);
         } else {
@@ -44,89 +53,110 @@ impl LeavingPages {
         }
         let on_screen = &self.on_screen;
         self.leaving
-            .extract_if(.., |(_, tab, _)| {
-                !on_screen.values().any(|shown| shown.contains(tab))
+            .extract_if(.., |left| {
+                !on_screen.values().any(|shown| shown.contains(&left.tab))
             })
-            .map(|(_, tab, page)| (tab, page))
             .collect()
     }
 
-    fn give_up(&mut self, kept: u64) -> Option<(TabId, LeavingPage)> {
-        let at = self.leaving.iter().position(|(id, _, _)| *id == kept)?;
-        let (_, tab, page) = self.leaving.remove(at);
-        Some((tab, page))
-    }
-
-    fn take_webkit(&mut self, tab: &TabId) -> bool {
-        let before = self.leaving.len();
-        self.leaving
-            .retain(|(_, left, page)| left != tab || *page != LeavingPage::Webkit);
-        self.leaving.len() != before
+    fn give_up(&mut self, id: u64, now: Instant) -> Option<Result<Leaving, Duration>> {
+        let at = self.leaving.iter().position(|left| left.id == id)?;
+        let early = self.leaving[at].until.saturating_duration_since(now);
+        Some(if early.is_zero() {
+            Ok(self.leaving.remove(at))
+        } else {
+            Err(early)
+        })
     }
 }
 
 impl AppCoordinator {
-    pub(crate) fn kept_until_off_screen(&self, tab: &TabId, page: LeavingPage) -> bool {
+    fn waits_to_leave(&self, tab: &TabId) -> bool {
         if self.is_shutting_down() {
             return false;
         }
         let listed = self.store().snapshot().tab(tab.as_str()).is_some();
-        let kept = {
-            let mut bridge = self.bridge.lock();
-            let closing = bridge.tab_runtime.get(tab).is_some_and(|r| r.closing);
-            if listed && !closing {
-                return false;
-            }
-            bridge.leaving_pages.keep(tab, page)
-        };
-        let Some(kept) = kept else {
-            return false;
-        };
+        let bridge = self.bridge.lock();
+        let closing = bridge.tab_runtime.get(tab).is_some_and(|r| r.closing);
+        (!listed || closing) && bridge.leaving_pages.on_screen(tab)
+    }
+
+    fn keep_until_off_screen(&self, tab: &TabId, page: LeavingPage) {
+        let until = self.clock_now() + LEAVING_GIVE_UP;
+        let id = self.bridge.lock().leaving_pages.keep(tab, page, until);
         ardia_telemetry::counts::count("closed_pages_kept_until_off_screen");
+        self.give_up_in(id, LEAVING_GIVE_UP);
+    }
+
+    pub(crate) fn leave_chromium_page(
+        &self,
+        tab: &TabId,
+        page: EngineTabId,
+        confirmed: bool,
+        engine: &Arc<dyn BrowserEngine>,
+    ) {
+        if self.waits_to_leave(tab) {
+            self.keep_until_off_screen(tab, LeavingPage::Chromium { page, confirmed });
+        } else {
+            self.close_left_page(tab, page, confirmed, engine);
+        }
+    }
+
+    pub(crate) fn leave_webkit_page(&self, tab: &TabId) {
+        if self.waits_to_leave(tab)
+            && let Some(left) = crate::webkit::page::leave(tab)
+        {
+            self.keep_until_off_screen(tab, LeavingPage::Webkit(left));
+        } else {
+            crate::webkit::page::close(tab);
+        }
+    }
+
+    fn give_up_in(&self, id: u64, delay: Duration) {
         let timed = self.later_under(
             "ardia-leaving-page",
             crate::counted::token(),
-            LEAVES_SCREEN_WITHIN,
-            move |me| me.give_up_waiting(kept),
+            delay,
+            move |me| me.give_up_waiting(id),
         );
         if !timed {
-            self.give_up_waiting(kept);
+            let far = self.clock_now() + LEAVING_GIVE_UP;
+            let gone = self.bridge.lock().leaving_pages.give_up(id, far);
+            if let Some(Ok(left)) = gone {
+                self.close_leaving_page(left);
+            }
         }
-        true
     }
 
-    fn give_up_waiting(&self, kept: u64) {
-        let gone = self.bridge.lock().leaving_pages.give_up(kept);
-        if let Some((tab, page)) = gone {
-            self.close_leaving_page(&tab, page);
+    fn give_up_waiting(&self, id: u64) {
+        let now = self.clock_now();
+        let gone = self.bridge.lock().leaving_pages.give_up(id, now);
+        match gone {
+            Some(Ok(left)) => self.close_leaving_page(left),
+            Some(Err(early)) => self.give_up_in(id, early),
+            None => {}
         }
     }
 
     pub(crate) fn note_pages_on_screen(&self, window: &WindowId, shown: Vec<TabId>) {
         let gone = self.bridge.lock().leaving_pages.show(window, shown);
-        for (tab, page) in gone {
-            self.close_leaving_page(&tab, page);
+        for left in gone {
+            self.close_leaving_page(left);
         }
     }
 
-    pub(crate) fn close_webkit_page_left_in(&self, tab: &TabId) {
-        if self.bridge.lock().leaving_pages.take_webkit(tab) {
-            crate::webkit::page::close(tab);
-        }
-    }
-
-    fn close_leaving_page(&self, tab: &TabId, page: LeavingPage) {
-        match page {
-            LeavingPage::Webkit => crate::webkit::page::close(tab),
+    fn close_leaving_page(&self, left: Leaving) {
+        match left.page {
+            LeavingPage::Webkit(page) => crate::webkit::page::close_left(page),
             LeavingPage::Chromium { page, confirmed } => {
                 if let Some(engine) = self.engine() {
-                    self.close_left_page(tab, page, confirmed, &engine);
+                    self.close_left_page(&left.tab, page, confirmed, &engine);
                 }
             }
         }
     }
 
-    pub(crate) fn close_left_page(
+    fn close_left_page(
         &self,
         tab: &TabId,
         page: EngineTabId,
@@ -159,11 +189,14 @@ mod tests {
         world: World,
         window: WindowId,
         page: EngineTabId,
+        start: Instant,
     }
 
     impl Closing {
         fn new() -> Closing {
             let world = World::new(1);
+            let start = Instant::now();
+            world.app.set_clock(move || start);
             let window = world.app.store().snapshot().window_order[0].clone();
             let page = world.engine_tab(&world.front);
             world
@@ -174,6 +207,7 @@ mod tests {
                 world,
                 window,
                 page,
+                start,
             }
         }
 
@@ -274,11 +308,14 @@ mod tests {
     fn a_closed_page_goes_even_when_its_window_never_draws_again() {
         let closing = Closing::new();
         closing.close(&closing.world.front);
-        let until = std::time::Instant::now() + Duration::from_secs(20);
-        while closing.lives() && std::time::Instant::now() < until {
-            closing.world.pump();
-            std::thread::yield_now();
-        }
+        let app = &closing.world.app;
+        let id = app.bridge.lock().leaving_pages.last;
+        let start = closing.start;
+        app.set_clock(move || start + LEAVING_GIVE_UP / 2);
+        app.give_up_waiting(id);
+        assert!(closing.lives(), "half the time is left");
+        app.set_clock(move || start + LEAVING_GIVE_UP);
+        app.give_up_waiting(id);
         assert!(!closing.lives());
     }
 
@@ -298,8 +335,8 @@ mod tests {
     enum Step {
         Show(usize, Option<usize>),
         Close(usize),
+        Wait,
         GiveUp(u64),
-        Reopen(usize),
     }
 
     #[test]
@@ -308,14 +345,16 @@ mod tests {
         let steps: Vec<Step> = (0..2)
             .flat_map(|window| [None, Some(0), Some(1)].map(|tab| Step::Show(window, tab)))
             .chain([0, 1].map(Step::Close))
+            .chain([Step::Wait])
             .chain([1, 2].map(Step::GiveUp))
-            .chain([0, 1].map(Step::Reopen))
             .collect();
         let tab = |index: usize| TabId::new(format!("t{index}"));
         let window = |index: usize| WindowId::new(format!("w{index}"));
+        let start = Instant::now();
         for number in 0..steps.len().pow(LENGTH) {
             let mut book = LeavingPages::default();
             let mut screens = [None, None];
+            let mut now = start;
             let mut rest = number;
             let mut path = Vec::new();
             for _ in 0..LENGTH {
@@ -325,43 +364,35 @@ mod tests {
                 match step {
                     Step::Show(at, shown) => {
                         screens[at] = shown;
-                        for (gone, _) in
-                            book.show(&window(at), shown.map(tab).into_iter().collect())
-                        {
-                            assert!(
-                                !screens.iter().flatten().any(|on| tab(*on) == gone),
-                                "{path:?}"
-                            );
+                        for left in book.show(&window(at), shown.map(tab).into_iter().collect()) {
+                            let shown = screens.iter().flatten().any(|on| tab(*on) == left.tab);
+                            assert!(!shown, "{path:?}");
                         }
                     }
                     Step::Close(index) => {
-                        let kept = book.keep(&tab(index), LeavingPage::Webkit).is_some();
-                        assert_eq!(kept, screens.contains(&Some(index)), "{path:?}");
+                        let shown = screens.contains(&Some(index));
+                        assert_eq!(book.on_screen(&tab(index)), shown, "{path:?}");
+                        if shown {
+                            let until = now + LEAVING_GIVE_UP;
+                            book.keep(&tab(index), LeavingPage::Webkit(0), until);
+                        }
                     }
-                    Step::GiveUp(kept) => {
-                        book.give_up(kept);
-                        assert!(
-                            book.leaving.iter().all(|(id, _, _)| *id != kept),
-                            "{path:?}"
-                        );
-                    }
-                    Step::Reopen(index) => {
-                        book.take_webkit(&tab(index));
-                        assert!(
-                            book.leaving.iter().all(|(_, left, _)| *left != tab(index)),
-                            "{path:?}"
-                        );
+                    Step::Wait => now += LEAVING_GIVE_UP,
+                    Step::GiveUp(id) => {
+                        let until = book.leaving.iter().find(|left| left.id == id);
+                        let until = until.map(|left| left.until);
+                        let gone = matches!(book.give_up(id, now), Some(Ok(_)));
+                        assert_eq!(gone, until.is_some_and(|until| until <= now), "{path:?}");
                     }
                 }
-                for (_, left, _) in &book.leaving {
-                    assert!(
-                        screens.iter().flatten().any(|on| tab(*on) == *left),
-                        "{path:?}"
-                    );
+                for left in &book.leaving {
+                    let shown = screens.iter().flatten().any(|on| tab(*on) == left.tab);
+                    assert!(shown, "{path:?}");
                 }
             }
-            for at in 0..2 {
-                book.show(&window(at), Vec::new());
+            now += LEAVING_GIVE_UP;
+            for id in 1..=book.last {
+                book.give_up(id, now);
             }
             assert!(book.leaving.is_empty(), "{path:?}");
         }

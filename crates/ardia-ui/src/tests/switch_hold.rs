@@ -1067,7 +1067,14 @@ fn the_app_hears_which_pages_are_on_screen_only_once_the_window_shows_them(
     );
     assert_eq!(kept(cx), 1);
     cx.set_native_view_placements_shown(window, true);
-    assert_eq!(show(cx), vec![vec![second]]);
+    assert_eq!(show(cx), vec![vec![second.clone()]]);
     assert_eq!(kept(cx), 0, "the window lets go of the closed page");
+
+    browser.close_tabs(cx, vec![second]);
+    assert_eq!(kept(cx), 1);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    cx.run_until_parked();
+    assert_eq!(kept(cx), 0, "it also lets go when nothing is drawn again");
     crate::sidebar::motion_clock::run_freely();
 }

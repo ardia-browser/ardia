@@ -379,7 +379,6 @@ impl AppCoordinator {
         if !self.offers_webkit() {
             return false;
         }
-        self.close_webkit_page_left_in(tab);
         let engine = tab_engine(state, tab.as_str());
         if engine == PageEngine::Chromium {
             if page::has(tab) {
@@ -493,9 +492,7 @@ impl AppCoordinator {
         };
         for tab in gone {
             self.forget_webkit_page(&tab);
-            if !self.kept_until_off_screen(&tab, crate::leaving_pages::LeavingPage::Webkit) {
-                page::close(&tab);
-            }
+            self.leave_webkit_page(&tab);
             let mut bridge = self.bridge.lock();
             bridge.webkit.offers.remove(&tab);
             bridge.webkit.pending_moves.remove(&tab);

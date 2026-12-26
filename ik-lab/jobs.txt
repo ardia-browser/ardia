@@ -1,0 +1,9 @@
+wl before taps2 taps2-fcitx FCITX=1 VK=1
+wl after taps2 taps2-fcitx FCITX=1 VK=1
+wl after taps2 taps2 VK=1
+wl after taps2 taps2-wtype-fcitx FCITX=1
+kwin before taps2 taps2-fcitx FCITX=1 WDBG=1
+kwin after taps2 taps2-fcitx FCITX=1 WDBG=1
+kwin after taps2 taps2 A=1
+x after typing typing A=1
+x after closedl closedl A=1

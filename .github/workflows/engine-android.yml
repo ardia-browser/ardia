@@ -6,7 +6,10 @@ on:
       - ".github/workflows/engine-android.yml"
       - "scripts/engine/android/**"
       - "apps/android/engine/chromium/**"
-      - "packages/phone/android/src/main/java/com/ardia/browser/PageNavigation.java"
+      - "apps/android/app/src/chromium/**"
+      - "apps/android/app/src/chromiumTest/**"
+      - "packages/phone/android/src/main/java/com/ardia/browser/BundledTabs.kt"
+      - "packages/phone/android/src/main/java/com/ardia/browser/PageEngine.kt"
       - "engine/patches/build/helium-pins.ini"
       - "engine/patches/chromium-html-fastpath-character-references.patch"
       - "engine/patches/chromium-regexp-interpreter-fallback.patch"
@@ -75,6 +78,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Install resource remapper
+        run: sudo apt-get install -y libasm-java
       - name: Allow emulator acceleration
         if: inputs.cpu != 'arm64'
         run: sudo chown "$(id -u)" /dev/kvm

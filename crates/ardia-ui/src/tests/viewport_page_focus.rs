@@ -257,3 +257,14 @@ fn replacing_the_root_under_the_focused_page_hands_focus_to_the_next_page_shown(
     );
     cx.update(|cx| assert!(root.dispose(cx)));
 }
+
+#[gpui::test]
+fn the_app_hears_of_a_page_a_plugin_shows_beside_the_active_one(cx: &mut TestAppContext) {
+    let (browser, first, second, _shown, _slot) = focused_side_page(cx);
+    browser.redraw(cx);
+    cx.simulate_display_frame(browser.handle.into());
+    cx.run_until_parked();
+    let mut both = vec![first, second];
+    both.sort_unstable();
+    assert_eq!(browser.host.take_pages_on_screen().last(), Some(&both));
+}

@@ -37,6 +37,8 @@ mod cycle_crash_tests;
 #[cfg(test)]
 mod growth_invariants;
 #[cfg(test)]
+mod idle_pages_tests;
+#[cfg(test)]
 mod join_claims_tests;
 #[cfg(test)]
 mod main_handshake_tests;

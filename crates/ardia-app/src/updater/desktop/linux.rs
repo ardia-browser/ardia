@@ -858,7 +858,7 @@ mod tests {
         let silence: Arc<parking_lot::Mutex<()>> = Arc::default();
         let unanswered = silence.lock();
         let held = silence.clone();
-        let nothing_newer = updates::tests::with_appcast(&[], Vec::new());
+        let nothing_newer = updates::tests::with_appcast(&[("0.2.1", false)], Vec::new());
         let feeds = std::sync::atomic::AtomicU32::new(0);
         let appcast = updates::tests::feed().appcast_url().to_owned();
         let run = Running::start(Some("0.2.99"), move |url| {

@@ -509,6 +509,10 @@ pub trait Platform: 'static {
             .find(|display| display.id() == id)
     }
     fn primary_display(&self) -> Option<Rc<dyn PlatformDisplay>>;
+    #[allow(missing_docs)]
+    fn pointer_position(&self) -> Option<(DisplayId, Point<Pixels>)> {
+        None
+    }
     /// Registers the callback invoked when displays may have been added or
     /// removed, or a display's properties may have changed. GPUI rereads
     /// [`Self::displays`] to find out what changed, so calls may be spurious.

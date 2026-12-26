@@ -1147,6 +1147,7 @@ pub struct App {
     pub(crate) keystroke_observers: SingleSubscriberSet<KeystrokeObserver>,
     pub(crate) keystroke_interceptors: SingleSubscriberSet<KeystrokeObserver>,
     pub(crate) native_view_key_takers: SingleSubscriberSet<NativeViewKeyTaker>,
+    pub(crate) held_keys: crate::fast::held_keys::HeldKeys,
     pub(crate) keyboard_layout_observers: SingleSubscriberSet<Handler>,
     pub(crate) text_scale_factor_observers: SingleSubscriberSet<Handler>,
     missing_glyph_callback: Rc<MissingGlyphCallbackSlot>,
@@ -1390,6 +1391,7 @@ impl App {
                 keystroke_observers: SingleSubscriberSet::new(),
                 keystroke_interceptors: SingleSubscriberSet::new(),
                 native_view_key_takers: SingleSubscriberSet::new(),
+                held_keys: Default::default(),
                 keyboard_layout_observers: SingleSubscriberSet::new(),
                 text_scale_factor_observers: SingleSubscriberSet::new(),
                 missing_glyph_callback: Rc::default(),
@@ -2096,6 +2098,11 @@ impl App {
     /// Returns the primary display that will be used for new windows.
     pub fn primary_display(&self) -> Option<Rc<dyn PlatformDisplay>> {
         self.platform.primary_display()
+    }
+
+    #[allow(missing_docs)]
+    pub fn pointer_position(&self) -> Option<(DisplayId, Point<Pixels>)> {
+        self.platform.pointer_position()
     }
 
     /// Returns whether `screen_capture_sources` may work.

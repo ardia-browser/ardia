@@ -1362,7 +1362,9 @@ test("windows and ubuntu-24.04 skip Blacksmith caches and agent-check never writ
 test("the Agent check workflow sends the artifact of a failed command, but not of one that was cancelled or never ran", () => {
   assert.match(stepWith(/^      - name: Run\n/), /^        id: command$/m);
   assert.match(stepWith(/^      - name: Pack the artifact\n/), /^        id: pack\n        if: \$\{\{ !cancelled\(\) && inputs\.artifact != '' && steps\.command\.outcome != 'skipped' \}\}$/m);
-  assert.match(stepWith(/actions\/upload-artifact@/), /if: \$\{\{ !cancelled\(\) && steps\.pack\.outcome == 'success' \}\}/);
+  assert.match(stepWith(/actions\/upload-artifact@[^]*name: agent-check-/), /if: \$\{\{ !cancelled\(\) && steps\.pack\.outcome == 'success' \}\}/);
+  assert.match(stepWith(/actions\/upload-artifact@[^]*name: \$\{\{ steps\.film\.outputs\.name \}\}/), /if: \$\{\{ !cancelled\(\) && steps\.film\.outputs\.name != '' \}\}/);
+  assert.equal(workflowSteps.filter((step) => /actions\/upload-artifact@/.test(step)).length, 2, "only the command's artifact and a film's before build are uploaded");
   assert.match(workflowText, /^permissions:\n  contents: read\n\njobs:/m);
 });
 

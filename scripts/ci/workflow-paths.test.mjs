@@ -200,6 +200,33 @@ test("Linux engine fixtures start on every repository file its fixture suites re
   assert.match(workflow("linux-engine-fixtures.yml"), /^  push:\n    branches: \[main\]\n    paths: \*linux$/m);
 });
 
+test("Linux engine fixtures start on every shared script a fixture reaches by name, and not on tests or scripts none reaches", () => {
+  const text = workflow("linux-engine-fixtures.yml");
+  const triggers = triggerPaths(text, "pull_request");
+  const files = tracked();
+  const runnable = (path) => /\.(?:sh|py|mjs|cjs|js|ts)$/.test(path) || !posix.basename(path).includes(".");
+  const shared = files.filter((path) => /^scripts\/(?:lib|linux)\//.test(path));
+  const read = (path) => [path, readFileSync(join(REPO, path), "latin1")];
+  let readers = files.filter((path) => !shared.includes(path) && existsSync(join(REPO, path)) && (/^\.github\/actions\/.*\.yml$/.test(path) || runnable(path)) && matched(triggers, path)).map(read);
+  assert.ok(readers.length > 100, "the fixtures and what they run are still found");
+  const names = (source, path) => {
+    const name = posix.basename(path);
+    return source.includes(name) || (name.endsWith(".py") && new RegExp(`(?:from|import)\\s+${name.slice(0, -3)}\\b`).test(source));
+  };
+  const reached = new Set();
+  while (readers.length) {
+    const found = shared.filter((path) => !reached.has(path) && readers.some(([reader, source]) => reader !== path && names(source, path)));
+    found.forEach((path) => reached.add(path));
+    readers = found.filter(runnable).map(read);
+  }
+  for (const path of ["scripts/lib/scratch_git.py", "scripts/lib/packages.cjs", "scripts/linux/apt-install.sh", "scripts/linux/symbolize.py"]) assert.ok(reached.has(path), path);
+  assert.deepEqual([...reached].filter((path) => !matched(triggers, path)), [], "add these to the paths of linux-engine-fixtures.yml: a fixture can read them");
+  for (const path of ["scripts/lib/entry-guards.test.mjs", "scripts/linux/rustc-threads.sh", "scripts/linux/test_package.py", "scripts/linux/smoke-gpui.test.mjs"]) {
+    assert.ok(!matched(triggers, path), `${path} is read by no fixture`);
+  }
+  assert.ok(matched(triggers, "scripts/linux/new-helper.sh"), "a new Linux script starts the fixtures until it is ruled out");
+});
+
 test("Linux engine fixtures start on every crate source a fixture module reads, named literally so a crate-only change can be scoped", () => {
   const suites = ["engine/ardiacore-linux/tests", "engine/patches/build/tests", "engine/chromium/src/chrome/browser/ardia/tests", "engine/ardiacore-desktop/tests"];
   const triggers = triggerPaths(workflow("linux-engine-fixtures.yml"), "pull_request");
@@ -1102,7 +1129,7 @@ test("gpui.yml builds and runs the Windows tests on one Blacksmith desktop with 
   const build = jobs["windows-build"];
   assert.equal(build.name, "GPUI Windows (x64)");
   assert.equal(build["runs-on"], "blacksmith-16vcpu-windows-2025");
-  assert.match(build.if, /&& needs\.plan\.outputs\.run_windows_tests == 'true' \}\}$/, "a pull request with no Windows tests in scope starts no Windows runner");
+  assert.match(build.if, /&& needs\.plan\.outputs\.run_windows_tests == 'true' && needs\.plan\.outputs\.reuse_windows != 'true' \}\}$/, "a pull request with no Windows tests in scope starts no Windows runner");
   assert.equal(build.env.GPUI_CRATES, "${{ needs.plan.outputs.windows_test_crates_csv }}");
   assert.equal(build.env.HARNESSES, "${{ needs.plan.outputs.windows_tests }}");
   assert.equal(build.env.PORTABLE_CRATES, "${{ needs.plan.outputs.windows_portable_crates_csv }}");
@@ -1232,7 +1259,7 @@ test("GPUI runs planner tests alongside builds on pushes and relevant pull reque
   assert.equal(plan.outputs.run_planner_tests, "${{ steps.scope.outputs.run_planner_tests }}");
   assert.equal(plan.outputs.planner_tests_full, "${{ steps.scope.outputs.planner_tests_full }}");
   assert.equal(tests.needs, "plan");
-  assert.equal(tests.if, "${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_planner_tests == 'true' }}");
+  assert.equal(tests.if, "${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_planner_tests == 'true' && needs.plan.outputs.reuse_planner_tests != 'true' }}");
   assert.equal(tests["runs-on"], "ubuntu-24.04");
   assert.ok(tests.steps.some((step) => step.run === "python3 -IB scripts/ci/gpui-tests.test.py" && step.if === "needs.plan.outputs.planner_tests_full == 'true'"));
   assert.ok(tests.steps.some((step) => step.run === "python3 -IB scripts/ci/gpui-tests.test.py --repo-invariants" && step.if === "needs.plan.outputs.planner_tests_full != 'true'"));
@@ -1448,7 +1475,7 @@ test("GPUI aggregators allow planned skips and reject missing jobs and failed re
   for (const [job, cond, okEnv, badEnv] of [
     [
       "linux-shards",
-      /if: \$\{\{ always\(\) && !cancelled\(\) && needs\.plan\.result == 'success' && needs\.plan\.outputs\.run_linux_portable == 'true' \}\}/,
+      /if: \$\{\{ always\(\) && !cancelled\(\) && needs\.plan\.result == 'success' && needs\.plan\.outputs\.run_linux_portable == 'true' && needs\.plan\.outputs\.reuse_linux != 'true' \}\}/,
       { NEED_LINUX: "true", BUILD_RESULT: "success", LINUX_RESULT: "success" },
       { NEED_LINUX: "true", BUILD_RESULT: "success", LINUX_RESULT: "skipped" },
     ],
@@ -1495,17 +1522,76 @@ test("Linux GPUI consumers wait only for their own architecture's build", () => 
   for (const [id, build, prerequisites] of [
     ["gpui-verify", "gpui-x64", ["gate", "identity"]],
     ["gpui-install", "gpui-x64", ["gate", "identity"]],
-    ["gpui-verify-arm64", "gpui-arm64", ["gate", "identity"]],
   ]) {
     assert.deepEqual(jobs[id].needs, [...prerequisites, build], id);
     assert.ok(jobs[id].if.includes(`needs.${build}.result == 'success'`), id);
   }
+  assert.deepEqual(jobs["gpui-verify-arm64"].needs, ["gate", "identity"], "the arm64 verify runners set up while the app compiles");
+  assert.equal(jobs["gpui-verify-arm64"].permissions.actions, "read");
+  const verifies = (inputs, outputs) => new Function("needs", "inputs", `return ${jobs["gpui-verify-arm64"].if.slice(3, -2).replace("!cancelled()", "true")}`)(
+    { gate: { result: "skipped", outputs: {} }, identity: { result: "success", outputs: { package_build: "true", arm64_build: "false", ...outputs } } }, { cpu: "", version: "", ...inputs });
+  assert.equal(verifies({}, {}), false);
+  assert.equal(verifies({}, { arm64_build: "true" }), true);
+  assert.equal(verifies({}, { arm64_build: "true", package_build: "false" }), false);
+  assert.equal(verifies({ cpu: "arm64" }, {}), true);
+  assert.equal(verifies({ cpu: "x64" }, { arm64_build: "true" }), false);
+  assert.equal(verifies({ cpu: "arm64", version: "1.2.3" }, {}), false);
   for (const [x64, arm64] of [["gpui-x64", "gpui-arm64"], ["gpui-verify", "gpui-verify-arm64"]]) {
     assert.equal(jobs[x64].steps, jobs[arm64].steps, `${x64} and ${arm64} share steps`);
     assert.equal(jobs[x64].env.CPU, "x64");
     assert.equal(jobs[arm64].env.CPU, "arm64");
     assert.doesNotMatch(JSON.stringify([jobs[x64], jobs[arm64]]), /matrix\.cpu/);
   }
+});
+
+test("only the fast arm64 build runs the compiler frontend on threads, and its dependencies never see the unstable flag", (t) => {
+  const { env, run } = YAML.parse(workflow("linux.yml")).jobs["gpui-arm64"].steps.find((step) => step.id === "build");
+  assert.equal(env.RUSTC_BOOTSTRAP, undefined);
+  assert.doesNotMatch(workflow("linux.yml"), /RUSTC_BOOTSTRAP|RUSTC_WRAPPER/, "an exported RUSTC_BOOTSTRAP recompiles every dependency");
+  const [app] = run.match(/app_target="\$STICKY_ROOT\/target"\n[\s\S]*?(?=printf '%s\\n' "\$app_lib")/) ?? [];
+  assert.ok(app, "the build step compiles the app");
+  const wrapper = (FAST_CI, CPU, RELEASE_MODE) => {
+    const dir = mkdtempSync(join(tmpdir(), "linux-threads-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    mkdirSync(join(dir, "scripts/linux"), { recursive: true });
+    writeFileSync(join(dir, "scripts/linux/build-gpui.sh"), '#!/bin/sh\necho "${RUSTC_WORKSPACE_WRAPPER:-none}"\n', { mode: 0o755 });
+    const result = spawnSync("bash", ["--norc", "-euc", `${app}\nbasename "$app_lib"`], { cwd: dir, encoding: "utf8", env: { PATH: process.env.PATH, STICKY_ROOT: dir, FAST_CI, CPU, RELEASE_MODE } });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  assert.equal(wrapper("1", "arm64", "false"), "rustc-threads.sh");
+  for (const other of [["1", "x64", "false"], ["0", "arm64", "false"], ["0", "arm64", "true"]]) assert.equal(wrapper(...other), "none", other.join());
+  const compiler = spawnSync(join(REPO, "scripts/linux/rustc-threads.sh"), ["sh", "-c", 'echo "$RUSTC_BOOTSTRAP $*"', "rustc", "--crate-name", "ardia_ui"], { encoding: "utf8" });
+  assert.equal(compiler.stdout.trim(), "1 --crate-name ardia_ui -Zthreads=8");
+});
+
+test("the arm64 verify runners take only the binaries of the build beside them and stop when it fails", (t) => {
+  const { steps } = YAML.parse(workflow("linux.yml")).jobs["gpui-verify-arm64"];
+  const at = (match) => steps.findIndex(match);
+  const wait = at((step) => step.name === "Wait for the binaries of a build that is still running");
+  assert.equal(steps[wait].if, "env.CPU == 'arm64'");
+  assert.equal(at((step) => step.uses?.startsWith("actions/download-artifact@")), wait + 1);
+  for (const id of ["runtime-start", "ubo", "engine-cache", "prep"]) assert.ok(at((step) => step.id === id) < wait, `${id} runs while the app compiles`);
+  assert.ok(at((step) => step.id === "ci-package") > wait);
+  const dir = mkdtempSync(join(tmpdir(), "linux-bins-wait-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const mock = `
+    sleep() { echo waited; SECONDS=$((SECONDS + 600)); }
+    gh() {
+      if [[ $2 == *artifacts* ]]; then echo "$BUILT"; else printf '%s\\t%s\\n' "$STATE" 2026-01-02T00:00:00Z; fi
+    }
+  `;
+  const run = (STATE, BUILT) => {
+    const result = spawnSync("bash", ["-c", mock + steps[wait].run], {
+      encoding: "utf8", timeout: 10000, env: { ...process.env, STATE, BUILT, CPU: "arm64", GITHUB_REPOSITORY: "o/r", GITHUB_RUN_ID: "1" },
+    });
+    return [result.status, result.stdout.split("waited").length - 1];
+  };
+  assert.deepEqual(run("running", "2026-01-02T00:02:00Z"), [0, 0], "an upload of this build is enough");
+  assert.deepEqual(run("success", "2026-01-01T00:00:00Z"), [0, 0], "a re-run of verify alone reuses the finished build");
+  assert.deepEqual(run("running", "2026-01-01T00:00:00Z"), [1, 3], "an earlier attempt's upload is not this build");
+  assert.deepEqual(run("running", ""), [1, 3]);
+  for (const state of ["failure", "cancelled", "timed_out"]) assert.deepEqual(run(state, ""), [1, 0], state);
 });
 
 test("a release candidate that lost a Linux package ends red, a real release may go on without it", (t) => {
@@ -2060,7 +2146,7 @@ test("Linux releases fan out from each compiler to native packaging and Flatpak 
     assert.equal(upload.with.path, "${{ runner.temp }}/linux-bins-archive/linux-bins.tar.zst");
     assert.equal(upload.with["compression-level"], 0);
     const buildStep = build.steps.find((step) => step.id === "build");
-    assert.equal(buildStep.env.ARDIA_SKIP_SYMBOLS, "${{ (needs.identity.outputs.main_thread_waits != 'true' && env.RELEASE_MODE != 'true') && '1' || '0' }}");
+    assert.equal(buildStep.env.ARDIA_SKIP_SYMBOLS, "${{ ((needs.identity.outputs.main_thread_waits != 'true' || env.CPU != 'x64') && env.RELEASE_MODE != 'true') && '1' || '0' }}");
     assert.match(buildStep.run, /if \[ "\$\{ARDIA_SKIP_SYMBOLS:-0\}" != 1 \]; then\n\s+cp "\$app_lib\.debug" "\$bins\/libardia_app_host\.so\.debug"\n\s+archive_files\+=\(libardia_app_host\.so\.debug\)\nfi/);
     assert.match(buildStep.run, /tar -C "\$bins" -I 'zstd -T0 -1' -cf "\$RUNNER_TEMP\/linux-bins-archive\/linux-bins\.tar\.zst" "\$\{archive_files\[@\]\}"/);
     assert.doesNotMatch(upload.if, /RELEASE_MODE/);
@@ -2488,9 +2574,15 @@ test("Linux verifies each recorded display independently and keeps both failure 
           if [[ "$*" == *AppImage* ]]; then
             return 44
           fi
+          until [[ -f "$RUNNER_TEMP/location-started" || $SECONDS -ge 4 ]]; do sleep 0.01; done
+          test -f "$RUNNER_TEMP/location-started" || return 48
           return 43
         fi
-        if [[ "$*" == *location-check* ]]; then return 46; fi
+        if [[ "$*" == *location-check* ]]; then
+          touch "$RUNNER_TEMP/location-started"
+          [[ "$HOME $XDG_RUNTIME_DIR" == "$RUNNER_TEMP/location-home $RUNNER_TEMP/location-runtime" ]] || return 47
+          return 46
+        fi
         until [[ -f "$RUNNER_TEMP/reauth-started" || $SECONDS -ge 4 ]]; do sleep 0.01; done
         test -f "$RUNNER_TEMP/reauth-started" || return 45
         echo "$HOME $XDG_RUNTIME_DIR $*"
@@ -3850,7 +3942,7 @@ test("Windows packaging overlaps Defender with setup and bounds the wait before 
       assert.ok(installer?.includes(item), item);
     }
     assert.doesNotMatch(steps[join].run, /powershell/i);
-    for (const action of ["checkout", "download-artifact", "cache/restore"]) {
+    for (const action of ["checkout", "cache/restore", ...(id.endsWith("-installer") ? ["download-artifact"] : [])]) {
       assert.ok(setup.some((step) => step.uses?.startsWith(`actions/${action}@`)), `${id} overlaps ${action}`);
     }
     if (id.startsWith("gpui-x64")) {
@@ -4103,9 +4195,9 @@ test("Windows builds use their Cargo profile for both cache selection and prunin
     assert.equal(env.APP_PROFILE, "${{ inputs.version != '' && 'release' || 'ci-package' }}");
     const rust = steps.find((step) => step.id === "env").with;
     const prefix = "gpui-win-app-v4-${{ env.SLUG }}-${{ env.APP_PROFILE }}";
-    assert.equal(rust.fallback_cache_prefix, cpu === "x64" ? prefix + "-pax" : prefix);
-    assert.equal(rust.cache_prefix, prefix + "-pax" + (cpu === "x64" ? "${{ inputs.version == '' && '-inc' || '' }}" : ""));
-    assert.equal(env.CARGO_INCREMENTAL, cpu === "x64" ? "${{ inputs.version != '' && '0' || '1' }}" : "0", "a release never builds incrementally");
+    assert.equal(rust.fallback_cache_prefix, prefix + "-pax");
+    assert.equal(rust.cache_prefix, prefix + "-pax${{ inputs.version == '' && '-inc' || '' }}");
+    assert.equal(env.CARGO_INCREMENTAL, "${{ inputs.version != '' && '0' || '1' }}", "a release never builds incrementally");
     assert.match(steps.find((step) => step.id === "build").run, /^ +CARGO_INCREMENTAL=0 pwsh .*update-verify\.ps1/m, "a release can restore the verifier this job caches");
     assert.equal(rust.toolchain_started, "true");
     assert.equal(rust.toolchain, "${{ steps.windows-rust.outputs.channel }}");
@@ -4243,10 +4335,46 @@ test("linux.yml and windows.yml skip the package build of a regular pull request
   }
 });
 
+test("a new manual run of a topic branch cancels the previous one, and main, tags, pushes and schedules keep their own rules", () => {
+  const queue = (file, event_name, ref, run_id = 1) => {
+    const { concurrency } = YAML.parse(workflow(file));
+    const github = { event_name, ref, run_id, event: {} };
+    return [concurrency.group, concurrency["cancel-in-progress"]].map((text) =>
+      String(text).replace(/\$\{\{(.*?)\}\}/g, (_, expression) => new Function("github", "startsWith", `return ${expression}`)(github, (value, prefix) => value.startsWith(prefix))));
+  };
+  for (const file of ["kani.yml", "linux-engine-fixtures.yml", "perf-gate.yml"]) {
+    const topic = queue(file, "workflow_dispatch", "refs/heads/topic", 1);
+    assert.deepEqual(topic, queue(file, "workflow_dispatch", "refs/heads/topic", 2), file);
+    assert.equal(topic[1], "true", file);
+    assert.notEqual(topic[0], queue(file, "workflow_dispatch", "refs/heads/other")[0], file);
+    for (const ref of ["refs/heads/main", "refs/tags/v1.2.3"]) {
+      const groups = [1, 2].map((id) => queue(file, "workflow_dispatch", ref, id)[0]);
+      assert.notEqual(groups[0], groups[1], `${file} ${ref} never shares a group`);
+      assert.ok(!groups.includes(`${topic[0].replace("refs/heads/topic", "")}${ref}`), `${file} ${ref} can't cancel a push to it`);
+    }
+  }
+  assert.notEqual(queue("kani.yml", "schedule", "refs/heads/main", 1)[0], queue("kani.yml", "schedule", "refs/heads/main", 2)[0]);
+  assert.deepEqual(queue("linux-engine-fixtures.yml", "push", "refs/heads/main"), ["linux-refs/heads/main", "true"]);
+});
+
 test("linux.yml and windows.yml never cancel in-progress main pushes and Linux separates zigbuild sticky targets", (t) => {
-  for (const name of ["linux.yml", "windows.yml"]) {
-    const doc = YAML.parse(workflow(name));
-    assert.equal(doc.concurrency["cancel-in-progress"], "${{ github.event_name == 'pull_request' }}", name);
+  const windowsCancels = YAML.parse(workflow("windows.yml")).concurrency["cancel-in-progress"].replace(/^\$\{\{|\}\}$/g, "");
+  const windowsOnMain = (event_name) => new Function("github", "inputs", `return ${windowsCancels}`)({ event_name, ref: "refs/heads/main" }, { version: "" });
+  assert.deepEqual(["push", "workflow_dispatch", "pull_request"].map(windowsOnMain), [false, false, true]);
+  const { concurrency } = YAML.parse(workflow("linux.yml"));
+  const queue = (event_name, ref, inputs = {}, run_id = 1) => {
+    const github = { event_name, ref, run_id, workflow: "Linux", event: { pull_request: {} } };
+    const fill = (text) => text.replace(/\$\{\{(.*?)\}\}/g, (_, expression) => new Function("github", "inputs", "startsWith", `return ${expression}`)(github, inputs, (text, prefix) => text.startsWith(prefix)));
+    return [fill(concurrency.group), fill(concurrency["cancel-in-progress"])];
+  };
+  const trial = { cpu: "arm64", version: "" };
+  assert.equal(queue("push", "refs/heads/main")[1], "false");
+  assert.deepEqual(queue("workflow_dispatch", "refs/heads/topic", trial, 1), queue("workflow_dispatch", "refs/heads/topic", trial, 2));
+  assert.equal(queue("workflow_dispatch", "refs/heads/topic", trial)[1], "true");
+  assert.notEqual(queue("workflow_dispatch", "refs/heads/topic", { ...trial, drm: true })[0], queue("workflow_dispatch", "refs/heads/topic", trial)[0]);
+  for (const [ref, inputs] of [["refs/heads/main", trial], ["refs/tags/v1.2.3", trial], ["refs/heads/release/1.2.3", { ...trial, version: "1.2.3" }]]) {
+    assert.equal(queue("workflow_dispatch", ref, inputs)[1], "false", ref);
+    assert.notEqual(queue("workflow_dispatch", ref, inputs, 1)[0], queue("workflow_dispatch", ref, inputs, 2)[0], ref);
   }
   const linux = YAML.parse(workflow("linux.yml")).jobs;
   const finish = linux["gpui-x64"].steps.find((step) => step.run?.includes("gpui-cache-times.py restore")).run;
@@ -5057,9 +5185,17 @@ test("Mobile core coalesces main pushes, scopes ios_native without negations, sp
   assert.ok(uiTestIdx < recordTimesIdx && recordTimesIdx < uiSteps.indexOf(uiSave));
   assert.equal(uiSteps[uiTestIdx].run, 'swift test --disable-index-store -j "$(sysctl -n hw.ncpu)" --package-path apps/iphone/ArdiaUI --scratch-path .ci/ardia-ui');
   const simStep = xcSteps[simTestIdx];
-  const joinIdx = xcSteps.findIndex((step) => step.wait);
-  assert.deepEqual(xcSteps[joinIdx].wait, xcSteps.filter((step) => step.background).map((step) => step.id));
+  const joinIdx = xcSteps.findIndex((step) => step.wait?.includes("cas"));
   assert.deepEqual(xcSteps[joinIdx].wait, ["cas", "spm"]);
+  const sourcesJoin = xcSteps.findIndex((step) => step.wait?.includes("rust-sources"));
+  assert.deepEqual(xcSteps.flatMap((step) => step.wait ?? []).sort(), xcSteps.filter((step) => step.background).map((step) => step.id).sort());
+  assert.equal(xcExpand.id, "rust-sources");
+  assert.equal(xcExpand.background, true);
+  assert.equal(xcRustEnv.with.restore_times, "false", "rust-env must not read the sources while they are still being checked out");
+  const xcTimes = xcSteps.findIndex((step) => step.run === 'python3 -I scripts/ci/gpui-cache-times.py restore "$(git rev-parse HEAD)" target/gpui-source-times.json');
+  assert.equal(xcSteps[xcTimes].if, xcExpand.if);
+  assert.ok(xcSteps.indexOf(xcRustEnv) < sourcesJoin && sourcesJoin < xcTimes);
+  assert.ok(xcTimes < xcSteps.findIndex((step) => step.name === "Build the XCFramework"));
   const readsRestores = xcSteps.findIndex((step) => /steps\.(?:cas|spm)\.|\.ci\/(?:cas|spm)\b|\$SCRATCH/.test(JSON.stringify([step.if, step.env, step.run, step.with?.key])));
   assert.ok(xcSteps.indexOf(casRestore) < xcSteps.indexOf(xcRustEnv) && xcSteps.indexOf(xcRustEnv) < joinIdx);
   assert.equal(readsRestores, simTestIdx);
@@ -5068,7 +5204,7 @@ test("Mobile core coalesces main pushes, scopes ios_native without negations, sp
   assert.ok(simStep.run.includes("ARDIA_SKIP_CONTENT_RULES=1 xcodebuild build"));
   assert.ok(simStep.run.includes('xcrun simctl bootstatus "$SIM_DEVICE" -b'));
   assert.ok(simStep.run.includes('xcrun simctl shutdown "$SIM_DEVICE"'));
-  assert.equal((simStep.run.match(/COMPILATION_CACHE_LIMIT_SIZE=512/g) ?? []).length, 2);
+  assert.equal((simStep.run.match(/COMPILATION_CACHE_LIMIT_SIZE=3G/g) ?? []).length, 2);
   assert.ok(repoFile("apps/iphone/scripts/release-ios").includes("COMPILATION_CACHE_LIMIT_SIZE=2048"));
   const cargoToml = repoFile("Cargo.toml");
   assert.match(cargoToml, /\[profile\.mobile-ci\]\ninherits = "release"\nopt-level = 0\nlto = false\ncodegen-units = 64\ndebug = 0\npanic = "unwind"\n\n\[profile\.mobile-ci\.package\."\*"]\nopt-level = 1/);
@@ -5286,6 +5422,14 @@ test("Mobile core android_native watches every cross-platform file read by Andro
   ]) {
     assert.ok(!matched(filters.android_native, unrelated), unrelated);
   }
+});
+
+test("every workflow gives Xcode's compile cache limit a unit, because a bare number is bytes and empties the cache", () => {
+  const limits = readdirSync(join(REPO, ".github/workflows"))
+    .filter((name) => name.endsWith(".yml"))
+    .flatMap((name) => [...workflow(name).matchAll(/COMPILATION_CACHE_LIMIT_SIZE[=:]\s*["']?([^\s"')]*)/g)].map(([, limit]) => `${name}: ${limit}`));
+  assert.ok(limits.length > 0);
+  assert.deepEqual(limits.filter((limit) => !/: [1-9]\d*[MGT]$/.test(limit)), []);
 });
 
 test("Mobile core seeds an isolated runtime SwiftPM directory on cold and warm caches", (t) => {
@@ -5835,14 +5979,16 @@ test("mobile-core compiles the simulator tests while the simulator boots and bes
   assert.ok(full.events.includes("xcrun:simctl bootstatus SIM-1 -b"));
   assert.ok(full.events.includes("xcrun:simctl shutdown SIM-1"));
   assert.ok(full.events.includes("start:build:Ardia:j=3:skip=1"));
-  const boot = full.events.indexOf("xcrun:simctl bootstatus SIM-1 -b");
   const shutdown = full.events.indexOf("xcrun:simctl shutdown SIM-1");
   for (const scheme of ["ArdiaMobileCore", "ArdiaRuntime"]) {
     const built = full.events.indexOf(`end:build-for-testing:${scheme}`);
+    const booted = full.events.lastIndexOf("xcrun:simctl bootstatus SIM-1 -b", full.events.indexOf(`start:test-without-building:${scheme}:j=3:skip=0`));
     const tested = full.events.indexOf(`start:test-without-building:${scheme}:j=3:skip=0`);
     assert.ok(full.events.includes(`start:build-for-testing:${scheme}:j=3:skip=0`));
-    assert.ok(built >= 0 && built < boot && boot < tested && tested < shutdown, `${scheme}: ${full.events}`);
+    assert.ok(built >= 0 && built < booted && booted < tested && tested < shutdown, `${scheme}: ${full.events}`);
   }
+  assert.ok(full.events.indexOf("end:test-without-building:ArdiaMobileCore") < full.events.indexOf("start:test-without-building:ArdiaRuntime:j=3:skip=0"), "the suites never share the simulator");
+  assert.ok(full.events.indexOf("start:build-for-testing:ArdiaRuntime:j=3:skip=0") < full.events.indexOf("start:test-without-building:ArdiaMobileCore:j=3:skip=0"), "the runtime tests compile beside the core suite");
 
   const swiftOnly = runCase({ RUN_MOBILE_CORE_TESTS: "false" });
   assert.equal(swiftOnly.res.status, 0, swiftOnly.res.stdout + swiftOnly.res.stderr);

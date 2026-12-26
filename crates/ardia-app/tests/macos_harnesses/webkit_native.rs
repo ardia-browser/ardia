@@ -246,6 +246,7 @@ mod macos {
     const HELPERS_UNTIL_ONE_DIES: &str = "helpers-until-one-dies";
     const HELPERS_STORE_NOTHING: &str = "helpers-store-nothing";
     const EVERY_HELPER_DIES: &str = "every-helper-dies";
+    const HELPERS_WAIT: &str = "helpers-wait";
 
     fn die_on_the_first_list() -> ! {
         let mut out = std::io::stdout();
@@ -284,6 +285,9 @@ mod macos {
         if base.join(HELPERS_STORE_NOTHING).exists() {
             let _ = claim_every_list();
             std::process::exit(0);
+        }
+        while base.join(HELPERS_WAIT).exists() {
+            std::thread::sleep(Duration::from_millis(20));
         }
         if base.join(EVERY_HELPER_DIES).exists() {
             die_on_the_first_list();
@@ -352,7 +356,12 @@ mod macos {
                 && loaded
                 && after["error"].is_null()
                 && after["lists"].as_u64() >= Some(1)
-                && after["helperLists"].as_u64() > before["helperLists"].as_u64(),
+                && after["helperLists"].as_u64() > before["helperLists"].as_u64()
+                && wait(5, || {
+                    !claim
+                        .with_file_name(content_rules::compile_guard::MARKER_FILE)
+                        .exists()
+                }),
         );
         let _ = std::fs::remove_file(claim);
         content_rules::user_filters_text(String::new());
@@ -394,7 +403,111 @@ mod macos {
                 && after["lists"] == before["lists"],
         );
         let _ = std::fs::remove_file(dying);
-        content_rules::user_filters_text(String::new());
+        content_rules::use_user_filters(Default::default());
+        let _ = wait(10, || content_rules::state()["loading"].is_null());
+    }
+
+    fn processor_seconds(process: u32) -> Option<f64> {
+        let told = std::process::Command::new("/bin/ps")
+            .args(["-o", "cputime=", "-p", &process.to_string()])
+            .output()
+            .ok()?;
+        let told = String::from_utf8(told.stdout).ok()?;
+        told.trim().split(':').try_fold(0.0, |total, part| {
+            Some(total * 60.0 + part.replace(',', ".").parse::<f64>().ok()?)
+        })
+    }
+
+    fn a_helper_ends_with_ardia_in_the_middle_of_a_list(run: &mut Run, _base: &str) {
+        use std::os::unix::process::CommandExt;
+        let store = std::env::temp_dir()
+            .join(format!("ardia-webkit-native-{}", std::process::id()))
+            .join("orphan")
+            .join("Store");
+        let _ = std::fs::create_dir_all(&store);
+        let rules: Vec<String> = (0..60_000)
+            .map(|n| {
+                format!(
+                    r#"{{"action":{{"type":"block"}},"trigger":{{"url-filter":"host{n}[a-z]+/path{n}"}}}}"#
+                )
+            })
+            .collect();
+        let json = format!("[{}]", rules.join(","));
+        let ended = std::env::current_exe()
+            .and_then(|program| {
+                std::process::Command::new(program)
+                    .arg0("ardia-content-rules")
+                    .arg(&store)
+                    .stdin(std::process::Stdio::piped())
+                    .stdout(std::process::Stdio::piped())
+                    .spawn()
+            })
+            .and_then(|mut helper| {
+                let missing = || std::io::Error::from(std::io::ErrorKind::BrokenPipe);
+                let mut requests = helper.stdin.take().ok_or_else(missing)?;
+                let mut answers = helper.stdout.take().ok_or_else(missing)?;
+                let mut ready = [0; 2];
+                answers.read_exact(&mut ready)?;
+                for text in ["orphan", json.as_str()] {
+                    requests.write_all(&(text.len() as u64).to_le_bytes())?;
+                    requests.write_all(text.as_bytes())?;
+                }
+                let sent = processor_seconds(helper.id()).ok_or_else(missing)?;
+                let compiling = wait(60, || {
+                    processor_seconds(helper.id()).is_some_and(|now| now >= sent + 0.1)
+                });
+                drop(requests);
+                let gone = wait(10, || {
+                    helper.try_wait().is_ok_and(|status| status.is_some())
+                });
+                if !gone {
+                    let _ = helper.kill();
+                }
+                let mut answered = Vec::new();
+                answers.read_to_end(&mut answered)?;
+                let left_in_order = helper.wait()?.success();
+                Ok(ready == *b"R\x01" && compiling && gone && answered.is_empty() && left_in_order)
+            });
+        let left = std::fs::read_dir(&store).map_or(0, |files| {
+            files
+                .flatten()
+                .filter(|file| file.file_name().to_string_lossy().contains("orphan"))
+                .count()
+        });
+        run.check(
+            "a helper ends with Ardia in the middle of a list and leaves no list behind",
+            ended.is_ok_and(|ended| ended) && left == 0,
+        );
+    }
+
+    fn quitting_while_the_helper_works_counts_as_no_crash(run: &mut Run, _base: &str) {
+        let settled = wait(20, || {
+            let rules = content_rules::state();
+            rules["loading"].is_null() && rules["lists"].as_u64() >= Some(1)
+        });
+        let before = content_rules::state();
+        let waiting = tell_helpers(HELPERS_WAIT, "");
+        let marker = waiting.with_file_name(content_rules::compile_guard::MARKER_FILE);
+        let filters = serde_json::json!({
+            "digest": "nativequit",
+            "network": [block("good-six")],
+        });
+        if let Ok(filters) = serde_json::from_value(filters) {
+            content_rules::use_user_filters(filters);
+        }
+        let started = wait(10, || !content_rules::state()["loading"].is_null());
+        let marked = wait(2, || marker.exists());
+        let working = !content_rules::state()["loading"].is_null();
+        let _ = std::fs::remove_file(waiting);
+        let loaded = wait(20, || {
+            let rules = content_rules::state();
+            rules["loading"].is_null() && rules["key"] != before["key"]
+        });
+        run.check(
+            "while the helper works nothing on disk counts as an unfinished compile",
+            settled && started && working && !marked && loaded && !marker.exists(),
+        );
+        content_rules::use_user_filters(Default::default());
         let _ = wait(10, || content_rules::state()["loading"].is_null());
     }
 
@@ -2211,6 +2324,51 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
         page::close(&tab);
     }
 
+    fn a_page_left_on_screen_leaves_its_reopened_tab_alone(run: &mut Run, base: &str) {
+        use ardia_app::webkit::{page_events, permissions};
+        let tab = TabId::new("native-left");
+        let details = serde_json::json!({ "secure": true });
+        let first = Seen::default();
+        let opened = page::open(spec(&tab, format!("{base}/strict"), &first)).is_some();
+        page_events::remember_security(&tab, details.clone());
+        let web = page::web_of(&tab);
+        let left = page::leave(&tab);
+        let deaf = web.is_some_and(|web| unsafe {
+            let opens_windows: *mut AnyObject = msg_send![&*web, UIDelegate];
+            opens_windows.is_null()
+        });
+        run.check("it can't open a window any more", deaf);
+        run.check(
+            "a closed WebKit page kept on screen gives up its tab at once",
+            opened && left.is_some() && !page::has(&tab) && page_events::security(&tab).is_none(),
+        );
+        let again = Seen::default();
+        let reopened = page::open(spec(&tab, format!("{base}/strict"), &again)).is_some();
+        page_events::remember_security(&tab, details.clone());
+        let answered = Arc::new(Mutex::new(false));
+        let asked = {
+            let answered = Arc::clone(&answered);
+            permissions::hold_display(&tab, Box::new(move |_| *answered.lock().unwrap() = true))
+                .is_ok()
+        };
+        if let Some(left) = left {
+            page::close_left(left);
+        }
+        run.check(
+            "letting that page go keeps the reopened tab's page, security details and permission question",
+            reopened
+                && asked
+                && page::has(&tab)
+                && page_events::security(&tab) == Some(details)
+                && !*answered.lock().unwrap(),
+        );
+        page::close(&tab);
+        run.check(
+            "closing the reopened tab answers its own question",
+            *answered.lock().unwrap() && page_events::security(&tab).is_none(),
+        );
+    }
+
     fn titled<'a>(seen: &'a Seen, title: &'static str) -> impl FnMut() -> bool + 'a {
         move || {
             any(
@@ -2583,6 +2741,9 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
         a_dead_helper_costs_no_filter(base),
         a_list_that_does_not_load_costs_no_filter(base),
         helpers_that_keep_dying_leave_the_next_start_free_to_compile(base),
+        quitting_while_the_helper_works_counts_as_no_crash(base),
+        a_page_left_on_screen_leaves_its_reopened_tab_alone(base),
+        a_helper_ends_with_ardia_in_the_middle_of_a_list(base),
         theme_removals_resample_the_page(base),
         an_early_stop_ends_only_the_load_it_was_pressed_for(base, server),
         a_peek_page_waits_for_its_first_paint_on_ardias_backdrop(base, server),

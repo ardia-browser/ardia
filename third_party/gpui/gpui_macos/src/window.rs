@@ -3941,6 +3941,10 @@ impl PlatformWindow for MacWindow {
         schedule_commit_display(&self.0);
     }
 
+    fn native_view_placements_shown(&self) -> bool {
+        !self.0.lock().deferred_presents.holds_layouts()
+    }
+
     fn awaits_presentation(&self) -> bool {
         (1..=PRESENT_RETRIES).contains(&self.0.lock().unpresented_frames)
     }

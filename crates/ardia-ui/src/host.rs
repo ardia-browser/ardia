@@ -47,6 +47,7 @@ pub struct OpenWindowTarget {
     pub host_window: Option<ExternalWindowHandle>,
     pub background: bool,
     pub first_opening: bool,
+    pub from_link: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -997,6 +998,8 @@ pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static 
     }
 
     fn finish_tab_switch(&self, _window_id: &WindowId, _tab_id: &TabId, _ticket: u64) {}
+
+    fn pages_on_screen(&self, _window_id: &WindowId, _tabs: Vec<TabId>) {}
 
     fn capture_shown(&self, _window_id: &WindowId) -> Option<crate::window::capture::CaptureShown> {
         None

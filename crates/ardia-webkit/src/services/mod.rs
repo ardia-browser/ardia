@@ -97,6 +97,10 @@ pub const OWNED_KINDS: &[&str] = &[
     "field",
     "submit",
     "mediaFault",
+    "scroll",
+    "typed",
+    "status",
+    "selection",
 ];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -238,6 +242,34 @@ mod tests {
             String::from_utf8_lossy(&ran.stdout),
             String::from_utf8_lossy(&ran.stderr)
         );
+    }
+
+    #[test]
+    fn every_message_a_page_script_sends_has_a_receiver() {
+        const DROPPED_UNTIL_17173: [&str; 7] = [
+            "appBadge",
+            "fieldFocus",
+            "fieldProvider",
+            "fieldProviderHello",
+            "fieldProviderHint",
+            "linkDrop",
+            "verificationCode",
+        ];
+        let mut unheard: Vec<&str> = [
+            WORLD_SCRIPT.as_str(),
+            PAGE_MEDIA_SCRIPT.as_str(),
+            LOGINS_SCRIPT,
+            AUTOFILL_SCRIPT,
+        ]
+        .into_iter()
+        .flat_map(|script| ["post(\"", "send(\""].map(|call| script.split(call).skip(1)))
+        .flatten()
+        .filter_map(|rest| rest.split('"').next())
+        .filter(|kind| !OWNED_KINDS.contains(kind) && !["icons", "theme"].contains(kind))
+        .collect();
+        unheard.sort_unstable();
+        unheard.dedup();
+        assert_eq!(unheard, DROPPED_UNTIL_17173, "the app never hears these");
     }
 
     #[test]

@@ -131,6 +131,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       actions: read
+      checks: read
       contents: read
       pull-requests: read
     outputs:
@@ -169,6 +170,17 @@ jobs:
       macos_visual: ${{ steps.scope.outputs.macos_visual }}
       linux_visual: ${{ steps.scope.outputs.linux_visual }}
       macos_attached: ${{ steps.scope.outputs.macos_attached }}
+      reuse_planner_tests: ${{ steps.reuse.outputs.reuse_planner_tests }}
+      reuse_lint: ${{ steps.reuse.outputs.reuse_lint }}
+      reuse_linux: ${{ steps.reuse.outputs.reuse_linux }}
+      reuse_macos: ${{ steps.reuse.outputs.reuse_macos }}
+      reuse_macos_lint: ${{ steps.reuse.outputs.reuse_macos_lint }}
+      reuse_bundle: ${{ steps.reuse.outputs.reuse_bundle }}
+      reuse_windows_lint: ${{ steps.reuse.outputs.reuse_windows_lint }}
+      reuse_windows: ${{ steps.reuse.outputs.reuse_windows }}
+      reports_verified: ${{ steps.reuse.outputs.reports_verified }}
+      linux_reports_run: ${{ steps.reuse.outputs.linux_reports_run }}
+      macos_reports_run: ${{ steps.reuse.outputs.macos_reports_run }}
     steps:
       - name: Parallel checkout
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
@@ -184,6 +196,7 @@ jobs:
             /crates/**/Cargo.toml
             /third_party/gpui/**/Cargo.toml
             /scripts/ci/gpui-plan.py
+            /scripts/ci/gpui-reuse.mjs
       - id: draft
         name: Resolve draft and full-ci overrides
         env:
@@ -288,11 +301,29 @@ jobs:
           else
             python3 -I scripts/ci/gpui-plan.py --full
           fi
+      - name: Record what each job covers
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        env:
+          SCOPE: ${{ toJSON(steps.scope.outputs) }}
+        run: node scripts/ci/gpui-reuse.mjs --record
+      - id: reuse
+        name: Find jobs that already passed on this commit
+        if: github.event_name == 'pull_request' && github.event.action == 'labeled' && github.run_attempt == 1
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          SCOPE: ${{ toJSON(steps.scope.outputs) }}
+        run: node scripts/ci/gpui-reuse.mjs
 
   planner-tests:
     name: GPUI planner tests
     needs: plan
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_planner_tests == 'true' }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_planner_tests == 'true' && needs.plan.outputs.reuse_planner_tests != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -332,7 +363,7 @@ jobs:
   lint:
     name: GPUI lint (Linux)
     needs: plan
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_lint == 'true' }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_lint == 'true' && needs.plan.outputs.reuse_lint != 'true' }}
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 20
     env:
@@ -560,7 +591,7 @@ jobs:
   linux:
     name: GPUI Linux (x64) build
     needs: plan
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_linux_portable == 'true' }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_linux_portable == 'true' && needs.plan.outputs.reuse_linux != 'true' }}
     runs-on: blacksmith-16vcpu-ubuntu-2404
     timeout-minutes: 30
     env:
@@ -917,7 +948,7 @@ jobs:
   linux-shards:
     name: GPUI Linux shards
     needs: [plan, linux, linux-test]
-    if: ${{ always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_linux_portable == 'true' }}
+    if: ${{ always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_linux_portable == 'true' && needs.plan.outputs.reuse_linux != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -950,7 +981,7 @@ jobs:
   macos:
     name: GPUI macOS (native)
     needs: plan
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_macos == 'true' }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_macos == 'true' && needs.plan.outputs.reuse_macos != 'true' }}
     runs-on: blacksmith-12vcpu-macos-27
     timeout-minutes: 45
     env:
@@ -1224,7 +1255,7 @@ jobs:
   macos-lint:
     name: GPUI lint (macOS)
     needs: plan
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_macos_lint == 'true' }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_macos_lint == 'true' && needs.plan.outputs.reuse_macos_lint != 'true' }}
     runs-on: blacksmith-6vcpu-macos-27
     timeout-minutes: 60
     env:
@@ -1283,7 +1314,7 @@ jobs:
   bundle:
     name: GPUI macOS bundle
     needs: plan
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_macos_bundle == 'true' }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_macos_bundle == 'true' && needs.plan.outputs.reuse_bundle != 'true' }}
     runs-on: blacksmith-6vcpu-macos-27
     timeout-minutes: 30
     env:
@@ -1427,7 +1458,7 @@ jobs:
   windows-lint:
     name: GPUI lint (Windows)
     needs: plan
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_windows_lint == 'true' }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_windows_lint == 'true' && needs.plan.outputs.reuse_windows_lint != 'true' }}
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 25
     env:
@@ -1605,7 +1636,7 @@ jobs:
   windows-build:
     name: GPUI Windows (x64)
     needs: plan
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_windows_tests == 'true' }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_windows_tests == 'true' && needs.plan.outputs.reuse_windows != 'true' }}
     runs-on: blacksmith-16vcpu-windows-2025
     timeout-minutes: 60
     env:
@@ -1897,6 +1928,9 @@ jobs:
     if: ${{ always() && !cancelled() && needs.plan.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
     steps:
       - name: Upstream GPUI jobs succeeded
         env:
@@ -1917,11 +1951,21 @@ jobs:
           NEED_BUNDLE: ${{ needs.plan.outputs.run_macos_bundle }}
           NEED_WINDOWS_LINT: ${{ needs.plan.outputs.run_windows_lint }}
           NEED_WINDOWS: ${{ needs.plan.outputs.windows_tests != 'none' }}
+          REUSE_PLANNER_TESTS: ${{ needs.plan.outputs.reuse_planner_tests }}
+          REUSE_LINT: ${{ needs.plan.outputs.reuse_lint }}
+          REUSE_LINUX: ${{ needs.plan.outputs.reuse_linux }}
+          REUSE_MACOS: ${{ needs.plan.outputs.reuse_macos }}
+          REUSE_MACOS_LINT: ${{ needs.plan.outputs.reuse_macos_lint }}
+          REUSE_BUNDLE: ${{ needs.plan.outputs.reuse_bundle }}
+          REUSE_WINDOWS_LINT: ${{ needs.plan.outputs.reuse_windows_lint }}
+          REUSE_WINDOWS: ${{ needs.plan.outputs.reuse_windows }}
         run: |
           set -euo pipefail
           failed=0
           check_job() {
-            if [ "$2" = false ] && [ "$3" = skipped ]; then
+            if [ "$4" = true ] && [ "$3" = skipped ]; then
+              echo "::notice::$1 already passed on this commit."
+            elif [ "$2" = false ] && [ "$3" = skipped ]; then
               echo "::notice::$1 skipped by the change scope or draft policy."
             elif [ "$3" != success ]; then
               echo "::error::$1 ended $3"
@@ -1932,31 +1976,49 @@ jobs:
           if [ "${NEED_LINT:-false}" = true ] || [ "$NEED_LINUX" = true ] || [ "$NEED_WINDOWS_LINT" = true ] || [ "$NEED_MACOS" = true ]; then
             need_lint=true
           fi
-          check_job "GPUI planner tests" "$NEED_PLANNER_TESTS" "$PLANNER_TESTS_RESULT"
-          check_job "GPUI lint (Linux)" "$need_lint" "$LINT_RESULT"
-          check_job "GPUI Linux (x64)" "$NEED_LINUX" "$LINUX_RESULT"
-          check_job "GPUI Linux shards" "$NEED_LINUX" "$LINUX_SHARDS_RESULT"
-          check_job "GPUI macOS (native)" "$NEED_MACOS" "$MACOS_RESULT"
-          check_job "GPUI lint (macOS)" "$NEED_MACOS_LINT" "$MACOS_LINT_RESULT"
-          check_job "GPUI macOS bundle" "$NEED_BUNDLE" "$BUNDLE_RESULT"
-          check_job "GPUI lint (Windows)" "$NEED_WINDOWS_LINT" "$WINDOWS_LINT_RESULT"
-          check_job "GPUI Windows (x64)" "$NEED_WINDOWS" "$WINDOWS_RESULT"
+          check_job "GPUI planner tests" "$NEED_PLANNER_TESTS" "$PLANNER_TESTS_RESULT" "${REUSE_PLANNER_TESTS:-}"
+          check_job "GPUI lint (Linux)" "$need_lint" "$LINT_RESULT" "${REUSE_LINT:-}"
+          check_job "GPUI Linux (x64)" "$NEED_LINUX" "$LINUX_RESULT" "${REUSE_LINUX:-}"
+          check_job "GPUI Linux shards" "$NEED_LINUX" "$LINUX_SHARDS_RESULT" "${REUSE_LINUX:-}"
+          check_job "GPUI macOS (native)" "$NEED_MACOS" "$MACOS_RESULT" "${REUSE_MACOS:-}"
+          check_job "GPUI lint (macOS)" "$NEED_MACOS_LINT" "$MACOS_LINT_RESULT" "${REUSE_MACOS_LINT:-}"
+          check_job "GPUI macOS bundle" "$NEED_BUNDLE" "$BUNDLE_RESULT" "${REUSE_BUNDLE:-}"
+          check_job "GPUI lint (Windows)" "$NEED_WINDOWS_LINT" "$WINDOWS_LINT_RESULT" "${REUSE_WINDOWS_LINT:-}"
+          check_job "GPUI Windows (x64)" "$NEED_WINDOWS" "$WINDOWS_RESULT" "${REUSE_WINDOWS:-}"
           exit "$failed"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         timeout-minutes: 6
-        if: needs.plan.outputs.run_macos == 'true'
+        if: needs.plan.outputs.run_macos == 'true' && needs.plan.outputs.reports_verified != 'true'
         with:
           persist-credentials: false
           filter: blob:none
           sparse-checkout: scripts/ci
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        if: needs.plan.outputs.run_macos == 'true'
+        if: needs.plan.outputs.run_macos == 'true' && needs.plan.outputs.reports_verified != 'true'
         with:
           pattern: gpui-report-*
           path: ${{ runner.temp }}/gpui-reports
           merge-multiple: true
+      - name: Download the Linux reports an earlier run passed
+        if: needs.plan.outputs.linux_reports_run != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: gpui-report-linux-*
+          path: ${{ runner.temp }}/gpui-reports
+          merge-multiple: true
+          run-id: ${{ needs.plan.outputs.linux_reports_run }}
+          github-token: ${{ github.token }}
+      - name: Download the macOS report an earlier run passed
+        if: needs.plan.outputs.macos_reports_run != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: gpui-report-macos
+          path: ${{ runner.temp }}/gpui-reports
+          merge-multiple: true
+          run-id: ${{ needs.plan.outputs.macos_reports_run }}
+          github-token: ${{ github.token }}
       - name: Account for every selected test
-        if: needs.plan.outputs.run_macos == 'true'
+        if: needs.plan.outputs.run_macos == 'true' && needs.plan.outputs.reports_verified != 'true'
         env:
           NEED_LINUX: ${{ needs.plan.outputs.run_linux_portable }}
         run: |

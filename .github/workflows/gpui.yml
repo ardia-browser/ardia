@@ -1141,17 +1141,17 @@ jobs:
         with:
           path: ~/.cache/gpui-film-tools
           key: ${{ steps.brew-cache.outputs.cache-primary-key }}
-      - name: Keep the incremental state of the slowest crates
+      - id: incremental
+        name: Keep the incremental state of the slowest crates
         if: steps.env.outputs.save == 'true'
         run: python3 -I scripts/ci/gpui-tests.py stage-macos-incremental
-      - &save-macos-cache
-        uses: ./.github/actions/rust-cache-save
+      - uses: ./.github/actions/rust-cache-save
         with:
           metal_stamp: ${{ steps.env.outputs.metal_stamp }}
           xcode_build: ${{ steps.env.outputs.xcode_build }}
           key_prefix: ${{ steps.env.outputs.key_prefix }}
           lock: ${{ steps.env.outputs.lock }}
-          save: ${{ steps.env.outputs.save }}
+          save: ${{ steps.env.outputs.save == 'true' && steps.incremental.outputs.staged == 'true' }}
           main_scope: ${{ steps.env.outputs.main_scope }}
           crates: ${{ env.GPUI_CRATES }}
       - id: bundle-day
@@ -1269,7 +1269,15 @@ jobs:
       - name: Prune superseded Clippy artifacts
         if: steps.env.outputs.save == 'true'
         run: python3 -I scripts/ci/gpui-tests.py prune-lint
-      - *save-macos-cache
+      - uses: ./.github/actions/rust-cache-save
+        with:
+          metal_stamp: ${{ steps.env.outputs.metal_stamp }}
+          xcode_build: ${{ steps.env.outputs.xcode_build }}
+          key_prefix: ${{ steps.env.outputs.key_prefix }}
+          lock: ${{ steps.env.outputs.lock }}
+          save: ${{ steps.env.outputs.save }}
+          main_scope: ${{ steps.env.outputs.main_scope }}
+          crates: ${{ env.GPUI_CRATES }}
 
   bundle:
     name: GPUI macOS bundle

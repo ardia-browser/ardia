@@ -694,7 +694,8 @@ test("the native macOS tests build incrementally and main's cache carries that s
   assert.ok(tests >= 0 && tests < stage && stage < save);
   assert.match(macos.steps[tests].run, /rm -rf target\/debug\/incremental && mkdir -p target\/debug && mv target\/macos-incremental target\/debug\/incremental[\s\S]*gpui-tests\.py "\$\{args\[@\]\}"/);
   assert.equal(macos.steps[stage].if, "steps.env.outputs.save == 'true'");
-  assert.equal(macos.steps[save].with.save, "${{ steps.env.outputs.save }}");
+  assert.equal(macos.steps[stage].id, "incremental");
+  assert.equal(macos.steps[save].with.save, "${{ steps.env.outputs.save == 'true' && steps.incremental.outputs.staged == 'true' }}");
   assert.equal(macos.steps.find((step) => step.id === "warm-bundle").env.CARGO_INCREMENTAL, bundle.env.CARGO_INCREMENTAL);
 });
 
@@ -1195,7 +1196,9 @@ test("GPUI macOS and Windows prune every Cargo cache save, including focused tes
     const save = steps.find((step) => step.uses === "./.github/actions/rust-cache-save");
     assert.equal(tests.env.PRUNE_STALE, "${{ steps.env.outputs.save == 'true' && '--prune-stale-executables' || '' }}");
     assert.match(tests.run, /(?:args|extra)\+=\("\$PRUNE_STALE"\)/);
-    assert.equal(save.with.save, "${{ steps.env.outputs.save }}");
+    assert.equal(save.with.save, name === "macos"
+      ? "${{ steps.env.outputs.save == 'true' && steps.incremental.outputs.staged == 'true' }}"
+      : "${{ steps.env.outputs.save }}");
     if (name === "windows-build") {
       assert.equal(tests.env.FULL_WINDOWS, "${{ needs.plan.outputs.full }}");
       assert.equal(tests.env.UNIFY_CRATES, "${{ (needs.plan.outputs.full == 'true' || steps.env.outputs.main_lock_hit == 'true' || steps.env.outputs.fallback_lock_hit == 'true' || (github.event_name == 'push' && needs.plan.outputs.windows_tests == 'focused')) && needs.plan.outputs.windows_unify_crates_csv || '' }}");

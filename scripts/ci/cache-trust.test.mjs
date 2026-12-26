@@ -108,9 +108,12 @@ test("GPUI macOS native and lint jobs share main caches under the Rust save poli
     assert.equal(rust.with.cache_window_hours, undefined, id);
     assert.equal(rust.with.fallback_cache_prefix, undefined, id);
     const save = steps.find((step) => step.uses === "./.github/actions/rust-cache-save");
-    for (const key of ["key_prefix", "lock", "save", "main_scope"]) {
+    for (const key of ["key_prefix", "lock", "main_scope"]) {
       assert.equal(save.with[key], "${{ steps.env.outputs." + key + " }}", `${id}.${key}`);
     }
+    assert.equal(save.with.save, id === "macos"
+      ? "${{ steps.env.outputs.save == 'true' && steps.incremental.outputs.staged == 'true' }}"
+      : "${{ steps.env.outputs.save }}", `${id}.save`);
   }
 });
 

@@ -194,7 +194,8 @@ execution environment.
   about 15 seconds faster (#16548).
 - `macos` compiles its tests incrementally too. On 6 vCPUs, three real pull request diffs rebuilt in 60, 62 and 33 seconds
   instead of 100, 106 and 120 (#17133). `stage-macos-incremental` keeps the state of the slowest crates
-  (`MACOS_INCREMENTAL_UNITS`) in `target/macos-incremental` and fails when there is none. It adds 2.2 GB to the compressed
+  (`MACOS_INCREMENTAL_UNITS`) in `target/macos-incremental` and fails when the build left none.
+  A cold build of only other crates, such as `ardia-doctor`, stages nothing and saves no cache. It adds 2.2 GB to the compressed
   cache, about 11 seconds to download and unpack. Cargo names incremental units differently, so a cache built without it matches no
   workspace crate: change the cache prefix with the setting. The bundle builds without it, and `prune-bundle` drops the state.
 - Pull requests restore the Windows test cache that `main` saved, so a push to `main` that changes shared or Windows code

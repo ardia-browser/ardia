@@ -6416,17 +6416,26 @@ class WindowsArchiveTest(unittest.TestCase):
 
     def test_macos_incremental_state_keeps_the_newest_sessions_of_the_slowest_crates(self):
         command = [sys.executable, "-I", str(gpui.REPO / "scripts/ci/gpui-tests.py"), "stage-macos-incremental"]
-        env = {**os.environ, "CARGO_TARGET_DIR": str(self.target.parent)}
+        output = self.put("github-output", b"")
+        env = {**os.environ, "CARGO_TARGET_DIR": str(self.target.parent), "GITHUB_OUTPUT": str(output)}
+        saved = self.target.parent / "macos-incremental"
         shutil.rmtree(self.target / "incremental", ignore_errors=True)
         empty = subprocess.run(command, env=env, capture_output=True, text=True)
         self.assertNotEqual(empty.returncode, 0)
         self.assertIn("CARGO_INCREMENTAL=1", empty.stdout + empty.stderr)
+        self.assertEqual(output.read_text(), "")
+        self.put("target/debug/incremental/ardia_doctor-0/session/query-cache.bin")
+        self.put("target/macos-incremental/ardia_app-9/session/query-cache.bin")
+        doctor = subprocess.run(command, env=env, check=True, capture_output=True, text=True)
+        self.assertIn("saves no Cargo cache", doctor.stdout)
+        self.assertFalse(saved.exists())
+        self.assertEqual(output.read_text(), "staged=false\n")
         for crate, count in (("ardia_app", 3), ("ardia_ui", 1), ("macos_harnesses", 2), ("gpui", 1)):
             for index in range(count):
                 entry = self.put(f"target/debug/incremental/{crate}-{index}/session/query-cache.bin")
                 os.utime(entry.parent.parent, (index + 1, index + 1))
         subprocess.run(command, env=env, check=True)
-        saved = self.target.parent / "macos-incremental"
+        self.assertEqual(output.read_text(), "staged=false\nstaged=true\n")
         self.assertEqual({path.name for path in saved.iterdir()}, {"ardia_app-1", "ardia_app-2", "ardia_ui-0", "macos_harnesses-1"})
         self.assertTrue((saved / "ardia_ui-0/session/query-cache.bin").is_file())
 

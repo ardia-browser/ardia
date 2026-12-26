@@ -975,6 +975,7 @@ def stage_incremental(name, units, profile="debug", cutoff=0):
         for path in sorted(candidates, key=lambda path: path.stat().st_mtime_ns, reverse=True)[:count]:
             saved.mkdir(exist_ok=True)
             path.rename(saved / path.name)
+    return saved.is_dir()
 
 
 def prune_orphaned_build_units(profile, cutoff):
@@ -4278,7 +4279,12 @@ def dispatch(args):
         stage_incremental("clippy-incremental", CLIPPY_INCREMENTAL_UNITS)
     elif args.command == "stage-macos-incremental":
         require_incremental("The macOS test build")
-        stage_incremental("macos-incremental", MACOS_INCREMENTAL_UNITS)
+        staged = stage_incremental("macos-incremental", MACOS_INCREMENTAL_UNITS)
+        if not staged:
+            print("==> built none of the slowest crates, so this run saves no Cargo cache", flush=True)
+        if output := os.environ.get("GITHUB_OUTPUT"):
+            with open(output, "a") as file:
+                file.write(f"staged={str(staged).lower()}\n")
     elif args.command == "stage-windows-incremental":
         stage_incremental("windows-incremental", WINDOWS_INCREMENTAL_UNITS, args.profile, time.time() - 2 * 86400)
     elif args.command == "prune-sticky":

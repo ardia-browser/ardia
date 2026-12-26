@@ -199,25 +199,51 @@ function innermost(items, at) {
   return null;
 }
 
+const platforms = { macos: 1, mac: 1, linux: 2, unix: 3, windows: 4 };
+const everyPlatform = 7;
+
+function cfgPlatforms(condition) {
+  const [, operator, inner] = /^\s*(all|any|not)\s*\(([\s\S]*)\)\s*$/.exec(condition) ?? [];
+  if (operator) {
+    const parts = splitTop(inner).map(cfgPlatforms);
+    if (operator === "not") return { always: everyPlatform & ~parts[0].possible, possible: everyPlatform & ~parts[0].always };
+    const merge = operator === "all" ? (a, b) => a & b : (a, b) => a | b;
+    const start = operator === "all" ? everyPlatform : 0;
+    return { always: parts.map((part) => part.always).reduce(merge, start), possible: parts.map((part) => part.possible).reduce(merge, start) };
+  }
+  const name = /^\s*(?:target_(?:os|family)\s*=\s*"(\w+)"|(unix|windows))\s*$/.exec(condition)?.slice(1).find(Boolean);
+  if (!name) return { always: 0, possible: everyPlatform };
+  return { always: platforms[name] ?? 0, possible: platforms[name] ?? 0 };
+}
+
 function parseUses(text) {
   const names = new Map();
   const globs = [];
-  const shared = { names: new Map(), globs: [] };
-  const add = (path, isPublic) => {
+  const covers = new Map();
+  const shared = { names: new Map(), globs: [], covers: new Map() };
+  const add = (path, isPublic, applies) => {
     const open = path.indexOf("{");
     if (open !== -1) {
-      for (const part of splitTop(path.slice(open + 1, path.lastIndexOf("}")))) add(path.slice(0, open) + part, isPublic);
+      for (const part of splitTop(path.slice(open + 1, path.lastIndexOf("}")))) add(path.slice(0, open) + part, isPublic, applies);
       return;
     }
     const [target, alias] = path.split(/\s+as\s+/);
     const segments = target.replace(/\s+/g, "").replace(/::self$/, "").split("::");
-    for (const list of isPublic ? [{ names, globs }, shared] : [{ names, globs }]) {
-      if (segments.at(-1) === "*") list.globs.push(segments.slice(0, -1));
-      else list.names.set(alias?.trim() ?? segments.at(-1), segments);
+    for (const list of isPublic ? [{ names, globs, covers }, shared] : [{ names, globs, covers }]) {
+      const name = alias?.trim() ?? segments.at(-1);
+      if (segments.at(-1) === "*") {
+        list.globs.push({ path: segments.slice(0, -1), possible: applies.possible });
+        continue;
+      }
+      list.names.set(name, segments);
+      list.covers.set(name, (list.covers.get(name) ?? 0) | applies.always);
     }
   };
-  for (const [, visible, path] of text.matchAll(/^[ \t]*(pub(?:\([^)]*\))?\s+)?use\s+([^;]+);/gm)) add(path.trim(), Boolean(visible));
-  return { names, globs, shared };
+  for (const [, attributes, visible, path] of text.matchAll(/^[ \t]*((?:#\[[^\]]*\]\s*)*)(pub(?:\([^)]*\))?\s+)?use\s+([^;]+);/gm)) {
+    const conditions = [...attributes.matchAll(/#\[\s*cfg\s*\(([^\]]*)\)\s*\]/g)].map((match) => match[1]);
+    add(path.trim(), Boolean(visible), cfgPlatforms(`all(${conditions.join(",")})`));
+  }
+  return { names, globs, covers, shared };
 }
 
 function readFunction(entry, item) {
@@ -260,9 +286,6 @@ function testFiles(files) {
   }
   return paths;
 }
-
-const platforms = { macos: 1, mac: 1, linux: 2, unix: 3, windows: 4 };
-const everyPlatform = 7;
 
 function platformOf(file) {
   const [, name] = /(?:^|\/)(?:(macos|mac|windows|linux|unix)(?=[/_.])|\w*_(macos|mac|linux|unix)(?=[/.]))/.exec(file)?.filter(Boolean) ?? [];
@@ -339,8 +362,9 @@ class Workspace {
   placeModules() {
     for (const entry of this.entries) {
       for (const { target, inside } of entry.children.filter((child) => child.name === null && child.target.uses)) {
-        const { names, globs } = (entry.inline.find(({ name }) => name === inside[0]) ?? entry).uses;
+        const { names, globs, covers } = (entry.inline.find(({ name }) => name === inside[0]) ?? entry).uses;
         for (const [name, path] of names) if (!target.uses.names.has(name)) target.uses.names.set(name, path);
+        for (const [name, covered] of covers) target.uses.covers.set(name, (target.uses.covers.get(name) ?? 0) | covered);
         target.uses.globs.push(...globs);
       }
     }
@@ -503,7 +527,7 @@ class Workspace {
     if (/^(std|core|alloc)$/.test(path[0])) return [];
     const wanted = path.at(-1);
     const inner = path.slice(0, -1);
-    const searched = [[inner, path[0] === "super"], ...entry.uses.globs.map((glob) => [[...this.expand(entry, glob), ...inner], glob[0] === "super" && inner.length === 0])];
+    const searched = [[inner, path[0] === "super"], ...entry.uses.globs.map(({ path: glob }) => [[...this.expand(entry, glob), ...inner], glob[0] === "super" && inner.length === 0])];
     for (const [module, sees] of inner.length > 0 || imported ? searched : searched.slice(1)) {
       const found = this.firstIn(this.basesOf(entry, module), wanted, sees);
       if (found.length > 0) return found;
@@ -533,8 +557,9 @@ class Workspace {
   }
 
   exports(entry, name, seesPrivate = false) {
-    const { names, globs } = seesPrivate ? entry.uses : entry.uses.shared;
-    return [...(names.has(name) ? [this.expand(entry, [name])] : []), ...globs.map((glob) => [...this.expand(entry, glob), name])];
+    const { names, globs, covers } = seesPrivate ? entry.uses : entry.uses.shared;
+    const visible = globs.filter(({ possible }) => possible & ~(covers.get(name) ?? 0));
+    return [...(names.has(name) ? [this.expand(entry, [name])] : []), ...visible.map(({ path }) => [...this.expand(entry, path), name])];
   }
 
   expand(entry, segments) {

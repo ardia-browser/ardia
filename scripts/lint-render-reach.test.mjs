@@ -99,6 +99,31 @@ test("blind spot: a re-exported adapter file is followed beside an inline module
   assert.deepEqual(result.findings.map((finding) => finding.file).sort(), [`${app}/paths.rs`, `${app}/paths/windows.rs`]);
 });
 
+test("an explicit re-export hides a glob's function of the same name only on the systems where it always applies", () => {
+  const files = (direct, fallback) => ({
+    [`${app}/facade.rs`]: `mod direct;\nmod fallback;\n${direct}\npub use direct::tidy;\n${fallback}\npub use fallback::*;\n`,
+    [`${app}/facade/direct.rs`]: "pub fn tidy() {}\n",
+    [`${app}/facade/fallback.rs`]: `pub fn tidy() { ${reads} }\n`,
+    [`${app}/view.rs`]: "fn on_click(cx: &mut App) { crate::facade::tidy(); }\n",
+  });
+  const hidden = [
+    ["", ""],
+    ["", "#[cfg(windows)]"],
+    ["#[cfg(unix)]", '#[cfg(target_os = "linux")]'],
+    ["#[cfg(not(windows))]", '#[cfg(any(target_os = "macos", target_os = "linux"))]'],
+    ['#[cfg(target_family = "unix")]\n#[allow(unused_imports)]', '#[cfg(all(unix, feature = "extra"))]'],
+  ];
+  const followed = [
+    ["#[cfg(unix)]", "#[cfg(not(unix))]"],
+    ["#[cfg(unix)]", ""],
+    ['#[cfg(target_os = "macos")]', "#[cfg(unix)]"],
+    ['#[cfg(feature = "extra")]', ""],
+    ['#[cfg(all(unix, not(feature = "extra")))]', "#[cfg(unix)]"],
+  ];
+  for (const [direct, fallback] of hidden) finds(files(direct, fallback), []);
+  for (const [direct, fallback] of followed) finds(files(direct, fallback), ["tidy"]);
+});
+
 test("blind spot: a full path to a type picks its crate when two crates have a type of that name", () => {
   finds({
     [`crates/${"ardia-notes"}/src/lib.rs`]: `pub struct Identity;\nimpl Identity { pub fn of(path: &str) -> Self { ${reads} Identity } }\n`,

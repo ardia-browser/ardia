@@ -3,7 +3,7 @@ import re
 import tempfile
 import unittest
 
-from support import compile_and_run, ROOT, REPO, LINUX
+from support import compile_and_run, inline_body, ROOT, REPO, LINUX
 
 PATCH = REPO / 'engine/patches/chromium-linux-wayland-hosted-pages.patch'
 
@@ -338,6 +338,21 @@ int main() {
         self.assertIn('":wayland_client_shared"', group)
         self.assertIn('":wayland_util_static"', group)
         self.assertIn(':wayland_util_static', gn[gn.index('deps = [ "//third_party/expat" ]'):])
+
+    def test_a_page_takes_the_round_corners_the_app_asks_for_and_the_host_says_it_can(self):
+        host = (LINUX / 'ac_linux_app_host.cc').read_text()
+        place = inline_body(host, 'bool ApplyPlacement(')
+        self.assertLess(place.index('PlaceWaylandPage('), place.index('RoundWaylandPage(browser, hosted.corners, clip);'))
+        self.assertIn('hosted.corners = PageCornersArg(args, *placement);', host)
+        round_page = (LINUX / 'ac_linux_wayland_host.cc').read_text().split('void RoundWaylandPage(')[1].split('\n}\n')[0]
+        for call in ('SetClipRect(corners.IsEmpty() ? gfx::Rect() : clip_in_frame)', 'SetRoundedCornerRadius(corners)', 'SetIsFastRoundedCorner(true)'):
+            self.assertIn(call, round_page)
+        info = inline_body(host, 'base::DictValue HostInfo() const')
+        self.assertRegex(info, r'if \(IsRunningOnWayland\(\)\) \{\s*capabilities\.Append\(linux_app::kRoundPageCornersCapability\);')
+        loop = (REPO / 'crates/ardia-app-host/src/host_loop.rs').read_text()
+        keys = (LINUX / 'ac_linux_wayland_keys.h').read_text()
+        name = re.search(r'kRoundPageCornersCapability\[\] =\s*"([^"]+)"', keys).group(1)
+        self.assertIn(f'const ROUNDS_PAGES: &str = "{name}";', loop)
 
     def test_page_popups_anchor_on_the_placed_frame_not_its_visible_part(self):
         source = (LINUX / 'ac_linux_wayland_host.cc').read_text()

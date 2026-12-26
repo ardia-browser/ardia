@@ -93,6 +93,7 @@ chromium-desktop-devtools-lifecycle.patch
 chromium-media-session-main-frame-handler.patch
 chromium-pip-user-agent-ignores-page-opt-out.patch
 chromium-widevine-without-cdm.patch
+chromium-media-controls-pinch-width.patch
 chromium-ungoogled-disable-default-extensions.patch
 chromium-ungoogled-disable-missing-key-warning.patch
 chromium-ungoogled-mime-util-ymp.patch

@@ -2594,28 +2594,83 @@ pub(crate) mod tests {
             let mut h = harness(true);
             let was_asked = Arc::new(AtomicBool::new(false));
             let ask = was_asked.clone();
-            {
-                let _reset_or_clear_in_progress = h.client.history.write();
-                let answered = crate::native_crash::start_failure(
-                    &h.client,
+            let client = h.client.clone();
+            let consent = consent::consent_now();
+            let sending = std::thread::spawn(move || {
+                let failure = crate::native_crash::start_failure(
+                    &client,
                     now_ms(),
                     Map::new(),
-                    consent::consent_now().as_ref(),
-                )
-                .send(Duration::ZERO, move |_| {
-                    ask.store(true, Ordering::SeqCst);
-                    settles
-                });
-                assert!(!answered, "{case}");
-            }
+                    consent.as_ref(),
+                );
+                client.scope.run(|| {
+                    failure.send(Duration::from_secs(60), move |_| {
+                        ask.store(true, Ordering::SeqCst);
+                        settles
+                    })
+                })
+            });
+            let mut sent =
+                std::iter::from_fn(|| h._messages.recv_timeout(Duration::from_secs(10)).ok());
+            let past = sent.find(|it| matches!(it, Msg::Past(_)));
+            let free = h.client.history.try_write_for(Duration::from_secs(10));
+            drop(free.expect("a waiting event holds up no reset"));
             change(&h.client);
-            let past = h._messages.try_iter().find(|it| matches!(it, Msg::Past(_)));
             h.worker.handle(past.expect("a waiting event"));
+            let settled = sending.join().expect("an answer");
+            assert_eq!(settled, asked && settles, "{case}");
             assert_eq!(h.worker.events.len(), usize::from(queued), "{case}");
             assert_eq!(was_asked.load(Ordering::SeqCst), asked, "{case}");
             let lines = local_lines(&mut h);
             let line = lines.iter().any(|line| line.contains("app_start_failed"));
             assert_eq!(line, listed, "{case}");
+        }
+    }
+
+    #[test]
+    fn a_past_event_sent_at_any_step_of_a_reset_never_lists_the_old_id() {
+        let _serial = consent::TEST_PERIOD.lock();
+        for sent_at in 0..5 {
+            for worker_keeps_up in [false, true] {
+                let _scope = crate::scope::isolated();
+                let mut h = harness(true);
+                let client = h.client.clone();
+                let old = client.shown().install_id.expect("an id");
+                let mut step = 0;
+                let mut next = |h: &mut Harness| {
+                    if step == sent_at {
+                        let consent = consent::consent_now();
+                        let props = Map::new();
+                        crate::native_crash::start_failure(
+                            &client,
+                            now_ms(),
+                            props,
+                            consent.as_ref(),
+                        )
+                        .send(Duration::ZERO, |_| true);
+                    }
+                    step += 1;
+                    while (worker_keeps_up || step == 5)
+                        && let Ok(message) = h._messages.try_recv()
+                    {
+                        h.worker.handle(message);
+                    }
+                };
+                next(&mut h);
+                let reset = client.resetting_identity();
+                next(&mut h);
+                drop(client.enqueue_local_clear());
+                next(&mut h);
+                reset.replace_install_id();
+                next(&mut h);
+                drop(reset);
+                next(&mut h);
+                let lines = local_lines(&mut h);
+                let case = format!("sent at step {sent_at}, keeping up {worker_keeps_up}");
+                assert!(!lines.iter().any(|line| line.contains(&old)), "{case}");
+                let listed = lines.iter().any(|line| line.contains("app_start_failed"));
+                assert_eq!(listed, sent_at == 4, "{case}");
+            }
         }
     }
 

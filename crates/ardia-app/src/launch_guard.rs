@@ -165,7 +165,7 @@ mod start_failure_tests {
         events
     }
 
-    fn listed_at(started: &Started) -> Vec<i64> {
+    fn listed(started: &Started) -> Vec<Value> {
         let _ = started.client.persist_now(SETTLE);
         let local = started.client.data_dir().join("Telemetry").join("local");
         let (kept, _) = crate::report_local::collect(&local, 0);
@@ -173,7 +173,6 @@ mod start_failure_tests {
         let lines = kept.lines().map(|line| serde_json::from_str(line).unwrap());
         lines
             .filter(|line: &Value| line["event"] == "app_start_failed" && line["sent"] == true)
-            .map(|line| line["at"].as_i64().unwrap())
             .collect()
     }
 
@@ -268,7 +267,7 @@ mod start_failure_tests {
         for _ in 0..3 {
             look(&started, &dir);
             assert_eq!(left(&dir), [false, true]);
-            assert!(listed_at(&started).is_empty());
+            assert!(listed(&started).is_empty());
         }
         std::fs::remove_dir_all(&queue).unwrap();
         assert!(started.client.persist_now(SETTLE));
@@ -287,7 +286,27 @@ mod start_failure_tests {
             assert!(first[0][field].is_string());
             assert_eq!(again[0][field], first[0][field]);
         }
-        assert_eq!(listed_at(&started).len(), 1);
+        assert_eq!(listed(&started).len(), 1);
+    }
+
+    #[test]
+    fn a_report_saved_before_a_restart_is_listed_as_it_was_saved() {
+        let mut started = start_isolated(true);
+        let dir = fail_a_start(&started);
+        let written = claim_start_failure(&started.client, &dir).unwrap();
+        let consent = ardia_telemetry::consent_now();
+        let failure =
+            native_crash::start_failure(&started.client, written, Map::new(), consent.as_ref());
+        assert!(!failure.send(SETTLE, |_| false), "its record stays");
+        let saved = queued(&dir);
+        started.restart();
+        started.client.start_watch("FB-1", 1);
+        look(&started, &dir);
+        assert_eq!(left(&dir), [false; 2]);
+        assert_eq!(queued(&dir), saved);
+        let listed = listed(&started);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0]["properties"], saved[0]["properties"]);
     }
 
     #[test]
@@ -301,8 +320,9 @@ mod start_failure_tests {
             SystemTime::now() - 48 * ardia_telemetry::HOUR,
         );
         look(&started, &dir);
-        let at = listed_at(&started);
-        assert!(matches!(at[..], [at] if at >= now), "{at:?}");
+        let listed = listed(&started);
+        assert_eq!(listed.len(), 1);
+        assert!(listed[0]["at"].as_i64() >= Some(now));
     }
 
     #[test]

@@ -99,10 +99,7 @@ impl Client {
     }
 
     pub(super) fn queue_past(&self, record: QueuedEvent, epoch: String, settle: Settle) -> bool {
-        let now = crate::ids::now_ms();
         self.deliver(Msg::Past(Box::new(Past {
-            day: utc_day(now),
-            line: crate::local::event_line(&record, now, true),
             after_clears: self.local_clears(),
             record,
             epoch,
@@ -131,6 +128,7 @@ impl super::Worker {
     }
 
     pub(super) fn queue_and_settle(&mut self, past: Past) {
+        let uuid = past.record.uuid.clone();
         self.handle(Msg::Event {
             record: past.record,
             epoch: past.epoch.clone(),
@@ -141,8 +139,11 @@ impl super::Worker {
         let settled = self.queue_epoch.as_deref() == Some(past.epoch.as_str())
             && self.persist()
             && (past.settle.done)(&self.client);
-        if settled && let Some(line) = past.line {
-            self.record_local(past.day, line, past.after_clears);
+        let now = crate::ids::now_ms();
+        let queued = self.events.iter().find(|(_, event)| event.uuid == uuid);
+        let line = queued.and_then(|(_, event)| crate::local::event_line(event, now, true));
+        if settled && let Some(line) = line {
+            self.record_local(utc_day(now), line, past.after_clears);
             let _ = self.local.flush();
         }
         let _ = past.settle.ack.send(settled);
@@ -163,8 +164,6 @@ pub(super) struct Settle {
 pub(super) struct Past {
     record: QueuedEvent,
     epoch: String,
-    day: String,
-    line: Option<String>,
     after_clears: u64,
     settle: Settle,
 }
@@ -267,7 +266,11 @@ impl<'a> PastEvent<'a> {
     pub fn send(self, wait: Duration, done: impl FnOnce(&Client) -> bool + Send + 'static) -> bool {
         let (ack, settled) = mpsc::sync_channel(1);
         let watch = self.client.saved.lock().watch_report_at(self.at);
-        self.client.capture_event(
+        let history = self.client.history.read();
+        if history.clearing != 0 {
+            return false;
+        }
+        let queued = self.client.capture_event(
             self.event,
             &self.props,
             self.consent,
@@ -284,6 +287,8 @@ impl<'a> PastEvent<'a> {
                     ack,
                 }),
             }),
-        ) && settled.recv_timeout(wait).unwrap_or(false)
+        );
+        drop(history);
+        queued && settled.recv_timeout(wait).unwrap_or(false)
     }
 }

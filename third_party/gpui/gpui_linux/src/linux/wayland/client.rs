@@ -2776,6 +2776,12 @@ impl WaylandConnection {
         let active_window = client_state.keyboard_focused_window.as_ref();
         inner(active_window.map(|aw| aw.surface()))
     }
+
+    pub(crate) fn picker_opened(&self) -> Option<crate::linux::open_pickers::OpenPicker> {
+        let state = self.0.borrow();
+        let window = state.keyboard_focused_window.as_ref()?;
+        Some(window.pickers.opened())
+    }
 }
 
 struct DmabufProbeState {

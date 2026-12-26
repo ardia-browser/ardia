@@ -118,7 +118,7 @@ pub(crate) fn show_dialog<T: Send + 'static>(
     let request = owner.clone().map(Request::new);
     executor
         .spawn(async move {
-            let mut request = request;
+            let request = request;
             // Let Windows manage enabling and activating the owner. Overlapping
             // modal loops could otherwise re-enable it while another dialog is open.
             let serialization = if let Some(owner) = owner.as_ref() {
@@ -161,7 +161,6 @@ pub(crate) fn show_dialog<T: Send + 'static>(
             let result = match select(&mut result_receiver, sender.cancellation()).await {
                 Either::Left((result, _)) => result,
                 Either::Right(((), _)) => {
-                    drop(request.take());
                     cancellation.requested.store(true, Ordering::Release);
                     result_receiver.await
                 }
@@ -692,35 +691,44 @@ mod tests {
         let owner = DialogOwner::new(HWND::default());
         let ask = || {
             let (answer, answered) = mpsc::channel::<()>();
+            let (opened, opens) = mpsc::channel::<()>();
             let dialog = show_dialog(Some(owner.clone()), &executor, move |_| {
+                opened.send(()).ok();
                 answered.recv().ok();
                 Ok(())
             });
-            (answer, dialog)
+            (answer, opens, dialog)
         };
-        let settles = |open: bool| {
+        let until = |settled: &dyn Fn() -> bool| {
             let deadline = Instant::now() + Duration::from_secs(30);
-            while owner.has_dialog() != open {
+            while !settled() {
                 assert!(Instant::now() < deadline, "the dialog never settled");
                 queue.run_pending();
                 std::thread::sleep(Duration::from_millis(1));
             }
         };
         assert!(!owner.has_dialog());
-        let (first_answer, first) = ask();
+        let (first_answer, first_opens, _first) = ask();
         assert!(owner.has_dialog(), "a request counts before it is shown");
-        let (_second_answer, second) = ask();
-        queue.run_pending();
+        let (second_answer, second_opens, second) = ask();
+        let (_third_answer, _third_opens, third) = ask();
+        until(&|| first_opens.try_recv().is_ok());
         first_answer.send(()).expect("the first dialog is open");
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while owner.requests.get() > 1 {
-            assert!(Instant::now() < deadline, "the first dialog never ended");
+        until(&|| second_opens.try_recv().is_ok());
+        assert_eq!(owner.requests.get(), 2, "the waiting one counts too");
+        drop(third);
+        until(&|| owner.requests.get() == 1);
+        drop(second);
+        for _ in 0..20 {
             queue.run_pending();
             std::thread::sleep(Duration::from_millis(1));
         }
-        assert!(owner.has_dialog(), "the waiting one counts too");
-        drop((first, second));
-        settles(false);
+        assert!(
+            owner.has_dialog(),
+            "a withdrawn dialog counts until it ends"
+        );
+        drop(second_answer);
+        until(&|| !owner.has_dialog());
     }
 
     #[test]

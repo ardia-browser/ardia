@@ -80,11 +80,11 @@ mod tests {
 
     use ardia_engine::{BrowserEngine as _, MockBrowserEngine};
     use ardia_platform::LogicalRect;
-    use ardia_state::WindowId;
     use ardia_state::ids::IdGen;
     use ardia_state::settings::SettingsPatch;
     use ardia_state::windows::WindowKind;
     use ardia_state::{Action, NewTab};
+    use ardia_state::{TabId, WindowId};
     use ardia_ui::window::close_question::CloseQuestion;
     use serde_json::{Value, json};
 
@@ -184,13 +184,54 @@ mod tests {
         }
 
         fn page_that_asks(&self) -> ardia_engine::EngineTabId {
+            self.pages_that_ask(1)[0].1
+        }
+
+        fn pages_that_ask(&self, count: usize) -> Vec<(TabId, ardia_engine::EngineTabId)> {
             let state = self.app.store().snapshot();
             let window = state.window(self.window.as_str()).expect("the window");
-            let mut pages = window.tab_ids.iter().filter_map(|t| self.app.engine_tab(t));
-            let page = pages.next().expect("a live page");
-            let asks = self.engine.set_asks_before_leaving(page, true);
-            asks.expect("the page can ask");
-            page
+            let live = window.tab_ids.iter().filter_map(|tab| {
+                let page = self.app.engine_tab(tab)?;
+                Some((tab.clone(), page))
+            });
+            let pages: Vec<_> = live.take(count).collect();
+            assert_eq!(pages.len(), count, "live pages");
+            for (_, page) in &pages {
+                let asks = self.engine.set_asks_before_leaving(*page, true);
+                asks.expect("the page can ask");
+            }
+            pages
+        }
+
+        fn closing_page(&self, connection: u64) -> (ardia_engine::EngineTabId, Reply) {
+            self.warn(false);
+            let page = self.page_that_asks();
+            self.engine.hold_closes(page, true);
+            let reply = self.close(connection);
+            self.settle();
+            assert!(self.engine.answer_leave_prompt(page, true));
+            self.settle();
+            assert!(self.engine.tab_info(page).is_err(), "it is on its way out");
+            assert!(self.is_open() && reply.try_recv().is_err(), "it waits");
+            (page, reply)
+        }
+
+        fn page_gone(&self, page: ardia_engine::EngineTabId) {
+            self.engine.hold_closes(page, false);
+            self.engine.close_now(page).expect("the page goes");
+        }
+
+        fn wait_for_question(&self) -> ConfirmRequest {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                self.app.pump();
+                self.app.poll_parked();
+                if let Some(asked) = self.shown() {
+                    return asked;
+                }
+                assert!(Instant::now() < deadline, "nothing was asked");
+                std::thread::sleep(Duration::from_millis(5));
+            }
         }
 
         fn caller(&self) -> impl Sized + use<> {
@@ -475,6 +516,87 @@ mod tests {
         assert_eq!(rig.answer(reply), Ok(json!({ "ok": true })));
         assert!(!rig.is_open());
         assert!(rig.engine.leave_prompts().is_empty(), "it asked once");
+    }
+
+    #[test]
+    fn a_download_started_while_an_agreed_page_closes_is_asked_about() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        for yes in [true, false] {
+            let rig = Rig::new();
+            let (page, reply) = rig.closing_page(0);
+            rig.download("downloading");
+            rig.page_gone(page);
+            let asked = rig.wait_for_question();
+            assert_eq!(asked.title, "A download is still in progress");
+            assert!(rig.is_open());
+            rig.app.answer_confirm(asked.id, yes);
+            assert_eq!(rig.answer(reply).is_ok(), yes);
+            assert_eq!(rig.is_open(), !yes);
+        }
+    }
+
+    #[test]
+    fn a_caller_that_leaves_while_an_agreed_page_closes_closes_nothing_more() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let rig = Rig::new();
+        let caller = rig.caller();
+        let (page, reply) = rig.closing_page(CALLER);
+        drop(caller);
+        rig.app.dispatch_quietly(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("cliControl", false),
+            from_sync: false,
+        });
+        rig.page_gone(page);
+        rig.answer(reply).expect_err("nobody waits for it");
+        for _ in 0..20 {
+            rig.app.pump();
+            rig.settle();
+        }
+        assert!(rig.is_open());
+        let state = rig.app.store().snapshot();
+        let window = state.window(rig.window.as_str()).expect("the window");
+        assert_eq!(window.tab_ids.len(), 2, "no tab went");
+        let bridge = rig.app.bridge.lock();
+        assert!(!window.tab_ids.iter().any(|t| bridge.runtime(t).closing));
+    }
+
+    #[test]
+    fn a_page_that_agreed_and_then_moved_to_another_window_stays() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let rig = Rig::new();
+        rig.warn(false);
+        let pages = rig.pages_that_ask(2);
+        let [(moved, first), (_, second)] = pages.as_slice() else {
+            panic!("two pages");
+        };
+        let other = rig.app.dispatch_action(Action::OpenWindow {
+            kind: WindowKind::Main,
+            profile: None,
+            url: Some("https://other.example/".into()),
+            frame: None,
+        });
+        let other = other.expect("a window").window.expect("its id");
+        rig.app.pump();
+        let reply = rig.close(0);
+        rig.settle();
+        assert_eq!(rig.engine.leave_prompts(), [*first]);
+        assert!(rig.engine.answer_leave_prompt(*first, true));
+        rig.settle();
+        assert_eq!(rig.engine.leave_prompts(), [*second]);
+        rig.app.dispatch_quietly(Action::MoveTabs {
+            tabs: vec![moved.clone()],
+            window: other.clone(),
+            before: None,
+        });
+        rig.app.pump();
+        assert!(rig.engine.answer_leave_prompt(*second, true));
+        assert_eq!(rig.answer(reply), Ok(json!({ "ok": true })));
+        assert!(!rig.is_open());
+        let state = rig.app.store().snapshot();
+        let home = state.window(other.as_str()).expect("the other window");
+        assert!(home.tab_ids.contains(moved));
+        assert_eq!(rig.app.engine_tab(moved), Some(*first), "the same page");
+        assert!(rig.engine.tab_info(*first).is_ok(), "and it still lives");
     }
 
     #[test]

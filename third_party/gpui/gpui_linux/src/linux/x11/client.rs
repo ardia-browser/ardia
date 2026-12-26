@@ -2441,6 +2441,12 @@ impl X11Client {
             .map(|x_window| std::future::ready(Some(WindowIdentifier::from_xid(x_window))))
             .unwrap_or(std::future::ready(None))
     }
+
+    pub(crate) fn picker_opened(&self) -> Option<crate::linux::open_pickers::OpenPicker> {
+        let state = self.0.borrow();
+        let window = state.windows.get(&state.keyboard_focused_window?)?;
+        Some(window.window.pickers.opened())
+    }
 }
 
 impl X11ClientState {

@@ -18,23 +18,29 @@ use crate::ipc::ControlError;
 const PAGE_CLOSE_POLLS: usize = 120;
 const CLOSE_WAIT: Duration = Duration::from_secs(100);
 
+#[derive(Default)]
+pub(super) struct Leaving {
+    agreed: Vec<EngineTabId>,
+    gone: Vec<TabId>,
+}
+
 pub(super) fn leave_and_close(
     c: &AppCoordinator,
     w: WindowId,
     serving: Serving,
-    agreed: Option<Warning>,
-    mut left: Vec<EngineTabId>,
+    warned: Option<Warning>,
+    mut leaving: Leaving,
     finish: Done,
 ) {
     if serving.still().is_err() {
         return finish(Err(nobody_waits(&w, false)));
     }
-    let Some((tab, page)) = asks_next(c, &w, &left) else {
-        return close_pages_then_window(c, w, serving, left, finish);
+    let Some((tab, page)) = asks_next(c, &w, &leaving.agreed) else {
+        return close_pages_then_window(c, w, serving, warned, leaving, finish);
     };
     let me = c.weak();
     c.spawn(async move {
-        let stayed = asked_to_leave(&me, &w, tab, page, &mut left).await;
+        let stayed = asked_to_leave(&me, &w, tab, page, &mut leaving.agreed).await;
         let Some(c) = me.upgrade() else {
             return finish(Err(ControlError::new("failed", "Ardia is shutting down.")));
         };
@@ -49,7 +55,7 @@ pub(super) fn leave_and_close(
                 "Window {w} stayed open: closing it was canceled."
             ))));
         }
-        ask_and_close(&c, w, serving, agreed.as_ref(), left, finish);
+        ask_and_close(&c, w, serving, warned.as_ref(), leaving, finish);
     });
 }
 
@@ -57,25 +63,26 @@ fn close_pages_then_window(
     c: &AppCoordinator,
     w: WindowId,
     serving: Serving,
-    left: Vec<EngineTabId>,
+    warned: Option<Warning>,
+    mut leaving: Leaving,
     finish: Done,
 ) {
-    let close = |c: &AppCoordinator, w: WindowId, gone: Vec<TabId>, serving, finish| {
+    let engine = c.engine().filter(|_| !leaving.agreed.is_empty());
+    let closed = engine.map(|engine| (close_agreed_pages(c, &w, &engine, &leaving.agreed), engine));
+    let Some((pages, engine)) = closed.filter(|(pages, _)| !pages.is_empty()) else {
         let action = Action::CloseWindow { window: w.clone() };
         let _ = without_warnings(|| c.dispatch_action(action));
-        watch_close(c, w, gone, serving, finish);
+        return watch_close(c, w, leaving.gone, serving, finish);
     };
-    let Some(engine) = c.engine().filter(|_| !left.is_empty()) else {
-        return close(c, w, Vec::new(), serving, finish);
-    };
-    let tabs = close_agreed_pages(c, &engine, &left);
+    let (tabs, pages): (Vec<_>, Vec<_>) = pages.into_iter().unzip();
+    leaving.gone.extend(tabs.iter().cloned());
     let me = c.weak();
     c.spawn(async move {
         log::info!("{w}: {tabs:?} agreed to close, so they go first");
         for _ in 0..PAGE_CLOSE_POLLS {
             let here = me
                 .upgrade()
-                .is_some_and(|c| holds_any(&c, &engine, &w, &left));
+                .is_some_and(|c| holds_any(&c, &engine, &w, &pages));
             if !here || timer(POLL).await.is_err() {
                 break;
             }
@@ -83,7 +90,6 @@ fn close_pages_then_window(
         let Some(c) = me.upgrade() else {
             return finish(Err(ControlError::new("failed", "Ardia is shutting down.")));
         };
-        let gone = tabs.clone();
         let answered: Done = Box::new(move |answer| {
             if let Some(c) = me.upgrade() {
                 for tab in &tabs {
@@ -95,7 +101,10 @@ fn close_pages_then_window(
             }
             finish(answer);
         });
-        close(&c, w, gone, serving, answered);
+        if c.store().snapshot().window(w.as_str()).is_none() {
+            return answered(Ok(json!({ "ok": true })));
+        }
+        ask_and_close(&c, w, serving, warned.as_ref(), leaving, answered);
     });
 }
 
@@ -118,14 +127,19 @@ fn holds_any(
 
 fn close_agreed_pages(
     c: &AppCoordinator,
+    window: &WindowId,
     engine: &Arc<dyn BrowserEngine>,
     left: &[EngineTabId],
-) -> Vec<TabId> {
+) -> Vec<(TabId, EngineTabId)> {
+    let here = tabs_of(c, window);
     let pages: Vec<(TabId, EngineTabId)> = {
         let mut guard = c.bridge.lock();
         let bridge = &mut *guard;
         let pages = left.iter().filter_map(|page| {
-            let tab = bridge.tabs.by_right(page)?;
+            let tab = bridge
+                .tabs
+                .by_right(page)
+                .filter(|tab| here.contains(tab))?;
             Some((tab.clone(), *page))
         });
         let pages: Vec<_> = pages.collect();
@@ -138,7 +152,7 @@ fn close_agreed_pages(
     for (tab, page) in &pages {
         c.retire_engine_tab(tab, *page, engine);
     }
-    pages.into_iter().map(|(tab, _)| tab).collect()
+    pages
 }
 
 async fn asked_to_leave(

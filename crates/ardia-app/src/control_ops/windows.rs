@@ -344,7 +344,7 @@ fn close_in(
         done(answer)
     };
     let serving = Serving::new(c, connection, method);
-    ask_and_close(c, w, serving, None, Vec::new(), Box::new(finish));
+    ask_and_close(c, w, serving, None, Default::default(), Box::new(finish));
 }
 
 fn already_asking(w: &WindowId) -> ControlError {
@@ -358,7 +358,7 @@ fn ask_and_close(
     w: WindowId,
     serving: Serving,
     agreed: Option<&Warning>,
-    left: Vec<ardia_engine::EngineTabId>,
+    leaving: leaving::Leaving,
     finish: Done,
 ) {
     if c.is_shutting_down() {
@@ -368,7 +368,7 @@ fn ask_and_close(
     let (asking, warning) = match c.begin_warning(&action, agreed, true) {
         Ok(Some(begun)) => begun,
         Ok(None) => {
-            return leaving::leave_and_close(c, w, serving, agreed.cloned(), left, finish);
+            return leaving::leave_and_close(c, w, serving, agreed.cloned(), leaving, finish);
         }
         Err(crate::close_warnings::AlreadyAsking) => return finish(Err(already_asking(&w))),
     };
@@ -416,7 +416,7 @@ fn ask_and_close(
             };
             return finish(Err(refused(format!("Window {w} stayed open: {why}."))));
         }
-        ask_and_close(&coordinator, w, serving, Some(&warning), left, finish);
+        ask_and_close(&coordinator, w, serving, Some(&warning), leaving, finish);
     });
 }
 

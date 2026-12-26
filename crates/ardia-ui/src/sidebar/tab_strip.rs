@@ -5,12 +5,14 @@ mod hit_area;
 mod insets;
 mod peek;
 mod slots;
+mod speaker;
 mod widths;
 use drag_snapshot::DragGeometry;
 use hit_area::{chip_hit_outset, tile_hit_outset};
 use peek::disarm_peek_at_edge;
 pub use peek::*;
 use slots::{strip_body, tab_chip_tucked};
+use speaker::{chip_speaker_frame, inline_speaker};
 #[cfg(test)]
 pub(crate) use widths::STALE_STRIP_WIDTHS_KEPT;
 use widths::{StripWidths, WidthKey};
@@ -1365,6 +1367,7 @@ fn favicon_speaker_badge(
         speaker_badge_disc(hsla(c.look.theme.window_tint[0]))
             .opacity(speaker_frame.presence)
             .scale(speaker_frame.scale())
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(glyph)
             .when(speaker_frame.moving, |d| {
                 d.child(crate::sidebar::tab_row::frame_pump())
@@ -1407,14 +1410,7 @@ fn native_tab_chip(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> An
     let ink = marks.title_ink(ink);
     let closing = closable && !compact && !renaming && hovered;
     let inset = compact.then(|| (width - FAVICON) / 2.0);
-    let mute = ardia_state::mute::mute_state(c.state, tab);
-    let sound = tab.live.audible || mute.is_some();
-    let speaker_frame = crate::sidebar::tab_badge_motion::speaker(
-        c.window.id.as_str(),
-        &tab.id,
-        sound,
-        mute.is_some(),
-    );
+    let (speaker_frame, sound) = chip_speaker_frame(c, tab);
     let close_tip = crate::content::find_bar::with_shortcut(
         "Close Tab",
         active
@@ -1476,60 +1472,19 @@ fn native_tab_chip(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> An
             ),
     )
     .when(show_speaker && speaker_frame.visible(), |this| {
-        let glyph = crate::sidebar::tab_row::animated_speaker_glyph(
-            speaker_frame,
-            11.,
-            site_ink.map_or(p.text_tab, |s| s.icon),
-        );
-        let content = if sound {
-            crate::sidebar::tab_row::speaker_badge(
-                c,
-                tab,
-                crate::sidebar::tab_row::SpeakerBadge {
-                    id: "strip-mute",
-                    size: (SPEAKER_BOX, SPEAKER_BOX),
-                    radius: strip_control_radius(SPEAKER_BOX),
-                    backing: None,
-                },
-                glyph,
-            )
-            .relative()
-            .flex_none()
-            .opacity(speaker_frame.presence)
-            .scale(speaker_frame.scale())
-            .into_any_element()
-        } else {
-            div()
-                .flex_none()
-                .size(px(SPEAKER_BOX))
-                .flex()
-                .items_center()
-                .justify_center()
-                .opacity(speaker_frame.presence)
-                .scale(speaker_frame.scale())
-                .child(glyph)
-                .into_any_element()
-        };
         let reserved = if renaming {
             1.0
         } else {
             speaker_frame.presence
         };
-        this.child(
-            div()
-                .flex_none()
-                .ml(px(CHIP_LABEL_GAP * reserved))
-                .w(px(SPEAKER_BOX * reserved))
-                .h(px(SPEAKER_BOX))
-                .when(!sound, |d| d.overflow_hidden())
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(content)
-                .when(speaker_frame.moving, |d| {
-                    d.child(crate::sidebar::tab_row::frame_pump())
-                }),
-        )
+        this.child(inline_speaker(
+            c,
+            tab,
+            speaker_frame,
+            sound,
+            site_ink.map_or(p.text_tab, |s| s.icon),
+            reserved,
+        ))
     })
     .when(renaming, |this| {
         this.child(
@@ -1651,7 +1606,7 @@ fn native_tab_chip(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> An
         .into_any_element()
 }
 
-fn split_chip(c: &Chrome, tabs: &[TabId], width: f32) -> AnyElement {
+fn split_chip(c: &Chrome, tabs: &[TabId], width: f32, ctx: &StripCtx) -> AnyElement {
     let focused = tabs.iter().find(|t| c.is_active(t)).cloned();
     let active = focused.is_some();
     let surface = c.surface();
@@ -1675,12 +1630,19 @@ fn split_chip(c: &Chrome, tabs: &[TabId], width: f32) -> AnyElement {
         None => tabs.iter().take(2).cloned().collect(),
     };
     let count = visible.len();
+    let equal_width = width / count.max(1) as f32;
     let parts: Vec<AnyElement> = visible
         .iter()
         .enumerate()
         .filter_map(|(i, id)| {
             let tab = c.state.tab(id.as_str())?;
             let is_focused = c.is_active(id);
+            let pane_width = if equal_width < TITLE_MIN_CHIP {
+                ctx.width_of(id)
+            } else {
+                equal_width
+            };
+            let compact = chip_compact(is_focused, pane_width);
             let marks = crate::sidebar::row_look::shown_marks(
                 c.state,
                 tab,
@@ -1696,17 +1658,21 @@ fn split_chip(c: &Chrome, tabs: &[TabId], width: f32) -> AnyElement {
                 None if is_focused => p.tab_selected_text,
                 None => p.text_tab,
             });
+            let (speaker_frame, sound) = chip_speaker_frame(c, tab);
             let part = div()
                 .id(row_id("strip-split-part", id.as_str()))
-                .flex_1()
-                .min_w_0()
+                .flex_none()
+                .w(px(pane_width))
                 .h_full()
                 .flex()
                 .items_center()
-                .when(i == 0, |this| this.pl(px(CHIP_PAD_LEFT)))
-                .when(i + 1 == count, |this| this.pr(px(CHIP_PAD_RIGHT)))
+                .when(compact, |this| this.justify_center())
+                .when(!compact && i == 0, |this| this.pl(px(CHIP_PAD_LEFT)))
+                .when(!compact && i + 1 == count, |this| {
+                    this.pr(px(CHIP_PAD_RIGHT))
+                })
                 .hit_outset(chip_hit_outset(i == 0, i + 1 == count))
-                .when(i == 0, |this| {
+                .when(!compact && i == 0, |this| {
                     this.child(div().flex_none().w(px(14.)).mr(px(space::XS)).child(icon(
                         if vertical {
                             Icon::SplitVertical
@@ -1721,7 +1687,8 @@ fn split_chip(c: &Chrome, tabs: &[TabId], width: f32) -> AnyElement {
                     this.child(
                         div()
                             .flex_none()
-                            .mx(px(space::S))
+                            .when(compact, |divider| divider.absolute().left_0())
+                            .when(!compact, |divider| divider.mx(px(space::S)))
                             .w(px(0.5))
                             .h(px(16.))
                             .bg(site.map_or(p.text_tertiary, |s| s.divider)),
@@ -1738,21 +1705,43 @@ fn split_chip(c: &Chrome, tabs: &[TabId], width: f32) -> AnyElement {
                         })
                         .children(row_look::favicon_chip(&lift, FAVICON))
                         .child(render_favicon(&favicon, FAVICON, c.p))
-                })
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .ml(px(CHIP_LABEL_GAP))
-                        .debug_selector({
-                            let id = id.clone();
-                            move || format!("strip-split-title:{id}")
+                        .when(compact && speaker_frame.visible(), |this| {
+                            this.child(favicon_speaker_badge(
+                                c,
+                                tab,
+                                "strip-badge-mute",
+                                speaker_frame,
+                                sound,
+                            ))
                         })
-                        .child(fade_label(tab_title(tab), color, type_size::small())),
-                );
+                })
+                .when(!compact && speaker_frame.visible(), |this| {
+                    this.child(inline_speaker(
+                        c,
+                        tab,
+                        speaker_frame,
+                        sound,
+                        site.map_or(p.text_tab, |s| s.icon),
+                        speaker_frame.presence,
+                    ))
+                })
+                .when(!compact, |this| {
+                    this.child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .ml(px(CHIP_LABEL_GAP))
+                            .debug_selector({
+                                let id = id.clone();
+                                move || format!("strip-split-title:{id}")
+                            })
+                            .child(fade_label(tab_title(tab), color, type_size::small())),
+                    )
+                });
             Some(slots::split_part(
                 c,
                 id,
+                pane_width,
                 press_handlers_in(c, tab, part, None, drag_payload(c, tab)).into_any_element(),
             ))
         })
@@ -1941,7 +1930,7 @@ fn member(c: &Chrome, m: &Member, ctx: &StripCtx) -> Option<AnyElement> {
         }
         Member::Split { tabs, .. } => {
             let width = split_chip_width(m, ctx);
-            Some(split_chip(c, tabs, width))
+            Some(split_chip(c, tabs, width, ctx))
         }
         Member::Folder { id, tabs } => Some(folder_member(c, id, tabs, ctx.width_of(&ctx.active))),
     }

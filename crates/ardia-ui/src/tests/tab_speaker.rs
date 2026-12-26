@@ -117,11 +117,61 @@ fn a_strip_chips_speaker_mutes_and_unmutes_a_background_tab_without_selecting_it
 }
 
 #[gpui::test]
-fn a_narrow_strip_chips_speaker_badge_mutes_without_selecting(cx: &mut TestAppContext) {
+fn a_top_strip_split_keeps_each_speaker_in_place_and_mutes_without_switching_panes(
+    cx: &mut TestAppContext,
+) {
     let _clock = SteppedClock::start();
     let browser = top_strip(cx);
+    let other = browser.new_tab(cx, "https://music.example/");
+    let shown = browser.new_tab(cx, "https://video.example/");
+    browser.split_tabs(
+        cx,
+        vec![other.clone(), shown.clone()],
+        ardia_state::model::Orientation::Horizontal,
+    );
+    browser.activate_tab(cx, &shown);
+    audible(&browser, cx, &other);
+    audible(&browser, cx, &shown);
+    browser.settle_strip(cx);
+    step(&browser, cx, crate::sidebar::tab_badge_motion::BADGE_MS);
+    for pane in [&other, &shown] {
+        browser.drawn(cx, selector("strip-split-title", pane));
+        let speaker = selector("strip-mute", pane);
+        let resting = browser.drawn(cx, speaker);
+        let mut visual = browser.visual(cx);
+        visual.simulate_mouse_move(resting.center(), None, Modifiers::none());
+        visual.run_until_parked();
+        browser.settle_strip(cx);
+        assert_eq!(browser.drawn(cx, speaker), resting, "hover moved {speaker}");
+        press_twice_and_check(&browser, cx, speaker, pane, &shown);
+    }
+    press_the_fading_speaker(&browser, cx, selector("strip-mute", &other), &other, &shown);
+}
+
+fn press_the_fading_speaker(
+    browser: &Browser,
+    cx: &mut TestAppContext,
+    name: &'static str,
+    pane: &TabId,
+    active: &TabId,
+) {
+    let resting = browser.drawn(cx, name);
+    quiet(browser, cx, pane);
+    step(browser, cx, crate::sidebar::tab_badge_motion::BADGE_MS / 8);
+    assert!(!shows(browser, cx, name), "{name} is fading out");
+    let mut visual = browser.visual(cx);
+    visual.simulate_click(
+        point(resting.left() + px(4.), resting.center().y),
+        Modifiers::none(),
+    );
+    visual.run_until_parked();
+    assert_eq!(&browser.active(), active, "a fading {name} selects nothing");
+    assert!(!muted(browser, pane), "a fading {name} mutes nothing");
+}
+
+fn crowded_strip(cx: &mut TestAppContext) -> (Browser, Vec<TabId>) {
+    let browser = top_strip(cx);
     browser.patch(cx, SettingsPatch::new().set("tabStripMode", "classic"));
-    let shown = browser.active();
     let tabs: Vec<TabId> = (0..60)
         .map(|i| {
             let tab = browser
@@ -149,6 +199,88 @@ fn a_narrow_strip_chips_speaker_badge_mutes_without_selecting(cx: &mut TestAppCo
             tab
         })
         .collect();
+    (browser, tabs)
+}
+
+#[gpui::test]
+fn a_compact_split_keeps_both_speaker_badges_clickable(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let (browser, tabs) = crowded_strip(cx);
+    let shown = browser.active();
+    let panes = &tabs[..2];
+    browser.split_tabs(
+        cx,
+        panes.to_vec(),
+        ardia_state::model::Orientation::Horizontal,
+    );
+    browser.activate_tab(cx, &shown);
+    for pane in panes {
+        audible(&browser, cx, pane);
+    }
+    browser.settle_strip(cx);
+    step(&browser, cx, crate::sidebar::tab_badge_motion::BADGE_MS);
+    for pane in panes {
+        press_twice_and_check(
+            &browser,
+            cx,
+            selector("strip-badge-mute", pane),
+            pane,
+            &shown,
+        );
+    }
+    for pane in panes {
+        press_the_fading_speaker(
+            &browser,
+            cx,
+            selector("strip-badge-mute", pane),
+            pane,
+            &shown,
+        );
+    }
+}
+
+#[gpui::test]
+fn a_compact_split_keeps_the_title_of_a_pane_without_a_favicon(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let (browser, tabs) = crowded_strip(cx);
+    let shown = browser.active();
+    let titled = &tabs[0];
+    let compact = &tabs[1];
+    browser.update_page(
+        cx,
+        titled,
+        PageUpdate {
+            favicon: Some(None),
+            ..Default::default()
+        },
+    );
+    browser.split_tabs(
+        cx,
+        vec![titled.clone(), compact.clone()],
+        ardia_state::model::Orientation::Horizontal,
+    );
+    browser.activate_tab(cx, &shown);
+    audible(&browser, cx, titled);
+    audible(&browser, cx, compact);
+    browser.settle_strip(cx);
+    step(&browser, cx, crate::sidebar::tab_badge_motion::BADGE_MS);
+    let title = browser.drawn(cx, selector("strip-split-title", titled));
+    assert!(title.size.width > px(0.));
+    press_twice_and_check(&browser, cx, selector("strip-mute", titled), titled, &shown);
+    press_twice_and_check(
+        &browser,
+        cx,
+        selector("strip-badge-mute", compact),
+        compact,
+        &shown,
+    );
+}
+
+#[gpui::test]
+fn a_narrow_strip_chips_speaker_badge_mutes_without_selecting(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let (browser, tabs) = crowded_strip(cx);
+    let shown = browser.active();
     let playing = tabs[0].clone();
     audible(&browser, cx, &playing);
     assert!(

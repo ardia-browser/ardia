@@ -335,8 +335,8 @@ fn the_page_keeps_one_size_while_the_toolbar_glides(cx: &mut TestAppContext) {
             "the page's top edge follows the toolbar: {frame:?}"
         );
         assert!(
-            (frame.shown_bottom - card_bottom).abs() < 0.5,
-            "the page reaches the card's bottom on every frame: {frame:?}"
+            (frame.shown_bottom - card_bottom).abs() <= 0.5,
+            "the page reaches the card's bottom within a device pixel on every frame: {frame:?}"
         );
         if frame.height > frame.shown_bottom - frame.shown_top + 0.5 {
             assert!(

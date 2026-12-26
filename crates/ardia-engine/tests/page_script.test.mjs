@@ -1630,6 +1630,12 @@ test("the page tells the player whether its media is endless", () => {
     env.flushTimers();
     assert.equal(nowPlayingReports(env).at(-1).endless, endless, `${duration} ${timeline}`);
   }
+  const state = { duration: 120, position: 30 };
+  session.setPositionState(state);
+  state.duration = Infinity;
+  env.receive("media", JSON.stringify({ action: "report" }));
+  env.flushTimers();
+  assert.equal(nowPlayingReports(env).at(-1).endless, false, "what the site changes later without telling the browser doesn't count");
 });
 
 test("the 15 second buttons still skip a recorded video and a live one with a rewindable timeline", () => {

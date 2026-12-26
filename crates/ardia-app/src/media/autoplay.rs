@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, Weak};
 
-use ardia_engine::{PageMessage, Services};
+use ardia_engine::{EngineTabId, PageMessage, Services};
 use ardia_state::{ProfileId, TabId};
 use futures::FutureExt;
 use futures::future::{BoxFuture, Shared};
@@ -44,16 +44,25 @@ type AutoplaySlot = Arc<OnceLock<AutoplayLookup>>;
 
 #[derive(Debug, Default)]
 pub(crate) struct AutoplayCache {
+    changes: u64,
     everywhere: bool,
+    told_everywhere: Option<bool>,
     entries: VecDeque<(ProfileId, String, AutoplaySlot)>,
 }
 
 impl AutoplayCache {
     pub(crate) fn clear(&mut self) {
+        self.changes += 1;
         self.entries.clear();
     }
 
-    pub(crate) fn set_default(&mut self, everywhere: bool) {
+    fn change_everywhere(&mut self, everywhere: bool) -> bool {
+        self.set_default(everywhere);
+        let told = self.told_everywhere.replace(everywhere);
+        told.is_some_and(|told| told != everywhere)
+    }
+
+    fn set_default(&mut self, everywhere: bool) {
         if self.everywhere != everywhere {
             self.clear();
             self.everywhere = everywhere;
@@ -61,6 +70,7 @@ impl AutoplayCache {
     }
 
     fn lookup(&mut self, profile: &ProfileId, origin: &str, everywhere: bool) -> AutoplaySlot {
+        self.told_everywhere.get_or_insert(everywhere);
         self.set_default(everywhere);
         if let Some(index) = self
             .entries
@@ -89,26 +99,59 @@ impl AutoplayCache {
     }
 }
 
-impl AppCoordinator {
-    pub(super) fn answer_autoplay(&self, tab: &TabId, message: &PageMessage) {
-        let state = self.store.snapshot();
-        let Some(listed) = state.tab(tab.as_str()) else {
-            return;
+struct Settled {
+    me: Arc<AppCoordinator>,
+    decision: AutoplayDecision,
+    origin: Option<String>,
+    blocked_at_first: bool,
+}
+
+async fn settled_autoplay(
+    me: Weak<AppCoordinator>,
+    tab: &TabId,
+    origin: Option<String>,
+) -> Option<Settled> {
+    let mut first = None;
+    loop {
+        let (lookup, asked) = {
+            let me = me.upgrade()?;
+            let lookup = me.autoplay_lookup(tab, origin.as_ref())?;
+            (lookup, me.autoplay_question(tab))
         };
-        let origin = message
-            .origin
-            .as_ref()
-            .filter(|origin| message.main_frame && !origin.is_empty())
-            .cloned()
-            .unwrap_or_else(|| url_origin(&listed.url));
-        if !origin.starts_with("http") || self.is_shutting_down() {
-            return;
+        let decision = lookup.await;
+        let blocked_at_first = *first.get_or_insert(decision.blocked);
+        let me = me.upgrade()?;
+        if me.autoplay_question(tab) == asked {
+            return Some(Settled {
+                me,
+                decision,
+                origin: asked.1,
+                blocked_at_first,
+            });
         }
-        let (Some(engine), Some(dir)) =
-            (self.engine(), self.service_profile_dir(&listed.profile_id))
-        else {
-            return;
-        };
+    }
+}
+
+impl AppCoordinator {
+    fn autoplay_question(&self, tab: &TabId) -> (u64, Option<String>) {
+        let state = self.store.snapshot();
+        let site = state
+            .tab(tab.as_str())
+            .map(|listed| url_origin(&listed.url));
+        (self.bridge.lock().media.autoplay.changes, site)
+    }
+
+    fn autoplay_lookup(&self, tab: &TabId, origin: Option<&String>) -> Option<AutoplayLookup> {
+        let state = self.store.snapshot();
+        let listed = state.tab(tab.as_str())?;
+        let origin = origin.cloned().unwrap_or_else(|| url_origin(&listed.url));
+        if !origin.starts_with("http") || self.is_shutting_down() {
+            return None;
+        }
+        let (engine, dir) = (
+            self.engine()?,
+            self.service_profile_dir(&listed.profile_id)?,
+        );
         let everywhere = state.settings.block_autoplay_everywhere;
         let slot =
             self.bridge
@@ -130,23 +173,77 @@ impl AppCoordinator {
                 .boxed()
                 .shared()
         });
+        Some(lookup.clone())
+    }
+
+    pub(super) fn answer_autoplay(&self, tab: &TabId, message: &PageMessage) {
+        let origin =
+            (message.origin.as_ref()).filter(|origin| message.main_frame && !origin.is_empty());
+        let Some(lookup) = self.autoplay_lookup(tab, origin) else {
+            return;
+        };
         if let Some(decision) = lookup.peek() {
             if decision.blocked {
-                self.send_page_config(tab, &message.frame_id);
+                let origin = origin.map(String::as_str);
+                self.send_page_config(tab, &message.frame_id, origin, false);
             }
             return;
         }
-        let lookup = lookup.clone();
         let me = self.weak();
         let tab = tab.clone();
         let frame = message.frame_id.clone();
+        let origin = origin.cloned();
         self.spawn(async move {
-            if lookup.await.blocked
-                && let Some(me) = me.upgrade()
+            if let Some(settled) = settled_autoplay(me, &tab, origin.clone()).await
+                && settled.decision.blocked
             {
-                me.send_page_config(&tab, &frame);
+                let keep_playing = !settled.blocked_at_first;
+                (settled.me).send_page_config(&tab, &frame, origin.as_deref(), keep_playing);
             }
         });
+    }
+
+    pub(crate) fn sync_autoplay_everywhere(&self, everywhere: bool) {
+        let changed = (self.bridge.lock().media.autoplay).change_everywhere(everywhere);
+        if changed {
+            self.tell_open_pages_about_autoplay(None);
+        }
+    }
+
+    pub(crate) fn tell_open_pages_about_autoplay(&self, changed: Option<&str>) {
+        let state = self.store.snapshot();
+        let open: Vec<(TabId, EngineTabId)> = {
+            let bridge = self.bridge.lock();
+            let tabs = bridge.tabs.iter();
+            tabs.map(|(tab, page)| (tab.clone(), *page)).collect()
+        };
+        for (tab, page) in open {
+            let origin = state
+                .tab(tab.as_str())
+                .map(|listed| url_origin(&listed.url));
+            if changed.is_some_and(|changed| origin.as_deref() != Some(changed)) {
+                continue;
+            }
+            let me = self.weak();
+            self.spawn(async move {
+                let Some(settled) = settled_autoplay(me, &tab, None).await else {
+                    return;
+                };
+                let Settled { me, decision, .. } = settled;
+                if !decision.blocked && !decision.cacheable {
+                    return;
+                }
+                let Some(engine) = me.engine().filter(|_| me.engine_tab(&tab) == Some(page)) else {
+                    return;
+                };
+                let json =
+                    serde_json::json!({ "blocked": decision.blocked, "origin": settled.origin })
+                        .to_string();
+                if let Err(problem) = engine.call_page(page, "autoplay", &json) {
+                    log::debug!("{tab} didn't hear about autoplay: {problem}");
+                }
+            });
+        }
     }
 
     pub(crate) fn invalidate_autoplay(&self) {
@@ -211,6 +308,48 @@ mod tests {
                 frame
             })
             .collect()
+    }
+
+    fn keeps_playing(world: &World) -> Vec<bool> {
+        let page = world.engine_tab(&world.front);
+        let calls = world.engine.page_calls(page).into_iter();
+        calls
+            .filter(|(kind, _, _)| kind == "config")
+            .map(|(_, _, json)| {
+                serde_json::from_str::<Value>(&json).unwrap()["keepPlaying"] == true
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_page_blocked_from_the_start_is_paused_even_when_something_else_changes_meanwhile() {
+        let _scope = ControlScope::isolated();
+        let world = World::new(0);
+        policy(&world, "block", false);
+        let gate = world.engine.gate();
+        gate.hold_services(&[GET]);
+        hello(&world, "", ORIGIN);
+        world.app.invalidate_autoplay();
+        while gate.release_all() > 0 {
+            world.pump();
+            world.app.poll_parked();
+        }
+        assert_eq!(blocked_frames(&world), [""]);
+        assert_eq!(keeps_playing(&world), [false]);
+        hello(&world, "child", "https://embedded.example");
+        let page = world.engine_tab(&world.front);
+        let calls = world.engine.page_calls(page).into_iter();
+        let sites: Vec<Value> = calls
+            .filter(|(kind, _, _)| kind == "config")
+            .map(|(_, _, json)| {
+                serde_json::from_str::<Value>(&json).unwrap()["autoplayOrigin"].clone()
+            })
+            .collect();
+        assert_eq!(
+            sites,
+            [json!(ORIGIN), Value::Null],
+            "a frame can't tell which site its tab shows"
+        );
     }
 
     fn policy(world: &World, value: &'static str, default: bool) {
@@ -289,8 +428,12 @@ mod tests {
         world.pump();
         assert!(matches!(saved.try_recv(), Ok(Some(Ok(_)))));
         let before = queries(&world).len();
+        assert!(
+            before > 2,
+            "the change looks the site up again for the open page"
+        );
         hello(&world, "allowed", ORIGIN);
-        assert_eq!(queries(&world).len(), before + 1);
+        assert_eq!(queries(&world).len(), before);
         policy(&world, "block", false);
         let mut cleared = world.app.clear_browsing_data_for(
             profile,
@@ -305,8 +448,170 @@ mod tests {
         world.app.poll_parked();
         assert_eq!(cleared.try_recv(), Ok(Some(true)));
         hello(&world, "cleared", ORIGIN);
-        assert_eq!(queries(&world).len(), before + 2);
+        assert_eq!(queries(&world).len(), before + 1);
         assert_eq!(blocked_frames(&world), ["global", "cleared"]);
+    }
+
+    fn told(world: &World, tab: &TabId) -> Vec<Value> {
+        let page = world.engine_tab(tab);
+        let calls = world.engine.page_calls(page).into_iter();
+        calls
+            .filter(|(kind, _, _)| kind == "autoplay")
+            .map(|(_, _, json)| serde_json::from_str::<Value>(&json).unwrap()["blocked"].clone())
+            .collect()
+    }
+
+    #[test]
+    fn an_open_page_hears_when_its_site_or_every_site_is_blocked() {
+        let _scope = ControlScope::isolated();
+        let world = World::new(1);
+        let other = &world.hidden[0];
+        let engine = &world.engine;
+        engine.set_service_handler("ac_site_settings_set", |_, _| Ok(json!({})));
+        policy(&world, "allow", true);
+        hello(&world, "", ORIGIN);
+        let settle = || {
+            world.pump();
+            world.app.poll_parked();
+        };
+        let set = |kind: &str, value: &'static str| {
+            policy(&world, value, false);
+            let _saving = world.app.run_settings_call(SettingsCall::SetSiteSetting {
+                profile: world.app.store().snapshot().profile_order[0].clone(),
+                origin: ORIGIN.into(),
+                kind: kind.into(),
+                value: value.into(),
+            });
+            settle();
+        };
+        set("autoplay", "block");
+        assert_eq!(told(&world, &world.front), [true]);
+        set("sound", "block");
+        set("autoplay", "allow");
+        assert_eq!(told(&world, &world.front), [true, false]);
+        assert_eq!(told(&world, other), Vec::<Value>::new(), "another site");
+        policy(&world, "allow", true);
+        block_everywhere(&world);
+        settle();
+        assert_eq!(told(&world, other), [true]);
+        assert_eq!(told(&world, &world.front).last(), Some(&json!(true)));
+    }
+
+    #[test]
+    fn turning_every_site_off_again_is_news_even_as_the_first_change() {
+        let mut cache = AutoplayCache::default();
+        assert!(!cache.change_everywhere(false), "no page has asked yet");
+        let mut cache = AutoplayCache::default();
+        cache.lookup(&ProfileId::new("p"), ORIGIN, true);
+        assert!(cache.change_everywhere(false));
+        assert!(!cache.change_everywhere(false));
+    }
+
+    #[test]
+    fn a_failed_lookup_never_lifts_a_block_and_every_answer_names_its_site() {
+        let _scope = ControlScope::isolated();
+        let world = World::new(0);
+        let settle = || {
+            world.pump();
+            world.app.poll_parked();
+        };
+        let tell = || {
+            world.app.invalidate_autoplay();
+            world.app.tell_open_pages_about_autoplay(None);
+            settle();
+        };
+        policy(&world, "block", false);
+        tell();
+        world
+            .engine
+            .set_service_handler(GET, |_, _| Err(EngineError::Cancelled));
+        tell();
+        assert_eq!(told(&world, &world.front), [true]);
+        policy(&world, "allow", false);
+        let gate = world.engine.gate();
+        gate.hold_services(&[GET]);
+        tell();
+        let elsewhere = "https://elsewhere.example";
+        world.app.dispatch_quietly(Action::UpdatePage {
+            tab: world.front.clone(),
+            update: ardia_state::PageUpdate {
+                url: Some(format!("{elsewhere}/page")),
+                ..Default::default()
+            },
+        });
+        while gate.release_all() > 0 {
+            settle();
+        }
+        let page = world.engine_tab(&world.front);
+        let calls = world.engine.page_calls(page).into_iter();
+        let sites: Vec<Value> = calls
+            .filter(|(kind, _, _)| kind == "autoplay")
+            .map(|(_, _, json)| serde_json::from_str::<Value>(&json).unwrap()["origin"].clone())
+            .collect();
+        assert_eq!(sites, [ORIGIN, elsewhere]);
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum Step {
+        Set(&'static str),
+        AnswerOldest,
+        AnswerNewest,
+    }
+
+    #[test]
+    fn an_open_page_ends_up_with_the_last_choice_in_every_order_of_changes_and_answers() {
+        const LENGTH: u32 = 5;
+        const STEPS: [Step; 4] = [
+            Step::Set("block"),
+            Step::Set("allow"),
+            Step::AnswerOldest,
+            Step::AnswerNewest,
+        ];
+        let _scope = ControlScope::isolated();
+        let world = World::new(0);
+        let engine = &world.engine;
+        engine.set_service_handler("ac_site_settings_set", |_, _| Ok(json!({})));
+        let profile = world.app.store().snapshot().profile_order[0].clone();
+        let gate = engine.gate();
+        gate.hold_services(&[GET]);
+        let settle = || {
+            world.pump();
+            world.app.poll_parked();
+        };
+        for number in 0..STEPS.len().pow(LENGTH) {
+            let mut rest = number;
+            let mut last = None;
+            let mut path = Vec::new();
+            engine.take_calls();
+            for _ in 0..LENGTH {
+                let step = STEPS[rest % STEPS.len()];
+                rest /= STEPS.len();
+                path.push(step);
+                let held = gate.held();
+                match step {
+                    Step::Set(value) => {
+                        last = Some(value);
+                        policy(&world, value, false);
+                        let _saving = world.app.run_settings_call(SettingsCall::SetSiteSetting {
+                            profile: profile.clone(),
+                            origin: ORIGIN.into(),
+                            kind: "autoplay".into(),
+                            value: value.into(),
+                        });
+                    }
+                    Step::AnswerOldest => drop(held.first().map(|held| gate.release(held.id))),
+                    Step::AnswerNewest => drop(held.last().map(|held| gate.release(held.id))),
+                }
+                settle();
+            }
+            while gate.release_all() > 0 {
+                settle();
+            }
+            if let Some(last) = last {
+                let heard = told(&world, &world.front);
+                assert_eq!(heard.last(), Some(&json!(last == "block")), "{path:?}");
+            }
+        }
     }
 
     #[test]
@@ -330,7 +635,12 @@ mod tests {
         world.app.poll_parked();
         hello(&world, "later", ORIGIN);
         assert_eq!(queries(&world).len(), 2);
-        assert_eq!(blocked_frames(&world), ["new", "later"]);
+        assert_eq!(blocked_frames(&world), ["new", "old", "later"]);
+        assert_eq!(
+            keeps_playing(&world),
+            [false, true, false],
+            "a page allowed when it loaded keeps what it started"
+        );
     }
 
     #[test]

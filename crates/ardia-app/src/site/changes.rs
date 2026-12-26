@@ -56,6 +56,9 @@ impl AppCoordinator {
                 && let Some(me) = me.upgrade()
             {
                 let saved = saved.as_ref().map(|(kind, value)| (&**kind, &**value));
+                if saved.is_none_or(|(kind, _)| kind == "autoplay") {
+                    me.tell_open_pages_about_autoplay(Some(&origin));
+                }
                 me.refresh_webkit_answers(&dir, &origin, saved);
             }
             result

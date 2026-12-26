@@ -291,7 +291,7 @@ impl AppCoordinator {
         }
     }
 
-    fn send_page_config(&self, tab: &TabId, frame: &str) {
+    fn send_page_config(&self, tab: &TabId, frame: &str, origin: Option<&str>, keep_playing: bool) {
         let (Some(engine_tab), Some(engine)) = (self.engine_tab(tab), self.engine()) else {
             return;
         };
@@ -300,6 +300,8 @@ impl AppCoordinator {
             serde_json::from_str(&crate::peek_links::peek_config(&state, tab)).unwrap_or_default();
         let json = serde_json::json!({
             "blockAutoplay": true,
+            "autoplayOrigin": origin,
+            "keepPlaying": keep_playing,
             "displayMediaPicker": true,
             "peek": peek.get("modifier"),
             "split": peek.get("split"),

@@ -43,6 +43,7 @@ constexpr char kV8HighPriorityFeatures[] =
 constexpr char kCanvasDeferredFlushFeature[] = "Canvas2dDeferredFlush";
 constexpr char kRustParserFeatures[] =
     "UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust";
+constexpr char kHstsTopLevelOnlyFeature[] = "HstsTopLevelNavigationsOnly";
 constexpr char kProfileDiskCacheBytes[] = "536870912";
 constexpr size_t kVersionLimit = 64;
 
@@ -552,6 +553,9 @@ void InitializeLinuxLaunchConfig() {
                                  kDisableFeaturesSwitch);
   MergeLinuxFeaturesUnlessListed(command, kEnableFeaturesSwitch,
                                  kRustParserFeatures, kDisableFeaturesSwitch);
+  MergeLinuxFeaturesUnlessListed(command, kEnableFeaturesSwitch,
+                                 kHstsTopLevelOnlyFeature,
+                                 kDisableFeaturesSwitch);
   MergeLinuxFeatures(command, kDisableFeaturesSwitch, kApprovalDebuggingFeature);
   MergeLinuxFeaturesUnlessListed(command, kDisableFeaturesSwitch,
                                  kFrozenTabMemoryPollFeature,

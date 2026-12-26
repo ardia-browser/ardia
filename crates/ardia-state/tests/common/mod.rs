@@ -326,7 +326,10 @@ fn follows_its_shared_tab(before: &BrowserState, was: &Tab, now: &Tab) -> bool {
     before.settings.share_tabs_across_windows
         && !was.page.has_page()
         && is_shared(was)
-        && other_copies(before, was).any(|t| is_shared(t) && t.page.has_page() && t.url == now.url)
+        && other_copies(before, was).any(|t| {
+            let same_page = t.container_id == was.container_id && t.url == now.url;
+            is_shared(t) && t.page.has_page() && same_page
+        })
 }
 
 fn replaced_pages(

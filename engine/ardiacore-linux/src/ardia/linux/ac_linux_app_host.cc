@@ -2942,8 +2942,12 @@ class LinuxAppHost : public BrowserCollectionObserver,
     result.Set("chromiumVersion", std::string(version_info::GetVersionNumber()));
     result.Set("launchArgs", LaunchArgsList());
     result.Set("keepAlive", keep_alive_ != nullptr);
-    result.Set("capabilities",
-               base::ListValue().Append(linux_app::kExtensionWindowsCapability));
+    base::ListValue capabilities;
+    capabilities.Append(linux_app::kExtensionWindowsCapability);
+    if (LinuxPrivateClipboard()) {
+      capabilities.Append("ArdiaShell.privateClipboard");
+    }
+    result.Set("capabilities", std::move(capabilities));
     result.Set("askBeforeTerminating", ask_before_terminating_);
     return result;
   }

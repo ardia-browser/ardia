@@ -38,6 +38,7 @@ use crate::engine_api::{
 
 #[cfg(windows)]
 use crate::windows as hidden_windows;
+mod clipboard;
 mod extension_requests;
 #[cfg(not(windows))]
 mod hidden_windows;
@@ -1747,6 +1748,7 @@ pub struct DesktopEngine<T: DesktopTransport> {
     transport: Arc<T>,
     tab_containers: host_info::CapabilityCache,
     extension_windows: host_info::CapabilityCache,
+    private_clipboard: host_info::CapabilityCache,
     page_in_front: host_info::CapabilityCache,
     owner: ThreadId,
     _stays_on_its_thread: PhantomData<MutexGuard<'static, ()>>,
@@ -1854,6 +1856,7 @@ impl<T: DesktopTransport> DesktopEngine<T> {
             transport: Arc::new(transport),
             tab_containers: host_info::CapabilityCache::new(),
             extension_windows: host_info::CapabilityCache::new(),
+            private_clipboard: host_info::CapabilityCache::new(),
             page_in_front: host_info::CapabilityCache::new(),
             owner: std::thread::current().id(),
             _stays_on_its_thread: PhantomData,
@@ -1923,6 +1926,7 @@ impl<T: DesktopTransport> DesktopEngine<T> {
         self.transport.abandon_host_calls();
         self.tab_containers.set(None);
         self.extension_windows.set(None);
+        self.private_clipboard.set(None);
         self.transport.stop();
         self.shared.bus.close();
     }
@@ -2821,45 +2825,6 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
         }
     }
 
-    fn read_clipboard_text(&self) -> Reply<String> {
-        if self.backend() != EngineBackend::Linux {
-            self.shared.note_unsupported_op();
-            return Reply::err(EngineError::Unsupported("read the clipboard"));
-        }
-        if let Err(error) = self
-            .on_owner()
-            .and_then(|_| self.require_host("read the clipboard"))
-        {
-            return Reply::err(error);
-        }
-        let (responder, reply) = Reply::channel();
-        let shared = Arc::downgrade(&self.shared);
-        self.transport.host_call(
-            "engine.op",
-            &json!({ "op": "readClipboardText" }),
-            0,
-            Box::new(move |result| {
-                if matches!(&result, Err(EngineError::Unsupported(_)))
-                    && let Some(shared) = shared.upgrade()
-                {
-                    shared.note_unsupported_op();
-                }
-                responder.send(result.and_then(|answer| {
-                    answer
-                        .get("text")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned)
-                        .ok_or_else(|| {
-                            EngineError::BadReply(format!(
-                                "readClipboardText answered {answer} without text"
-                            ))
-                        })
-                }))
-            }),
-        );
-        reply
-    }
-
     fn hold_tabs_for_cli(&self, holds: &[CliHold]) -> EngineResult<CliHoldsKept> {
         self.hold_tabs_for_cli_op(holds)
     }
@@ -3537,6 +3502,7 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ClipboardText;
     use crate::abi::{AcEngineEvent, AcEngineReply};
     use futures::executor::block_on;
     use std::ffi::CString;
@@ -6359,7 +6325,7 @@ mod tests {
         let (engine, host, _, _) = desktop();
         let before = host.calls.lock().len();
         assert!(matches!(
-            engine.read_clipboard_text().block(),
+            engine.read_clipboard_text(false).block(),
             Err(EngineError::Unsupported(_))
         ));
         assert_eq!(host.calls.lock().len(), before);
@@ -6371,7 +6337,7 @@ mod tests {
             json!({ "text": "https://ardia.dev/" }),
         );
         assert_eq!(
-            engine.read_clipboard_text().block().unwrap(),
+            engine.read_clipboard_text(false).block().unwrap(),
             "https://ardia.dev/"
         );
         let (verb, args, _) = host.calls.lock().last().cloned().unwrap();
@@ -6379,9 +6345,49 @@ mod tests {
         assert_eq!(args, json!({ "op": "readClipboardText" }));
         script(&host, "engine.op", "", json!({}));
         assert!(matches!(
-            engine.read_clipboard_text().block(),
+            engine.read_clipboard_text(false).block(),
             Err(EngineError::BadReply(_))
         ));
+    }
+
+    #[test]
+    fn a_hidden_instance_shares_text_only_with_a_private_engine_clipboard() {
+        for (linux, capabilities, private) in [
+            (true, json!([]), false),
+            (true, json!(["ArdiaShell.extensionWindows"]), false),
+            (true, json!(["ArdiaShell.privateClipboard"]), true),
+            (false, json!(["ArdiaShell.privateClipboard"]), false),
+        ] {
+            let (engine, host, _, _) = desktop();
+            *host.linux.lock() = linux;
+            host.replies
+                .lock()
+                .insert("host.info:".into(), json!({ "capabilities": capabilities }));
+            script(
+                &host,
+                "engine.op",
+                "",
+                json!({ "ok": true, "text": "a page's words" }),
+            );
+            engine.write_private_clipboard_text("a link");
+            assert_eq!(
+                engine.read_clipboard_text(true).block().is_ok(),
+                private,
+                "{capabilities}"
+            );
+            let sent: Vec<Value> = host
+                .calls
+                .lock()
+                .iter()
+                .filter(|(verb, _, _)| verb == "engine.op")
+                .map(|(_, args, _)| args.clone())
+                .collect();
+            let shared = [
+                json!({ "op": "writeClipboardText", "text": "a link" }),
+                json!({ "op": "readClipboardText" }),
+            ];
+            assert_eq!(sent, if private { &shared[..] } else { &[] });
+        }
     }
 
     #[test]

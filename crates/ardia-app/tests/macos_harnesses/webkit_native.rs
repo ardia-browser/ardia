@@ -2294,6 +2294,10 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
         page::close(&tab);
     }
 
+    fn scratch_folder() -> PathBuf {
+        std::env::temp_dir().join(format!("ardia-webkit-native-{}", std::process::id()))
+    }
+
     fn save_tab_history(scratch: &Path, tab: &TabId, url: &str) {
         let hex = |text: &str| text.bytes().map(|b| format!("{b:02X}")).collect::<String>();
         let folder = scratch
@@ -3039,10 +3043,59 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
         (@call $name:ident($run:ident, $base:ident, $server:ident) base server) => { $name($run, $base, $server) };
     }
 
+    fn page_behind(tab: &TabId) -> Option<String> {
+        let web = page::web_of(tab)?;
+        let entry = history_entry(&web, -1)?;
+        let url: Option<Retained<AnyObject>> = unsafe { msg_send![&*entry, URL] };
+        let url = url?;
+        let text: Option<Retained<NSString>> = unsafe { msg_send![&*url, absoluteString] };
+        text.map(|text| text.to_string())
+    }
+
+    fn a_tab_opened_again_before_its_history_is_written_keeps_its_back_list(
+        run: &mut Run,
+        base: &str,
+    ) {
+        let tab = TabId::new("native-woken-early");
+        let hex = ardia_app::webkit::page_text::hex_upper;
+        let third = format!("{base}/third");
+        let landed = |seen: &Seen, back: bool| {
+            any(seen, |e| {
+                matches!(e, WebKitEvent::Navigation(n)
+                    if n.url == third && !n.loading && n.can_go_back == back)
+            })
+        };
+        let in_the_way = scratch_folder()
+            .join("Chromium")
+            .join("WebKit Tab History")
+            .join(format!("p{}", hex("native-test")))
+            .join(format!("{}.partial", hex(tab.as_str())));
+        let blocked = std::fs::create_dir_all(&in_the_way).is_ok();
+        let slept: Seen = Arc::new(Mutex::new(Vec::new()));
+        let first = page::open(spec(&tab, format!("{base}/strict"), &slept)).is_some()
+            && wait(10, titled(&slept, "strict"));
+        page::load(&tab, &third);
+        let visited = first && wait(10, || landed(&slept, true));
+        page::close(&tab);
+        page::flush_history();
+        let woken: Seen = Arc::new(Mutex::new(Vec::new()));
+        run.check(
+            "a tab opened again before its history could be written keeps its Back list",
+            blocked
+                && visited
+                && page::open(spec(&tab, third.clone(), &woken)).is_some()
+                && wait(15, || landed(&woken, true))
+                && page_behind(&tab).is_some_and(|url| url == format!("{base}/strict")),
+        );
+        let _ = std::fs::remove_dir(&in_the_way);
+        page::close(&tab);
+    }
+
     const RESTORED_GROUPS: &[Group] = groups![
         a_stop_before_a_restored_load_starts_ends_it(base, server),
         a_restored_loads_stop_waits_only_for_its_own_start(base, server),
         reload_loads_a_tab_left_without_a_page(base, server),
+        a_tab_opened_again_before_its_history_is_written_keeps_its_back_list(base),
     ];
 
     const LAST_GROUPS: &[Group] = groups![
@@ -3099,8 +3152,7 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
             eprintln!("no local server");
             return 1;
         };
-        let scratch =
-            std::env::temp_dir().join(format!("ardia-webkit-native-{}", std::process::id()));
+        let scratch = scratch_folder();
         let _ = std::fs::remove_dir_all(&scratch);
         let _ = std::fs::create_dir_all(&scratch);
         let resources = rules(&scratch);

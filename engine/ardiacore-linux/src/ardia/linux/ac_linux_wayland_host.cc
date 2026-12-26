@@ -8,6 +8,9 @@
 
 #include "base/no_destructor.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "content/public/browser/render_widget_host_view.h"
+#include "content/public/browser/web_contents.h"
 #include "ui/aura/window.h"
 #include "ui/aura/window_tree_host.h"
 #include "ui/base/base_window.h"
@@ -91,6 +94,14 @@ gfx::AcceleratedWidget WidgetOf(BrowserWindowInterface* browser) {
 gfx::AcceleratedWidget WidgetOfNative(gfx::NativeWindow native) {
   aura::WindowTreeHost* host = native ? native->GetHost() : nullptr;
   return host ? host->GetAcceleratedWidget() : gfx::kNullAcceleratedWidget;
+}
+
+void ResizeWithPageContent(BrowserWindowInterface* browser) {
+  content::WebContents* contents =
+      browser->GetTabStripModel()->GetActiveWebContents();
+  if (auto* view = contents ? contents->GetRenderWidgetHostView() : nullptr) {
+    view->SetShouldUseDefaultDeadlineOnResize(true);
+  }
 }
 
 bool KeyClaimedByApp(uint32_t time, uint32_t key) {
@@ -235,6 +246,7 @@ bool PlaceWaylandPage(BrowserWindowInterface* browser,
                                     host->toplevel, frame.x(), frame.y())) {
     return false;
   }
+  ResizeWithPageContent(browser);
   ui::ArdiaWaylandHostedSetGeometry(widget, frame.size(), clip_in_frame);
   if (seq != 0) {
     ui::ArdiaWaylandHostedExpectCommit(widget, seq);

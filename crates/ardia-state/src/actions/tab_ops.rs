@@ -552,7 +552,8 @@ impl Tx<'_> {
         }
         let tab = self.require_tab(id)?;
         let filled_blank_little = tab.url.is_empty()
-            && update.url.as_deref().is_some_and(|u| !u.is_empty())
+            && (update.opened_by_page == Some(true)
+                || update.url.as_deref().is_some_and(|u| !u.is_empty()))
             && self.s.windows.get(&tab.window_id).is_some_and(|w| {
                 w.kind == WindowKind::LittleArdia
                     && w.chrome.command_bar.open
@@ -571,7 +572,10 @@ impl Tx<'_> {
         let restore_taken = tab.page.pending_restore().is_some()
             && (update.history_taken || matches!(update.engine_tab_id, Some(Some(_))));
         let gains_page = update.url.is_some() && !tab.page.has_page();
-        let topics = if persisted || cosmetic || restore_taken || gains_page {
+        let page_made = update
+            .opened_by_page
+            .is_some_and(|by_page| by_page != tab.live.opened_by_page);
+        let topics = if persisted || cosmetic || restore_taken || gains_page || page_made {
             Topics::TABS | Topics::LIVE
         } else {
             Topics::LIVE
@@ -603,6 +607,7 @@ impl Tx<'_> {
                 t.remember_pinned_favicon();
             }
             let live = &mut t.live;
+            live.opened_by_page = update.opened_by_page.unwrap_or(live.opened_by_page);
             if let Some(v) = update.loading {
                 live.loading = v;
             }
@@ -1198,6 +1203,7 @@ fn only_page_details_changed(before: &Tab, after: &Tab) -> bool {
     before.url == after.url
         && before.page == after.page
         && before.live.navigation == after.live.navigation
+        && before.live.opened_by_page == after.live.opened_by_page
 }
 
 fn only_progress_changed(before: &Tab, after: &Tab) -> bool {

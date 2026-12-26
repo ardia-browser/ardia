@@ -1,5 +1,19 @@
 pub use crate::shortcuts::Platform;
 
+use crate::ids::ProfileId;
+use crate::shortcuts::{ShortcutMap, ShortcutSource, default_sources};
+use crate::state::BrowserState;
+
+pub fn current_default_sources(profiles: &[ProfileId]) -> Vec<ShortcutSource> {
+    default_sources(Platform::current(), profiles)
+}
+
+impl BrowserState {
+    pub fn current_shortcut_map(&self) -> ShortcutMap {
+        self.shortcut_map(Platform::current())
+    }
+}
+
 impl Platform {
     pub const ALL: [Platform; 3] = [Platform::Mac, Platform::Windows, Platform::Linux];
 }
@@ -230,5 +244,20 @@ mod tests {
             PlatformProfile::current(),
             PlatformProfile::for_os(Platform::current())
         );
+    }
+
+    #[test]
+    fn current_shortcuts_match_current_platform() {
+        let profiles = [ProfileId::new("default"), ProfileId::new("work")];
+        assert_eq!(
+            current_default_sources(&profiles),
+            default_sources(Platform::current(), &profiles)
+        );
+        let state = BrowserState::default();
+        let current = state.current_shortcut_map();
+        let expected = state.shortcut_map(Platform::current());
+        for source in current_default_sources(&state.profile_order) {
+            assert_eq!(current.primary(&source.id), expected.primary(&source.id));
+        }
     }
 }

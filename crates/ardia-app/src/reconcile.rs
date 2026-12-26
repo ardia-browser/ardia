@@ -711,8 +711,17 @@ impl AppCoordinator {
                     self.apply_stray_rewrite(stray, Some(&placeholder));
                 }
                 (Ok(Adoption::Adopted), None) => self.apply_stray_rewrite(stray, None),
-                _ => {
+                (_, placeholder) => {
                     self.forget_stray_rewrite(stray);
+                    if let Some(tab) = placeholder {
+                        self.dispatch_quietly(Action::UpdatePage {
+                            tab,
+                            update: PageUpdate {
+                                opened_by_page: Some(false),
+                                ..PageUpdate::default()
+                            },
+                        });
+                    }
                     log::info!(
                         "a private page couldn't move to its private window, so it reloads there"
                     );

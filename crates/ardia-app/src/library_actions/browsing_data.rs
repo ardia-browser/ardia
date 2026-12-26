@@ -164,7 +164,7 @@ impl AppCoordinator {
             return reply;
         }
         let carry_profile = self.store().snapshot().engine_profile(&profile);
-        let change = self.begin_site_change();
+        let change = self.begin_clear_in(&carry_profile);
         let holds_carries = request.site_data || request.history;
         let carries_settled =
             holds_carries.then(|| crate::webkit::site_data::begin_site_data_clear(&carry_profile));

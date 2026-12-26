@@ -4,7 +4,7 @@ import { globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
-import { chooseShards, CONVENTIONS_OWNED_TESTS, fileWeight, fillsARunner, globToRegExp, knownIssueNotices, macSkipLeftOut, macTestFiles, namedPaths, namesFile, needsMac, partitionFiles, readRootTestGlobs, scopedTestFiles, selectGlobs, shardOnePenalty, skipExpected, testUnits } from "./select-root-tests.mjs";
+import { chooseShards, CONVENTIONS_OWNED_TESTS, fileWeight, fillsARunner, globToRegExp, knownIssueNotices, macSkipLeftOut, macTestFiles, namedPaths, namesFile, needsMac, partitionFiles, readRootTestGlobs, scopedTestFiles, selectGlobs, shardOnePenalty, skipExpected, testUnits, testSource } from "./select-root-tests.mjs";
 import { requirePackage } from "../lib/packages.cjs";
 import { isAlive } from "../lib/pid.mjs";
 import "../lib/scratch-git.mjs";
@@ -291,7 +291,7 @@ function namedPathGaps(testFile, named, { tests = [testFile], sources = new Map(
 test("a pull request that changes a file any root test names runs that test", () => {
   const tracked = trackedFiles();
   const tests = rootTests();
-  const sources = new Map(tests.map((testFile) => [testFile, readFileSync(testFile, "utf8")]));
+  const sources = new Map(tests.map((testFile) => [testFile, testSource(testFile)]));
   assert.ok(tests.length > 150 && tests.includes("scripts/gpui-invariants.test.mjs") && tests.includes("apps/browser/src/boundaries.test.mjs"));
   const route = routing(tests, sources);
   const routes = new Map();
@@ -426,6 +426,23 @@ test("Checks plans scoped shards from the same test sources the run reads", () =
   const { steps } = YAML.parse(readFileSync(".github/workflows/checks.yml", "utf8")).jobs.changes;
   const sparse = steps[0].with["sparse-checkout"].trim().split("\n");
   for (const glob of allGlobs) assert.ok(sparse.includes(`/${glob}`), `the which-checks-run checkout leaves out ${glob}, so --plan cannot read those tests`);
+});
+
+test("a check in its own file counts for the test that runs it", () => {
+  const testFile = "scripts/gpui-invariants.test.mjs";
+  const checks = globSync("scripts/gpui-invariants/*.mjs").map((file) => file.replace(/\\/g, "/"));
+  assert.ok(checks.length > 0);
+  const named = namedPaths(testFile, testSource(testFile));
+  const macSource = `${testSource(testFile)}\nprocess.platform === ${JSON.stringify("darwin")}`;
+  for (const check of checks) {
+    assert.ok(named.has(check), `a change to ${check} doesn't run it`);
+    assert.deepEqual(macTestFiles({ changedFiles: [check], sources: new Map([[testFile, macSource]]) }), [testFile], `a change to ${check} doesn't run it on the Mac`);
+  }
+  assert.ok(named.has("scripts/lib/gpui-source.mjs") && !named.has("lib/gpui-source.mjs"), "a path in a check is relative to the check's own folder");
+  assert.match(readFileSync("scripts/ci/select-root-tests.mjs", "utf8"), /macSkipLeftOut\(file, testSource\(file\), reason\)/);
+  assert.equal(testSource("scripts/gpui-checks.test.mjs"), readFileSync("scripts/gpui-checks.test.mjs", "utf8"));
+  const { steps } = YAML.parse(readFileSync(".github/workflows/checks.yml", "utf8")).jobs.changes;
+  assert.ok(steps[0].with["sparse-checkout"].split("\n").includes("/scripts/gpui-invariants/*.mjs"), "the job that plans the shards can't read those checks");
 });
 
 test("--run adds the root tests that name a changed path and only those", (t) => {

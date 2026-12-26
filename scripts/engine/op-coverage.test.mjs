@@ -208,6 +208,7 @@ export function extractDeclaredOps() {
   for (const file of [
     "crates/ardia-engine/src/desktop_ops.rs",
     "crates/ardia-engine/src/desktop.rs",
+    "crates/ardia-engine/src/desktop/clipboard.rs",
     "crates/ardia-engine/src/wire_engine/mod.rs",
   ]) {
     const code = production(read(file));
@@ -370,7 +371,8 @@ function extractRustRouting() {
     }
   }
   const linuxOnlyRustOps = new Set();
-  for (const fn of extractFnBlocks(desktopCode)) {
+  const clipboardCode = production(read("crates/ardia-engine/src/desktop/clipboard.rs"));
+  for (const fn of [...extractFnBlocks(desktopCode), ...extractFnBlocks(clipboardCode)]) {
     if (!/self\.backend\(\)\s*!=\s*EngineBackend::Linux[\s\S]*?EngineError::Unsupported/.test(fn.body)) {
       continue;
     }

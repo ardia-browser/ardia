@@ -1,6 +1,7 @@
 pub mod abi;
 pub mod bridge_event;
 pub mod capture;
+mod clipboard;
 pub mod commands;
 pub mod desktop;
 pub mod engine_api;
@@ -30,6 +31,7 @@ use zeroize::Zeroizing;
 
 pub use bridge_event::LinkActivation;
 pub use capture::{CaptureArea, CaptureFrame, CapturedImage};
+pub use clipboard::ClipboardText;
 pub use commands::{
     EngineQuery, GlobalCommand, ProfileCommand, TabAction, TabCommand, WindowCommand,
 };
@@ -55,7 +57,7 @@ pub const fn engine_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
-pub trait BrowserEngine {
+pub trait BrowserEngine: ClipboardText {
     fn backend(&self) -> EngineBackend;
     fn reopens_profiles_unasked(&self) -> bool {
         false
@@ -89,10 +91,6 @@ pub trait BrowserEngine {
     fn pick_native_display_source(&self, window: bool) -> Reply<Option<String>> {
         let _ = window;
         Reply::err(EngineError::Unsupported("pick in macOS's share picker"))
-    }
-
-    fn read_clipboard_text(&self) -> Reply<String> {
-        Reply::err(EngineError::Unsupported("read the clipboard"))
     }
 
     fn default_profile(&self) -> EngineResult<EngineProfileId>;

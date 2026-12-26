@@ -363,6 +363,9 @@ struct AttachedView {
 }
 
 pub(crate) const RESIZE_WAIT_CAP: std::time::Duration = std::time::Duration::from_millis(100);
+pub(crate) const NEXT_RESIZE_WAIT_CAP: std::time::Duration = std::time::Duration::from_millis(50);
+
+pub(crate) type PlacedPages = Vec<(NativeViewId, NativeViewFrame, Hsla)>;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ResizeWait {
@@ -372,13 +375,14 @@ pub(crate) struct ResizeWait {
     synced: bool,
     live_until: Option<std::time::Instant>,
     live_target: Option<PageShape>,
+    kept_up_at: Option<std::time::Instant>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct HeldSize {
     seq: u64,
     size: PageShape,
-    since: std::time::Instant,
+    until: std::time::Instant,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -405,7 +409,7 @@ impl PageShape {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ResizeStep {
     Present,
-    Place(u64),
+    Place(u64, std::time::Instant),
     Wait(std::time::Instant),
     GaveUp,
 }
@@ -437,13 +441,16 @@ impl ResizeWait {
         match self.held {
             Some(held) if held.size == target => {
                 if self.committed >= held.seq {
+                    self.kept_up_at = Some(now);
                     ResizeStep::Present
-                } else if now.saturating_duration_since(held.since) >= RESIZE_WAIT_CAP {
+                } else if now >= held.until {
                     self.unresponsive = true;
                     self.held = None;
+                    self.live_target = Some(target);
+                    self.live_until = Some(now + RESIZE_WAIT_CAP);
                     ResizeStep::GaveUp
                 } else {
-                    ResizeStep::Wait(held.since + RESIZE_WAIT_CAP)
+                    ResizeStep::Wait(held.until)
                 }
             }
             Some(_) => {
@@ -453,12 +460,21 @@ impl ResizeWait {
                 ResizeStep::Present
             }
             None => {
+                let still_moving = self
+                    .kept_up_at
+                    .is_some_and(|at| now.saturating_duration_since(at) < RESIZE_WAIT_CAP);
+                let until = now
+                    + if still_moving {
+                        NEXT_RESIZE_WAIT_CAP
+                    } else {
+                        RESIZE_WAIT_CAP
+                    };
                 self.held = Some(HeldSize {
                     seq: next_seq,
                     size: target,
-                    since: now,
+                    until,
                 });
-                ResizeStep::Place(next_seq)
+                ResizeStep::Place(next_seq, until)
             }
         }
     }
@@ -591,10 +607,10 @@ impl WaylandNativeViews {
         }
     }
 
-    fn page_placements(&self, scene: &Scene) -> Vec<(NativeViewId, NativeViewFrame, Hsla)> {
+    pub(crate) fn page_placements(&self, scene: &Scene) -> PlacedPages {
         self.settle_notices();
         let scale = self.scale.get();
-        let mut placed: Vec<(NativeViewId, NativeViewFrame, Hsla)> = Vec::new();
+        let mut placed = PlacedPages::new();
         {
             let Ok(views) = self.views.try_borrow() else {
                 return placed;
@@ -754,6 +770,9 @@ impl WaylandNativeViews {
         if let Some(subsurface) = removed.subsurface {
             subsurface.destroy();
         }
+        if removed.resize.held.is_some() {
+            self.report_page_committed();
+        }
         if removed.attach_reported
             && let Some(host) = &self.host
         {
@@ -814,8 +833,13 @@ impl WaylandNativeViews {
             }
             released
         };
-        if released
-            && let Ok(committed) = self.page_committed.try_borrow()
+        if released {
+            self.report_page_committed();
+        }
+    }
+
+    fn report_page_committed(&self) {
+        if let Ok(committed) = self.page_committed.try_borrow()
             && let Some(committed) = committed.as_ref()
         {
             committed();
@@ -826,26 +850,19 @@ impl WaylandNativeViews {
         self.resize_waits_gave_up.replace(0)
     }
 
-    pub(crate) fn hold_for_resize(
+    pub(crate) fn hold_pages(
         &self,
-        scene: &Scene,
+        placements: &[(NativeViewId, NativeViewFrame, Hsla)],
         now: std::time::Instant,
     ) -> Option<std::time::Instant> {
-        self.hold_pages(self.page_placements(scene), now)
-    }
-
-    fn hold_pages(
-        &self,
-        placements: Vec<(NativeViewId, NativeViewFrame, Hsla)>,
-        now: std::time::Instant,
-    ) -> Option<std::time::Instant> {
+        self.settle_notices();
         let mut deadline: Option<std::time::Instant> = None;
         let mut to_place = Vec::new();
         {
             let Ok(mut views) = self.views.try_borrow_mut() else {
                 return None;
             };
-            for (id, placement, _) in placements {
+            for (id, placement, _) in placements.iter().copied() {
                 let Some(attached) = views.iter_mut().find(|attached| attached.id == id) else {
                     continue;
                 };
@@ -862,12 +879,11 @@ impl WaylandNativeViews {
                     ResizeStep::Wait(until) => {
                         deadline = Some(deadline.map_or(until, |earliest| earliest.min(until)));
                     }
-                    ResizeStep::Place(seq) => {
+                    ResizeStep::Place(seq, until) => {
                         LAST_SEQ.set(seq);
                         attached.placements_sent = seq;
                         attached.sent = Some(placement);
                         to_place.push((attached.key as u64, placement, seq));
-                        let until = now + RESIZE_WAIT_CAP;
                         deadline = Some(deadline.map_or(until, |earliest| earliest.min(until)));
                     }
                 }
@@ -880,6 +896,15 @@ impl WaylandNativeViews {
             }
         }
         deadline
+    }
+
+    pub(crate) fn hosts_every(&self, pages: &PlacedPages) -> bool {
+        self.settle_notices();
+        self.views.try_borrow().is_ok_and(|views| {
+            pages
+                .iter()
+                .all(|(id, _, _)| views.iter().any(|attached| attached.id == *id))
+        })
     }
 
     pub(crate) fn shown(&self, scene: &Scene) -> Vec<NativeViewId> {
@@ -901,16 +926,12 @@ impl WaylandNativeViews {
         shown
     }
 
-    pub(crate) fn place(&self, scene: &Scene) -> Vec<NativeViewId> {
+    pub(crate) fn place_pages(&self, placed: PlacedPages) -> Vec<NativeViewId> {
         if self.views.borrow().is_empty() {
             self.place_backdrop(None, Hsla::default());
             self.place_input_stop(false);
             return Vec::new();
         }
-        self.place_pages(self.page_placements(scene))
-    }
-
-    fn place_pages(&self, placed: Vec<(NativeViewId, NativeViewFrame, Hsla)>) -> Vec<NativeViewId> {
         self.settle_notices();
         let background = placed.first().map(|(_, _, background)| *background);
         let shown_order: Vec<NativeViewId> = placed.iter().map(|(id, _, _)| *id).collect();
@@ -1384,6 +1405,7 @@ fn focus_notice(focused: Option<NativeViewId>, noticed: NativeViewId) -> FocusNo
 
 #[cfg(test)]
 mod tests {
+    use super::super::window::{FrameCallbacks, FrameHold, HeldFrameStep, held_frame_step};
     use super::*;
     use gpui::{ScaledPixels, size};
 
@@ -1543,7 +1565,7 @@ mod tests {
         let mut wait = ResizeWait::default();
         assert_eq!(
             wait.step(Some(whole_page), cropped, 3, start),
-            ResizeStep::Place(3)
+            ResizeStep::Place(3, start + RESIZE_WAIT_CAP)
         );
         wait.committed(3);
         assert_eq!(
@@ -1561,7 +1583,10 @@ mod tests {
         let mut wait = ResizeWait::default();
         assert_eq!(wait.step(None, wide, 1, at(0)), ResizeStep::Present);
         assert_eq!(wait.step(Some(wide), wide, 1, at(0)), ResizeStep::Present);
-        assert_eq!(wait.step(Some(small), wide, 4, at(0)), ResizeStep::Place(4));
+        assert_eq!(
+            wait.step(Some(small), wide, 4, at(0)),
+            ResizeStep::Place(4, at(100))
+        );
         assert_eq!(
             wait.step(Some(small), wide, 5, at(16)),
             ResizeStep::Wait(at(100)),
@@ -1580,7 +1605,7 @@ mod tests {
         let mut toggled = ResizeWait::default();
         assert_eq!(
             toggled.step(Some(small), wide, 7, at(0)),
-            ResizeStep::Place(7)
+            ResizeStep::Place(7, at(100))
         );
         assert_eq!(
             toggled.step(Some(small), small, 8, at(10)),
@@ -1589,7 +1614,7 @@ mod tests {
         );
         assert_eq!(
             toggled.step(Some(small), wide, 9, at(20)),
-            ResizeStep::Place(9)
+            ResizeStep::Place(9, at(120))
         );
         toggled.committed(7);
         assert_eq!(
@@ -1606,7 +1631,10 @@ mod tests {
         let small = whole(800, 600);
         let wide = whole(1000, 600);
         let mut hung = ResizeWait::default();
-        assert_eq!(hung.step(Some(small), wide, 1, at(0)), ResizeStep::Place(1));
+        assert_eq!(
+            hung.step(Some(small), wide, 1, at(0)),
+            ResizeStep::Place(1, at(100))
+        );
         assert_eq!(
             hung.step(Some(small), wide, 2, at(99)),
             ResizeStep::Wait(at(100))
@@ -1623,9 +1651,14 @@ mod tests {
         );
         hung.committed(2);
         assert_eq!(
-            hung.step(Some(small), wide, 3, at(160)),
-            ResizeStep::Place(3),
-            "a page that commits again is waited for again"
+            hung.step(Some(wide), small, 3, at(160)),
+            ResizeStep::Present,
+            "a page that missed its cap is shown live for the rest of that motion"
+        );
+        assert_eq!(
+            hung.step(Some(small), wide, 3, at(261)),
+            ResizeStep::Place(3, at(361)),
+            "a page that commits again is waited for again once the size has settled"
         );
     }
 
@@ -1637,7 +1670,7 @@ mod tests {
         let mut drag = ResizeWait::default();
         assert_eq!(
             drag.step(Some(shown), whole(810, 600), 1, at(0)),
-            ResizeStep::Place(1)
+            ResizeStep::Place(1, at(100))
         );
         for ms in (16..400).step_by(16) {
             let width = 810 + ms as i32;
@@ -1656,7 +1689,7 @@ mod tests {
         let mut wait = ResizeWait::default();
         assert_eq!(
             wait.step(Some(whole(800, 600)), whole(810, 600), 1, at(0)),
-            ResizeStep::Place(1)
+            ResizeStep::Place(1, at(100))
         );
         assert_eq!(
             wait.step(Some(whole(800, 600)), whole(820, 600), 2, at(16)),
@@ -1671,7 +1704,7 @@ mod tests {
         }
         assert_eq!(
             wait.step(Some(whole(820, 600)), whole(1000, 600), 3, at(117)),
-            ResizeStep::Place(3),
+            ResizeStep::Place(3, at(217)),
             "retries of an unchanged size never extend live mode, so the next change is held"
         );
     }
@@ -1683,7 +1716,7 @@ mod tests {
         let mut drag = ResizeWait::default();
         assert_eq!(
             drag.step(Some(whole(800, 600)), whole(810, 600), 1, at(0)),
-            ResizeStep::Place(1)
+            ResizeStep::Place(1, at(100))
         );
         assert_eq!(
             drag.step(Some(whole(800, 600)), whole(820, 600), 2, at(16)),
@@ -1710,9 +1743,271 @@ mod tests {
         assert!(!drag.presented());
         assert_eq!(
             drag.step(Some(whole(840, 600)), whole(1000, 600), 3, at(221)),
-            ResizeStep::Place(3),
+            ResizeStep::Place(3, at(321)),
             "a resize after the drag settled waits for the page again"
         );
+    }
+
+    #[test]
+    fn a_page_that_keeps_up_with_a_slide_is_waited_for_at_every_size() {
+        let start = std::time::Instant::now();
+        let at = |ms: u64| start + std::time::Duration::from_millis(ms);
+        let mut slide = ResizeWait::default();
+        let mut shown = whole(1000, 600);
+        for (frame, now) in (0..12).zip((0..).step_by(16)) {
+            let target = whole(990 - frame * 10, 600);
+            let seq = frame as u64 + 1;
+            let until = at(now + if frame == 0 { 100 } else { 50 });
+            assert_eq!(
+                slide.step(Some(shown), target, seq, at(now)),
+                ResizeStep::Place(seq, until),
+                "frame {frame} is held for the page"
+            );
+            assert_eq!(
+                slide.step(Some(shown), target, seq + 1, at(now + 5)),
+                ResizeStep::Wait(until)
+            );
+            assert!(slide.committed(seq));
+            assert_eq!(
+                slide.step(Some(shown), target, seq + 1, at(now + 12)),
+                ResizeStep::Present
+            );
+            assert!(slide.presented());
+            shown = target;
+        }
+    }
+
+    #[test]
+    fn a_page_that_falls_behind_a_slide_costs_one_short_wait_and_then_is_shown_live() {
+        let start = std::time::Instant::now();
+        let at = |ms: u64| start + std::time::Duration::from_millis(ms);
+        let mut slide = ResizeWait::default();
+        assert_eq!(
+            slide.step(Some(whole(1000, 600)), whole(990, 600), 1, at(0)),
+            ResizeStep::Place(1, at(100))
+        );
+        slide.committed(1);
+        assert_eq!(
+            slide.step(Some(whole(1000, 600)), whole(990, 600), 2, at(90)),
+            ResizeStep::Present
+        );
+        slide.presented();
+        assert_eq!(
+            slide.step(Some(whole(990, 600)), whole(980, 600), 2, at(91)),
+            ResizeStep::Place(2, at(141))
+        );
+        assert_eq!(
+            slide.step(Some(whole(990, 600)), whole(980, 600), 3, at(141)),
+            ResizeStep::GaveUp
+        );
+        for (frame, now) in (0..12).zip((157..).step_by(16)) {
+            slide.committed(3 + frame as u64);
+            assert_eq!(
+                slide.step(
+                    Some(whole(980 - frame * 10, 600)),
+                    whole(970 - frame * 10, 600),
+                    40,
+                    at(now)
+                ),
+                ResizeStep::Present,
+                "{now} ms: a slow page never makes the rest of the slide stutter"
+            );
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    enum SlideEvent {
+        Moves,
+        PageCommits,
+        Callback,
+        Time,
+    }
+
+    const CALLBACK_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(75);
+
+    #[derive(Clone)]
+    struct Slide {
+        start: std::time::Instant,
+        now: std::time::Instant,
+        wait: ResizeWait,
+        target: i32,
+        shown: i32,
+        page: i32,
+        placed: Option<(u64, i32)>,
+        seq: u64,
+        held: Option<(i32, std::time::Instant)>,
+        ahead: bool,
+        frames: FrameCallbacks<u32>,
+        hold: FrameHold,
+        timers: Vec<std::time::Instant>,
+        presents: u32,
+        presents_since_callback: u32,
+        missed: bool,
+    }
+
+    impl Slide {
+        fn new() -> Self {
+            let start = std::time::Instant::now();
+            Self {
+                start,
+                now: start,
+                wait: ResizeWait::default(),
+                target: 1000,
+                shown: 1000,
+                page: 1000,
+                placed: None,
+                seq: 0,
+                held: None,
+                ahead: false,
+                frames: FrameCallbacks::default(),
+                hold: FrameHold::default(),
+                timers: Vec::new(),
+                presents: 0,
+                presents_since_callback: 0,
+                missed: false,
+            }
+        }
+
+        fn hold(&mut self, width: i32) -> Option<std::time::Instant> {
+            match self.wait.step(
+                Some(whole(self.shown, 600)),
+                whole(width, 600),
+                self.seq + 1,
+                self.now,
+            ) {
+                ResizeStep::Present => None,
+                ResizeStep::GaveUp => {
+                    self.missed = true;
+                    None
+                }
+                ResizeStep::Wait(until) => Some(until),
+                ResizeStep::Place(seq, until) => {
+                    self.seq = seq;
+                    self.placed = Some((seq, width));
+                    self.missed = false;
+                    Some(until)
+                }
+            }
+        }
+
+        fn settle(&mut self) {
+            loop {
+                if self.held.is_none() {
+                    let may_draw = !self.frames.is_waiting() || self.ahead;
+                    self.ahead = false;
+                    if !may_draw || self.shown == self.target {
+                        return;
+                    }
+                    self.held = Some((self.target, self.now));
+                }
+                let Some((width, drawn_at)) = self.held else {
+                    return;
+                };
+                let pages = self.hold(width);
+                if let Some(until) = pages {
+                    assert!(until > self.now && until <= self.now + RESIZE_WAIT_CAP);
+                }
+                let recovers_at = self.frames.recovers_at(drawn_at, Some(CALLBACK_TIMEOUT));
+                if let HeldFrameStep::Wait(until) =
+                    held_frame_step(pages, self.frames.is_waiting(), recovers_at, self.now)
+                {
+                    if let Some(until) = until {
+                        let delay = self.hold.timer_for(until, self.now);
+                        self.timers.extend(delay.map(|delay| self.now + delay));
+                        assert!(
+                            self.timers.iter().any(|at| *at <= until),
+                            "nothing wakes a held frame by its deadline"
+                        );
+                    }
+                    return;
+                }
+                assert!(
+                    self.page == width || self.missed,
+                    "the window showed {width} while the page was {}",
+                    self.page
+                );
+                self.wait.presented();
+                self.held = None;
+                self.shown = width;
+                self.ahead = true;
+                self.presents += 1;
+                self.frames.present(self.presents);
+                self.presents_since_callback += 1;
+                assert!(
+                    self.presents_since_callback <= 2,
+                    "a compositor that sends no callback gets one recovery frame, never a stream"
+                );
+            }
+        }
+
+        fn apply(&mut self, event: SlideEvent) {
+            let wakes = match event {
+                SlideEvent::Moves => {
+                    self.target -= 10;
+                    true
+                }
+                SlideEvent::PageCommits => self.placed.take().is_some_and(|(seq, width)| {
+                    self.page = width;
+                    self.wait.committed(seq)
+                }),
+                SlideEvent::Callback => {
+                    let newest = self.presents;
+                    let done = self.frames.done(&newest);
+                    if done {
+                        self.presents_since_callback = 0;
+                    }
+                    done
+                }
+                SlideEvent::Time => {
+                    self.now += std::time::Duration::from_millis(25);
+                    let waiting = self.timers.len();
+                    self.timers.retain(|at| *at > self.now);
+                    let fired = self.timers.len() < waiting;
+                    if fired {
+                        self.hold.timer_fired();
+                    }
+                    fired
+                }
+            };
+            if wakes {
+                self.settle();
+            }
+        }
+    }
+
+    #[test]
+    fn every_order_of_moves_commits_callbacks_and_time_keeps_the_page_and_window_in_step() {
+        use SlideEvent::*;
+        let mut slides = vec![(Slide::new(), 0)];
+        let mut explored = 0;
+        while let Some((slide, depth)) = slides.pop() {
+            explored += 1;
+            let mut hung = slide.clone();
+            for _ in 0..12 {
+                hung.apply(Callback);
+                hung.apply(Time);
+            }
+            assert_eq!(
+                hung.shown,
+                hung.target,
+                "a page that never commits leaves the window stuck after {:?}",
+                slide.now - slide.start
+            );
+            let mut silent = slide.clone();
+            for _ in 0..12 {
+                silent.apply(Moves);
+                silent.apply(PageCommits);
+                silent.apply(Time);
+            }
+            if depth < 8 {
+                for event in [Moves, PageCommits, Callback, Time] {
+                    let mut next = slide.clone();
+                    next.apply(event);
+                    slides.push((next, depth + 1));
+                }
+            }
+        }
+        assert_eq!(explored, 87_381);
     }
 
     #[test]
@@ -1722,7 +2017,7 @@ mod tests {
         let mut wait = ResizeWait::default();
         assert_eq!(
             wait.step(Some(whole(800, 600)), whole(1000, 600), 5, at(0)),
-            ResizeStep::Place(5)
+            ResizeStep::Place(5, at(100))
         );
         assert!(
             !wait.committed(4),
@@ -1747,7 +2042,7 @@ mod tests {
         let mut hung = ResizeWait::default();
         assert_eq!(
             hung.step(Some(whole(800, 600)), whole(1000, 600), 1, at(0)),
-            ResizeStep::Place(1)
+            ResizeStep::Place(1, at(100))
         );
         assert_eq!(
             hung.step(Some(whole(800, 600)), whole(1000, 600), 2, at(100)),
@@ -1926,13 +2221,13 @@ mod tests {
         let narrow = placed_at(id, 1031);
         let wide = placed_at(id, 1262);
 
-        assert_eq!(views.hold_pages(narrow.clone(), start), None);
+        assert_eq!(views.hold_pages(&narrow, start), None);
         views.place_pages(narrow.clone());
         assert_eq!(
-            views.hold_pages(wide.clone(), start),
+            views.hold_pages(&wide, start),
             Some(start + RESIZE_WAIT_CAP)
         );
-        assert_eq!(views.hold_pages(narrow.clone(), start), None);
+        assert_eq!(views.hold_pages(&narrow, start), None);
         views.place_pages(narrow.clone());
 
         let placed = host.placed.borrow().clone();
@@ -1975,14 +2270,14 @@ mod tests {
         let old_window = first_host.placed.borrow().last().unwrap().2;
         second.place_pages(placed_at(id, 800));
         assert_eq!(
-            second.hold_pages(placed_at(id, 1000), start),
+            second.hold_pages(&placed_at(id, 1000), start),
             Some(start + RESIZE_WAIT_CAP)
         );
         let new_window = second_host.placed.borrow().last().unwrap().2;
         assert!(new_window > old_window);
         second.note_committed(id, old_window);
         assert_eq!(
-            second.hold_pages(placed_at(id, 1000), start),
+            second.hold_pages(&placed_at(id, 1000), start),
             Some(start + RESIZE_WAIT_CAP),
             "a commit the old window placed never releases the new window's hold"
         );
@@ -1994,7 +2289,7 @@ mod tests {
         let (views, id, _server) = views_with_one_page(host.clone());
         let start = std::time::Instant::now();
         views.place_pages(placed_at(id, 800));
-        views.hold_pages(placed_at(id, 1000), start);
+        views.hold_pages(&placed_at(id, 1000), start);
         let before = host.placed.borrow().last().unwrap().2;
         {
             let mut attached = views.views.borrow_mut();
@@ -2005,17 +2300,29 @@ mod tests {
         }
         views.place_pages(placed_at(id, 800));
         assert_eq!(
-            views.hold_pages(placed_at(id, 1000), start),
+            views.hold_pages(&placed_at(id, 1000), start),
             Some(start + RESIZE_WAIT_CAP)
         );
         let after = host.placed.borrow().last().unwrap().2;
         assert!(after > before);
         views.note_committed(id, before);
         assert_eq!(
-            views.hold_pages(placed_at(id, 1000), start),
+            views.hold_pages(&placed_at(id, 1000), start),
             Some(start + RESIZE_WAIT_CAP),
             "a notice for the earlier attachment's placement never releases the new hold"
         );
+    }
+
+    #[test]
+    fn a_frame_held_for_a_page_that_went_away_is_no_longer_current() {
+        let host = Rc::new(RecordingHost::default());
+        let (views, id, _server) = views_with_one_page(host);
+        let held = placed_at(id, 1000);
+        views.place_pages(placed_at(id, 800));
+        assert!(views.hosts_every(&held));
+        views.detach(id);
+        assert!(!views.hosts_every(&held));
+        assert!(views.hosts_every(&Vec::new()));
     }
 
     struct RegistryOnly;
@@ -2969,9 +3276,7 @@ mod tests {
             .into_iter()
             .chain(placed_at(arriving, 400))
             .collect();
-        window
-            .views
-            .hold_pages(split.clone(), std::time::Instant::now());
+        window.views.hold_pages(&split, std::time::Instant::now());
         let resize = window.views.views.borrow()[0].placements_sent;
         window.views.note_committed(resized, resize);
         let before = parent_commits(&mut window);

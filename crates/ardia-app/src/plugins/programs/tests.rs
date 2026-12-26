@@ -1099,6 +1099,97 @@ fn concurrent_readers_always_find_the_launcher_and_both_version_pointers() {
     assert!(hidden_leftovers(&s).is_empty());
 }
 
+#[cfg(windows)]
+struct StoppedOnDrop(std::process::Child);
+
+#[cfg(windows)]
+impl Drop for StoppedOnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn every_command_started_while_its_plugin_updates_runs() {
+    use parking_lot::Mutex;
+    use std::io::BufRead;
+
+    const READERS: usize = 4;
+    const STARTS: usize = 60;
+    const MOST_UPDATES: usize = 50_000;
+    let s = scratch();
+    let store = s.places.plugin_store("kit");
+    let versions = ["1.0.0", "2.0.0"].map(|version| {
+        install_version(&s, "kit", version, &["kit"])
+            .unwrap()
+            .version
+    });
+    let started = s.root.join("start-often.cmd");
+    let stop = s.root.join("stop");
+    std::fs::write(
+        &started,
+        format!(
+            ":again\r\n@call \"{}\" 2>nul || @echo failed\r\n@if not exist \"{}\" @goto again\r\n",
+            runnable_path(&bin_entry(&s, "kit")),
+            runnable_path(&stop)
+        ),
+    )
+    .unwrap();
+    let said: [Mutex<Vec<String>>; READERS] = Default::default();
+    let mut updates = 0;
+    std::thread::scope(|scope| {
+        let mut readers = Vec::new();
+        for lines in &said {
+            let reader = std::process::Command::new("cmd")
+                .args(["/D", "/C"])
+                .arg(runnable_path(&started))
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            readers.push(StoppedOnDrop(reader));
+            let output = readers.last_mut().unwrap().0.stdout.take().unwrap();
+            scope.spawn(move || {
+                for line in std::io::BufReader::new(output).lines() {
+                    lines.lock().push(line.unwrap().trim().to_owned());
+                }
+            });
+        }
+        let ran_during_updates = |lines: &Mutex<Vec<String>>| {
+            let lines = lines.lock();
+            let ran = |version: &str| lines.iter().any(|line| line == version);
+            lines.len() >= STARTS && ran("kit 1.0.0") && ran("kit 2.0.0")
+        };
+        let mut swapped = true;
+        while swapped && updates < MOST_UPDATES && !said.iter().all(ran_during_updates) {
+            updates += 1;
+            swapped = pointer::swap(&store, CURRENT, &versions[updates % 2]);
+        }
+        std::fs::write(&stop, "").unwrap();
+        for reader in &mut readers {
+            reader.0.wait().unwrap();
+        }
+        assert!(swapped);
+    });
+    let said: Vec<String> = said.into_iter().flat_map(Mutex::into_inner).collect();
+    let failed = said.iter().filter(|line| *line == "failed").count();
+    assert_eq!(
+        failed,
+        0,
+        "of {} starts during {updates} updates",
+        said.len()
+    );
+    assert!(
+        updates < MOST_UPDATES,
+        "not every command ran both versions"
+    );
+    assert!(
+        said.iter()
+            .all(|line| ["kit 1.0.0", "kit 2.0.0"].contains(&line.as_str()))
+    );
+}
+
 #[test]
 fn a_checked_launcher_is_swapped_in_place_with_nothing_left_behind() {
     let s = scratch();

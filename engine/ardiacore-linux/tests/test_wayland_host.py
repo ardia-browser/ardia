@@ -349,6 +349,16 @@ int main() {
         self.assertIn('":wayland_util_static"', group)
         self.assertIn(':wayland_util_static', gn[gn.index('deps = [ "//third_party/expat" ]'):])
 
+    def test_a_resized_page_waits_for_its_content_before_every_new_size(self):
+        source = (LINUX / 'ac_linux_wayland_host.cc').read_text()
+        helper = source[source.index('void ResizeWithPageContent('):]
+        helper = helper[:helper.index('\n}\n')]
+        self.assertIn('view->SetShouldUseDefaultDeadlineOnResize(true);', helper)
+        place = source[source.index('bool PlaceWaylandPage('):]
+        place = place[:place.index('\n}\n')]
+        self.assertEqual(place.count('ArdiaWaylandHostedSetGeometry('), 1)
+        self.assertLess(place.index('ResizeWithPageContent(browser);'), place.index('ArdiaWaylandHostedSetGeometry('))
+
     def test_page_popups_anchor_on_the_placed_frame_not_its_visible_part(self):
         source = (LINUX / 'ac_linux_wayland_host.cc').read_text()
         place = source[source.index('bool PlaceWaylandPage('):]

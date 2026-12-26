@@ -95,6 +95,7 @@ jobs:
             /scripts/lint-pipefail-readers.mjs
             /extras/raycast-ardia/src/scripts.test.ts
             /scripts/**/*.test.mjs
+            /scripts/gpui-invariants/*.mjs
             /engine/*.test.mjs
             /packages/ardiacore/tests/*.test.mjs
             /apps/site/src/**/*.test.ts

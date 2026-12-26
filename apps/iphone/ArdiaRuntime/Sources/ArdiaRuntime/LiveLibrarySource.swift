@@ -239,19 +239,23 @@ public nonisolated final class LiveLibrarySource: LibrarySource {
     }
   }
 
-  static func item(_ record: DownloadRecord, directory: URL?) -> DownloadItem {
+  static func items(_ records: [DownloadRecord], savedIn directory: URL?) -> [DownloadItem] {
+    let saved = SavedDownloads(directory: directory)
+    return records.map { item($0, saved: saved) }
+  }
+
+  private static func item(_ record: DownloadRecord, saved: SavedDownloads) -> DownloadItem {
     let state: ArdiaLibrary.DownloadState =
       switch record.state {
       case .running: .running
       case .finished: .finished
       case .failed, .cancelled: .failed
       }
-    let file = record.state == .finished ? directory?.appending(path: shownFileName(name: record.fileName)) : nil
     return DownloadItem(
       id: record.id, fileName: shownFileName(name: record.fileName), mimeType: record.mimeType, expectedBytes: record.expectedBytes,
       receivedBytes: record.receivedBytes, state: state, failure: record.state == .cancelled ? String(localized: "Cancelled") : record.failure,
       startedAt: Date(unixMilliseconds: record.startedMs), finishedAt: record.finishedMs.map(Date.init(unixMilliseconds:)),
-      fileURL: file.flatMap { FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) ? $0 : nil })
+      fileURL: record.state == .finished ? saved.file(of: record) : nil)
   }
 
   @MainActor static func privateItems(from downloads: DownloadCenter, showingPrivate: Bool, wallClock: Date = .now) -> [DownloadItem] {
@@ -330,7 +334,8 @@ public nonisolated final class LiveLibrarySource: LibrarySource {
   public func downloads() async throws -> [DownloadItem] {
     let client = try await client()
     do {
-      let persisted = try await client.downloads.page(before: nil, limit: Self.pageLimit).map { Self.item($0, directory: downloadsDirectory) }
+      let records = try await client.downloads.page(before: nil, limit: Self.pageLimit)
+      let persisted = Self.items(records, savedIn: downloadsDirectory)
       return persisted + actions.privateDownloads()
     } catch {
       throw failed(error)

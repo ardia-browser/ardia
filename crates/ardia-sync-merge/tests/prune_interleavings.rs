@@ -402,8 +402,16 @@ impl Walk {
 
             self.label = (device, "cleans up without a snapshot");
             let done = self.take(id, time, Step::CleanUp)?;
-            let removes = !self.peers[done.0].removing.is_empty();
-            self.reach("clean-up without a snapshot", removes);
+            let removing = self.files(&self.peers[done.0].removing.clone());
+            let mut snapshots = files.iter().filter_map(|file| file.snapshot.as_ref());
+            let wrote_none = snapshots.all(|snapshot| snapshot.device != device);
+            let of_snapshots = removing.iter().any(|file| file.snapshot.is_some());
+            self.reach("clean-up without a snapshot", !removing.is_empty());
+            self.reach(
+                "clean-up for another device",
+                !removing.is_empty() && wrote_none,
+            );
+            self.reach("older snapshot removed without a new one", of_snapshots);
             out.push((self.label, world.with(i, done)));
         }
         self.reach("two devices remove at once", cleaning > 1);
@@ -496,9 +504,11 @@ fn two_keys_survive_old_listings_and_a_crash() {
             deletions_expire: false,
         },
         &[
+            "clean-up for another device",
             "clean-up without a snapshot",
             "crash while removing",
             "log removed",
+            "older snapshot removed without a new one",
             "removed file still listed",
             "snapshot removed",
             "stale reader returns",
@@ -545,6 +555,11 @@ fn three_devices_keep_a_deletion() {
             listings: Listings::Whole,
             deletions_expire: false,
         },
-        &["stale reader returns", "two devices remove at once"],
+        &[
+            "clean-up for another device",
+            "older snapshot removed without a new one",
+            "stale reader returns",
+            "two devices remove at once",
+        ],
     );
 }

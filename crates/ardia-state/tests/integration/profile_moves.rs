@@ -662,6 +662,7 @@ fn deleting_the_only_profile_is_refused_even_when_the_order_repeats_it() {
 
 #[test]
 fn moving_a_windows_last_shared_top_app_to_another_profile_keeps_it_in_the_other_window() {
+    let mut lost = Vec::new();
     for visited in [false, true] {
         let (mut w, moved, work) = sharing_spaces();
         let home = w.default_profile();
@@ -688,7 +689,10 @@ fn moving_a_windows_last_shared_top_app_to_another_profile_keeps_it_in_the_other
             background: false,
         });
         assert_eq!(mail_tiles(&w, &moved, &work).len(), 1, "{visited}");
-        assert_eq!(mail_tiles(&w, &kept, &home).len(), 1, "{visited}");
+        if mail_tiles(&w, &kept, &home).len() != 1 {
+            lost.push(format!("Work shown before the move: {visited}"));
+        }
         check_invariants(&w.state);
     }
+    assert!(lost.is_empty(), "{lost:#?}");
 }

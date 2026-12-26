@@ -6,6 +6,7 @@ use super::rebase_tests::{create_profile, default_profile, pinned_set};
 use super::tests::{Mac, mac, open_win, pstr, tmp};
 
 const MAIL: &str = "https://mail.example/";
+const NEWS: &str = "https://news.example/";
 
 fn edit(m: &Mac, action: Action) {
     let before = m.store.snapshot();
@@ -31,16 +32,14 @@ fn share_top_apps(m: &Mac, with: &ProfileId) {
     }
 }
 
-fn window_on_only_mail(m: &Mac, pin: TabPin) -> (WindowId, TabId) {
-    let win = open_win(&m.store, &default_profile(), None);
+fn pin_page(m: &Mac, window: WindowId, url: &str, pin: TabPin) -> TabId {
     let tab = NewTab {
-        url: Some(MAIL.into()),
+        url: Some(url.into()),
         ..NewTab::default()
     };
-    let window = win.clone();
     let made = m.store.dispatch(Action::NewTab { window, tab }).unwrap();
-    let mail = made.tab.unwrap();
-    let tab = mail.clone();
+    let id = made.tab.unwrap();
+    let tab = id.clone();
     edit(
         m,
         Action::SetPin {
@@ -48,6 +47,12 @@ fn window_on_only_mail(m: &Mac, pin: TabPin) -> (WindowId, TabId) {
             pin: Some(pin),
         },
     );
+    id
+}
+
+fn window_on_only_mail(m: &Mac, pin: TabPin) -> (WindowId, TabId) {
+    let win = open_win(&m.store, &default_profile(), None);
+    let mail = pin_page(m, win.clone(), MAIL, pin);
     let mut tabs = m.store.snapshot().windows[&win].tab_ids.to_vec();
     tabs.retain(|t| *t != mail);
     edit(
@@ -62,6 +67,7 @@ fn window_on_only_mail(m: &Mac, pin: TabPin) -> (WindowId, TabId) {
 
 #[test]
 fn a_pin_moved_to_another_profile_stays_in_the_other_window_and_on_the_other_device() {
+    let mut lost = Vec::new();
     for (pin, shared) in [
         (TabPin::TILE, true),
         (TabPin::TILE, false),
@@ -100,13 +106,19 @@ fn a_pin_moved_to_another_profile_stays_in_the_other_window_and_on_the_other_dev
             },
         );
         both();
-        let s = a.store.snapshot();
-        let still = s.windows[&kept].tab_ids.iter().map(|t| &s.tabs[t]);
-        let still = still.filter(|t| t.profile_id == home && t.pin.is_some());
-        let still: Vec<&str> = still.map(|t| t.pin_home()).collect();
-        assert_eq!(still, [MAIL], "{case}: the other window");
+        pin_page(&a, kept.clone(), NEWS, TabPin::Row);
+        both();
         assert!(pinned_set(&a.store, &work).contains(MAIL), "{case}");
         let there = pinned_set(&b.store, &home);
-        assert!(there.contains(MAIL), "{case}: the other device");
+        assert!(there.contains(NEWS), "{case}: a later pin arrives");
+        if !there.contains(MAIL) {
+            lost.push(format!("{case}: the other device"));
+        }
+        let s = a.store.snapshot();
+        let mut here = s.windows[&kept].tab_ids.iter().map(|t| &s.tabs[t]);
+        if !here.any(|t| t.profile_id == home && t.pin.is_some() && t.pin_home() == MAIL) {
+            lost.push(format!("{case}: the other window"));
+        }
     }
+    assert!(lost.is_empty(), "{lost:#?}");
 }

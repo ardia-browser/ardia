@@ -398,9 +398,15 @@ function selectedMacTests() {
 const CHECK_FOLDERS = new Map([["scripts/gpui-invariants.test.mjs", "scripts/gpui-invariants"]]);
 
 export function testSource(testFile) {
+  const source = readFileSync(testFile, "utf8");
   const folder = CHECK_FOLDERS.get(testFile);
-  const checks = folder && existsSync(folder) ? readdirSync(folder).filter((name) => name.endsWith(".mjs")).sort() : [];
-  return [testFile, ...checks.map((name) => `${folder}/${name}`)].map((file) => readFileSync(file, "utf8")).join("\n");
+  if (!folder || !existsSync(folder)) return source;
+  const fromTest = (path) => `./${posix.relative(posix.dirname(testFile), posix.join(folder, path))}`;
+  const checks = readdirSync(folder).filter((name) => name.endsWith(".mjs")).sort().map((name) => {
+    const check = readFileSync(`${folder}/${name}`, "utf8").replace(/(["'`])(\.\.?\/[^"'`\n]*)\1/g, (_, quote, path) => `${quote}${fromTest(path)}${quote}`);
+    return `"${folder}/${name}";\n${check}`;
+  });
+  return [source, ...checks].join("\n");
 }
 
 function namedPathsOnDisk(testFile) {
@@ -586,7 +592,7 @@ function runTestFile(unit) {
       const output = Buffer.concat(chunks).toString("utf8");
       const skips = code === 0 && existsSync(skipped) ? readFileSync(skipped, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
       rmSync(reports, { recursive: true, force: true });
-      const surprises = process.env.CI ? skips.filter(({ reason }) => !skipExpected(reason) || macSkipLeftOut(file, readFileSync(file, "utf8"), reason)) : [];
+      const surprises = process.env.CI ? skips.filter(({ reason }) => !skipExpected(reason) || macSkipLeftOut(file, testSource(file), reason)) : [];
       resolve({
         file,
         name: part ? `${file} part ${part}` : file,

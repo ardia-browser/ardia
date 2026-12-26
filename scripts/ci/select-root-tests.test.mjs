@@ -424,8 +424,14 @@ test("a check in its own file counts for the test that runs it", () => {
   const testFile = "scripts/gpui-invariants.test.mjs";
   const checks = globSync("scripts/gpui-invariants/*.mjs");
   assert.ok(checks.length > 0);
-  const source = testSource(testFile);
-  for (const check of checks) assert.ok(source.includes(readFileSync(check, "utf8")), `${check} is left out when CI looks for the tests that name a changed file`);
+  const named = namedPaths(testFile, testSource(testFile));
+  const macSource = `${testSource(testFile)}\nprocess.platform === ${JSON.stringify("darwin")}`;
+  for (const check of checks) {
+    assert.ok(named.has(check), `a change to ${check} doesn't run it`);
+    assert.deepEqual(macTestFiles({ changedFiles: [check], sources: new Map([[testFile, macSource]]) }), [testFile], `a change to ${check} doesn't run it on the Mac`);
+  }
+  assert.ok(named.has("scripts/lib/gpui-source.mjs"), "a path in a check is relative to the check's own folder");
+  assert.match(readFileSync("scripts/ci/select-root-tests.mjs", "utf8"), /macSkipLeftOut\(file, testSource\(file\), reason\)/);
   assert.equal(testSource("scripts/gpui-checks.test.mjs"), readFileSync("scripts/gpui-checks.test.mjs", "utf8"));
   const { steps } = YAML.parse(readFileSync(".github/workflows/checks.yml", "utf8")).jobs.changes;
   assert.ok(steps[0].with["sparse-checkout"].split("\n").includes("/scripts/gpui-invariants/*.mjs"), "the job that plans the shards can't read those checks");

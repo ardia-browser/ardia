@@ -2504,3 +2504,23 @@ fn fitted_popup_arc_space_names_are_verbatim(cx: &mut TestAppContext) {
         assert_eq!(menu_label(&mut s), "未找到带有主题的 Arc 空间");
     });
 }
+
+#[gpui::test]
+fn a_key_hit_never_opens_a_shortcut_the_shortcuts_list_hides(cx: &mut TestAppContext) {
+    let mut s = Win::settings(cx);
+    s.bind("std:quit:", "⇧⌘Q");
+    s.bind("newTab", "⇧⌘Y");
+    let hits = |s: &mut Win<'_, SettingsWindowView>, q: &str, id: &str| {
+        s.update(|v, _, _| v.query = q.into());
+        s.read(|v| key_hits(v).iter().any(|h| h.id == id))
+    };
+    assert_eq!(
+        hits(&mut s, "⇧⌘Q", "std:quit:"),
+        crate::settings::panes::listed_on_this_platform("std:quit:"),
+        "a key hit and the shortcuts list must agree on which commands exist here"
+    );
+    assert_eq!(
+        hits(&mut s, "⇧⌘Y", "newTab"),
+        crate::settings::panes::listed_on_this_platform("newTab")
+    );
+}

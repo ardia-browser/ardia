@@ -333,8 +333,8 @@ pub fn handoff_disarm(window: &WindowId) {
     backend::handoff_disarm(window);
 }
 
-pub fn handoff_app_link_opened_from(tab: Option<ardia_state::TabId>) {
-    backend::handoff_app_link_opened_from(tab);
+pub fn handoff_app_link_opened_in(window: Option<WindowId>) {
+    backend::handoff_app_link_opened_in(window);
 }
 
 pub use backend::{

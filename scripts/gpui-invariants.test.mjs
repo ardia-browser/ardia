@@ -7485,6 +7485,58 @@ test("a message in a sheet is announced to screen readers, never only drawn", ()
   assert.deepEqual(drawn, [], "use sheet_message");
 });
 
+const synchronousOpens = (text) => {
+  const code = withoutComments(text).replace(/\bb?r(#*)"[\s\S]*?"\1|"(?:[^"\\\n]|\\[\s\S])*"|'(?:[^'\\\n]|\\.)'/g, (literal) => {
+    const quoted = literal.replace(/^b?r#*|#+$/g, "");
+    return /^"openURL:[\w:]*"$/.test(quoted) ? `${quoted.slice(1, -1)};` : '""';
+  });
+  const answersLater = (from) => {
+    let depth = 0;
+    for (const [token] of code.slice(from).matchAll(/[[({\])};]|\bconfiguration\s*:/g)) {
+      if (depth === 0 && token.startsWith("configuration")) return true;
+      if ("[({".includes(token)) depth += 1;
+      else if ("])}".includes(token)) depth -= 1;
+      if (depth < 0 || (depth === 0 && token === ";")) return false;
+    }
+    return false;
+  };
+  const bare = [...code.matchAll(/\bopenURL\s*:/g)].filter((found) => !answersLater(found.index + found[0].length));
+  return bare.length + (code.match(/(?:\.|::)\s*openURL\s*\(/g)?.length ?? 0);
+};
+
+test("a link or file reaches Launch Services only through an open that answers later, never a bare openURL: on the GPUI thread (#8850)", () => {
+  assert.equal(synchronousOpens("let _: bool = msg_send![workspace, openURL: &*target];"), 1);
+  assert.equal(synchronousOpens("NSWorkspace::sharedWorkspace().openURL(&url);"), 1);
+  assert.equal(synchronousOpens("NSWorkspace::openURL(&NSWorkspace::sharedWorkspace(), &url);"), 1);
+  assert.equal(synchronousOpens('let example = r#"first " NSWorkspace::openURL(&workspace, &url) " last"#;'), 0);
+  assert.equal(synchronousOpens('let selector = r#"openURL:"#;'), 1);
+  assert.equal(synchronousOpens('inst!(a, c"NSWorkspace", "openURL:", (Object) -> Bool);'), 1);
+  assert.equal(synchronousOpens("msg_send![workspace, openURL: &*target, configuration: &*config, completionHandler: &*done]"), 0);
+  assert.equal(synchronousOpens("[NSWorkspace.sharedWorkspace openURL:url\n  configuration:[NSWorkspaceOpenConfiguration configuration]\n  completionHandler:^{}];"), 0);
+  assert.equal(synchronousOpens("sel!(openURL:configuration:completionHandler:)"), 0);
+  assert.equal(synchronousOpens("[workspace openURL:[NSURL URLWithString:url] configuration:config completionHandler:done];"), 0);
+  assert.equal(synchronousOpens('[workspace openURL:[NSURL URLWithString:@"myapp:configuration:value"]];'), 1);
+  assert.equal(synchronousOpens("[workspace openURL\n:url]; NSWorkspace::sharedWorkspace().openURL (&url);"), 2);
+  assert.equal(synchronousOpens("[workspace openURL : url configuration : config completionHandler : done];"), 0);
+  const scanned = [...files("crates", (path) => /\.(?:rs|mm?|h)$/.test(path)), ...files("third_party/gpui", (path) => /\.(?:rs|mm?|h)$/.test(path))];
+  assert.ok(scanned.length > 1000);
+  assert.deepEqual(
+    scanned.filter((path) => synchronousOpens(read(path)) > 0),
+    ["crates/ardia-app/src/sync_engine/actions/macos.rs"],
+    "only the sync worker thread may wait on Launch Services; everything else uses open_external_url, open_path or openURL:configuration:completionHandler: off the main thread",
+  );
+  assert.match(read("crates/ardia-app/src/sync_engine/ui_bridge.rs"), /std::thread::Builder::new\(\)\s*\.name\("ardia-sync-action"\.into\(\)\)/, "the exempt open runs on its own thread");
+
+  const external = production(read("crates/ardia-webkit/src/page_safety.rs")).split("\nfn open_external(")[1]?.split("\n}\n")[0] ?? "";
+  assert.match(external, /ardia_engine::macos::platform::open_external_url\(url\)[\s\S]*host\.external_opening\(url, from, opening\)/, "WebKit external links are opened off the main thread and handed to the host with their reply");
+  const adapter = production(read(`${app}/webkit/host/macos.rs`)).split("fn external_opening(")[1]?.split("\n    }\n")[0] ?? "";
+  assert.match(adapter, /\.window_id\.clone\(\)[\s\S]*coordinator\.spawn\(async move \{[\s\S]*window_after_app_link_opened\(&url, window, opening\)/, "the window an app link started in is read before the open, so Move Tab to Window can't retarget Little Ardia's close");
+  const email = production(read(`${app}/app_commands/macos.rs`)).split("pub(crate) fn open_external(")[1]?.split("\n}\n")[0] ?? "";
+  assert.match(email, /open_external_url\(url\)[\s\S]*coordinator\.spawn\(/, "Email Page Link waits for its answer on the executor");
+  const gpui = withoutComments(read("third_party/gpui/gpui_macos/src/platform.rs")).split("fn open_url(&self")[1]?.split("\n    }\n")[0] ?? "";
+  assert.match(gpui, /background_executor[\s\S]*openURL: &\*target,\s*configuration: &\*configuration,\s*completionHandler: &\*done/, "cx.open_url asks Launch Services from the background executor");
+});
+
 test("the app renames the very file in which Windows' launch guard counts starts, and the guard reads a missing one as 0", () => {
   const guard = read("scripts/windows/engine/src/ardia/win/launch_guard.cc");
   const app = read("crates/ardia-state/src/launch_rescue/sign_out.rs");

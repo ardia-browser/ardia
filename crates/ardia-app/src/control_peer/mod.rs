@@ -302,6 +302,21 @@ pub fn installed_program(path: &str) -> Option<InstalledProgram<'_>> {
     })
 }
 
+fn nix_store_program(path: &str) -> Option<(&str, &str)> {
+    let rest = path.strip_prefix("/nix/store/")?;
+    let (entry, inside) = rest.split_once('/')?;
+    let (hash, drv) = entry.split_once('-')?;
+    let valid_hash = hash.len() == 32
+        && hash.bytes().all(
+            |b| matches!(b, b'0'..=b'9' | b'a'..=b'd' | b'f'..=b'n' | b'p'..=b's' | b'v'..=b'z'),
+        );
+    let walks_out = inside
+        .split('/')
+        .any(|part| part.is_empty() || part == "." || part == "..");
+    let name = inside.rsplit('/').next()?;
+    (valid_hash && plain_segment(drv) && !walks_out && plain_segment(name)).then_some((entry, name))
+}
+
 fn code_key(key: &str) -> Option<(&str, &str)> {
     key.strip_prefix("code:")?
         .split_once(':')
@@ -313,14 +328,21 @@ pub fn carries_over(stored: &str, peer: &str, installed: &InstalledVersion) -> b
     else {
         return false;
     };
-    let (Some(kept), Some(now)) = (installed_program(kept_path), installed_program(path)) else {
+    if kept_hash != hash {
         return false;
-    };
-    kept_hash == hash
-        && kept.plugin_store == now.plugin_store
-        && kept.inside == now.inside
-        && kept.version != now.version
-        && installed(std::path::Path::new(now.plugin_store)).as_deref() == Some(now.version)
+    }
+    if let (Some(kept), Some(now)) = (installed_program(kept_path), installed_program(path)) {
+        return kept.plugin_store == now.plugin_store
+            && kept.inside == now.inside
+            && kept.version != now.version
+            && installed(std::path::Path::new(now.plugin_store)).as_deref() == Some(now.version);
+    }
+    if let (Some((kept_entry, kept_name)), Some((now_entry, now_name))) =
+        (nix_store_program(kept_path), nix_store_program(path))
+    {
+        return kept_entry != now_entry && kept_name == now_name;
+    }
+    false
 }
 
 pub fn truthy(value: &str) -> bool {

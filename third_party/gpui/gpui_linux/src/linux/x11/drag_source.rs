@@ -350,6 +350,10 @@ impl X11Client {
                 let grabbed = roots(&self.0.borrow().xcb_connection).any(|root| root == key.event);
                 if grabbed && matches!(event, Event::KeyPress(_)) {
                     self.with_held_drag(DragSource::cancel);
+                } else if grabbed {
+                    let state = &mut *self.0.borrow_mut();
+                    let (keys, xcb) = (&mut state.fast_key_repeats, &state.xcb_connection);
+                    keys.released_in_a_grab(xcb).log_err();
                 }
                 grabbed
             }

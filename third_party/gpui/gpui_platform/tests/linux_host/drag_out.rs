@@ -10,6 +10,7 @@ const FILE_URI: &str = "file:///tmp/100%25%20%C3%9Cbersicht%20%E5%A0%B1%E5%91%8A
 const NEWER_FILE: &str = "/tmp/newer.txt";
 const NEWER_FILE_URI: &str = "file:///tmp/newer.txt\r\n";
 const SOURCE: [i32; 4] = [100, 100, 400, 300];
+const BELOW_SOURCE: [i32; 4] = [100, 500, 300, 200];
 const INSIDE_SOURCE: (i16, i16) = (300, 200);
 const BESIDE_SOURCE: (i16, i16) = (50, 50);
 const RECEIVER: (i16, i16) = (700, 100);
@@ -389,16 +390,7 @@ struct Source<'a> {
 
 impl<'a> Source<'a> {
     fn new(host: &'a PollLoop, platform: &Rc<dyn Platform>, engine: &'a RustConnection) -> Self {
-        let root = pointers_root(engine);
-        let screen = |display: &Rc<dyn gpui::PlatformDisplay>| {
-            engine.setup().roots[u64::from(display.id()) as usize].root == root
-        };
-        let display = platform.displays().into_iter().find(screen);
-        let params = WindowParams {
-            display_id: display.map(|display| display.id()),
-            ..window_params()
-        };
-        let (window, xid) = open_window_with(platform, 40, params);
+        let (window, xid) = open_at_the_pointer(platform, engine, 40);
         host.pump_until(|| is_viewable(engine, xid), "the source window to map");
         place(engine, xid, SOURCE);
         host.pump_until(
@@ -515,6 +507,23 @@ impl<'a> Source<'a> {
     }
 }
 
+fn open_at_the_pointer(
+    platform: &Rc<dyn Platform>,
+    engine: &RustConnection,
+    id: u64,
+) -> (Box<dyn PlatformWindow>, xproto::Window) {
+    let root = pointers_root(engine);
+    let screen = |display: &Rc<dyn gpui::PlatformDisplay>| {
+        engine.setup().roots[u64::from(display.id()) as usize].root == root
+    };
+    let display = platform.displays().into_iter().find(screen);
+    let params = WindowParams {
+        display_id: display.map(|display| display.id()),
+        ..window_params()
+    };
+    open_window_with(platform, id, params)
+}
+
 fn pointers_root(engine: &RustConnection) -> xproto::Window {
     let any = engine.setup().roots[0].root;
     engine.query_pointer(any).unwrap().reply().unwrap().root
@@ -550,6 +559,7 @@ const CAPS_LOCK: u32 = 0xffe5;
 const NUM_LOCK: u32 = 0xff7f;
 const NEXT_LAYOUT: u32 = 0xfe08;
 const LETTER_A: u32 = 0x61;
+const LETTER_W: u32 = 0x77;
 const SHIFT: u32 = 0xffe1;
 const CONTROL: u32 = 0xffe3;
 const ALT: u32 = 0xffe9;
@@ -695,6 +705,7 @@ pub fn run(host: &PollLoop, platform: &Rc<dyn Platform>, engine: &RustConnection
     escape_let_go_after_an_earlier_drag_cancels_no_other(&source);
     escape_with_a_modifier_is_not_the_drags(&source);
     escape_leaves_it_to_real_focus_whether_the_window_is_active(&source);
+    a_key_let_go_while_a_drag_has_the_keyboard_is_known(&source, platform);
     a_drag_works_while_another_program_keeps_escape(&source);
     a_drag_back_into_its_window_ends_there(&source);
     a_release_over_nothing_ends_the_drag(&source);
@@ -1436,6 +1447,67 @@ fn escape_leaves_it_to_real_focus_whether_the_window_is_active(source: &Source) 
     window.on_active_status_change(Box::new(|_| {}));
 }
 
+fn a_key_let_go_while_a_drag_has_the_keyboard_is_known(
+    source: &Source,
+    platform: &Rc<dyn Platform>,
+) {
+    let (host, engine) = (source.host, source.engine);
+    let [w, a, escape] = [LETTER_W, LETTER_A, ESCAPE].map(|keysym| key(engine, keysym));
+    let goes = |key, down| {
+        let kind = [xproto::KEY_RELEASE_EVENT, xproto::KEY_PRESS_EVENT][usize::from(down)];
+        fake_pointer(engine, kind, key, None);
+        host.pump_for(Duration::from_millis(50));
+    };
+    let held = || {
+        let names = ["w", "a", "escape"].into_iter();
+        let is_held = |name: &&str| gpui::key_hold(&[name.to_string()]).survived_a_closing();
+        names.filter(is_held).collect::<Vec<_>>()
+    };
+    focus_window(host, engine, source.xid);
+    let mut receiver = Receiver::new(host, Manner::Accepts, 5);
+    let (closes, closing) = open_at_the_pointer(platform, engine, 41);
+    host.pump_until(|| is_viewable(engine, closing), "a second window to map");
+    place(engine, closing, BELOW_SOURCE);
+    focus_window(host, engine, source.xid);
+    goes(w, true);
+    goes(a, true);
+    source.drag_over(&mut receiver);
+    goes(escape, true);
+    receiver.hears("leave");
+    drop(closes);
+    host.pump_for(A_KEY_REPEATS);
+    let still_down = xproto::KeyReleaseEvent {
+        response_type: xproto::KEY_RELEASE_EVENT,
+        detail: escape,
+        root: pointers_root(engine),
+        event: pointers_root(engine),
+        same_screen: true,
+        ..Default::default()
+    };
+    let repeats_once = || {
+        let mask = xproto::EventMask::NO_EVENT;
+        let sent = engine.send_event(false, source.xid, mask, still_down);
+        sent.unwrap();
+        engine.sync().unwrap();
+        host.pump_for(Duration::from_millis(50));
+    };
+    repeats_once();
+    assert_eq!(held(), ["w", "a", "escape"], "a repeat lets nothing go");
+    goes(w, false);
+    goes(a, false);
+    repeats_once();
+    host.pump_until(|| held() == ["escape"], "two keys to be let go meanwhile");
+    let window = &source.window;
+    window.on_active_status_change(Box::new(|_| gpui::note_key_repeats(false)));
+    gpui::note_key_repeats(true);
+    goes(escape, false);
+    host.pump_until(|| held().is_empty(), "the drag's Escape to be let go");
+    host.pump_until(|| !gpui::key_repeats(), "the window to hear of its keys");
+    window.on_active_status_change(Box::new(|_| {}));
+    let_go(engine);
+    source.is_done(&["ended"]);
+}
+
 fn a_drag_works_while_another_program_keeps_escape(source: &Source) {
     let (program, _) = x11rb::connect(None).expect("another X client");
     let every_escape = Shortcut::on_escape(&program, xproto::ModMask::ANY);
@@ -1537,16 +1609,33 @@ fn closing_the_window_mid_drag_ends_the_drag(
             host.pump_for(Duration::from_millis(20));
         }
     };
-    let is_held = || gpui::key_held_since_a_window_closed(&["a".to_owned()]);
+    let is_held = || gpui::key_hold(&["a".to_owned()]).survived_a_closing();
     key_goes(xproto::KEY_PRESS_EVENT);
     source.close();
     receiver.hears("leave");
     drop(Shortcut::on_escape(engine, xproto::ModMask::ANY));
     assert_eq!(is_held(), key_down, "a key that stays down is known");
     key_goes(xproto::KEY_RELEASE_EVENT);
-    assert!(!is_held(), "a key let go is known, too");
+    host.pump_until(|| !is_held(), "a key let go to be known, too");
     let_go(engine);
     nothing_stays_grabbed(host, engine);
+}
+
+fn a_key_held_as_its_window_closes_is_known_until_let_go(
+    host: &PollLoop,
+    platform: &Rc<dyn Platform>,
+    engine: &RustConnection,
+) {
+    let source = Source::new(host, platform, engine);
+    let held = || gpui::key_hold(&["a".to_owned()]).survived_a_closing();
+    let letter = key(engine, LETTER_A);
+    focus_window(host, engine, source.xid);
+    fake_pointer(engine, xproto::KEY_PRESS_EVENT, letter, None);
+    host.pump_for(Duration::from_millis(20));
+    source.close();
+    assert!(held(), "a key that stays down is known");
+    fake_pointer(engine, xproto::KEY_RELEASE_EVENT, letter, None);
+    host.pump_until(|| !held(), "a key let go to be known, too");
 }
 
 fn a_drag_from_a_second_screen_works_there_and_on_the_first(
@@ -1580,7 +1669,11 @@ fn a_drag_from_a_second_screen_works_there_and_on_the_first(
     let_go(engine);
     late.gets_the_file();
     source.is_done(&["ended"]);
+    move_to_screen(engine, 1);
+    a_key_let_go_while_a_drag_has_the_keyboard_is_known(&source, platform);
     source.close();
+    a_key_held_as_its_window_closes_is_known_until_let_go(host, platform, engine);
+    closing_the_window_mid_drag_ends_the_drag(host, platform, engine, true);
 }
 
 pub const SCALED_APP: &str = "a scaled app";

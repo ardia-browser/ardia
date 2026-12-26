@@ -6,9 +6,10 @@ pub fn by(now: &mut NowPlaying, seconds: f64, now_ms: f64) -> Option<MediaComman
     if has_nowhere_to_skip(now) {
         return None;
     }
-    let limit = now.duration.unwrap_or(f64::INFINITY);
-    now.position = (now.position_at(now_ms) + seconds).clamp(0.0, limit.max(0.0));
-    now.timestamp = now_ms;
+    if let Some(length) = now.duration {
+        now.position = (now.position_at(now_ms) + seconds).clamp(0.0, length.max(0.0));
+        now.timestamp = now_ms;
+    }
     Some(MediaCommand::SeekBy(seconds))
 }
 
@@ -76,11 +77,11 @@ mod tests {
     }
 
     #[test]
-    fn a_skip_still_works_when_the_engine_can_seek_but_knows_no_length() {
+    fn without_a_length_the_page_decides_on_the_skip_and_the_time_waits_for_its_report() {
         let engine_seeks = ["play", "pause", "seekto", "seekforward", "seekbackward"];
         assert_eq!(
             pressed(Value::Null, &engine_seeks, MediaAction::Ahead),
-            (Some(MediaCommand::SeekBy(15.0)), 75.0)
+            (Some(MediaCommand::SeekBy(15.0)), 60.0)
         );
     }
 

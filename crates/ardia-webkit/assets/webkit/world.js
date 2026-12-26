@@ -789,7 +789,7 @@
       else if (action === "toggle") isPlaying ? call("pause") || (m && m.pause()) : call("play") || (m && m.play());
       else if (action === "next") call("nexttrack");
       else if (action === "previous") call("previoustrack");
-      else if (action === "seekBy" && !(m && durationOf(m) === Infinity)) {
+      else if (action === "seekBy" && !pageEndless && !(m && durationOf(m) === Infinity)) {
         const handled = seconds >= 0 ? call("seekforward", { seekOffset: seconds }) : call("seekbackward", { seekOffset: -seconds });
         if (!handled && m) {
           const state = isPlaying ? "playing" : "paused";

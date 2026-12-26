@@ -597,6 +597,10 @@ pub fn main() {
             "middle-click-autoscroll-settings",
             settings::shoot_middle_click_autoscroll_in_settings,
         ),
+        (
+            "hidden-command-key-hit",
+            settings::shoot_a_hidden_commands_key_hit_opening_shortcuts,
+        ),
     ];
     if let Ok(only) = std::env::var("ARDIA_SHOT_ONLY") {
         for &(name, film) in films {

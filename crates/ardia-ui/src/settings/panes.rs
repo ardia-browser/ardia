@@ -2168,7 +2168,9 @@ fn resolve_shortcuts(view: &SettingsWindowView) -> Vec<ResolvedShortcut> {
         .collect();
     let mut listed: Vec<ListedShortcut> = command_rows(platform)
         .filter(|(_, id, _)| {
-            paths.contains_key(menu_anchor(id)) || (paths.is_empty() && !id.starts_with("std:"))
+            paths.contains_key(menu_anchor(id))
+                || (paths.is_empty() && !id.starts_with("std:"))
+                || !map.bindings(id).is_empty()
         })
         .chain(expanded_rows(&view.state))
         .map(|(position, id, title)| {

@@ -474,3 +474,31 @@ pub(super) fn shoot_middle_click_autoscroll_in_settings() {
         );
     }
 }
+
+pub(super) fn shoot_a_hidden_commands_key_hit_opening_shortcuts() {
+    let mut shot = settings_shot("en", Pane::General);
+    let keys = if cfg!(target_os = "macos") {
+        "⌥⇧⌘P"
+    } else {
+        "F11"
+    };
+    shot.cx
+        .update_window(shot.handle, |root, _, cx| {
+            let view = root
+                .downcast::<ardia_ui::settings::SettingsWindowView>()
+                .expect("the settings view");
+            view.update(cx, |view, cx| view.search_for(keys, cx));
+        })
+        .expect("the window is open");
+    shot.settle();
+    shot.save("hidden-command-key-hit", 0, 700);
+    let hit = if cfg!(target_os = "macos") {
+        "settings-keys:pluginInspector"
+    } else {
+        "settings-keys:std:toggleFullScreen:"
+    };
+    let at = bounds_of(&mut shot, hit).center();
+    click(&mut shot, at, 1);
+    shot.settle();
+    shot.save("hidden-command-in-shortcuts", 0, 700);
+}

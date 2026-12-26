@@ -416,3 +416,43 @@ fn the_settings_search_finds_desktop_only_commands_by_their_keys(cx: &mut TestAp
         assert_eq!(key_hit_ids(cx, handle, query), [expected], "{query}");
     }
 }
+
+#[gpui::test]
+fn a_key_hit_from_the_settings_search_is_listed_in_shortcuts(cx: &mut TestAppContext) {
+    use ardia_state::shortcuts::{Key, Modifiers, Platform, default_sources};
+    let handle = settings(cx);
+    let platform = Platform::current();
+    let profiles = handle.with_view(cx, |view, _, _| view.state.profile_order.clone());
+    let bound: Vec<(String, String)> = default_sources(platform, &profiles)
+        .into_iter()
+        .filter_map(|source| {
+            let key = source.keys.iter().find(|key| {
+                key.modifiers != Modifiers::NONE || matches!(key.key, Key::Function(_))
+            })?;
+            Some((source.id, key.format(platform)))
+        })
+        .collect();
+    let hidden = if platform.is_mac() {
+        "pluginInspector"
+    } else {
+        "std:quit:"
+    };
+    assert!(
+        bound.iter().any(|(id, _)| id == hidden),
+        "{hidden} has a key"
+    );
+    click(cx, handle, "settings-pane:Shortcuts");
+    click(cx, handle, "shortcuts-search");
+    for (id, keys) in bound {
+        assert!(
+            key_hit_ids(cx, handle, &keys).contains(&id),
+            "{keys} finds {id} in the main search"
+        );
+        search(cx, handle, &keys);
+        let found = listed(cx, handle);
+        assert!(
+            found.contains(&id),
+            "{keys} lists {id} in Shortcuts: {found:?}"
+        );
+    }
+}

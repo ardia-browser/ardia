@@ -463,7 +463,9 @@ struct CookieDeletionFilter {
   }
 };
 using CookieDeletionFilterPtr = std::unique_ptr<CookieDeletionFilter>;
-struct ClearDataFilter {};
+struct ClearDataFilter {
+  std::string domain;
+};
 using ClearDataFilterPtr = std::unique_ptr<ClearDataFilter>;
 
 using HstsEntries = std::map<std::string, base::Time>;
@@ -519,6 +521,7 @@ class NetworkContext {
     held = {"networking history", "HTTP sign-ins",   "preflight answers",
             "reports",            "report clients",  "error logging",
             "trust tokens",       "shared dictionaries"};
+    http_sign_ins_["example.com"] = base::Time::Now();
     has_open_connections = true;
   }
   void ClearHttpCache(base::Time,
@@ -541,7 +544,20 @@ class NetworkContext {
                           base::Time end,
                           ClearDataFilterPtr filter,
                           base::OnceClosure done) {
-    Clear({"HTTP sign-ins", begin, end, filter != nullptr}, std::move(done));
+    AnswerAfter(
+        [this, begin, end, domain = filter ? filter->domain : std::string()] {
+          clears.push_back({"HTTP sign-ins", begin, end, !domain.empty()});
+          if (std::erase_if(http_sign_ins_, [&](const auto& entry) {
+                return (domain.empty() || entry.first == domain) &&
+                       !(entry.second < begin) && entry.second < end;
+              })) {
+            has_open_connections = false;
+            if (http_sign_ins_.empty()) {
+              held.erase("HTTP sign-ins");
+            }
+          }
+        },
+        std::move(done));
   }
   void ClearCorsPreflightCache(ClearDataFilterPtr filter,
                                base::OnceClosure done) {
@@ -619,6 +635,7 @@ class NetworkContext {
 
   std::string folder_;
   std::optional<HstsEntries> hsts_being_read_;
+  std::map<std::string, base::Time> http_sign_ins_;
 };
 
 }
@@ -797,17 +814,20 @@ class BrowsingDataFilterBuilder {
   static std::unique_ptr<BrowsingDataFilterBuilder> Create(Mode) {
     return std::make_unique<BrowsingDataFilterBuilder>();
   }
-  void AddRegisterableDomain(const std::string&) {}
+  void AddRegisterableDomain(const std::string& domain) { domain_ = domain; }
   network::mojom::CookieDeletionFilterPtr BuildCookieDeletionFilter() {
     return network::mojom::CookieDeletionFilter::New();
   }
   network::mojom::ClearDataFilterPtr BuildNetworkServiceFilter() {
-    return std::make_unique<network::mojom::ClearDataFilter>();
+    return std::make_unique<network::mojom::ClearDataFilter>(domain_);
   }
   base::RepeatingCallback<bool(const GURL&)> BuildUrlFilter() {
     return base::RepeatingCallback<bool(const GURL&)>(
         [](const GURL&) { return true; });
   }
+
+ private:
+  std::string domain_;
 };
 
 struct StorageKeyPolicyMatcher {};

@@ -7,6 +7,7 @@ import java.net.Socket
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -29,6 +30,12 @@ class ChatGPTLoopbackTest {
         assertEquals(ChatGPTFailure.SignInIncomplete, endedWith(ChatGPTFailure.SignInIncomplete).exceptionOrNull())
         assertEquals("HTTP/1.1 404 Not Found", browserReturns())
         assertEquals(ChatGPTFailure.SignInIncomplete, endedWith(ChatGPTFailure.Cancelled).exceptionOrNull())
+    }
+
+    @Test
+    fun aCancelledSignInTakesNoAnswer() {
+        server.stop()
+        assertFalse(server.outcome.complete(LoopbackRequest.Outcome.Code("code", "client")))
     }
 
     @Test

@@ -33,6 +33,7 @@ class ChatGPTLoopback private constructor(private val socket: ServerSocket, priv
     }
 
     fun stop() {
+        outcome.cancel()
         runCatching { socket.close() }
         clients.shutdownNow()
     }

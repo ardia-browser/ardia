@@ -298,6 +298,18 @@ fn close_every_window(app: &crate::AppCoordinator) {
     assert!(app.store().snapshot().windows.is_empty());
 }
 
+const REFUSED_IN_A_TEST: [(Command, &str); 3] = [
+    (
+        Command::ReleaseNotes,
+        "release notes aren't set for this build",
+    ),
+    (Command::VideoTour, "there's no video tour yet"),
+    (
+        Command::OpenFile,
+        "a hidden or closing instance doesn't show the file picker",
+    ),
+];
+
 #[test]
 fn the_commands_said_to_run_without_a_window_are_the_ones_that_do() {
     use ardia_ui::window::command_home::{CommandHome, home, runs_without_a_window};
@@ -313,12 +325,26 @@ fn the_commands_said_to_run_without_a_window_are_the_ones_that_do() {
         }
         close_every_window(&app);
         let id = command.id();
-        let result = app.run_command(id, command.spec().variants.first().map(|v| v.arg));
-        let wants_a_window = matches!(
-            &result,
-            Err(problem) if problem.starts_with("there's no window") || problem.starts_with("there's no tab")
-        );
-        if wants_a_window == runs_without_a_window(command) {
+        let newest = app
+            .recently_closed()
+            .first()
+            .map(|(id, _)| id.as_str().to_owned());
+        let arg = match command {
+            Command::RestoreClosed => Some(newest.expect("a closed entry")),
+            _ => command.spec().variants.first().map(|v| v.arg.to_owned()),
+        };
+        let result = app.run_command(id, arg.as_deref());
+        let as_said = match &result {
+            Ok(CommandOutcome::Ran) => runs_without_a_window(command),
+            Ok(CommandOutcome::ForUi) => false,
+            Err(problem) if runs_without_a_window(command) => {
+                REFUSED_IN_A_TEST.contains(&(command, problem.as_str()))
+            }
+            Err(problem) => {
+                problem.starts_with("there's no window") || problem.starts_with("there's no tab")
+            }
+        };
+        if !as_said {
             wrong.push((id, result));
         }
     }

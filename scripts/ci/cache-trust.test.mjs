@@ -282,6 +282,16 @@ test("Linux and Windows workflows guard every actions/cache/save step to refs/he
   }
 });
 
+test("only main marks the Windows app cache as saved", () => {
+  const read = (name) => parse(readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), "utf8"));
+  const record = read("windows.yml").jobs["gpui-x64-build"].steps.find((step) => step.id === "cache-saved");
+  const condition = record.if.replace("success()", "true").replace("env.PACKAGE_BUILD", "'true'").replace("inputs.version", "''");
+  const on = (ref, event) => evaluate(condition.replace("github.ref", `'${ref}'`), event);
+  assert.equal(on("refs/heads/main", "pull_request"), false);
+  assert.equal(on("refs/heads/topic", "workflow_dispatch"), false);
+  for (const event of ["push", "workflow_dispatch"]) assert.equal(on("refs/heads/main", event), true);
+});
+
 test("Linux install containers save on main pushes and allow main dispatches for deb only", () => {
   const { steps } = parse(readFileSync(new URL("../../.github/workflows/linux.yml", import.meta.url), "utf8")).jobs["gpui-install"];
   const restore = steps.find((step) => step.id === "distro-cache");

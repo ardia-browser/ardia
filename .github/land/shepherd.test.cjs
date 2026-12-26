@@ -216,7 +216,9 @@ function node({ number = 1, updatedAt = ago(45), mergeable = "MERGEABLE", base =
   };
 }
 
-function fakeGithub({ pages, landed = {}, state = null, boardBranch = Boolean(state), stalledSearch = [], singles = {}, comments = {}, pulls = {}, runs = {}, jobs = {}, logs = {}, refs = {}, siblings = {}, contextPages = {}, filePages = {}, prFiles = {}, revisions = {}, cacheUsage = 0, cacheUsageError = null, dispatchError = null, labelMissing = false, landRuns = [], landRunsError = null, createCommentError = null, updateCommentError = null }) {
+const windowsMarker = (minutes, branch = "main", head = 1) => ({ created_at: new Date(NOW - minutes * 60000).toISOString(), workflow_run: { head_branch: branch, repository_id: 1, head_repository_id: head } });
+
+function fakeGithub({ pages, landed = {}, state = null, boardBranch = Boolean(state), stalledSearch = [], singles = {}, comments = {}, pulls = {}, runs = {}, jobs = {}, logs = {}, refs = {}, siblings = {}, contextPages = {}, filePages = {}, prFiles = {}, revisions = {}, cacheUsage = 0, cacheUsageError = null, dispatchError = null, labelMissing = false, landRuns = [], landRunsError = null, createCommentError = null, updateCommentError = null, windowsCacheSaved = [windowsMarker(0)], artifactsError }) {
   const queries = [];
   const refShas = { "pr-board": boardBranch ? "board1" : null, ...Object.fromEntries(Object.keys(landed).map((name) => [name, "tip"])), ...refs };
   const calls = [];
@@ -269,6 +271,11 @@ function fakeGithub({ pages, landed = {}, state = null, boardBranch = Boolean(st
         const matched = params.status ? landRuns.filter((run) => run.status === params.status) : landRuns;
         const page = params.per_page ? matched.slice(0, params.per_page) : matched;
         return { data: { total_count: matched.length, workflow_runs: page } };
+      },
+      listArtifactsForRepo: async (params) => {
+        if (artifactsError) throw artifactsError;
+        assert.deepEqual(params, { owner: "o", repo: "r", name: "windows-app-cache-saved", per_page: 100 });
+        return { data: { artifacts: windowsCacheSaved } };
       },
       createWorkflowDispatch: async (params) => {
         if (dispatchError) throw dispatchError;
@@ -974,6 +981,28 @@ test("a cache prune holds off the next one for 30 minutes unless usage passes 8.
   assert.deepEqual(await shepherded(7.7e9, ago(60), { dispatchError: new Error("502") }), { dispatched: 0, cachePruneAt: ago(60) });
   for (const unusable of ["garbage", ago(-10), null]) assert.equal(shepherd.cachePruneDue(7.7e9, NOW, unusable), true, String(unusable));
   for (const bytes of [NaN, 0, shepherd.CACHE_DISPATCH_BYTES]) assert.equal(shepherd.cachePruneDue(bytes, NOW, null), false, String(bytes));
+});
+
+test("the shepherd rebuilds main's Windows app cache once neither a save nor a build is under 45 minutes old", async () => {
+  const shepherded = async (windowsCacheSaved, windowsAppBuildAt, options = {}, dryRun = false) => {
+    const github = fakeGithub({ pages: [[node({ number: 1 })]], windowsCacheSaved, state: { version: shepherd.BOARD_VERSION, state: { windowsAppBuildAt } }, ...options });
+    const board = await shepherd.run({ github, context, core, now: NOW, appToken: "", dryRun });
+    return { dispatched: github.calls.filter((call) => call.kind === "dispatch").map((call) => call.params), actions: board.actions, at: board.state.windowsAppBuildAt };
+  };
+  const build = [{ owner: "o", repo: "r", workflow_id: "windows.yml", ref: "main", inputs: { build: "x64-app" } }];
+  const kept = (at) => ({ dispatched: [], actions: [], at });
+  const rebuilt = { dispatched: build, actions: [{ action: "build-windows-app" }], at: ago(0) };
+  assert.deepEqual(await shepherded([windowsMarker(44)]), kept(undefined));
+  assert.deepEqual(await shepherded([windowsMarker(45)]), rebuilt);
+  assert.deepEqual(await shepherded([windowsMarker(300), windowsMarker(5)]), kept(undefined));
+  assert.deepEqual(await shepherded([]), rebuilt);
+  assert.deepEqual(await shepherded([windowsMarker(5, "topic"), windowsMarker(5, "main", 2)]), rebuilt, "only main's own runs count");
+  assert.deepEqual(await shepherded([windowsMarker(300)], ago(44)), kept(ago(44)), "a running or failing build isn't started again at once");
+  assert.deepEqual(await shepherded([windowsMarker(300)], ago(45)), rebuilt);
+  for (const unusable of ["garbage", ago(-10)]) assert.deepEqual(await shepherded([], unusable), rebuilt, unusable);
+  assert.deepEqual(await shepherded([], undefined, {}, true), { dispatched: [], actions: [{ action: "would-build-windows-app" }], at: ago(0) });
+  assert.deepEqual(await shepherded([], ago(60), { artifactsError: new Error("502") }), kept(ago(60)), "an unreadable age never starts a paid build");
+  assert.deepEqual(await shepherded([], ago(60), { dispatchError: new Error("502") }), kept(ago(60)));
 });
 
 test("the cache-usage guard uses the real REST route, falls back to getActionsCacheUsage, and warns when unavailable", async () => {

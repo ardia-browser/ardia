@@ -43,6 +43,9 @@ const CACHE_USAGE_ROUTE = "GET /repos/{owner}/{repo}/actions/cache/usage";
 const CACHE_DISPATCH_BYTES = 7.5e9;
 const CACHE_URGENT_BYTES = 8.5e9;
 const CACHE_PRUNE_COOLDOWN_MS = 30 * 60 * 1000;
+const WINDOWS_WORKFLOW = "windows.yml";
+const WINDOWS_APP_CACHE_MARKER = "windows-app-cache-saved";
+const WINDOWS_APP_CACHE_MAX_AGE_MS = 45 * 60 * 1000;
 const FLAKY_PATH = path.join(__dirname, "flaky.json");
 const OWNER_PATH = path.join(__dirname, "..", "OWNER.td");
 
@@ -570,6 +573,31 @@ async function guardCacheUsage(github, repo, defaultBranch, core, dryRun, now = 
   }
 }
 
+function windowsAppCacheDue(artifacts, defaultBranch, now, lastBuildAt) {
+  const saved = artifacts
+    .filter(({ workflow_run: from }) => from && from.head_branch === defaultBranch && from.head_repository_id === from.repository_id)
+    .map((artifact) => artifact.created_at);
+  return ![...saved, lastBuildAt].some((stamp) => {
+    const age = now - Date.parse(stamp || "");
+    return age >= 0 && age < WINDOWS_APP_CACHE_MAX_AGE_MS;
+  });
+}
+
+async function keepWindowsAppCache(github, repo, defaultBranch, core, dryRun, now = Date.now(), lastBuildAt = null) {
+  try {
+    const { data } = await github.rest.actions.listArtifactsForRepo({ owner: repo.owner, repo: repo.repo, name: WINDOWS_APP_CACHE_MARKER, per_page: 100 });
+    if (!windowsAppCacheDue(data.artifacts, defaultBranch, now, lastBuildAt)) return null;
+    if (!dryRun) {
+      await github.rest.actions.createWorkflowDispatch({ owner: repo.owner, repo: repo.repo, workflow_id: WINDOWS_WORKFLOW, ref: defaultBranch, inputs: { build: "x64-app" } });
+    }
+    core.info(`Nothing saved the Windows app cache in ${WINDOWS_APP_CACHE_MAX_AGE_MS / 60000} minutes: ${dryRun ? "would dispatch" : "dispatched"} ${WINDOWS_WORKFLOW} on ${defaultBranch}`);
+    return { action: dryRun ? "would-build-windows-app" : "build-windows-app" };
+  } catch (error) {
+    core.warning(`Windows app cache: ${error.message}`);
+    return null;
+  }
+}
+
 function gateStateMatches(verdict, previous) {
   if (!previous) return false;
   if (verdict.state === "pending") return previous.status !== "COMPLETED";
@@ -813,6 +841,10 @@ async function run({ github, context, core, now = Date.now(), appToken = process
   if (cacheAction) actions.push(cacheAction);
   const cachePruneAt = cacheAction ? new Date(now).toISOString() : state.cachePruneAt;
 
+  const windowsAction = await keepWindowsAppCache(github, repo, defaultBranch, core, dryRun, now, state.windowsAppBuildAt);
+  if (windowsAction) actions.push(windowsAction);
+  const windowsAppBuildAt = windowsAction ? new Date(now).toISOString() : state.windowsAppBuildAt;
+
   const wakeAction = await wakeLand(github, repo, defaultBranch, pickLandWakeTarget(prs, byHead, unseenSiblings, rawVerdicts, rerunNumbers), core, dryRun, now);
   if (wakeAction) actions.push(wakeAction);
 
@@ -834,7 +866,7 @@ async function run({ github, context, core, now = Date.now(), appToken = process
     autoMergeAllowed,
     prs: entries,
     actions,
-    state: { stalled: stalledState, jsonTried: tried, visualByHead: visualCache, uiSurfaceByHead: uiSurfaceCache, examinedRuns: examined.slice(-EXAMINED_KEEP), cachePruneAt },
+    state: { stalled: stalledState, jsonTried: tried, visualByHead: visualCache, uiSurfaceByHead: uiSurfaceCache, examinedRuns: examined.slice(-EXAMINED_KEEP), cachePruneAt, windowsAppBuildAt },
   };
   if (dryRun) core.info(JSON.stringify({ actions, prs: entries.length }, null, 1));
   else await writeBoard(github, repo, board, refSha);
@@ -861,6 +893,10 @@ module.exports = {
   CACHE_URGENT_BYTES,
   CACHE_PRUNE_COOLDOWN_MS,
   cachePruneDue,
+  WINDOWS_WORKFLOW,
+  WINDOWS_APP_CACHE_MARKER,
+  windowsAppCacheDue,
+  keepWindowsAppCache,
   guardCacheUsage,
   gateStateMatches,
   pickLandWakeTarget,

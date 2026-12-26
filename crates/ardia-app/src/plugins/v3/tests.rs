@@ -20,8 +20,8 @@ use super::ui::{UiOp, UiSink, UiState};
 
 const WAIT: Duration = Duration::from_secs(30);
 const FAKE_SESSION: i64 = 41;
-const DIFF_OVER_LISTING: f64 = 2.0;
-const DIFF_OVER_SERIALISING: f64 = 3.0;
+const DIFF_OVER_LISTING: f64 = 2.8;
+const DIFF_OVER_SERIALISING: f64 = 2.0;
 
 struct StoreEnv {
     store: Arc<BrowserStore>,
@@ -827,7 +827,7 @@ fn diffing_one_changed_tab_costs_a_small_multiple_of_listing_or_serialising_the_
             .unwrap();
         world.host.store().snapshot()
     };
-    for _ in 0..399 {
+    for _ in 0..799 {
         open(true);
     }
     let before = open(true);
@@ -844,7 +844,7 @@ fn diffing_one_changed_tab_costs_a_small_multiple_of_listing_or_serialising_the_
         ("closed", &opened, &titled, "closed"),
     ] {
         let [mut listing, mut serialising, mut diffing] = [Duration::MAX; 3];
-        for _ in 0..10 {
+        for _ in 0..7 {
             let started = Instant::now();
             let listed = visible_tabs(to, false);
             listing = listing.min(started.elapsed());

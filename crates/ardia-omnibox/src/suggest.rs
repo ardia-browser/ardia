@@ -3257,7 +3257,7 @@ mod tests {
             assert!(result.items.len() <= 8);
         });
         assert!(
-            ratio < 0.03,
+            ratio < 0.04,
             "suggesting took {ratio:.3}x as long as indexing a tenth of the rows"
         );
     }

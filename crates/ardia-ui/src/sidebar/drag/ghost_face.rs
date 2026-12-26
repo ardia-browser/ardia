@@ -262,7 +262,7 @@ pub fn ghost_face(
                 })
                 .when_some(panes, |d, panes| {
                     d.child(crate::sidebar::split_rules::ghost_pane_chips(
-                        &panes, ink, &ghost.p,
+                        &panes, ink, ghost,
                     ))
                 })
                 .when_some(ghost.container.filter(|_| labelled), |d, mark| {

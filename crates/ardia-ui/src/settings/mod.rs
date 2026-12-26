@@ -1863,6 +1863,7 @@ impl SettingsWindowView {
                         other.ends_with(":true"),
                     ));
             }
+            "closeTab" if gpui::key_repeats() => {}
             "std:closeWindow:" | "closeWindow" | "closeTab" => {
                 if !self.query.trim().is_empty() {
                     ardia_telemetry::counts::count("settings_searches_closed");

@@ -149,6 +149,8 @@ mod selected_glow;
 mod settings_app_icon_preview;
 mod settings_card_press;
 mod settings_chinese;
+#[cfg(not(target_os = "macos"))]
+mod settings_close_key;
 mod settings_containers;
 mod settings_destinations;
 mod settings_engines;

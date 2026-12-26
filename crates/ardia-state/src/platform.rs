@@ -72,6 +72,10 @@ impl PlatformCapabilities {
         !self.0.is_mac()
     }
 
+    pub const fn shortcut_closes_settings(self) -> bool {
+        !self.0.is_mac()
+    }
+
     pub const fn native_onboarding_desktop(self) -> bool {
         self.0.is_mac()
     }

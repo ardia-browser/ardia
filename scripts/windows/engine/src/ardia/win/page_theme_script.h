@@ -199,7 +199,7 @@ inline constexpr char kThemeScript[] = R"JS((() => {
       if (picture) {
         if (!layers.length) {
           const source = (replaced && (el.currentSrc || el.src)) || (cs.backgroundImage !== "none" && cs.backgroundImage) || el.localName;
-          underPicture = [source, cs.backgroundPosition, cs.backgroundSize, cs.objectPosition, cs.objectFit, boxOf(el)].join("|");
+          underPicture = [source, cs.backgroundPosition, cs.backgroundSize, cs.objectPosition, cs.objectFit, boxOf(el), String(cs.backgroundAttachment).includes("fixed") ? `${innerWidth} ${innerHeight}` : ""].join("|");
         }
         sampled.add(el);
         break;

@@ -2421,6 +2421,26 @@ for (const platform of ["Mac", "Linux"]) {
   });
 }
 
+for (const platform of ["Mac", "Linux"]) {
+  test(`${platform}: a picture fixed to the window is reported again when only the window's height changes, and one that scrolls along isn't`, () => {
+    for (const [backgroundAttachment, again] of [["fixed", 1], ["scroll, fixed", 1], ["scroll", 0]]) {
+      const page = bandPage({ page: "rgb(26, 32, 129)", scriptPath: platform === "Linux" ? linuxScriptPath : undefined });
+      const hero = page.band({ height: 500, image: "url(https://cdn.example/hero.webp)" });
+      hero._style = { ...hero._style, backgroundSize: "cover", backgroundAttachment };
+      page.fresh();
+      page.settle();
+      const sent = page.themes().length;
+      const height = page.env.sandbox.innerHeight;
+      Object.defineProperty(page.env.sandbox, "innerHeight", { get: () => height + 200, configurable: true });
+      page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("resize"));
+      page.settle();
+      assert.equal(page.themes().length, sent + again, backgroundAttachment);
+      page.resample();
+      assert.equal(page.themes().length, sent + again, "the same window isn't reported twice");
+    }
+  });
+}
+
 test("a picture whose crop moves in a transition is reported again once the transition ends", () => {
   const page = bandPage({ page: "rgb(26, 32, 129)" });
   const hero = page.band({ height: 500, tag: "img" });

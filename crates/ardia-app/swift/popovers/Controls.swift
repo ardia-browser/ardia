@@ -93,17 +93,8 @@ final class FlatButton: NSButton {
     self.title = title
     isBordered = false
     toolTip = tip
-    contentTintColor = customImage == nil ? .labelColor : nil
     font = .systemFont(ofSize: 12, weight: .medium)
-    if let customImage {
-      image = customImage
-      imagePosition = .imageOnly
-      imageScaling = .scaleProportionallyDown
-    } else if let symbolName {
-      image = symbolImage(symbolName, symbolSize, title.isEmpty ? .regular : .semibold)
-      imagePosition = title.isEmpty ? .imageOnly : .imageLeading
-      imageHugsTitle = true
-    }
+    setArtwork(symbolName: symbolName, image: customImage, symbolSize: symbolSize)
     wantsLayer = true
     layer?.cornerCurve = .continuous
     layer?.cornerRadius = radius
@@ -111,6 +102,21 @@ final class FlatButton: NSButton {
     setAccessibilityLabel(tip)
   }
   required init?(coder: NSCoder) { fatalError() }
+
+  func setArtwork(symbolName: String?, image customImage: NSImage?, symbolSize: CGFloat = 15) {
+    contentTintColor = customImage == nil ? .labelColor : nil
+    if let customImage {
+      imageHugsTitle = false
+      image = customImage
+      imagePosition = .imageOnly
+      imageScaling = .scaleProportionallyDown
+    } else if let symbolName {
+      image = symbolImage(symbolName, symbolSize, title.isEmpty ? .regular : .semibold)
+      imagePosition = title.isEmpty ? .imageOnly : .imageLeading
+      imageScaling = .scaleNone
+      imageHugsTitle = true
+    }
+  }
 
   @objc func fire() { onPress?() }
 

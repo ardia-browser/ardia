@@ -1,6 +1,6 @@
 import AppKit
 
-struct SiteAction: Decodable {
+struct SiteAction: Decodable, Equatable {
   let id: String
   let symbol: String
   let title: String
@@ -12,6 +12,12 @@ struct SiteExtension: Decodable {
   let name: String
   let symbol: String
   let icon: String?
+
+  func image() -> NSImage? {
+    let image = decodedImage(icon)
+    image?.size = NSSize(width: 18, height: 18)
+    return image
+  }
 }
 
 struct SiteRow: Decodable {
@@ -23,7 +29,7 @@ struct SiteRow: Decodable {
   let clickable: Bool
 }
 
-struct SiteChip: Decodable {
+struct SiteChip: Decodable, Equatable {
   let id: String
   let symbol: String
   let title: String
@@ -39,16 +45,62 @@ struct SiteBody: Decodable {
   let more: String
 }
 
-struct SitePanel {
+final class SitePanel {
   static let columns = 4
 
-  let body: SiteBody
+  private var body: SiteBody
   let press: (String) -> Void
   let pressExtension: (String, NSView) -> Void
   let secondary: (String) -> Void
-  var style = PopoverStyle.fallback(site: true)
+  let style: PopoverStyle
+  private var tiles: [FlatButton] = []
+  private var settings: [(row: HoverRow, value: NSTextField)] = []
+
+  init(
+    body: SiteBody, press: @escaping (String) -> Void,
+    pressExtension: @escaping (String, NSView) -> Void, secondary: @escaping (String) -> Void,
+    style: PopoverStyle = .fallback(site: true)
+  ) {
+    self.body = body
+    self.press = press
+    self.pressExtension = pressExtension
+    self.secondary = secondary
+    self.style = style
+  }
+
+  func refresh(with next: SiteBody) -> Bool {
+    let rows = next.rows ?? []
+    guard next.actions == body.actions, next.chip == body.chip,
+      next.manage == body.manage, next.more == body.more,
+      tiles.count == next.extensions.count,
+      next.extensions.elementsEqual(body.extensions, by: { $0.id == $1.id }),
+      (next.rows == nil) == (body.rows == nil), rows.count == settings.count,
+      zip(body.rows ?? [], rows).allSatisfy({
+        $0.id == $1.id && $0.title == $1.title && $0.symbol == $1.symbol
+          && $0.on == $1.on && $0.clickable == $1.clickable
+      })
+    else { return false }
+    for (index, item) in next.extensions.enumerated() {
+      let old = body.extensions[index]
+      let tile = tiles[index]
+      if old.name != item.name {
+        tile.toolTip = item.name
+        tile.setAccessibilityLabel(item.name)
+      }
+      if old.icon != item.icon || old.symbol != item.symbol {
+        tile.setArtwork(symbolName: item.symbol, image: item.image())
+      }
+    }
+    for (setting, row) in zip(settings, rows) where setting.value.stringValue != row.value {
+      setting.value.stringValue = row.value
+      setting.row.setAccessibilityLabel("\(row.title): \(row.value)")
+    }
+    body = next
+    return true
+  }
 
   func makeController(glass: Bool) -> NSViewController {
+    settings.removeAll()
     let top = actionRow()
     let extensionsHeader = sectionHeader()
     let grid = extensionGrid()
@@ -84,7 +136,7 @@ struct SitePanel {
       pinned(
         makeActionTile(
           symbolName: action.symbol, tip: action.title, on: action.on, style: style
-        ) {
+        ) { [press] in
           press(action.id)
         }, height: style.actionHeight)
     }
@@ -95,7 +147,7 @@ struct SitePanel {
 
   private func sectionHeader() -> NSView {
     let title = PopoverContent.heading("Extensions")
-    let manage = linkButton("Manage") { press(body.manage) }
+    let manage = linkButton("Manage") { [press, id = body.manage] in press(id) }
     manage.alphaValue = 0
     let header = RevealHeader(views: [title, spacerView(), manage])
     header.orientation = .horizontal
@@ -109,20 +161,17 @@ struct SitePanel {
   private func extensionGrid() -> NSView {
     let available = style.width - style.inset * 2
     let column = (available - style.tileGap * CGFloat(Self.columns - 1)) / CGFloat(Self.columns)
-    let tiles = body.extensions.map { item -> NSView in
-      let icon = decodedImage(item.icon)
-      icon?.size = NSSize(width: 18, height: 18)
-      let tile = FlatButton(
-        symbolName: item.symbol, image: icon, tip: item.name, style: style)
-      tile.onPress = { [weak tile] in
+    tiles = body.extensions.map { item in
+      let tile = FlatButton(symbolName: item.symbol, image: item.image(), tip: item.name, style: style)
+      tile.onPress = { [weak tile, pressExtension, id = item.id] in
         guard let tile else { return }
-        pressExtension(item.id, tile)
+        pressExtension(id, tile)
       }
-      tile.onSecondary = { secondary(item.id) }
+      tile.onSecondary = { [secondary, id = item.id] in secondary(id) }
       return tile
     }
     let rows = stride(from: 0, to: tiles.count, by: Self.columns).map { start -> NSView in
-      var cells = Array(tiles[start..<min(start + Self.columns, tiles.count)])
+      var cells: [NSView] = Array(tiles[start..<min(start + Self.columns, tiles.count)])
       while cells.count < Self.columns {
         let gap = NSView()
         gap.translatesAutoresizingMaskIntoConstraints = false
@@ -157,18 +206,16 @@ struct SitePanel {
   }
 
   private func settingRow(_ row: SiteRow) -> NSView {
-    let text = verticalStack(
-      [
-        makeLabel(row.title, size: 13, weight: .semibold),
-        makeLabel(row.value, size: 12, color: .secondaryLabelColor),
-      ], spacing: 0)
+    let value = makeLabel(row.value, size: 12, color: .secondaryLabelColor)
+    let text = verticalStack([makeLabel(row.title, size: 13, weight: .semibold), value])
     let content = horizontalStack([disc(row.symbol, on: row.on), text], spacing: style.iconGap)
     let hover = HoverRow(
       content: content,
       insets: NSEdgeInsets(top: 0, left: style.rowPadding, bottom: 0, right: style.rowPadding), style: style,
       highlights: row.clickable)
     hover.heightAnchor.constraint(greaterThanOrEqualToConstant: style.settingHeight).isActive = true
-    if row.clickable { hover.onClick = { press(row.id) } }
+    settings.append((hover, value))
+    if row.clickable { hover.onClick = { [press] in press(row.id) } }
     hover.setAccessibilityElement(true)
     hover.setAccessibilityLabel("\(row.title): \(row.value)")
     if row.clickable { hover.setAccessibilityRole(.button) }
@@ -186,11 +233,11 @@ struct SitePanel {
     case "danger": secure.contentTintColor = .systemRed
     default: break
     }
-    secure.onPress = { press(chip.id) }
+    secure.onPress = { [press] in press(chip.id) }
     secure.heightAnchor.constraint(equalToConstant: style.compactHeight).isActive = true
     let more = FlatButton(
       symbolName: "ellipsis", tip: "More Site Controls", symbolSize: 12, style: style, role: .more)
-    more.onPress = { press(self.body.more) }
+    more.onPress = { [press, id = body.more] in press(id) }
     more.widthAnchor.constraint(equalToConstant: style.compactHeight).isActive = true
     more.heightAnchor.constraint(equalToConstant: style.compactHeight).isActive = true
     return horizontalStack([secure, spacerView(), more])

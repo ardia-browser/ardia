@@ -1,10 +1,11 @@
 #import "ardia/core/public/ArdiaCore.h"
 
-#include <optional>
+#include <cstdint>
 #include <string>
-#include <vector>
 
 #include "base/base64.h"
+#include "base/containers/lru_cache.h"
+#include "base/no_destructor.h"
 #include "base/strings/sys_string_conversions.h"
 #include "chrome/browser/extensions/api/side_panel/side_panel_service.h"
 #include "chrome/browser/extensions/extension_action_runner.h"
@@ -13,7 +14,9 @@
 #include "extensions/browser/extension_action_manager.h"
 #include "extensions/browser/extension_registry.h"
 #include "extensions/common/extension.h"
+#include "third_party/skia/include/core/SkBitmap.h"
 #include "third_party/skia/include/core/SkColor.h"
+#include "third_party/skia/include/core/SkPixelRef.h"
 #include "ui/gfx/codec/png_codec.h"
 #include "ui/gfx/image/image.h"
 #include "ui/gfx/image/image_skia.h"
@@ -34,17 +37,44 @@ id HexColor(SkColor color) {
                                     SkColorGetG(color), SkColorGetB(color)];
 }
 
+struct ActionIcon {
+  SkBitmap bitmap;
+  NSString* url;
+};
+
 NSString* PngDataURL(const gfx::Image& image) {
   if (image.IsEmpty()) {
     return @"";
   }
   const gfx::ImageSkiaRep& rep = image.ToImageSkia()->GetRepresentation(2.0f);
-  std::optional<std::vector<uint8_t>> png = gfx::PNGCodec::EncodeBGRASkBitmap(
-      rep.GetBitmap(), false);
+  const SkBitmap& bitmap = rep.GetBitmap();
+  if (bitmap.drawsNothing()) {
+    return @"";
+  }
+  static base::NoDestructor<base::LRUCache<uint32_t, ActionIcon>> icons(64);
+  const uint32_t generation = bitmap.getGenerationID();
+  constexpr size_t kMaxIconBytes = 64 * 1024;
+  const bool cacheable =
+      generation && bitmap.isImmutable() &&
+      bitmap.pixelRef()->rowBytes() <= kMaxIconBytes / bitmap.pixelRef()->height();
+  if (cacheable) {
+    auto found = icons->Get(generation);
+    if (found != icons->end() &&
+        found->second.bitmap.getPixels() == bitmap.getPixels() &&
+        found->second.bitmap.info() == bitmap.info() &&
+        found->second.bitmap.rowBytes() == bitmap.rowBytes()) {
+      return found->second.url;
+    }
+  }
+  auto png = gfx::PNGCodec::EncodeBGRASkBitmap(bitmap, false);
   if (!png) {
     return @"";
   }
-  return NS("data:image/png;base64," + base::Base64Encode(*png));
+  NSString* url = NS("data:image/png;base64," + base::Base64Encode(*png));
+  if (cacheable && png->size() <= kMaxIconBytes) {
+    icons->Put(generation, ActionIcon{bitmap, url});
+  }
+  return url;
 }
 
 }

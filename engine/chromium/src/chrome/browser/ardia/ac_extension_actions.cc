@@ -3,6 +3,7 @@
 #include "chrome/browser/ardia/ac_engine.h"
 
 #include <map>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -55,10 +56,7 @@ class ActionWatch : public ProfileState,
 
  private:
   void Release() override {
-    if (dispatcher_) {
-      dispatcher_->RemoveObserver(this);
-      dispatcher_ = nullptr;
-    }
+    OnShuttingDown();
     if (side_panels_) {
       side_panels_->RemoveObserver(this);
       side_panels_ = nullptr;
@@ -77,10 +75,31 @@ class ActionWatch : public ProfileState,
     if (!extension_action) {
       return;
     }
-    Changed(extension_action->extension_id(), "action");
+    pending_actions_.insert(extension_action->extension_id());
+    if (!action_timer_.IsRunning()) {
+      const auto now = base::TimeTicks::Now();
+      const auto delay =
+          next_action_batch_ > now ? next_action_batch_ - now : base::TimeDelta();
+      action_timer_.Start(FROM_HERE, delay,
+                          base::BindOnce(&ActionWatch::FlushActions,
+                                         weak_factory_.GetWeakPtr()));
+    }
+  }
+
+  void FlushActions() {
+    next_action_batch_ = base::TimeTicks::Now() + base::Milliseconds(150);
+    auto weak = weak_factory_.GetWeakPtr();
+    for (const auto& id : std::exchange(pending_actions_, {})) {
+      if (!weak) {
+        return;
+      }
+      Emit(id, "action");
+    }
   }
 
   void OnShuttingDown() override {
+    action_timer_.Stop();
+    pending_actions_.clear();
     if (dispatcher_) {
       dispatcher_->RemoveObserver(this);
       dispatcher_ = nullptr;
@@ -193,6 +212,9 @@ class ActionWatch : public ProfileState,
                 base::DictValue().Set("id", extension_id).Set("kind", kind));
   }
 
+  base::OneShotTimer action_timer_;
+  base::TimeTicks next_action_batch_;
+  std::set<extensions::ExtensionId> pending_actions_;
   base::OneShotTimer registry_timer_;
   std::map<extensions::ExtensionId, std::string> pending_changes_;
   raw_ptr<extensions::ExtensionActionDispatcher> dispatcher_;

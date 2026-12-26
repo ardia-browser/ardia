@@ -138,6 +138,16 @@ struct LicensesPage: View {
           LabeledContent(credit.0, value: credit.1)
         }
       }
+      if let core = try? RustCrateNotices.core.get() {
+        let title = String(localized: "Rust Libraries")
+        Section {
+          NavigationLink {
+            RustCrateNoticesPage(title: title, footer: String(localized: "Ardia’s core is built from these Rust libraries. Tap one to read its license."), notices: core)
+          } label: {
+            LabeledContent(title, value: core.crates.count.formatted())
+          }
+        }
+      }
       if let phonon = try? RustCrateNotices.phonon.get() {
         let title = String(localized: "Talk to Me’s Engine")
         Section {

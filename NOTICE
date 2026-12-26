@@ -52,3 +52,7 @@ Ardia builds on and ships third-party software under its own licenses, including
   Talk to Me's Engine. The Android app carries ptts' C library,
   libptts_ffi.so, built from source by scripts/phonon/build-phonon-android; the licence of each Rust crate linked
   into it is in the APK at assets/phonon/THIRD_PARTY_NOTICES.txt, written by scripts/phonon/phonon-notices.py
+- The Rust crates in the iPhone app's core, ArdiaMobileFFI.xcframework (crates/ardia-mobile): the licence of each
+  one is in apps/iphone/ArdiaUI/Sources/ArdiaSettings/Resources/RustCrateNotices.json, written by
+  scripts/mobile/core-notices.sh and shown in the app under Settings › About Ardia › Open Source Licenses ›
+  Rust Libraries

@@ -4,7 +4,34 @@ import subprocess
 import unittest
 from unittest.mock import call, patch
 
-git = runpy.run_path(str(pathlib.Path(__file__).with_name("phonon-notices.py")))["git"]
+notices = runpy.run_path(str(pathlib.Path(__file__).with_name("phonon-notices.py")))
+git = notices["git"]
+runtime_closure = notices["runtime_closure"]
+
+
+def package(name, kind="lib"):
+    return {"id": name, "name": name, "version": "1.0.0", "targets": [{"kind": [kind]}]}
+
+
+def node(name, *deps):
+    return {"id": name, "deps": [{"pkg": dep, "dep_kinds": [{"kind": kind}]} for dep, kind in deps]}
+
+
+class RuntimeClosure(unittest.TestCase):
+    def test_proc_macros_and_what_only_they_need_are_left_out(self):
+        metadata = {
+            "workspace_members": ["app"],
+            "packages": [package("app"), package("runtime"), package("shared"), package("derive", "proc-macro"),
+                         package("macro-only"), package("build-only"), package("other-target")],
+            "resolve": {"nodes": [
+                node("app", ("runtime", None), ("derive", None), ("build-only", "build"), ("other-target", None)),
+                node("runtime", ("shared", None)),
+                node("derive", ("macro-only", None), ("shared", None)),
+                node("shared"), node("macro-only"), node("build-only"), node("other-target"),
+            ]},
+        }
+        linked = {(name, "1.0.0") for name in ("app", "runtime", "shared", "derive", "macro-only", "build-only")}
+        self.assertEqual(runtime_closure(metadata, linked), {(name, "1.0.0") for name in ("app", "runtime", "shared")})
 
 
 class GitRetries(unittest.TestCase):

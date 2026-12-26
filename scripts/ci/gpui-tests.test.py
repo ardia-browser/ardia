@@ -4147,8 +4147,18 @@ class RunnerTest(unittest.TestCase):
             everything,
             r"if part\.is_none\(\) \{\s*for \(_, group\) in GROUP_PARTS\.iter\(\)\.flat_map\(\|\(_, groups\)\| \*groups\) \{\s*group\(",
         )
-        self.assertLess(everything.index("keep_files_apart(part)"), everything.index("serve()"))
+        self.assertLess(everything.index("let _own_folder = match keep_files_apart("), everything.index("serve()"))
         self.assertIn('for name in ["ARDIA_DATA_DIR", "TMPDIR"] {', source)
+
+    def test_the_autoplay_name_still_picks_every_autoplay_case(self):
+        source = (gpui.REPO / "crates/ardia-app/tests/macos_harnesses/webkit_native.rs").read_text(encoding="utf-8")
+        name = "a_blocked_site_plays_only_what_somebody_asks_for"
+        autoplay = re.findall(r"fn (\w+)\(\s*run: &mut Run,\s*base: &str,?\s*\) \{\s*let cases = \[(.*?)\];\n", source, re.DOTALL)
+        self.assertEqual(len(autoplay), source.count("videos_play_as_expected(run, base, &cases)"))
+        self.assertEqual([group for group, _ in autoplay if name not in group], [])
+        self.assertEqual(sum(len(re.findall(r'"on an? \w+ site ', cases)) for _, cases in autoplay), 8)
+        groups = "".join(re.findall(r"groups!\[(.*?)\]", source, re.DOTALL))
+        self.assertCountEqual(re.findall(rf"\w*{name}\w*", groups), [group for group, _ in autoplay])
 
     def test_macos_clippy_runs_beside_the_test_build_and_finishes_before_any_test(self):
         with contextlib.ExitStack() as stack, contextlib.redirect_stdout(io.StringIO()):

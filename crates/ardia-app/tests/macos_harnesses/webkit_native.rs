@@ -722,7 +722,7 @@ new MutationObserver(resume).observe(document.body, { attributeFilter: ["data-re
         videos_play_as_expected(run, base, &cases);
     }
 
-    fn a_press_in_a_frame_starts_only_the_video_it_was_meant_for(run: &mut Run, base: &str) {
+    fn a_blocked_site_plays_only_what_somebody_asks_for_in_a_frame(run: &mut Run, base: &str) {
         let cases = [
             (
                 true,
@@ -746,7 +746,10 @@ new MutationObserver(resume).observe(document.body, { attributeFilter: ["data-re
         videos_play_as_expected(run, base, &cases);
     }
 
-    fn a_chosen_video_resumes_after_its_first_source_failed(run: &mut Run, base: &str) {
+    fn a_blocked_site_plays_only_what_somebody_asks_for_after_a_failed_source(
+        run: &mut Run,
+        base: &str,
+    ) {
         let cases = [(
             true,
             "#sources",
@@ -3395,8 +3398,8 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
     const VIDEO_GROUPS: &[Group] = groups![a_blocked_site_plays_only_what_somebody_asks_for(base)];
 
     const FRAMED_VIDEO_GROUPS: &[Group] = groups![
-        a_press_in_a_frame_starts_only_the_video_it_was_meant_for(base),
-        a_chosen_video_resumes_after_its_first_source_failed(base),
+        a_blocked_site_plays_only_what_somebody_asks_for_in_a_frame(base),
+        a_blocked_site_plays_only_what_somebody_asks_for_after_a_failed_source(base),
     ];
 
     const PAGES_PART: &str = "pages";
@@ -3422,14 +3425,13 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
         }
     }
 
-    fn keep_files_apart(part: &str) {
-        let folder = std::env::temp_dir()
-            .join("ardia-webkit-native-parts")
-            .join(part);
-        let _ = std::fs::create_dir_all(&folder);
+    fn keep_files_apart(part: &str) -> std::io::Result<crate::common::OwnFolder> {
+        let root = std::env::temp_dir().join("ardia-webkit-native-parts");
+        let folder = crate::common::own_folder(&root, part)?;
         for name in ["ARDIA_DATA_DIR", "TMPDIR"] {
-            unsafe { std::env::set_var(name, &folder) };
+            unsafe { std::env::set_var(name, folder.path()) };
         }
+        Ok(folder)
     }
 
     fn run_only(wanted: &str, run: &mut Run, base: &str, server: &Server) -> Result<(), String> {
@@ -3481,9 +3483,13 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
                 return 2;
             }
         };
-        if let Some(part) = &part {
-            keep_files_apart(part);
-        }
+        let _own_folder = match keep_files_apart(part.as_deref().unwrap_or("all")) {
+            Ok(folder) => folder,
+            Err(problem) => {
+                eprintln!("no folder of its own for this run: {problem}");
+                return 1;
+            }
+        };
         unsafe {
             let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
             let _: bool = msg_send![app, setActivationPolicy: 2isize];

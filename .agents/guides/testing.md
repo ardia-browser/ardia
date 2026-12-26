@@ -482,8 +482,9 @@ macos_harnesses -- webkit_native --only=early_stop` or `cargo test --locked -p g
 --only=fades_a_material`. A name that matches nothing fails and lists the names. `webkit_native` can run only its last
 checks this way: the ones written straight into `run()` build on each other. Write a new check as a function in its
 `groups!` list, or in `checks!` for `attached_macos`. Without `ARDIA_WEBKIT_NATIVE_PART`, `webkit_native` runs every
-part in one process. CI runs one process per part, and each sets its own `ARDIA_DATA_DIR` and `TMPDIR` because WebKit's
-website data is kept per data folder and profile, and its site rules in the temp folder. The job takes as long as its slowest part (`==> harness webkit_native <part> ended
+part in one process. CI runs one process per part. Each run locks a numbered folder of its own (`own_folder`) for
+`ARDIA_DATA_DIR` and `TMPDIR`, because WebKit's website data is kept per data folder and profile, and its site rules in the
+temp folder. The number is reused, not a process ID, because WebKit never deletes the store it makes for each new folder. The job takes as long as its slowest part (`==> harness webkit_native <part> ended
 after`), so put a slow new check in the shortest one.
 As Cargo reports linked executables, finish `attached_macos` before starting any test lanes. During the
 build, up to two workers draw from the same weighted libtest queue used after Cargo exits. Up to three

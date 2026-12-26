@@ -10,7 +10,7 @@ use super::{HANGS, MINUTE_MS, PAGE_GONE, STARTED_AT, memory_pressure, now_ms, pr
 use crate::coordinator::AppCoordinator;
 
 const MAX_PAGE_PROCESS_EVENTS: u32 = 30;
-const GONE_REASONS: [&str; 7] = [
+pub(crate) const GONE_REASONS: [&str; 7] = [
     "abnormal",
     "killed",
     "crashed",
@@ -115,7 +115,8 @@ impl AppCoordinator {
     pub(crate) fn note_telemetry_event(&self, event: &EngineEvent) {
         match event {
             EngineEvent::RendererGone { tab, status, code } => {
-                if self.is_shutting_down() || self.engine_is_quitting() {
+                super::note_still_running();
+                if self.pages_end_with_the_app() || self.engine_is_quitting() {
                     return;
                 }
                 let consent = crate::counted::token();

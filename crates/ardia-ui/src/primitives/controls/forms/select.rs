@@ -157,7 +157,8 @@ impl RenderOnce for Select {
         let scroll = state.clone();
         let radius = radius::card();
         let leave = state.clone();
-        let panel = glass_panel("select-panel", p.glass, radius, &p)
+        let panel = p
+            .popover_panel("select-panel", radius)
             .w(px(pop_up_metrics::PLAIN_MAX_WIDTH))
             .flex()
             .flex_col()
@@ -268,6 +269,6 @@ impl RenderOnce for Select {
                 window.prevent_default();
                 cx.stop_propagation();
             })
-            .child(deferred(popup).with_priority(6))
+            .child(deferred(popup).with_priority(crate::window::overlay_layers::POPUP_PRIORITY))
     }
 }

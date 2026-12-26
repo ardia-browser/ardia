@@ -1,18 +1,15 @@
-#[cfg(target_os = "linux")]
-#[path = "linux.rs"]
-mod socket;
-#[cfg(not(target_os = "linux"))]
-#[path = "fcntl.rs"]
-mod socket;
+use crate::platform::set_address_length;
 
 use std::time::{Duration, Instant};
 
 use super::super::WRITE_TIMEOUT;
 use super::super::dial::time_left;
-use super::{SOCKET_POLL, STOPPED, StreamParts, validated_unix_socket_path};
-use socket::open_nonblocking_unix_socket;
+use super::{SOCKET_POLL, STOPPED, StreamParts};
+use crate::platform::plugin_socket::open_nonblocking_unix_socket;
 
-fn unix_sockaddr(path: &std::path::Path) -> Result<(libc::sockaddr_un, libc::socklen_t), String> {
+pub(crate) fn unix_sockaddr(
+    path: &std::path::Path,
+) -> Result<(libc::sockaddr_un, libc::socklen_t), String> {
     use std::os::unix::ffi::OsStrExt as _;
     let bytes = path.as_os_str().as_bytes();
     let mut addr: libc::sockaddr_un = unsafe { std::mem::zeroed() };
@@ -25,14 +22,11 @@ fn unix_sockaddr(path: &std::path::Path) -> Result<(libc::sockaddr_un, libc::soc
     }
     let addr_len =
         (std::mem::offset_of!(libc::sockaddr_un, sun_path) + bytes.len() + 1) as libc::socklen_t;
-    #[cfg(target_os = "macos")]
-    {
-        addr.sun_len = addr_len as u8;
-    }
+    set_address_length(&mut addr, addr_len);
     Ok((addr, addr_len))
 }
 
-fn connect_unix_nonblocking(
+pub(crate) fn connect_unix_nonblocking(
     path: &std::path::Path,
     deadline: Instant,
     canceled: &dyn Fn() -> bool,
@@ -40,7 +34,7 @@ fn connect_unix_nonblocking(
     connect_unix_nonblocking_with_wait(path, deadline, canceled, &mut std::thread::park_timeout)
 }
 
-fn connect_unix_nonblocking_with_wait(
+pub(crate) fn connect_unix_nonblocking_with_wait(
     path: &std::path::Path,
     deadline: Instant,
     canceled: &dyn Fn() -> bool,
@@ -145,6 +139,25 @@ fn connect_unix_nonblocking_with_wait(
     Ok(stream)
 }
 
+fn resolved_socket_path(path: &std::path::Path) -> std::path::PathBuf {
+    if let Ok(real) = std::fs::canonicalize(path) {
+        return real;
+    }
+    if let (Some(parent), Some(name)) = (path.parent(), path.file_name())
+        && let Ok(real_parent) = std::fs::canonicalize(parent)
+    {
+        return real_parent.join(name);
+    }
+    path.to_path_buf()
+}
+
+fn validated_unix_socket_path(path: &str) -> Result<std::path::PathBuf, String> {
+    if path.is_empty() || path.contains('\0') {
+        return Err("socket path isn't valid".into());
+    }
+    Ok(resolved_socket_path(std::path::Path::new(path)))
+}
+
 pub(super) fn unix_stream(
     path: &str,
     _data_dir: Option<&std::path::Path>,
@@ -171,6 +184,20 @@ mod tests {
     use super::*;
 
     use super::super::CONNECT_TIMEOUT;
+
+    #[test]
+    fn unix_socket_validation_only_rejects_empty_and_nul_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().join("data");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let control = data_dir.join(crate::control_protocol::SOCKET_NAME);
+        std::fs::write(&control, b"").unwrap();
+        assert!(validated_unix_socket_path(control.to_str().unwrap()).is_ok());
+        assert!(validated_unix_socket_path("").is_err());
+        assert!(validated_unix_socket_path("\0abstract").is_err());
+        let external = dir.path().join("plugin-helper.sock");
+        assert!(validated_unix_socket_path(external.to_str().unwrap()).is_ok());
+    }
 
     #[test]
     fn unix_stream_honors_cancel_and_connects_to_local_sockets() {

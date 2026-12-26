@@ -18,7 +18,7 @@ use crate::primitives::fade_label::fade_label;
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::text_input::{InputEvent, InputStyle, TextInput, focus_input};
 use crate::primitives::tokens::space;
-use crate::primitives::virtual_list::{self, Align, VirtualItem, virtual_list};
+use crate::primitives::virtual_list::{self, VirtualItem, virtual_list};
 use crate::window::browser_window::BrowserWindowView;
 use crate::window::chrome::Chrome;
 
@@ -36,8 +36,6 @@ pub const URL_GAP: f32 = ardia_theme::tokens::space::XS;
 pub const TITLE_LEAD: f32 = space::XXS;
 pub const CLOSED_SHOWN: usize = 8;
 pub const PANEL_RADIUS: f32 = ardia_theme::tokens::radius::PANEL;
-pub const ROW_RADIUS: f32 = ardia_theme::tokens::radius::CONTROL;
-pub const ROW_PAD: f32 = ardia_theme::tokens::space::M;
 pub fn title_size() -> f32 {
     crate::primitives::tokens::type_size::title()
 }
@@ -537,6 +535,7 @@ impl SearchCache {
 
 struct Search {
     input: Entity<TextInput>,
+    _blur: gpui::Subscription,
     query: String,
     selected: usize,
     needs_scroll: bool,
@@ -552,9 +551,7 @@ fn reveal_row_unclamped(vkey: &str, scroll: &gpui::ScrollHandle, selected: usize
         return;
     };
     let view_top = -crate::scale::points(scroll.offset().y);
-    if let Some(target) =
-        virtual_list::scroll_target(row_top, ROW, view_top, view_height, Align::Nearest)
-    {
+    if let Some(target) = virtual_list::scroll_target(row_top, ROW, view_top, view_height) {
         scroll.set_offset(point(gpui::px(0.0), px(-target.max(0.0))));
     }
 }
@@ -607,6 +604,11 @@ thread_local! {
 
 pub fn is_open(window: &str) -> bool {
     OPEN.with(|o| o.borrow().contains_key(window))
+}
+
+#[cfg(test)]
+pub(crate) fn query(window: &str) -> Option<String> {
+    OPEN.with(|o| o.borrow().get(window).map(|search| search.query.clone()))
 }
 
 pub fn close(window: &str) {
@@ -704,7 +706,6 @@ pub fn open(view: &BrowserWindowView, window: &mut Window, cx: &mut Context<Brow
                                     && virtual_list::scroll_to(
                                         &vkey,
                                         &row_item_key(search.selected),
-                                        Align::Nearest,
                                     )
                                 {
                                     search.needs_scroll = false;
@@ -750,17 +751,24 @@ pub fn open(view: &BrowserWindowView, window: &mut Window, cx: &mut Context<Brow
     )
     .detach();
     let blur_key = key.clone();
+    let blur_input = input.clone();
     let focus = gpui::Focusable::focus_handle(input.read(cx), cx);
-    cx.on_blur(&focus, window, move |_, _, cx| {
-        close(&blur_key);
-        cx.notify();
-    })
-    .detach();
+    let blur = cx.on_blur(&focus, window, move |_, _, cx| {
+        if OPEN.with(|o| {
+            o.borrow()
+                .get(&blur_key)
+                .is_some_and(|search| search.input == blur_input)
+        }) {
+            close(&blur_key);
+            cx.notify();
+        }
+    });
     OPEN.with(|o| {
         o.borrow_mut().insert(
             key,
             Search {
                 input: input.clone(),
+                _blur: blur,
                 query: String::new(),
                 selected: first,
                 needs_scroll: initial_scroll > 0.0,
@@ -833,75 +841,70 @@ fn result_row(c: &Chrome, row: &Row, index: usize, selected: bool) -> AnyElement
     let emit = c.emit.clone();
     let click_key = key.clone();
     let url = (!row.url.is_empty()).then(|| format!("— {}", display_url(&row.url)));
-    crate::primitives::list::ListRow::surface(
-        SharedString::from(format!("search-row:{index}")),
-        row.title.clone(),
-        ROW_RADIUS,
-        move |_, window, cx| {
+    let pick = select(key, index);
+    crate::primitives::list::ListRow::new(SharedString::from(format!("search-row:{index}")), &p)
+        .label(row.title.clone())
+        .selected(selected)
+        .on_click(move |_, window, cx| {
             close(&click_key);
             emit.send(msg.clone(), window, cx);
             window.refresh();
-        },
-    )
-    .debug_selector(move || format!("search-row:{index}"))
-    .h(px(ROW))
-    .px(px(ROW_PAD))
-    .gap(px(ROW_PAD))
-    .when(selected, |this| this.bg(p.row_selected))
-    .when(!selected, |this| this.hover(move |s| s.bg(p.row_hover)))
-    .on_hover(select(key, index))
-    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-    .child(row_icon(c, row))
-    .child(
-        div()
-            .ml(px(TITLE_LEAD))
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .items_center()
-            .child(
-                div()
-                    .flex_grow(3.0)
-                    .flex_basis(px(0.0))
-                    .min_w_0()
-                    .h(px(19.0))
-                    .flex()
-                    .child(fade_label(row.title.clone(), p.text, title_size())),
-            )
-            .when_some(url, |this, url| {
-                this.child(
-                    div()
-                        .flex_grow(2.0)
-                        .flex_basis(px(0.0))
-                        .min_w_0()
-                        .ml(px(URL_GAP))
-                        .h(px(19.0))
-                        .flex()
-                        .child(fade_label(url, p.text_secondary, title_size())),
-                )
-            }),
-    )
-    .when_some(row.detail(), |this, detail| {
-        this.child(
+        })
+        .on_hover(move |hovered, window, cx| pick(&hovered, window, cx))
+        .debug_selector(move || format!("search-row:{index}"))
+        .h(px(ROW))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(row_icon(c, row))
+        .child(
             div()
-                .flex_none()
-                .text_size(px(crate::primitives::tokens::type_size::small()))
-                .text_color(p.text_tertiary)
-                .child(SharedString::from(detail)),
-        )
-    })
-    .when(matches!(row.kind, RowKind::Closed { .. }), |this| {
-        this.child(
-            div()
-                .flex_none()
-                .size(px(16.0))
+                .ml(px(TITLE_LEAD))
+                .flex_1()
+                .min_w_0()
                 .flex()
                 .items_center()
-                .justify_center()
-                .child(icon(Icon::History, 12.0, p.text_tertiary)),
+                .child(
+                    div()
+                        .flex_grow(3.0)
+                        .flex_basis(px(0.0))
+                        .min_w_0()
+                        .h(px(19.0))
+                        .flex()
+                        .child(fade_label(row.title.clone(), p.text, title_size())),
+                )
+                .when_some(url, |this, url| {
+                    this.child(
+                        div()
+                            .flex_grow(2.0)
+                            .flex_basis(px(0.0))
+                            .min_w_0()
+                            .ml(px(URL_GAP))
+                            .h(px(19.0))
+                            .flex()
+                            .child(fade_label(url, p.text_secondary, title_size())),
+                    )
+                }),
         )
-    })
-    .into_any_element()
+        .when_some(row.detail(), |this, detail| {
+            this.child(
+                div()
+                    .flex_none()
+                    .text_size(px(crate::primitives::tokens::type_size::small()))
+                    .text_color(p.text_tertiary)
+                    .child(SharedString::from(detail)),
+            )
+        })
+        .when(matches!(row.kind, RowKind::Closed { .. }), |this| {
+            this.child(
+                div()
+                    .flex_none()
+                    .size(px(16.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(icon(Icon::History, 12.0, p.text_tertiary)),
+            )
+        })
+        .into_any_element()
 }
 
 pub fn panel(c: &Chrome) -> Option<AnyElement> {

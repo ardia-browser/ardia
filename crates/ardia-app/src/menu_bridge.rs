@@ -1,19 +1,16 @@
 use ardia_state::actions::{Action, NewTab};
 use ardia_state::commands::Command;
 use ardia_state::settings::SettingsPatch;
-use ardia_state::windows::{Popover, WindowKind};
+use ardia_state::windows::{Popover, ToastKind, WindowKind};
 use ardia_state::{BrowserState, EntryId, ProfileId, TabId, WindowId};
 use serde_json::Value;
 
 use crate::coordinator::{AppCoordinator, ShellEffect};
 
 mod commands;
-#[cfg(target_os = "macos")]
-#[path = "menu_bridge/macos/mod.rs"]
-pub mod native;
-#[cfg(not(target_os = "macos"))]
-#[path = "menu_bridge/portable.rs"]
-mod native;
+pub use crate::platform::native_menu as native;
+
+const SHARE_FAILED: &str = "The share dialog couldn't open";
 
 pub const IDC_VIEW_SOURCE: i32 = 35002;
 pub const IDC_PRINT: i32 = 35003;
@@ -35,6 +32,7 @@ enum BridgeCommand {
     UndoAction,
     RedoAction,
     CheckForUpdates,
+    RestartArdia,
 }
 
 impl BridgeCommand {
@@ -47,6 +45,7 @@ impl BridgeCommand {
             "undo" | "std:undo:" => Some(Self::UndoAction),
             "redo" | "std:redo:" => Some(Self::RedoAction),
             "checkForUpdates" => Some(Self::CheckForUpdates),
+            ardia_ui::window::page_overlays::RESTART_ARDIA => Some(Self::RestartArdia),
             other => Command::from_key(other).map(Self::App),
         }
     }
@@ -59,14 +58,6 @@ pub enum CommandOutcome {
 }
 
 pub const RECENTLY_CLOSED_SHOWN: usize = 10;
-
-pub fn closed_window_title(tabs: usize) -> String {
-    match tabs {
-        0 => "Window (Pinned Tabs)".to_owned(),
-        1 => "Window (1 Tab)".to_owned(),
-        count => format!("Window ({count} Tabs)"),
-    }
-}
 
 pub(crate) fn newest_closed_window_in<'a>(
     state: &'a ardia_state::BrowserState,
@@ -130,7 +121,7 @@ pub fn recently_closed_in(
         entries.push((
             closed.closed_at,
             closed.id.clone(),
-            closed_window_title(closed.tabs.len()),
+            ardia_ui::sidebar::overflow_menu::closed_window_title(closed.tabs.len()),
         ));
     }
     entries.sort_by_key(|(at, _, _)| std::cmp::Reverse(*at));
@@ -196,11 +187,11 @@ fn profile_neighbor(state: &BrowserState, current: &ProfileId, step: isize) -> O
 
 impl AppCoordinator {
     pub fn focused_window(&self) -> Option<WindowId> {
-        focused_window(&self.store().snapshot())
+        focused_window(&self.shown_state())
     }
 
     pub fn active_tab(&self) -> Option<TabId> {
-        let state = self.store().snapshot();
+        let state = self.shown_state();
         let window = focused_window(&state)?;
         state.active_tab(window.as_str()).map(|t| t.id.clone())
     }
@@ -358,22 +349,17 @@ impl AppCoordinator {
     }
 
     pub(crate) fn share_url(&self, tab: &TabId, url: &str) {
-        if native::share_url(self, tab, url) {
-            return;
-        }
-        if let Some(window) = self.window_of(tab) {
-            self.dispatch_quietly(Action::SetPopover {
-                window,
-                popover: Some(Popover::Share),
-            });
+        if let Err(problem) = native::share_url(self, tab, url) {
+            log::warn!("the share dialog didn't open: {problem}");
+            self.show_page_command_toast(tab, SHARE_FAILED, ToastKind::Error);
         }
     }
 
     pub fn recently_closed(&self) -> Vec<(EntryId, String)> {
-        let state = self.store().snapshot();
+        let state = self.shown_state();
         recently_closed_in(&state, focused_window(&state).as_ref())
     }
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

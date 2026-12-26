@@ -1,17 +1,24 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use ardia_engine::{EngineTabId, ExtensionActionStates, ExtensionViewKind, Services, TabCommand};
 use ardia_state::extension_rules::ExtensionInstallSource;
 use ardia_state::{ProfileId, TabId, WindowId};
 use ardia_ui::host_data::{ExtensionItem, ExtensionList, ExtensionPopupView, HostTopics};
-use ardia_ui::primitives::favicon::encoded_data_uri;
+use ardia_ui::primitives::favicon::{PreparedImage, encoded_data_uri, prepared_data_uri};
+use ardia_ui::window::layout::Rect;
 use serde_json::{Value, json};
 
 use crate::coordinator::AppCoordinator;
 
 mod actions;
 mod changes;
+mod commands;
+mod icons;
+mod popup_focus;
+pub(crate) mod popup_height;
+
+pub(crate) use icons::TabActions;
 mod staging;
 
 pub(crate) use actions::PendingExtension;
@@ -167,6 +174,8 @@ impl Drop for CrxInstallSlot {
     }
 }
 
+static SIDE_PANEL_OPENS: AtomicU64 = AtomicU64::new(0);
+
 pub const POPUP_SIZE: (f32, f32) = (25.0, 25.0);
 
 #[derive(Clone, Debug, PartialEq)]
@@ -184,18 +193,22 @@ pub struct SidePanelEntry {
     pub hidden: bool,
     pub shown_tabs: std::collections::HashSet<TabId>,
     pub closed_tabs: std::collections::HashSet<TabId>,
+    pub pages_before_reopen: std::collections::HashMap<TabId, Vec<EngineTabId>>,
     pub cards: Vec<SidePanelCard>,
     pub synced_for: Option<TabId>,
     pub sync_queued: bool,
+    pub opened: u64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PopupEntry {
     pub extension_id: String,
+    pub anchor: Option<Rect>,
     pub name: String,
     pub engine_tab: EngineTabId,
     pub opened_on: TabId,
     pub size: (f32, f32),
+    pub content_scale: Option<f32>,
     pub sized: bool,
 }
 
@@ -218,20 +231,24 @@ fn image_of(url: &str) -> Option<Arc<gpui::Image>> {
 }
 
 pub fn parse_list(reply: &Value, private: bool) -> Vec<ExtensionItem> {
-    let rows = reply
-        .get("extensions")
-        .or(Some(reply))
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    rows.iter()
+    parse_rows(reply, private, |row| {
+        image_of(&text(row, "actionIcon")).or_else(|| image_of(&text(row, "icon")))
+    })
+}
+
+fn parse_rows(
+    reply: &Value,
+    private: bool,
+    icon: impl Fn(&Value) -> Option<Arc<gpui::Image>>,
+) -> Vec<ExtensionItem> {
+    icons::rows(reply)
+        .iter()
         .filter_map(|row| {
             let id = text(row, "id");
             if id.is_empty() || (private && !flag(row, "incognito")) {
                 return None;
             }
-            let action_icon = text(row, "actionIcon");
-            let icon = image_of(&action_icon).or_else(|| image_of(&text(row, "icon")));
+            let icon = icon(row);
             Some(ExtensionItem {
                 name: Some(text(row, "name"))
                     .filter(|name| !name.is_empty())
@@ -263,9 +280,10 @@ pub fn parse_list(reply: &Value, private: bool) -> Vec<ExtensionItem> {
         .collect()
 }
 
-pub fn with_action_states(
+fn merge_actions(
     items: &[ExtensionItem],
     states: &ExtensionActionStates,
+    icon: impl Fn(&str, &str) -> Option<Arc<gpui::Image>>,
 ) -> Vec<ExtensionItem> {
     items
         .iter()
@@ -275,11 +293,11 @@ pub fn with_action_states(
                 if !state.title.is_empty() {
                     item.action_title = state.title.clone();
                 }
-                item.badge = state.badge_text.chars().take(4).collect();
+                item.badge = ardia_state::extension_rules::badge_text(&state.badge_text);
                 item.badge_color = state.badge_color.clone();
                 item.badge_text_color = state.badge_text_color.clone();
                 item.action_enabled = state.enabled;
-                if let Some(icon) = state.icon.as_deref().and_then(image_of) {
+                if let Some(icon) = state.icon.as_deref().and_then(|uri| icon(&item.id, uri)) {
                     item.icon = Some(icon);
                 }
             }
@@ -410,7 +428,7 @@ impl crate::coordinator::Bridge {
 }
 
 impl AppCoordinator {
-    fn extension_profile(&self, window: &WindowId) -> Option<(ProfileId, bool)> {
+    pub(crate) fn extension_profile(&self, window: &WindowId) -> Option<(ProfileId, bool)> {
         let state = self.store.snapshot();
         let profile = state.window(window.as_str())?.profile_id.clone();
         if profile.is_incognito() {
@@ -423,7 +441,7 @@ impl AppCoordinator {
     fn shown_tab(&self, window: &WindowId) -> Option<TabId> {
         self.store
             .snapshot()
-            .active_tab(window.as_str())
+            .shown_page(window.as_str())
             .map(|tab| tab.id.clone())
     }
 
@@ -446,32 +464,6 @@ impl AppCoordinator {
                 }
             }
         }
-    }
-
-    #[cfg(target_os = "macos")]
-    pub(crate) fn menu_extensions(
-        &self,
-        state: &ardia_state::BrowserState,
-    ) -> Vec<ardia_engine::macos::menu::MenuEntry> {
-        let Some(window) = crate::menu_bridge::focused_window(state) else {
-            return Vec::new();
-        };
-        let Some((profile, private)) = self.extension_profile(&window) else {
-            return Vec::new();
-        };
-        let bridge = self.bridge.lock();
-        bridge
-            .extension_lists
-            .get(&profile)
-            .into_iter()
-            .flat_map(|items| items.iter())
-            .filter(|(item, incognito)| item.enabled && item.has_action && (!private || *incognito))
-            .map(|(item, _)| ardia_engine::macos::menu::MenuEntry {
-                id: item.id.clone(),
-                title: item.name.clone(),
-                current: false,
-            })
-            .collect()
     }
 
     fn schedule_snapshot(&self, window: &WindowId) {
@@ -545,35 +537,8 @@ impl AppCoordinator {
         ExtensionList {
             profile: Some(profile),
             loaded: true,
-            items: Arc::new(with_action_states(&visible, &states)),
+            items: Arc::new(states.merge(&visible)),
         }
-    }
-
-    fn tab_action_states(&self, tab: &TabId, items: &[ExtensionItem]) -> ExtensionActionStates {
-        if let Some(known) = self.bridge.lock().runtime(tab).action_states.as_ref() {
-            return known.clone();
-        }
-        let ids: Vec<String> = items
-            .iter()
-            .filter(|item| item.enabled && item.has_action)
-            .map(|item| item.id.clone())
-            .collect();
-        let (Some(engine_tab), Some(engine)) = (self.engine_tab(tab), self.engine()) else {
-            return ExtensionActionStates::new();
-        };
-        if ids.is_empty() {
-            return ExtensionActionStates::new();
-        }
-        ardia_telemetry::counts::count("extension_action_state_requests");
-        let states = engine
-            .extension_action_states(engine_tab, &ids)
-            .unwrap_or_else(|problem| {
-                ardia_telemetry::counts::count("extension_action_state_failures");
-                log::debug!("{tab} has no extension action states: {problem}");
-                ExtensionActionStates::new()
-            });
-        self.bridge.lock().runtime_mut(tab).action_states = Some(states.clone());
-        states
     }
 
     pub(crate) fn fetch_extensions(&self, profile: &ProfileId) {
@@ -604,29 +569,24 @@ impl AppCoordinator {
                 }
             });
         }
-        let first_load = !profile.is_incognito()
-            && EXTENSIONS_LOAD_REPORTED
-                .lock()
-                .insert(profile.as_str().to_owned());
-        let health = first_load.then(|| services.extensions().load_health());
-        let default_profile =
-            self.store().snapshot().settings.default_profile_id == profile.as_str();
-        let consent = crate::counted::token();
         let expected_folder =
             crate::reconcile::canonical_profile_folder(&self.store().snapshot(), profile);
         let expected_gen = self.bridge.lock().profile_generation(profile);
         let reply = services.extensions().list_summary();
-        let me = self.weak();
-        let profile = profile.clone();
-        let data_dir = self.config.data_dir.clone();
-        let profile_dir = dir.clone();
-        self.spawn(async move {
-            if let Some(health) = health
-                && let Ok(health) = health.await
-            {
-                let valid = ardia_telemetry::consent::still_valid(consent.as_ref());
+        if !profile.is_incognito()
+            && EXTENSIONS_LOAD_REPORTED
+                .lock()
+                .insert(profile.as_str().to_owned())
+        {
+            let default_profile =
+                self.store().snapshot().settings.default_profile_id == profile.as_str();
+            let data_dir = self.config.data_dir.clone();
+            let profile = profile.clone();
+            self.report_in_background(services.extensions().load_health(), move |health| {
+                let consent = crate::counted::token();
                 let change = data_dir.as_deref().map(|dir| {
                     with_load_health(dir, |book| {
+                        let valid = ardia_telemetry::consent::still_valid(consent.as_ref());
                         book.exchange(profile.as_str(), &health, consent.as_ref(), valid)
                     })
                 });
@@ -636,8 +596,18 @@ impl AppCoordinator {
                     change.unwrap_or_default(),
                     consent.as_ref(),
                 );
-            }
+            });
+        }
+        let me = self.weak();
+        let profile = profile.clone();
+        let profile_dir = dir;
+        let executor = self.background_executor.get().cloned();
+        self.spawn(async move {
             let listed = reply.await;
+            let parsed = match &listed {
+                Ok(value) => icons::parse(executor.as_ref(), value).await,
+                Err(_) => Vec::new(),
+            };
             let Some(me) = me.upgrade() else {
                 return;
             };
@@ -655,13 +625,10 @@ impl AppCoordinator {
             }
             let items = match &listed {
                 Ok(value) => {
-                    let all = parse_list(value, false);
-                    note_extensions_installed(&profile, &all);
-                    let private: Vec<String> = parse_list(value, true)
+                    note_extensions_installed(&profile, &parsed);
+                    let private = icons::ids_with_flag(value, "incognito");
+                    parsed
                         .into_iter()
-                        .map(|item| item.id)
-                        .collect();
-                    all.into_iter()
                         .map(|item| {
                             let incognito = private.contains(&item.id);
                             (item, incognito)
@@ -690,8 +657,9 @@ impl AppCoordinator {
             me.read_new_tab_list(&profile, listed.ok(), profile_dir, request);
             me.password_app_lists_changed();
             me.refresh_snapshots();
-            #[cfg(target_os = "macos")]
-            me.wake();
+            if Self::PRELOAD_MENU_EXTENSIONS {
+                me.wake();
+            }
         });
     }
 
@@ -828,11 +796,7 @@ impl AppCoordinator {
                     return;
                 };
                 if let Ok(value) = result {
-                    let enabled = parse_list(&value, false)
-                        .into_iter()
-                        .filter(|item| item.enabled)
-                        .map(|item| item.id)
-                        .collect();
+                    let enabled = icons::ids_with_flag(&value, "enabled");
                     me.post(move |me| {
                         me.finish_extension_install_notices(&folder, &lookup, Some(enabled));
                     });
@@ -985,42 +949,13 @@ impl AppCoordinator {
         });
     }
 
-    pub(crate) fn run_extension_action(&self, tab: &TabId, extension_id: &str) {
-        let Some(window) = self.window_of(tab) else {
-            return;
-        };
-        let same = self
-            .bridge
-            .lock()
-            .popups
-            .get(&window)
-            .is_some_and(|popup| popup.extension_id == extension_id);
-        self.close_popup(&window);
-        if same {
-            return;
-        }
-        let Some(engine_tab) =
-            self.extension_action_tab(tab, || PendingExtension::Action(extension_id.to_owned()))
-        else {
-            return;
-        };
-        let Some(engine) = self.engine() else {
-            return;
-        };
-        match engine.execute_extension_action(engine_tab, extension_id) {
-            Ok(result) if result == "popup" => {
-                self.open_extension_popup(&window, tab, extension_id)
-            }
-            Ok(result) if result == "sidePanel" => {
-                self.flip_side_panel_on(&window, Some(tab.clone()), extension_id)
-            }
-            Ok(result) if result == "none" => {}
-            Ok(result) => log::debug!("{extension_id} answered its click with {result}"),
-            Err(problem) => log::warn!("{tab} couldn't run {extension_id}: {problem}"),
-        }
-    }
-
-    pub(crate) fn open_extension_popup(&self, window: &WindowId, tab: &TabId, extension_id: &str) {
+    pub(crate) fn open_extension_popup(
+        &self,
+        window: &WindowId,
+        tab: &TabId,
+        extension_id: &str,
+        anchor: Option<Rect>,
+    ) {
         let (Some(engine_tab), Some(engine), Some(engine_window), Some(profile)) = (
             self.engine_tab(tab),
             self.engine(),
@@ -1045,8 +980,12 @@ impl AppCoordinator {
             log::debug!("{extension_id} has no popup on {tab}");
             return;
         };
+        if self.shown_tab(window).as_ref() != Some(tab) {
+            return;
+        }
         let opened = match engine.open_extension_view(
             engine_window,
+            engine_tab,
             &url,
             profile,
             ExtensionViewKind::Popup,
@@ -1069,6 +1008,25 @@ impl AppCoordinator {
                     .map(|(item, _)| item.name.clone())
             })
             .unwrap_or_else(|| extension_id.to_owned());
+        if let Some(chrome) = self
+            .store
+            .snapshot()
+            .window(window.as_str())
+            .map(|w| w.chrome.clone())
+        {
+            if chrome.command_bar.open {
+                self.dispatch_quietly(ardia_state::Action::SetCommandBar {
+                    window: window.clone(),
+                    state: ardia_state::windows::CommandBarState::default(),
+                });
+            }
+            if chrome.popover.is_some() {
+                self.dispatch_quietly(ardia_state::Action::SetPopover {
+                    window: window.clone(),
+                    popover: None,
+                });
+            }
+        }
         {
             let mut bridge = self.bridge.lock();
             bridge.popup_tabs.insert(opened, window.clone());
@@ -1076,18 +1034,21 @@ impl AppCoordinator {
                 window.clone(),
                 PopupEntry {
                     extension_id: extension_id.to_owned(),
+                    anchor,
                     name,
                     engine_tab: opened,
                     opened_on: tab.clone(),
                     size: POPUP_SIZE,
+                    content_scale: None,
                     sized: false,
                 },
             );
+            bridge.mirror_escape_facts(window);
         }
         if self.hands_out_page_views()
-            && let (Some(side), Ok(view)) = (self.side(), engine.native_view_handle(opened))
+            && let Ok(view) = engine.native_view_handle(opened)
         {
-            side.borrow_mut().views.insert(opened, view);
+            self.keep_page_view(opened, view);
         }
         self.signal.emit(HostTopics::EXTENSIONS);
     }
@@ -1098,23 +1059,25 @@ impl AppCoordinator {
             self.defer_popup_close(window, entry.engine_tab);
             return None;
         }
-        let view = self.side().and_then(|side| {
-            side.borrow()
-                .views
-                .get(&entry.engine_tab)
-                .map(ardia_engine::NativeView::handle)
-        });
+        let view = self.held_page_view(entry.engine_tab);
         Some(ExtensionPopupView {
             extension_id: entry.extension_id,
+            anchor: entry.anchor,
             name: entry.name,
             view,
             size: entry.size,
+            content_scale: entry.content_scale,
             sized: entry.sized,
         })
     }
 
     pub(crate) fn close_popup(&self, window: &WindowId) {
-        let Some(entry) = self.bridge.lock().popups.remove(window) else {
+        let Some(entry) = ({
+            let mut bridge = self.bridge.lock();
+            let entry = bridge.popups.remove(window);
+            bridge.mirror_escape_facts(window);
+            entry
+        }) else {
             return;
         };
         self.bridge.lock().popup_tabs.remove(&entry.engine_tab);
@@ -1265,7 +1228,7 @@ impl AppCoordinator {
             .get(window)
             .is_some_and(|panel| panel.extension_id == extension_id && !panel.hidden);
         let shown_page = self
-            .panel_page(window)
+            .shown_tab(window)
             .filter(|shown| page.as_ref() != Some(shown));
         if showing {
             self.close_side_panel_on(window, page);
@@ -1273,12 +1236,10 @@ impl AppCoordinator {
                 self.close_side_panel_on(window, shown_page);
             }
         } else {
-            self.open_side_panel(window, page, extension_id);
-            if let Some(shown) = shown_page
-                && let Some(entry) = self.bridge.lock().side_panels.get_mut(window)
-            {
-                entry.closed_tabs.remove(&shown);
+            if let Some(shown) = &shown_page {
+                self.renew_side_panel_if_closed(window, shown);
             }
+            self.open_side_panel(window, page, extension_id);
         }
     }
 
@@ -1294,7 +1255,7 @@ impl AppCoordinator {
             return;
         }
         if flag(panel, "open") {
-            self.open_side_panel(&window, self.panel_page(&window), &extension_id);
+            self.open_side_panel(&window, self.shown_tab(&window), &extension_id);
         } else if self
             .bridge
             .lock()
@@ -1304,14 +1265,6 @@ impl AppCoordinator {
         {
             self.shut_side_panel(&window);
         }
-    }
-
-    fn panel_page(&self, window: &WindowId) -> Option<TabId> {
-        let state = self.store.snapshot();
-        state
-            .shown_peek(window.as_str())
-            .map(|peek| peek.tab_id.clone())
-            .or_else(|| state.active_tab(window.as_str()).map(|tab| tab.id.clone()))
     }
 
     fn open_side_panel(&self, window: &WindowId, page: Option<TabId>, extension_id: &str) {
@@ -1332,16 +1285,26 @@ impl AppCoordinator {
                 },
             );
         }
-        if let Some(tab) = &page
-            && let Some(entry) = self.bridge.lock().side_panels.get_mut(window)
-        {
-            entry.closed_tabs.remove(tab);
+        if let Some(tab) = &page {
+            self.renew_side_panel_if_closed(window, tab);
+        }
+        if let Some(entry) = self.bridge.lock().side_panels.get_mut(window) {
+            entry.opened = SIDE_PANEL_OPENS.fetch_add(1, Ordering::Relaxed) + 1;
         }
         self.sync_side_panel_on(window, page);
     }
 
+    fn renew_side_panel_if_closed(&self, window: &WindowId, tab: &TabId) {
+        if let Some(entry) = self.bridge.lock().side_panels.get_mut(window)
+            && entry.closed_tabs.contains(tab)
+        {
+            let pages = entry.cards.iter().map(|card| card.engine_tab).collect();
+            entry.pages_before_reopen.insert(tab.clone(), pages);
+        }
+    }
+
     pub(crate) fn close_side_panel_on_tab(&self, window: &WindowId) {
-        self.close_side_panel_on(window, self.panel_page(window));
+        self.close_side_panel_on(window, self.shown_tab(window));
     }
 
     fn close_side_panel_on(&self, window: &WindowId, tab: Option<TabId>) {
@@ -1357,6 +1320,7 @@ impl AppCoordinator {
                 return;
             };
             entry.shown_tabs.remove(&tab);
+            entry.pages_before_reopen.remove(&tab);
             entry.closed_tabs.insert(tab);
             entry.shown_tabs.iter().any(|id| {
                 state
@@ -1384,17 +1348,19 @@ impl AppCoordinator {
     }
 
     fn sync_side_panel(&self, window: &WindowId) {
-        self.sync_side_panel_on(window, self.panel_page(window));
+        self.sync_side_panel_on(window, self.shown_tab(window));
     }
 
     fn sync_side_panel_on(&self, window: &WindowId, page: Option<TabId>) {
-        let Some((extension_id, closed)) = ({
+        let Some((extension_id, closed, pages_before_reopen)) = ({
             let mut bridge = self.bridge.lock();
             bridge.side_panels.get_mut(window).map(|entry| {
                 entry.synced_for = page.clone();
                 (
                     entry.extension_id.clone(),
                     page.as_ref().is_some_and(|t| entry.closed_tabs.contains(t)),
+                    page.as_ref()
+                        .and_then(|t| entry.pages_before_reopen.remove(t)),
                 )
             })
         }) else {
@@ -1402,7 +1368,9 @@ impl AppCoordinator {
         };
         if closed {
             self.hide_side_panel(window);
-            return;
+            if pages_before_reopen.is_none() {
+                return;
+            }
         }
         let Some(tab) = page else {
             return;
@@ -1445,8 +1413,15 @@ impl AppCoordinator {
             .side_panels
             .get(window)
             .and_then(|entry| {
-                let card = entry.cards.iter().find(|card| card.url == url)?;
-                let switched_back = entry.tab.as_ref() != Some(&tab) && card.owners.contains(&tab);
+                let card = entry.cards.iter().find(|card| {
+                    card.url == url
+                        && pages_before_reopen
+                            .as_ref()
+                            .is_none_or(|pages| !pages.contains(&card.engine_tab))
+                })?;
+                let switched_back = pages_before_reopen.is_none()
+                    && entry.tab.as_ref() != Some(&tab)
+                    && card.owners.contains(&tab);
                 Some((Some(card.engine_tab), switched_back))
             })
             .unwrap_or((None, false));
@@ -1457,16 +1432,16 @@ impl AppCoordinator {
             Some(opened) => opened,
             None => match engine.open_extension_view(
                 engine_window,
+                engine_tab,
                 &url,
                 profile,
                 ExtensionViewKind::SidePanel,
             ) {
                 Ok(Some(opened)) => {
                     if self.hands_out_page_views()
-                        && let (Some(side), Ok(view)) =
-                            (self.side(), engine.native_view_handle(opened))
+                        && let Ok(view) = engine.native_view_handle(opened)
                     {
-                        side.borrow_mut().views.insert(opened, view);
+                        self.keep_page_view(opened, view);
                     }
                     self.bridge.lock().popup_tabs.insert(opened, window.clone());
                     opened
@@ -1485,12 +1460,18 @@ impl AppCoordinator {
                 return;
             };
             entry.shown_tabs.insert(tab.clone());
-            if !entry.cards.iter().any(|card| card.engine_tab == opened) {
-                entry.cards.push(SidePanelCard {
+            entry.closed_tabs.remove(&tab);
+            let mut dropped = Vec::new();
+            match entry.cards.iter_mut().find(|card| card.url == url) {
+                Some(card) if card.engine_tab != opened => {
+                    dropped.push(std::mem::replace(&mut card.engine_tab, opened));
+                }
+                Some(_) => {}
+                None => entry.cards.push(SidePanelCard {
                     url,
                     engine_tab: opened,
                     owners: Default::default(),
-                });
+                }),
             }
             for card in &mut entry.cards {
                 card.owners.remove(&tab);
@@ -1504,7 +1485,6 @@ impl AppCoordinator {
                     .is_some_and(|t| &t.window_id == window)
             };
             let closed = entry.closed_tabs.clone();
-            let mut dropped = Vec::new();
             entry.cards.retain(|card| {
                 let kept = card.engine_tab == opened
                     || card
@@ -1561,7 +1541,7 @@ impl AppCoordinator {
         &self,
         window: &WindowId,
     ) -> Option<ardia_ui::host_data::SidePanelView> {
-        let page = self.panel_page(window);
+        let page = self.shown_tab(window);
         let stale = self
             .bridge
             .lock()
@@ -1610,19 +1590,15 @@ impl AppCoordinator {
             })
             .filter(|title| !title.is_empty())
             .unwrap_or_else(|| "Extension".to_owned());
-        let view = entry.engine_tab.and_then(|engine_tab| {
-            self.side().and_then(|side| {
-                side.borrow()
-                    .views
-                    .get(&engine_tab)
-                    .map(ardia_engine::NativeView::handle)
-            })
-        });
+        let view = entry
+            .engine_tab
+            .and_then(|engine_tab| self.held_page_view(engine_tab));
         Some(ardia_ui::host_data::SidePanelView {
             extension_id: entry.extension_id,
             title,
             icon: item.and_then(|item| item.icon.clone()),
             view,
+            opened: entry.opened,
         })
     }
 
@@ -1630,27 +1606,77 @@ impl AppCoordinator {
         &self,
         window: &WindowId,
     ) -> Option<ardia_ui::host_data::ExtensionInstallView> {
-        let focused = self.store.snapshot().focus_order.first().cloned();
-        self.held_prompts()
-            .into_iter()
-            .find_map(|event| match event {
-                ardia_engine::EngineEvent::ExtensionInstallPrompt { tab, prompt, .. } => {
-                    let owner = match tab {
-                        Some(tab) => self.state_tab(tab).and_then(|tab| self.window_of(&tab)),
-                        None => focused.clone(),
-                    };
-                    (owner.as_ref() == Some(window)).then(|| {
-                        ardia_ui::host_data::ExtensionInstallView {
-                            request_id: prompt.request_id.clone(),
-                            name: prompt.name.clone(),
-                            kind: prompt.kind.clone(),
-                            icon: image_of(&prompt.icon),
-                            permissions: prompt.permissions.clone(),
-                        }
-                    })
-                }
-                _ => None,
-            })
+        let state = self.store.snapshot();
+        let prompt = {
+            let bridge = self.bridge.lock();
+            bridge.prompts.held().find_map(|event| {
+                let ardia_engine::EngineEvent::ExtensionInstallPrompt { tab, prompt, .. } = event
+                else {
+                    return None;
+                };
+                let owner = match tab {
+                    Some(tab) => bridge
+                        .tabs
+                        .by_right(tab)
+                        .and_then(|id| state.tab(id.as_str()))
+                        .map(|tab| &tab.window_id),
+                    None => state.focus_order.first(),
+                };
+                (owner == Some(window)).then(|| prompt.clone())
+            })?
+        };
+        let icon = self.install_icon(&prompt.request_id, &prompt.icon);
+        Some(ardia_ui::host_data::ExtensionInstallView {
+            request_id: prompt.request_id,
+            name: prompt.name,
+            kind: prompt.kind,
+            icon,
+            permissions: prompt.permissions,
+        })
+    }
+
+    pub(crate) fn install_icon(&self, request_id: &str, uri: &str) -> Option<Arc<gpui::Image>> {
+        if !uri.starts_with("data:") {
+            return None;
+        }
+        match prepared_data_uri(uri) {
+            PreparedImage::Ready(image) => return Some(image),
+            PreparedImage::Unreadable => return None,
+            PreparedImage::Pending => {}
+        }
+        if !self
+            .bridge
+            .lock()
+            .install_icons
+            .insert(request_id.to_owned())
+        {
+            return None;
+        }
+        let owned = uri.to_owned();
+        let prepared = crate::counted::prepare_in_background(
+            self.background_executor.get(),
+            "extension-install-icon",
+            move || encoded_data_uri(&owned).is_some(),
+        );
+        let me = self.weak();
+        let request = request_id.to_owned();
+        self.spawn(async move {
+            let _ = prepared.await;
+            let Some(me) = me.upgrade() else {
+                return;
+            };
+            let held = {
+                let mut bridge = me.bridge.lock();
+                bridge.install_icons.remove(&request);
+                bridge
+                    .prompts
+                    .holds(&ardia_engine::PromptKey::ExtensionInstall(request))
+            };
+            if held {
+                me.signal.emit(HostTopics::EXTENSIONS);
+            }
+        });
+        None
     }
 
     pub(crate) fn drop_tab_held_prompts(&self, tab: EngineTabId) {
@@ -1769,10 +1795,29 @@ impl AppCoordinator {
             ardia_telemetry::counts::count("dropped_crx_refused");
             return;
         }
-        for path in ardia_ui::host_data::crx_paths(paths) {
-            ardia_telemetry::counts::count("dropped_crx_from_pages");
-            self.stage_crx_install(&profile, Some(tab), &path);
+        let paths = ardia_ui::host_data::looks_like_crx_paths(paths);
+        if paths.is_empty() {
+            return;
         }
+        let me = self.weak();
+        let carried = crate::counted::carried();
+        let _ = std::thread::Builder::new()
+            .name("ardia-crx-drop-check".into())
+            .spawn(move || {
+                let _counting = carried.enter();
+                let verified = ardia_ui::host_data::crx_paths(&paths);
+                if verified.is_empty() {
+                    return;
+                }
+                if let Some(me) = me.upgrade() {
+                    me.post(move |app| {
+                        for path in verified {
+                            ardia_telemetry::counts::count("dropped_crx_from_pages");
+                            app.stage_crx_install(&profile, Some(tab), &path);
+                        }
+                    });
+                }
+            });
     }
 
     fn install_staged_crx(
@@ -1862,6 +1907,7 @@ impl AppCoordinator {
                 Some(entry) if entry.engine_tab == tab => bridge.popups.remove(&window).is_some(),
                 _ => false,
             };
+            bridge.mirror_escape_facts(&window);
             let panel = match bridge.side_panels.get_mut(&window) {
                 Some(entry) if entry.cards.iter().any(|card| card.engine_tab == tab) => {
                     entry.cards.retain(|card| card.engine_tab != tab);
@@ -1887,7 +1933,13 @@ impl AppCoordinator {
         }
     }
 
-    pub(crate) fn popup_resized(&self, tab: EngineTabId, width: f64, height: f64) {
+    pub(crate) fn popup_resized(
+        &self,
+        tab: EngineTabId,
+        width: f64,
+        height: f64,
+        content_scale: Option<f64>,
+    ) {
         let changed = {
             let mut bridge = self.bridge.lock();
             let Some(window) = bridge.popup_tabs.get(&tab).cloned() else {
@@ -1896,6 +1948,7 @@ impl AppCoordinator {
             match bridge.popups.get_mut(&window) {
                 Some(entry) if width.is_finite() && height.is_finite() => {
                     entry.size = (width as f32, height as f32);
+                    entry.content_scale = content_scale.map(|scale| scale as f32);
                     entry.sized = true;
                     true
                 }
@@ -2069,7 +2122,6 @@ impl LoadHealthBook {
         let Some(consent) = consent.filter(|_| valid) else {
             return;
         };
-        let path = self.path.clone();
         let saved = self.saved();
         if saved.consent.as_deref() != Some(consent.epoch()) {
             saved.consent = Some(consent.epoch().to_owned());
@@ -2087,9 +2139,35 @@ impl LoadHealthBook {
             })
             .collect();
         let doc = json!({"consent": consent.epoch(), "profiles": profiles, "version": LOAD_HEALTH_VERSION});
-        if let Err(problem) = std::fs::write(&path, doc.to_string()) {
+        let result = self.save(&doc, consent);
+        if !matches!(result, Ok(true)) {
+            self.saved = None;
+        }
+        if let Err(problem) = result {
             log::debug!("the extensions load health baseline wasn't saved: {problem}");
         }
+    }
+
+    fn save(&self, doc: &Value, consent: &ardia_telemetry::Consent) -> std::io::Result<bool> {
+        use std::io::Write as _;
+
+        let staged = self
+            .path
+            .with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+        let mut file = std::fs::File::create_new(&staged)?;
+        let written = file.write_all(doc.to_string().as_bytes());
+        drop(file);
+        let result = written.and_then(|()| {
+            let mut committed = Ok(false);
+            ardia_telemetry::consent::counted(Some(consent), || {
+                committed = std::fs::rename(&staged, &self.path).map(|()| true);
+            });
+            committed
+        });
+        if !matches!(result, Ok(true)) {
+            let _ = std::fs::remove_file(staged);
+        }
+        result
     }
 
     pub fn exchange(
@@ -2171,6 +2249,96 @@ fn note_extensions_installed(profile: &ProfileId, listed: &[ExtensionItem]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extension_listing_finishes_while_profile_health_is_pending() {
+        let _scope = ardia_telemetry::scope::isolated();
+        let world = crate::tab_lifecycle::tests::World::new(0);
+        let profile = ProfileId::new("held-extension-health");
+        world
+            .app
+            .store()
+            .dispatch(ardia_state::Action::CreateProfileAs {
+                id: profile.clone(),
+                name: "Work".into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap();
+        world
+            .engine
+            .set_service_handler("ac_extensions_load_health", |_, _| {
+                Ok(json!({"enabled": 1, "dropped": 0}))
+            });
+        world
+            .engine
+            .set_service_handler("ac_extensions_list", |_, _| {
+                Ok(json!({"extensions": [{"id": "a".repeat(32), "name": "Sample"}]}))
+            });
+        let gate = world.engine.gate();
+        gate.hold_services(&["ac_extensions_load_health"]);
+        assert!(world.app.resolve_profile(&profile).is_some());
+        world.app.fetch_extensions(&profile);
+        world.app.poll_parked();
+        assert_eq!(gate.held().len(), 1);
+        assert_eq!(
+            world.app.bridge.lock().extension_lists[&profile][0].0.name,
+            "Sample"
+        );
+        assert_eq!(gate.release_all(), 1);
+        world.app.poll_parked();
+    }
+
+    #[test]
+    fn a_reopened_side_panel_page_is_shared_with_a_peek_and_kept_for_its_other_tabs() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let world = crate::tab_lifecycle::tests::World::new(3);
+        let app = &world.app;
+        let window = app.store().snapshot().window_order[0].clone();
+        let [base, peek, other] = &world.hidden[..] else {
+            panic!("three hidden tabs");
+        };
+        let shown = || {
+            app.bridge.lock().side_panels[&window]
+                .engine_tab
+                .expect("a panel page")
+        };
+        app.open_side_panel(&window, Some(world.front.clone()), "alpha");
+        for tab in [base, peek] {
+            app.sync_side_panel_on(&window, Some(tab.clone()));
+        }
+        world.pump();
+        let old = shown();
+        for tab in [base, peek] {
+            app.close_side_panel_on(&window, Some(tab.clone()));
+        }
+
+        app.renew_side_panel_if_closed(&window, peek);
+        app.open_side_panel(&window, Some(base.clone()), "alpha");
+        let renewed = shown();
+        assert_ne!(renewed, old, "reopening loads a new page");
+        app.sync_side_panel_on(&window, Some(peek.clone()));
+        assert_eq!(shown(), renewed, "the peek shares the new page");
+
+        app.bridge
+            .lock()
+            .side_panels
+            .get_mut(&window)
+            .expect("the panel")
+            .cards[0]
+            .url = "chrome-extension://alpha/first.html".into();
+        app.dispatch_quietly(ardia_state::Action::CloseTabs {
+            tabs: vec![base.clone(), peek.clone()],
+            last_closes_window: false,
+        });
+        world.pump();
+        app.sync_side_panel_on(&window, Some(other.clone()));
+        assert_ne!(shown(), renewed, "the other tab has its own page");
+        assert!(
+            world.engine.live_tabs().contains(&renewed),
+            "the front tab still owns the reopened page"
+        );
+    }
 
     fn queued_extension_confirmation(enabled: Option<bool>, retry_succeeds: Option<bool>) {
         use ardia_state::actions::Action;
@@ -2535,38 +2703,6 @@ mod tests {
         assert!(toast.expires_at.is_some());
     }
 
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn the_menu_does_not_queue_work_for_an_unloaded_extension_list() {
-        use ardia_state::ids::IdGen;
-        use ardia_state::persistence::session::{LoadOptions, SessionData};
-
-        let state = ardia_state::BrowserState::from_session(
-            SessionData::fresh(LoadOptions::default()),
-            1_795_000_000_000,
-        );
-        let store = Arc::new(ardia_state::BrowserStore::in_memory(
-            state,
-            IdGen::with_launch("menu-extension-list"),
-        ));
-        let engine = Arc::new(ardia_engine::MockBrowserEngine::started());
-        let coordinator = AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
-        coordinator.set_waker(|| {});
-        coordinator.start();
-        for _ in 0..12 {
-            coordinator.poll_parked();
-            if coordinator.pump().rounds == 0 && coordinator.poll_parked() == 0 {
-                break;
-            }
-        }
-        let state = coordinator.store.snapshot();
-        assert!(crate::menu_bridge::focused_window(&state).is_some());
-        coordinator.bridge.lock().extension_lists.clear();
-
-        assert!(coordinator.menu_extensions(&state).is_empty());
-        assert!(coordinator.bridge.lock().snapshots_pending.is_empty());
-    }
-
     #[test]
     fn a_late_extension_reply_leaves_the_reopened_profiles_request_pending() {
         let mut bridge = crate::coordinator::Bridge::default();
@@ -2620,7 +2756,8 @@ mod tests {
     #[test]
     fn a_launch_reports_drops_since_the_last_one_in_its_consent_period_and_what_was_on_then() {
         let dir = tempfile::tempdir().expect("dir");
-        let period = ardia_telemetry::Consent::from_epoch("load-health-a");
+        let _started = crate::telemetry::test_client::start_isolated(true);
+        let period = ardia_telemetry::consent_now();
         let first = json!({"dropped": 3, "enabled": 0});
         let mut book = LoadHealthBook::at(dir.path());
         assert_eq!(
@@ -2670,20 +2807,39 @@ mod tests {
         )
         .expect("json");
         assert_eq!(saved["version"], 2);
-        assert_eq!(saved["consent"], "load-health-a");
+        assert_eq!(saved["consent"], period.as_ref().unwrap().epoch());
         assert_eq!(saved["profiles"][""], json!({"dropped": 7, "enabled": 0}));
     }
 
     #[test]
     fn the_baseline_never_crosses_a_consent_period() {
         let dir = tempfile::tempdir().expect("dir");
-        let shared = ardia_telemetry::Consent::from_epoch("load-health-b");
-        let later = ardia_telemetry::Consent::from_epoch("load-health-c");
-        LoadHealthBook::at(dir.path()).exchange(
+        let started = crate::telemetry::test_client::start_isolated(true);
+        let shared = ardia_telemetry::consent_now();
+        let mut book = LoadHealthBook::at(dir.path());
+        book.exchange(
             "",
             &json!({"dropped": 2, "enabled": 5}),
             shared.as_ref(),
             true,
+        );
+        let saved = std::fs::read(&book.path).unwrap();
+        let valid = ardia_telemetry::consent::still_valid(shared.as_ref());
+        assert!(valid);
+        started
+            .client
+            .set_sharing(false, ardia_telemetry::SharingSource::Settings, None);
+        book.exchange(
+            "",
+            &json!({"dropped": 9, "enabled": 0}),
+            shared.as_ref(),
+            valid,
+        );
+        assert_eq!(std::fs::read(&book.path).unwrap(), saved);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        assert_eq!(
+            book.last_load("", shared.as_ref(), true).unwrap().enabled,
+            5
         );
         assert_eq!(
             LoadHealthBook::at(dir.path()).exchange(
@@ -2707,6 +2863,11 @@ mod tests {
             None,
             "a load whose period ended before it answered reads no baseline"
         );
+        started
+            .client
+            .set_sharing(true, ardia_telemetry::SharingSource::Settings, None);
+        let later = ardia_telemetry::consent_now();
+        assert_ne!(later, shared);
         assert_eq!(
             LoadHealthBook::at(dir.path()).exchange(
                 "",
@@ -2778,13 +2939,13 @@ mod tests {
             "a".into(),
             ardia_engine::ExtensionActionState {
                 title: "Alpha on this page".into(),
-                badge_text: "12345".into(),
+                badge_text: "123.8k".into(),
                 popup: Some(json!("chrome-extension://a/popup.html")),
                 ..Default::default()
             },
         );
-        let merged = with_action_states(&items, &states);
-        assert_eq!(merged[0].badge, "1234");
+        let merged = merge_actions(&items, &states, |_, _| None);
+        assert_eq!(merged[0].badge, "124k");
         assert_eq!(merged[0].tooltip(), "Alpha on this page");
         assert_eq!(
             popup_url(&states, "a").as_deref(),
@@ -2840,5 +3001,67 @@ mod tests {
             .unwrap_or(0);
         assert_eq!(trailing, 1);
         drop(started);
+    }
+
+    fn hold_install_prompt(app: &AppCoordinator, request_id: &str, icon: &str) {
+        app.bridge
+            .lock()
+            .prompts
+            .hold(ardia_engine::EngineEvent::ExtensionInstallPrompt {
+                profile: None,
+                tab: None,
+                prompt: ardia_engine::ExtensionInstallPrompt {
+                    request_id: request_id.into(),
+                    icon: icon.into(),
+                    ..Default::default()
+                },
+            });
+    }
+
+    fn drive_until(app: &AppCoordinator, mut done: impl FnMut() -> bool) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !done() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the icon worker stalled"
+            );
+            app.poll_parked();
+            std::thread::yield_now();
+        }
+        app.poll_parked();
+    }
+
+    #[test]
+    fn an_install_prompt_icon_is_prepared_on_a_worker_and_only_announced_while_held() {
+        let world = crate::tab_lifecycle::tests::World::new(0);
+        let app = &world.app;
+        let (announce, announced) = std::sync::mpsc::channel();
+        let _listening = app.signal.subscribe(HostTopics::EXTENSIONS, move |_| {
+            let _ = announce.send(());
+        });
+        let fresh = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'><rect width='8' height='8' fill='%23a1b2c3'/></svg>";
+        hold_install_prompt(app, "fresh", fresh);
+        assert!(app.install_icon("fresh", fresh).is_none());
+        drive_until(app, || announced.try_recv().is_ok());
+        assert!(app.install_icon("fresh", fresh).is_some());
+
+        let cancelled = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'><rect width='8' height='8' fill='%23c3b2a1'/></svg>";
+        assert!(app.install_icon("cancelled", cancelled).is_none());
+        drive_until(app, || app.bridge.lock().install_icons.is_empty());
+        assert!(matches!(
+            prepared_data_uri(cancelled),
+            PreparedImage::Ready(_)
+        ));
+        assert!(announced.try_recv().is_err());
+
+        let broken = "data:image/png;base64,@@@";
+        hold_install_prompt(app, "broken", broken);
+        assert!(app.install_icon("broken", broken).is_none());
+        drive_until(app, || announced.try_recv().is_ok());
+        assert!(app.install_icon("broken", broken).is_none());
+        assert!(matches!(
+            prepared_data_uri(broken),
+            PreparedImage::Unreadable
+        ));
     }
 }

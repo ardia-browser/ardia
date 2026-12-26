@@ -1,25 +1,76 @@
-use std::ffi::{CStr, c_char, c_void};
+use std::ffi::{CStr, c_char, c_int, c_uint, c_void};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool};
 use objc2::{class, msg_send};
 
-use super::{MemoryPressure, SystemState};
+use crate::system_state::{MemoryPressure, SystemState};
 
-pub(super) const CAN_FORCE_LOW_POWER: bool = true;
+pub(crate) const CAN_FORCE_LOW_POWER: bool = true;
 
-pub fn trim_process_memory() {}
+const MACOS_PRESSURE_RELIEF_GOAL: usize = 16 << 20;
+const QOS_CLASS_BACKGROUND: c_uint = 0x09;
 
-pub fn read() -> SystemState {
+static TRIM_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+
+struct TrimInFlightGuard;
+
+impl Drop for TrimInFlightGuard {
+    fn drop(&mut self) {
+        TRIM_IN_FLIGHT.store(false, Ordering::Release);
+    }
+}
+
+unsafe extern "C" {
+    fn malloc_zone_pressure_relief(zone: *mut c_void, goal: usize) -> usize;
+    fn pthread_set_qos_class_self_np(qos_class: c_uint, relative_priority: c_int) -> c_int;
+}
+
+pub fn trim_process_memory(engine_trimmed: bool) {
+    if engine_trimmed || TRIM_IN_FLIGHT.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let carried = crate::counted::carried();
+    let spawned = std::thread::Builder::new()
+        .name("ardia-memory-trim".into())
+        .spawn(move || {
+            let _counting = carried.enter();
+            let _guard = TrimInFlightGuard;
+            unsafe {
+                pthread_set_qos_class_self_np(QOS_CLASS_BACKGROUND, 0);
+            }
+            let released = unsafe {
+                malloc_zone_pressure_relief(std::ptr::null_mut(), MACOS_PRESSURE_RELIEF_GOAL)
+            };
+            log::debug!("the malloc zones returned {released} bytes to the system");
+        });
+    if spawned.is_err() {
+        TRIM_IN_FLIGHT.store(false, Ordering::Release);
+    }
+}
+
+fn read_memory_pressure_only() -> MemoryPressure {
+    MemoryPressure::from_level(sysctl_number(c"kern.memorystatus_vm_pressure_level").unwrap_or(1))
+}
+
+pub(crate) fn read() -> SystemState {
     let (on_battery, battery_level) = battery();
     SystemState {
         on_battery,
         battery_level,
         low_power_mode: low_power_mode(),
-        memory_pressure: MemoryPressure::from_level(
-            sysctl_number(c"kern.memorystatus_vm_pressure_level").unwrap_or(1),
-        ),
+        power_unread: false,
+        ..read_memory_now()
+    }
+}
+
+pub(crate) fn read_memory_now() -> SystemState {
+    SystemState {
+        memory_pressure: read_memory_pressure_only(),
         physical_memory: physical_memory(),
+        power_unread: true,
+        ..SystemState::default()
     }
 }
 
@@ -51,7 +102,10 @@ struct Owned(CfRef);
 
 impl Owned {
     fn new(value: CfRef) -> Option<Self> {
-        (!value.is_null()).then_some(Owned(value))
+        if value.is_null() {
+            return None;
+        }
+        Some(Owned(value))
     }
 }
 
@@ -174,6 +228,11 @@ struct DispatchSourceType {
 
 unsafe extern "C" {
     static _dispatch_source_type_memorypressure: DispatchSourceType;
+    fn dispatch_queue_attr_make_with_qos_class(
+        attr: *const c_void,
+        qos: libc::qos_class_t,
+        relative_priority: i32,
+    ) -> *const c_void;
     fn dispatch_queue_create(label: *const c_char, attr: *const c_void) -> *mut c_void;
     fn dispatch_async_f(
         queue: *const DispatchQueue,
@@ -203,19 +262,38 @@ unsafe extern "C" {
 }
 
 extern "C" fn refresh_from_source(_context: *mut c_void) {
-    if let Some(hub) = super::WATCH_HUB.get() {
+    if let Some(hub) = crate::system_state::WatchHub::existing() {
         hub.refresh_with(read);
     }
 }
 
-pub(super) fn start_notifications() -> bool {
-    let queue =
-        unsafe { dispatch_queue_create(c"com.ardia.system-state".as_ptr(), std::ptr::null()) };
+extern "C" fn refresh_memory_pressure_from_source(_context: *mut c_void) {
+    if let Some(hub) = crate::system_state::WatchHub::existing() {
+        let pressure = read_memory_pressure_only();
+        hub.refresh_memory(|state| state.memory_pressure = pressure);
+    }
+}
+
+pub(crate) fn start_notifications() -> bool {
+    let utility_attr = unsafe {
+        dispatch_queue_attr_make_with_qos_class(
+            std::ptr::null(),
+            libc::qos_class_t::QOS_CLASS_UTILITY,
+            0,
+        )
+    };
+    let queue = unsafe { dispatch_queue_create(c"com.ardia.system-state".as_ptr(), utility_attr) };
     if queue.is_null() {
         return false;
     }
+    let pressure_queue =
+        unsafe { dispatch_queue_create(c"com.ardia.memory-pressure".as_ptr(), utility_attr) };
+    if pressure_queue.is_null() {
+        unsafe { dispatch_release(queue) };
+        return false;
+    }
     let power_block = block2::RcBlock::new(|_token: i32| {
-        if let Some(hub) = super::WATCH_HUB.get() {
+        if let Some(hub) = crate::system_state::WatchHub::existing() {
             hub.refresh_with(read);
         }
     });
@@ -229,7 +307,10 @@ pub(super) fn start_notifications() -> bool {
         ) == NOTIFY_STATUS_OK
     };
     if !power_ok {
-        unsafe { dispatch_release(queue) };
+        unsafe {
+            dispatch_release(pressure_queue);
+            dispatch_release(queue);
+        }
         return false;
     }
 
@@ -238,18 +319,19 @@ pub(super) fn start_notifications() -> bool {
             &raw const _dispatch_source_type_memorypressure,
             0,
             DISPATCH_MEMORYPRESSURE_ALL,
-            queue,
+            pressure_queue,
         )
     };
     if pressure.is_null() {
         unsafe {
             notify_cancel(power_token);
+            dispatch_release(pressure_queue);
             dispatch_release(queue);
         }
         return false;
     }
     unsafe {
-        dispatch_source_set_event_handler_f(pressure, refresh_from_source);
+        dispatch_source_set_event_handler_f(pressure, refresh_memory_pressure_from_source);
     }
 
     let queue_addr = queue as usize;
@@ -281,6 +363,7 @@ pub(super) fn start_notifications() -> bool {
             dispatch_source_cancel(pressure);
             dispatch_resume(pressure);
             dispatch_release(pressure);
+            dispatch_release(pressure_queue);
             dispatch_release(queue);
         }
         return false;
@@ -292,4 +375,23 @@ pub(super) fn start_notifications() -> bool {
     std::mem::forget(observer);
     std::mem::forget(low_power_block);
     true
+}
+
+#[cfg(test)]
+#[test]
+fn a_missing_value_is_never_released() {
+    assert!(Owned::new(std::ptr::null()).is_none());
+    assert!(cf_string(c"Type").is_some());
+}
+
+#[cfg(test)]
+#[test]
+fn this_mac_reports_its_memory() {
+    let state = read();
+    assert!(state.physical_memory > 1 << 30);
+    assert!(
+        state
+            .battery_level
+            .is_none_or(|level| (0.0..=1.5).contains(&level))
+    );
 }

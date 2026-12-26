@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use ardia_ui::host::{LinkedProgram, PluginDetail};
 use ardia_ui::plugins::disclosure::AccessToggle;
-use ardia_ui::plugins::model::{PluginPrograms, PluginRemoval, RemovalIdentity};
+use ardia_ui::plugins::model::{PluginPrograms, RemovalIdentity};
 
 use super::Manager;
 
@@ -12,16 +12,11 @@ pub struct Route<'a> {
 
 impl Route<'_> {
     fn owner(&self, name: &str) -> Option<&Arc<Manager>> {
-        self.v3.filter(|manager| manager.owns_official(name))
+        self.v3.filter(|manager| manager.shows_official(name))
     }
 
     pub fn detail(&self, name: &str) -> Option<PluginDetail> {
-        let manager = self.v3?;
-        if manager.owns_official(name) {
-            manager.official_detail(name)
-        } else {
-            manager.user_detail(name)
-        }
+        self.v3?.shown_detail(name)
     }
 
     pub fn user_plugins(&self) -> Vec<String> {
@@ -36,16 +31,6 @@ impl Route<'_> {
             manager.removal_identity(name)
         } else {
             manager.user_removal_identity(name)
-        }
-    }
-
-    pub fn remove(&self, name: &str, confirmed: &RemovalIdentity) -> PluginRemoval {
-        match self.v3 {
-            Some(manager) if manager.owns_official(name) => {
-                manager.remove_confirmed_official(name, confirmed)
-            }
-            Some(manager) => manager.remove_confirmed_user(name, confirmed),
-            None => PluginRemoval::default(),
         }
     }
 

@@ -71,18 +71,18 @@ fn a_line_split_across_a_read_timeout_is_kept_whole() {
 
 #[test]
 fn the_socket_folder_must_be_private_and_the_peer_the_same_user() {
-    let dir = tempfile::tempdir().expect("dir");
+    let dir = crate::test_folders::tempdir().expect("dir");
     let folder = std::fs::canonicalize(dir.path())
         .expect("real")
         .join("data");
-    std::fs::create_dir(&folder).expect("data");
+    crate::test_folders::create_dir_all(&folder).expect("data");
     std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).expect("private");
     assert_eq!(folder_problem(&folder), None);
     assert_eq!(ancestor_problem(&folder), None);
     std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o777)).expect("open");
     assert!(folder_problem(&folder).is_some_and(|p| p.contains("Others can write")));
     let inner = folder.join("inner");
-    std::fs::create_dir(&inner).expect("inner");
+    crate::test_folders::create_dir_all(&inner).expect("inner");
     assert!(ancestor_problem(&inner).is_some_and(|p| p.contains("could swap it")));
     std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).expect("private");
     let link = folder.join("link");
@@ -126,8 +126,7 @@ fn a_write_to_a_program_that_stopped_reading_ends_when_its_approval_runs_out() {
     assert!(rest.len() < 4 << 20);
 }
 
-#[cfg(target_os = "macos")]
-fn add_acl(path: &Path, entry: &str) {
+pub(crate) fn add_acl(path: &Path, entry: &str) {
     let added = std::process::Command::new("/bin/chmod")
         .arg("+a")
         .arg(entry)
@@ -137,49 +136,16 @@ fn add_acl(path: &Path, entry: &str) {
     assert!(added.success(), "chmod +a {entry}");
 }
 
-fn private_folder(dir: &tempfile::TempDir, name: &str) -> PathBuf {
+pub(crate) fn private_folder(dir: &tempfile::TempDir, name: &str) -> PathBuf {
     let folder = std::fs::canonicalize(dir.path()).expect("real").join(name);
-    std::fs::create_dir(&folder).expect("folder");
+    crate::test_folders::create_dir_all(&folder).expect("folder");
     std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).expect("private");
     folder
 }
 
-#[cfg(target_os = "macos")]
-#[test]
-fn an_access_list_that_lets_someone_else_in_is_refused_like_the_old_app() {
-    let dir = tempfile::tempdir().expect("dir");
-    let folder = private_folder(&dir, "data");
-    assert_eq!(folder_problem(&folder), None);
-    add_acl(&folder, "everyone deny delete");
-    assert_eq!(folder_problem(&folder), None, "a deny-only list is fine");
-    add_acl(&folder, "everyone allow list");
-    assert!(
-        folder_problem(&folder).is_some_and(|p| p.contains("access list")),
-        "{:?}",
-        folder_problem(&folder)
-    );
-    let holder = private_folder(&dir, "holder");
-    let inner = holder.join("inner");
-    std::fs::create_dir(&inner).expect("inner");
-    std::fs::set_permissions(&inner, std::fs::Permissions::from_mode(0o700)).expect("private");
-    assert_eq!(ancestor_problem(&inner), None);
-    add_acl(&holder, "everyone allow list");
-    assert_eq!(
-        ancestor_problem(&inner),
-        None,
-        "reading a parent changes nothing"
-    );
-    add_acl(&holder, "everyone allow delete_child");
-    assert!(
-        ancestor_problem(&inner).is_some_and(|p| p.contains("access list")),
-        "{:?}",
-        ancestor_problem(&inner)
-    );
-}
-
 #[test]
 fn one_server_holds_the_socket_lock_until_it_stops() {
-    let dir = tempfile::tempdir().expect("dir");
+    let dir = crate::test_folders::tempdir().expect("dir");
     let folder = private_folder(&dir, "data");
     let socket = folder.join("ArdiaControl.sock");
     let first = claim(&socket).expect("claimed");
@@ -199,8 +165,9 @@ fn one_server_holds_the_socket_lock_until_it_stops() {
     );
     drop(first);
     std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o644)).expect("loosened");
-    #[cfg(target_os = "macos")]
-    add_acl(&lock, "everyone allow read");
+    if ardia_platform::OsKind::current().is_mac() {
+        add_acl(&lock, "everyone allow read");
+    }
     let again = claim(&socket).expect("the lock is free once the first stops");
     assert_eq!(
         std::fs::symlink_metadata(&lock).expect("lock").mode() & 0o7777,
@@ -223,13 +190,15 @@ fn one_server_holds_the_socket_lock_until_it_stops() {
 #[test]
 fn stale_unreadable_owned_lock_recovers_and_healthy_detects_missing_socket() {
     let _scope = crate::control_scope::ControlScope::isolated();
-    let dir = tempfile::tempdir().expect("dir");
+    let dir = crate::test_folders::tempdir().expect("dir");
     let folder = private_folder(&dir, "data");
     let socket = folder.join("ArdiaControl.sock");
     let lock = lock_path(&socket);
     std::fs::write(&lock, b"").expect("lock");
-    #[cfg(target_os = "macos")]
-    std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o000)).expect("unreadable");
+    if ardia_platform::OsKind::current().is_mac() {
+        std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o000))
+            .expect("unreadable");
+    }
     let store = Arc::new(crate::test_fixtures::fresh_store(
         ardia_state::ids::IdGen::with_launch("ipc-stale-lock"),
     ));
@@ -250,7 +219,7 @@ fn stale_unreadable_owned_lock_recovers_and_healthy_detects_missing_socket() {
 #[test]
 fn control_socket_recovers_on_demand_after_lock_clears_and_recreates_after_wake() {
     let _scope = crate::control_scope::ControlScope::isolated();
-    let dir = tempfile::tempdir().expect("dir");
+    let dir = crate::test_folders::tempdir().expect("dir");
     let folder = private_folder(&dir, "data");
     let socket = folder.join("ArdiaControl.sock");
     let mut session = ardia_state::persistence::session::SessionData::fresh(
@@ -290,7 +259,7 @@ fn control_socket_recovers_on_demand_after_lock_clears_and_recreates_after_wake(
 #[test]
 fn a_wake_that_lands_during_another_restart_still_finds_the_socket_healthy() {
     let _scope = crate::control_scope::ControlScope::isolated();
-    let dir = tempfile::tempdir().expect("dir");
+    let dir = crate::test_folders::tempdir().expect("dir");
     let folder = private_folder(&dir, "data");
     let socket = folder.join("ArdiaControl.sock");
     let app = control_app(&folder, "ipc-wake-during-restart");
@@ -318,7 +287,7 @@ fn a_wake_that_lands_during_another_restart_still_finds_the_socket_healthy() {
 #[test]
 fn a_restart_while_a_spawned_child_still_holds_copies_of_the_servers_fds_succeeds() {
     let _scope = crate::control_scope::ControlScope::isolated();
-    let dir = tempfile::tempdir().expect("dir");
+    let dir = crate::test_folders::tempdir().expect("dir");
     let folder = private_folder(&dir, "data");
     let socket = folder.join("ArdiaControl.sock");
     let app = control_app(&folder, "ipc-spawned-child-copies");
@@ -345,7 +314,7 @@ fn a_restart_while_a_spawned_child_still_holds_copies_of_the_servers_fds_succeed
 #[test]
 fn a_retry_left_from_a_busy_lock_never_recreates_a_socket_that_started_since() {
     let _scope = crate::control_scope::ControlScope::isolated();
-    let dir = tempfile::tempdir().expect("dir");
+    let dir = crate::test_folders::tempdir().expect("dir");
     let folder = private_folder(&dir, "data");
     let socket = folder.join("ArdiaControl.sock");
     let app = control_app(&folder, "ipc-stale-retry");
@@ -365,9 +334,27 @@ fn a_retry_left_from_a_busy_lock_never_recreates_a_socket_that_started_since() {
 }
 
 #[test]
+fn a_failed_start_that_asks_for_its_retry_after_another_start_succeeded_gets_none() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let dir = crate::test_folders::tempdir().expect("dir");
+    let folder = private_folder(&dir, "data");
+    let socket = folder.join("ArdiaControl.sock");
+    let app = control_app(&folder, "ipc-late-retry");
+    app.set_control_socket_retry_delay(Duration::from_secs(3600));
+    let held = take_lock(&socket).expect("another instance holds the lock");
+    app.configure_control_socket(folder, Some(socket));
+    let (epoch, token) = (app.control_socket_epoch(), app.control_socket_retry_token());
+    drop(held);
+    assert!(app.ensure_control_socket());
+    app.schedule_control_socket_retry(epoch, token);
+    assert_eq!(app.control_socket_retry_state(), (false, 0));
+    app.stop_control_socket();
+}
+
+#[test]
 fn a_retry_still_waiting_for_a_busy_lock_starts_the_socket_once_the_lock_clears() {
     let _scope = crate::control_scope::ControlScope::isolated();
-    let dir = tempfile::tempdir().expect("dir");
+    let dir = crate::test_folders::tempdir().expect("dir");
     let folder = private_folder(&dir, "data");
     let socket = folder.join("ArdiaControl.sock");
     let app = control_app(&folder, "ipc-current-retry");
@@ -388,7 +375,7 @@ fn a_retry_still_waiting_for_a_busy_lock_starts_the_socket_once_the_lock_clears(
 #[test]
 fn a_retry_refused_during_a_quit_still_lets_a_later_start_schedule_another() {
     let _scope = crate::control_scope::ControlScope::isolated();
-    let dir = tempfile::tempdir().expect("dir");
+    let dir = crate::test_folders::tempdir().expect("dir");
     let folder = private_folder(&dir, "data");
     let socket = folder.join("ArdiaControl.sock");
     let app = control_app(&folder, "ipc-retry-while-quitting");
@@ -410,11 +397,11 @@ fn a_retry_refused_during_a_quit_still_lets_a_later_start_schedule_another() {
 #[test]
 fn a_data_folder_an_older_ardia_left_group_writable_still_gets_its_control_socket() {
     let _scope = crate::control_scope::ControlScope::isolated();
-    let dir = tempfile::tempdir().expect("dir");
+    let dir = crate::test_folders::tempdir().expect("dir");
     let folder = std::fs::canonicalize(dir.path())
         .expect("real")
         .join("ardia-gpui");
-    std::fs::create_dir(&folder).expect("data");
+    crate::test_folders::create_dir_all(&folder).expect("data");
     std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o775))
         .expect("group writable");
     let crate::instance::Claim::Ours(lock) = crate::instance::claim(&folder).expect("claimed")
@@ -464,7 +451,7 @@ fn wait_until(what: &str, condition: impl Fn() -> bool) {
 #[test]
 fn control_socket_disabled_at_launch_explains_how_to_enable_it() {
     let _scope = crate::control_scope::ControlScope::isolated();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::test_folders::tempdir().unwrap();
     let folder = private_folder(&dir, "data");
     let app = control_app(&folder, "ipc-disabled");
     app.configure_control_socket(folder.clone(), None);
@@ -479,7 +466,7 @@ fn control_socket_disabled_at_launch_explains_how_to_enable_it() {
 #[test]
 fn a_persistently_held_lock_retries_a_bounded_number_of_times() {
     let _scope = crate::control_scope::ControlScope::isolated();
-    let dir = tempfile::tempdir().expect("dir");
+    let dir = crate::test_folders::tempdir().expect("dir");
     let folder = private_folder(&dir, "data");
     let socket = folder.join("ArdiaControl.sock");
     let app = control_app(&folder, "ipc-held-lock");
@@ -489,7 +476,7 @@ fn a_persistently_held_lock_retries_a_bounded_number_of_times() {
     wait_until("retries to run out", || {
         app.control_socket_retry_state() == (false, 20)
     });
-    std::thread::sleep(Duration::from_millis(50));
+    assert!(!app.ensure_control_socket());
     assert_eq!(app.control_socket_retry_state(), (false, 20));
     assert!(!app.control_socket_healthy());
     drop(held);
@@ -501,7 +488,7 @@ fn a_persistently_held_lock_retries_a_bounded_number_of_times() {
 #[test]
 fn a_socket_whose_mode_was_changed_is_unhealthy_and_is_recreated() {
     let _scope = crate::control_scope::ControlScope::isolated();
-    let dir = tempfile::tempdir().expect("dir");
+    let dir = crate::test_folders::tempdir().expect("dir");
     let folder = private_folder(&dir, "data");
     let socket = folder.join("ArdiaControl.sock");
     let app = control_app(&folder, "ipc-socket-mode");
@@ -523,7 +510,7 @@ fn a_socket_whose_mode_was_changed_is_unhealthy_and_is_recreated() {
 fn wake_recovery_from_another_scope_restarts_the_socket_in_its_own_scope() {
     let registered = crate::control_scope::ControlScope::fresh();
     let _entered = registered.enter();
-    let dir = tempfile::tempdir().expect("dir");
+    let dir = crate::test_folders::tempdir().expect("dir");
     let folder = private_folder(&dir, "data");
     let socket = folder.join("ArdiaControl.sock");
     let app = control_app(&folder, "ipc-wake-scope");
@@ -549,7 +536,7 @@ fn wake_recovery_from_another_scope_restarts_the_socket_in_its_own_scope() {
 fn teardown_from_another_scope_clears_only_the_servers_own_scope() {
     let owner = crate::control_scope::ControlScope::fresh();
     let other = crate::control_scope::ControlScope::fresh();
-    let dir = tempfile::tempdir().expect("dir");
+    let dir = crate::test_folders::tempdir().expect("dir");
     let folder = private_folder(&dir, "data");
     let socket = folder.join("ArdiaControl.sock");
     let app = control_app(&folder, "ipc-teardown-scope");
@@ -571,7 +558,7 @@ fn teardown_from_another_scope_clears_only_the_servers_own_scope() {
 fn a_start_from_a_superseded_configuration_never_installs_its_server() {
     let first = crate::control_scope::ControlScope::fresh();
     let second = crate::control_scope::ControlScope::fresh();
-    let dir = tempfile::tempdir().expect("dir");
+    let dir = crate::test_folders::tempdir().expect("dir");
     let folder = private_folder(&dir, "data");
     let socket = folder.join("ArdiaControl.sock");
     let app = control_app(&folder, "ipc-superseded-start");
@@ -660,7 +647,7 @@ fn ask_status(app: &Arc<AppCoordinator>, socket: &Path, wait: Duration) -> Optio
 #[test]
 fn an_updated_command_line_client_needs_a_fresh_decision_while_the_approved_one_is_served() {
     let _scope = crate::control_scope::ControlScope::isolated();
-    let dir = tempfile::tempdir().expect("dir");
+    let dir = crate::test_folders::tempdir().expect("dir");
     let folder = private_folder(&dir, "data");
     let socket = folder.join("ArdiaControl.sock");
     let app = control_app(&folder, "ipc-cli-boundary");

@@ -6,13 +6,29 @@ use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
 use crate::window::place_at::PlaceAt;
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct TabStripSpec {
     pub rect: Rect,
+    pub sink: f32,
 }
 
 pub fn draw_tab_strip(c: &Chrome, spec: &TabStripSpec, _: &mut Window, _: &mut App) -> AnyElement {
-    gpui::hot_call!(crate::sidebar::tab_strip::tab_strip, &c.ink(), spec.rect)
+    crate::sidebar::tab_strip::with_selected_sink(spec.sink, || {
+        gpui::hot_call!(crate::sidebar::tab_strip::tab_strip, &c.ink(), spec.rect)
+    })
+}
+
+pub(super) fn stationary(view: gpui::AnyView, clip: Rect, fresh: bool) -> AnyElement {
+    let bounds = gpui::Bounds::new(
+        gpui::point(px(clip.x), px(clip.y)),
+        gpui::size(px(clip.w), px(clip.h)),
+    );
+    div()
+        .id("stationary-dock")
+        .absolute()
+        .inset_0()
+        .child(view.stationary_clip(bounds, fresh))
+        .into_any_element()
 }
 
 pub fn draw_sidebar(
@@ -39,7 +55,7 @@ pub fn draw_card(c: &Chrome, spec: &CardSpec, window: &mut Window, cx: &mut App)
         .id("content-card")
         .debug_selector(|| "content-card".into())
         .place_at(card)
-        .rounded(px(c.layout.frame.radius))
+        .rounded(px(c.layout.page_corner_radius()))
         .map(|this| crate::content::split_view::card_fill(this, c, card, c.p.card))
         .when(toolbar_row > 0.0 && !spec.collapsed_toolbar, |this| {
             this.child(match c.active {

@@ -16,16 +16,43 @@ pub struct PumpReport {
     pub jobs: usize,
     pub rounds: usize,
     pub refresh: Vec<WindowId>,
+    pub repaint: Vec<WindowId>,
+}
+
+fn service_is_metadata(topic: ardia_engine::ServiceTopic) -> bool {
+    use ardia_engine::ServiceTopic;
+    matches!(
+        topic,
+        ServiceTopic::ExtensionsAction
+            | ServiceTopic::ExtensionGrants
+            | ServiceTopic::HistoryChanged
+            | ServiceTopic::BookmarksChanged
+            | ServiceTopic::EngineCounts
+            | ServiceTopic::PagePressed
+            | ServiceTopic::CliDevTools
+    )
 }
 
 fn event_needs_reconcile(event: &ardia_engine::EngineEvent) -> bool {
     use ardia_engine::EngineEvent;
     match event {
-        EngineEvent::PageScroll { .. }
+        EngineEvent::Service(service) if service_is_metadata(service.topic_kind()) => false,
+        EngineEvent::LoadingChanged { .. }
+        | EngineEvent::NavigationStateChanged { .. }
+        | EngineEvent::TitleChanged { .. }
+        | EngineEvent::ShownTitleChanged { .. }
+        | EngineEvent::FaviconChanged { .. }
+        | EngineEvent::ThemeColorChanged { .. }
+        | EngineEvent::RequestsBlocked { .. }
+        | EngineEvent::SecurityChanged { .. }
+        | EngineEvent::FindMatches { .. }
+        | EngineEvent::PageScroll { .. }
         | EngineEvent::PageOverscroll { .. }
         | EngineEvent::StatusText { .. }
         | EngineEvent::ProgressChanged { .. }
-        | EngineEvent::PageMessage { .. } => false,
+        | EngineEvent::PageMessage { .. }
+        | EngineEvent::PageQuestionShown { .. }
+        | EngineEvent::TabActivated { .. } => false,
         EngineEvent::Service(service) => !service.is_tab_strip(),
         _ => true,
     }
@@ -116,6 +143,12 @@ impl AppCoordinator {
         self.post_under(crate::counted::token(), job);
     }
 
+    pub(crate) fn post_deferred_activate(&self, window_id: WindowId, seq: u64) {
+        self.post_effect_under(crate::counted::token(), move |app| {
+            app.flush_deferred_activate(&window_id, Some(seq));
+        });
+    }
+
     pub fn queued_jobs(&self) -> usize {
         self.jobs.lock().len()
     }
@@ -126,6 +159,7 @@ impl AppCoordinator {
     }
 
     pub(crate) fn effect(&self, effect: ShellEffect) {
+        self.show_held_windows_to_focus(&effect);
         self.effects.lock().push(effect);
         self.wake();
     }
@@ -134,8 +168,12 @@ impl AppCoordinator {
         std::mem::take(&mut *self.effects.lock())
     }
 
-    pub(crate) fn mark_dirty(&self) {
+    pub(crate) fn require_reconcile(&self) {
         self.dirty.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn mark_dirty(&self) {
+        self.require_reconcile();
         self.wake();
     }
 
@@ -152,10 +190,20 @@ impl AppCoordinator {
     }
 
     pub(crate) fn touch(&self, window: WindowId) {
-        self.touched.lock().insert(window);
+        self.touched.lock().insert(window, true);
     }
 
     pub(crate) fn note_store_update(&self, update: &Update) {
+        let changed = update.changes.topics;
+        if changed.intersects(Topics::WINDOWS | Topics::CHROME | Topics::TABS | Topics::LIVE) {
+            let mut bridge = self.bridge.lock();
+            if changed.intersects(Topics::WINDOWS | Topics::CHROME) {
+                bridge
+                    .pin_handoffs
+                    .note_selections(update.revision, &update.state);
+            }
+            bridge.pin_handoffs.note_update(&update.state);
+        }
         for &id in &update.changes.closed_cast_dialogs {
             if self.side.is_owner() {
                 self.close_cast_dialog(id);
@@ -165,11 +213,14 @@ impl AppCoordinator {
         }
         {
             let mut touched = self.touched.lock();
-            touched.extend(update.changes.windows.iter().cloned());
-            for tab in &update.changes.tabs {
-                if let Some(tab) = update.state.tab(tab.as_str()) {
-                    touched.insert(tab.window_id.clone());
-                }
+            let tab_windows = update
+                .changes
+                .tabs
+                .iter()
+                .filter_map(|tab| update.state.tab(tab.as_str()))
+                .map(|tab| &tab.window_id);
+            for window in update.changes.windows.iter().chain(tab_windows) {
+                touched.entry(window.clone()).or_insert(false);
             }
         }
         let structural = update.changes.topics.intersects(
@@ -183,7 +234,7 @@ impl AppCoordinator {
         let page_details = update.changes.page_details_only
             && (Topics::TABS | Topics::LIVE).contains(update.changes.topics);
         if structural && !page_details {
-            self.dirty.store(true, Ordering::Release);
+            self.require_reconcile();
         }
         let progress_only = update.changes.progress_only
             && (Topics::TABS | Topics::LIVE).contains(update.changes.topics);
@@ -205,22 +256,22 @@ impl AppCoordinator {
         {
             self.note_menu_change();
         }
-        if !progress_only
-            && update.changes.topics.intersects(
-                Topics::WINDOWS
-                    | Topics::TABS
-                    | Topics::SPLITS
-                    | Topics::FOCUS
-                    | Topics::LIVE
-                    | Topics::SETTINGS,
-            )
-        {
-            self.post(|coordinator| coordinator.report_cli_active_tab());
-        }
         let topics = update.changes.topics;
+        if !progress_only {
+            self.note_cli_active_tab_update(topics, update.revision);
+        }
         if topics.intersects(Topics::SETTINGS) {
             self.post(|coordinator| coordinator.sync_control_server());
-            self.post(|coordinator| coordinator.note_lifecycle_settings());
+            let everywhere = update.state.settings.block_autoplay_everywhere;
+            self.post(move |coordinator| {
+                coordinator
+                    .bridge
+                    .lock()
+                    .media
+                    .autoplay
+                    .set_default(everywhere);
+                coordinator.note_lifecycle_settings();
+            });
             let hides = update.state.settings.hide_toolbar_while_scrolling;
             self.post(move |coordinator| coordinator.sync_page_scroll_direction(hides));
         }
@@ -242,6 +293,27 @@ impl AppCoordinator {
         self.launch_tail
             .lock()
             .push(crate::counted::Counted::new(Box::new(job)));
+    }
+
+    #[cfg(any(windows, test))]
+    pub(crate) fn once_a_window_is_visible(
+        &self,
+        job: impl FnOnce(&AppCoordinator) + Send + 'static,
+    ) {
+        let mut waiting = self.until_window_visible.lock();
+        if let Some(waiting) = waiting.as_mut() {
+            waiting.push(crate::counted::Counted::new(Box::new(job)));
+            return;
+        }
+        drop(waiting);
+        job(self);
+    }
+
+    pub(crate) fn window_became_visible(&self) {
+        let waiting = self.until_window_visible.lock().take();
+        for job in waiting.into_iter().flatten() {
+            job.run(|job| job(self));
+        }
     }
 
     fn run_launch_tail(&self) {
@@ -271,14 +343,14 @@ impl AppCoordinator {
         }
         let mut showing_windows = false;
         for _ in 0..MAX_PUMP_ROUNDS {
-            let events = self.feed.take_counted();
             let jobs: Vec<Job> = self.jobs.lock().drain(..).collect();
+            let events = self.feed.take_counted();
             let urls: Vec<crate::counted::Counted<(String, Batch)>> = if self.is_started() {
                 std::mem::take(&mut *self.pending_urls.lock())
             } else {
                 Vec::new()
             };
-            let dirty = self.dirty.swap(false, Ordering::AcqRel);
+            let dirty = self.dirty.load(Ordering::Acquire);
             if events.is_empty() && jobs.is_empty() && urls.is_empty() && !dirty {
                 break;
             }
@@ -288,8 +360,10 @@ impl AppCoordinator {
             let events_need_reconcile = events
                 .iter()
                 .any(|event| event_needs_reconcile(event.get()));
-            let had_jobs_or_urls = !jobs.is_empty() || !urls.is_empty();
             self.apply_counted_events(events);
+            if events_need_reconcile {
+                self.require_reconcile();
+            }
             for job in jobs {
                 job(self);
             }
@@ -297,13 +371,12 @@ impl AppCoordinator {
                 .then(|| crate::links::front_incognito(&self.store.snapshot()))
                 .flatten();
             for url in urls {
-                url.run(|(url, batch)| self.open_url_seen(&url, batch, front_incognito.clone()));
+                self.require_reconcile();
+                url.run(|(url, batch)| {
+                    self.open_url_seen(&url, batch, front_incognito.clone(), Default::default())
+                });
             }
-            let needs_reconcile = dirty
-                || had_jobs_or_urls
-                || events_need_reconcile
-                || self.dirty.swap(false, Ordering::AcqRel);
-            if self.is_started() && needs_reconcile {
+            if self.take_dirty() && self.is_started() {
                 self.reconcile_showing_windows_first();
             }
             if self.windows_waiting_to_show.swap(false, Ordering::AcqRel) {
@@ -313,16 +386,71 @@ impl AppCoordinator {
         }
         if self.is_started() && !showing_windows {
             self.run_launch_tail();
+            if self.app_icon_stale.swap(false, Ordering::AcqRel) {
+                self.sync_app_icon_theme();
+            }
             self.tend_readers();
             self.load_engine_history();
             self.watch_engine_downloads();
             self.load_engine_bookmarks();
             crate::sync_engine::ui_bridge::engine(self);
+            self.take_missing_pictures();
+        }
+        if self.is_started() {
+            self.report_cli_active_tab_owed(showing_windows);
         }
         if self.has_pending_work() {
             self.wake();
         }
-        report.refresh = self.touched.lock().drain().collect();
+        let touched = std::mem::take(&mut *self.touched.lock());
+        report.repaint = touched
+            .iter()
+            .filter(|(_, repaint)| **repaint)
+            .map(|(window, _)| window.clone())
+            .collect();
+        report.refresh = touched.into_keys().collect();
         report
+    }
+
+    pub(crate) fn take_dirty(&self) -> bool {
+        self.dirty.swap(false, Ordering::AcqRel)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ardia_state::actions::Action;
+
+    use crate::tab_lifecycle::tests::World;
+
+    #[test]
+    fn a_store_change_refreshes_its_window_and_only_an_engine_touch_repaints_it() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let world = World::new(1);
+        let window = world.app.store().snapshot().window_order[0].clone();
+        world.app.dispatch_quietly(Action::ActivateTab {
+            tab: world.hidden[0].clone(),
+        });
+        let report = world.app.pump();
+        assert!(report.refresh.contains(&window));
+        assert!(
+            report.repaint.is_empty(),
+            "the window's own store link redraws what the store changed"
+        );
+        world.app.touch(window.clone());
+        let report = world.app.pump();
+        assert_eq!(report.refresh, vec![window.clone()]);
+        assert_eq!(report.repaint, vec![window]);
+    }
+
+    #[test]
+    fn a_reconcile_takes_the_dirt_it_reads_past_so_the_pump_skips_a_second_pass() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let world = World::new(1);
+        world.app.mark_dirty();
+        let before = world.app.reconcile_runs();
+        world.app.reconcile();
+        assert_eq!(world.app.reconcile_runs(), before + 1);
+        assert!(!world.app.take_dirty());
     }
 }

@@ -2,20 +2,39 @@ use crate::common;
 use crate::common::{World, assert_same_document, check_invariants, data_dir_with};
 use ardia_state::actions::{Action, NewTab};
 use ardia_state::ids::SplitId;
-use ardia_state::persistence::DataDir;
 use ardia_state::persistence::migrations::WRITTEN_SESSION_VERSION;
 use ardia_state::persistence::session::{LoadOptions, SESSION, SessionSource};
+use ardia_state::settings::{RETIRED_DEFAULTS, Settings, SettingsMeta};
 use ardia_state::store::load_state;
 use serde_json::{Value, json};
-use std::path::Path;
 
 const FIXTURE: &str = include_str!("../fixtures/session-v12.json");
 const FIXTURE_V11: &str = include_str!("../fixtures/session-v11.json");
 const NOW: i64 = 1_795_660_000_000;
-const REAL_PROFILE: &str = "/tmp/webui-real-profile-copy";
 
 fn fixture() -> Value {
     serde_json::from_str(FIXTURE).expect("the fixture is JSON")
+}
+
+fn retire_unchosen_defaults(doc: &mut Value) {
+    let defaults = Settings::default();
+    let mut meta = SettingsMeta::from_value(doc.get("settingsMeta"));
+    for retired in RETIRED_DEFAULTS {
+        if meta.inferred.iter().any(|k| k == retired.applied) {
+            continue;
+        }
+        let old = doc["settings"]
+            .get(retired.key)
+            .is_some_and(|value| retired.old.matches(value));
+        if old && !meta.chosen_here(retired.key) {
+            doc["settings"][retired.key] = json!(defaults.get(retired.key));
+            meta.chosen.retain(|k| k != retired.key);
+            meta.inferred.retain(|k| k != retired.key);
+        }
+        meta.inferred.push(retired.applied.to_owned());
+    }
+    doc["settingsMeta"]["chosen"] = json!(meta.chosen);
+    doc["settingsMeta"]["inferred"] = json!(meta.inferred);
 }
 
 fn launch_stamped(doc: &Value, state: &ardia_state::state::BrowserState) -> Value {
@@ -36,10 +55,20 @@ fn launch_stamped(doc: &Value, state: &ardia_state::state::BrowserState) -> Valu
     let mut out = doc.clone();
     out["version"] = json!(WRITTEN_SESSION_VERSION);
     if let Some(settings) = out.get_mut("settings").and_then(Value::as_object_mut) {
+        for (key, value) in [
+            ("pipCaptionSize", json!(100)),
+            ("pipCaptionOpacity", json!(76)),
+            ("pipCaptionWeight", json!("medium")),
+            ("pipCaptionPosition", json!("bottom")),
+            ("pipCaptionLines", json!(2)),
+        ] {
+            settings.entry(key).or_insert(value);
+        }
         settings
             .entry("tabStripMode")
             .or_insert_with(|| json!("classic"));
     }
+    retire_unchosen_defaults(&mut out);
     let stamp = |row: &mut Value| {
         let listed = row.get("id").and_then(Value::as_str).map(str::to_owned);
         if listed.is_some_and(|id| shown.contains(&id)) {
@@ -89,6 +118,49 @@ fn a_real_shaped_session_loads_whole_and_saves_back_unchanged() {
     );
     check_invariants(&state);
     assert_same_document(&launch_stamped(&doc, &state), &state.to_session_value());
+}
+
+#[test]
+fn a_session_with_chosen_system_scroll_bars_saves_back_with_them() {
+    let mut doc = fixture();
+    doc["settingsMeta"]["chosen"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("pageScrollBars"));
+    let (state, _report, _dir) = load(&doc);
+    let saved = state.to_session_value();
+    assert_eq!(saved["settings"]["pageScrollBars"], json!("system"));
+    assert_same_document(&launch_stamped(&doc, &state), &saved);
+}
+
+#[test]
+fn a_session_without_an_inferred_list_saves_back_with_every_retired_default_marked() {
+    let mut missing = fixture();
+    missing["settings"]["unloadProfilesAfter"] = json!("never");
+    let mut empty = missing.clone();
+    missing["settingsMeta"]
+        .as_object_mut()
+        .unwrap()
+        .remove("inferred");
+    empty["settingsMeta"]["inferred"] = json!(null);
+    for doc in [missing, empty] {
+        let (state, _report, _dir) = load(&doc);
+        let saved = state.to_session_value();
+        assert_eq!(saved["settings"]["pageScrollBars"], json!("thin"));
+        assert_eq!(saved["settings"]["unloadProfilesAfter"], json!("15m"));
+        for retired in RETIRED_DEFAULTS {
+            assert!(
+                state
+                    .settings_meta
+                    .inferred
+                    .iter()
+                    .any(|k| k == retired.applied),
+                "{} is marked",
+                retired.key
+            );
+        }
+        assert_same_document(&launch_stamped(&doc, &state), &saved);
+    }
 }
 
 #[test]
@@ -296,87 +368,6 @@ fn sessions_survive_actions_and_a_reload() {
     );
 }
 
-fn without_settings_added_since(copy: &Value, mut saved: Value) -> Value {
-    let known: Vec<String> = copy["settings"]
-        .as_object()
-        .map(|settings| settings.keys().cloned().collect())
-        .unwrap_or_default();
-    if let Some(settings) = saved["settings"].as_object_mut() {
-        settings.retain(|key, _| known.contains(key));
-    }
-    saved
-}
-
-#[test]
-fn settings_added_after_a_profile_copy_dont_count_as_a_change() {
-    let copy = serde_json::json!({ "settings": { "kept": 1 }, "tabs": [] });
-    let saved = serde_json::json!({ "settings": { "kept": 1, "newer": true }, "tabs": [] });
-    assert_eq!(without_settings_added_since(&copy, saved), copy);
-    let changed = serde_json::json!({ "settings": { "kept": 2, "newer": true }, "tabs": [] });
-    assert_ne!(without_settings_added_since(&copy, changed), copy);
-}
-
-fn copy_real_profile(names: &[&str]) -> Option<(tempfile::TempDir, DataDir)> {
-    let source = Path::new(REAL_PROFILE);
-    if !source.join(SESSION).exists() {
-        eprintln!("skipping: no real profile copy at {REAL_PROFILE}");
-        return None;
-    }
-    let dir = tempfile::tempdir().unwrap();
-    for name in names {
-        if source.join(name).exists() {
-            std::fs::copy(source.join(name), dir.path().join(name)).unwrap();
-        }
-    }
-    let data = DataDir::new(dir.path());
-    Some((dir, data))
-}
-
-#[test]
-fn the_owners_real_profile_round_trips_when_present() {
-    let Some((_dir, data)) = copy_real_profile(&[
-        SESSION,
-        "downloads.json",
-        "bookmarks-cache.json",
-        "air-traffic.json",
-    ]) else {
-        return;
-    };
-    let original: Value =
-        serde_json::from_slice(&std::fs::read(data.root().join(SESSION)).unwrap()).unwrap();
-    let (state, report, _) = load_state(&data, LoadOptions::default(), NOW);
-    assert_eq!(report.source, SessionSource::Primary);
-    assert_eq!(report.dropped_rows, 0);
-    check_invariants(&state);
-    let expected = launch_stamped(&original, &state);
-    assert_same_document(
-        &expected,
-        &without_settings_added_since(&expected, state.to_session_value()),
-    );
-    let downloads: Value =
-        serde_json::from_slice(&std::fs::read(data.root().join("downloads.json")).unwrap())
-            .unwrap();
-    assert_eq!(
-        state.downloads.len(),
-        downloads["downloads"].as_array().map_or(0, Vec::len)
-    );
-    let mut w = World::from_state(state);
-    let win = w.state.window_order[0].clone();
-    for _ in 0..20 {
-        w.act(Action::CycleTab {
-            window: win.clone(),
-            delta: 1,
-        });
-    }
-    w.act(Action::ClearUnpinned {
-        window: win.clone(),
-    });
-    if w.state.cleared.contains_key(&win) {
-        w.act(Action::UndoClear { window: win });
-    }
-    check_invariants(&w.state);
-}
-
 #[test]
 fn a_clear_that_closes_nothing_leaves_nothing_to_undo() {
     let mut w = World::new();
@@ -387,31 +378,6 @@ fn a_clear_that_closes_nothing_leaves_nothing_to_undo() {
     assert!(!w.state.cleared.contains_key(&win));
     assert!(w.try_act(Action::UndoClear { window: win }).is_err());
     check_invariants(&w.state);
-}
-
-#[test]
-fn the_owners_backup_restores_a_broken_session_when_present() {
-    let Some((_dir, data)) = copy_real_profile(&["session-backup-1.json"]) else {
-        return;
-    };
-    std::fs::write(data.root().join(SESSION), b"{\"version\": 11, \"tabs\": [").unwrap();
-    let backup: Value =
-        serde_json::from_slice(&std::fs::read(data.root().join("session-backup-1.json")).unwrap())
-            .unwrap();
-    let (state, report, _) = load_state(&data, LoadOptions::default(), NOW);
-    assert!(
-        matches!(report.source, SessionSource::Backup { .. }),
-        "{report:?}"
-    );
-    assert_eq!(report.problem, Some("invalid"));
-    assert_eq!(
-        state.tabs.len(),
-        backup["session"]["tabs"].as_array().map_or_else(
-            || backup["session"]["tabs"].as_object().map_or(0, |o| o.len()),
-            Vec::len
-        )
-    );
-    check_invariants(&state);
 }
 
 #[test]
@@ -460,7 +426,7 @@ fn an_active_tab_dropped_as_an_orphan_falls_back_to_a_surviving_tab() {
         "id": "tab-orphan",
         "windowId": window,
         "profileId": profile,
-        "url": "https://example.com/",
+        "url": "",
     }));
     doc["windows"][0]["activeTabIds"][&profile] = json!("tab-orphan");
     doc["windows"][0]["activeTabIds"]["default"] = json!("tab-orphan");

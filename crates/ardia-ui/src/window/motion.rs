@@ -1,20 +1,33 @@
 use std::time::{Duration, Instant};
 
-use ardia_theme::motion::{CubicBezier, PEEK_IN_MS, ease_in_out_cubic, ease_out_cubic};
+use ardia_theme::motion::{CubicBezier, PEEK_IN_MS, ease_out_cubic};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Curve {
     EaseOut,
-    EaseInOut,
     EaseInQuad,
     EaseInOutQuad,
     DockSlide,
+    StripSettle,
     Linear,
 }
 
-pub const DOCK_SLIDE_MS: u64 = 200;
 pub const PEEK_IN: Duration = Duration::from_millis(PEEK_IN_MS);
 pub const PEEK_MOVE: (Duration, Curve) = (PEEK_IN, Curve::EaseOut);
+pub const STRIP_PEEK_MOVE: (Duration, Curve) = (PEEK_IN, Curve::StripSettle);
+
+pub(crate) fn begin_chrome_motion(window: &gpui::Window) {
+    window.begin_material_motion();
+    window.hold_interactive_motion();
+}
+
+const STRIP_SETTLE_SPAN: f32 = std::f32::consts::TAU
+    / ardia_theme::motion::Spring::STRIP_DOCK.response as f32
+    * PEEK_IN.as_secs_f32();
+
+fn critically_damped(span: f32) -> f32 {
+    1.0 - (1.0 + span) * (-span).exp()
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DockMove {
@@ -38,14 +51,13 @@ pub fn dock_move(open: bool, animated: bool, strip: bool, peek_out: bool) -> Doc
 
 pub const SETTLED_OFFSET: f32 = 0.002;
 pub const SETTLED_SPEED: f32 = 0.05;
-const SETTLE_SEARCH_LIMIT_MS: u32 = 1000;
+const SETTLE_SEARCH_WINDOW_MS: u32 = 1000;
 
 impl Curve {
     pub fn apply(self, t: f32) -> f32 {
         let t = t.clamp(0.0, 1.0);
         match self {
             Curve::EaseOut => ease_out_cubic(f64::from(t)) as f32,
-            Curve::EaseInOut => ease_in_out_cubic(f64::from(t)) as f32,
             Curve::EaseInQuad => t * t,
             Curve::EaseInOutQuad => {
                 if t < 0.5 {
@@ -55,6 +67,9 @@ impl Curve {
                 }
             }
             Curve::DockSlide => CubicBezier::EASE_IN_OUT.ease(f64::from(t)) as f32,
+            Curve::StripSettle => {
+                critically_damped(STRIP_SETTLE_SPAN * t) / critically_damped(STRIP_SETTLE_SPAN)
+            }
             Curve::Linear => t,
         }
     }
@@ -85,14 +100,14 @@ impl SpringFlight {
     }
 
     fn settles_after(self) -> Duration {
-        (0..=SETTLE_SEARCH_LIMIT_MS)
+        (0..=SETTLE_SEARCH_WINDOW_MS)
             .map(|ms| ms as f32 / 1000.0)
             .find(|&t| {
                 self.offset_at(t).abs() < SETTLED_OFFSET
                     && self.velocity_at(t).abs() < SETTLED_SPEED
             })
             .map_or(
-                Duration::from_millis(u64::from(SETTLE_SEARCH_LIMIT_MS)),
+                Duration::from_millis(u64::from(SETTLE_SEARCH_WINDOW_MS)),
                 Duration::from_secs_f32,
             )
     }
@@ -239,7 +254,7 @@ mod tests {
         peek.go(
             0.0,
             Duration::from_millis(150),
-            Curve::EaseInOut,
+            Curve::EaseInOutQuad,
             start + Duration::from_millis(75),
         );
         assert!((peek.value(start + Duration::from_millis(75)) - mid).abs() < 1e-5);

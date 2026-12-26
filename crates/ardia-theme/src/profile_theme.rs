@@ -7,6 +7,8 @@ use serde_json::{Map, Value};
 use std::f64::consts::PI;
 use std::sync::Arc;
 
+mod selection;
+
 pub const MAX_THEME_STOPS: usize = 3;
 pub const PAD_LIGHTNESS: f64 = 0.6;
 pub const DEFAULT_THEME_ANGLE: f64 = 135.0;
@@ -263,7 +265,12 @@ impl ThemeLook {
     }
 
     pub fn layer_alpha(&self) -> f64 {
-        1.0 - clamp01(self.translucency) * (1.0 - arc_layer_alpha(self.intensity))
+        let alpha = if crate::theme_look::full_space_tint() {
+            full_layer_alpha(self.intensity)
+        } else {
+            arc_layer_alpha(self.intensity)
+        };
+        1.0 - clamp01(self.translucency) * (1.0 - alpha)
     }
 
     pub fn underlay_alpha(&self, dark: bool) -> f64 {
@@ -485,6 +492,10 @@ fn unit_color([r, g, b]: [f64; 3]) -> RgbaColor {
 
 pub fn arc_layer_alpha(intensity: f64) -> f64 {
     0.2 + 0.55 * clamp01(intensity)
+}
+
+pub fn full_layer_alpha(intensity: f64) -> f64 {
+    0.2 + 0.8 * clamp01(intensity)
 }
 
 pub fn backdrop_under_grey(underlay_alpha: f64, dark: bool) -> f64 {
@@ -942,7 +953,6 @@ pub struct ProfileLook<'a> {
 pub enum FieldSurface {
     NtpBarSolid,
     Field,
-    Panel,
     PopoverField,
 }
 
@@ -951,7 +961,6 @@ impl FieldSurface {
         match self {
             FieldSurface::NtpBarSolid => roles.ntp_bar_solid,
             FieldSurface::Field => roles.field,
-            FieldSurface::Panel => roles.panel,
             FieldSurface::PopoverField => popover_field_surface(roles),
         }
     }
@@ -976,6 +985,8 @@ fn ink_chroma(c: RgbaColor) -> f64 {
     let [r, g, b, _] = c.to_u8().map(|v| f64::from(v) / 255.0);
     r.max(g).max(b) - r.min(g).min(b)
 }
+
+const STOCK_GO_PRESET: ProfileColor = ProfileColor::Plum;
 
 fn look_go_button(roles: &mut ColorRoles, inks: &[RgbaColor]) {
     let stock = tokens::roles(roles.dark);
@@ -1171,7 +1182,7 @@ pub fn profile_name_color(look: ProfileLook<'_>, dark: bool) -> RgbaColor {
 
 impl Theme {
     pub fn preset(family: ThemeFamily, dark: bool) -> Self {
-        let roles = crate::theme_file::base_roles(family == ThemeFamily::Incognito || dark);
+        let mut roles = crate::theme_file::base_roles(family == ThemeFamily::Incognito || dark);
         let spec = family.preset().map(ProfileColor::spec);
         let neutral = spec.is_none_or(|s| s.is_neutral());
         let tint_color = spec.map_or(INCOGNITO_TINT, |s| {
@@ -1180,6 +1191,11 @@ impl Theme {
         });
         let tint = BackdropTint::new(tint_color, neutral);
         let power_up_color = spec.map(|s| s.power_up_color());
+        if let Some(accent) =
+            power_up_color.filter(|_| family != ThemeFamily::Preset(STOCK_GO_PRESET))
+        {
+            look_go_button(&mut roles, &[accent]);
+        }
         Theme {
             row_selected_text: roles.tab_selected_text,
             pinned_divider: roles.divider,
@@ -1212,6 +1228,16 @@ impl Theme {
         adaptive_ink: bool,
     ) -> Self {
         let shown = custom.shown(app_dark, source);
+        Self::custom_shown(custom, color, &shown, source, adaptive_ink)
+    }
+
+    pub fn custom_shown(
+        custom: &Arc<ProfileTheme>,
+        color: ProfileColor,
+        shown: &ShownLook,
+        source: LookSource,
+        adaptive_ink: bool,
+    ) -> Self {
         let dark = shown.dark;
         let look = &shown.look.look;
         let preset = Theme::preset(ThemeFamily::Preset(color), dark);
@@ -1224,17 +1250,14 @@ impl Theme {
         } else {
             vec![palette.first().copied().unwrap_or(accent)]
         };
-        let mut roles = preset.roles;
-        look_go_button(&mut roles, &look_inks(accent, &power_up_palette));
-        let tab_selected = if base.dark {
-            tokens::ARC_SELECTED_FILL_DARK
-        } else {
-            visible_selection(
-                tokens::ARC_SELECTED_FILL_LIGHT,
-                RgbaColor::BLACK,
-                &window_tint,
-            )
+        let mut roles = ColorRoles {
+            go_button: base.go_button,
+            go_button_hover: base.go_button_hover,
+            go_button_pressed: base.go_button_pressed,
+            ..preset.roles
         };
+        look_go_button(&mut roles, &look_inks(accent, &power_up_palette));
+        let tab_selected = selection::tab_selected(base.dark, adaptive_ink, &window_tint);
         let ink_over = |fill: RgbaColor, floor| {
             if adaptive_ink {
                 let rows = window_tint.map(|tint| backdrop_over(fill, tint));
@@ -1763,18 +1786,24 @@ mod tests {
     fn a_custom_theme_tints_the_go_button_with_its_most_vivid_colour() {
         let theme = blue_black_theme();
         let blue = hue_of(RgbaColor::new(0.1, 0.25, 0.85, 1.0));
-        for dark in [true, false] {
-            let custom = Theme::custom(&theme, ProfileColor::Plum, dark, LookSource::App, true);
+        for (dark, profile) in [true, false]
+            .into_iter()
+            .flat_map(|dark| [ProfileColor::Plum, ProfileColor::Green].map(|color| (dark, color)))
+        {
+            let custom = Theme::custom(&theme, profile, dark, LookSource::App, true);
             let stock = tokens::roles(custom.dark());
             for (shown, stock) in [
                 (custom.roles.go_button, stock.go_button),
                 (custom.roles.go_button_hover, stock.go_button_hover),
                 (custom.roles.go_button_pressed, stock.go_button_pressed),
             ] {
-                assert_ne!(shown, stock, "dark {dark}: no longer the stock colour");
+                assert_ne!(
+                    shown, stock,
+                    "dark {dark} {profile:?}: no longer the stock colour"
+                );
                 assert!(
                     hue_gap(hue_of(shown), blue) < 0.01,
-                    "dark {dark}: {} takes the theme's blue hue",
+                    "dark {dark} {profile:?}: {} takes the theme's blue hue, not the profile preset's",
                     shown.to_hex()
                 );
                 let (_, stock_s, stock_l) =
@@ -1807,6 +1836,31 @@ mod tests {
         for dark in [true, false] {
             let preset = Theme::preset(ThemeFamily::Preset(ProfileColor::Plum), dark);
             assert_eq!(preset.roles.go_button, tokens::roles(dark).go_button);
+        }
+    }
+
+    #[test]
+    fn every_preset_but_plum_tints_the_go_button_with_its_own_hue() {
+        for dark in [true, false] {
+            let stock = tokens::roles(dark).go_button;
+            for color in ProfileColor::ALL {
+                let preset = Theme::preset(ThemeFamily::Preset(color), dark);
+                let go = preset.roles.go_button;
+                if color == ProfileColor::Plum {
+                    assert_eq!(go, stock, "Plum keeps the stock Go button");
+                    continue;
+                }
+                assert_ne!(go, stock, "{color:?} dark={dark} tints the Go button");
+                let accent = color.spec().power_up_color();
+                if ink_chroma(accent) >= NEUTRAL_LOOK_CHROMA {
+                    assert!(
+                        hue_gap(hue_of(go), hue_of(accent)) < 2.0 / 360.0,
+                        "{color:?} dark={dark} Go hue {} follows its accent {}",
+                        hue_of(go),
+                        hue_of(accent)
+                    );
+                }
+            }
         }
     }
 

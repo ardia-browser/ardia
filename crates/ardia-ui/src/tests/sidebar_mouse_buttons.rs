@@ -11,10 +11,11 @@ use gpui::{
 };
 
 use super::page_chrome_counts::{sharing_on, taken};
-use super::support::{Browser, profile_of};
+use super::support::{Browser, FRAME, SteppedClock, profile_of};
 use crate::UiHost;
 use crate::mock::MockUiHost;
 use crate::sidebar::mouse_buttons::STEP_COUNT;
+use crate::sidebar::{motion_clock, pager};
 
 const BACK: MouseButton = MouseButton::Navigate(NavigationDirection::Back);
 const FORWARD: MouseButton = MouseButton::Navigate(NavigationDirection::Forward);
@@ -101,17 +102,31 @@ fn the_side_buttons_over_the_sidebar_page_through_profiles_without_wrapping(
 
 #[gpui::test]
 fn the_side_buttons_slide_the_pages_like_a_swipe(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let (browser, order) = three_profiles(cx);
-    let window = browser.window.as_str().to_owned();
+    let window = browser.window.as_str();
     let sidebar = browser.drawn(cx, "sidebar");
     let at = sidebar.center();
     let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(at, None, Modifiers::none());
     visual.simulate_mouse_down(at, FORWARD, Modifiers::none());
-    let moving = crate::sidebar::pager::with_pager(&window, |pager| pager.animating());
-    assert!(moving, "the pages slide to the next profile");
+    assert!(
+        pager::settling(window),
+        "the pages slide to the next profile"
+    );
+    assert_eq!(
+        pager::pager_position(window, motion_clock::now()),
+        Some(0.0)
+    );
     visual.simulate_mouse_up(at, FORWARD, Modifiers::none());
     visual.run_until_parked();
+    motion_clock::advance(FRAME);
+    browser.redraw(cx);
+    let position = pager::pager_position(window, motion_clock::now()).expect("still sliding");
+    assert!(
+        position > 0.0 && position < 1.0,
+        "first frame at {position}"
+    );
     assert_eq!(profile_of(&browser), order[1]);
 }
 
@@ -140,6 +155,39 @@ fn presses_away_from_the_sidebar_or_with_the_setting_off_leave_the_profile_alone
     browser.redraw(cx);
     press(&browser, cx, FORWARD);
     assert_eq!(profile_of(&browser), order[1], "the setting turns it off");
+}
+
+#[gpui::test]
+fn the_side_buttons_go_through_an_open_command_bar_like_a_swipe(cx: &mut TestAppContext) {
+    let (browser, order) = three_profiles(cx);
+    browser.patch(cx, SettingsPatch::new().set("newTabOpens", "commandBar"));
+    let bar_open = |browser: &Browser, cx: &mut TestAppContext| {
+        browser.view(cx, |view| view.panel().is_open())
+    };
+    for (button, expected) in [
+        (FORWARD, &order[1]),
+        (FORWARD, &order[2]),
+        (BACK, &order[1]),
+    ] {
+        browser.keys(cx, "cmd-t");
+        browser.redraw(cx);
+        assert!(bar_open(&browser, cx), "the command bar is open");
+        press(&browser, cx, button);
+        assert_eq!(&profile_of(&browser), expected, "{button:?}");
+        assert!(!bar_open(&browser, cx), "the switch closed the bar");
+    }
+}
+
+#[gpui::test]
+fn the_side_buttons_leave_the_command_bar_itself_alone(cx: &mut TestAppContext) {
+    let (browser, order) = three_profiles(cx);
+    browser.patch(cx, SettingsPatch::new().set("newTabOpens", "commandBar"));
+    browser.keys(cx, "cmd-t");
+    browser.redraw(cx);
+    let at = browser.drawn(cx, "command-panel").center();
+    press_over(&browser, cx, FORWARD, at, Modifiers::none());
+    assert_eq!(profile_of(&browser), order[0]);
+    assert!(browser.view(cx, |view| view.panel().is_open()));
 }
 
 #[gpui::test]
@@ -379,13 +427,14 @@ fn escape_cancels_sidebar_resize_and_cross_window_strip_drag(cx: &mut TestAppCon
     let restored_handle = browser.drawn(cx, "sidebar-resize");
     assert_eq!(restored_handle.origin.x, handle.origin.x);
 
+    let _clock = super::support::SteppedClock::start();
     let second = browser.new_tab(cx, "https://b.test/");
     browser.split_tabs(
         cx,
         vec![tab.clone(), second],
         ardia_state::model::Orientation::Horizontal,
     );
-    browser.redraw(cx);
+    browser.settle_split_motion(cx);
     let initial_split_slots = browser
         .state()
         .split_of(tab.as_str())

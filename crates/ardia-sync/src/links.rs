@@ -1,6 +1,6 @@
 mod sharing;
 
-pub use sharing::{shares_its_data, shares_its_data_with};
+pub use sharing::shares_its_data_with;
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 

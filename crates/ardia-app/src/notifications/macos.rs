@@ -1,18 +1,16 @@
 use std::ffi::{CStr, CString};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
-use block2::RcBlock;
 use objc2::rc::autoreleasepool;
 use objc2::runtime::{AnyClass, AnyObject, Bool};
 use objc2::{class, msg_send};
 
-use super::{Notifier, Responder, Silent};
+use crate::notifications::{Notifier, PostDone, Responder, RichNotification, Silent};
 use crate::webkit::notification_hub as hub;
 
 pub fn system(_background: bool, _responder: Option<Responder>) -> Arc<dyn Notifier> {
     if bundled() {
-        Arc::new(UserNotifications::default())
+        Arc::new(UserNotifications)
     } else {
         Arc::new(Silent)
     }
@@ -26,8 +24,6 @@ pub fn install_responder(responder: Responder) {
 
 #[link(name = "UserNotifications", kind = "framework")]
 unsafe extern "C" {}
-
-const ALERT_AND_SOUND: usize = (1 << 1) | (1 << 2);
 
 unsafe fn ns_string(text: &str) -> *mut AnyObject {
     let Ok(text) = CString::new(text) else {
@@ -53,10 +49,7 @@ fn bundled() -> bool {
     })
 }
 
-#[derive(Default)]
-struct UserNotifications {
-    asked: AtomicBool,
-}
+struct UserNotifications;
 
 unsafe fn center() -> *mut AnyObject {
     unsafe { msg_send![class!(UNUserNotificationCenter), currentNotificationCenter] }
@@ -64,35 +57,17 @@ unsafe fn center() -> *mut AnyObject {
 
 impl Notifier for UserNotifications {
     fn post(&self, id: &str, title: &str, body: &str) {
-        autoreleasepool(|_| unsafe {
-            let center = center();
-            if center.is_null() {
-                return;
-            }
-            if !self.asked.swap(true, Ordering::AcqRel) {
-                let asked = RcBlock::new(|_granted: Bool, _error: *mut AnyObject| {});
-                let _: () = msg_send![center, requestAuthorizationWithOptions: ALERT_AND_SOUND, completionHandler: &*asked];
-            }
-            let content: *mut AnyObject = msg_send![class!(UNMutableNotificationContent), new];
-            if content.is_null() {
-                return;
-            }
-            let _: () = msg_send![content, setTitle: ns_string(title)];
-            let _: () = msg_send![content, setBody: ns_string(body)];
-            let request: *mut AnyObject = msg_send![
-                class!(UNNotificationRequest),
-                requestWithIdentifier: ns_string(id),
-                content: content,
-                trigger: std::ptr::null_mut::<AnyObject>()
-            ];
-            let _: () = msg_send![content, release];
-            if !request.is_null() {
-                let _: () = msg_send![center, addNotificationRequest: request, withCompletionHandler: std::ptr::null_mut::<AnyObject>()];
-            }
+        hub::post_rich(&RichNotification {
+            id: id.to_owned(),
+            title: title.to_owned(),
+            body: body.to_owned(),
+            silent: true,
+            ..RichNotification::default()
         });
     }
 
     fn remove(&self, ids: &[String]) {
+        hub::withdraw_waiting(ids);
         autoreleasepool(|_| unsafe {
             let center = center();
             if center.is_null() {
@@ -109,12 +84,16 @@ impl Notifier for UserNotifications {
         });
     }
 
-    fn post_rich(&self, note: &super::RichNotification) {
-        hub::post_rich(note, &self.asked);
+    fn cancel_queued_post(&self, id: &str, token: u64) -> bool {
+        hub::cancel_waiting(id, token)
     }
 
-    fn post_rich_reporting(&self, note: &super::RichNotification, done: super::PostDone) {
-        hub::post_rich_reporting(note, &self.asked, done);
+    fn post_rich(&self, note: &RichNotification) {
+        hub::post_rich(note);
+    }
+
+    fn post_rich_reporting(&self, note: &RichNotification, done: PostDone) {
+        hub::post_rich_reporting(note, done);
     }
 
     fn app_active(&self) -> bool {

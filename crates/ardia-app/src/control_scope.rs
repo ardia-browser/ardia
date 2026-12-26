@@ -3,7 +3,7 @@ pub use ardia_state::control_scope::*;
 #[cfg(test)]
 mod tests {
     const KNOWN_PROCESS_WIDE: &[&str] = &[
-        "app_icons.rs PATHS",
+        "app_icons/mod.rs PATHS",
         "bookmark_engine.rs READ",
         "control_events/regressions.rs NEXT",
         "control_ops/logpoints.rs NEXT_ID",
@@ -14,10 +14,11 @@ mod tests {
         "control_signals.rs APP_ACTIVE",
         "control_signals.rs ASLEEP",
         "control_workspace.rs LAST_USAGE_READ",
+        "drag_sessions/macos.rs GUARDED",
         "import.rs FOLDER_SAVES",
         "library_actions.rs DOWNLOAD_FLOWS",
         "link_sources.rs SENDERS",
-        "meadow.rs EVENTS",
+        "meadow/mod.rs EVENTS",
         "os_secrets/secret_service.rs RETIRED_SERVICES",
         "plugins/official/tree.rs TREE_HASHES",
         "plugins/official.rs VERIFIED_STAMPS",
@@ -25,6 +26,7 @@ mod tests {
         "webkit/autofill.rs BOOK",
         "webkit/logins.rs BOOK",
         "webkit/media.rs BOOK",
+        "webkit/notification_hub/macos.rs PENDING",
         "webkit/notifications.rs BOOK",
         "webkit/page_safety.rs HISTORY_HOOKS",
         "webkit/retiring.rs RETIRED",

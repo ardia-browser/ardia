@@ -131,7 +131,7 @@ pub enum SettingsCall {
     StopWatch,
     ViewMyData,
     RevokeApproval(String),
-    AddExtensionFromLink(ProfileId),
+    AddExtensionFromLink(ProfileId, String),
     ChooseUnpackedExtension(ProfileId),
     InstallUnpackedExtension {
         profile: ProfileId,
@@ -159,7 +159,7 @@ impl SettingsCall {
             | SettingsCall::ImportPasswords(p)
             | SettingsCall::ExportPasswords(p)
             | SettingsCall::ExportBookmarks(p)
-            | SettingsCall::AddExtensionFromLink(p)
+            | SettingsCall::AddExtensionFromLink(p, _)
             | SettingsCall::ChooseUnpackedExtension(p)
             | SettingsCall::ReadUserFilters(p) => p,
             SettingsCall::RevealPassword { profile, .. }
@@ -234,7 +234,7 @@ impl SettingsCall {
             | SettingsCall::CardNumber { .. }
             | SettingsCall::ClearSiteData { .. }
             | SettingsCall::ExportBookmarks(_)
-            | SettingsCall::AddExtensionFromLink(_)
+            | SettingsCall::AddExtensionFromLink(..)
             | SettingsCall::ChooseUnpackedExtension(_)
             | SettingsCall::ReadUserFilters(_)
             | SettingsCall::ResetAnonymousId
@@ -783,14 +783,6 @@ pub fn host_label(origin: &str) -> String {
     host.strip_prefix("www.").unwrap_or(host).to_owned()
 }
 
-pub fn matches_query(query: &str, fields: &[&str]) -> bool {
-    let query = query.trim().to_lowercase();
-    query.is_empty()
-        || fields
-            .iter()
-            .any(|field| field.to_lowercase().contains(&query))
-}
-
 pub fn plural(count: usize, word: &str) -> String {
     format!("{count} {word}{}", if count == 1 { "" } else { "s" })
 }
@@ -1314,7 +1306,6 @@ mod tests {
                 .as_deref(),
             Some("Saved “Bookmarks.html” to “Documents”.")
         );
-        assert!(matches_query("gith", &["https://github.com", "me"]));
         assert_eq!(host_label("https://www.github.com/login"), "github.com");
     }
 
@@ -1330,6 +1321,45 @@ mod tests {
         assert_eq!(exported_lines(1234), "Saved 1,234 lines to Downloads");
         assert_eq!(exported_lines(1), "Saved 1 line to Downloads");
         assert!(id_detail("0123456789abcdef").starts_with("ID 01234567…,"));
+    }
+
+    #[test]
+    fn whats_sent_discloses_individual_performance_reports_and_their_limits() {
+        let groups = whats_sent_groups();
+        let items = |name| groups.iter().find(|(title, _)| *title == name).unwrap().1;
+        let common = items("With everything");
+        assert!(common.iter().any(|s| s.contains("install ID")));
+        assert!(common.iter().any(|s| s.contains("session")));
+        let speed = items("Speed");
+        for terms in [
+            &["refreshes missed", "FPS", "submitted", "displayed"][..],
+            &[
+                "slow frame",
+                "activity",
+                "line number",
+                "preparing and submitting",
+            ],
+            &[
+                "click",
+                "control",
+                "attempts",
+                "1.5 seconds",
+                "private windows",
+            ],
+            &[
+                "once an hour",
+                "FPS",
+                "target time per frame",
+                "missed refreshes",
+            ],
+        ] {
+            assert!(
+                speed
+                    .iter()
+                    .any(|line| terms.iter().all(|term| line.contains(*term))),
+                "missing disclosure for {terms:?}"
+            );
+        }
     }
 
     #[test]

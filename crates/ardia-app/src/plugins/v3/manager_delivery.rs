@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use ardia_ui::plugins::model::{PluginRemoval, RemovalIdentity};
+use ardia_ui::plugins::model::{PluginRemoval, RemovalIdentity, SecretsLeft};
 
 use super::super::manifest::ManifestV3;
 use super::super::migrate::{self, Migration};
@@ -11,6 +11,14 @@ use super::Manager;
 use super::updates::CHANGED_WHILE_UPDATING;
 use crate::plugins::folders::PinEntry;
 use crate::plugins::official::{CANCELLED, Download, Limits};
+
+#[path = "manager_restore.rs"]
+mod restore;
+
+struct Uninstalled {
+    reason: Option<String>,
+    secrets: Option<SecretsLeft>,
+}
 
 impl Manager {
     fn package<'a>(
@@ -63,6 +71,7 @@ impl Manager {
         self.official_installs.lock().contains_key(name)
     }
 
+    #[cfg(test)]
     pub fn install_official_archive(
         self: &Arc<Self>,
         name: &str,
@@ -84,7 +93,7 @@ impl Manager {
         let catalog = self.official_catalog();
         let entry = official::entry(&catalog, name).ok_or(NOT_IN_CATALOG)?;
         let root = self.official_root();
-        let _serial = self.lifecycle.lock();
+        let serial = self.lifecycle.lock();
         if cancel.load(Ordering::Acquire) {
             return Err(CANCELLED.to_owned());
         }
@@ -121,10 +130,20 @@ impl Manager {
         {
             log::warn!(target: "ardia_app::plugins::v3", "{name} didn't start after its update: {problem}");
         }
+        if replacing.is_some()
+            && installed.is_ok()
+            && name == super::super::CONTROL_PLUGIN
+            && let Some(ctx) = self.running(name)
+        {
+            self.restore_approved_control(&ctx.manifest, true);
+        }
+        drop(serial);
+        self.look_at_officials();
         self.env.changed();
         installed
     }
 
+    #[cfg(test)]
     pub fn install_official(
         self: &Arc<Self>,
         name: &str,
@@ -156,6 +175,7 @@ impl Manager {
         self.install_archive_cancellable(name, &downloaded.archive, cancel, replacing)
     }
 
+    #[cfg(test)]
     pub fn update_official(
         self: &Arc<Self>,
         name: &str,
@@ -263,17 +283,36 @@ impl Manager {
             self.enable_locked(name)?;
             self.env.changed();
         }
-        if approved_update
-            && self.is_running(name)
-            && let Err(problem) = self.env.restore_migrated_control()
-        {
-            log::warn!("Command Line: couldn't restore control: {problem}");
+        if approved_update && self.is_running(name) {
+            self.restore_approved_control(&manifest, true);
         }
         Ok(outcome)
     }
 
+    fn restore_approved_control(&self, manifest: &ManifestV3, updated: bool) {
+        let Some(state) = self.env.state() else {
+            return;
+        };
+        let key = crate::program_control::CONTROL_KEY;
+        if state.settings.cli_control || state.settings_meta.chosen_here(key) {
+            return;
+        }
+        let after_failure = state.settings_meta.inferred.iter().any(|name| name == key);
+        if !self.approves_control(manifest) {
+            return;
+        }
+        if after_failure {
+            if !self.remote_debugging_on() {
+                self.env.restore_control_after_failure(updated);
+            }
+        } else if let Err(problem) = self.env.restore_migrated_control() {
+            log::warn!("Command Line: couldn't restore control: {problem}");
+        }
+    }
+
     pub(super) fn restore_control_after_start(&self, manifest: &ManifestV3) {
         if self.book.lock().pending_control_grant(manifest).is_none() {
+            self.restore_approved_control(manifest, false);
             return;
         }
         if migrate::legacy_approval(
@@ -299,64 +338,62 @@ impl Manager {
         name: &str,
         confirmed: &RemovalIdentity,
     ) -> PluginRemoval {
-        let _serial = self.lifecycle.lock();
+        let _serial = self.removal_turn();
         if self.removal_identity(name).as_ref() != Some(confirmed) {
             return PluginRemoval {
                 removed: false,
                 reason: Some("It changed while you were deciding. Try again.".into()),
+                secrets: None,
             };
         }
         match self.uninstall_official_locked(name) {
-            Ok(reason) => PluginRemoval {
-                removed: true,
-                reason,
-            },
+            Ok(Uninstalled { reason, secrets }) => {
+                let _ = self.turn_control_off_for(name);
+                PluginRemoval {
+                    removed: true,
+                    reason,
+                    secrets,
+                }
+            }
             Err(problem) => PluginRemoval {
                 removed: false,
                 reason: Some(problem),
+                secrets: None,
             },
         }
     }
 
+    #[cfg(test)]
     pub fn uninstall_official(self: &Arc<Self>, name: &str) -> Result<(), String> {
         let _serial = self.lifecycle.lock();
         self.uninstall_official_locked(name).map(|_| ())
     }
 
-    fn plugin_secrets(&self) -> Option<crate::plugins::secrets::PluginSecrets> {
-        #[cfg(test)]
-        {
-            Some(if self.config.isolated {
-                crate::plugins::secrets::PluginSecrets::isolated(self.config.data_dir.clone())
-            } else {
-                crate::plugins::secrets::PluginSecrets::keychain()
-            })
-        }
-        #[cfg(not(test))]
-        {
-            (!self.config.isolated).then(crate::plugins::secrets::PluginSecrets::keychain)
-        }
-    }
-
-    fn uninstall_official_locked(self: &Arc<Self>, name: &str) -> Result<Option<String>, String> {
+    fn uninstall_official_locked(self: &Arc<Self>, name: &str) -> Result<Uninstalled, String> {
         self.cancel_official_install(name);
         if !official::read_receipts(&self.config.data_dir).contains_key(name) {
             return Err(format!("{name} {NOT_OURS}"));
         }
+        self.turn_control_off_for(name)?;
         self.disable_locked(name);
         self.invalidate_intact(name);
         let folder = self.official_root().join(name);
         if let Err(problem) = std::fs::remove_dir_all(&folder)
             && problem.kind() != std::io::ErrorKind::NotFound
         {
+            self.recheck_officials();
             return Err(format!("couldn't remove {}: {problem}", folder.display()));
         }
-        official::forget_receipt(&self.config.data_dir, name)?;
+        official::forget_receipt(&self.config.data_dir, name)
+            .inspect_err(|_| self.recheck_officials())?;
+        let mut warnings = Vec::new();
         if let Err(problem) = self.write_book(|book| book.forget(name)) {
             log::warn!(target: "ardia_app::plugins::v3", "{name}'s access couldn't be forgotten: {problem}");
+            warnings.push(format!(
+                "Its approval couldn't be cleared, so installing it again may turn it on without asking. {problem}"
+            ));
         }
         self.unlink_programs(name, true);
-        let mut warnings = Vec::new();
         let legacy_store = crate::plugins::official::Store::new(
             self.config
                 .data_dir
@@ -370,18 +407,14 @@ impl Manager {
         if let Err(problem) = crate::plugins::records::forget_record(&self.config.data_dir, name) {
             warnings.push(problem);
         }
-        if let Some(secrets) = self.plugin_secrets() {
-            if let Err(problem) = secrets.clear(&super::host::secrets::SecretStore::namespace(name))
-            {
-                warnings.push(problem);
-            }
-            if let Err(problem) = secrets.clear(name) {
-                warnings.push(problem);
-            }
-        }
+        let secrets = self.clear_secrets_later(name);
         self.plugins.lock().remove(name);
         self.discover_locked();
+        self.shown.forget(name);
         self.env.changed();
-        Ok((!warnings.is_empty()).then(|| warnings.join(" ")))
+        Ok(Uninstalled {
+            reason: (!warnings.is_empty()).then(|| warnings.join(" ")),
+            secrets,
+        })
     }
 }

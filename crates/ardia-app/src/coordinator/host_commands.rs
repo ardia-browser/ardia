@@ -10,15 +10,8 @@ use super::AppCoordinator;
 use crate::prompts::RequestKind;
 
 fn press_clock_seconds() -> f64 {
-    #[cfg(target_os = "macos")]
-    {
-        let mut now = libc::timespec {
-            tv_sec: 0,
-            tv_nsec: 0,
-        };
-        if unsafe { libc::clock_gettime(libc::CLOCK_UPTIME_RAW, &mut now) } == 0 {
-            return now.tv_sec as f64 + now.tv_nsec as f64 / 1e9;
-        }
+    if let Some(seconds) = super::platform::press_uptime_seconds() {
+        return seconds;
     }
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -78,18 +71,16 @@ impl AppCoordinator {
             HostCommand::GoToOffset(tab, offset) => self.go_to_offset_in(&tab, offset),
             HostCommand::Reload(tab, ignore_cache) => self.reload(tab, ignore_cache),
             HostCommand::StopLoading(tab) => {
-                self.bridge.lock().set_hard_reload_on_bind(&tab, false);
+                self.bridge.lock().cancel_reload(&tab);
+                self.cancel_late_new_tab_page(&tab);
                 if self.internal_page_of(&tab).is_some() || self.webkit_stop(&tab) {
                     return;
                 }
+                self.remember_first_load(&tab);
                 self.with_engine_tab(&tab, "stop", |engine, id| engine.stop(id));
             }
-            HostCommand::RecoverCrashedPage(tab) => {
-                self.recover_crashed(&tab);
-                self.reload(tab, false);
-            }
+            HostCommand::RecoverCrashedPage(tab) => self.reload(tab, false),
             HostCommand::ResolveUnresponsive(tab, exit) => self.resolve_unresponsive_in(&tab, exit),
-            HostCommand::SetMuted(tab, muted) => self.dispatch(Action::SetMuted { tab, muted }),
             HostCommand::SetZoom(tab, factor) => {
                 self.dispatch(Action::SetZoom { tab, zoom: factor })
             }
@@ -381,7 +372,7 @@ impl AppCoordinator {
     }
 
     fn sleep_tabs_from_menu(&self, tabs: Vec<TabId>) {
-        self.bridge.lock().lifecycle.note_menu_sleeps(
+        self.bridge.lock().lifecycle.menu_sleeps.note(
             &tabs,
             ardia_state::store::now_ms(),
             crate::counted::token(),
@@ -402,12 +393,23 @@ impl AppCoordinator {
         self.with_engine_tab(&tab, "go back", |engine, id| engine.go_back(id));
     }
 
+    pub(crate) fn reload_accepted(&self, tab: &TabId) {
+        {
+            let mut bridge = self.bridge.lock();
+            bridge.cancel_reload(tab);
+            bridge.pending_openings.remove(tab);
+            bridge.new_tab_pages.cancel_waiter(tab);
+        }
+        self.clear_new_tab_home(tab);
+    }
+
     fn reload(&self, tab: TabId, ignore_cache: bool) {
         if self.reload_internal_page(&tab) {
             return;
         }
         self.note_reload(&tab);
         if self.webkit_reload(&tab, ignore_cache) {
+            self.reload_accepted(&tab);
             return;
         }
         let Some(engine_tab) = self.engine_tab(&tab) else {
@@ -418,21 +420,20 @@ impl AppCoordinator {
             log::debug!("{tab} has no page yet to reload");
             return;
         };
-        let result = if ignore_cache {
+        self.remember_first_load(&tab);
+        let result = if let Some(address) = self.stopped_load_to_retry(&tab, engine_tab) {
+            engine.load_url(engine_tab, &address, true)
+        } else if ignore_cache {
             engine.reload_ignoring_cache(engine_tab)
         } else {
             engine.reload(engine_tab)
         };
         match result {
-            Ok(()) => {
-                self.bridge.lock().set_hard_reload_on_bind(&tab, false);
-            }
+            Ok(()) => self.reload_accepted(&tab),
             Err(ardia_engine::EngineError::Failed(message))
                 if message.contains("still opening") =>
             {
-                self.bridge
-                    .lock()
-                    .set_hard_reload_on_bind(&tab, ignore_cache);
+                self.bridge.lock().defer_reload(&tab, ignore_cache);
             }
             Err(problem) if problem.is_gone() => {
                 let eligible = self.store.read(|state| {
@@ -444,9 +445,11 @@ impl AppCoordinator {
                             )
                     })
                 });
-                self.bridge
-                    .lock()
-                    .set_hard_reload_on_bind(&tab, ignore_cache && eligible);
+                if eligible {
+                    self.bridge.lock().defer_reload(&tab, ignore_cache);
+                } else {
+                    self.bridge.lock().cancel_reload(&tab);
+                }
             }
             Err(problem) => {
                 log::warn!("{tab} couldn't reload: {problem}");
@@ -474,7 +477,7 @@ impl AppCoordinator {
         } else if query.is_empty() {
             self.with_engine_tab(&tab, "stop finding", |engine, id| engine.stop_finding(id));
         } else {
-            self.with_engine_tab(&tab, "find", |engine, id| engine.find(id, &query, forward));
+            self.find_after_keeping_the_field(tab, query, forward);
         }
     }
 
@@ -482,10 +485,11 @@ impl AppCoordinator {
         if !self.webkit_stop_finding(&tab) {
             self.with_engine_tab(&tab, "stop finding", |engine, id| engine.stop_finding(id));
         }
-        self.dispatch(Action::SetFind {
+        let stopped = Action::SetFind {
             tab,
             find: FindState::default(),
-        });
+        };
+        super::new_tab::dispatch(self, stopped);
     }
 
     fn enter_pip(&self, tab: TabId) {

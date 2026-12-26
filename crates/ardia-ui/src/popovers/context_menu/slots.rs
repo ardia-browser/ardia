@@ -18,6 +18,7 @@ pub(super) fn menu_slot(target: &MenuTarget) -> Option<(SlotId, Option<&str>)> {
         | MenuTarget::PaneToolbar(_)
         | MenuTarget::DownloadsButton
         | MenuTarget::Extensions
+        | MenuTarget::ToolbarExtensions(..)
         | MenuTarget::SplitPane(_) => (SlotId::MenusToolbar, None),
         _ => return None,
     })
@@ -86,7 +87,7 @@ pub(super) fn placed_menu(
             .snap_to_window_with_margin(px(MENU_MARGIN))
             .child(body),
     )
-    .with_priority(3)
+    .with_priority(crate::window::overlay_layers::MODAL_PRIORITY)
     .into_any_element()
 }
 

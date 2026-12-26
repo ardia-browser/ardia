@@ -1,4 +1,4 @@
-pub(super) fn info_string(key: &str) -> Option<String> {
+pub(crate) fn info_string(key: &str) -> Option<String> {
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};
@@ -18,7 +18,7 @@ pub(super) fn info_string(key: &str) -> Option<String> {
     Some(text.to_string())
 }
 
-pub(super) fn open_external(url: &str, background: bool) {
+pub(crate) fn open_external(url: &str, background: bool) {
     use objc2::msg_send;
     use objc2::runtime::AnyObject;
     use objc2_foundation::{NSString, NSURL};
@@ -46,8 +46,8 @@ pub fn arrange_in_front(cx: &mut gpui::App) {
     }
 }
 
-pub fn show_about_panel(background: bool) {
-    if !background {
+pub(crate) fn show_about_panel(coordinator: &crate::coordinator::AppCoordinator) {
+    if !coordinator.config().background {
         native::show_about();
     }
 }
@@ -59,10 +59,6 @@ pub mod native {
     use objc2_foundation::{NSAttributedString, NSMutableAttributedString, NSString};
 
     pub use crate::window_roles::{FLOATING_LEVEL, NORMAL_LEVEL};
-
-    pub fn toggle_keep_on_top(window: &mut gpui::Window) -> Option<bool> {
-        crate::host_window::macos::toggle_keep_on_top(window)
-    }
 
     pub fn check_command(bar: &mut ardia_engine::macos::menu::MenuBar, id: &str, on: bool) {
         use ardia_engine::macos::menu::MenuItem;

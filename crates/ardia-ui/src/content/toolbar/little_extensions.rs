@@ -24,7 +24,7 @@ impl LittleExtensions {
         );
         let row = toolbar::ToolbarRow {
             extension_button: crate::little_ardia::small_chrome::SMALL_BAR_BUTTON,
-            button_radius: crate::little_ardia::small_chrome::SMALL_BUTTON_RADIUS,
+            button_radius: ardia_theme::tokens::radius::toolbar(),
             ..toolbar::REGULAR
         };
         let limit = items_fitting(&row, room);
@@ -52,8 +52,15 @@ impl LittleExtensions {
             row: &self.row,
             pressed: None,
         };
-        trailing_row(&bar, tab, &self.actions, self.items, "little-extensions")
-            .flex_none()
-            .into_any_element()
+        trailing_row(
+            &bar,
+            tab,
+            &self.actions,
+            self.items,
+            Some(0),
+            "little-extensions",
+        )
+        .flex_none()
+        .into_any_element()
     }
 }

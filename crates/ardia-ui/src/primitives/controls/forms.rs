@@ -23,6 +23,9 @@ use crate::primitives::tokens::{
 
 use super::*;
 
+#[cfg_attr(target_os = "macos", path = "forms/macos.rs")]
+mod platform;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToggleLook {
     Form,
@@ -45,12 +48,8 @@ impl SwitchMetrics {
 }
 
 impl ToggleLook {
-    #[cfg(target_os = "macos")]
-    pub(crate) fn glass_switch(self) -> gpui_macos::GlassSwitch {
-        match self {
-            Self::Form => gpui_macos::GlassSwitch::Small,
-            Self::NativeForm | Self::Panel => gpui_macos::GlassSwitch::Mini,
-        }
+    pub(crate) fn shown_dimensions(self, glass: bool) -> (f32, f32) {
+        platform::dimensions(self, glass)
     }
 
     pub const fn metrics(self) -> SwitchMetrics {
@@ -160,6 +159,7 @@ impl ToggleMotion {
 #[derive(IntoElement)]
 pub struct Toggle {
     id: ElementId,
+    observed_control: Option<u16>,
     on: bool,
     disabled: bool,
     look: ToggleLook,
@@ -173,6 +173,7 @@ impl Toggle {
     pub fn new(id: impl Into<ElementId>, on: bool, p: &Palette) -> Self {
         Toggle {
             id: id.into(),
+            observed_control: None,
             on,
             disabled: false,
             look: ToggleLook::Form,
@@ -215,6 +216,11 @@ impl Toggle {
         self
     }
 
+    pub(crate) fn observed_control(mut self, tag: Option<u16>) -> Self {
+        self.observed_control = tag;
+        self
+    }
+
     pub fn on_toggle(mut self, handler: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
         self.on_toggle = Some(Rc::new(handler));
         self
@@ -223,26 +229,8 @@ impl Toggle {
 
 impl RenderOnce for Toggle {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        #[cfg(target_os = "macos")]
-        if self.p.glass
-            && let Some(handler) = self.on_toggle.clone()
-        {
-            let spec = gpui_macos::SwitchState {
-                id: self.id.clone(),
-                backing: self.p.panel.into(),
-                label: self.label.clone().map(crate::i18n::shared),
-                on: self.on,
-                enabled: !self.disabled,
-                asks_first: self.asks_first,
-                appearance: if self.p.dark {
-                    gpui::BackdropAppearance::Dark
-                } else {
-                    gpui::BackdropAppearance::Light
-                },
-            };
-            if let Some(native) = self.look.glass_switch().element(spec, handler, window, cx) {
-                return native.into_any_element();
-            }
+        if let Some(native) = platform::native_switch(&self, window, cx) {
+            return native;
         }
         let now = motion_clock::now();
         let on = self.on;
@@ -259,9 +247,15 @@ impl RenderOnce for Toggle {
         }
         let asks_first = self.asks_first;
         let handler = self.on_toggle.filter(|_| !self.disabled);
-        div()
-            .id(self.id)
+        let focus = keyboard_focus(&self.id, handler.is_some(), window, cx);
+        let focused = handler.is_some() && focus.is_focused(window);
+        let corner = capsule(m.height);
+        keyboard_only(div().id(self.id), &focus)
             .a11y_maybe(Role::Switch, self.label)
+            .when_some(
+                self.observed_control.filter(|_| !asks_first),
+                |this, tag| this.observe_control_click(tag),
+            )
             .aria_disabled(self.disabled)
             .a11y_toggled(on)
             .flex_none()
@@ -287,31 +281,38 @@ impl RenderOnce for Toggle {
             .child(
                 div()
                     .relative()
-                    .w(px(m.width))
-                    .h(px(m.height))
-                    .rounded(px(capsule(m.height)))
-                    .bg(off_color)
-                    .overflow_hidden()
                     .child(
                         div()
-                            .absolute()
-                            .inset_0()
-                            .rounded(px(capsule(m.height)))
-                            .bg(on_color.opacity(progress)),
+                            .relative()
+                            .w(px(m.width))
+                            .h(px(m.height))
+                            .rounded(px(corner))
+                            .bg(off_color)
+                            .overflow_hidden()
+                            .child(
+                                div()
+                                    .absolute()
+                                    .inset_0()
+                                    .rounded(px(corner))
+                                    .bg(on_color.opacity(progress)),
+                            )
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top(px(m.inset))
+                                    .left(px(m.inset + m.travel() * progress))
+                                    .size(px(m.knob))
+                                    .rounded(px(capsule(m.knob)))
+                                    .bg(self.p.knob)
+                                    .when_some(knob_border, |this, border| {
+                                        this.border(px(crate::primitives::tokens::HAIRLINE))
+                                            .border_color(border)
+                                    }),
+                            ),
                     )
-                    .child(
-                        div()
-                            .absolute()
-                            .top(px(m.inset))
-                            .left(px(m.inset + m.travel() * progress))
-                            .size(px(m.knob))
-                            .rounded(px(capsule(m.knob)))
-                            .bg(self.p.knob)
-                            .when_some(knob_border, |this, border| {
-                                this.border(px(crate::primitives::tokens::HAIRLINE))
-                                    .border_color(border)
-                            }),
-                    ),
+                    .when(focused, |this| {
+                        this.child(focus_ring(self.p.form_accent, corner, false))
+                    }),
             )
             .into_any_element()
     }
@@ -359,6 +360,17 @@ pub fn slider_key(keystroke: &gpui::Keystroke, value: f32, steps: Option<u32>) -
     }
 }
 
+pub const SLIDER_WIDTH: f32 = 160.;
+pub const SLIDER_THUMB_ROOM: f32 = 7.;
+
+pub fn slider_well(key: &'static str) -> gpui::Div {
+    div()
+        .debug_selector(move || format!("slider-well:{key}"))
+        .flex_none()
+        .w(px(SLIDER_WIDTH))
+        .px(px(SLIDER_THUMB_ROOM))
+}
+
 #[derive(IntoElement)]
 pub struct Slider {
     id: ElementId,
@@ -366,9 +378,13 @@ pub struct Slider {
     value: f32,
     steps: Option<u32>,
     keyboard: Option<(SharedString, SharedString)>,
+    contained: bool,
     p: Palette,
     on_change: Option<ValueHandler<f32>>,
 }
+
+pub const SLIDER_KNOB: f32 = 16.;
+const SLIDER_HEIGHT: f32 = SLIDER_KNOB + 2.0 * space::XXS;
 
 impl Slider {
     pub fn new(id: impl Into<SharedString>, value: f32, p: &Palette) -> Self {
@@ -382,9 +398,15 @@ impl Slider {
             value: value.clamp(0.0, 1.0),
             steps: None,
             keyboard: None,
+            contained: false,
             p: *p,
             on_change: None,
         }
+    }
+
+    pub fn contained(mut self) -> Self {
+        self.contained = true;
+        self
     }
 
     pub fn steps(mut self, steps: u32) -> Self {
@@ -412,9 +434,11 @@ impl RenderOnce for Slider {
         let track = Rc::new(Cell::new(Bounds::<Pixels>::default()));
         let steps = self.steps;
         let key = self.key;
-        let knob = 16.;
+        let knob = SLIDER_KNOB;
+        let contained = self.contained;
         let value = self.value;
         let recorded = Rc::clone(&track);
+        let drag_track = Rc::clone(&track);
         let pressed = self.on_change.clone();
         let dragged = self.on_change.clone();
         let keyed = self.on_change.clone();
@@ -461,45 +485,56 @@ impl RenderOnce for Slider {
                 )
             })
             .relative()
-            .h(px(20.))
+            .h(px(SLIDER_HEIGHT))
             .w_full()
             .flex()
             .items_center()
             .cursor_pointer()
-            .child(
-                canvas(move |bounds, _, _| recorded.set(bounds), |_, _, _, _| {})
-                    .absolute()
-                    .size_full(),
-            )
+            .when(contained, |this| this.px(px(knob / 2.)))
             .child(
                 div()
-                    .h(px(4.))
+                    .relative()
                     .w_full()
-                    .rounded_full()
-                    .bg(self.p.switch_off),
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .child(
+                        canvas(move |bounds, _, _| recorded.set(bounds), |_, _, _, _| {})
+                            .absolute()
+                            .size_full(),
+                    )
+                    .child(
+                        div()
+                            .h(px(4.))
+                            .w_full()
+                            .rounded_full()
+                            .bg(self.p.switch_off),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .h(px(4.))
+                            .w(relative(self.value))
+                            .rounded_full()
+                            .bg(self.p.form_accent),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .left(relative(self.value))
+                            .ml(px(-knob / 2.))
+                            .size(px(knob))
+                            .rounded_full()
+                            .bg(self.p.knob)
+                            .border(px(0.5))
+                            .border_color(self.p.knob_border)
+                            .shadow(vec![shadow(self.p.shadow.opacity(0.6), 1., 2.5)]),
+                    ),
             )
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .h(px(4.))
-                    .w(relative(self.value))
-                    .rounded_full()
-                    .bg(self.p.form_accent),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .left(relative(self.value))
-                    .ml(px(-knob / 2.))
-                    .size(px(knob))
-                    .rounded_full()
-                    .bg(self.p.knob)
-                    .border(px(0.5))
-                    .border_color(self.p.knob_border)
-                    .shadow(vec![shadow(self.p.shadow.opacity(0.6), 1., 2.5)]),
-            )
-            .when(ring, |this| this.child(focus_ring(accent, 10., false)))
+            .when(ring, |this| {
+                this.child(focus_ring(accent, radius::capsule(SLIDER_HEIGHT), false))
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 move |event: &MouseDownEvent, window, cx| {
@@ -525,10 +560,11 @@ impl RenderOnce for Slider {
                     return;
                 }
                 if let Some(handler) = &dragged {
+                    let bounds = drag_track.get();
                     let value = slider_value(
                         f32::from(event.event.position.x),
-                        f32::from(event.bounds.left()),
-                        f32::from(event.bounds.size.width),
+                        f32::from(bounds.left()),
+                        f32::from(bounds.size.width),
                         steps,
                     );
                     handler(value, window, cx);
@@ -544,6 +580,11 @@ pub use select::Select;
 
 pub const CHECK_BOX: f32 = 14.;
 pub const CHECK_GLYPH: f32 = 9.;
+
+pub fn check_label_inset() -> f32 {
+    CHECK_BOX + spacing(space::M)
+}
+
 #[derive(IntoElement)]
 pub struct Checkbox {
     id: ElementId,
@@ -600,7 +641,7 @@ impl Checkbox {
             .min_w_0()
             .gap(px(space::XXS))
             .child(self)
-            .child(div().ml(px(CHECK_BOX + spacing(space::M))).child(detail))
+            .child(div().ml(px(check_label_inset())).child(detail))
     }
 
     pub fn mixed(mut self, mixed: bool) -> Self {
@@ -690,10 +731,11 @@ impl RenderOnce for Checkbox {
             cx,
         );
         let row = keyboard_only(row, &focus);
+        let corner = badge_corner(CHECK_BOX);
         let face = div()
             .flex_none()
             .size(px(CHECK_BOX))
-            .rounded(px(radius::badge()))
+            .rounded(px(corner))
             .flex()
             .items_center()
             .justify_center()
@@ -709,7 +751,7 @@ impl RenderOnce for Checkbox {
         let label = self.label;
         let face = press_scaled(
             div().flex_none().relative().child(face).when(ring, |this| {
-                this.child(focus_ring(p.form_accent, radius::badge(), false))
+                this.child(focus_ring(p.form_accent, corner, false))
             }),
             pressed.scale,
         );
@@ -758,10 +800,34 @@ pub enum RadioLook {
     Compact,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RadioInk {
+    pub fill: Hsla,
+    pub border: Hsla,
+    pub on: Hsla,
+    pub dot: Hsla,
+}
+
+pub fn radio_ink(look: RadioLook, p: &Palette) -> RadioInk {
+    RadioInk {
+        fill: p.control,
+        border: match look {
+            RadioLook::Form => p.control_border,
+            RadioLook::Compact => p.field_border,
+        },
+        on: p.form_accent,
+        dot: p.on_accent,
+    }
+}
+
 pub fn radio(on: bool, look: RadioLook, p: &Palette) -> gpui::Div {
-    let (side, border) = match look {
-        RadioLook::Form => (16., p.control_border),
-        RadioLook::Compact => (14., p.field_border),
+    inked_radio(on, look, radio_ink(look, p))
+}
+
+pub(super) fn inked_radio(on: bool, look: RadioLook, ink: RadioInk) -> gpui::Div {
+    let side = match look {
+        RadioLook::Form => 16.,
+        RadioLook::Compact => 14.,
     };
     div()
         .flex_none()
@@ -771,13 +837,13 @@ pub fn radio(on: bool, look: RadioLook, p: &Palette) -> gpui::Div {
         .items_center()
         .justify_center()
         .when(on, |this| {
-            this.bg(p.form_accent)
-                .child(div().size(px(6.)).rounded_full().bg(p.on_accent))
+            this.bg(ink.on)
+                .child(div().size(px(6.)).rounded_full().bg(ink.dot))
         })
         .when(!on, |this| {
-            this.bg(p.control)
+            this.bg(ink.fill)
                 .border(px(THICK_HAIRLINE))
-                .border_color(border)
+                .border_color(ink.border)
         })
 }
 

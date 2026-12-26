@@ -1,5 +1,6 @@
 #[gpui::test]
 fn opening_during_the_pump_leaves_menu_sync_for_the_next_turn(cx: &mut gpui::TestAppContext) {
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
     let _scope = crate::control_scope::ControlScope::isolated();
     let world = crate::tab_lifecycle::tests::World::new(0);
     let app = &world.app;
@@ -20,7 +21,106 @@ fn opening_during_the_pump_leaves_menu_sync_for_the_next_turn(cx: &mut gpui::Tes
 }
 
 #[gpui::test]
+fn a_paused_pager_only_holds_the_menu_while_its_window_is_on_screen(cx: &mut gpui::TestAppContext) {
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
+    use crate::host_window::fake::{DesktopProfile, FakeHostWindowBridge, FakeWindowEntry};
+    use ardia_platform::{LogicalRect, WindowStateFlag};
+    use ardia_ui::sidebar::pager::with_pager;
+
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let world = crate::tab_lifecycle::tests::World::new(0);
+    let mut shell = super::Shell::new(world.app.clone(), super::ShellMode::Hosted);
+    let state = world.app.store().snapshot();
+    let window = &state.window_order[0];
+    let bridge = FakeHostWindowBridge::for_profile(DesktopProfile::MacOs);
+    let _bridge = crate::host_window::install_test_bridge(bridge.clone());
+    let mut entry = FakeWindowEntry::visible(1, LogicalRect::new(0.0, 0.0, 800.0, 600.0));
+    bridge.set_window(window.clone(), entry.clone());
+    let key = shell.menu_sync_key(0, &state);
+    with_pager(window.as_str(), |pager| {
+        pager.page_to(
+            &ardia_state::ProfileId::new("work"),
+            1,
+            std::time::Instant::now(),
+            true,
+        );
+    });
+    assert!(cx.update(|cx| shell.menu_waits_for_pager(&key, &state, cx)));
+    entry.geometry.flags = entry
+        .geometry
+        .flags
+        .with(WindowStateFlag::ShownOnScreen, false);
+    bridge.set_window(window.clone(), entry);
+    assert!(!cx.update(|cx| shell.menu_waits_for_pager(&key, &state, cx)));
+    with_pager(window.as_str(), |pager| *pager = Default::default());
+}
+
+#[gpui::test]
+fn hosted_menu_restores_option_shortcuts_when_no_page_can_receive_keys(
+    cx: &mut gpui::TestAppContext,
+) {
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
+    use ardia_state::actions::Action;
+    use ardia_state::shortcuts::Shortcut;
+
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let world = crate::tab_lifecycle::tests::World::new(0);
+    let app = &world.app;
+    let mut shell = super::Shell::new(app.clone(), super::ShellMode::Hosted);
+    app.dispatch_action(Action::SetShortcut {
+        id: "newWindow".into(),
+        shortcut: Shortcut::parse_glyphs("⌥N"),
+    })
+    .unwrap();
+    let reject_next = std::cell::Cell::new(false);
+    let mut check = |cx: &mut gpui::TestAppContext, active_has_key_window, windowless| {
+        let mut offered = None;
+        cx.update(|cx| {
+            shell.sync_menu_with(cx, active_has_key_window, |bar, _, changed, _| {
+                assert!(changed);
+                let keys = crate::menu_bridge::native::commands_with_keys(bar);
+                offered = Some(
+                    keys.iter()
+                        .any(|(id, _, key)| id == "newWindow" && key == "alt-n"),
+                );
+                !reject_next.replace(false)
+            })
+        });
+        assert_eq!(offered, Some(windowless));
+    };
+    check(cx, None, false);
+    for (has_key, windowless) in [(false, true), (true, false)] {
+        reject_next.set(true);
+        check(cx, Some(has_key), windowless);
+        check(cx, Some(has_key), windowless);
+    }
+    for kind in [
+        ardia_ui::UtilityWindowKind::Settings,
+        ardia_ui::UtilityWindowKind::PluginInspector,
+    ] {
+        app.follow_key_utility(Some(kind));
+        check(cx, Some(true), true);
+        app.follow_key_utility(None);
+        check(cx, Some(true), false);
+    }
+    let window = app.store().snapshot().window_order[0].clone();
+    app.dispatch_action(Action::CloseWindow { window }).unwrap();
+    world.pump();
+    assert!(app.store().snapshot().window_order.is_empty());
+    check(cx, None, true);
+    app.dispatch_action(Action::OpenWindow {
+        kind: ardia_state::windows::WindowKind::Main,
+        profile: None,
+        url: None,
+        frame: None,
+    })
+    .unwrap();
+    check(cx, None, false);
+}
+
+#[gpui::test]
 fn hosted_menu_coalesces_switches_and_reuses_only_current_shortcuts(cx: &mut gpui::TestAppContext) {
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
     use ardia_state::actions::{Action, PageUpdate};
     use ardia_state::settings::SettingsPatch;
     use std::time::Duration;
@@ -32,7 +132,7 @@ fn hosted_menu_coalesces_switches_and_reuses_only_current_shortcuts(cx: &mut gpu
     let installs = std::cell::Cell::new(0);
     let sync = |shell: &mut super::Shell, cx: &mut gpui::TestAppContext| {
         cx.update(|cx| {
-            shell.sync_menu_with(cx, |bar, _, changed, _| {
+            shell.sync_menu_with(cx, None, |bar, _, changed, _| {
                 assert_eq!(changed, installs.get() != 1);
                 let stop = bar
                     .commands()
@@ -46,10 +146,10 @@ fn hosted_menu_coalesces_switches_and_reuses_only_current_shortcuts(cx: &mut gpu
         });
         cx.run_until_parked();
     };
-    let (sender, mut wakes) = futures::channel::mpsc::unbounded();
+    let (sender, mut wakes) = crate::shell::wake_channel();
     let flush = |shell: &mut super::Shell,
                  cx: &mut gpui::TestAppContext,
-                 wakes: &mut super::UnboundedReceiver<()>| {
+                 wakes: &mut super::WakeReceiver| {
         use futures::FutureExt as _;
         shell
             .wait_for_pump(wakes, |shell| sync(shell, cx))
@@ -78,7 +178,7 @@ fn hosted_menu_coalesces_switches_and_reuses_only_current_shortcuts(cx: &mut gpu
     assert_eq!(flush(&mut shell, cx, &mut wakes), None);
     assert_eq!(installs.get(), 1);
     advance(cx, 1);
-    sender.unbounded_send(()).unwrap();
+    sender.try_send(()).unwrap();
     assert_eq!(flush(&mut shell, cx, &mut wakes), Some(true));
     assert_eq!(installs.get(), 1);
     assert_eq!(flush(&mut shell, cx, &mut wakes), None);
@@ -113,6 +213,7 @@ fn hosted_menu_coalesces_switches_and_reuses_only_current_shortcuts(cx: &mut gpu
 
 #[gpui::test]
 fn a_pump_coalesces_tab_switches_into_the_final_tabs_menu(cx: &mut gpui::TestAppContext) {
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
     use ardia_state::actions::{Action, PageUpdate};
 
     let _scope = crate::control_scope::ControlScope::isolated();
@@ -158,6 +259,7 @@ fn a_pump_coalesces_tab_switches_into_the_final_tabs_menu(cx: &mut gpui::TestApp
 fn sync_menu_skips_scroll_progress_ticks_and_updates_on_real_changes(
     cx: &mut gpui::TestAppContext,
 ) {
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
     use std::sync::Arc;
 
     use ardia_engine::{BrowserEngine, EngineEvent, MockBrowserEngine, PageScrollAck, ViewToken};
@@ -360,7 +462,7 @@ fn sync_menu_skips_scroll_progress_ticks_and_updates_on_real_changes(
 #[test]
 fn localize_menus_translates_marked_and_tile_pin_items_and_keeps_user_names() {
     use ardia_engine::macos::menu::{
-        MenuBookmark, MenuBookmarks, MenuContext, MenuEntry, MenuItem,
+        MenuBookmark, MenuBookmarks, MenuContext, MenuItem, ProfileEntry,
     };
     use ardia_ui::i18n::{Locale, with_locale};
 
@@ -398,15 +500,17 @@ fn localize_menus_translates_marked_and_tile_pin_items_and_keeps_user_names() {
     with_locale(Locale::SimplifiedChinese, || {
         let context = MenuContext {
             profiles: vec![
-                MenuEntry {
+                ProfileEntry {
                     id: "p1".into(),
                     title: "General".into(),
                     current: true,
+                    swatch: 0x112233,
                 },
-                MenuEntry {
+                ProfileEntry {
                     id: "p2".into(),
                     title: "Work".into(),
                     current: false,
+                    swatch: 0x778899,
                 },
             ],
             bookmarks: MenuBookmarks {
@@ -423,7 +527,8 @@ fn localize_menus_translates_marked_and_tile_pin_items_and_keeps_user_names() {
                     }]),
                 }],
                 other: Vec::new(),
-            },
+            }
+            .into(),
             ..MenuContext::default()
         };
         let mut bar = crate::menu_bridge::native::menu_bar(&context);
@@ -490,6 +595,7 @@ fn localize_menus_translates_marked_and_tile_pin_items_and_keeps_user_names() {
 
 #[gpui::test]
 fn sync_menu_defers_while_native_menu_tracks_and_flushes_after_end(cx: &mut gpui::TestAppContext) {
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
     use std::sync::Arc;
 
     use ardia_engine::{BrowserEngine, EngineEvent, MockBrowserEngine, PageScrollAck, ViewToken};

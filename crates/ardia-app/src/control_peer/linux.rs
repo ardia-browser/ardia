@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -5,9 +6,10 @@ use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
-use super::{
+use crate::control_peer::{
     BROWSER_EXECUTABLES, ControlPeer, PeerToken, start_time_in_stat, started_of, token_for,
 };
+use crate::control_scope::PerScope;
 
 const UNHASHED_PEERS: &str = "control_linux_peer_unhashed";
 const READ_CHUNK: usize = 64 * 1024;
@@ -25,7 +27,7 @@ pub fn remember_own_executable() {
     own_executable();
 }
 
-pub(super) fn own_executable() -> Option<String> {
+pub(crate) fn own_executable() -> Option<String> {
     OWN_EXECUTABLE
         .get_or_init(|| {
             std::fs::read_link("/proc/self/exe")
@@ -53,6 +55,38 @@ pub fn launched_from_own_install(own_executable: &str, peer: &str) -> bool {
                 .file_name()
                 .and_then(|name| name.to_str())
                 .is_some_and(|name| BROWSER_EXECUTABLES.contains(&name)))
+}
+
+fn appimage_browser(path: &str) -> bool {
+    path.starts_with('/')
+        && path
+            .strip_suffix("/lib/ardia/ardia")
+            .and_then(|mount| mount.rsplit('/').next())
+            .is_some_and(|name| {
+                name.starts_with(".mount_") || name.starts_with("appimage_extracted_")
+            })
+}
+
+pub(crate) fn same_appimage_browser(own: &str, peer: &ControlPeer, token: &PeerToken) -> bool {
+    matches_appimage(own, peer, "/proc/self/exe") && alive(token)
+}
+
+fn matches_appimage(
+    own: &str,
+    peer: &ControlPeer,
+    executable: impl AsRef<std::path::Path>,
+) -> bool {
+    let (Some(path), Some(hash)) = (peer.path.as_deref(), peer.cdhash.as_deref()) else {
+        return false;
+    };
+    if !appimage_browser(own) || !appimage_browser(path) {
+        return false;
+    }
+    std::fs::File::open(executable)
+        .ok()
+        .and_then(|mut file| executable_digest(&mut file, EXECUTABLE_HASH_LIMIT))
+        .as_deref()
+        == Some(hash)
 }
 
 pub(super) fn start_time(pid: i32) -> Option<u64> {
@@ -95,7 +129,7 @@ fn named_path(link: &str) -> Option<String> {
         .filter(|path| path.starts_with('/') && !path.ends_with(" (deleted)"))
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, Copy, Hash, PartialEq, Eq)]
 struct FileVersion {
     device: u64,
     inode: u64,
@@ -116,10 +150,19 @@ impl FileVersion {
     }
 }
 
+const DIGEST_CACHE_LIMIT: usize = 256;
+
+static DIGEST_CACHE: PerScope<HashMap<FileVersion, String>> = PerScope::new();
+
 pub(super) fn executable_digest(file: &mut std::fs::File, limit: u64) -> Option<String> {
+    let asked_at = ardia_fs::settled_times::AskedAt::now();
     let before = file.metadata().ok()?;
     if !before.file_type().is_file() || before.nlink() == 0 || before.len() > limit {
         return None;
+    }
+    let version = FileVersion::of(&before);
+    if let Some(cached) = DIGEST_CACHE.with(|cache| cache.get(&version).cloned()) {
+        return Some(cached);
     }
     let mut hasher = Sha256::new();
     let mut chunk = vec![0u8; READ_CHUNK];
@@ -138,10 +181,17 @@ pub(super) fn executable_digest(file: &mut std::fs::File, limit: u64) -> Option<
         hasher.update(&chunk[..got]);
     }
     let after = file.metadata().ok()?;
-    (read == before.len()
-        && after.nlink() > 0
-        && FileVersion::of(&after) == FileVersion::of(&before))
-    .then(|| format!("{:x}", hasher.finalize()))
+    let digest = (read == before.len() && after.nlink() > 0 && FileVersion::of(&after) == version)
+        .then(|| format!("{:x}", hasher.finalize()))?;
+    if asked_at.sees_every_later_change_to(&before) {
+        DIGEST_CACHE.with(|cache| {
+            if cache.len() >= DIGEST_CACHE_LIMIT {
+                cache.clear();
+            }
+            cache.insert(version, digest.clone());
+        });
+    }
+    Some(digest)
 }
 
 fn same_file(running: &std::fs::File, path: &str) -> bool {
@@ -152,7 +202,7 @@ fn same_file(running: &std::fs::File, path: &str) -> bool {
 }
 
 fn keyed_by_its_file(path: &str) -> bool {
-    !super::acts_for_others(path)
+    !crate::control_peer::acts_for_others(path)
         && !own_executable().is_some_and(|own| launched_from_own_install(&own, path))
 }
 
@@ -214,7 +264,7 @@ pub(super) fn copies_a_runner(
             let path = entry.path();
             let Some(candidate) = path
                 .to_str()
-                .filter(|candidate| super::acts_for_others(candidate))
+                .filter(|candidate| crate::control_peer::acts_for_others(candidate))
             else {
                 return false;
             };
@@ -347,3 +397,11 @@ pub fn resolve_self() -> ControlPeer {
         ..ControlPeer::unknown(std::process::id() as i32)
     }
 }
+
+pub fn signed_for_distribution() -> bool {
+    false
+}
+
+#[cfg(test)]
+#[path = "tests/linux.rs"]
+pub(crate) mod linux_tests;

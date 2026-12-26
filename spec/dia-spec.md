@@ -109,7 +109,7 @@ Measured materials (our own non-activating panels over solid backdrops; sRGB; ac
   drawn with, read per window from AppKit's public `effectiveCornerRadii` (16 pt on macOS 27; 16 where it can't be
   read, before macOS 27 and on Linux and Windows), each window keeping its last windowed corner for full screen. The
   frame-0 split focus ring follows the window's current shape instead, so it goes square in native full screen. 0 edge to edge, where the window's own corner rounds the square page; 15 / 12 / 7 / 4 pt at 1 / 4 / 9
-  / 12 on a 16 pt window. The peek's is `R - its side`, so its corners nest in the window's too. Native page masks,
+  / 12 on a 16 pt window. The floating sidebar uses `max(8, R - its side inset)` to keep an 8 pt minimum corner on wide frames. The floating top strip keeps the concentric radius. Native page masks,
   split panes and their focus ring, Little Ardia's bottom corners (its top corners keep at least 6 pt under the bar)
   and onboarding's mock window use the same formula (`PageFrame::concentric` in `crates/ardia-theme/src/layout.rs`). The traffic lights stay 21 pt below the
   card's top (y = frame + 21; the compact toolbar lifts them as before). The sidebar's header and its first row rise by
@@ -333,8 +333,9 @@ screen capture (frames 8–33 ms apart, most 17), so timings are ±1 frame. Edge
 - Hiding and showing the docked sidebar (its button, ⌘S): the sidebar holds still and the card slides over it, clipping
   it at the card's edge, on one critically damped spring for both directions and both layouts
   (`Spring::SIDEBAR_DOCK`, response 0.215 s, no overshoot; #10664 traced a 120 Hz reference to ~43 % at 50 ms, ~79 % at
-  100 ms, ~98 % at 200 ms). A press mid-slide turns it back from where it is at the speed it had. The page keeps its
-  width for the whole slide, glued to the card's edge, and is laid out once when the card lands.
+  100 ms, ~98 % at 200 ms). A press mid-slide turns it back from where it is at the speed it had. The page follows the
+  card's edge and resizes with it on each frame. Split panes always resize together. A single page can skip
+  intermediate layouts at its undocked width if its last resize took longer than the slide.
 - Ours (`ardia_theme::motion`: `PEEK_IN_MS`, `Spring::SIDEBAR_DOCK`; `crates/ardia-ui/src/window/dock_motion.rs`),
   behind `sidebarSlide`.
 
@@ -482,6 +483,10 @@ recording: of three unpinned tabs, the two unselected close and the selected one
 
 ### Command bar panel (`AssistantPanelRootView`, recovered from the binary)
 
+- Suggestions come from Chromium's `AutocompleteController` behind Dia's own Swift UI (`ArcAutocompleteMatch`,
+  `SwitchToTabProvider`, `DeleteSuggestionView` in the binary). In the owner's 2026-10-08 recording, `gi` shows
+  `github.com` with `thub.com` selected and the search row second; ⌫ removes the completion and puts the search row
+  first, further ⌫ keep it off, and typing again completes.
 - With the area light on: an `NSVisualEffectView` (`.hudWindow`, `.withinWindow`) under the
   `TransparentBackground` fill, which is dark (24,24,24) at 0.8 and light (255,255,255) at 0.85.
   The area light shows through. A new tab's bar starts at a neutral (24,22,23) and settles at

@@ -1,15 +1,21 @@
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use ardia_ui::host::{OfficialPlugin, OfficialPluginState};
+use ardia_ui::plugins::model::SecretsLeft;
 
+use super::grants::GrantBook;
 use super::manager::Manager;
-use super::official::read_receipts;
-use super::official::tests::{Served, approve_v2, archive, entry};
-use super::programs::{LinkState, SPOOFED_OFFICIAL};
-use super::programs_tests::bench;
+use super::manifest::parse;
+use super::official::tests::{Served, approve_v2, archive, cli_manifest, entry};
+use super::official::{FOLDER_TAKEN, Installed, read_receipts, receipts_path};
+use super::programs::{LinkState, SPOOFED_OFFICIAL, v3_places};
+use super::programs_tests::{Bench, bench};
 use crate::plugins::official::{CANCELLED, Download, FetchFailure, Limits};
+use crate::plugins::secrets::silent::SilentStore;
 
 fn listed(manager: &Manager, state: OfficialPluginState) -> OfficialPlugin {
     let mut shown = vec![OfficialPlugin {
@@ -22,6 +28,7 @@ fn listed(manager: &Manager, state: OfficialPluginState) -> OfficialPlugin {
         update: None,
         example: None,
     }];
+    manager.settle_shown();
     manager.show_officials(&mut shown);
     shown.remove(0)
 }
@@ -33,6 +40,105 @@ fn names_in(root: &Path) -> Vec<String> {
         .collect();
     names.sort();
     names
+}
+
+fn installed_cli() -> (Bench, Served, Installed) {
+    let bench = bench();
+    let download = Served(archive("1.0.0", ""));
+    bench
+        .manager
+        .set_official_catalog(vec![entry(&download.0, None)]);
+    let installed = bench.manager.install_official("cli", &download).unwrap();
+    (bench, download, installed)
+}
+
+#[test]
+fn interrupted_install_recovers_the_receipt_in_place_after_restart() {
+    let (bench, download, first) = installed_cli();
+    let catalog = bench.manager.official_catalog();
+    let receipts = read_receipts(&bench.data);
+    let inode = first.folder.metadata().unwrap().ino();
+    bench.manager.shutdown();
+    std::fs::remove_file(receipts_path(&bench.data)).unwrap();
+
+    let fresh = Manager::new(
+        super::manager::ManagerConfig::isolated(&bench.data, &bench.config, true),
+        Arc::new(super::test_support::NoBrowser),
+        Arc::new(super::test_support::Quiet),
+    );
+    fresh.set_official_catalog(catalog);
+    fresh.start();
+    assert!(!fresh.is_verified_official("cli"));
+    let recovered = fresh.deliver_official("cli", &download).unwrap().unwrap();
+    assert_eq!(recovered, first);
+    assert_eq!(first.folder.metadata().unwrap().ino(), inode);
+    assert_eq!(read_receipts(&bench.data), receipts);
+    assert!(fresh.is_verified_official("cli"));
+    assert_eq!(names_in(&fresh.official_root()), ["cli"]);
+    fresh.shutdown();
+}
+
+#[test]
+fn interrupted_install_refuses_modified_trees_and_symlinks() {
+    let (bench, download, first) = installed_cli();
+    let folder = first.folder;
+    std::fs::remove_file(receipts_path(&bench.data)).unwrap();
+    let refuse = || {
+        assert_eq!(
+            bench
+                .manager
+                .install_official("cli", &download)
+                .unwrap_err(),
+            FOLDER_TAKEN
+        );
+        assert!(!receipts_path(&bench.data).exists());
+        assert_eq!(names_in(&bench.manager.official_root()), ["cli"]);
+    };
+    let binary = folder.join("bin/ardia");
+    let original = std::fs::read(&binary).unwrap();
+    std::fs::write(&binary, "edited").unwrap();
+    refuse();
+    assert_eq!(std::fs::read(&binary).unwrap(), b"edited");
+    std::fs::write(&binary, &original).unwrap();
+    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o644)).unwrap();
+    refuse();
+    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let notes = folder.join("notes");
+    std::fs::write(&notes, "mine").unwrap();
+    refuse();
+    assert_eq!(std::fs::read(&notes).unwrap(), b"mine");
+    std::fs::remove_file(&notes).unwrap();
+    std::fs::create_dir(&notes).unwrap();
+    refuse();
+    std::fs::remove_dir(notes).unwrap();
+    let outside = bench.data.join("outside");
+    std::fs::rename(&binary, &outside).unwrap();
+    symlink(&outside, &binary).unwrap();
+    refuse();
+    assert_eq!(std::fs::read_link(&binary).unwrap(), outside);
+    std::fs::remove_file(&binary).unwrap();
+    std::fs::rename(&outside, &binary).unwrap();
+    std::fs::rename(&folder, &outside).unwrap();
+    symlink(&outside, &folder).unwrap();
+    refuse();
+    assert_eq!(std::fs::read_link(&folder).unwrap(), outside);
+    assert_eq!(std::fs::read(&binary).unwrap(), original);
+}
+
+#[test]
+fn interrupted_install_keeps_the_folder_if_recording_fails() {
+    let (bench, download, first) = installed_cli();
+    let path = receipts_path(&bench.data);
+    std::fs::remove_file(&path).unwrap();
+    let _refused = ardia_fs::durable::refuse_writes_to(&path);
+    let problem = bench
+        .manager
+        .install_official("cli", &download)
+        .unwrap_err();
+    assert!(problem.contains("couldn't record"), "{problem}");
+    assert!(first.folder.join("bin/ardia").is_file());
+    assert!(!path.exists());
+    assert_eq!(names_in(&bench.manager.official_root()), ["cli"]);
 }
 
 #[test]
@@ -224,6 +330,10 @@ fn removing_a_migrated_official_plugin_clears_its_legacy_copy_and_secrets_so_it_
     let removal = bench.manager.remove_confirmed_official("cli", &identity);
     assert!(removal.removed);
     assert_eq!(removal.reason, None);
+    assert_eq!(
+        futures::executor::block_on(removal.secrets.unwrap().left),
+        Ok(None)
+    );
     assert!(bench.manager.legacy_upgrades_due().is_empty());
     assert!(
         !bench
@@ -266,10 +376,11 @@ fn repeated_official_queries_reuse_cached_verification_and_still_detect_tamperin
     fresh.set_official_catalog(catalog);
     fresh.discover();
 
+    fresh.settle_shown();
     let first = fresh.official_plugins();
     assert_eq!(first.len(), 1);
     assert_eq!(first[0].state, OfficialPluginState::Installed);
-    assert_eq!(fresh.intact_hash_passes(), 1);
+    assert_eq!(fresh.intact_hash_passes_on_any_thread(), 1);
 
     for _ in 0..10 {
         let listed = fresh.official_plugins();
@@ -285,7 +396,7 @@ fn repeated_official_queries_reuse_cached_verification_and_still_detect_tamperin
         );
     }
     assert_eq!(
-        fresh.intact_hash_passes(),
+        fresh.intact_hash_passes_on_any_thread(),
         1,
         "steady-state UI queries must reuse the cached verification"
     );
@@ -293,9 +404,10 @@ fn repeated_official_queries_reuse_cached_verification_and_still_detect_tamperin
     let binary = fresh.official_root().join("cli/bin/ardia");
     std::fs::write(&binary, "#!/bin/sh\necho tampered\n").unwrap();
 
+    fresh.settle_shown();
     let after_tamper = fresh.official_plugins();
     assert_eq!(after_tamper[0].state, OfficialPluginState::Available);
-    assert_eq!(fresh.intact_hash_passes(), 2);
+    assert_eq!(fresh.intact_hash_passes_on_any_thread(), 2);
 
     let detail = fresh.official_detail("cli").expect("v3 detail");
     assert!(
@@ -308,79 +420,112 @@ fn repeated_official_queries_reuse_cached_verification_and_still_detect_tamperin
         let listed = fresh.official_plugins();
         assert_eq!(listed[0].state, OfficialPluginState::Available);
     }
-    assert_eq!(fresh.intact_hash_passes(), 2);
+    assert_eq!(fresh.intact_hash_passes_on_any_thread(), 2);
 
     std::fs::remove_dir_all(fresh.official_root().join("cli")).unwrap();
+    fresh.settle_shown();
     let after_remove = fresh.official_plugins();
     assert_eq!(after_remove[0].state, OfficialPluginState::Available);
-    assert_eq!(fresh.intact_hash_passes(), 2);
+    assert_eq!(fresh.intact_hash_passes_on_any_thread(), 2);
+}
+
+fn relaunched_with_cli(turned_on: bool) -> (Bench, Arc<Manager>) {
+    let (bench, ..) = installed_cli();
+    let catalog = bench.manager.official_catalog();
+    bench.manager.shutdown();
+    if turned_on {
+        let manifest = parse(&cli_manifest("1.0.0", "")).unwrap();
+        GrantBook::load(&bench.data)
+            .turn_on_with_access(&manifest)
+            .unwrap();
+    }
+    let fresh = Manager::new(
+        super::manager::ManagerConfig::isolated(&bench.data, &bench.config, true),
+        Arc::new(super::test_support::NoBrowser),
+        Arc::new(super::test_support::Quiet),
+    );
+    fresh.set_program_places(Ok(v3_places(bench.scratch.places.clone())));
+    fresh.set_official_catalog(catalog);
+    (bench, fresh)
+}
+
+#[test]
+fn a_plugin_checked_right_after_it_changed_is_checked_once_more_and_never_for_the_ui() {
+    use ardia_fs::settled_times::{FILE_TIME_STEP, clock::after_the_last_change};
+    let (_bench, fresh) = relaunched_with_cli(false);
+    fresh.discover();
+    let binary = fresh.official_root().join("cli/bin/ardia");
+    let look = |after| after_the_last_change(&binary, after, || fresh.look_at_officials());
+    for _ in 0..3 {
+        look(Duration::ZERO);
+        assert_eq!(fresh.intact_hash_passes(), 1, "the first result is used");
+    }
+    assert!(fresh.end_the_wait_for_a_second_check("cli"));
+    for _ in 0..3 {
+        assert!(fresh.official_detail("cli").is_some());
+        assert_eq!(fresh.intact_hash_passes(), 1, "the UI never checks again");
+    }
+    for _ in 0..3 {
+        look(Duration::ZERO);
+        assert_eq!(fresh.intact_hash_passes(), 2);
+        assert!(!fresh.end_the_wait_for_a_second_check("cli"));
+    }
+    fresh.invalidate_intact("cli");
+    look(FILE_TIME_STEP * 1_000);
+    assert_eq!(fresh.intact_hash_passes(), 3);
+    assert!(!fresh.end_the_wait_for_a_second_check("cli"));
+    fresh.shutdown();
+}
+
+#[test]
+fn the_second_check_of_a_plugin_runs_by_itself_on_another_thread() {
+    use ardia_fs::settled_times::clock::after_the_last_change;
+    let (_bench, fresh) = relaunched_with_cli(false);
+    fresh.discover();
+    fresh.time_second_checks();
+    let binary = fresh.official_root().join("cli/bin/ardia");
+    after_the_last_change(&binary, Duration::ZERO, || fresh.look_at_officials());
+    let until = Instant::now() + Duration::from_secs(60);
+    while fresh.intact_hash_passes_on_any_thread() < 2 {
+        assert!(Instant::now() < until, "no second check ran");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(fresh.intact_hash_passes(), 1, "only the first ran here");
+    fresh.shutdown();
 }
 
 #[test]
 fn start_hashes_an_enabled_official_plugin_once_and_serves_the_ui_from_that_verification() {
-    let bench = bench();
-    let good = archive("1.0.0", "");
-    bench.manager.set_official_catalog(vec![entry(&good, None)]);
-    bench
-        .manager
-        .install_official_archive("cli", &super::official::tests::saved(&bench, &good))
-        .unwrap();
-    bench.manager.discover();
+    let (_bench, fresh) = relaunched_with_cli(true);
+    fresh.start();
+    assert!(fresh.is_running("cli"));
     assert_eq!(
-        bench.manager.set_grant(
-            "cli",
-            ardia_ui::plugins::disclosure::AccessToggle::Enabled,
-            true
-        ),
-        Ok(true)
-    );
-    assert!(!bench.manager.is_running("cli"));
-    bench.manager.reset_intact_hash_passes();
-
-    bench.manager.start();
-    assert!(bench.manager.is_running("cli"));
-    assert_eq!(
-        bench.manager.intact_hash_passes_during_discovery(),
+        fresh.intact_hash_passes_during_discovery(),
         0,
         "the Discovery timing never pays for a package hash"
     );
     assert_eq!(
-        bench.manager.intact_hash_passes(),
+        fresh.intact_hash_passes(),
         1,
         "launching, linking programs and warming the cache share one hash of the package"
     );
 
-    let listed = bench.manager.official_plugins();
+    let listed = fresh.official_plugins();
     assert_eq!(listed[0].state, OfficialPluginState::Installed);
-    let detail = bench.manager.official_detail("cli").expect("v3 detail");
+    let detail = fresh.official_detail("cli").expect("v3 detail");
     assert!(
         !detail
             .problems
             .iter()
             .any(|p| p == super::official::TAMPERED_OFFICIAL)
     );
-    assert_eq!(bench.manager.intact_hash_passes(), 1);
-    bench.manager.shutdown();
+    assert_eq!(fresh.intact_hash_passes(), 1);
+    fresh.shutdown();
 }
 
 #[test]
 fn start_verifies_an_installed_official_plugin_that_will_not_launch_before_the_ui_asks() {
-    let bench = bench();
-    let good = archive("1.0.0", "");
-    bench.manager.set_official_catalog(vec![entry(&good, None)]);
-    bench
-        .manager
-        .install_official_archive("cli", &super::official::tests::saved(&bench, &good))
-        .unwrap();
-    let catalog = bench.manager.official_catalog();
-    bench.manager.shutdown();
-
-    let fresh = Manager::new(
-        super::manager::ManagerConfig::isolated(&bench.data, &bench.config, true),
-        Arc::new(super::test_support::NoBrowser),
-        Arc::new(super::test_support::Quiet),
-    );
-    fresh.set_official_catalog(catalog);
+    let (_bench, fresh) = relaunched_with_cli(false);
     fresh.start();
     assert!(!fresh.is_running("cli"));
     assert_eq!(fresh.intact_hash_passes_during_discovery(), 0);
@@ -400,40 +545,20 @@ fn start_verifies_an_installed_official_plugin_that_will_not_launch_before_the_u
 
 #[test]
 fn safe_mode_start_still_verifies_an_enabled_official_plugin_it_will_not_launch() {
-    let bench = bench();
-    let good = archive("1.0.0", "");
-    bench.manager.set_official_catalog(vec![entry(&good, None)]);
-    bench
-        .manager
-        .install_official_archive("cli", &super::official::tests::saved(&bench, &good))
-        .unwrap();
-    bench.manager.discover();
-    assert_eq!(
-        bench.manager.set_grant(
-            "cli",
-            ardia_ui::plugins::disclosure::AccessToggle::Enabled,
-            true
-        ),
-        Ok(true)
-    );
-    assert!(
-        bench
-            .manager
-            .enter_safe_mode(super::safe_mode::SafeModeReason::Inspector)
-    );
-    bench.manager.reset_intact_hash_passes();
-
-    bench.manager.start();
-    assert!(!bench.manager.is_running("cli"));
-    assert_eq!(bench.manager.intact_hash_passes_during_discovery(), 0);
-    assert_eq!(bench.manager.intact_hash_passes(), 1);
+    let (_bench, fresh) = relaunched_with_cli(true);
+    assert!(fresh.enter_safe_mode(super::safe_mode::SafeModeReason::Inspector));
+    fresh.start();
+    assert!(!fresh.is_running("cli"));
+    assert_eq!(fresh.intact_hash_passes_during_discovery(), 0);
+    assert_eq!(fresh.intact_hash_passes(), 1);
 
     assert_eq!(
-        bench.manager.official_plugins()[0].state,
+        fresh.official_plugins()[0].state,
         OfficialPluginState::Installed
     );
-    assert_eq!(bench.manager.intact_hash_passes(), 1);
-    bench.manager.shutdown();
+    assert!(fresh.official_detail("cli").expect("v3 detail").enabled);
+    assert_eq!(fresh.intact_hash_passes(), 1);
+    fresh.shutdown();
 }
 
 #[test]
@@ -473,6 +598,7 @@ fn programs_link_from_a_fresh_hash_when_the_folder_changes_after_launch_verifica
     bench.manager.reset_intact_hash_passes();
     let changed = bench.manager.link_programs_after_launch_check("cli", || {
         std::fs::write(&program, "#!/bin/sh\necho changed after the launch check\n").unwrap();
+        bench.manager.settle_shown();
     });
     assert_eq!(
         changed,
@@ -480,5 +606,75 @@ fn programs_link_from_a_fresh_hash_when_the_folder_changes_after_launch_verifica
         "a folder that changed after the launch check is hashed again and refused"
     );
     assert_eq!(bench.manager.intact_hash_passes(), 2);
+    assert!(
+        bench.manager.intact_hash_passes_on_any_thread() > 2,
+        "the background check hashed the changed folder too, and linking didn't rely on it"
+    );
+    bench.manager.shutdown();
+}
+
+#[test]
+fn a_secret_store_that_never_answers_holds_neither_the_removal_nor_the_plugin_manager() {
+    let (bench, download, _) = installed_cli();
+    let store = Arc::new(SilentStore::never_asked_on_this_thread());
+    bench.manager.answer_secrets_with(Arc::clone(&store));
+    let identity = bench.manager.removal_identity("cli").unwrap();
+
+    let removal = bench.manager.remove_confirmed_official("cli", &identity);
+    store.wait_until_asked();
+    assert!(removal.removed);
+    assert_eq!(removal.reason, None);
+    let SecretsLeft {
+        meanwhile,
+        mut left,
+    } = removal.secrets.unwrap();
+    assert!(meanwhile.contains("secrets may still be"), "{meanwhile:?}");
+    assert_eq!(left.try_recv(), Ok(None), "nothing is called clean yet");
+    bench.manager.install_official("cli", &download).unwrap();
+    assert!(bench.manager.is_verified_official("cli"));
+
+    store.answer(Err("The keyring stayed locked.".into()));
+    let said = futures::executor::block_on(left).unwrap().unwrap();
+    assert!(said.contains("The keyring stayed locked."), "{said:?}");
+    assert!(said.contains("secrets may still be"), "{said:?}");
+    bench.manager.shutdown();
+}
+
+#[test]
+fn a_removal_waits_for_a_running_install_without_holding_its_caller() {
+    let (bench, _, _) = installed_cli();
+    let identity = bench.manager.removal_identity("cli").unwrap();
+    let (started, installing) = std::sync::mpsc::channel();
+    let (finish, finished) = std::sync::mpsc::channel::<()>();
+    let manager = Arc::clone(&bench.manager);
+    let install = std::thread::spawn(move || {
+        let _serial = manager.hold_lifecycle();
+        started.send(()).unwrap();
+        finished
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .is_ok()
+    });
+    installing.recv().unwrap();
+
+    let mut removing = bench.manager.remove_in_background("cli", &identity);
+    let mut pending = true;
+    while pending && bench.manager.queued_removals() == 0 {
+        pending = matches!(removing.try_recv(), Ok(None));
+        std::thread::yield_now();
+    }
+    assert_eq!(
+        bench.manager.queued_removals(),
+        1,
+        "the removal takes its turn after the install"
+    );
+    assert!(matches!(removing.try_recv(), Ok(None)));
+    assert!(bench.manager.official_root().join("cli").is_dir());
+    let _ = finish.send(());
+    assert!(
+        install.join().unwrap(),
+        "the caller came back only after the install had given up"
+    );
+    let removal = futures::executor::block_on(removing).unwrap();
+    assert!(removal.removed, "{removal:?}");
     bench.manager.shutdown();
 }

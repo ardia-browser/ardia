@@ -80,13 +80,12 @@ impl AppCoordinator {
         forget_frames(tab);
         self.webkit_logins_closed(tab);
         self.webkit_media_closed(tab);
+        self.forget_page_overlay(tab);
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
-pub fn page_url(tab: &TabId) -> Option<String> {
-    crate::race_lab::webkit_page_url(tab).or_else(|| ardia_webkit::services::page_url(tab))
-}
+#[cfg(test)]
+pub use crate::platform::webkit_host::page_url;
 
 #[cfg(test)]
 mod tests {

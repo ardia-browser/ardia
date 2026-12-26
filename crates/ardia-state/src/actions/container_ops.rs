@@ -46,6 +46,7 @@ impl Tx<'_> {
         for id in &stray {
             if let Some(tab) = self.tab_mut(id) {
                 tab.container_id = None;
+                tab.live.new_tab_home = None;
             }
         }
     }
@@ -110,11 +111,11 @@ impl Tx<'_> {
         profile: &ProfileId,
         container: &ContainerId,
     ) -> Result<(), ActionError> {
+        let note = self.s.container_to_delete(profile, container);
         let owner = self.container_profile_mut(profile)?;
-        if owner.container(container).is_none() {
-            return Err(ActionError::NoContainer(container.to_string()));
-        }
+        let note = note.ok_or_else(|| ActionError::NoContainer(container.to_string()))?;
         owner.containers.retain(|c| c.id != *container);
+        self.s.note_deletion(note);
         let stranded: Vec<TabId> = self
             .s
             .tabs
@@ -125,6 +126,7 @@ impl Tx<'_> {
         for id in &stranded {
             if let Some(tab) = self.tab_mut(id) {
                 tab.container_id = None;
+                tab.live.new_tab_home = None;
             }
         }
         let left_in = |snapshot: &TabSnapshot| {
@@ -185,10 +187,15 @@ impl Tx<'_> {
             Some(window) => window,
             None => {
                 let (window, _) =
-                    self.open_bare_window(WindowKind::Main, Some(profile.clone()), None);
+                    self.open_bare_window(WindowKind::Main, Some(profile.clone()), None, true);
                 self.out.window = Some(window.clone());
                 window
             }
+        };
+        let opened = if url.is_none() {
+            NewTab::by_command()
+        } else {
+            NewTab::default()
         };
         let tab = self.new_tab(
             &window,
@@ -196,7 +203,7 @@ impl Tx<'_> {
                 url,
                 profile: Some(profile.clone()),
                 container,
-                ..NewTab::default()
+                ..opened
             },
         )?;
         if new_window {
@@ -226,8 +233,11 @@ impl Tx<'_> {
             .map(|t| t.id.clone())
             .collect();
         for copy in &copies {
-            if let Some(t) = self.tab_mut(copy) {
+            if let Some(t) = self.tab_mut(copy)
+                && t.container_id != container
+            {
                 t.container_id = container.clone();
+                t.live.new_tab_home = None;
             }
         }
         Ok(())

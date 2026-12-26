@@ -46,7 +46,7 @@ pub const LIST_SLIDE: Timing = Timing {
 };
 
 pub const GROUP_FOLD: Timing = Timing {
-    ms: group_list::motion::FOLD_MS,
+    ms: group_list::motion::FOLD.as_millis() as u64,
     curve: group_list::motion::FOLD_CURVE,
 };
 
@@ -1514,10 +1514,10 @@ impl Act {
                 drag_move(&mut v, from + point(px(0.), px(-12.)));
                 drag_move(&mut v, on);
                 drag_move(&mut v, on);
-                std::thread::sleep(Duration::from_millis(drag::SPLIT_HOLD_MS + 40));
+                std::thread::sleep(Duration::from_millis(drag::SPLIT_HOLD_DEBOUNCE_MS + 40));
                 drag_move(&mut v, on + point(px(1.), px(0.)));
                 if split {
-                    let ms = drag::SPLIT_STAGE_MS - drag::SPLIT_HOLD_MS + 40;
+                    let ms = drag::SPLIT_STAGE_DEBOUNCE_MS - drag::SPLIT_HOLD_DEBOUNCE_MS + 40;
                     std::thread::sleep(Duration::from_millis(ms));
                     v.simulate_mouse_move(on + point(px(2.), px(0.)), LEFT, NO_MODS);
                 } else {
@@ -2092,11 +2092,26 @@ pub fn fold_cost(cx: &mut Cx, name: &str) -> FoldCost {
     cost
 }
 
+const FOLD_EXTRA_PERCENT: u64 = 5;
+
 #[gpui::test]
 fn folding_with_the_active_tab_inside_costs_what_folding_without_it_does(cx: &mut TestAppContext) {
     let inside = fold_cost(cx, "fold a group holding the active tab at the top");
     let outside = fold_cost(cx, "fold a group with the active tab outside");
-    eprintln!("FOLDCOST inside {inside:?}\nFOLDCOST outside {outside:?}");
+    assert_eq!(inside.frames, outside.frames);
+    assert!(
+        outside.painted > 0,
+        "the paint log saw no fold: {outside:?}"
+    );
+    for (what, inside_count, outside_count) in [
+        ("rows built", inside.built, outside.built),
+        ("row paints", inside.painted as u64, outside.painted as u64),
+    ] {
+        assert!(
+            inside_count * 100 <= outside_count * (100 + FOLD_EXTRA_PERCENT),
+            "{what}: {inside_count} with the active tab inside, {outside_count} without: {inside:?} against {outside:?}"
+        );
+    }
 }
 
 #[gpui::test]

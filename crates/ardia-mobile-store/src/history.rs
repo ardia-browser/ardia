@@ -2,124 +2,20 @@ use std::collections::HashMap;
 
 use rusqlite::{Connection, Row, Transaction, params};
 
-use ardia_omnibox::safety::{LONGEST_TITLE, LONGEST_URL, clamp_text};
-
 use crate::error::{StoreError, StoreResult};
+use crate::gone_pages::{Deleted, GonePages};
 use crate::rows::{ID_CHUNK, like_pattern};
-use crate::tabs::is_syncable_url;
 
-pub use ardia_browsing_core::history::{HISTORY_RETENTION_MS, day_start};
+pub use ardia_browsing_core::history::{
+    HISTORY_RETENTION_MS, HistoryChange, HistoryDay, HistoryDays, HistoryRow, MOST_DELETED_IDS,
+    SUMMARY_LIMIT, Transition, Visit, VisitCursor, VisitInput, build_visit, day_start,
+    group_by_day, keeps_url, search_words,
+};
+use ardia_browsing_core::history::{MOST_SEARCH_WORDS, PageTally};
+pub(crate) use ardia_browsing_core::history::{stored_text, stored_title};
 
-pub const SUMMARY_LIMIT: u32 = 5000;
 const MOST_SEEKED_SUMMARY: u32 = 1024;
 const LONGEST_PAGE: u32 = 1000;
-const MOST_WORDS: usize = 8;
-pub const MOST_DELETED_IDS: usize = 10_000;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Transition {
-    Typed,
-    Link,
-    BackForward,
-    FormSubmit,
-    Restored,
-    Other,
-}
-
-impl Transition {
-    #[must_use]
-    pub const fn key(self) -> &'static str {
-        match self {
-            Self::Typed => "typed",
-            Self::Link => "link",
-            Self::BackForward => "backForward",
-            Self::FormSubmit => "formSubmit",
-            Self::Restored => "restored",
-            Self::Other => "other",
-        }
-    }
-
-    #[must_use]
-    pub fn from_key(key: &str) -> Self {
-        match key {
-            "typed" => Self::Typed,
-            "link" => Self::Link,
-            "backForward" => Self::BackForward,
-            "formSubmit" => Self::FormSubmit,
-            "restored" => Self::Restored,
-            _ => Self::Other,
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct VisitInput {
-    pub url: String,
-    pub title: String,
-    pub transition: Transition,
-    pub space_id: Option<String>,
-    pub visited_ms: i64,
-    pub is_private: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Visit {
-    pub id: i64,
-    pub url: String,
-    pub title: String,
-    pub visited_ms: i64,
-    pub space_id: Option<String>,
-    pub transition: Transition,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HistoryRow {
-    pub url: String,
-    pub title: String,
-    pub visits: u32,
-    pub last_visit_ms: i64,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HistoryDay {
-    pub day_start_ms: i64,
-    pub visits: Vec<Visit>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HistoryDays {
-    pub days: Vec<HistoryDay>,
-    pub next: Option<VisitCursor>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum HistoryChange {
-    Added { visit: Visit },
-    Amended { visit: Visit, previous_url: String },
-    RemovedVisits { ids: Vec<i64> },
-    RemovedUrls { urls: Vec<String> },
-    RemovedRange { from_ms: i64, to_ms: i64 },
-    Reset,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct VisitCursor {
-    pub visited_ms: i64,
-    pub id: i64,
-}
-
-pub(crate) fn stored_text(text: &str) -> &str {
-    text.split('\0').next().unwrap_or_default()
-}
-
-pub(crate) fn stored_title(title: &str) -> String {
-    clamp_text(stored_text(title), LONGEST_TITLE)
-}
-
-#[must_use]
-pub fn keeps_url(url: &str) -> bool {
-    is_syncable_url(url) && url.len() <= LONGEST_URL && !url.chars().any(char::is_control)
-}
 
 fn visit_from_row(row: &Row<'_>) -> rusqlite::Result<Visit> {
     Ok(Visit {
@@ -140,21 +36,6 @@ pub fn max_id(conn: &Connection) -> StoreResult<i64> {
             row.get(0)
         })?,
     )
-}
-
-#[must_use]
-pub fn build_visit(id: i64, visit: &VisitInput) -> Option<Visit> {
-    if visit.is_private || !keeps_url(stored_text(&visit.url)) {
-        return None;
-    }
-    Some(Visit {
-        id,
-        url: stored_text(&visit.url).to_owned(),
-        title: stored_title(&visit.title),
-        visited_ms: visit.visited_ms,
-        space_id: visit.space_id.clone(),
-        transition: visit.transition,
-    })
 }
 
 pub fn insert_visit(tx: &Transaction<'_>, visit: &Visit) -> StoreResult<()> {
@@ -242,67 +123,12 @@ pub fn by_id(conn: &Connection, id: i64) -> StoreResult<Option<Visit>> {
     Ok(rows.next().transpose()?)
 }
 
-#[must_use]
-pub fn group_by_day(newest_first: Vec<Visit>, utc_offset_ms: i64, full: bool) -> HistoryDays {
-    let next = if full {
-        newest_first.last().map(|v| VisitCursor {
-            visited_ms: v.visited_ms,
-            id: v.id,
-        })
-    } else {
-        None
-    };
-    let mut days: Vec<HistoryDay> = Vec::new();
-    for visit in newest_first {
-        let start = day_start(visit.visited_ms, utc_offset_ms);
-        match days.last_mut() {
-            Some(day) if day.day_start_ms == start => day.visits.push(visit),
-            _ => days.push(HistoryDay {
-                day_start_ms: start,
-                visits: vec![visit],
-            }),
-        }
-    }
-    HistoryDays { days, next }
-}
-
 pub fn newest(conn: &Connection, limit: u32) -> StoreResult<Vec<Visit>> {
     let mut statement = conn.prepare_cached(&format!(
         "SELECT {VISIT_COLUMNS} FROM visits ORDER BY visited_ms DESC, id DESC LIMIT ?1"
     ))?;
     let rows = statement.query_map(params![limit], visit_from_row)?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
-}
-
-#[derive(Default)]
-struct PageTally {
-    visits: u32,
-    last_visit_ms: i64,
-    title: String,
-    titled_at: Option<(i64, i64)>,
-}
-
-impl PageTally {
-    fn count(&mut self, visited_ms: i64, id: i64, title: &str) {
-        if self.visits == 0 || visited_ms > self.last_visit_ms {
-            self.last_visit_ms = visited_ms;
-        }
-        self.visits = self.visits.saturating_add(1);
-        if !title.is_empty() && self.titled_at.is_none_or(|at| (visited_ms, id) > at) {
-            self.titled_at = Some((visited_ms, id));
-            self.title.clear();
-            self.title.push_str(title);
-        }
-    }
-
-    fn into_row(self, url: String) -> HistoryRow {
-        HistoryRow {
-            url,
-            title: self.title,
-            visits: self.visits,
-            last_visit_ms: self.last_visit_ms,
-        }
-    }
 }
 
 fn text_at<'row>(row: &'row Row<'_>, at: usize) -> rusqlite::Result<&'row str> {
@@ -385,15 +211,7 @@ pub fn summary_of(conn: &Connection, url: &str) -> StoreResult<Option<HistoryRow
     while let Some(row) = rows.next()? {
         tally.count(row.get(0)?, row.get(1)?, text_at(row, 2)?);
     }
-    Ok((tally.visits > 0).then(|| tally.into_row(url.to_owned())))
-}
-
-#[must_use]
-pub fn search_words(text: &str) -> Vec<String> {
-    text.split_whitespace()
-        .take(MOST_WORDS)
-        .map(|word| clamp_text(word, 256))
-        .collect()
+    Ok((tally.visits() > 0).then(|| tally.into_row(url.to_owned())))
 }
 
 pub fn page(
@@ -406,12 +224,11 @@ pub fn page(
     let mut clauses: Vec<&str> = Vec::new();
     let mut values: Vec<rusqlite::types::Value> = Vec::new();
     if let Some(cursor) = before {
-        clauses.push("(visited_ms < ? OR (visited_ms = ? AND id < ?))");
-        values.push(cursor.visited_ms.into());
+        clauses.push("(visited_ms, id) < (?, ?)");
         values.push(cursor.visited_ms.into());
         values.push(cursor.id.into());
     }
-    for word in words.iter().take(MOST_WORDS) {
+    for word in words.iter().take(MOST_SEARCH_WORDS) {
         clauses.push("(title LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\')");
         let pattern = like_pattern(word);
         values.push(pattern.clone().into());
@@ -432,54 +249,98 @@ pub fn delete_urls(
     tx: &Transaction<'_>,
     urls: &[String],
     space: Option<Option<&str>>,
-) -> StoreResult<u64> {
+) -> StoreResult<(u64, GonePages)> {
     let mut removed = 0u64;
+    let mut deleted = Deleted::default();
     for chunk in urls.chunks(ID_CHUNK) {
         let marks = vec!["?"; chunk.len()].join(",");
         let mut values: Vec<rusqlite::types::Value> =
             chunk.iter().map(|url| url.clone().into()).collect();
         let filter = match space {
-            None => String::new(),
-            Some(None) => " AND space_id IS NULL".to_owned(),
+            None => "",
+            Some(None) => " AND space_id IS NULL",
             Some(Some(space)) => {
                 values.push(space.to_owned().into());
-                " AND space_id = ?".to_owned()
+                " AND space_id = ?"
             }
         };
-        let changed = tx.execute(
-            &format!("DELETE FROM visits WHERE url IN ({marks}){filter}"),
+        removed = removed.saturating_add(deleted.delete(
+            tx,
+            &format!("url IN ({marks}){filter}"),
             rusqlite::params_from_iter(values),
-        )?;
-        removed = removed.saturating_add(u64::try_from(changed).unwrap_or(0));
+        )?);
     }
-    Ok(removed)
+    for url in urls {
+        deleted.asked(url, space.map(|space| space.map(str::to_owned)));
+    }
+    Ok((removed, deleted.without_visits_left(tx)?))
 }
 
-pub fn delete_visits(tx: &Transaction<'_>, ids: &[i64]) -> StoreResult<Vec<i64>> {
+fn site_of(url: &str) -> String {
+    if !keeps_url(url) {
+        return String::new();
+    }
+    let after_scheme = url.split_once("://").map_or("", |(_, rest)| rest);
+    let authority = after_scheme.split(['/', '?', '#', '\\']).next();
+    let authority = authority.unwrap_or_default();
+    let host = authority.rsplit('@').next().unwrap_or_default();
+    let host = if host.starts_with('[') {
+        host.split_inclusive(']').next()
+    } else {
+        host.split(':').next()
+    };
+    let host = host.unwrap_or_default().to_lowercase();
+    let host = host.trim_end_matches('.');
+    let host = host.strip_prefix("www.").unwrap_or(host);
+    host.strip_prefix("www.").unwrap_or(host).to_owned()
+}
+
+pub fn urls_of_site(conn: &Connection, url: &str) -> StoreResult<Vec<String>> {
+    let site = site_of(url);
+    let mut urls = vec![url.to_owned()];
+    if site.is_empty() {
+        return Ok(urls);
+    }
+    let mut statement = conn.prepare_cached("SELECT DISTINCT url FROM visits")?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let visited: String = row.get(0)?;
+        if visited != url && site_of(&visited) == site {
+            urls.push(visited);
+        }
+    }
+    Ok(urls)
+}
+
+pub fn delete_visits(tx: &Transaction<'_>, ids: &[i64]) -> StoreResult<(Vec<i64>, GonePages)> {
     if ids.len() > MOST_DELETED_IDS {
         return Err(StoreError::Invalid("visit ids"));
     }
     let mut removed = Vec::new();
+    let mut deleted = Deleted::default();
     for id in ids {
-        let changed = tx
-            .prepare_cached("DELETE FROM visits WHERE id = ?1")?
-            .execute(params![id])?;
-        if changed > 0 {
+        if deleted.delete(tx, "id = ?1", params![id])? > 0 {
             removed.push(*id);
         }
     }
-    Ok(removed)
+    Ok((removed, deleted.without_visits_left(tx)?))
 }
 
-pub fn delete_range(tx: &Transaction<'_>, from_ms: i64, to_ms: i64) -> StoreResult<u64> {
+pub fn delete_range(
+    tx: &Transaction<'_>,
+    from_ms: i64,
+    to_ms: i64,
+) -> StoreResult<(u64, GonePages)> {
     if from_ms > to_ms {
         return Err(StoreError::Invalid("range"));
     }
-    let changed = tx.execute(
-        "DELETE FROM visits WHERE visited_ms >= ?1 AND visited_ms < ?2",
+    let mut deleted = Deleted::default();
+    let removed = deleted.delete(
+        tx,
+        "visited_ms >= ?1 AND visited_ms < ?2",
         params![from_ms, to_ms],
     )?;
-    Ok(u64::try_from(changed).unwrap_or(0))
+    Ok((removed, deleted.without_visits_left(tx)?))
 }
 
 pub fn delete_all(tx: &Transaction<'_>) -> StoreResult<u64> {

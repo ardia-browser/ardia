@@ -4,7 +4,7 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
-use ardia_state::actions::{Action, NewTab, Outcome};
+use ardia_state::actions::{Action, Outcome};
 use ardia_state::air_traffic::{LinkSource, OpenAs, matches_url, parse_match_pattern};
 use ardia_state::automation_rules::{Approvals, approval_for, is_inside_downloads};
 use ardia_state::automation_rules::{HookSpec, Rewrite, parse_hooks_document};
@@ -13,6 +13,7 @@ use ardia_state::{BrowserState, ProfileId, TabId, WindowId};
 use futures::channel::oneshot;
 use serde_json::{Map, Value, json};
 
+use crate::automation_rules::DecideRules;
 use crate::clock::Clock;
 use crate::control_methods::{eligible_kind, eligible_tab};
 use crate::control_scope::{ControlScope, PerScope};
@@ -21,6 +22,9 @@ use crate::ipc::ControlError;
 use crate::links::LinkPlan;
 
 mod home_window;
+mod new_tab;
+mod outside_links;
+mod pending_opening;
 
 pub const MAX_PENDING_DECISIONS: usize = 64;
 pub const MAX_PENDING_PER_CONNECTION: usize = 16;
@@ -416,6 +420,15 @@ pub fn cancel_all() {
     cancel_where(|_| true);
 }
 
+pub fn cancel_unapproved(hooks: &[HookSpec], approvals: &Approvals) {
+    cancel_where(|asked| {
+        hooks
+            .iter()
+            .filter(|hook| hook.name == asked.hook && hook.revision == asked.revision)
+            .any(|hook| !hook_active(approvals, hook))
+    });
+}
+
 pub fn drop_responder(connection: u64) {
     let ids: Vec<String> = with_desk(|desk| {
         desk.responders.remove(&connection);
@@ -671,7 +684,7 @@ pub fn answer(connection: u64, params: &Value) -> Result<Value, ControlError> {
             }
             ardia_telemetry::counts::count("cli_decide_answers_refused");
             return Err(bad(format!(
-                "{id} isn't waiting for an answer from this connection (late, answered, cancelled or someone else's)"
+                "{id} isn't waiting for an answer from this connection (late, answered, canceled or someone else's)"
             )));
         }
     };
@@ -1067,6 +1080,15 @@ impl AppCoordinator {
         ask: OpeningAsk,
         then: impl FnOnce(&AppCoordinator, Option<Opening>) + 'static,
     ) {
+        self.decide_opening_by(Self::active_decide_hooks, ask, then);
+    }
+
+    fn decide_opening_by(
+        &self,
+        rules: impl FnOnce(&Self) -> DecideRules,
+        ask: OpeningAsk,
+        then: impl FnOnce(&AppCoordinator, Option<Opening>) + 'static,
+    ) {
         let key = ask.tab.clone().filter(|_| ask.via == "typed");
         if let Some(key) = &key {
             hold_opening(key, None);
@@ -1078,7 +1100,7 @@ impl AppCoordinator {
         if !opening_eligible(&state, ask.window.as_ref(), ask.profile.as_ref()) {
             return then(self, None);
         }
-        let (hooks, approvals) = self.active_decide_hooks();
+        let (hooks, approvals) = rules(self);
         let active = |hook: &HookSpec| hook_active(&approvals, hook);
         let url = ask.url.clone();
         let found = deciding(
@@ -1129,46 +1151,6 @@ impl AppCoordinator {
             let verdict = answer
                 .filter(|a| !a.is_null())
                 .and_then(|a| opening_answer(&a, &url));
-            then(&me, verdict);
-        });
-    }
-
-    pub(crate) fn decide_link_then(
-        &self,
-        url: String,
-        source: LinkSource,
-        then: impl FnOnce(&AppCoordinator, Option<LinkVerdict>) + 'static,
-    ) {
-        let state = self.store().snapshot();
-        let (hooks, approvals) = self.active_decide_hooks();
-        let active = |hook: &HookSpec| hook_active(&approvals, hook);
-        let found = deciding(
-            &hooks,
-            &active,
-            "link.opening",
-            |h| link_applies(h, &url, &source),
-            |h| link_rule(&state, h),
-        );
-        let shown = link_data(&url, &source);
-        let hook = match found {
-            None | Some(Found::Verdict(None)) => return then(self, None),
-            Some(Found::Verdict(verdict)) => return then(self, verdict),
-            Some(Found::Program(hook)) => hook,
-        };
-        let data = program_data(&hook, shown);
-        let Some(asked) = request(&self.clock(), &hook, "link.opening", data) else {
-            return then(self, None);
-        };
-        let me = self.weak();
-        self.spawn(async move {
-            let answer = asked.answer.await.ok().flatten();
-            let Some(me) = me.upgrade() else {
-                return;
-            };
-            let state = me.store().snapshot();
-            let verdict = answer
-                .filter(|a| !a.is_null())
-                .and_then(|a| link_answer(&state, &a));
             then(&me, verdict);
         });
     }
@@ -1420,8 +1402,8 @@ pub fn passing_gate<R>(run: impl FnOnce() -> R) -> R {
 }
 
 pub enum Gated {
-    Proceed(Action),
-    Done(Outcome),
+    Proceed(Box<Action>),
+    Done(Box<Outcome>),
     Fail(ardia_state::ActionError),
 }
 
@@ -1449,13 +1431,13 @@ impl AppCoordinator {
 
     pub(crate) fn gate_opening_action(&self, action: Action) -> Gated {
         if PASSED.get() {
-            return Gated::Proceed(action);
+            return Gated::Proceed(Box::new(action));
         }
         match action {
             Action::Navigate { tab, input } => {
                 let state = self.store().snapshot();
                 let Some(listed) = state.tab(tab.as_str()) else {
-                    return Gated::Proceed(Action::Navigate { tab, input });
+                    return Gated::Proceed(Box::new(Action::Navigate { tab, input }));
                 };
                 let url = ardia_state::omnibox::url::resolve_input(
                     &input,
@@ -1486,12 +1468,12 @@ impl AppCoordinator {
                     }
                 });
                 match settled {
-                    None => Gated::Done(Outcome::default()),
-                    Some(Some(Opening::Cancel)) => Gated::Done(Outcome::default()),
+                    None => Gated::Done(Box::default()),
+                    Some(Some(Opening::Cancel)) => Gated::Done(Box::default()),
                     Some(Some(Opening::Url(target))) => {
-                        Gated::Proceed(Action::Navigate { tab, input: target })
+                        Gated::Proceed(Box::new(Action::Navigate { tab, input: target }))
                     }
-                    Some(None) => Gated::Proceed(Action::Navigate { tab, input }),
+                    Some(None) => Gated::Proceed(Box::new(Action::Navigate { tab, input })),
                 }
             }
             Action::NewTab { window, tab }
@@ -1499,71 +1481,7 @@ impl AppCoordinator {
                     && tab.opener.is_none()
                     && tab.url.as_deref().is_some_and(is_gated_url) =>
             {
-                let state = self.store().snapshot();
-                let url = tab.url.clone().unwrap_or_default();
-                let profile = tab
-                    .profile
-                    .clone()
-                    .or_else(|| state.window(window.as_str()).map(|w| w.profile_id.clone()));
-                let ask = OpeningAsk {
-                    url: url.clone(),
-                    via: "newTab",
-                    window: Some(window.clone()),
-                    tab: None,
-                    profile,
-                };
-                let opened: std::rc::Rc<std::cell::RefCell<Option<TabId>>> = std::rc::Rc::default();
-                let later_opened = opened.clone();
-                let settled = self.decide_now_or_later(ask, move |me, verdict| {
-                    let Some(id) = later_opened.borrow_mut().take() else {
-                        return;
-                    };
-                    let state = me.store().snapshot();
-                    let untouched = state
-                        .tab(id.as_str())
-                        .is_some_and(|t| t.url.is_empty() || t.url == "about:blank");
-                    if !untouched {
-                        return;
-                    }
-                    let _ = passing_gate(|| match verdict {
-                        Some(Opening::Cancel) => me.dispatch_action(Action::CloseTabs {
-                            tabs: vec![id],
-                            last_closes_window: false,
-                        }),
-                        Some(Opening::Url(target)) => me.dispatch_action(Action::Navigate {
-                            tab: id,
-                            input: target,
-                        }),
-                        None => me.dispatch_action(Action::Navigate {
-                            tab: id,
-                            input: url,
-                        }),
-                    });
-                });
-                match settled {
-                    Some(Some(Opening::Cancel)) => Gated::Done(Outcome::default()),
-                    Some(Some(Opening::Url(target))) => Gated::Proceed(Action::NewTab {
-                        window,
-                        tab: NewTab {
-                            url: Some(target),
-                            ..tab
-                        },
-                    }),
-                    Some(None) => Gated::Proceed(Action::NewTab { window, tab }),
-                    None => {
-                        let blank = Action::NewTab {
-                            window,
-                            tab: NewTab { url: None, ..tab },
-                        };
-                        match passing_gate(|| self.dispatch_action(blank)) {
-                            Ok(outcome) => {
-                                *opened.borrow_mut() = outcome.tab.clone();
-                                Gated::Done(outcome)
-                            }
-                            Err(err) => Gated::Fail(err),
-                        }
-                    }
-                }
+                self.gate_new_tab(window, tab)
             }
             Action::OpenWindow {
                 kind: ardia_state::windows::WindowKind::Main,
@@ -1572,10 +1490,9 @@ impl AppCoordinator {
                 frame,
             } if self.opens_home(&url) => {
                 let kind = ardia_state::windows::WindowKind::Main;
-                let again = profile.clone();
-                self.gate_home_window(profile, url, move |url| Action::OpenWindow {
+                self.gate_new_page(url, None, profile.clone(), |url| Action::OpenWindow {
                     kind,
-                    profile: again.clone(),
+                    profile,
                     url,
                     frame,
                 })
@@ -1587,16 +1504,17 @@ impl AppCoordinator {
                 url: Some(url),
                 new_window: true,
             } if self.opens_home(&url) => {
-                let again = profile.clone();
-                self.gate_home_window(Some(profile), url, move |url| Action::OpenInContainer {
-                    profile: again.clone(),
-                    container: container.clone(),
-                    window: None,
-                    url,
-                    new_window: true,
+                self.gate_new_page(url, None, Some(profile.clone()), |url| {
+                    Action::OpenInContainer {
+                        profile,
+                        container,
+                        window: None,
+                        url,
+                        new_window: true,
+                    }
                 })
             }
-            other => Gated::Proceed(other),
+            other => Gated::Proceed(Box::new(other)),
         }
     }
 }
@@ -1646,7 +1564,7 @@ pub fn plan_routed(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     struct Sink;
@@ -1665,6 +1583,14 @@ mod tests {
         let writer: crate::control_events::Writer =
             std::sync::Arc::new(parking_lot::Mutex::new(Box::new(Sink)));
         crate::control_events::connected(connection, writer);
+    }
+
+    pub(crate) fn open_decision(connection: u64) -> Asked {
+        listening(connection);
+        let raws = json!([{"name": format!("Ask {connection}"), "on": "tab.opening", "run": ["/bin/cat"]}]);
+        let loaded = hooks(json!({ "hooks": raws }));
+        serve_hooks(connection, Some(&raws), &loaded).expect("served");
+        request(&held_clock().0, &loaded[0], "tab.opening", json!({})).expect("asked")
     }
 
     fn serial() -> crate::control_scope::Entered {
@@ -1998,7 +1924,7 @@ mod tests {
         assert!(
             wrong
                 .message
-                .ends_with("(late, answered, cancelled or someone else's)")
+                .ends_with("(late, answered, canceled or someone else's)")
         );
         assert_eq!(
             answer(

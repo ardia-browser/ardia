@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 
-use ardia_engine::{DownloadItem, EngineTabId, Services, TabInfo};
+use ardia_engine::{DownloadEvent, DownloadItem, Services, TabInfo};
 use ardia_state::actions::Action;
-use ardia_state::downloads::Download;
+use ardia_state::downloads::{Download, DownloadList};
 use ardia_state::windows::{Popover, WindowKind};
 use ardia_state::{BrowserState, WindowId};
 use serde_json::Value;
@@ -12,6 +12,7 @@ use crate::counted::Counted;
 use crate::events_pump::state_download;
 
 pub const SCRATCH_DOWNLOADS: &str = "Downloads";
+const SAME_BATCH_MS: f64 = 15_000.0;
 
 pub fn unreached_new_download(
     seen_before: bool,
@@ -52,6 +53,14 @@ pub fn scratch_download_folder(
     (unset || in_users).then_some(target)
 }
 
+fn panel_window(state: &BrowserState) -> Option<&WindowId> {
+    state.focus_order.iter().find(|window| {
+        state
+            .window(window.as_str())
+            .is_some_and(|w| w.kind != WindowKind::LittleArdia)
+    })
+}
+
 pub fn downloads_panel_opens_for(
     state: &BrowserState,
     before: Option<&Download>,
@@ -63,11 +72,7 @@ pub fn downloads_panel_opens_for(
     if before.is_some() && !held {
         return None;
     }
-    let window = state.focus_order.iter().find(|window| {
-        state
-            .window(window.as_str())
-            .is_some_and(|w| w.kind != WindowKind::LittleArdia)
-    })?;
+    let window = panel_window(state)?;
     let chrome = &state.window(window.as_str())?.chrome;
     if chrome.popover.is_some()
         || !ardia_state::downloads::download_visible_in(state, listed, window)
@@ -75,6 +80,24 @@ pub fn downloads_panel_opens_for(
         return None;
     }
     Some((window.clone(), held))
+}
+
+pub fn downloads_shown(state: &BrowserState) -> std::collections::HashSet<(String, bool)> {
+    let mut shown = std::collections::HashSet::new();
+    for (id, window) in state.windows.iter() {
+        if window.chrome.popover == Some(Popover::Downloads) {
+            shown.insert((id.to_string(), false));
+        }
+        if state.active_tab(id.as_str()).is_some_and(|tab| {
+            matches!(
+                ardia_ui::InternalPage::of(&tab.url),
+                Some(ardia_ui::InternalPage::Downloads)
+            )
+        }) {
+            shown.insert((id.to_string(), true));
+        }
+    }
+    shown
 }
 
 pub fn closes_little_on_download(
@@ -137,13 +160,24 @@ async fn keep_downloads_in(
 }
 
 impl AppCoordinator {
+    pub(crate) fn engine_download_event(&self, event: DownloadEvent) {
+        match event {
+            DownloadEvent::Changed { profile, item } => {
+                self.engine_download_changed(profile, *item);
+            }
+            DownloadEvent::Removed { id, .. } => self.engine_download_removed(id),
+        }
+    }
+
     pub(crate) fn engine_download_changed(&self, profile: Option<String>, item: DownloadItem) {
         self.engine_download_seen(profile, item, false);
     }
 
     pub(crate) fn engine_download_removed(&self, id: String) {
+        self.little_download_removed(&id);
         self.dispatch_quietly(Action::RemoveDownload { id });
         self.note_downloads_without_windows();
+        self.settle_little_downloads();
     }
 
     fn engine_download_listed(&self, profile: Option<String>, item: DownloadItem) {
@@ -152,12 +186,25 @@ impl AppCoordinator {
 
     fn engine_download_seen(&self, profile: Option<String>, item: DownloadItem, listed: bool) {
         crate::app_icon_choice::reclaim_dock_tile();
+        let engine_path = item.path.clone();
         let item = self.note_download_item(item);
+        let moved_by_mover = item.path != engine_path;
         let mut download = state_download(profile, &item);
-        self.open_if_done(&download);
         let before = self.store().snapshot();
         let shown = before.downloads.get(&item.id).cloned();
+        if let Some(saved) = shown
+            .as_ref()
+            .filter(|saved| keeps_saved_destination(saved, &download, moved_by_mover))
+        {
+            download.path.clone_from(&saved.path);
+            download.filename.clone_from(&saved.filename);
+        }
+        keep_known_tab(shown.as_ref(), &mut download);
         let seen_before = shown.is_some() || before.downloads.has_ended(&item.id);
+        self.open_if_done(&download, !listed && !seen_before);
+        if !seen_before {
+            self.note_little_download_listed(&download);
+        }
         self.note_downloaded_file(shown.as_ref(), &mut download);
         self.dispatch_quietly(Action::UpsertDownload {
             download: Box::new(download.clone()),
@@ -176,62 +223,65 @@ impl AppCoordinator {
         );
         self.note_download_for_hooks(&download);
         self.note_downloads_without_windows();
-    }
-
-    pub(crate) fn close_little_page_that_became_download(&self, engine_tab: EngineTabId) {
-        let Some(tab) = self.state_tab(engine_tab) else {
-            return;
-        };
-        let state = self.store().snapshot();
-        let Some(listed) = state.tab(tab.as_str()) else {
-            return;
-        };
-        let Some(kind) = state.window(listed.window_id.as_str()).map(|w| w.kind) else {
-            return;
-        };
-        let tabs = state
-            .tabs
-            .values()
-            .filter(|other| other.window_id == listed.window_id)
-            .count();
-        let others = state
-            .windows
-            .values()
-            .filter(|other| other.kind != WindowKind::LittleArdia)
-            .count();
-        let Some(engine) = self.engine() else {
-            return;
-        };
-        let Ok(info) = engine.tab_info(engine_tab) else {
-            return;
-        };
-        if !closes_little_on_download(kind, tabs, others, &info) {
-            return;
-        }
-        ardia_telemetry::counts::count("little_ardia_download_closed_window");
-        self.dispatch_quietly(Action::CloseTabs {
-            tabs: vec![tab],
-            last_closes_window: true,
-        });
+        self.settle_little_downloads();
     }
 
     pub(crate) fn open_downloads_panel_for(&self, before: Option<&Download>, incoming: &Download) {
+        if self.little_page_waits_for(incoming) {
+            return;
+        }
         let state = self.store().snapshot();
+        let joined = before.is_none() && self.joins_shown_batch(&state, incoming);
         let Some((window, held)) = downloads_panel_opens_for(&state, before, incoming) else {
             return;
         };
+        if joined && !held {
+            return;
+        }
         let consent = crate::counted::token();
         let opened = self.dispatch_quietly(Action::SetPopover {
-            window,
+            window: window.clone(),
             popover: Some(Popover::Downloads),
         });
+        if opened.is_some()
+            && before.is_none()
+            && let Some(started) = incoming.start_time
+            && let Some(shown) = state.window(window.as_str())
+        {
+            let batches = &mut self.bridge.lock().downloads_panel_batches;
+            batches.retain(|(window, _), _| state.window(window.as_str()).is_some());
+            let latest = batches
+                .entry((window, shown.profile_id.clone()))
+                .or_insert(started);
+            *latest = latest.max(started);
+        }
         if opened.is_some() && held {
             ardia_telemetry::counts::add_for(consent.as_ref(), "downloads_panel_held_opens", 1);
         }
     }
 
+    fn joins_shown_batch(&self, state: &BrowserState, incoming: &Download) -> bool {
+        let Some(started) = incoming.start_time else {
+            return false;
+        };
+        let front = panel_window(state);
+        let mut joins_front = false;
+        for ((window, profile), latest) in &mut self.bridge.lock().downloads_panel_batches {
+            let lists_it = state
+                .window(window.as_str())
+                .is_some_and(|shown| shown.profile_id == *profile)
+                && ardia_state::downloads::download_visible_in(state, incoming, window);
+            if lists_it && (started - *latest).abs() <= SAME_BATCH_MS {
+                *latest = latest.max(started);
+                joins_front |= front == Some(window);
+            }
+        }
+        joins_front
+    }
+
     pub(crate) fn watch_engine_downloads(&self) {
         let state = self.store.snapshot();
+        self.relist_when_downloads_open();
         let needs_check = {
             let bridge = self.bridge.lock();
             !bridge.downloads_relist_pending.is_empty()
@@ -264,6 +314,25 @@ impl AppCoordinator {
         }
     }
 
+    fn relist_when_downloads_open(&self) {
+        let shown = downloads_shown(&self.shown_state());
+        let opened = {
+            let mut bridge = self.bridge.lock();
+            if bridge.downloads_watched.is_empty() {
+                return;
+            }
+            let opened = shown
+                .iter()
+                .any(|surface| !bridge.downloads_shown.contains(surface));
+            bridge.downloads_shown = shown;
+            opened
+        };
+        if opened {
+            ardia_telemetry::counts::count("downloads_relisted_on_open");
+            self.relist_engine_downloads();
+        }
+    }
+
     pub(crate) fn relist_engine_downloads(&self) {
         let mut bridge = self.bridge.lock();
         let watched = bridge.downloads_watched.clone();
@@ -285,6 +354,12 @@ impl AppCoordinator {
             if scratch {
                 keep_downloads_in(engine.as_ref(), &dir, data_dir.as_deref()).await;
             }
+            let Some(before) = me
+                .upgrade()
+                .map(|app| app.store().snapshot().downloads.clone())
+            else {
+                return;
+            };
             let answer = Services::new(engine.as_ref(), &dir)
                 .downloads()
                 .list()
@@ -294,12 +369,55 @@ impl AppCoordinator {
             };
             match answer {
                 Ok(answer) => {
-                    for item in listed_items(&answer).into_iter().rev() {
-                        if first || relisted_still_applies(&me.store().snapshot().downloads, &item)
-                        {
-                            me.engine_download_listed(Some(dir.clone()), item);
+                    let after = me.store().snapshot().downloads.clone();
+                    let items = listed_items(&answer);
+                    let through = listed_through(&answer, &items);
+                    let listed_ids: std::collections::HashSet<String> =
+                        items.iter().map(|item| item.id.clone()).collect();
+                    let known: std::collections::HashMap<&str, &Download> = after
+                        .items()
+                        .iter()
+                        .filter(|_| !first)
+                        .map(|row| (row.id.as_str(), row))
+                        .collect();
+                    let (mut added, mut hidden) = (0, 0);
+                    for item in items.into_iter().rev() {
+                        let mut download = state_download(Some(dir.clone()), &item);
+                        let row = known.get(item.id.as_str()).copied();
+                        keep_known_tab(row, &mut download);
+                        if row.is_some_and(|row| relisted_unchanged(row, &download)) {
+                            continue;
                         }
+                        if !std::sync::Arc::ptr_eq(&before, &after)
+                            && changed_during_list(&before, &after, &item.id)
+                        {
+                            continue;
+                        }
+                        let shown = me.store().snapshot().downloads.clone();
+                        if !shown.adopts_from_engine(&download) {
+                            hidden += 1;
+                            continue;
+                        }
+                        if !first && !relisted_still_applies(&shown, &item) {
+                            continue;
+                        }
+                        if shown.get(&item.id).is_none() {
+                            added += 1;
+                        }
+                        me.engine_download_listed(Some(dir.clone()), item);
                     }
+                    ardia_telemetry::counts::add("downloads_listed_from_engine_history", added);
+                    ardia_telemetry::counts::add("downloads_hidden_from_engine_history", hidden);
+                    if through.is_some() {
+                        me.retry_engine_removals(&dir, &listed_ids, &before);
+                    }
+                    me.dispatch_quietly(Action::NoteEngineDownloadsListed(
+                        ardia_state::downloads::EngineListing {
+                            profile: dir,
+                            through,
+                            heard: listed_ids.into_iter().collect(),
+                        },
+                    ));
                 }
                 Err(problem) => {
                     log::warn!("the engine's downloads weren't listed: {problem}");
@@ -318,14 +436,95 @@ impl AppCoordinator {
     }
 }
 
-fn relisted_still_applies(
-    downloads: &ardia_state::downloads::DownloadList,
-    item: &DownloadItem,
-) -> bool {
+impl AppCoordinator {
+    fn retry_engine_removals(
+        &self,
+        dir: &str,
+        listed: &std::collections::HashSet<String>,
+        asked: &DownloadList,
+    ) {
+        let folder = ardia_state::downloads::profile_folder_of(dir);
+        let snapshot = self.store().snapshot();
+        let (held, gone): (Vec<_>, Vec<_>) = snapshot
+            .downloads
+            .engine_removals()
+            .iter()
+            .filter(|(_, profile)| ardia_state::downloads::profile_folder_of(profile) == folder)
+            .map(|(id, profile)| (id.clone(), profile.clone()))
+            .partition(|(id, _)| listed.contains(id));
+        self.remove_from_engine(
+            held.iter()
+                .map(|(id, profile)| (profile.as_str(), id.as_str())),
+        );
+        let gone: Vec<_> = gone
+            .into_iter()
+            .filter(|(id, profile)| asked.engine_removals().get(id) == Some(profile))
+            .collect();
+        if !gone.is_empty() {
+            let ids = gone.into_iter().map(|(id, _)| id).collect();
+            self.dispatch_quietly(Action::ForgetEngineRemovals { ids });
+        }
+    }
+}
+
+pub fn listed_through(answer: &Value, items: &[DownloadItem]) -> Option<f64> {
+    if answer.get("historyLoaded").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    items
+        .iter()
+        .filter(|item| !item.off_the_record && item.state != "downloading")
+        .map(|item| item.start_time)
+        .filter(|start| start.is_finite() && *start > 0.0)
+        .reduce(f64::max)
+        .or(Some(0.0))
+}
+
+fn keeps_saved_destination(saved: &Download, listed: &Download, moved_by_mover: bool) -> bool {
+    !moved_by_mover
+        && !saved.is_active()
+        && !listed.is_active()
+        && !saved.path.is_empty()
+        && saved.path != listed.path
+}
+
+pub(crate) fn names_a_tab(download: &Download) -> bool {
+    download.tab.is_some_and(|tab| tab > 0)
+}
+
+fn keep_known_tab(row: Option<&Download>, download: &mut Download) {
+    if let Some(row) = row
+        && !names_a_tab(download)
+    {
+        download.tab = row.tab;
+    }
+}
+
+fn relisted_unchanged(row: &Download, listed: &Download) -> bool {
+    if row.is_active() || row.state != listed.state {
+        return false;
+    }
+    let mut same = listed.clone();
+    if keeps_saved_destination(row, listed, false) {
+        same.path.clone_from(&row.path);
+        same.filename.clone_from(&row.filename);
+    }
+    same.file.clone_from(&row.file);
+    same.extra.clone_from(&row.extra);
+    same == *row
+}
+
+fn changed_during_list(before: &DownloadList, after: &DownloadList, id: &str) -> bool {
+    before.get(id) != after.get(id)
+        || before.was_removed(id) != after.was_removed(id)
+        || before.has_ended(id) != after.has_ended(id)
+}
+
+fn relisted_still_applies(downloads: &DownloadList, item: &DownloadItem) -> bool {
     let listed_active = ardia_state::downloads::DownloadState::from_key(&item.state)
         == Some(ardia_state::downloads::DownloadState::Downloading);
     match downloads.get(&item.id) {
-        Some(row) => row.is_active() || !listed_active,
+        Some(row) => row.is_active() || !listed_active || downloads.restored_unheard(&item.id),
         None => !downloads.was_removed(&item.id) && !downloads.has_ended(&item.id),
     }
 }
@@ -420,6 +619,104 @@ mod tests {
             popover(&app, &window),
             None,
             "an update to a listed download doesn't reopen it"
+        );
+    }
+
+    #[test]
+    fn a_batch_of_downloads_opens_the_panel_once_unless_one_needs_keep() {
+        let (app, window, profile) = panel_app();
+        let at = |ms: f64| json!({ "startTime": 1_800_000_000_000.0 + ms });
+        see(&app, row("one", &profile, at(0.0)));
+        assert_eq!(popover(&app, &window), Some(Popover::Downloads));
+        set_popover(&app, &window, None);
+        for (id, ms) in [("two", 1_000.0), ("three", 16_000.0), ("four", 15_500.0)] {
+            see(&app, row(id, &profile, at(ms)));
+            assert_eq!(popover(&app, &window), None, "{id} joins the batch");
+        }
+        let mut held = at(17_000.0);
+        held["url"] = json!("http://dl.example/held");
+        held["dangerous"] = json!(true);
+        see(&app, row("held", &profile, held));
+        assert_eq!(popover(&app, &window), Some(Popover::Downloads));
+        set_popover(&app, &window, None);
+        see(&app, row("later", &profile, at(32_001.0)));
+        assert_eq!(
+            popover(&app, &window),
+            Some(Popover::Downloads),
+            "a download after the batch opens the panel again"
+        );
+    }
+
+    #[test]
+    fn a_download_that_never_opened_the_panel_starts_no_batch() {
+        let (app, window, profile) = panel_app();
+        let at = |ms: f64| json!({ "startTime": 1_800_000_000_000.0 + ms });
+        let waiting = row("waiting", &profile, at(0.0));
+        app.dispatch_action(Action::UpsertDownload {
+            download: Box::new(waiting.clone()),
+        })
+        .expect("listed");
+        set_popover(&app, &window, Some(Popover::Zoom));
+        see(&app, row("behind", &profile, at(4_000.0)));
+        set_popover(&app, &window, None);
+        see(&app, row("next", &profile, at(5_000.0)));
+        assert_eq!(
+            popover(&app, &window),
+            Some(Popover::Downloads),
+            "neither the waiting download nor the one behind Zoom showed the panel"
+        );
+        set_popover(&app, &window, None);
+        app.open_downloads_panel_for(None, &waiting);
+        assert_eq!(
+            popover(&app, &window),
+            None,
+            "the panel already opened for this batch"
+        );
+    }
+
+    #[test]
+    fn each_window_keeps_its_own_batch_and_an_older_file_never_shortens_it() {
+        let (app, first, profile) = panel_app();
+        let at = |ms: f64| json!({ "startTime": 1_800_000_000_000.0 + ms });
+        let focus = |window: &WindowId| {
+            app.dispatch_action(Action::FocusWindow {
+                window: window.clone(),
+            })
+            .expect("focused");
+        };
+        see(&app, row("one", &profile, at(0.0)));
+        set_popover(&app, &first, None);
+        see(&app, row("two", &profile, at(10_000.0)));
+        let mut held = at(1_000.0);
+        held["url"] = json!("http://dl.example/held");
+        held["dangerous"] = json!(true);
+        see(&app, row("held", &profile, held));
+        assert_eq!(popover(&app, &first), Some(Popover::Downloads));
+        set_popover(&app, &first, None);
+        let second = app
+            .dispatch_action(Action::OpenWindow {
+                kind: WindowKind::Main,
+                profile: None,
+                url: None,
+                frame: None,
+            })
+            .ok()
+            .and_then(|outcome| outcome.window)
+            .expect("a second window");
+        focus(&second);
+        see(&app, row("elsewhere", &profile, at(11_000.0)));
+        assert_eq!(
+            popover(&app, &second),
+            Some(Popover::Downloads),
+            "a window that never showed the batch opens its panel"
+        );
+        see(&app, row("away", &profile, at(22_000.0)));
+        focus(&first);
+        see(&app, row("three", &profile, at(36_000.0)));
+        assert_eq!(
+            popover(&app, &first),
+            None,
+            "files that start while another window is in front keep the batch going"
         );
     }
 
@@ -541,6 +838,162 @@ mod tests {
             scratch_download_folder(true, None, Some(home), "/Users/someone/Downloads"),
             None
         );
+    }
+
+    #[test]
+    fn a_delayed_download_snapshot_cannot_undo_new_progress_or_completion() {
+        let mut before = DownloadList::default();
+        before.upsert(row("one", "", json!({})));
+        let mut after = before.clone();
+        after.upsert(row("one", "", json!({"received":1})));
+        after.end("two".into());
+        assert!(changed_during_list(&before, &after, "one"));
+        assert!(changed_during_list(&before, &after, "two"));
+        assert!(!changed_during_list(&before, &after, "three"));
+    }
+
+    #[test]
+    fn only_rows_that_ended_mark_how_far_the_engine_was_listed() {
+        let loaded = json!({ "historyLoaded": true, "downloads": [
+            { "id": "live", "state": "downloading", "startTime": 900.0 },
+            { "id": "done", "state": "finished", "startTime": 500.0 },
+            { "id": "gone", "state": "cancelled", "startTime": 700.0 },
+            { "id": "private", "state": "failed", "startTime": 800.0, "offTheRecord": true },
+        ] });
+        let items = listed_items(&loaded);
+        assert_eq!(listed_through(&loaded, &items), Some(700.0));
+        assert_eq!(
+            listed_through(&loaded, &items[..1]),
+            Some(0.0),
+            "a loaded history with nothing that ended marks the start of time"
+        );
+        assert_eq!(listed_through(&loaded, &[]), Some(0.0));
+    }
+
+    #[test]
+    fn an_ended_row_keeps_the_destination_it_was_moved_to() {
+        let row = |state: &str, path: &str| -> Download {
+            serde_json::from_value(
+                json!({ "id": "g", "url": "https://x.example/a", "filename": "a",
+                "path": path, "state": state, "received": 1.0, "total": 1.0 }),
+            )
+            .unwrap()
+        };
+        let moved = row("finished", "/home/me/Moved/a");
+        assert!(keeps_saved_destination(
+            &moved,
+            &row("finished", "/home/me/Downloads/a"),
+            false
+        ));
+        assert!(!keeps_saved_destination(
+            &moved,
+            &row("finished", "/home/me/Moved/a"),
+            false
+        ));
+        assert!(!keeps_saved_destination(
+            &moved,
+            &row("downloading", "/home/me/Downloads/a"),
+            false
+        ));
+        assert!(!keeps_saved_destination(
+            &row("downloading", "/home/me/Downloads/a.crdownload"),
+            &row("finished", "/home/me/Downloads/a"),
+            false
+        ));
+        assert!(!keeps_saved_destination(
+            &row("finished", ""),
+            &row("finished", "/home/me/Downloads/a"),
+            false
+        ));
+        assert!(
+            !keeps_saved_destination(&row("finished", "/home/me/Downloads/a"), &moved, true),
+            "a move the mover knows is newer than the saved path"
+        );
+    }
+
+    #[test]
+    fn a_row_keeps_its_tab_until_the_engine_names_another() {
+        let of = |tab: Option<i32>| {
+            let mut download = row("d1", "", json!({}));
+            download.tab = tab;
+            download
+        };
+        for (known, named, kept) in [
+            (Some(5), Some(-1), Some(5)),
+            (Some(5), None, Some(5)),
+            (Some(5), Some(7), Some(7)),
+            (Some(-1), Some(7), Some(7)),
+            (None, Some(-1), None),
+        ] {
+            let mut download = of(named);
+            keep_known_tab(Some(&of(known)), &mut download);
+            assert_eq!(download.tab, kept, "{known:?} then {named:?}");
+        }
+        let mut new = of(Some(-1));
+        keep_known_tab(None, &mut new);
+        assert_eq!(new.tab, Some(-1));
+    }
+
+    #[test]
+    fn a_relist_revives_a_saved_transfer_that_was_still_running() {
+        let saved = |state: &str| -> Download {
+            serde_json::from_value(json!({ "id": "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+                "url": "https://x.example/a", "filename": "a", "path": "/home/me/Downloads/a",
+                "state": state, "received": 1.0, "total": 2.0 }))
+            .unwrap()
+        };
+        let running = listed_items(&json!({ "downloads": [
+            { "id": "3f2504e0-4f89-41d3-9a0c-0305e82c3301", "state": "downloading", "startTime": 5.0 },
+        ] }))
+        .remove(0);
+        let restored = DownloadList::from_saved(vec![saved("downloading")]);
+        assert!(relisted_still_applies(&restored, &running));
+        let loaded = DownloadList::from_saved(vec![saved("downloading").saved()]);
+        assert!(
+            relisted_still_applies(&loaded, &running),
+            "the loader writes a running row as failed, and the engine still says it runs"
+        );
+        let finished = saved("finished");
+        let mut moved = finished.clone();
+        moved.path = "/moved/kept.bin".into();
+        assert!(relisted_unchanged(&finished, &finished));
+        assert!(
+            relisted_unchanged(&moved, &finished),
+            "a file Ardia moved keeps its own path, so its row is unchanged"
+        );
+        assert!(!relisted_unchanged(&saved("failed"), &finished));
+        let active = saved("downloading");
+        assert!(!relisted_unchanged(&active, &active));
+        let mut seen = restored;
+        seen.upsert(saved("failed"));
+        assert!(
+            !relisted_still_applies(&seen, &running),
+            "once the engine reports it, it is no longer a placeholder"
+        );
+    }
+
+    #[test]
+    fn a_listing_marks_nothing_until_the_engine_says_its_history_loaded() {
+        let early = json!({ "downloads": [
+            { "id": "this-session", "state": "finished", "startTime": 200.0 },
+        ] });
+        let items = listed_items(&early);
+        assert_eq!(
+            listed_through(&early, &items),
+            None,
+            "an engine that doesn't say"
+        );
+        let mut loading = early;
+        loading["historyLoaded"] = json!(false);
+        assert_eq!(
+            listed_through(&loading, &items),
+            None,
+            "history still loading"
+        );
+        loading["historyLoaded"] = json!("true");
+        assert_eq!(listed_through(&loading, &items), None, "not a bool");
+        loading["historyLoaded"] = json!(true);
+        assert_eq!(listed_through(&loading, &items), Some(200.0));
     }
 
     #[test]

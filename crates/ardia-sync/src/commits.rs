@@ -12,6 +12,8 @@ use super::store::{
     CommitError, Effect, Entry, Head, HeadId, OpenError, Owed, Scopes, StoreHandle, Txn, new_sgen,
 };
 
+mod past_oversized;
+
 pub const SCOPE_GEN: &str = "scopeGen";
 const DOC_IDLE_MS: i64 = 5 * 60_000;
 pub const STALE_COMMITS: &str = "sync_stale_commits";
@@ -293,10 +295,6 @@ impl Writer {
 
     pub fn outside(&self) -> &Arc<EngineOutside> {
         &self.outside
-    }
-
-    pub fn problem(&self) -> Option<String> {
-        self.problem.as_ref().map(ToString::to_string)
     }
 
     pub fn at(&self) -> HeadId {
@@ -628,6 +626,7 @@ impl Writer {
             Err(CommitError::Unsynced(_)) => self.head().map(|head| head.id),
             Err(_) => None,
         };
+        self.settle_past_oversized(moved.is_some());
         if let Some(id) = moved {
             self.at = id;
             self.doc_saved_at = now_ms();
@@ -826,5 +825,41 @@ mod tests {
         meta.clock = Some("t2-DEV1".into());
         meta.folder = Some("/sync/folder".into());
         assert!(doc_changed_lastingly(&meta, &head));
+    }
+
+    #[test]
+    fn concurrent_profile_removal_and_retirement_respect_replacement_links() {
+        use crate::session_marks::retire_deleted_profile;
+        use ardia_state::sync::ProfileLink;
+        let mut base = SyncDoc::default();
+        base.profiles.insert(
+            "p".into(),
+            ProfileLink {
+                sync_id: "first".into(),
+                enabled: true,
+                extra: Default::default(),
+            },
+        );
+        for mine in 0..3 {
+            for theirs in 0..3 {
+                let mut local = base.clone();
+                let mut remote = base.clone();
+                if mine == 1 {
+                    assert!(retire_deleted_profile(&mut local, "p"));
+                    assert!(!retire_deleted_profile(&mut local, "p"));
+                } else if mine == 2 {
+                    local.profiles.clear();
+                }
+                if theirs == 1 {
+                    remote.profiles.clear();
+                } else if theirs == 2 {
+                    remote.profiles["p"].sync_id = "new".into();
+                }
+                let result = replay_edits(&base, &local, &remote);
+                let expected = if theirs == 0 { &local } else { &remote };
+                assert_eq!(&result, expected);
+                assert_eq!(replay_edits(&base, &local, &result), result);
+            }
+        }
     }
 }

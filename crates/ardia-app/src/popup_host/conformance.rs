@@ -69,12 +69,10 @@ fn contract(host: &dyn super::PopupHostBridge, os: OsKind) {
 
 #[test]
 fn native_host_matches_the_current_desktop() {
-    let expected = if cfg!(target_os = "macos") {
-        OsKind::Mac
-    } else if cfg!(target_os = "windows") {
-        OsKind::Windows
-    } else {
-        OsKind::Linux
+    let expected = match std::env::consts::OS {
+        "macos" => OsKind::Mac,
+        "windows" => OsKind::Windows,
+        _ => OsKind::Linux,
     };
     contract(&NativePopupHostBridge, expected);
     assert_eq!(
@@ -112,6 +110,7 @@ fn menus_track_each_root_and_popovers_fall_back_without_a_native_presenter() {
         assert!(!app.native_menu_open());
         assert_eq!(app.native_menus(), profile.os().is_mac());
         assert_eq!(app.native_popovers(), profile.os().is_mac());
+        assert_eq!(app.prepare_native_popovers(), profile.os().is_mac());
         assert!(!super::native_popovers(true));
         if let Some(mut events) = app.show_popover("first".into()) {
             assert!(profile.os().is_mac());
@@ -175,17 +174,21 @@ fn stale_escapes_leave_replacement_popovers_and_extension_tabs_open() {
     assert_eq!(shown(), None);
     let replace = |id| {
         let tab = EngineTabId::from_raw(id).unwrap();
-        app.bridge.lock().popups.insert(
+        let mut bridge = app.bridge.lock();
+        bridge.popups.insert(
             window.clone(),
             crate::extensions::PopupEntry {
                 extension_id: "sample".into(),
+                anchor: None,
                 name: "Sample".into(),
                 engine_tab: tab,
                 opened_on: TabId::from("source"),
                 size: (200.0, 300.0),
+                content_scale: None,
                 sized: true,
             },
         );
+        bridge.mirror_escape_facts(&window);
         tab
     };
     replace(101);

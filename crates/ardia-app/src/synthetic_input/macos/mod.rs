@@ -2,14 +2,19 @@ use gpui::{Keystroke, Modifiers, MouseButton};
 use objc2_app_kit::NSEventType;
 use serde_json::Value;
 
-use super::key_codes::{native_key_characters, native_key_code};
-use super::{NativeKey, NativeMouse, NativeScroll, NativeText, Step};
+use crate::platform::synthetic_input_characters::native_key_characters;
+use crate::synthetic_input::key_codes::native_key_code;
+use crate::synthetic_input::{NativeKey, NativeMouse, NativeScroll, NativeText, Step};
 
 mod native_view;
 
-pub(super) const SUPPORTS_CURSOR_UPDATE: bool = true;
+pub(crate) const SUPPORTS_CURSOR_UPDATE: bool = true;
 
-pub(super) fn add_status(status: &mut Value) {
+pub(crate) fn needs_mixed_scroll_sequence(steps: &[Step]) -> bool {
+    steps.iter().any(|s| s.native().is_some()) && steps.iter().any(|s| s.native().is_none())
+}
+
+pub(crate) fn add_status(status: &mut Value) {
     status["cursorUpdates"] = Value::from(native_view::completed());
 }
 
@@ -30,7 +35,7 @@ fn modifier_flags(modifiers: Modifiers) -> objc2_app_kit::NSEventModifierFlags {
     flags
 }
 
-pub(super) fn native_key_flags(keystroke: &Keystroke) -> objc2_app_kit::NSEventModifierFlags {
+fn native_key_flags(keystroke: &Keystroke) -> objc2_app_kit::NSEventModifierFlags {
     use objc2_app_kit::NSEventModifierFlags as Flags;
     let mut flags = modifier_flags(keystroke.modifiers);
     if matches!(keystroke.key.as_str(), "up" | "down" | "left" | "right") {
@@ -119,6 +124,19 @@ mod event_place {
 }
 
 pub fn post_native_scrolls(window_number: isize, scrolls: &[NativeScroll]) -> usize {
+    dispatch_scrolls(window_number, scrolls, ScrollDelivery::Queued)
+}
+
+enum ScrollDelivery {
+    Queued,
+    Synchronous,
+}
+
+fn dispatch_scrolls(
+    window_number: isize,
+    scrolls: &[NativeScroll],
+    delivery: ScrollDelivery,
+) -> usize {
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};
@@ -144,6 +162,7 @@ pub fn post_native_scrolls(window_number: isize, scrolls: &[NativeScroll]) -> us
         ) -> *mut c_void;
         fn CGEventSetIntegerValueField(event: *mut c_void, field: u32, value: i64);
         fn CGEventSetDoubleValueField(event: *mut c_void, field: u32, value: f64);
+        fn CGEventSetFlags(event: *mut c_void, flags: u64);
         fn CGEventSetTimestamp(event: *mut c_void, timestamp: u64);
     }
     unsafe extern "C" {
@@ -188,7 +207,7 @@ pub fn post_native_scrolls(window_number: isize, scrolls: &[NativeScroll]) -> us
     let Some(window) = window else {
         return 0;
     };
-    let mut posted = 0;
+    let mut delivered = 0;
     for scroll in scrolls {
         let Some(points) = event_place::points(&window, scroll.x, scroll.y) else {
             continue;
@@ -208,6 +227,7 @@ pub fn post_native_scrolls(window_number: isize, scrolls: &[NativeScroll]) -> us
         }
         unsafe {
             CGEventSetTimestamp(event, clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
+            CGEventSetFlags(event, modifier_flags(scroll.modifiers).bits() as u64);
             CGEventSetIntegerValueField(event, IS_CONTINUOUS, 1);
             CGEventSetDoubleValueField(event, FIXED_DELTA_Y, f64::from(scroll.dy));
             CGEventSetDoubleValueField(event, FIXED_DELTA_X, f64::from(scroll.dx));
@@ -219,11 +239,16 @@ pub fn post_native_scrolls(window_number: isize, scrolls: &[NativeScroll]) -> us
             unsafe { msg_send![class!(NSEvent), eventWithCGEvent: event.cast::<CgEventRef>()] };
         unsafe { CFRelease(event) };
         if let Some(ns_event) = ns_event {
-            let _: () = unsafe { msg_send![app, postEvent: &*ns_event, atStart: false] };
-            posted += 1;
+            let _: () = unsafe {
+                match delivery {
+                    ScrollDelivery::Queued => msg_send![app, postEvent: &*ns_event, atStart: false],
+                    ScrollDelivery::Synchronous => msg_send![app, sendEvent: &*ns_event],
+                }
+            };
+            delivered += 1;
         }
     }
-    posted
+    delivered
 }
 
 pub fn deliver_through_appkit(window_number: isize, step: &Step) -> bool {
@@ -232,6 +257,13 @@ pub fn deliver_through_appkit(window_number: isize, step: &Step) -> bool {
     use objc2::{class, msg_send, sel};
     use objc2_foundation::{NSPoint, NSRange, NSString};
 
+    if let Step::NativeScroll(scroll) = step {
+        return dispatch_scrolls(
+            window_number,
+            std::slice::from_ref(scroll),
+            ScrollDelivery::Synchronous,
+        ) == 1;
+    }
     let app: *mut AnyObject = unsafe { msg_send![class!(NSApplication), sharedApplication] };
     let window: Option<Retained<AnyObject>> =
         unsafe { msg_send![app, windowWithWindowNumber: window_number] };
@@ -441,3 +473,6 @@ fn post_native_mouse(
     let _: () = unsafe { msg_send![window, sendEvent: &*ns_event] };
     true
 }
+
+#[cfg(test)]
+mod tests;

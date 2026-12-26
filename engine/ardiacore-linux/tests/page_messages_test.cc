@@ -46,7 +46,7 @@ void Senders() {
   const LinuxPageSender child{false, true, true};
   const LinuxPageSender cached{true, true, false};
   const LinuxPageSender prerender{true, false, true};
-  for (auto kind : {LinuxPageMessageKind::kScroll, LinuxPageMessageKind::kSelection, LinuxPageMessageKind::kTheme, LinuxPageMessageKind::kLinkDrop}) {
+  for (auto kind : {LinuxPageMessageKind::kScroll, LinuxPageMessageKind::kSelection, LinuxPageMessageKind::kTheme, LinuxPageMessageKind::kFaviconLinks, LinuxPageMessageKind::kLinkDrop}) {
     Expect(LinuxPageSenderAccepted(kind, main), "main frame owns tab-level messages");
     Expect(!LinuxPageSenderAccepted(kind, child), "an iframe cannot drive scroll, selection or tint");
   }
@@ -107,6 +107,13 @@ void Normalization() {
   Expect(!selection_of(emoji)->data.is_none(), "2000 astral characters are 4000 UTF-16 units");
   Expect(selection_of(emoji + "a")->data.is_none(), "4001 UTF-16 units clear");
 
+  auto icon = [](const char* url) {
+    return NormalizeLinuxPageMessage(LinuxPageMessageKind::kFaviconLinks, Dict(base::DictValue().Set("url", url)));
+  };
+  Expect(icon("").has_value(), "clear favicon");
+  Expect(icon("https://chat.test/favicon").has_value(), "refresh favicon");
+  Expect(icon("data:image/png;base64,AAAA").has_value(), "inline favicon");
+  Expect(!icon("file:///private"), "non-web favicon");
   auto theme = NormalizeLinuxPageMessage(LinuxPageMessageKind::kTheme, Dict(base::DictValue().Set("color", "#A1B2C3").Set("source", "header")));
   Expect(theme && *theme->data.GetDict().FindString("color") == "#a1b2c3", "theme lowercased");
   for (const char* color : {"red", "#abc", "#12345g", "#1234567", "url(javascript:1)", "#ABCDEF\"}"}) {
@@ -183,6 +190,33 @@ void Options() {
                    std::string_view("webView.setBlockAutoplayEverywhere")) != std::end(kLinuxPageMessageRoutes),
          "the host routes and advertises block autoplay everywhere");
   Expect(!options.PageConfig(true, true).Find("displayMediaPicker"), "Chromium's own capture picker stays");
+}
+
+void LinkKeysConfig() {
+  LinuxPageOptions options;
+  auto initial = options.LinkKeysConfig();
+  Expect(*initial.FindString("peek") == "shift" && *initial.FindString("split") == "altShift",
+         "default link keys match macOS and Windows");
+  Expect(!options.ApplyLinkKeys(base::DictValue()), "empty peek.config changes nothing");
+  Expect(!options.ApplyLinkKeys(base::DictValue().Set("peek", "shift").Set("split", "altShift")),
+         "unchanged link keys do not re-push");
+  Expect(options.ApplyLinkKeys(base::DictValue().Set("peek", "alt").Set("split", "alt")),
+         "setting alt peek and alt split updates options");
+  auto conflict = options.LinkKeysConfig();
+  Expect(*conflict.FindString("peek") == "alt" && *conflict.FindString("split") == "altShift",
+         "alt peek wins over alt split");
+  Expect(options.ApplyLinkKeys(base::DictValue().Set("peek", "shift")),
+         "leaving alt peek exposes the stored alt split again");
+  auto split_alt = options.LinkKeysConfig();
+  Expect(*split_alt.FindString("peek") == "shift" && *split_alt.FindString("split") == "alt",
+         "missing split keeps the existing split modifier");
+  Expect(options.ApplyLinkKeys(base::DictValue().Set("peek", "bogus").Set("split", "bogus")),
+         "unknown link keys normalize to off and altShift");
+  auto normalized = options.LinkKeysConfig();
+  Expect(*normalized.FindString("peek") == "off" && *normalized.FindString("split") == "altShift",
+         "normalized link keys match options");
+  Expect(!options.ApplyLinkKeys(base::DictValue().Set("peek", 7).Set("split", true)),
+         "non-string peek.config values are ignored");
 }
 
 LinuxLinkRequest Request(uintptr_t surface, const char* key, double now) {
@@ -771,6 +805,7 @@ int main(int argc, char** argv) {
   else if (name == "normalization") Normalization();
   else if (name == "budget") Budget();
   else if (name == "options") Options();
+  else if (name == "link-keys-config") LinkKeysConfig();
   else if (name == "gestures") Gestures();
   else if (name == "evaluation") Evaluation();
   else if (name == "link-drops") LinkDrops();

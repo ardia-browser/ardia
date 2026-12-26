@@ -24,10 +24,6 @@ impl PlatformCapabilities {
         Self(platform)
     }
 
-    pub const fn tab_containers(self) -> bool {
-        !matches!(self.0, Platform::Windows)
-    }
-
     pub const fn webkit_engine_option(self) -> bool {
         self.0.is_mac()
     }
@@ -65,11 +61,7 @@ impl PlatformCapabilities {
     }
 
     pub const fn app_saves_frames(self) -> bool {
-        matches!(self.0, Platform::Windows)
-    }
-
-    pub const fn held_pages_follow_the_card(self) -> bool {
-        !matches!(self.0, Platform::Linux)
+        !self.0.is_mac()
     }
 
     pub const fn app_handles_undo_redo(self) -> bool {
@@ -94,8 +86,16 @@ pub struct ChromeProfile {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum EdgeStripOverPages {
+    LeftToPage,
+    InputRegion,
+    PageHole,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct InputBehavior {
     pub wheel_burst_quiet_hold: bool,
+    pub edge_strip_over_pages: EdgeStripOverPages,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -127,6 +127,11 @@ impl InputBehavior {
     pub const fn for_os(platform: Platform) -> Self {
         Self {
             wheel_burst_quiet_hold: matches!(platform, Platform::Linux),
+            edge_strip_over_pages: match platform {
+                Platform::Mac => EdgeStripOverPages::LeftToPage,
+                Platform::Linux => EdgeStripOverPages::InputRegion,
+                Platform::Windows => EdgeStripOverPages::PageHole,
+            },
         }
     }
 }
@@ -153,7 +158,7 @@ mod tests {
     #[test]
     fn platform_profiles_capture_each_os_contract() {
         let mac = PlatformProfile::for_os(Platform::Mac);
-        assert!(mac.capabilities.tab_containers());
+        assert!(!mac.capabilities.app_saves_frames());
         assert!(mac.capabilities.webkit_engine_option());
         assert!(mac.capabilities.copy_screenshot());
         assert!(mac.capabilities.shared_folder_menus());
@@ -165,9 +170,12 @@ mod tests {
         assert!(!mac.chrome.inline_delete_profile_dialog);
         assert!(!mac.chrome.alert_requires_display);
         assert!(!mac.input.wheel_burst_quiet_hold);
+        assert_eq!(
+            mac.input.edge_strip_over_pages,
+            EdgeStripOverPages::LeftToPage
+        );
 
         let windows = PlatformProfile::for_os(Platform::Windows);
-        assert!(!windows.capabilities.tab_containers());
         assert!(!windows.capabilities.webkit_engine_option());
         assert!(!windows.capabilities.copy_screenshot());
         assert!(!windows.capabilities.shared_folder_menus());
@@ -180,21 +188,28 @@ mod tests {
         assert!(!windows.chrome.inline_delete_profile_dialog);
         assert!(!windows.chrome.alert_requires_display);
         assert!(!windows.input.wheel_burst_quiet_hold);
+        assert_eq!(
+            windows.input.edge_strip_over_pages,
+            EdgeStripOverPages::PageHole
+        );
 
         let linux = PlatformProfile::for_os(Platform::Linux);
-        assert!(linux.capabilities.tab_containers());
         assert!(!linux.capabilities.webkit_engine_option());
         assert!(!linux.capabilities.copy_screenshot());
         assert!(!linux.capabilities.shared_folder_menus());
         assert!(!linux.capabilities.safari_import_tile());
         assert!(linux.capabilities.async_import_refresh());
         assert!(!linux.capabilities.updater_explains_not_set_up());
-        assert!(!linux.capabilities.app_saves_frames());
+        assert!(linux.capabilities.app_saves_frames());
         assert_eq!(linux.chrome.chrome_background, ChromeBackground::Opaque);
         assert_eq!(linux.chrome.floating_kind, FloatingWindowKind::Floating);
         assert!(linux.chrome.inline_delete_profile_dialog);
         assert!(linux.chrome.alert_requires_display);
         assert!(linux.input.wheel_burst_quiet_hold);
+        assert_eq!(
+            linux.input.edge_strip_over_pages,
+            EdgeStripOverPages::InputRegion
+        );
     }
 
     #[test]

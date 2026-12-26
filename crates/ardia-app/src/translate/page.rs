@@ -1,6 +1,7 @@
 use serde_json::Value;
 
 pub const INSTALL: &str = include_str!("page_translator.js");
+pub const OTHER_FRAME: &str = "other frame";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PageOp {
@@ -32,7 +33,7 @@ pub fn translator_call(op: PageOp, args: &[Value]) -> String {
         _ => r#"if (!window[Symbol.for("ardia.translator")]) return "false";"#,
     };
     format!(
-        "(() => {{\n{install}\nreturn JSON.stringify(window[Symbol.for(\"ardia.translator\")].{}(...{args}));\n}})()",
+        "(() => {{\nif (window.top !== window) return \"{OTHER_FRAME}\";\n{install}\nreturn JSON.stringify(window[Symbol.for(\"ardia.translator\")].{}(...{args}));\n}})()",
         op.name()
     )
 }
@@ -98,5 +99,33 @@ mod tests {
         assert_eq!(args_of(&call), vec![json!("t-1"), json!(24), json!(60)]);
         assert_eq!(page_answer(Some(json!("{\"a\":1}"))), Some(json!({"a": 1})));
         assert_eq!(page_answer(Some(Value::Null)), None);
+    }
+
+    #[test]
+    fn every_op_but_sample_checks_the_run_it_was_sent_for() {
+        for op in [
+            PageOp::Sample,
+            PageOp::Holds,
+            PageOp::Start,
+            PageOp::Next,
+            PageOp::Apply,
+            PageOp::Revert,
+        ] {
+            let head = format!("\n    {}(token", op.name());
+            let body = INSTALL
+                .split_once(&head)
+                .and_then(|(_, rest)| rest.split_once("\n    },"))
+                .map(|(body, _)| body);
+            let checked = body.is_some_and(|body| {
+                body.contains("this.token !== token") || body.contains("this.token === token")
+            });
+            let acts_on_a_run = match op {
+                PageOp::Sample => false,
+                PageOp::Holds | PageOp::Start | PageOp::Next | PageOp::Apply | PageOp::Revert => {
+                    true
+                }
+            };
+            assert_eq!(checked, acts_on_a_run, "{}", op.name());
+        }
     }
 }

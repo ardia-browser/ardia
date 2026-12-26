@@ -1,13 +1,21 @@
+use std::cell::RefCell;
+
+use ardia_engine::desktop::{private_original, wire_profile_name};
 use ardia_engine::{
     BrowserEngine, CastRoute, EngineBackend, EngineProfileId, EngineTabId, EngineWindowId,
-    NativeView, NativeWindow,
+    NativeView, NativeViewHandle, NativeWindow,
 };
 use ardia_state::actions::Action;
 use ardia_state::{ProfileId, TabId, WindowId};
-use ardia_ui::{HostTabView, UtilityWindowKind};
+use ardia_ui::HostTabView;
 
 use super::{AppCoordinator, HostedWindow, Owner, Presentation, platform};
 use crate::maps::ProfileOwner;
+
+fn is_private_name_of(name: &str, folder: &str) -> bool {
+    let folder = crate::reconcile::chromium_profile_folder(folder);
+    private_original(name) == Some(wire_profile_name(&folder))
+}
 
 impl AppCoordinator {
     pub fn follow_platform_focus(&self, window: Option<&WindowId>) {
@@ -23,13 +31,20 @@ impl AppCoordinator {
             if let (Some(_), Some(hub)) = (window, crate::live::hub()) {
                 hub.note_focus();
             }
+            self.sync_extension_windows_now();
+            for waiter in self.platform_focus_waiters.lock().drain(..) {
+                let _ = waiter.send(());
+            }
         }
     }
 
-    pub fn follow_key_utility(&self, kind: Option<UtilityWindowKind>) {
-        *self.key_utility.lock() = kind;
+    pub(crate) fn wait_platform_focus(&self) -> futures::channel::oneshot::Receiver<()> {
+        let (tx, rx) = futures::channel::oneshot::channel();
+        let mut waiters = self.platform_focus_waiters.lock();
+        waiters.retain(|sender| !sender.is_canceled());
+        waiters.push(tx);
+        rx
     }
-
     pub(crate) fn platform_focus_window(&self) -> Option<WindowId> {
         self.platform_focus.lock().clone()
     }
@@ -61,6 +76,16 @@ impl AppCoordinator {
                 window: window.clone(),
             });
         }
+    }
+
+    pub(super) fn page_editing_text_of(&self, tab_id: &TabId) -> Option<bool> {
+        let engine_tab = self.engine_tabs.left(tab_id)?;
+        let engine = self.engine()?;
+        self.forget_gone_views();
+        let view = self.side()?.borrow().views.get(&engine_tab)?.clone();
+        engine
+            .page_view(&view, ardia_engine::PageViewQuery::IsEditingText)
+            .ok()
     }
 
     pub fn engine_tab(&self, tab: &TabId) -> Option<EngineTabId> {
@@ -95,6 +120,7 @@ impl AppCoordinator {
             return Some(Owner {
                 owner,
                 certain: true,
+                matched: true,
             });
         }
         let info = self.engine()?.profile_info(engine_profile).ok()?;
@@ -102,25 +128,33 @@ impl AppCoordinator {
             return None;
         }
         let state = self.store.snapshot();
-        let Some(original) = self.private_original(&state, &info.path) else {
+        let Some((original, certain)) = self.private_original(&state, &info.path) else {
             log::info!("{engine_profile} is private, but its own profile isn't known yet");
             return Some(Owner {
                 owner: ProfileOwner::Private(state.last_active_profile()),
                 certain: false,
+                matched: false,
             });
         };
         let owner = ProfileOwner::Private(original);
-        self.bridge
-            .lock()
-            .profiles
-            .note_owner(engine_profile, owner.clone());
+        if certain {
+            self.bridge
+                .lock()
+                .profiles
+                .note_owner(engine_profile, owner.clone());
+        }
         Some(Owner {
             owner,
-            certain: true,
+            certain,
+            matched: true,
         })
     }
 
-    fn private_original(&self, state: &ardia_state::BrowserState, path: &str) -> Option<ProfileId> {
+    fn private_original(
+        &self,
+        state: &ardia_state::BrowserState,
+        path: &str,
+    ) -> Option<(ProfileId, bool)> {
         if path.is_empty() {
             return None;
         }
@@ -134,7 +168,7 @@ impl AppCoordinator {
                 (!own.is_empty() && private.starts_with(&own)).then(|| (own.len(), profile.clone()))
             })
             .max_by_key(|(length, _)| *length)
-            .map(|(_, profile)| profile);
+            .map(|(_, profile)| (profile, true));
         by_path.or_else(|| {
             let names: Vec<&std::ffi::OsStr> = [
                 private.file_name(),
@@ -143,19 +177,28 @@ impl AppCoordinator {
             .into_iter()
             .flatten()
             .collect();
-            state
+            let matches: Vec<&ProfileId> = state
                 .profile_order
                 .iter()
                 .filter(|profile| !profile.is_incognito())
-                .find(|profile| {
+                .filter(|profile| {
                     let folder = state.engine_profile(profile);
                     let chromium = crate::reconcile::chromium_profile_folder(&folder);
-                    names.iter().any(|name| {
-                        *name == std::ffi::OsStr::new(&folder)
-                            || *name == std::ffi::OsStr::new(&chromium)
-                    })
+                    is_private_name_of(path, &folder)
+                        || names.iter().any(|name| {
+                            *name == std::ffi::OsStr::new(&folder)
+                                || *name == std::ffi::OsStr::new(&chromium)
+                        })
                 })
-                .cloned()
+                .collect();
+            let first = *matches.first()?;
+            let last_active = state.last_active_profile();
+            let chosen = if matches.contains(&&last_active) {
+                last_active
+            } else {
+                first.clone()
+            };
+            Some((chosen, matches.len() == 1))
         })
     }
 
@@ -173,11 +216,11 @@ impl AppCoordinator {
     }
 
     pub fn held_prompts(&self) -> Vec<ardia_engine::EngineEvent> {
-        self.bridge.lock().prompts.held()
+        self.bridge.lock().prompts.held().cloned().collect()
     }
 
     pub fn blocked_popups(&self, tab: &TabId) -> Vec<ardia_engine::BlockedPopup> {
-        self.bridge.lock().prompts.blocked_popups(tab).to_vec()
+        self.bridge.lock().prompts.blocked_popups(tab)
     }
 
     pub fn open_blocked_popup(&self, tab: &TabId, popup_id: &str, always: bool) -> bool {
@@ -251,22 +294,7 @@ impl AppCoordinator {
     }
 
     pub fn should_focus_browser_window(&self, window: &WindowId) -> bool {
-        if self.config.background {
-            return false;
-        }
-        let state = self.store.snapshot();
-        match state.focus_order.first() {
-            Some(focused) => focused == window,
-            None => crate::reconcile::primary_browser_window(&state).as_ref() == Some(window),
-        }
-    }
-
-    pub fn present_window(&self, window: &WindowId) -> Presentation {
-        let presentation = self.window_presentation(window);
-        if presentation == Presentation::ShowInactive {
-            self.show_window_inactive(window);
-        }
-        presentation
+        self.window_presentation(window) == Presentation::Activate
     }
 
     pub fn host_alive(&self, window: &WindowId, host: HostedWindow) -> bool {
@@ -281,6 +309,59 @@ impl AppCoordinator {
                 native.handle().as_ptr() as usize == host.window
                     && view.handle().as_ptr() as usize == host.view
             })
+    }
+
+    pub(crate) fn forget_gone_view(&self, gone: NativeViewHandle) {
+        let Some(gone_views) = self.gone_views.get() else {
+            return;
+        };
+        gone_views.borrow_mut().push(gone);
+        ardia_ui::window::native_views::page_retired(gone);
+        self.forget_gone_views();
+        if !gone_views.borrow().is_empty() {
+            self.mark_dirty();
+        }
+    }
+
+    pub(crate) fn forget_gone_views(&self) {
+        let Some(mut side) = self.side().and_then(|side| side.try_borrow_mut().ok()) else {
+            return;
+        };
+        let gone = self.gone_views.get().map(RefCell::take).unwrap_or_default();
+        if gone.is_empty() {
+            return;
+        }
+        let views = &mut *side;
+        let held: Vec<NativeView> = [&mut views.views, &mut views.devtools]
+            .into_iter()
+            .flat_map(|views| views.extract_if(|_, view| gone.contains(&view.handle())))
+            .map(|(_, view)| view)
+            .collect();
+        drop(side);
+        if !held.is_empty() {
+            ardia_telemetry::counts::count("page_views_forgotten_when_gone");
+            self.mark_dirty();
+        }
+    }
+
+    pub(crate) fn keep_page_view(&self, tab: EngineTabId, view: NativeView) {
+        self.forget_gone_views();
+        if let Some(side) = self.side() {
+            side.borrow_mut().views.insert(tab, view);
+        }
+    }
+
+    pub(crate) fn held_page_view(&self, tab: EngineTabId) -> Option<NativeViewHandle> {
+        gpui_platform::settle_native_view_notices();
+        self.forget_gone_views();
+        let held = self
+            .side()?
+            .borrow()
+            .views
+            .get(&tab)
+            .map(NativeView::handle)?;
+        let gone = self.gone_views.get()?.borrow().contains(&held);
+        (!gone).then_some(held)
     }
 
     pub fn tab_views(&self, tab: &TabId) -> Option<HostTabView> {
@@ -300,13 +381,12 @@ impl AppCoordinator {
         let engine_tab = self.engine_tab(tab)?;
         let side = self.side.get()?;
         let engine = self.engine()?;
-        let cached = side.borrow().views.get(&engine_tab).map(NativeView::handle);
-        let page_view = match cached {
+        let page_view = match self.held_page_view(engine_tab) {
             Some(handle) => Some(handle),
             None => match engine.native_view_handle(engine_tab) {
                 Ok(view) => {
                     let handle = view.handle();
-                    side.borrow_mut().views.insert(engine_tab, view);
+                    self.keep_page_view(engine_tab, view);
                     log::debug!("{tab} shows its page");
                     Some(handle)
                 }
@@ -341,5 +421,42 @@ impl AppCoordinator {
             devtools_view,
             ..empty
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_private_name_belongs_to_the_profile_after_its_first_at_sign() {
+        for (name, folder) in [
+            ("private-1@", ""),
+            ("private-1@", "Default"),
+            ("private-1@Work", "Work"),
+            ("private-1@Work", "Profile Work"),
+            ("private-12@me@home", "me@home"),
+            ("private-3@@", "@"),
+        ] {
+            assert!(is_private_name_of(name, folder), "{name} {folder:?}");
+        }
+        for (name, folder) in [
+            ("private-1@Work", ""),
+            ("private-1@Work", "Workshop"),
+            ("private-1@me@home", "home"),
+            ("private-1@", "Work"),
+            ("me@Work", "Work"),
+            ("@Work", "Work"),
+            ("private-@Work", "Work"),
+            ("private-1a@Work", "Work"),
+            ("private-1", "Work"),
+            ("Work", "Work"),
+            ("", ""),
+            ("/Users/me@", ""),
+            ("/Users/me@home/Profile 1", "home/Profile 1"),
+            ("C:\\Users\\me@Work", "Work"),
+        ] {
+            assert!(!is_private_name_of(name, folder), "{name} {folder:?}");
+        }
     }
 }

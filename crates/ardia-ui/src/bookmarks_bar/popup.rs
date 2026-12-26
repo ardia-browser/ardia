@@ -90,7 +90,7 @@ pub fn render(
     deferred(
         anchored()
             .position(at)
-            .snap_to_window_with_margin(px(8.))
+            .snap_to_window_with_margin(px(ardia_theme::layout::panel::POPOVER_MARGIN))
             .child(
                 popover(id, glass, MENU_WIDTH, &p)
                     .debug_selector(move || id.into())
@@ -99,7 +99,7 @@ pub fn render(
                     .children(rows),
             ),
     )
-    .with_priority(6)
+    .with_priority(crate::window::overlay_layers::POPUP_PRIORITY)
     .into_any_element()
 }
 

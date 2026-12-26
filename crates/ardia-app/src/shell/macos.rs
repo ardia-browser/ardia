@@ -1,23 +1,45 @@
 use super::{
     AnyWindowHandle, App, AppCoordinator, Arc, DownloadsChoice, DownloadsQuestion, Shell,
-    ShellBackend, ShellMode, ShownWindow, UtilityWindowKind, WindowId, WindowKind, menu,
+    ShellBackend, ShellMode, ShownWindow, UtilityWindowKind, WindowId, WindowKind,
+    floats_over_the_app,
 };
 
+#[path = "menu.rs"]
+mod menu;
+#[cfg(test)]
+#[path = "macos_tests.rs"]
+mod tests;
+
+pub(super) use menu::MenuState;
+pub use menu::{gpui_dock_menu, gpui_menus, localize_menus};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum PlatformEffect {}
+
+impl PlatformEffect {
+    pub(super) fn apply(self, _: &mut Shell, _: &mut App) {
+        match self {}
+    }
+}
+
+pub(super) fn install_shift_layer(cx: &mut App) {
+    ardia_ui::keybindings::set_shift_layer(crate::global_hotkey::live_shift_layer(), cx);
+}
+
 impl ShellBackend for Shell {
+    const QUIT_WORDS: (&str, &str) = ("Quit", "quit");
     const SHOW_ONBOARDING_INTRO: bool = true;
 
-    fn install_controls(cx: &mut App, mode: ShellMode) {
+    fn install_identity(_: &mut App) {}
+
+    fn install_controls(cx: &mut App, mode: ShellMode, coordinator: &Arc<AppCoordinator>) {
         if mode == ShellMode::Standalone {
             menu::bind_menu_keys(cx);
         }
-    }
-
-    fn install_scripting(cx: &mut App, coordinator: &Arc<AppCoordinator>) {
         crate::scripting::mac::install(cx, coordinator.clone());
-    }
-
-    fn window_closed(coordinator: &AppCoordinator, closed: gpui::WindowId) {
-        coordinator.unregister_settings_window(closed);
+        let app = coordinator.clone();
+        cx.on_window_closed(move |_, closed| app.unregister_settings_window(closed))
+            .detach();
     }
 
     fn observe_browser(
@@ -30,7 +52,11 @@ impl ShellBackend for Shell {
         if kind == WindowKind::LittleArdia {
             let _ = handle.update(cx, |_, native_window, _| {
                 if let Some(native) = crate::window_frames::utility_native(native_window) {
-                    crate::native_ui::route_little_zoom(native, &self.coordinator, window);
+                    crate::native_ui::platform::route_little_zoom(
+                        native,
+                        &self.coordinator,
+                        window,
+                    );
                 }
             });
         }
@@ -75,8 +101,10 @@ impl ShellBackend for Shell {
             log::warn!("the question for quit {attempt} couldn't close: {problem}");
         }
     }
+}
 
-    fn ask_without_a_window(
+impl Shell {
+    pub(super) fn ask_without_a_window(
         coordinator: &AppCoordinator,
         question: DownloadsQuestion,
         _: bool,
@@ -154,10 +182,14 @@ impl ShellBackend for Shell {
             && !flag(unsafe { msg_send![ns_window, isMiniaturized] })
             && flag(unsafe { msg_send![ns_window, isOnActiveSpace] })
     }
-}
 
-impl Shell {
-    pub(super) fn note_app_active(_: &AppCoordinator, _: bool) {}
+    pub(super) fn answer_dock_click(app: &AppCoordinator, cx: &mut App) {
+        app.answer_dock_click(cx, Self::shown_on_this_space, || {
+            Self::shown_windows().iter().any(floats_over_the_app)
+        });
+    }
+
+    pub(super) fn note_app_active(_: &AppCoordinator, _: bool, _: bool) {}
 
     pub(super) fn ask_about_quitting_with_downloads(
         &mut self,
@@ -170,7 +202,7 @@ impl Shell {
         let parent = cx.active_window().and_then(|handle| {
             handle
                 .update(cx, |_, window, _| {
-                    crate::library_actions::sheet_parent(window)
+                    crate::host_window::backend::sheet_parent(window)
                 })
                 .ok()
                 .flatten()

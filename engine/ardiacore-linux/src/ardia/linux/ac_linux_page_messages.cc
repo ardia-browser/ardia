@@ -6,6 +6,8 @@
 #include <iterator>
 #include <utility>
 
+#include "ardia/desktop/ac_desktop_favicon_policy.h"
+
 namespace ardiacore {
 
 namespace {
@@ -120,6 +122,7 @@ std::optional<LinuxPageMessageKind> LinuxPageMessageKindOf(std::string_view kind
   if (kind == "peek") return LinuxPageMessageKind::kPeek;
   if (kind == "selection") return LinuxPageMessageKind::kSelection;
   if (kind == "scroll") return LinuxPageMessageKind::kScroll;
+  if (kind == "faviconLinks") return LinuxPageMessageKind::kFaviconLinks;
   if (kind == "theme") return LinuxPageMessageKind::kTheme;
   if (kind == "linkDrop") return LinuxPageMessageKind::kLinkDrop;
   if (kind == "nowPlaying") return LinuxPageMessageKind::kNowPlaying;
@@ -130,6 +133,7 @@ std::optional<LinuxPageMessageKind> LinuxPageMessageKindOf(std::string_view kind
 
 bool LinuxPageMessageFromMainOnly(LinuxPageMessageKind kind) {
   return kind == LinuxPageMessageKind::kSelection || kind == LinuxPageMessageKind::kScroll ||
+         kind == LinuxPageMessageKind::kFaviconLinks ||
          kind == LinuxPageMessageKind::kTheme || kind == LinuxPageMessageKind::kLinkDrop;
 }
 
@@ -172,6 +176,11 @@ std::optional<LinuxPageMessage> NormalizeLinuxPageMessage(LinuxPageMessageKind k
       const std::string* state = dict ? BoundedString(*dict, "state", 8) : nullptr;
       if (!state || !OneOf(*state, {"down", "up", "top"})) return std::nullopt;
       return Message(kind, base::Value(base::DictValue().Set("state", *state)));
+    }
+    case LinuxPageMessageKind::kFaviconLinks: {
+      const std::string* url = dict ? BoundedString(*dict, "url", kLinuxPageMessageBytesMax) : nullptr;
+      if (!url || !desktop_favicons::ValidLinkUpdate(*url)) return std::nullopt;
+      return Message(kind, base::Value(base::DictValue().Set("url", *url)));
     }
     case LinuxPageMessageKind::kTheme:
       return Message(kind, Theme(value));
@@ -261,6 +270,13 @@ bool LinuxPageOptions::SetSplit(std::string_view modifier) {
   return true;
 }
 
+bool LinuxPageOptions::ApplyLinkKeys(const base::DictValue& args) {
+  bool changed = false;
+  if (const std::string* modifier = args.FindString("peek"); modifier && SetPeek(*modifier)) changed = true;
+  if (const std::string* modifier = args.FindString("split"); modifier && SetSplit(*modifier)) changed = true;
+  return changed;
+}
+
 std::string LinuxPageOptions::EffectiveSplit() const {
   return split == "alt" && peek != "alt" ? "alt" : "altShift";
 }
@@ -270,6 +286,10 @@ std::optional<std::string> LinuxPageOptions::ActionFor(std::string_view key) con
   if (key == peek) return std::string("peek");
   if (key == "altShift" || key == "altMeta" || key == EffectiveSplit()) return std::string("split");
   return std::nullopt;
+}
+
+base::DictValue LinuxPageOptions::LinkKeysConfig() const {
+  return base::DictValue().Set("peek", peek).Set("split", EffectiveSplit());
 }
 
 base::DictValue LinuxPageOptions::PeekConfig(bool other_sites) const {

@@ -1,17 +1,11 @@
-#[cfg(target_os = "macos")]
-#[path = "scroll_zoom/macos.rs"]
-mod platform;
-#[cfg(not(target_os = "macos"))]
-#[path = "scroll_zoom/other.rs"]
-mod platform;
-
-pub use platform::*;
+pub use crate::platform::scroll_zoom::*;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
+use ardia_engine::recent::{Recent, Ring};
 use ardia_state::TabId;
 use ardia_telemetry::consent::Consent;
 use serde_json::{Value, json};
@@ -23,6 +17,7 @@ pub const CREDIT_LIFETIME: Duration = Duration::from_millis(500);
 pub const CREDIT_LIMIT: usize = 64;
 pub const ARM_SETTLE: Duration = Duration::from_millis(80);
 pub const REARM_AFTER: Duration = Duration::from_secs(1);
+pub const SMOOTH_RUN_GAP: Duration = Duration::from_millis(120);
 
 static ENABLED: AtomicBool = AtomicBool::new(true);
 
@@ -38,7 +33,6 @@ pub fn enabled() -> bool {
 struct Credit {
     at: Instant,
     delta: f64,
-    tab: TabId,
     consent: Option<Consent>,
 }
 
@@ -46,16 +40,56 @@ struct Credit {
 pub struct WheelZoom {
     accumulated: f64,
     gesture_trackpad: bool,
-    credits: Vec<Credit>,
-    last_replies: HashMap<TabId, Instant>,
-    armed: Vec<Armed>,
+    gesture_command: bool,
+    control: bool,
+    smooth_run: Option<SmoothRun>,
+    credits: Recent<TabId, TabCredits, 64>,
+    armed: HashMap<TabId, Armed>,
+}
+
+#[derive(Debug, Default)]
+struct TabCredits {
+    queue: Ring<Credit, CREDIT_LIMIT>,
+    last_reply: Option<Instant>,
+}
+
+impl TabCredits {
+    fn drop_stale(&mut self, now: Instant) {
+        while self
+            .queue
+            .pop_front_if(|credit| now.saturating_duration_since(credit.at) > CREDIT_LIFETIME)
+            .is_some()
+        {}
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct SmoothRun {
+    last: Duration,
+    command_throughout: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScrollDevice {
+    Trackpad,
+    Precise,
+    Notched,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Scroll {
+    pub command: bool,
+    pub device: ScrollDevice,
+    pub phase: Phase,
+    pub momentum: bool,
+    pub at: Duration,
 }
 
 #[derive(Debug)]
 struct Armed {
-    tab: TabId,
     since: Instant,
     pushed: Instant,
+    control: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,13 +122,45 @@ pub enum Phase {
 }
 
 impl WheelZoom {
-    pub fn zooms(&mut self, command: bool, trackpad: bool, phase: Phase, momentum: bool) -> bool {
+    pub fn zooms(&mut self, scroll: Scroll) -> bool {
+        let Scroll {
+            command,
+            device,
+            phase,
+            momentum,
+            at,
+        } = scroll;
+        let trackpad = device == ScrollDevice::Trackpad;
         match phase {
-            Phase::Began => self.gesture_trackpad = trackpad,
-            Phase::None if !momentum => self.gesture_trackpad = false,
-            _ => self.gesture_trackpad = self.gesture_trackpad || trackpad,
+            Phase::Began => {
+                self.gesture_trackpad = trackpad;
+                self.gesture_command = command;
+            }
+            Phase::None if !momentum => {
+                self.gesture_trackpad = false;
+                if device == ScrollDevice::Precise {
+                    return self.smooth_run_held_command(command, at);
+                }
+                return command;
+            }
+            _ => {
+                self.gesture_trackpad |= trackpad;
+                self.gesture_command &= command;
+            }
         }
-        command && !self.gesture_trackpad
+        self.gesture_command && !self.gesture_trackpad
+    }
+
+    fn smooth_run_held_command(&mut self, command: bool, at: Duration) -> bool {
+        let continued = self
+            .smooth_run
+            .filter(|run| at.saturating_sub(run.last) <= SMOOTH_RUN_GAP);
+        let command_throughout = continued.map_or(command, |run| run.command_throughout && command);
+        self.smooth_run = Some(SmoothRun {
+            last: at,
+            command_throughout,
+        });
+        command_throughout
     }
 
     pub fn steps(&mut self, delta: f64, began: bool) -> i32 {
@@ -112,7 +178,8 @@ impl WheelZoom {
     }
 
     pub fn route(&self, tab: &TabId, now: Instant) -> Route {
-        let Some(armed) = self.armed.iter().find(|armed| &armed.tab == tab) else {
+        let told = self.armed.get(tab);
+        let Some(armed) = told.filter(|armed| armed.control == self.control) else {
             return Route::Unarmed;
         };
         if now.saturating_duration_since(armed.since) < ARM_SETTLE {
@@ -123,79 +190,66 @@ impl WheelZoom {
         }
     }
 
+    fn told_otherwise(&self) -> Vec<TabId> {
+        let stale = |armed: &Armed| armed.control != self.control;
+        self.armed
+            .iter()
+            .filter(|(_, armed)| stale(armed))
+            .map(|(tab, _)| tab.clone())
+            .collect()
+    }
+
     pub fn armed_now(&mut self, tab: TabId, now: Instant) {
-        self.armed.retain(|armed| armed.tab != tab);
-        self.armed.push(Armed {
+        self.armed.insert(
             tab,
-            since: now,
-            pushed: now,
-        });
+            Armed {
+                since: now,
+                pushed: now,
+                control: self.control,
+            },
+        );
     }
 
     pub fn rearmed(&mut self, tab: &TabId, now: Instant) {
-        if let Some(armed) = self.armed.iter_mut().find(|armed| &armed.tab == tab) {
+        if let Some(armed) = self.armed.get_mut(tab) {
             armed.pushed = now;
         }
     }
 
     pub fn disarm_all(&mut self) -> Vec<TabId> {
-        std::mem::take(&mut self.armed)
-            .into_iter()
-            .map(|armed| armed.tab)
-            .collect()
-    }
-
-    fn drop_stale(&mut self, now: Instant) {
-        self.credits
-            .retain(|credit| now.saturating_duration_since(credit.at) <= CREDIT_LIFETIME);
+        std::mem::take(&mut self.armed).into_keys().collect()
     }
 
     pub fn offer(&mut self, tab: TabId, delta: f64, now: Instant, consent: Option<Consent>) {
-        self.drop_stale(now);
-        if self
-            .credits
-            .iter()
-            .filter(|credit| credit.tab == tab)
-            .count()
-            >= CREDIT_LIMIT
-            && let Some(oldest) = self.credits.iter().position(|credit| credit.tab == tab)
-        {
-            self.credits.remove(oldest);
-        }
-        self.credits.push(Credit {
+        let mut credits = self.credits.remove(&tab).unwrap_or_default();
+        credits.drop_stale(now);
+        credits.queue.push(Credit {
             at: now,
             delta,
-            tab,
             consent,
         });
+        self.credits.insert(tab, credits);
     }
 
     pub fn redeem(&mut self, tab: &TabId, now: Instant) -> Option<Redeemed> {
-        self.drop_stale(now);
-        let previous_reply = self.last_replies.insert(tab.clone(), now);
-        let mut redeemed: Option<Redeemed> = None;
-        while let Some(at) = self.credits.iter().position(|credit| &credit.tab == tab) {
-            let merged_before_previous_reply =
-                previous_reply.is_some_and(|previous| self.credits[at].at <= previous);
-            if redeemed.is_some() && !merged_before_previous_reply {
-                break;
-            }
-            let credit = self.credits.remove(at);
-            match redeemed.as_mut() {
-                Some(sum) => {
-                    sum.delta += credit.delta;
-                    sum.wheels += 1;
-                }
-                None => {
-                    redeemed = Some(Redeemed {
-                        delta: credit.delta,
-                        wheels: 1,
-                        consent: credit.consent,
-                    })
-                }
+        let credits = self.credits.get_mut(tab)?;
+        credits.drop_stale(now);
+        let previous = credits.last_reply.replace(now);
+        let mut result = credits.queue.pop_front().map(|credit| Redeemed {
+            delta: credit.delta,
+            wheels: 1,
+            consent: credit.consent,
+        });
+        if let (Some(sum), Some(previous)) = (&mut result, previous) {
+            while let Some(credit) = credits.queue.pop_front_if(|credit| credit.at <= previous) {
+                sum.delta += credit.delta;
+                sum.wheels += 1;
             }
         }
-        redeemed
+        if credits.queue.is_empty() {
+            self.credits.remove(tab);
+        }
+        result
     }
 }
 
@@ -219,7 +273,7 @@ fn wheel() -> &'static Mutex<WheelZoom> {
     WHEEL.get_or_init(|| Mutex::new(WheelZoom::default()))
 }
 
-fn coordinator() -> &'static OnceLock<Weak<AppCoordinator>> {
+pub(crate) fn coordinator() -> &'static OnceLock<Weak<AppCoordinator>> {
     static COORDINATOR: OnceLock<Weak<AppCoordinator>> = OnceLock::new();
     &COORDINATOR
 }
@@ -243,7 +297,7 @@ pub fn steps_that_change_zoom(current: f64, steps: i32) -> u64 {
     changed
 }
 
-fn push_arm(me: &AppCoordinator, tab: &TabId) -> bool {
+fn push_arm(me: &AppCoordinator, tab: &TabId, control: bool) -> bool {
     let Some(engine) = me.engine() else {
         return false;
     };
@@ -252,7 +306,7 @@ fn push_arm(me: &AppCoordinator, tab: &TabId) -> bool {
             .call_page(
                 engine_tab,
                 "commandWheel",
-                &json!({"armed": true}).to_string(),
+                &json!({"armed": true, "control": control}).to_string(),
             )
             .is_ok()
     })
@@ -260,34 +314,43 @@ fn push_arm(me: &AppCoordinator, tab: &TabId) -> bool {
 
 const USER_ZOOMS_KEPT: usize = 32;
 
-fn user_zooms() -> &'static Mutex<Vec<TabId>> {
-    static USER_ZOOMS: OnceLock<Mutex<Vec<TabId>>> = OnceLock::new();
-    USER_ZOOMS.get_or_init(|| Mutex::new(Vec::new()))
+type UserZooms = Recent<TabId, (), USER_ZOOMS_KEPT>;
+
+fn user_zooms() -> &'static Mutex<UserZooms> {
+    static USER_ZOOMS: OnceLock<Mutex<UserZooms>> = OnceLock::new();
+    USER_ZOOMS.get_or_init(Mutex::default)
 }
 
-fn note_user_zoom(queue: &mut Vec<TabId>, tab: TabId) {
-    queue.retain(|queued| queued != &tab);
-    queue.push(tab);
-    if queue.len() > USER_ZOOMS_KEPT {
-        queue.remove(0);
+fn note_user_zoom(queue: &mut UserZooms, tab: TabId) {
+    queue.insert(tab, ());
+}
+
+pub(crate) fn forget_tab(tab: &TabId) {
+    if let Ok(mut wheel) = wheel().lock() {
+        wheel.armed.remove(tab);
+        wheel.credits.remove(tab);
+    }
+    if let Ok(mut queue) = user_zooms().lock() {
+        queue.remove(tab);
     }
 }
 
 fn take_user_zooms_from(
-    queue: &mut Vec<TabId>,
+    queue: &mut UserZooms,
     state: &ardia_state::BrowserState,
     window: &ardia_state::WindowId,
 ) -> Vec<TabId> {
-    let (taken, kept): (Vec<TabId>, Vec<TabId>) =
-        std::mem::take(queue).into_iter().partition(|tab| {
-            state
-                .tab(tab.as_str())
-                .is_some_and(|t| &t.window_id == window)
-        });
-    *queue = kept
-        .into_iter()
-        .filter(|tab| state.tab(tab.as_str()).is_some())
-        .collect();
+    let mut taken = Vec::new();
+    queue.retain(|tab, _| {
+        let Some(listed) = state.tab(tab.as_str()) else {
+            return false;
+        };
+        if &listed.window_id == window {
+            taken.push(tab.clone());
+            return false;
+        }
+        true
+    });
     taken
 }
 
@@ -348,6 +411,12 @@ fn disarm_tabs(me: &AppCoordinator, wheel: &mut WheelZoom) {
     }
 }
 
+pub fn note_control(held: bool) {
+    if let Ok(mut wheel) = wheel().lock() {
+        wheel.control = held;
+    }
+}
+
 pub fn arm(command_held: bool, pointer: Option<TabId>) {
     let Some(me) = coordinator().get().and_then(Weak::upgrade) else {
         return;
@@ -355,52 +424,54 @@ pub fn arm(command_held: bool, pointer: Option<TabId>) {
     let Ok(mut wheel) = wheel().lock() else {
         return;
     };
+    arm_on(&me, &mut wheel, command_held, pointer);
+}
+
+fn arm_on(me: &AppCoordinator, wheel: &mut WheelZoom, command_held: bool, pointer: Option<TabId>) {
+    if !command_held {
+        wheel.gesture_command = false;
+        if let Some(run) = &mut wheel.smooth_run {
+            run.command_throughout = false;
+        }
+    }
     if !command_held || !enabled() {
-        disarm_tabs(&me, &mut wheel);
+        disarm_tabs(me, wheel);
         return;
     }
-    let Some((tab, url)) = pointer_target(&me, pointer.as_ref()) else {
+    for tab in wheel.told_otherwise() {
+        if push_arm(me, &tab, wheel.control) {
+            wheel.armed_now(tab, Instant::now());
+        }
+    }
+    let Some((tab, url)) = pointer_target(me, pointer.as_ref()) else {
         return;
     };
     if !runs_page_script(&url) || wheel.route(&tab, Instant::now()) != Route::Unarmed {
         return;
     }
-    if push_arm(&me, &tab) {
+    if push_arm(me, &tab, wheel.control) {
         wheel.armed_now(tab, Instant::now());
     }
 }
 
-pub fn scrolled(
-    command: bool,
-    trackpad: bool,
-    phase: Phase,
-    momentum: bool,
-    delta: f64,
-    pointer: Option<TabId>,
-) -> bool {
+pub fn scrolled(scroll: Scroll, delta: f64, pointer: Option<TabId>) -> bool {
     let Some(me) = coordinator().get().and_then(Weak::upgrade) else {
         return false;
     };
     let Ok(mut wheel) = wheel().lock() else {
         return false;
     };
-    scrolled_on(
-        &me, &mut wheel, command, trackpad, phase, momentum, delta, pointer,
-    )
+    scrolled_on(&me, &mut wheel, scroll, delta, pointer)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn scrolled_on(
     me: &AppCoordinator,
     wheel: &mut WheelZoom,
-    command: bool,
-    trackpad: bool,
-    phase: Phase,
-    momentum: bool,
+    scroll: Scroll,
     delta: f64,
     pointer: Option<TabId>,
 ) -> bool {
-    if !wheel.zooms(command, trackpad, phase, momentum) {
+    if !wheel.zooms(scroll) {
         disarm_tabs(me, wheel);
         return false;
     }
@@ -415,7 +486,7 @@ fn scrolled_on(
     if runs_page_script(&url) {
         match wheel.route(&tab, now) {
             Route::Page { rearm } => {
-                if rearm && push_arm(me, &tab) {
+                if rearm && push_arm(me, &tab, wheel.control) {
                     wheel.rearmed(&tab, now);
                 }
                 wheel.offer(tab, delta, now, consent);
@@ -423,13 +494,13 @@ fn scrolled_on(
             }
             Route::Settling => {}
             Route::Unarmed => {
-                if push_arm(me, &tab) {
+                if push_arm(me, &tab, wheel.control) {
                     wheel.armed_now(tab.clone(), now);
                 }
             }
         }
     }
-    let steps = wheel.steps(delta, phase == Phase::Began);
+    let steps = wheel.steps(delta, scroll.phase == Phase::Began);
     zoom(me, tab, steps, false, consent.as_ref());
     true
 }
@@ -478,15 +549,164 @@ impl AppCoordinator {
 mod tests {
     use super::*;
 
+    fn phased(command: bool, trackpad: bool, phase: Phase, momentum: bool) -> Scroll {
+        Scroll {
+            command,
+            device: if trackpad {
+                ScrollDevice::Trackpad
+            } else {
+                ScrollDevice::Precise
+            },
+            phase,
+            momentum,
+            at: Duration::ZERO,
+        }
+    }
+
+    fn notch(command: bool, at_ms: u64) -> Scroll {
+        Scroll {
+            command,
+            device: ScrollDevice::Notched,
+            phase: Phase::None,
+            momentum: false,
+            at: Duration::from_millis(at_ms),
+        }
+    }
+
+    fn smooth(command: bool, at_ms: u64) -> Scroll {
+        Scroll {
+            device: ScrollDevice::Precise,
+            ..notch(command, at_ms)
+        }
+    }
+
+    fn gap_ms() -> u64 {
+        SMOOTH_RUN_GAP.as_millis() as u64
+    }
+
     #[test]
     fn a_mouse_wheel_with_command_zooms_but_a_trackpad_gesture_never_does() {
         let mut wheel = WheelZoom::default();
-        assert!(wheel.zooms(true, false, Phase::None, false));
-        assert!(!wheel.zooms(false, false, Phase::None, false));
-        assert!(!wheel.zooms(true, true, Phase::Began, false));
-        assert!(!wheel.zooms(true, false, Phase::Other, false));
-        assert!(!wheel.zooms(true, false, Phase::None, true));
-        assert!(wheel.zooms(true, false, Phase::None, false));
+        assert!(wheel.zooms(notch(true, 0)));
+        assert!(!wheel.zooms(notch(false, 0)));
+        assert!(!wheel.zooms(phased(true, true, Phase::Began, false)));
+        assert!(!wheel.zooms(phased(true, false, Phase::Other, false)));
+        assert!(!wheel.zooms(phased(true, false, Phase::None, true)));
+        assert!(wheel.zooms(notch(true, 0)));
+    }
+
+    #[test]
+    fn a_phased_scroll_zooms_only_while_command_has_been_held_since_it_began() {
+        let phases = [
+            (Phase::Began, false),
+            (Phase::Other, false),
+            (Phase::Other, false),
+            (Phase::None, true),
+            (Phase::None, true),
+        ];
+        let mut wheel = WheelZoom::default();
+        for trackpad in [false, true] {
+            for pattern in 0..1 << phases.len() {
+                let mut held = true;
+                for (i, (phase, momentum)) in phases.into_iter().enumerate() {
+                    let command = pattern & (1 << i) != 0;
+                    held &= command;
+                    assert_eq!(
+                        wheel.zooms(phased(command, trackpad, phase, momentum)),
+                        held && !trackpad,
+                        "trackpad {trackpad}, pattern {pattern:05b}, event {i}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_phased_scroll_that_began_elsewhere_never_starts_zooming() {
+        let mut wheel = WheelZoom::default();
+        assert!(!wheel.zooms(phased(true, false, Phase::Other, false)));
+        assert!(!wheel.zooms(phased(true, false, Phase::None, true)));
+        assert!(wheel.zooms(notch(true, 0)));
+        assert!(!wheel.zooms(phased(true, false, Phase::Other, false)));
+        assert!(wheel.zooms(phased(true, false, Phase::Began, false)));
+    }
+
+    #[test]
+    fn command_pressed_during_a_smooth_scroll_tail_does_not_zoom_until_the_tail_ends() {
+        let mut wheel = WheelZoom::default();
+        assert!(!wheel.zooms(smooth(false, 1_000)));
+        assert!(!wheel.zooms(smooth(false, 1_016)));
+        assert!(!wheel.zooms(smooth(true, 1_032)));
+        assert!(!wheel.zooms(smooth(true, 1_048)));
+        let last = 1_048 + gap_ms();
+        assert!(!wheel.zooms(smooth(true, last)));
+        assert!(wheel.zooms(smooth(true, last + gap_ms() + 1)));
+        assert!(wheel.zooms(smooth(true, last + gap_ms() + 17)));
+    }
+
+    #[test]
+    fn a_smooth_command_scroll_from_rest_zooms_at_once() {
+        let mut wheel = WheelZoom::default();
+        assert!(wheel.zooms(smooth(true, 5_000)));
+        assert!(wheel.zooms(smooth(true, 5_016)));
+        assert!(!wheel.zooms(smooth(false, 6_000)));
+        assert!(wheel.zooms(smooth(true, 6_001 + gap_ms())));
+    }
+
+    #[test]
+    fn letting_go_of_command_ends_zooming_for_the_rest_of_that_smooth_run() {
+        let mut wheel = WheelZoom::default();
+        assert!(wheel.zooms(smooth(true, 0)));
+        assert!(!wheel.zooms(smooth(false, 16)));
+        assert!(!wheel.zooms(smooth(true, 32)));
+        assert!(wheel.zooms(smooth(true, 33 + gap_ms())));
+    }
+
+    #[test]
+    fn releasing_and_repressing_command_between_smooth_events_stops_zooming() {
+        use std::sync::Arc;
+
+        let app = AppCoordinator::new(
+            Arc::new(crate::test_fixtures::fresh_store(
+                ardia_state::ids::IdGen::with_launch("smooth"),
+            )),
+            Arc::new(ardia_engine::MockBrowserEngine::started()),
+            crate::CoordinatorConfig::default(),
+        );
+        let mut wheel = WheelZoom::default();
+        assert!(wheel.zooms(smooth(true, 1_000)));
+        arm_on(&app, &mut wheel, false, None);
+        arm_on(&app, &mut wheel, true, None);
+        assert!(!wheel.zooms(smooth(true, 1_100)));
+        assert!(!wheel.zooms(smooth(true, 1_116)));
+        assert!(wheel.zooms(smooth(true, 1_117 + gap_ms())));
+        assert!(wheel.zooms(phased(true, false, Phase::Began, false)));
+        arm_on(&app, &mut wheel, false, None);
+        arm_on(&app, &mut wheel, true, None);
+        assert!(!wheel.zooms(phased(true, false, Phase::Other, false)));
+        assert!(!wheel.zooms(phased(true, false, Phase::None, true)));
+        assert!(wheel.zooms(phased(true, false, Phase::Began, false)));
+    }
+
+    #[test]
+    fn classic_wheel_notches_decide_on_their_own_and_leave_a_smooth_tail_suppressed() {
+        let mut wheel = WheelZoom::default();
+        assert!(!wheel.zooms(notch(false, 0)));
+        assert!(wheel.zooms(notch(true, 10)));
+        assert!(!wheel.zooms(smooth(false, 1_000)));
+        assert!(wheel.zooms(notch(true, 1_010)));
+        assert!(!wheel.zooms(smooth(true, 1_020)));
+        assert!(!wheel.zooms(notch(false, 1_030)));
+        assert!(wheel.zooms(notch(true, 1_040)));
+        assert!(!wheel.zooms(smooth(true, 1_050)));
+    }
+
+    #[test]
+    fn a_trackpad_gesture_never_extends_or_restarts_a_smooth_run() {
+        let mut wheel = WheelZoom::default();
+        assert!(!wheel.zooms(smooth(false, 0)));
+        assert!(!wheel.zooms(phased(true, true, Phase::Began, false)));
+        assert!(!wheel.zooms(smooth(true, 16)));
     }
 
     fn ms(base: Instant, millis: u64) -> Instant {
@@ -579,6 +799,18 @@ mod tests {
         }
         assert_eq!(reply_steps(&mut wheel, &tab, ms(base, 10), false), (1, 1));
         assert_eq!(reply_steps(&mut wheel, &tab, ms(base, 40), true), (0, 4));
+    }
+
+    #[test]
+    fn retained_wheel_replies_plateau() {
+        let mut wheel = WheelZoom::default();
+        let now = Instant::now();
+        for n in 0..10_000 {
+            let tab = TabId::from(format!("tab-{n}"));
+            wheel.offer(tab.clone(), 1., now, None);
+            assert!(wheel.redeem(&tab, now).is_some());
+        }
+        assert!(wheel.credits.is_empty());
     }
 
     #[test]
@@ -738,10 +970,7 @@ mod tests {
         let zoomed = scrolled_on(
             &app,
             &mut wheel,
-            true,
-            false,
-            Phase::None,
-            false,
+            notch(true, 0),
             wheel_delta(false, 1.0),
             Some(right.clone()),
         );
@@ -768,10 +997,7 @@ mod tests {
             !scrolled_on(
                 &app,
                 &mut WheelZoom::default(),
-                true,
-                false,
-                Phase::None,
-                false,
+                notch(true, 0),
                 wheel_delta(false, 0.0),
                 Some(right.clone()),
             ),
@@ -784,10 +1010,7 @@ mod tests {
             !scrolled_on(
                 &app,
                 &mut armed_wheel,
-                true,
-                true,
-                Phase::Began,
-                false,
+                phased(true, true, Phase::Began, false),
                 wheel_delta(true, 40.0),
                 Some(right.clone()),
             ),
@@ -800,41 +1023,144 @@ mod tests {
         );
         let mut phased_mouse = WheelZoom::default();
         assert!(
-            phased_mouse.zooms(true, false, Phase::Began, false),
+            phased_mouse.zooms(phased(true, false, Phase::Began, false)),
             "a phased non-trackpad mouse zooms on gesture begin"
         );
         assert!(
-            phased_mouse.zooms(true, false, Phase::Other, false),
+            phased_mouse.zooms(phased(true, false, Phase::Other, false)),
             "a phased non-trackpad mouse zooms during changed events"
         );
         assert!(
-            phased_mouse.zooms(true, false, Phase::None, true),
+            phased_mouse.zooms(phased(true, false, Phase::None, true)),
             "a phased non-trackpad mouse zooms during momentum"
         );
         assert!(
             !scrolled_on(
                 &app,
                 &mut WheelZoom::default(),
-                true,
-                false,
-                Phase::None,
-                false,
+                notch(true, 0),
                 wheel_delta(false, 1.0),
                 None,
             ),
             "with no page under the pointer the wheel scrolls"
         );
+        let told = |engine: &MockBrowserEngine| -> Vec<(bool, Value)> {
+            engine
+                .take_calls()
+                .into_iter()
+                .filter_map(|call| match call {
+                    MockCall::Tab(tab, TabCommand::CallPage { kind, json })
+                        if kind == "commandWheel" =>
+                    {
+                        Some((tab == right_engine, serde_json::from_str(&json).ok()?))
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        let mut held = WheelZoom::default();
+        told(&engine);
+        for pointer in [&left, &right, &right] {
+            arm_on(&app, &mut held, true, Some(pointer.clone()));
+        }
+        let plain = json!({"armed": true, "control": false});
+        assert_eq!(told(&engine), [(false, plain.clone()), (true, plain)]);
+        let settled = Instant::now() + ARM_SETTLE;
+        assert_eq!(held.route(&right, settled), Route::Page { rearm: false });
+        held.control = true;
+        assert_eq!(
+            held.route(&right, settled),
+            Route::Unarmed,
+            "a page that doesn't know about Control yet can't decide"
+        );
+        for pointer in [None, Some(right.clone())] {
+            arm_on(&app, &mut held, true, pointer);
+        }
+        let mut heard = told(&engine);
+        heard.sort_by_key(|(on_right, _)| *on_right);
+        let with_control = json!({"armed": true, "control": true});
+        assert_eq!(
+            heard,
+            [(false, with_control.clone()), (true, with_control)],
+            "every armed pane learns once that Control is really down"
+        );
+        for pane in [&left, &right] {
+            assert_eq!(held.route(pane, Instant::now()), Route::Settling);
+        }
+        let mut late = WheelZoom::default();
+        late.armed.insert(
+            right.clone(),
+            Armed {
+                since: Instant::now(),
+                pushed: Instant::now(),
+                control: false,
+            },
+        );
+        for (command, phase) in [
+            (false, Phase::Began),
+            (true, Phase::Other),
+            (true, Phase::Other),
+        ] {
+            assert!(
+                !scrolled_on(
+                    &app,
+                    &mut late,
+                    phased(command, false, phase, false),
+                    wheel_delta(true, 40.0),
+                    Some(right.clone()),
+                ),
+                "command pressed during a phased scroll lets the page scroll"
+            );
+        }
+        let mut tail_wheel = WheelZoom::default();
+        assert!(!scrolled_on(
+            &app,
+            &mut tail_wheel,
+            smooth(false, 1_000),
+            wheel_delta(true, 40.0),
+            None,
+        ));
+        assert!(
+            !scrolled_on(
+                &app,
+                &mut tail_wheel,
+                smooth(true, 1_016),
+                wheel_delta(true, 40.0),
+                Some(right.clone()),
+            ),
+            "command pressed during a smooth-scroll tail lets the page scroll"
+        );
+        assert!(
+            !engine
+                .calls()
+                .into_iter()
+                .any(|call| matches!(call, MockCall::Tab(_, TabCommand::ZoomStep { .. }))),
+            "a smooth-scroll tail never zooms the page"
+        );
+        assert!(
+            scrolled_on(
+                &app,
+                &mut tail_wheel,
+                smooth(true, 1_017 + gap_ms()),
+                wheel_delta(true, 40.0),
+                Some(right),
+            ),
+            "a command scroll after the tail ends zooms"
+        );
     }
 
     #[test]
     fn user_zooms_stay_bounded_and_go_to_their_own_window() {
-        let mut queue = Vec::new();
+        let mut queue = UserZooms::default();
         for n in 0..(USER_ZOOMS_KEPT + 8) {
             note_user_zoom(&mut queue, TabId::from(format!("t{n}")));
         }
         note_user_zoom(&mut queue, TabId::from("t9".to_owned()));
         assert_eq!(queue.len(), USER_ZOOMS_KEPT);
-        assert_eq!(queue.last(), Some(&TabId::from("t9".to_owned())));
+        assert_eq!(
+            queue.iter().last().map(|(tab, _)| tab),
+            Some(&TabId::from("t9".to_owned()))
+        );
         assert_eq!(
             take_user_zooms_from(
                 &mut queue,

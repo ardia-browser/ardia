@@ -9,11 +9,11 @@ use gpui::{
 };
 
 use crate::look::Look;
-use crate::primitives::controls::shadow;
-use crate::primitives::glass_glow::{GlowHue, HUE_OPACITY_DARK, HUE_OPACITY_LIGHT};
+use crate::primitives::controls::level_shadow;
+use crate::primitives::glass_glow::{HUE_OPACITY_DARK, HUE_OPACITY_LIGHT};
 use crate::scale::px;
-use crate::sidebar::pinned_grid::{TileLook, TileStyle, glow_hue, selected_face, sized_glass_hue};
-use crate::sidebar::row_look::SidebarTokens;
+use crate::sidebar::pinned_grid::{TileLook, TileStyle, glass_hue, glow_hue, selected_face};
+use ardia_theme::tokens::shadow::TILE_GLOW;
 
 const DRAIN_POOL_SHIFT: f32 = 0.65;
 pub const FILL_BODY_SHIFT: f32 = 0.45;
@@ -64,10 +64,9 @@ impl TileSwatch {
             } else {
                 HUE_OPACITY_LIGHT
             };
-            let wash = match glow_hue(theme) {
-                Some(GlowHue::Color(color)) => color.opacity(strength),
-                _ => style.tokens.quiet_tile_live,
-            };
+            let wash = glow_hue(theme).map_or(style.tokens.quiet_tile_live, |color| {
+                color.opacity(strength)
+            });
             return TileSwatch {
                 look: face,
                 wash,
@@ -80,7 +79,7 @@ impl TileSwatch {
         TileSwatch {
             look: face,
             wash: face.fill,
-            glow: face.inner.map(|_| tile_glow(&style.tokens, look.dark)),
+            glow: face.inner.map(|_| tile_glow(look.p.mark, look.dark)),
             settle: if backdrop {
                 Settle::Backdrop
             } else {
@@ -120,8 +119,8 @@ impl TileSwatch {
     }
 }
 
-pub fn tile_glow(tokens: &SidebarTokens, dark: bool) -> Hsla {
-    tokens.tile_glow.opacity(if dark { 0.15 } else { 0.12 })
+pub fn tile_glow(mark: Hsla, dark: bool) -> Hsla {
+    mark.opacity(TILE_GLOW.opacity(dark))
 }
 
 fn backdrop_image(image: Arc<RenderImage>, radius: f32) -> AnyElement {
@@ -135,7 +134,7 @@ fn backdrop_image(image: Arc<RenderImage>, radius: f32) -> AnyElement {
 
 pub fn settled(
     face: TileLook,
-    tokens: &SidebarTokens,
+    mark: Hsla,
     dark: bool,
     backdrop: Option<Arc<RenderImage>>,
     hue: Option<AnyElement>,
@@ -143,7 +142,7 @@ pub fn settled(
 ) -> Vec<AnyElement> {
     let glow: Vec<_> = face
         .inner
-        .map(|_| shadow(tile_glow(tokens, dark), 0.5, 3.))
+        .map(|_| level_shadow(tile_glow(mark, dark), &TILE_GLOW))
         .into_iter()
         .collect();
     let surface = div()
@@ -165,7 +164,7 @@ pub fn settled(
                 div()
                     .absolute()
                     .inset(px(0.5))
-                    .rounded(px(radius - 0.5))
+                    .rounded(px(ardia_theme::tokens::concentric(radius, 0.5)))
                     .continuous_corners()
                     .border(px(width))
                     .border_color(color),
@@ -183,13 +182,7 @@ pub fn tile_layers(
     backdrop: Option<Arc<RenderImage>>,
 ) -> AnyElement {
     let extra = match fx.settled().settle {
-        Settle::Glass(theme) => Some(sized_glass_hue(
-            theme,
-            frame.width,
-            frame.height,
-            frame.radius,
-            dark,
-        )),
+        Settle::Glass(theme) => Some(glass_hue(theme, frame.radius, dark)),
         Settle::Backdrop => backdrop.map(|image| backdrop_image(image, frame.radius)),
         Settle::Flat => None,
     };
@@ -200,7 +193,7 @@ pub fn sidebar_frame(width: f32) -> Frame {
     Frame {
         width,
         height: sidebar::pinned_tile_height(),
-        radius: sidebar::PINNED_TILE_RADIUS,
+        radius: ardia_theme::tokens::radius::pinned(),
     }
 }
 
@@ -355,7 +348,7 @@ pub fn layers(fx: &TileEffect, frame: Frame, extra: Option<AnyElement>) -> AnyEl
     let glow = fx
         .settled()
         .glow
-        .map(|color| vec![shadow(color.opacity(fx.presence()), 0.5, 3.)]);
+        .map(|color| vec![level_shadow(color.opacity(fx.presence()), &TILE_GLOW)]);
     let extra = extra.map(|extra| {
         div()
             .absolute()

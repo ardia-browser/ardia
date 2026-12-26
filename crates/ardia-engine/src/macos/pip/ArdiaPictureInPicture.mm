@@ -158,6 +158,20 @@ void InstallDragMonitor() {
                                                   }];
 }
 
+constexpr NSTimeInterval kPagePressLasts = 5;
+
+NSTimeInterval gDocumentPressedAt = -INFINITY;
+
+void InstallDocumentPressMonitor() {
+  static id monitor;
+  if (monitor) return;
+  monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown | NSEventMaskKeyDown
+                                                  handler:^NSEvent *(NSEvent *event) {
+                                                    NoteDocumentPress(event);
+                                                    return event;
+                                                  }];
+}
+
 id gOtherAppPinchMonitor;
 
 void FollowPinchesFromOtherApps() {
@@ -217,6 +231,7 @@ bool Attach(ACPiPSource *view, NSString *host, ACPiPStamp *stamp) {
     if (fresh) controller = [[ArdiaPiPController alloc] initWithWindow:window];
     controller.view = view;
     controller.host = host;
+    [view attachCaptionOverlay:controller.overlay];
     [controller roundCorners];
     JoinFullScreenSpaces(window);
     PreventActivation(window);
@@ -383,7 +398,7 @@ BOOL SessionLive(ACPiPSource *view, NSUInteger session) {
 
 void LookForVideoWindow(__weak ACPiPSource *weakView, NSUInteger session, NSString *host, ACPiPStamp *stamp, int tries) {
   ACPiPSource *strongView = weakView;
-  if (!SessionLive(strongView, session) || Attach(strongView, host, stamp) || tries >= 19) return;
+  if (!SessionLive(strongView, session) || strongView.showsDocument || Attach(strongView, host, stamp) || tries >= 19) return;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
     LookForVideoWindow(weakView, session, host, stamp, tries + 1);
   });
@@ -401,6 +416,7 @@ void LookForDocumentWindow(__weak ACPiPSource *weakView, NSUInteger session, ACP
     PreventActivation(found);
     [strongView keepBrowserKeyOnEntry:found];
     InstallZoomMonitor();
+    InstallDocumentPressMonitor();
     [strongView emit:@"pictureInPicture" payload:[stamp onto:@{@"kind" : @"document", @"active" : @YES, @"fullScreenSpaces" : @(JoinsFullScreenSpaces(found)), @"leftApp" : @(strongView.leftAppInPictureInPicture), @"leftTab" : @(!strongView.seenByUser)}]];
   }
   if (!strongView || found || tries >= 19) return;
@@ -409,6 +425,16 @@ void LookForDocumentWindow(__weak ACPiPSource *weakView, NSUInteger session, ACP
   });
 }
 
+}
+
+void NoteDocumentPress(NSEvent *event) {
+  const BOOL shortcut = event.type == NSEventTypeKeyDown && (event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl));
+  const BOOL inside = event.window && IsChromeDocumentPictureInPicture(event.window) && IsChromeFloatingWindow(event.window);
+  gDocumentPressedAt = inside && !shortcut ? NSProcessInfo.processInfo.systemUptime : -INFINITY;
+}
+
+BOOL DocumentJustPressed() {
+  return NSThread.isMainThread && NSProcessInfo.processInfo.systemUptime - gDocumentPressedAt <= kPagePressLasts;
 }
 
 void VideoEntered(ACPiPSource *view, NSString *host, ACPiPStamp *stamp) {

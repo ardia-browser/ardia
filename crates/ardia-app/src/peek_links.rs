@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 
 use crate::coordinator::AppCoordinator;
 
+pub(crate) mod open_pages;
+
 pub const GESTURE_LIFETIME: Duration = Duration::from_secs(10);
 pub const MAX_PEEK_URL: usize = 8192;
 pub const ENGINE_LINK_TOPIC: &str = "tab.openWindow";
@@ -79,7 +81,7 @@ pub fn engine_link_open(data: &Value) -> Option<(EngineLinkOpen, String)> {
     let url = data
         .get("url")
         .and_then(Value::as_str)
-        .filter(|url| url.len() <= MAX_PEEK_URL && http(url))?;
+        .filter(|url| url.len() <= MAX_PEEK_URL && web_url(url))?;
     let open = match data.get("disposition").and_then(Value::as_str)? {
         "peek" => EngineLinkOpen::Link(LinkAction::Peek),
         "split" => EngineLinkOpen::Link(LinkAction::Split),
@@ -177,7 +179,7 @@ pub fn refusal(mouse: &MouseUp, flag: u8, now: Instant) -> Option<&'static str> 
     None
 }
 
-fn http(url: &str) -> bool {
+pub(crate) fn web_url(url: &str) -> bool {
     let lower = url.get(..8).unwrap_or(url).to_ascii_lowercase();
     lower.starts_with("http://") || lower.starts_with("https://")
 }
@@ -223,7 +225,7 @@ pub fn decide(
     if other_site && !main {
         return Err("only the page itself peeks links to other sites");
     }
-    if !http(url) {
+    if !web_url(url) {
         return Err("not http(s)");
     }
     if !other_site
@@ -237,93 +239,12 @@ pub fn decide(
 
 static WATCHING_MOUSE: std::sync::Once = std::sync::Once::new();
 
+pub fn watch_mouse() {
+    WATCHING_MOUSE.call_once(crate::platform::peek_links::install);
+}
+
 pub fn watching_mouse() -> bool {
     WATCHING_MOUSE.is_completed()
-}
-
-#[cfg(target_os = "macos")]
-pub fn watch_mouse() {
-    use block2::RcBlock;
-    use objc2::rc::Retained;
-    use objc2::runtime::AnyObject;
-    use objc2::{class, msg_send};
-    use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType};
-
-    WATCHING_MOUSE.call_once(|| {
-        let handler = RcBlock::new(|event: std::ptr::NonNull<NSEvent>| -> *mut NSEvent {
-            let shown = unsafe { event.as_ref() };
-            match shown.r#type() {
-                NSEventType::LeftMouseDown => {
-                    note_mouse_down();
-                    if shown.modifierFlags().contains(NSEventModifierFlags::Control) {
-                        let at = shown.locationInWindow();
-                        crate::content_blocker::menu_pick::note_right_press(
-                            shown.windowNumber(),
-                            [at.x, at.y],
-                            Instant::now(),
-                        );
-                    }
-                    if ardia_ui::press_telemetry::awaits_page_press()
-                        && let Some(tab) = crate::scroll_zoom::page_tab_under(shown)
-                    {
-                        ardia_ui::press_telemetry::note_page_press(tab.as_str());
-                    }
-                }
-                NSEventType::LeftMouseUp => {
-                    let flags = shown.modifierFlags();
-                    let mut keys = 0u8;
-                    if flags.contains(NSEventModifierFlags::Shift) {
-                        keys |= KEY_SHIFT;
-                    }
-                    if flags.contains(NSEventModifierFlags::Option) {
-                        keys |= KEY_OPTION;
-                    }
-                    if flags.contains(NSEventModifierFlags::Command) {
-                        keys |= KEY_COMMAND;
-                    }
-                    if flags.contains(NSEventModifierFlags::Control) {
-                        keys |= KEY_CONTROL;
-                    }
-                    note_mouse_up(keys, Instant::now());
-                }
-                NSEventType::RightMouseDown => {
-                    let now = Instant::now();
-                    crate::link_clicks::note_input(now);
-                    let at = shown.locationInWindow();
-                    crate::content_blocker::menu_pick::note_right_press(
-                        shown.windowNumber(),
-                        [at.x, at.y],
-                        now,
-                    );
-                }
-                _ => crate::link_clicks::note_input(Instant::now()),
-            }
-            event.as_ptr()
-        });
-        let mask: u64 = (1 << NSEventType::LeftMouseDown.0)
-            | (1 << NSEventType::LeftMouseUp.0)
-            | (1 << NSEventType::RightMouseDown.0)
-            | (1 << NSEventType::OtherMouseDown.0)
-            | (1 << NSEventType::OtherMouseUp.0)
-            | (1 << NSEventType::KeyDown.0);
-        let monitor: Option<Retained<AnyObject>> = unsafe {
-            msg_send![class!(NSEvent), addLocalMonitorForEventsMatchingMask: mask, handler: &*handler]
-        };
-        std::mem::forget(monitor);
-        std::mem::forget(handler);
-    });
-}
-
-#[cfg(windows)]
-pub fn watch_mouse() {
-    WATCHING_MOUSE.call_once(|| {
-        crate::mouse_watch::install();
-    });
-}
-
-#[cfg(not(any(target_os = "macos", windows)))]
-pub fn watch_mouse() {
-    WATCHING_MOUSE.call_once(|| {});
 }
 
 impl AppCoordinator {
@@ -336,19 +257,7 @@ impl AppCoordinator {
         match message.kind.as_str() {
             "hello" | "peekHello" => {
                 watch_mouse();
-                let state = self.store.snapshot();
-                if let (Some(tab), Some(engine)) = (self.state_tab(engine_tab), self.engine()) {
-                    let config = peek_config(&state, &tab);
-                    let sent = if message.main_frame {
-                        engine.call_page(engine_tab, "peekConfig", &config)
-                    } else {
-                        engine.call_frame(engine_tab, &message.frame_id, "peekConfig", &config)
-                    };
-                    match sent {
-                        Ok(()) => log::debug!("peek config sent to frame {:?}", message.frame_id),
-                        Err(problem) => log::debug!("peek config didn't reach the page: {problem}"),
-                    }
-                }
+                self.answer_page_link_keys(engine_tab, message);
                 message.kind == "peekHello"
             }
             "peek" => {
@@ -405,6 +314,31 @@ impl AppCoordinator {
         }
     }
 
+    pub(crate) fn apply_pages_peeking_other_sites(
+        &self,
+        state: &BrowserState,
+        engine: &Arc<dyn BrowserEngine>,
+    ) {
+        let mut pages: Vec<EngineTabId> = state
+            .tabs
+            .keys()
+            .filter(|tab| peeks_other_sites(state, tab))
+            .filter_map(|tab| self.engine_tab(tab))
+            .collect();
+        pages.sort_unstable_by_key(|page| page.get());
+        if self.bridge.lock().pages_peeking_other_sites == pages {
+            return;
+        }
+        match engine.set_pages_peeking_other_sites(&pages) {
+            Ok(()) | Err(EngineError::Unsupported(_)) => {
+                self.bridge.lock().pages_peeking_other_sites = pages;
+            }
+            Err(problem) => {
+                log::debug!("the engine didn't take the pages that peek other sites: {problem}");
+            }
+        }
+    }
+
     pub(crate) fn engine_link_opened(&self, payload: &Value) {
         let Some(engine_tab) = payload
             .get("tab")
@@ -413,7 +347,11 @@ impl AppCoordinator {
         else {
             return;
         };
-        let Some((open, url)) = payload.get("data").and_then(engine_link_open) else {
+        let data = payload.get("data");
+        let click = data
+            .and_then(|data| data.get("pixelPoint"))
+            .and_then(|point| click_px(point, true));
+        let Some((open, url)) = data.and_then(engine_link_open) else {
             log::debug!("{engine_tab} asked for a window this app doesn't open from a link");
             return;
         };
@@ -424,7 +362,7 @@ impl AppCoordinator {
             EngineLinkOpen::Link(LinkAction::Split) if !self.in_front(&tab) => {
                 log::debug!("{tab} isn't in front any more, so its split link is dropped");
             }
-            EngineLinkOpen::Link(action) => self.open_link(tab, action, url, None),
+            EngineLinkOpen::Link(action) => self.open_link(tab, action, url, click),
             EngineLinkOpen::Window => self.open_link_window(&tab, url),
             EngineLinkOpen::Background => self.open_link_background(&tab, url),
         }
@@ -495,7 +433,13 @@ impl AppCoordinator {
         }
     }
 
-    fn open_link(&self, tab: TabId, action: LinkAction, url: String, click_px: Option<[f32; 2]>) {
+    pub(crate) fn open_link(
+        &self,
+        tab: TabId,
+        action: LinkAction,
+        url: String,
+        click_px: Option<[f32; 2]>,
+    ) {
         let state = self.store.snapshot();
         let Some(listed) = state.tab(tab.as_str()) else {
             return;
@@ -508,11 +452,12 @@ impl AppCoordinator {
         match action {
             LinkAction::Split => {
                 if let Err(problem) = self.dispatch_action(Action::OpenSplitPane {
-                    window,
+                    window: window.clone(),
                     side: SplitSide::Right,
-                    url: Some(url),
+                    url: Some(url.clone()),
                 }) {
-                    log::debug!("a split link didn't open: {problem}");
+                    log::debug!("a split link opens in its own tab: {problem}");
+                    ardia_ui::UiHost::send(self, ardia_ui::HostCommand::Navigate(window, tab, url));
                 }
             }
             LinkAction::Peek if little || in_peek => {
@@ -564,9 +509,9 @@ mod tests {
         assert_eq!(seen.keys, 0);
         assert!(!seen.pressed_since);
         let untouched = crate::control_scope::ControlScope::fresh();
-        assert!(mine.run(|| crate::link_clicks::may_hold_activation(at)));
+        assert!(mine.run(|| crate::link_clicks::since_input(at).is_some()));
         assert!(
-            !untouched.run(|| crate::link_clicks::may_hold_activation(at)),
+            !untouched.run(|| crate::link_clicks::since_input(at).is_some()),
             "input noted in one scope isn't seen in another"
         );
     }
@@ -708,17 +653,22 @@ mod tests {
         }
 
         fn engine_asks_from(&self, source: &TabId, disposition: &str, url: &str) {
+            self.engine_sends(source, json!({ "url": url, "disposition": disposition, "userGesture": true, "site": false, "point": { "x": 4.0, "y": 5.0 } }));
+        }
+
+        fn engine_sends(&self, source: &TabId, data: Value) {
             let engine_tab = self.app.engine_tab(source).expect("the source tab is live");
-            self.engine
-                .emit(ardia_engine::EngineEvent::Service(ardia_engine::ServiceEvent {
+            self.engine.emit(ardia_engine::EngineEvent::Service(
+                ardia_engine::ServiceEvent {
                     topic: ENGINE_LINK_TOPIC.into(),
                     profile: None,
                     off_the_record: false,
                     payload: json!({
                         "tab": engine_tab.get(),
-                        "data": { "url": url, "disposition": disposition, "userGesture": true, "site": false, "point": { "x": 4.0, "y": 5.0 } }
+                        "data": data
                     }),
-                }));
+                },
+            ));
             self.pump();
         }
     }
@@ -742,6 +692,29 @@ mod tests {
             Some("https://source.example/"),
             "the page itself stays where it was"
         );
+    }
+
+    #[test]
+    fn a_peek_the_desktop_engine_opens_starts_from_the_click_in_window_pixels() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let live = Live::new("engine-peek-click");
+        for (sent, kept) in [
+            (Some(json!({ "x": 240.0, "y": 96.5 })), Some([240.0, 96.5])),
+            (Some(json!({ "x": -4.0, "y": 96.5 })), None),
+            (None, None),
+        ] {
+            let mut data = json!({ "url": "https://example.com/peeked", "disposition": "peek", "userGesture": true, "point": { "x": 160.0, "y": 64.0 } });
+            if let Some(sent) = sent {
+                data["pixelPoint"] = sent;
+            }
+            live.engine_sends(&live.tab, data);
+            let state = live.app.store().snapshot();
+            let peek = state
+                .window(live.window.as_str())
+                .and_then(|w| w.chrome.peek.clone())
+                .expect("a peek");
+            assert_eq!(peek.click_px, kept);
+        }
     }
 
     #[test]
@@ -908,6 +881,29 @@ mod tests {
     }
 
     #[test]
+    fn a_split_click_that_finds_no_room_opens_the_link_in_its_own_tab() {
+        let live = Live::new("engine-full-split");
+        for pane in 1..ardia_state::splits::MAX_SPLIT_PANES {
+            live.open(Action::OpenSplitPane {
+                window: live.window.clone(),
+                side: SplitSide::Right,
+                url: Some(format!("https://example.com/pane-{pane}")),
+            });
+        }
+        let link = "https://example.com/one-too-many";
+        live.app
+            .open_link(live.tab.clone(), LinkAction::Split, link.into(), None);
+        live.pump();
+        let state = live.app.store().snapshot();
+        let split = state.split_of(live.tab.as_str()).expect("the full split");
+        assert_eq!(split.tab_ids().len(), ardia_state::splits::MAX_SPLIT_PANES);
+        assert_eq!(
+            state.tab(live.tab.as_str()).map(|tab| tab.url.as_str()),
+            Some(link)
+        );
+    }
+
+    #[test]
     fn a_split_click_inside_an_open_peek_splits_beside_the_page_under_it() {
         let live = Live::new("engine-peek-split");
         live.engine_asks("peek", "https://example.com/peeked");
@@ -1033,6 +1029,45 @@ mod tests {
             live.app.bridge.lock().link_keys_applied,
             Some(("alt", "altShift"))
         );
+    }
+
+    #[test]
+    fn the_engine_learns_which_pages_peek_other_sites_as_tabs_are_pinned_and_the_setting_changes() {
+        use ardia_engine::mock::MockCall;
+
+        let live = Live::new("engine-other-sites");
+        let page = live.app.engine_tab(&live.tab).expect("the tab is live");
+        let sent = || -> Vec<Vec<EngineTabId>> {
+            live.engine
+                .calls()
+                .into_iter()
+                .filter_map(|call| match call {
+                    MockCall::PagesPeekingOtherSites(pages) => Some(pages),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert!(sent().is_empty(), "an unpinned tab's links open as usual");
+        let set_pin = |pin| {
+            live.open(Action::SetPin {
+                tab: live.tab.clone(),
+                pin,
+            });
+        };
+        let set_peek = |on: bool| {
+            live.open(Action::UpdateSettings {
+                patch: ardia_state::settings::SettingsPatch::new().set("peekLinksToOtherSites", on),
+                from_sync: false,
+            });
+        };
+        set_pin(Some(ardia_state::model::TabPin::Row));
+        assert_eq!(sent(), vec![vec![page]]);
+        live.pump();
+        set_peek(false);
+        assert_eq!(sent(), vec![vec![page], vec![]]);
+        set_peek(true);
+        set_pin(None);
+        assert_eq!(sent(), vec![vec![page], vec![], vec![page], vec![]]);
     }
 
     #[test]

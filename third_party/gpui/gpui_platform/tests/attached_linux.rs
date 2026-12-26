@@ -377,6 +377,134 @@ mod linux_host {
         host.pump_for(Duration::from_millis(20));
     }
 
+    struct ClosesOnKey {
+        focus: FocusHandle,
+        closes: bool,
+        presses: Rc<Cell<usize>>,
+    }
+
+    impl Render for ClosesOnKey {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .track_focus(&self.focus)
+                .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, _| {
+                    if event.keystroke.key == "s" {
+                        return;
+                    }
+                    view.presses.set(view.presses.get() + 1);
+                    if view.closes {
+                        window.remove_window();
+                    }
+                }))
+        }
+    }
+
+    fn a_held_key_closes_only_the_window_it_was_pressed_in() {
+        const A: u8 = 38;
+        const S: u8 = 39;
+        const SHIFT: u8 = 50;
+        const SLASH: u8 = 61;
+        let host = Rc::new(PollLoop::default());
+        let application =
+            gpui_platform::attached_linux_application(host.clone()).expect("an attached X11 app");
+        let handle = application.run_embedded(|_| {});
+        let (engine, _) = x11rb::connect(None).expect("a second X connection, for the keys");
+        let open = |closes: bool| {
+            let presses = Rc::new(Cell::new(0));
+            let seen = presses.clone();
+            let xid = handle.update(|cx| {
+                let window = cx
+                    .open_window(WindowOptions::default(), |window, cx| {
+                        let focus = cx.focus_handle();
+                        window.focus(&focus, cx);
+                        cx.new(|_| ClosesOnKey {
+                            focus,
+                            closes,
+                            presses,
+                        })
+                    })
+                    .expect("an attached app opens windows");
+                window
+                    .update(cx, |_, window, _| {
+                        let raw = raw_window_handle::HasWindowHandle::window_handle(window)
+                            .expect("an X11 window")
+                            .as_raw();
+                        match raw {
+                            RawWindowHandle::Xcb(handle) => handle.window.get(),
+                            RawWindowHandle::Xlib(handle) => handle.window as u32,
+                            _ => panic!("an X11 window has an X window ID"),
+                        }
+                    })
+                    .expect("the window is open")
+            });
+            host.pump_until(|| is_viewable(&engine, xid), "a window to map");
+            (xid, seen)
+        };
+        let hold = |down: bool| {
+            let kind = if down {
+                xproto::KEY_PRESS_EVENT
+            } else {
+                xproto::KEY_RELEASE_EVENT
+            };
+            fake_pointer(&engine, kind, A, None);
+        };
+        let [first, second, stays, third, fourth] = [true, true, false, true, true].map(open);
+
+        let page_key_is_dropped = |name: &str| {
+            handle.update(|cx| {
+                let window = cx.windows()[0].window_id();
+                let names = [name.to_owned()];
+                let held = gpui::key_held_since_a_window_closed(&names);
+                cx.page_key_outlived_its_window(window, &names, false, held)
+            })
+        };
+
+        focus_window(&host, &engine, first.0);
+        fake_pointer(&engine, xproto::KEY_PRESS_EVENT, S, None);
+        hold(true);
+        host.pump_until(|| first.1.get() == 1, "the press to close its window");
+        focus_window(&host, &engine, second.0);
+        host.pump_for(Duration::from_millis(1200));
+        assert_eq!(second.1.get(), 0, "the held key closed the window behind");
+        assert!(page_key_is_dropped("a"), "a page gets the held key, too");
+        hold(false);
+        host.pump_for(Duration::from_millis(100));
+        assert!(
+            !page_key_is_dropped("a"),
+            "a key let go runs again while another one stays down"
+        );
+        fake_pointer(&engine, xproto::KEY_RELEASE_EVENT, S, None);
+        hold(true);
+        host.pump_until(|| second.1.get() == 1, "a new press to close the window");
+        hold(false);
+
+        focus_window(&host, &engine, stays.0);
+        hold(true);
+        host.pump_until(|| stays.1.get() > 5, "a key to repeat in an open window");
+        hold(false);
+
+        focus_window(&host, &engine, third.0);
+        fake_pointer(&engine, xproto::KEY_PRESS_EVENT, SHIFT, None);
+        fake_pointer(&engine, xproto::KEY_PRESS_EVENT, SLASH, None);
+        host.pump_until(|| third.1.get() == 1, "the slash key to close its window");
+        focus_window(&host, &engine, fourth.0);
+        fake_pointer(&engine, xproto::KEY_RELEASE_EVENT, SHIFT, None);
+        host.pump_for(Duration::from_millis(1200));
+        assert_eq!(fourth.1.get(), 0, "without Shift it is still the same key");
+        fake_pointer(&engine, xproto::KEY_RELEASE_EVENT, SLASH, None);
+
+        handle.update(|cx| {
+            for window in cx.windows() {
+                window
+                    .update(cx, |_, window, _| window.remove_window())
+                    .expect("the window is open");
+            }
+        });
+        drop(handle);
+        host.pump_for(Duration::from_millis(20));
+    }
+
     pub fn run() {
         let required = std::env::var_os("GPUI_ATTACHED_REQUIRE_DISPLAY").is_some();
         let display = std::env::var_os("DISPLAY").filter(|display| !display.is_empty());
@@ -393,6 +521,7 @@ mod linux_host {
         an_unreachable_x_server_is_refused();
         an_attached_application_runs_embedded();
         a_page_slot_follows_layout_and_takes_focus();
+        a_held_key_closes_only_the_window_it_was_pressed_in();
 
         let host = Rc::new(PollLoop::default());
         let platform: Rc<dyn Platform> =

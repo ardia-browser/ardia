@@ -198,6 +198,7 @@ pub struct X11ClientState {
 
     pub(crate) clicks: ClickCount,
     pub(crate) fast_unseen_presses: crate::fast::x11_unseen_presses::UnseenPresses,
+    pub(crate) fast_key_repeats: crate::fast::x11_key_repeats::KeyRepeats,
     pub(crate) pinch_scale: f32,
 
     pub(crate) gpu_context: GpuContext,
@@ -330,6 +331,11 @@ impl X11ClientStatePtr {
             state.cursor_hidden_window = None;
         }
         state.cursor_styles.remove(&x_window);
+        let state = &mut *state;
+        state
+            .fast_key_repeats
+            .window_closed(&state.xcb_connection, |key| key_names(&state.xkb, key))
+            .log_err();
     }
 
     pub fn update_ime_position(&self, bounds: Bounds<Pixels>) {
@@ -490,7 +496,12 @@ impl X11Connection {
             .context("Failed to get XCB atoms")?;
 
         let root = xcb_connection.setup().roots[0].root;
-        crate::fast::x11_unseen_presses::select(&xcb_connection, root).log_err();
+        crate::fast::x11_unseen_presses::select(
+            &xcb_connection,
+            root,
+            xinput::XIEventMask::default(),
+        )
+        .log_err();
         check_reply(
             || "X11 ChangeWindowAttributes watching the root window's client list failed.",
             xcb_connection.change_window_attributes(
@@ -599,6 +610,7 @@ impl X11Connection {
                 common,
                 clicks: ClickCount::new(Instant::now()),
                 fast_unseen_presses: Default::default(),
+                fast_key_repeats: Default::default(),
                 pinch_scale: 1.0,
                 gpu_context: Rc::new(RefCell::new(None)),
                 compositor_gpu,
@@ -770,6 +782,7 @@ impl X11Client {
             let mut events = Vec::new();
             let mut windows_to_refresh = HashSet::new();
 
+            self.0.borrow_mut().fast_key_repeats.forget_dispatched();
             let mut last_key_release = None;
 
             // event handlers for new keyboard / remapping refresh the state without using event
@@ -779,6 +792,7 @@ impl X11Client {
             loop {
                 match xcb_connection.poll_for_event() {
                     Ok(Some(event)) => {
+                        self.0.borrow_mut().fast_key_repeats.observe(&event);
                         match event {
                             Event::ButtonPress(press)
                                 if press.response_type == xproto::BUTTON_PRESS_EVENT =>
@@ -1586,12 +1600,16 @@ impl X11Client {
                     }
                     keystroke
                 };
+                let is_repeat = state.fast_key_repeats.is_repeat(&event);
+                let names = key_names(&state.xkb, event.detail);
                 drop(state);
-                window.handle_input(PlatformInput::KeyDown(gpui::KeyDownEvent {
-                    keystroke,
-                    is_held: false,
-                    prefer_character_input: false,
-                }));
+                gpui::dispatch_native_key(is_repeat, names, || {
+                    window.handle_input(PlatformInput::KeyDown(gpui::KeyDownEvent {
+                        keystroke,
+                        is_held: false,
+                        prefer_character_input: false,
+                    }))
+                });
             }
             Event::KeyRelease(event) => {
                 let window = self.get_window(event.event)?;
@@ -1698,6 +1716,14 @@ impl X11Client {
                         log::error!("Unknown x11 button: {}", event.detail);
                     }
                 }
+            }
+            Event::XinputRawKeyRelease(event) => {
+                let mut state = self.0.borrow_mut();
+                let state = &mut *state;
+                state
+                    .fast_key_repeats
+                    .raw_released(&event, &state.xcb_connection)
+                    .log_err();
             }
             Event::XinputRawButtonPress(event) => {
                 self.0
@@ -3451,6 +3477,18 @@ fn get_dpi_factor((width_px, height_px): (u32, u32), (width_mm, height_mm): (u64
 #[inline]
 fn valid_scale_factor(scale_factor: f32) -> bool {
     scale_factor.is_sign_positive() && scale_factor.is_normal()
+}
+
+fn key_names(xkb: &xkbc::State, key: xproto::Keycode) -> Vec<String> {
+    if xkb.key_get_one_sym(key.into()).is_modifier_key() {
+        return Vec::new();
+    }
+    [xproto::KeyButMask::default(), xproto::KeyButMask::SHIFT]
+        .map(|held| {
+            let state = xkb_state_for_key_event(xkb, held);
+            keystroke_from_xkb(&state, modifiers_from_state(held), key.into()).key
+        })
+        .into()
 }
 
 #[inline]

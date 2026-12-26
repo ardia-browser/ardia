@@ -342,6 +342,7 @@ impl Tab {
         !live.peek
             && !other.live.peek
             && url.is_empty() == other.url.is_empty()
+            && self.awaits_page_address() == other.awaits_page_address()
             && *id == other.id
             && *window_id == other.window_id
             && *profile_id == other.profile_id
@@ -649,6 +650,7 @@ mod tests {
         assert!(!blank(true, "https://script.google.com/").awaits_page_address());
         assert!(!blank(true, "https://script.google.com/").shows_new_tab());
         assert!(blank(true, "ardia://newtab").shows_new_tab());
+        assert!(!blank(false, "").differs_only_in_page_details(&blank(true, "")));
     }
 
     #[test]
@@ -898,6 +900,7 @@ mod tests {
         assert!(changed(|t| t.live.unread_count = 3));
         assert!(changed(|t| t.live.audible = true));
         assert!(changed(|t| t.live.loading = true));
+        assert!(changed(|t| t.live.opened_by_page = true));
         assert!(changed(|t| t.url = "https://mail.example/inbox".into()));
         assert!(
             !changed(|t| t.pin = Some(TabPin::Row)),

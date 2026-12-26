@@ -35,11 +35,11 @@ for helper in "$fwv"/Helpers/*.app; do
   case "$(basename "$helper")" in
     *"Renderer).app") sign_as "$identity" --options restrict,kill,runtime --entitlements "$entitlements_dir/renderer.entitlements" "$helper" & ;;
     *"GPU).app") sign_as "$identity" --options restrict,kill,runtime --entitlements "$entitlements_dir/gpu.entitlements" "$helper" & ;;
-    *) sign_as "$identity" --options restrict,library,kill,runtime "$helper" & ;;
+    *) sign_as "$identity" --options restrict,library,kill,runtime --entitlements "$entitlements_dir/helper.entitlements" "$helper" & ;;
   esac
   sign_pids+=("$!")
 done
-sign_as "$identity" --options restrict,library,kill,runtime "$fwv/Helpers/chrome_crashpad_handler" &
+sign_as "$identity" --options restrict,library,kill,runtime --entitlements "$entitlements_dir/helper.entitlements" "$fwv/Helpers/chrome_crashpad_handler" &
 sign_pids+=("$!")
 sign_as "$identity" --options restrict,library,kill,runtime "$fwv/Helpers/app_mode_loader" &
 sign_pids+=("$!")

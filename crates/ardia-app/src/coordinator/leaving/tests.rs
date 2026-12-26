@@ -409,6 +409,25 @@ fn pages_that_close_together_lose_nothing_unless_all_of_them_leave() {
 }
 
 #[test]
+fn a_page_that_agreed_is_closed_for_the_document_it_was_asked_about() {
+    let closing = Closing::new(None);
+    let engine = &closing.world.engine;
+    let asked_about = engine.tab_info(closing.page).unwrap();
+    closing.take(Step::Leave);
+    assert!(!closing.open());
+    let document = asked_about.committed_document_count;
+    assert_eq!(engine.agreed_closes(), [(closing.page, document)]);
+}
+
+#[test]
+fn a_page_nobody_asked_is_never_closed_as_agreed() {
+    let closing = Closing::new(None);
+    closing.take(Step::TimePasses);
+    assert!(!closing.open(), "it never answered");
+    assert!(closing.world.engine.agreed_closes().is_empty());
+}
+
+#[test]
 fn a_silent_page_that_was_kept_closes_later_unless_its_question_shows() {
     for shows in [
         None,

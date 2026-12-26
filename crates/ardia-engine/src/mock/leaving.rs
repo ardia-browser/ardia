@@ -30,6 +30,10 @@ impl MockState {
 }
 
 impl MockBrowserEngine {
+    pub fn agreed_closes(&self) -> Vec<(EngineTabId, i32)> {
+        self.state.lock().agreed_closes.clone()
+    }
+
     pub fn leave_prompts(&self) -> Vec<EngineTabId> {
         self.state.lock().leave_prompts.keys().copied().collect()
     }

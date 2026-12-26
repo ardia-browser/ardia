@@ -13,7 +13,7 @@ use crate::close_warnings::{Warning, without_warnings};
 use crate::control_ops::kit::refused;
 use crate::control_ops::table::Done;
 use crate::control_ops::targets::{Serving, timer};
-use crate::coordinator::leaving::{Answer, ask_page, end_silent_pages};
+use crate::coordinator::leaving::{Answer, ask_page, document_of, end_silent_pages};
 use crate::coordinator::{AppCoordinator, LeaveState};
 use crate::ipc::ControlError;
 
@@ -47,8 +47,8 @@ impl Leaving {
     }
 }
 
-fn document_of(engine: &Arc<dyn BrowserEngine>, page: EngineTabId) -> Option<i32> {
-    Some(engine.tab_info(page).ok()?.committed_document_count)
+fn holds_page(pages: &[(TabId, EngineTabId)], asked: &Asked) -> bool {
+    pages.iter().any(|(_, page)| *page == asked.page)
 }
 
 fn holds(asked: &[Asked], page: EngineTabId) -> bool {
@@ -195,9 +195,13 @@ fn close_agreed_pages(
             Some((tab.clone(), *page))
         });
         let pages: Vec<_> = pages.collect();
-        for (tab, page) in &pages {
+        for (tab, _) in &pages {
             bridge.runtime_mut(tab).closing = true;
-            bridge.leave_states.insert(*page, LeaveState::Confirmed);
+        }
+        for Asked { page, document } in left.iter().filter(|asked| holds_page(&pages, asked)) {
+            let document = *document;
+            let agreed = LeaveState::Agreed { document };
+            bridge.leave_states.insert(*page, agreed);
         }
         pages
     };

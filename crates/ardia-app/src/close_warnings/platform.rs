@@ -504,8 +504,15 @@ mod tests {
             assert_eq!(asked.title, "A download is still in progress");
             assert!(rig.is_open());
             rig.app.answer_confirm(asked.id, yes);
+            let document = rig
+                .engine
+                .tab_info(page)
+                .expect("the page")
+                .committed_document_count;
             let answer = rig.answer(reply);
             assert!(rig.engine.leave_prompts().is_empty(), "it asks once");
+            let agreed = rig.engine.agreed_closes();
+            assert_eq!(agreed, vec![(page, document); usize::from(yes)]);
             assert_eq!(rig.is_open(), !yes);
             if yes {
                 assert_eq!(answer, Ok(json!({ "ok": true })));

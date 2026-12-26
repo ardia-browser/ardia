@@ -5,13 +5,16 @@ use std::time::{Duration, Instant};
 use ardia_engine::{BrowserEngine, EngineTabId, ViewToken};
 use ardia_state::{TabId, WindowId};
 
-use crate::coordinator::AppCoordinator;
+use crate::coordinator::{AppCoordinator, LeaveState};
 
 pub(crate) const LEAVING_GIVE_UP: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LeavingPage {
-    Chromium { page: EngineTabId, confirmed: bool },
+    Chromium {
+        page: EngineTabId,
+        leave: Option<LeaveState>,
+    },
     Webkit(u64),
 }
 
@@ -95,13 +98,13 @@ impl AppCoordinator {
         tab: &TabId,
         view: Option<ViewToken>,
         page: EngineTabId,
-        confirmed: bool,
+        leave: Option<LeaveState>,
         engine: &Arc<dyn BrowserEngine>,
     ) {
         if let Some(view) = view.filter(|view| self.waits_to_leave(tab, *view)) {
-            self.keep_until_off_screen(tab, view, LeavingPage::Chromium { page, confirmed });
+            self.keep_until_off_screen(tab, view, LeavingPage::Chromium { page, leave });
         } else {
-            self.close_left_page(tab, page, confirmed, engine);
+            self.close_left_page(tab, page, leave, engine);
         }
     }
 
@@ -152,9 +155,9 @@ impl AppCoordinator {
     fn close_leaving_page(&self, left: Leaving) {
         match left.page {
             LeavingPage::Webkit(page) => crate::webkit::page::close_left(page),
-            LeavingPage::Chromium { page, confirmed } => {
+            LeavingPage::Chromium { page, leave } => {
                 if let Some(engine) = self.engine() {
-                    self.close_left_page(&left.tab, page, confirmed, &engine);
+                    self.close_left_page(&left.tab, page, leave, &engine);
                 }
             }
         }
@@ -164,13 +167,13 @@ impl AppCoordinator {
         &self,
         tab: &TabId,
         page: EngineTabId,
-        confirmed: bool,
+        leave: Option<LeaveState>,
         engine: &Arc<dyn BrowserEngine>,
     ) {
-        let closed = if confirmed {
-            engine.close_now(page)
-        } else {
-            engine.close(page)
+        let closed = match leave {
+            Some(LeaveState::Agreed { document }) => engine.close_agreed(page, document),
+            Some(_) => engine.close_now(page),
+            None => engine.close(page),
         };
         if let Err(problem) = closed
             && !problem.is_gone()

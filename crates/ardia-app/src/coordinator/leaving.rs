@@ -40,6 +40,10 @@ fn answer(reply: ardia_engine::EngineResult<bool>) -> Answer {
     }
 }
 
+pub(crate) fn document_of(engine: &Arc<dyn BrowserEngine>, page: EngineTabId) -> Option<i32> {
+    Some(engine.tab_info(page).ok()?.committed_document_count)
+}
+
 pub(crate) async fn ask_page(
     me: &Weak<AppCoordinator>,
     engine: &Arc<dyn BrowserEngine>,
@@ -93,7 +97,7 @@ pub(crate) async fn end_silent_pages(
         };
         if let Some((page, leaves)) = answered {
             if leaves {
-                app.page_leaves(page.page);
+                app.page_leaves(page.page, None);
                 leaving.push((page.tab, page.page));
             } else {
                 app.page_stays(&page.tab, page.page);
@@ -156,7 +160,8 @@ impl AppCoordinator {
                 .iter()
                 .filter_map(|tab| bridge.tabs.by_left(tab))
                 .map(|page| {
-                    let agreed = bridge.leave_states.get(page) == Some(&LeaveState::Confirmed);
+                    let agreed =
+                        (bridge.leave_states.get(page)).is_some_and(|state| state.may_close());
                     (*page, agreed)
                 })
                 .collect();

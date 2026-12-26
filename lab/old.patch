@@ -1,0 +1,60 @@
+diff --git a/crates/ardia-app/src/coordinator/ui_host.rs b/crates/ardia-app/src/coordinator/ui_host.rs
+index 00ac984bbf9..249f88b1ba1 100644
+--- a/crates/ardia-app/src/coordinator/ui_host.rs
++++ b/crates/ardia-app/src/coordinator/ui_host.rs
+@@ -178,12 +178,7 @@ impl UiHost for AppCoordinator {
+     }
+ 
+     fn run_app_command(&self, window: WindowId, command: &str) {
+-        let target = Some(window).filter(|w| {
+-            !matches!(
+-                w.as_str(),
+-                ardia_ui::little_search::WINDOW_ID | ardia_ui::host::SETTINGS_WINDOW_ID
+-            )
+-        });
++        let target = Some(window).filter(|w| w.as_str() != ardia_ui::little_search::WINDOW_ID);
+         if let Err(problem) = self.run_command_at(command, None, target, None) {
+             log::debug!("{command} didn't run: {problem}");
+         }
+diff --git a/crates/ardia-app/src/menu_bridge/commands.rs b/crates/ardia-app/src/menu_bridge/commands.rs
+index 52a7bb00f00..c6ac56f6914 100644
+--- a/crates/ardia-app/src/menu_bridge/commands.rs
++++ b/crates/ardia-app/src/menu_bridge/commands.rs
+@@ -174,10 +174,6 @@ impl AppCoordinator {
+                 self.effect(ShellEffect::OpenUtility(UtilityWindowKind::Onboarding));
+                 ran
+             }
+-            BridgeCommand::App(Command::PluginInspector) => {
+-                self.effect(ShellEffect::OpenUtility(UtilityWindowKind::PluginInspector));
+-                ran
+-            }
+             BridgeCommand::App(Command::NewTab) => {
+                 let window = need_window()?;
+                 let outcome = self
+diff --git a/crates/ardia-app/src/menu_bridge/commands/content.rs b/crates/ardia-app/src/menu_bridge/commands/content.rs
+index 54ad4ab7225..b000b1a25a7 100644
+--- a/crates/ardia-app/src/menu_bridge/commands/content.rs
++++ b/crates/ardia-app/src/menu_bridge/commands/content.rs
+@@ -323,7 +323,7 @@ impl AppCoordinator {
+             }
+             Command::ReleaseNotes => self.open_release_notes(window),
+             Command::ReportProblem => {
+-                if window.is_some() && crate::report::hub().is_some() {
++                if crate::report::hub().is_some() {
+                     return self.for_ui(window, command, arg);
+                 }
+                 self.open_in_tab(REPORT_PROBLEM_URL)?;
+diff --git a/crates/ardia-ui/src/settings/mod.rs b/crates/ardia-ui/src/settings/mod.rs
+index 9be627e9d0b..df9aab5ce2e 100644
+--- a/crates/ardia-ui/src/settings/mod.rs
++++ b/crates/ardia-ui/src/settings/mod.rs
+@@ -2133,9 +2133,6 @@ impl SettingsWindowView {
+                         url: None,
+                         frame: None,
+                     });
+-                } else if crate::window::command_home::id_runs_without_a_window(other) {
+-                    let settings = ardia_state::WindowId::new(crate::host::SETTINGS_WINDOW_ID);
+-                    self.host.run_app_command(settings, other);
+                 }
+             }
+         }

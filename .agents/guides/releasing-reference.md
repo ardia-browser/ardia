@@ -246,10 +246,13 @@ stays up. That's GPL-3.0 §6(d) for the GPL parts (uBlock Origin today), and it'
      (chrome://gpu says Disabled, the adapter is null) while pages, video and the GPU process carry on, with no crash or
      restart. The prebuilt engine archive is packed from a copy taken before pruning, so a checkout that fetches it
      gets every locale, SwiftShader and the first-run resources, and the kill switches work there too,
-   - signs Chrome's framework inside out as Chrome signs its own (`chrome/installer/mac/signing/parts.py`): the
-     helpers under the hardened runtime with library validation, except the renderer and GPU ones (Aperitif's too),
-     which get `allow-jit` (`packages/ardiacore/scripts/signing`) instead; then the framework, then the app again with
-     the entitlements the export gave it,
+   - signs Chrome's framework inside out. All helpers use the hardened runtime. The renderer and GPU helpers
+     (including Aperitif's) get `allow-jit`. Only `Chromium Helper` and `Chromium Helper (Aperitif)` can host
+     the Widevine CDM. They replace same-team library validation with a library load constraint in
+     `packages/ardiacore/scripts/signing/widevine.plist`. Besides system and Ardia libraries, it allows only
+     `libwidevinecdm` signed with Google's Developer ID. The Aperitif utility helper also needs
+     `@executable_path` for `libaperitif.dylib`, so it omits `restrict`. The export signs the framework next,
+     then the app with its entitlements,
    - checks what an in-place update depends on: bundle id `com.ardia.browser`, executable `Ardia`, the
      designated requirement (our team), the keychain groups, Sparkle's feed and key and the usage strings in
      `Info.plist`; that every piece of code is Developer ID with a timestamp and no `get-task-allow`; and that the app

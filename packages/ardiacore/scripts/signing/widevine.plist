@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>$or</key>
+	<dict>
+		<key>team-identifier</key>
+		<string>U5L5T3NGVV</string>
+		<key>$and</key>
+		<dict>
+			<key>team-identifier</key>
+			<string>EQHXZ8M8AV</string>
+			<key>signing-identifier</key>
+			<string>libwidevinecdm</string>
+			<key>validation-category</key>
+			<integer>6</integer>
+		</dict>
+	</dict>
+</dict>
+</plist>

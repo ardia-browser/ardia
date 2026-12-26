@@ -94,6 +94,16 @@ fi
 for helper in "$fwv"/Helpers/*"Renderer).app" "$fwv"/Helpers/*"GPU).app"; do
   [[ "$(entitlements "$helper")" == *cs.allow-jit* ]] || die "$(basename "$helper") lost allow-jit"
 done
+for helper in "$fwv"/Helpers/*.app; do
+  case "${helper##*/}" in
+    "Chromium Helper.app"|"Chromium Helper (Aperitif).app")
+      entitlements "$helper" | plutil -extract 'com\.apple\.security\.cs\.disable-library-validation' raw -o - - | grep -qx true \
+        || die "$(basename "$helper") can't load Widevine"
+      [[ "$(codesign -dvvv "$helper" 2>&1)" == *"Has Library Load Constraints"* ]] \
+        || die "$(basename "$helper") has no library load constraint" ;;
+    *) [[ "$(entitlements "$helper")" != *cs.disable-library-validation* ]] || die "$(basename "$helper") disables library validation" ;;
+  esac
+done
 for helper in "$fwv"/Helpers/*"Alerts).app"; do
   for key in CFBundleName CFBundleDisplayName; do
     [[ "$(plutil -extract "$key" raw "$helper/Contents/Info.plist")" == Ardia ]] || die "$(basename "$helper") has $key $(plutil -extract "$key" raw "$helper/Contents/Info.plist" 2>&1), not Ardia: the notification prompt names it"

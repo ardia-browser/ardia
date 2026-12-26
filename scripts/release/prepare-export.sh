@@ -21,7 +21,6 @@ mkdir -p "$licenses"
 cp "$root"/LICENSE* "$root/NOTICE" "$licenses/"
 
 echo "==> Sign Chrome's framework"
-entitlements_dir="$ardiacore/scripts/signing"
 fw="$app/Contents/Frameworks/Chromium Framework.framework"
 fwv="$(cd "$fw/Versions/Current" && pwd -P)" || die "no Chromium Framework.framework in the export"
 "$ardiacore/scripts/strip-engine.sh" "$app" "$dist/symbols"
@@ -32,11 +31,7 @@ for lib in "$fwv"/Libraries/*.dylib; do
   sign_pids+=("$!")
 done
 for helper in "$fwv"/Helpers/*.app; do
-  case "$(basename "$helper")" in
-    *"Renderer).app") sign_as "$identity" --options restrict,kill,runtime --entitlements "$entitlements_dir/renderer.entitlements" "$helper" & ;;
-    *"GPU).app") sign_as "$identity" --options restrict,kill,runtime --entitlements "$entitlements_dir/gpu.entitlements" "$helper" & ;;
-    *) sign_as "$identity" --options restrict,library,kill,runtime "$helper" & ;;
-  esac
+  sign_chromium_helper "$identity" "$helper" &
   sign_pids+=("$!")
 done
 sign_as "$identity" --options restrict,library,kill,runtime "$fwv/Helpers/chrome_crashpad_handler" &

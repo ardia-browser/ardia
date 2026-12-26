@@ -379,6 +379,7 @@ impl AppCoordinator {
         if !self.offers_webkit() {
             return false;
         }
+        self.close_webkit_page_left_in(tab);
         let engine = tab_engine(state, tab.as_str());
         if engine == PageEngine::Chromium {
             if page::has(tab) {

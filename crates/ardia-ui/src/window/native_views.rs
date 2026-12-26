@@ -497,16 +497,16 @@ impl NativeViews {
         owner: WindowId,
         wanted: impl Fn(&TabId) -> bool,
         cx: &App,
-    ) -> Vec<NativeView> {
+    ) -> Vec<(TabId, NativeView)> {
         let Some(owners) = cx.try_global::<NativeOwners>() else {
             return Vec::new();
         };
         self.slots
             .iter()
             .filter(|((tab, _), _)| wanted(tab))
-            .filter_map(|(_, pointer)| owners.views.get(pointer))
-            .filter(|owned| owned.window == owner)
-            .map(|owned| owned.view.clone())
+            .filter_map(|((tab, _), pointer)| Some((tab, owners.views.get(pointer)?)))
+            .filter(|(_, owned)| owned.window == owner)
+            .map(|(tab, owned)| (tab.clone(), owned.view.clone()))
             .collect()
     }
 

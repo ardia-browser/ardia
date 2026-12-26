@@ -1279,7 +1279,7 @@ impl BrowserWindowView {
         let own = self.window_id.clone();
         let closed = self.natives.views_where(
             self.gpui_window,
-            |tab| state.tab(tab.as_str()).is_none() && self.drawn_pages.shows(tab),
+            |tab| state.tab(tab.as_str()).is_none() && self.drawn_pages.may_show(tab),
             cx,
         );
         self.drawn_pages.keep_until_off_screen(closed);

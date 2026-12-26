@@ -1051,7 +1051,7 @@ fn the_app_hears_which_pages_are_on_screen_only_once_the_window_shows_them(
     assert_eq!(show(cx), vec![vec![first.clone()]]);
     assert_eq!(show(cx), Vec::<Vec<TabId>>::new(), "nothing changed");
 
-    browser.close_tabs(cx, vec![first]);
+    browser.close_tabs(cx, vec![first.clone()]);
     assert_eq!(browser.active(), second);
     assert_eq!(
         browser.host.take_pages_on_screen(),
@@ -1062,8 +1062,8 @@ fn the_app_hears_which_pages_are_on_screen_only_once_the_window_shows_them(
     cx.set_native_view_placements_shown(window, false);
     assert_eq!(
         show(cx),
-        Vec::<Vec<TabId>>::new(),
-        "the pages haven't moved with that frame yet"
+        vec![vec![first, second.clone()]],
+        "either page can be on screen until that frame is shown"
     );
     assert_eq!(kept(cx), 1);
     cx.set_native_view_placements_shown(window, true);

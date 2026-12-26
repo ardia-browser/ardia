@@ -43,6 +43,8 @@ use super::{
     ButtonOrScroll, ScrollDirection, X11Display, X11WindowStatePtr, XcbAtoms, XimCallbackEvent,
     XimHandler, button_or_scroll_from_event_detail, check_reply,
     clipboard::{self, Clipboard},
+    drag_source::DragSource,
+    file_drag::PointerAt,
     get_reply, get_valuator_axis_index, handle_connection_error, modifiers_from_state,
     pointer_icons::{self, PointerIcons},
     pressed_button_from_mask, xcb_flush,
@@ -188,7 +190,7 @@ struct ScrollAxisState {
 
 pub struct X11ClientState {
     /// A weak pointer to this state, for event-loop callbacks registered by its methods.
-    this: X11ClientStatePtr,
+    pub(super) this: X11ClientStatePtr,
     pub(crate) loop_handle: LoopHandle<'static, ()>,
     /// Long-lived sources this client registered on the loop, removed when its
     /// [`X11Connection`] drops.
@@ -254,6 +256,8 @@ pub struct X11ClientState {
     pub(crate) clipboard: Clipboard,
     pub(crate) clipboard_item: Option<ClipboardItem>,
     pub(crate) xdnd_state: Xdnd,
+    pub(super) drags: Vec<DragSource>,
+    pub(super) pointer_at: Option<PointerAt>,
     pub(crate) fast_dragged_out: crate::fast::x11_pointer_exit::DraggedOut,
 }
 
@@ -332,6 +336,7 @@ impl X11ClientStatePtr {
             state.cursor_hidden_window = None;
         }
         state.cursor_styles.remove(&x_window);
+        state.end_drag_from(x_window);
         let state = &mut *state;
         state
             .fast_key_repeats
@@ -659,6 +664,8 @@ impl X11Connection {
                 clipboard,
                 clipboard_item: None,
                 xdnd_state: Xdnd::default(),
+                drags: Vec::new(),
+                pointer_at: None,
                 fast_dragged_out: crate::fast::x11_pointer_exit::DraggedOut::default(),
             })
         })));
@@ -889,6 +896,9 @@ impl X11Client {
             }
 
             for event in events.into_iter() {
+                if self.external_drag_takes(&event) {
+                    continue;
+                }
                 let mut state = self.0.borrow_mut();
                 state.fast_last_press.heard(&event);
                 if !state.has_xim() {
@@ -938,6 +948,8 @@ impl X11Client {
                     }
                 }
             }
+
+            self.external_drag_follows_the_pointer();
 
             for x_window in windows_to_refresh {
                 let window = self
@@ -1669,6 +1681,9 @@ impl X11Client {
                 if window.x_window == event.event {
                     window.note_origin_at_pointer_event(window_origin_at(&event));
                 }
+                if self.external_drag_takes_press(&event) {
+                    return Some(());
+                }
                 crate::fast::x11_window_move::pressed(&window, &event);
                 let mut state = self.0.borrow_mut();
                 crate::fast::x11_pointer_exit::pressed(&mut state.fast_dragged_out, event.event);
@@ -1792,6 +1807,9 @@ impl X11Client {
                     Some(ButtonOrScroll::Button(button)) => {
                         let click_count = state.clicks.current();
                         drop(state);
+                        if self.external_drag_takes_release(&event) {
+                            return Some(());
+                        }
                         window.handle_input(PlatformInput::MouseUp(gpui::MouseUpEvent {
                             button,
                             position,
@@ -1810,7 +1828,9 @@ impl X11Client {
                 if crate::fast::x11_window_move::dragged_past_slop(&window, &event) {
                     window.begin_window_move();
                 }
-                if crate::fast::x11_window_move::moved(&window, &event) {
+                if crate::fast::x11_window_move::moved(&window, &event)
+                    || self.external_drag_has_the_pointer()
+                {
                     let mut state = self.0.borrow_mut();
                     if let Some(pointer) = state.pointer_device_states.get_mut(&event.sourceid) {
                         get_scroll_delta_and_update_state(pointer, &event);
@@ -1900,6 +1920,9 @@ impl X11Client {
                 drop(state);
                 if window.x_window == event.event {
                     window.note_origin_at_pointer_event(window_origin_at_enter(&event));
+                }
+                if self.external_drag_has_the_pointer() {
+                    return Some(());
                 }
                 window.handle_input(PlatformInput::MouseMove(gpui::MouseMoveEvent {
                     position,

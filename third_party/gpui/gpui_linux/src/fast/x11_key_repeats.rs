@@ -124,6 +124,17 @@ impl KeyRepeats {
         self.stop_watching_when_all_are_up(xcb)
     }
 
+    pub(crate) fn released_in_a_grab(&mut self, xcb: &XCBConnection) -> anyhow::Result<()> {
+        if self.held.is_empty() {
+            return Ok(());
+        }
+        let keymap = get_reply(|| "X11 QueryKeymap failed.", xcb.query_keymap())?;
+        let is_down = |key: u8| keymap.keys[usize::from(key / 8)] & (1 << (key % 8)) != 0;
+        self.held.retain(|(key, _)| is_down(*key));
+        gpui::note_keys_still_held(&self.held_names());
+        self.stop_watching_when_all_are_up(xcb)
+    }
+
     fn lets_go(&mut self, key: u32, sequence: u16) -> bool {
         if self.is_from_before_the_closing(sequence) {
             return false;

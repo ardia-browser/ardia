@@ -7,6 +7,12 @@ fn main() {
         linux_host::refuse_the_unreachable_display();
         return;
     }
+    if std::env::args().any(|arg| arg == linux_host::drag_out::STUCK_APP) {
+        return linux_host::drag_out::be_a_stuck_app();
+    }
+    if std::env::args().any(|arg| arg == linux_host::drag_out::SCALED_APP) {
+        return linux_host::drag_out::be_a_scaled_app();
+    }
     if std::env::args().any(|arg| arg == linux_host::NO_RANDR_CHILD) {
         linux_host::repaint_without_randr();
         return;
@@ -16,6 +22,8 @@ fn main() {
 
 #[cfg(target_os = "linux")]
 mod linux_host {
+    pub mod drag_out;
+
     use gpui::{
         AppContext as _, Bounds, ContentMask, Context, Corners, DispatchEventResult, FileDropEvent,
         FocusHandle, Focusable as _, HitboxId, HoveredPage, Hsla, InteractiveElement as _,
@@ -623,6 +631,7 @@ mod linux_host {
             a_window_move_no_window_manager_takes_follows_the_pointer(&host, &platform, &engine);
             an_extra_press_neither_ends_the_move_nor_keeps_the_pointer(&host, &platform, &engine);
             unmapping_the_window_ends_the_move(&host, &platform, &engine);
+            drag_out::run(&host, &platform, &engine);
             hyprlands_window_manager_gets_the_client_move(&host, &platform, &engine);
             any_other_window_manager_gets_only_the_move_request(&host, &platform, &engine);
             a_reused_floating_window_floats_over_the_window_it_was_brought_back_from(
@@ -4558,18 +4567,9 @@ mod linux_host {
     }
 
     fn fake_pointer(engine: &RustConnection, kind: u8, detail: u8, at: Option<(i16, i16)>) {
-        let root = engine.setup().roots[0].root;
         let (x, y) = at.unwrap_or_default();
         engine
-            .xtest_fake_input(
-                kind,
-                detail,
-                x11rb::CURRENT_TIME,
-                if at.is_some() { root } else { x11rb::NONE },
-                x,
-                y,
-                0,
-            )
+            .xtest_fake_input(kind, detail, x11rb::CURRENT_TIME, x11rb::NONE, x, y, 0)
             .unwrap();
         engine.sync().unwrap();
     }

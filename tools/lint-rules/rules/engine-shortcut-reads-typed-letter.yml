@@ -1,0 +1,18 @@
+id: engine-shortcut-reads-typed-letter
+language: cpp
+severity: error
+message: "charactersIgnoringModifiers is a Cyrillic letter on the Russian layout, so it never matches a Latin shortcut. Use ardia_shortcut::Characters or ShortcutCharacters (#9677)"
+files:
+  - engine/ardiacore/src/**/*.mm
+  - engine/chromium/src/**/*.mm
+  - crates/ardia-engine/src/**/*.mm
+ignores:
+  - engine/ardiacore/src/ardia/core/ac_extension_shortcuts.mm
+  - crates/ardia-engine/src/macos/shortcut_characters.mm
+rule:
+  regex: '^charactersIgnoringModifiers$'
+  any:
+    - kind: field_identifier
+    - kind: identifier
+  follows:
+    regex: '\.$'

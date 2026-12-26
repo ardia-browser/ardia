@@ -138,6 +138,8 @@ fn build_bridge(manifest: &Path, repo: &Path) {
         "bridge.mm",
         "code_range.h",
         "link_event.h",
+        "shortcut_characters.h",
+        "shortcut_characters.mm",
         "tab_adopt.h",
     ] {
         println!("cargo:rerun-if-changed=src/macos/{file}");
@@ -169,6 +171,7 @@ fn build_bridge(manifest: &Path, repo: &Path) {
     bridge
         .cpp(true)
         .file(bridge_dir.join("bridge.mm"))
+        .file(bridge_dir.join("shortcut_characters.mm"))
         .files(&pip_sources)
         .files(&capture_sources)
         .files(&sheets_sources)
@@ -194,6 +197,7 @@ fn build_bridge(manifest: &Path, repo: &Path) {
     link_clang_runtime(&bridge);
     for framework in [
         "AppKit",
+        "Carbon",
         "Foundation",
         "UniformTypeIdentifiers",
         "QuartzCore",

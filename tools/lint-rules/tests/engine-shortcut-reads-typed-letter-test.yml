@@ -1,0 +1,8 @@
+id: engine-shortcut-reads-typed-letter
+valid:
+  - 'NSString* key = ardia_shortcut::Characters(event);'
+  - 'NSString* key = ShortcutCharacters(event).lowercaseString;'
+  - 'NSDictionary* d = @{@"charactersIgnoringModifiers" : ardia_shortcut::Characters(event)};'
+invalid:
+  - 'NSString* key = event.charactersIgnoringModifiers;'
+  - 'NSString* key = event.charactersIgnoringModifiers.lowercaseString;'

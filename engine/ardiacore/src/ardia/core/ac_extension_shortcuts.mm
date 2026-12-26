@@ -166,6 +166,25 @@ bool IsReservedGlobalAccelerator(const ui::Accelerator& accelerator) {
   return !GlobalShortcuts().host_ready || HotKeyIsReserved(accelerator);
 }
 
+NSString* LayoutCharacters(NSEvent* event) {
+  return event.charactersIgnoringModifiers ?: @"";
+}
+
+NSString* ShortcutCharacters(NSEvent* event) {
+  NSString* typed = LayoutCharacters(event);
+  const NSEventModifierFlags shortcut_modifiers =
+      NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption;
+  if ((event.modifierFlags & shortcut_modifiers) == 0) {
+    return typed;
+  }
+  if (TranslatedCharacter(0, 0) < 0x80 || TranslatedCharacter(0, cmdKey) >= 0x80) {
+    return typed;
+  }
+  const UInt32 shift = (event.modifierFlags & NSEventModifierFlagShift) ? shiftKey : 0;
+  const unichar translated = TranslatedCharacter(event.keyCode, cmdKey | shift);
+  return translated >= 0x20 && translated < 0x7F ? CharacterString(translated) : typed;
+}
+
 void ReservedShortcutsChanged() {
   GlobalShortcuts().host_ready = true;
   ReregisterGlobalShortcuts();

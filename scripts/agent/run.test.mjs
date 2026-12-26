@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { homedir, hostname } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -762,7 +763,7 @@ test("a Linux run never goes to another Mac, and the guards' opt-in doesn't keep
   assert.match(logTail(ghLog, ghBefore), /dispatches/);
 });
 
-function runWithPushWrapper(failCount, errorText) {
+function runWithPushWrapper(failCount, errorText, stalledAt) {
   const { began, clockBin } = fakeClock();
   const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
   const wrapBin = mkdtempSync(join(scratch, "git-wrap-"));
@@ -774,6 +775,7 @@ if [ "$1" = "push" ] && [[ " $* " != *" --delete "* ]]; then
   date +%s >> "${pushLog}"
   n=$(wc -l < "${pushLog}" | tr -d ' ')
   if [ "$n" -le "${failCount}" ]; then
+    ${stalledAt ? `exec "${realGit}" -c "url.${stalledAt}.insteadOf=${origin}" "$@"` : ""}
     printf '%s\\n' '${errorText.replaceAll("'", "'\\''")}' >&2
     exit 1
   fi
@@ -789,6 +791,7 @@ exec "${realGit}" "$@"
       PATH: `${wrapBin}:${clockBin}:${bin}:${process.env.PATH}`,
       FAKE_GH_SIGNED_IN: "1",
       FAKE_GH_CONCLUSION: "success",
+      AC_RUN_PUSH_STALL: "1",
     }),
     encoding: "utf8",
     timeout: 60_000,
@@ -915,6 +918,17 @@ test("a push to CI gives up after 3 minutes without a network", { skip: !canLock
   assert.match(result.stderr, /after 10 tries; CI can't take it\. git said: .*Could not resolve host/);
 });
 
+test("a push to CI that gets no answer is stopped and tried again", { skip: !canLock && "needs lockf or flock" }, async (t) => {
+  const silent = createServer(() => {});
+  t.after(() => silent.close());
+  await new Promise((listening) => silent.listen(0, "127.0.0.1", listening));
+  const { result, pushedAt, dispatched } = runWithPushWrapper(1, "", `http://127.0.0.1:${silent.address().port}/a.git`);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(pushedAt, [0, 2]);
+  assert.equal(dispatched, true);
+  assert.match(result.stderr, /couldn't reach origin \(.*too slow/i);
+});
+
 for (const [kind, waits, errors] of [
   ["a dropped connection or a GitHub outage", true, [
     "ssh: connect to host github.com port 22: Operation timed out\nfatal: Could not read from remote repository.",
@@ -927,6 +941,7 @@ for (const [kind, waits, errors] of [
     "error: RPC failed; HTTP 403 curl 22 The requested URL returned error: 403\nfatal: the remote end hung up unexpectedly",
     "git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.",
     " ! [remote rejected] abc -> agent-check/x (pre-receive hook declined)",
+    "error: RPC failed; HTTP 413 curl 22 The requested URL returned error: 413\nfatal: the remote end hung up unexpectedly",
   ]],
 ]) {
   test(`a push to CI ${waits ? "waits after" : "never waits after"} ${kind}`, { skip: !canLock && "needs lockf or flock" }, () => {

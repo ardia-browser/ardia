@@ -31,7 +31,7 @@
 #   --runner ubuntu-24.04  run it on GitHub's Ubuntu 24.04 instead (for tests that require GitHub's runner); always on CI.
 #   --runner macos-26|macos-15  run it on GitHub's Mac with that macOS, to try something on an older one; always on CI,
 #                    without the Cargo cache, which was built on macOS 27. GitHub runs five Macs at a time for the whole
-#                    org, so these can queue.
+#                    org, so these can queue. A command that builds Rust there gets a warning, since it compiles cold.
 #   --runner windows|windows-latest|windows-arm  run it under Git Bash with the MSVC Rust toolchain on Blacksmith's Windows
 #                    Server 2025 (x64), GitHub's windows-latest (x64) or windows-11-arm (Arm64); these always go to CI.
 #                    Use windows-latest for what needs the desktop, such as film-flow. Windows clippy and tests, then
@@ -355,6 +355,23 @@ if [[ $mode == ci && $runner_given == 0 ]]; then
     runner=ubuntu
     say "runner ubuntu, because nothing in the command needs a Mac; it doesn't compile cfg(target_os = \"macos\") code (--runner macos does)"
   fi
+fi
+
+names_a_rust_build() {
+  local text="$*" word first shell='^#!.*[/ ](ba|z)?sh( |$)'
+  local builds='(^|[^A-Za-z0-9_.-])(cargo|rustc|gpui-checks\.sh|build-gpui[a-z-]*\.sh|build-xcframework\.sh|film-flow|film-macos-app)([^A-Za-z0-9_.-]|$)'
+  set -f
+  if [[ "$text" =~ $builds ]]; then echo "${BASH_REMATCH[2]}"; return; fi
+  for word in ${text//[\"\'\;\(\)\&\|]/ }; do
+    if [[ ! -f "$word" || $(wc -c <"$word") -ge 262144 ]] || ! LC_ALL=C grep -Iq . "$word"; then continue; fi
+    read -r first <"$word"
+    [[ "$word" == *.sh || "$first" =~ $shell ]] || continue
+    if [[ "$(<"$word")" =~ $builds ]]; then echo "${BASH_REMATCH[2]}"; return; fi
+  done
+}
+if [[ $runner == macos-26 || $runner == macos-15 ]]; then
+  rust_build=$(names_a_rust_build "$@")
+  [[ -z "$rust_build" ]] || say "warning: $runner has no Rust build cache, so what $rust_build compiles there starts cold and takes 15 minutes or more, against about 5 on --runner macos. Use --runner macos unless the command needs $runner itself; sending it anyway"
 fi
 
 index=$(mktemp "${TMPDIR:-/tmp}/agent-run-index.XXXXXX") || exit 1

@@ -18,7 +18,7 @@ const value = (expression, { needs = {}, inputs = {}, github = {}, steps = {} })
 };
 
 const SUITES = ["deb", "rpm-fedora", "rpm-alma", "rpm-opensuse", "flatpak-ubuntu", "flatpak-fedora"];
-const VERIFY = ["gpui-install", "gpui-scripts", "gpui-verify", "gpui-verify-arm64"];
+const VERIFY = ["gpui-install", "gpui-reauth", "gpui-scripts", "gpui-verify", "gpui-verify-arm64"];
 
 const runs = ({ event, cpu = "", build, version = "", drm = false, fork = false, scope = {} }) => {
   const github = {
@@ -27,7 +27,7 @@ const runs = ({ event, cpu = "", build, version = "", drm = false, fork = false,
     event: event === "pull_request" ? { pull_request: { head: { repo: { full_name: fork ? "someone/ardia" : "ardia-browser/ardia" } } } } : {},
   };
   const inputs = { cpu, version, drm, ...(build === undefined ? {} : { build }) };
-  const outputs = { run: "true", full: "true", package_build: "true", arm64_build: "true", ...scope };
+  const outputs = { run: "true", full: "true", package_build: "true", arm64_build: "true", main_thread_waits: event === "workflow_dispatch" ? "false" : "true", ...scope };
   const needs = {};
   for (const [id, job] of Object.entries(jobs)) {
     const seen = Object.fromEntries([job.needs ?? []].flat().map((name) => [name, needs[name]]));

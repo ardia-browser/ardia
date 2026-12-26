@@ -222,11 +222,11 @@ test("the workflow keeps only a before build this run made, and a missing one do
     return readFileSync(join(temp, "out"), "utf8");
   };
   assert.equal(names(), "");
-  assert.equal(names(nameOf(SHA)), `name=${nameOf(SHA)}\n`);
+  assert.match(names(nameOf(SHA)), new RegExp(`^name=${nameOf(SHA)}\npath=/.*/film-linux-app/${nameOf(SHA)}\n$`));
   assert.equal(names("agent-check-x", `${nameOf(SHA)}-x`), "");
   const keep = step("Keep the before build for later films");
   assert.equal(keep.with.name, "${{ steps.film.outputs.name }}");
-  assert.equal(keep.with.path, "${{ runner.temp }}/film-linux-app/${{ steps.film.outputs.name }}");
+  assert.equal(keep.with.path, "${{ steps.film.outputs.path }}");
   assert.match(keep.if, /steps\.film\.outputs\.name != ''/);
   assert.equal(keep["continue-on-error"], true);
   assert.ok(job.steps.indexOf(step("Run")) < job.steps.indexOf(keep));

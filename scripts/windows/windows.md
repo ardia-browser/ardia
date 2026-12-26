@@ -114,7 +114,10 @@ The bullets below that name the React Native app describe what it did, for an up
   `AddLaunchSwitches` and `BeforeWebUIChromeMain` also disable `MemoryMeasurementInFreezingPolicy` (`launch_features.h`
   `kFrozenTabMemoryPoll`, #9871) by default via `AddDefaultDisabledFeatures` to stop Chromium 159's 60 s idle
   MemoryInfra global dump (matching macOS #9863 and Linux `ac_launch_switches_linux.cc`), while preserving an explicit
-  `--enable-features=MemoryMeasurementInFreezingPolicy` override.
+  `--enable-features=MemoryMeasurementInFreezingPolicy` override. They turn `DevToolsAcceptDebuggingConnections`
+  (`kApprovalDebugging`, #11702) off the same way, as the Mac does; Linux turns it off even when a launcher asks for
+  it. The remote debugging switch in chrome://inspect would replace the process's one DevTools handler, the `ardia`
+  command's control server.
 - Features the engine turns on at launch, in both the GPUI host's `AddLaunchSwitches` and the WebUI shell's
   `BeforeWebUIChromeMain`: `WebContentsDiscard` (GPUI host only) and V8's concurrent Sparkplug with high-priority
   Sparkplug, Maglev and marking threads (`launch_features.h` `kV8HighPriorityThreads`, #9679), the same four the Mac

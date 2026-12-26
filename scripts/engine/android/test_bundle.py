@@ -40,18 +40,19 @@ class AndroidBundleTest(unittest.TestCase):
                 apk.writestr("lib/x86_64/libardia_mobile.so", b"\x7fELF")
                 apk.writestr("assets/content_shell.pak", b"data")
                 apk.writestr("assets/icudtl.dat", b"data")
+            with self.assertRaisesRegex(ValueError, "libtest_trace_processor"):
+                check(base, preview, "x86_64")
+            with ZipFile(preview, "a") as apk:
+                apk.writestr("lib/x86_64/libtest_trace_processor.so", b"\x7fELF")
             with patch.dict("os.environ", {"GITHUB_STEP_SUMMARY": str(Path(folder) / "summary")}), redirect_stdout(io.StringIO()):
                 check(base, preview, "x86_64")
             with self.assertRaises(ValueError):
                 check(preview, preview, "x86_64")
             with self.assertRaises(ValueError):
                 check(base, preview, "arm64-v8a")
-            with ZipFile(preview, "a") as apk:
-                apk.writestr("lib/x86_64/libtest_trace_processor.so", b"test")
-            with self.assertRaisesRegex(ValueError, "test library"):
-                check(base, preview, "x86_64")
             with ZipFile(preview, "w", ZIP_DEFLATED) as apk:
                 apk.writestr("lib/x86_64/libcontent_shell_content_view.so", b"\x7fELF")
+                apk.writestr("lib/x86_64/libtest_trace_processor.so", b"\x7fELF")
                 apk.writestr("lib/x86_64/libardia_mobile.so", b"\x7fELF")
             with self.assertRaisesRegex(ValueError, "compressed"):
                 check(base, preview, "x86_64")

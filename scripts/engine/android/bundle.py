@@ -55,7 +55,7 @@ def bundle(out, abi, destination, asm):
         apk.getinfo(f"lib/{abi}/libcontent_shell_content_view.so")
         apk.getinfo("assets/content_shell.pak")
         for name in apk.namelist():
-            if name.endswith(("/shell", "/libtest_trace_processor.so")):
+            if name.endswith("/shell"):
                 continue
             if name.startswith(("assets/", f"lib/{abi}/")):
                 aar.writestr("jni/" + name[4:] if name.startswith("lib/") else name, apk.read(name))

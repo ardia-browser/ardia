@@ -18,6 +18,8 @@ class version 69 before downloading Chromium. The remapper keeps the Chromium, J
 protobuf classes while Gradle supplies the app's other dependencies. Chromium references a
 fast-out-extra-slow-in interpolator absent from the published AndroidX library, so the preview
 uses Android's equivalent path for that reference (#17097).
+Content Shell's generated `NativeLibraries` loads `libtest_trace_processor.so` before
+the renderer, so the preview must package it even when tracing is off (#17097).
 
 The preview builds with `-PardiaChromium=<engine directory>` and one matching
 `-Pardia.core.abis=<abi>`. The directory contains `ArdiaChromium.aar`, `abi` and `version`.

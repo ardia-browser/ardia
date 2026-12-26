@@ -146,11 +146,15 @@
   const LegacyKeys = window.WebKitMediaKeys;
   const legacySessionErrorOf = getter(window.WebKitMediaKeySession && WebKitMediaKeySession.prototype, "error");
   const legacyErrorCodeOf = getter(window.WebKitMediaKeyError && WebKitMediaKeyError.prototype, "code");
+  const legacySystemCodeOf = getter(window.WebKitMediaKeyError && WebKitMediaKeyError.prototype, "systemCode");
+  const hdcpSystemCode = 0x48444350;
   const legacyKeyErrors = [null, "unknown", "client", "service", "output", "hardware_change", "domain"];
   const reportLegacyKeyError = (e) => {
     try {
       const error = read(legacySessionErrorOf, read(targetOf, e));
-      const name = error && legacyKeyErrors[read(legacyErrorCodeOf, error)];
+      if (!error) return;
+      const code = read(legacyErrorCodeOf, error);
+      const name = code === 6 && read(legacySystemCodeOf, error) === hdcpSystemCode ? "output" : legacyKeyErrors[code];
       if (name) fault("eme_legacy_key_error_" + name);
     } catch (err) {}
   };

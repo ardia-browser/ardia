@@ -8,8 +8,18 @@ import unittest
 WIN = Path(__file__).resolve().parents[1] / 'src/ardia/win'
 CALL_PATHS = ('api.cc', 'host.cc', 'page_links.cc', 'page_links_peek.cc', 'page_links_session.cc', 'tab_calls.cc')
 FILE_CALL = re.compile(
-    r'\b(?:_w?f?s?open(?:_s)?|_wfsopen|fopen(?:_s)?|CreateFileW|CreateDirectoryW|WriteFile|MoveFileExW|DeleteFileW|'
-    r'ReadFileToString\w*|WriteFileAtomically|PathExists|WriteLaunchLog|AppendToLaunchLog)\s*\(')
+    r'\b(?:_?w?f?s?open(?:_s)?|_wfsopen|_wfopen_s|fopen(?:_s)?|WriteLaunchLog|AppendToLaunchLog|'
+    r'(?:Create|Move|Copy|Delete|Replace|Flush|Read|Write|Find(?:First|Next)|Get|Set)(?:File|Directory)\w*|RemoveDirectory\w*|'
+    r'(?:Path|Directory)Exists|PathIs(?:Writable|Readable)|DeletePathRecursively|AppendToFile|WriteFileAtomically|'
+    r'CreateTemporaryFile\w*|CreateNewTempDirectory|SHFileOperation\w*)\s*\(|'
+    r'\bstd::w?[io]?fstream\b|\bbase::File(?:Enumerator)?\s+\w+\s*[({]|\bstd::filesystem::')
+NAMED = ('::CreateDirectoryW(a, b)', 'base::CreateDirectory(a)', '::CreateFileW(a)', 'CreateFileA(a)', '::GetFileAttributesW(a)',
+         '::CopyFileW(a, b, c)', '::MoveFileExW(a, b, c)', '::DeleteFileW(a)', '::ReadFile(a)', '::WriteFile(a)',
+         '::FlushFileBuffers(a)', '::FindFirstFileW(a, b)', '::RemoveDirectoryW(a)', 'base::PathExists(a)',
+         'base::DirectoryExists(a)', 'base::AppendToFile(a, b)', 'base::ReadFileToStringWithMaxSize(a, b, c)',
+         'base::ImportantFileWriter::WriteFileAtomically(a, b)', 'base::DeletePathRecursively(a)', '_wfsopen(a, b, c)',
+         '_wfopen_s(a, b, c)', 'fopen(a, b)', 'std::ofstream f(a)', 'std::wifstream f(a)', 'base::File f(a, b)',
+         'std::filesystem::exists(a)', 'WriteLaunchLog(a)')
 
 FIXTURE = r"""
 #include <cassert>
@@ -115,8 +125,7 @@ class TestLogTests(unittest.TestCase):
     def test_the_files_that_answer_the_app_make_no_file_calls(self):
         found = [f'{name}: {match[0]}' for name in CALL_PATHS for match in FILE_CALL.finditer((WIN / name).read_text())]
         self.assertEqual(found, [])
-        self.assertTrue(FILE_CALL.search('::CreateDirectoryW(path.c_str(), nullptr)'))
-        self.assertTrue(FILE_CALL.search('WriteLaunchLog("x")'))
+        self.assertEqual([call for call in NAMED if not FILE_CALL.search(call)], [])
 
 
 if __name__ == '__main__':

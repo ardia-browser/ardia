@@ -57,6 +57,7 @@ mod group_panel_typing;
 mod group_rename;
 mod group_title_chevron;
 mod handoff_card;
+mod held_shortcuts;
 mod hide_tabs_keys;
 mod history_page;
 mod host_data;

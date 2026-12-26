@@ -23,6 +23,7 @@ pub mod forget;
 pub mod fresh_tab;
 pub mod frozen_page;
 pub mod full_screen_restore;
+mod held_shortcuts;
 pub mod hover_hold;
 pub(crate) mod keyboard_claim;
 pub mod layout;

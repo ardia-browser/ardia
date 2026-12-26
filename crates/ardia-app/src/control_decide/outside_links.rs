@@ -3,7 +3,7 @@ use ardia_state::automation_rules::HookSpec;
 
 use super::{
     Found, LinkVerdict, Opening, OpeningAsk, deciding, hook_active, link_answer, link_applies,
-    link_data, link_rule, program_data, request,
+    link_data, link_rule, program_data, request, serving_connection,
 };
 use crate::coordinator::AppCoordinator;
 
@@ -13,13 +13,32 @@ impl AppCoordinator {
         ask: OpeningAsk,
         then: impl FnOnce(&AppCoordinator, Option<Opening>) + 'static,
     ) {
-        self.with_link_rules(move |me, rules| me.decide_opening_by(|_| rules, ask, then));
+        self.decide_outside_opening_with_budget(ask, true, then);
+    }
+
+    pub(crate) fn decide_outside_opening_with_budget(
+        &self,
+        ask: OpeningAsk,
+        can_wait: bool,
+        then: impl FnOnce(&AppCoordinator, Option<Opening>) + 'static,
+    ) {
+        self.with_link_rules(move |me, rules| me.decide_opening_by(|_| rules, ask, can_wait, then));
     }
 
     pub(crate) fn decide_link_then(
         &self,
         url: String,
         source: LinkSource,
+        then: impl FnOnce(&AppCoordinator, Option<LinkVerdict>) + 'static,
+    ) {
+        self.decide_link_with_budget(url, source, true, then);
+    }
+
+    pub(crate) fn decide_link_with_budget(
+        &self,
+        url: String,
+        source: LinkSource,
+        can_wait: bool,
         then: impl FnOnce(&AppCoordinator, Option<LinkVerdict>) + 'static,
     ) {
         self.with_link_rules(move |me, (hooks, approvals)| {
@@ -36,6 +55,9 @@ impl AppCoordinator {
             let hook = match found {
                 None | Some(Found::Verdict(None)) => return then(me, None),
                 Some(Found::Verdict(verdict)) => return then(me, verdict),
+                Some(Found::Program(hook)) if !can_wait => {
+                    return then(me, serving_connection(&hook).map(|_| LinkVerdict::Drop));
+                }
                 Some(Found::Program(hook)) => hook,
             };
             let data = program_data(&hook, shown);

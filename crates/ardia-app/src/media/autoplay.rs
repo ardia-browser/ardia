@@ -184,7 +184,8 @@ impl AppCoordinator {
         };
         if let Some(decision) = lookup.peek() {
             if decision.blocked {
-                self.send_page_config(tab, &message.frame_id, false);
+                let origin = origin.map(String::as_str);
+                self.send_page_config(tab, &message.frame_id, origin, false);
             }
             return;
         }
@@ -193,11 +194,11 @@ impl AppCoordinator {
         let frame = message.frame_id.clone();
         let origin = origin.cloned();
         self.spawn(async move {
-            if let Some(settled) = settled_autoplay(me, &tab, origin).await
+            if let Some(settled) = settled_autoplay(me, &tab, origin.clone()).await
                 && settled.decision.blocked
             {
                 let keep_playing = !settled.blocked_at_first;
-                (settled.me).send_page_config(&tab, &frame, keep_playing);
+                (settled.me).send_page_config(&tab, &frame, origin.as_deref(), keep_playing);
             }
         });
     }
@@ -335,6 +336,20 @@ mod tests {
         }
         assert_eq!(blocked_frames(&world), [""]);
         assert_eq!(keeps_playing(&world), [false]);
+        hello(&world, "child", "https://embedded.example");
+        let page = world.engine_tab(&world.front);
+        let calls = world.engine.page_calls(page).into_iter();
+        let sites: Vec<Value> = calls
+            .filter(|(kind, _, _)| kind == "config")
+            .map(|(_, _, json)| {
+                serde_json::from_str::<Value>(&json).unwrap()["autoplayOrigin"].clone()
+            })
+            .collect();
+        assert_eq!(
+            sites,
+            [json!(ORIGIN), Value::Null],
+            "a frame can't tell which site its tab shows"
+        );
     }
 
     fn policy(world: &World, value: &'static str, default: bool) {

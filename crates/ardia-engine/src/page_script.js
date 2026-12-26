@@ -445,13 +445,35 @@
       left(Math.max(pressedAt, recent));
     };
     window.navigation?.addEventListener?.("currententrychange", guard((e) => moved(e.navigationType === "replace")));
+    const Kept = WeakMap;
+    let kept = null;
+    const sourceOf = (media) => media.srcObject || media.currentSrc;
+    const keeps = (media) => {
+      const source = sourceOf(media);
+      return !!source && kept?.get(media) === source;
+    };
+    const keep = (media) => {
+      kept ??= new Kept();
+      kept.set(media, sourceOf(media));
+    };
     const start = (media) => {
       const at = now();
-      const chosen = asked && !opensLink && at - pressedAt < PLAY_REQUEST_LIFESPAN_MS && (!started || started === media);
-      if (chosen) started = media;
-      return { at, chosen };
+      const source = sourceOf(media);
+      const chosen = asked && !opensLink && at - pressedAt < PLAY_REQUEST_LIFESPAN_MS && (!started || (started.media === media && started.source === source));
+      if (chosen) {
+        started = { media, source };
+        keep(media);
+      }
+      return { at, chosen: chosen || keeps(media) };
     };
-    return { ask: () => ask(false), asked: () => asked, start };
+    let askedAt = -Infinity;
+    const askAt = (at) => {
+      if (at === askedAt) return;
+      askedAt = at;
+      ask(false);
+      pressedAt = at;
+    };
+    return { ask: () => ask(false), askAt, fresh: () => asked && now() - pressedAt < PLAY_REQUEST_LIFESPAN_MS, asked: () => asked, start, keep, keeps, drop: (media) => kept?.delete(media) };
   };
   const playRequest = playRequests((since) => {
     if (blockAutoplay) noteAutoplayBlocked(pauseUnasked([...playingMedia].filter(([, play]) => !play.chosen && play.at >= since).map(([m]) => m), false));
@@ -546,8 +568,10 @@
         !!hoveredMedia && quietOverFocusMoves === focusMoves && !!focusedElementGet && apply(focusedElementGet, document, []) === hoveredMedia;
       return () => {
         watchPointer();
-        if (!isActive() || (now() - mediaPressedAt >= TRUSTED_INPUT_LIFESPAN_MS && !pressedFocusedMedia())) return false;
-        playRequest.ask();
+        if (!isActive()) return false;
+        if (now() - mediaPressedAt < TRUSTED_INPUT_LIFESPAN_MS) playRequest.askAt(mediaPressedAt);
+        else if (!pressedFocusedMedia()) return false;
+        else if (!playRequest.fresh()) playRequest.ask();
         return true;
       };
     }
@@ -594,7 +618,10 @@
     const inputInEmbed = () => now() - inputAt < TRUSTED_INPUT_LIFESPAN_MS;
     return judgeFrameActivation(true, isActive, inputInEmbed, now, embedStartedAt, (fn, ms) => apply(nativeSetTimeout, window, [guard(fn), ms]));
   })();
-  const askedToPlay = () => playRequest.asked() || frameActivated();
+  const askedToPlay = () => {
+    const activated = frameActivated();
+    return playRequest.asked() || (activated && !isTop);
+  };
   let autoplayBlocks = 0;
   const reportAutoplayBlocks = later(() => {
     const count = autoplayBlocks;
@@ -609,12 +636,22 @@
   let pipTrace = false;
   let pipHandlerSet = null;
   const playingMedia = new Map();
+  let toldSinceLoad = false;
+  const setAutoplayBlocked = (on) => {
+    if (on && !blockAutoplay) for (const [m, play] of playingMedia) {
+      play.chosen = true;
+      playRequest.keep(m);
+    }
+    blockAutoplay = on;
+  };
   const onMediaEvent = (e) => {
     const m = e.target;
     if (!(m instanceof HTMLMediaElement)) return;
+    if (e.type === "ended" || e.type === "emptied") playRequest.drop(m);
+    const refused = e.type === "play" && blockAutoplay && !askedToPlay() && !playRequest.keeps(m);
     if (e.type === "play" || (e.type === "playing" && !playingMedia.has(m))) playingMedia.set(m, playRequest.start(m));
     else if (e.type === "pause" || e.type === "ended" || e.type === "emptied") playingMedia.delete(m);
-    if (blockAutoplay && e.type === "play" && !askedToPlay()) {
+    if (refused) {
       noteAutoplayBlocked(pauseUnasked([m], false));
       return;
     }
@@ -658,7 +695,7 @@
       for (const e of mediaEvents) self.addEventListener(e, onMediaEvent);
       for (const watch of detachedMediaWatchers) guard(watch)(self);
     }
-    if (media && paused && blockAutoplay && !askedToPlay()) {
+    if (media && paused && blockAutoplay && !askedToPlay() && !playRequest.keeps(self)) {
       noteAutoplayBlocked(1);
       return Promise.reject(new DOMException("play() failed because the user didn't interact with the document first.", "NotAllowedError"));
     }
@@ -867,7 +904,7 @@
       return true;
     };
     const playing = session?.playbackState === "playing" || (el && !el.paused);
-    if (action === "play" || action === "toggle") playRequest.ask();
+    if (action === "play" || (action === "toggle" && !playing) || action === "next" || action === "previous") playRequest.ask();
     switch (action) {
       case "play":
         call("play") || el?.play();
@@ -2549,16 +2586,19 @@
   } catch (e) {}
 
   handlers.autoplay = (config) => {
-    if (config.origin === location.origin) blockAutoplay = !!config.blocked;
+    if (config.origin !== location.origin) return;
+    toldSinceLoad = true;
+    setAutoplayBlocked(!!config.blocked);
   };
   handlers.config = (config) => {
     handlers.peekConfig({ modifier: config.peek, split: config.split, trace: config.peekTrace, otherSites: config.peekOtherSites });
-    blockAutoplay = !!config.blockAutoplay;
+    const forThisSite = !config.autoplayOrigin || config.autoplayOrigin === location.origin;
+    if (forThisSite) setAutoplayBlocked(!!config.blockAutoplay);
     noteEmbedInputAge(config.embedInputAgeMs);
     pipTrace = !!config.pipTrace;
     if (pipTrace && pipHandlerSet !== null)
       send("pipTrace", { event: "setActionHandler", action: "enterpictureinpicture", set: pipHandlerSet });
-    if (blockAutoplay && !config.keepPlaying)
+    if (blockAutoplay && forThisSite && !toldSinceLoad && !config.keepPlaying)
       noteAutoplayBlocked(pauseUnasked([...playingMedia.keys(), ...document.querySelectorAll("video, audio")], askedToPlay()));
     if (config.displayMediaPicker) installDisplayMedia();
     else restoreDisplayMedia();

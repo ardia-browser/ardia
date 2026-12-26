@@ -935,11 +935,7 @@ fn imported_spaces_rebind_after_pairing_and_keep_the_original_data_scope() {
     a.store
         .dispatch(Action::UpdateProfile {
             profile: side.clone(),
-            patch: state::ProfilePatch {
-                global_top_apps: Some(true),
-                share_top_apps: Some(false),
-                ..Default::default()
-            },
+            patch: state::ProfilePatch::top_apps("all"),
         })
         .unwrap();
     a.cycles(3);

@@ -41,6 +41,7 @@ impl BrowserState {
     ) -> bool {
         let BrowserState {
             profiles,
+            paused_spaces: _,
             profile_order,
             windows,
             window_order,

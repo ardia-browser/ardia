@@ -187,13 +187,25 @@ mod tests {
         dir.read_json(file, Limits::DOCUMENT).unwrap().unwrap()
     }
 
+    fn act(store: &BrowserStore, action: Action) -> crate::Outcome {
+        store.dispatch(action).unwrap()
+    }
+
+    fn restart(dir: &DataDir, store: BrowserStore) -> BrowserStore {
+        assert!(store.flush(WAIT));
+        drop(store);
+        open(dir)
+    }
+
+    fn setting(key: &str, value: impl serde::Serialize) -> Action {
+        Action::UpdateSettings {
+            patch: SettingsPatch::new().set(key, value),
+            from_sync: false,
+        }
+    }
+
     fn spaces(store: &BrowserStore, enabled: bool) {
-        store
-            .dispatch(Action::UpdateSettings {
-                patch: SettingsPatch::new().set("spacesEnabled", enabled),
-                from_sync: false,
-            })
-            .unwrap();
+        act(store, setting("spacesEnabled", enabled));
         assert!(store.flush(WAIT));
     }
 
@@ -203,7 +215,7 @@ mod tests {
             color: None,
             icon: None,
         };
-        store.dispatch(action).unwrap().profile.unwrap()
+        act(store, action).profile.unwrap()
     }
 
     fn names(list: &[&str]) -> Vec<String> {
@@ -269,61 +281,45 @@ mod tests {
 
     #[test]
     fn moving_the_parent_preserves_its_folder_and_recovers_its_name() {
-        use crate::persistence::{profile_config, session::session_from_doc, written::Written};
-        let (mut initial, owner, side, work) = three_profiles();
+        let (mut initial, owner, side, home) = three_profiles();
         let settings = std::sync::Arc::make_mut(&mut initial.settings);
         settings.spaces_enabled = true;
         settings
             .local_profile_names
             .insert(owner.to_string(), "Personal".into());
-        let store = BrowserStore::in_memory(initial, IdGen::new(1));
-        let move_to_work = |id| {
-            store
-                .dispatch(Action::MoveSpace(id, Destination::Existing(work.clone())))
-                .unwrap()
-        };
-        move_to_work(owner.clone());
+        let (_root, dir) = session(&initial);
+        let store = open(&dir);
+        let to_home = |id| Action::MoveSpace(id, Destination::Existing(home.clone()));
+        act(&store, to_home(owner.clone()));
         let state = store.snapshot();
         assert_eq!(state.profiles.len(), 3);
-        assert!(!can_delete_profile(&state, &work));
-        assert!(
-            store
-                .dispatch(Action::DeleteProfile {
-                    profile: owner.clone()
-                })
-                .is_err()
-        );
-        assert_eq!(state.engine_profile(&side), owner.to_string());
-        let root = tempfile::tempdir().unwrap();
-        let dir = DataDir::new(root.path());
-        let save = || profile_config::save(&dir, &state, &mut Written::default(), 1).unwrap();
-        let read = || read(&dir, FILE);
-        save();
-        assert_eq!(read()["profiles"][owner.as_str()]["parent"], side.as_str());
-        assert_eq!(read()["profiles"][work.as_str()]["parent"], work.as_str());
-        let (mut data, _) = session_from_doc(
-            state.to_session_value().as_object().unwrap().clone(),
-            Default::default(),
-        );
-        data.settings
+        assert!(!can_delete_profile(&state, &home));
+        let delete = Action::DeleteProfile {
+            profile: owner.clone(),
+        };
+        assert!(store.dispatch(delete).is_err());
+        assert_eq!(state.engine_profile(&side), owner.as_str());
+        assert!(store.flush(WAIT));
+        drop(store);
+        let saved = &read(&dir, FILE)["profiles"];
+        assert_eq!(saved[owner.as_str()]["parent"], side.as_str());
+        assert_eq!(saved[home.as_str()]["parent"], home.as_str());
+
+        let settings = std::sync::Arc::make_mut(&mut initial.settings);
+        settings.spaces_enabled = false;
+        settings
             .local_profile_names
             .insert(owner.to_string(), "Stale".into());
-        data.profiles.get_mut(&owner).unwrap().data_id = None;
-        data.settings.spaces_enabled = false;
-        profile_config::restore(&dir, &mut data);
-        assert_eq!(data.profiles[&owner].data_id, None);
-        data.settings.spaces_enabled = true;
-        profile_config::restore(&dir, &mut data);
-        assert_eq!(
-            data.profiles[&owner].data_id.as_deref(),
-            Some(work.as_str())
-        );
-        assert_eq!(
-            data.settings.local_profile_names[owner.as_str()],
-            "Personal"
-        );
-        move_to_work(side);
-        let after = store.snapshot();
+        dir.write_atomic(SESSION, initial.session_json().as_bytes())
+            .unwrap();
+        let store = open(&dir);
+        assert_eq!(store.snapshot().profiles[&owner].data_id, None);
+        spaces(&store, true);
+        let state = store.snapshot();
+        assert_eq!(state.profiles[&owner].data_key(), home.as_str());
+        assert_eq!(local_name(&state, owner.as_str()), "Personal");
+        act(&store, to_home(side));
+        let after = restart(&dir, store).snapshot();
         assert_eq!(after.profiles.len(), 4);
         assert!(representative(&after, owner.as_str()).is_some());
     }
@@ -344,9 +340,8 @@ mod tests {
             spaces(&store, true);
             dir.write_atomic(FILE, bad.as_bytes()).unwrap();
             let id = create_profile(&store, "Study");
-            assert!(store.flush(WAIT), "{bad:?}");
-            drop(store);
-            assert_eq!(open(&dir).snapshot().profiles[&id].name, "Study");
+            let saved = restart(&dir, store).snapshot();
+            assert_eq!(saved.profiles[&id].name, "Study", "{bad:?}");
             assert_eq!(
                 read(&dir, FILE)["profiles"][id.as_str()]["parent"],
                 id.as_str()
@@ -399,91 +394,78 @@ mod tests {
 
     #[test]
     fn containers_created_while_spaces_are_off_keep_their_tabs() {
-        for restart in [false, true] {
+        for restart_while_off in [false, true] {
             let (state, work, side, _) = three_profiles();
             let (_root, dir) = session(&state);
             let mut store = open(&dir);
             spaces(&store, true);
             spaces(&store, false);
-            store
-                .dispatch(Action::CreateContainer {
-                    profile: side.clone(),
-                    name: "School".into(),
-                    color: Default::default(),
-                    icon: None,
-                })
-                .unwrap();
-            let id = store.snapshot().profiles[&side]
-                .containers
-                .last()
-                .unwrap()
-                .id
-                .clone();
-            let tab = store
-                .dispatch(Action::OpenInContainer {
-                    profile: side.clone(),
-                    container: Some(id.clone()),
-                    window: None,
-                    url: Some("https://school.example/".into()),
-                    new_window: false,
-                })
-                .unwrap()
-                .tab
-                .unwrap();
-            if restart {
-                assert!(store.flush(WAIT));
-                drop(store);
-                store = open(&dir);
+            let create = Action::CreateContainer {
+                profile: side.clone(),
+                name: "School".into(),
+                color: Default::default(),
+                icon: None,
+            };
+            act(&store, create);
+            let state = store.snapshot();
+            let id = &state.profiles[&side].containers.last().unwrap().id;
+            assert!(state.profiles[&work].container(id).is_none());
+            let open_tab = Action::OpenInContainer {
+                profile: side.clone(),
+                container: Some(id.clone()),
+                window: None,
+                url: Some("https://school.example/".into()),
+                new_window: false,
+            };
+            let tab = act(&store, open_tab).tab.unwrap();
+            if restart_while_off {
+                store = restart(&dir, store);
             }
             spaces(&store, true);
-            let check = |state: &BrowserState| {
-                assert_eq!(state.tabs[&tab].container_id.as_ref(), Some(&id));
+            let before = store.snapshot();
+            let after = restart(&dir, store).snapshot();
+            for loaded in [before, after] {
+                assert_eq!(loaded.tabs[&tab].container_id.as_ref(), Some(id));
                 for member in [&work, &side] {
-                    assert_eq!(
-                        state.profiles[member].container(&id).unwrap().name,
-                        "School"
-                    );
+                    let saved = loaded.profiles[member].container(id).unwrap();
+                    assert_eq!(saved.name, "School");
                 }
-            };
-            check(&store.snapshot());
-            drop(store);
-            check(&open(&dir).snapshot());
+            }
         }
     }
 
     #[test]
     fn turning_spaces_back_on_keeps_container_edits_and_deletions() {
-        let root = tempfile::tempdir().unwrap();
-        let dir = DataDir::new(root.path());
+        let (state, work, side, home) = three_profiles();
+        let (_root, dir) = session(&state);
         let store = open(&dir);
-        let profile = ProfileId::default_profile();
         spaces(&store, true);
         spaces(&store, false);
-        let containers = &store.snapshot().profiles[&profile].containers;
-        let renamed = containers[0].id.clone();
-        let removed = containers[1].id.clone();
-        store
-            .dispatch(Action::UpdateContainer {
-                profile: profile.clone(),
-                container: renamed.clone(),
+        let original = store.snapshot();
+        for id in [&home, &side] {
+            let list = &original.profiles[id].containers;
+            let rename = Action::UpdateContainer {
+                profile: id.clone(),
+                container: list[0].id.clone(),
                 name: "Private".into(),
                 color: Default::default(),
                 icon: None,
-            })
-            .unwrap();
-        store
-            .dispatch(Action::DeleteContainer {
-                profile: profile.clone(),
-                container: removed.clone(),
-            })
-            .unwrap();
+            };
+            let remove = Action::DeleteContainer {
+                profile: id.clone(),
+                container: list[1].id.clone(),
+            };
+            store.dispatch_batch(vec![rename, remove]).unwrap();
+        }
         spaces(&store, true);
-        drop(store);
-        let state = open(&dir).snapshot();
-        let current = &state.profiles[&profile];
-        assert_eq!(current.container(&renamed).unwrap().name, "Private");
-        assert!(current.container(&removed).is_none());
-        assert_eq!(current.containers.len(), containers.len() - 1);
+        let after = restart(&dir, store).snapshot();
+        for id in [home, work, side] {
+            let old = &original.profiles[&id].containers;
+            let current = &after.profiles[&id];
+            assert_eq!(current.container(&old[0].id).unwrap().name, "Private");
+            assert!(current.container(&old[1].id).is_none());
+            assert_eq!(current.containers.len(), old.len() - 1);
+        }
     }
 
     #[test]
@@ -493,6 +475,21 @@ mod tests {
         let (_root, dir) = session(&state);
         assert!(open(&dir).flush(WAIT));
         assert!(dir.exists(FILE));
+    }
+
+    #[test]
+    fn disabling_spaces_before_the_next_save_keeps_the_latest_move() {
+        let (state, _, side, home) = three_profiles();
+        let (_root, dir) = session(&state);
+        let store = open(&dir);
+        spaces(&store, true);
+        let moved = Action::MoveSpace(side.clone(), Destination::Existing(home.clone()));
+        store
+            .dispatch_batch(vec![moved, setting("spacesEnabled", false)])
+            .unwrap();
+        spaces(&store, true);
+        let saved = restart(&dir, store).snapshot();
+        assert_eq!(saved.profiles[&side].data_key(), home.as_str());
     }
 
     #[test]
@@ -509,21 +506,16 @@ mod tests {
             json!(["work", "side"])
         );
         spaces(&store, false);
-        let patch = SettingsPatch::new().set("localProfileNames", json!({"work":"Stale"}));
-        store
-            .dispatch(Action::UpdateSettings {
-                patch,
-                from_sync: false,
-            })
-            .unwrap();
+        act(
+            &store,
+            setting("localProfileNames", json!({"work":"Stale"})),
+        );
         assert!(store.flush(WAIT));
         assert_eq!(std::fs::read(&file).unwrap(), original);
         spaces(&store, true);
         assert!(store.snapshot().settings.local_profile_names.is_empty());
         let target = Destination::Existing(home.clone());
-        store
-            .dispatch(Action::MoveSpace(side.clone(), target))
-            .unwrap();
+        act(&store, Action::MoveSpace(side.clone(), target));
         assert!(store.flush(WAIT));
         let group = &read(&dir, FILE)["profiles"][home.as_str()];
         assert!(group["spaces"].as_array().unwrap().contains(&json!(side)));
@@ -550,25 +542,17 @@ mod tests {
             "Keeps its own Top Apps."
         );
         let store = BrowserStore::in_memory(state, IdGen::with_launch("t"));
-        let share = |profile: &ProfileId| {
-            let patch = ProfilePatch {
-                share_top_apps: Some(true),
-                ..Default::default()
-            };
-            store
-                .dispatch(Action::UpdateProfile {
-                    profile: profile.clone(),
-                    patch,
-                })
-                .unwrap();
+        let share = |profile| Action::UpdateProfile {
+            profile,
+            patch: ProfilePatch::top_apps("profile"),
         };
-        share(&work);
+        act(&store, share(work.clone()));
         let state = store.snapshot();
         assert_eq!(
             top_apps_description(&state, &work),
             "Shares once Side does."
         );
-        share(&side);
+        act(&store, share(side.clone()));
         let state = store.snapshot();
         assert_eq!(
             top_apps_description(&state, &work),

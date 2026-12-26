@@ -27,9 +27,10 @@ pub fn rename_sheet(view: &SettingsWindowView) -> AnyElement {
         _ => ("Rename Profile", "Rename"),
     };
     Dialog::sheet("rename-sheet", SheetSize::S, &p)
-        .on_dismiss(view.emit.dismiss(Msg::Command(SharedString::new_static(
-            "settings:sheetClose",
-        ))))
+        .on_dismiss(
+            view.emit
+                .dismiss(Msg::Command("settings:sheetClose".into())),
+        )
         .child(dialog_title(title, None, None, &p))
         .child(
             crate::primitives::controls::text_field(&view.rename_input, &p, false)
@@ -41,18 +42,14 @@ pub fn rename_sheet(view: &SettingsWindowView) -> AnyElement {
             None,
             [
                 PushButton::new("rename-cancel", "Cancel", &p)
-                    .on_click(view.emit.click(Msg::Command(SharedString::new_static(
-                        "settings:sheetClose",
-                    ))))
+                    .on_click(view.emit.click(Msg::Command("settings:sheetClose".into())))
                     .into_any_element(),
                 div()
                     .debug_selector(|| "rename-save".into())
                     .child(
                         PushButton::new("rename-save", confirm, &p)
                             .kind(ButtonKind::Primary)
-                            .on_click(view.emit.click(Msg::Command(SharedString::new_static(
-                                "settings:renameSave",
-                            )))),
+                            .on_click(view.emit.click(Msg::Command("settings:renameSave".into()))),
                     )
                     .into_any_element(),
             ],

@@ -750,6 +750,8 @@ dependencies = [
 name = "ardia-storage"
 version = "0.3.0"
 dependencies = [
+ "ardia-browsing-core",
+ "ardia-crypto",
  "libc",
  "parking_lot",
  "rusqlite",
@@ -757,6 +759,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "windows-sys 0.61.2",
+ "zeroize",
 ]
 
 [[package]]

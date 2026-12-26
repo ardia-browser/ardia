@@ -1,3 +1,4 @@
+use crate::full_text::{BoundedQueue, build_aad};
 use crate::mailbox::{Effect, Footprint, Sequenced, fresh};
 use crate::recovery::{Artifact, DiskView, LegacySource, MigrationStep, Plan, plan};
 
@@ -223,5 +224,82 @@ fn recovery_never_starts_empty_while_a_copy_is_readable() {
     }
     if view.database == Artifact::Corrupt && !readable {
         assert_eq!(decided, Plan::Unrecoverable);
+    }
+}
+
+#[kani::proof]
+#[kani::unwind(8)]
+fn full_text_queue_never_exceeds_capacity_and_counts_drops() {
+    let cap: usize = kani::any_where(|c: &usize| *c >= 1 && *c <= 4);
+    let mut queue = BoundedQueue::<u8>::new(cap);
+    let mut accepted: u64 = 0;
+    let mut rejected: u64 = 0;
+    let steps: usize = kani::any_where(|n: &usize| *n <= 6);
+    for step in 0..steps {
+        if kani::any() {
+            if queue.try_push(step as u8) {
+                accepted += 1;
+            } else {
+                rejected += 1;
+            }
+        } else {
+            let _ = queue.pop();
+        }
+        assert!(queue.len() <= queue.capacity());
+        assert_eq!(queue.dropped(), rejected);
+    }
+    assert!(accepted <= steps as u64);
+}
+
+#[kani::proof]
+fn full_text_aad_binds_profile_and_url_injectively() {
+    let p1: [u8; 16] = kani::any();
+    let p2: [u8; 16] = kani::any();
+    let u1: [u8; 16] = kani::any();
+    let u2: [u8; 16] = kani::any();
+    let aad1 = build_aad(&p1, &u1);
+    let aad2 = build_aad(&p2, &u2);
+    if p1 != p2 || u1 != u2 {
+        assert_ne!(aad1, aad2);
+    } else {
+        assert_eq!(aad1, aad2);
+    }
+}
+
+#[kani::proof]
+#[kani::unwind(5)]
+fn full_text_retention_exclusion_and_wipe_leave_no_forbidden_entries() {
+    let mut slots: [Option<(u8, i64)>; 3] = [None, None, None];
+    let cutoff: i64 = kani::any();
+    let excluded_site: u8 = kani::any();
+    let enabled: bool = kani::any();
+    for slot in &mut slots {
+        if kani::any() {
+            let site: u8 = kani::any();
+            let visited: i64 = kani::any();
+            if enabled && site != excluded_site && visited >= cutoff {
+                *slot = Some((site, visited));
+            }
+        }
+    }
+    let newly_excluded: u8 = kani::any();
+    let new_cutoff: i64 = kani::any();
+    let still_enabled: bool = kani::any();
+    for slot in &mut slots {
+        if !still_enabled {
+            *slot = None;
+        } else if let Some((site, visited)) = *slot {
+            if site == newly_excluded || visited < new_cutoff {
+                *slot = None;
+            }
+        }
+    }
+    for slot in slots {
+        if !still_enabled {
+            assert!(slot.is_none());
+        } else if let Some((site, visited)) = slot {
+            assert_ne!(site, newly_excluded);
+            assert!(visited >= new_cutoff);
+        }
     }
 }

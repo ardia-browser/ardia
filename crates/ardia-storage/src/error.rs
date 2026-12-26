@@ -40,6 +40,8 @@ pub enum StorageError {
     WriterStopped(String),
     #[error("timed out waiting for the storage writer")]
     FlushTimeout,
+    #[error("encrypted storage authentication failed")]
+    Crypto,
 }
 
 impl StorageError {

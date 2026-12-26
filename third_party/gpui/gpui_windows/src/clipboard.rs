@@ -195,14 +195,20 @@ fn write_string(item: &ClipboardString) -> Result<()> {
         .collect_vec();
     set_clipboard_bytes(&wide, CF_UNICODETEXT.0 as u32)?;
 
-    if let Some(metadata) = item.metadata.as_ref() {
-        let hash_bytes = ClipboardString::text_hash(&text).to_ne_bytes();
-        set_clipboard_bytes(&hash_bytes, *CLIPBOARD_HASH_FORMAT)?;
-
-        let wide: Vec<u16> = metadata.encode_utf16().chain(Some(0)).collect_vec();
-        set_clipboard_bytes(&wide, *CLIPBOARD_METADATA_FORMAT)?;
+    if let Some(metadata) = item.metadata.as_ref()
+        && let Err(e) = write_metadata(&text, metadata)
+    {
+        log::warn!("Copied the text without its metadata: {e}");
     }
     Ok(())
+}
+
+fn write_metadata(text: &str, metadata: &str) -> Result<()> {
+    let hash_bytes = ClipboardString::text_hash(text).to_ne_bytes();
+    set_clipboard_bytes(&hash_bytes, *CLIPBOARD_HASH_FORMAT)?;
+
+    let wide: Vec<u16> = metadata.encode_utf16().chain(Some(0)).collect_vec();
+    set_clipboard_bytes(&wide, *CLIPBOARD_METADATA_FORMAT)
 }
 
 fn write_image(item: &Image) -> Result<bool> {
@@ -223,8 +229,11 @@ fn write_image(item: &Image) -> Result<bool> {
     // SVG can't be rasterized by the image crate, so skip it.
     if item.format != ImageFormat::Svg && native_format != Some(*CLIPBOARD_PNG_FORMAT) {
         if let Some(png_bytes) = convert_to_png(item.bytes(), item.format) {
-            set_clipboard_bytes(&png_bytes, *CLIPBOARD_PNG_FORMAT)?;
-            written = true;
+            match set_clipboard_bytes(&png_bytes, *CLIPBOARD_PNG_FORMAT) {
+                Ok(()) => written = true,
+                Err(e) if written => log::warn!("Copied the image without a PNG version: {e}"),
+                Err(e) => return Err(e),
+            }
         }
     }
     Ok(written)

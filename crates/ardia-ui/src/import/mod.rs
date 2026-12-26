@@ -47,6 +47,8 @@ pub const AVATAR: f32 = 28.0;
 pub const LOADING_TOP: f32 = 80.0;
 pub const CHOOSE_TITLE: &str = "Import from Another Browser";
 pub const PROFILES_TITLE: &str = "Choose profiles to import";
+pub const INCOMPLETE_TITLE: &str = "Import incomplete";
+pub const INCOMPLETE_SUBTITLE: &str = "Some of your data didn't come over.";
 pub const PROFILES_NOTE: &str =
     "The first goes into your selected Ardia profile; each other one becomes a new profile.";
 
@@ -1404,18 +1406,6 @@ fn came_over(stage: &ImportStage) -> bool {
     stage.done > 0 && stage.key != "extensions"
 }
 
-fn failed_heading(progress: &ImportProgress) -> (&'static str, &'static str) {
-    let engine = progress.search_engine.as_ref();
-    if progress.stages.iter().any(came_over) || engine.is_some_and(|notice| !notice.offered) {
-        (
-            "Partially imported",
-            "Some of your data didn't come over. The rest is in Ardia.",
-        )
-    } else {
-        ("Import failed", "None of your data came over.")
-    }
-}
-
 pub fn failures(progress: &ImportProgress) -> Vec<String> {
     progress
         .stages
@@ -1642,9 +1632,13 @@ fn done_body(
     let summary = summary(progress);
     let failed = failures(progress);
     if !failed.is_empty() {
-        let (title, subtitle) = failed_heading(progress);
         return div()
-            .child(title_block(title.to_owned(), Some(subtitle), false, p))
+            .child(title_block(
+                INCOMPLETE_TITLE.to_owned(),
+                Some(INCOMPLETE_SUBTITLE),
+                false,
+                p,
+            ))
             .child(
                 TextRole::Label
                     .apply(div())
@@ -2008,12 +2002,6 @@ mod tests {
                         let part = done > 0 && key != "extensions";
                         let listed = part && !failed && key != "spaces";
                         assert_eq!(!summary(&progress).is_empty(), listed, "{key}");
-                        let title = if part {
-                            "Partially imported"
-                        } else {
-                            "Import failed"
-                        };
-                        assert_eq!(failed_heading(&progress).0, title, "{key}");
                         assert!(
                             lines
                                 .iter()
@@ -2023,23 +2011,6 @@ mod tests {
                     }
                 }
             }
-        }
-    }
-
-    #[test]
-    fn an_import_that_only_switched_the_search_engine_brought_something() {
-        let mut history = ImportStage::new("history", "History");
-        history.state = StageState::Failed("damaged".into());
-        let mut progress = ImportProgress::new(1, "Chrome", vec![history]);
-        assert_eq!(failed_heading(&progress).0, "Import failed");
-        for (offered, title) in [(true, "Import failed"), (false, "Partially imported")] {
-            progress.search_engine = Some(crate::host_data::EngineNotice {
-                name: "DuckDuckGo".into(),
-                offered,
-                failure: None,
-                choice: crate::host_data::EngineChoice::Known("duckduckgo".into()),
-            });
-            assert_eq!(failed_heading(&progress).0, title);
         }
     }
 

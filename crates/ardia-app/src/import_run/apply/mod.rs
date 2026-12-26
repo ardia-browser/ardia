@@ -212,6 +212,7 @@ impl AppCoordinator {
                                     .count()
                                     > 1;
                             let first = destinations == 0;
+                            let before = self.store.snapshot().profile_order.len();
                             let Some(dest) = self.import_destination(
                                 destinations,
                                 &target,
@@ -225,6 +226,7 @@ impl AppCoordinator {
                                 continue;
                             };
                             destinations += 1;
+                            let made = self.store.snapshot().profile_order.len() > before;
                             if shared {
                                 let _ = self.dispatch_quietly(ardia_state::Action::UpdateProfile {
                                     profile: dest.clone(),
@@ -250,7 +252,7 @@ impl AppCoordinator {
                                 ),
                             );
                             let (tabs, skipped) = self.import_space(&dest, &space);
-                            in_spaces += usize::from(tabs > 0 || named || !first);
+                            in_spaces += usize::from(tabs > 0 || named || made);
                             if skipped > 0 {
                                 notes.push(format!(
                                     "{} in {name}'s folders weren't imported: each folder brings up to 5,000 links.",

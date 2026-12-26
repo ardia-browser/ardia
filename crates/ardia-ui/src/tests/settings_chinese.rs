@@ -139,6 +139,31 @@ fn the_import_headings_read_in_simplified_chinese() {
 }
 
 #[test]
+fn an_incomplete_import_reads_in_simplified_chinese() {
+    use super::import_steps::{click, open, two_profiles};
+    use crate::import::{INCOMPLETE_SUBTITLE, INCOMPLETE_TITLE};
+    let lines = shaped_after(|cx| {
+        let (host, handle) = open(cx, two_profiles());
+        choose_simplified_chinese(&host);
+        click(cx, handle, "import-start");
+        click(cx, handle, "import-start");
+        let mut progress = host.import_progress().expect("a run");
+        for stage in &mut progress.stages {
+            stage.state = crate::host_data::StageState::Failed("damaged".into());
+        }
+        progress.finished = true;
+        host.set_import_progress(Some(progress));
+        cx.executor().advance_clock(crate::import::DONE_DELAY * 2);
+        cx.run_until_parked();
+    });
+    assert_reads(
+        &lines,
+        &["导入不完整", "部分数据未能导入。"],
+        &[INCOMPLETE_TITLE, INCOMPLETE_SUBTITLE],
+    );
+}
+
+#[test]
 fn the_shortcuts_command_list_reads_in_simplified_chinese() {
     let lines = shaped_in_simplified_chinese(Pane::Shortcuts, |_| {});
     assert_reads(

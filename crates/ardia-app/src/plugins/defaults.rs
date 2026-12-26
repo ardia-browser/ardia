@@ -52,6 +52,7 @@ pub const CONFIG_SETTING_KEYS: &[&str] = &[
     "showTopAppBadges",
     "showTabHoverMenu",
     "showFullUrlInTabHoverMenu",
+    "showPagePreviewInTabHoverMenu",
     "closedTopAppTiles",
     "topAppFolders",
     "unreadHiddenSites",

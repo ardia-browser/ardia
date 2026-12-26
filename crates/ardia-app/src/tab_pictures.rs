@@ -159,6 +159,17 @@ impl TabPictures {
         (shown, job)
     }
 
+    pub fn saved(&mut self, tab: &TabId) -> (Option<Arc<RenderImage>>, Option<DecodeJob>) {
+        if self
+            .pictures
+            .get(tab)
+            .is_some_and(|kept| kept.refresh_deferred)
+        {
+            return (None, None);
+        }
+        self.wanted(tab)
+    }
+
     pub fn decode_not_started(&mut self, tab: &TabId, capture: u64) {
         if let Some(kept) = self.pictures.get_mut(tab)
             && kept.decoding == Some(capture)
@@ -367,6 +378,14 @@ impl AppCoordinator {
         shown
     }
 
+    pub(crate) fn saved_picture_of(&self, tab: &TabId) -> Option<Arc<RenderImage>> {
+        let (shown, job) = self.bridge.lock().tab_pictures.saved(tab);
+        if let Some(job) = job {
+            self.decode_picture(job);
+        }
+        shown
+    }
+
     fn decode_picture(&self, job: DecodeJob) {
         let DecodeJob {
             tab,
@@ -441,6 +460,21 @@ mod tests {
         )
         .expect("jpeg");
         bytes
+    }
+
+    #[test]
+    fn a_saved_picture_lookup_never_uses_up_a_deferred_refresh() {
+        let mut pictures = TabPictures::default();
+        let tab = TabId::new("saved");
+        pictures.keep_bytes(tab.clone(), jpeg());
+        let job = pictures.saved(&tab).1.expect("a decode job");
+        assert!(pictures.decoded(&tab, job.capture, Some(picture())));
+        assert!(pictures.saved(&tab).0.is_some());
+
+        assert!(pictures.defer_refresh(&tab));
+        let (shown, job) = pictures.saved(&tab);
+        assert!(shown.is_none() && job.is_none());
+        assert!(pictures.take_deferred_refresh(&tab));
     }
 
     fn shown_now(pictures: &mut TabPictures, tab: &TabId) -> Arc<RenderImage> {

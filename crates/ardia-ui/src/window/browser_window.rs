@@ -44,6 +44,7 @@ use crate::popovers::prompts::close_with_downloads;
 use crate::popovers::toast::toasts;
 use crate::primitives::text_input::{Edit, InputEvent, InputStyle, SubmitKind, TextInput};
 use crate::primitives::theme_bridge::{traffic_light_origin, tucked_traffic_lights};
+use crate::sidebar::hover_preview;
 use crate::sidebar::model::{Sections, sections};
 use crate::sidebar::{floating_sidebar, tab_strip};
 use crate::store_link::{StoreChange, StoreLink};
@@ -913,6 +914,7 @@ impl BrowserWindowView {
         if topics.contains(HostTopics::MENU_CLOSED) {
             self.retry_page_focus_after_menu(window, cx);
         }
+        hover_preview::redraw_for_picture(topics, &self.state, &self.window_id, window);
         if topics.contains(HostTopics::MENU_BAR) {
             self.note_full_screen_display(window, cx);
         }

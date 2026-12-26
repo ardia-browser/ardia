@@ -1,7 +1,9 @@
 use super::{BrowserState, PICTURE_WATCH, TabId, TabSwitcherView};
 
 pub fn settle_target(state: &BrowserState, window: &str) -> Option<(u64, TabId)> {
-    if state.settings.tab_switcher_view != TabSwitcherView::Thumbnails {
+    if state.settings.tab_switcher_view != TabSwitcherView::Thumbnails
+        && !state.settings.previews_pages_on_tab_hover()
+    {
         PICTURE_WATCH.with(|watch| {
             if let Some((seen, generation)) = watch.borrow_mut().get_mut(window)
                 && seen.take().is_some()

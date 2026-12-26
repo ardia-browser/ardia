@@ -78,6 +78,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("showTopAppBadges", "must be true or false"),
     ("showTabHoverMenu", "must be true or false"),
     ("showFullUrlInTabHoverMenu", "must be true or false"),
+    ("showPagePreviewInTabHoverMenu", "must be true or false"),
     ("closedTopAppTiles", "must be true or false"),
     ("topAppFolders", "must be true or false"),
     ("unreadHiddenSites", "must be a list of strings"),
@@ -296,10 +297,7 @@ pub fn checked(
             .into_iter()
             .map(|e| e.id)
             .collect();
-            if !value
-                .as_str()
-                .is_some_and(|v| engines.iter().any(|e| e == v))
-            {
+            if !engines.iter().any(|engine| value == engine) {
                 out.problems.push(format!(
                     "{label}: searchEngine must name an existing engine ({})",
                     listed(&engines)

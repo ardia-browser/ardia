@@ -1,6 +1,7 @@
 mod command_bar;
 mod link_options;
 mod little_ardia;
+mod tab_hover;
 
 use crate::host::ProfileFlagKind as Flag;
 use crate::host::UtilityWindowKind;
@@ -879,6 +880,7 @@ pub const ROWS: &[Row] = &[
         .says("Off, it shows only the domain.")
         .keys("hover hover card popup url address link domain full url path")
         .when(When::TabHoverMenu, "Turn on Show tab hover menu to use this"),
+    tab_hover::PAGE_PREVIEW,
     row("tabs.autoPictureInPicture", Tabs, "Media", "Automatic Picture in Picture", Toggle("autoPictureInPicture"))
         .says("Videos and calls pop out when you switch tabs or leave the window.")
         .keys("pip video floating mini player"),

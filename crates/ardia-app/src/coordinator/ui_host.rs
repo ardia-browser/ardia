@@ -1262,6 +1262,10 @@ impl UiHost for AppCoordinator {
         self.picture_of(tab_id)
     }
 
+    fn saved_tab_picture(&self, tab_id: &TabId) -> Option<Arc<gpui::RenderImage>> {
+        self.saved_picture_of(tab_id)
+    }
+
     fn remember_tab_picture(&self, tab_id: &TabId) {
         self.remember_picture(tab_id);
     }

@@ -33,6 +33,7 @@ use crate::window::lost_screen::{Sighting, WindowSight};
 
 mod find;
 mod new_tab;
+mod pictures;
 mod plugins;
 mod profiles;
 mod window_sight;
@@ -363,6 +364,7 @@ struct Recorded {
     tab_pictures: HashMap<TabId, Arc<gpui::RenderImage>>,
     retired_tab_pictures: Vec<Arc<gpui::RenderImage>>,
     wanted_pictures: Vec<TabId>,
+    wanted_saved_pictures: Vec<TabId>,
     media_access: HashMap<TabId, crate::host_data::MediaCapture>,
     media_pips: HashSet<TabId>,
     remembered_pictures: Vec<TabId>,
@@ -550,19 +552,6 @@ impl MockUiHost {
             .collect()
     }
 
-    pub fn set_tab_picture(&self, tab: &TabId, picture: Arc<gpui::RenderImage>) {
-        {
-            let mut recorded = self.recorded.lock();
-            let replaced = recorded.tab_pictures.insert(tab.clone(), picture);
-            recorded.retired_tab_pictures.extend(replaced);
-        }
-        self.signal.emit(HostTopics::PICTURES);
-    }
-
-    pub fn wanted_pictures(&self) -> Vec<TabId> {
-        self.recorded.lock().wanted_pictures.clone()
-    }
-
     fn retire_closed_tab_pictures(&self) {
         let state = self.store.snapshot();
         let mut recorded = self.recorded.lock();
@@ -597,10 +586,6 @@ impl MockUiHost {
             recorded.calls.push(call);
         }
         self.signal.emit(HostTopics::PAGE | HostTopics::PICTURES);
-    }
-
-    pub fn remembered_pictures(&self) -> Vec<TabId> {
-        self.recorded.lock().remembered_pictures.clone()
     }
 
     pub fn take_finished_tab_switches(&self) -> Vec<(WindowId, TabId)> {
@@ -1409,6 +1394,12 @@ impl UiHost for MockUiHost {
     fn tab_picture(&self, tab_id: &TabId) -> Option<Arc<gpui::RenderImage>> {
         let mut recorded = self.recorded.lock();
         recorded.wanted_pictures.push(tab_id.clone());
+        recorded.tab_pictures.get(tab_id).cloned()
+    }
+
+    fn saved_tab_picture(&self, tab_id: &TabId) -> Option<Arc<gpui::RenderImage>> {
+        let mut recorded = self.recorded.lock();
+        recorded.wanted_saved_pictures.push(tab_id.clone());
         recorded.tab_pictures.get(tab_id).cloned()
     }
 

@@ -654,6 +654,15 @@
   "synced": true
  },
  {
+  "key": "showPagePreviewInTabHoverMenu",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": false,
+  "writable": true,
+  "synced": true
+ },
+ {
   "key": "closedTopAppTiles",
   "schema": {
    "type": "boolean"

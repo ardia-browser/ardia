@@ -1335,17 +1335,9 @@ fn actions(c: &Chrome, tab: &Tab) -> Vec<AnyElement> {
 }
 
 pub fn tab_card(c: &Chrome, tab: &Tab) -> AnyElement {
-    crate::window::chrome::TabHoverCard::new(
-        tab,
-        c.favicon(tab),
-        c.look.icon_points(16.),
-        c.state.settings.show_full_url_in_tab_hover_menu,
-        &super::peek_backdrop::hover_card_look(c.look).p,
-        c.state,
-    )
-    .body()
-    .child(action_row(actions(c, tab)))
-    .into_any_element()
+    super::hover_preview::card_body(c, tab, c.look.icon_points(16.))
+        .child(action_row(actions(c, tab)))
+        .into_any_element()
 }
 
 #[cfg(test)]

@@ -221,13 +221,19 @@ impl NativeViews {
             .host_owner
             .get()
             .filter(|owner| *owner != window && unsafe { IsWindow(Some(*owner)) }.as_bool());
-        for owned in host_windows_owned_by(window) {
+        for owned in windows_owned_by(window) {
             unsafe {
-                match new_owner {
-                    Some(owner) => {
+                let class_name = window_class_name(owned);
+                let ex_style = get_window_long(owned, GWL_EXSTYLE) as u32;
+                match owned_window_action(&class_name, ex_style, new_owner) {
+                    OwnedWindowAction::LeaveOwned => {}
+                    OwnedWindowAction::Disown => {
+                        set_window_long(owned, GWLP_HWNDPARENT, 0);
+                    }
+                    OwnedWindowAction::Reparent(owner) => {
                         set_window_long(owned, GWLP_HWNDPARENT, owner.0 as isize);
                     }
-                    None => {
+                    OwnedWindowAction::HideAndDisown => {
                         ShowWindow(owned, SW_HIDE).ok().ok();
                         set_window_long(owned, GWLP_HWNDPARENT, 0);
                     }
@@ -436,7 +442,7 @@ fn is_still_hosted(attached: &AttachedView) -> bool {
     }
 }
 
-fn host_windows_owned_by(window: HWND) -> Vec<HWND> {
+fn windows_owned_by(window: HWND) -> Vec<HWND> {
     unsafe extern "system" fn collect(hwnd: HWND, windows: LPARAM) -> BOOL {
         let windows = unsafe { &mut *(windows.0 as *mut Vec<HWND>) };
         windows.push(hwnd);
@@ -455,18 +461,43 @@ fn host_windows_owned_by(window: HWND) -> Vec<HWND> {
     }
     thread_windows
         .into_iter()
-        .filter(|owned| {
-            unsafe { GetWindow(*owned, GW_OWNER) }.ok() == Some(window)
-                && !is_gpui_or_system_window(*owned)
-        })
+        .filter(|owned| unsafe { GetWindow(*owned, GW_OWNER) }.ok() == Some(window))
         .collect()
 }
 
-fn is_gpui_or_system_window(hwnd: HWND) -> bool {
+fn window_class_name(hwnd: HWND) -> String {
     let mut class_name = [0u16; 64];
     let length = unsafe { GetClassNameW(hwnd, &mut class_name) } as usize;
-    let class_name = String::from_utf16_lossy(class_name.get(..length).unwrap_or_default());
-    matches!(class_name.as_str(), "Zed::Window" | "IME" | "MSCTFIME UI")
+    String::from_utf16_lossy(class_name.get(..length).unwrap_or_default())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OwnedWindowAction {
+    LeaveOwned,
+    Disown,
+    Reparent(HWND),
+    HideAndDisown,
+}
+
+fn owned_window_action(
+    class_name: &str,
+    ex_style: u32,
+    new_owner: Option<HWND>,
+) -> OwnedWindowAction {
+    match class_name {
+        "GpuiFast::Window" | "Zed::Window" => {
+            if ex_style & WS_EX_DLGMODALFRAME.0 == 0 {
+                OwnedWindowAction::Disown
+            } else {
+                OwnedWindowAction::LeaveOwned
+            }
+        }
+        "IME" | "MSCTFIME UI" => OwnedWindowAction::LeaveOwned,
+        _ => match new_owner {
+            Some(owner) => OwnedWindowAction::Reparent(owner),
+            None => OwnedWindowAction::HideAndDisown,
+        },
+    }
 }
 
 fn release_view(window: HWND, attached: AttachedView) {
@@ -757,5 +788,52 @@ impl WindowsWindowInner {
             callback(input);
             self.state.callbacks.input.set(Some(callback));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn owned_window_teardown_disowns_non_modal_gpui_windows_and_keeps_dialogs() {
+        let gpui_class = unsafe { WINDOW_CLASS_NAME.to_string() }.expect("valid class name");
+        let host = HWND(0x1234 as *mut c_void);
+        for class in [gpui_class.as_str(), "Zed::Window"] {
+            assert_eq!(
+                owned_window_action(class, WS_EX_APPWINDOW.0, Some(host)),
+                OwnedWindowAction::Disown
+            );
+            assert_eq!(
+                owned_window_action(class, WS_EX_APPWINDOW.0, None),
+                OwnedWindowAction::Disown
+            );
+            assert_eq!(
+                owned_window_action(class, WS_EX_DLGMODALFRAME.0, Some(host)),
+                OwnedWindowAction::LeaveOwned
+            );
+            assert_eq!(
+                owned_window_action(class, WS_EX_DLGMODALFRAME.0, None),
+                OwnedWindowAction::LeaveOwned
+            );
+        }
+        for system in ["IME", "MSCTFIME UI"] {
+            assert_eq!(
+                owned_window_action(system, 0, Some(host)),
+                OwnedWindowAction::LeaveOwned
+            );
+            assert_eq!(
+                owned_window_action(system, 0, None),
+                OwnedWindowAction::LeaveOwned
+            );
+        }
+        assert_eq!(
+            owned_window_action("Chrome_WidgetWin_1", 0, Some(host)),
+            OwnedWindowAction::Reparent(host)
+        );
+        assert_eq!(
+            owned_window_action("Chrome_WidgetWin_1", 0, None),
+            OwnedWindowAction::HideAndDisown
+        );
     }
 }

@@ -407,7 +407,7 @@ pub struct Bridge {
     pub strip_tabs: HashMap<EngineTabId, EngineWindowId>,
     pub app_links_unshown: HashMap<EngineWindowId, (EngineTabId, std::time::Instant)>,
     pub engine_made: HashSet<WindowId>,
-    pub engine_popups: HashSet<WindowId>,
+    pub engine_popups: HashMap<WindowId, Option<WindowId>>,
     pub opening_extension_popups: HashSet<WindowId>,
     pub(crate) page_first: crate::page_first::PageFirstWindows,
     pub side_panels: HashMap<WindowId, crate::extensions::SidePanelEntry>,
@@ -444,4 +444,25 @@ pub struct Bridge {
     pub webkit: crate::webkit::tabs::WebKitBook,
     pub lifecycle: crate::tab_lifecycle::LifecycleBook,
     pub typed_redirects: crate::typed_redirects::TypedRedirectWatch,
+}
+
+impl Bridge {
+    pub(crate) fn set_engine_popup_owner(&mut self, popup: &WindowId, owner: WindowId) -> bool {
+        match self.engine_popups.get_mut(popup) {
+            Some(slot) if slot.as_ref() != Some(&owner) => {
+                *slot = Some(owner);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub(crate) fn forget_engine_popup(&mut self, window: &WindowId) {
+        self.engine_popups.remove(window);
+        for owner in self.engine_popups.values_mut() {
+            if owner.as_ref() == Some(window) {
+                *owner = None;
+            }
+        }
+    }
 }

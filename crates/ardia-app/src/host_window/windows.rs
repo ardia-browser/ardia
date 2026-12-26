@@ -9,15 +9,18 @@ use ardia_platform::{
     WindowGeometry, WindowRole, WindowStateFlag, WindowStateFlags,
 };
 use ardia_state::WindowId;
-use ardia_ui::host::UtilityWindowKind;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use windows_sys::Win32::Foundation::{HWND, RECT};
+use windows_sys::Win32::Foundation::{ERROR_SUCCESS, GetLastError, HWND, RECT, SetLastError};
 use windows_sys::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromRect};
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetClientRect, GetForegroundWindow, GetWindowRect, IsIconic, IsWindow, IsWindowVisible,
-    IsZoomed, SW_MAXIMIZE, SW_RESTORE, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, ShowWindow,
+    GA_ROOT, GW_OWNER, GWL_STYLE, GWLP_HWNDPARENT, GetAncestor, GetClientRect, GetForegroundWindow,
+    GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, HWND_TOP, IsIconic,
+    IsWindow, IsWindowVisible, IsZoomed, SW_MAXIMIZE, SW_RESTORE, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    WS_CHILD,
 };
 
 use crate::coordinator::AppCoordinator;
@@ -266,12 +269,89 @@ pub fn floats_above_other_apps(window: &mut gpui::Window) -> bool {
     window.is_kept_on_top()
 }
 
-pub fn settle_utility_level(window: &mut gpui::Window, kind: UtilityWindowKind, floating: bool) {
-    if let Some(on) =
-        crate::window_roles::utility_keeps_on_top(kind, window.is_kept_on_top(), floating)
-    {
+pub fn settle_utility_level(
+    window: &mut gpui::Window,
+    kind: crate::window_roles::TrackedUtility,
+    floating: bool,
+) {
+    if let Some(on) = kind.keeps_on_top(window.is_kept_on_top(), floating) {
         window.set_keep_on_top(on);
     }
+}
+
+pub fn window_owner_handle(window: &gpui::Window) -> Option<HostWindowHandle> {
+    page_surface(window)
+}
+
+pub fn set_window_owner(window: &gpui::Window, owner: HostWindowHandle) -> bool {
+    let Some(hwnd) = page_surface(window) else {
+        return false;
+    };
+    set_hwnd_owner(hwnd.as_ptr(), Some(owner.as_ptr()))
+}
+
+fn hwnd_owner(hwnd: HWND) -> Option<HWND> {
+    let owner = unsafe { GetWindow(hwnd, GW_OWNER) };
+    (!owner.is_null()).then_some(owner)
+}
+
+fn set_hwnd_owner(hwnd: HWND, owner: Option<HWND>) -> bool {
+    let thread = unsafe { GetCurrentThreadId() };
+    if hwnd.is_null()
+        || unsafe { IsWindow(hwnd) == 0 }
+        || unsafe { GetWindowThreadProcessId(hwnd, std::ptr::null_mut()) } != thread
+    {
+        return false;
+    }
+    let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) } as u32;
+    if style & WS_CHILD != 0 {
+        return false;
+    }
+    let owner_value = match owner {
+        Some(owner) => {
+            if owner.is_null()
+                || owner == hwnd
+                || unsafe { IsWindow(owner) == 0 }
+                || unsafe { GetAncestor(owner, GA_ROOT) } != owner
+                || unsafe { GetWindowThreadProcessId(owner, std::ptr::null_mut()) } != thread
+            {
+                return false;
+            }
+            let mut cursor = hwnd_owner(owner);
+            let mut hops = 0usize;
+            while let Some(ancestor) = cursor {
+                if ancestor == hwnd || hops >= 64 {
+                    return false;
+                }
+                hops += 1;
+                cursor = hwnd_owner(ancestor);
+            }
+            owner as isize
+        }
+        None => 0,
+    };
+    if hwnd_owner(hwnd) == owner {
+        return true;
+    }
+    unsafe { SetLastError(ERROR_SUCCESS) };
+    let previous = unsafe { SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, owner_value) };
+    if previous == 0 && unsafe { GetLastError() } != ERROR_SUCCESS {
+        return false;
+    }
+    if owner.is_some() {
+        unsafe {
+            SetWindowPos(
+                hwnd,
+                HWND_TOP,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+            );
+        }
+    }
+    true
 }
 
 pub fn set_window_role(_handle: HostWindowHandle, _role: WindowRole) {}
@@ -303,3 +383,114 @@ pub fn handoff_closed(_window: &WindowId) {}
 pub fn handoff_disarm(_window: &WindowId) {}
 
 pub fn handoff_app_link_opened_from(_tab: Option<ardia_state::TabId>) {}
+
+#[cfg(test)]
+mod owner_tests {
+    use std::sync::Once;
+
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DestroyWindow, GW_HWNDNEXT, GWL_EXSTYLE, HWND_TOPMOST,
+        RegisterClassW, WNDCLASSW, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_TOPMOST, WS_SYSMENU,
+        WS_THICKFRAME,
+    };
+
+    use super::*;
+
+    const CLASS: *const u16 = windows_sys::w!("ArdiaOwnedPopupTest");
+
+    struct TestHwnd(HWND);
+
+    impl Drop for TestHwnd {
+        fn drop(&mut self) {
+            if unsafe { IsWindow(self.0) != 0 } {
+                unsafe { DestroyWindow(self.0) };
+            }
+        }
+    }
+
+    fn make_window() -> TestHwnd {
+        static ONCE: Once = Once::new();
+        ONCE.call_once(|| {
+            let class = WNDCLASSW {
+                lpfnWndProc: Some(DefWindowProcW),
+                hInstance: unsafe { GetModuleHandleW(std::ptr::null()) },
+                lpszClassName: CLASS,
+                ..unsafe { std::mem::zeroed() }
+            };
+            unsafe { RegisterClassW(&class) };
+        });
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WS_EX_APPWINDOW,
+                CLASS,
+                std::ptr::null(),
+                WS_SYSMENU | WS_THICKFRAME | WS_CAPTION,
+                80,
+                80,
+                320,
+                240,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                GetModuleHandleW(std::ptr::null()),
+                std::ptr::null(),
+            )
+        };
+        assert!(!hwnd.is_null());
+        TestHwnd(hwnd)
+    }
+
+    fn is_topmost(hwnd: HWND) -> bool {
+        (unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32) & WS_EX_TOPMOST == WS_EX_TOPMOST
+    }
+
+    fn set_z(hwnd: HWND, insert_after: HWND, flags: u32) {
+        assert_ne!(
+            unsafe { SetWindowPos(hwnd, insert_after, 0, 0, 0, 0, flags) },
+            0
+        );
+    }
+
+    fn is_above_in_z_order(upper: HWND, lower: HWND) -> bool {
+        let mut cursor = unsafe { GetWindow(upper, GW_HWNDNEXT) };
+        for _ in 0..4096 {
+            if cursor.is_null() {
+                return false;
+            }
+            if cursor == lower {
+                return true;
+            }
+            cursor = unsafe { GetWindow(cursor, GW_HWNDNEXT) };
+        }
+        false
+    }
+
+    #[test]
+    fn owned_popup_stays_above_a_raised_topmost_owner_and_outlives_it_when_disowned() {
+        let keep = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+        let owner = make_window();
+        let popup = make_window();
+        set_z(owner.0, HWND_TOPMOST, keep | SWP_NOOWNERZORDER);
+        assert!(set_hwnd_owner(popup.0, Some(owner.0)));
+        assert_eq!(hwnd_owner(popup.0), Some(owner.0));
+        set_z(popup.0, HWND_TOPMOST, keep | SWP_NOOWNERZORDER);
+        assert!(is_topmost(popup.0));
+        assert!(!set_hwnd_owner(popup.0, Some(popup.0)));
+        assert!(!set_hwnd_owner(owner.0, Some(popup.0)));
+        for insert_after in [HWND_TOP, HWND_TOPMOST] {
+            set_z(owner.0, insert_after, keep);
+            assert!(is_above_in_z_order(popup.0, owner.0));
+        }
+        assert!(set_hwnd_owner(popup.0, None));
+        assert_eq!(hwnd_owner(popup.0), None);
+        drop(owner);
+        assert_ne!(unsafe { IsWindow(popup.0) }, 0);
+
+        let regular = make_window();
+        let regular_popup = make_window();
+        assert!(set_hwnd_owner(regular_popup.0, Some(regular.0)));
+        set_z(regular_popup.0, HWND_TOPMOST, keep | SWP_NOOWNERZORDER);
+        assert!(is_topmost(regular_popup.0));
+        assert!(!is_topmost(regular.0));
+        assert!(set_hwnd_owner(regular_popup.0, None));
+    }
+}

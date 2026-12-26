@@ -59,6 +59,32 @@ fn kept_on_top(handle: AnyWindowHandle, cx: &mut TestAppContext) -> bool {
     })
 }
 
+fn alert_spec() -> ardia_ui::alert::AlertSpec {
+    ardia_ui::alert::AlertSpec {
+        title: "Notice".into(),
+        detail: "Something happened.".into(),
+        buttons: vec![ardia_ui::alert::AlertButton {
+            label: "OK".into(),
+            kind: ardia_ui::primitives::controls::ButtonKind::Primary,
+        }],
+        default: 0,
+        cancel: 0,
+    }
+}
+
+fn open_alert_window(cx: &mut TestAppContext) -> AnyWindowHandle {
+    cx.update(|cx| {
+        ardia_ui::alert::open_alert(
+            cx,
+            alert_spec(),
+            |_, _| ardia_ui::alert::AfterChoice::Close,
+            |_| {},
+        )
+    })
+    .expect("the alert opens")
+    .into()
+}
+
 fn toggle(desk: &Desk, cx: &mut TestAppContext) -> Option<bool> {
     let flipped = cx.update(|cx| {
         desk.handle
@@ -93,6 +119,7 @@ impl Desk {
         );
         app.start();
         app.pump();
+        cx.update(|cx| crate::window_roles::install_alert_restacking(&app, cx));
         let little = app
             .dispatch_action(Action::OpenWindow {
                 kind: WindowKind::LittleArdia,
@@ -258,6 +285,143 @@ fn an_extension_popup_from_little_ardia_opens_as_its_dialog_in_front_of_it(
         kept_on_top(popup_handle, cx),
         "the popup joins Little Ardia's kept-on-top layer instead of opening under it"
     );
+    assert_eq!(desk.app.popup_opener(&desk.little), None);
+    assert_eq!(desk.app.popup_opener(&popup), Some(desk.little.clone()));
+    let background = desk
+        .app
+        .dispatch_action(Action::OpenWindow {
+            kind: WindowKind::Main,
+            profile: None,
+            url: Some("https://background.example/".into()),
+            frame: None,
+        })
+        .expect("a background window")
+        .window
+        .expect("its id");
+    settle(&desk.app, cx);
+    let background_tab = desk
+        .app
+        .store()
+        .snapshot()
+        .tabs
+        .values()
+        .find(|tab| tab.window_id == background)
+        .and_then(|tab| desk.app.engine_tab(&tab.id))
+        .expect("background window has an engine tab");
+    let popup_engine = desk
+        .app
+        .engine_window(&popup)
+        .expect("popup has an engine window");
+    let _ = desk.app.take_effects();
+    desk.engine
+        .simulate_link_tab(popup_engine, background_tab, "new_popup")
+        .expect("a popup tab carrying its real opener");
+    settle(&desk.app, cx);
+    assert_eq!(desk.app.popup_opener(&popup), Some(background.clone()));
+    assert!(
+        desk.app
+            .take_effects()
+            .contains(&crate::ShellEffect::OwnPopup {
+                popup: popup.clone(),
+                owner: background.clone(),
+            })
+    );
+    desk.app.unregister_gpui_window(background);
+    assert_eq!(desk.app.popup_opener(&popup), None);
+}
+
+#[gpui::test]
+fn alerts_rise_with_a_kept_on_top_little_ardia_and_settle_back_once_it_is_released(
+    cx: &mut TestAppContext,
+) {
+    let desk = Desk::open(cx);
+    let settings = desk.open_settings(cx);
+    let alert: AnyWindowHandle = cx
+        .update(|cx| {
+            desk.handle
+                .update(cx, |_, _, cx| {
+                    ardia_ui::alert::open_alert(
+                        cx,
+                        alert_spec(),
+                        |_, _| ardia_ui::alert::AfterChoice::Close,
+                        |_| {},
+                    )
+                })
+                .expect("Little Ardia is open")
+        })
+        .expect("the alert opens")
+        .into();
+    assert!(
+        kept_on_top(alert, cx),
+        "an alert opened while Little Ardia is kept on top rises above it immediately"
+    );
+    assert!(kept_on_top(settings, cx));
+    assert_eq!(toggle(&desk, cx), Some(false));
+    assert!(
+        !kept_on_top(alert, cx),
+        "an alert settles back to normal once Little Ardia is unpinned"
+    );
+    assert!(!kept_on_top(settings, cx));
+    assert_eq!(toggle(&desk, cx), Some(true));
+    assert!(kept_on_top(alert, cx));
+    assert!(kept_on_top(settings, cx));
+    cx.update(|cx| {
+        alert
+            .update(cx, |_, window, _| window.remove_window())
+            .expect("alert is open");
+        settings
+            .update(cx, |_, window, _| window.remove_window())
+            .expect("Settings is open");
+    });
+}
+
+#[gpui::test]
+fn an_alert_already_open_rises_when_little_ardia_opens_and_settles_when_it_closes(
+    cx: &mut TestAppContext,
+) {
+    cx.update(ardia_ui::bind_global_keybindings);
+    let store = Arc::new(crate::test_fixtures::fresh_store(
+        ardia_state::ids::IdGen::with_launch("alert-before-little"),
+    ));
+    let engine: Arc<dyn ardia_engine::BrowserEngine> = Arc::new(MockBrowserEngine::started());
+    let app = AppCoordinator::new(
+        store,
+        engine,
+        crate::CoordinatorConfig {
+            background: true,
+            scratch: true,
+            ..crate::CoordinatorConfig::default()
+        },
+    );
+    app.start();
+    app.pump();
+    let alert = open_alert_window(cx);
+    assert!(!kept_on_top(alert, cx));
+    let little = app
+        .dispatch_action(Action::OpenWindow {
+            kind: WindowKind::LittleArdia,
+            profile: None,
+            url: Some("https://login.example/".into()),
+            frame: None,
+        })
+        .expect("a Little Ardia window")
+        .window
+        .expect("its id");
+    let little_handle = open_little(&app, &little, cx);
+    assert!(kept_on_top(alert, cx));
+    cx.update(|cx| {
+        little_handle
+            .update(cx, |_, window, _| window.remove_window())
+            .expect("Little Ardia is open");
+        app.unregister_gpui_window(little);
+        crate::window_roles::restack_utilities(&app, cx);
+    });
+    assert!(!kept_on_top(alert, cx));
+    cx.update(|cx| {
+        alert
+            .update(cx, |_, window, _| window.remove_window())
+            .expect("alert is open");
+    });
 }
 
 #[gpui::test]

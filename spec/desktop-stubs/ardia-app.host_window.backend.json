@@ -14,6 +14,8 @@
     "key_window_occlusion": "tracked:#13552",
     "request_hidden_frame": "tracked:#13614",
     "set_window_accessibility_title": "desktop-only:macos-accessibility-roles",
-    "set_window_role": "desktop-only:macos-accessibility-roles"
+    "set_window_owner": "desktop-only:windows-hwnd-ownership",
+    "set_window_role": "desktop-only:macos-accessibility-roles",
+    "window_owner_handle": "desktop-only:windows-hwnd-ownership"
   }
 }

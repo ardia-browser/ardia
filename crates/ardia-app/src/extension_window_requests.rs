@@ -333,7 +333,7 @@ impl AppCoordinator {
 
     pub(crate) fn take_opening_extension_popup(&self, window: &WindowId) -> bool {
         let mut bridge = self.bridge.lock();
-        bridge.opening_extension_popups.remove(window) || bridge.engine_popups.contains(window)
+        bridge.opening_extension_popups.remove(window) || bridge.engine_popups.contains_key(window)
     }
 
     fn torn_off_group(&self, tabs: &[TabId], kind: WindowKind) -> Vec<TabId> {

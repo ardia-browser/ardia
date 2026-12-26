@@ -412,6 +412,9 @@ impl Shell {
                 }
                 self.sync_menu(cx);
             }
+            ShellEffect::OwnPopup { popup, owner } => {
+                crate::window_roles::apply_popup_owner(&self.coordinator, &popup, &owner, cx);
+            }
             ShellEffect::MinimizeAll => crate::app_commands::minimize_all(cx),
             ShellEffect::ArrangeInFront => crate::app_commands::arrange_in_front(cx),
             ShellEffect::ToggleLittleSearch { activation } => {

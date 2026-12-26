@@ -1,0 +1,99 @@
+use super::session::{MediaCommand, NowPlaying};
+
+const SEEK_ACTIONS: [&str; 3] = ["seekto", "seekforward", "seekbackward"];
+
+pub fn by(now: &mut NowPlaying, seconds: f64, now_ms: f64) -> Option<MediaCommand> {
+    if has_nowhere_to_skip(now) {
+        return None;
+    }
+    let limit = now.duration.unwrap_or(f64::INFINITY);
+    now.position = (now.position_at(now_ms) + seconds).clamp(0.0, limit.max(0.0));
+    now.timestamp = now_ms;
+    Some(MediaCommand::SeekBy(seconds))
+}
+
+fn has_nowhere_to_skip(now: &NowPlaying) -> bool {
+    now.is_live()
+        && !SEEK_ACTIONS
+            .iter()
+            .all(|seek| now.actions.iter().any(|action| action == seek))
+}
+
+#[cfg(test)]
+mod tests {
+    use ardia_state::{BrowserState, TabId};
+    use serde_json::{Value, json};
+
+    use crate::media::session::{MediaAction, MediaBook, MediaCommand, NowPlaying};
+
+    fn pressed(
+        duration: Value,
+        actions: &[&str],
+        action: MediaAction,
+    ) -> (Option<MediaCommand>, f64) {
+        let mut book = MediaBook::default();
+        let tab = TabId::from("t1");
+        let report = NowPlaying::sanitized(&json!({
+            "title": "Channel",
+            "playbackState": "paused",
+            "position": 60.0,
+            "duration": duration,
+            "timestamp": 1000.0,
+            "hasVideo": true,
+            "actions": actions,
+            "controllable": true,
+        }));
+        book.apply(&BrowserState::default(), &tab, report, 1000.0);
+        let command = book.action(&tab, action, 1000.0);
+        (command, book.session(&tab).unwrap().now.position)
+    }
+
+    #[test]
+    fn a_skip_on_a_live_stream_asks_the_page_for_nothing_and_keeps_the_time() {
+        for actions in [
+            &["play", "pause", "stop"][..],
+            &["play", "pause", "seekto"],
+            &["play", "pause", "seekforward", "seekbackward"],
+        ] {
+            for action in [MediaAction::Back, MediaAction::Ahead] {
+                assert_eq!(pressed(Value::Null, actions, action), (None, 60.0));
+            }
+        }
+    }
+
+    #[test]
+    fn a_skip_still_moves_recorded_video_and_a_live_one_with_a_rewindable_timeline() {
+        for actions in [&["play", "pause"][..], &["seekbackward"], &[]] {
+            assert_eq!(
+                pressed(json!(3600.0), actions, MediaAction::Back),
+                (Some(MediaCommand::SeekBy(-15.0)), 45.0)
+            );
+            assert_eq!(
+                pressed(json!(3600.0), actions, MediaAction::Ahead),
+                (Some(MediaCommand::SeekBy(15.0)), 75.0)
+            );
+        }
+    }
+
+    #[test]
+    fn a_skip_still_works_when_the_engine_can_seek_but_knows_no_length() {
+        let engine_seeks = ["play", "pause", "seekto", "seekforward", "seekbackward"];
+        assert_eq!(
+            pressed(Value::Null, &engine_seeks, MediaAction::Ahead),
+            (Some(MediaCommand::SeekBy(15.0)), 75.0)
+        );
+    }
+
+    #[test]
+    fn a_live_stream_with_tracks_still_changes_track_and_plays() {
+        let tracks = ["nexttrack", "previoustrack"];
+        assert_eq!(
+            pressed(Value::Null, &tracks, MediaAction::Ahead).0,
+            Some(MediaCommand::Next)
+        );
+        assert_eq!(
+            pressed(Value::Null, &[], MediaAction::Toggle).0,
+            Some(MediaCommand::Toggle)
+        );
+    }
+}

@@ -1594,6 +1594,42 @@ test("the sidebar's volume command sets the playing element's volume and unmutes
   assert.equal(video.muted, true, "0 never unmutes");
 });
 
+const skippedVideo = (state, handlers = []) => {
+  const env = loadPageScript({ overrides: withSessionArtworks([]) });
+  const video = playingVideo(env);
+  Object.assign(video, { currentTime: 60 }, state);
+  const asked = [];
+  const session = env.sandbox.navigator.mediaSession;
+  for (const name of handlers) session.setActionHandler(name, (details) => asked.push(details));
+  const skip = (seconds) => env.receive("media", JSON.stringify({ action: "seekBy", seconds }));
+  return { video, session, asked, skip };
+};
+
+test("the 15 second buttons never seek a live stream, by the element or by the site", () => {
+  for (const handlers of [[], ["seekto"], ["seekforward", "seekbackward"]]) {
+    for (const reported of [false, true]) {
+      const { video, session, asked, skip } = skippedVideo({ duration: reported ? 90 : Infinity }, handlers);
+      if (reported) session.setPositionState({ duration: Infinity, position: 60 });
+      skip(15);
+      skip(-15);
+      assert.equal(video.currentTime, 60, `${handlers} ${reported}`);
+      assert.deepEqual(asked, [], `${handlers} ${reported}`);
+    }
+  }
+});
+
+test("the 15 second buttons still skip a recorded video and a live one with a rewindable timeline", () => {
+  const plain = skippedVideo({ duration: 120 });
+  plain.skip(15);
+  assert.equal(plain.video.currentTime, 75);
+  plain.skip(-15);
+  assert.equal(plain.video.currentTime, 60);
+  const rewindable = skippedVideo({ duration: Infinity }, ["seekforward", "seekbackward"]);
+  rewindable.session.setPositionState({ duration: 3600, position: 3000 });
+  rewindable.skip(-15);
+  assert.deepEqual(rewindable.asked.map((call) => [call.action, call.seekOffset]), [["seekbackward", 15]]);
+});
+
 const latestNowPlaying = (env) => env.messages.findLast((m) => m.kind === "nowPlaying")?.data;
 
 const fireMedia = (env, media, type) => {

@@ -668,6 +668,7 @@
     timeline.clock = { position, at: performance.now(), advancing: session.playbackState !== "paused" };
   };
   const seekByCall = (seconds, el, registered, timeline) => {
+    if ((timeline || el)?.duration === Infinity) return null;
     if (registered(seconds >= 0 ? "seekforward" : "seekbackward")) return seconds >= 0 ? ["seekforward", { seekOffset: seconds }] : ["seekbackward", { seekOffset: -seconds }];
     const within = (position, duration) => ({ seekTime: Math.max(0, Math.min(duration || Infinity, position + seconds)) });
     if (registered("seekto")) {

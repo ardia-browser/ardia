@@ -1503,6 +1503,70 @@ process.stdout.write(JSON.stringify(out));
         );
     }
 
+    const SKIP_HARNESS: &str = r#"
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
+const source = readFileSync(process.argv[1], "utf8");
+class MediaElement { addEventListener() {} }
+const skipped = (duration, timeline, actions = []) => {
+  const listeners = {}, asked = [];
+  const video = Object.assign(new MediaElement(), { tagName: "VIDEO", isConnected: true, paused: false, ended: false, muted: false, volume: 1, currentTime: 60, duration, playbackRate: 1, videoWidth: 640 });
+  const document = { readyState: "complete", addEventListener: (name, run) => (listeners[name] ??= []).push(run), removeEventListener() {}, dispatchEvent: (e) => { asked.push(JSON.parse(e.detail).action); return false; }, querySelectorAll: (s) => (s === "video" || s === "video, audio" ? [video] : []), body: null, documentElement: {} };
+  const window = { document, addEventListener() {}, location: { protocol: "https:", hostname: "example.test", origin: "https://example.test" }, navigator: { mediaSession: { playbackState: "playing", metadata: null } }, performance: { now: () => 0 }, setTimeout() {}, requestAnimationFrame() {}, CustomEvent: class { constructor(type, init) { Object.assign(this, { type }, init); } }, EventTarget: class { addEventListener() {} }, HTMLMediaElement: MediaElement, HTMLVideoElement: MediaElement, webkit: { messageHandlers: { ardia: { postMessage() {} } } } };
+  window.window = window.parent = window.top = window;
+  runInNewContext(source, window);
+  for (const run of listeners.playing || []) run({ type: "playing", target: video, isTrusted: true });
+  for (const run of listeners["ardia:media-session"] || []) run({ detail: JSON.stringify({ actions, position: timeline }) });
+  window.__ardia.media("seekBy", 15);
+  const ahead = video.currentTime;
+  window.__ardia.media("seekBy", -15);
+  return [ahead, video.currentTime, asked];
+};
+const site = ["seekforward", "seekbackward"];
+const endless = { duration: Infinity, endless: true, position: 60 };
+const cleared = { duration: NaN, endless: false, position: 0 };
+const rewindable = { duration: 3600, endless: false, position: 3000 };
+process.stdout.write(JSON.stringify([
+  skipped(Infinity, null),
+  skipped(Infinity, null, site),
+  skipped(90, endless),
+  skipped(90, endless, site),
+  skipped(120, null),
+  skipped(120, cleared),
+  skipped(Infinity, rewindable, site),
+]));
+"#;
+
+    #[test]
+    fn the_world_script_never_skips_a_live_stream_and_still_skips_what_can_be_rewound() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let script = dir.path().join("world.js");
+        std::fs::write(&script, crate::services::WORLD_SCRIPT.as_str()).expect("script");
+        let output = std::process::Command::new("node")
+            .args(["--input-type=module", "-e", SKIP_HARNESS])
+            .arg(&script)
+            .output()
+            .expect("node runs the world script");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let out: Value = serde_json::from_slice(&output.stdout).expect("json");
+        assert_eq!(
+            out,
+            json!([
+                [60, 60, []],
+                [60, 60, []],
+                [60, 60, []],
+                [60, 60, []],
+                [75, 60, []],
+                [75, 60, []],
+                [60, 60, ["seekforward", "seekbackward"]],
+            ])
+        );
+    }
+
     #[test]
     fn autoplay_next_reopen_user_dismiss_unload_commit_and_frame_scoping() {
         let mut p = pip();

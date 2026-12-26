@@ -799,18 +799,8 @@ impl MediaBook {
                     MediaCommand::Next
                 }
             }
-            MediaAction::Back | MediaAction::Ahead => {
-                let seconds = if action == MediaAction::Back {
-                    -SKIP_SECONDS
-                } else {
-                    SKIP_SECONDS
-                };
-                let limit = session.now.duration.unwrap_or(f64::INFINITY);
-                session.now.position =
-                    (session.now.position_at(now_ms) + seconds).clamp(0.0, limit.max(0.0));
-                session.now.timestamp = now_ms;
-                MediaCommand::SeekBy(seconds)
-            }
+            MediaAction::Back => super::skip::by(&mut session.now, -SKIP_SECONDS, now_ms)?,
+            MediaAction::Ahead => super::skip::by(&mut session.now, SKIP_SECONDS, now_ms)?,
         })
     }
 

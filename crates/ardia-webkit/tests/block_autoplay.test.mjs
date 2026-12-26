@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { createContext, Script } from "node:vm";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const world = read("../assets/webkit/world.js");
@@ -10,9 +9,14 @@ const from = world.indexOf("  const PLAY_REQUEST_LIFESPAN_MS");
 const rule = world.slice(from, world.indexOf("  const listen = (m) => {", from));
 const switchOn = world.slice(world.indexOf("    blockAutoplay() {"), world.indexOf("    mute(on) {"));
 const pushed = /PUSHED_ADDRESSES: &str = r#"([\s\S]*?)"#;/.exec(rust)[1];
-assert.ok(rule.includes("holdUnasked") && switchOn.includes("playRequests("));
-const tellPushes = new Script(pushed);
-const theRule = new Script(`(() => { const isTop = true; const playing = (m) => !m.paused;\n${rule}\nreturn { on: { ${switchOn} }, holdUnasked, playRequest: () => playRequest }; })()`);
+assert.ok(rule.includes("askedPlayback") && switchOn.includes("askedPlayback("));
+const NAMES = ["window", "location", "document", "history", "History", "EventTarget", "Event", "HTMLAnchorElement", "addEventListener", "Date"];
+const inPage = (code) => {
+  const run = new Function(...NAMES, code);
+  return (box) => run(...NAMES.map((name) => box[name]));
+};
+const tellPushes = inPage(pushed);
+const theRule = inPage(` const isTop = true; const playing = (m) => !m.paused;\n${rule}\nreturn { on: { ${switchOn} }, askedPlay: () => askedPlay };`);
 
 const HOME = "https://video.test/";
 const at = (id) => `${HOME}watch?v=${id}`;
@@ -47,35 +51,35 @@ const page = (navigationApi) => {
   const document = Object.assign(new EventTarget(), target());
   const window = { ...target(), location, document };
   if (navigationApi) window.navigation = target();
-  const box = { window, location, document, history, History, EventTarget, Event: class { constructor(type) { this.type = type; } }, HTMLAnchorElement, Reflect, Proxy, addEventListener: window.addEventListener, Date: { now: () => time } };
-  createContext(box);
-  if (!navigationApi) tellPushes.runInContext(box);
-  const { on, holdUnasked, playRequest } = theRule.runInContext(box);
+  const box = { window, location, document, history, History, EventTarget, Event: class { constructor(type) { this.type = type; } }, HTMLAnchorElement, addEventListener: window.addEventListener, Date: { now: () => time } };
+  if (!navigationApi) tellPushes(box);
+  const { on, askedPlay } = theRule(box);
   on.blockAutoplay();
+  const { heard: hears, ask } = askedPlay();
   const video = (src) => {
     const m = { currentSrc: src, paused: true };
     m.pause = () => {
       if (m.paused) return;
       m.paused = true;
-      holdUnasked({ type: "pause", target: m, isTrusted: true });
+      hears({ type: "pause", target: m, isTrusted: true });
     };
     m.play = () => {
       if (!m.paused) return !m.paused;
       m.paused = false;
-      holdUnasked({ type: "play", target: m, isTrusted: true });
+      hears({ type: "play", target: m, isTrusted: true });
       return !m.paused;
     };
     m.load = (next) => {
       m.paused = true;
       m.currentSrc = next;
-      holdUnasked({ type: "emptied", target: m, isTrusted: true });
+      hears({ type: "emptied", target: m, isTrusted: true });
     };
     return m;
   };
   return {
     video,
     address: () => location.href,
-    askFromArdia: () => playRequest().ask(),
+    askFromArdia: ask,
     wait: (ms) => (time += ms),
     press: (href, type = "pointerdown", key) => emit(type, { key, composedPath: () => (href ? [{}, new HTMLAnchorElement(href)] : [{}]) }),
     push: (url) => {
@@ -195,6 +199,36 @@ for (const navigationApi of [true, false]) {
     assert.equal(m.paused, true);
   });
 
+  test(`a video its link started long before the address changes keeps playing, and once paused it waits (${kind})`, () => {
+    const p = page(navigationApi);
+    const [m, paused] = [p.video("a"), p.video("b")];
+    p.press(at(1));
+    assert.equal(m.play(), true);
+    assert.equal(paused.play(), true);
+    paused.pause();
+    p.wait(6000);
+    p.push(at(1));
+    assert.equal(m.paused, false);
+    assert.equal(paused.play(), false);
+    m.pause();
+    assert.equal(m.play(), false);
+  });
+
+  test(`Play on a paused video chooses it, not the next one in its player (${kind})`, () => {
+    const p = page(navigationApi);
+    const m = p.video("a");
+    p.press(at(1));
+    assert.equal(m.play(), true);
+    m.pause();
+    p.press();
+    assert.equal(m.play(), true);
+    m.load("b");
+    assert.equal(m.play(), true);
+    p.push(at(1));
+    p.push(at(2));
+    assert.equal(m.paused, true);
+  });
+
   test(`a player that gets its source after Play keeps what somebody chose (${kind})`, () => {
     const p = page(navigationApi);
     const m = p.video("");
@@ -265,54 +299,75 @@ for (const navigationApi of [true, false]) {
   });
 }
 
-test("every five clicks, moves, plays, pauses and waits that begin with a click follow the rule, with and without the Navigation API", () => {
-  const steps = ["press", "link", "push", "replace", "replace page", "play", "pause", "next", "wait"];
-  const check = (chosen, navigationApi) => {
-    const p = page(navigationApi);
-    const m = p.video("0");
-    let address = 0, source = 0, time = 0, pressedAt = -Infinity, link = false, movedOnce = false, picked = null, asked = false, allowed = null, playing = false;
-    const moved = () => {
-      if (pressedAt > time - 5000 && !link && !movedOnce) return (movedOnce = true);
-      asked = false;
-      if (allowed && !allowed.chosen && allowed.at >= Math.max(pressedAt, time - 5000)) [allowed, playing] = [null, false];
-    };
-    for (const step of chosen) {
-      if (step === "press" || step === "link") {
-        p.press(step === "link" ? at(address + 1) : null);
-        [asked, pressedAt, link, movedOnce, picked] = [true, time, step === "link", false, null];
-      } else if (step === "push") {
-        p.push(at(++address));
-        moved();
-      } else if (step === "replace page") {
-        p.replace(`${HOME}clip/${++address}`);
-        moved();
-      } else if (step === "replace") p.replace(`${p.address()}${p.address().includes("?") ? "&" : "?"}t=1`);
-      else if (step === "wait") p.wait((time += 3000) && 3000);
-      else if (step === "pause") {
-        m.pause();
-        playing = false;
-      } else if (step === "next") {
-        m.load(String(++source));
-        [allowed, playing] = [null, false];
-      } else if (!playing) {
-        m.play();
-        playing = asked || !!allowed;
-        if (playing && !allowed) {
-          const chosen = asked && !link && time - pressedAt < 5000 && (picked ?? source) === source;
-          if (chosen) picked = source;
-          allowed = { at: time, chosen };
-        }
-      } else m.play();
-      assert.equal(!m.paused, playing, `${chosen} at ${step} (${navigationApi})`);
+const LIFESPAN = 5000;
+const clone = (state) => structuredClone(state);
+const start = () => ({ asked: false, link: false, moved: false, pressed: 2 * LIFESPAN, choice: null, players: [0, 1].map(() => ({ grant: null, playing: false })) });
+const settled = (state) => {
+  if (!state.asked) Object.assign(state, { link: false, moved: true });
+  if (!state.asked || state.link || state.pressed >= LIFESPAN) state.choice = null;
+  for (const { grant } of state.players) if (grant?.chosen) Object.assign(grant, { age: 0, over: false });
+  return JSON.stringify(state);
+};
+const moves = (state) => {
+  if (!state.link && state.pressed < LIFESPAN && !state.moved) state.moved = true;
+  else {
+    state.asked = false;
+    for (const one of state.players) {
+      if (one.playing && !one.grant.chosen && one.grant.age <= Math.min(state.pressed, LIFESPAN)) one.playing = false;
+      if (one.grant && !one.grant.chosen) one.grant.over = true;
     }
-  };
-  let runs = 0;
-  for (let run = 0; run < 2 * steps.length ** 4; run++) {
-    const chosen = Array.from({ length: 5 }, (_, i) => steps[Math.floor(run / steps.length ** (4 - i)) % steps.length]);
-    if (!chosen.includes("play")) continue;
-    assert.ok(chosen[0] === "press" || chosen[0] === "link");
-    runs++;
-    for (const navigationApi of [true, false]) check(chosen, navigationApi);
   }
-  assert.equal(runs, 2 * (steps.length ** 4 - (steps.length - 1) ** 4));
+};
+const STEPS = {
+  press: (p, state) => (p.press(), Object.assign(state, { asked: true, link: false, moved: false, pressed: 0, choice: null })),
+  link: (p, state) => (p.press(`${HOME}other`), Object.assign(state, { asked: true, link: true, moved: false, pressed: 0, choice: null })),
+  push: (p, state) => (p.push(at(p.count())), moves(state)),
+  back: (p, state) => (p.back(at(p.count())), moves(state)),
+  "replace page": (p, state) => (p.replace(`${HOME}clip/${p.count()}`), moves(state)),
+  "replace query": (p) => p.replace(`${p.address().split("?")[0]}?t=${p.count()}`),
+  wait: (p, state) => {
+    p.wait(LIFESPAN);
+    state.pressed = Math.min(state.pressed + LIFESPAN, 2 * LIFESPAN);
+    for (const { grant } of state.players) if (grant) grant.age = Math.min(grant.age + LIFESPAN, 2 * LIFESPAN);
+  },
+  ...Object.fromEntries([0, 1].flatMap((n) => [
+    [`play ${n}`, (p, state) => {
+      p.players[n].play();
+      const one = state.players[n];
+      if (one.playing) return;
+      const kept = one.grant && !one.grant.over;
+      if (!state.asked && !kept) return;
+      const chosen = state.asked && !state.link && state.pressed < LIFESPAN && (state.choice === null || state.choice === `${n}`);
+      if (chosen) state.choice = `${n}`;
+      one.grant = { chosen: chosen || !!(kept && one.grant.chosen), age: kept ? one.grant.age : 0, over: false };
+      one.playing = true;
+    }],
+    [`pause ${n}`, (p, state) => (p.players[n].pause(), (state.players[n].playing = false))],
+    [`next ${n}`, (p, state) => {
+      p.players[n].load(`${n}-${p.count()}`);
+      if (state.choice === `${n}`) state.choice = "gone";
+      Object.assign(state.players[n], { grant: null, playing: false });
+    }],
+  ])),
+};
+
+test("every reachable state with two players follows the rule, with and without the Navigation API", () => {
+  const seen = new Map([[settled(start()), { state: start(), path: [] }]]);
+  for (const { state, path } of seen.values()) {
+    for (const step of Object.keys(STEPS)) {
+      const next = clone(state);
+      for (const navigationApi of [true, false]) {
+        const p = page(navigationApi);
+        let count = 0;
+        p.count = () => ++count;
+        p.players = [p.video("0-0"), p.video("1-0")];
+        for (const earlier of path) STEPS[earlier](p, clone(start()));
+        STEPS[step](p, navigationApi ? next : clone(state));
+        assert.deepEqual(p.players.map((m) => !m.paused), next.players.map((one) => one.playing), `${[...path, step].join(", ")} (${navigationApi})`);
+      }
+      const key = settled(next);
+      if (!seen.has(key)) seen.set(key, { state: next, path: [...path, step] });
+    }
+  }
+  assert.equal(seen.size, 1735);
 });

@@ -160,31 +160,33 @@
     setTimeout(report, 100);
   };
   const PLAY_REQUEST_LIFESPAN_MS = 5000;
-  const playRequests = (left) => {
+  const askedPlayback = () => {
     const addressOf = (url) => url.split("#")[0];
     const pathOf = (url) => url.split("?")[0];
     const told = window.navigation?.addEventListener ? window.navigation : null;
+    const started = new Set();
+    const grants = new WeakMap();
     let address = addressOf(location.href);
+    let visit = 0;
+    let press = { at: -Infinity, link: false, moved: false, choice: null };
     let asked = false;
-    let pressedAt = -Infinity;
-    let opensLink = false;
-    let chosen = null;
-    let movedOnce = false;
-    let fresh = [];
+    const covers = (at) => !press.link && at - press.at < PLAY_REQUEST_LIFESPAN_MS;
     const moved = (replaced) => {
       const from = address;
       address = addressOf(location.href);
       if (address === from || (replaced && pathOf(address) === pathOf(from))) return;
-      const recent = Date.now() - PLAY_REQUEST_LIFESPAN_MS;
-      if (pressedAt > recent && !opensLink && !movedOnce) {
-        movedOnce = true;
+      const now = Date.now();
+      if (covers(now) && !press.moved) {
+        press.moved = true;
         return;
       }
       asked = false;
-      const since = Math.max(pressedAt, recent);
-      for (const start of fresh) if (!start.chosen && start.at >= since) start.revoked = true;
-      fresh = [];
-      left();
+      visit++;
+      const since = Math.max(press.at, now - PLAY_REQUEST_LIFESPAN_MS);
+      for (const m of started) {
+        const { chosen, at } = grants.get(m);
+        if (!chosen && at >= since && playing(m)) m.pause();
+      }
     };
     const look = () => {
       if (!told) moved(true);
@@ -192,20 +194,34 @@
     const ask = (link) => {
       look();
       asked = true;
-      pressedAt = Date.now();
-      opensLink = link;
-      chosen = null;
-      movedOnce = false;
+      press = { at: Date.now(), link, moved: false, choice: null };
+    };
+    const choose = (m, source, at) => {
+      if (!asked || !covers(at)) return false;
+      const { choice } = press;
+      if (choice && (choice.m !== m || (choice.source && choice.source !== source))) return false;
+      press.choice = { m, source };
+      return true;
+    };
+    const play = (m) => {
+      const source = m.srcObject || m.currentSrc;
+      const grant = grants.get(m);
+      const kept = grant && source && grant.source === source && (grant.chosen || grant.visit === visit) ? grant : null;
+      if (!asked && !kept) return m.pause();
+      const now = Date.now();
+      const chosen = choose(m, source, now) || !!kept?.chosen;
+      grants.set(m, { source, chosen, visit, at: kept ? kept.at : now });
+      started.add(m);
     };
     const leadsAway = (e) => {
       if (e.type === "keydown" && e.key !== "Enter") return false;
       const link = e.composedPath().find((el) => el instanceof HTMLAnchorElement && el.href);
       return !!link && /^https?:/.test(link.href) && addressOf(link.href) !== addressOf(location.href);
     };
-    const press = (e) => {
+    const pressed = (e) => {
       if (e.isTrusted && !(e.type === "keydown" && (e.key === "Escape" || e.metaKey))) ask(leadsAway(e));
     };
-    for (const type of ["pointerdown", "keydown"]) addEventListener(type, press, true);
+    for (const type of ["pointerdown", "keydown"]) addEventListener(type, pressed, true);
     if (told) told.addEventListener("currententrychange", (e) => moved(e.navigationType === "replace"));
     else {
       document.addEventListener("ardia:address-look", look, true);
@@ -214,40 +230,16 @@
     }
     return {
       ask: () => ask(false),
-      look,
-      asked: () => {
+      heard: (e) => {
+        if (!e.isTrusted) return;
         look();
-        return asked;
-      },
-      start: (m, source) => {
-        const at = Date.now();
-        const mine = asked && !opensLink && at - pressedAt < PLAY_REQUEST_LIFESPAN_MS && (!chosen || (chosen.m === m && (!chosen.source || chosen.source === source)));
-        if (mine) chosen = { m, source };
-        const start = { at, chosen: mine, revoked: false };
-        fresh = fresh.filter((old) => at - old.at < PLAY_REQUEST_LIFESPAN_MS);
-        fresh.push(start);
-        return start;
+        if (e.type === "play") return play(e.target);
+        if (e.type === "pause" || e.type === "ended" || e.type === "emptied") started.delete(e.target);
+        if (e.type === "ended" || e.type === "emptied") grants.delete(e.target);
       },
     };
   };
-  let playRequest = null;
-  const starts = new Map();
-  const allowedToPlay = new WeakMap();
-  const holdUnasked = (e) => {
-    const m = e.target;
-    if (!playRequest || !e.isTrusted) return;
-    playRequest.look();
-    if (e.type === "pause" || e.type === "ended" || e.type === "emptied") starts.delete(m);
-    if (e.type === "ended" || e.type === "emptied") allowedToPlay.delete(m);
-    if (e.type !== "play") return;
-    const source = m.srcObject || m.currentSrc;
-    const before = allowedToPlay.get(m);
-    const resumed = !!source && before?.source === source && !before.start.revoked;
-    if (!playRequest.asked() && !resumed) return m.pause();
-    const start = resumed ? before.start : playRequest.start(m, source);
-    starts.set(m, start);
-    allowedToPlay.set(m, { source, start });
-  };
+  let askedPlay = null;
   const listen = (m) => {
     if (listened.has(m)) return;
     listened.add(m);
@@ -265,7 +257,7 @@
   const onMedia = (e) => {
     const m = e.target;
     if (!(m instanceof HTMLMediaElement)) return;
-    holdUnasked(e);
+    askedPlay?.heard(e);
     if (e.type === "durationchange") return schedule();
     if (!m.isConnected) track(m);
     lastMedia = m;
@@ -876,10 +868,7 @@
       fieldProviders.hint(state);
     },
     blockAutoplay() {
-      if (!isTop || playRequest) return;
-      playRequest = playRequests(() => {
-        for (const [m, start] of starts) if (start.revoked && playing(m)) m.pause();
-      });
+      if (isTop) askedPlay ??= askedPlayback();
     },
     mute(on) {
       muted = !!on;
@@ -898,7 +887,7 @@
         pageActions.includes(name) &&
         !document.dispatchEvent(new CustomEvent("ardia:media-action", { cancelable: true, detail: JSON.stringify({ action: name, ...details }) }));
       const isPlaying = sessionState() === "playing" || (!!m && playing(m));
-      if (playRequest && (action === "play" || action === "toggle" || action === "next" || action === "previous")) playRequest.ask();
+      if (askedPlay && (action === "play" || action === "toggle" || action === "next" || action === "previous")) askedPlay.ask();
       if (action === "play") call("play") || (m && m.play());
       else if (action === "pause") call("pause") || (m && m.pause());
       else if (action === "stop") call("stop") || (m && m.pause());

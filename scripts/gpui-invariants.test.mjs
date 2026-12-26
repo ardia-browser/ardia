@@ -229,6 +229,18 @@ test("a Wayland frame sent to a lost device isn't shown, and a recovered device 
   assert.match(draw, /let drew = present_frame\([\s\S]*?\n        \);\s*if renderer\.device_lost\(\) \{\s*state\.redraw_requested = true;\s*self\.0\.frame_loop\.set\(FrameLoop::RescheduleRequested\);\s*return false;\s*\}/, `${window}: a frame the device lost isn't presented, and its retry doesn't wait for the compositor`);
 });
 
+test("a Wayland frame that resizes a page is shown only with the page's own frame at that size", () => {
+  const window = "third_party/gpui/gpui_linux/src/linux/wayland/window.rs";
+  const source = withoutComments(read(window));
+  const draw = source.match(/fn draw\(&self, scene: &Scene\) -> bool \{[\s\S]*?\n    \}\n/)?.[0] ?? "";
+  const held = draw.indexOf("renderer.keep_prepared(frame);");
+  assert.match(draw, /!state\.interactive_resize && native_views\.hold_pages\(&pages, drawn_at\)\.is_some\(\)/, `${window}: draw asks every shown page whether its size changed`);
+  assert.ok(held > 0 && held < draw.indexOf("let drew = present_frame("), `${window}: a frame that resizes a page is rendered and kept before draw can present it`);
+  assert.doesNotMatch(draw.slice(0, held), /present_rendered|stage_native_views/, `${window}: nothing moves a page before its held frame is presented`);
+  const present = source.match(/fn present_held_frame\(&self\) \{[\s\S]*?\n    \}\n/)?.[0] ?? "";
+  assert.match(present, /held_frame_step\([\s\S]*HeldFrameStep::Wait[\s\S]*return;[\s\S]*stage_native_views\([\s\S]*renderer\.present_rendered\(frame\);\s*self\.native_views\.after_commit\(\);/, `${window}: pages move right before the held frame's commit, once held_frame_step lets it go`);
+});
+
 test("a window that gets its graphics device back keeps its own transparency, whatever blending the driver offers (#13872)", () => {
   const path = "third_party/gpui/gpui_wgpu/src/wgpu_renderer.rs";
   const fns = rustFns(withoutComments(read(path)));

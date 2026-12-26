@@ -322,9 +322,9 @@ test("failed Intel dry runs report validation without claiming publication", (t)
   assert.equal(readFileSync(summary, "utf8").trim(), "- Intel Mac validation failed. Apple Silicon validation succeeded.");
 });
 
-const repositoryShards = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => `repository, vouch and stale tests (${n}/8)`);
+const repositoryShards = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => `repository, vouch and stale tests (${n}/10)`);
 
-test("macOS release checks only reuse main coverage with all eight repository shards and covered sync", (t) => {
+test("macOS release checks only reuse main coverage with all ten repository shards and covered sync", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "macos-coverage-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const output = join(dir, "output");

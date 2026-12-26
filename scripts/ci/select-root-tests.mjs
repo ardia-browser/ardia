@@ -38,8 +38,8 @@ const RUN_BY_NO_JOB_YET = [
   /^needs lld-link$/,
   /with cargo and a filled registry cache$/,
 ];
-const FULL_RUN_SHARDS = [1, 2, 3, 4, 5, 6, 7, 8];
-const SHARD_SECONDS = 38;
+const FULL_RUN_SHARDS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+const SHARD_SECONDS = 30;
 const SHARD_WORKERS = 4;
 const FILE_TIMEOUT_MS = 6 * 60_000;
 const SHARD_ONE_BASE_PENALTY = 12;
@@ -56,89 +56,86 @@ export const CONVENTIONS_OWNED_TESTS = new Set([
 ]);
 
 const HEAVY_SECONDS = {
-  "scripts/agent/run.test.mjs": 78,
-  "scripts/ci/workflow-paths.test.mjs": 68,
+  "scripts/agent/run.test.mjs": 86,
+  "scripts/ci/workflow-paths.test.mjs": 82,
   "scripts/linux/crash-report-test.test.mjs": 66,
   "scripts/release/signed-carryover.test.mjs": 63,
-  "scripts/linux/smoke-gpui-wayland.test.mjs": 46,
-  "scripts/linux/smoke-gpui-wayland-input.test.mjs": 45,
-  "scripts/ci/workflow-embeds.test.mjs": 36,
-  "scripts/release/preflight.test.mjs": 32,
-  "scripts/agent/kill-while-deleting.test.mjs": 30,
-  "scripts/gpui-invariants.test.mjs": 28,
-  "scripts/agent/film-flow-windows.test.mjs": 26,
-  "scripts/agent/warm-main.test.mjs": 25,
-  "scripts/gpui-checks.test.mjs": 25,
-  "scripts/release/appcast.test.mjs": 25,
-  "scripts/ci/linux-fixture-scope.test.mjs": 20,
-  "scripts/release/publish.test.mjs": 20,
-  "scripts/linux/smoke-gpui-record.test.mjs": 19,
-  "scripts/linux/smoke-gpui.test.mjs": 19,
-  "engine/engine-key.test.mjs": 17,
-  "apps/browser/src/boundaries.test.mjs": 16,
-  "scripts/find-replace-page.test.mjs": 16,
-  "packages/ardiacore/tests/ubo-ad-shield.test.mjs": 14,
-  "scripts/agent/film-android.test.mjs": 14,
-  "scripts/ci/select-root-tests.test.mjs": 14,
-  "scripts/engine/fetch-ci-engine.test.mjs": 14,
-  "scripts/release/official-plugins.test.mjs": 14,
-  "scripts/agent/locked.test.mjs": 13,
-  "scripts/linux/drm-check.test.mjs": 13,
-  "scripts/release/smoke-harness.test.mjs": 13,
-  "scripts/agent/deadline.test.mjs": 10,
-  "scripts/benchmarks/desktop/processes.test.mjs": 10,
-  "scripts/agent/guard-git.test.mjs": 9,
-  "scripts/agent/run-download.test.mjs": 9,
+  "scripts/linux/smoke-gpui-wayland.test.mjs": 56,
+  "scripts/linux/smoke-gpui-wayland-input.test.mjs": 44,
+  "scripts/gpui-checks.test.mjs": 37,
+  "scripts/agent/kill-while-deleting.test.mjs": 29,
+  "scripts/agent/film-flow-windows.test.mjs": 27,
+  "scripts/ci/workflow-embeds.test.mjs": 25,
+  "scripts/release/publish.test.mjs": 23,
+  "engine/engine-key.test.mjs": 20,
+  "scripts/linux/smoke-gpui.test.mjs": 20,
+  "scripts/release/appcast.test.mjs": 20,
+  "scripts/ci/linux-fixture-scope.test.mjs": 18,
+  "scripts/gpui-invariants.test.mjs": 18,
+  "scripts/release/preflight.test.mjs": 18,
+  "packages/ardiacore/tests/ubo-ad-shield.test.mjs": 17,
+  "scripts/find-replace-page.test.mjs": 17,
+  "scripts/agent/warm-main.test.mjs": 16,
+  "scripts/engine/fetch-ci-engine.test.mjs": 16,
+  "scripts/linux/smoke-gpui-record.test.mjs": 16,
+  "apps/browser/src/boundaries.test.mjs": 15,
+  "scripts/test-lab/test-lab.test.mjs": 14,
+  "packages/ardiacore/tests/mac-crash-guards-wiring.test.mjs": 12,
+  "scripts/ci/select-root-tests.test.mjs": 12,
+  "scripts/linux/drm-check.test.mjs": 12,
+  "scripts/release/smoke-harness.test.mjs": 12,
+  "scripts/agent/film-android.test.mjs": 11,
+  "scripts/agent/guard-git.test.mjs": 11,
+  "scripts/benchmarks/desktop/processes.test.mjs": 11,
+  "scripts/lib/cargo-path.test.mjs": 11,
+  "scripts/lib/worktree-deps.test.mjs": 11,
+  "scripts/agent/run-download.test.mjs": 10,
+  "packages/ardiacore/tests/ubo-dom-watcher.test.mjs": 9,
+  "packages/ardiacore/tests/ubo-hiding-cleanup.test.mjs": 9,
   "scripts/build-gpui-macos-engine-fallback.test.mjs": 9,
   "scripts/linux/release-assets.test.mjs": 9,
-  "scripts/test-lab/test-lab.test.mjs": 9,
-  "scripts/lib/worktree-deps.test.mjs": 8,
-  "scripts/lint-render-reach.test.mjs": 8,
-  "scripts/release/artifact-entry-fetch.test.mjs": 8,
-  "scripts/agent/ci-status-runs.test.mjs": 7,
+  "scripts/release/official-plugins.test.mjs": 9,
+  "scripts/agent/deadline.test.mjs": 8,
   "scripts/agent/disk-guard.test.mjs": 7,
-  "scripts/agent/film-gnome.test.mjs": 7,
+  "scripts/agent/locked.test.mjs": 7,
   "scripts/agent/run-revert.test.mjs": 7,
+  "scripts/lint-render-reach.test.mjs": 7,
+  "scripts/release/artifact-entry-fetch.test.mjs": 7,
+  "scripts/verify-packaged-features.test.mjs": 7,
   "packages/ardiacore/tests/engine-match.test.mjs": 6,
-  "scripts/lib/cargo-path.test.mjs": 6,
-  "scripts/verify-packaged-features.test.mjs": 6,
-  "packages/ardiacore/tests/mac-crash-guards-wiring.test.mjs": 5,
-  "packages/ardiacore/tests/ubo-dom-watcher.test.mjs": 5,
+  "scripts/agent/ci-status-runs.test.mjs": 6,
+  "scripts/agent/guard-kill.test.mjs": 6,
+  "scripts/symbolicate-crash.test.mjs": 6,
+  "packages/ardiacore/tests/ubo-my-filters.test.mjs": 5,
   "scripts/agent/ci-status.test.mjs": 5,
-  "scripts/agent/guard-kill.test.mjs": 5,
-  "scripts/agent/land.test.mjs": 5,
   "scripts/agent/pick-host.test.mjs": 5,
   "scripts/linux/smoke-logout.test.mjs": 5,
-  "scripts/release/nightly.test.mjs": 5,
-  "packages/ardiacore/tests/ubo-my-filters.test.mjs": 4,
+  "scripts/site-download-buttons.test.mjs": 5,
   "scripts/agent/ci-status-heads.test.mjs": 4,
-  "scripts/ci/kani.test.mjs": 4,
+  "scripts/agent/film-gnome.test.mjs": 4,
+  "scripts/agent/land.test.mjs": 4,
+  "scripts/benchmarks/desktop/bench-sweep.test.mjs": 4,
+  "scripts/release/intel-workflow.test.mjs": 4,
+  "scripts/release/nightly.test.mjs": 4,
   "scripts/release/site-version.test.mjs": 4,
-  "scripts/release/update-tap.test.mjs": 4,
-  "scripts/symbolicate-crash.test.mjs": 4,
-  "packages/ardiacore/tests/fullscreen-own-capture-wiring.test.mjs": 3,
-  "packages/ardiacore/tests/ubo-compiled-lists.test.mjs": 3,
+  "scripts/release/windows-feeds.test.mjs": 4,
   "scripts/agent/ci-status-limits.test.mjs": 3,
   "scripts/agent/engine-build.test.mjs": 3,
   "scripts/agent/film-flow.test.mjs": 3,
-  "scripts/benchmarks/desktop/bench-sweep.test.mjs": 3,
+  "scripts/ci/kani.test.mjs": 3,
   "scripts/engine/upstream-pins.test.mjs": 3,
-  "scripts/gpui-checks-touched.test.mjs": 3,
-  "scripts/lib/engine-symbols-published.test.mjs": 3,
-  "scripts/lib/launchservices.test.mjs": 3,
+  "scripts/linux/ardia-launch.test.mjs": 3,
+  "scripts/linux/browser-slot.test.mjs": 3,
   "scripts/linux/location-check.test.mjs": 3,
   "scripts/mobile/build-android-core.test.mjs": 3,
-  "scripts/page-media-scripts.test.mjs": 3,
-  "scripts/release/intel-workflow.test.mjs": 3,
   "scripts/release/saved-login.test.mjs": 3,
-  "scripts/release/shipped-engine.test.mjs": 3,
-  "scripts/release/windows-feeds.test.mjs": 3,
-  "scripts/release/launch-check.test.mjs": 2,
+  "scripts/release/update-tap.test.mjs": 3,
 };
 
 const TEST_PARTS = {
   "scripts/agent/run.test.mjs": 4,
   "scripts/ci/workflow-paths.test.mjs": 3,
+  "scripts/gpui-checks.test.mjs": 2,
   "scripts/linux/crash-report-test.test.mjs": 3,
   "scripts/linux/smoke-gpui-wayland-input.test.mjs": 2,
   "scripts/linux/smoke-gpui-wayland.test.mjs": 2,
@@ -591,6 +588,11 @@ function cpuBusy(before, after) {
   return Math.round(100 * (1 - (after.idle - before.idle) / Math.max(1, after.all - before.all)));
 }
 
+function longestTest(output) {
+  const [longest] = [...output.matchAll(/^\s*[✔✖] (.+) \(([\d.]+)ms\)$/gmu)].sort((a, b) => b[2] - a[2]);
+  return longest ? `, longest ${(longest[2] / 1000).toFixed(1)}s "${longest[1]}"` : "";
+}
+
 async function runPool(files, concurrency) {
   const results = [];
   let cursor = 0;
@@ -681,7 +683,7 @@ async function runTests() {
   const slowest = [...outcomes].sort((a, b) => b.durationMs - a.durationMs).slice(0, 5);
   const elapsed = ((Date.now() - started) / 1000).toFixed(1);
   console.log(`Shard ${shard}/${totalShards} finished in ${elapsed}s: ${outcomes.length - failed.length} passed, ${failed.length} failed, CPU ${cpuBusy(before, cpuTimes())}% busy`);
-  console.log(`Slowest: ${slowest.map((item) => `${item.name} (${(item.durationMs / 1000).toFixed(1)}s)`).join(", ")}`);
+  console.log(`Slowest: ${slowest.map((item) => `${item.name} (${(item.durationMs / 1000).toFixed(1)}s${longestTest(item.output)})`).join("\n  ")}`);
   if (failed.length) {
     console.error(`Failed files: ${failed.map((item) => item.name).join(", ")}`);
     process.exit(1);

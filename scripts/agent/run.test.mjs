@@ -16,6 +16,7 @@ test.after(async () => {
   await endCiStatusWatchers(scratch);
   rmSync(scratch, { recursive: true, force: true });
 });
+test.beforeEach(() => endCiStatusWatchers(scratch));
 
 const repo = join(scratch, "repo");
 const origin = join(scratch, "origin.git");
@@ -530,6 +531,7 @@ test("--host says so when the other Mac can't check the snapshot out", { skip: !
 
 test("--host never sends back a file the command left as the snapshot had it", { skip: !canLock && "needs lockf or flock" }, () => {
   const home = remoteMac("mini9");
+  writeFileSync(join(repo, "notes.txt"), "committed\n");
   git("add", "notes.txt");
   git("commit", "-q", "-m", "notes");
   writeFileSync(join(repo, "notes.txt"), "edited while it runs\n");

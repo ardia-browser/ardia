@@ -49,7 +49,7 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
   Checks. List a root file a test only writes into a temporary repo in its `FIXTURE_NAMES`, and build a folder you
   only use as a fixture with a template (`${top}/${folder}/`) so it does not route.
   A newer push cancels superseded jobs on `main` too.
-- Checks runs the full root suite on eight Ubuntu shards. A scoped PR gets one to eight, enough to keep each shard's
+- Checks runs the full root suite on ten Ubuntu shards. A scoped PR gets one to ten, enough to keep each shard's
   tests near `SHARD_SECONDS`. When changing the full count, update both coverage checks in `release.yml`. A file longer
   than that is listed in `TEST_PARTS`: `scripts/ci/root-test-part.mjs` runs every nth test of it in each part, so its
   tests can't rely on state an earlier test left. Refresh `HEAVY_SECONDS` in `scripts/ci/select-root-tests.mjs` from

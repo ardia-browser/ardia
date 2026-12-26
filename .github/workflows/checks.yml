@@ -120,7 +120,7 @@ jobs:
       pin: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.pin == 'true' }}
       vault: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.vault == 'true' }}
       translate: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.translate == 'true' }}
-      repo_shards: ${{ steps.shard-plan.outcome == 'success' && contains(fromJSON('["[1]", "[1,2]", "[1,2,3]", "[1,2,3,4]", "[1,2,3,4,5]", "[1,2,3,4,5,6]", "[1,2,3,4,5,6,7]", "[1,2,3,4,5,6,7,8]"]'), steps.shard-plan.outputs.repo_shards) && steps.shard-plan.outputs.repo_shards || '[1,2,3,4,5,6,7,8]' }}
+      repo_shards: ${{ steps.shard-plan.outcome == 'success' && contains(fromJSON('["[1]", "[1,2]", "[1,2,3]", "[1,2,3,4]", "[1,2,3,4,5]", "[1,2,3,4,5,6]", "[1,2,3,4,5,6,7]", "[1,2,3,4,5,6,7,8]", "[1,2,3,4,5,6,7,8,9]", "[1,2,3,4,5,6,7,8,9,10]"]'), steps.shard-plan.outputs.repo_shards) && steps.shard-plan.outputs.repo_shards || '[1,2,3,4,5,6,7,8,9,10]' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         timeout-minutes: 6
@@ -383,7 +383,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(needs.changes.outputs.repo_shards || '[1,2,3,4,5,6,7,8]') }}
+        shard: ${{ fromJSON(needs.changes.outputs.repo_shards || '[1,2,3,4,5,6,7,8,9,10]') }}
     steps:
       - name: Parallel checkout
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0

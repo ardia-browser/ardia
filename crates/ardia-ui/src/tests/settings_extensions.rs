@@ -638,10 +638,18 @@ fn save_passwords_description(
     cx: &mut TestAppContext,
     handle: WindowHandle<SettingsWindowView>,
 ) -> Option<String> {
+    row_description(cx, handle, "profiles.offerToSavePasswords")
+}
+
+fn row_description(
+    cx: &mut TestAppContext,
+    handle: WindowHandle<SettingsWindowView>,
+    id: &str,
+) -> Option<String> {
     let row = crate::settings::rows::ROWS
         .iter()
-        .find(|row| row.id == "profiles.offerToSavePasswords")
-        .expect("the Save and fill passwords row");
+        .find(|row| row.id == id)
+        .expect("the row");
     handle.read_view(cx, |view, _| {
         crate::settings::panes::description(view, row).map(|text| text.to_string())
     })
@@ -701,6 +709,37 @@ fn save_passwords_names_the_extension_whatever_language_chromium_speaks(cx: &mut
         save_passwords_description(cx, handle).as_deref(),
         Some(ICLOUD_NOTE)
     );
+}
+
+#[gpui::test]
+fn addresses_and_cards_name_the_extension_that_keeps_only_them_off(cx: &mut TestAppContext) {
+    let (host, handle) = settings(cx);
+    host.set_settings_value(
+        SettingsQuery::Extensions(profile(&host)),
+        json!({"extensions": [
+            {"id": "icloud", "name": "iCloud Passwords", "enabled": true,
+                "permissions": [], "apis": ["privacy"]}
+        ]}),
+    );
+    for (addresses, cards) in [(true, true), (false, true), (true, false), (false, false)] {
+        host.set_profile_flags(
+            profile(&host),
+            crate::host::ProfileFlags {
+                passwords_offered: true,
+                addresses_autofilled: addresses,
+                cards_autofilled: cards,
+                ..crate::host::ProfileFlags::default()
+            },
+        );
+        for (row, on) in [("profiles.addresses", addresses), ("profiles.cards", cards)] {
+            assert_eq!(
+                row_description(cx, handle, row).as_deref(),
+                (!on).then_some(ICLOUD_NOTE),
+                "{row}, addresses {addresses}, cards {cards}"
+            );
+        }
+        assert_eq!(save_passwords_description(cx, handle), None);
+    }
 }
 
 #[gpui::test]

@@ -525,7 +525,21 @@ pub fn description(view: &SettingsWindowView, row: &Row) -> Option<SharedString>
         "profiles.offerToSavePasswords" => {
             let profile = selected_profile(view).unwrap_or_else(|| default_profile(view));
             crate::settings::extras::handed_over(view, &profile)
-                .or_else(|| crate::settings::extras::passwords_kept_off_note(view, &profile))
+                .or_else(|| {
+                    crate::settings::extras::kept_off_note(view, &profile, |flags| {
+                        flags.passwords_offered
+                    })
+                })
+        }
+        "profiles.addresses" | "profiles.cards" => {
+            let profile = selected_profile(view).unwrap_or_else(|| default_profile(view));
+            crate::settings::extras::kept_off_note(view, &profile, |flags| {
+                if row.id == "profiles.cards" {
+                    flags.cards_autofilled
+                } else {
+                    flags.addresses_autofilled
+                }
+            })
         }
         "tabs.newTabPosition"
             if ardia_state::strip_mode::new_tabs_beside_by_genius(

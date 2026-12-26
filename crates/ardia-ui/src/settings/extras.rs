@@ -1490,15 +1490,19 @@ fn can_change_privacy_settings(ext: &InstalledExtension) -> bool {
     }
 }
 
-pub fn passwords_kept_off_note(view: &SettingsWindowView, profile: &ProfileId) -> Option<String> {
+pub fn kept_off_note(
+    view: &SettingsWindowView,
+    profile: &ProfileId,
+    on: impl Fn(&crate::host::ProfileFlags) -> bool,
+) -> Option<String> {
     let kept_off = view
         .host
         .profile_flags(profile)
-        .is_some_and(|flags| !flags.passwords_offered);
+        .is_some_and(|flags| !on(&flags));
     if !kept_off {
         return None;
     }
-    let keepers = view.sub.memo.password_keepers.get(
+    let keepers = view.sub.memo.autofill_keepers.get(
         view.host.as_ref(),
         SettingsQuery::Extensions(profile.clone()),
         |value| {

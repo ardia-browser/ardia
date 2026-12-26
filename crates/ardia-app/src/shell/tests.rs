@@ -1069,3 +1069,108 @@ fn copied_diagnostics_end_with_the_graphics_line(cx: &mut gpui::TestAppContext) 
     let text = cx.read_from_clipboard().and_then(|item| item.text());
     assert_eq!(text, Some(expected));
 }
+
+#[gpui::test]
+fn a_shortcut_held_in_a_page_stops_with_the_window_it_closed(cx: &mut gpui::TestAppContext) {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::sync::Arc;
+
+    use ardia_engine::{BrowserEngine, MockBrowserEngine};
+    use ardia_ui::keybindings::{RunCommand, RunReservedCommand};
+    use gpui::{InteractiveElement as _, ParentElement as _};
+
+    use crate::ShellEffect;
+
+    type Ran = Rc<RefCell<Vec<(usize, bool)>>>;
+    struct Browser(usize, Ran, gpui::FocusHandle);
+    impl gpui::Render for Browser {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            let note = |at: usize, ran: &Ran| {
+                let ran = ran.clone();
+                move || ran.borrow_mut().push((at, gpui::key_repeats()))
+            };
+            let (reserved, plain) = (note(self.0, &self.1), note(self.0, &self.1));
+            gpui::div()
+                .track_focus(&self.2)
+                .on_action(move |_: &RunReservedCommand, _, _| reserved())
+                .on_action(move |_: &RunCommand, _, _| plain())
+                .child("page")
+        }
+    }
+
+    let store = Arc::new(crate::test_fixtures::fresh_store(
+        ardia_state::ids::IdGen::with_launch("held-page-close"),
+    ));
+    let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
+    let app = crate::AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
+    let ran = Ran::default();
+    let mut shell = super::Shell::new(app.clone(), super::ShellMode::Standalone);
+    let windows: Vec<(ardia_state::WindowId, gpui::AnyWindowHandle)> = (0..3)
+        .map(|at| {
+            let handle = cx.add_window(|_, cx| Browser(at, ran.clone(), cx.focus_handle()));
+            handle
+                .update(cx, |view, window, cx| window.focus(&view.2, cx))
+                .unwrap();
+            let id = ardia_state::WindowId::from(format!("held-{at}"));
+            app.bridge.lock().gpui.insert(id.clone(), handle.into());
+            (id, handle.into())
+        })
+        .collect();
+    cx.run_until_parked();
+    let shortcut = |at: usize, is_repeat: bool, held: bool| ShellEffect::RunPageShortcut {
+        window: windows[at].0.clone(),
+        command: "closeWindow".to_owned(),
+        hold: 0,
+        pressed: vec!["w".to_owned()],
+        is_repeat,
+        held_since_a_window_closed: held,
+    };
+    let mut run = |cx: &mut gpui::TestAppContext, effects: Vec<ShellEffect>| {
+        cx.update(|cx| {
+            for effect in effects {
+                shell.apply(effect, cx);
+            }
+        });
+        cx.run_until_parked();
+        assert!(!gpui::key_repeats(), "it ends with the shortcut");
+        std::mem::take(&mut *ran.borrow_mut())
+    };
+    let close = |cx: &mut gpui::TestAppContext, at: usize| {
+        cx.update(|cx| {
+            windows[at]
+                .1
+                .update(cx, |_, window, _| window.remove_window())
+        })
+        .unwrap();
+    };
+
+    let none: [(usize, bool); 0] = [];
+    assert_eq!(run(cx, vec![shortcut(0, false, false)]), [(0, false)]);
+    assert_eq!(
+        run(
+            cx,
+            vec![shortcut(0, true, false), shortcut(0, false, false)]
+        ),
+        [(0, true), (0, false)],
+        "it repeats in its own window, and each one says so for itself"
+    );
+    close(cx, 0);
+    assert_eq!(run(cx, vec![shortcut(1, true, true)]), none);
+    assert_eq!(
+        run(cx, vec![shortcut(1, false, true)]),
+        none,
+        "Chromium can miss it"
+    );
+    assert_eq!(
+        run(cx, vec![shortcut(1, true, false)]),
+        [(1, true)],
+        "let go while another app was in front"
+    );
+    close(cx, 1);
+    assert_eq!(run(cx, vec![shortcut(2, false, false)]), [(2, false)]);
+}

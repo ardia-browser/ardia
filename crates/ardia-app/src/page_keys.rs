@@ -484,6 +484,7 @@ fn route(message: u32, target: HWND, wparam: WPARAM, lparam: LPARAM) -> Route {
     match message {
         WM_KEYDOWN | WM_SYSKEYDOWN => {
             let repeat = lparam & (1 << 30) != 0;
+            gpui::note_key_repeats(repeat);
             let again =
                 PAGE_KEYS.with_borrow_mut(|keys| keys.pressed_again(wparam & 0xFFFF, repeat));
             if let Some(route) = again {
@@ -540,6 +541,7 @@ fn route(message: u32, target: HWND, wparam: WPARAM, lparam: LPARAM) -> Route {
             Route::Redirect(owner)
         }
         WM_KEYUP | WM_SYSKEYUP => {
+            gpui::note_key_let_go();
             PAGE_KEYS.with_borrow_mut(|keys| keys.release(target as isize, wparam & 0xFFFF))
         }
         WM_CHAR | WM_SYSCHAR | WM_DEADCHAR | WM_SYSDEADCHAR => PAGE_KEYS

@@ -245,6 +245,14 @@ mod macos {
 
     const HELPERS_UNTIL_ONE_DIES: &str = "helpers-until-one-dies";
     const HELPERS_STORE_NOTHING: &str = "helpers-store-nothing";
+    const EVERY_HELPER_DIES: &str = "every-helper-dies";
+
+    fn die_on_the_first_list() -> ! {
+        let mut out = std::io::stdout();
+        let _ = out.write_all(b"R\x01").and_then(|()| out.flush());
+        let _ = std::io::stdin().read(&mut [0]);
+        std::process::exit(1);
+    }
 
     fn claim_every_list() -> std::io::Result<()> {
         let (mut asked, mut out) = (std::io::stdin().lock(), std::io::stdout());
@@ -277,6 +285,9 @@ mod macos {
             let _ = claim_every_list();
             std::process::exit(0);
         }
+        if base.join(EVERY_HELPER_DIES).exists() {
+            die_on_the_first_list();
+        }
         let file = base.join(HELPERS_UNTIL_ONE_DIES);
         let left = std::fs::read_to_string(&file)
             .ok()
@@ -285,10 +296,7 @@ mod macos {
             None => {}
             Some(0) => {
                 let _ = std::fs::remove_file(&file);
-                let mut out = std::io::stdout();
-                let _ = out.write_all(b"R\x01").and_then(|()| out.flush());
-                let _ = std::io::stdin().read(&mut [0]);
-                std::process::exit(1);
+                die_on_the_first_list();
             }
             Some(more) => {
                 let _ = std::fs::write(&file, (more - 1).to_string());
@@ -352,6 +360,42 @@ mod macos {
             let rules = content_rules::state();
             rules["loading"].is_null() && rules["key"] != after["key"]
         });
+    }
+
+    fn helpers_that_keep_dying_leave_the_next_start_free_to_compile(run: &mut Run, _base: &str) {
+        let settled = wait(20, || {
+            let rules = content_rules::state();
+            rules["loading"].is_null() && rules["lists"].as_u64() >= Some(1)
+        });
+        let before = content_rules::state();
+        let dying = tell_helpers(EVERY_HELPER_DIES, "");
+        let filters = serde_json::json!({
+            "digest": "nativedying",
+            "network": [block("good-five")],
+        });
+        if let Ok(filters) = serde_json::from_value(filters) {
+            content_rules::use_user_filters(filters);
+        }
+        let gave_up = wait(20, || {
+            let rules = content_rules::state();
+            rules["loading"].is_null()
+                && rules["error"]
+                    .as_str()
+                    .is_some_and(|error| error.starts_with("WebKit stopped while"))
+        });
+        let marker = dying.with_file_name(content_rules::compile_guard::MARKER_FILE);
+        let after = content_rules::state();
+        run.check(
+            "helpers that keep dying keep the earlier rules and leave nothing for the next start",
+            settled
+                && gave_up
+                && !marker.exists()
+                && after["key"] == before["key"]
+                && after["lists"] == before["lists"],
+        );
+        let _ = std::fs::remove_file(dying);
+        content_rules::user_filters_text(String::new());
+        let _ = wait(10, || content_rules::state()["loading"].is_null());
     }
 
     fn a_dead_helper_costs_no_filter(run: &mut Run, _base: &str) {
@@ -2538,6 +2582,7 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
         the_spelling_panel_is_built_only_when_opened(base),
         a_dead_helper_costs_no_filter(base),
         a_list_that_does_not_load_costs_no_filter(base),
+        helpers_that_keep_dying_leave_the_next_start_free_to_compile(base),
         theme_removals_resample_the_page(base),
         an_early_stop_ends_only_the_load_it_was_pressed_for(base, server),
         a_peek_page_waits_for_its_first_paint_on_ardias_backdrop(base, server),

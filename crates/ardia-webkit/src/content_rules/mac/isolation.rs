@@ -61,11 +61,6 @@ impl Isolation {
         let removed = identifier.clone();
         let compiler = self.compiler.borrow().clone();
         compiler.compile(identifier, json, move |list| {
-            let compiled = match list {
-                Ok(_) => true,
-                Err(Failure::Refused(_)) => false,
-                Err(Failure::Ended) => return self.step_again(),
-            };
             let done = RcBlock::new(|_: *mut NSError| {});
             unsafe {
                 self.store
@@ -73,6 +68,11 @@ impl Isolation {
                         Some(&NSString::from_str(&removed)),
                         Some(&done),
                     )
+            };
+            let compiled = match list {
+                Ok(_) => true,
+                Err(Failure::Refused(_)) => false,
+                Err(Failure::Ended) => return self.step_again(),
             };
             self.search.borrow_mut().record(range, compiled);
             self.step();

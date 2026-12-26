@@ -138,6 +138,7 @@ struct Blocker {
     begin_waiting: bool,
     user_edited: bool,
     compile_marker: Option<CompileMarker>,
+    helper_ends: Option<CompileMarker>,
 }
 
 #[derive(Default)]
@@ -822,12 +823,22 @@ fn compile(rulesets: Vec<String>, wanted: String) {
 }
 
 fn compile_again(rulesets: Vec<String>, wanted: String) {
-    if with(|b| b.desired_key == wanted) {
-        compile(rulesets, wanted);
+    compile_finished(&wanted);
+    let ended = with(|b| {
+        b.helper_ends = compile_guard::next_attempt(b.helper_ends.as_ref(), &wanted);
+        b.helper_ends.as_ref().map(|ends| ends.attempts)
+    });
+    if with(|b| b.desired_key != wanted) {
+        with(|b| b.loading_key = None);
+        reselect();
         return;
     }
-    with(|b| b.loading_key = None);
-    reselect();
+    if ended.is_none_or(|ended| ended >= compile_guard::MOST_UNFINISHED_ATTEMPTS) {
+        with(|b| b.last_error = Some(compiling::Failure::Ended.to_string()));
+        finish_loading(wanted, None);
+        return;
+    }
+    compile(rulesets, wanted);
 }
 
 fn compile_finished(wanted: &str) {
@@ -869,6 +880,8 @@ fn finish_loading(wanted: String, made: Option<Vec<Retained<WKContentRuleList>>>
         b.loading_key = None;
         if made.is_none() {
             b.failed_key = Some(wanted.clone());
+        } else {
+            b.helper_ends = None;
         }
         wanted == b.desired_key
     });

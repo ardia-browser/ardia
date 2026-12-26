@@ -2,8 +2,8 @@ use super::*;
 #[cfg(unix)]
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
-#[cfg(target_os = "linux")]
-pub use super::os::launcher_fixtures;
+#[cfg(unix)]
+pub use super::os::ardia_launcher::fixtures as launcher_fixtures;
 
 pub struct Scratch {
     pub dir: tempfile::TempDir,
@@ -11,8 +11,14 @@ pub struct Scratch {
     pub places: Places,
 }
 
+impl Scratch {
+    pub fn browser_launcher(&self, name: &str) -> PathBuf {
+        self.places.plugin_store(name).join(launcher::BROWSER)
+    }
+}
+
 pub fn scratch() -> Scratch {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::test_folders::tempdir().unwrap();
     let root = std::fs::canonicalize(dir.path()).unwrap();
     let mut places = Places::new(root.join("Programs"), root.join("bin"));
     places.shadowable = vec![root.join("system")];
@@ -27,7 +33,7 @@ pub fn plugin_folder(
     programs: &[&str],
 ) -> (PathBuf, String) {
     let folder = root.join("plugins").join(format!("{name}-{version}"));
-    std::fs::create_dir_all(folder.join("bin")).unwrap();
+    crate::test_folders::create_dir_all(folder.join("bin")).unwrap();
     let listed: Vec<String> = programs
         .iter()
         .map(|p| format!(r#"{{"name":"{p}","path":"bin/{}"}}"#, program_file(p)))
@@ -73,7 +79,7 @@ pub fn programs_of(names: &[&str]) -> Vec<Program> {
         .collect()
 }
 
-fn install_version(
+pub(crate) fn install_version(
     s: &Scratch,
     name: &str,
     version: &str,
@@ -99,12 +105,12 @@ fn bin_target(s: &Scratch, program: &str) -> Option<String> {
         .and_then(|target| String::from_utf8(target).ok())
 }
 
-fn bin_entry(s: &Scratch, program: &str) -> PathBuf {
+pub(crate) fn bin_entry(s: &Scratch, program: &str) -> PathBuf {
     s.places.bin_dir.join(os::launcher_file(program))
 }
 
 #[cfg(unix)]
-fn run_from_path(s: &Scratch, program: &str) -> String {
+pub(crate) fn run_from_path(s: &Scratch, program: &str) -> String {
     std::fs::read_to_string(bin_entry(s, program)).unwrap()
 }
 
@@ -114,7 +120,7 @@ fn runnable_path(path: &Path) -> String {
 }
 
 #[cfg(windows)]
-fn run_from_path(s: &Scratch, program: &str) -> String {
+pub(crate) fn run_from_path(s: &Scratch, program: &str) -> String {
     let ran = std::process::Command::new("cmd")
         .arg("/C")
         .arg(runnable_path(&bin_entry(s, program)))
@@ -182,9 +188,9 @@ fn installing_copies_seals_and_links_into_the_bin_folder() {
 #[test]
 fn conflicts_are_refused_with_the_old_copy() {
     let s = scratch();
-    std::fs::create_dir_all(&s.places.bin_dir).unwrap();
+    crate::test_folders::create_dir_all(&s.places.bin_dir).unwrap();
     std::fs::write(bin_entry(&s, "taken"), b"mine").unwrap();
-    std::fs::create_dir_all(s.root.join("system")).unwrap();
+    crate::test_folders::create_dir_all(s.root.join("system")).unwrap();
     let hidden = shadow_in(&s.root.join("system"), "ls");
     write_script(&hidden, "system ls");
     let linked = install_version(&s, "kit", "1.0.0", &["kit", "taken", "ls"]).unwrap();
@@ -213,93 +219,6 @@ fn conflicts_are_refused_with_the_old_copy() {
         other.refused["kit"].reason,
         "kit comes from the kit plugin; turn that one off to use this one"
     );
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn both_path_orders_reach_ardias_own_launcher() {
-    use os::launcher_fixtures::{executable, installed_stub, runtime};
-    let _started = crate::telemetry::test_client::start_isolated(true);
-    let counted = || {
-        ardia_telemetry::counts::take(ardia_telemetry::consent_now().as_ref())
-            .get("plugin_programs_left_to_ardia_launcher")
-            .and_then(serde_json::Value::as_u64)
-            .unwrap_or(0)
-    };
-    counted();
-    let mut s = scratch();
-    let in_bin = |s: &Scratch| std::fs::symlink_metadata(bin_entry(s, "ardia")).is_ok();
-    let managed = |s: &Scratch| {
-        std::fs::read_to_string(s.places.plugin_store("cli").join(CURRENT).join("bin/ardia"))
-            .unwrap()
-    };
-    install_version(&s, "cli", "0.9.0", &["ardia"]).unwrap();
-    assert!(run_from_path(&s, "ardia").contains("ardia 0.9.0"));
-    assert_eq!(
-        counted(),
-        0,
-        "with no launcher of its own the plugin's ardia is linked"
-    );
-    let system = s.root.join("system");
-    let launch = runtime(&s.root.join("usr"));
-    std::fs::create_dir_all(&system).unwrap();
-    std::os::unix::fs::symlink(&launch, system.join("ardia")).unwrap();
-    let isolated = install_version(&s, "cli", "0.9.1", &["ardia"]).unwrap();
-    assert!(isolated.refused.is_empty());
-    assert!(run_from_path(&s, "ardia").contains("ardia 0.9.1"));
-    s.places.confined = None;
-    let left = install_version(&s, "cli", "1.0.0", &["ardia"]).unwrap();
-    assert_eq!(left.linked, vec!["ardia".to_owned()]);
-    assert!(left.refused.is_empty(), "{:?}", left.refused);
-    assert_eq!(
-        std::fs::canonicalize(bin_entry(&s, "ardia")).unwrap(),
-        launch
-    );
-    assert!(managed(&s).contains("ardia 1.0.0"));
-    assert_eq!(counted(), 1);
-    std::fs::remove_file(system.join("ardia")).unwrap();
-    std::fs::remove_file(&launch).unwrap();
-    let launch = runtime(&s.root.join("new-prefix"));
-    executable(
-        &system.join("ardia"),
-        &installed_stub(&s.root.join("new-prefix")),
-    );
-    let stub = install_version(&s, "cli", "1.1.0", &["ardia"]).unwrap();
-    assert_eq!(stub.linked, vec!["ardia".to_owned()]);
-    assert_eq!(
-        std::fs::canonicalize(bin_entry(&s, "ardia")).unwrap(),
-        launch
-    );
-    assert!(managed(&s).contains("ardia 1.1.0"));
-    withdraw("cli", &s.places, false);
-    assert!(!in_bin(&s));
-    write_script(
-        &bin_entry(&s, "ardia"),
-        "someone else's ardia in the bin folder",
-    );
-    let taken = install_version(&s, "cli", "1.1.0", &["ardia"]).unwrap();
-    assert_eq!(taken.refused["ardia"].cause, Cause::Taken);
-    assert!(run_from_path(&s, "ardia").contains("someone else's ardia in the bin folder"));
-    std::fs::remove_file(bin_entry(&s, "ardia")).unwrap();
-    let other_system = s.root.join("other-system");
-    std::fs::create_dir_all(&other_system).unwrap();
-    let hidden = other_system.join("ardia");
-    write_script(&hidden, "someone else's ardia");
-    let mut places = s.places.clone();
-    places.shadowable = vec![system, other_system];
-    let s = Scratch { places, ..s };
-    counted();
-    let refused = install_version(&s, "cli", "1.2.0", &["ardia"]).unwrap();
-    assert_eq!(refused.refused["ardia"].cause, Cause::Shadowed);
-    assert_eq!(
-        refused.refused["ardia"].reason,
-        format!(
-            "ardia would hide {}, so it isn't put on PATH",
-            hidden.display()
-        )
-    );
-    assert!(!in_bin(&s));
-    assert_eq!(counted(), 0);
 }
 
 #[test]
@@ -337,7 +256,7 @@ fn programs_that_go_away_are_unlinked_and_withdraw_and_remove_clean_up() {
     assert!(bin_target(&s, "kit-helper").is_some());
     install_version(&s, "kit", "1.1.0", &["kit"]).unwrap();
     assert!(bin_target(&s, "kit-helper").is_none());
-    install_version(&s, "tool", "1.0.0", &["tool"]).unwrap();
+    let tool = install_version(&s, "tool", "1.0.0", &["tool"]).unwrap();
     withdraw("kit", &s.places, false);
     assert!(bin_target(&s, "kit").is_none());
     assert!(link_target(&s.places.plugin_store("kit").join(CURRENT)).is_none());
@@ -350,7 +269,14 @@ fn programs_that_go_away_are_unlinked_and_withdraw_and_remove_clean_up() {
         &BTreeSet::from(["tool".to_owned()]),
     );
     assert!(bin_target(&s, "tool").is_none());
-    assert!(link_target(&s.places.plugin_store("tool").join(CURRENT)).is_some());
+    assert!(link_target(&s.places.plugin_store("tool").join(CURRENT)).is_none());
+    assert!(s.places.plugin_store("tool").join(&tool.version).is_dir());
+    let reenabled = install_version(&s, "tool", "1.0.0", &["tool"]).unwrap();
+    assert_eq!(reenabled.version, tool.version);
+    assert_eq!(
+        link_target(&s.places.plugin_store("tool").join(CURRENT)),
+        Some(tool.version)
+    );
 }
 
 #[cfg(unix)]
@@ -380,7 +306,7 @@ fn links_in_a_plugin_are_refused() {
 fn reserved_names_and_changed_manifests_in_a_plugin_are_refused() {
     let s = scratch();
     let (folder, text) = plugin_folder(&s.root, "kit", "1.0.0", &["kit"]);
-    std::fs::create_dir(folder.join(LEASES)).unwrap();
+    crate::test_folders::create_dir_all(folder.join(LEASES)).unwrap();
     let error = install(
         "kit",
         &folder,
@@ -431,7 +357,7 @@ fn reserved_names_and_changed_manifests_in_a_plugin_are_refused() {
 fn scratch_instances_only_link_inside_their_data_folder() {
     let s = scratch();
     let data = s.root.join("data");
-    std::fs::create_dir_all(&data).unwrap();
+    crate::test_folders::create_dir_all(&data).unwrap();
     assert_eq!(
         places_for(&data, true, None, None).err().unwrap(),
         SCRATCH_NEEDS_BIN
@@ -454,7 +380,7 @@ fn scratch_instances_only_link_inside_their_data_folder() {
             .unwrap(),
         SCRATCH_OUTSIDE
     );
-    std::fs::create_dir_all(s.root.join("real-bin")).unwrap();
+    crate::test_folders::create_dir_all(s.root.join("real-bin")).unwrap();
     std::os::unix::fs::symlink(s.root.join("real-bin"), data.join("sneaky")).unwrap();
     let sneaky = format!("cliBinDir={}/sneaky/bin", data.display());
     assert_eq!(
@@ -466,7 +392,7 @@ fn scratch_instances_only_link_inside_their_data_folder() {
     assert_eq!(places.bin_dir, data.join("bin"));
     assert_eq!(places.store, data.join("Programs"));
     assert_eq!(places.confined, Some(data.clone()));
-    std::fs::create_dir_all(data.join("bin")).unwrap();
+    crate::test_folders::create_dir_all(data.join("bin")).unwrap();
     std::fs::remove_dir(data.join("bin")).unwrap();
     std::os::unix::fs::symlink(s.root.join("real-bin"), data.join("bin")).unwrap();
     let refused = Bin::open(&places, true).err().unwrap();
@@ -474,13 +400,12 @@ fn scratch_instances_only_link_inside_their_data_folder() {
     let home = Path::new("/Users/nobody");
     let real = places_for(&data, false, Some(home), None).unwrap();
     assert_eq!(real.bin_dir, home.join(".local/bin"));
-    #[cfg(target_os = "macos")]
-    assert_eq!(
-        real.store,
+    let expected_store = if ardia_platform::OsKind::current().is_mac() {
         home.join("Library/Application Support/Ardia/Programs")
-    );
-    #[cfg(not(target_os = "macos"))]
-    assert_eq!(real.store, data.join("Programs"));
+    } else {
+        data.join("Programs")
+    };
+    assert_eq!(real.store, expected_store);
     assert_eq!(real.confined, None);
 }
 
@@ -488,7 +413,7 @@ fn scratch_instances_only_link_inside_their_data_folder() {
 #[test]
 fn a_shared_bin_folder_is_refused() {
     let s = scratch();
-    std::fs::create_dir_all(&s.places.bin_dir).unwrap();
+    crate::test_folders::create_dir_all(&s.places.bin_dir).unwrap();
     std::fs::set_permissions(&s.places.bin_dir, std::fs::Permissions::from_mode(0o777)).unwrap();
     let linked = install_version(&s, "kit", "1.0.0", &["kit"]).unwrap();
     assert!(linked.linked.is_empty());
@@ -665,8 +590,8 @@ fn a_windows_launcher_someone_else_wrote_is_never_taken_as_ours() {
             .join("bin")
             .join("kit.cmd"),
     );
-    std::fs::create_dir_all(&s.places.bin_dir).unwrap();
-    std::fs::create_dir_all(&s.places.store).unwrap();
+    crate::test_folders::create_dir_all(&s.places.bin_dir).unwrap();
+    crate::test_folders::create_dir_all(&s.places.store).unwrap();
     let ours = os::launcher_text(&target, &s.places.store, &s.places.bin_dir).unwrap();
     std::fs::write(
         bin_entry(&s, "kit"),
@@ -788,8 +713,8 @@ fn only_a_plain_version_folder_name_counts_as_a_version() {
 #[test]
 fn a_launcher_that_cant_be_created_never_removes_what_was_there() {
     let s = scratch();
-    std::fs::create_dir_all(&s.places.bin_dir).unwrap();
-    std::fs::create_dir_all(s.places.plugin_store("kit")).unwrap();
+    crate::test_folders::create_dir_all(&s.places.bin_dir).unwrap();
+    crate::test_folders::create_dir_all(s.places.plugin_store("kit")).unwrap();
     let entry = bin_entry(&s, "kit");
     std::fs::write(&entry, b"someone else's").unwrap();
     let target = os::path_bytes(
@@ -849,7 +774,7 @@ fn a_windows_launcher_refuses_a_current_pointer_that_isnt_a_plain_version() {
 #[test]
 fn a_windows_bin_folder_others_may_write_is_refused() {
     let s = scratch();
-    std::fs::create_dir_all(&s.places.bin_dir).unwrap();
+    crate::test_folders::create_dir_all(&s.places.bin_dir).unwrap();
     let granted = std::process::Command::new("icacls")
         .arg(&s.places.bin_dir)
         .args(["/grant", "*S-1-1-0:(M)"])
@@ -879,7 +804,7 @@ fn a_windows_launcher_is_never_shadowed_by_a_runnable_file_beside_it() {
 #[test]
 fn a_windows_program_with_an_exe_beside_its_launcher_is_refused() {
     let s = scratch();
-    std::fs::create_dir_all(&s.places.bin_dir).unwrap();
+    crate::test_folders::create_dir_all(&s.places.bin_dir).unwrap();
     let beside = s.places.bin_dir.join("kit.exe");
     std::fs::write(&beside, b"someone else's").unwrap();
     let linked = install_version(&s, "kit", "1.0.0", &["kit"]).unwrap();
@@ -1019,6 +944,161 @@ fn a_launcher_replaced_between_the_check_and_the_swap_is_never_overwritten() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn a_failed_pointer_swap_preserves_the_live_link_and_leaves_no_sibling() {
+    let dir = crate::test_folders::tempdir().unwrap();
+    let folder = dir.path();
+    assert!(pointer::swap(folder, CURRENT, "original"));
+    assert!(!pointer::swap(folder, CURRENT, "invalid\0target"));
+    assert_eq!(pointer::read(folder, CURRENT).as_deref(), Some("original"));
+    assert_eq!(std::fs::read_dir(folder).unwrap().count(), 1);
+}
+
+#[test]
+fn launcher_reads_reopen_after_transient_windows_conflicts_and_collect_short_reads() {
+    use std::io::{self, Read};
+
+    let mut errors = [
+        io::Error::from_raw_os_error(32),
+        io::Error::from_raw_os_error(6800),
+        io::ErrorKind::PermissionDenied.into(),
+    ]
+    .into_iter();
+    let mut pauses = Vec::new();
+    let bytes = os::cmd::read_bytes(
+        || match errors.next() {
+            Some(error) => Err(error),
+            None => Ok((b"first".as_slice().chain(b"second".as_slice()), 11)),
+        },
+        |delay| pauses.push(delay.as_millis()),
+    )
+    .unwrap();
+    assert_eq!(bytes, b"firstsecond");
+    assert_eq!(pauses, [1, 2, 4]);
+    let mut snapshots = [(b"old++".as_slice(), 3), (b"newer".as_slice(), 5)].into_iter();
+    assert_eq!(
+        os::cmd::read_bytes(|| Ok(snapshots.next().unwrap()), |_| {}).unwrap(),
+        b"newer"
+    );
+}
+
+#[test]
+fn launcher_reads_bound_retries_and_reject_oversize_or_permanent_errors() {
+    use os::cmd::{LAUNCHER_LIMIT, read_bytes};
+    use std::io::{self, ErrorKind};
+
+    let mut attempts = 0;
+    let error = read_bytes::<&[u8]>(
+        || {
+            attempts += 1;
+            Err(io::Error::from_raw_os_error(6800))
+        },
+        |_| {},
+    )
+    .unwrap_err();
+    assert_eq!(error.raw_os_error(), Some(6800));
+    assert_eq!(attempts, 7);
+    for kind in [ErrorKind::NotFound, ErrorKind::InvalidData] {
+        let error = read_bytes::<&[u8]>(|| Err(kind.into()), |_| panic!()).unwrap_err();
+        assert_eq!(error.kind(), kind);
+    }
+    let bytes = [0; LAUNCHER_LIMIT + 1];
+    assert_eq!(
+        read_bytes(
+            || Ok((&bytes[..LAUNCHER_LIMIT], LAUNCHER_LIMIT as u64)),
+            |_| panic!()
+        )
+        .unwrap()
+        .len(),
+        LAUNCHER_LIMIT
+    );
+    assert_eq!(
+        read_bytes(
+            || Ok((bytes.as_slice(), LAUNCHER_LIMIT as u64)),
+            |_| panic!()
+        )
+        .unwrap_err()
+        .kind(),
+        ErrorKind::FileTooLarge
+    );
+}
+
+#[test]
+fn concurrent_readers_always_find_the_launcher_and_both_version_pointers() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc::{TrySendError, sync_channel};
+
+    let s = scratch();
+    let store = s.places.plugin_store("kit");
+    let programs = ["kit", "other"];
+    let versions = ["1.0.0", "2.0.0"].map(|version| {
+        install_version(&s, "kit", version, &programs)
+            .unwrap()
+            .version
+    });
+    let bin = Bin::open(&s.places, false).unwrap();
+    let targets = programs.map(|name| bin.target_bytes(name).unwrap());
+    let entry = bin.entry("kit");
+    let check = || {
+        #[cfg(unix)]
+        let target = os::path_bytes(&std::fs::read_link(&entry).expect("PATH link vanished"));
+        #[cfg(windows)]
+        let target = os::read_launcher(&entry, &bin.store).expect("missing or partial PATH shim");
+        assert!(targets.contains(&target));
+        for name in [CURRENT, PREVIOUS] {
+            let version = pointer::read(&store, name).expect("version pointer vanished");
+            assert!(versions.contains(&version));
+        }
+        #[cfg(unix)]
+        std::fs::metadata(&entry).expect("PATH link stopped resolving");
+    };
+    struct StopOnDrop<'a>(&'a AtomicBool);
+    impl Drop for StopOnDrop<'_> {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::Release);
+        }
+    }
+
+    let swapping = AtomicBool::new(true);
+    std::thread::scope(|scope| {
+        let stop_crowd = StopOnDrop(&swapping);
+        let (ready, reads) = sync_channel(1);
+        let reader = scope.spawn(move || {
+            loop {
+                check();
+                if let Err(TrySendError::Disconnected(())) = ready.try_send(()) {
+                    break;
+                }
+            }
+        });
+        let crowd: Vec<_> = (0..3)
+            .map(|_| {
+                scope.spawn(|| {
+                    while swapping.load(Ordering::Acquire) {
+                        check();
+                    }
+                })
+            })
+            .collect();
+        for i in 0..1024 {
+            let old = i % 2;
+            let new = 1 - old;
+            reads.recv().unwrap();
+            assert!(pointer::swap(&store, PREVIOUS, &versions[new]));
+            assert!(pointer::swap(&store, CURRENT, &versions[old]));
+            assert_eq!(bin.swap("kit", &targets[old], &targets[new]), Swapped::Done);
+        }
+        drop(stop_crowd);
+        drop(reads);
+        reader.join().unwrap();
+        for reader in crowd {
+            reader.join().unwrap();
+        }
+    });
+    assert!(hidden_leftovers(&s).is_empty());
+}
+
 #[test]
 fn a_checked_launcher_is_swapped_in_place_with_nothing_left_behind() {
     let s = scratch();
@@ -1071,10 +1151,10 @@ fn an_update_whose_launcher_fails_after_the_switch_rolls_current_back() {
 #[cfg(windows)]
 #[test]
 fn a_windows_launcher_runs_from_a_profile_folder_with_accents() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::test_folders::tempdir().unwrap();
     let real = std::fs::canonicalize(dir.path()).unwrap();
     let root = real.join("José");
-    std::fs::create_dir_all(&root).unwrap();
+    crate::test_folders::create_dir_all(&root).unwrap();
     let mut places = Places::new(root.join("Programs"), root.join("bin"));
     places.shadowable = vec![root.join("system")];
     places.confined = Some(real);
@@ -1103,7 +1183,7 @@ fn a_windows_launcher_runs_from_a_profile_folder_with_accents() {
 fn a_windows_program_never_hides_a_system_tool_of_any_pathext_kind() {
     let s = scratch();
     let system = s.root.join("system");
-    std::fs::create_dir_all(&system).unwrap();
+    crate::test_folders::create_dir_all(&system).unwrap();
     std::fs::write(system.join("certmgr.msc"), b"console").unwrap();
     std::fs::write(system.join("helper.vbs"), b"script").unwrap();
     let linked = install_version(&s, "kit", "1.0.0", &["kit", "certmgr", "helper"]).unwrap();
@@ -1118,7 +1198,7 @@ fn a_windows_program_never_hides_a_system_tool_of_any_pathext_kind() {
 fn a_windows_bin_folder_reached_through_a_junction_is_refused() {
     let s = scratch();
     let real = s.root.join("real-bin");
-    std::fs::create_dir_all(&real).unwrap();
+    crate::test_folders::create_dir_all(&real).unwrap();
     let junction = s.root.join("bin");
     let made = std::process::Command::new("cmd")
         .arg("/C")

@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 use gpui::{
     AnyWindowHandle, App, AppContext, Context, FocusHandle, Focusable, Image, ImageFormat,
     IntoElement, KeyDownEvent, NativeView, ParentElement, Render, Styled, Task, TitlebarOptions,
-    Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, img,
-    prelude::*,
+    Window, WindowBackgroundAppearance, WindowBounds, WindowDecorations, WindowKind, WindowOptions,
+    div, img, prelude::*,
 };
 
 use ardia_theme::layout::{CARD_INSET, DEFAULT_WINDOW_CORNER_RADIUS};
@@ -406,8 +406,10 @@ impl IntroWindowView {
             self.finished = Some(now);
         }
         if self.finished.is_some() && self.handed_over {
+            let was_active = window.is_window_active();
             self.host.close_meadow();
             window.remove_window();
+            self.host.intro_closed(was_active);
             return None;
         }
         let ready = self.ready_at.map_or(0.0, |at| {
@@ -544,6 +546,7 @@ pub fn intro_options(cx: &App) -> WindowOptions {
             traffic_light_position: Some(gpui::point(gpui::px(-200.), gpui::px(-200.))),
         }),
         window_background: WindowBackgroundAppearance::Transparent,
+        window_decorations: Some(WindowDecorations::Client),
         focus: true,
         show: true,
         kind: WindowKind::PopUp,
@@ -556,6 +559,13 @@ pub fn intro_options(cx: &App) -> WindowOptions {
 
 pub fn open(host: Arc<dyn UiHost>, cx: &mut App) -> anyhow::Result<AnyWindowHandle> {
     let handle = cx.open_window(intro_options(cx), move |window, cx| {
+        crate::profiled::watch_window(ardia_profile::FrameSlot::Onboarding, window, cx);
+        crate::window_health::watch_frames(window);
+        crate::press_telemetry::dead_click::watch(
+            window,
+            Some(host.store()),
+            crate::press_telemetry::dead_click::Surface::Onboarding,
+        );
         cx.new(|cx| IntroWindowView::new(host, window, cx))
     })?;
     Ok(handle.into())
@@ -702,6 +712,48 @@ mod tests {
         assert!(
             handed_over(&host),
             "past its deadline it hands off on the first tick"
+        );
+    }
+
+    #[gpui::test]
+    fn the_intro_reports_it_closed_after_handing_off_so_onboarding_can_take_activation(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let host = opened(cx);
+        let intro = cx.update(|cx| cx.windows().first().copied()).unwrap();
+        cx.update(|cx| intro.update(cx, |_, window, _| window.activate_window()))
+            .unwrap();
+        cx.executor()
+            .advance_clock(COVER_DEADLINE + Duration::from_millis(500));
+        cx.run_until_parked();
+        for _ in 0..200 {
+            cx.executor().advance_clock(Duration::from_millis(50));
+            cx.run_until_parked();
+        }
+        assert!(
+            cx.update(|cx| !cx.windows().contains(&intro)),
+            "the intro removes itself once it has handed off"
+        );
+        let calls = host.calls();
+        let handoff = calls
+            .iter()
+            .position(|call| {
+                matches!(
+                    call,
+                    crate::mock::HostCall::Utility(UtilityWindowKind::Onboarding)
+                )
+            })
+            .expect("handed off");
+        let closed: Vec<_> = calls
+            .iter()
+            .enumerate()
+            .filter(|(_, call)| matches!(call, crate::mock::HostCall::IntroClosed { .. }))
+            .collect();
+        assert_eq!(closed.len(), 1, "the intro reports closing exactly once");
+        assert!(closed[0].0 > handoff);
+        assert_eq!(
+            closed[0].1,
+            &crate::mock::HostCall::IntroClosed { was_active: true }
         );
     }
 

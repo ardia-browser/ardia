@@ -1,5 +1,6 @@
-use crate::wire_engine::{
-    checked_sleep_seconds, field_mac as field, tab_id, typed_mac as typed, validate_profile_folder,
+use crate::platform::wire::{
+    checked_container, checked_sleep_seconds, field_mac as field, tab_id, typed_mac as typed,
+    validate_profile_folder,
 };
 pub mod dialogs;
 pub mod dock_menu;
@@ -455,15 +456,6 @@ pub fn missing_classes() -> Vec<String> {
         Ok(check) => check.missing,
         Err(error) => vec![error],
     }
-}
-
-#[allow(clippy::missing_safety_doc)]
-pub unsafe fn retain_view(view: *mut c_void) -> Option<NativeView> {
-    if view.is_null() {
-        return None;
-    }
-    unsafe { ffi::ardia_bridge_retain(view) };
-    Some(unsafe { NativeView::adopt_retained(NativeViewHandle(view), ownership()) })
 }
 
 #[allow(clippy::missing_safety_doc)]
@@ -930,12 +922,16 @@ impl crate::wire_engine::WireTransport for MacEngine {
     }
 
     fn wire_validate_container(&self, container: &str) -> EngineResult<()> {
-        crate::wire_engine::checked_container(Some(container))
+        checked_container(Some(container))
     }
 }
 
 impl BrowserEngine for MacEngine {
     crate::wire_engine::delegate_wire_engine_methods!();
+
+    fn presents_extension_windows(&self) -> bool {
+        false
+    }
 
     fn window_info(&self, window: EngineWindowId) -> EngineResult<WindowInfo> {
         typed(self.window_call(window, &json!({ "op": "info" }))?)
@@ -952,6 +948,7 @@ impl BrowserEngine for MacEngine {
     fn open_extension_view(
         &self,
         window: EngineWindowId,
+        _source: EngineTabId,
         url: &str,
         profile: EngineProfileId,
         kind: ExtensionViewKind,
@@ -971,7 +968,7 @@ impl BrowserEngine for MacEngine {
         foreground: bool,
         container: Option<&str>,
     ) -> EngineResult<Option<EngineTabId>> {
-        crate::wire_engine::checked_container(container)?;
+        checked_container(container)?;
         tab_id(self.window_profile_call(
             window,
             profile,
@@ -993,7 +990,7 @@ impl BrowserEngine for MacEngine {
         foreground: bool,
         container: Option<&str>,
     ) -> EngineResult<Option<EngineTabId>> {
-        crate::wire_engine::checked_container(container)?;
+        checked_container(container)?;
         tab_id(self.window_profile_call(
             window,
             profile,
@@ -1269,12 +1266,15 @@ impl BrowserEngine for MacEngine {
             | WindowCommand::PrepareProfile { profile } => self
                 .window_profile_call(window, *profile, &command)
                 .map(|_| ()),
+            WindowCommand::ExtensionWindow { .. }
+            | WindowCommand::ExtensionWindowClosing
+            | WindowCommand::ExtensionRequestFailed { .. } => Ok(()),
             _ => self.window_call(window, &command).map(|_| ()),
         }
     }
 
     fn open_tab(&self, window: EngineWindowId, request: OpenTab) -> EngineResult<EngineTabId> {
-        crate::wire_engine::checked_container(request.container.as_deref())?;
+        checked_container(request.container.as_deref())?;
         let value = self.window_profile_call(
             window,
             request.profile,
@@ -2675,16 +2675,10 @@ mod tests {
         assert!(!unsafe { wake_tab_object_if_sleeping(std::ptr::null_mut()) });
     }
 
-    #[test]
-    fn document_commit_dismisses_popup_sheets_and_clears_early_asks() {
-        unsafe extern "C" {
-            fn ardia_bridge_test_popup_external_ask_commit_cleanup(
-                out_error: *mut *mut c_char,
-            ) -> bool;
-        }
+    fn assert_bridge_test(run: unsafe extern "C" fn(*mut *mut c_char) -> bool) {
         let _slot = HOST_SLOT.lock();
         let mut error = std::ptr::null_mut();
-        let ok = unsafe { ardia_bridge_test_popup_external_ask_commit_cleanup(&mut error) };
+        let ok = unsafe { run(&mut error) };
         let detail = if error.is_null() {
             String::new()
         } else {
@@ -2697,5 +2691,21 @@ mod tests {
             text
         };
         assert!(ok, "{detail}");
+    }
+
+    unsafe extern "C" {
+        fn ardia_bridge_test_popup_external_ask_commit_cleanup(out_error: *mut *mut c_char)
+        -> bool;
+        fn ardia_bridge_test_lost_panel_sessions(out_error: *mut *mut c_char) -> bool;
+    }
+
+    #[test]
+    fn document_commit_dismisses_popup_sheets_and_clears_early_asks() {
+        assert_bridge_test(ardia_bridge_test_popup_external_ask_commit_cleanup);
+    }
+
+    #[test]
+    fn a_lost_save_panel_knows_the_session_of_page_popups() {
+        assert_bridge_test(ardia_bridge_test_lost_panel_sessions);
     }
 }

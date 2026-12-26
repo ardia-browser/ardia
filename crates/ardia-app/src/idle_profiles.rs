@@ -1,22 +1,22 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use ardia_engine::{EngineProfileId, EngineTabId, TabAction};
+use ardia_engine::{EngineError, EngineProfileId, EngineResult, EngineTabId, TabAction};
 use ardia_state::model::Millis;
 use ardia_state::settings::Settings;
 use ardia_state::{BrowserState, ProfileId, TabId};
 
 use crate::coordinator::AppCoordinator;
-use crate::system_state::MemoryPressure;
 
+mod deletion;
 mod folders;
 
+pub(crate) use deletion::{DELETE_PROFILE_DATA, DeletedProfile};
 #[cfg(test)]
 use folders::dir_identity_match;
 pub(crate) use folders::{ContainerWork, folder_known_missing, same_folder, same_profile_folder};
 
 pub const CHECK_EVERY_MS: Millis = 60_000;
-pub const KEEP_HOT_PROFILES: usize = 2;
 pub const RELEASE_EVERY_MS: Millis = 60_000;
 const SETTLE: Duration = Duration::from_secs(5);
 const PERSONAL: &str = "";
@@ -100,49 +100,17 @@ pub fn engine_profile_count(state: &BrowserState) -> usize {
 pub struct IdleProfiles {
     pub(crate) idle_since: HashMap<String, Millis>,
     shown: HashSet<String>,
-    left_at: HashMap<String, Millis>,
 }
 
 impl IdleProfiles {
     pub fn note_shown(&mut self, in_use: &HashSet<String>, now: Millis) {
         for profile in self.shown.difference(in_use) {
             self.idle_since.insert(profile.clone(), now);
-            self.left_at.insert(profile.clone(), now);
         }
         for profile in in_use {
             self.idle_since.remove(profile);
-            self.left_at.remove(profile);
         }
         self.shown = in_use.clone();
-    }
-
-    pub fn kept_hot(&self, in_use: &HashSet<String>) -> HashSet<String> {
-        let room = KEEP_HOT_PROFILES.saturating_sub(in_use.len());
-        let mut recent: Vec<(&String, Millis)> = self
-            .left_at
-            .iter()
-            .filter(|(profile, _)| !in_use.contains(*profile))
-            .map(|(profile, at)| (profile, *at))
-            .collect();
-        recent.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
-        recent
-            .into_iter()
-            .take(room)
-            .map(|(profile, _)| profile.clone())
-            .collect()
-    }
-
-    pub fn to_unload(
-        &self,
-        mut due: Vec<String>,
-        in_use: &HashSet<String>,
-        pressure: MemoryPressure,
-    ) -> Vec<String> {
-        if pressure == MemoryPressure::Normal {
-            let kept = self.kept_hot(in_use);
-            due.retain(|profile| !kept.contains(profile));
-        }
-        due
     }
 
     pub fn ready(
@@ -155,13 +123,11 @@ impl IdleProfiles {
         let Some(delay) = delay else {
             self.idle_since.clear();
             self.shown.clear();
-            self.left_at.clear();
             return Vec::new();
         };
         self.note_shown(in_use, now);
         self.idle_since
             .retain(|profile, _| loaded.contains(profile));
-        self.left_at.retain(|profile, _| loaded.contains(profile));
         let mut due: Vec<String> = Vec::new();
         for profile in loaded {
             if in_use.contains(profile) {
@@ -203,6 +169,7 @@ pub struct ProfileUnloading {
     pub eager_loaded: bool,
     pub reopened_at: HashMap<String, Instant>,
     pub kept_for_cli: HashSet<String>,
+    pub unload_unsupported: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -341,14 +308,7 @@ impl AppCoordinator {
                     ardia_telemetry::counts::count("profiles_kept_for_cli");
                 }
             }
-            let pressure = bridge
-                .lifecycle
-                .system
-                .map(|system| system.memory_pressure)
-                .unwrap_or_default();
-            let book = &mut bridge.lifecycle.profiles;
-            let due = book.idle.ready(&loaded, &in_use, now, delay);
-            book.idle.to_unload(due, &in_use, pressure)
+            book.idle.ready(&loaded, &in_use, now, delay)
         };
         for folder in due {
             self.unload_idle_profile(&folder, now, false);
@@ -401,20 +361,12 @@ impl AppCoordinator {
             return UnloadOutcome::Busy("notDue".into());
         }
         {
-            let mut bridge = self.bridge.lock();
-            if !bridge.lifecycle.profiles.idle.due(&folder, now, delay) {
-                return UnloadOutcome::Busy("notDue".into());
-            }
-            if settled
-                && bridge.lifecycle.system.unwrap_or_default().memory_pressure
-                    == MemoryPressure::Normal
+            let bridge = self.bridge.lock();
+            let lifecycle = &bridge.lifecycle;
+            if !lifecycle.profiles.idle.due(&folder, now, delay)
+                || lifecycle.profile_visited_since_wake(&folder)
             {
-                let loaded = bridge.loaded_idle_candidates(&state);
-                let idle = &mut bridge.lifecycle.profiles.idle;
-                idle.left_at.retain(|profile, _| loaded.contains(profile));
-                if idle.kept_hot(&in_use).contains(&folder) {
-                    return UnloadOutcome::Busy("keptHot".into());
-                }
+                return UnloadOutcome::Busy("notDue".into());
             }
         }
         let Some(engine) = self.engine().filter(|engine| engine.is_started()) else {
@@ -489,7 +441,31 @@ impl AppCoordinator {
             Err(problem) => return UnloadOutcome::Busy(problem.to_string()),
         }
         let mut unloaded_tabs: Vec<TabId> = Vec::new();
-        for (tab, engine_tab) in &hosted {
+        let slice_started = Instant::now();
+        let slice_budget =
+            Duration::from_millis(crate::tab_lifecycle::pressure_budget::PRESSURE_SLICE_BUDGET_MS);
+        for (index, (tab, engine_tab)) in hosted.iter().enumerate() {
+            if index > 0 && slice_started.elapsed() >= slice_budget {
+                self.apply_profile_unload(&unloaded_tabs);
+                let remaining = folder;
+                self.later_under(
+                    "ardia-profile-unload-slice",
+                    crate::counted::token(),
+                    Duration::from_millis(
+                        crate::tab_lifecycle::pressure_budget::SLICE_YIELD_DELAY_MS,
+                    ),
+                    move |coordinator| {
+                        if !coordinator.is_shutting_down() {
+                            let _ = coordinator.unload_idle_profile(
+                                &remaining,
+                                ardia_state::store::now_ms(),
+                                true,
+                            );
+                        }
+                    },
+                );
+                return UnloadOutcome::Settling;
+            }
             self.bridge.lock().closing_tabs.insert(*engine_tab);
             let done = engine
                 .tab_action(*engine_tab, TabAction::UnloadKeepingHistory)
@@ -500,7 +476,7 @@ impl AppCoordinator {
                 return UnloadOutcome::Busy("history".into());
             }
             self.unbind_tab(tab);
-            self.bridge.lock().lifecycle.history_bound.remove(tab);
+            self.bridge.lock().lifecycle.history_pages.unload(tab);
             unloaded_tabs.push(tab.clone());
         }
         self.close_blocker_for_profile(engine_profile);
@@ -590,21 +566,29 @@ impl AppCoordinator {
         }
     }
 
-    pub(crate) fn delete_container_data(&self, container: crate::coordinator::ContainerData) {
+    pub(crate) fn retire_container_tabs(&self, tabs: Vec<TabId>) {
+        let Some(engine) = self.engine() else {
+            return;
+        };
+        for tab in tabs {
+            if let Some(engine_tab) = self.engine_tab(&tab) {
+                self.retire_engine_tab(&tab, engine_tab, &engine);
+            }
+        }
+    }
+
+    pub(crate) fn delete_container_data(
+        &self,
+        container: crate::coordinator::ContainerData,
+    ) -> futures::channel::oneshot::Receiver<EngineResult<()>> {
         let crate::coordinator::ContainerData {
             container,
             folder,
             engine_profile,
             tabs,
         } = container;
-        if let (Some(engine), true) = (self.engine(), !tabs.is_empty()) {
-            for tab in tabs {
-                if let Some(engine_tab) = self.engine_tab(&tab) {
-                    self.retire_engine_tab(&tab, engine_tab, &engine);
-                }
-            }
-        }
-        drop(self.container_work(ContainerWork::Delete, folder, engine_profile, container));
+        self.retire_container_tabs(tabs);
+        self.container_work(ContainerWork::Delete, folder, engine_profile, container)
     }
 
     pub(crate) fn container_work(
@@ -613,18 +597,20 @@ impl AppCoordinator {
         folder: String,
         engine_profile: Option<EngineProfileId>,
         container: ardia_state::ContainerId,
-    ) -> futures::channel::oneshot::Receiver<bool> {
+    ) -> futures::channel::oneshot::Receiver<EngineResult<()>> {
         let (answer, reply) = futures::channel::oneshot::channel();
         let Some(engine) = self.engine() else {
-            let _ = answer.send(false);
+            let _ = answer.send(Err(EngineError::NotStarted));
             return reply;
         };
         if engine_profile.is_none() && folder_known_missing(engine.as_ref(), &folder) {
-            let _ = answer.send(true);
+            let _ = answer.send(Ok(()));
             return reply;
         }
         let me = self.weak();
+        let change = self.begin_site_change();
         self.spawn(async move {
+            let _change = change;
             let cleanup_only = engine_profile.is_none();
             let loaded = match engine_profile {
                 Some(profile) => Ok(profile),
@@ -634,7 +620,7 @@ impl AppCoordinator {
                 Ok(engine_profile) => engine_profile,
                 Err(problem) => {
                     log::warn!("a container's profile couldn't be opened: {problem}");
-                    let _ = answer.send(false);
+                    let _ = answer.send(Err(problem));
                     return;
                 }
             };
@@ -665,7 +651,7 @@ impl AppCoordinator {
             if cleanup_only && let Some(me) = me.upgrade() {
                 me.leave_to_idle_sweep(folder, engine_profile);
             }
-            let _ = answer.send(done.is_ok());
+            let _ = answer.send(done);
         });
         reply
     }
@@ -690,30 +676,6 @@ impl AppCoordinator {
         };
         if orphaned {
             self.wake_lifecycle();
-        }
-    }
-
-    pub(crate) fn delete_engine_profile(&self, engine_profile: EngineProfileId) {
-        self.close_blocker_for_profile(engine_profile);
-        if let Some(engine) = self.engine() {
-            let reply = engine.delete_profile(engine_profile);
-            let consent = crate::counted::token();
-            self.spawn(async move {
-                let result = reply.await;
-                let removed = matches!(result, Ok(true));
-                ardia_telemetry::counts::add_for(
-                    consent.as_ref(),
-                    if removed {
-                        "profile_data_removed"
-                    } else {
-                        "profile_data_left"
-                    },
-                    1,
-                );
-                if let Err(problem) = result {
-                    log::warn!("the engine kept a deleted profile's data: {problem}");
-                }
-            });
         }
     }
 
@@ -781,7 +743,7 @@ impl AppCoordinator {
                     unique.push(engine_profile);
                 }
             }
-            if let Some(orphaned) = self
+            let orphaned = self
                 .bridge
                 .lock()
                 .lifecycle
@@ -789,10 +751,8 @@ impl AppCoordinator {
                 .orphaned
                 .get(&folder)
                 .copied()
-                && !unique.contains(&orphaned)
-            {
-                unique.push(orphaned);
-            }
+                .filter(|orphaned| !unique.contains(orphaned));
+            unique.extend(orphaned);
             let pending_links: Vec<EngineTabId> =
                 self.bridge.lock().pending_links.keys().copied().collect();
             let mut all_released = true;
@@ -806,6 +766,13 @@ impl AppCoordinator {
                     || self.hidden_profile_busy(engine_profile)
                 {
                     all_released = false;
+                    continue;
+                }
+                if orphaned == Some(engine_profile) {
+                    let closed =
+                        self.close_orphaned_engine_profile(engine_profile, engine.as_ref());
+                    all_released &=
+                        closed || self.bridge.lock().lifecycle.profiles.unload_unsupported;
                     continue;
                 }
                 self.close_blocker_for_profile(engine_profile);
@@ -883,43 +850,42 @@ impl AppCoordinator {
             self.wake_lifecycle();
             return;
         }
-        self.close_blocker_for_profile(engine_profile);
-        match engine.release_profile(engine_profile) {
-            Ok(()) => {
-                self.forget_engine_profile(engine_profile);
-                self.bridge
-                    .lock()
-                    .lifecycle
-                    .profiles
-                    .had_pages
-                    .remove(folder);
-            }
-            Err(problem) if problem.is_gone() => {
-                self.forget_engine_profile(engine_profile);
-                self.bridge
-                    .lock()
-                    .lifecycle
-                    .profiles
-                    .had_pages
-                    .remove(folder);
-            }
-            Err(problem) => {
-                log::debug!("{engine_profile} stayed loaded: {problem}");
-                let mut bridge = self.bridge.lock();
-                bridge
-                    .lifecycle
-                    .profiles
-                    .orphaned
-                    .insert(folder.to_owned(), engine_profile);
-                bridge
-                    .lifecycle
-                    .profiles
-                    .had_pages
-                    .insert(folder.to_owned());
-                drop(bridge);
-                self.wake_lifecycle();
-            }
+        if self.close_orphaned_engine_profile(engine_profile, engine) {
+            self.bridge
+                .lock()
+                .lifecycle
+                .profiles
+                .had_pages
+                .remove(folder);
+        } else {
+            self.leave_to_idle_sweep(folder.to_owned(), engine_profile);
         }
+    }
+
+    pub(crate) fn close_orphaned_engine_profile(
+        &self,
+        engine_profile: EngineProfileId,
+        engine: &dyn ardia_engine::BrowserEngine,
+    ) -> bool {
+        self.close_blocker_for_profile(engine_profile);
+        self.release_hidden_of_profile(engine_profile);
+        if self.bridge.lock().lifecycle.profiles.unload_unsupported {
+            return false;
+        }
+        let answer = engine.unload_idle_profile(engine_profile);
+        let closed = match &answer {
+            Ok(status) => status != "busy",
+            Err(problem) => problem.is_gone(),
+        };
+        if closed {
+            self.forget_engine_profile(engine_profile);
+        } else {
+            log::debug!("{engine_profile} stayed loaded: {answer:?}");
+        }
+        if matches!(answer, Err(EngineError::Unsupported(_))) {
+            self.bridge.lock().lifecycle.profiles.unload_unsupported = true;
+        }
+        closed
     }
 }
 
@@ -940,6 +906,7 @@ mod tests {
     use ardia_state::windows::WindowKind;
     use ardia_state::{BrowserStore, WindowId};
     use ardia_theme::ProfileColor;
+    use ardia_ui::settings::DeletedData;
     use ardia_ui::settings::data::SettingsQuery;
     use serde_json::{Map, Value, json};
 
@@ -1164,9 +1131,14 @@ mod tests {
         }
 
         fn reserve(&self, ep: EngineProfileId) -> HiddenReservation {
-            self.app()
-                .reserve_hidden(ep, Purpose::Offscreen, || None, |_| true)
-                .unwrap()
+            futures::executor::block_on(self.app().reserve_hidden(
+                ep,
+                Purpose::Offscreen,
+                Rect::default(),
+                self.app().clock_now() + LONGEST_RETRY,
+                || Ok(()),
+            ))
+            .unwrap()
         }
 
         fn tick_hidden(&self) {
@@ -1267,91 +1239,58 @@ mod tests {
     }
 
     #[test]
-    fn the_two_most_recent_profiles_stay_loaded_unless_memory_is_tight() {
-        let mut idle = IdleProfiles::default();
-        let delay = Some(FIVE_MIN);
-        let loaded = set(&["work", "play", "side"]);
-        idle.note_shown(&set(&["work"]), 0);
-        idle.note_shown(&set(&["play"]), 60_000);
-        idle.note_shown(&set(&["side"]), 2 * 60_000);
-        let personal = set(&[""]);
-        idle.note_shown(&personal, 3 * 60_000);
-        let due = idle.ready(&loaded, &personal, 20 * 60_000, delay);
-        assert_eq!(due, ["play", "side", "work"]);
-        assert_eq!(idle.kept_hot(&personal), set(&["side"]));
-        assert_eq!(
-            idle.to_unload(due.clone(), &personal, MemoryPressure::Normal),
-            ["play", "work"]
-        );
-        for pressure in [MemoryPressure::Warning, MemoryPressure::Critical] {
-            assert_eq!(idle.to_unload(due.clone(), &personal, pressure), due);
-        }
-
-        let two_shown = set(&["", "side"]);
-        let due = idle.ready(&loaded, &two_shown, 30 * 60_000, delay);
-        assert_eq!(due, ["play", "work"]);
-        assert!(idle.kept_hot(&two_shown).is_empty());
-        assert_eq!(
-            idle.to_unload(due.clone(), &two_shown, MemoryPressure::Normal),
-            due
-        );
-
-        let mut fresh = IdleProfiles::default();
-        let never_shown = fresh.ready(&loaded, &personal, 0, delay);
-        assert!(never_shown.is_empty());
-        let due = fresh.ready(&loaded, &personal, FIVE_MIN, delay);
-        assert_eq!(due, ["play", "side", "work"]);
-        assert_eq!(
-            fresh.to_unload(due.clone(), &personal, MemoryPressure::Normal),
-            due
-        );
-
-        assert!(idle.ready(&loaded, &personal, 40 * 60_000, None).is_empty());
-        assert!(idle.kept_hot(&personal).is_empty());
-    }
-
-    #[test]
-    fn a_settling_unload_rechecks_memory_pressure_before_releasing_a_hot_profile() {
+    fn the_last_profile_stays_warm_until_the_default_idle_timeout_even_at_normal_pressure() {
         let _scope = ControlScope::isolated();
         let h = Harness::new(0);
         let work = h.create_profile("Work");
-        let side = h.create_profile("Side");
+        h.pump();
+        let app = h.app();
+        let engine = app.resolve_profile(&work).unwrap();
+        let state = h.snap();
+        let folder = h.canonical(&work);
+        let in_use = profiles_in_use(&state);
+        let left = 1_000_000;
+        {
+            let mut bridge = app.bridge.lock();
+            bridge.lifecycle.system = Some(crate::system_state::SystemState::default());
+            let idle = &mut bridge.lifecycle.profiles.idle;
+            idle.note_shown(&HashSet::from([folder]), left - 1);
+            idle.note_shown(&in_use, left);
+        }
+        let due = left + 15 * 60_000;
+        app.check_idle_profiles(&state, due - 1);
+        assert_eq!(h.ep(&work), Some(engine));
+        app.check_idle_profiles(&state, due);
+        assert!(h.ep(&work).is_none() && !h.alive(engine));
+    }
+
+    #[test]
+    fn a_pending_unload_respects_a_return_visit_and_the_new_idle_deadline() {
+        let _scope = ControlScope::isolated();
+        let h = Harness::new(0);
+        let work = h.create_profile("Work");
         h.enable_unload();
         h.pump();
         let app = h.app();
         assert!(app.resolve_profile(&work).is_some());
-        assert!(app.resolve_profile(&side).is_some());
         let folder = h.canonical(&work);
-        let newer = h.canonical(&side);
+        let work_only = HashSet::from([folder.clone()]);
         let in_use = profiles_in_use(&h.snap());
         {
             let mut bridge = app.bridge.lock();
-            bridge.lifecycle.system = Some(crate::system_state::SystemState {
-                memory_pressure: MemoryPressure::Warning,
-                ..Default::default()
-            });
             let idle = &mut bridge.lifecycle.profiles.idle;
-            idle.note_shown(&HashSet::from([folder.clone()]), 0);
-            idle.note_shown(&HashSet::from([newer.clone()]), 1);
-            idle.note_shown(&in_use, 2);
+            idle.note_shown(&work_only, 0);
+            idle.note_shown(&in_use, 1);
+            idle.note_shown(&work_only, 1 + FIVE_MIN);
+            idle.note_shown(&in_use, 2 + FIVE_MIN);
         }
         assert_eq!(
-            h.unload_idle(&newer, 2 + FIVE_MIN, true),
-            UnloadOutcome::Unloaded
-        );
-        assert!(h.ep(&side).is_none());
-        app.bridge.lock().lifecycle.system = Some(crate::system_state::SystemState::default());
-        assert_eq!(
-            h.unload_idle(&folder, 2 + FIVE_MIN, true),
-            UnloadOutcome::Busy("keptHot".into())
+            h.unload_idle(&folder, 3 + FIVE_MIN, true),
+            UnloadOutcome::Busy("notDue".into())
         );
         assert!(h.ep(&work).is_some());
-        app.bridge.lock().lifecycle.system = Some(crate::system_state::SystemState {
-            memory_pressure: MemoryPressure::Critical,
-            ..Default::default()
-        });
         assert_eq!(
-            h.unload_idle(&folder, 2 + FIVE_MIN, true),
+            h.unload_idle(&folder, 2 + 2 * FIVE_MIN, true),
             UnloadOutcome::Unloaded
         );
     }
@@ -1880,6 +1819,188 @@ mod tests {
     }
 
     #[test]
+    fn deleting_an_unopened_profile_asks_for_its_own_folder_and_says_what_stays() {
+        let _scope = ControlScope::isolated();
+        let later = "Some data of “cold” will be deleted when you restart Ardia";
+        let refused = "Ardia couldn't delete the data of “cold”. It's still on this computer";
+        for (answer, told) in [
+            (Ok(json!({ "deleted": true })), None),
+            (Ok(json!({ "deleted": false })), Some(later)),
+            (
+                Err(ardia_engine::EngineError::bad_argument("refused")),
+                Some(refused),
+            ),
+        ] {
+            let mut state = BrowserState::from_session(SessionData::fresh(Default::default()), 0);
+            Arc::make_mut(&mut state.settings).load_profiles_when_opened = true;
+            let (cold, alias) = (ProfileId::new("cold"), ProfileId::new("alias"));
+            for id in [&cold, &alias] {
+                let mut profile = Profile::new(id.clone(), id.as_str(), ProfileColor::Blue, 0);
+                profile.data_id = Some("separate".into());
+                profile.containers.clear();
+                Arc::make_mut(&mut state.profiles).insert(id.clone(), Arc::new(profile));
+                Arc::make_mut(&mut state.profile_order).push(id.clone());
+            }
+            let store = Arc::new(BrowserStore::in_memory(
+                state,
+                IdGen::with_launch("cold-delete"),
+            ));
+            let engine = Arc::new(MockBrowserEngine::started());
+            let asked = Arc::new(parking_lot::Mutex::new(Vec::new()));
+            let seen = asked.clone();
+            engine.set_service_handler("ac_profile_data_delete", move |_, args| {
+                seen.lock().push(args.clone());
+                answer.clone()
+            });
+            let app = AppCoordinator::new(store, engine, CoordinatorConfig::default());
+            app.start();
+            app.dispatch_action(Action::OpenWindow {
+                kind: WindowKind::Main,
+                profile: None,
+                url: Some("https://personal.example/".into()),
+                frame: None,
+            })
+            .unwrap();
+            let toasts = || -> Vec<String> {
+                let snap = app.store().snapshot();
+                snap.windows
+                    .values()
+                    .flat_map(|window| window.chrome.toasts.iter())
+                    .map(|toast| toast.message.clone())
+                    .filter(|message| message.contains("“cold”"))
+                    .collect()
+            };
+            assert!(app.engine_profile(&cold).is_none());
+            let deletes =
+                |profile: &ProfileId| app.profile_folder(&app.store().snapshot(), profile).deletes;
+            assert_eq!(deletes(&ProfileId::default_profile()), DeletedData::Nothing);
+            assert_eq!(deletes(&cold), DeletedData::Nothing);
+            assert_eq!(deletes(&alias), DeletedData::Nothing);
+
+            delete_profiles(&app, vec![alias]);
+            pump_parked(&app);
+            assert!(asked.lock().is_empty() && deletes(&cold) == DeletedData::Everything);
+
+            delete_profiles(&app, vec![cold]);
+            pump_parked(&app);
+            assert_eq!(*asked.lock(), [json!({ "folder": "Profile separate" })]);
+            assert_eq!(toasts(), Vec::from_iter(told));
+        }
+    }
+
+    #[test]
+    fn deleting_a_profile_that_shares_its_folder_deletes_only_its_containers() {
+        let _scope = ControlScope::isolated();
+        for has_containers in [true, false] {
+            let (work, side) = (ProfileId::new("work"), ProfileId::new("side"));
+            let (app, engine, _) = app_with_profiles(
+                "shared-containers",
+                &[("work", ProfileColor::Blue), ("side", ProfileColor::Blue)],
+                &work,
+                |_| {},
+            );
+            let own: Vec<_> = app.store().snapshot().profiles[&side]
+                .containers
+                .iter()
+                .map(|container| container.id.clone())
+                .collect();
+            assert!(own.len() > 1);
+            for container in own.iter().filter(|_| !has_containers) {
+                app.dispatch_action(Action::DeleteContainer {
+                    profile: side.clone(),
+                    container: container.clone(),
+                })
+                .unwrap();
+            }
+            app.dispatch_action(Action::ShareProfileData {
+                profile: side.clone(),
+                with: work,
+            })
+            .unwrap();
+            pump_parked(&app);
+            assert!(app.resolve_profile(&side).is_some());
+            let state = app.store().snapshot();
+            let expected = if has_containers {
+                DeletedData::OnlyContainers
+            } else {
+                DeletedData::Nothing
+            };
+            assert_eq!(app.profile_folder(&state, &side).deletes, expected);
+            engine.take_calls();
+            delete_profiles(&app, vec![side]);
+            pump_parked(&app);
+            let (mut containers, mut whole) = (Vec::new(), 0);
+            for call in engine.calls() {
+                match call {
+                    ardia_engine::mock::MockCall::ContainerDelete(_, id) => containers.push(id),
+                    ardia_engine::mock::MockCall::Service { name, .. }
+                        if name == DELETE_PROFILE_DATA =>
+                    {
+                        whole += 1;
+                    }
+                    _ => {}
+                }
+            }
+            let own = own.iter().map(|id| id.as_str().to_owned());
+            let expected: Vec<String> = own.filter(|_| has_containers).collect();
+            assert_eq!((containers, whole), (expected, 0));
+        }
+    }
+
+    #[test]
+    fn deleting_the_profile_in_the_default_folder_keeps_its_data_without_an_error() {
+        let _scope = ControlScope::isolated();
+        let work = ProfileId::new("work");
+        let (app, engine, window) = app_with_profiles(
+            "default-folder",
+            &[("work", ProfileColor::Blue)],
+            &work,
+            |_| {},
+        );
+        pump_app(&app);
+        let default = ProfileId::default_profile();
+        let deletes = app
+            .profile_folder(&app.store().snapshot(), &default)
+            .deletes;
+        assert_eq!(deletes, DeletedData::Nothing);
+        let kept = app.resolve_profile(&default).unwrap();
+        let hidden =
+            [(9_001, Purpose::Blocker), (9_002, Purpose::Offscreen)].map(|(raw, purpose)| {
+                let hidden = EngineWindowId::from_raw(raw).unwrap();
+                app.hidden(|book| book.add(hidden, kept, purpose));
+                hidden
+            });
+        app.hidden(|book| book.tab_in(hidden[0], EngineTabId::from_raw(9_003).unwrap()));
+        pump_parked(&app);
+        assert!(
+            hidden
+                .iter()
+                .all(|id| app.hidden_state(*id) == Some(HiddenState::Idle))
+        );
+        engine.take_calls();
+        delete_profiles(&app, vec![default.clone()]);
+        pump_parked(&app);
+        let snap = app.store().snapshot();
+        assert!(!snap.profiles.contains_key(&default));
+        assert!(
+            hidden
+                .iter()
+                .all(|id| app.hidden_state(*id) != Some(HiddenState::Idle))
+        );
+        assert!(
+            snap.window(window.as_str())
+                .unwrap()
+                .chrome
+                .toasts
+                .is_empty()
+        );
+        assert!(!engine.calls().iter().any(|call| matches!(
+            call,
+            ardia_engine::mock::MockCall::Service { name, .. } if name == DELETE_PROFILE_DATA
+        )));
+    }
+
+    #[test]
     fn case_alias_symlink_and_history_sharing_respect_canonical_folder_identity() {
         let _scope = ControlScope::isolated();
         let pid = ProfileId::new;
@@ -1951,17 +2072,60 @@ mod tests {
                 ("Work", ProfileColor::Green),
                 ("Office", ProfileColor::Purple),
             ];
-            let root = dir.display().to_string();
-            let (app, engine, _win) =
-                app_with_profiles("symlink-delete-guard", &sym, &p_work, |e| {
-                    e.set_profile_root(root);
-                });
-            pump_app(&app);
-            let work_ep = app.engine_profile(&p_work).unwrap();
-            delete_profiles(&app, vec![p_work, p_upper]);
-            assert!(engine.profile_info(work_ep).is_ok());
-            delete_profiles(&app, vec![p_office]);
-            assert!(engine.profile_info(work_ep).is_err());
+            for (unloads, sweeps) in [(true, false), (true, true), (false, true)] {
+                let (app, engine, _win) =
+                    app_with_profiles("symlink-delete-guard", &sym, &p_work, |e| {
+                        e.set_profile_root(dir.display().to_string());
+                        let refusal = EngineError::Unsupported("unload idle profiles");
+                        e.set_idle_unload_error((!unloads).then_some(refusal));
+                    });
+                pump_app(&app);
+                let work_ep = app.engine_profile(&p_work).unwrap();
+                let link_ep = app.resolve_profile(&p_office).unwrap();
+                assert_ne!(work_ep, link_ep);
+                let is_open = |id: EngineProfileId| engine.profile_info(id).is_ok();
+                let is_listed = |id: EngineProfileId| {
+                    let bridge = app.bridge.lock();
+                    let mut listed = bridge.lifecycle.profiles.orphaned.values();
+                    listed.any(|listed| *listed == id)
+                };
+                delete_profiles(&app, vec![p_work.clone(), p_upper.clone()]);
+                pump_parked(&app);
+                assert!(is_open(work_ep) && is_listed(work_ep));
+                if sweeps {
+                    let state = app.store().snapshot();
+                    app.release_unused_profiles(&state);
+                    assert_eq!((is_open(work_ep), is_listed(work_ep)), (!unloads, !unloads));
+                    let bridge = app.bridge.lock();
+                    assert!(!AppCoordinator::profiles_release_active(&bridge, &state));
+                }
+                delete_profiles(&app, vec![p_office.clone()]);
+                pump_parked(&app);
+                assert!(!is_open(work_ep) && !is_listed(work_ep));
+                assert_eq!((is_open(link_ep), is_listed(link_ep)), (!unloads, !unloads));
+                let calls = engine.calls();
+                assert!(!calls.iter().any(|call| matches!(
+                    call,
+                    ardia_engine::mock::MockCall::Profile(id, ardia_engine::ProfileCommand::Release)
+                        if [work_ep, link_ep].contains(id)
+                )));
+                if unloads && sweeps {
+                    continue;
+                }
+                let asked = |folder: &str| {
+                    calls.iter().any(|call| {
+                        matches!(
+                            call,
+                            ardia_engine::mock::MockCall::Service { name, args, .. }
+                                if name == DELETE_PROFILE_DATA && args["folder"] == folder
+                        )
+                    })
+                };
+                assert!(asked("Profile work") && !asked("Profile Office"));
+                let snap = app.store().snapshot();
+                let mut toasts = snap.windows.values().flat_map(|w| w.chrome.toasts.iter());
+                assert!(!toasts.any(|toast| toast.message.contains("“Office”")));
+            }
         }
         let _ = std::fs::remove_dir_all(&dir);
 

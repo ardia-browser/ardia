@@ -16,7 +16,7 @@ mod close_gap;
 mod flip_tests;
 mod reveal;
 
-pub use close_gap::{close_gap, closing_gap};
+pub use close_gap::{close_gap, closing_gap, hits_at_rest};
 pub use reveal::{REVEAL_MASK_REACH, Revealing, emerging, revealing};
 
 pub const SLIDE_MS: u64 = duration::BASE.as_millis() as u64;
@@ -556,7 +556,7 @@ fn observe(
         PLACE_LOG.with_borrow_mut(|log| {
             if let Some(log) = log {
                 log.push(PlaceShot {
-                    tab: key.1.clone(),
+                    key: key.clone(),
                     top,
                     left,
                     width: place.width,
@@ -583,7 +583,7 @@ fn observe(
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlaceShot {
-    tab: TabId,
+    key: (String, TabId),
     top: f32,
     left: f32,
     width: f32,
@@ -605,7 +605,9 @@ pub fn replay_places(window: &str, shots: &[PlaceShot], moved: Point<f32>) {
     PLACES.with(|places| {
         let mut places = places.borrow_mut();
         for shot in shots {
-            if let Some(place) = places.get_mut(&(window.to_owned(), shot.tab.clone())) {
+            if shot.key.0 == window
+                && let Some(place) = places.get_mut(&shot.key)
+            {
                 place.top = shot.top + moved.y;
                 place.left = shot.left + moved.x;
                 place.width = shot.width;
@@ -680,10 +682,10 @@ impl Element for Sliding {
         match shift {
             Some(shift) => {
                 window.request_animation_frame();
-                window.with_element_offset(
-                    point(Pixels::from(shift.x), Pixels::from(shift.y)),
-                    |window| self.child.prepaint(window, cx),
-                );
+                let drawn = point(Pixels::from(shift.x), Pixels::from(shift.y));
+                window.with_element_offset(drawn, |window| {
+                    window.with_hitbox_shift(-drawn, |window| self.child.prepaint(window, cx))
+                });
             }
             None => {
                 self.child.prepaint(window, cx);
@@ -943,7 +945,7 @@ mod tests {
         let ((), empty) = capture_places(|| ());
         assert!(empty.is_empty());
         let shot = |tab: &str| PlaceShot {
-            tab: TabId::from(tab),
+            key: (window.to_owned(), TabId::from(tab)),
             top: 40.0,
             left: 8.0,
             width: 200.0,

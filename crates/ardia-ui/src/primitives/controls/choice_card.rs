@@ -1,12 +1,15 @@
 use crate::look::Palette;
+use crate::primitives::a11y::{Accessible, Role};
 use crate::primitives::tokens::typography::TextRole;
+use crate::primitives::tokens::{DISABLED_OPACITY, THICK_HAIRLINE, shadows};
 use crate::scale::px;
-use ardia_theme::tokens::space;
+use ardia_theme::tokens::{radius, space};
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, Hsla, Interactivity, IntoElement, ParentElement,
     RenderOnce, SharedString, Stateful, StyleRefinement, Styled, Window, div, prelude::*,
 };
 
+use super::flow_buttons::ChoiceMaterial;
 use super::{PushButton, RadioInk, RadioLook, inked_radio, radio_ink};
 
 pub const CHOICE_CARD_GAP: f32 = space::ML;
@@ -62,7 +65,98 @@ pub struct ChoiceCard {
     ink: ChoiceInk,
 }
 
+impl super::Checkbox {
+    pub fn round_mark(on: bool, small: bool, p: &Palette) -> Div {
+        let (side, glyph) = if small {
+            (super::CHECK_BOX, super::CHECK_GLYPH)
+        } else {
+            (18., 10.)
+        };
+        div()
+            .flex_none()
+            .size(px(side))
+            .rounded_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .when(on, |this| {
+                this.bg(p.form_accent).child(super::mark(
+                    super::Mark::Check,
+                    glyph,
+                    side,
+                    p.on_accent,
+                ))
+            })
+            .when(!on, |this| {
+                this.bg(p.control)
+                    .border(px(THICK_HAIRLINE))
+                    .border_color(p.control_border)
+            })
+    }
+}
+
 impl ChoiceCard {
+    pub(crate) fn large_shadows(raised: bool, dark: bool) -> Vec<gpui::BoxShadow> {
+        use ardia_theme::tokens::onboarding;
+        shadows(
+            if raised {
+                &onboarding::TILE_RAISED_SHADOW
+            } else {
+                &onboarding::TILE_SHADOW
+            },
+            dark,
+        )
+    }
+
+    pub(crate) fn large_face(
+        root: Stateful<Div>,
+        material: &ChoiceMaterial,
+        selected: bool,
+        raised: bool,
+    ) -> Stateful<Div> {
+        if let Some(tints) = material.glass {
+            return crate::primitives::glass::glass_surface_styled(
+                root,
+                gpui::GlassSurfaceStyle {
+                    tint: Some(tints[usize::from(raised)]),
+                    style: gpui::LiquidGlassStyle::Clear,
+                },
+            )
+            .when(selected, |el| el.bg(material.ink.selected));
+        }
+        root.bg(material.ink.fill(selected))
+            .shadow(Self::large_shadows(raised, material.dark))
+    }
+
+    pub(crate) fn large(
+        root: Div,
+        id: SharedString,
+        role: Role,
+        title: String,
+        selected: bool,
+        on_click: Option<super::flow_buttons::Click>,
+        material: &ChoiceMaterial,
+    ) -> Stateful<Div> {
+        let ink = material.ink;
+        let selector = id.to_string();
+        let disabled = on_click.is_none();
+        let root = root
+            .id(id)
+            .a11y(role, title)
+            .a11y_toggled(selected)
+            .aria_disabled(disabled)
+            .debug_selector(move || selector)
+            .rounded(px(radius::card()))
+            .border_color(ink.edge(selected))
+            .when(disabled, |this| this.opacity(DISABLED_OPACITY))
+            .when_some(on_click, |this, action| {
+                this.cursor_pointer().on_click(action)
+            });
+        Self::large_face(root, material, selected, selected).when(!disabled && !selected, |this| {
+            this.hover(move |style| style.bg(ink.hover))
+        })
+    }
+
     pub fn new(
         id: impl Into<ElementId>,
         title: impl Into<SharedString>,
@@ -71,15 +165,11 @@ impl ChoiceCard {
     ) -> Self {
         let title = crate::i18n::shared(title.into());
         ChoiceCard {
-            root: PushButton::card_face(
-                PushButton::choice(id, title.clone(), selected),
-                selected,
-                p,
-            )
-            .p(px(space::ML))
-            .flex()
-            .flex_col()
-            .gap(px(CHOICE_CARD_GAP)),
+            root: PushButton::choice(id, title.clone(), selected)
+                .p(px(space::ML))
+                .flex()
+                .flex_col()
+                .gap(px(CHOICE_CARD_GAP)),
             title,
             subtitle: None,
             preview: None,
@@ -127,8 +217,8 @@ impl ChoiceCard {
 
     fn inked_root(root: Stateful<Div>, selected: bool, ink: &ChoiceInk) -> Stateful<Div> {
         let hover = ink.hover;
-        root.bg(ink.fill(selected))
-            .border_color(ink.edge(selected))
+        super::selection_frame(root, selected, radius::card(), ink.edge(selected))
+            .bg(ink.fill(selected))
             .when(!selected, |this| this.hover(move |style| style.bg(hover)))
     }
 
@@ -200,20 +290,23 @@ mod tests {
         let state = crate::mock::fresh_state();
         for appearance in [gpui::WindowAppearance::Dark, gpui::WindowAppearance::Light] {
             let p = crate::look::Look::new(&state, "missing", appearance).p;
-            let mut picked =
+            let picked =
                 ChoiceCard::new("layout", "Vertical tabs", true, &p).subtitle("Tabs on the side");
             assert_eq!(picked.fill(), PushButton::card_fill(true, &p));
             assert_eq!(picked.text_inks(), (p.text, p.text_secondary));
-            let style = picked.style();
+            let mut face = ChoiceCard::inked_root(picked.root, picked.selected, &picked.ink);
+            let style = face.style();
             assert_eq!(style.padding.left, Some(px(space::ML).into()));
             assert_eq!(
                 style.background,
                 Some(PushButton::card_fill(true, &p).into())
             );
             assert_eq!(style.border_color, Some(p.form_accent));
-            let mut resting = ChoiceCard::new("layout", "Horizontal tabs", false, &p).plain();
+            let resting = ChoiceCard::new("layout", "Horizontal tabs", false, &p).plain();
             assert!(!resting.radio);
-            assert_eq!(resting.style().border_color, Some(p.group_stroke));
+            let mut face = ChoiceCard::inked_root(resting.root, resting.selected, &resting.ink);
+            assert_eq!(face.style().border_color, Some(p.group_stroke));
+            assert_eq!(face.style().border_widths, style.border_widths);
         }
         assert_eq!(ChoiceCard::title_role(), TextRole::SupportingEmphasis);
         assert_eq!(ChoiceCard::subtitle_role(), TextRole::Caption);

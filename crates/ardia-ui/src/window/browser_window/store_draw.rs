@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use ardia_state::windows::CommandBarPlacementState;
 use ardia_state::{BrowserState, TabId, Topics};
-use gpui::{App, AppContext as _, Context, Entity, Window};
+use gpui::{AppContext as _, Context, Entity, Window};
 
 use super::BrowserWindowView;
 use crate::report::sheet::ReportSheetView;
@@ -73,7 +73,7 @@ impl BrowserWindowView {
                 bar.new_tab.is_some() || bar.placement != CommandBarPlacementState::Centred
             })
             || self.ui.rename.is_some()
-            || self.menu_or_prompt_holds_keys()
+            || self.menu_or_prompt_holds_keys(cx)
             || self.overlay_state.occludes_page
             || self.report_sheet.is_some()
             || self.switch_hold.is_some()
@@ -106,16 +106,35 @@ impl BrowserWindowView {
         {
             return false;
         }
-        let mut window = (**new).clone();
-        window.chrome.command_bar = old.chrome.command_bar.clone();
-        let mut probe = next.clone();
-        probe.windows = Arc::clone(&before.windows);
-        window == **old
-            && before.same_apart_from_library(&probe)
+        new.eq_ignoring_command_bar(old)
+            && before.same_apart_from_library_and_windows(next)
             && Arc::ptr_eq(&before.history, &next.history)
             && Arc::ptr_eq(&before.downloads, &next.downloads)
             && Arc::ptr_eq(&before.typed_redirects, &next.typed_redirects)
             && Arc::ptr_eq(&before.air_traffic, &next.air_traffic)
+    }
+
+    pub(super) fn lists_a_page_that_started_or_stopped(
+        &self,
+        next: &BrowserState,
+        tabs: &[TabId],
+    ) -> bool {
+        let runs = |state: &BrowserState, tab: &TabId| {
+            state.tab(tab.as_str()).is_some_and(|t| t.page.has_page())
+        };
+        let changed: Vec<&str> = tabs
+            .iter()
+            .filter(|tab| runs(&self.state, tab) != runs(next, tab))
+            .filter_map(|tab| next.tab(tab.as_str()))
+            .map(|t| t.pin_key())
+            .collect();
+        !changed.is_empty()
+            && next.window(self.window_id.as_str()).is_some_and(|w| {
+                w.tab_ids
+                    .iter()
+                    .filter_map(|id| next.tab(id.as_str()))
+                    .any(|t| changed.contains(&t.pin_key()))
+            })
     }
 
     pub(super) fn first_sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -184,15 +203,6 @@ impl BrowserWindowView {
         }
     }
 
-    pub(super) fn reveal_page_at_once(&self, tab: &TabId, window: &Window, cx: &App) {
-        let Some(view) = self.natives.view_of(tab, self.gpui_window, cx) else {
-            return;
-        };
-        if window.reveal_native_view_immediately(&view) {
-            ardia_telemetry::counts::count("tab_switch_pages_revealed_at_once");
-        }
-    }
-
     pub(super) fn redraw_switch_turn(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.redraw_this_turn();
         cx.notify();
@@ -219,6 +229,16 @@ impl BrowserWindowView {
     }
 
     pub(super) fn restyle_on_activation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::platform::Platform::current().is_mac()
+            && window.is_window_active()
+            && self
+                .host
+                .pending_update()
+                .is_some_and(|update| update.downloaded)
+        {
+            self.host
+                .update_command(crate::host::UpdateCommand::PrepareInstall);
+        }
         self.restyle(window, cx);
         cx.notify();
     }

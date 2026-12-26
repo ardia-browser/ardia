@@ -17,12 +17,11 @@ wrong for an awkward one fails here and not in a release.
 | --- | --- | --- |
 | Boundary table | `apps/browser/src/boundaries.json`, `apps/browser/src/boundaries.test.mjs` | Entry points written in the forms listed under [What the table detects](#what-the-table-detects), plus hand-kept rows for native gates. Each row names its source and its guard, and the files and symbols it cites must still exist. A new entry point in a detected form with no row fails, so does a changed call count, and so does a page script listening for a custom DOM event |
 | Hostile inputs | `scripts/security/hostile-inputs.mjs` | One shared list: CR, LF, CRLF, FF, VT, NEL, U+2028/2029, NUL, BOM, lone surrogates, overlong strings, uBlock filter syntax (scriptlets, exceptions, HTML and header filters, network options, preparser directives, procedural and action operators), script, data, file and engine URL schemes, path traversal, Object prototype keys and wrong types |
-| Validators and sinks | `apps/browser/src/hostileInputs.test.mjs`, `packages/core/src/hostileInputs.test.ts` | Every hostile value through each guard, checked at the sink: a hiding rule is one line that the app, the Mac write guard and the Linux guards all accept, or nothing; a link from another app opens only a web, file, blank or listed Ardia address; plugin URLs are http(s) only, checked at tab creation through the plugin's own `open` and `apply` in `state/plugins/pluginsV2.test.mjs`; no settings write, sync write or synced record leaves a setting outside its spec; search templates stay http(s); Reader and Find take nothing from a page that changes settings; typed text never becomes a script URL. One case per finding id from the 0.2.48 review, named after it |
 | uBlock compile | `apps/browser/src/state/site/hidingRuleSink.test.mjs`, `scripts/lib/ublock-pinned.mjs` | Uses the uBlock Origin release `packages/ardiacore/scripts/ubo.sh` pins. It appends each rule the picker could save to a user list as `appendUserFilters` does, runs Ardia's shipped cleanup from `ubo.sh` in Chromium, then parses as a trusted source (as uBlock treats My filters) and compiles with uBlock's own cosmetic engine. Each rule adds exactly one host-specific plain cosmetic record, or one line uBlock refuses that the blockers' own `querySelector` check refuses too; existing rules compile as before |
 | Real browser | `apps/browser/src/state/site/elementPicker.test.mjs`, `packages/ardiacore/tests/page-script-synthetic-input.test.mjs` | Headless Chromium. Every element the real picker picks on a varied page (ids, test ids, classes, custom and non-ASCII tag names, tables, deep paths) saves; the picker refuses a planted picker object and ignores synthetic input; a page that rewrites the helpers the picker calls still gets only inert rules saved. The real `page_script.js`, with the screen-share picker shim on, sends no gesture-gated message (new-tab link notes, Peek, link drops, screen share) or Hide Element message for dispatched events, scripted clicks, `window.open` or `getDisplayMedia` without activation, or the old Hide Element event; the same harness sees a real click, a real share request and a real link drag get through |
 
-`scripts/lib/test-chromium.mjs` finds the browser: Playwright's own download, `ARDIA_TEST_CHROMIUM`, or the system
-Chrome GitHub's Linux runners ship. `scripts/lib/ublock-pinned.mjs` keeps only the uBlock zip in its cache (CI caches
+`scripts/lib/test-chromium.mjs` finds the browser: `ARDIA_TEST_CHROMIUM`, a headless shell in Playwright's cache, or the
+system Chrome GitHub's Linux runners ship. It needs no npm package. `scripts/lib/ublock-pinned.mjs` keeps only the uBlock zip in its cache (CI caches
 the same zip), checks its SHA-256 on every run, unpacks it into a fresh temporary folder that the test removes when it
 ends, and retries a download that fails on the network. Locally, a missing browser or no network skips those cases. A
 checksum mismatch, a broken archive or an import error fails everywhere, and in CI everything fails.
@@ -51,8 +50,9 @@ Counted per file.
 **`page_script.js`, parsed the same way:**
 - listeners: `addEventListener` called as a member, optionally, as the global `addEventListener(…)`, or through an
   alias bound as above (for example `const { addEventListener: listen } = EventTarget.prototype`), called directly, with
-  `.call`, or with `apply(alias, target, [name, …])`/`Reflect.apply`. A literal event name gets its own row; every call,
-  computed names included, counts toward the pinned total.
+  `.call`, or with `apply(alias, target, [name, …])`/`Reflect.apply`. A literal event name gets its own row.
+  The table counts aliases destructured from object arguments separately, whether the caller passes the object
+  inline or through a variable. Both counts include computed names.
 - messages: calls to a function named `send` or `post`, or to an alias of one bound as above, including a property of
   a locally declared object (`const bridge = { publish: send }; bridge.publish(…)`). A literal kind (string or template
   literal without substitutions) gets its own row; every call counts toward the pinned total.
@@ -102,73 +102,30 @@ once by reverting the fix's lines in your checkout before you commit the case.
 The table above guards what comes in. Secrets need the opposite guard: a password, a token or a recovery phrase that
 Ardia holds must never go out through telemetry, a log line, a crash report, a sync file or the control socket.
 
-**The rule.** Plaintext a secret is made of lives in JS only as a `Secret<kind>` from `@ardia/core`
-(`packages/core/src/secret.ts`), made with `asSecret(kind, text)` where it enters and turned back into text with
-`reveal(secret)` only at a sink that needs the plaintext: the Keychain, Chrome's password store, the native sync
-module, an Authorization header or token request to the account's own provider, the plugin that owns the secret, and
-the settings sheet that shows it to the user. The kinds are `SECRET_KINDS`: saved passwords, OAuth tokens and grants
-(access and refresh tokens, authorization codes, PKCE verifiers, device codes), OAuth client secrets, API tokens,
-plugin secrets and the sync recovery phrase. Sealed logins in sync files are
-ciphertext and stay plain strings.
+**The rule.** A secret stays in a type that hides it from the moment it enters until the one call that needs the
+plaintext. None of these types implements `Serialize`, so putting one in a payload struct doesn't compile. All but
+`Zeroizing<String>` write their own `Debug`, so a log line that prints one doesn't show the secret.
 
-**What refuses a secret.**
+| Type | Holds |
+| --- | --- |
+| `SecretValue` (`crates/ardia-engine/src/services.rs`) | The engine's answer to a secret call, such as a revealed password. Its text is wiped when it is dropped. `expose` and deref give the plain JSON value, which can be serialized, so keep that inside the call that needs it |
+| `Secret` (`crates/ardia-ui/src/settings/data.rs`) | A password or card number on its way from a Settings field |
+| `PhraseText` (`crates/ardia-ui/src/sync_api.rs`) | The recovery phrase in the sync sheets |
+| `SyncKeys` (`crates/ardia-mobile-sync/src/keys.rs`) | Sync keys |
+| `Zeroizing<String>` | Plaintext in transit, wiped when it is dropped. Its `Debug` **does** print the text, so a struct with such a field writes its own `Debug`, as `ImportedCard` and `Cookie` do in `crates/ardia-import-readers` |
 
-| Where | Compile time | Run time |
-| --- | --- | --- |
-| Any `JSON.stringify` (sync payloads, the telemetry queue, socket and plugin lines) | | `Secret.toJSON` leaves it out |
-| Any string it is put into (log text, error messages, template strings) | `Secret` isn't a `string` | `toString` gives `<secret>` |
-| Telemetry events (`capture`) | `props` and `raw` are `SecretFree` | `cleanProperties` and `raw` leave it out; a Linux follower window strips secrets before it relays to the leader |
-| Log attributes (`queueLog`), `recordLog` arguments | attributes are text, numbers or flags | left out |
-| Control socket replies and events (`fittedReply`, `fittedEvent`) | `SecretFree` | `toJSON` |
-| Sync writes (`Transport.write`, `SyncNative.write`) | payload is text | `toJSON` |
+**Text that may hold a secret.** A provider can echo a credential in an error message, where no type protects it.
+- Telemetry: `clean_properties` and `scrub_text` (`crates/ardia-telemetry/src/sanitize.rs`) take out GitHub, GitLab, OpenAI
+  and Anthropic (`sk-`), Stripe, Slack, Google (`AIza`, `ya29.`, `1//0`) and AWS keys, JWTs, Bearer and Basic
+  credentials, `password=`-style pairs, private key blocks and long random runs. The tests are in the same file.
+- Control socket: `crates/ardia-app/src/control_ops/redact.rs` scrubs page console text and addresses with its own
+  redaction rules (separate from telemetry's `sanitize.rs`, so unlabeled tokens such as bare `sk-` keys are covered by
+  telemetry rather than the socket redactor), with its cases in `control_ops/fixtures/redaction.json`.
 
-Each refusal is counted. In the app a refused secret is dropped and counted in `usage_counts` as
-`secret_values_dropped` (a count while sharing is on, never the value or its kind). Under `node --test` the browser's
-test loader switches `@ardia/core` to throw `SecretEscapeError` instead, so a leak fails the test that caused it.
-`apps/browser/src/state/telemetry/secretSinkTypes.ts` holds the `@ts-expect-error` cases the typecheck proves.
+Passwords and recovery phrases have no shape a scrubber can find, so for them the type is the only guard.
 
-**Token shapes.** A secret that was revealed for its sink and then echoed back, say in a provider's error message, is
-plain text again. The telemetry scrubber (`state/telemetry/sanitize.ts`) takes out GitHub, GitLab, OpenAI and Anthropic
-(`sk-`), Stripe, Slack, Google (`AIza`, `ya29.`, `1//0`) and AWS keys, JWTs, Bearer and Basic credentials,
-`password=`/`token:`-style pairs, private key blocks and long random base64 or base64url runs, with one case per shape
-in `sanitize.test.mjs`. Passwords, plugin secrets and recovery phrases have no shape, so for them the brand is the
-guard.
-
-**The containment test** (`apps/browser/src/secretContainment.test.mjs`) plants a canary of every kind in its real
-source (the password store, the Keychain for plugin secrets and live accounts, the stored Google tokens, the native
-recovery words), takes the branded value the source hands out, and drives it through the real telemetry client and
-queue, the local telemetry store, the network send, `recordLog`, the console hook, `captureException`, `fittedReply`,
-`fittedEvent` and a real sync cycle with its files. Each sink must produce its own output, carrying a marker, without
-the canary, and must count the drop; a positive control checks each legitimate sink still gets the plaintext, and
-token-shaped kinds are also checked once revealed. A provider that echoes a credential in an error body is driven
-through a real Live refresh into folder status, which `live.list` returns: Live errors carry only the status code or an
-app-owned message (GitHub's GraphQL errors keep at most a validated github.com settings link), and the status message
-goes through the token scrubber. Google's sign-in callback, whose address holds the authorization code, is taken by a
-callback consumer (`state/tabs/callbackUrls.ts`) the moment the page reports it, before tab state, tab events, the
-omnibox or `closed.list` can see it; the tab closes without a recently closed entry, and a sign-in another one replaces closes
-its tab the same way. Nothing listens on the loopback callback port, so the page is an error page, which Chromium never
-adds to history; Ardia doesn't delete it either, since a deletion would announce the address in `history.removed`. Its registry, read with the TypeScript parser so aliased and
-namespace imports count, fails when:
-
-- a kind in `SECRET_KINDS` has no source and canary in the test;
-- a file starts making secrets (`asSecret`) without a `WRAP_SITES` row naming the kinds it makes;
-- a file calls `reveal` more or fewer times than its `REVEAL_SINKS` row says, or has no row saying why it needs the
-  plaintext;
-- `asSecret` or `reveal` is passed around as a value instead of called, so a call site can't be counted.
-
-A new secret: add its kind to `SECRET_KINDS`, brand it where it enters JS, reveal it only at its sink, and add its
-source, canary and rows to the test.
-
-**Linux.** Sync runs in one window; the others forward their calls over a `BroadcastChannel`, which would clone a
-`Secret` into an empty object. `apps/desktop/src/syncAuthority.ts` carries only the phrase argument of
-`enterRecoveryPhrase` across, as its kind and text, and brands it again on arrival only in that position; a secret in
-any other argument is refused before it is sent (`hostSync.test.mjs`). The channel reaches every window of the app's
-own origin, as it did before secrets were branded; moving the phrase to a host route bound to the sync window is left
-for later.
-
-**Not covered.** Native code (Swift `SecretBytes`, Rust `Zeroize`, `callWithSecret`) keeps its own handling; this
-guard starts where a secret reaches JS. Plaintext a user types sits in a text field's state until it is branded, and
-JS can't wipe a string from memory.
+**A new secret.** Give it one of these types where it enters, or a new type with a hand-written `Debug` and no
+`Serialize`, and unwrap it only in the call that needs the plaintext.
 
 ## What it doesn't cover
 

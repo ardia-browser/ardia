@@ -1,36 +1,24 @@
-#[cfg(target_os = "macos")]
-mod macos;
-#[cfg(any(target_os = "macos", test))]
-mod walk;
-#[cfg(any(target_os = "macos", test))]
-mod watch;
-
-#[cfg(target_os = "macos")]
-pub(crate) use macos::start;
+pub(crate) use platform::start;
 #[cfg(test)]
-pub(crate) use watch::reset_for_tests;
-#[cfg(any(target_os = "macos", test))]
-pub(crate) use watch::{busy_began, busy_ended, stop_watching};
+pub(crate) use stacks::set_images;
+pub(crate) use watch::*;
 
 use std::fmt::Write as _;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 use serde_json::{Map, Value, json};
 
-use crate::record::BUSY_SINCE_NS;
+use cause::WaitKind;
+use load::Load;
 
-#[cfg(not(target_os = "macos"))]
-pub(crate) fn start() -> bool {
-    false
-}
-
-#[cfg(not(any(target_os = "macos", test)))]
-pub(crate) fn stop_watching() {}
-
-pub const MAX_FRAMES: usize = 24;
-pub const MAX_SAMPLES: usize = 3;
-pub const RAW_FIELDS: [&str; 3] = ["freeze_frames", "freeze_images", "freeze_system_cache"];
+pub const MAX_FRAMES: usize = 32;
+pub const RAW_FIELDS: [&str; 4] = [
+    "freeze_frames",
+    "freeze_late_frames",
+    "freeze_images",
+    "freeze_system_cache",
+];
 const SIGNATURE_FRAMES: usize = 3;
 const ACTIVE_UNKNOWN: u8 = 0;
 const ACTIVE_NO: u8 = 1;
@@ -82,8 +70,7 @@ impl Stack {
         frames: [NO_FRAME; MAX_FRAMES],
     };
 
-    #[cfg(test)]
-    pub(crate) fn from_frames(frames: &[Frame]) -> Self {
+    pub fn from_frames(frames: &[Frame]) -> Self {
         let mut stack = Self::EMPTY;
         for frame in frames.iter().take(MAX_FRAMES) {
             stack.frames[usize::from(stack.len)] = *frame;
@@ -136,103 +123,18 @@ impl Images {
             Image::Other => None,
         }
     }
-
-    pub fn resolve(&self, address: u64) -> Frame {
-        [Image::Ardia, Image::Chromium, Image::System]
-            .into_iter()
-            .find_map(|image| {
-                let range = self.range(image)?;
-                (address >= range.low && address < range.high).then(|| Frame {
-                    image,
-                    offset: address - range.low,
-                })
-            })
-            .unwrap_or(NO_FRAME)
-    }
 }
 
 static IMAGES: Mutex<Images> = Mutex::new(Images::NONE);
-
-#[cfg(any(target_os = "macos", test))]
-fn set_images(images: Images) {
-    *IMAGES.lock().unwrap_or_else(PoisonError::into_inner) = images;
-}
 
 fn images() -> Images {
     *IMAGES.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-#[derive(Clone, Copy)]
-struct RawStack {
-    at_ns: u64,
-    len: usize,
-    addresses: [u64; MAX_FRAMES],
-}
-
-impl RawStack {
-    const EMPTY: RawStack = RawStack {
-        at_ns: 0,
-        len: 0,
-        addresses: [0; MAX_FRAMES],
-    };
-
-    fn resolved(&self, images: &Images) -> Stack {
-        let mut stack = Stack::EMPTY;
-        for address in &self.addresses[..self.len] {
-            stack.frames[usize::from(stack.len)] = images.resolve(*address);
-            stack.len += 1;
-        }
-        stack
-    }
-}
-
-#[cfg(any(target_os = "macos", test))]
-impl RawStack {
-    fn push(&mut self, address: u64) -> bool {
-        match self.addresses.get_mut(self.len) {
-            Some(slot) => {
-                *slot = address;
-                self.len += 1;
-                true
-            }
-            None => false,
-        }
-    }
-
-    fn len(&self) -> usize {
-        self.len
-    }
-}
-
-struct Pending {
-    since_ns: u64,
-    active: Option<bool>,
-    taken: u8,
-    stacks: [RawStack; MAX_SAMPLES],
-    #[cfg(any(target_os = "macos", test))]
-    progress: watch::Progress,
-}
-
-impl Pending {
-    const EMPTY: Pending = Pending {
-        since_ns: 0,
-        active: None,
-        taken: 0,
-        stacks: [RawStack::EMPTY; MAX_SAMPLES],
-        #[cfg(any(target_os = "macos", test))]
-        progress: watch::Progress::EMPTY,
-    };
-}
-
-static PENDING: Mutex<Pending> = Mutex::new(Pending::EMPTY);
 static APP_ACTIVE: AtomicU8 = AtomicU8::new(ACTIVE_UNKNOWN);
-static SAMPLING: AtomicBool = AtomicBool::new(false);
-
-fn pending() -> MutexGuard<'static, Pending> {
-    PENDING.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 pub fn set_app_active(active: bool) {
+    crate::expect::app_active_changed(active);
     APP_ACTIVE.store(
         if active { ACTIVE_YES } else { ACTIVE_NO },
         Ordering::Relaxed,
@@ -251,33 +153,13 @@ pub(crate) struct Captured {
     pub app_active: Option<bool>,
     pub samples: Option<u8>,
     pub stack: Stack,
+    pub late_stack: Stack,
+    pub wait: Option<WaitKind>,
+    pub leaf_samples: Option<u8>,
+    pub load: Load,
 }
 
-pub(crate) fn take(at_ns: u64) -> Captured {
-    let sampling = SAMPLING.load(Ordering::Acquire);
-    let busy = BUSY_SINCE_NS.load(Ordering::SeqCst);
-    let images = images();
-    let mut pending = pending();
-    let ours = pending.since_ns != 0 && (pending.since_ns == at_ns || pending.since_ns == busy);
-    let kept = usize::from(pending.taken);
-    let mut matched = pending.stacks[..kept]
-        .iter()
-        .filter(|stack| ours && stack.at_ns >= at_ns);
-    let first = matched.next().copied();
-    let samples = u8::from(first.is_some()) + u8::try_from(matched.count()).unwrap_or(u8::MAX);
-    let at_mark = ours.then_some(pending.active).flatten();
-    let active = at_mark.or_else(app_active);
-    if pending.since_ns == at_ns {
-        *pending = Pending::EMPTY;
-    }
-    Captured {
-        app_active: active,
-        samples: sampling.then_some(samples),
-        stack: first.map_or(Stack::EMPTY, |raw| raw.resolved(&images)),
-    }
-}
-
-fn fnv1a(text: &str) -> u32 {
+pub(crate) fn fnv1a(text: &str) -> u32 {
     text.bytes().fold(0x811c_9dc5_u32, |hash, byte| {
         (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
     })
@@ -323,37 +205,36 @@ pub fn signature(thread: &str, stack: &Stack, images: &Images) -> String {
     }
 }
 
-fn frames_json(stack: &Stack) -> Value {
-    Value::Array(
-        stack
-            .frames()
-            .iter()
-            .rev()
-            .map(|frame| {
-                let name = frame.image.name();
-                let offset = format!("0x{:x}", frame.offset);
-                json!({
-                    "platform": "custom",
-                    "lang": "native",
-                    "function": format!("{name} + {offset}"),
-                    "module": name,
-                    "filename": name,
-                    "lineno": Value::Null,
-                    "colno": Value::Null,
-                    "resolved": false,
-                    "in_app": frame.image.is_own(),
-                    "image_offset": offset,
-                })
-            })
-            .collect(),
-    )
+const fn letter(image: Image) -> char {
+    match image {
+        Image::Ardia => 'A',
+        Image::Chromium => 'C',
+        Image::System => 's',
+        Image::Other => 'o',
+    }
 }
 
-fn images_json(stack: &Stack, images: &Images) -> Value {
+pub fn frames_text(stack: &Stack) -> String {
+    let mut text = String::with_capacity(stack.frames().len() * 10);
+    for frame in stack.frames() {
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        let _ = write!(text, "{}{:x}", letter(frame.image), frame.offset);
+    }
+    text
+}
+
+fn images_json(stacks: [&Stack; 2], images: &Images) -> Value {
+    let used = |image: Image| {
+        stacks
+            .iter()
+            .any(|stack| stack.frames().iter().any(|frame| frame.image == image))
+    };
     Value::Array(
         [Image::Ardia, Image::Chromium]
             .into_iter()
-            .filter(|image| stack.frames().iter().any(|frame| frame.image == *image))
+            .filter(|image| used(*image))
             .filter_map(|image| {
                 let range = images.range(image)?;
                 Some(json!({"name": image.name(), "uuid": uuid_text(&range.uuid)}))
@@ -362,30 +243,56 @@ fn images_json(stack: &Stack, images: &Images) -> Value {
     )
 }
 
-pub(crate) fn describe(
-    app_active: Option<bool>,
-    samples: Option<u8>,
-    stack: &Stack,
-    fields: &mut Map<String, Value>,
-) {
-    if let Some(active) = app_active {
+fn symbol_at(images: &Images, offset: u64) -> Option<&'static str> {
+    platform::symbol(images.system?.low.checked_add(offset)?)
+}
+
+pub(crate) fn describe(hang: &crate::Hang, fields: &mut Map<String, Value>) {
+    if let Some(active) = hang.app_active {
         fields.insert("app_active".into(), active.into());
     }
-    let Some(samples) = samples else {
+    let Some(samples) = hang.samples else {
         return;
     };
     fields.insert("samples".into(), samples.into());
-    if stack.is_empty() {
+    let images = images();
+    let decisive = if hang.late_stack.is_empty() {
+        &hang.stack
+    } else {
+        &hang.late_stack
+    };
+    let found = cause::classify(decisive, |offset| symbol_at(&images, offset));
+    let wait = found.wait.or(hang.wait).map(|wait| hang.load.settle(wait));
+    fields.insert("wait".into(), wait.map(WaitKind::name).into());
+    fields.insert("cause".into(), found.cause.into());
+    fields.insert("main_cpu_pct".into(), hang.load.main_cpu_pct.into());
+    fields.insert("machine_cpu_pct".into(), hang.load.machine_cpu_pct.into());
+    if let Some(count) = hang.load.page_ins.filter(|count| *count > 0) {
+        fields.insert("page_ins".into(), count.into());
+    }
+    if hang.stack.is_empty() {
         return;
     }
-    let images = images();
-    fields.insert("signature".into(), signature("main", stack, &images).into());
-    fields.insert("freeze_frames".into(), frames_json(stack));
-    fields.insert("freeze_images".into(), images_json(stack, &images));
-    let in_system = stack
-        .frames()
-        .iter()
-        .any(|frame| frame.image == Image::System);
+    fields.insert("leaf_samples".into(), hang.leaf_samples.into());
+    let stacks = [&hang.stack, &hang.late_stack];
+    fields.insert(
+        "signature".into(),
+        signature("main", &hang.stack, &images).into(),
+    );
+    fields.insert("freeze_frames".into(), frames_text(&hang.stack).into());
+    if !hang.late_stack.is_empty() && hang.late_stack != hang.stack {
+        fields.insert(
+            "freeze_late_frames".into(),
+            frames_text(&hang.late_stack).into(),
+        );
+    }
+    fields.insert("freeze_images".into(), images_json(stacks, &images));
+    let in_system = stacks.iter().any(|stack| {
+        stack
+            .frames()
+            .iter()
+            .any(|frame| frame.image == Image::System)
+    });
     fields.insert(
         "freeze_system_cache".into(),
         match images.system {

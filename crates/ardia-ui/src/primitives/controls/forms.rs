@@ -23,6 +23,9 @@ use crate::primitives::tokens::{
 
 use super::*;
 
+#[cfg_attr(target_os = "macos", path = "forms/macos.rs")]
+mod platform;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToggleLook {
     Form,
@@ -45,12 +48,8 @@ impl SwitchMetrics {
 }
 
 impl ToggleLook {
-    #[cfg(target_os = "macos")]
-    pub(crate) fn glass_switch(self) -> gpui_macos::GlassSwitch {
-        match self {
-            Self::Form => gpui_macos::GlassSwitch::Small,
-            Self::NativeForm | Self::Panel => gpui_macos::GlassSwitch::Mini,
-        }
+    pub(crate) fn shown_dimensions(self, glass: bool) -> (f32, f32) {
+        platform::dimensions(self, glass)
     }
 
     pub const fn metrics(self) -> SwitchMetrics {
@@ -160,6 +159,7 @@ impl ToggleMotion {
 #[derive(IntoElement)]
 pub struct Toggle {
     id: ElementId,
+    observed_control: Option<u16>,
     on: bool,
     disabled: bool,
     look: ToggleLook,
@@ -173,6 +173,7 @@ impl Toggle {
     pub fn new(id: impl Into<ElementId>, on: bool, p: &Palette) -> Self {
         Toggle {
             id: id.into(),
+            observed_control: None,
             on,
             disabled: false,
             look: ToggleLook::Form,
@@ -215,6 +216,11 @@ impl Toggle {
         self
     }
 
+    pub(crate) fn observed_control(mut self, tag: Option<u16>) -> Self {
+        self.observed_control = tag;
+        self
+    }
+
     pub fn on_toggle(mut self, handler: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
         self.on_toggle = Some(Rc::new(handler));
         self
@@ -223,26 +229,8 @@ impl Toggle {
 
 impl RenderOnce for Toggle {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        #[cfg(target_os = "macos")]
-        if self.p.glass
-            && let Some(handler) = self.on_toggle.clone()
-        {
-            let spec = gpui_macos::SwitchState {
-                id: self.id.clone(),
-                backing: self.p.panel.into(),
-                label: self.label.clone().map(crate::i18n::shared),
-                on: self.on,
-                enabled: !self.disabled,
-                asks_first: self.asks_first,
-                appearance: if self.p.dark {
-                    gpui::BackdropAppearance::Dark
-                } else {
-                    gpui::BackdropAppearance::Light
-                },
-            };
-            if let Some(native) = self.look.glass_switch().element(spec, handler, window, cx) {
-                return native.into_any_element();
-            }
+        if let Some(native) = platform::native_switch(&self, window, cx) {
+            return native;
         }
         let now = motion_clock::now();
         let on = self.on;
@@ -264,6 +252,10 @@ impl RenderOnce for Toggle {
         let corner = capsule(m.height);
         keyboard_only(div().id(self.id), &focus)
             .a11y_maybe(Role::Switch, self.label)
+            .when_some(
+                self.observed_control.filter(|_| !asks_first),
+                |this, tag| this.observe_control_click(tag),
+            )
             .aria_disabled(self.disabled)
             .a11y_toggled(on)
             .flex_none()
@@ -392,6 +384,7 @@ pub struct Slider {
 }
 
 pub const SLIDER_KNOB: f32 = 16.;
+const SLIDER_HEIGHT: f32 = SLIDER_KNOB + 2.0 * space::XXS;
 
 impl Slider {
     pub fn new(id: impl Into<SharedString>, value: f32, p: &Palette) -> Self {
@@ -492,7 +485,7 @@ impl RenderOnce for Slider {
                 )
             })
             .relative()
-            .h(px(20.))
+            .h(px(SLIDER_HEIGHT))
             .w_full()
             .flex()
             .items_center()
@@ -539,7 +532,9 @@ impl RenderOnce for Slider {
                             .shadow(vec![shadow(self.p.shadow.opacity(0.6), 1., 2.5)]),
                     ),
             )
-            .when(ring, |this| this.child(focus_ring(accent, 10., false)))
+            .when(ring, |this| {
+                this.child(focus_ring(accent, radius::capsule(SLIDER_HEIGHT), false))
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 move |event: &MouseDownEvent, window, cx| {
@@ -736,10 +731,11 @@ impl RenderOnce for Checkbox {
             cx,
         );
         let row = keyboard_only(row, &focus);
+        let corner = badge_corner(CHECK_BOX);
         let face = div()
             .flex_none()
             .size(px(CHECK_BOX))
-            .rounded(px(radius::badge()))
+            .rounded(px(corner))
             .flex()
             .items_center()
             .justify_center()
@@ -755,7 +751,7 @@ impl RenderOnce for Checkbox {
         let label = self.label;
         let face = press_scaled(
             div().flex_none().relative().child(face).when(ring, |this| {
-                this.child(focus_ring(p.form_accent, radius::badge(), false))
+                this.child(focus_ring(p.form_accent, corner, false))
             }),
             pressed.scale,
         );

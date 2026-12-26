@@ -2,28 +2,11 @@ use std::fs::{File, TryLockError};
 use std::path::Path;
 
 #[cfg(unix)]
-mod unix;
+pub(crate) mod unix;
 
-#[cfg(target_os = "macos")]
-#[path = "os_fs/macos.rs"]
-mod platform;
-#[cfg(all(unix, not(target_os = "macos")))]
-#[path = "os_fs/procfs.rs"]
-mod platform;
-#[cfg(windows)]
-#[path = "os_fs/windows.rs"]
-mod platform;
-#[cfg(not(any(unix, windows)))]
-#[path = "os_fs/unsupported.rs"]
-mod platform;
-
-#[cfg(windows)]
-pub(crate) use platform::strip_verbatim_str;
-#[cfg(all(unix, not(target_os = "macos")))]
-pub use platform::{is_live_state, stat_fields};
-pub use platform::{
-    is_reparse, live_since as process_live_since, start_token as process_start_token,
-};
+use crate::platform::plugin_fs as platform;
+pub use platform::is_reparse;
+pub use platform::process::*;
 
 pub const START_SLACK_SECS: u64 = 1;
 
@@ -108,8 +91,24 @@ pub fn parse_holder(text: &str) -> Option<(u32, Option<&str>)> {
     fields.next().is_none().then_some((pid, token))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Swapped {
+    Done,
+    Changed,
+    Failed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Published {
+    Exchanged,
+    Replaced,
+    Failed,
+}
+
 pub mod pointer {
     pub use super::platform::pointer::{read, remove, swap};
+    #[cfg(unix)]
+    pub use super::unix::pointer::replace_at;
 
     pub const LIMIT: usize = 4096;
 }

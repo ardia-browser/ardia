@@ -48,24 +48,9 @@ pub const TRASH: &str = crate::platform_copy::TRASH_NOUN;
 
 pub const FILE_MANAGER: &str = crate::platform_copy::FILE_MANAGER;
 
-pub use crate::popovers::downloads::awaits_keep;
-
-pub fn format_bytes(bytes: f64) -> String {
-    if bytes < 0.0 || !bytes.is_finite() {
-        return String::new();
-    }
-    let units = ["B", "KB", "MB", "GB", "TB"];
-    let (mut value, mut unit) = (bytes, 0);
-    while value >= 1000.0 && unit < units.len() - 1 {
-        value /= 1000.0;
-        unit += 1;
-    }
-    if value < 10.0 && unit > 0 {
-        format!("{value:.1} {}", units[unit])
-    } else {
-        format!("{} {}", value.round(), units[unit])
-    }
-}
+pub use crate::popovers::downloads::{
+    awaits_keep, human_bytes as format_bytes, status_line as download_status,
+};
 
 pub(crate) fn format_duration(seconds: f64) -> String {
     if seconds < 60.0 {
@@ -78,51 +63,7 @@ pub(crate) fn format_duration(seconds: f64) -> String {
 }
 
 pub fn danger_warning(download: &Download) -> &'static str {
-    if download.url.starts_with("http:") {
-        "Insecure download blocked"
-    } else {
-        "This type of file can harm your computer"
-    }
-}
-
-pub fn download_status(download: &Download, exists: bool) -> String {
-    match download.state {
-        DownloadState::Finished if exists => format_bytes(if download.total > 0.0 {
-            download.total
-        } else {
-            download.received
-        }),
-        DownloadState::Finished => "Deleted".into(),
-        DownloadState::Failed => "Failed to Download".into(),
-        DownloadState::Cancelled => "Canceled".into(),
-        DownloadState::Downloading if awaits_keep(download) => danger_warning(download).into(),
-        DownloadState::Downloading => {
-            let progress = if download.total > 0.0 {
-                format!(
-                    "{} of {}",
-                    format_bytes(download.received),
-                    format_bytes(download.total)
-                )
-            } else {
-                format_bytes(download.received)
-            };
-            if download.paused {
-                return format!("{progress} — Paused");
-            }
-            if download.speed <= 0.0 {
-                return progress;
-            }
-            let with_speed = format!("{progress}, {}/s", format_bytes(download.speed));
-            if download.total > 0.0 {
-                format!(
-                    "{with_speed} — {}",
-                    format_duration((download.total - download.received) / download.speed)
-                )
-            } else {
-                with_speed
-            }
-        }
-    }
+    crate::popovers::downloads::danger_warning(download, false)
 }
 
 pub use ardia_state::downloads::download_visible_in;
@@ -231,15 +172,18 @@ pub fn newest_draggable_download(state: &BrowserState, window: &WindowId) -> Opt
 
 pub fn trash_download(host: &dyn UiHost, request: TrashRequest, cx: &mut App) {
     let answer = host.move_to_trash(request.clone());
-    let store = Arc::clone(host.store());
+    let dispatch_if = host.conditional_dispatch();
     cx.spawn(async move |_: &mut gpui::AsyncApp| {
         let moved = answer.await == Ok(true);
         recheck_file(request.path());
         if moved {
             let id = request.download.id.to_string();
-            let _ = store.dispatch_if(Action::RemoveDownload { id }, |state| {
-                request.still_names(state.downloads.get(request.download.id.as_str()))
-            });
+            dispatch_if(
+                Action::RemoveDownload { id },
+                Box::new(move |state| {
+                    request.still_names(state.downloads.get(request.download.id.as_str()))
+                }),
+            );
         }
     })
     .detach();
@@ -514,17 +458,16 @@ impl RenderOnce for DownloadsPage {
         });
         let action = clearable.then(|| {
             let clear = ctx.clone();
-            let all = Rc::clone(&self.downloads.items);
             div()
                 .debug_selector(|| "downloads-clear-all".into())
                 .child(
-                    PushButton::new("downloads-clear-all", "Clear All", &p).on_click(
-                        move |_, _, _| {
-                            for download in all.iter().filter(|download| !download.is_active()) {
-                                clear.remove(download.id.as_str());
-                            }
-                        },
-                    ),
+                    PushButton::new("downloads-clear-all", "Clear All", &p)
+                        .kind(ButtonKind::Destructive)
+                        .on_click(move |_, _, _| {
+                            clear.host.dispatch(Action::ClearDownloads {
+                                window: Some(clear.window.clone()),
+                            });
+                        }),
                 )
                 .into_any_element()
         });
@@ -575,6 +518,7 @@ impl RenderOnce for DownloadsPage {
                 .find(|download| download.id.as_str() == id)?;
             Some(download_menu_popover(&ctx, download, at))
         });
+        probe_files_after_draw(cx);
         page_frame_with("downloads-page", header, body, menu)
     }
 }
@@ -717,6 +661,7 @@ fn download_card(ctx: &Ctx, download: &Download) -> AnyElement {
         p.text_secondary
     };
     let row = ListRow::new(SharedString::from(format!("download-card:{id}")), &p)
+        .interactive(false)
         .padding(CARD_PAD, CARD_PAD)
         .corner(ardia_theme::tokens::radius::card())
         .a11y(crate::primitives::a11y::Role::Group, name)
@@ -959,7 +904,7 @@ fn download_menu_popover(ctx: &Ctx, download: &Download, at: Point<Pixels>) -> A
                             .children(rows),
                     ),
             )
-            .with_priority(2),
+            .with_priority(crate::window::overlay_layers::POPOVER_PRIORITY),
         )
         .into_any_element()
 }
@@ -977,6 +922,7 @@ mod tests {
             filename: "a.zip".into(),
             path: "/nowhere/a.zip".into(),
             state,
+            failure_reason: None,
             paused: false,
             dangerous: None,
             received: 2_500_000.0,
@@ -988,8 +934,16 @@ mod tests {
             staging: None,
             start_time: None,
             file: None,
+            tab: None,
             extra: Default::default(),
         }
+    }
+
+    #[test]
+    fn failed_downloads_show_the_reason_even_without_a_file() {
+        let mut failed = download(DownloadState::Failed);
+        failed.failure_reason = Some(ardia_state::downloads::DownloadFailureReason::PathTooLong);
+        assert_eq!(download_status(&failed, false), "Failed — Path too long");
     }
 
     #[test]

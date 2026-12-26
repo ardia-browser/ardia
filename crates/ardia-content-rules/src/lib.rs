@@ -178,17 +178,8 @@ pub fn complete_set(key: &str, available: &[String]) -> Option<Vec<String>> {
         .map(String::as_str)
         .filter(|id| id.starts_with(&prefix))
         .collect();
-    let totals: BTreeSet<usize> = mine
-        .iter()
-        .filter_map(|id| id.rsplit("of").next()?.parse().ok())
-        .collect();
-    let total = if totals.len() == 1 {
-        totals.into_iter().next().unwrap_or(0)
-    } else {
-        0
-    };
-    let expected = identifiers(key, total);
-    (total > 0 && expected.iter().map(String::as_str).collect::<BTreeSet<_>>() == mine)
+    let expected = identifiers(key, mine.len());
+    (!mine.is_empty() && expected.iter().map(String::as_str).collect::<BTreeSet<_>>() == mine)
         .then_some(expected)
 }
 
@@ -336,41 +327,6 @@ mod tests {
     }
 
     #[test]
-    fn key_matches_the_old_apps_compiled_store() {
-        let bundled_path = Path::new("/Applications/Ardia.app/Contents/Resources/ContentRules");
-        let Some(bundled) = Bundled::read(bundled_path) else {
-            return;
-        };
-        if bundled.digest.as_deref() != Some("543d8556d0c35b22") {
-            return;
-        }
-        let settings = Settings {
-            lists: Some(
-                [
-                    "easylist",
-                    "easyprivacy",
-                    "plowe-0",
-                    "ublock-badware",
-                    "ublock-filters",
-                    "ublock-privacy",
-                    "ublock-quick-fixes",
-                    "ublock-unbreak",
-                    "urlhaus-1",
-                ]
-                .map(str::to_owned)
-                .to_vec(),
-            ),
-            ..Settings::default()
-        };
-        let wanted = wanted_rulesets(Some(&bundled), &settings);
-        assert_eq!(
-            key(Some(&bundled), &wanted, None),
-            "543d8556d0c35b22-f6-7a4c9d1bdef1"
-        );
-        assert_eq!(assemble(&wanted, bundled_path, &[]).len(), 18);
-    }
-
-    #[test]
     fn rulesets_follow_chosen_lists_through_their_sources() {
         let bundled = Bundled {
             version: "v".into(),
@@ -407,6 +363,43 @@ mod tests {
             key(None, &["a".into()], Some("u")),
             key(None, &["a".into()], None)
         );
+    }
+
+    #[test]
+    fn a_stored_list_claiming_a_huge_total_is_not_reused() {
+        let key = "k-f6-abc";
+        for total in [usize::MAX, 4_000_000_000] {
+            let claimed = vec![format!("{LIST_PREFIX}{key}-0of{total}")];
+            assert_eq!(complete_set(key, &claimed), None);
+        }
+    }
+
+    #[test]
+    fn stored_lists_are_reused_for_exactly_one_complete_numbering() {
+        let key = "k";
+        let mut universe: Vec<String> = (1..=3).flat_map(|total| identifiers(key, total)).collect();
+        universe.extend([
+            format!("{LIST_PREFIX}{key}-0of{}", usize::MAX),
+            format!("{LIST_PREFIX}{key}-0of01"),
+            format!("{LIST_PREFIX}{key}-x"),
+            format!("{LIST_PREFIX}other-0of1"),
+        ]);
+        for mask in 0u32..1 << universe.len() {
+            let available: Vec<String> = universe
+                .iter()
+                .enumerate()
+                .filter(|(at, _)| mask & 1 << at != 0)
+                .map(|(_, id)| id.clone())
+                .collect();
+            let mine: BTreeSet<&String> = available
+                .iter()
+                .filter(|id| id.starts_with(&format!("{LIST_PREFIX}{key}-")))
+                .collect();
+            let expected = (1..=3)
+                .map(|total| identifiers(key, total))
+                .find(|set| set.iter().collect::<BTreeSet<_>>() == mine);
+            assert_eq!(complete_set(key, &available), expected, "{available:?}");
+        }
     }
 
     #[test]

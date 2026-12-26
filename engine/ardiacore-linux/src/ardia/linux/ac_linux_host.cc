@@ -45,10 +45,11 @@
 #include "ardia/linux/ac_linux_credential_service.h"
 #include "ardia/linux/ac_linux_credentials.h"
 #include "ardia/linux/ac_linux_live_service.h"
-#include "ardia/linux/ac_linux_search_engines.h"
 #include "ardia/linux/ac_linux_sync_service.h"
 #include "ardia/linux/ac_linux_desktop_core.h"
 #include "ardia/desktop/ac_desktop_platform.h"
+#include "ardia/desktop/ac_desktop_search_engine_policy.h"
+#include "ardia/desktop/ac_desktop_search_engines.h"
 #include "ardia/linux/ac_linux_hardware.h"
 #include "ardia/linux/ac_linux_dialog_views.h"
 #include "ardia/linux/ac_linux_document_service.h"
@@ -77,6 +78,7 @@
 #include "ardia/linux/ac_linux_page_media.h"
 #include "ardia/linux/ac_linux_page_prompts.h"
 #include "ardia/desktop/ac_desktop_tab_policy.h"
+#include "ardia/linux/ac_linux_kept_awake.h"
 #include "ardia/linux/ac_linux_tab_sleep.h"
 #include "ardia/linux/ac_linux_idle_profile_engine.h"
 #include "ardia/linux/ac_linux_idle_profiles.h"
@@ -93,6 +95,7 @@
 #include "ardia/linux/ac_linux_private_services.h"
 #include "ardia/linux/ac_linux_profile_service.h"
 #include "ardia/linux/ac_linux_profiles.h"
+#include "chrome/browser/ardia/ac_page_commands.h"
 #include "ardia/core/ac_host_visibility.h"
 #include "chrome/browser/ardia/ac_load_signals.h"
 #include "ardia/core/ac_launch_switches.h"
@@ -165,6 +168,8 @@
 #include "chrome/browser/ardia/ac_cli_visible_tabs.h"
 #include "chrome/browser/ardia/public/ac_engine.h"
 #include "chrome/browser/ardia/ac_container_partitions.h"
+#include "chrome/browser/ardia/ac_profile_deletion.h"
+#include "chrome/browser/chrome_browser_main.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
 #include "chrome/browser/devtools/devtools_contents_resizing_strategy.h"
 #include "chrome/browser/devtools/devtools_window.h"
@@ -192,6 +197,7 @@
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
+#include "chrome/browser/ui/tabs/tab_muted_utils.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "chrome/browser/ui/unload_controller.h"
@@ -219,8 +225,6 @@
 #include "components/zoom/zoom_controller.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/browser_thread.h"
-#include "content/public/browser/download_item_utils.h"
-#include "content/public/browser/download_manager.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/navigation_entry.h"
@@ -353,23 +357,6 @@ extern void (*g_ardia_linux_tiled_edges_changed)(views::Widget* widget);
 
 namespace ardia {
 namespace {
-
-bool RunsDownload(content::WebContents* contents) {
-  content::DownloadManager* manager = contents->GetBrowserContext()->GetDownloadManager();
-  if (!manager) return false;
-  content::DownloadManager::DownloadVector items;
-  manager->GetAllDownloads(&items);
-  for (download::DownloadItem* item : items) {
-    if (item->GetState() == download::DownloadItem::IN_PROGRESS && content::DownloadItemUtils::GetOriginalWebContents(item) == contents) return true;
-  }
-  return false;
-}
-
-ardiacore::LinuxTabKeptAwake KeptAwake(content::WebContents* contents) {
-  if (!contents || contents->WasDiscarded()) return {};
-  const content::NavigationEntry* entry = contents->GetController().GetLastCommittedEntry();
-  return {.posted_document = entry && entry->GetHasPostData(), .before_unload = contents->NeedToFireBeforeUnload(), .download = RunsDownload(contents)};
-}
 
 constexpr size_t kDocumentLimit = desktop_policy::kDocumentLimit;
 constexpr size_t kAssetLimit = 32 * 1024 * 1024;
@@ -4919,7 +4906,9 @@ void DeliverOpenUrls() {
   }
   if (!chosen) return;
   base::ListValue urls;
-  for (std::string& url : ardia::TakeLinuxOpenUrls()) urls.Append(std::move(url));
+  for (auto& batch : ardia::TakeLinuxOpenUrls()) {
+    for (auto& url : batch.urls) urls.Append(std::move(url));
+  }
   if (urls.empty()) return;
   chosen->Event("ArdiaShell", "onOpenURLs", base::Value(base::DictValue().Set("urls", std::move(urls))));
 }
@@ -5775,7 +5764,10 @@ void ShellHostView::LayoutPane(TabBinding* binding) {
     page->SetVisible(true);
     owner_view->GetActiveContentsWebView()->SetWebContents(nullptr);
     page->SetWebContents(contents);
-    if (!attached) page->SyncClipLayout();
+    if (!attached) {
+      page->SyncClipLayout();
+      ardia::RefreshWebModalDialogs(contents);
+    }
     ClipPaneView(binding, page);
     ardiacore::NoteTabInShownSlot(contents);
   } else {
@@ -5963,6 +5955,7 @@ void ShellHostView::ReattachViewports() {
       if (focused) focus->ClearFocus();
       page->SetWebContents(nullptr);
       page->SetWebContents(contents);
+      ardia::RefreshWebModalDialogs(contents);
       if (focused) binding->FocusFromHost();
     }
     if (binding->devtools_viewport()) LayoutPane(binding.get());
@@ -6210,7 +6203,7 @@ content::WebContents* ShellHostView::InsertClone(Profile* profile, const std::st
     TabBinding* found = host->BindingForKey(source);
     if (found && found->contents() && found->contents()->GetBrowserContext() == profile) original = found->contents();
   }
-  if (original && !ardia::IsInRequestedPartition(profile, container, original)) return nullptr;
+  if (original && !ardia::ClaimPageForContainer(profile, container, original)) return nullptr;
   BrowserWindowInterface* member = original ? EnsureMember(profile) : nullptr;
   if (!member) return nullptr;
   std::unique_ptr<content::WebContents> copy = original->Clone();
@@ -6309,7 +6302,7 @@ void ShellHostView::CreateTabIn(
   }
   TabBinding* binding = BindingForKey(key);
   if (binding && binding->contents()->GetBrowserContext() == profile &&
-      !ardia::IsInRequestedPartition(profile, container, binding->contents())) {
+      !ardia::ClaimPageForContainer(profile, container, binding->contents())) {
     return std::move(done).Run(false, base::Value("The tab belongs to another container"));
   }
   if (binding && !ardiacore::linux_contract::CanReclaim(binding->claim, String(args, "previousClaim"))) {
@@ -6344,7 +6337,7 @@ void ShellHostView::CreateTabIn(
       if (!existing || !existing->contents()) continue;
       const bool same_profile = existing->contents()->GetBrowserContext() == profile;
       if (!ardiacore::linux_contract::CanTransfer(existing->transferable, existing->temporary, same_profile)) return std::move(done).Run(false, base::Value("This tab has not been offered for transfer"));
-      if (!ardia::IsInRequestedPartition(profile, container, existing->contents())) {
+      if (!ardia::ClaimPageForContainer(profile, container, existing->contents())) {
         return std::move(done).Run(false, base::Value("The tab belongs to another container"));
       }
       const int id = TabId(existing->contents());
@@ -6406,7 +6399,7 @@ void ShellHostView::CreateTabIn(
       if (!contents) {
         return std::move(done).Run(false, base::Value("The offered tab is no longer available"));
       }
-      if (!ardia::IsInRequestedPartition(profile, container, contents)) {
+      if (!ardia::ClaimPageForContainer(profile, container, contents)) {
         return std::move(done).Run(false, base::Value("The offered tab belongs to another container"));
       }
       for (const auto& [window, host] : Hosts()) {
@@ -6418,7 +6411,7 @@ void ShellHostView::CreateTabIn(
       for (int index = 0; index < model->count(); ++index) {
         content::WebContents* candidate = model->GetWebContentsAt(index);
         if (Binding(TabId(candidate)) && Binding(TabId(candidate))->contents()) continue;
-        if (!ardia::IsInRequestedPartition(profile, container, candidate)) continue;
+        if (!ardia::ClaimPageForContainer(profile, container, candidate)) continue;
         const GURL& initial = candidate->GetVisibleURL();
         const bool blank = BlankTabUrl(initial);
         if (initial == url || (bindings_.empty() && blank)) {
@@ -6561,7 +6554,8 @@ void ShellHostView::TabCommand(
     if (values.empty() || !values[0].is_bool()) {
       return std::move(done).Run(false, base::Value("setMuted requires a boolean"));
     }
-    contents->SetAudioMuted(values[0].GetBool());
+    SetTabAudioMuted(contents, values[0].GetBool(), TabMutedReason::kAudioIndicator,
+                     std::string());
   } else if (command == "zoomStep") {
     if (!binding->page() || !binding->page()->ZoomStep(values)) {
       return std::move(done).Run(false, base::Value("zoomStep requires -1, 0 or 1 on a live page"));
@@ -6659,11 +6653,11 @@ void ShellHostView::TabCommand(
   } else if (command == "sleepIfHidden") {
     const auto seconds = ardiacore::ParseLinuxSleepSeconds(values);
     if (!seconds) return std::move(done).Run(false, base::Value("sleepIfHidden requires a hidden time in seconds"));
-    return std::move(done).Run(true, base::Value(ardiacore::SleepLinuxTabIfHidden(contents, *seconds, KeptAwake(contents))));
+    return std::move(done).Run(true, base::Value(ardiacore::SleepLinuxTabIfHidden(contents, *seconds, ardiacore::LinuxTabKeptAwakeNow(contents))));
   } else if (command == "sleepIfUnused") {
     const auto seconds = ardiacore::ParseLinuxSleepSeconds(values);
     if (!seconds) return std::move(done).Run(false, base::Value("sleepIfUnused requires an unused time in seconds"));
-    return std::move(done).Run(true, base::Value(ardiacore::SleepLinuxTabIfUnused(contents, *seconds, KeptAwake(contents))));
+    return std::move(done).Run(true, base::Value(ardiacore::SleepLinuxTabIfUnused(contents, *seconds, ardiacore::LinuxTabKeptAwakeNow(contents))));
   } else if (command == "setFrozen") {
     const auto frozen = ardiacore::ParseLinuxFrozen(values);
     if (!frozen) return std::move(done).Run(false, base::Value("setFrozen requires a boolean"));
@@ -8319,8 +8313,13 @@ void ShellHostView::Invoke(
     return std::move(done).Run(true, base::Value());
   }
   if (method == "search.setEngineName") {
-    const std::optional<std::string> error = ardiacore::SetLinuxDefaultSearchEngine(
-        ArgumentString(values, 0), ArgumentString(values, 1), ArgumentString(values, 2));
+    ardiacore::desktop_search_engines::Request request{
+        ArgumentString(values, 0), ArgumentString(values, 1), ArgumentString(values, 2)};
+    if (auto error = ardiacore::desktop_search_engines::ValidateLegacyLengths(request)) {
+      return std::move(done).Run(false, base::Value(*error));
+    }
+    const std::optional<std::string> error = ardia::desktop::SetDesktopDefaultSearchEngine(
+        std::move(request.name), std::move(request.keyword), std::move(request.url));
     if (error) return std::move(done).Run(false, base::Value(*error));
     return std::move(done).Run(true, base::Value());
   }
@@ -9035,6 +9034,11 @@ Presenter* FindPresenter(content::WebContents* source) {
   return nullptr;
 }
 
+}
+
+void AddLinuxParts(ChromeBrowserMainParts* parts) {
+  parts->AddParts(std::make_unique<ProfileDeletionParts>(
+      ardiacore::LinuxProfileDeletionHost()));
 }
 
 void PrepareLinuxHost() {

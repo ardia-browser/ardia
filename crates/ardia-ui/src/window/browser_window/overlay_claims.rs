@@ -6,7 +6,7 @@ use ardia_state::windows::Popover;
 use gpui::AnyElement;
 
 use super::BrowserWindowView;
-use crate::content::find_bar::{find_bar, find_bar_claim, fit_split_finds};
+use crate::content::find_bar::{find_bar, find_bar_claim, find_bar_rect, fit_split_finds};
 use crate::popovers::closing::SitePanelFrame;
 use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
@@ -22,27 +22,36 @@ pub(super) struct Sources<'a> {
     pub alert: Option<Rect>,
 }
 
+fn stock_owns(stock_shown: bool, attached: &[TabId], mounted: &[TabId], tab: &TabId) -> bool {
+    stock_shown && (attached.contains(tab) || !mounted.contains(tab))
+}
+
+fn fits_find(pane: &Rect, corner_plate: Option<Rect>) -> bool {
+    find_bar_rect(*pane, corner_plate).bottom() <= pane.bottom()
+}
+
 impl BrowserWindowView {
     pub(super) fn find_bounds(
         &self,
         page: Rect,
         stock_shown: bool,
         find_target: Option<&TabId>,
+        find_plate: Option<Rect>,
     ) -> Vec<(Arc<Tab>, Rect, bool)> {
         let mut finds: Vec<(Arc<Tab>, Rect, bool)> = self
             .find_panes()
             .into_iter()
             .filter_map(|tab| {
-                let rect = if stock_shown && !self.mounted_viewports.contains(&tab.id) {
+                let rect = if stock_owns(
+                    stock_shown,
+                    &self.stock_attached,
+                    &self.mounted_viewports,
+                    &tab.id,
+                ) {
                     self.active_pane(page, &tab.id)
                 } else {
-                    let bounds = crate::window::viewports::measured(self.gpui_window, &tab.id)?;
-                    Rect::new(
-                        crate::scale::points(bounds.origin.x),
-                        crate::scale::points(bounds.origin.y),
-                        crate::scale::points(bounds.size.width),
-                        crate::scale::points(bounds.size.height),
-                    )
+                    crate::window::viewports::shown_rect(self.gpui_window, &tab.id)
+                        .filter(|pane| fits_find(pane, find_plate))?
                 };
                 let live = find_target == Some(&tab.id);
                 Some((tab, rect, live))
@@ -50,7 +59,14 @@ impl BrowserWindowView {
             .collect();
         let stock_finds = finds
             .iter()
-            .take_while(|(tab, _, _)| !self.mounted_viewports.contains(&tab.id))
+            .take_while(|(tab, _, _)| {
+                stock_owns(
+                    stock_shown,
+                    &self.stock_attached,
+                    &self.mounted_viewports,
+                    &tab.id,
+                )
+            })
             .count();
         fit_split_finds(page, stock_shown, &mut finds[..stock_finds]);
         finds
@@ -106,6 +122,21 @@ impl BrowserWindowView {
             .collect()
     }
 
+    #[cfg(test)]
+    pub(crate) fn zoom_claims(&self) -> Vec<(TabId, Rect, f32)> {
+        let claims = self.overlay_stage.claims.iter();
+        claims
+            .filter_map(|claim| match &claim.key {
+                StageKey::Zoom(tab) => Some((
+                    tab.clone(),
+                    claim.rect,
+                    self.overlay_stage.shift(&claim.key),
+                )),
+                _ => None,
+            })
+            .collect()
+    }
+
     pub(super) fn overlay_claims(&self, chrome: &Chrome, sources: Sources) -> Vec<StageClaim> {
         let window = self.window_id.as_str();
         let page = chrome.layout.page();
@@ -121,17 +152,23 @@ impl BrowserWindowView {
                 StageClaim { key, rect }
             })
             .collect();
-        let panels = sources.site_panels;
-        let zoom_shown = [&panels.leaving, &panels.active]
+        let panels = [&sources.site_panels.active, &sources.site_panels.leaving];
+        let zooms = panels
             .into_iter()
             .flatten()
-            .any(|(popover, _)| *popover == Popover::Zoom);
-        if zoom_shown && chrome.active.is_some() {
-            claims.push(StageClaim {
-                key: StageKey::Zoom,
-                rect: crate::site::render::zoom_rect(chrome, page, sources.sidebar_toggle),
-            });
-        }
+            .map(|(panel, _)| panel)
+            .filter(|panel| panel.popover == Popover::Zoom && chrome.active.is_some());
+        claims.extend(zooms.map(|panel| {
+            let (owner, anchor) = (&panel.owner, panel.anchor);
+            let page = self
+                .site_panel_column(chrome, page, &panel.popover, owner, anchor)
+                .page;
+            let toggle = sources.sidebar_toggle;
+            StageClaim {
+                key: StageKey::Zoom(owner.clone()),
+                rect: crate::site::render::zoom_rect(chrome, page, toggle, anchor),
+            }
+        }));
         claims.extend(sources.handoffs.iter().map(|(tab, card)| {
             let key = StageKey::Handoff(tab.clone());
             StageClaim {
@@ -151,5 +188,38 @@ impl BrowserWindowView {
             });
         }
         claims
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{fits_find, stock_owns};
+    use crate::window::layout::Rect;
+    use ardia_state::TabId;
+
+    #[test]
+    fn stock_owns_a_tab_it_shows_even_while_the_tab_is_a_mounted_viewport() {
+        let tab = TabId::new("both");
+        let attached = [tab.clone()];
+        let mounted = [tab.clone()];
+        assert!(stock_owns(true, &attached, &mounted, &tab));
+        assert!(stock_owns(true, &[], &[], &tab));
+        assert!(!stock_owns(true, &[], &mounted, &tab));
+        assert!(!stock_owns(false, &attached, &[], &tab));
+    }
+
+    #[test]
+    fn find_skips_a_viewport_strip_too_short_for_the_bar() {
+        assert!(fits_find(&Rect::new(0., 40., 400., 300.), None));
+        assert!(!fits_find(&Rect::new(0., 40., 400., 10.), None));
+        assert!(!fits_find(&Rect::new(0., 40., 400., 0.), None));
+    }
+
+    #[test]
+    fn find_skips_a_viewport_strip_whose_bar_the_corner_plate_pushes_out() {
+        let strip = Rect::new(0., 40., 400., 80.);
+        let plate = Rect::new(200., 0., 200., 100.);
+        assert!(fits_find(&strip, None));
+        assert!(!fits_find(&strip, Some(plate)));
     }
 }

@@ -12,18 +12,20 @@ use crate::primitives::list::ListRow;
 use crate::primitives::shapes::IconTile;
 use crate::primitives::tokens::typography::TextRole;
 use crate::scale::px;
+use crate::site::seat::{PanelColumn, PanelPlace};
 use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
 
 pub const WIDTH: f32 = popover_width::M;
+pub const SIDE_ROOM: f32 = 24.0;
 pub const LIST_MAX_HEIGHT: f32 = 280.0;
 pub const ROW_MIN_HEIGHT: f32 = 42.0;
 pub const LOCAL_NETWORK_SETTINGS: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork";
 pub const LOCAL_NETWORK_MESSAGE: &str = "Ardia needs Local Network access to find Cast devices.";
 pub const LOCAL_NETWORK_LINK: &str = "Open Local Network Settings";
-pub const LOOKING_MESSAGE: &str =
-    "Looking for devices… Cast devices need to be on the same Wi\u{2011}Fi network as this Mac.";
+pub const LOOKING_MESSAGE: &str = "Looking for devices…";
+const NETWORK_HINT: &str = "Use the same Wi\u{2011}Fi network on both devices.";
 
 pub fn device_icon(kind: CastDeviceKind) -> Icon {
     match kind {
@@ -35,11 +37,10 @@ pub fn device_icon(kind: CastDeviceKind) -> Icon {
 }
 
 pub fn width_in(page_width: f32) -> f32 {
-    WIDTH.min(page_width - 24.0).max(0.0)
+    WIDTH.min(page_width - SIDE_ROOM).max(0.0)
 }
 
-pub fn placement(c: &Chrome) -> Rect {
-    let page = c.layout.page();
+pub fn placement(c: &Chrome, page: Rect) -> Rect {
     let width = width_in(page.w);
     let left = page.right() - width - panel::POPOVER_MARGIN;
     let edge =
@@ -172,28 +173,57 @@ fn looking(c: &Chrome) -> AnyElement {
     div()
         .debug_selector(|| "cast-looking".into())
         .flex()
-        .items_center()
-        .gap(px(space::M))
+        .items_start()
+        .gap(px(panel::ICON_GAP))
         .px(px(panel::INSET))
-        .pt(px(space::XS))
-        .pb(px(space::XS))
-        .child(spinner(14., p.text_secondary))
+        .py(px(space::XS))
+        .child(
+            div()
+                .debug_selector(|| "cast-looking-spinner".into())
+                .flex_none()
+                .w(px(panel::ICON_SLOT))
+                .h(px(TypeSize::Body.line_height()))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(spinner(panel::ICON_SIZE, p.text_secondary)),
+        )
         .child(
             div()
                 .flex_1()
-                .text_size(px(TypeSize::Small.points()))
-                .text_color(p.text_secondary)
-                .child(LOOKING_MESSAGE),
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(space::XS))
+                .whitespace_normal()
+                .child(
+                    TextRole::BodyEmphasis
+                        .apply(div())
+                        .debug_selector(|| "cast-looking-message".into())
+                        .child(crate::i18n::t(LOOKING_MESSAGE)),
+                )
+                .child(
+                    TextRole::Supporting
+                        .apply(div())
+                        .debug_selector(|| "cast-looking-hint".into())
+                        .text_color(p.panel_text.supporting)
+                        .child(crate::i18n::t(NETWORK_HINT)),
+                ),
         )
         .into_any_element()
 }
 
 const SOURCES_ANCHOR: &str = "cast-sources";
 
-pub fn cast_popover(c: &Chrome, tab: &TabId, data: Option<&CastPanel>) -> Option<AnyElement> {
+pub fn cast_popover(
+    c: &Chrome,
+    tab: &TabId,
+    column: PanelColumn,
+    data: Option<&CastPanel>,
+) -> Option<AnyElement> {
     let data = data?;
     let p = c.p;
-    let at = placement(c);
+    let at = placement(c, column.page);
     let close = Msg::Store(Action::SetPopover {
         window: c.window.id.clone(),
         popover: None,
@@ -271,21 +301,18 @@ pub fn cast_popover(c: &Chrome, tab: &TabId, data: Option<&CastPanel>) -> Option
                     },
                 ))),
         );
-    Some(
-        div()
-            .absolute()
-            .left(px(at.x))
-            .top(px(at.y))
-            .child(crate::primitives::appear::rise(
-                "cast-popover-in",
-                card,
-                crate::primitives::appear::Rise::popover(
-                    crate::primitives::appear::OriginX::Right,
-                    false,
-                ),
-            ))
-            .into_any_element(),
-    )
+    let place = PanelPlace {
+        left: at.x,
+        top: at.y,
+        drop: column.drop_from(at.y),
+        bottom: c.layout.height - panel::POPOVER_MARGIN,
+        from_right: true,
+    };
+    Some(place.hold(crate::primitives::appear::rise(
+        "cast-popover-in",
+        card,
+        crate::primitives::appear::Rise::popover(crate::primitives::appear::OriginX::Right, false),
+    )))
 }
 
 #[cfg(test)]

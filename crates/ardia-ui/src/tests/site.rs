@@ -4,6 +4,7 @@ use ardia_state::windows::Popover;
 use gpui::{TestAppContext, point, px, size};
 
 use super::support::send_and_park as send;
+use crate::host_data::HostTopics;
 use crate::mock::HostCall;
 use crate::msg::Msg;
 use crate::sidebar::motion_clock;
@@ -588,14 +589,14 @@ fn clicking_the_zoom_indicator_under_the_bubble_keeps_the_popover_open(cx: &mut 
             .and_then(|w| w.chrome.popover.clone())
     };
     assert_eq!(open(&browser), Some(Popover::Zoom));
-    assert!(browser.view(cx, |view| view.site.zoom_bubble));
+    assert!(browser.view(cx, |view| view.site.zoom_bubble()));
     send(&browser, cx, Msg::TogglePopover(Popover::Zoom));
     assert_eq!(
         open(&browser),
         Some(Popover::Zoom),
         "the click closed the bubble"
     );
-    assert!(!browser.view(cx, |view| view.site.zoom_bubble));
+    assert!(!browser.view(cx, |view| view.site.zoom_bubble()));
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(1600));
     cx.run_until_parked();
@@ -609,6 +610,28 @@ fn clicking_the_zoom_indicator_under_the_bubble_keeps_the_popover_open(cx: &mut 
 }
 
 #[gpui::test]
+fn clicking_the_zoom_badge_keeps_the_open_bubble_in_place(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let (browser, _tab) = web_browser(cx);
+    crate::tests::support::apply_settings_and_redraw(
+        &browser,
+        cx,
+        SettingsPatch::new()
+            .set("addressBar", "toolbar")
+            .set("addressBarButtons", "always"),
+    );
+    send(&browser, cx, Msg::command("zoomIn"));
+    motion_clock::advance(crate::primitives::tokens::duration::LONG);
+    browser.redraw(cx);
+    let bubble = browser.drawn(cx, "site-zoom-panel");
+    browser.click(cx, "url-zoom");
+    browser.redraw(cx);
+    assert_eq!(open_popover(&browser), Some(Popover::Zoom));
+    assert!(!browser.view(cx, |view| view.site.zoom_bubble()));
+    assert_eq!(browser.drawn(cx, "site-zoom-panel"), bubble);
+}
+
+#[gpui::test]
 fn command_scroll_zoom_shows_the_zoom_bubble(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
     let (browser, tab) = web_browser(cx);
@@ -616,7 +639,7 @@ fn command_scroll_zoom_shows_the_zoom_bubble(cx: &mut TestAppContext) {
     browser.host.zoom_by_user(browser.window.clone(), tab);
     cx.run_until_parked();
     assert_eq!(open_popover(&browser), Some(Popover::Zoom));
-    assert!(browser.view(cx, |view| view.site.zoom_bubble));
+    assert!(browser.view(cx, |view| view.site.zoom_bubble()));
     let past_close = std::time::Duration::from_millis(ZOOM_BUBBLE_TIMEOUT_MS + 100);
     motion_clock::advance(past_close);
     cx.executor().advance_clock(past_close);
@@ -639,7 +662,8 @@ fn selection_search_bar_appears_after_its_delay(cx: &mut TestAppContext) {
             },
         }),
     );
-    send(&browser, cx, Msg::Site(SiteMsg::SelectionChanged));
+    browser.host.signal().emit(HostTopics::SITE);
+    cx.run_until_parked();
     assert!(browser.bounds(cx, "selection-bar").is_none());
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(200));
@@ -667,7 +691,8 @@ fn scrolling_over_the_selection_search_bar_dismisses_it(cx: &mut TestAppContext)
             },
         }),
     );
-    send(&browser, cx, Msg::Site(SiteMsg::SelectionChanged));
+    browser.host.signal().emit(HostTopics::SITE);
+    cx.run_until_parked();
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(200));
     cx.run_until_parked();

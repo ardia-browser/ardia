@@ -2,18 +2,19 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use ardia_state::WindowId;
+use ardia_state::shortcuts::Platform;
 use gpui::{AnyElement, IntoElement, ParentElement, Styled, canvas, div, prelude::*};
 
+use super::insets::{strip_keeps_light_slot, strip_lights_width};
 use crate::scale::px;
 use crate::sidebar::peek_backdrop::SidebarBackdrop;
-use crate::sidebar::strip_layout::TRAFFIC_LIGHTS_WIDTH;
 use crate::window::backdrop_fallback::PanelFallback;
+use crate::window::caption_buttons::WindowFrame;
 use crate::window::chrome::Chrome;
 use crate::window::layout::{ChromeLayout, Rect};
 use crate::window::panes::TabStripSpec;
 use crate::window::place_at::PlaceAt;
 
-pub const PEEK_HEIGHT: f32 = crate::window::layout::STRIP_PEEK_HEIGHT;
 pub const PEEK_HOVER_HEIGHT: f32 = 6.0;
 pub const PEEK_IN: std::time::Duration = crate::window::motion::PEEK_IN;
 pub const PEEK_OUT: std::time::Duration = crate::window::motion::PEEK_IN;
@@ -100,7 +101,7 @@ impl PeekState {
 
     pub fn sliding(&self, now: std::time::Instant) -> bool {
         self.moved_at.is_some_and(|at| {
-            now.saturating_duration_since(at) < crate::window::motion::PEEK_MOVE.0
+            now.saturating_duration_since(at) < crate::window::motion::STRIP_PEEK_MOVE.0
         })
     }
 }
@@ -113,31 +114,60 @@ pub(super) fn forget(window: &WindowId) {
     PEEKS.with(|p| p.borrow_mut().remove(window));
 }
 
-pub fn over_peek_edge(x: f32, y: f32, window_width: f32) -> bool {
-    (TRAFFIC_LIGHTS_WIDTH..window_width).contains(&x) && (0.0..PEEK_HOVER_HEIGHT).contains(&y)
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PeekEdge {
+    pub left: f32,
+    pub right: f32,
 }
 
-fn over_peek(position: gpui::Point<gpui::Pixels>, rest: Rect, window_width: f32) -> bool {
+impl PeekEdge {
+    pub fn on(platform: Platform, frame: WindowFrame, window_width: f32) -> PeekEdge {
+        let left = if strip_keeps_light_slot(platform, frame, true) {
+            strip_lights_width()
+        } else {
+            0.0
+        };
+        PeekEdge {
+            left,
+            right: window_width,
+        }
+    }
+
+    pub fn of(layout: &ChromeLayout) -> PeekEdge {
+        PeekEdge::on(
+            crate::window::caption_buttons::platform(),
+            layout.window_frame,
+            layout.width,
+        )
+    }
+}
+
+pub fn over_peek_edge(x: f32, y: f32, edge: PeekEdge) -> bool {
+    (edge.left..edge.right).contains(&x) && (0.0..PEEK_HOVER_HEIGHT).contains(&y)
+}
+
+fn over_peek(position: gpui::Point<gpui::Pixels>, rest: Rect, edge: PeekEdge) -> bool {
     let x = crate::scale::points(position.x);
     let y = crate::scale::points(position.y);
-    over_peek_edge(x, y, window_width) || over_peek_panel(x, y, rest)
+    over_peek_edge(x, y, edge) || over_peek_panel(x, y, rest, edge)
 }
 
-pub fn over_peek_panel(x: f32, y: f32, rest: Rect) -> bool {
+pub fn over_peek_panel(x: f32, y: f32, rest: Rect, edge: PeekEdge) -> bool {
     let on_panel = (rest.x..=rest.right()).contains(&x) && (rest.y..rest.bottom()).contains(&y);
-    let bridging_from_the_edge = (TRAFFIC_LIGHTS_WIDTH.max(rest.x)..=rest.right()).contains(&x)
-        && (0.0..rest.y).contains(&y);
+    let bridging_from_the_edge =
+        (edge.left.max(rest.x)..=rest.right()).contains(&x) && (0.0..rest.y).contains(&y);
     on_panel || bridging_from_the_edge
 }
 
-pub(super) fn disarm_peek_at_edge(window: WindowId, window_width: f32) -> AnyElement {
+pub(super) fn disarm_peek_at_edge(window: WindowId, layout: &ChromeLayout) -> AnyElement {
+    let edge = PeekEdge::of(layout);
     let watch =
         move |_: gpui::Bounds<gpui::Pixels>, _: (), w: &mut gpui::Window, _: &mut gpui::App| {
             let window = window.clone();
             w.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, _, _| {
                 if phase == gpui::DispatchPhase::Capture {
                     let (x, y) = crate::scale::logical_point(event.position);
-                    with_peek(&window, |p| p.disarmed = over_peek_edge(x, y, window_width));
+                    with_peek(&window, |p| p.disarmed = over_peek_edge(x, y, edge));
                 }
             });
         };
@@ -173,24 +203,6 @@ fn reveal_peek(window: &WindowId) -> (bool, bool) {
     })
 }
 
-pub fn peek_controls_first(frame: crate::window::caption_buttons::WindowFrame) -> [f32; 2] {
-    let row = crate::window::caption_buttons::spot_metrics(frame);
-    [
-        PEEK_CONTROLS_LEFT + row.lead + row.button / 2.0,
-        PEEK_HEIGHT / 2.0,
-    ]
-}
-
-pub const PEEK_CONTROLS_LEFT: f32 = 8.0;
-
-pub fn peek_controls_room(count: usize, frame: crate::window::caption_buttons::WindowFrame) -> f32 {
-    if count == 0 {
-        0.0
-    } else {
-        count as f32 * crate::window::caption_buttons::spot_metrics(frame).pitch + 4.0
-    }
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PeekReveal {
     pub slide: f32,
@@ -205,7 +217,7 @@ pub fn hold_peek(
     layout: &ChromeLayout,
     now: std::time::Instant,
 ) {
-    let inside = over_peek(pointer, peek_reach(layout), layout.width);
+    let inside = over_peek(pointer, peek_reach(layout), PeekEdge::of(layout));
     with_peek(window, |p| {
         if !p.out {
             return;
@@ -302,6 +314,7 @@ pub struct PeekSurface {
 
 pub fn cover_page(
     card_view: AnyElement,
+    strip_view: Option<AnyElement>,
     c: &Chrome,
     page: Rect,
     cover: f32,
@@ -313,13 +326,22 @@ pub fn cover_page(
     if drop <= 0.0 {
         return [Some(card_view), None];
     }
-    let band = Rect::new(card.x, cover, card.w, layout.toolbar + layout.frame.radius);
+    let radius = layout.page_corner_radius();
+    let covers_strip = cover > page.y;
+    let backdrop_top = if covers_strip { page.y } else { cover };
+    let backdrop_radius = if covers_strip { 0.0 } else { radius };
+    let band = Rect::new(
+        card.x,
+        backdrop_top,
+        card.w,
+        (cover + layout.toolbar + radius - backdrop_top).max(0.0),
+    );
     let backdrop = SidebarBackdrop::new(
         "strip-peek-backdrop",
         c.look,
         [layout.width, layout.height],
         band,
-        layout.frame.radius,
+        backdrop_radius,
     )
     .keep_active(surface.keep_active)
     .painted(surface.painted);
@@ -330,7 +352,8 @@ pub fn cover_page(
         .right_0()
         .h(px((cover + layout.toolbar).max(0.0)))
         .overflow_hidden()
-        .child(div().place_at(band).child(backdrop))
+        .child(div().place_at(band).occlude().child(backdrop))
+        .children(strip_view)
         .child(card_view)
         .child(
             div()
@@ -349,7 +372,7 @@ pub fn cover_page(
                     y: card.y - page.y,
                     ..card
                 })
-                .rounded(px(layout.frame.radius)),
+                .rounded(px(radius)),
             c,
             card,
             c.p.card,
@@ -374,6 +397,7 @@ pub fn strip_peek(
     cover: f32,
 ) -> AnyElement {
     let window_width = c.layout.width;
+    let edge = PeekEdge::of(c.layout);
     let reach = peek_reach(c.layout);
     let enter_window = c.window.id.clone();
     let auto_hide_tabs = c.state.settings.auto_hide_tabs;
@@ -406,13 +430,13 @@ pub fn strip_peek(
                         if phase != gpui::DispatchPhase::Capture {
                             return;
                         }
-                        let inside = over_peek(event.position, reach, window_width);
+                        let inside = over_peek(event.position, reach, edge);
                         let dragging = event.pressed_button.is_some() || cx.has_active_drag();
                         let (x, y) = crate::scale::logical_point(event.position);
-                        let edge = over_peek_edge(x, y, window_width);
+                        let on_edge = over_peek_edge(x, y, edge);
                         let shown = reveal.slide > 0.0;
                         let changed = with_peek(&pointer_window, |p| {
-                            p.disarmed &= edge;
+                            p.disarmed &= on_edge;
                             p.pointer_moved(inside, dragging, crate::sidebar::motion_clock::now())
                         }) || (inside
                             && shown
@@ -426,7 +450,7 @@ pub fn strip_peek(
                         if phase != gpui::DispatchPhase::Capture {
                             return;
                         }
-                        let inside = over_peek(event.position, reach, window_width);
+                        let inside = over_peek(event.position, reach, edge);
                         let changed = with_peek(&release_window, |p| {
                             p.pointer_moved(inside, false, crate::sidebar::motion_clock::now())
                         });
@@ -444,7 +468,7 @@ pub fn strip_peek(
                 .id("strip-peek-edge")
                 .debug_selector(|| "strip-peek-edge".into())
                 .absolute()
-                .left(px(TRAFFIC_LIGHTS_WIDTH))
+                .left(px(edge.left))
                 .right_0()
                 .top_0()
                 .h(px(PEEK_HOVER_HEIGHT))
@@ -455,7 +479,7 @@ pub fn strip_peek(
                     }
                     let (changed, opened) = reveal_peek(&enter_window);
                     if opened {
-                        w.hold_interactive_motion();
+                        crate::window::motion::begin_chrome_motion(w);
                         ardia_telemetry::counts::count("tab_strip_peeks");
                         if !auto_hide_tabs {
                             ardia_telemetry::counts::count("tab_peeks_with_auto_hide_off");
@@ -482,6 +506,105 @@ pub fn strip_peek(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_hover_band_starts_after_what_the_hidden_strip_draws_at_the_top_left() {
+        use crate::sidebar::strip_layout::TRAFFIC_LIGHTS_WIDTH;
+        use crate::window::caption_buttons::{draw_as, lay_out_as, set_style};
+        use crate::window::layout::{LayoutInput, chrome_layout};
+        use ardia_state::model::EffectiveLayout;
+        use ardia_state::settings::WindowButtons;
+        use gpui::{WindowButton as B, WindowButtonLayout};
+
+        struct Restore;
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                draw_as(None);
+                set_style(WindowButtons::Native);
+                lay_out_as(None);
+            }
+        }
+        let _restore = Restore;
+        let side = |buttons: &[B]| {
+            let mut slots = [None; gpui::MAX_BUTTONS_PER_SIDE];
+            for (slot, button) in slots.iter_mut().zip(buttons) {
+                *slot = Some(*button);
+            }
+            slots
+        };
+        type Sides = (&'static [B], &'static [B]);
+        let desktops: [Option<Sides>; 5] = [
+            None,
+            Some((&[], &[B::Minimize, B::Maximize, B::Close])),
+            Some((&[B::Close, B::Minimize, B::Maximize], &[])),
+            Some((&[B::Close], &[B::Minimize, B::Maximize])),
+            Some((&[], &[B::Close])),
+        ];
+        let mut checked = 0;
+        for platform in [Platform::Mac, Platform::Windows, Platform::Linux] {
+            draw_as(Some(platform));
+            for style in [
+                WindowButtons::Native,
+                WindowButtons::TrafficLights,
+                WindowButtons::Hidden,
+            ] {
+                set_style(style);
+                for desktop in desktops {
+                    lay_out_as(Some(desktop.map(|(left, right)| WindowButtonLayout {
+                        left: side(left),
+                        right: side(right),
+                    })));
+                    for full_screen in [false, true] {
+                        let layout = chrome_layout(LayoutInput {
+                            dock: 0.0,
+                            full_screen,
+                            ..LayoutInput::for_tests(EffectiveLayout::TopStrip)
+                        });
+                        let case =
+                            format!("{platform:?} {style:?} {desktop:?} full screen {full_screen}");
+                        assert!(layout.strip.is_none(), "{case}: the strip is hidden");
+                        let edge = PeekEdge::of(&layout);
+                        let reach = peek_reach(&layout);
+                        assert_eq!(edge.right, layout.width, "{case}");
+                        assert!(
+                            over_peek_edge(edge.left, 0.0, edge),
+                            "{case}: the band starts at {}",
+                            edge.left
+                        );
+                        assert!(
+                            over_peek_panel(edge.left, 1.0, reach, edge),
+                            "{case}: the open peek holds from the band's first point"
+                        );
+                        if platform == Platform::Mac {
+                            assert_eq!(edge.left, strip_lights_width(), "{case}");
+                            assert!(edge.left >= TRAFFIC_LIGHTS_WIDTH, "{case}");
+                            assert!(
+                                !over_peek_edge(edge.left - 0.1, 1.0, edge),
+                                "{case}: the native traffic lights stay out of the band"
+                            );
+                            checked += 1;
+                            continue;
+                        }
+                        assert!(
+                            layout.controls.is_none() && layout.lights.is_none(),
+                            "{case}: the hidden strip draws no window buttons at the top left"
+                        );
+                        if let Some([corner_x, _]) = layout.caption_corner {
+                            assert!(
+                                corner_x > layout.width / 2.0,
+                                "{case}: the caption corner sits at the top right"
+                            );
+                        }
+                        assert_eq!(edge.left, 0.0, "{case}: nothing to avoid at the top left");
+                        assert!(over_peek_edge(0.0, 1.0, edge), "{case}");
+                        assert!(over_peek_panel(0.0, 1.0, reach, edge), "{case}");
+                        checked += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(checked, 3 * 3 * 5 * 2);
+    }
 
     #[test]
     fn the_peek_slides_in_and_leaves_after_a_short_delay() {

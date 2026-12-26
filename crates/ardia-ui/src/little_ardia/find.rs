@@ -71,7 +71,10 @@ pub fn little_find_bar(
         .flex_col()
         .gap(px(ardia_theme::layout::panel::POPOVER_MARGIN))
         .child(bar)
-        .child(deferred(toasts.relative().left_0().top_0().flex_none()).with_priority(2))
+        .child(
+            deferred(toasts.relative().left_0().top_0().flex_none())
+                .with_priority(crate::window::overlay_layers::POPOVER_PRIORITY),
+        )
         .into_any_element()
 }
 
@@ -207,7 +210,12 @@ impl LittleArdiaWindowView {
                     input.set_style(style, cx);
                     input.set_text(query, true, cx);
                 });
-                crate::primitives::text_input::focus_input(&self.find.input, window, cx);
+                crate::window::keyboard_claim::focus_field(
+                    &self.find.input,
+                    &self.host,
+                    window,
+                    cx,
+                );
                 return;
             }
             FindMsg::Close => {

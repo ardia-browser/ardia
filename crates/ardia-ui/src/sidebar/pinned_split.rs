@@ -14,7 +14,7 @@ use crate::primitives::glass_states::GLASS_CONTROL_GROUP;
 use crate::primitives::tokens::shadow;
 use crate::scale::px;
 use crate::sidebar::pinned_grid::{
-    glass_ring, glass_selection, selected_tile_look, sized_glass_hue, top_app_look,
+    glass_hue, glass_ring, glass_selection, selected_tile_look, top_app_look,
 };
 use crate::sidebar::row_look;
 use crate::window::chrome::Chrome;
@@ -22,27 +22,7 @@ use crate::window::chrome::Chrome;
 pub const SPLIT_DIVIDER_WIDTH: f32 = 1.0;
 pub const SPLIT_DIVIDER_SHARE: f32 = 0.5;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SplitSeat {
-    pub first: bool,
-    pub last: bool,
-    pub open: bool,
-}
-
-pub fn seat_rounded<E: Styled>(element: E, seat: Option<SplitSeat>, radius: f32) -> E {
-    match seat {
-        None => element.rounded(px(radius)),
-        Some(seat) => {
-            let left = if seat.first { radius } else { 0.0 };
-            let right = if seat.last { radius } else { 0.0 };
-            element
-                .rounded_tl(px(left))
-                .rounded_bl(px(left))
-                .rounded_tr(px(right))
-                .rounded_br(px(right))
-        }
-    }
-}
+pub use crate::primitives::controls::SplitSeat;
 
 pub fn split_runs<T: PartialEq>(splits: &[Option<T>], columns: usize) -> Vec<Range<usize>> {
     let columns = columns.max(1);
@@ -194,7 +174,7 @@ pub fn split_frame(
                 Vec::new()
             };
             this.when(glass && setting != SelectedTopApp::Outline, |this| {
-                this.child(sized_glass_hue(theme, width, height, radius, p.dark))
+                this.child(glass_hue(theme, radius, p.dark))
             })
             .child(
                 backing()

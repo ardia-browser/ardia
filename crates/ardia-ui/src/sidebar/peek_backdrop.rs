@@ -1,8 +1,8 @@
 use ardia_theme::WindowTreatment;
 use gpui::{
-    App, BackdropAppearance, BackdropGradient, BackdropGradients, Bounds, BoxShadow, Div,
-    GrainLayer, IntoElement, Pixels, RenderOnce, Styled, VisualEffectLayers, VisualEffectMaterial,
-    Window, div, prelude::*,
+    App, BackdropAppearance, BackdropGradient, BackdropGradients, BorderStyle, Bounds, BoxShadow,
+    Div, GrainLayer, IntoElement, Pixels, RenderOnce, Styled, VisualEffectLayers,
+    VisualEffectMaterial, Window, div, prelude::*,
 };
 
 use crate::look::Look;
@@ -24,6 +24,7 @@ pub struct SidebarBackdrop {
     window: [f32; 2],
     panel: Rect,
     radius: f32,
+    continuous: bool,
     keep_active: bool,
     painted: Option<PanelFallback>,
 }
@@ -38,9 +39,15 @@ impl SidebarBackdrop {
             window,
             panel,
             radius,
+            continuous: true,
             keep_active: false,
             painted: None,
         }
+    }
+
+    fn circular_corners(mut self) -> Self {
+        self.continuous = false;
+        self
     }
 
     fn sidebar_tint(mut self, glass: bool) -> Self {
@@ -77,6 +84,19 @@ impl RenderOnce for SidebarBackdrop {
             backdrop.layers,
             fallback.under,
         )
+        .when(!self.continuous, |mut panel| {
+            panel.style().border_style = Some(BorderStyle::Solid);
+            panel
+        })
+        .when(window.composites_visual_effects(), |panel| {
+            let x = self.panel.x + self.panel.w / 2.0;
+            let colour = |y| fallback.color_at(self.window, [x, y]);
+            panel.bg(gpui::linear_gradient(
+                180.0,
+                gpui::linear_color_stop(colour(self.panel.y), 0.0),
+                gpui::linear_color_stop(colour(self.panel.bottom()), 1.0),
+            ))
+        })
         .children(self.painted.map(|painted| panel_element(painted, radius)))
     }
 }
@@ -95,7 +115,7 @@ fn raised_shadow(look: &Look, elevation: f32) -> Vec<BoxShadow> {
 }
 
 pub fn panel_rim(look: &Look, radius: f32) -> Div {
-    raised_rim(look, radius, 1.0)
+    raised_rim(look, radius, 1.0).continuous_corners()
 }
 
 fn raised_rim(look: &Look, radius: f32, elevation: f32) -> Div {
@@ -105,9 +125,16 @@ fn raised_rim(look: &Look, radius: f32, elevation: f32) -> Div {
         .absolute()
         .inset_0()
         .rounded(px(radius))
-        .continuous_corners()
         .border(px(PANEL_RIM))
         .border_color(colour)
+}
+
+pub(crate) fn hover_card_look(look: &Look) -> &Look {
+    if look.glass {
+        look.surface()
+    } else {
+        look.ink()
+    }
 }
 
 pub(crate) fn hover_card_surface(
@@ -120,12 +147,21 @@ pub(crate) fn hover_card_surface(
 ) -> gpui::Stateful<gpui::Div> {
     let radius = ardia_theme::tokens::radius::card();
     look.p
-        .sidebar_hover_panel(panel.w(px(frame.w)), radius, |shell| {
-            shell.shadow(panel_shadow(look)).child(
-                SidebarBackdrop::new("hover-card-backdrop", look, window, frame, radius)
-                    .painted(painted),
-            )
-        })
+        .sidebar_hover_panel(
+            panel
+                .w(px(frame.w))
+                .child(crate::content::web_slot::page_hole(radius)),
+            radius,
+            |shell| {
+                shell
+                    .shadow(panel_shadow(look))
+                    .shadow_outside_only()
+                    .child(
+                        SidebarBackdrop::new("hover-card-backdrop", look, window, frame, radius)
+                            .painted(painted),
+                    )
+            },
+        )
         .child(body)
         .when(!look.glass, |this| this.child(panel_rim(look, radius)))
 }
@@ -155,18 +191,23 @@ pub fn floating_card(
         painted,
         elevation,
     } = card;
-    let radius = radius * elevation.clamp(0.0, 1.0);
+    let elevation = elevation.clamp(0.0, 1.0);
+    let radius = radius * elevation;
     shell
         .place_at(rect)
         .rounded(px(radius))
         .occlude()
         .child(crate::content::web_slot::page_hole(radius))
         .shadow(raised_shadow(look, elevation))
+        .shadow_outside_only()
         .child(
-            SidebarBackdrop::new(backdrop_id, look, window, rect, radius)
-                .sidebar_tint(look.glass)
-                .keep_active(keep_active)
-                .painted(painted),
+            div().absolute().inset_0().opacity(elevation).child(
+                SidebarBackdrop::new(backdrop_id, look, window, rect, radius)
+                    .circular_corners()
+                    .sidebar_tint(look.glass)
+                    .keep_active(keep_active)
+                    .painted(painted),
+            ),
         )
         .child(body)
         .child(raised_rim(look, radius, elevation))
@@ -231,15 +272,7 @@ pub fn peek_backdrop(
         appearance: spec.appearance,
         layers: VisualEffectLayers {
             tint: Some(spec.base_tint),
-            gradients: BackdropGradients {
-                base: gradients
-                    .base
-                    .map(|gradient| reframe(&gradient, window, panel)),
-                overlay: gradients
-                    .overlay
-                    .map(|gradient| reframe(&gradient, window, panel)),
-                opacity: gradients.opacity,
-            },
+            gradients: reframe_gradients(gradients, window, panel),
             grain: (spec.grain_intensity > 0.0).then_some(GrainLayer {
                 texture: spec.grain_texture,
                 intensity: spec.grain_intensity,
@@ -265,7 +298,20 @@ fn gradient_points(angle: f32, [width, height]: [f32; 2]) -> ([f32; 2], [f32; 2]
     )
 }
 
-pub fn reframe(
+pub(crate) fn reframe_gradients(
+    gradients: BackdropGradients,
+    frame: [f32; 2],
+    area: Rect,
+) -> BackdropGradients {
+    let project = |gradient| reframe(&gradient, frame, area);
+    BackdropGradients {
+        base: gradients.base.map(project),
+        overlay: gradients.overlay.map(project),
+        opacity: gradients.opacity,
+    }
+}
+
+fn reframe(
     gradient: &BackdropGradient,
     [width, height]: [f32; 2],
     panel: Rect,

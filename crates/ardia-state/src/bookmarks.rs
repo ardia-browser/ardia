@@ -6,65 +6,12 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 mod batch;
+mod removal;
 
-pub const BAR_ROOT: &str = "bar";
-pub const OTHER_ROOT: &str = "other";
-pub const MAX_BOOKMARK_DEPTH: usize = 64;
-pub const UNTITLED_FOLDER: &str = "Untitled Folder";
+pub use ardia_browsing_core::bookmarks::{
+    BAR_ROOT, MAX_BOOKMARK_DEPTH, OTHER_ROOT, UNTITLED_FOLDER, bookmark_uuid_for, is_bookmark_uuid,
+};
 pub const LEGACY_BOOKMARK_SEED: &str = "netnyahoo-bookmark:";
-
-pub fn is_bookmark_uuid(id: &str) -> bool {
-    let bytes = id.as_bytes();
-    if bytes.len() != 36 {
-        return false;
-    }
-    if bytes[8] != b'-' || bytes[13] != b'-' || bytes[18] != b'-' || bytes[23] != b'-' {
-        return false;
-    }
-    bytes.iter().enumerate().all(|(i, b)| {
-        matches!(i, 8 | 13 | 18 | 23) || b.is_ascii_digit() || (b'a'..=b'f').contains(b)
-    })
-}
-
-fn uuid_from(words: [u32; 4]) -> String {
-    let hex: String = words.iter().map(|w| format!("{w:08x}")).collect();
-    let nibble = u8::from_str_radix(&hex[16..17], 16).unwrap_or(0);
-    let v = format!("{:x}", (nibble & 0x3) | 0x8);
-    format!(
-        "{}-{}-4{}-{}{}-{}",
-        &hex[0..8],
-        &hex[8..12],
-        &hex[13..16],
-        v,
-        &hex[17..20],
-        &hex[20..32]
-    )
-}
-
-pub fn bookmark_uuid_for(id: &str) -> String {
-    if is_bookmark_uuid(id) {
-        return id.to_owned();
-    }
-    let text = format!("{LEGACY_BOOKMARK_SEED}{id}");
-    let (mut h1, mut h2, mut h3, mut h4): (u32, u32, u32, u32) =
-        (1779033703, 3144134277, 1013904242, 2773480762);
-    for k in text.encode_utf16() {
-        let k = u32::from(k);
-        h1 = h2 ^ (h1 ^ k).wrapping_mul(597399067);
-        h2 = h3 ^ (h2 ^ k).wrapping_mul(2869860233);
-        h3 = h4 ^ (h3 ^ k).wrapping_mul(951274213);
-        h4 = h1 ^ (h4 ^ k).wrapping_mul(2716044179);
-    }
-    h1 = (h3 ^ (h1 >> 18)).wrapping_mul(597399067);
-    h2 = (h4 ^ (h2 >> 22)).wrapping_mul(2869860233);
-    h3 = (h1 ^ (h3 >> 17)).wrapping_mul(951274213);
-    h4 = (h2 ^ (h4 >> 19)).wrapping_mul(2716044179);
-    h1 ^= h2 ^ h3 ^ h4;
-    h2 ^= h1;
-    h3 ^= h1;
-    h4 ^= h1;
-    uuid_from([h1, h2, h3, h4])
-}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -583,17 +530,17 @@ impl BookmarkTree {
         Ok(removed)
     }
 
+    fn ancestor_ids(&self, id: &str) -> impl Iterator<Item = &BookmarkId> {
+        let mut seen = std::collections::HashSet::new();
+        std::iter::successors(self.get(id).and_then(BookmarkNode::parent), |parent| {
+            self.nodes.get(*parent).and_then(BookmarkNode::parent)
+        })
+        .take(self.nodes.len())
+        .take_while(move |parent| seen.insert(*parent))
+    }
+
     pub fn ancestors(&self, id: &str) -> Vec<BookmarkId> {
-        let mut out = Vec::new();
-        let mut at = self.nodes.get(id).and_then(|n| n.parent().cloned());
-        while let Some(parent) = at {
-            if out.contains(&parent) || out.len() > MAX_BOOKMARK_DEPTH {
-                break;
-            }
-            at = self.nodes.get(&parent).and_then(|n| n.parent().cloned());
-            out.push(parent);
-        }
-        out
+        self.ancestor_ids(id).cloned().collect()
     }
 
     pub fn move_node(
@@ -614,7 +561,7 @@ impl BookmarkTree {
         if !matches!(self.nodes.get(parent), Some(BookmarkNode::Folder { .. })) {
             return Err(BookmarkError::NotAFolder);
         }
-        if self.ancestors(parent.as_str()).iter().any(|a| a == id) {
+        if self.ancestor_ids(parent.as_str()).any(|a| a == id) {
             return Err(BookmarkError::Cycle);
         }
         self.detach(id);
@@ -742,7 +689,7 @@ impl BookmarkTree {
     }
 
     pub fn depth_of(&self, id: &str) -> usize {
-        self.ancestors(id).len()
+        self.ancestor_ids(id).count()
     }
 
     pub fn height_of(&self, id: &str) -> usize {
@@ -771,55 +718,6 @@ impl BookmarkTree {
             *url = new_url.to_owned();
         }
         Ok(())
-    }
-
-    fn removable_tops(&self, ids: &[BookmarkId]) -> Vec<BookmarkId> {
-        let removable: std::collections::HashSet<&BookmarkId> = ids
-            .iter()
-            .filter(|id| self.nodes.get(*id).and_then(BookmarkNode::parent).is_some())
-            .collect();
-        let mut tops: Vec<BookmarkId> = Vec::new();
-        for id in ids {
-            if removable.contains(id)
-                && !tops.contains(id)
-                && !self
-                    .ancestors(id.as_str())
-                    .iter()
-                    .any(|a| removable.contains(a))
-            {
-                tops.push(id.clone());
-            }
-        }
-        tops
-    }
-
-    pub fn removal_of(&self, ids: &[BookmarkId]) -> RemovedBookmarks {
-        let mut removed = RemovedBookmarks::default();
-        for id in self.removable_tops(ids) {
-            let Some(parent) = self.nodes.get(&id).and_then(BookmarkNode::parent).cloned() else {
-                continue;
-            };
-            let index = self
-                .children(parent.as_str())
-                .iter()
-                .position(|c| c == &id)
-                .unwrap_or(0);
-            removed.places.push(BookmarkPlace {
-                id: id.clone(),
-                parent,
-                index,
-            });
-            let mut stack = vec![id];
-            while let Some(at) = stack.pop() {
-                if let Some(node) = self.nodes.get(&at) {
-                    if let BookmarkNode::Folder { children, .. } = node {
-                        stack.extend(children.iter().cloned());
-                    }
-                    removed.nodes.push(node.clone());
-                }
-            }
-        }
-        removed
     }
 
     pub fn remove_many(&mut self, ids: &[BookmarkId]) -> usize {
@@ -938,6 +836,30 @@ mod tests {
         assert_eq!(t.remove("b"), Ok(2));
         assert_eq!(t.remove("bar@default"), Err(BookmarkError::Root));
         assert_eq!(t.remove("zzz"), Err(BookmarkError::Missing));
+    }
+
+    #[test]
+    fn moves_respect_ancestors_beyond_the_depth_limit() {
+        let mut tree = BookmarkTree::new("", 0);
+        let ids = IdGen::with_launch("deep");
+        let bar = tree.bar();
+        let top = tree.add_folder(&ids, &bar, None, "Top", 0).unwrap();
+        let mut deepest = top.clone();
+        for _ in 0..MAX_BOOKMARK_DEPTH + 2 {
+            deepest = tree.add_folder(&ids, &deepest, None, "Child", 0).unwrap();
+        }
+        let before = tree.clone();
+        assert_eq!(
+            tree.move_node(top.as_str(), &deepest, None),
+            Err(BookmarkError::Cycle)
+        );
+        assert_eq!(
+            tree.move_many(std::slice::from_ref(&top), &deepest, None),
+            Ok(0)
+        );
+        assert_eq!(tree, before);
+        assert_eq!(tree.ancestors(deepest.as_str()).last(), Some(&bar));
+        assert_eq!(tree.move_many(&[top, deepest], &tree.other(), None), Ok(1));
     }
 
     #[test]

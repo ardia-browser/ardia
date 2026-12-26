@@ -222,10 +222,10 @@ pub const DARK: ColorRoles = ColorRoles {
     field_border: DARK_BASE.border,
     switch_off: DARK_BASE.hover,
     knob_border: black(0.12),
-    form_accent: hex(0x0A84FF),
+    form_accent: shared::FORM_ACCENT_DARK,
     form_accent_pressed: hex(0x0060D0),
     on_accent: DARK_BASE.text,
-    destructive: hex(0xFF453A),
+    destructive: shared::DESTRUCTIVE_DARK,
     warning: hex(0xFF9F0A),
     success: hex(0x30D158),
     done: hex(0xA371F7),
@@ -314,10 +314,10 @@ pub const LIGHT: ColorRoles = ColorRoles {
     field_border: LIGHT_BASE.border,
     switch_off: black(0.1),
     knob_border: black(0.12),
-    form_accent: hex(0x007AFF),
+    form_accent: shared::FORM_ACCENT_LIGHT,
     form_accent_pressed: hex(0x0060D0),
     on_accent: RgbaColor::WHITE,
-    destructive: hex(0xFF3B30),
+    destructive: shared::DESTRUCTIVE_LIGHT,
     warning: hex(0xFF9500),
     success: hex(0x34C759),
     done: hex(0x8250DF),
@@ -351,114 +351,42 @@ pub const HIGH_CONTRAST_INK: HighContrastInk = HighContrastInk {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DiaTokens {
-    pub tab_background_hovered: RgbaColor,
-    pub tab_background_pressed: RgbaColor,
-    pub tab_background_selected_primary: RgbaColor,
-    pub tab_background_selected_secondary: RgbaColor,
-    pub tab_background_unselected: RgbaColor,
-    pub tab_outline: RgbaColor,
     pub tab_selected_shadow: RgbaColor,
-    pub tab_title_selected: RgbaColor,
-    pub tab_title_unselected: RgbaColor,
-    pub dock_item_resting_background: RgbaColor,
-    pub dock_item_resting_stroke: RgbaColor,
-    pub dock_item_default_selection_stroke: RgbaColor,
-    pub window_content_base_tint: RgbaColor,
     pub window_content_rebrand_tint: RgbaColor,
     pub window_background_base_tint: RgbaColor,
     pub menu_item_background_hovered: RgbaColor,
-    pub menu_hairline_border: RgbaColor,
-    pub command_bar_hover_go: RgbaColor,
     pub command_bar_placeholder: RgbaColor,
     pub command_bar_primary_text: RgbaColor,
-    pub command_bar_secondary_text: RgbaColor,
-    pub command_bar_cursor_search: RgbaColor,
-    pub command_bar_border: RgbaColor,
-    pub command_bar_panel_background: RgbaColor,
-    pub command_bar_transparent_background: RgbaColor,
     pub downloads_button_tint: RgbaColor,
-    pub primary_600: RgbaColor,
-    pub primary_1100: RgbaColor,
     pub primary_1200: RgbaColor,
     pub tab_group_neutral_background: RgbaColor,
-    pub tab_group_neutral_background_hovered: RgbaColor,
     pub tab_group_sidebar_stroke: RgbaColor,
-    pub secondary_label: RgbaColor,
-    pub tertiary_label: RgbaColor,
 }
 
 pub const DIA_DARK: DiaTokens = DiaTokens {
-    tab_background_hovered: white(0.16),
-    tab_background_pressed: white(0.31),
-    tab_background_selected_primary: RgbaColor::BLACK,
-    tab_background_selected_secondary: white(0.25),
-    tab_background_unselected: white(0.06),
-    tab_outline: white(0.2),
     tab_selected_shadow: white(0.15),
-    tab_title_selected: RgbaColor::WHITE,
-    tab_title_unselected: white(0.78),
-    dock_item_resting_background: white(0.1),
-    dock_item_resting_stroke: white(0.14),
-    dock_item_default_selection_stroke: white(0.45),
-    window_content_base_tint: rgba(18, 18, 18, 0.6),
     window_content_rebrand_tint: rgba(18, 18, 18, 0.5),
     window_background_base_tint: black(0.4),
     menu_item_background_hovered: white(0.07),
-    menu_hairline_border: white(0.3),
-    command_bar_hover_go: rgba(120, 125, 134, 0.32),
     command_bar_placeholder: white(0.53),
     command_bar_primary_text: RgbaColor::WHITE,
-    command_bar_secondary_text: rgba(239, 244, 255, 0.6),
-    command_bar_cursor_search: hex(0x4A77D4),
-    command_bar_border: rgba(120, 125, 134, 0.32),
-    command_bar_panel_background: hex(0x2D2D2D),
-    command_bar_transparent_background: rgba(24, 24, 24, 0.8),
     downloads_button_tint: rgba(247, 245, 255, 0.78),
-    primary_600: white(0.6),
-    primary_1100: white(0.12),
     primary_1200: white(0.09),
     tab_group_neutral_background: white(0.1),
-    tab_group_neutral_background_hovered: white(0.12),
     tab_group_sidebar_stroke: white(0.1),
-    secondary_label: white(0.55),
-    tertiary_label: white(0.25),
 };
 
 pub const DIA_LIGHT: DiaTokens = DiaTokens {
-    tab_background_hovered: white(0.55),
-    tab_background_pressed: white(0.7),
-    tab_background_selected_primary: RgbaColor::WHITE,
-    tab_background_selected_secondary: white(0.7),
-    tab_background_unselected: black(0.06),
-    tab_outline: white(0.98),
     tab_selected_shadow: black(0.12),
-    tab_title_selected: RgbaColor::BLACK,
-    tab_title_unselected: black(0.68),
-    dock_item_resting_background: black(0.05),
-    dock_item_resting_stroke: black(0.18),
-    dock_item_default_selection_stroke: black(0.48),
-    window_content_base_tint: white(0.8),
     window_content_rebrand_tint: white(0.7),
     window_background_base_tint: white(0.8),
     menu_item_background_hovered: black(0.07),
-    menu_hairline_border: black(0.25),
-    command_bar_hover_go: rgba(15, 24, 44, 0.08),
     command_bar_placeholder: black(0.4),
     command_bar_primary_text: hex(0x0F182C),
-    command_bar_secondary_text: rgba(15, 24, 44, 0.6),
-    command_bar_cursor_search: hex(0x6395FC),
-    command_bar_border: black(0.07),
-    command_bar_panel_background: RgbaColor::new(0.996, 1.0, 1.0, 1.0),
-    command_bar_transparent_background: white(0.85),
     downloads_button_tint: black(0.78),
-    primary_600: black(0.6),
-    primary_1100: black(0.12),
     primary_1200: black(0.09),
     tab_group_neutral_background: black(0.05),
-    tab_group_neutral_background_hovered: white(0.4),
     tab_group_sidebar_stroke: black(0.1),
-    secondary_label: black(0.5),
-    tertiary_label: black(0.26),
 };
 
 pub const fn dia(dark: bool) -> &'static DiaTokens {
@@ -849,6 +777,7 @@ mod glyphs;
 mod groups;
 pub mod media;
 pub mod radius;
+mod shared;
 pub mod space;
 mod type_scale;
 pub use type_scale::{DISPLAY_POINTS, HERO_POINTS, display_points, hero_points};
@@ -991,7 +920,13 @@ pub mod sheet_width {
     pub const XL: f32 = 560.0;
 }
 
+pub const fn caption_glyph() -> RgbaColor {
+    RgbaColor::BLACK.with_alpha(opacity::CAPTION_GLYPH)
+}
+
 pub mod popover_width {
+    pub const COMPACT: f32 = 180.;
+    pub const COMPACT_TRIGGER: f32 = 130.;
     pub const S: f32 = 300.0;
     pub const M: f32 = 340.0;
     pub const L: f32 = 360.0;
@@ -1006,6 +941,14 @@ pub mod toast_layout {
     pub const STACK_GAP: f32 = super::space::S;
     pub const MAX_WIDTH: f32 = 420.0;
     pub const TWO_ACTION_MAX_WIDTH: f32 = 600.0;
+}
+
+pub const fn centered_inset(outer: f32, inner: f32) -> f32 {
+    if outer > inner {
+        (outer - inner) / 2.0
+    } else {
+        0.0
+    }
 }
 
 pub const fn concentric(outer: f32, inset: f32) -> f32 {

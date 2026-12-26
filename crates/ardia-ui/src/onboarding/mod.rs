@@ -15,6 +15,7 @@ pub mod setup_code;
 mod setup_screen;
 mod slots;
 pub mod source;
+mod system_probe;
 pub mod tour;
 mod window_layout;
 
@@ -46,7 +47,6 @@ use crate::scale::px;
 use crate::store_link::StoreLink;
 use crate::window::backdrop::BackdropDriver;
 
-use crate::swipe_pager::Phase;
 use flow::{Context as FlowContext, Effect, Flow, QuestionId, Source};
 use parts::{
     BAR_HEIGHT, COLUMN, COLUMN_PAD, Click, Ink, PEEK_OPACITY, PREVIEW_BELOW, SECTION_GAP, TITLE_BAR,
@@ -108,7 +108,7 @@ pub struct OnboardingWindowView {
     layout_window: Option<WindowId>,
     pub(crate) pin_error: Option<&'static str>,
     pub(crate) pinned_keys: HashMap<(ProfileId, &'static str), pins::TrackedPinEntry>,
-    pub(crate) system: OnboardingSystem,
+    pub(crate) probed_system: Option<OnboardingSystem>,
     pub(crate) tiles: Vec<source::SourceTile>,
     pub(crate) source_motion: source::SourceMotion,
     pub(crate) selected_preview: Option<mock::PreviewId>,
@@ -140,6 +140,7 @@ pub struct OnboardingWindowView {
     arriving: Option<i32>,
     placed_section: Option<usize>,
     focus: FocusHandle,
+    pins_focus: FocusHandle,
     backdrop: BackdropDriver,
     _focus_lost: gpui::Subscription,
     _appearance: gpui::Subscription,
@@ -183,6 +184,7 @@ impl OnboardingWindowView {
             host.host_signal(),
             crate::host_data::HostTopics::PLUGINS
                 | crate::host_data::HostTopics::FILE_ICONS
+                | crate::host_data::HostTopics::APP_ICONS
                 | crate::host_data::HostTopics::IMPORT,
             window,
             cx,
@@ -202,7 +204,6 @@ impl OnboardingWindowView {
             cx.set_global(crate::import::FirstSetupOpen(false));
         })
         .detach();
-        let system = host.onboarding_system();
         let official_plugins = host.official_plugins();
         let mut view = OnboardingWindowView {
             host,
@@ -213,7 +214,7 @@ impl OnboardingWindowView {
             layout_window: None,
             pin_error: None,
             pinned_keys: HashMap::new(),
-            system,
+            probed_system: None,
             tiles: Vec::new(),
             source_motion: source::SourceMotion::default(),
             selected_preview: None,
@@ -250,6 +251,7 @@ impl OnboardingWindowView {
             arriving: None,
             placed_section: None,
             focus: cx.focus_handle(),
+            pins_focus: cx.focus_handle(),
             backdrop: BackdropDriver::default(),
             _focus_lost: cx.on_focus_lost(window, |_, window, cx| {
                 if let Some(target) = window.focus_lost_restore_target(cx) {
@@ -272,6 +274,7 @@ impl OnboardingWindowView {
             _plugins: plugins_link,
         };
         view.sync_app_appearance(cx);
+        view.probe_system(cx);
         view.refresh_tiles();
         if view.flow.step != Step::Intro {
             let flow_cx = view.context();
@@ -515,14 +518,11 @@ impl OnboardingWindowView {
     }
 
     pub(crate) fn theme_editor_card(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let profile = self.state.profile(self.profile().as_str())?.clone();
+        let subject = self.profile();
+        let profile = self.state.profile(subject.as_str())?;
         let original =
             crate::theme_editor::preset_starting_theme(profile.color.preset().spec().swatch);
-        let editing = profile
-            .theme
-            .as_deref()
-            .cloned()
-            .unwrap_or_else(|| original.clone());
+        let editing = profile.theme.as_deref().unwrap_or(&original).clone();
         let started = *self
             .editor_shown
             .get_or_insert_with(crate::sidebar::motion_clock::now);
@@ -571,52 +571,61 @@ impl OnboardingWindowView {
             }) as crate::theme_editor::Action
         });
         let weak = cx.weak_entity();
-        let host = self.host.clone();
-        let current = editing.clone();
-        let on_texture_menu: crate::theme_editor::Action = Rc::new(move |window, cx| {
-            let Some(reply) = host.show_menu(crate::theme_editor::texture_menu_items(
-                current.look.texture,
-            )) else {
-                return;
-            };
-            let weak = weak.clone();
-            let current = current.clone();
-            window
-                .spawn(cx, async move |cx| {
-                    if let Ok(Some(id)) = reply.await
-                        && let Some(texture) = ardia_theme::ThemeTexture::from_key(&id)
-                    {
-                        let next = crate::theme_editor::with_texture(&current, texture);
-                        let _ = weak.update(cx, |this, cx| this.preview_theme(Some(next), cx));
+        let on_texture: crate::theme_editor::TexturePick = Rc::new(move |texture, _, cx| {
+            let _ = weak.update(cx, |this, cx| {
+                this.refresh_state();
+                if this.profile() != subject {
+                    return;
+                }
+                let Some(live) = this.state.profile(subject.as_str()) else {
+                    return;
+                };
+                let preset;
+                let current = match live.theme.as_deref() {
+                    Some(theme) => theme,
+                    None => {
+                        preset = crate::theme_editor::preset_starting_theme(
+                            live.color.preset().spec().swatch,
+                        );
+                        &preset
                     }
-                })
-                .detach();
+                };
+                let next = crate::theme_editor::with_texture(current, texture);
+                this.preview_theme(Some(next), cx);
+            });
         });
         if t < 1.0 {
             self.wants_frame = true;
         }
         let ink = self.ink();
         let editor = crate::theme_editor::ThemeEditor {
+            host: self.host.clone(),
+            shown: {
+                let dark = self.look.app_dark(&self.state);
+                Rc::new(move |theme| {
+                    theme.shown(dark, ardia_theme::profile_theme::LookSource::Utility)
+                })
+            },
             id: "onboarding-theme".into(),
             subject: SharedString::from(self.profile().as_str().to_owned()),
+            editing_dark: None,
             theme: editing,
             start: Some(original),
             selected: self.theme_stop,
-            stacked: true,
+            presets: Self::theme_presets(profile.color.preset(), cx),
             p: self.look.p,
             on_change,
             on_select,
             on_reset,
-            on_texture_menu,
+            on_texture,
             native_form: false,
         }
         .render();
         Some(
-            parts::card_face(
+            parts::editor_face(
                 parts::panel(&ink)
                     .id("onboarding-theme-card")
                     .p(px(ardia_theme::tokens::space::XL)),
-                parts::CardState::Editor,
                 &ink,
             )
             .opacity(t)
@@ -901,12 +910,16 @@ impl OnboardingWindowView {
         let set_default = extras.set_default.unwrap_or(true);
         let trial = !self.flow.redo && extras.trial.unwrap_or(false);
         let dock = extras.dock.unwrap_or(true);
-        let wants_default = !self.system.is_default && (set_default || trial);
+        let system = self.system();
+        let wants_default = !system.is_default && (set_default || trial);
         self.host.apply_onboarding_system(OnboardingSystemChoice {
             set_default: wants_default,
             trial: wants_default && !set_default,
             login: extras.login,
-            dock: dock && self.system.dock_available && !self.system.in_dock,
+            dock: dock
+                && self
+                    .probed_system
+                    .is_none_or(|probed| probed.dock_available && !probed.in_dock),
         });
         if !wants_default {
             Vec::new()
@@ -991,21 +1004,7 @@ impl OnboardingWindowView {
             cx.notify();
             return;
         }
-        let phase = match event.gesture_phase {
-            gpui::ScrollPhase::MayBegin => Some(Phase::Prepare),
-            gpui::ScrollPhase::Began => Some(Phase::Started),
-            gpui::ScrollPhase::Changed | gpui::ScrollPhase::Stationary => Some(Phase::Moved),
-            gpui::ScrollPhase::Ended => Some(Phase::Ended),
-            gpui::ScrollPhase::Cancelled => Some(Phase::Cancelled),
-            gpui::ScrollPhase::None => match (event.delta, event.touch_phase) {
-                (gpui::ScrollDelta::Pixels(_), gpui::TouchPhase::Started) => Some(Phase::Started),
-                (gpui::ScrollDelta::Pixels(_), gpui::TouchPhase::Ended) => Some(Phase::Ended),
-                (gpui::ScrollDelta::Pixels(_), gpui::TouchPhase::Moved) if self.pager.engaged() => {
-                    Some(Phase::Moved)
-                }
-                _ => None,
-            },
-        };
+        let phase = crate::swipe_pager::gesture_phase(event, || self.pager.engaged());
         let turn = match phase {
             Some(phase) => self
                 .pager
@@ -1051,13 +1050,21 @@ impl OnboardingWindowView {
         if keystroke.modifiers.platform || keystroke.modifiers.control || keystroke.modifiers.alt {
             return;
         }
-        let native_desktop = crate::platform::capabilities(cx).native_onboarding_desktop();
         match keystroke.key.as_str() {
-            "tab" if self.current() == Some(QuestionId::Default) && native_desktop => {
+            "tab" => {
+                let scope = match self.current() {
+                    Some(QuestionId::Pins) => &self.pins_focus,
+                    Some(QuestionId::Default)
+                        if crate::platform::capabilities(cx).native_onboarding_desktop() =>
+                    {
+                        &self.focus
+                    }
+                    _ => return,
+                };
                 if keystroke.modifiers.shift {
-                    window.focus_prev_in(&self.focus, cx);
+                    window.focus_prev_in(scope, cx);
                 } else {
-                    window.focus_next_in(&self.focus, cx);
+                    window.focus_next_in(scope, cx);
                 }
             }
             "escape" => self.dismiss_preview(window, cx),
@@ -1352,7 +1359,7 @@ impl OnboardingWindowView {
                     cx: &mut Context<Self>|
          -> Option<AnyElement> {
             let (_, _, id) = *sections.get(index)?;
-            let body = this.section(id, flow_cx, cx);
+            let body = this.section(id, flow_cx, None, cx);
             let reachable =
                 index < active || (index == active + 1 && this.can_key_forward_in(flow_cx));
             let go = this.listen(cx, move |this, window, cx| {
@@ -1389,7 +1396,7 @@ impl OnboardingWindowView {
         let current = sections
             .get(active)
             .copied()
-            .map(|(_, _, id)| self.section(id, flow_cx, cx));
+            .map(|(_, _, id)| self.section(id, flow_cx, Some(window), cx));
         let active_opacity = 1.0 - lift;
         div()
             .id("onboarding-sections")
@@ -1451,7 +1458,14 @@ impl OnboardingWindowView {
             .place_lights(traffic_light_origin(lights::SETTINGS_CENTER), window);
         self.backdrop.fit(&self.look, window);
         let now = crate::sidebar::motion_clock::now();
-        if self.backdrop.apply(window, now) {
+        let profile = self.profile();
+        if crate::theme_editor::LiveTheme::apply(
+            &mut self.backdrop,
+            profile.as_str(),
+            window,
+            cx,
+            now,
+        ) {
             window.request_animation_frame();
         }
         let ink = self.ink();

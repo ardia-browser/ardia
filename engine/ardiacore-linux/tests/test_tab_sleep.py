@@ -51,7 +51,9 @@ namespace performance_manager {
 class PageNode {
  public:
   Graph* graph = nullptr;
+  bool uses_web_rtc = false;
   Graph* GetGraph() const { return graph; }
+  bool UsesWebRTC() const { return uses_web_rtc; }
 };
 }
 ''',
@@ -76,7 +78,7 @@ class PerformanceManager {
     'chrome/browser/performance_manager/policies/cannot_discard_reason.h': r'''
 #pragma once
 namespace performance_manager::policies {
-enum class CannotDiscardReason { kNotATab = 0, kAlreadyDiscarded = 1, kDiscardAttempted = 2, kVisible = 3, kActiveTab = 9, kNotificationsEnabled = 13, kPinnedTab = 23, kBackgroundActivity = 25, kFormInteractions = 26 };
+enum class CannotDiscardReason { kNotATab = 0, kAlreadyDiscarded = 1, kDiscardAttempted = 2, kVisible = 3, kActiveTab = 9, kOptedOut = 12, kNotificationsEnabled = 13, kPinnedTab = 23, kBackgroundActivity = 25, kFormInteractions = 26, kUserEdits = 27 };
 }
 ''',
     'chrome/browser/performance_manager/policies/discard_eligibility_policy.h': r'''
@@ -147,6 +149,42 @@ class TabSleepTests(unittest.TestCase):
                 ROOT / 'tests/fixtures/tab_sleep_scenarios.cc',
             ], extra_includes=[include, ROOT.parent / 'ardiacore-desktop/src'])
         self.assertIn('tab sleep scenarios passed', output)
+
+    def test_every_desktop_sleep_keeps_a_live_webrtc_peer_by_its_open_connection_only(self):
+        mac = (ROOT.parent / 'ardiacore/src/ardia/core/ac_discard_veto.mm').read_text()
+        vetoes = mac[mac.index('std::vector<DiscardVeto> DiscardVetoesFor('):]
+        vetoes = vetoes[:vetoes.index('\n}\n')]
+        self.assertIn('UsesLiveWebRTC(contents)', vetoes)
+        self.assertIn('DiscardVeto::kLiveWebRTC', vetoes)
+        self.assertIn('page->UsesWebRTC()', mac)
+        mac_codes = (ROOT.parent / 'ardiacore/src/ardia/core/ac_discard_veto.h').read_text()
+        self.assertIn('kLiveWebRTC = 104,', mac_codes)
+        core = (ROOT.parent / 'ardiacore-desktop/src/ardia/desktop/ac_desktop_sleep_core.cc').read_text()
+        self.assertIn('page->UsesWebRTC()', core)
+        self.assertIn('WithLiveWebRTC(kept_awake, target->page.get())', core)
+        windows = (ROOT.parent.parent / 'scripts/windows/engine/src/ardia/win/kept_pages.h').read_text()
+        self.assertIn('kLiveConnection = ardia::desktop::kDesktopKeptByLiveWebRTC;', windows)
+        for source in (mac, core):
+            self.assertNotIn('Sticky', source)
+            self.assertNotIn('ArdiaFrameHasLiveConnection', source)
+
+    def test_the_mac_keeps_a_page_for_a_beforeunload_handler_only_once_the_page_had_a_user_activation(self):
+        mac_source = ROOT.parent / 'ardiacore/src'
+        veto = mac_source / 'ardia/core/ac_discard_veto'
+        windows = (ROOT.parent.parent / 'scripts/windows/engine/src/ardia/win/kept_pages.cc').read_text()
+        for call in ('page->GetMainFrameNodes()', 'frame->GetChildFrameNodes()', 'frame->HadUserActivation()'):
+            self.assertIn(call, windows)
+        chromium_headers = {line.split('"')[1] for suffix in ('.h', '.mm') for line in veto.with_suffix(suffix).read_text().splitlines()
+                            if line.startswith('#include "') and not (mac_source / line.split('"')[1]).exists()}
+        with tempfile.TemporaryDirectory(prefix='ardia-mac-discard-veto-') as directory:
+            include = pathlib.Path(directory) / 'include'
+            for name in chromium_headers:
+                (include / name).parent.mkdir(parents=True, exist_ok=True)
+                (include / name).write_text('#pragma once\n')
+            output = compile_and_run(self, 'mac-discard-veto', [
+                ROOT / 'tests/fixtures/mac_discard_veto_scenarios.cc',
+            ], extra_includes=[include, mac_source])
+        self.assertIn('mac discard veto scenarios passed', output)
 
     def test_the_mac_checks_and_sleeps_an_unused_tab_in_one_call(self):
         mac = (ROOT.parent / 'ardiacore/src/ardia/core/ardiacore_tab.mm').read_text()

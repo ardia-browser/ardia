@@ -44,10 +44,22 @@ impl DownloadsQuestion {
             keep: "Cancel".to_owned(),
         }
     }
+
+    pub fn prompt(
+        &self,
+        window: &mut gpui::Window,
+        cx: &mut App,
+    ) -> futures::channel::oneshot::Receiver<usize> {
+        ardia_ui::host::confirmation_prompt(false, &self.detail, &self.leave, &self.keep).show(
+            window,
+            cx,
+            &self.title,
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct DownloadsChoice {
+pub(crate) struct DownloadsChoice {
     pub(super) leave: bool,
     pub(super) chosen: bool,
 }
@@ -82,9 +94,7 @@ impl Shell {
             .or_else(|| cx.active_window());
         let prompt = shown.and_then(|handle| {
             handle
-                .update(cx, |_, window, cx| {
-                    Self::show_downloads(&question, window, cx)
-                })
+                .update(cx, |_, window, cx| question.prompt(window, cx))
                 .ok()
         });
         let carried = crate::counted::carried();

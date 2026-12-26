@@ -1,7 +1,10 @@
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
+
+use crate::platform::plugin_secrets as keychain;
 
 pub const PLUGIN_KEYCHAIN_SERVICE: &str = "Ardia Connected Accounts";
 pub const EARLIER_PLUGIN_KEYCHAIN_SERVICE: &str = "Ardia Plugins";
@@ -27,6 +30,7 @@ pub fn read_moving_earlier(
 pub const ISOLATED_FILE: &str = "Plugin Secrets.json";
 pub const MAX_KEYS: usize = 64;
 pub const MAX_VALUE_BYTES: usize = 16 * 1024;
+const MAX_ISOLATED_BYTES: u64 = 16 << 20;
 
 pub fn is_secret_key(key: &str) -> bool {
     !key.is_empty()
@@ -40,13 +44,78 @@ pub fn secret_account(plugin: &str, key: &str) -> String {
     format!("ardia.plugin.{plugin}.{key}")
 }
 
+pub fn may_be_left(plugin: &str) -> String {
+    keychain::leftover(plugin, 0)
+}
+
 pub fn index_account(plugin: &str) -> String {
     format!("ardia.plugin-index.{plugin}")
+}
+
+#[derive(Default)]
+struct ClearingNow {
+    plugins: BTreeMap<String, usize>,
+    waiting: usize,
+}
+
+#[derive(Default)]
+pub struct Clearing {
+    now: Mutex<ClearingNow>,
+    ended: Condvar,
+}
+
+pub struct ClearingPlugin {
+    clearing: Arc<Clearing>,
+    plugin: String,
+}
+
+impl Clearing {
+    pub fn begin(self: &Arc<Self>, plugin: &str) -> ClearingPlugin {
+        *self
+            .now
+            .lock()
+            .plugins
+            .entry(plugin.to_owned())
+            .or_default() += 1;
+        ClearingPlugin {
+            clearing: Arc::clone(self),
+            plugin: plugin.to_owned(),
+        }
+    }
+
+    pub fn wait_until_cleared(&self, plugin: &str) {
+        let mut now = self.now.lock();
+        now.waiting += 1;
+        while now.plugins.contains_key(plugin) {
+            self.ended.wait(&mut now);
+        }
+        now.waiting -= 1;
+    }
+
+    #[cfg(test)]
+    pub fn waiting(&self) -> usize {
+        self.now.lock().waiting
+    }
+}
+
+impl Drop for ClearingPlugin {
+    fn drop(&mut self) {
+        let mut now = self.clearing.now.lock();
+        if let Some(count) = now.plugins.get_mut(&self.plugin) {
+            *count -= 1;
+            if *count == 0 {
+                now.plugins.remove(&self.plugin);
+            }
+        }
+        self.clearing.ended.notify_all();
+    }
 }
 
 pub struct PluginSecrets {
     isolated: Option<PathBuf>,
     lock: Mutex<()>,
+    #[cfg(test)]
+    silent: Option<Arc<silent::SilentStore>>,
 }
 
 impl PluginSecrets {
@@ -54,6 +123,8 @@ impl PluginSecrets {
         PluginSecrets {
             isolated: None,
             lock: Mutex::new(()),
+            #[cfg(test)]
+            silent: None,
         }
     }
 
@@ -62,18 +133,36 @@ impl PluginSecrets {
         PluginSecrets {
             isolated: Some(dir.join(ISOLATED_FILE)),
             lock: Mutex::new(()),
+            silent: None,
         }
     }
 
-    fn load(path: &PathBuf) -> Option<BTreeMap<String, String>> {
-        match std::fs::read(path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).ok(),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(BTreeMap::new()),
-            Err(_) => None,
+    #[cfg(test)]
+    pub fn answered_by(mut self, silent: Option<Arc<silent::SilentStore>>) -> Self {
+        self.silent = silent;
+        self
+    }
+
+    fn load(path: &Path) -> Option<BTreeMap<String, String>> {
+        let recovered = crate::state_files::read_recovering(
+            path,
+            MAX_ISOLATED_BYTES,
+            crate::state_files::string_map,
+            crate::state_files::Restore::NowUnderCallersLock,
+        )
+        .ok()?;
+        match recovered.bytes {
+            Some(bytes) => serde_json::from_slice(&bytes).ok(),
+            None if recovered.primary_broken => None,
+            None => Some(BTreeMap::new()),
         }
     }
 
     fn read(&self, account: &str) -> Result<Option<String>, String> {
+        #[cfg(test)]
+        if let Some(silent) = &self.silent {
+            silent.ask()?;
+        }
         match &self.isolated {
             Some(path) => Ok(Self::load(path)
                 .ok_or("The secrets file can't be read.")?
@@ -92,10 +181,13 @@ impl PluginSecrets {
                     None => all.remove(account),
                 };
                 let json = serde_json::to_vec(&all).map_err(|e| e.to_string())?;
-                let staged = path.with_extension("json.tmp");
-                std::fs::write(&staged, json)
-                    .and_then(|_| std::fs::rename(&staged, path))
-                    .map_err(|e| e.to_string())
+                ardia_fs::durable::replace(
+                    path,
+                    &json,
+                    ardia_fs::durable::Options::keeping_backup(crate::state_files::string_map)
+                        .private(),
+                )
+                .map_err(|e| e.to_string())
             }
             None => match value {
                 Some(value) => keychain::set(account, value),
@@ -166,7 +258,10 @@ impl PluginSecrets {
 
     pub fn clear(&self, plugin: &str) -> Result<(), String> {
         let _guard = self.lock.lock();
-        let Some(raw) = self.read(&index_account(plugin))? else {
+        let Some(raw) = self
+            .read(&index_account(plugin))
+            .map_err(|problem| format!("{problem} {}", may_be_left(plugin)))?
+        else {
             return Ok(());
         };
         let keys: Vec<String> =
@@ -190,181 +285,36 @@ impl PluginSecrets {
     }
 }
 
-#[cfg(target_os = "macos")]
-mod keychain {
-    use super::{EARLIER_PLUGIN_KEYCHAIN_SERVICE, PLUGIN_KEYCHAIN_SERVICE, read_moving_earlier};
-    use security_framework::passwords::{
-        delete_generic_password, get_generic_password, set_generic_password,
-    };
-
-    const NOT_FOUND: i32 = -25300;
-
-    pub const INDEX_UNREADABLE: &str =
-        "The Keychain's list of this plugin's secrets can't be read, so Ardia leaves it alone.";
-
-    pub fn leftover(plugin: &str, count: usize) -> String {
-        match count {
-            0 => format!(
-                "Its secrets may still be in your Keychain, under ardia.plugin.{plugin}. Delete them in Keychain Access."
-            ),
-            1 => format!(
-                "1 secret is still in your Keychain, under ardia.plugin.{plugin}. Delete it in Keychain Access."
-            ),
-            count => format!(
-                "{count} secrets are still in your Keychain, under ardia.plugin.{plugin}. Delete them in Keychain Access."
-            ),
-        }
-    }
-
-    fn get_from(service: &str, account: &str) -> Result<Option<String>, String> {
-        match get_generic_password(service, account) {
-            Ok(bytes) => Ok(Some(String::from_utf8_lossy(&bytes).into_owned())),
-            Err(e) if e.code() == NOT_FOUND => Ok(None),
-            Err(e) => Err(format!("The Keychain refused: {e}")),
-        }
-    }
-
-    pub fn get(account: &str) -> Result<Option<String>, String> {
-        read_moving_earlier(
-            || get_from(PLUGIN_KEYCHAIN_SERVICE, account),
-            || get_from(EARLIER_PLUGIN_KEYCHAIN_SERVICE, account),
-            |value| set(account, value),
-            || match delete_generic_password(EARLIER_PLUGIN_KEYCHAIN_SERVICE, account) {
-                Ok(()) => Ok(()),
-                Err(e) if e.code() == NOT_FOUND => Ok(()),
-                Err(e) => Err(format!("The Keychain refused: {e}")),
-            },
-        )
-    }
-
-    pub fn set(account: &str, value: &str) -> Result<(), String> {
-        set_generic_password(PLUGIN_KEYCHAIN_SERVICE, account, value.as_bytes())
-            .map_err(|e| format!("The Keychain refused: {e}"))
-    }
-
-    pub fn delete(account: &str) -> Result<(), String> {
-        for service in [PLUGIN_KEYCHAIN_SERVICE, EARLIER_PLUGIN_KEYCHAIN_SERVICE] {
-            match delete_generic_password(service, account) {
-                Ok(()) => {}
-                Err(e) if e.code() == NOT_FOUND => {}
-                Err(e) => return Err(format!("The Keychain refused: {e}")),
-            }
-        }
-        Ok(())
-    }
-}
-
-#[cfg(any(target_os = "linux", windows))]
-fn text_of(found: Option<&[u8]>) -> Result<Option<String>, String> {
-    found
-        .map(|bytes| {
-            std::str::from_utf8(bytes)
-                .map(str::to_owned)
-                .map_err(|_| "The saved secret isn't text, so Ardia leaves it alone.".to_owned())
-        })
-        .transpose()
-}
-
-#[cfg(target_os = "linux")]
-mod keychain {
-    use super::text_of;
-    use crate::os_secrets::secret_service::{self, CONNECTED_ACCOUNTS};
-
-    pub const INDEX_UNREADABLE: &str =
-        "The keyring's list of this plugin's secrets can't be read, so Ardia leaves it alone.";
-
-    pub fn leftover(plugin: &str, count: usize) -> String {
-        match count {
-            0 => format!(
-                "Its secrets may still be in your keyring, under ardia.plugin.{plugin}. Delete them in Passwords and Keys or KWalletManager."
-            ),
-            1 => format!(
-                "1 secret is still in your keyring, under ardia.plugin.{plugin}. Delete it in Passwords and Keys or KWalletManager."
-            ),
-            count => format!(
-                "{count} secrets are still in your keyring, under ardia.plugin.{plugin}. Delete them in Passwords and Keys or KWalletManager."
-            ),
-        }
-    }
-
-    pub fn get(account: &str) -> Result<Option<String>, String> {
-        secret_service::lookup(&CONNECTED_ACCOUNTS, account)
-            .map_err(|failure| failure.message())
-            .and_then(|found| text_of(found.as_deref().map(Vec::as_slice)))
-    }
-
-    pub fn set(account: &str, value: &str) -> Result<(), String> {
-        secret_service::store(&CONNECTED_ACCOUNTS, account, value.as_bytes())
-            .map_err(|failure| failure.message())
-    }
-
-    pub fn delete(account: &str) -> Result<(), String> {
-        secret_service::clear(&CONNECTED_ACCOUNTS, account).map_err(|failure| failure.message())
-    }
-}
-
-#[cfg(windows)]
-mod keychain {
-    use super::text_of;
-    use crate::os_secrets::sealed_folder::{CONNECTED_ACCOUNTS, SealedFolder};
-
-    pub const INDEX_UNREADABLE: &str =
-        "Ardia's list of this plugin's saved secrets can't be read, so Ardia leaves it alone.";
-
-    pub fn leftover(plugin: &str, count: usize) -> String {
-        let _ = plugin;
-        match count {
-            0 => "Its secrets may still be saved in Ardia's Secrets folder. Remove the plugin again to delete them.".to_owned(),
-            1 => "1 secret is still saved in Ardia's Secrets folder. Remove the plugin again to delete it.".to_owned(),
-            count => format!(
-                "{count} secrets are still saved in Ardia's Secrets folder. Remove the plugin again to delete them."
-            ),
-        }
-    }
-
-    fn folder() -> SealedFolder {
-        crate::os_secrets::real_folder(CONNECTED_ACCOUNTS)
-    }
-
-    pub fn get(account: &str) -> Result<Option<String>, String> {
-        folder()
-            .load(account)
-            .and_then(|found| text_of(found.as_deref().map(Vec::as_slice)))
-    }
-
-    pub fn set(account: &str, value: &str) -> Result<(), String> {
-        folder().save(account, value.as_bytes())
-    }
-
-    pub fn delete(account: &str) -> Result<(), String> {
-        folder().delete(account)
-    }
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
-mod keychain {
-    pub const INDEX_UNREADABLE: &str = "Secrets aren't available here.";
-
-    pub fn leftover(_plugin: &str, _count: usize) -> String {
-        "Secrets aren't available here.".into()
-    }
-
-    pub fn get(_: &str) -> Result<Option<String>, String> {
-        Err("Secrets aren't available here.".into())
-    }
-
-    pub fn set(_: &str, _: &str) -> Result<(), String> {
-        Err("Secrets aren't available here.".into())
-    }
-
-    pub fn delete(_: &str) -> Result<(), String> {
-        Err("Secrets aren't available here.".into())
-    }
-}
+#[cfg(test)]
+pub mod silent;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_call_for_a_plugin_waits_until_every_clearing_of_it_ends() {
+        let clearing = Arc::new(Clearing::default());
+        let first = clearing.begin("p");
+        let second = clearing.begin("p");
+        clearing.wait_until_cleared("q");
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let caller = {
+            let (clearing, order) = (Arc::clone(&clearing), Arc::clone(&order));
+            std::thread::spawn(move || {
+                clearing.wait_until_cleared("p");
+                order.lock().push("called");
+            })
+        };
+        while clearing.waiting() == 0 && order.lock().is_empty() {
+            std::thread::yield_now();
+        }
+        drop(first);
+        order.lock().push("cleared");
+        drop(second);
+        caller.join().unwrap();
+        assert_eq!(*order.lock(), ["cleared", "called"]);
+    }
 
     #[test]
     fn isolated_secrets_round_trip_with_an_index() {

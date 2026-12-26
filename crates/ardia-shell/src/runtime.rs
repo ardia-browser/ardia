@@ -10,12 +10,11 @@ use serde_json::Value as JsonValue;
 
 use crate::diagnostics::Diagnostics;
 use crate::engine::{
-    CallId, EngineEnv, EngineFactory, EngineLimits, Epoch, ErrorKind, HandlerId, ScriptEngine,
-    ScriptError, ViewId,
+    CallId, EngineEnv, EngineLimits, Epoch, ErrorKind, HandlerId, ScriptError, ViewId,
 };
 use crate::host_module::{HostEmitter, HostExportKind, HostModule, HostRegistry};
 use crate::loader::{MemorySource, ModuleSource, with_revision};
-use crate::quickjs::QuickJsFactory;
+use crate::quickjs::QuickJsEngine;
 use crate::snapshot::Snapshot;
 use crate::style::{StyleCache, ThemePalette};
 use crate::widgets::NativeWidgetRegistry;
@@ -619,13 +618,6 @@ pub struct ShellRuntime {
 
 impl ShellRuntime {
     pub fn spawn(config: RuntimeConfig) -> Result<Self, ScriptError> {
-        Self::spawn_with(config, Arc::new(QuickJsFactory))
-    }
-
-    pub fn spawn_with(
-        config: RuntimeConfig,
-        factory: Arc<dyn EngineFactory>,
-    ) -> Result<Self, ScriptError> {
         let host = Arc::new(HostRegistry::new(config.host_modules)?);
         let (tx, rx) = channel();
         let queue = Queue::new(
@@ -669,7 +661,6 @@ impl ShellRuntime {
                     env,
                     carry,
                     budget: worker_budget,
-                    factory,
                     engine: None,
                     loaded: HashSet::new(),
                     views: HashMap::new(),
@@ -876,8 +867,7 @@ struct Worker {
     env: EngineEnv,
     carry: Option<Carry>,
     budget: Arc<EmitBudget>,
-    factory: Arc<dyn EngineFactory>,
-    engine: Option<Box<dyn ScriptEngine>>,
+    engine: Option<QuickJsEngine>,
     loaded: HashSet<String>,
     views: HashMap<ViewId, ViewRecord>,
     cache: StyleCache,
@@ -968,9 +958,9 @@ fn scroll_delta(text: &str) -> Option<(f64, f64, serde_json::Map<String, JsonVal
 fn sum_scroll(earlier: &str, later: &str) -> Option<String> {
     let (earlier_dx, earlier_dy, earlier_fields) = scroll_delta(earlier)?;
     let (later_dx, later_dy, mut later_fields) = scroll_delta(later)?;
-    let unit = earlier_fields.get("unit").and_then(JsonValue::as_str)?;
-    if !matches!(unit, "pixels" | "lines")
-        || later_fields.get("unit").and_then(JsonValue::as_str) != Some(unit)
+    if !matches!(earlier_fields.get("unit")?.as_str()?, "pixels" | "lines")
+        || earlier_fields.get("modifiers") != later_fields.get("modifiers")
+        || earlier_fields.get("unit") != later_fields.get("unit")
     {
         return None;
     }
@@ -1149,12 +1139,12 @@ impl Worker {
         }
     }
 
-    fn engine(&mut self) -> Result<&mut Box<dyn ScriptEngine>, ScriptError> {
+    fn engine(&mut self) -> Result<&mut QuickJsEngine, ScriptError> {
         if self.engine.is_none() {
             self.epoch += 1;
             let mut env = self.env.clone();
             env.epoch = self.epoch;
-            let engine = self.factory.create(env)?;
+            let engine = QuickJsEngine::new(env)?;
             self.stats.engine_starts.fetch_add(1, Ordering::Relaxed);
             self.loaded.clear();
             self.timers.clear();
@@ -1715,6 +1705,18 @@ mod tests {
         assert_eq!((kept[2].1, delta(&kept[2].3)), (2, (3.0, 0.0)));
         assert_eq!(kept[3].3, r#"{"x":1}"#);
         assert_eq!((kept[4].1, kept[5].1), (1, 2));
+    }
+
+    #[test]
+    fn a_modifier_change_starts_a_new_scroll_batch() {
+        let delta = |control| {
+            serde_json::json!({
+                "dx": 0.0, "dy": 2.0, "unit": "lines", "modifiers": { "control": control }
+            })
+            .to_string()
+        };
+        assert!(sum_scroll(&delta(false), &delta(true)).is_none());
+        assert!(sum_scroll(&delta(true), &delta(true)).is_some());
     }
 
     #[test]

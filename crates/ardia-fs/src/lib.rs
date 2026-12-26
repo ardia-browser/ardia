@@ -9,11 +9,15 @@ pub use beneath_windows as beneath;
 #[cfg(not(any(unix, windows)))]
 #[path = "beneath_unsupported.rs"]
 pub mod beneath;
+pub mod durable;
 pub mod file_coordination;
 pub mod fs_modes;
 pub mod opened_file;
+#[cfg_attr(target_os = "macos", path = "platform/macos.rs")]
+mod platform;
 #[cfg(unix)]
 pub mod posix;
+pub mod settled_times;
 #[cfg(any(test, feature = "test-hooks"))]
 pub mod sparse_files;
 #[cfg(windows)]

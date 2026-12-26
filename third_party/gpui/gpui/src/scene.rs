@@ -14,13 +14,17 @@ use std::{
     collections::VecDeque, fmt::Debug, iter::Peekable, ops::Range, rc::Rc, slice, time::Duration,
 };
 
+#[path = "fast/layer_primitives.rs"]
+mod fast_layer_primitives;
+pub(crate) mod glass_holes;
 mod group;
 mod paint_effects;
 mod underlay;
 mod visual_effect;
 
 pub use group::{
-    CompositedGroup, LiftedGlassBacking, NativeGlassSurface, PaintGroup, SceneBatch, ScrollBlur,
+    CompositedGroup, GlassClip, GlassHole, LiftedGlassBacking, NativeGlassSurface, PaintGroup,
+    SceneBatch, ScrollBlur,
 };
 pub use paint_effects::{FadeEdge, FadeMask};
 pub(crate) use paint_effects::{FadeRamp, PaintTransform};
@@ -113,7 +117,10 @@ pub struct SceneSnapshot {
     group_frosts: Vec<(usize, Vec<Primitive>)>,
 }
 
-fn recorded_at(recorded: &[(usize, Vec<Primitive>)], index: usize) -> Option<Vec<Primitive>> {
+pub(crate) fn recorded_at(
+    recorded: &[(usize, Vec<Primitive>)],
+    index: usize,
+) -> Option<Vec<Primitive>> {
     recorded
         .binary_search_by_key(&index, |(at, _)| *at)
         .ok()
@@ -203,10 +210,11 @@ pub(super) fn sort_small_by_order<T>(slice: &mut [T], key: fn(&T) -> DrawOrder) 
 #[derive(Default)]
 #[expect(missing_docs)]
 pub struct Scene {
+    pub traffic_lights: Option<(Point<Pixels>, f32)>,
     pub client_corner_radii: Corners<ScaledPixels>,
     pub(crate) paint_operations: Vec<PaintOperation>,
     pub(crate) primitive_bounds: BoundsTree<ScaledPixels>,
-    layer_stack: Vec<usize>,
+    pub(crate) layer_stack: Vec<usize>,
     pending_layers: VecDeque<Layer>,
     pub shadows: Vec<Shadow>,
     pub quads: Vec<Quad>,
@@ -221,21 +229,23 @@ pub struct Scene {
     pub visual_effect_regions: Vec<VisualEffectRegion>,
     pub groups: Vec<PaintGroup>,
     open_groups: Vec<group::OpenGroup>,
-    adopted_native_views: Vec<PaintNativeView>,
+    pub(crate) adopted_native_views: Vec<PaintNativeView>,
     pub native_holes: Vec<(DrawOrder, Bounds<ScaledPixels>)>,
+    pub(crate) pending_native_holes: Vec<(usize, Bounds<ScaledPixels>)>,
     pub lifted_glass_backings: Vec<LiftedGlassBacking>,
-    lifted_glass: Vec<u64>,
+    pub(crate) lifted_glass: Vec<u64>,
     attached_in_order: Vec<PaintNativeView>,
     pub(crate) animations: Vec<SpriteAnimation>,
     pub(crate) source_animations: Option<Vec<SpriteAnimation>>,
     pub(crate) last_animation_elapsed: Option<Duration>,
     paint_transform: Option<PaintTransform>,
     fade_ramps: SmallVec<[FadeRamp; 2]>,
-    fallbacks: Vec<(usize, Vec<Primitive>)>,
-    group_frosts: Vec<(usize, Vec<Primitive>)>,
-    liquid_glass_paints: usize,
-    glass_surface_paints: usize,
+    pub(crate) fallbacks: Vec<(usize, Vec<Primitive>)>,
+    pub(crate) group_frosts: Vec<(usize, Vec<Primitive>)>,
+    pub(crate) liquid_glass_paints: usize,
+    pub(crate) glass_surface_paints: usize,
     capture: Option<Vec<Primitive>>,
+    pub(crate) fast_purpose: crate::fast::scene::ScenePurpose,
     pub(crate) sort_scratch: crate::fast::scene::SortScratch,
     pub(crate) fast_rounded_clip: crate::fast::rounded_clip::SceneClips,
     pub(crate) fast_quad_pieces: Option<smallvec::SmallVec<[Quad; 5]>>,
@@ -257,7 +267,18 @@ impl Scene {
         buffer
     }
 
+    pub(crate) fn copy_platform_state_from(&mut self, source: &Self) {
+        self.traffic_lights = source.traffic_lights;
+        self.client_corner_radii = source.client_corner_radii;
+    }
+
     pub fn clear(&mut self) {
+        self.traffic_lights = None;
+        self.client_corner_radii = Corners::default();
+        self.clear_paint();
+    }
+
+    pub(crate) fn clear_paint(&mut self) {
         self.trim_tracker.paint_operations = self
             .trim_tracker
             .paint_operations
@@ -337,7 +358,6 @@ impl Scene {
                 }
             }
         }
-        self.client_corner_radii = Corners::default();
         if self.fast_rounded_clip.compiled {
             self.fast_rounded_clip
                 .trees
@@ -365,6 +385,7 @@ impl Scene {
         self.open_groups.clear();
         self.adopted_native_views.clear();
         self.native_holes.clear();
+        self.pending_native_holes.clear();
         self.lifted_glass_backings.clear();
         self.lifted_glass.clear();
         self.attached_in_order.clear();
@@ -842,22 +863,7 @@ impl Scene {
         }
         let order =
             crate::fast::beyond_window::bands::order(self, layer.bounds, layer.primitives[0].start);
-        for index in layer.primitives.into_iter().flatten() {
-            // fast: the painted primitive keeps its draw order too (fast::layers reads it).
-            if let PaintOperation::Primitive(primitive) = &mut self.paint_operations[index] {
-                crate::fast::scene::set_draw_order(primitive, order);
-                match primitive {
-                    Primitive::Quad(quad) => self.quads.push(*quad),
-                    Primitive::MonochromeSprite(sprite) => self.monochrome_sprites.push(*sprite),
-                    Primitive::SubpixelSprite(sprite) => self.subpixel_sprites.push(*sprite),
-                    Primitive::PolychromeSprite(sprite) => self.polychrome_sprites.push(*sprite),
-                    _ => {
-                        let primitive = primitive.clone();
-                        self.push_primitive(primitive, order);
-                    }
-                }
-            }
-        }
+        fast_layer_primitives::push_layer_primitives(self, layer, order);
     }
 
     /// Inserts a layer that a native view was painted in.
@@ -890,13 +896,27 @@ impl Scene {
                     let region = *region;
                     let fallback = self.fallback_at(index);
                     self.insert_layer_part(std::mem::take(&mut part));
+                    let before = self.liquid_glass_regions.len();
                     self.place_liquid_glass(region, fallback);
+                    if self.liquid_glass_regions.len() > before
+                        && let Some(placed) = self.liquid_glass_regions.last()
+                    {
+                        let order = placed.order;
+                        self.flush_pending_native_holes(index, order);
+                    }
                 }
                 PaintOperation::VisualEffect(region) => {
                     let region = region.clone();
                     let fallback = self.fallback_at(index);
                     self.insert_layer_part(std::mem::take(&mut part));
+                    let before = self.visual_effect_regions.len();
                     self.place_visual_effect(region, fallback);
+                    if self.visual_effect_regions.len() > before
+                        && let Some(placed) = self.visual_effect_regions.last()
+                    {
+                        let order = placed.order;
+                        self.flush_pending_native_holes(index, order);
+                    }
                 }
                 PaintOperation::StartLayer(_)
                 | PaintOperation::EndLayer
@@ -906,6 +926,21 @@ impl Scene {
             }
         }
         self.insert_layer_part(part);
+    }
+
+    fn flush_pending_native_holes(&mut self, op_index: usize, order: DrawOrder) {
+        if self.pending_native_holes.is_empty() {
+            return;
+        }
+        let mut idx = 0;
+        while idx < self.pending_native_holes.len() {
+            if self.pending_native_holes[idx].0 == op_index {
+                let (_, hole) = self.pending_native_holes.swap_remove(idx);
+                self.native_holes.push((order, hole));
+            } else {
+                idx += 1;
+            }
+        }
     }
 
     fn insert_layer_part(&mut self, primitives: Vec<(usize, Primitive)>) {
@@ -959,8 +994,14 @@ impl Scene {
             }
             return;
         }
-        if self.paint_transform.is_none() && self.fade_ramps.is_empty() {
-            self.try_insert_primitive(primitive);
+        if self.fade_ramps.is_empty() {
+            if let Some(transform) = self.paint_transform {
+                transform.apply(primitive, &mut |piece| {
+                    self.try_insert_primitive(piece);
+                });
+            } else {
+                self.try_insert_primitive(primitive);
+            }
             return;
         }
         let mut pieces = SmallVec::<[Primitive; 1]>::new();
@@ -1200,21 +1241,9 @@ impl Scene {
             return true;
         }
 
-        let kind = primitive.kind();
         let natives = Self::group_natives_of(&primitive);
-        if let Some(&layer) = self.layer_stack.last()
-            && let Some(layer) = self.pending_layers.get_mut(layer)
+        if !fast_layer_primitives::record(self, primitive.kind(), clipped_bounds, natives.is_some())
         {
-            layer.bounds = layer.bounds.join(&clipped_bounds);
-            layer.max_kind = layer.max_kind.max(kind);
-            layer.max_shared_kind = layer.max_shared_kind.min(kind.max_shared_kind());
-            layer.has_native_view |= kind == PrimitiveKind::NativeView || natives.is_some();
-            let index = self.paint_operations.len();
-            match layer.primitives.last_mut() {
-                Some(range) if range.end == index => range.end += 1,
-                _ => layer.primitives.push(index..index + 1),
-            }
-        } else {
             if let Some(natives) = natives {
                 self.place_group_natives(&natives);
             }
@@ -1251,7 +1280,8 @@ impl Scene {
     }
 
     pub(crate) fn fast_top_level(&self) -> bool {
-        self.layer_stack.is_empty()
+        self.fast_purpose == crate::fast::scene::ScenePurpose::Draw
+            && self.layer_stack.is_empty()
             && self.open_groups.is_empty()
             && self.paint_transform.is_none()
             && self.fade_ramps.is_empty()
@@ -1305,7 +1335,7 @@ impl Scene {
             .push(PaintOperation::Primitive(Primitive::Quad(quad)));
     }
 
-    fn push_primitive(&mut self, primitive: Primitive, order: DrawOrder) {
+    pub(crate) fn push_primitive(&mut self, primitive: Primitive, order: DrawOrder) {
         match primitive {
             Primitive::Shadow(shadow) => self.shadows.push(Shadow { order, ..shadow }),
             Primitive::Quad(quad) => self.quads.push(Quad { order, ..quad }),
@@ -1708,6 +1738,7 @@ impl PrimitiveKind {
     }
 }
 
+#[derive(Clone)]
 pub(crate) enum PaintOperation {
     Primitive(Primitive),
     LiquidGlass(LiquidGlassRegion),

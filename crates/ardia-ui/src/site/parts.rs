@@ -4,8 +4,8 @@ use std::sync::Arc;
 use ardia_theme::layout::panel;
 use ardia_theme::tokens::{card_brand, popover_width, radius, space};
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, FontWeight, Hsla, Image, IntoElement, ParentElement,
-    SharedString, Styled, Window, div, img, prelude::*,
+    AnyElement, App, ClickEvent, ElementId, Hsla, Image, IntoElement, ParentElement, SharedString,
+    Styled, Window, div, img, prelude::*,
 };
 
 use crate::icon_picker::symbols::{SymbolWeight, symbol};
@@ -108,10 +108,8 @@ pub fn network_badge(host: &dyn crate::host::UiHost, network: &str) -> AnyElemen
     if !badge.label.is_empty() {
         return frame
             .child(
-                div()
-                    .text_size(px(type_size::badge()))
-                    .line_height(px(line_height::badge()))
-                    .font_weight(FontWeight::EXTRA_BOLD)
+                TextRole::BadgeStrong
+                    .apply(div())
                     .when(network == "visa", |this| this.italic())
                     .text_color(white)
                     .child(badge.label),
@@ -341,7 +339,6 @@ pub struct PanelRow {
     pub id: SharedString,
     pub icon: Option<&'static str>,
     pub leading: Option<AnyElement>,
-    pub icon_color: Option<Hsla>,
     pub title: SharedString,
     pub accessible_name: Option<SharedString>,
     pub detail: Option<SharedString>,
@@ -360,7 +357,6 @@ impl PanelRow {
             id: id.into(),
             icon: None,
             leading: None,
-            icon_color: None,
             title: title.into(),
             accessible_name: None,
             detail: None,
@@ -376,11 +372,6 @@ impl PanelRow {
 
     pub fn icon(mut self, icon: &'static str) -> Self {
         self.icon = Some(icon);
-        self
-    }
-
-    pub fn icon_color(mut self, color: Hsla) -> Self {
-        self.icon_color = Some(color);
         self
     }
 
@@ -454,8 +445,7 @@ impl PanelRow {
                 icon,
                 panel::ICON_SIZE,
                 panel::ICON_SLOT,
-                self.icon_color
-                    .unwrap_or(if self.destructive { tint } else { p.icon }),
+                if self.destructive { tint } else { p.icon },
             )),
             (None, None) => None,
         };
@@ -731,8 +721,7 @@ pub fn setting_row(
     row.debug_selector(move || selector)
         .height(SETTING_HEIGHT)
         .mx(px(panel::ROW_INSET))
-        .padding(panel::ROW_PADDING, 0.)
-        .gap(px(panel::ICON_GAP))
+        .density(crate::primitives::list::ListRowDensity::Panel)
         .child(
             IconTile::holding(
                 sym_weight(

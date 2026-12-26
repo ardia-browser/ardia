@@ -1,8 +1,5 @@
 #![allow(dead_code)]
 
-#[cfg(target_os = "macos")]
-pub(crate) mod native;
-
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -213,11 +210,56 @@ pub(crate) fn pump(app: &AppCoordinator) {
     }
 }
 
-pub(crate) fn pump_until(app: &AppCoordinator, done: impl Fn(&AppCoordinator) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !done(app) {
-        assert!(Instant::now() < deadline, "timed out waiting");
-        app.pump();
-        std::thread::sleep(Duration::from_millis(5));
+pub(crate) fn wait_until(
+    timeout: Duration,
+    mut step: impl FnMut(Duration),
+    mut done: impl FnMut() -> bool,
+) -> bool {
+    let deadline = Instant::now() + timeout;
+    while !done() {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return false;
+        }
+        step(remaining.min(Duration::from_millis(10)));
     }
+    true
+}
+
+pub(crate) fn only() -> Option<String> {
+    std::env::args().find_map(|arg| Some(arg.strip_prefix("--only=")?.to_owned()))
+}
+
+pub(crate) fn named<'a, T>(
+    groups: &'a [(&'static str, T)],
+    wanted: &str,
+) -> Result<Vec<&'a (&'static str, T)>, String> {
+    let chosen: Vec<_> = groups
+        .iter()
+        .filter(|(name, _)| !wanted.is_empty() && name.contains(wanted))
+        .collect();
+    if chosen.is_empty() {
+        let names: Vec<_> = groups.iter().map(|(name, _)| *name).collect();
+        return Err(format!(
+            "no check group is named like {wanted:?}. These can run on their own:\n  {}",
+            names.join("\n  ")
+        ));
+    }
+    Ok(chosen)
+}
+
+pub(crate) fn poll_until(done: impl FnMut() -> bool) -> bool {
+    wait_until(Duration::from_secs(5), std::thread::sleep, done)
+}
+
+pub(crate) fn pump_until(app: &AppCoordinator, done: impl Fn(&AppCoordinator) -> bool) {
+    let ready = wait_until(
+        Duration::from_secs(10),
+        |slice| {
+            app.pump();
+            std::thread::sleep(slice.min(Duration::from_millis(5)));
+        },
+        || done(app),
+    );
+    assert!(ready, "timed out waiting");
 }

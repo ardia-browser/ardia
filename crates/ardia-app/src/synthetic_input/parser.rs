@@ -56,7 +56,7 @@ fn clicks(action: &Value) -> Result<usize, String> {
     }
 }
 
-pub(super) fn keystroke(text: &str) -> Result<Keystroke, String> {
+pub(crate) fn keystroke(text: &str) -> Result<Keystroke, String> {
     if text.is_empty() || text.len() > 64 {
         return Err("key must be 1-64 characters".to_owned());
     }
@@ -193,6 +193,7 @@ fn parse_action(action: &Value, steps: &mut Vec<Step>) -> Result<(), String> {
                 y: number(action, "y")?,
                 dx: optional_number(action, "dx")?,
                 dy: optional_number(action, "dy")?,
+                modifiers: mods,
                 phase: scroll_phase(action, "phase")?,
                 momentum: scroll_phase(action, "momentum")?,
             }))

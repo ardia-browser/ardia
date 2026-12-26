@@ -214,6 +214,7 @@ fn held_download_bypasses_plugin_views_until_resolved(cx: &mut TestAppContext) {
         filename: "report.pdf".into(),
         path: "/tmp/held-test.pdf".into(),
         state: DownloadState::Downloading,
+        failure_reason: None,
         paused: false,
         dangerous: Some(true),
         received: 25.,
@@ -225,6 +226,7 @@ fn held_download_bypasses_plugin_views_until_resolved(cx: &mut TestAppContext) {
         staging: None,
         start_time: None,
         file: None,
+        tab: None,
         extra: Default::default(),
     };
     opened.act(

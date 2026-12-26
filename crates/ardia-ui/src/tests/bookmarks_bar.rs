@@ -163,6 +163,40 @@ fn the_bar_context_menu_uses_the_native_choice_when_available(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn empty_bar_import_insets(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let store = browser.host.store();
+    let profile = profile(&browser);
+    let id = edits::add_folder_to_bar(store, &profile, "Temporary").unwrap();
+    edits::remove_many(store, &profile, &[id]).unwrap();
+    browser.patch(
+        cx,
+        SettingsPatch::new()
+            .set("addressBar", "sidebar")
+            .set("pageFrame", 12),
+    );
+    show_bar(&browser, cx);
+    let bar = browser.drawn(cx, "bookmarks-bar");
+    let button = browser.drawn(cx, "bookmarks-bar-import");
+    assert_eq!(button.left() - bar.left(), button.top() - bar.top());
+    assert_eq!(button.top() - bar.top(), bar.bottom() - button.bottom());
+}
+
+#[gpui::test]
+fn first_bookmark_has_matching_outer_insets(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    seed(&browser);
+    show_bar(&browser, cx);
+    for address in ["toolbar", "sidebar"] {
+        browser.patch(cx, SettingsPatch::new().set("addressBar", address));
+        let bar = browser.drawn(cx, "bookmarks-bar");
+        let first = browser.drawn(cx, "bookmarks-bar-item:Alpha");
+        assert_eq!(first.left() - bar.left(), first.top() - bar.top());
+        assert_eq!(first.top() - bar.top(), bar.bottom() - first.bottom());
+    }
+}
+
+#[gpui::test]
 fn the_bar_shows_items_and_other_bookmarks_under_the_toolbar(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     assert!(browser.bounds(cx, "bookmarks-bar").is_none());
@@ -200,30 +234,38 @@ fn the_tinted_bookmarks_bar_rounds_only_exposed_card_corners(cx: &mut TestAppCon
             SettingsPatch::new()
                 .set("tabLayout", tabs)
                 .set("addressBar", address)
-                .set("pageFrame", 6),
+                .set("pageFrame", 1),
         );
         browser.redraw(cx);
         let bar = browser.drawn(cx, "bookmarks-bar");
         let card = browser.drawn(cx, "content-card");
         assert_eq!(bar.top() == card.top(), exposed);
-        let radius = browser.view(cx, |view| view.layout.unwrap().frame.radius);
+        let radius = browser.view(cx, |view| view.layout.unwrap().page_corner_radius());
         assert!(radius > 0.0);
         cx.in_window(browser.handle.into(), |_, window, _| {
             let scale = window.scale_factor();
             let bounds = bar.scale(scale);
             let scene = window.rendered_scene().flatten_groups();
-            let fill = scene
-                .quads
-                .iter()
-                .find(|quad| {
-                    quad.bounds == bounds
-                        && quad.content_mask.bounds.contains(&bounds.origin)
-                        && quad.background.as_solid()
-                            == Some(crate::primitives::theme_bridge::hsla(tint))
-                })
+            let pieces = scene.quads.iter().filter(|quad| {
+                quad.bounds.origin == bounds.origin
+                    && quad.bounds.size.width == bounds.size.width
+                    && quad.background.as_solid()
+                        == Some(crate::primitives::theme_bridge::hsla(tint))
+            });
+            let fill = pieces
+                .clone()
+                .find(|quad| quad.content_mask.bounds.contains(&bounds.origin))
                 .expect("site tint covering the bookmarks bar");
+            let visible = pieces
+                .map(|quad| quad.bounds.intersect(&quad.content_mask.bounds))
+                .reduce(|a, b| a.union(&b));
+            assert_eq!(visible, Some(bounds));
             let corners = fill.corner_radii;
-            let top = if exposed { radius * scale } else { 0.0 };
+            let top = if exposed {
+                radius * gpui::BorderStyle::CONTINUOUS_EXTENT * scale
+            } else {
+                0.0
+            };
             assert_eq!(corners.top_left.0, top);
             assert_eq!(corners.top_right.0, top);
             assert_eq!(corners.bottom_left.0, 0.0);
@@ -430,6 +472,172 @@ fn check_folder_menu_cover(cx: &mut TestAppContext, into_folder: bool) {
     let mut visual = browser.visual(cx);
     visual.simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::none());
     visual.run_until_parked();
+}
+
+fn check_bar_cover(cx: &mut TestAppContext, into_folder: bool, moves: bool) {
+    let browser = Browser::open(cx);
+    let work = seed(&browser);
+    show_bar(&browser, cx);
+    let source = browser.bounds(cx, "bookmarks-bar-item:Alpha").unwrap();
+    let ui = cx.update(|cx| crate::bookmarks_bar::ui_for(&browser.window, cx));
+    let target = browser.bounds(cx, "bookmarks-bar-item:Work").unwrap();
+    let at = if into_folder {
+        let lifted = source.size.width + crate::scale::px(crate::bookmarks_bar::fit::ITEM_GAP);
+        gpui::point(target.center().x - lifted, target.center().y)
+    } else {
+        gpui::point(target.right() - gpui::px(2.), target.center().y)
+    };
+    let drag_to = |cx: &mut TestAppContext, at: gpui::Point<gpui::Pixels>| {
+        let mut visual = browser.visual(cx);
+        visual.simulate_mouse_move(at, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+        visual.run_until_parked();
+    };
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_down(
+        source.center(),
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    drag_to(
+        cx,
+        source.center() + gpui::point(gpui::px(12.), gpui::px(0.)),
+    );
+    drag_to(cx, at);
+    browser.redraw(cx);
+    browser.update(cx, |_, window, cx| window.simulate_next_frame(cx));
+    browser.redraw(cx);
+    assert!(cx.update(|cx| cx.has_active_drag()));
+    let aimed = cx.update(|cx| ui.read(cx).spot.clone());
+    assert_eq!(
+        matches!(&aimed, Some(crate::bookmarks_bar::fit::Spot::Into(id)) if *id == work),
+        into_folder,
+        "the drag aims at the bar before the overlay arrives: {aimed:?}"
+    );
+    assert!(aimed.is_some());
+    browser.update(cx, |view, window, cx| {
+        view.handle(
+            crate::msg::Msg::Menu(Some((
+                crate::msg::MenuTarget::App,
+                at - gpui::point(gpui::px(20.), gpui::px(10.)),
+            ))),
+            window,
+            cx,
+        )
+    });
+    browser.redraw(cx);
+    assert!(
+        browser
+            .bounds(cx, "context-menu")
+            .expect("the overlay is drawn")
+            .contains(&at)
+    );
+    if moves {
+        drag_to(cx, at + gpui::point(gpui::px(1.), gpui::px(0.)));
+    } else {
+        browser.update(cx, |_, window, cx| window.simulate_next_frame(cx));
+    }
+    browser.redraw(cx);
+    assert_eq!(
+        cx.update(|cx| ui.read(cx).spot.clone()),
+        None,
+        "a drag over an overlay aims at nothing on the bar under it"
+    );
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+    visual.run_until_parked();
+}
+
+#[gpui::test]
+fn a_drop_aimed_in_the_overflow_menu_outlives_the_bars_own_check(cx: &mut TestAppContext) {
+    use crate::bookmarks_bar::Panel;
+    use crate::bookmarks_bar::fit::{Rect, Spot};
+
+    let browser = Browser::open(cx);
+    seed(&browser);
+    let profile = profile(&browser);
+    for index in 0..40 {
+        edits::add_url_to_bar(
+            browser.host.store(),
+            &profile,
+            &format!("Bookmark {index}"),
+            &format!("https://site{index}.example/"),
+        )
+        .unwrap();
+    }
+    show_bar(&browser, cx);
+    let source = browser.bounds(cx, "bookmarks-bar-item:Alpha").unwrap();
+    let ui = cx.update(|cx| crate::bookmarks_bar::ui_for(&browser.window, cx));
+    let root = browser
+        .host
+        .store()
+        .snapshot()
+        .bookmarks_of(&profile)
+        .unwrap()
+        .bar();
+    let bar = browser.bounds(cx, "bookmarks-bar").unwrap();
+    let overflow = Panel {
+        key: crate::bookmarks_bar::panel_key(&root, 20),
+        parent: root,
+        from: 20,
+        anchor: Rect {
+            x: crate::scale::points(bar.center().x),
+            y: crate::scale::points(bar.top()),
+            w: 0.,
+            h: crate::scale::points(bar.size.height),
+        },
+        level: 0,
+    };
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_down(
+        source.center(),
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    visual.simulate_mouse_move(
+        source.center() + gpui::point(gpui::px(12.), gpui::px(0.)),
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    visual.run_until_parked();
+    cx.update(|cx| {
+        ui.update(cx, |ui, cx| {
+            ui.open_panel(overflow, true);
+            cx.notify();
+        })
+    });
+    browser.redraw(cx);
+    let menu = browser.bounds(cx, "bookmark-folder-menu:0").unwrap();
+    let at = gpui::point(menu.center().x, menu.top() + gpui::px(40.));
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_move(at, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    visual.run_until_parked();
+    let aimed = cx.update(|cx| ui.read(cx).spot.clone());
+    assert!(
+        matches!(&aimed, Some(Spot::Slot { .. } | Spot::Into(_))),
+        "the drag aims inside the overflow menu"
+    );
+    browser.redraw(cx);
+    browser.update(cx, |_, window, cx| window.simulate_next_frame(cx));
+    browser.redraw(cx);
+    assert_eq!(cx.update(|cx| ui.read(cx).spot.clone()), aimed);
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+    visual.run_until_parked();
+}
+
+#[gpui::test]
+fn bar_slot_clears_when_a_menu_covers_a_still_pointer(cx: &mut TestAppContext) {
+    check_bar_cover(cx, false, false);
+}
+
+#[gpui::test]
+fn bar_ring_clears_when_a_menu_covers_a_still_pointer(cx: &mut TestAppContext) {
+    check_bar_cover(cx, true, false);
+}
+
+#[gpui::test]
+fn bar_shows_no_marker_for_a_drag_that_moves_over_a_menu(cx: &mut TestAppContext) {
+    check_bar_cover(cx, false, true);
 }
 
 #[gpui::test]
@@ -928,6 +1136,27 @@ fn the_address_bar_action_picks_the_sidebar_fields_page_button(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn a_saved_share_button_becomes_copy_link_where_it_is_not_offered(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    browser.patch(
+        cx,
+        SettingsPatch::new()
+            .set("addressBar", "sidebar")
+            .set("addressBarButtons", "always")
+            .set("addressBarAction", "share"),
+    );
+    browser.new_tab(cx, "https://example.com/");
+    browser.redraw(cx);
+    let offered = crate::settings::rows::address_bar_choice(&browser.state().settings).0;
+    let share = browser.bounds(cx, "field-share").is_some();
+    assert_eq!(share, offered == "share");
+    assert_eq!(browser.bounds(cx, "field-copy").is_some(), !share);
+    if ardia_state::commands::Command::Share.refusal().is_some() {
+        assert_eq!(offered, "copyLink");
+    }
+}
+
+#[gpui::test]
 fn the_sidebar_fields_find_searches_the_visible_peek(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     browser.patch(
@@ -984,6 +1213,7 @@ fn the_dialog_hangs_under_the_sidebar_field_docked_and_floating(cx: &mut TestApp
 
     browser.keys(cx, "cmd-s");
     browser.update(cx, |view, _, _| view.snap_dock(0.0));
+    browser.redraw(cx);
     browser.update(cx, |view, window, cx| {
         view.handle(crate::msg::Msg::EdgeHover(true), window, cx);
         view.peek.snap(1.0);
@@ -1239,6 +1469,89 @@ fn new_folder_asks_in_the_window_and_files_the_folder(cx: &mut TestAppContext) {
     browser.redraw(cx);
     assert!(browser.bounds(cx, "bookmark-prompt").is_none());
     assert!(bar_titles(&browser).contains(&"Reading".to_owned()));
+}
+
+fn editor_name(browser: &Browser, cx: &mut TestAppContext) -> Option<String> {
+    browser.update(cx, |view, _, cx| {
+        let ctx = crate::bookmarks_bar::BarCtx::for_window(
+            &view.host,
+            &view.emit,
+            &view.window_id,
+            &view.look.p,
+            false,
+            cx,
+        )?;
+        match ctx.ui.read(cx).dialog.as_ref()? {
+            crate::bookmarks_bar::dialog::Dialog::Editor { fields, .. } => {
+                Some(fields.name.read(cx).text().to_string())
+            }
+            _ => None,
+        }
+    })
+}
+
+#[gpui::test]
+fn closing_the_new_folder_prompt_gives_the_keyboard_back_to_the_open_editor(
+    cx: &mut TestAppContext,
+) {
+    for close in ["escape", "enter"] {
+        let browser = Browser::open(cx);
+        let profile = profile(&browser);
+        show_bar(&browser, cx);
+        seed(&browser);
+        let bar = browser
+            .state()
+            .bookmarks_of(&profile)
+            .map(|tree| tree.bar())
+            .unwrap();
+        browser.update(cx, |view, window, cx| {
+            let ctx = crate::bookmarks_bar::BarCtx::for_window(
+                &view.host,
+                &view.emit,
+                &view.window_id,
+                &view.look.p,
+                false,
+                cx,
+            )
+            .unwrap();
+            crate::bookmarks_bar::dialog::open_editor(
+                &ctx,
+                None,
+                false,
+                Some(bar.clone()),
+                None,
+                window,
+                cx,
+            );
+        });
+        browser.redraw(cx);
+        browser.update(cx, |view, _, cx| {
+            let ctx = crate::bookmarks_bar::BarCtx::for_window(
+                &view.host,
+                &view.emit,
+                &view.window_id,
+                &view.look.p,
+                false,
+                cx,
+            )
+            .unwrap();
+            crate::bookmarks_bar::dialog::prompt_new_folder(&ctx, bar.clone(), None, Some(()), cx);
+        });
+        browser.redraw(cx);
+        assert!(browser.bounds(cx, "bookmark-prompt").is_some(), "{close}");
+        browser.typed(cx, "Reading");
+        browser.keys(cx, close);
+        browser.redraw(cx);
+        assert!(browser.bounds(cx, "bookmark-prompt").is_none(), "{close}");
+        assert!(browser.bounds(cx, "bookmark-dialog").is_some(), "{close}");
+        browser.typed(cx, "Typed");
+        browser.redraw(cx);
+        assert_eq!(
+            editor_name(&browser, cx).as_deref(),
+            Some("Typed"),
+            "{close}: typing after the prompt closed missed the editor's name field"
+        );
+    }
 }
 
 #[gpui::test]
@@ -1722,4 +2035,65 @@ fn an_untouched_bookmark_dialog_field_keeps_undo_and_redo_off_tab_history(cx: &m
         "nothing reached tab history"
     );
     assert!(browser.bounds(cx, "bookmark-dialog").is_some());
+}
+
+fn keys_reach_the_window(browser: &Browser, cx: &mut TestAppContext, case: &str) {
+    assert!(
+        browser.update(cx, |_, window, cx| window
+            .focused(cx)
+            .is_some_and(|focused| focused.is_rendered(window))),
+        "{case}: keyboard focus is left on an element that is no longer drawn"
+    );
+    browser.keys(cx, "cmd-t");
+    assert!(
+        browser.view(cx, |v| v.panel().is_open()),
+        "{case}: the new tab shortcut reaches the window"
+    );
+}
+
+#[gpui::test]
+fn window_shortcuts_still_work_after_bookmark_added_closes(cx: &mut TestAppContext) {
+    use ardia_state::platform::Platform;
+    for platform in Platform::ALL {
+        for how in ["enter", "escape", "Done"] {
+            let case = format!("{platform:?}, Bookmark Added closed with {how}");
+            let browser = Browser::open_on(cx, platform);
+            browser.new_tab(cx, SOLO);
+            browser.redraw(cx);
+            browser.run(cx, "bookmarkPage");
+            browser.redraw(cx);
+            assert!(
+                browser
+                    .bounds(cx, "bookmark-dialog-title:Bookmark Added")
+                    .is_some(),
+                "{case}: Bookmark Added opens"
+            );
+            match how {
+                "Done" => browser.click(cx, "bookmark-dialog-button:Done"),
+                keys => browser.keys(cx, keys),
+            }
+            browser.redraw(cx);
+            assert!(browser.bounds(cx, "bookmark-dialog").is_none(), "{case}");
+            keys_reach_the_window(&browser, cx, &case);
+        }
+    }
+}
+
+#[gpui::test]
+fn window_shortcuts_still_work_after_the_new_folder_prompt_closes(cx: &mut TestAppContext) {
+    use ardia_state::platform::Platform;
+    for platform in Platform::ALL {
+        let case = format!("{platform:?}, New Folder prompt closed with escape");
+        let browser = Browser::open_on(cx, platform);
+        seed(&browser);
+        show_bar(&browser, cx);
+        right_click(&browser, cx, "bookmarks-bar");
+        browser.click(cx, "bookmark-menu:New Folder…");
+        browser.redraw(cx);
+        assert!(browser.bounds(cx, "bookmark-prompt").is_some(), "{case}");
+        browser.keys(cx, "escape");
+        browser.redraw(cx);
+        assert!(browser.bounds(cx, "bookmark-prompt").is_none(), "{case}");
+        keys_reach_the_window(&browser, cx, &case);
+    }
 }

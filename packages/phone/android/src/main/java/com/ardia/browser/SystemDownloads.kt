@@ -45,6 +45,8 @@ sealed interface DownloadStart {
 
 data class IdentifiedOutcome(val id: Long, val outcome: DownloadOutcome)
 
+data class CancelledDownload(val id: Long, val isPrivate: Boolean)
+
 data class DownloadProgress(val id: Long, val fileName: String, val bytes: Long, val total: Long?, val isQueued: Boolean = false) {
     val fraction: Float? get() = total?.takeIf { it > 0 }?.let { (bytes.toDouble() / it).coerceIn(0.0, 1.0).toFloat() }
 }
@@ -72,6 +74,7 @@ class SystemDownloads(
     private val nextId = AtomicLong()
     private val mutableActive = MutableStateFlow<List<DownloadProgress>>(emptyList())
     private val finished = Channel<IdentifiedOutcome>(capacity = 32, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    private val cancelled = Channel<CancelledDownload>(capacity = 32, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     private val downloadsFolderSpace: () -> Long = freeSpace ?: {
         (context.applicationContext.getExternalFilesDir(null) ?: Environment.getDataDirectory()).usableSpace
     }
@@ -106,6 +109,8 @@ class SystemDownloads(
 
     val identifiedOutcomes: Flow<IdentifiedOutcome> = finished.receiveAsFlow()
 
+    val cancellations: Flow<CancelledDownload> = cancelled.receiveAsFlow()
+
     val outcomes: Flow<DownloadOutcome> = identifiedOutcomes.map { it.outcome }
 
     fun enqueue(download: PageDownload): Long? = (start(download) as? DownloadStart.Started)?.id
@@ -122,7 +127,10 @@ class SystemDownloads(
             else -> "$UNBOUND_PRIVATE_SCOPE$id"
         }
         val entry = synchronized(sessionLock) {
-            if (hasEnded(download) || !DownloadRules.liveCheckFor(download, sessions)()) return DownloadStart.Refused(DownloadFailure.PrivateSessionEnded)
+            if (hasEnded(download) || !DownloadRules.liveCheckFor(download, sessions)()) {
+                download.source?.release()
+                return DownloadStart.Refused(DownloadFailure.PrivateSessionEnded)
+            }
             Entry(id, download, transport.newCall(connectionScope)).also { entries[id] = it }
         }
         report(DownloadProgress(id, requestedName, 0, download.contentLength.takeIf { it > 0 }, isQueued = true))
@@ -144,6 +152,10 @@ class SystemDownloads(
             if (outcome != null) announce(entry, outcome)
         }
         entry.job = job
+        job.invokeOnCompletion {
+            download.source?.release()
+            if (entry.announced.compareAndSet(false, true)) cancelled.trySend(CancelledDownload(id, download.isPrivate))
+        }
         return DownloadStart.Started(id)
     }
 
@@ -178,8 +190,8 @@ class SystemDownloads(
                 entry.endedWithSession = true
                 entry.call.cancel()
                 if (!entry.started) {
-                    entry.job?.cancel()
                     announce(entry, DownloadOutcome.Failed(DownloadRules.safeFileName(entry.download.fileName), DownloadFailure.PrivateSessionEnded))
+                    entry.job?.cancel()
                 }
             }
         }
@@ -251,14 +263,14 @@ class SystemDownloads(
         }
         synchronized(sessionLock) {
             entry.call.ensureActive()
-            if (entry.endedWithSession || hasEnded(entry.download) || !isLive()) throw DownloadRefused(DownloadFailure.PrivateSessionEnded)
-            publish(target)
-            if (!isLive()) {
-                discard(target)
-                throw DownloadRefused(DownloadFailure.PrivateSessionEnded)
-            }
+            if (wasToldItEnded(entry) || !isLive()) throw DownloadRefused(DownloadFailure.PrivateSessionEnded)
         }
+        publish(target)
+        val lostItsSession = synchronized(sessionLock) { !wasToldItEnded(entry) && !isLive() }
+        if (lostItsSession) throw DownloadRefused(DownloadFailure.PrivateSessionEnded)
     }
+
+    private fun wasToldItEnded(entry: Entry): Boolean = entry.endedWithSession || hasEnded(entry.download)
 
     private fun open(download: PageDownload, isLive: () -> Boolean, call: DownloadCall): Pair<String, DownloadResponse> {
         download.source?.let { source ->

@@ -81,33 +81,9 @@ fn build_bookmarks(n: usize) -> (BookmarkTree, BookmarkId) {
     (tree, big_folder)
 }
 
-fn reference_frecency(entry: &HistoryEntry, now: Millis) -> f64 {
-    let weight = |at: Millis| match (now - at) / DAY_MS {
-        0..=3 => 100.0,
-        4..=13 => 70.0,
-        14..=30 => 50.0,
-        31..=89 => 30.0,
-        _ => 10.0,
-    };
-    let samples: Vec<Millis> = if entry.visit_times.is_empty() {
-        vec![entry.last_visit]
-    } else {
-        entry.visit_times.clone()
-    };
-    let mean = samples.iter().map(|&at| weight(at)).sum::<f64>() / samples.len() as f64;
-    mean * f64::from(entry.visits.max(1))
-}
-
 fn reference_recent(history: &History, limit: usize) -> Vec<String> {
     let mut list: Vec<&HistoryEntry> = history.entries().collect();
     list.sort_by_key(|e| std::cmp::Reverse(e.last_visit));
-    list.truncate(limit);
-    list.into_iter().map(|e| e.url.clone()).collect()
-}
-
-fn reference_top_sites(history: &History, limit: usize, now: Millis) -> Vec<String> {
-    let mut list: Vec<&HistoryEntry> = history.entries().collect();
-    list.sort_by(|a, b| reference_frecency(b, now).total_cmp(&reference_frecency(a, now)));
     list.truncate(limit);
     list.into_iter().map(|e| e.url.clone()).collect()
 }
@@ -134,7 +110,7 @@ fn linear_find_url<'a>(tree: &'a BookmarkTree, url: &str) -> Option<&'a Bookmark
 }
 
 #[test]
-fn history_top_sites_recent_search_and_frecency_match_reference_with_ties_and_unicode() {
+fn history_recent_and_search_match_reference_with_ties_and_unicode() {
     let mut entries = Vec::new();
     for i in 0..600 {
         let bucket = (i % 15) as i64;
@@ -162,46 +138,6 @@ fn history_top_sites_recent_search_and_frecency_match_reference_with_ties_and_un
     }
     let history = History::from_entries(entries);
 
-    for entry in history.entries() {
-        assert_eq!(
-            entry.frecency(NOW).to_bits(),
-            reference_frecency(entry, NOW).to_bits()
-        );
-    }
-
-    for delta in [
-        -5 * DAY_MS,
-        -DAY_MS - 1,
-        -DAY_MS,
-        -DAY_MS + 1,
-        -1,
-        0,
-        1,
-        4 * DAY_MS - 1,
-        4 * DAY_MS,
-        14 * DAY_MS - 1,
-        14 * DAY_MS,
-        31 * DAY_MS - 1,
-        31 * DAY_MS,
-        90 * DAY_MS - 1,
-        90 * DAY_MS,
-        200 * DAY_MS,
-    ] {
-        let probe = HistoryEntry {
-            url: "https://boundary.example/".into(),
-            title: String::new(),
-            favicon: None,
-            visits: 3,
-            last_visit: NOW - delta,
-            visit_times: vec![NOW - delta],
-        };
-        assert_eq!(
-            probe.frecency(NOW).to_bits(),
-            reference_frecency(&probe, NOW).to_bits(),
-            "frecency boundary delta={delta}"
-        );
-    }
-
     for limit in [0, 1, 5, 20, 256, 300, 1000] {
         let got_recent: Vec<String> = history
             .recent(limit)
@@ -212,17 +148,6 @@ fn history_top_sites_recent_search_and_frecency_match_reference_with_ties_and_un
             got_recent,
             reference_recent(&history, limit),
             "recent limit={limit}"
-        );
-
-        let got_top: Vec<String> = history
-            .top_sites(limit, NOW)
-            .into_iter()
-            .map(|e| e.url.clone())
-            .collect();
-        assert_eq!(
-            got_top,
-            reference_top_sites(&history, limit, NOW),
-            "top_sites limit={limit}"
         );
 
         for query in [
@@ -349,13 +274,6 @@ impl ReferenceHistory {
     fn recent(&self, limit: usize) -> Vec<String> {
         let mut list: Vec<&HistoryEntry> = self.entries.values().collect();
         list.sort_by_key(|e| std::cmp::Reverse(e.last_visit));
-        list.truncate(limit);
-        list.into_iter().map(|e| e.url.clone()).collect()
-    }
-
-    fn top_sites(&self, limit: usize, now: Millis) -> Vec<String> {
-        let mut list: Vec<&HistoryEntry> = self.entries.values().collect();
-        list.sort_by(|a, b| reference_frecency(b, now).total_cmp(&reference_frecency(a, now)));
         list.truncate(limit);
         list.into_iter().map(|e| e.url.clone()).collect()
     }
@@ -550,19 +468,6 @@ fn history_trim_consecutive_overflows_preserve_tie_order_and_top_sites() {
     assert!(history.get("https://b.example/").is_some());
     let urls_after_b: HashSet<String> = history.entries().map(|e| e.url.clone()).collect();
     assert_eq!(urls_after_b, reference.urls());
-    let top_after_b: Vec<String> = history
-        .top_sites(2, NOW)
-        .into_iter()
-        .map(|e| e.url.clone())
-        .collect();
-    assert_eq!(top_after_b, reference.top_sites(2, NOW));
-    assert_eq!(
-        top_after_b,
-        vec![
-            "https://a.example/".to_owned(),
-            "https://b.example/".to_owned()
-        ]
-    );
     let recent_after_b: Vec<String> = history
         .recent(10)
         .into_iter()
@@ -579,21 +484,6 @@ fn history_trim_consecutive_overflows_preserve_tie_order_and_top_sites() {
     assert!(history.get("https://c.example/").is_some());
     let urls_after_c: HashSet<String> = history.entries().map(|e| e.url.clone()).collect();
     assert_eq!(urls_after_c, reference.urls());
-    let top_after_c: Vec<String> = history
-        .top_sites(4, NOW)
-        .into_iter()
-        .map(|e| e.url.clone())
-        .collect();
-    assert_eq!(top_after_c, reference.top_sites(4, NOW));
-    assert_eq!(
-        top_after_c,
-        vec![
-            "https://a.example/".to_owned(),
-            "https://c.example/".to_owned(),
-            "https://mid-0.example/".to_owned(),
-            "https://mid-1.example/".to_owned(),
-        ]
-    );
     let recent_after_c: Vec<String> = history
         .recent(10)
         .into_iter()
@@ -860,12 +750,6 @@ fn bench_hot_paths() {
     let bm_n = if cfg!(debug_assertions) { 400 } else { 10_000 };
     let history = build_history(history_n);
     assert_eq!(history.len(), history_n);
-
-    let top_sites_us = median_us(5, || {
-        let res = history.top_sites(12, NOW);
-        black_box(res.len());
-    });
-    eprintln!("BENCH history_top_sites_{history_n}: {top_sites_us:.1} us");
 
     let recent_us = median_us(5, || {
         let res = history.recent(20);

@@ -28,6 +28,14 @@ pub fn chord(keys: &str) -> String {
     chord_on(ardia_state::shortcuts::Platform::current(), keys)
 }
 
+pub fn split_enter(platform: ardia_state::shortcuts::Platform) -> &'static str {
+    if platform.is_mac() {
+        "alt-enter"
+    } else {
+        "alt-shift-enter"
+    }
+}
+
 pub fn chord_on(platform: ardia_state::shortcuts::Platform, keys: &str) -> String {
     if platform.is_mac() {
         return keys.to_owned();
@@ -576,13 +584,13 @@ impl Browser {
 
     pub fn settle_rows(&self, cx: &mut TestAppContext) {
         let frame = std::time::Duration::from_millis(16);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let deadline = crate::sidebar::motion_clock::now() + Duration::from_secs(10);
         let window = self.window.as_str().to_owned();
         let mut last = self.bounds(cx, "new-tab-row");
         let mut still = 0;
         while still < 2 {
             assert!(
-                std::time::Instant::now() < deadline,
+                crate::sidebar::motion_clock::now() < deadline,
                 "the sidebar rows never came to rest"
             );
             if crate::sidebar::motion_clock::stepped() {
@@ -735,6 +743,24 @@ impl Browser {
         self.redraw(cx);
         let mut visual = VisualTestContext::from_window(self.handle.into(), cx);
         visual.simulate_click(at, gpui::Modifiers::none());
+        visual.run_until_parked();
+    }
+
+    pub fn rapid_click_at(&self, cx: &mut TestAppContext, at: gpui::Point<Pixels>) {
+        let mut visual = self.visual(cx);
+        visual.simulate_event(gpui::MouseDownEvent {
+            button: gpui::MouseButton::Left,
+            position: at,
+            modifiers: gpui::Modifiers::none(),
+            click_count: 2,
+            first_mouse: false,
+        });
+        visual.simulate_event(gpui::MouseUpEvent {
+            button: gpui::MouseButton::Left,
+            position: at,
+            modifiers: gpui::Modifiers::none(),
+            click_count: 2,
+        });
         visual.run_until_parked();
     }
 

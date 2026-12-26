@@ -31,6 +31,7 @@ fn with_download(browser: &Browser, cx: &mut TestAppContext) {
             filename: "file.zip".into(),
             path: "/tmp/file.zip".into(),
             state: ardia_state::downloads::DownloadState::Finished,
+            failure_reason: None,
             paused: false,
             dangerous: None,
             received: 10.0,
@@ -42,6 +43,7 @@ fn with_download(browser: &Browser, cx: &mut TestAppContext) {
             staging: None,
             start_time: None,
             file: None,
+            tab: None,
             extra: Default::default(),
         },
     );
@@ -193,6 +195,42 @@ fn right_clicking_update_does_not_open_the_window_menu(cx: &mut TestAppContext) 
     visual.simulate_mouse_down(at, gpui::MouseButton::Right, Modifiers::none());
     visual.run_until_parked();
     assert_eq!(visual.take_window_menu(), None);
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn install_intent_prepares_only_a_ready_update_on_focus_or_sustained_hover(
+    cx: &mut TestAppContext,
+) {
+    use super::support::{activate, other_window};
+    use crate::host::UpdateCommand;
+    use crate::primitives::controls::NATIVE_TOOLTIP_DELAY;
+
+    let browser = Browser::open(cx);
+    let other = other_window(cx);
+    let prepared = || {
+        let calls = browser.host.take_calls();
+        assert!(!calls.contains(&HostCall::Update(UpdateCommand::Install)));
+        calls.contains(&HostCall::Update(UpdateCommand::PrepareInstall))
+    };
+    for (pending, ready) in [(downloading(), false), (ready(), true)] {
+        activate(cx, other);
+        browser.host.set_pending_update(pending);
+        browser.redraw(cx);
+        browser.host.take_calls();
+        activate(cx, browser.handle.into());
+        assert_eq!(prepared(), ready);
+        let at = browser.drawn(cx, "update-button").center();
+        let mut visual = browser.visual(cx);
+        visual.simulate_mouse_move(at, None, Modifiers::none());
+        visual.run_until_parked();
+        assert!(!prepared());
+        visual.executor().advance_clock(NATIVE_TOOLTIP_DELAY);
+        visual.run_until_parked();
+        assert_eq!(prepared(), ready);
+        visual.simulate_mouse_move(gpui::point(px(400.0), px(300.0)), None, Modifiers::none());
+        visual.run_until_parked();
+    }
 }
 
 #[gpui::test]
@@ -426,6 +464,66 @@ fn the_update_button_fits_every_layout(cx: &mut TestAppContext) {
                     }
                 }
             }
+        }
+    }
+}
+
+fn check_strip_controls(browser: &Browser, cx: &mut TestAppContext, shown: [bool; 3], case: &str) {
+    let strip = browser.drawn(cx, "tab-strip");
+    let controls = ["profile-indicator", "downloads-button", "update-button"];
+    for (selector, expected) in controls.into_iter().zip(shown) {
+        let button = browser.bounds(cx, selector);
+        assert_eq!(button.is_some(), expected, "{case} {selector}");
+        if let Some(button) = button {
+            let top = button.top() - strip.top();
+            let bottom = strip.bottom() - button.bottom();
+            assert!(
+                f32::from(top - bottom).abs() <= 1.,
+                "{case} {selector} has gaps {top:?} and {bottom:?}"
+            );
+        }
+    }
+}
+
+#[gpui::test]
+fn trailing_controls_stay_centered_in_the_top_strip(cx: &mut TestAppContext) {
+    use ardia_state::platform::Platform;
+
+    for platform in [Platform::Mac, Platform::Windows, Platform::Linux] {
+        let _platform = super::support::DrawnPlatform::on(cx, platform);
+        for profile in [false, true] {
+            let browser = Browser::open(cx);
+            if profile {
+                browser.create_profile(cx, "Work", None);
+            }
+            for downloads in [false, true] {
+                if downloads {
+                    with_download(&browser, cx);
+                }
+                for update in [false, true] {
+                    browser
+                        .host
+                        .set_pending_update(if update { ready() } else { None });
+                    for (frame, compact) in [0, 8, 12]
+                        .into_iter()
+                        .flat_map(|frame| [(frame, false), (frame, true)])
+                    {
+                        settings(
+                            &browser,
+                            cx,
+                            SettingsPatch::new()
+                                .set("tabLayout", "top")
+                                .set("autoHideTabs", false)
+                                .set("compactToolbar", compact)
+                                .set("pageFrame", frame),
+                        );
+                        browser.redraw(cx);
+                        let case = format!("{platform:?} frame={frame} compact={compact}");
+                        check_strip_controls(&browser, cx, [profile, downloads, update], &case);
+                    }
+                }
+            }
+            browser.remove_window(cx);
         }
     }
 }

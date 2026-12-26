@@ -114,6 +114,7 @@ fn fold_button(c: &Chrome, collapsed: bool) -> AnyElement {
     };
     divider_action(c, "pinned-fold", label, Msg::command("togglePinnedFold"))
         .aria_expanded(!collapsed)
+        .observe_control_click(crate::press_telemetry::dead_click::PINNED_FOLD)
         .pr(px(ACTION_GAP))
         .child(hover_glyph(
             c,
@@ -191,6 +192,7 @@ pub fn clear_divider(c: &Chrome, profile: &ardia_state::ProfileId, clearable: us
             crate::sidebar::row_look::set_hovered(&key, DIVIDER_GROUP, *hovered, redraw, window, cx)
         })
         .debug_selector(|| "clear-divider".into())
+        .on_drag_move(crate::sidebar::drag::link_left_rows(c))
         .group(DIVIDER_GROUP)
         .flex_none()
         .h(px(height))

@@ -1,4 +1,5 @@
 #if os(iOS)
+  import ArdiaDesign
   import SwiftUI
   import WidgetKit
 
@@ -11,12 +12,12 @@
       self.key = key
     }
 
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: 4)
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: Spacing.tight, alignment: .top), count: 4)
 
     public var body: some View {
       Group {
         if !snapshot.isSyncEnabled {
-          MacTabsEmptyView(title: "Sync With Your Mac", message: nil, symbol: "pin", size: .medium)
+          MacTabsEmptyView(title: "Sync With Your Computer", message: nil, symbol: "pin", size: .medium)
             .widgetURL(SystemLink.macTabs.url(signedWith: key))
         } else if snapshot.pinnedSites.isEmpty {
           MacTabsEmptyView(title: "No Pinned Sites", message: nil, symbol: "pin", size: .medium)
@@ -26,7 +27,6 @@
             ForEach(snapshot.pinnedSites.prefix(SystemSnapshot.pinnedSiteLimit)) { site in
               if let destination = MacTabsLayout.link(for: site, key: key) {
                 Link(destination: destination) { cell(site) }
-                  .buttonStyle(.plain)
               }
             }
           }
@@ -37,12 +37,13 @@
     }
 
     private func cell(_ site: SystemTab) -> some View {
-      VStack(spacing: 4) {
+      VStack(spacing: Spacing.hairline) {
         SiteTile(tab: site, side: 40)
         Text(verbatim: site.displayTitle)
-          .font(.caption2)
+          .textRole(.badge).fontWeight(.regular)
           .foregroundStyle(.secondary)
           .lineLimit(1)
+          .privacySensitive()
       }
       .frame(maxWidth: .infinity)
       .contentShape(.rect)

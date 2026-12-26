@@ -1,5 +1,7 @@
 mod navigation;
 
+pub(crate) use navigation::SiteVisits;
+
 pub use ardia_webkit::site_sync::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -235,12 +237,10 @@ impl CookieObservations {
 
 #[derive(Default)]
 struct SyncState {
-    trails: HashMap<TabId, Vec<(String, f64)>>,
     hooked: bool,
     next_timer: u64,
     timers: HashMap<String, u64>,
     observations: HashMap<String, CookieObservations>,
-    tab_urls: HashMap<TabId, String>,
 }
 
 static SYNC: Mutex<Option<SyncState>> = Mutex::new(None);
@@ -464,7 +464,7 @@ impl AppCoordinator {
         );
     }
 
-    fn carries_site_data_in_background(&self) -> bool {
+    pub(crate) fn carries_site_data_in_background(&self) -> bool {
         background_carry_enabled(&self.store().snapshot().settings)
     }
 
@@ -978,7 +978,7 @@ impl AppCoordinator {
         }
     }
 
-    pub(super) fn queue_cookie_observation(&self, profile: String, announce: bool) {
+    pub(crate) fn queue_cookie_observation(&self, profile: String, announce: bool) {
         if let Some(observation) = self.request_cookie_observation(&profile, announce) {
             self.refresh_webkit_cookies(profile, observation);
         }
@@ -1630,39 +1630,21 @@ mod tests {
     }
 
     #[test]
-    fn webkit_in_use_and_background_carry_rules() {
+    fn background_carry_rules() {
         use EngineMode::*;
 
-        let mut ledger = Ledger::default();
-        let mut entry = SiteEntry::default();
-        entry.at.set(PageEngine::Webkit, 1.0);
-        let work = ledger.entry("work".into()).or_default();
-        work.sites.insert("past.test".into(), entry);
-        let empty = Ledger::new();
-
-        for (mode, carry, rule, has_ledger, profile, want) in [
-            (Chromium, true, true, true, "work", false),
-            (Automatic, true, true, true, "work", true),
-            (Automatic, false, true, true, "work", false),
-            (Automatic, true, false, false, "p", false),
-            (Automatic, true, true, false, "p", true),
-            (Automatic, true, false, true, "work", true),
-            (Webkit, true, false, false, "z", true),
+        for (mode, carry, want) in [
+            (Chromium, true, false),
+            (Automatic, true, true),
+            (Automatic, false, false),
+            (Webkit, true, true),
         ] {
-            let mut s = Settings {
+            let s = Settings {
                 engine_mode: mode,
                 engine_switch_carries_site_data: carry,
                 ..Default::default()
             };
-            if rule {
-                s.website_engines
-                    .insert("https://past.test".into(), PageEngine::Webkit);
-            }
-            if mode == Chromium {
-                assert!(!background_carry_enabled(&s));
-            }
-            let l = if has_ledger { &ledger } else { &empty };
-            assert_eq!(webkit_in_use(&s, l, profile), want);
+            assert_eq!(background_carry_enabled(&s), want);
         }
     }
 }
@@ -1670,12 +1652,3 @@ mod tests {
 #[cfg(test)]
 #[path = "../../tests/integration/chaos_support/site_data.rs"]
 mod contract_matrix;
-
-impl CookieObserver for AppCoordinator {
-    #[cfg(target_os = "macos")]
-    fn cookies_changed_in(&self, profile: String) {
-        if self.carries_site_data_in_background() {
-            self.queue_cookie_observation(profile, true);
-        }
-    }
-}

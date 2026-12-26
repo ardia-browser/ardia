@@ -1,9 +1,7 @@
-use std::rc::Rc;
-use std::sync::Arc;
+use std::{rc::Rc, sync::Arc};
 
-use ardia_state::profiles::Profile;
 use ardia_state::settings::{Appearance, Settings};
-use ardia_state::{BrowserState, ProfileId};
+use ardia_state::{BrowserState, ProfileId, profiles::Profile};
 use ardia_theme::tokens::{self, DiaTokens};
 use ardia_theme::{
     ColorRoles, FieldSurface, RgbaColor, SidebarTextSize, Theme, WindowTreatment,
@@ -14,6 +12,8 @@ use gpui::{BackdropLayerSpec, Hsla, WindowAppearance};
 use crate::primitives::glass::{GlassLook, panel_glass_tint};
 use crate::primitives::theme_bridge::{backdrop_spec, backdrop_spec_sized, hsla};
 use crate::primitives::tokens::typography::PanelText;
+
+mod preview;
 
 pub const UI_FONT: &str = ".SystemUIFont";
 
@@ -29,37 +29,10 @@ thread_local! {
     static PROFILE_LOOKS: std::cell::RefCell<std::collections::HashMap<ProfileId, Rc<Look>>> =
         std::cell::RefCell::new(std::collections::HashMap::new());
     static LIQUID_GLASS_AVAILABLE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
-    static PAGE_CSS: std::cell::RefCell<std::collections::HashMap<u64, Rc<str>>> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
 pub fn clear_dev_caches() {
     PROFILE_LOOKS.with(|looks| looks.borrow_mut().clear());
-    PAGE_CSS.with(|kept| kept.borrow_mut().clear());
-}
-
-const KEPT_PAGE_CSS: usize = 32;
-
-fn register_page_css(roles: &ColorRoles) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let css = ardia_theme::theme_file::plugin_page_css(roles);
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    css.hash(&mut hasher);
-    let key = hasher.finish();
-    PAGE_CSS.with(|kept| {
-        let mut kept = kept.borrow_mut();
-        if !kept.contains_key(&key) {
-            if kept.len() >= KEPT_PAGE_CSS {
-                kept.clear();
-            }
-            kept.insert(key, Rc::from(css));
-        }
-    });
-    key
-}
-
-pub fn page_css(key: u64) -> Option<Rc<str>> {
-    PAGE_CSS.with(|kept| kept.borrow().get(&key).cloned())
 }
 
 pub fn note_liquid_glass_available(available: bool) {
@@ -111,7 +84,6 @@ pub const CARD_SHADOW_SHARE: f32 = 0.8;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
-    pub page_css: u64,
     pub text: Hsla,
     pub text_tab: Hsla,
     pub text_selected: Hsla,
@@ -241,7 +213,6 @@ impl Palette {
         };
         let theme_panel = crate::primitives::controls::theme_panel_fill(treatment);
         Palette {
-            page_css: register_page_css(roles),
             text: c(roles.text_primary),
             text_tab: c(roles.text_tab),
             text_selected: c(theme.row_selected_text),
@@ -345,7 +316,7 @@ impl Palette {
             ntp_bar: c(roles.ntp_bar_solid),
             ntp_bar_border: c(roles.ntp_bar_border),
             mark: c(roles.mark),
-            shadow: c(RgbaColor::black(if roles.dark { 0.35 } else { 0.12 })),
+            shadow: c(RgbaColor::black(tokens::opacity::shadow(roles.dark))),
             profile_name: c(profile_name),
             popover_shadow: c(RgbaColor::black(
                 ardia_theme::tokens::shadow::POPOVER.opacity(roles.dark),
@@ -454,7 +425,7 @@ impl Look {
         hsla(self.treatment.page_background())
     }
 
-    #[cfg(any(debug_assertions, feature = "preview"))]
+    #[cfg(any(debug_assertions, test, feature = "preview"))]
     pub(crate) fn gallery(theme: Theme, glass_tint: Option<f64>) -> Self {
         use ardia_state::settings::InterfaceStyle;
         let mut state = BrowserState::default();
@@ -535,6 +506,9 @@ impl Look {
         if ink != look.theme {
             let mut tinted = Look::painted(state, key, ink);
             tinted.p.surface_dark = look.p.surface_dark;
+            tinted.p.tooltip_fill = look.p.tooltip_fill;
+            tinted.p.tooltip_text = look.p.tooltip_text;
+            tinted.p.tooltip_ring = look.p.tooltip_ring;
             tinted.p.glass_panel_tint = look.p.glass_panel_tint;
             tinted.surface = Some(Rc::new(look.clone()));
             look.ink = Some(Rc::new(tinted));
@@ -612,7 +586,7 @@ impl Look {
     pub fn same(&self, other: &Look) -> bool {
         self.key.same(&other.key)
             && self.p == other.p
-            && self.dark == other.dark
+            && self.ink.as_ref().map(|ink| &ink.p) == other.ink.as_ref().map(|ink| &ink.p)
             && self.glass == other.glass
             && self.glass_tint == other.glass_tint
             && self.text_size == other.text_size
@@ -785,9 +759,11 @@ mod tests {
             ink.p.surface_dark && look.p.surface_dark,
             "tooltips and popover tints opened from the sidebar keep the window's dark appearance"
         );
+        assert_eq!(ink.p.tooltip_fill, look.p.tooltip_fill);
+        assert_eq!(ink.p.tooltip_text, look.p.tooltip_text);
         assert_eq!(
             ink.p.glass_panel_tint, look.p.glass_panel_tint,
-            "liquid glass tooltips and popovers opened from the sidebar keep the window surface tint"
+            "popovers opened from the sidebar keep the window surface tint"
         );
         assert_eq!(
             ink.surface().p,

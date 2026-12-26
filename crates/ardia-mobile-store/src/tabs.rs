@@ -1,10 +1,9 @@
 pub use ardia_browsing_core::archive::{AutoArchiveInterval, is_auto_archive_due};
+pub use ardia_browsing_core::tab_lifecycle::{
+    DEFAULT_UNDO_LIMIT as UNDO_LIMIT, POSITION_STEP, SpaceFilter as TabSpaces, position_between,
+};
 pub use ardia_browsing_core::url::is_syncable_url;
 
-pub const POSITION_STEP: f64 = 1024.0;
-pub const UNDO_LIMIT: usize = 20;
-pub const RECENT_TABS_LIMIT: usize = 8;
-pub const ARCHIVE_CARD_THRESHOLD: usize = 8;
 pub const ARCHIVE_RETENTION_MS: i64 = ardia_browsing_core::history::HISTORY_RETENTION_MS;
 pub const ARCHIVE_LIMIT: usize = 2000;
 pub const MOST_MOVED_TABS: usize = 2000;
@@ -74,35 +73,6 @@ pub struct TabPatch {
     pub theme_color: Option<String>,
     pub snapshot_file: Option<String>,
     pub pinned_key: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct TabSpaces {
-    pub current: Option<String>,
-    pub default_id: Option<String>,
-    pub known: Vec<String>,
-}
-
-impl TabSpaces {
-    #[must_use]
-    pub fn is_split(&self) -> bool {
-        self.current
-            .as_ref()
-            .is_some_and(|current| self.known.contains(current))
-    }
-
-    #[must_use]
-    pub fn space_of<'a>(&'a self, space_id: Option<&'a String>) -> Option<&'a String> {
-        match space_id {
-            Some(id) if self.known.contains(id) => Some(id),
-            _ => self.default_id.as_ref(),
-        }
-    }
-
-    #[must_use]
-    pub fn belongs(&self, space_id: Option<&String>) -> bool {
-        !self.is_split() || self.space_of(space_id) == self.current.as_ref()
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -188,19 +158,6 @@ impl OpenRequest {
     }
 }
 
-#[must_use]
-pub fn position_between(lower: Option<f64>, upper: Option<f64>) -> Option<f64> {
-    match (lower, upper) {
-        (None, None) => Some(0.0),
-        (Some(lower), None) => Some(lower + POSITION_STEP),
-        (None, Some(upper)) => Some(upper - POSITION_STEP),
-        (Some(lower), Some(upper)) => {
-            let middle = f64::midpoint(lower, upper);
-            (middle > lower && middle < upper && upper - lower > 1e-6).then_some(middle)
-        }
-    }
-}
-
 fn by_position(a: &Tab, b: &Tab) -> std::cmp::Ordering {
     a.position.total_cmp(&b.position)
 }
@@ -241,19 +198,6 @@ fn insert_sorted(list: &mut Vec<Tab>, tab: Tab) {
     list.insert(index, tab);
 }
 
-fn renumber(list: &mut [Tab]) {
-    let mut position = 0.0;
-    for tab in list {
-        tab.position = position;
-        position += POSITION_STEP;
-    }
-}
-
-fn end_position(list: &[Tab]) -> f64 {
-    list.last()
-        .map_or(0.0, |last| last.position + POSITION_STEP)
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IncomingTab {
     pub key: String,
@@ -273,64 +217,9 @@ pub struct SharedTab {
     pub selecting: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PinnedMatchKind {
-    Tied,
-    MovedOn,
-    SameAddress,
-}
-
-#[must_use]
-pub fn tab_for_remote<'a>(
-    open: &'a [Tab],
-    url: &str,
-    space_id: Option<&str>,
-    pinned_key: Option<&str>,
-) -> Option<(&'a Tab, PinnedMatchKind)> {
-    let in_space: Vec<&Tab> = open
-        .iter()
-        .filter(|t| t.space_id.as_deref() == space_id)
-        .collect();
-    if let Some(key) = pinned_key {
-        let tied = in_space
-            .iter()
-            .filter(|t| t.pinned_key.as_deref() == Some(key))
-            .fold(None, |best: Option<&Tab>, tab| match best {
-                Some(best) if best.last_active_ms >= tab.last_active_ms => Some(best),
-                _ => Some(tab),
-            });
-        if let Some(tied) = tied {
-            let kind = if tied.url == url {
-                PinnedMatchKind::Tied
-            } else {
-                PinnedMatchKind::MovedOn
-            };
-            return Some((tied, kind));
-        }
-    }
-    in_space
-        .into_iter()
-        .find(|t| t.url == url && (pinned_key.is_none() || t.pinned_key.is_none()))
-        .map(|t| (t, PinnedMatchKind::SameAddress))
-}
-
-#[must_use]
-pub fn tab_matches_query(tab: &Tab, query: &str) -> bool {
-    let needle = ardia_browsing_core::text::fold_diacritics(query.trim());
-    if needle.is_empty() {
-        return true;
-    }
-    let title = if tab.is_private {
-        format!("Incognito {}", tab.title)
-    } else {
-        tab.title.clone()
-    };
-    ardia_browsing_core::text::fold_diacritics(&title).contains(&needle)
-        || ardia_browsing_core::text::fold_diacritics(&tab.url).contains(&needle)
-}
-
 mod archive;
 mod arrange;
+mod lifecycle;
 
 #[cfg(test)]
 mod tests;

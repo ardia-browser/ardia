@@ -2,13 +2,16 @@ pub mod choice;
 pub mod client;
 pub mod consent;
 pub mod context;
-pub mod counted;
+pub use context::runtime::counted;
+#[path = "counted.rs"]
+mod counted_shared;
 pub mod counts;
 pub mod crash;
 pub mod daily;
 pub mod gate;
 pub mod ids;
 pub mod journeys;
+mod launch;
 pub mod local;
 pub mod native_crash;
 pub mod perf;
@@ -26,6 +29,7 @@ use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
+pub use client::deferred::DeferredCapture;
 pub use client::{
     AskPlacement, CaptureOptions, Client, ClientSession, Config, PostKind, Poster, PreviousSession,
     SharingSource, client,
@@ -81,51 +85,19 @@ fn start_with(config: Config, probe: Option<LaunchProbe>) -> ClientSession {
     if !continuing {
         let consent = consent_now();
         match probe {
-            Some(probe) => launch_events_later(&client, &session, launch_props, probe, consent),
-            None => launch_events(&client, &session, launch_props, consent.as_ref()),
+            Some(probe) => launch::events_later(
+                &client,
+                &session,
+                launch_props,
+                probe,
+                consent,
+                launch::on_a_thread,
+            ),
+            None => launch::events(&client, &session, launch_props, consent.as_ref()),
         }
     }
     schedule_hourly(&client, HOUR);
     session
-}
-
-fn launch_events_later(
-    client: &std::sync::Arc<Client>,
-    session: &ClientSession,
-    props: Map<String, Value>,
-    probe: LaunchProbe,
-    consent: Option<Consent>,
-) {
-    type LaunchJob = (
-        std::sync::Arc<Client>,
-        ClientSession,
-        Map<String, Value>,
-        LaunchProbe,
-        Option<Consent>,
-    );
-    let job: std::sync::Arc<parking_lot::Mutex<Option<LaunchJob>>> =
-        std::sync::Arc::new(parking_lot::Mutex::new(Some((
-            client.clone(),
-            session.clone(),
-            props,
-            probe,
-            consent,
-        ))));
-    let run = |job: &parking_lot::Mutex<Option<LaunchJob>>| {
-        let taken = job.lock().take();
-        if let Some((client, session, mut props, probe, consent)) = taken {
-            props.extend(probe());
-            launch_events(&client, &session, props, consent.as_ref());
-        }
-    };
-    let queued = job.clone();
-    let scope = scope::Carried::here();
-    let spawned = std::thread::Builder::new()
-        .name("ardia-telemetry-launch".into())
-        .spawn(move || scope.run(|| run(&queued)));
-    if spawned.is_err() {
-        run(&job);
-    }
 }
 
 pub fn schedule_hourly(client: &Client, first: Duration) {
@@ -148,6 +120,24 @@ pub fn capture_for(
     consent: Option<&Consent>,
 ) -> bool {
     client().is_some_and(|client| client.capture(event, &props, consent, CaptureOptions::default()))
+}
+
+pub fn capture_urgent_for(
+    event: &'static str,
+    props: Map<String, Value>,
+    consent: &Consent,
+) -> bool {
+    client().is_some_and(|client| {
+        client.capture(
+            event,
+            &props,
+            Some(consent),
+            CaptureOptions {
+                urgent: true,
+                ..Default::default()
+            },
+        )
+    })
 }
 
 pub fn capture_raw_for(
@@ -214,9 +204,10 @@ pub fn flush() {
 
 pub fn reset_anonymous_id(client: &Client) -> String {
     let began = consent_now();
+    let reset = client.resetting_identity();
     client.clear_local();
     let shared_throughout = still_valid(began.as_ref());
-    let install_id = client.replace_install_id();
+    let install_id = reset.replace_install_id();
     let consent = if shared_throughout {
         consent_now()
     } else {
@@ -229,33 +220,6 @@ pub fn reset_anonymous_id(client: &Client) -> String {
         CaptureOptions::default(),
     );
     install_id
-}
-
-fn launch_events(
-    client: &Client,
-    session: &ClientSession,
-    extra: Map<String, Value>,
-    consent: Option<&Consent>,
-) {
-    let mut props = Map::new();
-    props.insert("previous_session".into(), json!(session.previous.as_str()));
-    for (key, value) in extra {
-        props.insert(key, value);
-    }
-    let info = client.info();
-    if let Some(boot) = info.boot_time
-        && session.previous == PreviousSession::Unclean
-    {
-        props.insert(
-            "rebooted_since".into(),
-            json!(session.last_launch_at.map(|last| boot > last)),
-        );
-    }
-    client.capture("app_launched", &props, consent, CaptureOptions::default());
-    if let Some(from) = &session.updated_from {
-        let props = Map::from_iter([("from_version".to_owned(), json!(from))]);
-        client.capture("app_updated", &props, consent, CaptureOptions::default());
-    }
 }
 
 pub fn emit_usage(consent: Option<&Consent>) {
@@ -359,6 +323,18 @@ fn local_store_report(
     )
 }
 
+pub fn expect_session_end(expected: bool, deadline: std::time::Instant) -> bool {
+    client().is_none_or(|client| {
+        let mut note = Map::from_iter([("sessionOpen".to_owned(), json!(!expected))]);
+        if expected {
+            note.insert("lastQuitAt".to_owned(), json!(ids::now_ms()));
+            emit_usage(consent_now().as_ref());
+        }
+        client.save_fields(note);
+        client.persist_by(deadline)
+    })
+}
+
 pub fn begin_ending() {
     if let Some(client) = client() {
         client.begin_ending();
@@ -373,6 +349,10 @@ pub struct SessionEnd {
 
 pub fn seal_writes_by(deadline: std::time::Instant) -> bool {
     client().is_none_or(|client| client.seal_by(deadline))
+}
+
+pub fn writes_ended() -> bool {
+    client().is_none_or(|client| client.writes_ended()) && client::stopped_ones_ended()
 }
 
 pub fn capture_session_end(

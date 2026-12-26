@@ -12,6 +12,7 @@
 #include "ui/aura/window_tree_host.h"
 #include "ui/base/base_window.h"
 #include "ui/base/ozone_buildflags.h"
+#include "ui/compositor/layer.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/native_ui_types.h"
 #include "ui/ozone/platform_selection.h"
@@ -243,6 +244,21 @@ bool PlaceWaylandPage(BrowserWindowInterface* browser,
 #else
   return false;
 #endif
+}
+
+void RoundWaylandPage(BrowserWindowInterface* browser,
+                      const gfx::RoundedCornersF& corners,
+                      const gfx::Rect& clip_in_frame) {
+  gfx::NativeWindow window = browser && browser->GetWindow()
+                                 ? browser->GetWindow()->GetNativeWindow()
+                                 : gfx::NativeWindow();
+  if (!window || !window->layer() ||
+      (corners.IsEmpty() && window->layer()->rounded_corner_radii().IsEmpty())) {
+    return;
+  }
+  window->layer()->SetClipRect(corners.IsEmpty() ? gfx::Rect() : clip_in_frame);
+  window->layer()->SetRoundedCornerRadius(corners);
+  window->layer()->SetIsFastRoundedCorner(true);
 }
 
 void SetWaylandDialogParent(gfx::NativeWindow dialog, void* parent_toplevel) {

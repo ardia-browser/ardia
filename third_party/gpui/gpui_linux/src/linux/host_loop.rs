@@ -56,6 +56,10 @@ pub trait HostLoop {
 
     fn place_native_view(&self, _window: u64, _view: u64, _placement: NativeViewFrame, _seq: u64) {}
 
+    fn rounds_page_corners(&self) -> bool {
+        false
+    }
+
     fn watch_native_views(&self, _notice: Box<dyn FnMut(NativeViewNotice)>) {}
 
     fn settle_native_view_notices(&self) {}

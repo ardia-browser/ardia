@@ -35,8 +35,9 @@ assemble webview
 cd "$work"
 (
   git clone -q --depth=1 https://chromium.googlesource.com/chromium/tools/depot_tools.git
-  export PATH="$PWD/depot_tools:$PATH" DEPOT_TOOLS_UPDATE=0
-  depot_tools/ensure_bootstrap
+  export PATH="$work/depot_tools:$work/depot_tools/.cipd_bin:$PATH" DEPOT_TOOLS_UPDATE=0
+  "$work/depot_tools/ensure_bootstrap" </dev/null
+  "$work/depot_tools/python-bin/python3" --version
   mkdir chromium
   cd chromium
   cat > .gclient <<GCLIENT
@@ -55,7 +56,7 @@ GCLIENT
   python3 "$repo/scripts/engine/android/prepare.py" "$PWD"
   export PYTHONPATH="$repo/scripts/agent/python-worker-cap${PYTHONPATH:+:$PYTHONPATH}"
   gn gen out/Ardia --args="target_os=\"android\" target_cpu=\"$cpu\" is_debug=false symbol_level=0 is_component_build=false chrome_pgo_phase=0"
-  autoninja -C out/Ardia content_shell_apk content/shell/android:ardia_chromium
+  autoninja -j "$(nproc)" -C out/Ardia content_shell_apk content/shell/android:ardia_chromium
 )
 cd "$work/chromium/src"
 if ! python3 "$repo/scripts/engine/android/bundle.py" "$PWD/out/Ardia" "$abi" "$results/engine"; then

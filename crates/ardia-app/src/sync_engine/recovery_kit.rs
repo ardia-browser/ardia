@@ -135,6 +135,8 @@ mod tests {
     use super::*;
     use crate::capture::png_size;
 
+    static KIT_OF_THIS_PROCESS: Mutex<()> = Mutex::new(());
+
     #[test]
     fn the_text_kit_matches_the_swift_sheet() {
         let words: Vec<String> = (1..=24).map(|i| format!("w{i}")).collect();
@@ -187,6 +189,9 @@ mod tests {
 
     #[test]
     fn startup_cleanup_never_removes_a_kit_written_this_session() {
+        let _kit = KIT_OF_THIS_PROCESS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let path = write_temporary_kit(b"%PDF-1.4 kit").expect("the kit is written");
         remove_temporary_kits();
         assert!(path.exists(), "a kit made this session stays");
@@ -239,6 +244,9 @@ mod tests {
     #[test]
     fn each_copy_of_ardia_writes_its_kit_in_its_own_private_folder() {
         use crate::fs_modes::{KEEPS_EXECUTE_BITS, mode_of, set_mode};
+        let _kit = KIT_OF_THIS_PROCESS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         std::fs::create_dir_all(temporary_folder()).expect("the folder is made");
         set_mode(&temporary_folder(), 0o755).expect("the folder starts open to others");
         let path = write_temporary_kit(b"%PDF-1.4 kit").expect("the kit is written");

@@ -72,7 +72,7 @@ UI update still happens.
 - **The UI's path, not a shortcut.** Where the UI does more than one store call, the socket does the same:
   `windows.close` goes through the window close guard (it asks first when the user set **Ask before closing a window
   with multiple tabs**, or while a download that isn't private runs, answers `refused` if they cancel, and keeps the last window to reopen). It shares the UI's
-  one-close-per-window guard (a second close of a window that is already asking, also with the close button's own download question, or closing answers `refused`, as does one whose question would replace a dialog open in that window), asks again when the close would take a tab its question didn't count or when more downloads run than it named, even if the setting was turned off meanwhile, and
+  one-close-per-window guard (a second close of a window that is already asking, also with the close button's own download question, or closing answers `refused`, as does one whose question would replace a dialog open in that window), asks again when the close would take a tab its question didn't count or when a download runs that it didn't name, even if the setting was turned off meanwhile, and
   decides whether a window is the last one at the moment its close commits, counting windows still animating closed as
   present, so two closes at once keep exactly one window to reopen. A close that is cancelled or refused (a tab arrived during the animation, or nobody could see the question) drops
   any last-window marker while a regular window is open, so the marker only ever sits on

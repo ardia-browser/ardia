@@ -1,7 +1,7 @@
 use ardia_state::actions::Action;
 use ardia_state::downloads::download_session;
 use ardia_state::windows::WindowKind;
-use ardia_state::{BrowserState, groups};
+use ardia_state::{BrowserState, DownloadId, groups};
 
 use super::{Warning, last_regular_window};
 
@@ -35,21 +35,25 @@ pub(super) fn is_needed(state: &BrowserState, action: &Action, warning: &Warning
     }
 }
 
-pub(super) fn downloads_running(state: &BrowserState, action: &Action) -> usize {
+pub(super) fn downloads_running(state: &BrowserState, action: &Action) -> Vec<DownloadId> {
     let asks_by_hand = matches!(action, Action::CloseWindow { window }
         if state.window(window.as_str()).is_some_and(|w| w.kind == WindowKind::Main));
     if !asks_by_hand {
-        return 0;
+        return Vec::new();
     }
     let items = state.downloads.items().iter();
     items
         .filter(|d| d.is_active() && download_session(state, d).is_none())
-        .count()
+        .map(|d| d.id.clone())
+        .collect()
 }
 
-pub(super) fn over_downloads(question: Warning, running: usize) -> Warning {
+pub(super) fn over_downloads(question: Warning, running: Vec<DownloadId>) -> Warning {
+    if running.is_empty() {
+        return question;
+    }
     Warning {
-        title: ardia_ui::popovers::prompts::downloads_running(running).into(),
+        title: ardia_ui::popovers::prompts::downloads_running(running.len()).into(),
         message: if question.closing.is_empty() {
             "Close this window anyway?".to_owned()
         } else {

@@ -6,7 +6,7 @@ use ardia_state::groups;
 use ardia_state::ids::IdGen;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::WindowKind;
-use ardia_state::{BrowserState, ProfileId, TabId, WindowId};
+use ardia_state::{BrowserState, DownloadId, ProfileId, TabId, WindowId};
 use ardia_ui::window::close_question::CloseQuestion;
 use futures::channel::oneshot;
 
@@ -65,7 +65,7 @@ pub struct Warning {
     pub confirm: String,
     pub suppression: &'static str,
     pub closing: Vec<TabId>,
-    pub downloads: usize,
+    pub downloads: Vec<DownloadId>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -262,7 +262,7 @@ pub fn close_window_warning(state: &BrowserState, window: &WindowId, closing: &[
         },
         suppression: ASK_AGAIN,
         closing: closing.to_vec(),
-        downloads: 0,
+        downloads: Vec::new(),
     }
 }
 
@@ -339,7 +339,7 @@ fn group_warning(state: &BrowserState, group: &str) -> Option<Warning> {
         confirm: "Close Group".to_owned(),
         suppression: ASK_AGAIN,
         closing: membership::group_members(&g.tab_ids),
-        downloads: 0,
+        downloads: Vec::new(),
     })
 }
 
@@ -366,7 +366,7 @@ fn move_warning(state: &BrowserState, tabs: &[TabId], profile: &ProfileId) -> Op
         confirm: if many { "Move Tabs" } else { "Move Tab" }.to_owned(),
         suppression: MOVE_ASK_AGAIN,
         closing: Vec::new(),
-        downloads: 0,
+        downloads: Vec::new(),
     })
 }
 
@@ -390,7 +390,7 @@ fn group_move_warning(
         confirm: "Move Group".to_owned(),
         suppression: MOVE_ASK_AGAIN,
         closing: membership::group_members(&g.tab_ids),
-        downloads: 0,
+        downloads: Vec::new(),
     })
 }
 
@@ -426,17 +426,16 @@ fn question_before(
     let running = if by_command {
         needed::downloads_running(state, action)
     } else {
-        0
+        Vec::new()
     };
     let ask = match agreed {
-        None => needed::is_needed(state, action, &fresh),
-        Some(asked) => membership::has_unnamed(&asked.closing, &fresh.closing),
+        None => !running.is_empty() || needed::is_needed(state, action, &fresh),
+        Some(asked) => {
+            membership::has_unnamed(&asked.closing, &fresh.closing)
+                || membership::has_unnamed(&asked.downloads, &running)
+        }
     };
-    if running == 0 {
-        return ask.then_some(fresh);
-    }
-    let named = agreed.map_or(0, |asked| asked.downloads);
-    (ask || running > named).then(|| needed::over_downloads(fresh, running))
+    ask.then(|| needed::over_downloads(fresh, running))
 }
 
 pub fn home_after_declined_move(
@@ -462,7 +461,7 @@ pub fn quit_warning(state: &BrowserState) -> Option<Warning> {
         confirm: "Quit".to_owned(),
         suppression: QUIT_ASK_AGAIN,
         closing: Vec::new(),
-        downloads: 0,
+        downloads: Vec::new(),
     })
 }
 

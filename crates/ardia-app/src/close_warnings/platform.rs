@@ -359,14 +359,19 @@ mod tests {
     #[test]
     fn a_download_started_during_the_question_is_asked_about_after_a_yes() {
         let _scope = crate::control_scope::ControlScope::isolated();
-        for (one_running, late_tab) in [(false, false), (false, true), (true, false), (true, true)]
+        for (first, late_tab) in [None, Some("downloading"), Some("finished")]
+            .into_iter()
+            .flat_map(|first| [(first, false), (first, true)])
         {
             let rig = Rig::new();
-            if one_running {
+            if first.is_some() {
                 rig.download_as("d0", "downloading", false);
             }
             let (id, reply) = rig.ask(0);
             rig.download("downloading");
+            if let Some(meanwhile) = first {
+                rig.download_as("d0", meanwhile, false);
+            }
             if late_tab {
                 rig.add_tab("https://late.example/");
             }
@@ -374,7 +379,7 @@ mod tests {
             rig.app.answer_confirm(id, true);
             rig.settle();
             let again = rig.shown().expect("the late download is asked about");
-            let running = 1 + usize::from(one_running);
+            let running = 1 + usize::from(first == Some("downloading"));
             assert_eq!(
                 again.title,
                 ardia_ui::popovers::prompts::downloads_running(running)

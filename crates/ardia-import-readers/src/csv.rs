@@ -11,13 +11,14 @@ const URL_KEYS: [&str; 7] = [
     "hostname",
     "login url",
 ];
-const USER_KEYS: [&str; 6] = [
+const USER_KEYS: [&str; 7] = [
     "username",
     "login_username",
     "login",
     "user",
     "email",
     "user name",
+    "login name",
 ];
 const PASS_KEYS: [&str; 3] = ["password", "login_password", "pass"];
 
@@ -83,7 +84,10 @@ pub fn passwords(text: &str) -> Result<(Vec<Credential>, usize), String> {
     let (Some(url), Some(pass)) = (column(&URL_KEYS), column(&PASS_KEYS)) else {
         return Err("This CSV doesn't have url and password columns".into());
     };
-    let user = column(&USER_KEYS);
+    let username_columns: Vec<usize> = USER_KEYS
+        .iter()
+        .filter_map(|k| header.iter().position(|h| h == k))
+        .collect();
     let realm = header.iter().position(|h| h == "httprealm");
     let field = |row: &Vec<String>, i: Option<usize>| {
         i.and_then(|i| row.get(i))
@@ -103,7 +107,10 @@ pub fn passwords(text: &str) -> Result<(Vec<Credential>, usize), String> {
             let password = field(row, Some(pass))?;
             Some(Credential {
                 url: site,
-                username: field(row, user).unwrap_or_default(),
+                username: username_columns
+                    .iter()
+                    .find_map(|&i| field(row, Some(i)))
+                    .unwrap_or_default(),
                 password: Zeroizing::new(password),
                 realm: field(row, realm),
             })
@@ -152,5 +159,28 @@ mod tests {
         assert_eq!(creds.len(), 1);
         assert_eq!(creds[0].url, "https://a.example/");
         assert_eq!(left_out, 2);
+    }
+
+    #[test]
+    fn a_login_named_by_another_column_keeps_its_name() {
+        let proton = "type,name,url,autofillUrls,email,username,password,note,totp,createTime,modifyTime,vault\n\
+            login,Shop,https://shop.example/,,me@example.com,,pw1,,,1,1,Personal\n\
+            login,Forum,https://forum.example/,,me@example.com,nick,pw2,,,1,1,Personal\n\
+            login,Router,https://router.example/,,,,pw3,,,1,1,Personal\n";
+        let keepass = "\"Account\",\"Login Name\",\"Password\",\"Web Site\",\"Comments\"\r\n\
+            \"Mail\",\"me\",\"pw\",\"https://mail.example/\",\"\"\r\n";
+        let both = "url,user,login name,password\n\
+            https://a.example/,alice,other,pw1\n\
+            https://b.example/,,bob,pw2\n";
+        for (text, names) in [
+            (proton, &["me@example.com", "nick", ""][..]),
+            (keepass, &["me"][..]),
+            (both, &["alice", "bob"][..]),
+        ] {
+            let (creds, left_out) = passwords(text).unwrap();
+            let read: Vec<&str> = creds.iter().map(|c| c.username.as_str()).collect();
+            assert_eq!(read, names);
+            assert_eq!(left_out, 0);
+        }
     }
 }

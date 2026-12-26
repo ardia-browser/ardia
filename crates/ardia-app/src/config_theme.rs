@@ -407,20 +407,9 @@ impl ConfigTheme {
         }
         for path in linked {
             if let Ok(real) = std::fs::canonicalize(&path) {
-                paths.push(if real.is_dir() {
-                    real
-                } else {
-                    real.parent().map(Path::to_path_buf).unwrap_or(real)
-                });
+                paths.push(real);
             } else if let Ok(target) = std::fs::read_link(&path) {
-                let target = path.parent().map_or(target.clone(), |at| at.join(&target));
-                if let Some(folder) = target
-                    .ancestors()
-                    .skip(1)
-                    .find_map(|folder| std::fs::canonicalize(folder).ok())
-                {
-                    paths.push(folder);
-                }
+                paths.push(path.parent().map_or(target.clone(), |at| at.join(&target)));
             }
         }
         let mut paths: Vec<String> = paths
@@ -663,6 +652,57 @@ mod tests {
         std::fs::write(&local, "{}").unwrap();
         assert!(!theme.reconcile());
         assert!(theme.problems().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_config_is_watched_without_the_folder_it_is_in() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let root = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(root.path()).unwrap();
+        let config = root.join("config");
+        let store = root.join("store");
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::create_dir_all(store.join("package/share")).unwrap();
+        let real = store.join("ardia-config.json");
+        let shown = |path: &Path| path.to_string_lossy().into_owned();
+        std::os::unix::fs::symlink(&real, config.join(CONFIG_FILE)).unwrap();
+        let read = Arc::new(AtomicUsize::new(0));
+        let theme = Arc::new(ConfigTheme::new(config, || {}));
+        let reads = Arc::clone(&read);
+        theme.on_settings(move |_| {
+            reads.fetch_add(1, Ordering::SeqCst);
+            Vec::new()
+        });
+        let watched = || theme.watch_paths(&ThemeName::Own);
+        assert!(watched().contains(&shown(&real)));
+        assert!(!watched().contains(&shown(&store)));
+        theme.watch();
+        let seen = |what: &str, write: &dyn Fn(&str)| {
+            let before = read.load(Ordering::SeqCst);
+            crate::folder_watch::write_until_seen(
+                |touch| write(&json!({ "touch": format!("{what} {touch}") }).to_string()),
+                || read.load(Ordering::SeqCst) > before,
+                what,
+            );
+        };
+        seen("a missing target appearing", &|text| {
+            std::fs::write(&real, text).unwrap();
+        });
+        assert!(watched().contains(&shown(&real)));
+        assert!(!watched().contains(&shown(&store)));
+        seen("an edit in place", &|text| {
+            std::fs::write(&real, text).unwrap();
+        });
+        for _ in 0..2 {
+            seen("a replaced target", &|text| {
+                let next = store.join("next.json");
+                std::fs::write(&next, text).unwrap();
+                std::fs::rename(&next, &real).unwrap();
+            });
+        }
+        theme.stop();
     }
 
     #[test]

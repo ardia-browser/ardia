@@ -39,7 +39,7 @@ pub const HANDOFF_TRAVEL: f32 = 4.0;
 pub const LONG_PRESS_TIMEOUT: Duration = Duration::from_millis(450);
 
 mod history;
-pub use history::{History, back_closes_tab, back_msgs, history_of, history_with};
+pub use history::{History, back_closes_tab, back_msgs, close_to_opener, history_of, history_with};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pose {

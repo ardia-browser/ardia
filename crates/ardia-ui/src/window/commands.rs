@@ -77,6 +77,7 @@ impl BrowserWindowView {
         if incognito || self.state.profile(profile.as_str()).is_none() {
             return;
         }
+        self.follow_requested_profile(&profile, cx);
         self.dispatch(
             Action::SwitchProfile {
                 window: self.window_id.clone(),

@@ -81,6 +81,13 @@ impl MockBrowserEngine {
         Ok(())
     }
 
+    pub fn lose_navigation_report(&self, tab: EngineTabId) -> EngineResult<()> {
+        let mut state = self.state.lock();
+        let info = &mut state.tab(tab)?.info;
+        (info.url, info.can_go_back) = (String::new(), false);
+        Ok(())
+    }
+
     pub fn push_same_document(&self, tab: EngineTabId, url: &str) -> EngineResult<()> {
         let (can_go_back, can_go_forward) = {
             let mut state = self.state.lock();

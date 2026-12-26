@@ -3991,7 +3991,9 @@ pub(crate) mod tests {
                 pin: Some(ardia_state::model::TabPin::Row),
             })
             .unwrap();
-        let generation = world.app.begin_restore(tab);
+        let generation = world
+            .app
+            .begin_restore(&world.app.store().snapshot().tabs[tab]);
         world
             .app
             .dispatch_action(Action::CloseTabs {

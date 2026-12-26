@@ -1,7 +1,7 @@
 use crate::host::UiHost;
 use crate::msg::Msg;
 use ardia_state::tabs::Tab;
-use ardia_state::{Action, BrowserState};
+use ardia_state::{Action, BrowserState, TabId};
 
 pub fn back_closes_tab(state: &BrowserState, tab: &Tab) -> bool {
     let Some(opener) = tab.opener_id.as_ref() else {
@@ -59,13 +59,23 @@ pub fn back_msgs(state: &BrowserState, tab: &Tab, back_to_new_tab: bool) -> Vec<
             window: tab.window_id.clone(),
         })];
     }
-    let shown = state.active_tab(tab.window_id.as_str()).map(|t| &t.id) == Some(&tab.id);
-    let mut msgs = vec![
-        Msg::Count("back_closes_to_opener"),
-        Msg::CloseTab(tab.id.clone()),
-    ];
-    if let (true, Some(opener)) = (shown, tab.opener_id.clone()) {
-        msgs.push(Msg::Store(Action::ActivateTab { tab: opener }));
+    vec![Msg::BackToOpener(tab.id.clone())]
+}
+
+pub fn close_to_opener(host: &dyn UiHost, id: TabId) {
+    let state = host.store().snapshot();
+    let Some(tab) = state.tab(id.as_str()) else {
+        return;
+    };
+    if tab.live.peek || !back_closes_tab(&state, tab) {
+        return;
     }
-    msgs
+    let shown = state.active_tab(tab.window_id.as_str()).map(|t| &t.id) == Some(&id);
+    ardia_telemetry::counts::count("back_closes_to_opener");
+    host.dispatch(crate::msg::close_tab_action(&state, id));
+    if shown && let Some(opener) = &tab.opener_id {
+        host.dispatch(Action::ActivateTab {
+            tab: opener.clone(),
+        });
+    }
 }

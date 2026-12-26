@@ -3,9 +3,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ardia_engine::BrowserEngine;
-use ardia_state::TabId;
 use ardia_state::omnibox::url::same_page;
 use ardia_state::tabs::Tab;
+use ardia_state::{ProfileId, TabId, WindowId};
 use serde_json::{Value, json};
 
 use crate::coordinator::AppCoordinator;
@@ -43,6 +43,37 @@ impl HistoryPages {
     pub(crate) fn retain(&mut self, listed: impl Fn(&TabId) -> bool) {
         self.0.retain(|tab, _| listed(tab));
     }
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) struct HistoryOrigin {
+    window: WindowId,
+    profile: ProfileId,
+    profile_generation: u64,
+    url: String,
+}
+
+impl HistoryOrigin {
+    pub(crate) fn of(tab: &Tab) -> Self {
+        Self {
+            window: tab.window_id.clone(),
+            profile: tab.profile_id.clone(),
+            profile_generation: tab.profile_generation,
+            url: tab.url.clone(),
+        }
+    }
+
+    pub(crate) fn matches(&self, tab: &Tab) -> bool {
+        self.profile == tab.profile_id
+            && self.profile_generation == tab.profile_generation
+            && self.window == tab.window_id
+            && self.url == tab.url
+    }
+}
+
+pub(crate) struct HistoryRestore {
+    generation: u64,
+    pub origin: HistoryOrigin,
 }
 
 pub fn history_file(profile_dir: &Path, tab: &TabId) -> PathBuf {
@@ -117,20 +148,21 @@ fn retire_history_file(
 }
 
 impl AppCoordinator {
-    pub(crate) fn begin_restore(&self, tab: &TabId) -> u64 {
+    pub(crate) fn begin_restore(&self, tab: &Tab) -> HistoryRestore {
+        let origin = HistoryOrigin::of(tab);
         let mut bridge = self.bridge.lock();
         bridge.next_restore += 1;
         let generation = bridge.next_restore;
-        bridge.runtime_mut(tab).engine.pending_restore = Some(generation);
-        generation
+        bridge.runtime_mut(&tab.id).engine.pending_restore = Some(generation);
+        HistoryRestore { generation, origin }
     }
 
-    pub(crate) fn end_restore(&self, tab: &TabId, generation: u64) -> bool {
+    pub(crate) fn end_restore(&self, tab: &TabId, restore: &HistoryRestore) -> bool {
         let mut bridge = self.bridge.lock();
         let Some(runtime) = bridge.tab_runtime.get_mut(tab) else {
             return false;
         };
-        let current = runtime.engine.pending_restore == Some(generation);
+        let current = runtime.engine.pending_restore == Some(restore.generation);
         if current {
             runtime.engine.pending_restore = None;
         }
@@ -141,7 +173,7 @@ impl AppCoordinator {
         &self,
         tab: &TabId,
         key: &TabId,
-        generation: u64,
+        restore: HistoryRestore,
         saved: Option<Value>,
         folder: &str,
         engine: &Arc<dyn BrowserEngine>,
@@ -150,13 +182,16 @@ impl AppCoordinator {
         let taken = state
             .and_then(Value::as_str)
             .is_some_and(|state| !state.is_empty());
-        let current = self.bridge.lock().runtime(tab).engine.pending_restore == Some(generation);
+        let current =
+            self.bridge.lock().runtime(tab).engine.pending_restore == Some(restore.generation);
         let snapshot = self.store().snapshot();
-        let listed = snapshot.tab(tab.as_str()).filter(|_| current && !taken);
+        let listed = snapshot
+            .tab(tab.as_str())
+            .filter(|tab| current && !taken && restore.origin.matches(tab));
         if listed.is_some_and(|listed| self.restore_saved_history(listed, key, engine)) {
             return false;
         }
-        let restored = self.finish_restore(tab, generation, saved);
+        let restored = self.finish_restore(tab, restore, saved);
         if restored && taken {
             self.retire_saved_history(Path::new(folder), key, tab, false);
         }
@@ -197,7 +232,15 @@ impl AppCoordinator {
         engine: &Arc<dyn BrowserEngine>,
     ) -> bool {
         let tab = listed.id.clone();
-        let user_load = listed.live.navigation.is_some();
+        let user_load = listed.live.navigation.is_some()
+            && !self
+                .bridge
+                .lock()
+                .runtime(&tab)
+                .engine
+                .slide_origin
+                .as_ref()
+                .is_some_and(|origin| origin.matches(listed));
         if user_load
             || (*key != tab && self.store().snapshot().tab(key.as_str()).is_some())
             || listed.is_incognito()
@@ -220,7 +263,7 @@ impl AppCoordinator {
         else {
             return false;
         };
-        let restore = self.begin_restore(&tab);
+        let restore = self.begin_restore(listed);
         let generation = engine.call_service("ac_tab_history_generation", &folder, "{}");
         let read_in_place = (size <= READ_IN_PLACE_BYTES).then(|| read_capped(&file));
         let reading = if read_in_place.is_none() {
@@ -235,7 +278,6 @@ impl AppCoordinator {
         } else {
             None
         };
-        let url = listed.url.clone();
         let key = key.clone();
         let me = self.weak();
         self.spawn(async move {
@@ -249,7 +291,9 @@ impl AppCoordinator {
                 (None, None) => None,
             };
             let state = match (bytes, generation) {
-                (Some(bytes), Some(generation)) => saved_state(&bytes, &url, &generation),
+                (Some(bytes), Some(generation)) => {
+                    saved_state(&bytes, &restore.origin.url, &generation)
+                }
                 _ => None,
             };
             if let Some(me) = me.upgrade() {

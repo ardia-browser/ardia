@@ -1061,6 +1061,23 @@ test("visible IOSurface frames keep their cadence budget without a drawable ID",
   assert.doesNotMatch(watch, /drawable\.is_(?:some|none)\(\)/);
 });
 
+test("hidden sidebar controls warm after the first frame and stay hidden until placement", () => {
+  const body = (path, name) => functionBody(maskLiterals(production(read(path))), name) ?? "";
+  const mac = "third_party/gpui/gpui_macos/src/window";
+  const source = `${ui}/window/browser_window/store_draw.rs`;
+  const first = body(source, "first_sync");
+  assert.match(first, /on_next_frame\([\s\S]*?\.defer\([\s\S]*?\.prepare_sidebar_peek\(/);
+  const peek = body(source, "prepare_sidebar_peek");
+  assert.match(peek, /!self\.has_sidebar\(\) \|\| !self\.state\.auto_hides_tabs\(\w+\)\s*\{\s*return;/);
+  assert.match(peek, /self\.look\.glass[\s\S]*?layout\.sidebar_field[\s\S]*?window\.prepare_liquid_glass\(/);
+  assert.match(peek, /background_executor\(\)[\s\S]*?Priority::Low[\s\S]*?prerender_masks\(/);
+  assert.match(body(mac + ".rs", "prepare_liquid_glass"), /after_window_callbacks\([\s\S]*?prepare_control\(/);
+  const glass = mac + "/liquid_glass.rs";
+  assert.match(body(glass, "new_control"), /setHidden\(true\)/);
+  assert.match(body(glass, "prepare_control"), /prepare_control_view\([\s\S]*?entries\.is_empty\(\)[\s\S]*?entries\.push\(entry\)/);
+  assert.match(body(glass, "prepare_control_view"), /new_control\([\s\S]*?layout_subtree\([\s\S]*?PoolEntry::spare\(/);
+});
+
 test("macOS chrome moves only with its rendered scene and ready drawable", () => {
   const body = (path, name) => {
     const fn = rustFns(maskLiterals(production(read(path)))).find((item) => item.name === name);
@@ -1077,6 +1094,10 @@ test("macOS chrome moves only with its rendered scene and ready drawable", () =>
   const draw = body(`${mac}.rs`, "draw_scene");
   assert.match(draw, /set_traffic_light\([\s\S]*?scene\.traffic_lights[\s\S]*?let material_changes/);
   assert.match(body(`${ui}/window/motion.rs`, "begin_chrome_motion"), /window\.begin_material_motion\(\);\s*window\.hold_interactive_motion\(\)/);
+  const profileSwitch = body(`${ui}/window/browser_window.rs`, "apply_store");
+  const slide = body(`${ui}/window/browser_window/store_draw.rs`, "follow_profile");
+  assert.match(slide, /layout\.sidebar\.is_some\(\) \|\| layout\.peek\.is_some\(\)[\s\S]*?pager\.follow\(profile, to, now, slide\)/);
+  assert.match(profileSwitch, /self\.follow_profile\([^;]+\)\s*\{\s*window\.begin_material_motion\(\)/, "visible profile slides must start gesture presentation even without a scroll event");
   for (const path of ["window/sidebar_peek", "window/browser_window", "sidebar/tab_strip/peek"]) {
     assert.match(maskLiterals(production(read(`${ui}/${path}.rs`))), /\bbegin_chrome_motion\(/, path);
   }
@@ -1128,6 +1149,8 @@ test("macOS chrome moves only with its rendered scene and ready drawable", () =>
   assert.match(body(metal, "allocate"), /IOSurfaceRef::new\([\s\S]*?newTextureWithDescriptor_iosurface_plane\(/);
   assert.match(body(metal, "target"), /frame\.spares[\s\S]*?!surface\.is_in_use\(\)[\s\S]*?swap_remove/);
   assert.match(body(metal, "draw"), /if chrome \{\s*texture = self\s*\.chrome_surfaces\s*\.target\([\s\S]*?target\.texture = self\.chrome_surfaces\.target\([\s\S]*?render_frame_inner\(/, "base and overlay must render directly into independent textures");
+  assert.match(body(metal, "draw"), /FrameTarget::Chrome\(_\)\s+if chrome && !self\.parked && ChromeImage::fits_layer\(&texture, &layer\) =>\s*\{\s*None\s*\}\s*FrameTarget::Chrome\(_\) => return None,[\s\S]*?if chrome \{\s*texture = self\s*\.chrome_surfaces\s*\.target\(/, "a displayed texture only supplies current geometry for a fresh render target");
+  assert.match(body(`${mac}/frame_drawable.rs`, "immediate"), /!live\s*&& state\.pending_drawable_size\.is_none\(\)\s*&& !state\.drawable_parking\.is_parked\(\)[\s\S]*?chrome_frame_target\(\)/, "resizes and parked windows need a fresh drawable");
   const frame = body(metal, "present_frame");
   const [queued, surfaces] = frame.split("TransactionFrame::Chrome(images) => images,");
   assert.match(queued, /TransactionFrame::Queued\(drawable, composited\) => \{\s*self\.restore_queues\(\);\s*drawable\.present\(\);/, "the queue comes back together with its next frame (#16851)");
@@ -1147,10 +1170,11 @@ test("macOS chrome moves only with its rendered scene and ready drawable", () =>
   assert.doesNotMatch(body(metal, "drop_spares"), /restore_queues|setContents/, "a hidden window must keep its current chrome, not the queue's old picture (#14235)");
   assert.match(body(metal, "observable_drawable"), /TransactionFrame::Chrome\(_\) => None/);
   assert.match(production(read(metal)), /\(!self\.uses_chrome_surfaces\(\)\)\.then_some\(drawable\)/);
-  assert.match(body(metal, "draw"), /self\.observe_display_time\(&drawable\)/);
+  assert.match(body(metal, "draw"), /self\.observe_display_time\(drawable\)/);
   assert.match(body(metal, "draw"), /command_buffer\.addCompletedHandler\(RcBlock::as_ptr\(&self\.failed_frame_observer\)\);[\s\S]*?if transactional \{[\s\S]*?command_buffer\.commit\(\);/, "every window frame reports a GPU failure, however it is presented (#10244)");
   assert.match(body(metal, "observe_display_time"), /self\.observable_drawable\(drawable\)[\s\S]*?submitted\.set\(observed\.map\([\s\S]*?if let Some\(drawable\) = observed \{\s*unsafe \{ drawable\.addPresentedHandler/);
   assert.match(present, /this\.renderer\.observable_drawable\(drawable\)[\s\S]*?frames\.watch_gesture_display\(drawable\)[\s\S]*?log\.watch\(drawable,/);
+  assert.match(present, /if this\.in_frame_callback && present\.observable_drawable\(\)\.is_some\(\) \{\s*native_view_layout\.deferred_gesture = frames\.deferred_gesture\(\)/, "an IOSurface has no drawable timestamp and must keep its draw slot after handoff");
   assert.match(delivery("present_ready"), /let Some\(drawable\) = present\.observable_drawable\(\)\s*\{\s*log\.watch_input\(drawable,/);
   const link = production(read("third_party/gpui/gpui_macos/src/display_link.rs"));
   assert.match(link, /fn begin_gesture_frame\(&self\)/);

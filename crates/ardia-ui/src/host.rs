@@ -160,6 +160,7 @@ pub enum HostCommand {
     SleepTabsFromMenu(Vec<TabId>),
     Navigate(WindowId, TabId, String),
     GoBack(TabId),
+    BackToOpener(TabId),
     GoForward(TabId),
     GoToOffset(TabId, i32),
     Reload(TabId, bool),
@@ -564,8 +565,7 @@ pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static 
         let _ = url;
     }
 
-    fn back_to_new_tab(&self, tab_id: &TabId) -> bool {
-        let _ = tab_id;
+    fn back_to_new_tab(&self, _tab_id: &TabId) -> bool {
         false
     }
 

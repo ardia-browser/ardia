@@ -129,6 +129,7 @@ impl AppCoordinator {
     }
 
     pub(crate) fn note_page_overlay(&self, event: &EngineEvent) {
+        self.cancel_interrupted_slide_shortcuts(event);
         let Some(tab) = event.tab().and_then(|tab| self.state_tab(tab)) else {
             return;
         };
@@ -203,13 +204,32 @@ impl AppCoordinator {
         }
     }
 
-    pub(crate) fn go_to_offset_in(&self, tab: &TabId, offset: i32) {
-        let (Some(engine_tab), Some(engine)) = (self.engine_tab(tab), self.engine()) else {
-            return;
-        };
-        if let Err(problem) = engine.go_to_offset(engine_tab, offset) {
-            log::warn!("{tab} couldn't go {offset} in its history: {problem}");
-        }
+    pub(crate) fn traverse_history(&self, tab: &TabId, command: TabCommand) {
+        self.with_engine_tab(tab, "navigate history", |engine, id| {
+            let queued = self.bridge.lock().profile_waits.has_shortcuts(tab);
+            let leaving = queued
+                && match command {
+                    TabCommand::GoBack => engine.tab_info(id).is_ok_and(|info| info.can_go_back),
+                    TabCommand::GoForward => {
+                        engine.tab_info(id).is_ok_and(|info| info.can_go_forward)
+                    }
+                    TabCommand::GoToOffset { offset } if offset != 0 => {
+                        engine.navigation_entries(id).is_ok_and(|entries| {
+                            entries
+                                .iter()
+                                .position(|entry| entry.current)
+                                .and_then(|i| i.checked_add_signed(offset as isize))
+                                .is_some_and(|i| i < entries.len())
+                        })
+                    }
+                    _ => false,
+                };
+            engine.tab_command(id, command)?;
+            if leaving {
+                self.bridge.lock().profile_waits.clear_shortcuts(tab);
+            }
+            Ok(())
+        });
     }
 
     pub(crate) fn resolve_unresponsive_in(&self, tab: &TabId, exit: bool) {

@@ -128,11 +128,8 @@ impl AppCoordinator {
         if self.side.is_owner() && self.warn_before(&action) {
             return Ok(Outcome::default());
         }
-        if let Action::Navigate { tab, input } = &action {
-            self.note_leaving_new_tab(tab);
-            if navigated_directly {
-                self.note_typed_new_tab_page(tab, input);
-            }
+        if navigated_directly && let Action::Navigate { tab, input } = &action {
+            self.note_typed_new_tab_page(tab, input);
         }
         match &action {
             Action::SetMuted { tab, .. } => self.send_mute_again(tab),
@@ -254,8 +251,11 @@ impl AppCoordinator {
                     self.password_app_profile_shown();
                 }
             }
-            Intent::Navigate => {
+            Intent::Navigate(from) => {
                 if let Some(tab) = &outcome.tab {
+                    if let Some(from) = from.filter(|from| from.id == *tab) {
+                        self.note_navigation_origin(&from);
+                    }
                     self.load_navigation(tab);
                 }
             }
@@ -442,7 +442,7 @@ impl AppCoordinator {
 
 enum Intent {
     None,
-    Navigate,
+    Navigate(Option<Arc<ardia_state::tabs::Tab>>),
     Duplicate(TabId),
     DeleteProfile {
         webkit_store: String,
@@ -462,7 +462,10 @@ enum Intent {
 impl Intent {
     fn of(action: &Action, coordinator: &AppCoordinator) -> Self {
         match action {
-            Action::Navigate { .. } | Action::SetPinnedUrl { url: Some(_), .. } => Intent::Navigate,
+            Action::Navigate { tab, .. } => {
+                Intent::Navigate(coordinator.store.read(|state| state.tabs.get(tab).cloned()))
+            }
+            Action::SetPinnedUrl { url: Some(_), .. } => Intent::Navigate(None),
             Action::DuplicateTab { tab, .. } => Intent::Duplicate(tab.clone()),
             Action::SwitchProfile { .. }
             | Action::OpenWindow { .. }

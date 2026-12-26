@@ -1,5 +1,6 @@
 use ardia_engine::{
     AutofillPromptAction, DownloadCommand, PasswordPromptAction, PermissionResult, Services,
+    TabCommand,
 };
 use ardia_state::TabId;
 use ardia_state::actions::{Action, Outcome};
@@ -49,6 +50,9 @@ fn note_request_answer(
 
 impl AppCoordinator {
     pub(super) fn send_host_command(&self, cmd: HostCommand) {
+        let Some(cmd) = self.route_slide_shortcut(cmd) else {
+            return;
+        };
         match cmd {
             HostCommand::SleepTabsFromMenu(tabs) => self.sleep_tabs_from_menu(tabs),
             HostCommand::Navigate(_window, tab, input) => {
@@ -62,16 +66,33 @@ impl AppCoordinator {
                 self.dispatch(Action::Navigate { tab, input });
             }
             HostCommand::GoBack(tab) => self.go_back(tab),
+            HostCommand::BackToOpener(tab) => {
+                if self.back_to_new_tab(&tab) || self.page_has_history(&tab) {
+                    self.go_back(tab);
+                } else if !self.back_waits_for_history(&tab) {
+                    ardia_ui::content::nav_buttons::close_to_opener(self, tab);
+                }
+            }
             HostCommand::GoForward(tab) => {
                 if self.hide_new_tab(&tab) || self.webkit_go_forward(&tab) {
                     return;
                 }
-                self.with_engine_tab(&tab, "go forward", |engine, id| engine.go_forward(id));
+                self.traverse_history(&tab, TabCommand::GoForward);
             }
-            HostCommand::GoToOffset(tab, offset) => self.go_to_offset_in(&tab, offset),
+            HostCommand::GoToOffset(tab, offset) => {
+                self.traverse_history(&tab, TabCommand::GoToOffset { offset })
+            }
             HostCommand::Reload(tab, ignore_cache) => self.reload(tab, ignore_cache),
             HostCommand::StopLoading(tab) => {
-                self.bridge.lock().cancel_reload(&tab);
+                {
+                    let mut bridge = self.bridge.lock();
+                    if bridge.tabs.by_left(&tab).is_some() {
+                        bridge.profile_waits.clear_shortcuts(&tab);
+                    } else {
+                        bridge.profile_waits.stop_once_bound(&tab);
+                    }
+                    bridge.cancel_reload(&tab);
+                }
                 self.cancel_late_new_tab_page(&tab);
                 if self.internal_page_of(&tab).is_some() || self.webkit_stop(&tab) {
                     return;
@@ -82,6 +103,9 @@ impl AppCoordinator {
             HostCommand::RecoverCrashedPage(tab) => self.reload(tab, false),
             HostCommand::ResolveUnresponsive(tab, exit) => self.resolve_unresponsive_in(&tab, exit),
             HostCommand::SetZoom(tab, factor) => {
+                if let Some(shortcuts) = self.bridge.lock().profile_waits.shortcuts_for(&tab) {
+                    shortcuts.retain(|command| !matches!(command, HostCommand::ZoomStep(..)));
+                }
                 self.dispatch(Action::SetZoom { tab, zoom: factor })
             }
             HostCommand::ZoomStep(tab, direction) => {
@@ -390,7 +414,7 @@ impl AppCoordinator {
         if self.webkit_go_back(&tab) {
             return;
         }
-        self.with_engine_tab(&tab, "go back", |engine, id| engine.go_back(id));
+        self.traverse_history(&tab, TabCommand::GoBack);
     }
 
     pub(crate) fn reload_accepted(&self, tab: &TabId) {

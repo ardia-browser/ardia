@@ -60,6 +60,7 @@ pub struct Pager {
     index: usize,
     wheel: WheelBurst,
     own_switch: Option<ProfileId>,
+    last_slide_frame: Option<Instant>,
     tab: Option<TabId>,
     library_allowed: bool,
     library: bool,
@@ -75,6 +76,7 @@ impl Default for Pager {
             index: 0,
             wheel: profile_wheel(),
             own_switch: None,
+            last_slide_frame: None,
             tab: None,
             library_allowed: false,
             library: false,
@@ -91,6 +93,7 @@ impl Pager {
             self.profile = Some(profile.clone());
             self.pages = None;
             self.swipe.reset(0.0);
+            self.last_slide_frame = None;
             return 0.0;
         };
         self.index = index;
@@ -102,13 +105,18 @@ impl Pager {
             if !ours {
                 self.pages = None;
                 self.swipe.reset(index as f32);
+                self.last_slide_frame = None;
             }
         }
         let rest = self.rest();
         if self.swipe.idle() && (self.swipe.last_position() - rest).abs() > REST {
             self.swipe.place(rest);
         }
-        self.position(now)
+        let position = self.position(now);
+        if self.animating() {
+            self.last_slide_frame = Some(now);
+        }
+        position
     }
 
     fn rest(&self) -> f32 {
@@ -229,6 +237,7 @@ impl Pager {
         self.position(now);
         self.swipe.drop_gesture();
         self.pages = None;
+        self.last_slide_frame = None;
         self.library = false;
         self.own_switch = Some(profile.clone());
         if animate {
@@ -403,6 +412,28 @@ pub fn paging(window: &str) -> bool {
     PAGERS.with(|pagers| pagers.borrow().get(window).is_some_and(Pager::moving))
 }
 
+pub fn slide_frame_age(window: &str) -> Option<Duration> {
+    PAGERS.with_borrow(|pagers| {
+        pagers
+            .get(window)?
+            .last_slide_frame
+            .map(super::motion_clock::since)
+    })
+}
+
+pub fn profile_load_at(window: &str, profile: &ProfileId) -> Option<Instant> {
+    if super::motion_clock::still() || super::motion_clock::stepped() {
+        return None;
+    }
+    PAGERS.with_borrow(|pagers| {
+        let pager = pagers.get(window)?;
+        if pager.own_switch.as_ref().or(pager.profile.as_ref()) != Some(profile) {
+            return None;
+        }
+        pager.swipe.profile_landing()
+    })
+}
+
 pub fn settling(window: &str) -> bool {
     PAGERS.with(|pagers| pagers.borrow().get(window).is_some_and(Pager::animating))
 }
@@ -429,6 +460,16 @@ pub fn pager_position(window: &str, now: Instant) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_profile_without_motion_can_start_loading_immediately() {
+        let now = crate::sidebar::motion_clock::now();
+        let mut pager = Pager::default();
+        pager.sync(&ProfileId::new("home"), Some(0), now);
+        pager.page_to(&ProfileId::new("work"), 1, now, false);
+        assert!(!pager.animating());
+        assert_eq!(pager.swipe.profile_landing(), None);
+    }
 
     #[test]
     fn a_switch_back_before_the_next_render_settles_on_the_page_it_came_from() {
@@ -520,6 +561,9 @@ mod tests {
         pager.page_to(&ProfileId::new("b"), 1, start, true);
         let halfway = pager.position(start + Duration::from_millis(100));
         assert!((0.9..1.0).contains(&halfway), "{halfway}");
+        let load = pager.swipe.profile_landing().unwrap();
+        assert!(load <= start + Duration::from_millis(160));
+        assert!((0.985..1.0).contains(&pager.position(load)));
         assert_eq!(pager.position(start + Duration::from_millis(250)), 1.0);
         assert!(!pager.moving());
     }

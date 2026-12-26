@@ -224,7 +224,7 @@
     "crates/ardia-ui/src/window/swipe_overlay.rs": 710,
     "crates/ardia-webkit/src/autofill.rs": 615,
     "crates/ardia-webkit/src/certs.rs": 622,
-    "crates/ardia-webkit/src/content_rules/mac.rs": 965,
+    "crates/ardia-webkit/src/content_rules/mac.rs": 900,
     "crates/ardia-webkit/src/page_safety.rs": 3340,
     "crates/ardia-webkit/src/page_text.rs": 807,
     "crates/ardia-webkit/src/site_data/native.rs": 1019,

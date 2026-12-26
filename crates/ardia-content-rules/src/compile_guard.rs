@@ -1,7 +1,8 @@
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
+
+use crate::turns::{Turn, Turns, replace_file};
 
 pub const MARKER_FILE: &str = "compiling.json";
 pub const MOST_UNFINISHED_ATTEMPTS: u32 = 2;
@@ -80,38 +81,19 @@ pub fn read(base: &Path) -> Option<CompileMarker> {
         .and_then(|data| serde_json::from_slice(&data).ok())
 }
 
-fn write(base: &Path, marker: &CompileMarker) {
-    let Ok(data) = serde_json::to_vec(marker) else {
-        return;
-    };
-    let _ = std::fs::create_dir_all(base);
-    let partial = base.join(".compiling.json.partial");
-    if std::fs::write(&partial, data).is_ok()
-        && std::fs::rename(&partial, base.join(MARKER_FILE)).is_err()
-    {
-        let _ = std::fs::remove_file(&partial);
-    }
-}
-
 #[derive(Debug, Default)]
-pub struct Saves {
-    taken: u64,
-    newest: Arc<Mutex<u64>>,
-}
+pub struct Saves(Turns);
 
 #[derive(Debug)]
 pub struct Save {
-    turn: u64,
-    newest: Arc<Mutex<u64>>,
+    turn: Turn,
     marker: Option<CompileMarker>,
 }
 
 impl Saves {
     pub fn next(&mut self, marker: Option<CompileMarker>) -> Save {
-        self.taken += 1;
         Save {
-            turn: self.taken,
-            newest: self.newest.clone(),
+            turn: self.0.take(),
             marker,
         }
     }
@@ -119,16 +101,9 @@ impl Saves {
 
 impl Save {
     pub fn run(self, base: &Path) {
-        let mut newest = self.newest.lock().unwrap_or_else(PoisonError::into_inner);
-        if self.turn < *newest {
-            return;
-        }
-        *newest = self.turn;
-        match &self.marker {
-            Some(marker) => write(base, marker),
-            None => {
-                let _ = std::fs::remove_file(base.join(MARKER_FILE));
-            }
+        let data = self.marker.map(|marker| serde_json::to_vec(&marker));
+        if let Ok(data) = data.transpose() {
+            self.turn.run(|| replace_file(base, MARKER_FILE, data));
         }
     }
 }

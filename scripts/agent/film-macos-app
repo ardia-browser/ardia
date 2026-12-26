@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+import contextlib
+import importlib.machinery
+import importlib.util
+import os
+import pathlib
+import shutil
+import sys
+
+HELP = """Builds Ardia.app for each side of a before/after film on CI's macOS, and builds the before side of one commit only once:
+later film runs download it.
+
+  scripts/agent/film-macos-app find --before REF             here: prints --download RUN/NAME, or nothing if none is kept
+  scripts/agent/film-macos-app before --before SHA --out DIR on the runner: the kept app, else a build that is kept
+  scripts/agent/film-macos-app after --out DIR               on the runner: builds the checkout the same way, never kept
+
+  before=$(git merge-base HEAD origin/main)
+  scripts/agent/run --ci --runner macos --artifact target/film $(scripts/agent/film-macos-app find --before "$before") -- \\
+    bash my-film.sh "$before"
+
+with these lines in my-film.sh:
+  scripts/agent/film-macos-app before --before "$1" --out target/before
+  scripts/agent/film-macos-app after --out target/after
+  scripts/agent/film-flow --scenario NAME --before target/before/Ardia.app --after target/after/Ardia.app --out target/film/film.mp4
+
+Each writes DIR/Ardia.app, a debug build. A before build checks its commit out in the runner's checkout, where the restored Cargo
+cache fits, and then puts the film's commit back. It is kept for 3 days under a name made of its full commit, which pins the
+sources, toolchain and engine, and a hash of this script and film-linux-app, which hold the build command, flags and runner
+system. Only runs of main's Agent check workflow count, and a download that is missing, incomplete or altered is built again."""
+
+HERE = pathlib.Path(__file__).resolve().parent
+SHARED = HERE / "film-linux-app"
+BUILD = ("scripts/build-gpui-macos.sh", "--brand", "dev")
+BUILD_ENV = {"CARGO_INCREMENTAL": "1", "CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS": "-C link-arg=-Wl,-no_deduplicate"}
+BUNDLE = "Ardia.app"
+
+sys.dont_write_bytecode = True
+loader = importlib.machinery.SourceFileLoader("film_linux_app", str(SHARED))
+film = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+loader.exec_module(film)
+
+
+@contextlib.contextmanager
+def in_place(sha, name):
+    if film.output("git", "status", "--porcelain", "--untracked-files=no"):
+        raise film.Problem("before is built in this checkout, and it has changed files; build before first, or commit them")
+    head = film.output("git", "rev-parse", "HEAD")
+    try:
+        film.output("git", "checkout", "-q", "--detach", sha)
+        times = film.target_dir() / "gpui-source-times.json"
+        film.output(sys.executable, "-I", film.ROOT / ".agent-check-tools/scripts/ci/gpui-cache-times.py", "restore", sha, times)
+        yield film.ROOT
+    finally:
+        film.output("git", "checkout", "-q", "--detach", head)
+
+
+def build(tree, target, env):
+    out = pathlib.Path(os.environ["RUNNER_TEMP"]) / "film-macos-app-build"
+    film.output(*BUILD, "--out", out, cwd=tree, env={**env, **BUILD_ENV, "CARGO_TARGET_DIR": str(target)})
+    return out / BUNDLE
+
+
+def keep(bundle, archive):
+    film.output("tar", "-cf", archive, "-C", bundle.parent, bundle.name)
+
+
+def place(built, out):
+    shutil.rmtree(out / BUNDLE, ignore_errors=True)
+    if built.is_dir():
+        shutil.move(str(built), str(out / BUNDLE))
+    else:
+        film.output("tar", "-xf", built, "-C", out.resolve())
+    return out / BUNDLE
+
+
+film.APP = film.App(
+    name="film-macos-app",
+    cpu="arm64",
+    runner="macos",
+    system=("Darwin", "arm64", "macos", "27"),
+    help=HELP,
+    recipe=(SHARED, __file__),
+    file="Ardia.app.tar",
+    checkout=in_place,
+    build=build,
+    keep=keep,
+    place=place,
+)
+
+if __name__ == "__main__":
+    sys.exit(film.main())

@@ -10,13 +10,36 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+New-Item -ItemType Directory -Force -Path $Out | Out-Null
+$outRoot = (Resolve-Path -LiteralPath $Out).Path
+$utf8 = New-Object System.Text.UTF8Encoding $false
+$allowedPath = "/own.js"
+$blockedPath = "/ads/cbr.js"
+$pathHits = @{}
+
+function Write-BlockerReport([string]$failure) {
+  $blockerReport = [ordered]@{
+    app = $appRoot
+    dataDir = $dataDir
+    testBuild = $testBuild
+    failure = $failure
+    status = $blocker
+    fixtureTitle = $blockerTitle
+    allowedRequests = [int]$pathHits[$allowedPath]
+    blockedRequests = [int]$pathHits[$blockedPath]
+  } | ConvertTo-Json -Depth 10
+  [System.IO.File]::WriteAllText((Join-Path $outRoot "content-blocker.json"), $blockerReport + "`n", $utf8)
+}
+
+trap {
+  Write-BlockerReport $_.Exception.Message
+  break
+}
+
 $appRoot = (Resolve-Path -LiteralPath $App).Path
 $exe = Join-Path $appRoot "Ardia.exe"
 if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "'$App' has no Ardia.exe" }
 if (-not (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $exe) "ArdiaApp.dll") -PathType Leaf)) { throw "'$App' has no ArdiaApp.dll" }
-
-New-Item -ItemType Directory -Force -Path $Out | Out-Null
-$outRoot = (Resolve-Path -LiteralPath $Out).Path
 $testCopy = $null
 if (-not $NoFeatures) {
   . (Join-Path $PSScriptRoot "gpui-layout.ps1")
@@ -25,10 +48,10 @@ if (-not $NoFeatures) {
   $exe = Join-Path $testCopy "Ardia.exe"
 }
 $testBuild = Test-Path -LiteralPath (Join-Path (Split-Path -Parent $exe) "Ardia.test-build") -PathType Leaf
+if ($NoFeatures -and $testBuild) { throw "'$App' carries an Ardia.test-build marker, so -NoFeatures wouldn't check the package people run" }
 $dataDir = Join-Path $outRoot "scratch-data"
 New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
 
-$utf8 = New-Object System.Text.UTF8Encoding $false
 $seedSession = [ordered]@{
   version = 2
   profiles = @{
@@ -92,10 +115,7 @@ $httpTask = $http.GetContextAsync()
 $smokeUrl = "http://127.0.0.1:$httpPort/smoke"
 $smokeHits = 0
 $blockerUrl = "http://127.0.0.1:$httpPort/blocker"
-$allowedPath = "/own.js"
-$blockedPath = "/ads/cbr.js"
 $blockedTitle = "Ardia Blocker own=loaded ad=failed"
-$pathHits = @{}
 $blockerPage = @"
 <!doctype html><html><head><title>Ardia Blocker Fixture</title></head><body><script>
 var seen = {};
@@ -373,16 +393,6 @@ try {
       $results.Add("INFO  session after the run is unreadable: $($_.Exception.Message)")
     }
   }
-  $blockerReport = [ordered]@{
-    app = $appRoot
-    dataDir = $dataDir
-    testBuild = $testBuild
-    status = $blocker
-    fixtureTitle = $blockerTitle
-    allowedRequests = [int]$pathHits[$allowedPath]
-    blockedRequests = [int]$pathHits[$blockedPath]
-  } | ConvertTo-Json -Depth 10
-  [System.IO.File]::WriteAllText((Join-Path $outRoot "content-blocker.json"), $blockerReport + "`n", $utf8)
   $summary = @("### Windows GPUI smoke", '```') + $results + @('```')
   [System.IO.File]::WriteAllText((Join-Path $outRoot "smoke-gpui.md"), ($summary -join "`n") + "`n", $utf8)
   foreach ($line in $results) { Write-Host $line }
@@ -399,3 +409,4 @@ try {
     }
   }
 }
+Write-BlockerReport

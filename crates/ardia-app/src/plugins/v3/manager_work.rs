@@ -4,7 +4,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use parking_lot::MutexGuard;
+use parking_lot::{Mutex, MutexGuard};
 
 use super::Manager;
 
@@ -14,6 +14,7 @@ const LOOK_FOR_A_QUIT: Duration = Duration::from_millis(50);
 pub(super) struct Work {
     pending: AtomicUsize,
     pub(super) reads: Reads,
+    pub(super) folders: Folders,
     #[cfg(test)]
     pub(super) gave_up_waiting: AtomicBool,
     #[cfg(test)]
@@ -53,9 +54,44 @@ impl Drop for Reading {
     }
 }
 
+const LONGEST_READ: Duration = Duration::from_secs(2);
+
+#[derive(Default)]
+pub struct Folders {
+    turn: Mutex<()>,
+    #[cfg(test)]
+    waited: AtomicUsize,
+}
+
+impl Folders {
+    pub fn read<T>(&self, read: impl FnOnce() -> T) -> T {
+        let _turn = self.turn.lock();
+        read()
+    }
+
+    pub fn replace(&self) -> Option<MutexGuard<'_, ()>> {
+        let free = self.turn.try_lock();
+        if free.is_some() {
+            return free;
+        }
+        #[cfg(test)]
+        self.waited.fetch_add(1, Ordering::AcqRel);
+        self.turn.try_lock_for(LONGEST_READ)
+    }
+
+    #[cfg(test)]
+    pub fn waited(&self) -> usize {
+        self.waited.load(Ordering::Acquire)
+    }
+}
+
 impl Manager {
     pub fn settled(&self) -> bool {
         self.work.pending.load(Ordering::Acquire) == 0
+    }
+
+    pub(in super::super) fn folders(&self) -> &Folders {
+        &self.work.folders
     }
 
     pub(in super::super) fn begin_reading(&self) -> Reading {

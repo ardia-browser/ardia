@@ -156,7 +156,10 @@ impl Manager {
         let receipts = official::read_receipts(&self.config.data_dir);
         let damaged = receipts
             .iter()
-            .filter(|(name, receipt)| !self.intact_when_looking(name, receipt))
+            .filter(|(name, receipt)| {
+                let look = || self.intact_when_looking(name, receipt);
+                !self.folders().read(look)
+            })
             .map(|(name, _)| name.clone())
             .collect();
         let store = Store::new(self.config.data_dir.join(OFFICIAL_FOLDER));

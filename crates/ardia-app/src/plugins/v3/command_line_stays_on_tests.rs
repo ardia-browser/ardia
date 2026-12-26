@@ -521,6 +521,34 @@ fn replacing_the_plugin_under_a_connected_command_never_stops_control() {
 }
 
 #[test]
+fn an_update_waits_while_the_plugins_folder_is_read() {
+    let mut machine = Machine::with_command_line_on("updated while read");
+    let manager = Arc::clone(&machine.bench.manager);
+    let before = machine.installed_build();
+    machine.pinned_build = build("rebuilt");
+    machine.serve_pinned_build();
+    let updating = {
+        let manager = Arc::clone(&manager);
+        let waited = manager.folders().waited();
+        manager.clone().folders().read(|| {
+            let updating = std::thread::spawn(move || manager.update_officials_at_start());
+            let folders = machine.bench.manager.folders();
+            while folders.waited() == waited
+                && machine.installed_build() == before
+                && !updating.is_finished()
+            {
+                std::thread::yield_now();
+            }
+            assert_eq!(machine.installed_build(), before, "replaced while read");
+            updating
+        })
+    };
+    assert_eq!(updating.join().unwrap().get(CONTROL_PLUGIN), Some(&Ok(())));
+    machine.pump();
+    assert_eq!(machine.installed_build(), sha(&machine.pinned_build));
+}
+
+#[test]
 fn a_missed_start_deadline_is_forgotten_at_the_next_launch() {
     a_failed_launch_then_a_good_one("deadline", Answer::Refuses(DEADLINE));
 }

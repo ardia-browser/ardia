@@ -8,6 +8,8 @@ use std::sync::{Mutex as SafetyMutex, OnceLock as SafetyOnce};
 
 #[path = "page_safety/examined.rs"]
 mod examined;
+#[path = "page_safety/read_only_folder.rs"]
+mod read_only_folder;
 
 use crate::page_events::PageEvent;
 use crate::page_text::{self as text, Interstitial};
@@ -2738,12 +2740,14 @@ fn trash_name(name: &str) -> String {
 }
 
 fn trash_live_history(parent: &Folder, name: &str) -> bool {
+    let trash = trash_name(name);
     parent
         .entry(name)
         .ok()
         .flatten()
         .is_some_and(|entry| entry.st_mode & libc::S_IFMT == libc::S_IFDIR)
-        && parent.rename(name, &trash_name(name)).is_ok()
+        && (parent.rename(name, &trash).is_ok()
+            || read_only_folder::rename(parent, name, &trash).is_ok())
 }
 
 fn clear_files(

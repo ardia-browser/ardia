@@ -4,6 +4,7 @@ pub(crate) mod folder_art;
 mod folder_icon;
 mod folder_motion;
 pub(crate) mod glyphs;
+mod marks;
 pub(crate) mod motion;
 pub(crate) mod panel;
 #[cfg(test)]
@@ -19,6 +20,7 @@ use crate::primitives::a11y::Accessible;
 use crate::primitives::controls::TabControl;
 use crate::scale::{px, snap_to_device};
 use crate::sidebar::motion_clock;
+use crate::sidebar::row_look::{self, RowMarks};
 use ardia_state::group_names::{Member, group_label};
 use ardia_state::groups::{self, GroupColor, TabGroup};
 use ardia_state::{Action, GroupId, GroupPatch, TabId};
@@ -239,16 +241,18 @@ pub(crate) fn group_title(label: SharedString, color: Hsla, size: f32, height: f
         )
 }
 
-fn title(c: &Chrome, group: &TabGroup, label: SharedString) -> AnyElement {
+fn title(c: &Chrome, group: &TabGroup, label: SharedString, marks: RowMarks) -> AnyElement {
     let color = group_title_color(c.look.dark, c.look.high_contrast);
+    let ink = marks.title_ink(color);
+    let quiet_ink = marks.title_ink(color.alpha(opacity::HALF));
     let mark = shared_mark(c, group);
     let size = c.points(type_size::body());
-    group_title(label, color, size, c.points(line_height::body()))
+    group_title(label, ink, size, c.points(line_height::body()))
         .when_some(mark, |this, mark| {
             let tint = if mark == SharedMark::Error {
                 c.p.destructive
             } else {
-                color.alpha(opacity::HALF)
+                quiet_ink
             };
             this.child(
                 div()
@@ -276,7 +280,7 @@ fn title(c: &Chrome, group: &TabGroup, label: SharedString) -> AnyElement {
         .child(Chevron {
             group: group.id.clone(),
             open: !group.collapsed,
-            color: color.alpha(opacity::HALF),
+            color: quiet_ink,
         })
         .into_any_element()
 }
@@ -475,6 +479,7 @@ struct HeaderState {
     height: f32,
     shows_extra: bool,
     holds_a_shown_tab: bool,
+    marks: RowMarks,
 }
 
 fn header(c: &Chrome, group: &Arc<TabGroup>, state: HeaderState) -> AnyElement {
@@ -482,7 +487,12 @@ fn header(c: &Chrome, group: &Arc<TabGroup>, state: HeaderState) -> AnyElement {
         height,
         shows_extra,
         holds_a_shown_tab,
+        marks,
     } = state;
+    let marks = marks.lifted(row_look::is_hovered(
+        c.window.id.as_str(),
+        header_hover_key(group.id.as_str()).as_str(),
+    ));
     let label = SharedString::from(label_of(c, group));
     let p = *c.p;
     let collapsed = group.collapsed;
@@ -668,14 +678,22 @@ fn header(c: &Chrome, group: &Arc<TabGroup>, state: HeaderState) -> AnyElement {
         .on_drag_move(crate::sidebar::drag::link_left_rows(c))
         .on_drop(crate::sidebar::drag::folder_link_drop(c, &group.id))
         .when(into_now, |this| this.bg(p.tab_pressed))
-        .child(folder_or_icon_ajar(
-            c,
-            group.id.as_str(),
-            group.icon.as_deref(),
-            group.color,
-            !collapsed || into_now,
-            collapsed && holds_a_shown_tab,
-        ))
+        .child(
+            div()
+                .flex_none()
+                .when(marks.icon_dimmed(), |this| {
+                    this.opacity(row_look::SLEEPING_ICON_OPACITY)
+                        .opacity_group()
+                })
+                .child(folder_or_icon_ajar(
+                    c,
+                    group.id.as_str(),
+                    group.icon.as_deref(),
+                    group.color,
+                    !collapsed || into_now,
+                    collapsed && holds_a_shown_tab,
+                )),
+        )
         .child(if renaming {
             div()
                 .flex_1()
@@ -688,7 +706,7 @@ fn header(c: &Chrome, group: &Arc<TabGroup>, state: HeaderState) -> AnyElement {
             WiggleTitle {
                 host: Arc::clone(c.host),
                 group: group.id.to_string(),
-                child: title(c, group, label),
+                child: title(c, group, label, marks),
             }
             .into_any_element()
         })
@@ -866,9 +884,18 @@ fn group_panel_card(
     shows_panel: bool,
 ) -> gpui::Stateful<gpui::Div> {
     let hover_key = header_hover_key(group.id.as_str());
+    let hover_window = c.window.id.as_str().to_owned();
     let redraw = crate::window::panes::redraw_part();
     let header_hover = move |hovered: &bool, window: &mut Window, cx: &mut App| {
         group_ui(window, cx).set_hovered(&hover_key, Vec::new(), *hovered);
+        row_look::set_hovered(
+            &hover_window,
+            hover_key.as_str(),
+            *hovered,
+            redraw,
+            window,
+            cx,
+        );
         redraw.run(window, cx);
     };
     let key = group_panel_key(&group.id);
@@ -1117,6 +1144,7 @@ fn group_block(
         height: sidebar::GROUP_BORDER * 2.0 + sidebar::row_height() + body,
         shows_extra: group.collapsed && extra,
         holds_a_shown_tab: count > 0,
+        marks: marks::group_marks(c.state, c.active.map(|tab| &tab.id), group),
     };
     let profile = c
         .sections

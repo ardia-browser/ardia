@@ -358,12 +358,14 @@ if [[ $mode == ci && $runner_given == 0 ]]; then
 fi
 
 names_a_rust_build() {
-  local text="$*" word
+  local text="$*" word first shell='^#!.*[/ ](ba|z)?sh( |$)'
   local builds='(^|[^A-Za-z0-9_.-])(cargo|rustc|gpui-checks\.sh|build-gpui[a-z-]*\.sh|build-xcframework\.sh|film-flow|film-macos-app)([^A-Za-z0-9_.-]|$)'
   set -f
   if [[ "$text" =~ $builds ]]; then echo "${BASH_REMATCH[2]}"; return; fi
   for word in ${text//[\"\'\;\(\)\&\|]/ }; do
-    [[ "$word" == *.sh && -f "$word" ]] || continue
+    if [[ ! -f "$word" || $(wc -c <"$word") -ge 262144 ]] || ! LC_ALL=C grep -Iq . "$word"; then continue; fi
+    read -r first <"$word"
+    [[ "$word" == *.sh || "$first" =~ $shell ]] || continue
     if [[ "$(<"$word")" =~ $builds ]]; then echo "${BASH_REMATCH[2]}"; return; fi
   done
 }

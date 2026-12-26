@@ -1137,6 +1137,8 @@ function runnerPicker(t) {
     "lab/disk.sh": "curl -fsSLO https://example.invalid/Ardia-1.dmg\n",
     "lab/bundle-wrap.sh": "scripts/gpui-checks.sh --crates ardia-state\n",
     "scripts/ci/xcode-cache-build.sh": "xcodebuild -version\n",
+    "lab/matrix": "#!/usr/bin/env bash\ncargo test\n",
+    "lab/reader": "#!/usr/bin/env python3\nprint('cargo test')\n",
     "lab/portable.sh": 'case "$(uname -s)" in Darwin) echo mac ;; esac\ncargo test -p ardia-state\n',
     "scripts/lint-patterns.sh": "echo brew install ast-grep\n",
     "scripts/ci/signing.test.mjs": "const tool = 'codesign';\n",
@@ -1248,6 +1250,7 @@ test("a Rust or film command on a Mac without a Rust cache is sent with a warnin
     ["film-flow", "scripts/agent/film-flow", "--list"],
     ["film-macos-app", "scripts/agent/film-macos-app", "after", "--out", "target/after"],
     ["cargo", "bash", "lab/portable.sh"],
+    ["cargo", "lab/matrix"],
   ];
   for (const [named, ...command] of rust) {
     const sent = pick(["--ci", "--runner", "macos-26", "--", ...command]);
@@ -1256,7 +1259,7 @@ test("a Rust or film command on a Mac without a Rust cache is sent with a warnin
     assert.doesNotMatch(pick(["--ci", "--runner", "macos", "--", ...command]).stderr, /warning/, command.join(" "));
   }
   assert.match(pick(["--ci", "--runner", "macos-15", "--", "cargo", "test"]).stderr, warning);
-  for (const command of [["swift", "test"], ["xcodebuild", "-version"], ["node", "--test", "scripts/ci/signing.test.mjs"], ["cat", "Cargo.toml"], ["node", "--test", "scripts/lib/cargo-path.test.mjs"], ["bash", "lab/ios.sh"]]) {
+  for (const command of [["swift", "test"], ["xcodebuild", "-version"], ["node", "--test", "scripts/ci/signing.test.mjs"], ["cat", "Cargo.toml"], ["node", "--test", "scripts/lib/cargo-path.test.mjs"], ["bash", "lab/ios.sh"], ["lab/reader"]]) {
     assert.doesNotMatch(pick(["--ci", "--runner", "macos-26", "--", ...command]).stderr, /warning/, command.join(" "));
   }
 });

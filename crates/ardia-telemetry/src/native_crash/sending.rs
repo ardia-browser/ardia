@@ -3,6 +3,7 @@ use std::path::Path;
 use serde_json::{Map, Value, json};
 
 use super::runs::Runs;
+use crate::client::deferred::PastEvent;
 use crate::consent::still_valid;
 
 use super::dump_scan::event_id;
@@ -63,21 +64,16 @@ pub(super) fn sharing_since(client: &Client) -> Option<i64> {
     since
 }
 
-pub fn report_start_failure(
-    client: &Client,
+pub fn start_failure<'a>(
+    client: &'a Client,
     written_ms: i64,
-    props: &Map<String, Value>,
-    consent: Option<&Consent>,
-) -> bool {
+    props: Map<String, Value>,
+    consent: Option<&'a Consent>,
+) -> PastEvent<'a> {
     let event = "app_start_failed";
     let epoch = consent.map(Consent::epoch).unwrap_or_default();
-    let options = CaptureOptions {
-        persist: true,
-        at: Some(written_ms),
-        uuid: Some(event_id(epoch, Path::new(""), written_ms, event)),
-        ..CaptureOptions::default()
-    };
-    client.capture(event, props, consent, options)
+    let uuid = event_id(epoch, Path::new(""), written_ms, event);
+    PastEvent::new(client, consent, event, props, uuid, written_ms)
 }
 
 pub(super) struct Outgoing<'a> {

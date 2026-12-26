@@ -51,11 +51,10 @@ impl Client {
         self.wake().then_some(done)
     }
 
-    pub(super) fn deliver_local(&self, day: String, line: String, once: Option<String>) {
+    pub(super) fn deliver_local(&self, day: String, line: String) {
         self.deliver(Msg::Local {
             day,
             line,
-            once,
             after_clears: self.local_clears(),
         });
     }
@@ -85,16 +84,13 @@ impl Client {
     pub(super) fn event_delivery(
         &self,
         deferred: Option<Delivery>,
-        at: Option<i64>,
         sharing: bool,
     ) -> (Option<String>, Delivery) {
         let saved = self.saved.lock();
         let mut delivery = deferred.unwrap_or_else(|| Delivery {
             local: true,
-            watch: at.map_or_else(
-                || saved.watch_report_now(crate::ids::now_ms()),
-                |at| saved.watch_report_at(at),
-            ),
+            send: true,
+            watch: saved.watch_report_now(crate::ids::now_ms()),
         });
         if !sharing {
             delivery.watch = None;
@@ -115,17 +111,9 @@ impl super::Worker {
         }
     }
 
-    pub(super) fn record_local(
-        &mut self,
-        day: String,
-        line: String,
-        once: Option<String>,
-        after_clears: u64,
-    ) {
+    pub(super) fn record_local(&mut self, day: String, line: String, after_clears: u64) {
         self.carry_out_clears();
-        if after_clears == self.client.local_clears()
-            && !once.is_some_and(|uuid| self.local.holds(&day, &uuid))
-        {
+        if after_clears == self.client.local_clears() {
             self.local.record(day, line);
         }
     }
@@ -133,6 +121,7 @@ impl super::Worker {
 
 pub(super) struct Delivery {
     pub(super) local: bool,
+    pub(super) send: bool,
     pub(super) watch: Option<String>,
 }
 
@@ -195,9 +184,76 @@ impl DeferredCapture {
                 },
                 Some(Delivery {
                     local: self.generation == history.generation,
+                    send: true,
                     watch,
                 }),
             );
         });
+    }
+}
+
+pub struct PastEvent<'a> {
+    client: &'a Client,
+    consent: Option<&'a Consent>,
+    event: &'static str,
+    props: Map<String, Value>,
+    uuid: String,
+    at: i64,
+    watch: Option<String>,
+    generation: u64,
+}
+
+impl<'a> PastEvent<'a> {
+    pub(crate) fn new(
+        client: &'a Client,
+        consent: Option<&'a Consent>,
+        event: &'static str,
+        props: Map<String, Value>,
+        uuid: String,
+        at: i64,
+    ) -> Self {
+        Self {
+            client,
+            consent,
+            event,
+            props,
+            uuid,
+            at,
+            watch: client.saved.lock().watch_report_at(at),
+            generation: client.history.read().generation,
+        }
+    }
+
+    pub fn send(&self) -> bool {
+        self.capture(Some(self.at), true)
+    }
+
+    pub fn list_as_sent(&self) {
+        let history = self.client.history.read();
+        if history.clearing == 0
+            && history.generation == self.generation
+            && crate::consent::still_valid(self.consent)
+        {
+            self.capture(None, false);
+        }
+    }
+
+    fn capture(&self, at: Option<i64>, send: bool) -> bool {
+        self.client.capture_event(
+            self.event,
+            &self.props,
+            self.consent,
+            CaptureOptions {
+                persist: true,
+                at,
+                uuid: Some(self.uuid.clone()),
+                ..CaptureOptions::default()
+            },
+            Some(Delivery {
+                local: !send,
+                send,
+                watch: self.watch.clone(),
+            }),
+        )
     }
 }

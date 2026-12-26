@@ -73,16 +73,21 @@ fn send_start_failure(
     } else {
         None
     };
-    if let Some(props) = record.as_ref().and_then(start_failure_props) {
-        let queued = native_crash::report_start_failure(client, written, &props, consent)
-            && client.persist_now(QUEUE_WAIT);
-        if !queued {
-            return Ok(false);
-        }
+    let failure = record
+        .as_ref()
+        .and_then(start_failure_props)
+        .map(|props| native_crash::start_failure(client, written, props, consent));
+    if let Some(failure) = &failure
+        && !(failure.send() && client.persist_now(QUEUE_WAIT))
+    {
+        return Ok(false);
     }
     client
         .write_under_profile(|| dir.remove(CLAIMED))
         .ok_or(PersistError::Fenced)??;
+    if let Some(failure) = failure {
+        failure.list_as_sent();
+    }
     Ok(true)
 }
 
@@ -159,12 +164,16 @@ mod start_failure_tests {
         events
     }
 
-    fn kept_locally(started: &Started) -> usize {
+    fn listed_at(started: &Started) -> Vec<i64> {
         let _ = started.client.persist_now(SETTLE);
         let local = started.client.data_dir().join("Telemetry").join("local");
         let (kept, _) = crate::report_local::collect(&local, 0);
         let kept = String::from_utf8(kept).unwrap();
-        kept.matches("\"event\":\"app_start_failed\"").count()
+        let lines = kept.lines().map(|line| serde_json::from_str(line).unwrap());
+        lines
+            .filter(|line: &Value| line["event"] == "app_start_failed" && line["sent"] == true)
+            .map(|line| line["at"].as_i64().unwrap())
+            .collect()
     }
 
     fn block_the_queue(dir: &DataDir) -> std::path::PathBuf {
@@ -258,7 +267,7 @@ mod start_failure_tests {
         for _ in 0..3 {
             look(&started, &dir);
             assert_eq!(left(&dir), [false, true]);
-            assert_eq!(kept_locally(&started), 1);
+            assert!(listed_at(&started).is_empty());
         }
         std::fs::remove_dir_all(&queue).unwrap();
         assert!(started.client.persist_now(SETTLE));
@@ -277,7 +286,37 @@ mod start_failure_tests {
             assert!(first[0][field].is_string());
             assert_eq!(again[0][field], first[0][field]);
         }
-        assert_eq!(kept_locally(&started), 1);
+        assert_eq!(listed_at(&started).len(), 1);
+    }
+
+    #[test]
+    fn a_sent_failure_is_listed_as_of_now_unless_the_history_or_the_id_went_first() {
+        type Change = fn(&Client);
+        let cases: [(Change, usize); 4] = [
+            (|_| (), 1),
+            (Client::clear_local, 0),
+            (|client| drop(client.replace_install_id()), 0),
+            (
+                |client| client.set_sharing(false, SharingSource::Settings, None),
+                0,
+            ),
+        ];
+        for (case, (change, listed)) in cases.into_iter().enumerate() {
+            let started = start_isolated(true);
+            let consent = ardia_telemetry::consent_now();
+            let now = crate::telemetry_events::now_ms();
+            let props = start_failure_props(&serde_json::from_str(BLOCKED).unwrap()).unwrap();
+            let written = now - 2 * 86_400_000;
+            let failure =
+                native_crash::start_failure(&started.client, written, props, consent.as_ref());
+            assert!(failure.send());
+            assert!(listed_at(&started).is_empty());
+            change(&started.client);
+            failure.list_as_sent();
+            let at = listed_at(&started);
+            assert_eq!(at.len(), listed, "case {case}");
+            assert!(at.iter().all(|at| *at >= now), "case {case}");
+        }
     }
 
     #[test]

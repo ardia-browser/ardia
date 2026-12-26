@@ -1371,7 +1371,11 @@ impl BrowserEngine for MockBrowserEngine {
         if let Some(profile) = state.profiles.get_mut(&id) {
             profile.released = false;
         }
-        Reply::ok(id)
+        drop(state);
+        let kind = crate::mock_gate::HeldKind::LoadProfile {
+            folder: directory_name.to_owned(),
+        };
+        self.gate.pass(kind, Reply::ok(id))
     }
 
     fn off_the_record_profile(&self, profile: EngineProfileId) -> Reply<EngineProfileId> {

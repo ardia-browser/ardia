@@ -2,7 +2,8 @@ use crate::common::World;
 use ardia_state::BrowserState;
 use ardia_state::actions::Action;
 use ardia_state::closed::{
-    HistoryKeys, drop_history_keys_in_use, history_keys_of, recently_closed_to_clear,
+    HistoryKeys, can_undo_clear, drop_history_keys_in_use, history_keys_of,
+    recently_closed_to_clear,
 };
 use ardia_state::ids::{IdGen, TabId, WindowId};
 use ardia_state::model::TabPin;
@@ -11,7 +12,7 @@ pub fn cleared_by(state: &BrowserState, window: Option<&WindowId>) -> HistoryKey
     history_keys_of(state, &recently_closed_to_clear(state, window))
 }
 
-fn sent(state: &BrowserState, cleared: &HistoryKeys) -> Vec<String> {
+pub fn sent(state: &BrowserState, cleared: &HistoryKeys) -> Vec<String> {
     let mut keys = cleared.clone();
     drop_history_keys_in_use(state, &mut keys);
     keys.into_iter().map(|(_, key)| key).collect()
@@ -187,6 +188,82 @@ fn what_the_clear_leaves_listed_can_still_be_reopened_with_its_history() {
     let mut keys = clear(&mut w, &window);
     keys.push((w.default_profile(), deleted.to_string()));
     assert_eq!(sent(&w.state, &keys), [closed.to_string()]);
+}
+
+fn clear_unpinned(w: &mut World, window: &WindowId) {
+    w.act(Action::ClearUnpinned {
+        window: window.clone(),
+    });
+}
+
+fn undo_clear(w: &mut World, window: &WindowId) -> bool {
+    let window = window.clone();
+    w.try_act(Action::UndoClear { window }).is_ok()
+}
+
+#[test]
+fn clearing_the_list_after_a_bulk_clear_names_the_tabs_undo_can_no_longer_bring_back() {
+    let mut w = World::new();
+    let window = w.open();
+    let tabs = ["one", "two"].map(|name| w.open_tab(&window, &format!("https://{name}.example/")));
+    w.open_tab(&window, "https://on-screen.example/");
+    clear_unpinned(&mut w, &window);
+    let keys = clear(&mut w, &window);
+    assert!(!can_undo_clear(&w.state, &window));
+    let sent = sent(&w.state, &keys);
+    for tab in &tabs {
+        assert!(sent.contains(&tab.to_string()), "{tab} isn't in {sent:?}");
+    }
+    assert!(!undo_clear(&mut w, &window));
+}
+
+#[test]
+fn a_bulk_clear_alone_names_nothing_though_the_window_changed() {
+    let mut w = World::new();
+    let window = w.open();
+    let tab = w.open_tab(&window, "https://one.example/");
+    w.open_tab(&window, "https://on-screen.example/");
+    clear_unpinned(&mut w, &window);
+    let keys = cleared_by(&w.state, Some(&window));
+    assert!(keys.iter().any(|(_, key)| *key == tab.to_string()));
+    w.open_tab(&window, "https://later.example/");
+    assert!(!can_undo_clear(&w.state, &window));
+    assert_eq!(sent(&w.state, &keys), Vec::<String>::new());
+}
+
+#[test]
+fn clearing_one_list_keeps_what_undo_brings_back_in_the_other_window() {
+    let mut w = World::new();
+    let home = w.open();
+    let work = w.create_profile("Work");
+    let away = w
+        .act(Action::OpenWindow {
+            kind: ardia_state::windows::WindowKind::Main,
+            profile: Some(work),
+            url: Some("https://away.example/".into()),
+            frame: None,
+        })
+        .window
+        .expect("a window");
+    let kept = w.open_tab(&home, "https://kept.example/");
+    let gone = w.open_tab(&away, "https://gone.example/");
+    for window in [&home, &away] {
+        w.open_tab(window, "https://on-screen.example/");
+    }
+    clear_unpinned(&mut w, &home);
+    clear_unpinned(&mut w, &away);
+    let mut keys = cleared_by(&w.state, Some(&home));
+    assert!(keys.iter().any(|(_, key)| *key == kept.to_string()));
+    keys.extend(clear(&mut w, &away));
+    let sent = sent(&w.state, &keys);
+    assert!(sent.contains(&gone.to_string()), "{gone} isn't in {sent:?}");
+    assert!(!sent.contains(&kept.to_string()), "{kept} is in {sent:?}");
+    assert_eq!(first_lost_history(&w, &keys), None);
+    assert!(undo_clear(&mut w, &home) && !undo_clear(&mut w, &away));
+    assert_eq!(
+        w.state.tabs[&kept].page.pending_restore(),
+        Some(kept.as_str())
+    );
 }
 
 #[test]

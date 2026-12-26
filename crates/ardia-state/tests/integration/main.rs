@@ -28,6 +28,7 @@ mod fixed_bugs_parsers_sync_props;
 mod fixed_bugs_state_props;
 mod forget_tabs;
 mod forgotten_history_keys;
+mod forgotten_history_walk;
 mod forgotten_pages;
 mod group_menu_actions;
 mod group_moves;

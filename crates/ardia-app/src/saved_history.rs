@@ -181,20 +181,29 @@ impl AppCoordinator {
                     return;
                 }
             };
-            let (Some(app), Ok(info)) = (me.upgrade(), engine.profile_info(profile)) else {
-                return;
+            let path = match (me.upgrade(), engine.profile_info(profile)) {
+                (Some(app), Ok(info)) => {
+                    let state = app.store().snapshot();
+                    drop_history_keys_in_use(&state, &mut keys);
+                    keys.retain(|(_, key)| {
+                        state.tab(key).is_none()
+                            || app.saves_no_history(&info.path, &TabId::new(key))
+                    });
+                    Some(info.path)
+                }
+                (None, _) => return,
+                (Some(_), Err(problem)) => {
+                    log::warn!("cleared closed tabs stay in an unreadable profile: {problem}");
+                    None
+                }
             };
-            let state = app.store().snapshot();
-            drop_history_keys_in_use(&state, &mut keys);
-            keys.retain(|(_, key)| {
-                state.tab(key).is_none() || app.saves_no_history(&info.path, &TabId::new(key))
-            });
-            drop(app);
-            if !keys.is_empty() {
+            if let Some(path) = path
+                && !keys.is_empty()
+            {
                 let keys: Vec<&str> = keys.iter().map(|(_, key)| key.as_str()).collect();
                 let forgotten = engine.call_service(
                     "ac_tab_restore_forget_keys",
-                    &info.path,
+                    &path,
                     &json!({ "keys": keys }).to_string(),
                 );
                 match forgotten.await {
@@ -352,6 +361,8 @@ impl AppCoordinator {
     }
 }
 
+#[cfg(test)]
+mod forget_tests;
 #[cfg(test)]
 mod quit_tests;
 

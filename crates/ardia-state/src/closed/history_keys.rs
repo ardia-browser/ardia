@@ -68,7 +68,6 @@ pub fn history_keys_of(state: &BrowserState, entries: &HashSet<EntryId>) -> Hist
 }
 
 pub fn drop_history_keys_in_use(state: &BrowserState, keys: &mut HistoryKeys) {
-    let undo = state.cleared.values().flat_map(|undo| &undo.entries);
     let parked = state
         .persisted
         .parked_pins
@@ -80,7 +79,6 @@ pub fn drop_history_keys_in_use(state: &BrowserState, keys: &mut HistoryKeys) {
             .values()
             .filter_map(|tab| tab.page.pending_restore())
             .chain(state.closed.history_keys(|_| true).map(|(_, key)| key))
-            .chain(undo.flat_map(of_tab).map(|(_, key)| key))
             .chain(parked.flat_map(|pin| {
                 std::iter::once(pin.id.as_str()).chain(pin.restore_from.as_deref())
             }))

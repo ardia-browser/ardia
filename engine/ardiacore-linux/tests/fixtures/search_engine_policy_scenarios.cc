@@ -48,13 +48,13 @@ void Templates() {
 
 std::vector<engines::Engine> ChromeList(bool with_owned) {
   std::vector<engines::Engine> list = {
-      {"Google", "www.google.com", true, false},
-      {"Bing", "www.bing.com", true, false},
-      {"DuckDuckGo", "duckduckgo.com", true, false},
-      {"Bookmarks", "", false, false},
-      {"Perplexity Extension", "www.perplexity.ai", false, false},
+      {"Google", "https://www.google.com/search?q=dummy&sourceid=chrome&ie=UTF-8", true, false, true},
+      {"Bing", "https://www.bing.com/search?q=dummy&PC=U316&FORM=CHROMN", true, false, true},
+      {"DuckDuckGo", "https://duckduckgo.com/?q=dummy", true, false, true},
+      {"Bookmarks", "", false, false, false},
+      {"Perplexity Extension", "https://www.perplexity.ai/search?q=dummy", false, false, false},
   };
-  if (with_owned) list.push_back({"Kagi", "kagi.com", true, true});
+  if (with_owned) list.push_back({"Kagi", "https://kagi.com/search?q=dummy", true, true, false});
   return list;
 }
 
@@ -89,26 +89,82 @@ void SavedProviders() {
 void Decisions() {
   using engines::Step;
   const auto google = Request("google", "google.com", "https://www.google.com/search?q=%s");
-  auto plan = engines::Decide(google, "www.google.com", ChromeList(false), false);
+  auto plan = engines::Decide(google, "https://www.google.com/search?q=dummy", ChromeList(false), false);
   assert(plan.step == Step::kSelectExisting && plan.engine == 0u && !plan.remove_owned);
 
-  plan = engines::Decide(google, "www.google.com", ChromeList(true), false);
+  plan = engines::Decide(google, "https://www.google.com/search?q=dummy", ChromeList(true), false);
   assert(plan.step == Step::kSelectExisting && plan.engine == 0u && plan.remove_owned);
 
+  const auto google_udm = Request("Google", "gcustom", "https://www.google.com/search?q=%s&udm=14");
+  plan = engines::Decide(google_udm, "https://www.google.com/search?q=dummy&udm=14", ChromeList(false), false);
+  assert(plan.step == Step::kAddOwned && !plan.engine && !plan.remove_owned);
+
+  auto with_owned_google = ChromeList(false);
+  with_owned_google.push_back({"Google", "https://www.google.com/search?q=dummy&udm=14", true, true, false});
+  plan = engines::Decide(google_udm, "https://www.google.com/search?q=dummy&udm=14", with_owned_google, true);
+  assert(plan.step == Step::kSelectOwned && plan.engine == 5u && !plan.remove_owned);
+
+  const auto google_udm_hl = Request("Google", "gcustom", "https://www.google.com/search?q=%s&udm=14&hl=en");
+  plan = engines::Decide(google_udm_hl, "https://www.google.com/search?q=dummy&udm=14&hl=en", with_owned_google, false);
+  assert(plan.step == Step::kUpdateOwned && plan.engine == 5u && !plan.remove_owned);
+
+  plan = engines::Decide(google, "https://www.google.com/search?q=dummy", with_owned_google, false);
+  assert(plan.step == Step::kSelectExisting && plan.engine == 0u && plan.remove_owned);
+
+  const auto google_path = Request("Google", "gpath", "https://www.google.com/custom?q=%s");
+  plan = engines::Decide(google_path, "https://www.google.com/custom?q=dummy", ChromeList(false), false);
+  assert(plan.step == Step::kAddOwned && !plan.engine);
+
+  const auto google_trailing_slash = Request("Google", "gslash", "https://www.google.com/search/?q=%s");
+  plan = engines::Decide(google_trailing_slash, "https://www.google.com/search/?q=dummy", ChromeList(false), false);
+  assert(plan.step == Step::kAddOwned && !plan.engine);
+
+  const auto google_param_name = Request("Google", "gtext", "https://www.google.com/search?text=%s");
+  plan = engines::Decide(google_param_name, "https://www.google.com/search?text=dummy", ChromeList(false), false);
+  assert(plan.step == Step::kAddOwned && !plan.engine);
+
+  const auto google_param_value = Request("Google", "genc", "https://www.google.com/search?q=%s&ie=ISO-8859-1");
+  plan = engines::Decide(google_param_value, "https://www.google.com/search?q=dummy&ie=ISO-8859-1", ChromeList(false), false);
+  assert(plan.step == Step::kAddOwned && !plan.engine);
+
+  const auto google_prefix_query = Request("Google", "gsite", "https://www.google.com/search?q=site:example.com+%s");
+  plan = engines::Decide(google_prefix_query, "https://www.google.com/search?q=site:example.com+dummy", ChromeList(false), false);
+  assert(plan.step == Step::kAddOwned && !plan.engine);
+
+  const auto google_http = Request("Google", "ghttp", "http://www.google.com/search?q=%s");
+  plan = engines::Decide(google_http, "http://www.google.com/search?q=dummy", ChromeList(false), false);
+  assert(plan.step == Step::kAddOwned && !plan.engine);
+
+  const auto google_port = Request("Google", "gport", "https://www.google.com:8443/search?q=%s");
+  plan = engines::Decide(google_port, "https://www.google.com:8443/search?q=dummy", ChromeList(false), false);
+  assert(plan.step == Step::kAddOwned && !plan.engine);
+
+  const auto google_fragment = Request("Google", "gfrag", "https://www.google.com/search?q=%s#web");
+  plan = engines::Decide(google_fragment, "https://www.google.com/search?q=dummy#web", ChromeList(false), false);
+  assert(plan.step == Step::kAddOwned && !plan.engine);
+
+  const std::vector<engines::Engine> custom_installed = {
+      {"Google", "https://www.google.com/search?q=dummy&udm=14", true, false, false},
+  };
+  plan = engines::Decide(google, "https://www.google.com/search?q=dummy", custom_installed, false);
+  assert(plan.step == Step::kAddOwned && !plan.engine);
+  plan = engines::Decide(google_udm, "https://www.google.com/search?udm=14&q=dummy", custom_installed, false);
+  assert(plan.step == Step::kSelectExisting && plan.engine == 0u && !plan.remove_owned);
+
   const auto lookalike = Request("Google", "g", "https://evil.example/?q=%s");
-  plan = engines::Decide(lookalike, "evil.example", ChromeList(false), false);
+  plan = engines::Decide(lookalike, "https://evil.example/?q=dummy", ChromeList(false), false);
   assert(plan.step == Step::kAddOwned && !plan.engine);
 
   const auto perplexity = Request("Perplexity Extension", "p", "https://www.perplexity.ai/search?q=%s");
-  plan = engines::Decide(perplexity, "www.perplexity.ai", ChromeList(true), false);
+  plan = engines::Decide(perplexity, "https://www.perplexity.ai/search?q=dummy", ChromeList(true), false);
   assert(plan.step == Step::kUpdateOwned && plan.engine == 5u && !plan.remove_owned);
 
   const auto kagi = Request("Kagi", "kagi.com", "https://kagi.com/search?q=%s");
-  plan = engines::Decide(kagi, "kagi.com", ChromeList(true), true);
+  plan = engines::Decide(kagi, "https://kagi.com/search?q=dummy", ChromeList(true), true);
   assert(plan.step == Step::kSelectOwned && plan.engine == 5u);
-  plan = engines::Decide(kagi, "kagi.com", ChromeList(true), false);
+  plan = engines::Decide(kagi, "https://kagi.com/search?q=dummy", ChromeList(true), false);
   assert(plan.step == Step::kUpdateOwned && plan.engine == 5u);
-  plan = engines::Decide(kagi, "kagi.com", ChromeList(false), false);
+  plan = engines::Decide(kagi, "https://kagi.com/search?q=dummy", ChromeList(false), false);
   assert(plan.step == Step::kAddOwned);
 
   plan = engines::Decide(Request("BING", "", ""), "", ChromeList(true), false);
@@ -120,8 +176,8 @@ void Decisions() {
   plan = engines::Decide(Request("Kagi", "", ""), "", ChromeList(false), false);
   assert(plan.step == Step::kNoMatch);
 
-  const auto empty_host = Request("Google", "g", "https://www.google.com/?q=%s");
-  plan = engines::Decide(empty_host, "", {{"Google", "", true, false}}, false);
+  const auto empty_url = Request("Google", "g", "https://www.google.com/?q=%s");
+  plan = engines::Decide(empty_url, "", {{"Google", "", true, false, false}}, false);
   assert(plan.step == Step::kAddOwned);
 }
 

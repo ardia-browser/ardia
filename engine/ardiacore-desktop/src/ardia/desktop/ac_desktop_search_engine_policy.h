@@ -1,6 +1,7 @@
 #ifndef ARDIA_DESKTOP_AC_DESKTOP_SEARCH_ENGINE_POLICY_H_
 #define ARDIA_DESKTOP_AC_DESKTOP_SEARCH_ENGINE_POLICY_H_
 
+#include <algorithm>
 #include <cstddef>
 #include <optional>
 #include <string>
@@ -23,9 +24,10 @@ struct Request {
 
 struct Engine {
   std::string name;
-  std::string host;
+  std::string search_url;
   bool selectable = false;
   bool owned = false;
+  bool prepopulated = false;
 };
 
 enum class Step { kNothing, kNoMatch, kSelectExisting, kSelectOwned, kUpdateOwned, kAddOwned };
@@ -143,7 +145,103 @@ inline std::string ChromeTemplate(std::string_view url) {
   return chrome;
 }
 
-inline Plan Decide(const Request& request, std::string_view host, const std::vector<Engine>& engines, bool owned_current) {
+struct ParsedSearchUrl {
+  std::string scheme;
+  std::string_view userinfo;
+  std::string host;
+  std::string port;
+  std::string_view path;
+  std::vector<std::string_view> query;
+  std::string_view fragment;
+};
+
+inline std::string LowerAsciiString(std::string_view text) {
+  std::string lower;
+  lower.reserve(text.size());
+  for (const char c : text) lower.push_back(LowerAscii(c));
+  return lower;
+}
+
+inline std::optional<ParsedSearchUrl> ParseSearchUrl(std::string_view url) {
+  const size_t scheme_end = url.find("://");
+  if (scheme_end == std::string_view::npos || scheme_end == 0) return std::nullopt;
+  ParsedSearchUrl parsed;
+  parsed.scheme = LowerAsciiString(url.substr(0, scheme_end));
+  const size_t authority_start = scheme_end + 3;
+  const size_t authority_end = url.find_first_of("/?#", authority_start);
+  std::string_view authority = authority_end == std::string_view::npos
+                                   ? url.substr(authority_start)
+                                   : url.substr(authority_start, authority_end - authority_start);
+  if (const size_t at = authority.rfind('@'); at != std::string_view::npos) {
+    parsed.userinfo = authority.substr(0, at);
+    authority = authority.substr(at + 1);
+  }
+  if (authority.empty()) return std::nullopt;
+  std::string_view host;
+  std::string_view port;
+  if (authority.front() == '[') {
+    const size_t close = authority.find(']');
+    if (close == std::string_view::npos) return std::nullopt;
+    host = authority.substr(0, close + 1);
+    const std::string_view tail = authority.substr(close + 1);
+    if (!tail.empty()) {
+      if (tail.front() != ':') return std::nullopt;
+      port = tail.substr(1);
+    }
+  } else if (const size_t colon = authority.find(':'); colon != std::string_view::npos) {
+    host = authority.substr(0, colon);
+    port = authority.substr(colon + 1);
+  } else {
+    host = authority;
+  }
+  if (host.empty()) return std::nullopt;
+  parsed.host = LowerAsciiString(host);
+  if (!((parsed.scheme == "http" && port == "80") || (parsed.scheme == "https" && port == "443"))) {
+    parsed.port = std::string(port);
+  }
+  std::string_view rest = authority_end == std::string_view::npos ? std::string_view() : url.substr(authority_end);
+  if (const size_t hash = rest.find('#'); hash != std::string_view::npos) {
+    parsed.fragment = rest.substr(hash + 1);
+    rest = rest.substr(0, hash);
+  }
+  std::string_view raw_query;
+  if (const size_t question = rest.find('?'); question != std::string_view::npos) {
+    raw_query = rest.substr(question + 1);
+    rest = rest.substr(0, question);
+  }
+  parsed.path = rest.empty() ? std::string_view("/") : rest;
+  size_t start = 0;
+  while (start < raw_query.size()) {
+    const size_t amp = raw_query.find('&', start);
+    const std::string_view part = amp == std::string_view::npos
+                                      ? raw_query.substr(start)
+                                      : raw_query.substr(start, amp - start);
+    if (!part.empty()) parsed.query.push_back(part);
+    if (amp == std::string_view::npos) break;
+    start = amp + 1;
+  }
+  std::sort(parsed.query.begin(), parsed.query.end());
+  return parsed;
+}
+
+inline bool SearchUrlMatches(std::string_view desired_url, std::string_view installed_url, bool prepopulated) {
+  const std::optional<ParsedSearchUrl> desired = ParseSearchUrl(desired_url);
+  const std::optional<ParsedSearchUrl> installed = ParseSearchUrl(installed_url);
+  if (!desired || !installed) return false;
+  if (desired->scheme != installed->scheme || desired->userinfo != installed->userinfo ||
+      desired->host != installed->host || desired->port != installed->port ||
+      desired->path != installed->path || desired->fragment != installed->fragment) {
+    return false;
+  }
+  if (prepopulated) {
+    return std::includes(installed->query.begin(), installed->query.end(),
+                         desired->query.begin(), desired->query.end());
+  }
+  return installed->query == desired->query;
+}
+
+inline Plan Decide(const Request& request, std::string_view desired_url, const std::vector<Engine>& engines,
+                   bool owned_current) {
   std::optional<size_t> owned;
   for (size_t i = 0; i < engines.size(); ++i) {
     if (engines[i].owned) owned = i;
@@ -151,7 +249,7 @@ inline Plan Decide(const Request& request, std::string_view host, const std::vec
   for (size_t i = 0; i < engines.size(); ++i) {
     const Engine& engine = engines[i];
     if (!engine.selectable || engine.owned || !EqualsIgnoringCase(engine.name, request.name)) continue;
-    if (request.url.empty() || (!host.empty() && EqualsIgnoringCase(engine.host, host))) {
+    if (request.url.empty() || SearchUrlMatches(desired_url, engine.search_url, engine.prepopulated)) {
       return Plan{Step::kSelectExisting, i, owned.has_value()};
     }
   }

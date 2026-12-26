@@ -1016,6 +1016,22 @@ class RealSeries(unittest.TestCase):
                 self.assertTrue(series_base.safe_relative(path), path)
 
 
+DOMSUB_SCRIPT = """import pathlib, re, sys
+_, command, _, regexes, _, listing, _, cache, tree = sys.argv
+assert command == "apply"
+pathlib.Path(cache).write_bytes(b"cache")
+rules = [line.split("#") for line in pathlib.Path(regexes).read_text().splitlines()]
+for name in pathlib.Path(listing).read_text().splitlines():
+    path = pathlib.Path(tree, name)
+    if name and path.exists():
+        data = path.read_bytes().decode("latin-1")
+        for pattern, replacement in rules:
+            data = re.sub(pattern, replacement, data)
+        path.write_bytes(data.encode("latin-1"))
+"""
+KEPT = "extensions/browser/updater/kept.cc"
+
+
 class Extend(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="ac-series-extend-test-")
@@ -1024,7 +1040,11 @@ class Extend(unittest.TestCase):
         os.makedirs(os.path.join(self.src, "components/store"))
         files = {"chrome/VERSION": "MAJOR=1\nMINOR=2\nBUILD=3\nPATCH=4\n", "chrome/f.cc": ORIGINAL,
                  "components/store/new.cc": "store\n", "components/store/edited.cc": "upstream\n",
-                 "components/store/helium.cc": "upstream\n", "components/store/domsub.cc": "google.com\n"}
+                 "components/store/helium.cc": "upstream\n", "components/store/domsub.cc": "google.com\n",
+                 "components/store/listed.cc": "no domain\n", KEPT: "google.com\n",
+                 "components/store/both.cc": "google.com\n", "third/components/store/domsub.cc": "google.com\n"}
+        os.makedirs(os.path.join(self.src, "extensions/browser/updater"))
+        os.makedirs(os.path.join(self.src, "third/components/store"))
         for path, text in files.items():
             pathlib.Path(self.src, path).write_text(text)
         os.chmod(os.path.join(self.src, "chrome/f.cc"), 0o755)
@@ -1034,11 +1054,17 @@ class Extend(unittest.TestCase):
         subprocess.run(git + ["commit", "-qm", "tag"], check=True)
         pathlib.Path(self.src, "components/store/edited.cc").write_text("changed by step 3\n")
         pathlib.Path(self.src, "components/store/untracked.cc").write_text("new\n")
+        pathlib.Path(self.src, "components/store/domsub.cc").write_text("9oo91e.qjz9zk\n")
         self.helium = os.path.join(self.dir, "helium")
         os.makedirs(os.path.join(self.helium, "patches/core"))
         pathlib.Path(self.helium, "patches/core/p.patch").write_text(
-            "--- a/components/store/helium.cc\n+++ b/components/store/helium.cc\n")
-        pathlib.Path(self.helium, "domain_substitution.list").write_text("components/store/domsub.cc\n")
+            "--- a/components/store/helium.cc\n+++ b/components/store/helium.cc\n"
+            "--- a/components/store/both.cc\n+++ b/components/store/both.cc\n")
+        pathlib.Path(self.helium, "domain_substitution.list").write_text(
+            f"components/store/domsub.cc\ncomponents/store/listed.cc\ncomponents/store/both.cc\n{KEPT}\n")
+        pathlib.Path(self.helium, "domain_regex.list").write_text("google\\.com#9oo91e.qjz9zk\n")
+        os.makedirs(os.path.join(self.helium, "utils"))
+        pathlib.Path(self.helium, "utils/domain_substitution.py").write_text(DOMSUB_SCRIPT)
         hgit = ["git", "-C", self.helium, "-c", "user.email=t@t", "-c", "user.name=t"]
         subprocess.run(hgit[:3] + ["init", "-q"], check=True)
         subprocess.run(hgit + ["add", "."], check=True)
@@ -1053,13 +1079,66 @@ class Extend(unittest.TestCase):
 
     def test_a_file_the_tree_holds_as_chromium_has_it_is_taken_with_its_mode(self):
         got = packer.pristine_extensions(self.src, self.checkouts, ["components/store/new.cc", "chrome/f.cc"], "HEAD")
-        self.assertEqual(got, {"components/store/new.cc": (b"store\n", 0o644), "chrome/f.cc": (ORIGINAL.encode(), 0o755)})
+        self.assertEqual(got, ({"components/store/new.cc": (b"store\n", 0o644),
+                                "chrome/f.cc": (ORIGINAL.encode(), 0o755)}, {}))
+
+    def test_a_listed_file_gets_step_3s_own_domain_substitution_and_keeps_its_mode(self):
+        paths = ["components/store/domsub.cc", "components/store/listed.cc", KEPT, "third/components/store/domsub.cc"]
+        got, substituted = packer.pristine_extensions(self.src, self.checkouts, paths, "HEAD")
+        self.assertEqual(got, {"components/store/domsub.cc": (b"9oo91e.qjz9zk\n", 0o644),
+                               "components/store/listed.cc": (b"no domain\n", 0o644), KEPT: (b"google.com\n", 0o644),
+                               "third/components/store/domsub.cc": (b"google.com\n", 0o644)})
+        self.assertEqual(substituted, {"components/store/domsub.cc": b"google.com\n"})
+
+    def test_a_tree_that_does_not_hold_the_substituted_file_is_refused_with_its_reason(self):
+        for text, reason in (("google.com\n", "run extend on a tree step 3 has run on"),
+                             ("9oo91e.qjz9zk edited\n", "isn't Chromium's at the tag")):
+            with self.subTest(text=text):
+                pathlib.Path(self.src, "components/store/domsub.cc").write_text(text)
+                with self.assertRaises(series_base.Problem) as caught:
+                    packer.pristine_extensions(self.src, self.checkouts, ["components/store/domsub.cc"], "HEAD")
+                self.assertIn(reason, str(caught.exception))
+
+    def test_the_substitution_is_the_pinned_commits_not_the_checkouts(self):
+        pathlib.Path(self.helium, "domain_regex.list").write_text("google\\.com#other\n")
+        pathlib.Path(self.helium, "utils/domain_substitution.py").write_text("raise SystemExit(1)\n")
+        subprocess.run(["git", "-C", self.helium, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qam", "later"],
+                       check=True)
+        got, _ = packer.pristine_extensions(self.src, self.checkouts, ["components/store/domsub.cc"], "HEAD")
+        self.assertEqual(got["components/store/domsub.cc"][0], b"9oo91e.qjz9zk\n")
+
+    def test_a_substitution_that_fails_or_lacks_its_inputs_stops_extend(self):
+        pristine = {"components/store/domsub.cc": (b"google.com\n", 0o644)}
+        git = ["git", "-C", self.helium, "-c", "user.email=t@t", "-c", "user.name=t"]
+
+        def commit():
+            subprocess.run(git + ["commit", "-qam", "moved"], check=True)
+            return subprocess.run(git[:3] + ["rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+
+        pathlib.Path(self.helium, "utils/domain_substitution.py").write_text("raise SystemExit('broken')\n")
+        with self.assertRaisesRegex(series_base.Problem, "domain substitution failed"):
+            packer.domain_substituted((self.helium, commit()), pristine)
+        os.unlink(os.path.join(self.helium, "domain_regex.list"))
+        with self.assertRaisesRegex(series_base.Problem, "has no domain_regex.list"):
+            packer.domain_substituted((self.helium, commit()), pristine)
+
+    def test_files_the_list_does_not_name_never_run_heliums_script(self):
+        pathlib.Path(self.helium, "utils/domain_substitution.py").write_text("raise SystemExit('broken')\n")
+        subprocess.run(["git", "-C", self.helium, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qam", "broken"],
+                       check=True)
+        pristine = {"third/components/store/domsub.cc": (b"google.com\n", 0o755)}
+        self.assertEqual(packer.domain_substituted((self.helium, packer.git_head(self.helium)), pristine), pristine)
+
+    def test_a_list_only_the_platform_checkout_carries_still_refuses_its_files(self):
+        checkouts = [(self.helium, self.pinned), (self.helium, self.pinned)]
+        self.assertEqual(list(packer.step3_blockers(["components/store/domsub.cc"], checkouts, named=set())),
+                         ["components/store/domsub.cc"])
 
     def test_a_file_step_3_may_change_or_the_tree_changed_is_refused_with_its_reason(self):
         cases = {"components/store/edited.cc": "isn't Chromium's at the tag",
                  "components/store/untracked.cc": "doesn't track it",
                  "components/store/helium.cc": "helium/patches/core/p.patch",
-                 "components/store/domsub.cc": "helium/domain_substitution.list",
+                 "components/store/both.cc": "helium/patches/core/p.patch",
                  "chrome/app/strings.grdp": "a step-3 stage rewrites it",
                  "chrome/app/STRINGS.GRD": "a step-3 stage rewrites it",
                  "chrome/app/resources/x_fr.xtb": "a step-3 stage rewrites it",
@@ -1093,10 +1172,11 @@ class Extend(unittest.TestCase):
 
     def test_the_extended_archive_keeps_the_base_and_its_provenance_and_names_what_it_added(self):
         manifest, archive = self.base_archive()
-        extensions = packer.pristine_extensions(self.src, self.checkouts, ["components/store/new.cc"], "HEAD")
+        extensions, _ = packer.pristine_extensions(self.src, self.checkouts, ["components/store/new.cc"], "HEAD")
         dest = os.path.join(self.dir, "extended")
         os.makedirs(dest)
         extended, out = packer.extend_archive(archive, extensions, dest, "chromium abc", "def")
+        self.assertNotIn("domsub", extended["extensions"][0])
         series_base.require_provenance(extended, out)
         self.assertEqual(extended["provenance"], manifest["provenance"])
         self.assertEqual(sorted(extended["files"]), ["chrome/f.cc", "components/store/new.cc"])
@@ -1112,11 +1192,54 @@ class Extend(unittest.TestCase):
         self.assertEqual(pathlib.Path(unpacked, "components/store/new.cc").read_text(), "store\n")
         self.assertEqual(pathlib.Path(unpacked, "chrome/f.cc").read_text(), ORIGINAL)
 
+    def substituted_archive(self, name):
+        dest = os.path.join(self.dir, name)
+        os.makedirs(dest)
+        extensions, substituted = packer.pristine_extensions(
+            self.src, self.checkouts, ["components/store/domsub.cc", "components/store/listed.cc"], "HEAD")
+        return packer.extend_archive(self.archive, extensions, dest, "chromium abc", "def", substituted)
+
+    def test_a_substituted_file_records_its_helium_commit_and_pristine_digest_the_same_way_every_time(self):
+        _, self.archive = self.base_archive()
+        first, out = self.substituted_archive("one")
+        again, out_again = self.substituted_archive("two")
+        by_path = {entry["path"]: entry for entry in first["extensions"]}
+        self.assertEqual(by_path["components/store/domsub.cc"]["domsub"],
+                         {"helium_chromium": "a" * 40, "pristine_sha256": hashlib.sha256(b"google.com\n").hexdigest()})
+        self.assertNotIn("domsub", by_path["components/store/listed.cc"])
+        self.assertEqual(os.path.basename(out), os.path.basename(out_again))
+        self.assertEqual((first["files"], first["extensions"]), (again["files"], again["extensions"]))
+        series_base.require_provenance(first, out)
+
+    def test_an_altered_record_of_an_added_file_is_refused(self):
+        _, self.archive = self.base_archive()
+        manifest, out = self.substituted_archive("one")
+        index = [entry["path"] for entry in manifest["extensions"]].index("components/store/domsub.cc")
+        digest = manifest["extensions"][index]["sha256"]
+        for change in ({"sha256": "0" * 64}, {"path": "components/store/gone.cc"}, {"origin": ""}, {"domsub": None},
+                       {"domsub": {"helium_chromium": "f" * 40, "pristine_sha256": "1" * 64}},
+                       {"domsub": {"helium_chromium": "a" * 40}},
+                       {"domsub": {"helium_chromium": "a" * 40, "pristine_sha256": digest}}):
+            with self.subTest(change=change):
+                altered = json.loads(json.dumps(manifest))
+                altered["extensions"][index].update(change)
+                with self.assertRaises(series_base.Problem):
+                    series_base.require_provenance(altered, out)
+
+    def test_a_missing_or_malformed_record_of_added_files_is_refused(self):
+        _, self.archive = self.base_archive()
+        manifest, out = self.substituted_archive("one")
+        for extensions in (None, [], ["components/store/domsub.cc"], [{"path": "gone.cc", "origin": "chromium abc"}],
+                           [{"origin": "chromium abc"}], [{"path": ["chrome/f.cc"], "origin": "chromium abc"}]):
+            with self.subTest(extensions=extensions):
+                with self.assertRaises(series_base.Problem):
+                    series_base.require_provenance(dict(manifest, extensions=extensions), out)
+
     @contextlib.contextmanager
-    def extension_sources(self, data):
-        blob = subprocess.check_output(["git", "-C", self.src, "rev-parse", "HEAD:components/store/new.cc"],
+    def extension_sources(self, data, name="new.cc"):
+        blob = subprocess.check_output(["git", "-C", self.src, "rev-parse", f"HEAD:components/store/{name}"],
                                        text=True).strip()
-        listing = {"entries": [{"type": "blob", "mode": 0o100644, "id": blob, "name": "new.cc"}]}
+        listing = {"entries": [{"type": "blob", "mode": 0o100644, "id": blob, "name": name}]}
         checker.tag_directory.cache_clear()
         self.addCleanup(checker.tag_directory.cache_clear)
         sources = [io.BytesIO(b")]}'\n" + json.dumps(listing).encode()), io.BytesIO(data)]
@@ -1129,7 +1252,7 @@ class Extend(unittest.TestCase):
         _, archive = self.base_archive()
         path = "components/store/new.cc"
         commit = packer.git_head(self.src)
-        files = packer.pristine_extensions(self.src, self.checkouts, [path], commit)
+        files, _ = packer.pristine_extensions(self.src, self.checkouts, [path], commit)
         extended, _ = packer.extend_archive(archive, files, self.dir, f"chromium {commit}", "def")
         pins = pathlib.Path(self.dir, "pins.tsv")
         pins.write_text(packer.extension_pins(extended, files, commit))
@@ -1147,6 +1270,24 @@ class Extend(unittest.TestCase):
         self.assertEqual(manifest["extensions"], extended["extensions"])
         self.assertEqual((scratch / path).read_bytes(), files[path][0])
         self.assertEqual(series_base.normal_mode((scratch / path).stat().st_mode), files[path][1])
+
+    def test_a_pinned_extension_is_staged_with_the_domain_substitution_extend_packed(self):
+        _, archive = self.base_archive()
+        path = "components/store/domsub.cc"
+        commit = packer.git_head(self.src)
+        files, substituted = packer.pristine_extensions(self.src, self.checkouts, [path], commit)
+        extended, _ = packer.extend_archive(archive, files, self.dir, f"chromium {commit}", "def", substituted)
+        pins = pathlib.Path(self.dir, "pins.tsv")
+        pins.write_text(packer.extension_pins(extended, files, commit))
+        self.assertIn(hashlib.sha256(b"google.com\n").hexdigest(), pins.read_text())
+        scratch = pathlib.Path(self.dir, "stage")
+        scratch.mkdir()
+        manifest = series_base.extract(archive, scratch)
+        with self.extension_sources(b"google.com\n", "domsub.cc"):
+            checker.stage_extensions(extended["extended_from"], manifest, scratch, self.dir, pins)
+        self.assertEqual((scratch / path).read_bytes(), b"9oo91e.qjz9zk\n")
+        self.assertEqual(manifest["files"], extended["files"])
+        self.assertEqual(manifest["extensions"], extended["extensions"])
 
     def test_extensions_reject_changed_bytes_unsafe_paths_and_preexisting_entries(self):
         manifest, archive = self.base_archive()
@@ -1170,7 +1311,7 @@ class Extend(unittest.TestCase):
                  (commit, "755", "new.cc", b"store\n", "mode 755"),
                  (commit, "644", "new.cc", b"substitute", "Chromium's blob"),
                  (commit, "644", "helium.cc", b"upstream\n", "patches/core/p.patch"),
-                 (commit, "644", "domsub.cc", b"google.com\n", "domain_substitution.list")]
+                 (commit, "644", "both.cc", b"google.com\n", "patches/core/p.patch")]
         with self.extension_sources(b"unused") as download:
             for revision, mode, name, data, reason in cases:
                 digest = hashlib.sha256(data).hexdigest()
@@ -1223,9 +1364,8 @@ class Extend(unittest.TestCase):
                     packer.pinned_archive(self.ident, copy, other)
 
     def test_a_sparse_or_edited_helium_checkout_still_names_what_the_pinned_commit_names(self):
-        os.unlink(os.path.join(self.helium, "domain_substitution.list"))
         os.unlink(os.path.join(self.helium, "patches/core/p.patch"))
-        for path in ("components/store/domsub.cc", "components/store/helium.cc"):
+        for path in ("components/store/both.cc", "components/store/helium.cc"):
             with self.subTest(path=path):
                 with self.assertRaises(series_base.Problem):
                     packer.pristine_extensions(self.src, self.checkouts, [path], "HEAD")
@@ -1330,15 +1470,47 @@ class Extend(unittest.TestCase):
         tree.assert_not_called()
 
     def test_check_only_passes_without_a_tree_when_every_missing_file_can_come_from_the_tag(self):
-        code, text, _, tree = self.run_extend(self.extend_args(True), {"components/store/new.cc": "pr.patch"})
+        code, text, _, tree = self.run_extend(self.extend_args(True), {"components/store/new.cc": "pr.patch",
+                                                                       "components/store/domsub.cc": "pr.patch"})
         self.assertEqual(code, 0)
-        self.assertIn("extend can add all 1 files", text)
+        self.assertIn("extend can add all 2 files", text)
         tree.assert_not_called()
 
+    def test_extend_writes_an_archive_with_the_substituted_file_and_its_record(self):
+        linux = ["git", "-C", os.path.join(self.dir, "helium-linux"), "-c", "user.email=t@t", "-c", "user.name=t"]
+        os.makedirs(linux[2])
+        subprocess.run(linux[:3] + ["init", "-q"], check=True)
+        subprocess.run(linux + ["commit", "-q", "--allow-empty", "-m", "pinned"], check=True)
+        ident = dict(self.ident, helium_chromium=self.pinned, helium_platform=packer.git_head(linux[2]))
+        with mock.patch.object(self, "ident", ident):
+            _, archive = self.base_archive()
+        head = subprocess.run(["git", "-C", self.src, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        steps = mock.Mock()
+        steps.read_series.return_value = []
+        dest = os.path.join(self.dir, "extended")
+        args = argparse.Namespace(platform="linux", cpu="x64", src=self.src, archive=None, cache=None, dest=dest,
+                                  check_only=False, helium=None, helium_platform=None)
+        out = io.StringIO()
+        with mock.patch.object(series_base, "identity", return_value=ident), \
+                mock.patch.object(packer, "pinned_archive", return_value=archive), \
+                mock.patch.object(series_base, "load_series", return_value=steps), \
+                mock.patch.object(series_base, "base_paths",
+                                  return_value=({"components/store/domsub.cc": "pr.patch"}, {})), \
+                mock.patch.object(packer, "tag_commit", return_value=head), contextlib.redirect_stdout(out):
+            packer.cmd_extend(args)
+        made = [name for name in os.listdir(dest) if name.endswith(".tar.xz")]
+        self.assertEqual(len(made), 1)
+        manifest = series_base.read_manifest(os.path.join(dest, made[0]))
+        self.assertEqual(manifest["extensions"], [
+            {"path": "components/store/domsub.cc", "sha256": hashlib.sha256(b"9oo91e.qjz9zk\n").hexdigest(),
+             "origin": f"chromium {head}",
+             "domsub": {"helium_chromium": self.pinned, "pristine_sha256": hashlib.sha256(b"google.com\n").hexdigest()}}])
+        self.assertIn("1 files from Chromium's tag, 1 of them changed by Helium's domain substitution", out.getvalue())
+
     def test_extend_refuses_a_helium_file_before_it_reads_the_tree(self):
-        code, text, pinned, tree = self.run_extend(self.extend_args(False), {"components/store/domsub.cc": "pr.patch"})
+        code, text, pinned, tree = self.run_extend(self.extend_args(False), {"components/store/both.cc": "pr.patch"})
         self.assertEqual(code, "problem")
-        self.assertIn("helium/domain_substitution.list names it", text)
+        self.assertIn("helium/patches/core/p.patch names it", text)
         self.assertFalse(pinned.call_args.kwargs["download"])
         tree.assert_not_called()
 

@@ -32,21 +32,25 @@ extend runs on the builder, read-only on its tree, when a series change starts r
 lacks (a patch for a file no earlier step touched). It packs a new archive: the pinned one (its sha256 checked against
 series-bases.tsv on a private copy, from --archive or the one series-zero-fuzz.py cached in --cache, default
 $XDG_CACHE_HOME/ardia/series-base) plus each
-missing file as step 3 leaves it, which for these files is Chromium's own at the pinned tag. It takes a file only when
-step 3 can't have changed it:
+missing file as step 3 leaves it, which for these files is Chromium's own at the pinned tag, after Helium's domain
+substitution when domain_substitution.list names the file. That pass is 03-helium.py's own domsub stage, run in a
+scratch directory with the list, regexes and script of the pinned helium-chromium commit, so domsub-keep-store.txt
+holds there too. It takes a file only when no other part of step 3 can have changed it:
 - no stage selects it: its name doesn't end in grd, grdp or xtb, in any case (the name substitution, translation and
   branding passes rewrite every such file), it isn't chrome/VERSION (the version stage) or a file 03-helium.py's
-  FIXUPS edits, and no Helium patch, domain_substitution.list, pruning.list or resource list at the pinned Helium
-  commits (read from git, so a sparse or edited checkout can't hide one), nor ardia_resources.txt, names it;
+  FIXUPS edits, and no Helium patch, pruning.list or resource list at the pinned Helium commits (read from git, so a
+  sparse or edited checkout can't hide one), nor ardia_resources.txt, names it;
 - Chromium's repository tracks it as a regular file at the pinned tag's commit (resolved on chromium.googlesource.com),
   which must be the tree's HEAD, and the bytes and mode come from that commit (git replacement refs ignored);
 - the archive doesn't already hold it or record it as absent;
-- the tree holds the same bytes and mode (a difference means something touched it: re-pack).
+- the tree, after step 3, holds the resulting bytes and mode (a difference means something touched it: re-pack).
 Any other file stops it with the reason: re-pack that one from a fresh step-3 run. The new archive keeps the pinned
-archive's provenance and records each added file under "extensions", with the tag commit; publish it as usual.
+archive's provenance and records each added file under "extensions", with the tag commit and, for a file the domain
+substitution changed, "domsub": the helium-chromium commit and the sha256 of Chromium's own file. Every reader refuses
+an archive whose records are broken or name other files than it holds. Publish it as usual.
 
 extend checks the step-3 rules that need no tree (the name, the archive, and every Helium patch and listing at the
-pinned commits) before it reads the tree, so a file Helium changes stops it in seconds. --check-only stops there and
+pinned commits) before it reads the tree, so a file Helium patches stops it in seconds. --check-only stops there and
 needs no tree at all: it fetches the pinned archive when it isn't cached, reads Helium from --helium and
 --helium-platform, else from the checkouts beside the tree, else from a depth-1 fetch of the pinned commits cached
 beside the archives. It exits 0 when extend can add every missing file (the tree checks still run on the builder)
@@ -60,9 +64,11 @@ row for the same pins, for you to commit.
 
 import argparse
 import configparser
+import contextlib
 import datetime
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import pathlib
@@ -277,17 +283,22 @@ def head_blob(src, path, commit="HEAD"):
     return blob.stdout, 0o755 if fields[0] == "100755" else 0o644
 
 
-HELIUM_LISTINGS = ("domain_substitution.list", "pruning.list", "resources/helium_resources.txt",
-                   "resources/generate_resources.txt")
+DOMSUB_LIST = "domain_substitution.list"
+HELIUM_LISTINGS = (DOMSUB_LIST, "pruning.list", "resources/helium_resources.txt", "resources/generate_resources.txt")
+DOMSUB_INPUTS = (DOMSUB_LIST, "domain_regex.list", "utils")
 STEP3_REWRITES_EVERY = ("grd", "grdp", "xtb")
 CHROMIUM_REMOTE = "https://chromium.googlesource.com/chromium/src"
 
 
-def step3_named_files():
+def load_step3():
     spec = importlib.util.spec_from_file_location("helium_step3", series_base.BUILD / "03-helium.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return {"chrome/VERSION"} | {rel for rel, _, _ in module.FIXUPS}
+    return module
+
+
+def step3_named_files():
+    return {"chrome/VERSION"} | {rel for rel, _, _ in load_step3().FIXUPS}
 
 
 def tag_commit(version, remote=CHROMIUM_REMOTE):
@@ -302,12 +313,14 @@ def tag_commit(version, remote=CHROMIUM_REMOTE):
 
 def helium_mentions(helium_checkouts, path):
     mentions = []
-    for checkout, commit in helium_checkouts:
+    for index, (checkout, commit) in enumerate(helium_checkouts):
         listed = pinned_git(checkout, "ls-tree", "-r", "--name-only", commit)
         if listed.returncode:
             raise series_base.Problem(f"can't list {checkout} at {commit}: {listed.stderr.strip()}")
         names = listed.stdout.splitlines()
         selectors = [name for name in names if name in HELIUM_LISTINGS or name.startswith("patches/")]
+        if index == 0:
+            selectors = [name for name in selectors if name != DOMSUB_LIST]
         for name in selectors:
             shown = pinned_git(checkout, "show", f"{commit}:{name}", text=False)
             if shown.returncode:
@@ -319,6 +332,51 @@ def helium_mentions(helium_checkouts, path):
     if resources.is_file() and path in resources.read_text(errors="replace"):
         mentions.append("ardia_resources.txt")
     return mentions
+
+
+def helium_files(checkout, commit, paths):
+    listed = pinned_git(checkout, "ls-tree", "-r", "-z", commit, "--", *paths)
+    if listed.returncode:
+        raise series_base.Problem(f"can't list {checkout} at {commit}: {listed.stderr.strip()}")
+    files = {}
+    for entry in filter(None, listed.stdout.split("\0")):
+        meta, path = entry.split("\t", 1)
+        mode, _, blob = meta.split()
+        shown = pinned_git(checkout, "cat-file", "blob", blob, text=False)
+        if mode not in ("100644", "100755") or shown.returncode:
+            raise series_base.Problem(f"can't read {path} at {commit} in {checkout} as a regular file")
+        files[path] = shown.stdout
+    lacking = [path for path in paths if not any(name == path or name.startswith(f"{path}/") for name in files)]
+    if lacking:
+        raise series_base.Problem(f"{checkout} has no {', '.join(lacking)} at {commit}")
+    return files
+
+
+def write_files(root, files):
+    for path, data in files.items():
+        target = pathlib.Path(root, path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+
+
+def domain_substituted(helium_checkout, pristine):
+    listed = helium_files(*helium_checkout, (DOMSUB_LIST,))[DOMSUB_LIST].decode().splitlines()
+    if pristine.keys().isdisjoint(listed):
+        return dict(pristine)
+    step3 = load_step3()
+    with tempfile.TemporaryDirectory(prefix="ac-series-domsub-") as scratch:
+        root = pathlib.Path(scratch).resolve()
+        tree, helium, work = root / "tree", root / "helium", root / "work"
+        tree.mkdir()
+        write_files(helium, helium_files(*helium_checkout, DOMSUB_INPUTS))
+        write_files(tree, {path: data for path, (data, _) in pristine.items()})
+        context = argparse.Namespace(tree=tree, hc=helium, work=work, domsub_cache=work / "domsubcache.tar.gz")
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                step3.stage_domsub(context)
+        except step3.StageError as error:
+            raise series_base.Problem(f"step 3's domain substitution failed: {error}")
+        return {path: ((tree / path).read_bytes(), mode) for path, (_, mode) in pristine.items()}
 
 
 def step3_reason(path, helium_checkouts, absent, named):
@@ -346,7 +404,7 @@ REPACK = ("these files can't be added from Chromium's tag, so re-pack the base f
 
 def pristine_extensions(src, helium_checkouts, paths, commit, absent=(), named=None):
     named = step3_named_files() if named is None else named
-    extensions, problems = {}, []
+    pristine, problems = {}, []
     for path in paths:
         reason = step3_reason(path, helium_checkouts, absent, named)
         if reason:
@@ -357,21 +415,36 @@ def pristine_extensions(src, helium_checkouts, paths, commit, absent=(), named=N
             problems.append(f"{path}: Chromium's own repository doesn't track it as a regular file at {commit} "
                             "(a file of a DEPS checkout, or a new one)")
             continue
+        pristine[path] = blob
+    extensions = domain_substituted(helium_checkouts[0], pristine) if pristine else {}
+    for path, expected in extensions.items():
         target = os.path.join(src, path)
         if os.path.islink(target) or not os.path.isfile(target):
             problems.append(f"{path}: the tree holds no regular file there")
             continue
-        if (pathlib.Path(target).read_bytes(), series_base.normal_mode(os.stat(target).st_mode)) != blob:
-            problems.append(f"{path}: the tree's file isn't Chromium's at the tag (something changed it, or it holds "
-                            "an edit)")
+        held = (pathlib.Path(target).read_bytes(), series_base.normal_mode(os.stat(target).st_mode))
+        if held == expected:
             continue
-        extensions[path] = blob
+        if held == pristine[path]:
+            problems.append(f"{path}: the tree holds Chromium's own file, which step 3's domain substitution changes: "
+                            "run extend on a tree step 3 has run on")
+        else:
+            problems.append(f"{path}: the tree's file isn't Chromium's at the tag as step 3 leaves it (something "
+                            "changed it, or it holds an edit)")
     if problems:
         raise series_base.Problem(REPACK + "\n  ".join(problems))
-    return extensions
+    return extensions, {path: pristine[path][0] for path in extensions if pristine[path] != extensions[path]}
 
 
-def extend_archive(archive, extensions, dest, origin, series_commit):
+def extension_entry(path, data, origin, helium_commit, substituted):
+    entry = {"path": path, "sha256": hashlib.sha256(data).hexdigest(), "origin": origin}
+    if path in substituted:
+        entry["domsub"] = {"helium_chromium": helium_commit,
+                           "pristine_sha256": hashlib.sha256(substituted[path]).hexdigest()}
+    return entry
+
+
+def extend_archive(archive, extensions, dest, origin, series_commit, substituted=None):
     with tempfile.TemporaryDirectory(prefix="ac-series-extend-") as scratch:
         manifest = series_base.extract(archive, scratch)
         snapshot = series_base.snapshot_base(scratch)
@@ -380,7 +453,7 @@ def extend_archive(archive, extensions, dest, origin, series_commit):
         raise series_base.Problem(f"{archive} already holds {overlap[0]}, or records it as absent")
     snapshot.update(extensions)
     fields = {key: value for key, value in manifest.items() if key not in ("format", "files", "absent")}
-    added = [{"path": path, "sha256": hashlib.sha256(data).hexdigest(), "origin": origin}
+    added = [extension_entry(path, data, origin, manifest["helium_chromium"], substituted or {})
              for path, (data, _) in sorted(extensions.items())]
     fields["extensions"] = sorted(manifest.get("extensions", []) + added, key=lambda entry: entry["path"])
     fields["extended_from"] = {"asset": os.path.basename(archive), "sha256": series_base.sha256_file(archive)}
@@ -399,8 +472,10 @@ def extend_archive(archive, extensions, dest, origin, series_commit):
 
 def extension_pins(extended, paths, commit):
     parent = extended["extended_from"]["sha256"]
-    return "".join("\t".join((parent, commit, extended["files"][path]["mode"], extended["files"][path]["sha256"], path))
-                   + "\n" for path in sorted(paths))
+    pristine = {entry["path"]: entry.get("domsub", {}).get("pristine_sha256", entry["sha256"])
+                for entry in extended["extensions"]}
+    return "".join("\t".join((parent, commit, extended["files"][path]["mode"], pristine[path], path)) + "\n"
+                   for path in sorted(paths))
 
 
 def fetch_pinned(row, cache):
@@ -516,15 +591,19 @@ def cmd_extend(args):
                      (os.path.join(helium_root, series_base.PLATFORM_HELIUM[args.platform]), ident["helium_platform"])]
         for (checkout, pinned), key in zip(checkouts, ("helium_chromium", "helium_platform")):
             verify_helium(checkout, pinned, key)
-        extensions = pristine_extensions(src, checkouts, missing, commit, manifest["absent"])
+        extensions, substituted = pristine_extensions(src, checkouts, missing, commit, manifest["absent"])
         dest = os.path.abspath(args.dest or tempfile.mkdtemp(prefix="ac-series-base-"))
         os.makedirs(dest, exist_ok=True)
-        extended, out = extend_archive(archive, extensions, dest, f"chromium {commit}", source_commit())
+        extended, out = extend_archive(archive, extensions, dest, f"chromium {commit}", source_commit(),
+                                       substituted)
         digest = series_base.sha256_file(out)
         pathlib.Path(out + ".sha256").write_text(f"{digest}  {os.path.basename(out)}\n")
         pathlib.Path(out + ".manifest.json").write_text(json.dumps(extended, indent=1, sort_keys=True) + "\n")
         pathlib.Path(out + ".extensions.tsv").write_text(extension_pins(extended, extensions, commit))
-        print(f"extended {os.path.basename(archive)} with {len(extensions)} pristine files")
+        for path in sorted(substituted):
+            print(f"{path}: Helium's domain substitution applied to Chromium's file")
+        print(f"extended {os.path.basename(archive)} with {len(extensions)} files from Chromium's tag, {len(substituted)} "
+              "of them changed by Helium's domain substitution")
         print(out)
         print("\t".join([ident[key] for key in series_base.IDENTITY] + [series_base.tag_name(ident), os.path.basename(out),
                                                                        digest]))

@@ -186,6 +186,24 @@ def require_provenance(manifest, name):
         raise Problem(f"{name} was packed without the builder's provenance (checks {manifest.get('verified')}, "
                       f"provenance {provenance}): pack it again from a tree run-step3.py stamped and a base "
                       "run-capture.py recorded")
+    require_extensions(manifest, name)
+
+
+def require_extensions(manifest, name):
+    extensions = manifest.get("extensions", [])
+    if not isinstance(extensions, list) or not all(isinstance(entry, dict) for entry in extensions) or \
+            ("extended_from" in manifest and not extensions):
+        raise Problem(f"{name}: its record of the files added to it is missing or broken")
+    for entry in extensions:
+        path, domsub = entry.get("path"), entry.get("domsub")
+        if not isinstance(path, str) or path not in manifest["files"] or not entry.get("origin") or \
+                entry.get("sha256") != manifest["files"][path].get("sha256"):
+            raise Problem(f"{name}: its record of the added file {path} doesn't match the file it holds")
+        if "domsub" in entry and (not isinstance(domsub, dict) or
+                                  domsub.get("helium_chromium") != manifest.get("helium_chromium") or
+                                  not re.fullmatch(r"[0-9a-f]{64}", str(domsub.get("pristine_sha256"))) or
+                                  domsub["pristine_sha256"] == entry["sha256"]):
+            raise Problem(f"{name}: its record of the domain substitution of {path} is broken ({domsub})")
 
 
 def asset_name(ident, revision):

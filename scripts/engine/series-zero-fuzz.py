@@ -30,6 +30,7 @@ Exit 0: every step applies strictly. 1: a step doesn't. 2: the base is missing, 
 import argparse
 import contextlib
 import functools
+import hashlib
 import http.client
 import importlib
 import io
@@ -410,28 +411,37 @@ def stage_extensions(row, manifest, scratch, cache, table=series_base.TABLE.with
     blocked = packer.step3_blockers(selected, checkouts, manifest["absent"])
     if blocked:
         raise series_base.Problem(packer.REPACK + "\n  ".join(blocked.values()))
+    pristine = {}
     for path, (mode, digest) in selected.items():
         directory, name = os.path.split(path)
         entry = tag_directory(manifest["chromium"], directory).get(name)
         if not entry or entry[0] != 0o100000 | int(mode, 8):
             raise series_base.Problem(f"{path} is not a regular file with mode {mode} at Chromium's tag")
         url = f"https://raw.githubusercontent.com/chromium/chromium/{pinned}/{urllib.parse.quote(path)}"
-        source = fetch_pinned(url, f"chromium-{digest}", digest, cache)
-        blob = subprocess.run(["git", "hash-object", "--no-filters", source], capture_output=True, text=True)
-        if blob.returncode or blob.stdout.strip() != entry[1]:
+        try:
+            data = pathlib.Path(fetch_pinned(url, f"chromium-{digest}", digest, cache)).read_bytes()
+        except OSError as error:
+            raise series_base.Problem(f"couldn't read {path} from the cache: {error}") from error
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise series_base.Problem(f"{path} changed while staging the pinned extension")
+        blob = subprocess.run(["git", "hash-object", "--no-filters", "--stdin"], input=data, capture_output=True)
+        if blob.returncode or blob.stdout.decode().strip() != entry[1]:
             raise series_base.Problem(f"{path} does not match Chromium's blob at the tag")
+        pristine[path] = (data, int(mode, 8))
+    for path, (data, mode) in packer.domain_substituted(checkouts[0], pristine).items():
         target = pathlib.Path(scratch, path)
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
-            with target.open("xb") as out, open(source, "rb") as data:
-                copy_capped(data, out, series_base.MAX_MEMBER_BYTES)
-            if series_base.sha256_file(target) != digest:
-                raise series_base.Problem(f"{path} changed while staging the pinned extension")
-            target.chmod(int(mode, 8))
+            with target.open("xb") as out:
+                out.write(data)
+            target.chmod(mode)
         except OSError as error:
             raise series_base.Problem(f"couldn't stage {path}: {error}") from error
-        manifest["files"][path] = {"sha256": digest, "mode": mode}
-        manifest.setdefault("extensions", []).append({"path": path, "sha256": digest, "origin": f"chromium {pinned}"})
+        original = pristine[path][0]
+        added = packer.extension_entry(path, data, f"chromium {pinned}", manifest["helium_chromium"],
+                                       {path: original} if data != original else {})
+        manifest["files"][path] = {"sha256": added["sha256"], "mode": f"{mode:o}"}
+        manifest.setdefault("extensions", []).append(added)
 
 
 def stage_base(args, ident, scratch):

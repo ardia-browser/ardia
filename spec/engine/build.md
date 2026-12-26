@@ -642,8 +642,8 @@ pull request that changes a step-3 input is refused). The pack jobs hold no secr
 in the `engine-publish` environment runs `series-base-pack.py publish` for each archive and puts the
 `series-bases.tsv` rows to commit in its summary.
 
-**A patch for a file the base lacks doesn't need a re-pack** when step 3 can't have changed that file: the base then
-holds Chromium's own file from the pinned tag. On each builder, from a checkout with the new series (the patch not
+**A patch for a file the base lacks doesn't need a re-pack** when step 3 can only have changed that file by Helium's
+domain substitution: the base then holds Chromium's own file from the pinned tag, substituted when Helium lists it. On each builder, from a checkout with the new series (the patch not
 applied to the tree):
 
     scripts/agent/locked chromium --take <you>
@@ -659,27 +659,36 @@ same check before it reads the tree.
 `extend` starts from a private copy of the pinned archive (`--archive`, or the one `series-zero-fuzz.py` cached; either
 way the copy's sha256 must be the one `series-bases.tsv` pins) and adds each file the series changes that the archive lacks. It takes a file
 only when:
-- **no step-3 stage selects it.** Its name doesn't end in `grd`, `grdp` or `xtb`, in any case (the name
+- **no step-3 stage but the domain substitution selects it.** Its name doesn't end in `grd`, `grdp` or `xtb`, in any case (the name
   substitution, translation and branding passes rewrite every such file). It isn't `chrome/VERSION` or a file
-  `03-helium.py`'s `FIXUPS` edits. No file under Helium's `patches/` (whatever its suffix), `domain_substitution.list`,
+  `03-helium.py`'s `FIXUPS` edits. No file under Helium's `patches/` (whatever its suffix),
   `pruning.list` or resource list at the pinned Helium commits names it (they're read from git, so a sparse or edited checkout can't hide one), nor does
   `ardia_resources.txt`;
 - **it's Chromium's own file at the tag.** Chromium's repository tracks it as a regular file at the pinned tag's
   commit (resolved on chromium.googlesource.com), which must be the tree's HEAD. The bytes and mode come from that
   commit, with git replacement refs ignored;
 - **the archive doesn't already hold it** or record it as absent;
-- **the tree agrees:** it holds the same bytes and mode.
+- **the tree agrees:** after step 3, it holds the bytes and mode `extend` worked out.
+
+A file Helium's `domain_substitution.list` names goes in as step 3 leaves it, with no extra flag. `extend` runs
+`03-helium.py`'s own `domsub` stage on Chromium's file in a scratch directory, with the list, regexes and script read
+from the pinned helium-chromium commit, so the files `domsub-keep-store.txt` keeps stay unsubstituted. A tree
+that still holds Chromium's own version of a file the substitution changes is refused: step 3 hasn't run on it.
 
 Anything else stops it with the reason; re-pack that file from a fresh step 3. The new archive keeps the pinned one's
-provenance and lists what it added under `extensions`, with the tag commit. Publish it with `publish` as above. A
+provenance and lists what it added under `extensions`, with the tag commit. A file the domain substitution changed also
+records `domsub`: the helium-chromium commit and the sha256 of Chromium's own file. `series-zero-fuzz.py`, `extend` and
+`publish` refuse an archive whose records don't match the files it holds. A `domsub` record someone removed looks like an
+unchanged file, which only the archive's sha256 in `series-bases.tsv` catches. Publish it with `publish` as above. A
 re-pack needs step 3 on a reset tree, which on the Mac costs a 17k to 80k-step rebuild, so use `extend` whenever it
 accepts the files.
 
 Contributors without release access can commit the generated `.extensions.tsv` rows for each platform in
 `scripts/engine/series-extensions.tsv`. Each row pins the published archive's SHA-256, Chromium commit, file mode,
-file SHA-256 and path. For that exact archive, the checker verifies the commit against the Chromium pin and runs
+the SHA-256 of Chromium's own file, and path. For that exact archive, the checker verifies the commit against the Chromium pin and runs
 the packer's step 3 exclusions against the pinned Helium repositories. It checks the file mode and Git blob ID
 against the Chromium tag on Gitiles, even for cached files. Missing files come from Chromium's GitHub mirror.
+A file Helium's `domain_substitution.list` names is then substituted by the same `domsub` pass `extend` runs.
 Extensions cannot replace existing files or paths recorded as absent. Local `--base` and `--tarball` checks use only
 the input supplied. When publishing the extended archives, remove the rows for the superseded archives.
 

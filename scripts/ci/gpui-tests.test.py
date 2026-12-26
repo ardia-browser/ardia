@@ -5254,6 +5254,82 @@ class ScopeTest(unittest.TestCase):
             self.assertTrue(self.planner.plan(self.packages, [path], land=True)["run_macos_bundle"], path)
             self.assertTrue(self.planner.plan(self.packages, [path], full=True)["run_macos_bundle"], path)
 
+    def test_shared_removals_in_crates_with_linux_only_code_plan_windows_lint_only(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(self.planner, "ROOT", Path(directory)):
+            root = Path(directory)
+
+            def git(*args):
+                subprocess.run(
+                    ["git", "-c", "user.email=test@example.org", "-c", "user.name=test", "-c", "commit.gpgsign=false", *args],
+                    cwd=root, check=True,
+                )
+
+            def commit(updates, message, deletes=()):
+                for rel, text in updates.items():
+                    target = root / rel
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_text(text)
+                for rel in deletes:
+                    (root / rel).unlink()
+                git("add", "-A")
+                git("commit", "-qm", message)
+
+            git("init", "-q")
+            packages = {
+                "crates/ardia-app": {"name": "ardia-app", "dependencies": [{"path": str(root / "crates/ardia-state")}]},
+                "crates/ardia-state": {"name": "ardia-state", "dependencies": []},
+                "crates/ardia-webkit": {"name": "ardia-webkit", "dependencies": []},
+            }
+            commit({
+                "Cargo.toml": '[workspace]\nmembers = ["crates/ardia-app", "crates/ardia-state", "crates/ardia-webkit"]\n',
+                "crates/ardia-app/Cargo.toml": '[package]\nname = "ardia-app"\n',
+                "crates/ardia-app/src/lib.rs": "mod caller;\n#[cfg(all(test, unix))]\nmod unix_tests;\npub(crate) fn item() -> u32 { 1 }\n",
+                "crates/ardia-app/src/caller.rs": 'pub fn use_item() -> u32 {\n    crate::item()\n}\n#[cfg(target_os = "macos")]\nfn mac_only() -> u32 {\n    1\n}\n',
+                "crates/ardia-app/src/unix_tests.rs": "#[test]\nfn check() { assert_eq!(crate::item(), 1); }\n",
+                "crates/ardia-state/Cargo.toml": '[package]\nname = "ardia-state"\n',
+                "crates/ardia-state/src/lib.rs": "#[cfg(unix)]\nfn unix_use() -> u32 { helper() }\nfn helper() -> u32 { 1 }\npub fn shared() -> u32 { helper() }\n",
+                "crates/ardia-webkit/Cargo.toml": '[package]\nname = "ardia-webkit"\n',
+                "crates/ardia-webkit/src/lib.rs": '#[cfg(target_os = "macos")]\nfn mac() -> u32 { 1 }\n#[cfg_attr(unix, derive(Debug))]\npub struct Shared;\npub fn shared() -> u32 { 1 }\n',
+            }, "base")
+
+            caller = "crates/ardia-app/src/caller.rs"
+            commit({caller: 'pub fn use_item() -> u32 {\n    0\n}\n#[cfg(target_os = "macos")]\nfn mac_only() -> u32 {\n    1\n}\n'}, "remove-shared-use")
+            changes, win_lint = self.planner.analyze_code_changes("HEAD^", [caller])
+            self.assertEqual((changes, win_lint), ({}, {caller}))
+            scope = self.planner.plan(packages, [caller], changes=changes, windows_lint_paths=win_lint)
+            self.assertTrue(scope["run_windows_lint"] and not scope["run_windows_tests"])
+            self.assertEqual((scope["windows_tests"], scope["windows_lint_crates_csv"], scope["windows_test_crates_csv"]), ("none", "ardia-app", ""))
+            self.assertEqual(scope["warm_windows_lint_crates_csv"], "ardia-app,ardia-test-features")
+            script = root / "scripts/ci/gpui-plan.py"
+            script.parent.mkdir(parents=True, exist_ok=True)
+            script.write_bytes(Path(self.planner.__file__).read_bytes())
+            cli = json.loads(subprocess.check_output([sys.executable, "-IB", script, "--base", "HEAD^"], cwd=root, text=True))
+            self.assertTrue(cli["run_windows_lint"] and not cli["run_windows_tests"])
+            self.assertEqual(cli["windows_lint_crates_csv"], "ardia-app")
+
+            commit({caller: 'pub fn use_item() -> u32 {\n    0\n}\npub fn added() -> u32 { 2 }\n#[cfg(target_os = "macos")]\nfn mac_only() -> u32 {\n    2\n}\n'}, "pure-add-and-mac-only-edit")
+            self.assertEqual(self.planner.analyze_code_changes("HEAD^", [caller])[1], set())
+
+            commit({caller: '#[cfg(test)]\npub fn use_item() -> u32 {\n    0\n}\npub fn added() -> u32 { 2 }\n#[cfg(target_os = "macos")]\nfn mac_only() -> u32 {\n    2\n}\n'}, "gate-existing-to-test")
+            self.assertEqual(self.planner.analyze_code_changes("HEAD^", [caller])[1], {caller})
+
+            commit({"crates/ardia-app/src/lib.rs": "#[cfg(all(test, unix))]\nmod unix_tests;\npub(crate) fn item() -> u32 { 1 }\n"}, "delete-shared-file", deletes=(caller,))
+            self.assertEqual(self.planner.analyze_code_changes("HEAD^", [caller])[1], {caller})
+
+            commit({"crates/ardia-webkit/src/lib.rs": '#[cfg(target_os = "macos")]\nfn mac() -> u32 { 1 }\n#[cfg_attr(unix, derive(Debug))]\npub struct Shared;\npub fn shared() -> u32 { 2 }\n'}, "macos-only-crate-edit")
+            self.assertEqual(self.planner.analyze_code_changes("HEAD^", ["crates/ardia-webkit/src/lib.rs"])[1], set())
+
+            state = "crates/ardia-state/src/lib.rs"
+            commit({state: "#[cfg(unix)]\nfn unix_use() -> u32 { helper() }\nfn helper() -> u32 { 1 }\npub fn shared() -> u32 { 0 }\n"}, "state-shared-removal")
+            changes, win_lint = self.planner.analyze_code_changes("HEAD^", [state])
+            mixed = self.planner.plan(packages, [state, "crates/ardia-app/src/windows/view.rs"], changes=changes, windows_lint_paths=win_lint)
+            self.assertTrue(mixed["run_windows_lint"] and mixed["run_windows_tests"])
+            self.assertEqual((mixed["windows_lint_crates_csv"], mixed["windows_test_crates_csv"]), ("ardia-app,ardia-state", "ardia-app"))
+
+            ignored = ["README.md", "crates/ardia-mobile/src/lib.rs", "packages/core-rs/crates/ardia-crypto/src/lib.rs", "third_party/gpui/gpui_wgpu/src/lib.rs"]
+            skip = self.planner.plan(packages, ignored, windows_lint_paths=set(ignored))
+            self.assertFalse(skip["run_windows_lint"] or skip["run_windows_tests"])
+
 
 class WindowsArchiveTest(unittest.TestCase):
     def setUp(self):

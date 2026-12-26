@@ -396,6 +396,11 @@ fn pages_that_close_together_lose_nothing_unless_all_of_them_leave() {
                     .filter(|(page, _)| goes_ahead && *page == Silent)
                     .map(|(_, process)| process);
                 assert_eq!(ended(), silent.collect::<Vec<_>>(), "{case}");
+                let agreed: Vec<_> = engine.agreed_closes().into_iter().map(|(p, _)| p).collect();
+                for (page, how) in sharing.pages.iter().zip([first, second]) {
+                    let said_yes = goes_ahead && matches!(how, Leaves | AsksLateAndLeaves);
+                    assert_eq!(agreed.contains(page), said_yes, "{case}: {page:?}");
+                }
                 if !goes_ahead {
                     let live = engine.live_tabs();
                     assert!(

@@ -30,6 +30,7 @@ enum Next {
 struct Asked {
     page: EngineTabId,
     document: i32,
+    said_yes: bool,
 }
 
 #[derive(Clone, Default)]
@@ -43,6 +44,17 @@ impl Leaving {
     fn forget_left_documents(&mut self, engine: &Arc<dyn BrowserEngine>) {
         for asked in [&mut self.agreed, &mut self.silent] {
             asked.retain(|asked| document_of(engine, asked.page) == Some(asked.document));
+        }
+    }
+}
+
+impl Asked {
+    fn leave_state(&self) -> LeaveState {
+        let document = self.document;
+        if self.said_yes {
+            LeaveState::Agreed { document }
+        } else {
+            LeaveState::Confirmed
         }
     }
 }
@@ -198,10 +210,8 @@ fn close_agreed_pages(
         for (tab, _) in &pages {
             bridge.runtime_mut(tab).closing = true;
         }
-        for Asked { page, document } in left.iter().filter(|asked| holds_page(&pages, asked)) {
-            let document = *document;
-            let agreed = LeaveState::Agreed { document };
-            bridge.leave_states.insert(*page, agreed);
+        for asked in left.iter().filter(|asked| holds_page(&pages, asked)) {
+            bridge.leave_states.insert(asked.page, asked.leave_state());
         }
         pages
     };
@@ -237,14 +247,22 @@ async fn asked_to_leave(
     };
     leaving.silent.retain(|silent| silent.page != page);
     let document = document_of(&engine, page).unwrap_or_default();
-    let asked = Asked { page, document };
+    let said_yes = false;
+    let asked = Asked {
+        page,
+        document,
+        said_yes,
+    };
     let answer = ask_page(me, &engine, &tab, page, left).await;
     let stays = matches!(answer, Answer::Stays);
     let Some(c) = me.upgrade() else {
         return true;
     };
     match answer {
-        Answer::Leaves => leaving.agreed.push(asked),
+        Answer::Leaves => leaving.agreed.push(Asked {
+            said_yes: true,
+            ..asked
+        }),
         Answer::Stays => {}
         Answer::Silent(silent) => {
             leaving.silent.push(asked);
@@ -284,6 +302,12 @@ async fn end_silent(
         return true;
     };
     let (tabs, ended): (Vec<_>, Vec<_>) = ended.into_iter().unzip();
+    let said_yes: Vec<_> = {
+        let states = &c.bridge.lock().leave_states;
+        let agreed =
+            |page: &&EngineTabId| matches!(states.get(page), Some(LeaveState::Agreed { .. }));
+        ended.iter().filter(agreed).copied().collect()
+    };
     for (tab, page) in tabs.iter().zip(&ended) {
         c.page_stays(tab, *page);
     }
@@ -292,7 +316,10 @@ async fn end_silent(
     let (agreed, silent): (Vec<_>, Vec<_>) = asked
         .into_iter()
         .partition(|asked| ended.contains(&asked.page));
-    leaving.agreed.extend(agreed);
+    leaving.agreed.extend(agreed.into_iter().map(|asked| Asked {
+        said_yes: said_yes.contains(&asked.page),
+        ..asked
+    }));
     leaving.silent = silent;
     !staying.is_empty()
 }

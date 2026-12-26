@@ -4,6 +4,9 @@ all-features = false
 
 [advisories]
 yanked = "warn"
+ignore = [
+  { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.1.3 compiles its AVX-512 backend only when rustc is a nightly, and both rust-toolchain.toml files pin a stable release. Remove this once ed25519-dalek 3 brings curve25519-dalek 5.1.0 or later." },
+]
 
 [licenses]
 confidence-threshold = 0.9

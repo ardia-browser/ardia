@@ -20,6 +20,7 @@ FIXTURE = r"""
 #include <string_view>
 
 #include "ardia/core/ac_launch_switches.h"
+#include "ardia/win/launch_features.h"
 #include "ardia/win/main.h"
 #include "ardia/win/start_failure.h"
 
@@ -62,22 +63,29 @@ class CommandLine {
 std::wstring UTF8ToWide(const std::string& value) {
   return {value.begin(), value.end()};
 }
+std::string WideToUTF8(const std::wstring& value) {
+  return {value.begin(), value.end()};
+}
 }
 
 using DWORD = unsigned long;
 std::optional<std::wstring> environment;
+std::optional<std::wstring> instance;
+bool allows_occlusion = false;
 
 DWORD GetEnvironmentVariableW(const wchar_t* name, wchar_t* output, DWORD size) {
-  assert(std::wstring_view(name) == L"ARDIA_BACKGROUND");
-  if (!environment || environment->empty()) {
+  const bool asks_instance = std::wstring_view(name) == L"ARDIA_INSTANCE";
+  assert(asks_instance || std::wstring_view(name) == L"ARDIA_BACKGROUND");
+  const std::optional<std::wstring>& value = asks_instance ? instance : environment;
+  if (!value || value->empty()) {
     return 0;
   }
-  if (environment->size() >= size) {
-    return environment->size() + 1;
+  if (value->size() >= size) {
+    return value->size() + 1;
   }
-  std::copy(environment->begin(), environment->end(), output);
-  output[environment->size()] = L'\0';
-  return environment->size();
+  std::copy(value->begin(), value->end(), output);
+  output[value->size()] = L'\0';
+  return value->size();
 }
 
 constexpr int MB_OK = 0;
@@ -97,6 +105,8 @@ void MessageBoxW(void*, const wchar_t* text, const wchar_t*, int) {
 #define LOG(level) std::clog
 
 namespace switches {
+constexpr char kDisableBackgroundingOccludedWindowsForTesting[] =
+    "disable-backgrounding-occluded-windows";
 constexpr char kMuteAudio[] = "mute-audio";
 constexpr char kUseFakeDeviceForMediaStream[] = "use-fake-device-for-media-stream";
 }
@@ -128,6 +138,9 @@ int main() {
       assert(IsBackgroundLaunch() == background);
       normalize(command_line);
       assert(command_line->HasSwitch(ardiacore::kBackgroundSwitch) == background);
+      assert(command_line->HasSwitch(
+                 switches::kDisableBackgroundingOccludedWindowsForTesting) ==
+             (background && !allows_occlusion));
       dialogs = 0;
       shown.clear();
       ShowStartFailureAndQuit(L"failure", L"advice");
@@ -153,6 +166,18 @@ int main() {
   exercise({}, L"", false);
   exercise({}, L"\u96ea", true);
   exercise({"--background"}, L"0", true);
+  for (const auto& [list, allows] :
+       std::initializer_list<std::pair<const wchar_t*, bool>>{
+           {L"allowOcclusion=0", false},
+           {L"allowOcclusion=1", true},
+           {L"allowOcclusion", true},
+           {L"updateFeed=http://127.0.0.1:1/f, allowOcclusion ,allowAudio", true},
+           {L"allowOcclusion,allowOcclusion=off", false}}) {
+    instance = list;
+    allows_occlusion = allows;
+    exercise({}, L"1", true);
+    exercise({}, std::nullopt, false);
+  }
 }
 """
 
@@ -192,6 +217,7 @@ class StartupBackground(unittest.TestCase):
         webui = (WIN / 'webui/webui_shell.cc').read_text()
         policy = '\n'.join(function(main, signature) for signature in (
             'std::wstring Environment(', 'bool Set(', 'bool IsBackgroundLaunch()',
+            'void KeepCoveredPagesDrawing(',
             'void ShowStartFailureAndQuit', 'void ShowRecoveryNotice'))
         policy += '\n' + function(webui, 'void RefuseMissingBundle')
         for name, signature in [('Hosted', 'void AddLaunchSwitches('),

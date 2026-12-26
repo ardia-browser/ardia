@@ -321,7 +321,7 @@ def build_memory_fixture(directory):
     for signature, end in [('AddLaunchSwitches', 'std::wstring data_dir'),
                            ('BeforeWebUIChromeMain', 'if (IsBackgroundLaunch())')]:
         startup = function(main, f'void {signature}(')
-        switches = startup[startup.index('AddFeatures('):startup.index(end)]
+        switches = startup[re.search(r'Add(?:DefaultDisabled)?Features\(', startup).start():startup.index(end)]
         parts.append(f'void {signature}(base::CommandLine* command_line) {{ {switches} }}')
     parts.append(r"""
 }

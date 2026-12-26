@@ -201,3 +201,58 @@ test("HeliumSelectorTokenCollector fast-path patch registers for all desktop pla
   assert.match(patch, /\+  const StringImpl\* recent_ids_\[2\] = \{\};/);
   assert.doesNotMatch(patch, /!element\.IsSVGElement\(\)/);
 });
+
+test("both Windows launch paths let covered pages stop drawing, except in a background instance", () => {
+  const main = read("../src/ardia/win/main.cc");
+  for (const signature of ["void AddLaunchSwitches(", "void BeforeWebUIChromeMain("]) {
+    const launch = body(main, signature);
+    assert.doesNotMatch(launch, /CalculateNativeWinOcclusion/, `${signature} leaves window occlusion on`);
+    const background = launch.slice(launch.indexOf("if (IsBackgroundLaunch()) {"));
+    assert.match(background.slice(0, background.indexOf("\n  }\n")), /KeepCoveredPagesDrawing\(command_line\);/);
+  }
+  assert.match(
+    body(main, "void KeepCoveredPagesDrawing("),
+    /!launch_features::InstanceFlag\([\s\S]*"allowOcclusion"\)\) \{\s*command_line->AppendSwitch\(\s*switches::kDisableBackgroundingOccludedWindowsForTesting\);/,
+  );
+  assert.match(read("../series-win"), /^chromium chromium-win-covered-windows\.patch$/m);
+});
+
+test("the window tracker hears show, hide and reorder, and measures real monitors", () => {
+  const added = read("../patches/chromium-win-covered-windows.patch").split("\n").filter((line) => line.startsWith("+")).join("\n");
+  assert.match(added, /^\+  RegisterGlobalEventHook\(EVENT_OBJECT_DESTROY, EVENT_OBJECT_REORDER\);$/m);
+  assert.doesNotMatch(added, /EVENT_OBJECT_SHOW, EVENT_OBJECT_REORDER/);
+  assert.match(added, /covers_known =\s*\+\s*recalculate_on_window_destroy_ \|\| filter_location_changes_;/);
+  assert.match(added, /\.covers_known = covers_known/);
+  assert.match(added, /if \(covers_known && !occluding_window_rects_\.contains\(hwnd\)\)/);
+  assert.match(added, /event >= EVENT_OBJECT_SHOW && event <= EVENT_OBJECT_REORDER[\s\S]*RecheckAfter\(/);
+  assert.match(added, /EnumDisplayMonitors\(/);
+  assert.match(added, /unoccluded_desktop_region_ = ardia_screen_region_;/);
+  assert.match(added, /ardia_screen_region_\.intersects\(/);
+  assert.doesNotMatch(added, /VIRTUALSCREEN/);
+});
+
+test("every open taskbar preview counts until it is gone, even one that dies unseen, and a wake with no window tracked hooks nothing", () => {
+  const patch = read("../patches/chromium-win-covered-windows.patch");
+  assert.match(patch, /^   if \(event == EVENT_OBJECT_SHOW\) \{\n(-.*\n)+     std::string hwnd_class_name = /m);
+  assert.match(patch, /^\+      ardia_previews_\.Shown\(hwnd\);\n\+      if \(showing_thumbnails_\) \{\n\+        return;\n\+      \}\n       showing_thumbnails_ = true;$/m);
+  assert.match(patch, /^-      showing_thumbnails_ = false;\n\+      ardia_previews_\.Hidden\(hwnd\);\n\+      showing_thumbnails_ = ardia_previews_\.AnyOpen\(&::IsWindowVisible\);$/m);
+  assert.match(patch, /^     return;\n\+  showing_thumbnails_ = ardia_previews_\.AnyOpen\(&::IsWindowVisible\);$/m);
+  assert.match(patch, /^     ForceRecalculation\(\) \{\n.*\n\+  if \(root_window_hwnds_occlusion_state_\.empty\(\)\) \{\n\+    return;\n\+  \}\n \n   MaybeRegisterEventHooks\(\);$/m);
+});
+
+test("a page window that is shown is looked at again every second, covered or not, and never while the screen is locked or off", () => {
+  const added = read("../patches/chromium-win-covered-windows.patch").split("\n").filter((line) => line.startsWith("+")).map((line) => line.slice(1)).join("\n");
+  assert.match(added, /RecheckOnTimer\(\s*root_window_pair\.second\.occlusion_state !=\s*Window::OcclusionState::HIDDEN &&\s*::IsWindowVisible\(root_window_pair\.first\),\s*root_window_pair\.second\.on_current_workspace,\s*display_on_ && !screen_locked_\)/);
+  assert.match(added, /if \(!ardia_recheck\) \{\s*ardia_recheck_timer_\.Stop\(\);\s*\} else if \(!ardia_recheck_timer_\.IsRunning\(\)\) \{\s*ardia_recheck_timer_\.Start\([\s\S]*kRecheckSeconds\), this,\s*&NativeWindowOcclusionTrackerWin::ArdiaRecheck\);/);
+  assert.match(added, /::ArdiaRecheck\(\) \{\s*update_occlusion_task_runner_->PostTask\([\s\S]*ForceRecalculation/);
+  assert.equal(added.match(/ardia_recheck_timer_\.Stop\(\);/g).length, 4);
+  const patch = read("../patches/chromium-win-covered-windows.patch");
+  assert.match(patch, /^\+  ArdiaRecheck\(\);\n }\n \n void NativeWindowOcclusionTrackerWin::OnSuspend\(\) \{\n\+  ardia_recheck_timer_\.Stop\(\);$/m);
+});
+
+test("a page resized while its window is only covered keeps its old picture, and one hidden for any other reason doesn't", () => {
+  const added = read("../patches/chromium-win-covered-windows.patch").split("\n").filter((line) => line.startsWith("+")).map((line) => line.slice(1)).join("\n");
+  assert.match(added, /surface_dip_size_ != current_frame_size_in_dip_ &&\s*!client_->ArdiaIsOnlyCovered\(\)\) \{/);
+  assert.match(added, /bool DelegatedFrameHostClient::ArdiaIsOnlyCovered\(\) const \{\s*return false;\s*\}/);
+  assert.match(added, /return render_widget_host_view_->visibility_ == Visibility::OCCLUDED &&\s*host &&\s*host->GetNativeWindowOcclusionState\(\) ==\s*aura::Window::OcclusionState::OCCLUDED;/);
+});

@@ -104,11 +104,20 @@ app path (named after the React Native app it first loaded), taken with `--ardia
 the launcher, is the one every GPUI install uses.
 The bullets below that name the React Native app describe what it did, for an upgrade from it.
 
+- A page that other windows fully cover stops drawing, as on the Mac, and starts again when any part of it shows (#14043).
+  Chromium's own window tracker decides it from system events, and also looks again about once a second while any page
+  window is shown, covered or not, because Windows sends no event when a window turns see-through or solid in place.
+  It stops looking when every page window is closed, hidden, minimised or on another virtual desktop, and while the
+  screen is locked or off or the PC sleeps. It uses `src/ardia/win/occlusion_policy.h` under
+  `scripts/windows/engine` to choose what counts as cover. When something can't be read, the page keeps drawing. These
+  never count as cover: Ardia's own Peek, menus and dialogs, and other apps' windows that may be see-through
+  (`WS_EX_NOREDIRECTIONBITMAP`, which some Windows 11 machines use for Chrome and other Chromium windows), are on
+  another desktop, or are tool or borderless popup windows. Measure with both Notepad and an ordinary Chrome window as
+  the cover. A background launch keeps covered pages drawing unless `ARDIA_INSTANCE` turns `allowOcclusion` on, bare or with a value, as on the Mac.
 - Features the engine turns off at launch (`AddLaunchSwitches` in `scripts/windows/engine/src/ardia/win/main.cc`,
   appended to any `--disable-features` the launcher passed, which a launcher's `--enable-features` can't undo):
-  `CalculateNativeWinOcclusion`, and `SettingsGlowupJourneys` (engine `windows-engine-20261117-9`, #2326). The latter
-  feeds Chrome's own guided tours, which Ardia never shows, and its chrome://settings handlers CHECK for a tracked
-  browser view in the tab's window, which a hidden page window doesn't have. The Mac turns it off too (#2289). The
+  `SettingsGlowupJourneys` (engine `windows-engine-20261117-9`, #2326). It feeds Chrome's own guided
+  tours, which Ardia never shows, and its chrome://settings handlers CHECK for a tracked browser view in the tab's window, which a hidden page window doesn't have. The Mac turns it off too (#2289). The
   `engine settings:` self-checks change a search engine, a site permission, the theme and browsing data through
   chrome://settings in shown, private, pop-up and hidden pages and ask the engine for the page after each. Both
   `AddLaunchSwitches` and `BeforeWebUIChromeMain` also disable `MemoryMeasurementInFreezingPolicy` (`launch_features.h`

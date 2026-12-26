@@ -406,7 +406,10 @@ impl Shell {
             if !background {
                 Self::focus_window(handle, token.as_deref(), cx);
             }
-        } else if host.is_some() {
+        } else if host.is_some()
+            || (Self::NEW_WINDOWS_ASK_FOR_THE_FRONT
+                && crate::window_present::asked_from_another_app(background, opening.as_ref()))
+        {
             self.present(&window, handle, opening.as_ref(), cx);
         }
         self.presented_browser = true;

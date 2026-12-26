@@ -929,6 +929,9 @@ impl PlatformWindow for WindowsWindow {
 
                     SetActiveWindow(hwnd).ok();
                     SetFocus(Some(hwnd)).ok();
+                    if SetForegroundWindow(hwnd).as_bool() && GetForegroundWindow() == hwnd {
+                        return;
+                    }
                 }
 
                 // premium ragebait by windows, this is needed because the window

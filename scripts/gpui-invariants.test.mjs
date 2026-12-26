@@ -6633,6 +6633,17 @@ test("a summoned Little Ardia takes the keyboard when macOS gives it to a window
   assert.match(functionBody(links, "give_opened_the_key"), /order\.opened[^]*?let visible: bool = [^;]*isVisible\][^;]*;\s*let key: bool = [^;]*isKeyWindow\][^;]*;\s*if visible && !key \{[^}]*makeKeyWindow\]/);
 });
 
+test("Windows brings a Little Ardia asked for in another app to the front, and makes up a key press only when refused", () => {
+  assert.match(production(read(`${app}/shell/windows.rs`)), /const NEW_WINDOWS_ASK_FOR_THE_FRONT: bool = true;/);
+  assert.match(
+    production(read(`${app}/shell/mod.rs`)),
+    /Self::NEW_WINDOWS_ASK_FOR_THE_FRONT\s*&& crate::window_present::asked_from_another_app\(background, opening\.as_ref\(\)\)/,
+  );
+  const activate = functionBody(production(read("third_party/gpui/gpui_windows/src/window.rs")), "activate");
+  const asked = activate.search(/if SetForegroundWindow\(hwnd\)\.as_bool\(\) && GetForegroundWindow\(\) == hwnd \{\s*return;/);
+  assert.ok(asked > 0 && asked < activate.indexOf("SendInput("), "the plain request comes first");
+});
+
 test("Little Ardia and its search choose their display in one place, and every platform says where the pointer is", () => {
   const little = functionBody(production(read(`${ui}/lib.rs`)), "open_little_ardia_window");
   const search = functionBody(production(read(`${ui}/little_search.rs`)), "options");

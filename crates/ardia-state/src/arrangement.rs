@@ -125,6 +125,10 @@ impl Arrangement {
         self.tabs.iter().all(|tab| theirs.contains(&tab.id))
     }
 
+    pub(crate) fn pins_group(&self, id: &crate::GroupId) -> bool {
+        self.groups.iter().any(|g| g.id == *id && g.pinned)
+    }
+
     pub fn rename_tab(&mut self, from: &TabId, to: &TabId) {
         let swap = |id: &mut TabId| {
             if id == from {

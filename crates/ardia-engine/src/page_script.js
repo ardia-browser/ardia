@@ -637,8 +637,8 @@
   let pipHandlerSet = null;
   const playingMedia = new Map();
   let toldSinceLoad = false;
-  const setAutoplayBlocked = (on) => {
-    if (on && !blockAutoplay) for (const [m, play] of playingMedia) {
+  const setAutoplayBlocked = (on, keepsPlaying) => {
+    if (on && !blockAutoplay && keepsPlaying) for (const [m, play] of playingMedia) {
       play.chosen = true;
       playRequest.keep(m);
     }
@@ -2588,17 +2588,18 @@
   handlers.autoplay = (config) => {
     if (config.origin !== location.origin) return;
     toldSinceLoad = true;
-    setAutoplayBlocked(!!config.blocked);
+    setAutoplayBlocked(!!config.blocked, true);
   };
   handlers.config = (config) => {
     handlers.peekConfig({ modifier: config.peek, split: config.split, trace: config.peekTrace, otherSites: config.peekOtherSites });
     const forThisSite = !config.autoplayOrigin || config.autoplayOrigin === location.origin;
-    if (forThisSite) setAutoplayBlocked(!!config.blockAutoplay);
+    const keepsPlaying = toldSinceLoad || !!config.keepPlaying;
+    if (forThisSite) setAutoplayBlocked(!!config.blockAutoplay, keepsPlaying);
     noteEmbedInputAge(config.embedInputAgeMs);
     pipTrace = !!config.pipTrace;
     if (pipTrace && pipHandlerSet !== null)
       send("pipTrace", { event: "setActionHandler", action: "enterpictureinpicture", set: pipHandlerSet });
-    if (blockAutoplay && forThisSite && !toldSinceLoad && !config.keepPlaying)
+    if (blockAutoplay && forThisSite && !keepsPlaying)
       noteAutoplayBlocked(pauseUnasked([...playingMedia.keys(), ...document.querySelectorAll("video, audio")], askedToPlay()));
     if (config.displayMediaPicker) installDisplayMedia();
     else restoreDisplayMedia();

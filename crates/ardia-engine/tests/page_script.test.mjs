@@ -3173,6 +3173,39 @@ test("a video somebody started may be paused and resumed by the page after it mo
   }
 });
 
+test("in every order of starts, retries, pauses, answers and moves while a blocked page loads, nothing plays after the first answer", async () => {
+  const LENGTH = 5;
+  const STEPS = ["start", "retry", "pause", "answer", "move", "wait"];
+  for (let number = 0; number < STEPS.length ** LENGTH; number++) {
+    const path = [];
+    for (let rest = number, i = 0; i < LENGTH; i++, rest = Math.floor(rest / STEPS.length)) path.push(STEPS[rest % STEPS.length]);
+    const { env, clock, video } = autoplayPage();
+    env.receive("config", JSON.stringify({ blockAutoplay: false }));
+    const { origin } = env.sandbox.location;
+    let answered = false;
+    let page = 0;
+    for (const step of [...path, "answer", "retry"]) {
+      clock.now += 100;
+      if (step === "start") {
+        env.dispatchAlong([env.sandbox, env.document, video], mediaEvent("emptied", video));
+        video.currentSrc = `blob:${++page}`;
+      }
+      if (step === "start" || step === "retry") {
+        const played = await video.play().then(() => true, () => false);
+        assert.equal(played, !answered, `${path} at ${step}`);
+        if (played) startedByBrowser(env, video);
+      } else if (step === "pause") video.pause();
+      else if (step === "move") moveTo(env, `${WATCH}${++page}`);
+      else if (step === "wait") clock.now += 5000;
+      else {
+        env.receive("config", JSON.stringify({ blockAutoplay: true, autoplayOrigin: origin }));
+        answered = true;
+      }
+      assert.ok(!answered || video.paused, `${path} after ${step}`);
+    }
+  }
+});
+
 test("Ardia's play/pause button asks for playback only when it starts it", async () => {
   for (const wasPlaying of [true, false]) {
     class MediaSession {

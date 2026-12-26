@@ -940,7 +940,7 @@ impl AppleTextSystem {
                 };
                 glyphs.push(ShapedGlyph {
                     id: GlyphId(glyph_id as u32),
-                    position: point(position.x as f32, position.y as f32).map(px),
+                    position: point(position.x as f32, -position.y as f32).map(px),
                     index,
                     is_emoji,
                 });
@@ -2223,6 +2223,34 @@ mod tests {
         // There's no glyph for \u{feff}
         assert_eq!(layout.runs[0].glyphs[0].id, GlyphId(68u32)); // a
         assert_eq!(layout.runs[0].glyphs[1].id, GlyphId(69u32)); // b
+    }
+
+    #[test]
+    fn arabic_dots_stay_on_their_side_of_the_letter() {
+        let fonts = AppleTextSystem::new();
+        let font_id = fonts.font_id(&font(".AppleSystemUIFont")).unwrap();
+        let line = "فهمي افندي";
+        let layout = fonts.layout_line(
+            line,
+            px(60.),
+            &[FontRun {
+                font_id,
+                len: line.len(),
+            }],
+        );
+        let dot_offset = |letter: char| {
+            let letter_index = line.find(letter).unwrap();
+            layout
+                .runs
+                .iter()
+                .flat_map(|run| &run.glyphs)
+                .find(|glyph| glyph.index == letter_index && glyph.position.y != px(0.))
+                .unwrap_or_else(|| panic!("{letter} has no separately placed dots"))
+                .position
+                .y
+        };
+        assert!(dot_offset('ف') < px(0.), "the dot of ف belongs above it");
+        assert!(dot_offset('ي') > px(0.), "the dots of ي belong below it");
     }
 
     #[test]

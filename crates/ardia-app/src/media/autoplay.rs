@@ -1,5 +1,5 @@
 use std::collections::VecDeque;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, Weak};
 
 use ardia_engine::{EngineTabId, PageMessage, Services};
 use ardia_state::{ProfileId, TabId};
@@ -44,6 +44,7 @@ type AutoplaySlot = Arc<OnceLock<AutoplayLookup>>;
 
 #[derive(Debug, Default)]
 pub(crate) struct AutoplayCache {
+    changes: u64,
     everywhere: bool,
     told_everywhere: Option<bool>,
     entries: VecDeque<(ProfileId, String, AutoplaySlot)>,
@@ -51,6 +52,7 @@ pub(crate) struct AutoplayCache {
 
 impl AutoplayCache {
     pub(crate) fn clear(&mut self) {
+        self.changes += 1;
         self.entries.clear();
     }
 
@@ -90,7 +92,34 @@ impl AutoplayCache {
     }
 }
 
+async fn settled_autoplay(
+    me: Weak<AppCoordinator>,
+    tab: &TabId,
+    origin: Option<String>,
+) -> Option<(Arc<AppCoordinator>, bool)> {
+    loop {
+        let (lookup, asked) = {
+            let me = me.upgrade()?;
+            let lookup = me.autoplay_lookup(tab, origin.as_ref())?;
+            (lookup, me.autoplay_question(tab))
+        };
+        let blocked = lookup.await.blocked;
+        let me = me.upgrade()?;
+        if me.autoplay_question(tab) == asked {
+            return Some((me, blocked));
+        }
+    }
+}
+
 impl AppCoordinator {
+    fn autoplay_question(&self, tab: &TabId) -> (u64, Option<String>) {
+        let state = self.store.snapshot();
+        let site = state
+            .tab(tab.as_str())
+            .map(|listed| url_origin(&listed.url));
+        (self.bridge.lock().media.autoplay.changes, site)
+    }
+
     fn autoplay_lookup(&self, tab: &TabId, origin: Option<&String>) -> Option<AutoplayLookup> {
         let state = self.store.snapshot();
         let listed = state.tab(tab.as_str())?;
@@ -141,10 +170,9 @@ impl AppCoordinator {
         let me = self.weak();
         let tab = tab.clone();
         let frame = message.frame_id.clone();
+        let origin = origin.cloned();
         self.spawn(async move {
-            if lookup.await.blocked
-                && let Some(me) = me.upgrade()
-            {
+            if let Some((me, true)) = settled_autoplay(me, &tab, origin).await {
                 me.send_page_config(&tab, &frame);
             }
         });
@@ -176,17 +204,16 @@ impl AppCoordinator {
             if changed.is_some_and(|changed| origin.as_deref() != Some(changed)) {
                 continue;
             }
-            let Some(lookup) = self.autoplay_lookup(&tab, None) else {
-                continue;
-            };
             let me = self.weak();
             self.spawn(async move {
-                let blocked = lookup.await.blocked;
-                let told = me.upgrade().and_then(|me| me.engine()).map(|engine| {
-                    let json = serde_json::json!({ "blocked": blocked }).to_string();
-                    engine.call_page(page, "autoplay", &json)
-                });
-                if let Some(Err(problem)) = told {
+                let Some((me, blocked)) = settled_autoplay(me, &tab, None).await else {
+                    return;
+                };
+                let Some(engine) = me.engine().filter(|_| me.engine_tab(&tab) == Some(page)) else {
+                    return;
+                };
+                let json = serde_json::json!({ "blocked": blocked }).to_string();
+                if let Err(problem) = engine.call_page(page, "autoplay", &json) {
                     log::debug!("{tab} didn't hear about autoplay: {problem}");
                 }
             });
@@ -402,6 +429,69 @@ mod tests {
         assert_eq!(told(&world, &world.front).last(), Some(&json!(true)));
     }
 
+    #[derive(Clone, Copy, Debug)]
+    enum Step {
+        Set(&'static str),
+        AnswerOldest,
+        AnswerNewest,
+    }
+
+    #[test]
+    fn an_open_page_ends_up_with_the_last_choice_in_every_order_of_changes_and_answers() {
+        const LENGTH: u32 = 5;
+        const STEPS: [Step; 4] = [
+            Step::Set("block"),
+            Step::Set("allow"),
+            Step::AnswerOldest,
+            Step::AnswerNewest,
+        ];
+        let _scope = ControlScope::isolated();
+        let world = World::new(0);
+        let engine = &world.engine;
+        engine.set_service_handler("ac_site_settings_set", |_, _| Ok(json!({})));
+        let profile = world.app.store().snapshot().profile_order[0].clone();
+        let gate = engine.gate();
+        gate.hold_services(&[GET]);
+        let settle = || {
+            world.pump();
+            world.app.poll_parked();
+        };
+        for number in 0..STEPS.len().pow(LENGTH) {
+            let mut rest = number;
+            let mut last = None;
+            let mut path = Vec::new();
+            engine.take_calls();
+            for _ in 0..LENGTH {
+                let step = STEPS[rest % STEPS.len()];
+                rest /= STEPS.len();
+                path.push(step);
+                let held = gate.held();
+                match step {
+                    Step::Set(value) => {
+                        last = Some(value);
+                        policy(&world, value, false);
+                        let _saving = world.app.run_settings_call(SettingsCall::SetSiteSetting {
+                            profile: profile.clone(),
+                            origin: ORIGIN.into(),
+                            kind: "autoplay".into(),
+                            value: value.into(),
+                        });
+                    }
+                    Step::AnswerOldest => drop(held.first().map(|held| gate.release(held.id))),
+                    Step::AnswerNewest => drop(held.last().map(|held| gate.release(held.id))),
+                }
+                settle();
+            }
+            while gate.release_all() > 0 {
+                settle();
+            }
+            if let Some(last) = last {
+                let heard = told(&world, &world.front);
+                assert_eq!(heard.last(), Some(&json!(last == "block")), "{path:?}");
+            }
+        }
+    }
+
     #[test]
     fn a_late_reply_cannot_restore_the_previous_site_policy() {
         let _scope = ControlScope::isolated();
@@ -423,7 +513,7 @@ mod tests {
         world.app.poll_parked();
         hello(&world, "later", ORIGIN);
         assert_eq!(queries(&world).len(), 2);
-        assert_eq!(blocked_frames(&world), ["new", "later"]);
+        assert_eq!(blocked_frames(&world), ["new", "old", "later"]);
     }
 
     #[test]

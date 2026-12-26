@@ -19,17 +19,12 @@ HARNESS = pathlib.Path(__file__).resolve().parent / "canvas_noise"
 HELPER = "third_party/blink/renderer/core/helium_noise/canvas_noising_helper.cc"
 LIMITS_PATCH = "chromium-helium-canvas-noise-keeps-channel-limits.patch"
 BLOCKS_PATCH = "chromium-helium-canvas-noise-in-blocks.patch"
-PIXEL_CODE = ("int GetSignedNoiseValue(", "bool IsChannelAtLimit(", "void HeliumNoisePixel(",
-              "uint8_t QuantizeFloatChannel(", "void HeliumNoiseFloatPixel(")
-BEFORE_CODE = (*PIXEL_CODE, "std::array<uint8_t, 4u> QuantizeFloatPixel(", "uint32_t QuantizedFloatPixelValue(",
-               "Vector<uint32_t> QuantizePixels(")
-BEFORE_REQUIRED = tuple(name for name in BEFORE_CODE if name != "bool IsChannelAtLimit(")
-READ_CODE = ("int GetSignedNoiseValue(", "int GetNonZeroSignedNoiseValue(", "RgbNoise GetSmoothRgbNoiseVector(",
-             "RgbNoise GetFullRgbNoiseVector(", "RgbNoise GetRgbNoiseVector(", "uint64_t MixCanvasCoordinateSeed(",
-             "bool IsChannelAtLimit(", "void HeliumNoisePixel(", "uint8_t QuantizeFloatChannel(",
-             "std::array<uint8_t, 4u> QuantizeFloatPixel(", "uint32_t QuantizedFloatPixelValue(",
-             "void HeliumNoiseFloatPixel(", "base::span<uint8_t, kPixelBytes> GetPixel(",
-             "size_t CheckedPixelStorageSize(", "Vector<uint32_t> QuantizePixels(")
+PIXEL_CODE = ("int GetSignedNoiseValue(", "int GetNonZeroSignedNoiseValue(", "RgbNoise GetSmoothRgbNoiseVector(",
+              "RgbNoise GetFullRgbNoiseVector(", "RgbNoise GetRgbNoiseVector(", "uint64_t MixCanvasCoordinateSeed(",
+              "bool IsChannelAtLimit(", "void HeliumNoisePixel(", "uint8_t QuantizeFloatChannel(",
+              "std::array<uint8_t, 4u> QuantizeFloatPixel(", "uint32_t QuantizedFloatPixelValue(",
+              "void HeliumNoiseFloatPixel(", "base::span<uint8_t, kPixelBytes> GetPixel(",
+              "size_t CheckedPixelStorageSize(", "Vector<uint32_t> QuantizePixels(")
 READ_LOOPS = ("wtf_size_t PixelIndex(", "void HeliumNoisePixelBuffer(")
 REQUIRED = tuple(name for name in PIXEL_CODE if name != "bool IsChannelAtLimit(")
 WARNINGS = ["-Wall", "-Wextra", "-Werror", "-Wno-unused-const-variable", "-Wno-unused-function"]
@@ -40,7 +35,7 @@ def compiler():
     return shutil.which("clang++") or shutil.which("g++")
 
 
-def pixel_code(source, names=PIXEL_CODE, required=REQUIRED):
+def pixel_code(source):
     lines = source.splitlines()
     first = next((n for n, line in enumerate(lines) if line.startswith(PIXEL_CODE[0])), None)
     if first is None:
@@ -52,7 +47,7 @@ def pixel_code(source, names=PIXEL_CODE, required=REQUIRED):
     functions, found, body = [], set(), None
     for previous, line in zip(["", *lines], lines):
         if body is None:
-            signature = next((name for name in names if line.startswith(name)), None)
+            signature = next((name for name in PIXEL_CODE if line.startswith(name)), None)
             if signature:
                 found.add(signature)
                 body = [previous, line] if previous.startswith("template ") else [line]
@@ -61,7 +56,7 @@ def pixel_code(source, names=PIXEL_CODE, required=REQUIRED):
         if line == "}":
             functions.append("\n".join(body))
             body = None
-    missing = [name for name in required if name not in found]
+    missing = [name for name in REQUIRED if name not in found]
     if missing or body is not None:
         raise AssertionError(f"{HELPER}: can't find whole functions {missing or [body[0]]}")
     return "\n".join(constants) + "\n\n" + "\n\n".join(functions) + "\n"
@@ -73,7 +68,7 @@ def read_code(source):
     if first is None or last is None or first > last:
         raise AssertionError(f"{HELPER}: can't find the code from {READ_LOOPS[0]!r} to {READ_LOOPS[1]!r}")
     end = lines.index("}", last) + 1
-    return pixel_code(source, READ_CODE, READ_CODE) + "\n" + "\n".join(lines[first:end]) + "\n"
+    return pixel_code(source) + "\n" + "\n".join(lines[first:end]) + "\n"
 
 
 def read_member(tarball, path):
@@ -115,7 +110,7 @@ def helper_versions(platform, scratch):
 def build_and_run(test, before, after, directory):
     generated = directory / "generated"
     generated.mkdir()
-    (generated / "before.inc").write_text(pixel_code(before, BEFORE_CODE, BEFORE_REQUIRED))
+    (generated / "before.inc").write_text(pixel_code(before))
     (generated / "after.inc").write_text(read_code(after))
     executable = directory / "canvas_noise_limits"
     compiled = subprocess.run(
@@ -135,19 +130,10 @@ class CanvasNoiseLimitsTests(unittest.TestCase):
         source = "\n".join([
             "constexpr int kMaxAlphaNoise = 1;",
             "using RgbNoise = std::array<int, 3>;",
-            "int GetSignedNoiseValue(HeliumNoiseHash& hash, int max_abs_noise) {",
-            "  return 0;",
-            "}",
             "int Unrelated() {",
             "  return 1;",
             "}",
-            "void HeliumNoisePixel(base::span<uint8_t, 4> pixel) {",
-            "}",
-            "uint8_t QuantizeFloatChannel(float channel_value) {",
-            "  return 0;",
-            "}",
-            "void HeliumNoiseFloatPixel(base::span<float, 4> pixel) {",
-            "}",
+            *(f"{name}) {{\n}}" for name in PIXEL_CODE),
         ])
         code = pixel_code(source)
         self.assertIn("constexpr int kMaxAlphaNoise = 1;\nusing RgbNoise", code)

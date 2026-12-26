@@ -459,7 +459,7 @@ Status: **Win** exists in the shipping Windows engine (`host.cc` `Host::Call`, `
 | `renderer.efficiency` | `{key}` | `{ok, renderer}` | renderer telemetry | `tab_call` | Win |
 | `renderer.efficiencyCounts` | `{}` | `{ok, counts}` | renderer telemetry | `engine_call` | Win |
 | `autoplay.everywhere` | `{enabled}` | `{ok, everywhere}`: the setting now in force | autoplay setting | `profile_call` | Win |
-| `peek.config` | `{peek?, split?, otherSitePages?}` | the config | link peek | `engine_call` | Win, Linux |
+| `peek.config` | `{peek?, split?, otherSitePages?}` | the config; on Linux only `{peek, split}` | link peek | `engine_call` | Win, Linux |
 | `profile.release` | `{profile}` | `{ok}` | `ProfileCommand::Release` | `profile_call {op:"release"}` | Win |
 | `app.quit` | `{}` | `{ok}` then quits | `quit` | `engine_call {op:"quit"}` | Win |
 

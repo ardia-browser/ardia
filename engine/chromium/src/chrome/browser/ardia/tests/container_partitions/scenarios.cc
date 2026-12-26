@@ -628,6 +628,7 @@ void DeletingALoadedContainerClearsOnlyItsOwnNetworkData() {
   for (const std::string_view container : {"work", "home", ""}) {
     NetworkOf(profile, container).FillWithData();
   }
+  NetworkOf(profile, "work").signed_in_at.reset();
   const std::set<std::string> everything = NetworkOf(profile, "home").held;
   int answers = 0;
   bool deleted = false;
@@ -637,6 +638,7 @@ void DeletingALoadedContainerClearsOnlyItsOwnNetworkData() {
   });
   Expect(answers == 0, scenario, "the answer waits for the folder clean-up");
   NetworkOf(profile, "work").FillWithData();
+  NetworkOf(profile, "work").signed_in_at.reset();
   profile.RunQueuedFolderDeletes();
   Expect(answers == 1 && deleted, scenario, "the deletion succeeds once");
   for (const std::string& left : NetworkOf(profile, "work").held) {
@@ -782,10 +784,35 @@ void AClearReachesTheNetworkDataThatBelongsToIt() {
                    call.kind + ": only the time that was asked for");
           }
           Expect(reached == wanted, scenario, "it reaches exactly the network data that belongs to it");
-          Expect(NetworkOf(profile, "work").has_open_connections, scenario, "open pages keep their connections");
+          Expect(NetworkOf(profile, "work").has_open_connections == !cookies, scenario,
+                 cookies ? "a removed sign-in closes the connections" : "open pages keep their connections");
+          Expect(NetworkOf(profile, "").has_open_connections, scenario, "the regular profile keeps its connections");
           Expect(NetworkOf(profile, "").clears.empty(), scenario, "the regular profile's network data isn't touched here");
         }
       }
+    }
+  }
+}
+
+void AClearThatRemovesNoSignInKeepsTheConnectionsOpen() {
+  const base::Time old = base::Time::Now() - base::Minutes(48 * 60);
+  const base::Time yesterday = base::Time::Now() - base::Minutes(24 * 60);
+  for (const bool whole_profile : {false, true}) {
+    for (const std::optional<base::Time>& signed_in_at : {std::optional<base::Time>(), std::optional(old)}) {
+      const std::string scenario = std::string("clearing ") + (whole_profile ? "a profile" : "a container") +
+                                   ", site data, since yesterday, " + (signed_in_at ? "with an older sign-in" : "without a sign-in");
+      StartWithoutNotes();
+      Profile profile;
+      NetworkOf(profile, "work").FillWithData();
+      NetworkOf(profile, "work").signed_in_at = signed_in_at;
+      ardia::ContainerClearRequest request;
+      request.mask = kCookies;
+      request.begin = yesterday;
+      std::optional<bool> cleared;
+      ClearWork(profile, whole_profile, request, [&cleared](bool ok) { cleared = ok; });
+      Expect(cleared == true, scenario, "it succeeds");
+      Expect(NetworkOf(profile, "work").signed_in_at == signed_in_at, scenario, "the older sign-in stays");
+      Expect(NetworkOf(profile, "work").has_open_connections, scenario, "open pages keep their connections");
     }
   }
 }
@@ -923,6 +950,7 @@ int main() {
   ADeletionAlwaysAnswersWhenTheNetworkServiceGoesAway();
   ADeletionAnswersWhenItsProfileClosesFirst();
   AClearReachesTheNetworkDataThatBelongsToIt();
+  AClearThatRemovesNoSignInKeepsTheConnectionsOpen();
   AClearedContainerDoesntReadItsOldHstsEntriesBack();
   AClearFailsWhenItCantTellWhenTheMarkerWasSeen();
   AClearAlwaysAnswersWhenTheNetworkServiceGoesAway();

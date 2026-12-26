@@ -512,6 +512,7 @@ fn an_extension_run_over_a_peek_gets_the_peek_and_not_the_page_underneath() {
 
 #[test]
 fn no_command_leaves_an_extension_popup_over_the_bar_or_panel_it_opens() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
     for kind in [WindowKind::Main, WindowKind::LittleArdia] {
         for &command in ardia_state::commands::Command::ALL {
             let config = CoordinatorConfig {
@@ -545,6 +546,9 @@ fn no_command_leaves_an_extension_popup_over_the_bar_or_panel_it_opens() {
             if command == ardia_state::commands::Command::Downloads {
                 assert!(ran.is_ok(), "{ran:?} in {kind:?}");
                 assert_eq!(shown.chrome.popover, Some(Popover::Downloads));
+            }
+            if command == ardia_state::commands::Command::Cast {
+                assert_eq!(shown.chrome.popover, Some(Popover::Cast(tab, 7)));
             }
             let opened = shown.chrome.command_bar.open
                 || matches!(&shown.chrome.popover, Some(popover)

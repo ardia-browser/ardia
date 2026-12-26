@@ -113,6 +113,7 @@ fn the_engine_closing_the_last_tab_of_an_ardia_window_still_keeps_the_window() {
 
 #[test]
 fn a_blank_page_opened_in_an_engine_made_window_waits_for_its_address() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
     for (kind, shown_in) in [
         (NewBrowserKind::Normal, WindowKind::Main),
         (NewBrowserKind::Popup, WindowKind::LittleArdia),
@@ -162,6 +163,7 @@ fn a_blank_page_opened_in_an_engine_made_window_waits_for_its_address() {
 
 #[test]
 fn a_window_the_engine_opens_without_a_page_behind_it_still_shows_new_tab() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
     let h = Harness::new("blank-engine-window");
     let opener = h.live(&h.open(&h.window(), "https://opener.example/"));
     let profile = h.engine.tab_info(opener).unwrap().profile.unwrap();
@@ -208,6 +210,7 @@ fn private_blank_page(adoption: Option<Adoption>) -> (Harness, WindowId, EngineT
 
 #[test]
 fn a_private_blank_page_moved_to_its_own_window_waits_for_its_address() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
     let (h, private, page) = private_blank_page(None);
     let state = h.state();
     let tab = state
@@ -222,6 +225,7 @@ fn a_private_blank_page_moved_to_its_own_window_waits_for_its_address() {
 
 #[test]
 fn a_private_blank_page_that_cannot_move_leaves_a_usable_new_tab() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
     let (h, private, _) = private_blank_page(Some(Adoption::Refused));
     let made = h
         .windows(WindowKind::Incognito)

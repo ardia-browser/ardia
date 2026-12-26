@@ -1851,7 +1851,7 @@ export function watchProcessFamily(rootPid, { marker = null, everyMs = 500, tabl
     const seen = marks(marker);
     const adopt = (row, vouched = false) => {
       if (!row || row.pid === process.pid || members.has(row.pid)) return false;
-      if (!vouched && seen.unmarked.has(row.pid)) return false;
+      if (!vouched && !groups.has(row.pgid) && seen.unmarked.has(row.pid)) return false;
       members.set(row.pid, row.started);
       if (row.pgid !== mine && row.pgid > 1) groups.add(row.pgid);
       return true;

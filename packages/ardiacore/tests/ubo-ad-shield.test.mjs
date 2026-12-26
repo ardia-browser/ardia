@@ -320,7 +320,7 @@ function snapshotRunner(js, name) {
     }));
     const local = {
       get: (wanted) => answer(Object.fromEntries([...disk.local].filter(([key]) => wanted === null || [wanted].flat().includes(key)))),
-      set: (bin) => each(Object.keys(bin), (key) => disk.local.set(key, bin[key])),
+      set: async (bin) => faults.overwrite && SNAPSHOT_POINTER in bin ? Promise.reject(new Error("storage.local is read-only")) : each(Object.keys(bin), (key) => disk.local.set(key, bin[key])),
       remove: async (keys) => faults.removal ? Promise.reject(new Error("storage.local is read-only")) : each([keys].flat(), (key) => disk.local.delete(key)),
     };
     let queue = Promise.resolve();
@@ -361,7 +361,8 @@ function snapshotRunner(js, name) {
         return req;
       },
     };
-    const timer = { off: quiet, offon: quiet };
+    let saveScheduled = false;
+    const timer = { off: quiet, offon: () => (saveScheduled = true) };
     const engine = { ext: null, net: null };
     const part = (which) => ({
       toSelfie: () => ({ rev: engine[which] }),
@@ -404,6 +405,7 @@ function snapshotRunner(js, name) {
       engine,
       µb,
       writes: () => writes,
+      saveScheduled: () => saveScheduled,
       async start() {
         await hooks.onVersionReady((await local.get("version")).version ?? "0");
         await hooks.readMagicNumbers();
@@ -553,6 +555,7 @@ async function assertSnapshotStore(js, name) {
 
   const refused = launch(copyDisk(saved), { faults: { removal: true } });
   refused.µb.selfieManager.destroy();
+  assert.ok(refused.saveScheduled(), `${name}: dropped filters are saved again later`);
   await idle();
   assert.equal(await refused.µb.selfieManager.load(), false, `${name}: a pointer that cannot be removed stays invalid for the session`);
 
@@ -597,14 +600,17 @@ async function assertSnapshotStore(js, name) {
   }
   const old = (disk) => [...disk.local.keys(), ...disk.idb.keys()].filter((key) => SNAPSHOT_RECORD.test(key) && !key.includes("Ardia3"));
   for (const [layout, before] of Object.entries({ seeded, legacy, rolledBack })) {
-    const upgrade = (await run(copyDisk(before), {}, startAndSave)).writes();
-    for (let quitAfter = 0; quitAfter <= upgrade; quitAfter++) {
-      const disk = copyDisk(before);
-      await run(disk, { quitAfter }, startAndSave);
-      await run(disk, {}, startAndSave);
-      assert.deepEqual(old(disk), [], `${name}: older ${layout} snapshots are gone after an upgrade that quit after write ${quitAfter}`);
-      assert.deepEqual(lists.map((key) => disk.local.get(key)), lists.map(() => "kept"), `${name}: My filters and the compiled lists outlive a ${layout} upgrade`);
-      await assertServes(disk, `${name}: the launch after a ${layout} upgrade`, true);
+    for (const faults of [{}, { removal: true }, { removal: true, overwrite: true }]) {
+      const upgrade = (await run(copyDisk(before), { faults }, startAndSave)).writes();
+      for (let quitAfter = 0; quitAfter <= upgrade; quitAfter++) {
+        const disk = copyDisk(before);
+        const label = `${name}: a ${layout} upgrade with ${JSON.stringify(faults)} that quit after write ${quitAfter}`;
+        await run(disk, { quitAfter, faults }, startAndSave);
+        await run(disk, {}, startAndSave);
+        assert.deepEqual(old(disk), [], `${label} leaves no older snapshots`);
+        assert.deepEqual(lists.map((key) => disk.local.get(key)), lists.map(() => "kept"), `${label} keeps My filters and the compiled lists`);
+        await assertServes(disk, label, true);
+      }
     }
     for (const faults of [{ open: "error" }, { open: "hangs" }, { transaction: true }, { removal: true }]) {
       const disk = copyDisk(before);

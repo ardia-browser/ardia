@@ -220,11 +220,11 @@ patch("js/cachestorage.js",
             snapshotEpoch += 1;
             const unpublished = extensionStorage.remove([ snapshotPointer, ...snapshotKeys ]).catch(( ) =>
                 extensionStorage.set({ [snapshotPointer]: 0 })
-            ).catch(ubolog);
+            ).then(( ) => true, ubolog);
             snapshotWork = Promise.all([ snapshotWork, unpublished ]).then(( ) =>
                 idbStorage.remove(snapshotKeys)
             );
-            return snapshotWork;
+            return unpublished;
         },
 
         async getMagicNumbers() {
@@ -397,8 +397,7 @@ patch("js/start.js",
       "};\n")
 patch("js/start.js",
       "    vAPI.storage.set({\n        version: vAPI.app.version,\n",
-      "    µb.selfieManager.destroy();\n"
-      "    vAPI.storage.set({\n        version: vAPI.app.version,\n")
+      "    if ( await µb.selfieManager.destroy() ) vAPI.storage.set({\n        version: vAPI.app.version,\n")
 patch("js/vapi-background.js",
       "    if ( webext.storage.managed instanceof Object === false ) {\n        return {",
       "    if ( true ) {\n        return {")
@@ -610,9 +609,13 @@ patch("js/storage.js",
         }
 """,
       """        µb.selfieIsInvalid = true;
-        cacheStorage.invalidateSnapshot();
+        const dropped = cacheStorage.invalidateSnapshot();
         ubolog('Filtering engine selfie marked for invalidation');
 """)
+patch("js/storage.js",
+      "        createTimer.offon({ sec: µb.hiddenSettings.selfieDelayInSeconds });\n",
+      "        createTimer.offon({ sec: µb.hiddenSettings.selfieDelayInSeconds });\n"
+      "        return dropped;\n")
 patch("js/start.js",
       "cacheStorage.get({ compiledMagic: 0, selfieMagic: 0 })",
       "cacheStorage.getMagicNumbers()")

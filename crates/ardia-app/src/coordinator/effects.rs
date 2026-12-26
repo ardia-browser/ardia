@@ -86,6 +86,8 @@ pub enum ShellEffect {
         window: WindowId,
         command: String,
         hold: u64,
+        pressed: Vec<String>,
+        is_repeat: bool,
     },
     AskControlPeer {
         question: crate::control_doorbell::Question,

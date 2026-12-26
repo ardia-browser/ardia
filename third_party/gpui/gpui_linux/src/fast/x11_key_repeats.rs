@@ -1,0 +1,113 @@
+use std::collections::VecDeque;
+
+use x11rb::{
+    connection::Connection as _,
+    protocol::{
+        Event,
+        xinput::XIEventMask,
+        xproto::{ConnectionExt as _, KeyPressEvent, Keycode, Timestamp},
+    },
+    xcb_ffi::XCBConnection,
+};
+
+use crate::fast::x11_unseen_presses::select;
+use crate::linux::get_reply;
+
+const REMEMBERED: usize = 64;
+
+type KeyTime = (Keycode, Timestamp);
+
+#[derive(Default)]
+pub(crate) struct KeyRepeats {
+    released: Option<KeyTime>,
+    repeats: VecDeque<KeyTime>,
+    held: Vec<Keycode>,
+}
+
+fn keys_down(
+    xcb: &XCBConnection,
+    counts: impl Fn(Keycode) -> bool,
+) -> anyhow::Result<Vec<Keycode>> {
+    let keymap = get_reply(|| "X11 QueryKeymap failed.", xcb.query_keymap())?.keys;
+    Ok((8..=Keycode::MAX)
+        .filter(|key| keymap[usize::from(key / 8)] & (1 << (key % 8)) != 0 && counts(*key))
+        .collect())
+}
+
+impl KeyRepeats {
+    pub(crate) fn observe(&mut self, event: &Event) {
+        match event {
+            Event::KeyRelease(release) => self.released = Some((release.detail, release.time)),
+            Event::KeyPress(press) => self.pressed((press.detail, press.time)),
+            _ => {}
+        }
+    }
+
+    fn pressed(&mut self, press: KeyTime) {
+        if self.released.take() == Some(press) {
+            if self.repeats.len() == REMEMBERED {
+                self.repeats.pop_front();
+            }
+            self.repeats.push_back(press);
+        }
+    }
+
+    pub(crate) fn is_repeat(&self, press: &KeyPressEvent) -> bool {
+        self.repeats.contains(&(press.detail, press.time))
+    }
+
+    pub(crate) fn window_closed(
+        &mut self,
+        xcb: &XCBConnection,
+        is_modifier: impl Fn(Keycode) -> bool,
+    ) -> anyhow::Result<()> {
+        if keys_down(xcb, |key| !is_modifier(key))?.is_empty() {
+            return Ok(());
+        }
+        select(xcb, xcb.setup().roots[0].root, XIEventMask::RAW_KEY_RELEASE)?;
+        self.held = keys_down(xcb, |key| !is_modifier(key))?;
+        self.held_keys_changed(xcb)
+    }
+
+    pub(crate) fn raw_released(&mut self, key: u32, xcb: &XCBConnection) -> anyhow::Result<()> {
+        self.held.retain(|held| u32::from(*held) != key);
+        self.held_keys_changed(xcb)
+    }
+
+    fn held_keys_changed(&self, xcb: &XCBConnection) -> anyhow::Result<()> {
+        gpui::note_key_held_since_a_window_closed(!self.held.is_empty());
+        if self.held.is_empty() {
+            select(xcb, xcb.setup().roots[0].root, XIEventMask::default())?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Event, KeyPressEvent, KeyRepeats};
+
+    #[test]
+    fn a_press_at_the_time_of_its_own_release_is_a_repeat() {
+        let key = |detail, time| KeyPressEvent {
+            detail,
+            time,
+            ..Default::default()
+        };
+        let mut repeats = KeyRepeats::default();
+        let mut press = |released: Option<(u8, u32)>, detail, time| {
+            if let Some((detail, time)) = released {
+                repeats.observe(&Event::KeyRelease(key(detail, time)));
+            }
+            let press = key(detail, time);
+            repeats.observe(&Event::KeyPress(press));
+            repeats.is_repeat(&press)
+        };
+        assert!(!press(None, 25, 100));
+        assert!(press(Some((25, 400)), 25, 400));
+        assert!(press(Some((25, 440)), 25, 440));
+        assert!(!press(Some((25, 470)), 25, 471), "let go and pressed again");
+        assert!(!press(Some((25, 500)), 26, 500), "another key");
+        assert!(!press(None, 25, 500));
+    }
+}

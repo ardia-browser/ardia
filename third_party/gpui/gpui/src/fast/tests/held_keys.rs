@@ -1,0 +1,172 @@
+use crate::{
+    AnyWindowHandle, AppContext as _, Context, FocusHandle, InputEvent as _,
+    InteractiveElement as _, IntoElement, KeyDownEvent, Keystroke, ParentElement as _, Render,
+    TestAppContext, Window, div, note_key_held_since_a_window_closed, note_key_press,
+};
+
+struct ClosesOnKey(FocusHandle);
+
+impl Render for ClosesOnKey {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .track_focus(&self.0)
+            .on_key_down(|_, window, _| window.remove_window())
+            .child("window")
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Step {
+    Press,
+    Repeat,
+    LetGo,
+    CloseFront,
+}
+
+const STEPS: [Step; 4] = [Step::Press, Step::Repeat, Step::LetGo, Step::CloseFront];
+
+fn can_happen(steps: &[Step], mut open: usize) -> bool {
+    let mut down = false;
+    steps.iter().all(|step| {
+        let possible = open > 0 && (*step == Step::CloseFront || down != (*step == Step::Press));
+        match step {
+            Step::Press => down = true,
+            Step::LetGo => down = false,
+            Step::CloseFront => open = open.saturating_sub(1),
+            Step::Repeat => {}
+        }
+        possible
+    })
+}
+
+struct X11<'a> {
+    cx: &'a mut TestAppContext,
+    windows: Vec<(AnyWindowHandle, bool)>,
+    down_since: Option<AnyWindowHandle>,
+    chromium_saw_press: bool,
+}
+
+impl X11<'_> {
+    fn key_reaches_front(&mut self, repeat: bool) -> bool {
+        let (front, page) = self.windows[0];
+        if page {
+            let marked = std::mem::replace(&mut self.chromium_saw_press, true);
+            return !self.cx.update(|cx| {
+                cx.page_key_outlived_its_window(front.window_id(), &["w".to_owned()], marked)
+            });
+        }
+        note_key_press(repeat);
+        let press = KeyDownEvent {
+            keystroke: Keystroke::parse("ctrl-shift-w").unwrap(),
+            is_held: false,
+            prefer_character_input: false,
+        };
+        let ran = self.cx.update_window(front, |_, window, cx| {
+            window.dispatch_event(press.to_platform_input(), cx);
+            std::mem::take(&mut window.removed)
+        });
+        note_key_press(false);
+        ran.unwrap()
+    }
+
+    fn step(&mut self, step: Step) {
+        let (front, page) = self.windows[0];
+        match step {
+            Step::Press => {
+                self.down_since = Some(front);
+                assert!(self.key_reaches_front(false), "a new press always runs");
+            }
+            Step::Repeat => {
+                let origin = self.down_since;
+                let open = self.windows.iter().any(|(open, _)| Some(*open) == origin);
+                assert_eq!(self.key_reaches_front(true), open);
+            }
+            Step::LetGo => {
+                self.down_since = None;
+                note_key_held_since_a_window_closed(false);
+                self.chromium_saw_press &= !page;
+            }
+            Step::CloseFront => {
+                self.cx
+                    .update_window(front, |_, window, _| window.remove_window())
+                    .unwrap();
+                self.windows.remove(0);
+                note_key_held_since_a_window_closed(self.down_since.is_some());
+            }
+        }
+    }
+}
+
+#[crate::test]
+fn only_repeats_of_a_key_whose_window_closed_are_dropped(cx: &mut TestAppContext) {
+    const LENGTH: u32 = 6;
+    for pages in 0..8u32 {
+        for plan in 0..4usize.pow(LENGTH) {
+            let steps: Vec<Step> = (0..LENGTH)
+                .map(|at| STEPS[plan / 4usize.pow(at) % 4])
+                .collect();
+            if !can_happen(&steps, 3) {
+                continue;
+            }
+            let windows = (0..3)
+                .map(|at| {
+                    let window = cx.add_window(|_, cx| ClosesOnKey(cx.focus_handle()));
+                    window
+                        .update(cx, |view, window, cx| window.focus(&view.0, cx))
+                        .unwrap();
+                    (window.into(), (pages >> at) & 1 == 1)
+                })
+                .collect();
+            note_key_held_since_a_window_closed(false);
+            let mut x11 = X11 {
+                cx: &mut *cx,
+                windows,
+                down_since: None,
+                chromium_saw_press: false,
+            };
+            for step in &steps {
+                x11.step(*step);
+            }
+            for (window, _) in std::mem::take(&mut x11.windows) {
+                cx.update_window(window, |_, window, _| window.remove_window())
+                    .unwrap();
+            }
+        }
+    }
+}
+
+#[crate::test]
+fn holding_a_key_that_closes_its_window_closes_only_that_one(cx: &mut TestAppContext) {
+    let windows: Vec<AnyWindowHandle> = (0..4)
+        .map(|_| {
+            let window = cx.add_window(|_, cx| ClosesOnKey(cx.focus_handle()));
+            window
+                .update(cx, |view, window, cx| window.focus(&view.0, cx))
+                .unwrap();
+            window.into()
+        })
+        .collect();
+    let key = |cx: &mut TestAppContext, is_held| {
+        let front = *cx.windows().first().unwrap();
+        cx.update_window(front, |_, window, cx| {
+            window.dispatch_event(
+                KeyDownEvent {
+                    keystroke: Keystroke::parse("ctrl-shift-w").unwrap(),
+                    is_held,
+                    prefer_character_input: false,
+                }
+                .to_platform_input(),
+                cx,
+            )
+        })
+        .unwrap()
+    };
+    key(cx, false);
+    assert_eq!(cx.windows().len(), windows.len() - 1);
+    for _ in 0..20 {
+        assert!(!key(cx, true).propagate, "Windows would act on it itself");
+    }
+    assert_eq!(cx.windows().len(), windows.len() - 1);
+    key(cx, false);
+    assert_eq!(cx.windows().len(), windows.len() - 2, "a new press runs");
+}

@@ -691,6 +691,17 @@ test("Linux hands a window move to the window manager only after a held drag pas
   assert.doesNotMatch(waylandClient, /\} else \{\s*state\.fast_move_gate\.released\(\);/, "another button's press must not drop a held left drag's pending move");
 });
 
+test("a held key can't act on the window behind the one it closed (#17115)", () => {
+  const gpui = read("third_party/gpui/gpui/src/window.rs");
+  const dispatch = block(gpui, /(fn dispatch_scoped_event\([\s\S]*?let frame_demand_before)/, "dispatch_scoped_event");
+  assert.match(dispatch, /held_keys::drop_outlived\(self, &event, cx\)/);
+  const x11 = read("third_party/gpui/gpui_linux/src/linux/x11/client.rs");
+  assert.match(block(x11, /(\n {12}Event::KeyPress\(event\) => \{[\s\S]*?PlatformInput::KeyDown)/, "KeyPress"), /note_key_press\(state\.fast_key_repeats\.is_repeat\(&event\)\)/, "X11 sends a repeat as a new press");
+  assert.match(block(x11, /(pub fn drop_window\([\s\S]*?\n {4}\}\n)/, "drop_window"), /\.window_closed\(/);
+  const effects = read("crates/ardia-app/src/shell/effects.rs");
+  assert.match(block(effects, /(ShellEffect::RunPageShortcut \{[\s\S]*?dispatch_page_shortcut)/, "RunPageShortcut"), /page_key_outlived_its_window\(/);
+});
+
 test("keys a focused page hands to Ardia never wait on or give up for the bridge lock (#12753)", () => {
   const policy = production(read("crates/ardia-app/src/policy.rs"));
   for (const name of ["take_mac_page_key", "take_mac_safe_mode_key", "take_linux_page_shortcut", "run_page_key", "step_linux_page_hold", "linux_page_keys_held"]) {

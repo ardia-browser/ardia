@@ -458,6 +458,8 @@ impl AppCoordinator {
             window,
             command,
             hold,
+            pressed: crate::linux_page_keys::key_names(event),
+            is_repeat: event.is_repeat,
         });
         true
     }

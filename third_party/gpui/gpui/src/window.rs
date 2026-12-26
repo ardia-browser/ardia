@@ -10697,6 +10697,9 @@ impl Window {
         {
             return result;
         }
+        if let Some(result) = crate::fast::held_keys::drop_outlived(self, &event, cx) {
+            return result;
+        }
         #[cfg(feature = "profiler")]
         self.window_profiler.begin_input(event.kind_name());
         let frame_demand_before = self.invalidator.frame_demand();

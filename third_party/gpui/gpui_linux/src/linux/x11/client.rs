@@ -198,6 +198,7 @@ pub struct X11ClientState {
 
     pub(crate) clicks: ClickCount,
     pub(crate) fast_unseen_presses: crate::fast::x11_unseen_presses::UnseenPresses,
+    pub(crate) fast_key_repeats: crate::fast::x11_key_repeats::KeyRepeats,
     pub(crate) pinch_scale: f32,
 
     pub(crate) gpu_context: GpuContext,
@@ -330,6 +331,13 @@ impl X11ClientStatePtr {
             state.cursor_hidden_window = None;
         }
         state.cursor_styles.remove(&x_window);
+        let state = &mut *state;
+        state
+            .fast_key_repeats
+            .window_closed(&state.xcb_connection, |key| {
+                state.xkb.key_get_one_sym(key.into()).is_modifier_key()
+            })
+            .log_err();
     }
 
     pub fn update_ime_position(&self, bounds: Bounds<Pixels>) {
@@ -490,7 +498,12 @@ impl X11Connection {
             .context("Failed to get XCB atoms")?;
 
         let root = xcb_connection.setup().roots[0].root;
-        crate::fast::x11_unseen_presses::select(&xcb_connection, root).log_err();
+        crate::fast::x11_unseen_presses::select(
+            &xcb_connection,
+            root,
+            xinput::XIEventMask::default(),
+        )
+        .log_err();
         check_reply(
             || "X11 ChangeWindowAttributes watching the root window's client list failed.",
             xcb_connection.change_window_attributes(
@@ -599,6 +612,7 @@ impl X11Connection {
                 common,
                 clicks: ClickCount::new(Instant::now()),
                 fast_unseen_presses: Default::default(),
+                fast_key_repeats: Default::default(),
                 pinch_scale: 1.0,
                 gpu_context: Rc::new(RefCell::new(None)),
                 compositor_gpu,
@@ -779,6 +793,7 @@ impl X11Client {
             loop {
                 match xcb_connection.poll_for_event() {
                     Ok(Some(event)) => {
+                        self.0.borrow_mut().fast_key_repeats.observe(&event);
                         match event {
                             Event::ButtonPress(press)
                                 if press.response_type == xproto::BUTTON_PRESS_EVENT =>
@@ -1586,6 +1601,7 @@ impl X11Client {
                     }
                     keystroke
                 };
+                gpui::note_key_press(state.fast_key_repeats.is_repeat(&event));
                 drop(state);
                 window.handle_input(PlatformInput::KeyDown(gpui::KeyDownEvent {
                     keystroke,
@@ -1698,6 +1714,14 @@ impl X11Client {
                         log::error!("Unknown x11 button: {}", event.detail);
                     }
                 }
+            }
+            Event::XinputRawKeyRelease(event) => {
+                let mut state = self.0.borrow_mut();
+                let state = &mut *state;
+                state
+                    .fast_key_repeats
+                    .raw_released(event.detail, &state.xcb_connection)
+                    .log_err();
             }
             Event::XinputRawButtonPress(event) => {
                 self.0

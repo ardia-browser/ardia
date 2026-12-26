@@ -758,6 +758,13 @@ mod tests {
 
     impl Drop for Running {
         fn drop(&mut self) {
+            if !std::thread::panicking() {
+                let ended = self.reaches(|| {
+                    self.backend.active_session().is_none()
+                        && !self.backend.worker.0.lock().check.undelivered
+                });
+                assert!(ended, "a check outlived its test");
+            }
             updater::UPDATER.with(|slot| *slot.borrow_mut() = None);
             updater::NOTED.with(|noted| noted.borrow_mut().clear());
             updater::clear_install_when_ready();
@@ -844,7 +851,7 @@ mod tests {
         use ardia_ui::host::{PendingUpdate, UpdateCommand};
         let _serial = RELAUNCH_TESTS.lock();
         let silence: Arc<parking_lot::Mutex<()>> = Arc::default();
-        let _never_answers = silence.lock();
+        let unanswered = silence.lock();
         let held = silence.clone();
         let nothing_newer = updates::tests::with_appcast(&[], Vec::new());
         let feeds = std::sync::atomic::AtomicU32::new(0);
@@ -877,5 +884,6 @@ mod tests {
             None,
             "with nothing downloaded there is no package to fall back to"
         );
+        drop(unanswered);
     }
 }

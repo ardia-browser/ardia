@@ -1120,6 +1120,7 @@ impl OnboardingWindowView {
                 self.skip(true, window, cx)
             }
             Some(QuestionId::Default) => self.skip(false, window, cx),
+            Some(QuestionId::Plugins) => self.plugins_key_forward(window, cx),
             Some(QuestionId::Outro) | None => {}
             Some(_) => self.forward(window, cx),
         }

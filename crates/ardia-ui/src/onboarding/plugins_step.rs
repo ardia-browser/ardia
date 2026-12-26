@@ -285,6 +285,14 @@ impl OnboardingWindowView {
         }
     }
 
+    pub(crate) fn plugins_key_forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.plugins_step.phase == Phase::Offer && !self.plugins_settled() {
+            self.skip_plugins(window, cx);
+        } else {
+            self.plugins_forward(window, cx);
+        }
+    }
+
     fn finish_plugins(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let plugins = self.official_plugins();
         let lines = self.plugins_step.installed_lines(&plugins);

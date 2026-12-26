@@ -1,6 +1,8 @@
+use gpui::accesskit::{Live, Node, NodeId, Role, TreeUpdate};
 use gpui::{TestAppContext, px, size};
 
-use super::support::Browser;
+use super::a11y_scenes::{controlled, frames, raw_tree};
+use super::support::{Browser, SteppedClock};
 use crate::mock::HostCall;
 use crate::window::page_overlays::{HandoffCard, PageOverlay};
 
@@ -86,6 +88,73 @@ fn collapsed(id: &str) -> PageOverlay {
         card.collapsed = true;
     }
     overlay
+}
+
+fn line(tree: &TreeUpdate, id: NodeId) -> impl Iterator<Item = &Node> {
+    let nodes = &tree.nodes;
+    let node = nodes.iter().find(|(other, _)| *other == id);
+    std::iter::successors(node, move |(id, _)| {
+        nodes
+            .iter()
+            .find(|(_, parent)| parent.children().contains(id))
+    })
+    .map(|(_, data)| data)
+}
+
+fn announced(tree: &TreeUpdate) -> Vec<(Role, Option<&str>, Option<&str>, Live)> {
+    tree.nodes
+        .iter()
+        .filter_map(|(id, data)| {
+            let live = line(tree, *id).find_map(|data| data.live())?;
+            (live != Live::Off).then(|| (data.role(), data.label(), data.value(), live))
+        })
+        .collect()
+}
+
+#[gpui::test]
+fn handoffs_are_announced_without_their_buttons_and_the_control_pill_stays_silent(
+    cx: &mut TestAppContext,
+) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    for (overlay, label, buttons) in [
+        (
+            card("h1"),
+            "Your turn in bank.example: Solve the CAPTCHA",
+            ["Take over", "Cancel", "Done"].as_slice(),
+        ),
+        (
+            collapsed("h1"),
+            "Waiting for you in bank.example: Solve the CAPTCHA",
+            ["Cancel", "Done"].as_slice(),
+        ),
+    ] {
+        browser.host.set_page_overlay(browser.active(), overlay);
+        frames(&browser, cx, 400);
+        let tree = raw_tree(cx, browser.handle.into());
+        assert_eq!(
+            announced(&tree),
+            [(Role::Alert, Some(label), Some(label), Live::Assertive)]
+        );
+        for button in buttons {
+            assert!(
+                tree.nodes.iter().any(|(id, data)| {
+                    data.role() == Role::Button
+                        && data.label() == Some(*button)
+                        && line(&tree, *id).any(|data| data.role() == Role::Alert)
+                }),
+                "{button} sits under {label}"
+            );
+        }
+    }
+    let controlled = controlled(cx);
+    let tree = raw_tree(cx, controlled.handle.into());
+    assert!(announced(&tree).is_empty(), "{:?}", announced(&tree));
+    assert!(
+        tree.nodes.iter().any(|(_, data)| data.role() == Role::Alert
+            && data.label() == Some("A program is controlling Ardia")),
+        "the control pill is in the tree"
+    );
 }
 
 fn agent_row(tab: &ardia_state::TabId) -> &'static str {

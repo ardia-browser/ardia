@@ -124,7 +124,20 @@ pub(super) fn present_if_due(
     schedule_tick(window_state, metal_frames);
 }
 
-pub(super) fn present_key(window_state: &Rc<Mutex<MacWindowState>>) {
+pub(super) fn answer_key<R>(
+    window_state: &Rc<Mutex<MacWindowState>>,
+    dispatch: impl FnOnce() -> R,
+) -> R {
+    let wakes = window_state.lock().frame_wakes;
+    let result = dispatch();
+    let asked_for_a_frame = window_state.lock().frame_wakes != wakes;
+    if asked_for_a_frame {
+        present_key(window_state);
+    }
+    result
+}
+
+fn present_key(window_state: &Rc<Mutex<MacWindowState>>) {
     let mut lock = window_state.lock();
     let Some(frames) = metal_frames(&lock).filter(|frames| frames.supports_gesture_present())
     else {

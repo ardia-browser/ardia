@@ -5254,13 +5254,9 @@ extern "C" fn handle_key_event(
     key_equivalent: bool,
 ) -> Bool {
     let window_state = unsafe { get_window_state(this) };
-    let wakes = window_state.lock().frame_wakes;
-    let handled = dispatch_key_event(this, native_event, key_equivalent);
-    let asked_for_a_frame = window_state.lock().frame_wakes != wakes;
-    if asked_for_a_frame {
-        gesture_present::present_key(&window_state);
-    }
-    handled
+    gesture_present::answer_key(&window_state, || {
+        dispatch_key_event(this, native_event, key_equivalent)
+    })
 }
 
 fn dispatch_key_event(

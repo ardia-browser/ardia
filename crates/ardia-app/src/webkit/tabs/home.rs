@@ -21,6 +21,7 @@ impl AppCoordinator {
     }
 
     pub(super) fn webkit_address_changed(&self, tab: &TabId, url: &str, previous: &str) {
+        self.note_webkit_link_address(tab, "");
         self.note_site_visit(tab, PageEngine::Webkit, url);
         self.note_webkit_site(tab, url);
         self.follow_site_choice(tab, PageEngine::Webkit, url, previous);

@@ -99,6 +99,8 @@ pub const OWNED_KINDS: &[&str] = &[
     "mediaFault",
     "scroll",
     "typed",
+    "status",
+    "selection",
 ];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -244,15 +246,13 @@ mod tests {
 
     #[test]
     fn every_message_a_page_script_sends_has_a_receiver() {
-        const DROPPED_UNTIL_17173: [&str; 9] = [
+        const DROPPED_UNTIL_17173: [&str; 7] = [
             "appBadge",
             "fieldFocus",
             "fieldProvider",
             "fieldProviderHello",
             "fieldProviderHint",
             "linkDrop",
-            "selection",
-            "status",
             "verificationCode",
         ];
         let mut unheard: Vec<&str> = [

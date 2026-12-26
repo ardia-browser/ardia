@@ -4089,7 +4089,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                     .stopped(axis == wl_pointer::Axis::HorizontalScroll);
                 let axis = state.scroll_axis(axis);
                 state.fast_wheel.axis(axis).stop();
-                if state.touchpad.active() {
+                if state.axis_source == AxisSource::Finger {
                     state.touchpad_rest = true;
                     state.scroll_event_received = true;
                 }

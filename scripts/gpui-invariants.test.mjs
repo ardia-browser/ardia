@@ -7680,6 +7680,7 @@ test("Windows and Wayland touchpad scrolls carry the shared gesture and momentum
   const wayland = withoutComments(read("third_party/gpui/gpui_linux/src/linux/wayland/client.rs"));
   const stop = block(wayland, /wl_pointer::Event::AxisStop \{([\s\S]*?)\n            \}\n/, "the Wayland axis stop");
   assert.match(stop, /\.touchpad_axes\s*\.stopped\(/, "a Wayland axis stop records which axis stopped");
+  assert.match(stop, /if state\.axis_source == AxisSource::Finger \{\s*state\.touchpad_rest = true;/, "a Wayland finger that moves and stops within one frame still ends its gesture, so the stop counts before the frame has opened it");
   const frame = block(wayland, /wl_pointer::Event::Frame => \{([\s\S]*?)\n            \}\n/, "the Wayland pointer frame");
   assert.match(frame, /let all_stopped = state\.touchpad_axes\.idle\(\);/, "a Wayland frame decides rest from every axis after all of its events, so movement later in the frame keeps a diagonal swipe going");
   assert.match(frame, /if rest\s*&& all_stopped\s*&& let Some\(phase\) = state\.touchpad\.next\(TouchpadSignal::Rest\)\s*\{\s*state\.touchpad_axes = TouchpadAxes::default\(\);\s*inputs\.push\(touchpad_scroll\(position, modifiers, still, Some\(phase\)\)\);/, "a Wayland rest feeds the builder from TouchpadSignal::Rest");

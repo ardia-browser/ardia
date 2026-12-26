@@ -193,9 +193,9 @@ impl Shell {
                 let graphics = crate::graphics_report::lines(cx);
                 cx.write_to_clipboard(ClipboardItem::new_string(format!("{text}\n{graphics}")));
             }
-            ShellEffect::CopyImage(png) => {
-                let image = gpui::Image::from_bytes(gpui::ImageFormat::Png, png);
-                cx.write_to_clipboard(ClipboardItem::new_image(&image));
+            ShellEffect::CopyImage(mut copy) => {
+                let image = copy.take_item();
+                copy.answer(cx.write_to_clipboard(image));
             }
             ShellEffect::SyntheticInput { window, steps } => {
                 let found = if window.as_str() == crate::synthetic_input::IMPORT_WINDOW {

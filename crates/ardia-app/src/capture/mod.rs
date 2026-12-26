@@ -1,6 +1,6 @@
-mod full_page;
+pub(crate) mod full_page;
 mod lookup;
-mod save;
+pub(crate) mod save;
 mod sessions;
 mod visible_page;
 
@@ -9,7 +9,7 @@ use crate::platform::capture::PAGES;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ardia_engine::{BrowserEngine, CaptureFrame, CapturedImage, Reply};
+use ardia_engine::{BrowserEngine, CaptureFrame, CapturedImage, Reply, Responder};
 use ardia_state::windows::ToastKind;
 use ardia_state::{Action, TabId, WindowId};
 use ardia_ui::host_data::HostTopics;
@@ -30,6 +30,7 @@ pub const SAVED: &str = "captures_saved";
 pub const COPIED: &str = "Capture copied";
 pub const KEPT: &str = "Captured, not copied";
 pub const NOT_CAPTURED: &str = "Couldn't capture the page";
+pub const NOT_COPIED: &str = "Couldn't copy the capture";
 pub const COPIED_SYMBOL: &str = "camera.viewfinder";
 pub const FAILED_SYMBOL: &str = "exclamationmark.triangle";
 const SETTLED_SCROLL: Duration = Duration::from_millis(150);
@@ -43,10 +44,11 @@ pub(crate) trait PageCapture: Sync {
         job: u64,
     ) -> bool;
     fn copy_is_live(&self, engine: &dyn BrowserEngine, job: u64) -> bool;
+    fn wants_bitmap(&self, app: &AppCoordinator) -> bool;
     fn copy_image(
         &self,
         app: &AppCoordinator,
-        png: Vec<u8>,
+        picture: PagePicture,
         points: (f64, f64),
         job: u64,
     ) -> Reply<CapturedImage>;
@@ -76,9 +78,44 @@ pub fn png_size(png: &[u8]) -> Option<(u32, u32)> {
     (width > 0 && height > 0).then_some((width, height))
 }
 
+pub struct PagePicture {
+    pub png: Vec<u8>,
+    pub bitmap: Option<gpui::Image>,
+}
+
+#[derive(Debug)]
+pub struct ImageCopy {
+    image: CapturedImage,
+    bitmap: Option<gpui::Image>,
+    answer: Responder<CapturedImage>,
+}
+
+impl PartialEq for ImageCopy {
+    fn eq(&self, other: &Self) -> bool {
+        self.image == other.image && self.bitmap == other.bitmap
+    }
+}
+
+impl ImageCopy {
+    pub(crate) fn take_item(&mut self) -> gpui::ClipboardItem {
+        let png = gpui::Image::from_bytes(gpui::ImageFormat::Png, self.image.png.clone());
+        gpui::ClipboardItem {
+            entries: std::iter::once(png)
+                .chain(self.bitmap.take())
+                .map(gpui::ClipboardEntry::Image)
+                .collect(),
+        }
+    }
+
+    pub(crate) fn answer(mut self, copied: bool) {
+        self.image.copied = copied;
+        self.answer.send(Ok(self.image));
+    }
+}
+
 pub fn copy_png_here(
     app: &AppCoordinator,
-    png: Vec<u8>,
+    PagePicture { png, bitmap }: PagePicture,
     reaches_clipboard: bool,
 ) -> Reply<CapturedImage> {
     let Some((width, height)) = png_size(&png) else {
@@ -86,12 +123,24 @@ pub fn copy_png_here(
             "the captured page isn't a PNG",
         ));
     };
+    let image = CapturedImage {
+        width,
+        height,
+        png,
+        copied: false,
+    };
     if reaches_clipboard {
-        app.effect(crate::coordinator::ShellEffect::CopyImage(png.clone()));
+        let (answer, reply) = Reply::channel();
+        app.effect(crate::coordinator::ShellEffect::CopyImage(ImageCopy {
+            image,
+            bitmap,
+            answer,
+        }));
+        reply
     } else {
         log::info!("the capture stays in this instance: its copy can't reach the system clipboard");
+        Reply::ok(image)
     }
-    Reply::ok(CapturedImage { width, height, png })
 }
 
 pub(crate) fn copied_message(reaches_clipboard: bool) -> &'static str {
@@ -323,10 +372,10 @@ impl AppCoordinator {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use ardia_state::WindowId;
 
-    fn png_of(width: u32, height: u32) -> Vec<u8> {
+    pub(crate) fn png_of(width: u32, height: u32) -> Vec<u8> {
         let mut png = Vec::new();
         image::ImageEncoder::write_image(
             image::codecs::png::PngEncoder::new(&mut png),
@@ -345,10 +394,16 @@ mod tests {
         let world = World::new(1);
         let _ = world.app.take_effects();
         let png = png_of(4, 3);
-        let kept = super::copy_png_here(&world.app, png.clone(), false)
-            .block()
-            .expect("kept in the instance");
-        assert_eq!((kept.width, kept.height), (4, 3));
+        let copy = |png: &[u8], reaches| {
+            let png = png.to_vec();
+            super::copy_png_here(
+                &world.app,
+                super::PagePicture { png, bitmap: None },
+                reaches,
+            )
+        };
+        let kept = copy(&png, false).block().expect("kept in the instance");
+        assert_eq!((kept.width, kept.height, kept.copied), (4, 3, false));
         assert!(
             !world
                 .app
@@ -357,20 +412,20 @@ mod tests {
                 .any(|effect| matches!(effect, ShellEffect::CopyImage(_))),
             "a hidden instance never writes the system clipboard"
         );
-        let copied = super::copy_png_here(&world.app, png.clone(), true)
-            .block()
-            .expect("copied");
-        assert_eq!((copied.width, copied.height), (4, 3));
-        assert_eq!(
-            world.app.take_effects(),
-            vec![ShellEffect::CopyImage(png)],
-            "a visible instance copies the capture"
-        );
-        assert!(
-            super::copy_png_here(&world.app, b"GIF89a".to_vec(), false)
-                .block()
-                .is_err()
-        );
+        for written in [true, false] {
+            let mut reply = copy(&png, true);
+            assert!(reply.try_take().is_none(), "it waits for the clipboard");
+            let mut effects = world.app.take_effects();
+            let Some(ShellEffect::CopyImage(copy)) = effects.pop() else {
+                panic!("a visible instance copies the capture");
+            };
+            assert!(effects.is_empty());
+            copy.answer(written);
+            let image = reply.block().expect("answered");
+            assert_eq!((image.width, image.height), (4, 3));
+            assert_eq!((image.copied, &image.png), (written, &png));
+        }
+        assert!(copy(b"GIF89a", false).block().is_err());
         assert!(world.app.take_effects().is_empty());
     }
 

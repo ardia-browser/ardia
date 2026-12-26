@@ -5,7 +5,7 @@ use objc2_foundation::NSPoint;
 use ardia_engine::{BrowserEngine, CapturedImage, EngineTabId, Reply};
 use ardia_state::TabId;
 
-use crate::capture::PageCapture;
+use crate::capture::{PageCapture, PagePicture};
 use crate::coordinator::AppCoordinator;
 
 pub(crate) static PAGES: EngineCopies = EngineCopies;
@@ -27,15 +27,19 @@ impl PageCapture for EngineCopies {
         engine.capture_copy_is_live(job)
     }
 
+    fn wants_bitmap(&self, _: &AppCoordinator) -> bool {
+        false
+    }
+
     fn copy_image(
         &self,
         app: &AppCoordinator,
-        png: Vec<u8>,
+        picture: PagePicture,
         points: (f64, f64),
         job: u64,
     ) -> Reply<CapturedImage> {
         match app.engine() {
-            Some(engine) => engine.copy_capture_image(png, points, job),
+            Some(engine) => engine.copy_capture_image(picture.png, points, job),
             None => Reply::err(ardia_engine::EngineError::Unsupported(
                 "capture pages without an engine",
             )),

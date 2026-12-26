@@ -7,7 +7,7 @@ use ardia_state::{Action, TabId, WindowId};
 use base64::Engine as _;
 use serde_json::{Value, json};
 
-use super::{PAGES, PageCapture as _};
+use super::{PAGES, PageCapture as _, PagePicture};
 use crate::coordinator::AppCoordinator;
 
 pub const CAPTURING: &str = "Capturing the full page…";
@@ -257,14 +257,14 @@ impl AppCoordinator {
             let weak = me.weak();
             let counted = consent.clone();
             let decoding = tab.clone();
+            let wants_bitmap =
+                PAGES.wants_bitmap(&me) && me.bridge.lock().capture.pages.is_current(&tab, attempt);
             let started =
                 crate::counted::thread_under("ardia-capture-page", consent.clone(), move || {
-                    let png = base64::engine::general_purpose::STANDARD
-                        .decode(data.as_bytes())
-                        .ok();
+                    let picture = decoded(&data, wants_bitmap);
                     if let Some(me) = weak.upgrade() {
                         me.post_under(counted.clone(), move |me| {
-                            me.full_page_decoded(&decoding, attempt, counted, png, points)
+                            me.full_page_decoded(&decoding, attempt, counted, picture, points)
                         });
                     }
                 });
@@ -274,22 +274,22 @@ impl AppCoordinator {
         });
     }
 
-    fn full_page_decoded(
+    pub(crate) fn full_page_decoded(
         &self,
         tab: &TabId,
         attempt: u64,
         consent: crate::counted::Token,
-        png: Option<Vec<u8>>,
+        picture: Option<PagePicture>,
         points: (f64, f64),
     ) {
         if !self.bridge.lock().capture.pages.is_current(tab, attempt) {
             return;
         }
-        let (Some(_), Some(png)) = (self.engine(), png) else {
+        let (Some(_), Some(picture)) = (self.engine(), picture) else {
             self.full_page_done(tab, attempt, consent, None);
             return;
         };
-        let reply = PAGES.copy_image(self, png, points, attempt);
+        let reply = PAGES.copy_image(self, picture, points, attempt);
         let me = self.weak();
         let tab = tab.clone();
         self.spawn(async move {
@@ -321,14 +321,24 @@ impl AppCoordinator {
             });
         }
         let note = still_coming_note(finished.still_coming);
+        let failed = |problem: &str| match &note {
+            Some(note) => format!("{problem}\n{}", capitalized(note)),
+            None => problem.to_owned(),
+        };
+        let reaches = PAGES.reaches_system_clipboard(self);
         let (message, symbol, save, field) = match copied {
+            Some(image) if reaches && !image.copied => {
+                let save = self.keep_capture(&window, run.source, image.png);
+                let message = failed(super::NOT_COPIED);
+                (message, super::FAILED_SYMBOL, save, super::FAILED)
+            }
             Some(image) => {
                 let size = format!("{} × {}", image.width, image.height);
                 let detail = note
                     .as_ref()
                     .map_or(size.clone(), |note| format!("{size} · {note}"));
                 let save = self.keep_capture(&window, run.source, image.png);
-                let copied = super::copied_message(PAGES.reaches_system_clipboard(self));
+                let copied = super::copied_message(reaches);
                 (
                     format!("{copied}\n{detail}"),
                     super::COPIED_SYMBOL,
@@ -337,10 +347,7 @@ impl AppCoordinator {
                 )
             }
             None => {
-                let message = match &note {
-                    Some(note) => format!("{}\n{}", super::NOT_CAPTURED, capitalized(note)),
-                    None => super::NOT_CAPTURED.to_owned(),
-                };
+                let message = failed(super::NOT_CAPTURED);
                 (message, super::FAILED_SYMBOL, None, super::FAILED)
             }
         };
@@ -388,6 +395,31 @@ impl AppCoordinator {
         });
         id
     }
+}
+
+pub(crate) fn decoded(data: &str, wants_bitmap: bool) -> Option<PagePicture> {
+    let png = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .ok()?;
+    let bitmap = wants_bitmap.then(|| bitmap_of(&png)).flatten();
+    Some(PagePicture { png, bitmap })
+}
+
+fn bitmap_of(png: &[u8]) -> Option<gpui::Image> {
+    let encode = || {
+        let picture =
+            image::load_from_memory_with_format(png, image::ImageFormat::Png)?.into_rgb8();
+        let row = (picture.width() as usize * 3).next_multiple_of(4);
+        let mut file = Vec::with_capacity(54 + row * picture.height() as usize);
+        picture.write_with_encoder(image::codecs::bmp::BmpEncoder::new(&mut file))?;
+        Ok(file)
+    };
+    encode()
+        .map(|file| gpui::Image::from_bytes(gpui::ImageFormat::Bmp, file))
+        .inspect_err(|error: &image::ImageError| {
+            log::warn!("the capture is copied without a bitmap: {error}")
+        })
+        .ok()
 }
 
 fn capitalized(text: &str) -> String {
@@ -495,5 +527,40 @@ mod tests {
             capitalized("capturing 1 more page…"),
             "Capturing 1 more page…"
         );
+    }
+
+    #[test]
+    fn a_picture_becomes_a_plain_bottom_up_bitmap_with_padded_rows() {
+        let pixels = (1..=6u8).flat_map(|at| [at, at + 10, at + 20, 255]);
+        let picture = image::RgbaImage::from_raw(3, 2, pixels.collect()).unwrap();
+        let mut png = std::io::Cursor::new(Vec::new());
+        picture.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let png = png.into_inner();
+        let text = base64::engine::general_purpose::STANDARD.encode(&png);
+
+        let made = decoded(&text, true).expect("a picture");
+        assert_eq!(made.png, png);
+        let bitmap = made.bitmap.expect("a bitmap");
+        assert_eq!(bitmap.format, gpui::ImageFormat::Bmp);
+        let file = bitmap.bytes();
+        let long = |at: usize| u32::from_le_bytes(file[at..at + 4].try_into().unwrap());
+        assert_eq!(&file[..2], b"BM");
+        assert_eq!([long(2), long(10), long(14)], [78, 54, 40]);
+        assert_eq!([long(18), long(22)], [3, 2]);
+        assert_eq!(file[26..30], [1, 0, 24, 0]);
+        assert_eq!([long(30), long(34)], [0, 24]);
+        assert_eq!(
+            file[54..],
+            [
+                24, 14, 4, 25, 15, 5, 26, 16, 6, 0, 0, 0, 21, 11, 1, 22, 12, 2, 23, 13, 3, 0, 0, 0,
+            ]
+        );
+
+        assert!(decoded(&text, false).expect("a picture").bitmap.is_none());
+        let broken = base64::engine::general_purpose::STANDARD.encode(&png[..40]);
+        let broken = decoded(&broken, true).expect("the bytes are kept");
+        assert_eq!(broken.png, png[..40]);
+        assert!(broken.bitmap.is_none());
+        assert!(decoded("not base64!", true).is_none());
     }
 }

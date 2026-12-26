@@ -772,7 +772,8 @@ mod launch_session_counts {
             image::ExtendedColorType::Rgba8,
         )
         .expect("encoded");
-        crate::capture::copy_png_here(app, png, reaches)
+        let picture = crate::capture::PagePicture { png, bitmap: None };
+        crate::capture::copy_png_here(app, picture, reaches)
             .block()
             .expect("kept in the instance");
         assert!(

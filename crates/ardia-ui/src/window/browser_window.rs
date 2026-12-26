@@ -1277,12 +1277,8 @@ impl BrowserWindowView {
         self.sync_split_empty(window, cx);
         let state = Arc::clone(&self.state);
         let own = self.window_id.clone();
-        let closed = self.natives.views_where(
-            self.gpui_window,
-            |tab| state.tab(tab.as_str()).is_none(),
-            cx,
-        );
-        self.drawn_pages.keep_until_off_screen(closed, window, cx);
+        self.drawn_pages
+            .keep_closed(&self.natives, &state, window, cx);
         let closed_page_held_focus = self.natives.retain_handing_focus_to(
             self.gpui_window,
             |tab| {

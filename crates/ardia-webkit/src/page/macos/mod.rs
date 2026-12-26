@@ -69,6 +69,7 @@ mod configuration;
 mod delegate;
 mod fullscreen;
 mod gate;
+mod leaving;
 mod lifecycle;
 mod navigation;
 #[cfg(test)]
@@ -81,6 +82,7 @@ pub use configuration::*;
 use delegate::PageDelegate;
 pub use fullscreen::*;
 use gate::*;
+pub use leaving::*;
 pub use lifecycle::*;
 pub use navigation::*;
 pub use webview::*;

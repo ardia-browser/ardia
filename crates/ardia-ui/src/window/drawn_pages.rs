@@ -3,10 +3,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ardia_state::{TabId, WindowId};
+use ardia_state::{BrowserState, TabId, WindowId};
 use gpui::{App, NativeView, NativeViewId, Subscription, Window};
 
 use crate::host::UiHost;
+use crate::window::native_views::NativeViews;
 
 const LEAVING_GIVE_UP: Duration = Duration::from_millis(500);
 
@@ -91,13 +92,16 @@ impl DrawnPages {
         }
     }
 
-    pub(super) fn keep_until_off_screen(
+    pub(super) fn keep_closed(
         &self,
-        views: Vec<(NativeViewId, NativeView)>,
+        natives: &NativeViews,
+        state: &BrowserState,
         window: &Window,
         cx: &App,
     ) {
-        for (page, view) in views {
+        let owner = window.window_handle().window_id();
+        let closed = natives.views_where(owner, |tab| state.tab(tab.as_str()).is_none(), cx);
+        for (page, view) in closed {
             let mut pages = self.0.borrow_mut();
             if !pages.may_show(page) {
                 continue;

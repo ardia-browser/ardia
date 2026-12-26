@@ -1528,7 +1528,7 @@ test("only the fast arm64 build runs the compiler frontend on threads, and its d
     t.after(() => rmSync(dir, { recursive: true, force: true }));
     mkdirSync(join(dir, "scripts/linux"), { recursive: true });
     writeFileSync(join(dir, "scripts/linux/build-gpui.sh"), '#!/bin/sh\necho "${RUSTC_WORKSPACE_WRAPPER:-none}"\n', { mode: 0o755 });
-    const result = spawnSync("bash", ["-euc", `${app}\nbasename "$app_lib"`], { cwd: dir, encoding: "utf8", env: { PATH: process.env.PATH, STICKY_ROOT: dir, FAST_CI, CPU, RELEASE_MODE } });
+    const result = spawnSync("bash", ["--norc", "-euc", `${app}\nbasename "$app_lib"`], { cwd: dir, encoding: "utf8", env: { PATH: process.env.PATH, STICKY_ROOT: dir, FAST_CI, CPU, RELEASE_MODE } });
     assert.equal(result.status, 0, result.stderr);
     return result.stdout.trim();
   };

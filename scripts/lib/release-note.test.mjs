@@ -4,10 +4,11 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { releaseNote } from "./release-note.mjs";
 import "./scratch-git.mjs";
 
-const notesDir = new URL("../../apps/site/src/content/release-notes/", import.meta.url).pathname;
+const notesDir = fileURLToPath(new URL("../../apps/site/src/content/release-notes/", import.meta.url));
 const note = (frontmatter) => {
   const path = join(mkdtempSync(join(tmpdir(), "ac-note-")), "0.0.1.md");
   writeFileSync(path, `---\n${frontmatter}\n---\n\n## Fixed\n`);
@@ -57,4 +58,32 @@ test("a release video excluded by sparse checkout passes via git ls-tree, while 
   assert.equal(releaseNote(keptNote, { repoRoot: repo }).video, "kept-film");
   assert.throws(() => releaseNote(deletedNote, { repoRoot: repo }), /no apps\/site\/public\/release-videos\/deleted-film\.mp4/);
   assert.throws(() => releaseNote(missingNote, { repoRoot: repo }), /no apps\/site\/public\/release-videos\/absent-film\.mp4/);
+});
+
+test("platform labels accept supported platforms and exact display names", () => {
+  const path = note('date: 2026-01-01\nheadline: x');
+  writeFileSync(path, `---\ndate: 2026-01-01\nheadline: x\n---\n\n## Fixed\n\n- <span class="platform-label" data-platforms="linux,windows">Linux, Windows</span> **A shared fix.**\n`);
+  assert.match(releaseNote(path).body, /data-platforms="linux,windows"/);
+});
+
+test("platform labels reject unknown, repeated, misplaced or mismatched metadata", () => {
+  for (const [platforms, label] of [["ios", "iOS"], ["linux,linux", "Linux, Linux"], ["linux", "Windows"]]) {
+    const path = note(`date: 2026-01-01\nheadline: x`);
+    writeFileSync(path, `---\ndate: 2026-01-01\nheadline: x\n---\n\n## Fixed\n\n- <span class="platform-label" data-platforms="${platforms}">${label}</span> **A fix.**\n`);
+    assert.throws(() => releaseNote(path), /platform/);
+  }
+  const path = note('date: 2026-01-01\nheadline: x');
+  writeFileSync(path, `---\ndate: 2026-01-01\nheadline: x\n---\n\n<span class="platform-label" data-platforms="linux">Linux</span>\n`);
+  assert.throws(() => releaseNote(path), /start of a release-note item/);
+});
+
+test("platform labels must start a list item and use the exact metadata markup", () => {
+  const path = note('date: 2026-01-01\nheadline: x');
+  const source = (item) => `---\ndate: 2026-01-01\nheadline: x\n---\n\n## Fixed\n\n- ${item}\n`;
+  writeFileSync(path, source(`**A fix.** <span class="platform-label" data-platforms="linux">Linux</span>`));
+  assert.throws(() => releaseNote(path), /start of a release-note item/);
+  writeFileSync(path, source(`<span class="platform-label extra" data-platforms="linux">Linux</span> **A fix.**`));
+  assert.throws(() => releaseNote(path), /platform labels use/);
+  writeFileSync(path, source('<SPAN class="platform-label" data-platforms="ios">iOS</SPAN> **A fix.**'));
+  assert.throws(() => releaseNote(path), /platform labels use/);
 });

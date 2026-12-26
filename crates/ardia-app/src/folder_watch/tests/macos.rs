@@ -9,7 +9,7 @@ pub(super) const SHORTEST_WAITING_STOP: Duration = HELD;
 
 impl FolderWatcher {
     pub(crate) fn open_watches(&self) -> Arc<std::sync::atomic::AtomicUsize> {
-        Arc::default()
+        self.live_streams()
     }
 }
 

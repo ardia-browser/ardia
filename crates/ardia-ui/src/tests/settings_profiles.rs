@@ -1478,11 +1478,10 @@ fn clear_browsing_data_uses_the_selected_profile_in_spaces_mode(cx: &mut TestApp
 
 #[gpui::test]
 fn profiles_show_one_pill_per_identity_and_spaces_can_switch(cx: &mut TestAppContext) {
-    let (host, handle, mut v) = settings(cx, |host| {
-        host.dispatch(Action::UpdateSettings {
-            patch: SettingsPatch::new().set("spacesEnabled", true),
-            from_sync: false,
-        });
+    let (host, _, mut v) = settings(cx, |host| {
+        host.dispatch(crate::settings::panes::update_settings(
+            SettingsPatch::new().set("spacesEnabled", true),
+        ));
         add_profiles(host, &["Study", "Studio"]);
         let ids = host.store().snapshot().profile_order.clone();
         host.dispatch(Action::ShareProfileData {
@@ -1496,21 +1495,33 @@ fn profiles_show_one_pill_per_identity_and_spaces_can_switch(cx: &mut TestAppCon
     click(&mut v, &pill(2));
     click(&mut v, "settings-pane:Spaces");
     click(&mut v, &pill(1));
-    handle
-        .update(cx, |view, window, cx| {
-            view.handle(
-                crate::msg::Msg::Store(Action::MoveSpace(
-                    ids[1].clone(),
-                    ardia_state::profile_circles::Destination::Existing(ids[2].clone()),
-                )),
-                window,
-                cx,
-            )
-        })
-        .unwrap();
-    cx.run_until_parked();
+    click(&mut v, "popup:space-profile");
+    click(&mut v, "popup-item:space-profile:1");
+    click(&mut v, "popup:space-sharing");
+    click(&mut v, "popup-item:space-sharing:2");
     let state = host.store().snapshot();
     assert_eq!(state.engine_profile(&ids[1]), state.engine_profile(&ids[2]));
     assert_ne!(state.engine_profile(&ids[0]), state.engine_profile(&ids[1]));
     assert_eq!(state.profiles[&ids[1]].name, "Study");
+    assert!(state.profiles[&ids[1]].global_top_apps());
+    assert!(!state.profiles[&ids[2]].global_top_apps());
+}
+
+#[gpui::test]
+fn choosing_an_icon_keeps_edits_to_other_profiles_while_the_menu_was_open(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    browser.patch(cx, SettingsPatch::new().set("spacesEnabled", true));
+    add_profiles(&browser.host, &["Studio"]);
+    let studio = browser.state().profile_order[1].clone();
+    browser.host.hold_menus();
+    let (_, mut v) = open_settings(&browser.host, cx, true, None);
+    click(&mut v, &format!("profile-pill:{studio}"));
+    click(&mut v, "popup:identity-icon");
+    let changed = serde_json::json!({"default":"symbol:book.fill"});
+    browser.patch(cx, SettingsPatch::new().set("localProfileIcons", changed));
+    assert!(browser.host.resolve_menu(Some("1".into())));
+    v.run_until_parked();
+    let icons = &browser.state().settings.local_profile_icons;
+    assert!(icons.contains_key(studio.as_str()));
+    assert_eq!(icons["default"], "symbol:book.fill");
 }

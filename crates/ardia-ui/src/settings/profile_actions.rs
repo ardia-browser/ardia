@@ -24,6 +24,23 @@ pub(super) fn menu_titles(spaces: bool) -> (&'static str, &'static str, &'static
 }
 
 impl SettingsWindowView {
+    pub(super) fn set_profile_icon(&self, owner: String, icon: Option<String>) {
+        let state = self.host.store().snapshot();
+        if !state.settings.spaces_enabled
+            || ardia_state::profile_circles::representative(&state, &owner).is_none()
+        {
+            return;
+        }
+        let mut icons = state.settings.local_profile_icons.clone();
+        if let Some(icon) = icon {
+            icons.insert(owner, icon);
+        } else {
+            icons.shift_remove(&owner);
+        }
+        let patch = SettingsPatch::new().set("localProfileIcons", icons);
+        self.host.dispatch(panes::update_settings(patch));
+    }
+
     pub(super) fn open_rename(
         &mut self,
         profile: ardia_state::ProfileId,

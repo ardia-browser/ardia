@@ -904,7 +904,7 @@ pub(super) fn profile_popup(
     popup_control(view, id, trigger, min_width, false, move || items)
 }
 
-fn popup_control(
+pub(super) fn popup_control(
     view: &SettingsWindowView,
     id: &str,
     trigger: crate::primitives::controls::PopUp,

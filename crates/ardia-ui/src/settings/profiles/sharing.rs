@@ -1,115 +1,102 @@
 use super::*;
 use crate::i18n::t;
+use crate::primitives::{controls::PopUp, pop_up_menu::PopUpChoice};
 use crate::settings::panes;
-use ardia_state::settings::SettingsPatch;
 
-fn choice(label: String, checked: bool, msg: Msg) -> panes::PopupItem {
-    panes::PopupItem {
-        value: None,
-        label: label.into(),
-        checked,
-        verbatim: true,
-        msgs: vec![msg],
-    }
-}
-
-fn row(
+fn menu(
     view: &SettingsWindowView,
-    id: &str,
+    id: &'static str,
     title: &'static str,
-    detail: Option<String>,
-    control: Option<AnyElement>,
+    detail: Option<&'static str>,
+    label: impl Into<SharedString>,
+    build: impl FnOnce() -> Vec<PopUpChoice> + 'static,
 ) -> AnyElement {
-    extra_row(
-        &view.look.p,
-        id.into(),
-        None,
-        t(title).into(),
-        detail,
-        control,
-    )
+    let p = &view.look.p;
+    let trigger = PopUp::raw(SharedString::from(format!("popup:{id}")), label, p).label(title);
+    let popup = panes::popup_control(view, id, trigger, 140., false, build);
+    let hint = detail.map(|text| t(text).to_owned());
+    extra_row(p, id.into(), None, t(title).into(), hint, Some(popup))
 }
 
 pub fn space_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
     let Some(id) = selected_profile(view) else {
         return Vec::new();
     };
-    let state = &view.state;
-    let owner = state.profiles[&id].data_key();
-    let mut items = crate::profiles::data_groups(state)
-        .into_iter()
-        .map(|group| {
-            choice(
-                profile_circles::local_name(state, &group.data_id),
-                group.data_id == owner,
-                Msg::Store(Action::MoveSpace(
-                    id.clone(),
-                    profile_circles::Destination::Existing(group.profile_ids[0].clone()),
-                )),
-            )
-        })
-        .collect::<Vec<_>>();
-    items.push(choice(
-        t("New Profile…").to_string(),
-        false,
-        Msg::Command("settings:createIdentityHere".into()),
-    ));
-    let select = panes::popup(
-        view,
-        "space-profile",
-        profile_circles::local_name(state, owner),
-        140.,
-        false,
-        items,
-    );
-    let mode = state.profiles[&id].top_apps_mode();
-    let options = [("none", "None"), ("profile", "Profile"), ("all", "All")];
-    let choices = options
-        .into_iter()
-        .map(|(key, label)| {
-            choice(
-                t(label).to_string(),
-                key == mode,
-                Msg::Store(Action::UpdateProfile {
-                    profile: id.clone(),
-                    patch: ardia_state::ProfilePatch::top_apps(key),
-                }),
-            )
-        })
-        .collect();
-    let switching = if profile_circles::sharing_profiles(state, &id).is_empty() {
+    let state = view.state.clone();
+    let profile = &state.profiles[&id];
+    let owner = profile.data_key().to_owned();
+    let mode = profile.top_apps_mode();
+    let switching = if profile_circles::sharing_profiles(&state, &id).is_empty() {
         "Switching reloads tabs and leaves an empty Space in the old profile."
     } else {
         "Switching reloads tabs using the new profile’s sign-ins."
     };
-    let (label, detail) = match mode {
-        "profile" => (
+    let name = profile_circles::local_name(&state, &owner);
+    let space = id.clone();
+    let profiles = menu(
+        view,
+        "space-profile",
+        "Profile",
+        Some(switching),
+        name,
+        move || {
+            let mut items = Vec::new();
+            for group in profile_circles::data_groups(&state) {
+                let target = profile_circles::Destination::Existing(group.profile_ids[0].clone());
+                let action = Action::MoveSpace(space.clone(), target);
+                let name = profile_circles::local_name(&state, &group.data_id);
+                items.push(PopUpChoice::raw(
+                    name,
+                    group.data_id == owner,
+                    vec![Msg::Store(action)],
+                ));
+            }
+            items.push(PopUpChoice::new(
+                "New Profile…",
+                false,
+                vec![Msg::Command("settings:createIdentityHere".into())],
+            ));
+            items
+        },
+    );
+    let options = [
+        ("none", "None", "Only this Space uses these Top Apps."),
+        (
+            "profile",
             "Profile",
             "Shares shortcuts with other participating Spaces in this profile.",
         ),
-        "all" => (
+        (
+            "all",
             "All",
             "Shares shortcuts across all Spaces that choose All. Sign-ins stay separate.",
         ),
-        _ => ("None", "Only this Space uses these Top Apps."),
-    };
-    let sharing = panes::popup(view, "space-sharing", t(label), 140., false, choices);
-    vec![
-        row(
-            view,
-            "space-profile",
-            "Profile",
-            Some(t(switching).into()),
-            Some(select),
-        ),
-        row(
-            view,
-            "space-sharing",
-            "Share Top Apps with",
-            Some(t(detail).into()),
-            Some(sharing),
-        ),
-    ]
+    ];
+    let (_, label, detail) = options
+        .into_iter()
+        .find(|(key, ..)| *key == mode)
+        .unwrap_or(options[0]);
+    let sharing = menu(
+        view,
+        "space-sharing",
+        "Share Top Apps with",
+        Some(detail),
+        t(label),
+        move || {
+            options
+                .into_iter()
+                .map(|(key, label, _)| {
+                    let patch = ardia_state::ProfilePatch::top_apps(key);
+                    let action = Action::UpdateProfile {
+                        profile: id.clone(),
+                        patch,
+                    };
+                    PopUpChoice::new(label, key == mode, vec![Msg::Store(action)])
+                })
+                .collect()
+        },
+    );
+    vec![profiles, sharing]
 }
 
 pub fn identity_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
@@ -122,32 +109,29 @@ pub fn identity_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
         .iter()
         .map(|key| state.profiles[key].name.clone())
         .collect::<Vec<_>>();
-    let icon = state
-        .settings
-        .local_profile_icons
-        .get(owner)
-        .map(String::as_str);
-    let items = std::iter::once(None)
-        .chain(
-            PROFILE_SYMBOLS
+    let icon = state.settings.local_profile_icons.get(owner).cloned();
+    let owner = owner.to_owned();
+    let select = menu(
+        view,
+        "identity-icon",
+        "Profile icon",
+        None,
+        icon_title(icon.as_deref()),
+        move || {
+            let symbols = PROFILE_SYMBOLS
                 .iter()
-                .map(|s| Some(format!("symbol:{}", s.name))),
-        )
-        .map(|candidate| {
-            let mut icons = state.settings.local_profile_icons.clone();
-            if let Some(symbol) = &candidate {
-                icons.insert(owner.to_owned(), symbol.clone());
-            } else {
-                icons.shift_remove(owner);
-            }
-            choice(
-                icon_title(candidate.as_deref()),
-                candidate.as_deref() == icon,
-                panes::patch(SettingsPatch::new().set("localProfileIcons", icons)),
-            )
-        })
-        .collect();
-    let select = panes::popup(view, "identity-icon", icon_title(icon), 140., false, items);
+                .map(|s| Some(format!("symbol:{}", s.name)));
+            std::iter::once(None)
+                .chain(symbols)
+                .map(|candidate| {
+                    let label = icon_title(candidate.as_deref());
+                    let checked = candidate == icon;
+                    let msg = Msg::SettingsProfileIcon(owner.clone(), candidate);
+                    PopUpChoice::raw(label, checked, vec![msg])
+                })
+                .collect()
+        },
+    );
     let action = |key: &'static str, title: &'static str, command: &'static str| {
         PushButton::new(key, title, &view.look.p)
             .on_click(view.emit.click(Msg::Command(command.into())))
@@ -161,14 +145,23 @@ pub fn identity_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
             action("delete-identity", "Delete…", "settings:deleteIdentity")
                 .disabled(!profile_circles::can_delete_profile(state, &id)),
         );
+    let p = &view.look.p;
     let spaces = list_of(&names, "and");
     vec![
-        row(view, "identity-icon", "Profile icon", None, Some(select)),
-        row(view, "identity-spaces", "Spaces", Some(spaces), None),
-        row(
-            view,
-            "identity-actions",
-            "Profile data",
+        select,
+        extra_row(
+            p,
+            "identity-spaces".into(),
+            None,
+            t("Spaces").into(),
+            Some(spaces),
+            None,
+        ),
+        extra_row(
+            p,
+            "identity-actions".into(),
+            None,
+            t("Profile data").into(),
             None,
             Some(actions.into_any_element()),
         ),

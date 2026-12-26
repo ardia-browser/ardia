@@ -1624,6 +1624,7 @@ impl SettingsWindowView {
             return;
         };
         match msg {
+            Msg::SettingsProfileIcon(owner, icon) => self.set_profile_icon(owner, icon),
             Msg::SettingsPane(pane) => {
                 self.stop_recording(cx);
                 if pane != Pane::Spaces || self.state.settings.spaces_enabled {

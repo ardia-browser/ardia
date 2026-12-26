@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use super::services::{self, PageMessage, js_string, url_origin};
 use super::site_answers::{self, NOTIFICATIONS};
 use crate::coordinator::{AppCoordinator, ShellEffect};
+use crate::fs_modes::UnixMode as _;
 use crate::notifications::{
     NotificationResponse, Notifier, PostReport, Responder, RichNotification,
 };
@@ -626,14 +627,12 @@ pub fn write_icon_file(id: &str, png: &[u8]) -> Option<PathBuf> {
         .collect();
     let post = uuid::Uuid::new_v4().simple();
     let file = std::env::temp_dir().join(format!("ac-notification-{named}-{post}.png"));
-    let mut open = std::fs::OpenOptions::new();
-    open.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        open.mode(0o600);
-    }
-    let mut out = open.open(&file).ok()?;
+    let mut out = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .unix_mode(0o600)
+        .open(&file)
+        .ok()?;
     if out.write_all(png).is_err() {
         drop(out);
         let _ = std::fs::remove_file(&file);

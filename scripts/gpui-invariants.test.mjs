@@ -1287,6 +1287,7 @@ test("Design System lint blocks new violations even when an old one disappears",
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
   const git = (...args) => execFileSync("git", args, { cwd, env, encoding: "utf8" }).trim();
   git("init", "--quiet");
+  git("config", "diff.mnemonicPrefix", "true");
   mkdirSync(join(cwd, ui), { recursive: true });
   const file = ui + "/panel.rs";
   writeFileSync(join(cwd, file), "old\nstable\nother\nremoved\n");

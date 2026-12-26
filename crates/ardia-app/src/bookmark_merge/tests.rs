@@ -125,6 +125,20 @@ impl Profile {
 }
 
 #[test]
+fn unmarked_other_bookmarks_heading_is_an_ordinary_folder() {
+    let html = br#"<DL><DT><H3>Other Bookmarks</H3><DL>
+        <DT><A HREF="https://example.org/">Site</A></DL></DL>"#;
+    let parsed =
+        ardia_import_core::netscape_bookmarks(ardia_import_core::ProfileFile::Bytes(html)).unwrap();
+    let mut profile = Profile::start(&[]);
+    profile.import(parsed, "HTML");
+    assert_eq!(
+        profile.other(),
+        vec![f("Other Bookmarks", vec![u("https://example.org/")])]
+    );
+}
+
+#[test]
 fn untitled_links_keep_an_empty_title_and_untitled_folders_still_come_over() {
     let mut p = Profile::start(&[]);
     let bar = vec![

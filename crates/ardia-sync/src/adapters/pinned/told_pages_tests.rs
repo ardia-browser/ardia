@@ -1,11 +1,14 @@
 use std::collections::{HashSet, VecDeque};
 
 use ardia_state::actions::Action;
+use ardia_state::model::TabPage;
 use ardia_state::persistence::session::{LoadOptions, SessionData};
+use ardia_state::sync_engine::{IndexMap, IndexSet};
 use ardia_state::windows::WindowKind;
-use ardia_state::{BrowserState, ProfileId, TabId};
+use ardia_state::{BrowserState, BrowserStore, ProfileId, TabId};
+use serde_json::json;
 
-use super::super::open_tabs::OPEN_TAB;
+use super::super::open_tabs::{OPEN_TAB, apply_open_tabs};
 use super::super::{main_windows, tab_mut};
 use super::{Next, Page, Sent, TITLE_REST_MS, Told, forget_pages_sync_wrote, with_told};
 use crate::adapters::data_engine::fake;
@@ -230,4 +233,50 @@ fn only_a_page_sync_wrote_to_the_copy_that_is_sent_is_forgotten() {
         }));
     }
     assert_eq!(remembered, [true, false]);
+}
+
+#[test]
+fn a_change_from_sync_that_never_got_installed_forgets_nothing() {
+    let (cx, _) = fake::context(
+        BrowserState::from_session(SessionData::fresh(LoadOptions::default()), 0),
+        "AAAA",
+    );
+    let profile = ProfileId::new("default");
+    let store = cx.host.store().clone();
+    let url = "https://chat.example/";
+    let act = Action::OpenWindow {
+        kind: WindowKind::Main,
+        profile: Some(profile.clone()),
+        url: Some(url.into()),
+        frame: None,
+    };
+    let window = store.dispatch(act).unwrap().window.unwrap();
+    let mut state = (*store.snapshot()).clone();
+    let id = state.windows[&window].tab_ids[0].clone();
+    let tab = tab_mut(&mut state, id.as_str()).unwrap();
+    tab.page = TabPage::IDLE;
+    let record = format!("{OPEN_TAB}{}", tab.pin_key());
+    store.replace(state);
+    let told = Told::after(None, sent(false, (0, 0)), None);
+    with_told(&cx, &profile, OPEN_TAB, |all| {
+        all.insert(record.clone(), told)
+    });
+    let value = json!({ "u": url, "t": "from sync", "pos": "l", "g": null, "a": 0 });
+    let visible = IndexMap::from_iter([(record.clone(), value)]);
+    let changed = IndexSet::from_iter([record.clone()]);
+    let apply = || {
+        let landed = apply_open_tabs(&cx, &profile, &visible, &changed, &HashSet::new(), 1);
+        let kept = with_told(&cx, &profile, OPEN_TAB, |all| all.contains_key(&record));
+        let title = store.snapshot().tabs[&id].title.clone();
+        (landed, kept, title)
+    };
+    let edited = id.clone();
+    *cx.host.before_install.lock() = Some(Box::new(move |store: &BrowserStore| {
+        let mut next = (*store.snapshot()).clone();
+        tab_mut(&mut next, edited.as_str()).unwrap().last_active_at += 1;
+        store.replace(next);
+    }));
+    assert_eq!(apply(), (false, true, String::new()));
+    *cx.host.before_install.lock() = None;
+    assert_eq!(apply(), (true, false, "from sync".to_owned()));
 }

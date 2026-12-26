@@ -990,7 +990,7 @@ pub fn open_tabs_state(
     Some((next, gone))
 }
 
-fn apply_open_tabs(
+pub(super) fn apply_open_tabs(
     cx: &CycleContext,
     profile: &ProfileId,
     visible: &IndexMap<String, Value>,
@@ -1007,15 +1007,18 @@ fn apply_open_tabs(
                     || *next.windows != *s.windows
                     || *next.groups != *s.groups;
                 let folds = super::folds_of(&next, profile, false, OPEN_GROUP, visible);
-                super::told_pages::forget_pages_sync_wrote(cx, profile, OPEN_TAB, s, &next);
-                (edited.then_some(next), Some((gone, seen, folds)))
+                let wrote = edited.then(|| (s.clone(), next.clone()));
+                (edited.then_some(next), Some((gone, seen, folds, wrote)))
             }
             None => (None, None),
         }
     });
-    let Some(Some((gone, seen, folds))) = settled else {
+    let Some(Some((gone, seen, folds, wrote))) = settled else {
         return false;
     };
+    if let Some((before, after)) = wrote {
+        super::told_pages::forget_pages_sync_wrote(cx, profile, OPEN_TAB, &before, &after);
+    }
     super::note_folds(cx, profile, folds);
     with_pages(cx, profile, |pages| pages.seen = seen);
     if !gone.is_empty() {

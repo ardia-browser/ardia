@@ -28,6 +28,10 @@ def layer_files():
     return sorted(path.name for path in DESKTOP.iterdir() if path.is_file())
 
 
+def without_comments(text):
+    return re.sub(r'"(?:\\.|[^"\\\n])*"|//[^\n]*|/\*.*?\*/', lambda found: found[0] if found[0][0] == '"' else ' ', text, flags=re.S)
+
+
 def gn_sources(text):
     return re.findall(r'^\s*"([^"/:]+\.(?:h|cc))",$', text, re.M)
 
@@ -1544,14 +1548,16 @@ class RulesetHoldTests(unittest.TestCase):
         patch = (patches / 'chromium-swipe-back-asks-app.patch').read_text()
         self.assertIn('+      !ArdiaGoesBack(web_contents_, mode_, false)) {', patch)
         self.assertIn('+  } else if (ArdiaGoesBack(web_contents_, overscroll_mode, true)) {', patch)
-        app_host = (LINUX / 'ac_linux_app_host.cc').read_text()
+        app_host = without_comments((LINUX / 'ac_linux_app_host.cc').read_text())
         start = app_host[app_host.index('bool StartLibrary('):]
         start = start[:start.index('const int32_t status = CallIntoApp(start_fn')]
         self.assertIn('ardia::desktop::InstallDesktopSwipeBack(ask);', start)
-        win_host = (WIN / 'host.cc').read_text()
+        win_host = without_comments((WIN / 'host.cc').read_text())
         win_start = win_host[win_host.index('void Host::Start() {'):win_host.index('void Host::Stop() {')]
         self.assertIn('ardia::desktop::InstallDesktopSwipeBack(base::BindRepeating(&AskQuestion));', win_start)
+        self.assertEqual(without_comments('a("//x"); // Install();\n/* Install();\n*/ b;').split(), ['a("//x");', 'b;'])
 
+    @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
     def test_a_back_swipe_asks_for_a_hosted_tab_and_takes_only_a_plain_yes(self):
         source = (DESKTOP / 'ac_desktop_swipe_back.cc').read_text()
         body = source[source.index('extern bool (*g_ardia_swipe_back)'):]
@@ -1611,8 +1617,7 @@ int main() {
   assert(asked == 0);
 }
 """
-        compiler = shutil.which('c++') or shutil.which('clang++')
-        self.assertTrue(compiler, 'a C++ compiler is needed')
+        compiler = os.environ.get('CXX', 'c++')
         with tempfile.TemporaryDirectory() as folder:
             path = pathlib.Path(folder) / 'swipe_back.cc'
             path.write_text(fixture)

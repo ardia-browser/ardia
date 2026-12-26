@@ -40,9 +40,10 @@
 #include "base/base_switches.h"
 #include "base/callback_list.h"
 #include "base/command_line.h"
+#include "base/containers/span.h"
+#include "base/files/file.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
-#include "base/files/important_file_writer.h"
 #include "base/functional/bind.h"
 #include "base/location.h"
 #include "base/logging.h"
@@ -544,11 +545,18 @@ void FailStart(start_failure::Kind kind,
                const std::wstring& reason) {
   MarkStartSettled();
   const std::wstring data_dir = AppDataDirectory();
-  if (!data_dir.empty() &&
-      !base::ImportantFileWriter::WriteFileAtomically(
-          base::FilePath(data_dir).Append(start_failure::kRecordFile),
-          start_failure::Record(kind, code))) {
-    WriteLaunchLog("couldn't save the failed start for the next launch");
+  if (!data_dir.empty()) {
+    base::File record(
+        base::FilePath(data_dir).Append(start_failure::kRecordFile),
+        base::File::FLAG_CREATE | base::File::FLAG_WRITE |
+            base::File::FLAG_WIN_EXCLUSIVE_READ);
+    if (!record.IsValid() ||
+        !record.WriteAtCurrentPosAndCheck(
+            base::as_byte_span(start_failure::Record(kind, code)))) {
+      WriteLaunchLog(
+          "this failed start isn't saved: an earlier one waits to be read, or "
+          "the file can't be written");
+    }
   }
   LOG(ERROR) << "Ardia: the app did not start: " << base::WideToUTF8(reason);
   WriteLaunchLog("app start failed: " + base::WideToUTF8(reason));

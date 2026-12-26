@@ -1343,7 +1343,8 @@ pub fn pinned_grid(
         })
         .collect();
     let calm = drag::active(c) || drag_motion::busy(window);
-    let transition_moving = tile_transition::grid_step(c, profile.as_str(), &laid, fit, !calm);
+    let sweep = c.state.settings.sliding_tab_highlight && !calm;
+    let transition_moving = tile_transition::grid_step(c, profile.as_str(), &laid, fit, sweep);
     let mut reflow = reflow::start(window, profile);
     let glide = glide::lay(window, profile.as_str(), &laid, fit, !calm);
     let rows = joined_rows(c, glass_group, &slots, fit, |at, slot, seat| {

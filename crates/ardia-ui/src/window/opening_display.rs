@@ -32,7 +32,8 @@ impl OpeningDisplay {
 }
 
 fn active_window(cx: &mut App) -> Option<(DisplayId, Point<Pixels>)> {
-    let window = cx.active_window()?;
+    let id = crate::keybindings::page_keyboard::window_with_keyboard(cx)?;
+    let window = cx.windows().into_iter().find(|w| w.window_id() == id)?;
     window
         .update(cx, |_, window, cx| {
             Some((window.display(cx)?.id(), window.bounds().center()))

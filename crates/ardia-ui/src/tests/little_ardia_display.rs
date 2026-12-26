@@ -1,9 +1,11 @@
+use std::cell::Cell;
 use std::sync::Arc;
 
 use ardia_state::windows::WindowKind;
-use gpui::{AnyWindowHandle, Bounds, DisplayId, Pixels, TestAppContext, point, px, size};
+use gpui::{AnyWindowHandle, Bounds, DisplayId, Pixels, TestAppContext, WindowId, point, px, size};
 
 use super::support::{AnyWindow, Browser};
+use crate::keybindings::page_keyboard::set_page_keyboard_owner;
 use crate::mock::MockUiHost;
 use crate::{OpenWindowTarget, UiHost, open_little_ardia_window};
 
@@ -62,6 +64,27 @@ fn a_shortcut_in_ardia_keeps_little_ardia_on_the_display_of_its_window(cx: &mut 
 
     let asked = little(&browser.host, false, cx);
     assert_eq!(place(asked, cx).0, first);
+}
+
+#[gpui::test]
+fn a_shortcut_pressed_in_a_page_counts_as_pressed_in_its_window(cx: &mut TestAppContext) {
+    thread_local! {
+        static PAGE_OF: Cell<Option<WindowId>> = const { Cell::new(None) };
+    }
+    let browser = Browser::open(cx);
+    let window: AnyWindowHandle = browser.handle.into();
+    let first = place(window, cx).0;
+    let second = with_the_pointer_on_a_second_display(cx);
+    browser.visual(cx).deactivate_window();
+    assert!(cx.update(|cx| cx.active_window()).is_none());
+    PAGE_OF.set(Some(window.window_id()));
+    set_page_keyboard_owner(|| PAGE_OF.get());
+
+    let asked = little(&browser.host, false, cx);
+    assert_eq!(place(asked, cx).0, first);
+    let clicked = little(&browser.host, true, cx);
+    assert_eq!(place(clicked, cx).0, Some(second));
+    set_page_keyboard_owner(|| None);
 }
 
 #[gpui::test]

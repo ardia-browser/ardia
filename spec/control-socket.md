@@ -282,6 +282,7 @@ changes it today, 🔍 read only, 🗺️ designed below, ⛔ deliberately not e
 | `run` | yes | Runs a menu command in a window or on a tab |
 | `offscreen` | yes | Moves a tab the command opened off-screen |
 | `subscribe` | yes | Events and decide hooks this connection serves: `{events, fullUrls?, idle?, hooks?}` |
+| `input` | yes | Test input for a window, only with `ARDIA_TEST_INPUT=1`: `{ queued, window }`. `drag`, `down`, `up`, `click`, `scroll`, `key`, `keydown` and `keyup` read `"native": true`; `move`, `leave`, `pinch` and `text` ignore it. Those native steps, `insert_text`, `mark_text`, `unmark_text` and `focus_view` are macOS only; on Linux and Windows a request with one is `refused` and none of it is sent |
 | `answer` | yes | Answers a decide hook: `{decide, answer?}`; Ardia acts on the answer |
 
 ### Added here

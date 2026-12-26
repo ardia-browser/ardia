@@ -1213,7 +1213,8 @@ test("native macOS and Windows discover focused tests after source checkout duri
     assert.equal(steps[scan].if, "needs.plan.outputs.windows_tests == 'focused' || needs.plan.outputs.windows_tests == 'mixed'");
     assert.match(steps[scan].run, /sources\.status[\s\S]*== 0[\s\S]*gpui-tests\.py windows-selectors .*--crates "\$GPUI_CRATES" --portable-crates "\$PORTABLE_CRATES"[\s\S]*nohup .*&\s*$/);
     const build = steps.find((step) => step.run?.includes("gpui-tests.py windows-build"));
-    assert.equal(build.env.GPUI_WINDOWS_SELECTORS, "${{ steps.selectors.outputs.path }}");
+    const tests = steps.find((step) => step.name === "Tests and harnesses");
+    for (const step of [build, tests]) assert.equal(step.env.GPUI_WINDOWS_SELECTORS, "${{ steps.selectors.outputs.path }}", step.name);
   }
 });
 

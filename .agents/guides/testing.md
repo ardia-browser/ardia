@@ -436,6 +436,9 @@ The test step lists the chunks and runs them, then the harnesses one at a time (
 `GPUI_WINDOWS_CHECKS` in `gpui-tests.py`, each with its exact passing count) from the built lib test binary
 whenever `gpui_windows` is tested. `verify-windows` then checks that every listed test passed exactly once. A chunk that takes five
 seconds or more prints its test names.
+The sweeps and waits in `WINDOWS_BESIDE_HARNESSES_WEIGHTS` start first, each in its own process, and keep running beside the
+harnesses, so the longest one no longer holds the harnesses up (#17417). List a slow test there only if it opens no window and
+never reads the desktop, the foreground window or the clipboard.
 Every test process `gpui-tests.py` starts prints `==> start <label>` (the chunk's test names, or the harness)
 before it runs, and a heartbeat names each one still running every `GPUI_TESTS_HEARTBEAT` seconds (60). The
 Linux shard, Windows and macOS test steps set `GPUI_TESTS_DEADLINE` well below their job's

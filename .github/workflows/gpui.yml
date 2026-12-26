@@ -1879,6 +1879,7 @@ jobs:
         env:
           GPUI_TESTS_DEADLINE: 1500
           GPUI_ATTACHED_CAPTURE_DIR: ${{ runner.temp }}/gpui-attached-captures
+          GPUI_WINDOWS_SELECTORS: ${{ steps.selectors.outputs.path }}
           REPORT: ${{ runner.temp }}/windows.json
           WINDOWS_CHECKS: ${{ contains(format(',{0},', needs.plan.outputs.windows_test_crates_csv), ',gpui_windows,') }}
         run: |

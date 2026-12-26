@@ -1,8 +1,10 @@
 use ardia_engine::{
-    Adoption, BrowserEngine, EngineProfileId, EngineTabId, EngineWindowId, NewBrowserKind, OpenTab,
+    Adoption, BrowserEngine, EngineEvent, EngineProfileId, EngineTabId, EngineWindowId,
+    NewBrowserKind, OpenTab,
 };
 use ardia_state::WindowId;
 use ardia_state::windows::WindowKind;
+use ardia_ui::{HostCommand, UiHost};
 
 use crate::common::Harness;
 
@@ -141,6 +143,19 @@ fn a_blank_page_opened_in_an_engine_made_window_waits_for_its_address() {
         assert!(
             !window.chrome.command_bar.open,
             "{kind:?} never covers the page's popup with the address bar"
+        );
+        let tab = tab.id.clone();
+        h.engine.emit(EngineEvent::UrlChanged {
+            tab: page,
+            url: "https://popup.example/".into(),
+        });
+        h.pump();
+        assert_eq!(h.state().tabs[&tab].url, "https://popup.example/");
+        h.app.send(HostCommand::GoBack(tab.clone()));
+        h.pump();
+        assert!(
+            h.state().tabs[&tab].shows_new_tab(),
+            "Back in {kind:?} leads to New Tab, not to an empty page"
         );
     }
 }

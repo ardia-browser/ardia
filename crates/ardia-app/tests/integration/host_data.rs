@@ -534,7 +534,7 @@ fn no_command_leaves_an_extension_popup_over_the_bar_or_panel_it_opens() {
             h.app.pump();
             assert!(h.app.extension_popup(&window).is_some());
             let key = command.key();
-            let _ = h.app.run_command(key, None);
+            let ran = h.app.run_command(key, None);
             if command == ardia_state::commands::Command::Cast {
                 h.report_cast(&tab, 7);
             }
@@ -542,6 +542,10 @@ fn no_command_leaves_an_extension_popup_over_the_bar_or_panel_it_opens() {
             let Some(shown) = state.window(window.as_str()) else {
                 continue;
             };
+            if command == ardia_state::commands::Command::Downloads {
+                assert!(ran.is_ok(), "{ran:?} in {kind:?}");
+                assert_eq!(shown.chrome.popover, Some(Popover::Downloads));
+            }
             let opened = shown.chrome.command_bar.open
                 || matches!(&shown.chrome.popover, Some(popover)
                     if !matches!(popover, Popover::Custom(name) if name.starts_with("command:")));

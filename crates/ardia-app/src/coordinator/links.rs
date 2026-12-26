@@ -601,6 +601,7 @@ impl AppCoordinator {
                 url: Some(String::new()),
                 title: Some(String::new()),
                 favicon: Some(None),
+                opened_by_page: Some(false),
                 ..PageUpdate::default()
             },
         });

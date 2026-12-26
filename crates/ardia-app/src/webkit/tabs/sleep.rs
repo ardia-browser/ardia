@@ -35,6 +35,7 @@ impl AppCoordinator {
 
     pub(super) fn webkit_page_rests(&self, listed: &Tab, shown: &HashSet<TabId>) -> bool {
         if shown.contains(&listed.id) {
+            self.bridge.lock().lifecycle.menu_sleeps.forget(&listed.id);
             return false;
         }
         match listed.page.kind {
@@ -122,6 +123,35 @@ mod tests {
         assert!(
             rests_after_menu_sleep(&world, written),
             "the next page has no typed text"
+        );
+    }
+
+    #[test]
+    fn a_webkit_page_shown_again_drops_the_menu_sleep_it_was_asked_for() {
+        let world = World::new(1);
+        let tab = &world.hidden[0];
+        typed(&world, tab);
+        world.app.bridge.lock().lifecycle.menu_sleeps.note(
+            std::slice::from_ref(tab),
+            ardia_state::store::now_ms(),
+            None,
+        );
+        let rests = |shown: &HashSet<TabId>| {
+            let state = world.app.store().snapshot();
+            let listed = state.tab(tab.as_str()).expect("the tab");
+            world.app.webkit_page_rests(listed, shown)
+        };
+        assert!(!rests(&HashSet::from([tab.clone()])));
+        world.app.dispatch_quietly(Action::SleepTabs {
+            tabs: vec![tab.clone()],
+        });
+        assert!(!rests(&HashSet::new()), "typed text keeps it awake");
+        world.app.tell_menu_sleeps_kept_awake();
+        let state = world.app.store().snapshot();
+        let window = &state.tabs[tab].window_id;
+        assert!(
+            state.windows[window].chrome.toasts.is_empty(),
+            "nobody asked for this sleep from the menu"
         );
     }
 

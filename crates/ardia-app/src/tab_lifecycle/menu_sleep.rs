@@ -91,7 +91,7 @@ impl MenuSleeps {
             .retain(|tab, sleep| listed(tab) && now - sleep.at < MENU_SLEEP_SETTLES_MS);
     }
 
-    pub(super) fn forget(&mut self, tab: &TabId) {
+    pub(crate) fn forget(&mut self, tab: &TabId) {
         self.waiting.remove(tab);
     }
 

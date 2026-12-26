@@ -43,6 +43,8 @@ mod join_claims_tests;
 #[cfg(test)]
 mod main_handshake_tests;
 #[cfg(test)]
+mod moved_pin_tests;
+#[cfg(test)]
 mod phone_interop_tests;
 #[cfg(test)]
 mod pinned_home_tests;

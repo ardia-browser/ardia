@@ -110,6 +110,18 @@ class PageRequestTest {
     }
 
     @Test
+    fun unclassifiedDeepLinksAskWithoutQuotingAnAppName() {
+        val destination = "ardia-prompt-test://open/item"
+        server.page("/external", "<title>External</title><script>onload = () => setTimeout(() => location.href = '$destination', 100)</script>")
+        val page = harness.open("tab", "/external")
+        val request = awaitRequest(page) { it is PageRequest.Kind.OpenExternal }
+        assertEquals(PageRequest.Kind.OpenExternal(destination, ExternalApp.Other), request.kind)
+        assertEquals("Open in another app?", request.title(context))
+        request.dismiss()
+        assertEquals(server.url("/external"), page.state.value.url)
+    }
+
+    @Test
     fun httpSignInAsksAndRetriesKnowTheyFailed() {
         server.route("/secret") { request ->
             if (request.headers["authorization"] == "Basic YWRhOmxvdmVsYWNl") {

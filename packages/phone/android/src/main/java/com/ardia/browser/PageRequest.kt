@@ -2,6 +2,7 @@ package com.ardia.browser
 
 import android.content.Context
 import android.net.Uri
+import android.text.BidiFormatter
 import java.util.concurrent.atomic.AtomicLong
 
 enum class SitePermission {
@@ -19,7 +20,7 @@ class PageRequest internal constructor(val kind: Kind, val host: String, complet
 
         data class Prompt(val message: String, val defaultText: String) : Kind
 
-        data class OpenExternal(val url: String, val app: ExternalApp) : Kind
+        data class OpenExternal(val url: String, val app: ExternalApp, val resolvedAppName: String? = null) : Kind
 
         data class HttpAuthentication(val realm: String?, val isProxy: Boolean, val failedBefore: Boolean, val isSecure: Boolean) : Kind
 
@@ -58,7 +59,11 @@ class PageRequest internal constructor(val kind: Kind, val host: String, complet
     fun title(context: Context): String = when (val kind = kind) {
         is Kind.Alert, is Kind.Confirm, is Kind.Prompt ->
             if (host.isEmpty()) context.getString(R.string.request_this_page_says) else host
-        is Kind.OpenExternal -> context.getString(R.string.request_open_in_app, appName(context, kind.app))
+        is Kind.OpenExternal -> {
+            val label = kind.resolvedAppName ?: appName(context, kind.app)
+            if (label == null) context.getString(R.string.request_open_in_another_app)
+            else context.getString(R.string.request_open_in_app, BidiFormatter.getInstance().unicodeWrap(label))
+        }
         is Kind.HttpAuthentication ->
             if (kind.isProxy) context.getString(R.string.request_proxy_sign_in) else context.getString(R.string.request_sign_in_to, host)
         is Kind.Permission -> context.getString(
@@ -89,15 +94,13 @@ class PageRequest internal constructor(val kind: Kind, val host: String, complet
     companion object {
         private val nextId = AtomicLong()
 
-        fun appName(context: Context, app: ExternalApp): String = context.getString(
-            when (app) {
-                ExternalApp.Phone -> R.string.app_phone
-                ExternalApp.Email -> R.string.app_email
-                ExternalApp.Messages -> R.string.app_messages
-                ExternalApp.Maps -> R.string.app_maps
-                ExternalApp.Store -> R.string.app_store
-                ExternalApp.Other -> R.string.app_other
-            },
-        )
+        private fun appName(context: Context, app: ExternalApp): String? = when (app) {
+            ExternalApp.Phone -> R.string.app_phone
+            ExternalApp.Email -> R.string.app_email
+            ExternalApp.Messages -> R.string.app_messages
+            ExternalApp.Maps -> R.string.app_maps
+            ExternalApp.Store -> R.string.app_store
+            ExternalApp.Other -> null
+        }?.let { context.getString(it) }
     }
 }

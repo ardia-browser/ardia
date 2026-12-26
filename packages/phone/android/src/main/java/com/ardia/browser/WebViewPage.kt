@@ -1423,9 +1423,15 @@ internal class WebViewPage(
     }
 
     internal fun askToOpenExternal(url: String, route: LinkRoute.External) {
-        ask(PageRequest.Kind.OpenExternal(url, route.app), mutableState.value.host ?: "") { answer ->
+        val intent = ExternalLauncher.intentFor(url)
+        val resolvedAppName = if (route.app == ExternalApp.Other) {
+            intent?.let { ExternalLauncher.promptAppName(engine.appContext, it) }
+        } else {
+            null
+        }
+        ask(PageRequest.Kind.OpenExternal(url, route.app, resolvedAppName), mutableState.value.host ?: "") { answer ->
             if (answer != PageRequest.Answer.Accepted) return@ask
-            val launched = ExternalLauncher.intentFor(url)?.let(::launch) ?: false
+            val launched = intent?.let(::launch) ?: false
             if (launched) return@ask
             val fallback = route.fallbackUrl
             if (fallback != null) load(fallback) else mutableEvents.tryEmit(PageEvent.ExternalAppMissing(url))

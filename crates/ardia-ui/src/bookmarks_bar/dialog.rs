@@ -185,13 +185,9 @@ impl Dialog {
     }
 }
 
-fn input(placeholder: &'static str, text: &str, ctx: &BarCtx, cx: &mut App) -> Entity<TextInput> {
-    let p = ctx.p;
-    let style = InputStyle::palette(&p);
-    let text = text.to_owned();
+fn input(placeholder: &'static str, text: &str, cx: &mut App) -> Entity<TextInput> {
     cx.new(|cx| {
         let mut field = TextInput::new(placeholder, cx);
-        field.set_style(style, cx);
         if !text.is_empty() {
             field.set_text(text, true, cx);
         }
@@ -278,8 +274,8 @@ pub fn open_editor(
         .cloned()
         .or(parent)
         .or_else(|| tree.as_deref().map(BookmarkTree::bar));
-    let name = input("", &title, ctx, cx);
-    let url = input("https://", &address, ctx, cx);
+    let name = input("", &title, cx);
+    let url = input("https://", &address, cx);
     let subscriptions = vec![
         listen(ctx, &name, save, close, cx),
         listen(ctx, &url, save, close, cx),
@@ -313,8 +309,8 @@ pub fn open_added(
         .as_deref()
         .and_then(|t| t.get(bookmark.as_str()))
         .cloned();
-    let name = input("Name", node.as_ref().map_or("", |n| n.title()), ctx, cx);
-    let url = input("", "", ctx, cx);
+    let name = input("Name", node.as_ref().map_or("", |n| n.title()), cx);
+    let url = input("", "", cx);
     let folder = node.as_ref().and_then(BookmarkNode::parent).cloned();
     let subscriptions = vec![listen(ctx, &name, done, done, cx)];
     let dialog = Dialog::Added {
@@ -334,8 +330,8 @@ pub fn open_added(
 
 pub fn open_all_tabs(ctx: &BarCtx, tabs: Vec<(String, String)>, window: &mut Window, cx: &mut App) {
     let tree = ctx.tree();
-    let name = input("Tabs", "", ctx, cx);
-    let url = input("", "", ctx, cx);
+    let name = input("Tabs", "", cx);
+    let url = input("", "", cx);
     let folder = tree.as_deref().map(BookmarkTree::bar);
     let subscriptions = vec![listen(ctx, &name, done, done, cx)];
     let dialog = Dialog::AllTabs {
@@ -513,7 +509,7 @@ pub fn prompt_new_folder(
     then_select: Option<()>,
     cx: &mut App,
 ) {
-    let field = input("Folder name", "", ctx, cx);
+    let field = input("Folder name", "", cx);
     let subscription = listen(ctx, &field, submit_prompt, cancel_prompt, cx);
     ctx.ui.update(cx, |ui, cx| {
         ui.close_all(false);
@@ -605,6 +601,7 @@ pub fn render_prompt(
         focus_input(&field, window, cx);
     }
     let p = ctx.p;
+    field.update(cx, |field, cx| field.set_style(InputStyle::palette(&p), cx));
     let actions = [
         (
             "bookmark-prompt-cancel",
@@ -776,14 +773,17 @@ pub fn render(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
-    let refocus = ctx.ui.update(cx, |ui, _| {
+    let p = ctx.p;
+    let refocus = ctx.ui.update(cx, |ui, cx| {
         let fields = ui.dialog.as_mut()?.fields_mut();
+        for field in [&fields.name, &fields.url] {
+            field.update(cx, |field, cx| field.set_style(InputStyle::palette(&p), cx));
+        }
         std::mem::take(&mut fields.take_focus).then(|| fields.name.clone())
     });
     if let Some(name) = refocus {
         focus_input(&name, window, cx);
     }
-    let p = ctx.p;
     let ui = ctx.ui.read(cx);
     let dialog = ui.dialog.as_ref()?;
     let fields = dialog.fields();

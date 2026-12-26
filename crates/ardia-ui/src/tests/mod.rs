@@ -45,6 +45,7 @@ mod extension_corners;
 mod extension_popup_focus;
 mod extension_side_panel_focus;
 mod favicon_contrast;
+mod field_appearance;
 mod file_drop;
 mod folder_member_fade;
 mod full_screen_lost_screen;

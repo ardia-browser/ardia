@@ -20,6 +20,7 @@ mod navigation;
 pub mod panes;
 mod passed_on;
 mod platform_rows;
+mod profile_approvals;
 pub mod profiles;
 pub mod reveal_targets;
 pub mod rows;

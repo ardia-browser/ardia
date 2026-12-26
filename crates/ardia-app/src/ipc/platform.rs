@@ -12,7 +12,13 @@ pub(super) use windows::read_devtools_endpoint;
 pub(super) fn read_devtools_endpoint(
     app: &AppCoordinator,
     connection: u64,
+    profile: Option<(String, Option<f64>)>,
     done: impl FnOnce(Result<serde_json::Value, ControlError>) + Send + 'static,
 ) {
-    app.read_devtools_endpoint_for_connection(connection, crate::request_ticket::current(), done);
+    app.read_devtools_endpoint_for_connection(
+        connection,
+        crate::request_ticket::current(),
+        profile,
+        done,
+    );
 }

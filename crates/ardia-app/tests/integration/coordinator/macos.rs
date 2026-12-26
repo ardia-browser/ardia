@@ -242,7 +242,7 @@ fn macos_instance_forwarding_and_devtools_endpoint() {
 
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("ArdiaControl.json");
-    let token = "t".repeat(40);
+    let token = "f".repeat(40);
     std::fs::write(
         &file,
         json!({ "port": 9333, "generation": 2, "pid": std::process::id(), "token": token })
@@ -252,6 +252,9 @@ fn macos_instance_forwarding_and_devtools_endpoint() {
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
     let shown = file.to_string_lossy().into_owned();
     let h = Harness::with_engine(move |engine| {
+        engine.set_service_handler("ac_cli_devtools_endpoint", |_, _| {
+            Ok(json!({"port":9333,"generation":2,"token":"t".repeat(40)}))
+        });
         engine.set_service_handler("ac_cli_control", move |_, _| {
             Ok(json!({ "state": "on", "port": 9333, "generation": 2, "file": shown, "connections": 0 }))
         });

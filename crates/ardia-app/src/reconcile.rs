@@ -3205,15 +3205,7 @@ pub(crate) fn engine_default_in(
     })
 }
 
-pub fn chromium_profile_folder(engine_profile: &str) -> String {
-    if engine_profile.is_empty() {
-        "Default".to_owned()
-    } else if engine_profile == "Default" || engine_profile.starts_with("Profile ") {
-        engine_profile.to_owned()
-    } else {
-        format!("Profile {engine_profile}")
-    }
-}
+pub use ardia_state::profiles::chromium_profile_folder;
 
 #[cfg(test)]
 mod little_frame_tests {

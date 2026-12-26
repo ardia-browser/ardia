@@ -277,26 +277,8 @@ pub fn approval_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
             .description(crate::i18n::tr(&description).to_owned()),
     );
     std::iter::once(header)
-        .chain(approvals.approvals.into_iter().map(|approval| {
-            tagged(
-                format!("approval:{}", approval.key),
-                row(format!("approval:{}", approval.key), &p)
-                    .title_line(approval.name.clone())
-                    .description(data::approval_line(&approval, now))
-                    .child(
-                        IconButton::new(
-                            SharedString::from(format!("approval-remove:{}", approval.key)),
-                            Icon::Trash,
-                            &p,
-                        )
-                        .size(ardia_theme::tokens::icon_button::M)
-                        .tooltip("Remove", &p)
-                        .on_click(
-                            view.emit
-                                .click(sub(format_args!("approval:revoke:{}", approval.key))),
-                        ),
-                    ),
-            )
+        .chain(approvals.approvals.into_iter().flat_map(|approval| {
+            crate::settings::profile_approvals::program_rows(view, approval, now)
         }))
         .collect()
 }
@@ -1438,6 +1420,10 @@ pub fn run(
     if let Some(id) = rest.strip_prefix("blocker:removeList:") {
         view.host
             .content_blocker_command(ContentBlockerCommand::RemoveList(id.to_owned()));
+        return true;
+    }
+    if let Some(encoded) = rest.strip_prefix("approval:scope:") {
+        crate::settings::profile_approvals::run_scope(view, encoded, cx);
         return true;
     }
     if let Some(key) = rest.strip_prefix("approval:revoke:") {

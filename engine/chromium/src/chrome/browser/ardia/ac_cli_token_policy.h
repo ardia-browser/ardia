@@ -27,7 +27,10 @@ std::unique_ptr<ArdiaDevToolsTokenClient> CreateTokenClient(
     content::DevToolsAgentHost* host,
     std::string grant,
     base::RepeatingCallback<bool()> still_live,
-    base::RepeatingClosure close);
+    base::RepeatingClosure close,
+    std::string profile_path = {});
+
+bool ProfileAllows(content::DevToolsAgentHost* host, std::string_view path);
 
 bool IsTokenClient(content::DevToolsAgentHostClient* root_client);
 

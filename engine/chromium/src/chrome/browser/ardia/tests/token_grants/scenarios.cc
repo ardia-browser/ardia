@@ -162,6 +162,17 @@ void TheNextDeadlineIsTheEarliest() {
 }
 
 int main() {
+  {
+    ardia::TokenGrants grants;
+    auto issued = grants.IssueInstance("c1", 20, 10, Token(1), "Personal");
+    Expect(issued.has_value(), "profile token issued");
+    auto match = grants.MatchFor(Token(1), 11);
+    Expect(match && match->profile_path == "Personal", "token retains its data directory");
+    Expect(!grants.IssueInstance("c1", 30, 11, Token(2), "Other"), "no profile change on a live token");
+    Expect(!grants.IssueInstance("c1", 30, 11, Token(2)), "no upgrade to full access");
+    Expect(!grants.UpdateDeadline("c1", std::nullopt, 11), "global renewal cannot extend a scoped token");
+    Expect(!grants.MatchFor(Token(1), 20), "profile token expires exactly on time");
+  }
   AGrantedTokenIsAcceptedOnlyWhileItsApprovalLasts();
   RevokingAGrantRefusesItsTokenAtOnce();
   AskingAgainKeepsTheTokenAndMovesTheDeadline();

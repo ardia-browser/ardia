@@ -53,13 +53,17 @@ std::optional<TokenGrants::Issued> TokenGrants::IssueInstance(
     std::string_view grant,
     std::optional<double> until,
     double now,
-    std::string fresh_token) {
+    std::string fresh_token,
+    std::string profile_path) {
   if (!ValidGrantId(grant) || fresh_token.empty() || !std::isfinite(now) ||
       (until && (!std::isfinite(*until) || *until <= now))) {
     return std::nullopt;
   }
   auto found = grants_.find(grant);
   if (found != grants_.end() && LiveAt(found->second.until, now)) {
+    if (found->second.profile_path != profile_path) {
+      return std::nullopt;
+    }
     found->second.until = until;
     return Issued{found->second.token, found->second.generation, false};
   }
@@ -79,7 +83,7 @@ std::optional<TokenGrants::Issued> TokenGrants::IssueInstance(
   const uint64_t generation = next_generation_++;
   std::string token = fresh_token;
   grants_.emplace(std::string(grant),
-                  Grant{std::move(fresh_token), until, generation});
+                  Grant{std::move(fresh_token), until, generation, std::move(profile_path)});
   return Issued{std::move(token), generation, replaced_expired};
 }
 
@@ -91,7 +95,8 @@ bool TokenGrants::UpdateDeadline(std::string_view grant,
     return false;
   }
   auto found = grants_.find(grant);
-  if (found == grants_.end() || !LiveAt(found->second.until, now)) {
+  if (found == grants_.end() || !found->second.profile_path.empty() ||
+      !LiveAt(found->second.until, now)) {
     return false;
   }
   found->second.until = until;
@@ -122,7 +127,7 @@ std::optional<TokenGrants::Match> TokenGrants::MatchFor(std::string_view token,
                       crypto::SecureMemEqual(base::as_byte_span(held.token),
                                              base::as_byte_span(token));
     if (same && !match && LiveAt(held.until, now)) {
-      match = Match{id, held.generation};
+      match = Match{id, held.generation, held.profile_path};
     }
   }
   return match;

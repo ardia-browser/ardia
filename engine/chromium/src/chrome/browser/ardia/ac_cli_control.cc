@@ -111,10 +111,7 @@ class ControlServer {
     ++generation_;
     SetLiveGeneration(generation_);
     error_.clear();
-    std::vector<uint8_t> secret = base::RandBytesAsVector(32);
-    token_.clear();
-    base::Base64UrlEncode(secret, base::Base64UrlEncodePolicy::OMIT_PADDING,
-                          &token_);
+    token_ = FreshToken();
     auto factory = MakeLoopbackSocketFactory();
     factory_ = factory.get();
     state_ = State::kStarting;
@@ -228,7 +225,8 @@ class ControlServer {
                                        match->generation);
     }
     return CreateTokenClient(client, host, std::move(match->grant),
-                             std::move(still_live), std::move(close));
+                             std::move(still_live), std::move(close),
+                             std::move(match->profile_path));
   }
 
   static bool Accepts(const content::DevToolsSocketFactory* factory,
@@ -301,6 +299,10 @@ class ControlServer {
     std::string token = token_;
     std::string issued_grant;
     const base::Value* grant_value = args.Find("grant");
+    const std::string* path = args.FindString("profilePath");
+    if (args.Find("profilePath") && (!path || path->empty() || !grant_value)) {
+      return reply.Error("bad profilePath");
+    }
     const base::Value* until_value = args.Find("until");
     const base::Value* update_only_value = args.Find("updateOnly");
     if (!grant_value && (until_value || update_only_value)) {
@@ -309,8 +311,7 @@ class ControlServer {
     if (update_only_value && !update_only_value->is_bool()) {
       return reply.Error("bad updateOnly");
     }
-    const bool update_only =
-        update_only_value && update_only_value->GetBool();
+    const bool update_only = args.FindBool("updateOnly").value_or(false);
     if (grant_value) {
       const std::string* grant = grant_value->GetIfString();
       std::optional<double> until;
@@ -329,7 +330,7 @@ class ControlServer {
         return reply.SendSecret(base::DictValue().Set("updated", updated));
       }
       std::optional<TokenGrants::Issued> issued =
-          grants_.IssueInstance(*grant, until, Now(), FreshToken());
+          grants_.IssueInstance(*grant, until, Now(), FreshToken(), path ? *path : std::string());
       if (!issued) {
         return reply.Error("no grant");
       }
@@ -344,6 +345,9 @@ class ControlServer {
       return reply.Send(base::DictValue().Set("state", "off"));
     }
     base::DictValue answer;
+    if (path) {
+      answer.Set("profilePath", *path);
+    }
     answer.Set("state", "on");
     answer.Set("port", port_);
     answer.Set("generation", static_cast<int>(generation_));
@@ -361,9 +365,6 @@ class ControlServer {
     return base::DictValue().Set("revoked", revoked).Set("closed", closed);
   }
 
- private:
-
- public:
   void SetActiveTab(std::optional<int> tab_id) {
     active_.reset();
     if (!tab_id) {
@@ -377,14 +378,16 @@ class ControlServer {
   static bool ActiveTarget(const content::DevToolsSocketFactory* factory,
                            std::string_view token,
                            std::string* target_id) {
-    if (!Accepts(factory, token)) {
+    auto match = Get().MatchFor(factory, token);
+    if (!match) {
       return false;
     }
     target_id->clear();
     content::WebContents* contents = Get().active_.get();
     if (contents && !TokenContentsRefused(contents)) {
-      *target_id =
-          content::DevToolsAgentHost::GetOrCreateFor(contents)->GetId();
+      auto host = content::DevToolsAgentHost::GetOrCreateFor(contents);
+      if (match->profile_path.empty() || ProfileAllows(host.get(), match->profile_path))
+        *target_id = host->GetId();
     }
     return true;
   }
@@ -424,7 +427,7 @@ class ControlServer {
       base::DictValue file;
       file.Set("port", port);
       file.Set("browser", std::string(browser_path));
-      file.Set("token", token_);
+      file.Set("socketRequired", true);
       file.Set("pid", static_cast<int>(base::GetCurrentProcId()));
       file.Set("generation", static_cast<int>(generation_));
       FileRunner()->PostTaskAndReplyWithResult(
@@ -571,7 +574,7 @@ AC_ARGS_CALL(ac_cli_control) {
                             : std::nullopt);
   }
   std::optional<bool> on = args.FindBool("on");
-  if (on.value_or(false)) {
+  if (on.value_or(false) || args.FindBool("enableWithSocketApproval").value_or(false)) {
     return server.Enable(std::move(out));
   }
   if (on.has_value()) {

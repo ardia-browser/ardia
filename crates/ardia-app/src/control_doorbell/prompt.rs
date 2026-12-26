@@ -134,6 +134,7 @@ mod tests {
             identifier: "ardia".into(),
             remember,
             deadline: 0.0,
+            profile: None,
             asked_under: crate::counted::carried(),
         }
     }

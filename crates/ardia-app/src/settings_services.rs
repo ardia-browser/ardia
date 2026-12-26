@@ -601,6 +601,18 @@ impl AppCoordinator {
                     call.stale(),
                 );
             }
+            SettingsCall::ProfileAccess(key, data, rule) => {
+                let (key, data, rule) = (key.clone(), data.clone(), rule.clone());
+                let me = self.weak();
+                return self.run_off_thread(
+                    move || {
+                        me.upgrade()
+                            .ok_or("Ardia is closing.")?
+                            .change_profile_access(&key, data.as_deref(), &rule)
+                    },
+                    call.stale(),
+                );
+            }
             SettingsCall::RevokeApproval(key) => {
                 let Some(dir) = self.config.data_dir.clone() else {
                     return refused("no data folder");
@@ -850,6 +862,7 @@ impl AppCoordinator {
                 | SettingsCall::ResetAnonymousId
                 | SettingsCall::StopWatch
                 | SettingsCall::ViewMyData
+                | SettingsCall::ProfileAccess(..)
                 | SettingsCall::RevokeApproval(_)
                 | SettingsCall::RestoreHiddenElements { .. }
                 | SettingsCall::ReadUserFilters(_)

@@ -45,6 +45,7 @@ mod host_info;
 mod host_questions;
 #[path = "desktop_ops.rs"]
 mod ops;
+pub use ops::physical_profile_folder;
 mod page_chrome;
 #[path = "desktop_peek.rs"]
 mod peek;
@@ -3470,9 +3471,12 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
     }
 
     fn call_service(&self, name: &str, profile_dir: &str, args_json: &str) -> Reply<Value> {
-        let prepared = self
-            .on_owner()
-            .and_then(|_| Ok((ServiceName::new(name)?, ServiceArgs::json(args_json)?)));
+        let prepared = self.on_owner().and_then(|_| {
+            Ok((
+                ServiceName::new(name)?,
+                ServiceArgs::for_service(name, args_json)?,
+            ))
+        });
         match prepared {
             Ok((name, args)) => {
                 self.transport

@@ -176,6 +176,49 @@ bool TokenClient::FilterEvent(std::string& message) {
   if (!CheckLive()) {
     return false;
   }
+  if (!profile_path_.empty()) {
+    auto parsed = ParseObject(message);
+    if (!parsed) {
+      return false;
+    }
+    const auto* session = parsed->FindString("sessionId");
+    if (session && (!targets_.contains(*session) || TargetIdRefused(&targets_.at(*session)))) {
+      return false;
+    }
+    if (const auto* method = parsed->FindString("method")) {
+      if (method->starts_with("Target.")) {
+        if (*method == "Target.detachedFromTarget") {
+          const auto* params = parsed->FindDict("params");
+          const auto* child = params ? params->FindString("sessionId") : nullptr;
+          if (!child || !targets_.contains(*child)) {
+            return false;
+          }
+        } else if (*method != "Target.attachedToTarget" &&
+                   *method != "Target.targetCreated" &&
+                   *method != "Target.targetInfoChanged") {
+          return false;
+        }
+        if (!FilterTargetEvent(*method, message)) {
+          return false;
+        }
+        NoteTargetEvent(*method, message);
+        return true;
+      }
+      return !OnBrowserTarget(session ? *session : std::string()) &&
+             !method->starts_with("Browser.") && !method->starts_with("Tracing.");
+    }
+    const auto id = parsed->FindInt("id");
+    if (!id) {
+      return false;
+    }
+    auto pending = outstanding_.find({session ? *session : std::string(), *id});
+    if (pending == outstanding_.end()) {
+      return false;
+    }
+    std::string method = std::move(pending->second);
+    outstanding_.erase(pending);
+    return method.empty() || FilterResponse(*id, method, message);
+  }
   if (tracing_active() &&
       (AnyPrivateProfile() || PrivateProfileEpoch() != trace_start_epoch_)) {
     Close();
@@ -307,7 +350,7 @@ bool TokenClient::FilterTargetEvent(std::string_view method,
   }
   if (refused) {
     ++RefusedTotal();
-    if (!Withhold(session, target_id)) {
+    if (!profile_path_.empty() || !Withhold(session, target_id)) {
       return false;
     }
     if (method != "Target.targetInfoChanged" || was_withheld) {
@@ -474,9 +517,10 @@ bool TokenClient::FilterResponse(int id,
   }
   if (annotated) {
     std::optional<std::string> rewritten = base::WriteJson(*response);
-    if (rewritten) {
-      message = std::move(*rewritten);
+    if (!rewritten) {
+      return false;
     }
+    message = std::move(*rewritten);
   }
   return true;
 }

@@ -1,0 +1,6 @@
+{
+  "source": "crates/ardia-app/src/control_peer/windows.rs",
+  "stubs": {
+    "signed_for_distribution": "tracked:#8065"
+  }
+}

@@ -43,6 +43,16 @@ fn opened_tab(answer: &Value) -> Result<bool, String> {
     }
 }
 
+pub fn physical_profile_folder(backend: EngineBackend, logical: &str) -> String {
+    if backend == EngineBackend::Windows
+        && let Some(name) = logical.strip_prefix("Profile ")
+        && !name.is_empty()
+    {
+        return windows_profile_directory(name);
+    }
+    logical.to_owned()
+}
+
 fn normalize_profile_info_path(
     backend: EngineBackend,
     wire_name: &str,
@@ -1579,6 +1589,23 @@ mod tests {
             ),
             "Linux and Windows hosts read an absolute zoom from `zoom`"
         );
+    }
+
+    #[test]
+    fn physical_profile_folder_round_trips_windows_paths() {
+        for (logical, physical) in [
+            ("Default", "Default"),
+            ("Profile Work", "Ardia _57ork"),
+            ("Profile é_1", "Ardia _c3_a9_5f1"),
+        ] {
+            assert_eq!(
+                physical_profile_folder(EngineBackend::Windows, logical),
+                physical
+            );
+            for backend in [EngineBackend::Linux, EngineBackend::Mac] {
+                assert_eq!(physical_profile_folder(backend, logical), logical);
+            }
+        }
     }
 
     #[test]

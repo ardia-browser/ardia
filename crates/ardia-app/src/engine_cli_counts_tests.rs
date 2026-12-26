@@ -172,14 +172,28 @@ fn ask_for_the_endpoint(app: &Arc<AppCoordinator>) -> Value {
 
 #[cfg(unix)]
 #[test]
-fn each_devtools_endpoint_answer_counts_its_old_outcome_once() {
+fn endpoint_counts_the_secret_response_and_never_falls_back_to_a_file() {
     let _started = crate::telemetry::test_client::start_shared(true);
     let _scope = crate::control_scope::ControlScope::isolated();
     let dir = tempfile::tempdir().expect("dir");
     let file = dir.path().join("ArdiaControl.json");
     write_token_file(&file, 2);
     let shown = file.to_string_lossy().into_owned();
+    let available = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let enabled = available.clone();
     let app = coordinator(move |engine| {
+        engine.set_service_handler(
+            crate::control_methods::DEVTOOLS_ENDPOINT_CALL,
+            move |_, _| {
+                if enabled.load(std::sync::atomic::Ordering::Acquire) {
+                    Ok(json!({"port":9333,"generation":2,"token":"s".repeat(40)}))
+                } else {
+                    Err(ardia_engine::EngineError::MissingService(
+                        crate::control_methods::DEVTOOLS_ENDPOINT_CALL.into(),
+                    ))
+                }
+            },
+        );
         engine.set_service_handler(super::STATUS_CALL, move |_, args| {
             Ok(if args.get("on").and_then(Value::as_bool) == Some(false) {
                 json!({ "state": "off", "connections": 0, "generation": 2 })
@@ -214,12 +228,8 @@ fn each_devtools_endpoint_answer_counts_its_old_outcome_once() {
     assert_eq!(count(&on, "cli_socket_devtools_endpoint_given"), 1);
     assert_eq!(count(&on, "cli_socket_devtools_endpoint_control_off"), 0);
 
-    write_token_file(&file, 3);
-    let restarted = ask_for_the_endpoint(&app);
-    assert_eq!(restarted["error"]["message"], crate::control_methods::STALE);
-    assert_eq!(count(&taken(), "cli_socket_devtools_endpoint_stale"), 1);
-
-    std::fs::remove_file(&file).expect("gone");
+    assert_eq!(given["result"]["token"], "s".repeat(40));
+    available.store(false, std::sync::atomic::Ordering::Release);
     let unreadable = ask_for_the_endpoint(&app);
     assert_eq!(
         unreadable["error"]["message"],

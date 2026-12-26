@@ -35,6 +35,7 @@ class TokenGrants {
   struct Match {
     std::string grant;
     uint64_t generation = 0;
+    std::string profile_path = {};
   };
 
   std::optional<std::string> Issue(std::string_view grant,
@@ -44,7 +45,8 @@ class TokenGrants {
   std::optional<Issued> IssueInstance(std::string_view grant,
                                       std::optional<double> until,
                                       double now,
-                                      std::string fresh_token);
+                                      std::string fresh_token,
+                                      std::string profile_path = {});
   bool UpdateDeadline(std::string_view grant,
                       std::optional<double> until,
                       double now);
@@ -66,6 +68,7 @@ class TokenGrants {
     std::string token;
     std::optional<double> until;
     uint64_t generation = 0;
+    std::string profile_path = {};
   };
 
   uint64_t next_generation_ = 1;

@@ -94,29 +94,39 @@ the Command Line plugin's default store at
 at the plugin, and disabling or withdrawing the plugin clears `current` so the launcher never runs a disabled copy.
 `usage_counts.plugin_programs_left_to_ardia_launcher` counts links written to the browser launcher.
 
+### Launching a verified agent
+
+The companion CLI change adds `ardia agent-session --data-dir <absolute private directory>` on Unix.
+The pinned CLI does not yet ship this command. Check for `agent-session --help` before enabling
+**Separate agents**. The existing `--agent` display name cannot authenticate a worker.
+
+A trusted launcher starts one process per agent with private pipes and a user-owned data directory
+with mode 0700. It writes the agent's 32 binary Ed25519 seed bytes to stdin without a newline, then
+checks the first JSON line on stdout for the expected `publicKey` and registration flag `new`.
+Keep seeds out of arguments, environment variables and logs. Protect the pipes and browser directory
+from other workers.
+
+Send [scoped requests](control-socket.md#scoped-connections) on that pipe, one JSON line at a time.
+Keep the process alive for Allow Once and for the lifetime of a DevTools grant. Each concurrent
+DevTools profile needs its own process. Ordinary `ardia browse` uses a separate daemon and cannot
+inherit these grants. Stop on authentication failure or disconnect.
+
+### Browser connections
+
 While `cliControl` is on, `ardia` reaches Ardia two ways (`spec/automation.md`, `spec/control-socket.md`):
 - **The control socket** (`ArdiaControl.sock`, mode 0600) carries the owner's methods. It has no token: the server
-  checks that the peer runs as the same user (`getpeereid`) and who the program is: on macOS a hardened program
-  signed with Ardia's Team ID (the bundled `ardia` and anything else Ardia ships) gets in at once, and any other
-  program waits for you to allow it in the doorbell Ardia shows (`spec/automation.md` › Who the program is). On Linux the doorbell keys a program by its path and a SHA-256 of the file it runs (› Who the program is (Linux)). Test instances admit every process of the user.
-- **The engine's token connection** carries `ardia browse`. It listens on loopback with a token written to
-  `ArdiaControl.json`, which the user's own processes can read. It is a full DevTools client of the browser, the same
-  as a `--remote-debugging-port` client (the owner's decision, #2807): every CDP domain and method, every target
-  (`chrome://` and WebUI pages, extension pages, service workers, the browser target), every URL and browser context,
-  and local files, so `ardia browse upload` (`DOM.setFileInputFiles`), `download` and `wait --download`
-  (`Browser.setDownloadBehavior`), emulation on any tab, cookies, storage, request interception, screencasts and the
-  debugger all work. Events and replies pass through unchanged.
+  checks that the peer runs as the same user (`getpeereid`) and who the program is: on macOS even a separately signed bundled command
+  needs approval. The app recognizes its own executable. On Linux the doorbell keys a program by its path and a SHA-256 of the file it runs (› Who the program is (Linux)). Test instances admit every process of the user.
+- **The engine's token connection** carries `ardia browse`. Get the loopback endpoint and token with
+  `control.devtoolsEndpoint` on an approved socket. Keep the socket open. `ArdiaControl.json` contains metadata only.
+  File-only clients need an update. The CLI is maintained separately. A scoped client must send `access.request`
+  explicitly for Ask profiles and select a profile for the endpoint when more than one is available.
+  With Separate agents, perform [agent verification](control-socket.md#agent-verification) on each new socket.
+  Pool connections only within a single agent identity. A client without this handshake has no profile access in that mode.
+  See [Scoped connections](control-socket.md#scoped-connections) for the wire sequence and supported operations.
 
-  The control socket's `control.devtoolsEndpoint` hands out the port and token, only to programs the socket admitted
-  (the doorbell's rule, `spec/control-socket.md` › The DevTools token). The command doesn't use it yet. Next it will,
-  falling back to `ArdiaControl.json` only on an `unknown_method` reply to that request; after that the engine stops
-  writing the token into the file, so the file no longer lets a program skip the doorbell.
-
-  What still guards it is what keeps other users and web pages off the connection, not what a process running as
-  you may do: the token (32 random bytes per start, compared in constant time, kept in the 0600 `ArdiaControl.json` and handed by
-  the control socket's `control.devtoolsEndpoint` to programs it admitted, which keep it until the token connection
-  restarts),
-  loopback only, and nothing a browser sends: a request with an `Origin`, `Sec-Fetch-Site` or `Sec-Fetch-Dest` header, or
+  The engine compares random tokens in constant time and listens only on loopback.
+  A request with an `Origin`, `Sec-Fetch-Site` or `Sec-Fetch-Dest` header, or
   a `Host` other than `127.0.0.1:<port>` or `localhost:<port>`, is refused before the token is read. So no web page,
   extension page, service worker or DNS-rebound name in a browser that sends Fetch Metadata (Chromium, Firefox 90 and
   later, Safari 16.4 and later) can open the socket or ask `/ardia/active`, even holding the token; a top-level GET from

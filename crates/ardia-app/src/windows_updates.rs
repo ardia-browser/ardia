@@ -1598,6 +1598,18 @@ pub(crate) mod tests {
             );
             assert!(backend.ready(UpdateChannel::Nightly).is_some());
         }
+        let newer = String::from_utf8(manifest("0.2.51-nightly.5", 7700, b"arm"))
+            .unwrap()
+            .replace("x64", "arm64");
+        let mut wrong = release("0.2.51-nightly.5", 7700, b"arm");
+        wrong[0].1 = reply(200, &envelope(newer.as_bytes()));
+        *files.lock() = wrong;
+        assert_eq!(
+            run(UpdateChannel::Nightly),
+            Session::Failed(Failure::Refused(UpdateError::Kind)),
+            "a newer release without an installer for this processor is never up to date"
+        );
+        assert!(backend.ready(UpdateChannel::Nightly).is_some());
         files.lock().clear();
         assert_eq!(
             run(UpdateChannel::Nightly),

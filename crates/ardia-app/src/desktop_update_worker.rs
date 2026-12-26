@@ -116,6 +116,7 @@ pub(crate) struct WorkerState<R> {
     pub(crate) gate: Gate,
     pub(crate) check: Check,
     pub(crate) ready: Option<(UpdateChannel, R)>,
+    gone: Option<u64>,
 }
 
 impl<R> Default for WorkerState<R> {
@@ -124,6 +125,7 @@ impl<R> Default for WorkerState<R> {
             gate: Gate::default(),
             check: Check::default(),
             ready: None,
+            gone: None,
         }
     }
 }
@@ -206,6 +208,8 @@ impl<R> UpdateWorker<R> {
         let current = state.gate.session == session;
         if current {
             state.check.undelivered = false;
+        } else {
+            state.gone = Some(session);
         }
         current
     }
@@ -216,6 +220,8 @@ impl<R> UpdateWorker<R> {
         if state.gate.session == session {
             state.check.undelivered = false;
             state.check.lost = true;
+        } else {
+            state.gone = Some(session);
         }
     }
 
@@ -249,14 +255,16 @@ impl<R> UpdateWorker<R> {
         let (session, before) = {
             let mut state = self.0.lock();
             let session = state.gate.admit_check()?;
+            state.gone = None;
             (session, std::mem::take(&mut state.check))
         };
         if let Err(problem) = spawn(Box::new(move || run(session))) {
             log::warn!("[updater] {failure}: {problem}");
             let mut state = self.0.lock();
             state.gate.unspawned_check(session);
-            state.check.undelivered = before.undelivered;
-            state.check.lost = before.lost;
+            let gone = state.gone == Some(state.gate.session);
+            state.check.undelivered = before.undelivered && !gone;
+            state.check.lost = before.lost || gone;
             return None;
         }
         Some(session)
@@ -460,6 +468,42 @@ mod tests {
         worker.loses(session.unwrap());
         cannot_start();
         assert!(worker.lost());
+    }
+
+    #[test]
+    fn an_answer_that_goes_while_the_next_check_fails_to_start_is_not_waited_for() {
+        type Goes = fn(&UpdateWorker<bool>, u64);
+        let goes: [(Goes, bool); 3] = [
+            (|worker, session| worker.loses(session), true),
+            (|worker, session| assert!(!worker.delivers(session)), true),
+            (
+                |worker, session| worker.loses(session.wrapping_sub(1)),
+                false,
+            ),
+        ];
+        for (goes, gone) in goes {
+            let worker: UpdateWorker<bool> = UpdateWorker::default();
+            let check = worker.settled(true, |fetch| fetch, |_, _| {}, |_, _| {});
+            let session = worker
+                .start_session_with("check", check, run_here)
+                .expect("a check");
+            let failed = worker.start_session_with(
+                "no thread",
+                |_| unreachable!("the thread never starts"),
+                |_| {
+                    goes(&worker, session);
+                    Err(std::io::Error::other("thread limit"))
+                },
+            );
+            assert_eq!(failed, None);
+            assert_eq!(worker.undelivered(), !gone);
+            assert_eq!(worker.lost(), gone);
+            assert_eq!(
+                worker.join(None),
+                (!gone).then_some(session),
+                "a click never waits for an answer that is gone"
+            );
+        }
     }
 
     #[test]

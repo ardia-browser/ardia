@@ -379,6 +379,8 @@ pub struct Bridge {
     pub(crate) focused_link_frames: crate::maps::SharedMap<TabId, String>,
     pub(crate) extension_windows: crate::extension_windows::ExtensionWindows,
     pub closing_tabs: HashSet<EngineTabId>,
+    pub(crate) pages_on_screen: HashMap<WindowId, Vec<TabId>>,
+    pub(crate) leaving_pages: Vec<(TabId, crate::leaving_pages::LeavingPage)>,
     pub reparenting_tabs: HashSet<EngineTabId>,
     pub leave_states: HashMap<EngineTabId, LeaveState>,
     pub open_questions: HashMap<EngineTabId, super::leaving::OpenQuestion>,

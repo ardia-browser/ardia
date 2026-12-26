@@ -797,17 +797,13 @@ impl AppCoordinator {
                 false
             }
         };
-        let closed = if confirmed {
-            engine.close_now(engine_tab)
-        } else {
-            engine.close(engine_tab)
+        let page = crate::leaving_pages::LeavingPage::Chromium {
+            page: engine_tab,
+            confirmed,
         };
-        if let Err(problem) = closed
-            && !problem.is_gone()
-        {
-            log::warn!("{tab}'s old page didn't close: {problem}");
+        if !self.kept_until_off_screen(tab, page) {
+            self.close_left_page(tab, engine_tab, confirmed, engine);
         }
-        self.schedule_memory_trim();
     }
 
     fn refresh_profile_bindings(&self, state: &BrowserState) {

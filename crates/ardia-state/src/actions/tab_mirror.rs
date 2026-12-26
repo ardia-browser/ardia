@@ -35,10 +35,11 @@ impl ListMember {
     }
 
     fn holds(&self, t: &Tab) -> bool {
-        listable(t)
-            && !t.live.peek
-            && !self.pinned_members.contains(&t.id)
-            && !self.in_split.contains(&t.id)
+        self.is_regular_tab(t) && !self.in_split.contains(&t.id)
+    }
+
+    fn is_regular_tab(&self, t: &Tab) -> bool {
+        listable(t) && !t.live.peek && !self.pinned_members.contains(&t.id)
     }
 }
 
@@ -353,7 +354,7 @@ impl Tx<'_> {
                         && !in_list.contains(&u.id)
                         && u.profile_id == t.profile_id
                         && u.pin_key() == key
-                        && !u.page.has_page())
+                        && own_pages::can_take_page_of(u, t))
                     .then(|| u.id.clone())
                 })
             };

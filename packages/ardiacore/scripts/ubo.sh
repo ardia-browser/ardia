@@ -8,7 +8,7 @@ UBO_VERSION="1.77.4-5"
 UBO_ASSET_ID="850907705"
 UBO_SHA256="68c7014112b227071e2c754e3fe840d6f6c224b487584227abd6e2a4aba749da"
 UBO_KEY="MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyqQYDhKkM6NlQjOgb11DpHQHsqvK4IMPDIDhvmR47JDGOrf/UyI6+wmx9MfMuqzUBFigip+57UUr+mWoWtI4eNga1zKb8wEphTDmm0Oo0NHInSlN5t8FmUEPjJ0WVf+CiwA3ucf32OAe+1akOLtMAgHqe4jax7k/b69miKDz3gvi7lEPmP+H4XDoQ3dOSgEHyjyP4Nf7QgPPrvK2zkB+8q17T0w2bTApETDDkr45K563pxBqb7i9JmYPP+sXQEB8qDevA5BlPAYBAINFZPOO+SOPpMUguOSA/eb1mjNcfLMGwJs1Zn5ejxqT3RgceqjrN86AgpQvCVeqFtcal/LZFwIDAQAB"
-UBO_PATCH="53"
+UBO_PATCH="54"
 ubo="$vendor/ubo"
 stamp="$UBO_VERSION-$UBO_PATCH"
 py="$(command -v python3 || command -v python)"
@@ -272,7 +272,6 @@ patch("js/vapi-background.js",
 patch("js/start.js",
       "    redirectEngine.invalidateResourcesSelfie(io);\n};\n",
       "    redirectEngine.invalidateResourcesSelfie(io);\n"
-      "    µb.ardiaRecompileUserFilters = true;\n"
       "    if ( lastVersionInt < vAPI.app.intFromVersion('1.77.4b45') ) { µb.compiledFormatChanged = true; }\n"
       "    µb.selfieManager.destroy();\n"
       "};\n")
@@ -1272,19 +1271,15 @@ patch("js/storage.js",
       "    let t0 = 0;\n",
       "    let chosenListKeys = [];\n"
       "    let missingListKeys = [];\n"
+      "    let userFilters;\n"
       "    let loadingPromise;\n"
       "    let t0 = 0;\n")
 patch("js/storage.js",
       "        µb.selfieManager.destroy();\n"
       "        µb.compiledFormatChanged = false;\n",
-      "        µb.ardiaBuiltFrom = { chosen: chosenListKeys, missing: missingListKeys };\n"
+      "        µb.ardiaBuiltFrom = { chosen: chosenListKeys, missing: missingListKeys, userFilters };\n"
       "        µb.selfieManager.destroy();\n"
-      "        µb.compiledFormatChanged = false;\n"
-      "        µb.ardiaRecompileUserFilters = false;\n")
-patch("js/storage.js",
-      "        this.compiledFormatChanged === false &&\n",
-      "        this.compiledFormatChanged === false &&\n"
-      "        (assetKey !== this.userFiltersPath || this.ardiaRecompileUserFilters !== true) &&\n")
+      "        µb.compiledFormatChanged = false;\n")
 patch("js/storage.js",
       "        µb.availableFilterLists = lists;\n"
       "\n"
@@ -1292,6 +1287,7 @@ patch("js/storage.js",
       "        µb.availableFilterLists = lists;\n"
       "        chosenListKeys = µb.selectedFilterLists.slice();\n"
       "        missingListKeys = [];\n"
+      "        userFilters = undefined;\n"
       "\n"
       "        if ( vAPI.Net.canSuspend()")
 patch("js/storage.js",
@@ -1300,6 +1296,7 @@ patch("js/storage.js",
       "                })\n",
       "                µb.getCompiledFilterList(assetKey).then(details => {\n"
       "                    applyCompiledFilters(details.assetKey, details.content);\n"
+      "                    if ( assetKey === µb.userFiltersPath ) { userFilters = details.rawText; }\n"
       "                    if ( details.error !== undefined ) { throw details.error; }\n"
       "                }).catch(reason => {\n"
       "                    missingListKeys.push(assetKey);\n"
@@ -1337,6 +1334,10 @@ patch("js/storage.js",
       "        const { builtFrom } = selfie;\n"
       "        if ( Array.isArray(builtFrom?.chosen) === false ) { return; }\n"
       "        if ( builtFrom.chosen.toSorted().join('\\n') !== µb.selectedFilterLists.toSorted().join('\\n') ) { return; }\n"
+      "        if ( builtFrom.chosen.includes(µb.userFiltersPath) ) {\n"
+      "            const { content } = await io.get(µb.userFiltersPath);\n"
+      "            if ( builtFrom.userFilters !== content ) { return; }\n"
+      "        }\n"
       "        µb.availableFilterLists = selfie.availableFilterLists;\n"
       "        return builtFrom;\n")
 patch("js/storage.js",
@@ -1358,6 +1359,32 @@ patch("js/storage.js",
       "            ubolog(reason);\n"
       "        }\n"
       "        ubolog('Filtering engine selfie not available');\n")
+patch("js/storage.js",
+      "    if (\n"
+      "        this.compiledFormatChanged === false &&\n",
+      "    if (\n"
+      "        assetKey !== this.userFiltersPath &&\n"
+      "        this.compiledFormatChanged === false &&\n")
+patch("js/storage.js",
+      "        rawDetails.assetKey = assetKey;\n",
+      "        rawDetails.assetKey = assetKey;\n"
+      "        rawDetails.rawText = '';\n")
+patch("js/storage.js",
+      "    io.toCache(compiledPath, compiledContent);\n"
+      "\n"
+      "    return { assetKey, content: compiledContent };\n",
+      "    if ( assetKey !== this.userFiltersPath ) { io.toCache(compiledPath, compiledContent); }\n"
+      "\n"
+      "    return { assetKey, content: compiledContent, rawText: rawDetails.content };\n")
+patch("js/storage.js",
+      "    await this.saveUserFilters(details.content.trim() + '\\n' + filters);\n",
+      "    const saved = await this.saveUserFilters(details.content.trim() + '\\n' + filters);\n")
+patch("js/storage.js",
+      "    this.applyCompiledFilters(compiledFilters, true);\n",
+      "    this.applyCompiledFilters(compiledFilters, true);\n"
+      "    if ( this.ardiaBuiltFrom?.userFilters === details.content ) {\n"
+      "        this.ardiaBuiltFrom = { ...this.ardiaBuiltFrom, userFilters: saved.content };\n"
+      "    }\n")
 PY
   [ -d "$ubo/ext" ] && mv "$ubo/ext" "$ubo/ext.old"
   mv "$ubo/ext.new" "$ubo/ext"

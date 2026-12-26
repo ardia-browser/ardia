@@ -216,7 +216,7 @@ impl<'a> Chrome<'a> {
         self.classic_dark(resolved)
     }
 
-    fn classic_dark(&self, resolved: Favicon) -> Favicon {
+    pub fn classic_dark(&self, resolved: Favicon) -> Favicon {
         if !self.look.glass
             && self.p.dark
             && let Favicon::Template {

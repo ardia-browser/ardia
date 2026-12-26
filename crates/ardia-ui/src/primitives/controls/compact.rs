@@ -11,7 +11,9 @@ pub struct CommandOptionLook {
     pub fill: gpui::Hsla,
     pub hover: gpui::Hsla,
     pub inset: f32,
+    pub trailing: Option<f32>,
     pub gap: f32,
+    pub radius: f32,
 }
 
 impl CommandOptionLook {
@@ -20,7 +22,9 @@ impl CommandOptionLook {
             fill: p.command_selected,
             hover: p.command_hover,
             inset: space::L,
+            trailing: None,
             gap: space::ML,
+            radius: radius::control(),
         }
     }
 }
@@ -196,8 +200,9 @@ impl crate::primitives::list::ListRow {
     ) -> Stateful<Div> {
         let hover = if selected { look.fill } else { look.hover };
         Self::option_surface(id, label, selected, look.fill, hover)
-            .rounded(px(radius::control()))
-            .px(px(look.inset))
+            .rounded(px(look.radius))
+            .pl(px(look.inset))
+            .pr(px(look.trailing.unwrap_or(look.inset)))
             .gap(px(look.gap))
             .cursor_pointer()
     }
@@ -540,15 +545,42 @@ mod tests {
         let p = palette();
         let stock = CommandOptionLook::of(&p);
         assert_eq!(
-            (stock.fill, stock.hover, stock.inset, stock.gap),
-            (p.command_selected, p.command_hover, space::L, space::ML)
+            (
+                stock.fill,
+                stock.hover,
+                stock.inset,
+                stock.trailing,
+                stock.gap
+            ),
+            (
+                p.command_selected,
+                p.command_hover,
+                space::L,
+                None,
+                space::ML
+            )
         );
+        assert_eq!(stock.radius, radius::control());
         let look = CommandOptionLook {
             fill: p.accent,
             inset: 13.0,
             gap: 11.0,
             ..stock
         };
+        let mut trailing = ListRow::command_option_with(
+            "row",
+            "Row",
+            false,
+            CommandOptionLook {
+                trailing: Some(15.0),
+                radius: 6.0,
+                ..look
+            },
+        );
+        let style = trailing.style();
+        assert_eq!(style.padding.left, Some(px(13.0).into()));
+        assert_eq!(style.padding.right, Some(px(15.0).into()));
+        assert_eq!(style.corner_radii.top_left, Some(px(6.0).into()));
         let mut selected = ListRow::command_option_with("row", "Row", true, look);
         let style = selected.style();
         assert_eq!(style.background, Some(p.accent.into()));

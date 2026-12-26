@@ -7,6 +7,7 @@ use serde_json::{Map, Value};
 use std::f64::consts::PI;
 use std::sync::Arc;
 
+mod command_bar;
 mod selection;
 
 pub const MAX_THEME_STOPS: usize = 3;

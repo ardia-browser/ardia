@@ -531,7 +531,10 @@ impl LittleSearchView {
                 .debug_selector(move || format!("little-search-title-{index}")),
         )
         .child(div().flex_1())
-        .children(crate::omnibox::labels::row_hint(s).map(|hint| suggestion::hint(&p, hint, false)))
+        .children(
+            crate::omnibox::labels::row_hint(s)
+                .map(|hint| suggestion::hint(p.text_tertiary, hint, false)),
+        )
         .into_any_element()
     }
 }

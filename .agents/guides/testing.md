@@ -116,8 +116,11 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
 - The heavy workflows (`mobile-core.yml`, `linux.yml`, `rust.yml`, `gpui.yml`, `engine-series.yml`) run their vouch
   `gate` job only for pull requests from forks. Pushes, manual runs and branches of this repository skip it and start
   the build at once. A newer push or pull request run cancels the one before it (`engine-series.yml` cancels only
-  superseded pull request runs: each push runs on its own); manual and release runs each have their own
-  group and are never cancelled.
+  superseded pull request runs: each push runs on its own). A new manual run of a topic branch cancels the previous
+  one in `linux.yml`, `kani.yml`, `linux-engine-fixtures.yml` and `perf-gate.yml`; other manual runs, and all on `main`,
+  tags or with a version, each have their own group and are never cancelled.
+- `linux-engine-fixtures.yml` lists the `scripts/lib` files its fixtures reach and leaves out `scripts/linux` tests and a few
+  scripts none reaches. `workflow-paths.test.mjs` follows the names from the fixtures and fails when a reached file is missing.
 - A push to main scopes `linux.yml`, `windows.yml` and `mobile-core.yml` from everything that changed since main's last
   green run of the same workflow, so a red or cancelled run's changes are covered by the next one. Without a green run to compare with,
   they build everything.
@@ -394,6 +397,10 @@ doesn't return step summaries), when the pull request isn't based on main or its
 since, or when the earlier run started over 24 hours ago. The skipped job isn't tested against main as it is now, which the Land
 gate never asked for; the push to main tests that. If the lookup fails, everything runs. "Re-run all jobs" always runs
 everything. A job that reads a new `needs.plan.outputs` value needs it in `JOBS` in that script (`gpui-reuse.test.mjs` checks).
+
+`kani.yml` and `linux-engine-fixtures.yml` follow the same rules through `scripts/ci/matrix-reuse.mjs`, which takes passed jobs
+out of the matrix. Kani drops each job on its own. Fixture shards are dropped together or not at all, since which test runs in
+which shard depends on the number of shards. Fixtures that waited for `land` haven't run yet, so `land` runs them all.
 
 A push to main that touches `gpui.yml`'s paths tests everything that changed since main's last green `gpui.yml` run. A
 newer push can replace a run that is still waiting; the next one covers its changes too. Without a green run to compare

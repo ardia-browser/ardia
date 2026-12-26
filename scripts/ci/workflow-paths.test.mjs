@@ -200,6 +200,33 @@ test("Linux engine fixtures start on every repository file its fixture suites re
   assert.match(workflow("linux-engine-fixtures.yml"), /^  push:\n    branches: \[main\]\n    paths: \*linux$/m);
 });
 
+test("Linux engine fixtures start on every shared script a fixture reaches by name, and not on tests or scripts none reaches", () => {
+  const text = workflow("linux-engine-fixtures.yml");
+  const triggers = triggerPaths(text, "pull_request");
+  const files = tracked();
+  const runnable = (path) => /\.(?:sh|py|mjs|cjs|js|ts)$/.test(path) || !posix.basename(path).includes(".");
+  const shared = files.filter((path) => /^scripts\/(?:lib|linux)\//.test(path));
+  const read = (path) => [path, readFileSync(join(REPO, path), "latin1")];
+  let readers = files.filter((path) => !shared.includes(path) && existsSync(join(REPO, path)) && (/^\.github\/actions\/.*\.yml$/.test(path) || runnable(path)) && matched(triggers, path)).map(read);
+  assert.ok(readers.length > 100, "the fixtures and what they run are still found");
+  const names = (source, path) => {
+    const name = posix.basename(path);
+    return source.includes(name) || (name.endsWith(".py") && new RegExp(`(?:from|import)\\s+${name.slice(0, -3)}\\b`).test(source));
+  };
+  const reached = new Set();
+  while (readers.length) {
+    const found = shared.filter((path) => !reached.has(path) && readers.some(([reader, source]) => reader !== path && names(source, path)));
+    found.forEach((path) => reached.add(path));
+    readers = found.filter(runnable).map(read);
+  }
+  for (const path of ["scripts/lib/scratch_git.py", "scripts/lib/packages.cjs", "scripts/linux/apt-install.sh", "scripts/linux/symbolize.py"]) assert.ok(reached.has(path), path);
+  assert.deepEqual([...reached].filter((path) => !matched(triggers, path)), [], "add these to the paths of linux-engine-fixtures.yml: a fixture can read them");
+  for (const path of ["scripts/lib/entry-guards.test.mjs", "scripts/linux/rustc-threads.sh", "scripts/linux/test_package.py", "scripts/linux/smoke-gpui.test.mjs"]) {
+    assert.ok(!matched(triggers, path), `${path} is read by no fixture`);
+  }
+  assert.ok(matched(triggers, "scripts/linux/new-helper.sh"), "a new Linux script starts the fixtures until it is ruled out");
+});
+
 test("Linux engine fixtures start on every crate source a fixture module reads, named literally so a crate-only change can be scoped", () => {
   const suites = ["engine/ardiacore-linux/tests", "engine/patches/build/tests", "engine/chromium/src/chrome/browser/ardia/tests", "engine/ardiacore-desktop/tests"];
   const triggers = triggerPaths(workflow("linux-engine-fixtures.yml"), "pull_request");
@@ -4306,6 +4333,28 @@ test("linux.yml and windows.yml skip the package build of a regular pull request
       assert.match(steps, /^        if: env\.PACKAGE_BUILD == 'true' && /m, `${name}: sticky disk mount waits for PACKAGE_BUILD`);
     }
   }
+});
+
+test("a new manual run of a topic branch cancels the previous one, and main, tags, pushes and schedules keep their own rules", () => {
+  const queue = (file, event_name, ref, run_id = 1) => {
+    const { concurrency } = YAML.parse(workflow(file));
+    const github = { event_name, ref, run_id, event: {} };
+    return [concurrency.group, concurrency["cancel-in-progress"]].map((text) =>
+      String(text).replace(/\$\{\{(.*?)\}\}/g, (_, expression) => new Function("github", "startsWith", `return ${expression}`)(github, (value, prefix) => value.startsWith(prefix))));
+  };
+  for (const file of ["kani.yml", "linux-engine-fixtures.yml", "perf-gate.yml"]) {
+    const topic = queue(file, "workflow_dispatch", "refs/heads/topic", 1);
+    assert.deepEqual(topic, queue(file, "workflow_dispatch", "refs/heads/topic", 2), file);
+    assert.equal(topic[1], "true", file);
+    assert.notEqual(topic[0], queue(file, "workflow_dispatch", "refs/heads/other")[0], file);
+    for (const ref of ["refs/heads/main", "refs/tags/v1.2.3"]) {
+      const groups = [1, 2].map((id) => queue(file, "workflow_dispatch", ref, id)[0]);
+      assert.notEqual(groups[0], groups[1], `${file} ${ref} never shares a group`);
+      assert.ok(!groups.includes(`${topic[0].replace("refs/heads/topic", "")}${ref}`), `${file} ${ref} can't cancel a push to it`);
+    }
+  }
+  assert.notEqual(queue("kani.yml", "schedule", "refs/heads/main", 1)[0], queue("kani.yml", "schedule", "refs/heads/main", 2)[0]);
+  assert.deepEqual(queue("linux-engine-fixtures.yml", "push", "refs/heads/main"), ["linux-refs/heads/main", "true"]);
 });
 
 test("linux.yml and windows.yml never cancel in-progress main pushes and Linux separates zigbuild sticky targets", (t) => {

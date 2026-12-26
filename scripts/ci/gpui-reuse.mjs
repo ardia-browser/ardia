@@ -31,7 +31,7 @@ export const JOBS = {
   },
 };
 
-export const QUERY = `query($owner: String!, $name: String!, $number: Int!, $sha: GitObjectID!) {
+export const queryFor = (scopeJob) => `query($owner: String!, $name: String!, $number: Int!, $sha: GitObjectID!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       headRefOid baseRefName
@@ -45,13 +45,14 @@ export const QUERY = `query($owner: String!, $name: String!, $number: Int!, $sha
         createdAt
         workflowRun { databaseId event workflow { name } }
         checkRuns(first: 40, filterBy: { checkType: LATEST }) { totalCount nodes { name conclusion } }
-        ready: checkRuns(first: 1, filterBy: { checkType: LATEST, checkName: "${SCOPE_JOB}" }) { ...Record }
-        draft: checkRuns(first: 1, filterBy: { checkType: LATEST, checkName: "${SCOPE_JOB} (draft)" }) { ...Record }
+        ready: checkRuns(first: 1, filterBy: { checkType: LATEST, checkName: "${scopeJob}" }) { ...Record }
+        draft: checkRuns(first: 1, filterBy: { checkType: LATEST, checkName: "${scopeJob} (draft)" }) { ...Record }
       } }
     } }
   }
 }
 fragment Record on CheckRunConnection { nodes { annotations(first: 10) { nodes { title message } } } }`;
+export const QUERY = queryFor(SCOPE_JOB);
 
 export function fingerprints(scope) {
   return Object.fromEntries(Object.entries(JOBS).flatMap(([job, { reads }]) => {
@@ -63,28 +64,28 @@ export function fingerprints(scope) {
 
 export const record = (scope) => `::notice title=${RECORD}::${Object.entries(fingerprints(scope)).map((entry) => entry.join("=")).join(" ")}`;
 
-function recorded(suite) {
-  const notes = [...suite.ready.nodes, ...suite.draft.nodes].flatMap((check) => check.annotations.nodes).filter((note) => note.title === RECORD);
+function recorded(suite, title) {
+  const notes = [...suite.ready.nodes, ...suite.draft.nodes].flatMap((check) => check.annotations.nodes).filter((note) => note.title === title);
   return notes.length === 1 ? Object.fromEntries(notes[0].message.trim().split(" ").map((entry) => entry.split("="))) : {};
 }
 
 const whole = (connection) => connection.totalCount <= connection.nodes.length && connection.nodes.every(Boolean);
 
-export function earlierRuns({ repository, sha, number, defaultBranch, runId, now }) {
+export function earlierRuns({ repository, sha, number, defaultBranch, runId, now, workflow = WORKFLOW, title = RECORD }) {
   const pull = repository.pullRequest;
   const { associatedPullRequests: pulls, checkSuites: suites } = repository.object;
   if (pull.headRefOid !== sha || pull.baseRefName !== defaultBranch || !whole(pulls) || !whole(suites)) return [];
   if (pulls.nodes.some((other) => other.headRefOid === sha && other.number !== number)) return [];
   const since = Math.max(now - MAX_AGE_MS, ...pull.timelineItems.nodes.map((item) => Date.parse(item.createdAt)));
   const runs = suites.nodes
-    .filter(({ workflowRun: run }) => run?.workflow.name === WORKFLOW && run.event === "pull_request" && run.databaseId !== runId)
+    .filter(({ workflowRun: run }) => run?.workflow.name === workflow && run.event === "pull_request" && run.databaseId !== runId)
     .filter((suite) => Date.parse(suite.createdAt) > since)
-    .map((suite) => ({ id: suite.workflowRun.databaseId, complete: whole(suite.checkRuns), checks: suite.checkRuns.nodes, scopes: recorded(suite) }))
+    .map((suite) => ({ id: suite.workflowRun.databaseId, complete: whole(suite.checkRuns), checks: suite.checkRuns.nodes, scopes: recorded(suite, title) }))
     .sort((a, b) => b.id - a.id);
   return runs.every((run) => run.complete) ? runs : [];
 }
 
-function passed(run, names) {
+export function passed(run, names) {
   return names.every((name) => {
     const checks = run.checks.filter((check) => check.name === name);
     return checks.length > 0 && checks.every((check) => check.conclusion === "SUCCESS");
@@ -108,16 +109,19 @@ export function reuse({ runs, scope }) {
   return outputs;
 }
 
+export function lookUp(env, { workflow = WORKFLOW, scopeJob = SCOPE_JOB, title = RECORD } = {}) {
+  const [owner, name] = env.GITHUB_REPOSITORY.split("/");
+  const fields = Object.entries({ owner, name, sha: env.HEAD_SHA, query: queryFor(scopeJob) }).flatMap(([key, value]) => ["-f", `${key}=${value}`]);
+  const { data } = JSON.parse(execFileSync("gh", ["api", "graphql", "-F", `number=${env.PR}`, ...fields], { encoding: "utf8", timeout: 30_000 }));
+  return earlierRuns({
+    workflow, title, repository: data.repository, sha: env.HEAD_SHA, number: Number(env.PR), defaultBranch: env.DEFAULT_BRANCH, runId: Number(env.GITHUB_RUN_ID), now: Date.now(),
+  });
+}
+
 function main(env, mode) {
   const scope = JSON.parse(env.SCOPE);
   if (mode === "--record") return console.log(record(scope));
-  const [owner, name] = env.GITHUB_REPOSITORY.split("/");
-  const fields = Object.entries({ owner, name, sha: env.HEAD_SHA, query: QUERY }).flatMap(([key, value]) => ["-f", `${key}=${value}`]);
-  const { data } = JSON.parse(execFileSync("gh", ["api", "graphql", "-F", `number=${env.PR}`, ...fields], { encoding: "utf8", timeout: 30_000 }));
-  const runs = earlierRuns({
-    repository: data.repository, sha: env.HEAD_SHA, number: Number(env.PR), defaultBranch: env.DEFAULT_BRANCH, runId: Number(env.GITHUB_RUN_ID), now: Date.now(),
-  });
-  const outputs = reuse({ runs, scope });
+  const outputs = reuse({ runs: lookUp(env), scope });
   const lines = Object.entries(outputs).map(([key, value]) => `${key}=${value}`);
   console.log(lines.length ? `Already passed on ${env.HEAD_SHA}: ${lines.join(" ")}` : `Nothing to reuse on ${env.HEAD_SHA}`);
   if (lines.length) appendFileSync(env.GITHUB_OUTPUT, `${lines.join("\n")}\n`);

@@ -935,11 +935,29 @@ pub(super) fn held_frame_step(
     }
 }
 
-#[derive(Default)]
-struct FrameHold {
+#[derive(Clone, Default)]
+pub(super) struct FrameHold {
     wanted: Cell<bool>,
     drawing_ahead: Cell<bool>,
     wakes_at: Cell<Option<Instant>>,
+}
+
+impl FrameHold {
+    pub(super) fn timer_for(&self, until: Instant, now: Instant) -> Option<Duration> {
+        if self
+            .wakes_at
+            .get()
+            .is_some_and(|wakes_at| wakes_at <= until)
+        {
+            return None;
+        }
+        self.wakes_at.set(Some(until));
+        Some(until.duration_since(now))
+    }
+
+    pub(super) fn timer_fired(&self) {
+        self.wakes_at.set(None);
+    }
 }
 
 const FRAME_CALLBACK_TIMEOUT: Duration = Duration::from_millis(250);
@@ -1706,16 +1724,11 @@ impl WaylandWindowStatePtr {
                 renderer.keep_prepared(frame);
                 state.held_frame = Some(held);
                 if let Some(until) = until
-                    && self
-                        .frame_hold
-                        .wakes_at
-                        .get()
-                        .is_none_or(|wakes_at| until < wakes_at)
+                    && let Some(delay) = self.frame_hold.timer_for(until, now)
                 {
-                    self.frame_hold.wakes_at.set(Some(until));
                     state
                         .client
-                        .schedule_frame_retry(&state.surface.id(), until.duration_since(now));
+                        .schedule_frame_retry(&state.surface.id(), delay);
                 }
                 return;
             }
@@ -1827,14 +1840,7 @@ impl WaylandWindowStatePtr {
     }
 
     pub fn retry_timer_fired(&self, signal_at: Instant) {
-        if self
-            .frame_hold
-            .wakes_at
-            .get()
-            .is_some_and(|wakes_at| wakes_at <= Instant::now())
-        {
-            self.frame_hold.wakes_at.set(None);
-        }
+        self.frame_hold.timer_fired();
         if self.frame_loop.get() == FrameLoop::Holding {
             self.present_held_frame();
             return;

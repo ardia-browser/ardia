@@ -1396,7 +1396,7 @@ fn focus_notice(focused: Option<NativeViewId>, noticed: NativeViewId) -> FocusNo
 
 #[cfg(test)]
 mod tests {
-    use super::super::window::{FrameCallbacks, HeldFrameStep, held_frame_step};
+    use super::super::window::{FrameCallbacks, FrameHold, HeldFrameStep, held_frame_step};
     use super::*;
     use gpui::{ScaledPixels, size};
 
@@ -1829,6 +1829,8 @@ mod tests {
         held: Option<(i32, std::time::Instant)>,
         ahead: bool,
         frames: FrameCallbacks<u32>,
+        hold: FrameHold,
+        timers: Vec<std::time::Instant>,
         presents: u32,
         presents_since_callback: u32,
         missed: bool,
@@ -1849,6 +1851,8 @@ mod tests {
                 held: None,
                 ahead: false,
                 frames: FrameCallbacks::default(),
+                hold: FrameHold::default(),
+                timers: Vec::new(),
                 presents: 0,
                 presents_since_callback: 0,
                 missed: false,
@@ -1894,9 +1898,17 @@ mod tests {
                     assert!(until > self.now && until <= self.now + RESIZE_WAIT_CAP);
                 }
                 let recovers_at = self.frames.recovers_at(drawn_at, Some(CALLBACK_TIMEOUT));
-                if held_frame_step(pages, self.frames.is_waiting(), recovers_at, self.now)
-                    != HeldFrameStep::Present
+                if let HeldFrameStep::Wait(until) =
+                    held_frame_step(pages, self.frames.is_waiting(), recovers_at, self.now)
                 {
+                    if let Some(until) = until {
+                        let delay = self.hold.timer_for(until, self.now);
+                        self.timers.extend(delay.map(|delay| self.now + delay));
+                        assert!(
+                            self.timers.iter().any(|at| *at <= until),
+                            "nothing wakes a held frame by its deadline"
+                        );
+                    }
                     return;
                 }
                 assert!(
@@ -1919,23 +1931,37 @@ mod tests {
         }
 
         fn apply(&mut self, event: SlideEvent) {
-            match event {
-                SlideEvent::Moves => self.target -= 10,
-                SlideEvent::PageCommits => {
-                    if let Some((seq, width)) = self.placed.take() {
-                        self.page = width;
-                        self.wait.committed(seq);
-                    }
+            let wakes = match event {
+                SlideEvent::Moves => {
+                    self.target -= 10;
+                    true
                 }
+                SlideEvent::PageCommits => self.placed.take().is_some_and(|(seq, width)| {
+                    self.page = width;
+                    self.wait.committed(seq)
+                }),
                 SlideEvent::Callback => {
                     let newest = self.presents;
-                    if self.frames.done(&newest) {
+                    let done = self.frames.done(&newest);
+                    if done {
                         self.presents_since_callback = 0;
                     }
+                    done
                 }
-                SlideEvent::Time => self.now += std::time::Duration::from_millis(25),
+                SlideEvent::Time => {
+                    self.now += std::time::Duration::from_millis(25);
+                    let waiting = self.timers.len();
+                    self.timers.retain(|at| *at > self.now);
+                    let fired = self.timers.len() < waiting;
+                    if fired {
+                        self.hold.timer_fired();
+                    }
+                    fired
+                }
+            };
+            if wakes {
+                self.settle();
             }
-            self.settle();
         }
     }
 

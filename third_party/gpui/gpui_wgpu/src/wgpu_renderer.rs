@@ -1220,7 +1220,6 @@ impl WgpuRenderer {
     }
 
     pub fn acquire_frame(&mut self) -> Option<AcquiredFrame> {
-        self.prepared = None;
         #[cfg(target_family = "wasm")]
         if self.device_lost() {
             if matches!(self.state, RendererState::Ready { .. }) {
@@ -1263,6 +1262,10 @@ impl WgpuRenderer {
             }
         } else {
             self.failed_frame_count = 0;
+        }
+
+        if let Some(frame) = self.prepared.take() {
+            return Some(frame);
         }
 
         let frame = match surface.get_current_texture() {

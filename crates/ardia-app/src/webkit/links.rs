@@ -1,14 +1,16 @@
 use std::time::{Duration, Instant};
 
+use ardia_state::actions::PageUpdate;
 use ardia_state::model::PageEngine;
 use ardia_state::splits::{SplitSide, SplitView};
 use ardia_state::tabs::Tab;
 use ardia_state::windows::{BrowserWindow, WindowKind};
-use ardia_state::{Action, BrowserState, TabId};
+use ardia_state::{Action, BrowserState, TabId, WindowId};
 use ardia_ui::{HostCommand, UiHost};
 
 use crate::coordinator::AppCoordinator;
 use crate::link_clicks::since_input;
+use crate::links::{LinkOptions, existing_tab};
 use crate::new_tab_links::{LinkRoute, click_keys, leaves_site, route};
 use crate::peek_links::{
     KEY_OPTION, KEY_SHIFT, LinkAction, MouseUp, last_mouse_up, link_action, link_keys,
@@ -44,6 +46,12 @@ fn action_for(
         _ => None,
     };
     action.filter(|action| *action != LinkAction::Split || split_has_room(state, window))
+}
+
+fn beside(state: &BrowserState, tab: &TabId) -> Option<(WindowId, TabId)> {
+    let window = &state.tab(tab.as_str())?.window_id;
+    let front = state.active_tab(window.as_str())?.id.clone();
+    Some((window.clone(), front))
 }
 
 fn split_has_room(state: &BrowserState, window: &BrowserWindow) -> bool {
@@ -98,12 +106,27 @@ fn popup_route(
 
 impl AppCoordinator {
     pub fn open_webkit_link(&self, tab: &TabId, url: &str, click: LinkClick) -> bool {
-        let Some(action) = action_for(&self.store().snapshot(), tab, url, click) else {
+        let state = self.store().snapshot();
+        let Some(action) = action_for(&state, tab, url, click) else {
             return false;
         };
         spend_mouse_up();
+        let clicked_beside = beside(&state, tab);
         let (tab, url) = (tab.clone(), url.to_owned());
-        self.post(move |app| app.open_link(tab, action, url, None));
+        self.post(move |app| {
+            let now_beside = beside(&app.store().snapshot(), &tab);
+            match now_beside {
+                Some((window, front))
+                    if action == LinkAction::Split
+                        && front != tab
+                        && clicked_beside.is_some_and(|(_, clicked)| clicked != front) =>
+                {
+                    log::debug!("{front} came in front of {tab}, so its split link opens in it");
+                    app.send(HostCommand::Navigate(window, tab, url));
+                }
+                _ => app.open_link(tab, action, url, None),
+            }
+        });
         true
     }
 
@@ -118,6 +141,15 @@ impl AppCoordinator {
         let route = popup_route(&self.store().snapshot(), opener, &url, background, click);
         match route {
             LinkRoute::Peek if page::holds(held) => self.peek_webkit_popup(opener, held, url),
+            LinkRoute::LittleArdia if page::holds(held) => {
+                self.little_ardia_takes_webkit_popup(opener, held, url)
+            }
+            LinkRoute::TryExisting
+                if page::holds(held) && self.shows_existing_tab(opener, &url) =>
+            {
+                spend_mouse_up();
+                page::drop_held(held);
+            }
             LinkRoute::InPlace => {
                 page::drop_held(held);
                 self.send(HostCommand::Navigate(
@@ -135,6 +167,43 @@ impl AppCoordinator {
                 background,
             ),
         }
+    }
+
+    fn shows_existing_tab(&self, opener: &Tab, url: &str) -> bool {
+        existing_tab(
+            &self.store().snapshot(),
+            &opener.window_id,
+            &opener.profile_id,
+            url,
+            opener.container_id.as_ref(),
+            Some(&opener.id),
+            LinkOptions::default(),
+        )
+        .is_some_and(|target| self.activate_link_tab(target))
+    }
+
+    fn little_ardia_takes_webkit_popup(&self, opener: &Tab, held: &str, url: String) {
+        let opened = self.dispatch_quietly(Action::OpenWindow {
+            kind: WindowKind::LittleArdia,
+            profile: Some(opener.profile_id.clone()),
+            url: None,
+            frame: None,
+        });
+        let Some(tab) = opened.and_then(|outcome| outcome.tab) else {
+            page::drop_held(held);
+            return;
+        };
+        spend_mouse_up();
+        self.give_opener_container(&tab, Some(&opener.id));
+        self.dispatch_quietly(Action::UpdatePage {
+            tab: tab.clone(),
+            update: PageUpdate {
+                url: Some(url.clone()),
+                ..PageUpdate::default()
+            },
+        });
+        self.note_page_made_tab(&tab, PageEngine::Webkit);
+        self.give_held_page(&tab, held, &url);
     }
 
     fn peek_webkit_popup(&self, opener: &Tab, held: &str, url: String) {
@@ -374,5 +443,194 @@ mod tests {
             .clone();
         assert_eq!(page.beside(SAME, KEY_SHIFT), None);
         assert_eq!(page.popup(false, Some(0)), LinkRoute::Tab);
+    }
+
+    struct Opener {
+        world: crate::tab_lifecycle::tests::World,
+        tab: Tab,
+    }
+
+    fn opener(key: &str, value: &str) -> Opener {
+        let world = crate::tab_lifecycle::tests::World::new(1);
+        world.app.dispatch_quietly(Action::UpdateSettings {
+            patch: SettingsPatch::new().set(key, value),
+            from_sync: false,
+        });
+        let state = world.app.store().snapshot();
+        let tab = state
+            .tab(world.hidden[0].as_str())
+            .expect("a tab")
+            .as_ref()
+            .clone();
+        Opener { world, tab }
+    }
+
+    #[test]
+    fn a_webkit_new_tab_link_switches_to_the_tab_that_already_shows_it() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let opener = opener("switchToExistingTab", "sameWindow");
+        let app = &opener.world.app;
+        app.dispatch_quietly(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("newTabLinksOpenIn", "tab"),
+            from_sync: false,
+        });
+        assert!(
+            !app.shows_existing_tab(&opener.tab, OTHER),
+            "nothing shows it yet"
+        );
+        let shown = app
+            .dispatch_quietly(Action::NewTab {
+                window: opener.tab.window_id.clone(),
+                tab: ardia_state::actions::NewTab {
+                    url: Some(OTHER.into()),
+                    profile: Some(opener.tab.profile_id.clone()),
+                    background: true,
+                    ..ardia_state::actions::NewTab::default()
+                },
+            })
+            .and_then(|outcome| outcome.tab)
+            .expect("the open tab");
+        app.dispatch_quietly(Action::ActivateTab {
+            tab: opener.tab.id.clone(),
+        });
+        let state = app.store().snapshot();
+        let before = state.tabs.len();
+        assert_eq!(
+            popup_route(&state, &opener.tab, OTHER, false, Some(0)),
+            LinkRoute::TryExisting
+        );
+        app.adopt_webkit_popup(&opener.tab, "held-gone", OTHER.into(), false, Some(0));
+        let state = app.store().snapshot();
+        assert_eq!(state.tabs.len(), before);
+        assert_eq!(
+            state
+                .active_tab(opener.tab.window_id.as_str())
+                .map(|tab| &tab.id),
+            Some(&opener.tab.id),
+            "a page that already closed itself switches nothing"
+        );
+        assert!(app.shows_existing_tab(&opener.tab, OTHER));
+        let state = app.store().snapshot();
+        assert_eq!(state.tabs.len(), before);
+        assert_eq!(
+            state
+                .active_tab(opener.tab.window_id.as_str())
+                .map(|tab| &tab.id),
+            Some(&shown)
+        );
+    }
+
+    #[test]
+    fn a_webkit_new_tab_link_opens_in_little_ardia_when_chosen() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let _offering = crate::race_lab::offer_webkit();
+        let opener = opener("newTabLinksOpenIn", "littleArdia");
+        let app = &opener.world.app;
+        let state = app.store().snapshot();
+        assert_eq!(
+            popup_route(&state, &opener.tab, OTHER, false, Some(0)),
+            LinkRoute::LittleArdia
+        );
+        app.little_ardia_takes_webkit_popup(&opener.tab, "held-nowhere", OTHER.into());
+        let state = app.store().snapshot();
+        let little: Vec<_> = state
+            .tabs
+            .values()
+            .filter(|tab| {
+                state
+                    .window(tab.window_id.as_str())
+                    .is_some_and(|window| window.kind == WindowKind::LittleArdia)
+            })
+            .collect();
+        assert_eq!(little.len(), 1);
+        assert_eq!(little[0].url, OTHER);
+        assert_eq!(little[0].profile_id, opener.tab.profile_id);
+        assert_eq!(little[0].page.made_by, Some(PageEngine::Webkit));
+    }
+
+    struct Clicked {
+        app: std::sync::Arc<AppCoordinator>,
+        window: WindowId,
+        tab: TabId,
+    }
+
+    const LINK: &str = "https://page.example/split";
+
+    impl Clicked {
+        fn new(launch: &str) -> Self {
+            let store = std::sync::Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
+                launch,
+            )));
+            let engine = std::sync::Arc::new(ardia_engine::MockBrowserEngine::started());
+            let app = AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
+            app.set_waker(|| {});
+            app.start();
+            let window = app.store().snapshot().window_order[0].clone();
+            let tab = Self::open(&app, &window, "https://page.example/");
+            let clicked = Self { app, window, tab };
+            clicked.settle();
+            clicked
+        }
+
+        fn open(app: &AppCoordinator, window: &WindowId, url: &str) -> TabId {
+            app.store()
+                .dispatch(Action::NewTab {
+                    window: window.clone(),
+                    tab: ardia_state::actions::NewTab {
+                        url: Some(url.into()),
+                        ..ardia_state::actions::NewTab::default()
+                    },
+                })
+                .expect("a tab")
+                .tab
+                .expect("its id")
+        }
+
+        fn settle(&self) {
+            for _ in 0..12 {
+                self.app.poll_parked();
+                if self.app.pump().rounds == 0 && self.app.poll_parked() == 0 {
+                    break;
+                }
+            }
+        }
+
+        fn split_click(&self) {
+            let click = LinkClick {
+                keys: KEY_OPTION | KEY_SHIFT,
+                main_frame: true,
+            };
+            assert!(self.app.open_webkit_link(&self.tab, LINK, click));
+        }
+
+        fn url(&self) -> String {
+            let state = self.app.store().snapshot();
+            state.tab(self.tab.as_str()).expect("the tab").url.clone()
+        }
+    }
+
+    #[test]
+    fn a_webkit_split_link_never_opens_beside_a_tab_that_came_in_front_after_the_click() {
+        let clicked = Clicked::new("webkit-split-moved");
+        clicked.split_click();
+        let other = Clicked::open(&clicked.app, &clicked.window, OTHER);
+        clicked.settle();
+        let state = clicked.app.store().snapshot();
+        assert!(state.split_of(other.as_str()).is_none(), "beside the other");
+        assert!(state.split_of(clicked.tab.as_str()).is_none());
+        assert_eq!(clicked.url(), LINK, "the link isn't lost");
+        let front = state.active_tab(clicked.window.as_str()).map(|t| &t.id);
+        assert_eq!(front, Some(&other), "and the person stays where they went");
+    }
+
+    #[test]
+    fn a_webkit_split_link_opens_beside_its_tab_when_nothing_moved() {
+        let clicked = Clicked::new("webkit-split-still");
+        clicked.split_click();
+        clicked.settle();
+        let state = clicked.app.store().snapshot();
+        let split = state.split_of(clicked.tab.as_str()).expect("a split");
+        assert_eq!(split.tab_ids().len(), 2);
+        assert_eq!(clicked.url(), "https://page.example/");
     }
 }

@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, OnceLock};
 
-use ardia_engine::{PageMessage, Services};
+use ardia_engine::{EngineTabId, PageMessage, Services};
 use ardia_state::{ProfileId, TabId};
 use futures::FutureExt;
 use futures::future::{BoxFuture, Shared};
@@ -45,6 +45,7 @@ type AutoplaySlot = Arc<OnceLock<AutoplayLookup>>;
 #[derive(Debug, Default)]
 pub(crate) struct AutoplayCache {
     everywhere: bool,
+    told_everywhere: Option<bool>,
     entries: VecDeque<(ProfileId, String, AutoplaySlot)>,
 }
 
@@ -53,7 +54,7 @@ impl AutoplayCache {
         self.entries.clear();
     }
 
-    pub(crate) fn set_default(&mut self, everywhere: bool) {
+    fn set_default(&mut self, everywhere: bool) {
         if self.everywhere != everywhere {
             self.clear();
             self.everywhere = everywhere;
@@ -90,25 +91,17 @@ impl AutoplayCache {
 }
 
 impl AppCoordinator {
-    pub(super) fn answer_autoplay(&self, tab: &TabId, message: &PageMessage) {
+    fn autoplay_lookup(&self, tab: &TabId, origin: Option<&String>) -> Option<AutoplayLookup> {
         let state = self.store.snapshot();
-        let Some(listed) = state.tab(tab.as_str()) else {
-            return;
-        };
-        let origin = message
-            .origin
-            .as_ref()
-            .filter(|origin| message.main_frame && !origin.is_empty())
-            .cloned()
-            .unwrap_or_else(|| url_origin(&listed.url));
+        let listed = state.tab(tab.as_str())?;
+        let origin = origin.cloned().unwrap_or_else(|| url_origin(&listed.url));
         if !origin.starts_with("http") || self.is_shutting_down() {
-            return;
+            return None;
         }
-        let (Some(engine), Some(dir)) =
-            (self.engine(), self.service_profile_dir(&listed.profile_id))
-        else {
-            return;
-        };
+        let (engine, dir) = (
+            self.engine()?,
+            self.service_profile_dir(&listed.profile_id)?,
+        );
         let everywhere = state.settings.block_autoplay_everywhere;
         let slot =
             self.bridge
@@ -130,13 +123,21 @@ impl AppCoordinator {
                 .boxed()
                 .shared()
         });
+        Some(lookup.clone())
+    }
+
+    pub(super) fn answer_autoplay(&self, tab: &TabId, message: &PageMessage) {
+        let origin =
+            (message.origin.as_ref()).filter(|origin| message.main_frame && !origin.is_empty());
+        let Some(lookup) = self.autoplay_lookup(tab, origin) else {
+            return;
+        };
         if let Some(decision) = lookup.peek() {
             if decision.blocked {
                 self.send_page_config(tab, &message.frame_id);
             }
             return;
         }
-        let lookup = lookup.clone();
         let me = self.weak();
         let tab = tab.clone();
         let frame = message.frame_id.clone();
@@ -147,6 +148,49 @@ impl AppCoordinator {
                 me.send_page_config(&tab, &frame);
             }
         });
+    }
+
+    pub(crate) fn sync_autoplay_everywhere(&self, everywhere: bool) {
+        let changed = {
+            let mut bridge = self.bridge.lock();
+            let before = bridge.media.autoplay.told_everywhere.replace(everywhere);
+            bridge.media.autoplay.set_default(everywhere);
+            before.unwrap_or_default() != everywhere
+        };
+        if changed {
+            self.tell_open_pages_about_autoplay(None);
+        }
+    }
+
+    pub(crate) fn tell_open_pages_about_autoplay(&self, changed: Option<&str>) {
+        let state = self.store.snapshot();
+        let open: Vec<(TabId, EngineTabId)> = {
+            let bridge = self.bridge.lock();
+            let tabs = bridge.tabs.iter();
+            tabs.map(|(tab, page)| (tab.clone(), *page)).collect()
+        };
+        for (tab, page) in open {
+            let origin = state
+                .tab(tab.as_str())
+                .map(|listed| url_origin(&listed.url));
+            if changed.is_some_and(|changed| origin.as_deref() != Some(changed)) {
+                continue;
+            }
+            let Some(lookup) = self.autoplay_lookup(&tab, None) else {
+                continue;
+            };
+            let me = self.weak();
+            self.spawn(async move {
+                let blocked = lookup.await.blocked;
+                let told = me.upgrade().and_then(|me| me.engine()).map(|engine| {
+                    let json = serde_json::json!({ "blocked": blocked }).to_string();
+                    engine.call_page(page, "autoplay", &json)
+                });
+                if let Some(Err(problem)) = told {
+                    log::debug!("{tab} didn't hear about autoplay: {problem}");
+                }
+            });
+        }
     }
 
     pub(crate) fn invalidate_autoplay(&self) {
@@ -289,8 +333,12 @@ mod tests {
         world.pump();
         assert!(matches!(saved.try_recv(), Ok(Some(Ok(_)))));
         let before = queries(&world).len();
+        assert!(
+            before > 2,
+            "the change looks the site up again for the open page"
+        );
         hello(&world, "allowed", ORIGIN);
-        assert_eq!(queries(&world).len(), before + 1);
+        assert_eq!(queries(&world).len(), before);
         policy(&world, "block", false);
         let mut cleared = world.app.clear_browsing_data_for(
             profile,
@@ -305,8 +353,53 @@ mod tests {
         world.app.poll_parked();
         assert_eq!(cleared.try_recv(), Ok(Some(true)));
         hello(&world, "cleared", ORIGIN);
-        assert_eq!(queries(&world).len(), before + 2);
+        assert_eq!(queries(&world).len(), before + 1);
         assert_eq!(blocked_frames(&world), ["global", "cleared"]);
+    }
+
+    fn told(world: &World, tab: &TabId) -> Vec<Value> {
+        let page = world.engine_tab(tab);
+        let calls = world.engine.page_calls(page).into_iter();
+        calls
+            .filter(|(kind, _, _)| kind == "autoplay")
+            .map(|(_, _, json)| serde_json::from_str::<Value>(&json).unwrap()["blocked"].clone())
+            .collect()
+    }
+
+    #[test]
+    fn an_open_page_hears_when_its_site_or_every_site_is_blocked() {
+        let _scope = ControlScope::isolated();
+        let world = World::new(1);
+        let other = &world.hidden[0];
+        let engine = &world.engine;
+        engine.set_service_handler("ac_site_settings_set", |_, _| Ok(json!({})));
+        policy(&world, "allow", true);
+        hello(&world, "", ORIGIN);
+        let settle = || {
+            world.pump();
+            world.app.poll_parked();
+        };
+        let set = |kind: &str, value: &'static str| {
+            policy(&world, value, false);
+            let _saving = world.app.run_settings_call(SettingsCall::SetSiteSetting {
+                profile: world.app.store().snapshot().profile_order[0].clone(),
+                origin: ORIGIN.into(),
+                kind: kind.into(),
+                value: value.into(),
+            });
+            settle();
+        };
+        set("autoplay", "block");
+        assert_eq!(told(&world, &world.front), [true]);
+        set("sound", "block");
+        set("autoplay", "allow");
+        assert_eq!(told(&world, &world.front), [true, false]);
+        assert_eq!(told(&world, other), Vec::<Value>::new(), "another site");
+        policy(&world, "allow", true);
+        block_everywhere(&world);
+        settle();
+        assert_eq!(told(&world, other), [true]);
+        assert_eq!(told(&world, &world.front).last(), Some(&json!(true)));
     }
 
     #[test]
@@ -338,6 +431,7 @@ mod tests {
         let _scope = ControlScope::isolated();
         let world = World::new(0);
         block_everywhere(&world);
+        assert_eq!(queries(&world).len(), 1, "the open page is told");
         world
             .engine
             .set_service_handler(GET, |_, _| Err(EngineError::Cancelled));
@@ -349,7 +443,7 @@ mod tests {
         policy(&world, "allow", false);
         hello(&world, "recovered", ORIGIN);
         hello(&world, "cached", ORIGIN);
-        assert_eq!(queries(&world).len(), 3);
+        assert_eq!(queries(&world).len(), 4);
         assert_eq!(blocked_frames(&world), ["failure", "missing"]);
     }
 

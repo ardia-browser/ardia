@@ -3005,6 +3005,89 @@ test("with autoplay blocked, a page's own play() and a play it starts without th
   assert.equal(autoplayBlockedCount(env), 2);
 });
 
+const linkTo = (env, href) => new env.sandbox.HTMLAnchorElement({ attrs: { href }, baseURI: env.sandbox.location.href });
+
+const moveTo = (env, href, navigationType = "push") => {
+  env.sandbox.location.href = href;
+  env.sandbox.navigation.dispatchEvent({ type: "currententrychange", isTrusted: true, navigationType });
+};
+
+const WATCH = "https://site.example/watch?v=";
+
+test("a link that opens a video inside the page doesn't start it, whether it plays before or after the address changes", async () => {
+  for (const playsFirst of [true, false]) {
+    const { env, clock, video } = autoplayPage();
+    const link = linkTo(env, `${WATCH}1`);
+    pressOn(env, [env.sandbox, env.document, link, new env.sandbox.HTMLElement({ localName: "img" })]);
+    clock.now += 300;
+    if (playsFirst) {
+      await video.play();
+      startedByBrowser(env, video);
+    }
+    clock.now += 300;
+    moveTo(env, `${WATCH}1`);
+    assert.equal(video.paused, true, `plays first: ${playsFirst}`);
+    await refusesPlay(video);
+
+    pressOn(env, [env.sandbox, env.document, video]);
+    await video.play();
+    assert.equal(video.paused, false, "a click on the video itself plays it");
+  }
+});
+
+test("the next video a page moves on to by itself waits for a click", async () => {
+  const { env, clock, video } = autoplayPage();
+  pressOn(env, [env.sandbox, env.document, video]);
+  await video.play();
+  clock.now += 60_000;
+  video._paused = true;
+  moveTo(env, `${WATCH}2`);
+  await refusesPlay(video);
+});
+
+test("a button that starts a video and changes the address plays it, and so does a link that stays on the page", async () => {
+  for (const href of [null, "#", "javascript:void 0"]) {
+    const { env, clock, video } = autoplayPage();
+    const pressed = href === null ? new env.sandbox.HTMLElement({ localName: "button" }) : linkTo(env, href);
+    pressOn(env, [env.sandbox, env.document, pressed]);
+    clock.now += 400;
+    moveTo(env, `${WATCH}3`);
+    await video.play();
+    assert.equal(video.paused, false, `${href}`);
+  }
+});
+
+test("a video already playing goes on when the page moves, and small address changes keep the click", async () => {
+  const { env, clock, video } = autoplayPage();
+  pressOn(env, [env.sandbox, env.document, video]);
+  await video.play();
+  startedByBrowser(env, video);
+  clock.now += 60_000;
+  moveTo(env, "https://site.example/dir/page#comments");
+  moveTo(env, "https://site.example/dir/page?t=60", "replace");
+  const other = new env.sandbox.HTMLMediaElement();
+  await other.play();
+  pressOn(env, [env.sandbox, env.document, linkTo(env, "https://site.example/")]);
+  clock.now += 300;
+  moveTo(env, "https://site.example/");
+  assert.equal(video.paused, false, "a mini player keeps playing");
+  await video.play();
+  await refusesPlay(new env.sandbox.HTMLMediaElement());
+});
+
+test("a block set while the page is open stops the next video, not the one playing", async () => {
+  const { env, clock, video } = autoplayPage();
+  env.receive("autoplay", JSON.stringify({ blocked: false }));
+  pressOn(env, [env.sandbox, env.document, linkTo(env, `${WATCH}4`)]);
+  moveTo(env, `${WATCH}4`);
+  await video.play();
+  startedByBrowser(env, video);
+  clock.now += 60_000;
+  env.receive("autoplay", JSON.stringify({ blocked: true }));
+  assert.equal(video.paused, false);
+  await refusesPlay(new env.sandbox.HTMLMediaElement());
+});
+
 test("a press on a video's own controls plays it, though the press itself never reaches the page", () => {
   const { env, video } = autoplayPage();
 

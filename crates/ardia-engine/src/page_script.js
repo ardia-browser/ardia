@@ -371,13 +371,60 @@
     send("nowPlaying", state && { ...state, timestamp: now });
   }, 100);
   let blockAutoplay = false;
-  let usedHere = false;
-  const noteUse = (e) => {
-    if (!e.isTrusted || (e.type === "keydown" && (e.key === "Escape" || e.metaKey))) return;
-    usedHere = true;
-    for (const type of ["pointerdown", "keydown"]) window.removeEventListener(type, noteUse, true);
+  const PLAY_REQUEST_LIFESPAN_MS = 5000;
+  const playRequests = (left) => {
+    const { composedPath } = Event.prototype;
+    const { split } = String.prototype;
+    const wallNow = Date.now;
+    const now = () => apply(wallNow, Date, []);
+    const linkUrl = window.HTMLAnchorElement && Object.getOwnPropertyDescriptor(HTMLAnchorElement.prototype, "href")?.get;
+    const addressOf = (url) => apply(split, url, ["#"])[0];
+    const pathOf = (url) => apply(split, url, ["?"])[0];
+    let address = addressOf(location.href);
+    let asked = false;
+    let pressedAt = -Infinity;
+    let opensLink = false;
+    const leadsAway = (e) => {
+      if (!linkUrl || (e.type === "keydown" && e.key !== "Enter")) return false;
+      const path = apply(composedPath, e, []);
+      for (let i = 0; i < path.length; i++) {
+        let url = "";
+        try {
+          url = apply(linkUrl, path[i], []);
+        } catch (e) {}
+        if (url) return apply(matchesPattern, /^https?:/, [url]) && addressOf(url) !== address;
+      }
+      return false;
+    };
+    const ask = (link) => {
+      asked = true;
+      pressedAt = now();
+      opensLink = link;
+    };
+    const press = (e) => {
+      if (!e.isTrusted || (e.type === "keydown" && (e.key === "Escape" || e.metaKey))) return;
+      let link = false;
+      try {
+        link = leadsAway(e);
+      } catch (e) {}
+      ask(link);
+    };
+    for (const type of ["pointerdown", "keydown"]) window.addEventListener(type, press, true);
+    const moved = (replaced) => {
+      const from = address;
+      address = addressOf(location.href);
+      if (address === from || (replaced && pathOf(address) === pathOf(from))) return;
+      const recent = now() - PLAY_REQUEST_LIFESPAN_MS;
+      if (pressedAt > recent && !opensLink) return;
+      asked = false;
+      left(Math.max(pressedAt, recent));
+    };
+    window.navigation?.addEventListener?.("currententrychange", guard((e) => moved(e.navigationType === "replace")));
+    return { ask: () => ask(false), asked: () => asked, now };
   };
-  for (const type of ["pointerdown", "keydown"]) window.addEventListener(type, noteUse, true);
+  const playRequest = playRequests((since) => {
+    if (blockAutoplay) noteAutoplayBlocked(pauseUnasked([...playingMedia].filter(([, startedAt]) => startedAt >= since).map(([m]) => m), false));
+  });
   const INHERITED_ACTIVATION_WINDOW_MS = 1000;
   const INHERITED_ACTIVATION_SETTLED_MS = 7000;
   const INHERITED_ACTIVATION_POLL_MS = 100;
@@ -469,7 +516,7 @@
       return () => {
         watchPointer();
         if (!isActive() || (now() - mediaPressedAt >= TRUSTED_INPUT_LIFESPAN_MS && !pressedFocusedMedia())) return false;
-        usedHere = true;
+        playRequest.ask();
         return true;
       };
     }
@@ -516,7 +563,7 @@
     const inputInEmbed = () => now() - inputAt < TRUSTED_INPUT_LIFESPAN_MS;
     return judgeFrameActivation(true, isActive, inputInEmbed, now, embedStartedAt, (fn, ms) => apply(nativeSetTimeout, window, [guard(fn), ms]));
   })();
-  const askedToPlay = () => usedHere || frameActivated();
+  const askedToPlay = () => playRequest.asked() || frameActivated();
   let autoplayBlocks = 0;
   const reportAutoplayBlocks = later(() => {
     const count = autoplayBlocks;
@@ -530,11 +577,11 @@
   };
   let pipTrace = false;
   let pipHandlerSet = null;
-  const playingMedia = new Set();
+  const playingMedia = new Map();
   const onMediaEvent = (e) => {
     const m = e.target;
     if (!(m instanceof HTMLMediaElement)) return;
-    if (e.type === "play" || e.type === "playing") playingMedia.add(m);
+    if (e.type === "play" || (e.type === "playing" && !playingMedia.has(m))) playingMedia.set(m, playRequest.now());
     else if (e.type === "pause" || e.type === "ended" || e.type === "emptied") playingMedia.delete(m);
     if (blockAutoplay && e.type === "play" && !askedToPlay()) {
       noteAutoplayBlocked(pauseUnasked([m], false));
@@ -570,8 +617,9 @@
   const connectedState = Object.getOwnPropertyDescriptor(Node.prototype, "isConnected").get;
   HTMLMediaElement.prototype.play = asNative(play, (target, self, args) => {
     let media = false;
+    let paused = true;
     try {
-      apply(pausedState, self, []);
+      paused = apply(pausedState, self, []);
       media = true;
     } catch (e) {}
     if (media && !tracked.has(self) && !apply(connectedState, self, [])) {
@@ -579,7 +627,7 @@
       for (const e of mediaEvents) self.addEventListener(e, onMediaEvent);
       for (const watch of detachedMediaWatchers) guard(watch)(self);
     }
-    if (media && blockAutoplay && !askedToPlay()) {
+    if (media && paused && blockAutoplay && !askedToPlay()) {
       noteAutoplayBlocked(1);
       return Promise.reject(new DOMException("play() failed because the user didn't interact with the document first.", "NotAllowedError"));
     }
@@ -618,7 +666,7 @@
     proto.setPositionState = function (state) {
       const result = setPositionState.apply(this, arguments);
       const media = reachableMedia();
-      timeline = typeof state?.duration === "number" ? { position: state.position ?? 0, duration: state.duration, playbackRate: state.playbackRate ?? 1, mediaTimes: mediaTimesOf(media), started: [...media, ...playingMedia].some(isPlaying) } : null;
+      timeline = typeof state?.duration === "number" ? { position: state.position ?? 0, duration: state.duration, playbackRate: state.playbackRate ?? 1, mediaTimes: mediaTimesOf(media), started: [...media, ...playingMedia.keys()].some(isPlaying) } : null;
       positionState = timeline ? state : null;
       if (timeline) {
         restartTimelineClock(timeline.position);
@@ -788,7 +836,7 @@
       return true;
     };
     const playing = session?.playbackState === "playing" || (el && !el.paused);
-    if (action === "play" || action === "toggle") usedHere = true;
+    if (action === "play" || action === "toggle") playRequest.ask();
     switch (action) {
       case "play":
         call("play") || el?.play();
@@ -2469,6 +2517,9 @@
     };
   } catch (e) {}
 
+  handlers.autoplay = (config) => {
+    blockAutoplay = !!config.blocked;
+  };
   handlers.config = (config) => {
     handlers.peekConfig({ modifier: config.peek, split: config.split, trace: config.peekTrace, otherSites: config.peekOtherSites });
     blockAutoplay = !!config.blockAutoplay;
@@ -2477,7 +2528,7 @@
     if (pipTrace && pipHandlerSet !== null)
       send("pipTrace", { event: "setActionHandler", action: "enterpictureinpicture", set: pipHandlerSet });
     if (blockAutoplay)
-      noteAutoplayBlocked(pauseUnasked([...playingMedia, ...document.querySelectorAll("video, audio")], askedToPlay()));
+      noteAutoplayBlocked(pauseUnasked([...playingMedia.keys(), ...document.querySelectorAll("video, audio")], askedToPlay()));
     if (config.displayMediaPicker) installDisplayMedia();
     else restoreDisplayMedia();
     if (config.fieldTiming) setFieldTiming(true);

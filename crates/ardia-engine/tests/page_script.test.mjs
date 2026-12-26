@@ -1905,6 +1905,12 @@ test("a page whose background changes after load gets its new tint from the idle
   }
 });
 
+const scriptOf = (platform) => (platform === "Linux" ? linuxScriptPath : undefined);
+
+const scrollTest = (name, run) => {
+  for (const platform of ["Mac", "Linux"]) test(`${platform}: ${name}`, () => run(scriptOf(platform)));
+};
+
 function scrollingPage(scriptPath) {
   let now = 1000;
   let y = 0;
@@ -1974,8 +1980,8 @@ function scrollingPage(scriptPath) {
   return page;
 }
 
-test("a scroll gesture costs one theme sample when it leaves the top and one when it settles, and no direction work by default", () => {
-  const page = scrollingPage();
+scrollTest("a scroll gesture costs one theme sample when it leaves the top and one when it settles, and no direction work by default", (scriptPath) => {
+  const page = scrollingPage(scriptPath);
   page.gesture(60, 40);
   assert.equal(page.reads.hits, 4, "four probes for one band sample when leaving the top");
   assert.deepEqual(page.reads.xs, [0, 320, 640, 960], "probes left edge, a quarter, half and three quarters across");
@@ -1987,8 +1993,8 @@ test("a scroll gesture costs one theme sample when it leaves the top and one whe
   assert.deepEqual(page.scrollStates(), []);
 });
 
-test("scroll direction is measured only while the host asks for it", () => {
-  const page = scrollingPage();
+scrollTest("scroll direction is measured only while the host asks for it", (scriptPath) => {
+  const page = scrollingPage(scriptPath);
   page.env.receive("scrollDirection", "true");
   page.gesture(10, 40);
   page.settle(400);
@@ -2003,8 +2009,8 @@ test("scroll direction is measured only while the host asks for it", () => {
   assert.ok(page.reads.style - style <= 2, `${page.reads.style - style} computed-style reads once switched off`);
 });
 
-test("scrolling an inner scroller asks for no frame per scroll and samples the theme once it settles", () => {
-  const page = scrollingPage();
+scrollTest("scrolling an inner scroller asks for no frame per scroll and samples the theme once it settles", (scriptPath) => {
+  const page = scrollingPage(scriptPath);
   const inner = new page.env.sandbox.HTMLElement({ localName: "div" });
   page.gesture(60, 40, inner);
   assert.equal(page.framesAsked, 0);
@@ -2014,8 +2020,8 @@ test("scrolling an inner scroller asks for no frame per scroll and samples the t
   assert.equal(page.reads.hits, 4);
 });
 
-test("a page back from the cache or out of a prerender asks for the scroll direction setting and follows the answer", () => {
-  const page = scrollingPage();
+scrollTest("a page back from the cache or out of a prerender asks for the scroll direction setting and follows the answer", (scriptPath) => {
+  const page = scrollingPage(scriptPath);
   const asks = () => page.env.messages.filter((m) => m.kind === "scrollDirectionAsk").length;
   assert.equal(asks(), 0);
   page.env.sandbox.dispatchEvent(new page.env.sandbox.PageTransitionEvent("pageshow", { persisted: false }));
@@ -2124,8 +2130,8 @@ test("a jump inside the page or an address change without a load says nothing ab
   assert.deepEqual(page.scrollStates(), ["top", "down"]);
 });
 
-test("the toolbar tint is sampled at once when the page returns to the top and never mid-page without a translucent header", () => {
-  const page = scrollingPage();
+scrollTest("the toolbar tint is sampled at once when the page returns to the top and never mid-page without a translucent header", (scriptPath) => {
+  const page = scrollingPage(scriptPath);
   page.gesture(60, 40);
   page.settle(400);
   page.reads.hits = 0;
@@ -2141,8 +2147,8 @@ test("the toolbar tint is sampled at once when the page returns to the top and n
   assert.deepEqual(page.reads.xs.slice(-4), [0, 320, 640, 960], "back at the top the four top probes decide again");
 });
 
-test("a translucent fixed header keeps sampling at most every 100 ms while scrolling mid-page", () => {
-  const page = scrollingPage();
+scrollTest("a translucent fixed header keeps sampling at most every 100 ms while scrolling mid-page", (scriptPath) => {
+  const page = scrollingPage(scriptPath);
   const glass = new page.env.sandbox.HTMLElement({ localName: "header" });
   glass.getBoundingClientRect = () => ({ left: 0, right: 1280, top: 0, bottom: 60, width: 1280, height: 60 });
   const section = new page.env.sandbox.HTMLElement({ localName: "section" });
@@ -2196,8 +2202,6 @@ function styledPage(scriptPath, prepare) {
   };
   return { env, element, changed, settle, root: env.document.documentElement, head: env.document.head };
 }
-
-const scriptOf = (platform) => (platform === "Linux" ? linuxScriptPath : undefined);
 
 for (const platform of ["Mac", "Linux"]) {
   test(`${platform}: a stylesheet added, edited or removed after the page settled gives the toolbar its new color, as Stylus does`, () => {
@@ -2646,8 +2650,8 @@ test("a picture that covered a header and slides above the viewport shows the he
   assert.deepEqual(page.themes().at(-1), { color: "#DC2626", source: "header" });
 });
 
-test("switching scroll direction off and on starts from where the page is", () => {
-  const page = scrollingPage();
+scrollTest("switching scroll direction off and on starts from where the page is", (scriptPath) => {
+  const page = scrollingPage(scriptPath);
   page.env.receive("scrollDirection", "true");
   page.gesture(10, 40);
   page.settle(400);
@@ -3308,8 +3312,8 @@ test("off-band transition bursts throttle checks while a sampled header promotes
   );
 });
 
-test("narrow inner chat scrollers stop scheduling theme settles and scroll-direction frames", () => {
-  const page = scrollingPage();
+scrollTest("narrow inner chat scrollers stop scheduling theme settles and scroll-direction frames", (scriptPath) => {
+  const page = scrollingPage(scriptPath);
   page.env.receive("scrollDirection", "true");
   const chat = new page.env.sandbox.HTMLElement({ localName: "div" });
   chat.clientWidth = 340;
@@ -3538,8 +3542,8 @@ test("a header restyled by an off-band inner scroll without a transition still r
   );
 });
 
-test("a pane cached as small is measured again on the next wheel gesture after it grows, never within one", () => {
-  const page = scrollingPage();
+scrollTest("a pane cached as small is measured again on the next wheel gesture after it grows, never within one", (scriptPath) => {
+  const page = scrollingPage(scriptPath);
   page.env.receive("scrollDirection", "true");
   const pane = new page.env.sandbox.HTMLElement({ localName: "div" });
   pane.clientWidth = 340;
@@ -3626,8 +3630,21 @@ for (const scriptPath of [defaultScriptPath, linuxScriptPath]) {
   });
 }
 
-test("Linux ignores synthetic wheel input before a programmatic scroll", () => {
-  const page = scrollingPage(linuxScriptPath);
+test("the Linux page script follows scrolling with the Mac's code, word for word", () => {
+  const tracker = (path) => {
+    const source = readFileSync(path, "utf8");
+    const start = source.indexOf("\n  const scrollDirection = () => {");
+    const last = "askScrollDirection());\n";
+    const end = source.lastIndexOf(last) + last.length;
+    assert.ok(start > 0 && end > start);
+    return source.slice(start, end);
+  };
+  assert.equal(tracker(linuxScriptPath), tracker(defaultScriptPath));
+});
+
+scrollTest("synthetic wheel input before a programmatic scroll counts for nothing", (scriptPath) => {
+  const page = scrollingPage(scriptPath);
+  page.env.receive("scrollDirection", "true");
   page.gesture(3, 40, page.env.document, false);
   assert.deepEqual(page.scrollStates(), []);
   page.gesture(3, 40);

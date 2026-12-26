@@ -462,6 +462,7 @@ a Windows build needs.
 | `chromium-mac-secure-enclave-token-watcher.patch` | left out (`mac`) | Mac only | `secure_enclave_helper_impl.mm`, `crypto/apple/keychain_v2.mm` and CryptoTokenKit exist only on Apple platforms. |
 | `chromium-mac-managed-check-off-ui-thread.patch` | left out (`mac`) | Mac only | Only macOS starts a process to learn whether the device is managed. |
 | `chromium-mac-window-restoration.patch` | left out (`mac`) | Mac only | Remote Cocoa handles AppKit window restoration only on macOS. |
+| `chromium-mac-battery-read-off-main.patch` | left out (`mac`) | Mac only | `battery_level_provider_mac.mm` and `power_monitor_device_source_mac.mm` are compiled for macOS alone; Chromium’s Windows provider already reads on a worker (#14267). |
 | `chromium-mac-known-screens-off-main.patch` | left out (`mac`) | Mac only | Its only file, `ui/display/mac/screen_mac.mm`, isn't compiled on Windows |
 | `chromium-mac-frame-adjustment-skips-space-query.patch` | left out (`mac`) | Mac only | Only AppKit asks about Spaces when it fits a window to a changed screen. |
 | `chromium-zombie-dealloc-tagged-pointers.patch` | left out (`mac`) | Mac only | `components/crash/core/common/objc_zombie.mm` hooks the Objective-C runtime and is compiled only on Apple platforms. |
@@ -501,6 +502,7 @@ a Windows build needs.
 | `chromium-lean-mode-loader-hook.patch` | applies | OS-neutral | Shared; hooks `ChromeContentBrowserClient::WillCreateURLLoaderFactory` for `kDocumentSubResource` so `ardia/win/main.cc` installs `ardia::MaybeProxyLeanURLLoaderFactory` for `Ardia.setLeanMode` |
 | `chromium-page-window-drag-listeners.patch` | left out (`mac`) | OS-neutral | The macOS GPUI shell uses this Blink listener check to classify blank page-header presses |
 | `chromium-ardia-container-partitions.patch` | applies | OS-neutral | Shared; the Windows host advertises `tabContainers` through the shared `BuildHostInfo` and opens, restores and duplicates tabs into `ardia-container-*` partitions through the shared desktop handler, as Linux does; the default feature state it gives an early-committed frame in `RenderFrameHostImpl::SetPolicyContainerForEarlyCommitAfterCrash` applies there too |
+| `chromium-web-app-clean-up-keeps-containers.patch` | applies | OS-neutral | Shared; the web app storage clean-up keeps `ardia-container-*` folders on all three desktops, except those noted as deleted (#8177) |
 | `chromium-adaptive-dark-web-content.patch` | applies | OS-neutral | Shared; `ac_adaptive_dark.cc` is a shared `chrome/browser/ardia` source Windows builds, and the app's `ac_adaptive_dark_set` engine service sets the hook there as on the Mac and Linux |
 | `chromium-hidden-document-pip-focus.patch` | applies | OS-neutral | The shared navigator shows Document Picture-in-Picture from hidden tabs without activating its window on Windows too (#9219). |
 | `chromium-pip-document-observer-ends-with-its-window.patch` | applies | OS-neutral | Windows uses the same Picture-in-Picture window manager (#7916). |

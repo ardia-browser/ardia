@@ -48,7 +48,7 @@ use crate::primitives::tokens::{opacity, space, type_size};
 use crate::sidebar::pinned_grid::click;
 use crate::sidebar::row_look;
 use crate::sidebar::strip_layout::*;
-use crate::sidebar::tab_row::{drag_payload, plain_press, row_id, tab_press_target};
+use crate::sidebar::tab_row::{drag_payload, plain_press, row_id};
 use crate::sidebar::tile_transition::{self, Surface};
 use crate::window::chrome::{Chrome, TabDrag, TabDragGhost, tab_title};
 use crate::window::layout::Rect;
@@ -607,6 +607,7 @@ fn press_handlers_in(
     let card_tab = tab.id.clone();
     let press_window = c.window.id.as_str().to_owned();
     let press_tab = tab.id.clone();
+    let press_target = crate::click_chain::tab_target(tab);
     let press_switches = !c.is_active(&tab.id);
     let top_app = dock.is_some() && ardia_state::pin_share::is_top_app(tab);
     let pick_window = c.window.id.clone();
@@ -626,14 +627,15 @@ fn press_handlers_in(
     let drag_window = c.window.id.clone();
     let drag_split_members = split_members.clone();
     let ghost_window_id = c.window.id.clone();
-    let defer_pick = crate::sidebar::tab_row::shows_another_split(c, &tab.id);
+    let defer_pick = crate::window::active_switch::picks_on_release(c, &tab.id);
     let deferred_pick = {
         let emit = c.emit.clone();
         let id = tab.id.clone();
         let pick_window = c.window.id.clone();
+        let target = crate::click_chain::tab_target(tab);
         move |event: &gpui::ClickEvent, window: &mut gpui::Window, cx: &mut gpui::App| {
             if let gpui::ClickEvent::Mouse(click) = event {
-                let clicks = crate::click_chain::click(&tab_press_target(&id), event, window);
+                let clicks = crate::click_chain::click(&target, event, window);
                 if !plain_press(&click.down, clicks) {
                     return;
                 }
@@ -682,7 +684,7 @@ fn press_handlers_in(
         if top_app && click::pop_out_press(event) {
             return;
         }
-        let clicks = crate::click_chain::down(&tab_press_target(&press_tab), event, window);
+        let clicks = crate::click_chain::down(&press_target, event, window);
         if defer_pick && plain_press(event, clicks) {
             return;
         }
@@ -2400,7 +2402,7 @@ pub fn strip_ring_width(setting: ardia_state::settings::SelectedTopApp) -> f32 {
 
 fn strip_glass_ring(c: &Chrome, tab: &Tab, outline: bool) -> Vec<AnyElement> {
     use crate::sidebar::pinned_grid::{
-        glass_ring, glass_selection, icon_theme, selected_tile_look, sized_glass_hue, top_app_look,
+        glass_hue, glass_ring, glass_selection, icon_theme, selected_tile_look, top_app_look,
     };
     let setting = c.state.settings.shown_selected_top_app();
     let theme = icon_theme(c, tab);
@@ -2413,12 +2415,10 @@ fn strip_glass_ring(c: &Chrome, tab: &Tab, outline: bool) -> Vec<AnyElement> {
         theme,
     );
     let radius = pinned_face_radius();
-    let width = PINNED_CELL - PINNED_FACE_INSET * 2.0;
-    let height = ITEM_HEIGHT - 1.0 - PINNED_FACE_INSET * 2.0;
     let stroke = strip_ring_width(setting);
     let mut out = Vec::new();
     if !outline {
-        out.push(sized_glass_hue(theme, width, height, radius, c.p.dark));
+        out.push(glass_hue(theme, radius, c.p.dark));
     }
     if let Some((color, _)) = look.ring.filter(|_| stroke > 0.0) {
         out.push(

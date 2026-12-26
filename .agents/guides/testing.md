@@ -17,9 +17,8 @@ first build. Each area also runs on its own:
 | `packages/ardiacore` | `node --test "packages/ardiacore/tests/*.test.mjs"` | Engine wiring, uBlock Origin filters/scriptlets and Chromium helper tests |
 | `extras/raycast-ardia` | `node --test extras/raycast-ardia/src/scripts.test.ts` | AppleScript quoting and parsing |
 
-End-to-end checks need a built app and are run by hand. Each runs hidden instances through `scripts/lib/instance.mjs`
-and prints one line per check (PASS/FAIL, ms), a failure's first lines, then a summary with the path of the log that
-holds the rest.
+End-to-end checks need a built app and are run by hand. Checks written in Node start their hidden instances through
+`scripts/lib/instance.mjs`.
 
 | Check | Run | Guards |
 | --- | --- | --- |
@@ -141,7 +140,7 @@ must invalidate the attempt; confirm a legitimate new attempt still works afterw
 removal preserves an unrelated app Keychain item. Do not claim a dispatched WebKit call can be recalled: check its
 original-document/field binding and count success only after the DOM acknowledgement.
 
-Use the existing `ArdiaPasswordsTests` and sync-logins suites for storage, bounds and transition invariants, through
+Use the existing sync-logins suites for storage, bounds and transition invariants, through
 `scripts/agent/run --check` on the Mac with `LIBDISPATCH_COOPERATIVE_POOL_STRICT=1`. Follow the whole-suite and
 repeat guidance above when those paths change. Screens and native input belong in the real app, not a replacement
 picker or mocked fill sink. Record short action-only clips and decode them before reporting; align video timestamps
@@ -438,6 +437,11 @@ elapsed time for the whole chunk. Split suspected outliers before attributing th
 The ten macOS app harnesses share one Cargo target. Run one with
 `cargo test --locked -p ardia-app --test macos_harnesses -- <name>`. Each invocation starts a separate
 process on its own AppKit main thread. A harness that relaunches itself must pass its name to the child.
+To repeat a flaky check without the rest, add `--only=<part of its name>`: `cargo test --locked -p ardia-app --test
+macos_harnesses -- webkit_native --only=early_stop` or `cargo test --locked -p gpui_platform --test attached_macos --
+--only=fades_a_material`. A name that matches nothing fails and lists the names. `webkit_native` can run only its last
+checks this way: the ones written straight into `run()` build on each other. Write a new check as a function in its
+`groups!` list, or in `checks!` for `attached_macos`.
 As Cargo reports linked executables, finish `attached_macos` before starting any test lanes. During the
 build, up to two workers draw from the same weighted libtest queue used after Cargo exits. Up to three
 harness lanes run alongside them. Both engine harnesses stream after the attached barrier. Each runs in
@@ -449,7 +453,7 @@ in separate lanes alongside libtest and one sequential lane for the remaining fo
 Reserve one core per foreground lane including WebKit, with at least one libtest worker.
 Harness logs are buffered by lane, so their print order does not show when processes started.
 macOS Clippy runs in its own scoped `GPUI lint (macOS)` job (`macos-lint`) on `blacksmith-6vcpu-macos-27`, cached under
-`gpui-macos-clippy-v2` so the shared native test cache stays lean. Add a harness to a parallel lane only when it uses
+`gpui-macos-clippy-v3` so the shared native test cache stays lean. Add a harness to a parallel lane only when it uses
 its own scratch dir and port and never takes key focus. The GPUI crates
 job checks the inventories against the passing reports. Tests already marked ignored are counted
 separately. `GPUI Linux (x64) build` runs on `blacksmith-16vcpu-ubuntu-2404`. Both lint jobs use

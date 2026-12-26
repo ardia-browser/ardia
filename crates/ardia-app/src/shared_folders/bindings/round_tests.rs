@@ -81,6 +81,65 @@ fn a_share_whose_bind_fails_to_save_reports_not_saved() {
     );
 }
 
+const ONE_KEPT: &str =
+    r#"{"folders":{"default":{"kept":{"path":"/kept","base":[],"addedAt":1}}},"version":1}"#;
+
+fn bind_another(data: &Path) -> bool {
+    let (store, _) = mac("w");
+    let folders = SharedFolders::new(data, true, store, Weak::new());
+    folders.bind(&ProfileId::new("default"), "added", "/added", None)
+}
+
+fn keys_saved(data: &Path) -> Vec<String> {
+    let mut keys: Vec<String> = load_folders(data)
+        .unwrap()
+        .into_keys()
+        .map(|(_, key)| key)
+        .collect();
+    keys.sort();
+    keys
+}
+
+#[test]
+fn a_damaged_or_newer_file_survives_a_bind() {
+    let damaged = &ONE_KEPT[..ONE_KEPT.len() - 20];
+    let newer = ONE_KEPT.replace(r#""version":1"#, r#""version":2"#);
+    for on_disk in [damaged, "", "[1, 2, 3]", newer.as_str()] {
+        let data = tempfile::tempdir().unwrap();
+        let doc = data.path().join(DOC);
+        std::fs::write(&doc, on_disk).unwrap();
+        assert!(load_folders(data.path()).is_err(), "{on_disk}");
+        assert!(!bind_another(data.path()), "{on_disk}: it says it saved");
+        assert_eq!(std::fs::read_to_string(&doc).unwrap(), on_disk);
+    }
+}
+
+#[test]
+fn a_file_that_cant_be_read_survives_a_bind() {
+    use std::os::unix::fs::PermissionsExt;
+    let data = tempfile::tempdir().unwrap();
+    let doc = data.path().join(DOC);
+    std::fs::write(&doc, ONE_KEPT).unwrap();
+    std::fs::set_permissions(&doc, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let readable_anyway = std::fs::read(&doc).is_ok();
+    assert_eq!(bind_another(data.path()), readable_anyway);
+    std::fs::set_permissions(&doc, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(keys_saved(data.path()).contains(&"kept".to_owned()));
+}
+
+#[test]
+fn a_damaged_file_comes_back_from_its_last_good_copy_and_a_bind_adds_to_it() {
+    let data = tempfile::tempdir().unwrap();
+    let doc = data.path().join(DOC);
+    std::fs::write(&doc, ONE_KEPT).unwrap();
+    assert!(bind_another(data.path()));
+    assert_eq!(keys_saved(data.path()), ["added", "kept"]);
+    std::fs::write(&doc, "{").unwrap();
+    assert_eq!(keys_saved(data.path()), ["kept"]);
+    assert!(bind_another(data.path()));
+    assert_eq!(keys_saved(data.path()), ["added", "kept"]);
+}
+
 #[test]
 fn a_confirmed_profile_move_keeps_the_group_and_only_then_detaches_the_folder() {
     let data = tempfile::tempdir().unwrap();
@@ -209,7 +268,7 @@ fn two_macs_share_one_directory() {
         links_in(&store_a, &group_a),
         vec![("Docs".to_owned(), "https://docs.example/".to_owned())]
     );
-    let reloaded = load_folders(data_a.path());
+    let reloaded = load_folders(data_a.path()).unwrap();
     assert_eq!(reloaded.len(), 1);
     b.unbind(&profile, &key_b);
     assert!(b.statuses().is_empty());
@@ -254,11 +313,50 @@ fn a_quit_never_waits_for_a_stuck_watcher() {
         );
         release.send(()).unwrap();
         let mut plan = folders.plan.lock();
-        while plan.worker != Worker::Gone {
+        while plan.watching != Worker::Gone {
             let late = folders.wake.wait_for(&mut plan, GIVE_UP).timed_out();
-            assert!(!late, "the worker never ends");
+            assert!(!late, "the watcher's thread never ends");
         }
     }
+}
+
+#[test]
+fn a_folder_syncs_while_the_watcher_is_stuck_and_catches_up_once_it_is_watched() {
+    let data = tempfile::tempdir().unwrap();
+    let shared = tempfile::tempdir().unwrap();
+    let (store, window) = mac("w");
+    let group = shared_group(&store, &window, &[("Docs", "https://docs.example/")]);
+    let folders = SharedFolders::new(data.path(), true, store.clone(), Weak::new());
+    let made = create(&shared.path().to_string_lossy(), None, "Team Links").unwrap();
+    let profile = ProfileId::new("default");
+    let key = store.snapshot().groups[&group].pin_key().to_owned();
+    assert!(folders.bind(&profile, &key, &made.path, Some(made.identity)));
+    let comes = |what: &str, done: &dyn Fn() -> bool| {
+        let until = Instant::now() + GIVE_UP;
+        while !done() {
+            assert!(Instant::now() < until, "{what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let (reached, release) = hold(&folders.at_the_watcher);
+    folders.start();
+    reached.recv_timeout(GIVE_UP).unwrap();
+    comes("nothing syncs while the watcher is stuck", &|| {
+        folders.statuses()[0].state == SharedFolderState::Synced
+    });
+    assert!(Path::new(&made.path).join("Docs.webloc").exists());
+    comes("the worker never rests", &|| {
+        let plan = folders.plan.lock();
+        plan.due.is_empty() && plan.check_local_at.is_none()
+    });
+    let news = ("News".to_owned(), "https://news.example/".to_owned());
+    let file = Path::new(&made.path).join("News.webloc");
+    std::fs::write(file, sf::webloc_text(&news.1, None)).unwrap();
+    release.send(()).unwrap();
+    comes("a change from before the watch is missed", &|| {
+        links_in(&store, &group).contains(&news)
+    });
+    assert!(folders.stop_by(Instant::now() + GIVE_UP).finished);
 }
 
 #[test]
@@ -278,7 +376,7 @@ fn a_quit_still_waits_for_a_change_that_is_being_saved() {
     release.send(()).unwrap();
     assert!(folders.stop_by(Instant::now() + GIVE_UP).finished);
     assert!(bind.join().unwrap());
-    assert_eq!(load_folders(data.path()).len(), 1);
+    assert_eq!(load_folders(data.path()).unwrap().len(), 1);
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -286,21 +384,23 @@ enum Event {
     AChangeBegins,
     AChangeEnds,
     TheWorkerSyncs,
-    TheWorkerGoesToTheWatcher,
     TheWorkerEnds,
+    TheWatchBegins,
+    TheWatchEnds,
     TheQuitAsks,
 }
 
-const EVENTS: [Event; 6] = [
+const EVENTS: [Event; 7] = [
     Event::AChangeBegins,
     Event::AChangeEnds,
     Event::TheWorkerSyncs,
-    Event::TheWorkerGoesToTheWatcher,
     Event::TheWorkerEnds,
+    Event::TheWatchBegins,
+    Event::TheWatchEnds,
     Event::TheQuitAsks,
 ];
 
-type State = (bool, u32, bool, Worker, bool);
+type State = (bool, u32, bool, Worker, Worker, bool);
 
 fn state_after(events: &[Event], store: &Arc<BrowserStore>, data: &Path) -> State {
     let folders = SharedFolders::new(data, true, store.clone(), Weak::new());
@@ -316,13 +416,12 @@ fn state_after(events: &[Event], store: &Arc<BrowserStore>, data: &Path) -> Stat
                 changes.extend(admitted);
             }
             Event::AChangeEnds => drop(changes.pop()),
-            Event::TheWorkerSyncs => folders.plan.lock().worker = Worker::Syncing,
-            Event::TheWorkerGoesToTheWatcher => {
-                folders.plan.lock().worker = Worker::AtTheWatcher;
-            }
-            Event::TheWorkerEnds => folders.plan.lock().worker = Worker::Gone,
+            Event::TheWorkerSyncs => folders.plan.lock().syncing = Worker::Running,
+            Event::TheWorkerEnds => folders.plan.lock().syncing = Worker::Gone,
+            Event::TheWatchBegins => folders.plan.lock().watching = Worker::Running,
+            Event::TheWatchEnds => folders.plan.lock().watching = Worker::Gone,
             Event::TheQuitAsks => {
-                let syncing = folders.plan.lock().worker == Worker::Syncing;
+                let syncing = folders.plan.lock().syncing == Worker::Running;
                 let finished = folders.stop_by(Instant::now()).finished;
                 assert_eq!(finished, changes.is_empty() && !syncing, "{events:?}");
                 settled |= finished;
@@ -335,7 +434,14 @@ fn state_after(events: &[Event], store: &Arc<BrowserStore>, data: &Path) -> Stat
     let mutations = folders.mutations.lock();
     let plan = folders.plan.lock();
     let (closed, in_flight) = (mutations.closed, mutations.in_flight);
-    (closed, in_flight, plan.stop, plan.worker, settled)
+    (
+        closed,
+        in_flight,
+        plan.stop,
+        plan.syncing,
+        plan.watching,
+        settled,
+    )
 }
 
 #[test]
@@ -354,5 +460,5 @@ fn no_change_begins_after_a_quit_was_told_that_everything_is_saved() {
         }
     }
     let quits = seen.iter().filter(|state| state.2).count();
-    assert_eq!((seen.len(), quits), (21, 12), "{seen:?}");
+    assert_eq!((seen.len(), quits), (28, 16), "{seen:?}");
 }

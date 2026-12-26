@@ -22,6 +22,7 @@ const DESKTOP_HOSTS_ONLY_OPS = new Map([
     "syncs Chromium's own page context menu search, which the Linux and Windows hosts show; macOS builds its own menu",
   ],
 ]);
+const EXTENSION_VIEW_ONLY_OPS = new Set(["setPopupMaxHeight"]);
 const ALLOWED_DESKTOP_VERBS = new Set(["tab.op", "tab.call", "tab.close", "tab.show"]);
 const ALLOWED_MACOS_DISPATCHES = new Set(["TabOps", "tabAsync", "ffi", "alias"]);
 const OUT_OF_SCOPE_TAB_HANDLERS = {
@@ -566,6 +567,10 @@ function extractLinuxHandledOps(routing, shared) {
   }
   if (speaksV2 && hasVerbCall("tab.op", "DispatchTabOp(")) {
     const linuxTabOps = parseIfOps(tabOpBody, "op");
+    if (tabOpBody.includes("DispatchExtensionViewOp(")) {
+      const viewOps = braceBlock(host, /void DispatchExtensionViewOp\([^)]*\)\s*\{/, "Linux DispatchExtensionViewOp");
+      for (const op of parseIfOps(viewOps, "op").keys()) if (EXTENSION_VIEW_ONLY_OPS.has(op)) linuxTabOps.set(op, null);
+    }
     if (linuxTabOps.has("executeJavaScript")) handled.add("tab.executeJavaScriptInFrame");
     for (const op of linuxTabOps.keys()) {
       if (!isTabCallOnlyOp(op, routing)) handled.add(`tab.${op}`);
@@ -744,6 +749,14 @@ function extractWindowsHandledOps(routing, shared) {
         "Windows TabOp",
       );
       const winTabOps = parseIfOps(body, "op");
+      if (body.includes("DispatchExtensionViewOp(")) {
+        const viewOps = braceBlock(
+          allWinCpp,
+          /void Host::DispatchExtensionViewOp\([^)]*\)\s*\{/,
+          "Windows DispatchExtensionViewOp",
+        );
+        for (const op of parseIfOps(viewOps, "op").keys()) if (EXTENSION_VIEW_ONLY_OPS.has(op)) winTabOps.set(op, null);
+      }
       if (winTabOps.has("executeJavaScript")) handled.add("tab.executeJavaScriptInFrame");
       for (const op of winTabOps.keys()) {
         if (!isTabCallOnlyOp(op, routing)) handled.add(`tab.${op}`);
@@ -1000,6 +1013,17 @@ test("the service name check refuses a made-up service and an exception that is 
     () => validateNamedServices(["ac_tracing_begin"], defined, known),
     /remove these from SERVICES_NOT_WRITTEN_YET.*ac_tab_resolve_password/,
   );
+});
+
+test("desktop hosts open new tabs in the container the app asked for", () => {
+  for (const file of [
+    "engine/ardiacore-linux/src/ardia/linux/ac_linux_app_host.cc",
+    "scripts/windows/engine/src/ardia/win/host.cc",
+  ]) {
+    const calls = [...stripComments(read(file)).matchAll(/\bOpenNewTab\s*\(\s*([^()]{0,60})/g)].map((m) => m[1]);
+    assert.ok(calls.length > 0, `${file} no longer opens tabs through DesktopHostCore::OpenNewTab`);
+    for (const args of calls) assert.match(args, /^browser,\s*key,\s*url,\s*container,/, `${file} drops the requested container`);
+  }
 });
 
 const extractJsonMacroKeys = (objBody) => {

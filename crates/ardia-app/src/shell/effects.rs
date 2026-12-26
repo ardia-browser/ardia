@@ -397,7 +397,7 @@ impl Shell {
                 let flipped = self.coordinator.gpui_window(&window).and_then(|handle| {
                     handle
                         .update(cx, |_, native_window, _| {
-                            let flipped = crate::window_roles::toggle_keep_on_top(native_window);
+                            let flipped = crate::host_window::toggle_keep_on_top(native_window);
                             native_window.refresh();
                             flipped
                         })

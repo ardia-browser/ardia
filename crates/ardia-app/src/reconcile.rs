@@ -365,6 +365,7 @@ impl AppCoordinator {
         let state = self.shown_state();
         self.apply_tab_settings(&state, &engine);
         self.apply_pages_peeking_other_sites(&state, &engine);
+        self.tell_open_pages_link_keys(&state, engine.as_ref());
         self.place_adopted_extension_tabs();
         let state = self.shown_state();
         self.sync_extension_windows(&state, &engine);
@@ -786,6 +787,7 @@ impl AppCoordinator {
         let confirmed = {
             let mut bridge = self.bridge.lock();
             bridge.closing_tabs.insert(engine_tab);
+            bridge.open_questions.remove(&engine_tab);
             if bridge.leave_states.get(&engine_tab)
                 == Some(&crate::coordinator::LeaveState::Confirmed)
             {
@@ -1288,19 +1290,19 @@ impl AppCoordinator {
         if app_owned {
             self.reconcile_page_slots(&window.id, engine_window, &live, engine.as_ref());
         }
-        let active = window
-            .active_tab()
-            .and_then(|tab| live.iter().find(|(shown, _)| shown == tab))
-            .map(|(tab, engine_tab)| (tab, *engine_tab))
-            .filter(|(_, tab)| {
-                !app_owned
-                    || self
-                        .bridge
-                        .lock()
-                        .placed_slots
-                        .get(&window.id)
-                        .is_some_and(|slots| slots.get(tab).is_some_and(SlotPlacement::is_visible))
-            });
+        let in_place =
+            |tab: &TabId| {
+                live.iter()
+                    .find(|(shown, _)| shown == tab)
+                    .map(|(tab, engine_tab)| (tab, *engine_tab))
+                    .filter(|(_, tab)| {
+                        !app_owned
+                            || self.bridge.lock().placed_slots.get(&window.id).is_some_and(
+                                |slots| slots.get(tab).is_some_and(SlotPlacement::is_visible),
+                            )
+                    })
+            };
+        let active = window.active_tab().and_then(in_place);
         let tabs_shown =
             if active.is_some() || window.active_tab().is_none_or(crate::webkit::page::has) {
                 WindowTabs::Started
@@ -1308,6 +1310,10 @@ impl AppCoordinator {
                 WindowTabs::Waiting
             };
         let mut profile_page_shown = false;
+        let peek = active
+            .and_then(|_| state.shown_peek(window.id.as_str()))
+            .and_then(|peek| in_place(&peek.tab_id))
+            .map(|(_, engine_tab)| engine_tab);
         if let Some((tab, engine_tab)) = active {
             let (current, already_deferred) = {
                 let bridge = self.bridge.lock();
@@ -1319,7 +1325,7 @@ impl AppCoordinator {
                         .is_some_and(|(_, pending, _, _)| *pending == engine_tab),
                 )
             };
-            if current == Some(engine_tab) {
+            if current == Some(engine_tab) || (peek.is_some() && current == peek) {
                 profile_page_shown = true;
                 let latest = self.latest_active_tab(&window.id);
                 let mut bridge = self.bridge.lock();
@@ -1353,6 +1359,9 @@ impl AppCoordinator {
                     );
                 }
             }
+        }
+        if profile_page_shown && let Some(peek) = peek {
+            self.put_peek_in_front(&window.id, engine, engine_window, peek);
         }
         let shown_now: Vec<TabId> = live.iter().map(|(tab, _)| tab.clone()).collect();
         let before = self
@@ -1406,6 +1415,30 @@ impl AppCoordinator {
             }
         }
         tabs_shown
+    }
+
+    fn put_peek_in_front(
+        &self,
+        window_id: &WindowId,
+        engine: &Arc<dyn BrowserEngine>,
+        engine_window: EngineWindowId,
+        peek: EngineTabId,
+    ) {
+        if self.bridge.lock().engine_active.get(window_id) == Some(&peek) {
+            return;
+        }
+        match engine.activate_tab(engine_window, peek) {
+            Ok(()) => {
+                let now = self.clock_now();
+                let mut bridge = self.bridge.lock();
+                bridge.engine_active.insert(window_id.clone(), peek);
+                bridge.strip_follow.sent(window_id, peek, now);
+            }
+            Err(problem) => {
+                ardia_telemetry::counts::count("tab_strip_commands_refused");
+                log::debug!("{window_id} couldn't put its Peek in front: {problem}");
+            }
+        }
     }
 
     fn activate_engine_tab(
@@ -2198,9 +2231,10 @@ impl AppCoordinator {
         engine_window: EngineWindowId,
         engine: &Arc<dyn BrowserEngine>,
     ) -> Option<EngineTabId> {
-        if state
-            .tab(tab.as_str())
-            .is_some_and(|t| matches!(t.page.kind, PageKind::Frozen { .. }))
+        if self.is_shutting_down()
+            || state
+                .tab(tab.as_str())
+                .is_some_and(|t| matches!(t.page.kind, PageKind::Frozen { .. }))
         {
             return None;
         }
@@ -2279,14 +2313,6 @@ impl AppCoordinator {
         }
     }
 
-    pub(crate) fn begin_restore(&self, tab: &TabId) -> u64 {
-        let mut bridge = self.bridge.lock();
-        bridge.next_restore += 1;
-        let generation = bridge.next_restore;
-        bridge.runtime_mut(tab).engine.pending_restore = Some(generation);
-        generation
-    }
-
     fn restore_through_engine(
         &self,
         tab: &TabId,
@@ -2334,15 +2360,8 @@ impl AppCoordinator {
         generation: u64,
         saved: Option<Value>,
     ) -> bool {
-        {
-            let mut bridge = self.bridge.lock();
-            let Some(runtime) = bridge.tab_runtime.get_mut(tab) else {
-                return false;
-            };
-            if runtime.engine.pending_restore != Some(generation) {
-                return false;
-            }
-            runtime.engine.pending_restore = None;
+        if !self.end_restore(tab, generation) || self.is_shutting_down() {
+            return false;
         }
         let state = self.store().snapshot();
         let (Some(listed), Some(engine)) = (state.tab(tab.as_str()), self.engine()) else {
@@ -3947,47 +3966,99 @@ mod little_frame_tests {
         );
     }
 
-    #[test]
-    fn tab_activated_on_a_peek_in_the_shown_profile_still_tracks_engine_active() {
+    fn world_with_a_peek() -> (SwitchWorld, TabId, EngineTabId) {
         let world = SwitchWorld::new();
-        let shown = world.tabs[2].clone();
         let peek = world
             .app
             .dispatch_action(Action::OpenPeek {
                 window: world.window.clone(),
                 url: "https://peek.example/".into(),
-                source: Some(shown.0.clone()),
+                source: Some(world.tabs[2].0.clone()),
             })
             .unwrap()
             .tab
             .unwrap();
         world.app.pump();
         world.app.reconcile();
-        let peek_engine = world.app.engine_tab(&peek).expect("bound peek tab");
-        assert_eq!(world.shown(), Some(shown.1));
+        world.app.pump();
+        let engine_tab = world.app.engine_tab(&peek).expect("bound peek tab");
+        (world, peek, engine_tab)
+    }
+
+    #[test]
+    fn an_open_peek_is_the_engine_s_active_tab_and_leaves_the_app_s_alone() {
+        let (world, peek, peek_engine) = world_with_a_peek();
+        let source = world.tabs[2].clone();
+        let app_shows = |tab: &TabId| {
+            let state = world.app.store().snapshot();
+            assert_eq!(
+                state.active_tab(world.window.as_str()).map(|t| &t.id),
+                Some(&source.0)
+            );
+            assert_eq!(
+                state.shown_page(world.window.as_str()).map(|t| &t.id),
+                Some(tab)
+            );
+        };
+        assert_eq!(world.shown(), Some(peek_engine));
+        app_shows(&peek);
 
         world.engine.take_calls();
+        for _ in 0..3 {
+            world.app.reconcile();
+            world.app.pump();
+        }
+        assert_eq!(
+            (0..3).map(|tab| world.activations(tab)).sum::<usize>(),
+            0,
+            "the Peek and its page don't take turns"
+        );
+
         world.engine.emit(EngineEvent::TabActivated {
             window: world.engine_window,
-            tab: peek_engine,
+            tab: source.1,
         });
         world.app.pump();
+        world.app.reconcile();
+        assert_eq!(
+            world.shown(),
+            Some(peek_engine),
+            "the engine moving to the page underneath doesn't put the Peek behind it"
+        );
+        app_shows(&peek);
+    }
 
-        assert_eq!(
-            world.activations(2),
-            1,
-            "a same-profile strip activation moves what the engine shows, so the shown tab is put back"
-        );
-        assert_eq!(world.shown(), Some(shown.1));
-        assert_eq!(
-            world
-                .app
-                .store()
-                .snapshot()
-                .active_tab(world.window.as_str())
-                .map(|t| t.id.clone()),
-            Some(shown.0)
-        );
+    #[test]
+    fn closing_a_peek_gives_the_engine_its_page_back() {
+        let (world, _, _) = world_with_a_peek();
+        world
+            .app
+            .dispatch_action(Action::ClosePeek {
+                window: world.window.clone(),
+            })
+            .unwrap();
+        world.app.pump();
+        world.app.reconcile();
+        world.app.pump();
+        assert_eq!(world.shown(), Some(world.tabs[2].1));
+        assert_eq!(world.app.active_tab(), Some(world.tabs[2].0.clone()));
+    }
+
+    #[test]
+    fn a_peek_opened_as_a_tab_stays_the_engine_s_active_tab() {
+        let (world, peek, peek_engine) = world_with_a_peek();
+        world
+            .app
+            .dispatch_action(Action::PromotePeek {
+                window: world.window.clone(),
+            })
+            .unwrap();
+        world.app.pump();
+        world.app.reconcile();
+        world.app.pump();
+        assert_eq!(world.app.engine_tab(&peek), Some(peek_engine));
+        assert_eq!(world.shown(), Some(peek_engine));
+        assert_eq!(world.app.active_tab(), Some(peek));
     }
 
     #[test]
@@ -5024,7 +5095,7 @@ mod little_frame_tests {
                         "tab": { "url": url, "profileId": home.as_str() }
                     }));
                     let closed = std::sync::Arc::make_mut(&mut next.closed);
-                    closed.cleaned_tabs = vec![entry.unwrap()];
+                    closed.cleaned_tabs = vec![entry.unwrap()].into();
                     Some((next, ()))
                 });
                 let profile = home.clone();
@@ -5811,6 +5882,75 @@ mod tests {
                     .is_some_and(SlotPlacement::is_visible),
                 "{backend:?}: an unmounted viewport gives up its slot"
             );
+        }
+    }
+
+    #[test]
+    fn a_peek_shows_its_page_only_once_it_has_a_place() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        for backend in [EngineBackend::Linux, EngineBackend::Windows] {
+            let h = SlotApp::build(backend, false);
+            h.slots(Vec::new());
+            h.pump_all();
+            let peek = h
+                .app
+                .dispatch_action(Action::OpenPeek {
+                    window: h.window.clone(),
+                    url: "https://peek.test/".into(),
+                    source: Some(h.tab.clone()),
+                })
+                .unwrap()
+                .tab
+                .unwrap();
+            h.pump_all();
+            h.app.reconcile();
+            h.pump_all();
+            let source = h.show_calls()[0]["key"].clone();
+            let peek_shows = || -> Vec<Value> {
+                h.show_calls()
+                    .into_iter()
+                    .filter(|args| args["key"] != source && args["visible"] == true)
+                    .collect()
+            };
+            let front = || h.app.bridge.lock().engine_active.get(&h.window).copied();
+            assert_eq!(
+                peek_shows(),
+                Vec::<Value>::new(),
+                "{backend:?}: a peek without a place never covers the whole page"
+            );
+            assert_eq!(front(), h.app.engine_tab(&h.tab), "{backend:?}");
+
+            let card = Rect::new(300.0, 90.0, 580.0, 470.0);
+            h.app.page_slots(
+                h.window.clone(),
+                vec![(h.tab.clone(), h.frame), (peek.clone(), card)],
+                Vec::new(),
+            );
+            h.pump_all();
+            let shown = peek_shows();
+            assert_eq!(shown.len(), 1, "{backend:?}: {shown:?}");
+            assert_eq!(
+                (&shown[0]["x"], &shown[0]["width"]),
+                (&json!(card.x), &json!(card.width)),
+                "{backend:?}"
+            );
+            assert_eq!(front(), h.app.engine_tab(&peek), "{backend:?}");
+
+            h.app
+                .dispatch_action(Action::ClosePeek {
+                    window: h.window.clone(),
+                })
+                .unwrap();
+            h.pump_all();
+            assert!(
+                h.app
+                    .store()
+                    .snapshot()
+                    .shown_peek(h.window.as_str())
+                    .is_none(),
+                "{backend:?}"
+            );
+            assert_eq!(front(), h.app.engine_tab(&h.tab), "{backend:?}");
         }
     }
 

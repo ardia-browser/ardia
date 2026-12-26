@@ -351,6 +351,7 @@ ARDIACORE_EXPORT
 - (BOOL)showAutofillSuggestions:(BOOL)passwords;
 @property(readonly, nullable) NSDictionary<NSString*, NSNumber*>* popupFeatures;
 @property(readonly) NSSize preferredSize;
+- (void)setPopupMaxHeight:(NSInteger)height;
 @end
 
 @interface ArdiaCoreTab (Navigation)

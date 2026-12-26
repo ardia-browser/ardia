@@ -43,6 +43,10 @@ sweep runs and one waits.
 - Ask GraphQL for everything at once: `cla` reads the commits, the comments, the head and the signature file
   (`object(expression: "cla-signatures:signatures/cla-v1.json")`) in one query.
 - Write only what changes: compare the bot's comment, labels and statuses before writing them.
+- When the GraphQL budget is used up, wait for it instead of failing the pull request: `waitForTheLimit` in
+  `.github/quota/quota.cjs` waits up to 20 minutes per check for the reset GitHub names, and the job's `timeout-minutes`
+  has to leave room for that. `cla` and the tracked parity gaps use it. A reset further away fails at once and says when
+  to re-run. Moving a read to REST is no way out, since that budget is smaller.
 - Never skip a required check's job to save calls: a skipped job counts as passed. Return early inside the step.
 - Every script runs from the default branch (`sparse-checkout: .github`, `persist-credentials: false`), never
   from the pull request, so a pull request can't change its own checks or the lists they trust.

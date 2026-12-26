@@ -8,7 +8,8 @@
 # error, and on a full scan fewer is an error until --update-ratchet lowers the count. On a full scan an entry in any list
 # that no finding matches is an error. Findings on lines changed since ARDIA_DESIGN_BASE for the rules in
 # tools/lint-rules/design-system.cjs are errors whatever the lists say.
-# --test also runs each rule's valid/invalid snippets first. --update-ratchet lowers ratchet.txt to the current counts.
+# A full scan also runs tools/lint-rules/adapter-traits.cjs: a trait written once per OS may not have default methods.
+# Each rule's valid/invalid snippets run first, in under a second; a failing one ends it (--test is the same). --update-ratchet lowers ratchet.txt to the current counts.
 # Install ast-grep with `brew install ast-grep` (or `cargo install ast-grep --locked`).
 set -euo pipefail
 
@@ -20,24 +21,24 @@ if ! command -v ast-grep >/dev/null 2>&1; then
   exit 2
 fi
 
-run_tests=0
 update_ratchet=0
 paths=()
 for arg in "$@"; do
   case "$arg" in
-    --test) run_tests=1 ;;
+    --test) ;;
     --update-ratchet) update_ratchet=1 ;;
-    -h|--help) sed -n '2,13s/^# \{0,1\}//p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,14s/^# \{0,1\}//p' "$0"; exit 0 ;;
     *) paths+=("$arg") ;;
   esac
 done
 scope=partial
 [ ${#paths[@]} -eq 0 ] && { paths=(crates packages/core-rs/crates/ardia-crypto/src packages/core-rs/crates/ardia-import-core/src); scope=full; }
-gpui_rules='^(active-window-from-main-window-alone|clipboard-outside-private-sink|gesture-present-anchored-to-delivery|glass-view-outside-constructor|low-qos-gpui-timer|metal-layer-presentation-outside-renderer|no-per-frame-channel-alloc|no-placeholder-macro|no-sync-gpu-wait-on-high-refresh|phase-match-drops-cancel)$'
+gpui_rules='^(active-window-from-main-window-alone|clipboard-outside-private-sink|gesture-present-anchored-to-delivery|glass-view-outside-constructor|low-qos-gpui-timer|metal-layer-presentation-outside-renderer|no-per-frame-channel-alloc|no-placeholder-macro|no-sync-gpu-wait-on-high-refresh|phase-match-drops-cancel|unsafe-value-before-its-check)$'
 
-if [ "$run_tests" -eq 1 ]; then
-  ast-grep test --skip-snapshot-tests >/tmp/lint-patterns-test.$$ 2>&1 || { cat /tmp/lint-patterns-test.$$; rm -f /tmp/lint-patterns-test.$$; exit 1; }
-  rm -f /tmp/lint-patterns-test.$$
+if ! rule_tests="$(ast-grep test --skip-snapshot-tests 2>&1)"; then
+  grep -v '^PASS ' <<<"$rule_tests" || true
+  echo "lint-patterns: a rule in tools/lint-rules/rules fails its own test in tools/lint-rules/tests, so nothing was scanned" >&2
+  exit 1
 fi
 
 [ "$scope" = full ] && paths+=(engine/ardiacore-linux/src/ardia/linux/ac_linux_app_host.cc scripts/windows/engine/src/ardia/win)
@@ -64,6 +65,8 @@ if [ "$scope" = full ]; then
   fi
   cat "$gpui_out" >>"$scan_out"
 fi
+traits_status=0
+[ "$scope" = full ] && { node tools/lint-rules/adapter-traits.cjs || traits_status=1; }
 node -e '
 const fs = require("fs");
 const pending = new Map();
@@ -175,3 +178,4 @@ const summary = Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([rule, n
 console.log(`lint-patterns: ${errors} error(s), ${warnings} warning(s), ${held} pending, ${ratcheted} ratcheted, ${allowedCount} allowed${summary ? " [" + summary + "]" : ""}`);
 process.exit(errors > 0 ? 1 : 0);
 ' "$scope" "$([ "$update_ratchet" -eq 1 ] && echo update || echo check)" <"$scan_out"
+exit "$traits_status"

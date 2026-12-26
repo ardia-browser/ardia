@@ -58,9 +58,10 @@ never import `platform/` or call native functions directly — they call actions
   offer it.
 - List the engine ops and adapters an item can't work without under `needs` (`op:tab.callPage`, `stub:<module>#<symbol>`),
   so claiming an OS that refuses or stubs one fails the check.
-- Every silent no-op in a non-macOS fallback (`platform.rs`, `stub.rs`, `inactive.rs`, `unsupported.rs`) is listed in its own
-  `spec/desktop-stubs/<module>.json` as `tracked:#N` or `desktop-only:<reason>`. Implement a stub on Linux and Windows and
-  delete its entry: these baselines only shrink.
+- Every function or constant that Linux or Windows builds, macOS doesn't, and that does nothing is listed in its own
+  `spec/desktop-stubs/<module>.json`, whatever its file is called, as `tracked:#N` (an issue about that gap, never one from
+  `scripts/umbrella-issues.json`) or `desktop-only:<reason>`. Implement a stub on Linux and Windows and delete its entry:
+  these baselines only shrink.
 - Shared logic lives in one core (`crates/ardia-browsing-core`, `crates/ardia-omnibox`, `crates/ardia-mobile`). A raw
   `target_os` split outside an adapter file fails the `os-split-outside-adapter` ast-grep rule.
 
@@ -111,9 +112,10 @@ Desktop persistence lives in `crates/ardia-state` (with schema-versioned JSON do
   `.mac`, `.desktop`, `.web`, `.native`).
 - At most 400 lines per TS/TSX file (`apps/browser/src`, `packages/*/src`), 600 per native file (`crates/**/*.rs`,
   `packages/phone` for Android's Kotlin and Java, `engine/ardiacore/src`,
-  `engine/chromium/src`). Tests, fixtures and generated files are exempt, and so is
-  `packages/ardiacore/ios/page_script.js` (injected as one closure into every frame so its helpers share builtins
-  captured before page code runs).
+  `engine/chromium/src`). Tests, fixtures and generated files are exempt, and so are
+  the page scripts, `crates/ardia-engine/src/page_script.js` (the Mac app's) and `packages/ardiacore/ios/page_script.js`
+  (the Linux engine's copy), each injected as one closure into every frame so its helpers share builtins captured
+  before page code runs.
 - One type per native file, named after it.
 - No comments (`AGENTS.md` › Hard rules), in any source, script or config file the repository owns, including comments
   inside injected page JS and shader source held in strings. Allowed: license headers, shebangs, tool directives

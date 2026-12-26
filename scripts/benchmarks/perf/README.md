@@ -868,8 +868,10 @@ What it reports (target `ardia::strict`):
   opened on the main thread). A call on the main thread is logged with its caller's file and line
   (`#[track_caller]`), the span it ran inside and a captured backtrace. Lock waits count only past 2 ms
   (`strict::lock(|| mutex.lock())`); the two locks the main thread takes most, the coordinator's `bridge` and the
-  store's state, are `ardia_profile::strict::Mutex` and `strict::RwLock`, parking_lot locks whose `lock`, `read` and
-  `write` time the wait (every other parking_lot method passes straight through).
+  store's commit lock, are `ardia_profile::strict::Mutex`, whose `lock` times the wait (every other method passes
+  straight through). It is parking_lot's lock on Linux and Windows. On macOS it is `os_unfair_lock` in release builds
+  too: a worker that holds it gets the priority of the thread that waits, so a busy Mac can't leave the main thread
+  waiting for a paused worker (#16717). Taking it twice on one thread ends the app there; with parking_lot it hangs.
   New chokepoints call `ardia_profile::strict::blocking(Blocking::File)` (or
   `Network`, `Ipc`, `Keychain`).
 - **Frames over 8 ms**, from the same frame records as the profiler (`ProfiledRoot`): the window kind, the phase that

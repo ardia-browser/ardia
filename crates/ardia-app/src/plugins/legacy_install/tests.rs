@@ -10,12 +10,12 @@ pub(crate) fn old_home(root: &Path, versions: &[&str], current: Option<&str>) ->
     let home = root.join("cli-home");
     for version in versions {
         let bin = home.join(version).join("bin");
-        std::fs::create_dir_all(&bin).unwrap();
+        crate::test_folders::create_dir_all(&bin).unwrap();
         std::fs::write(bin.join("ardia"), "#!/bin/sh\necho old\n").unwrap();
         std::fs::set_permissions(bin.join("ardia"), std::fs::Permissions::from_mode(0o755))
             .unwrap();
     }
-    std::fs::create_dir_all(&home).unwrap();
+    crate::test_folders::create_dir_all(&home).unwrap();
     if let Some(current) = current {
         symlink(current, home.join("current")).unwrap();
     }
@@ -37,7 +37,7 @@ pub(crate) fn link_old_launcher(
     s: &crate::plugins::programs::tests::Scratch,
     entry: &LegacyInstall,
 ) {
-    std::fs::create_dir_all(&s.places.bin_dir).unwrap();
+    crate::test_folders::create_dir_all(&s.places.bin_dir).unwrap();
     symlink(entry.launcher(), s.places.bin_dir.join("ardia")).unwrap();
 }
 
@@ -160,7 +160,7 @@ fn the_old_install_is_taken_over_its_old_versions_go_and_its_launcher_link_follo
     let s = scratch();
     let entry = old_home(&s.root, &["0.5.0", "0.6.0"], Some("0.6.0"));
     let backup = entry.folder().join("0.4.0");
-    std::fs::create_dir_all(backup.join("data")).unwrap();
+    crate::test_folders::create_dir_all(backup.join("data")).unwrap();
     let kept = entry.folder().join("notes.txt");
     std::fs::write(&kept, "mine").unwrap();
     link_old_launcher(&s, &entry);
@@ -223,7 +223,7 @@ fn a_version_a_running_program_leases_is_kept() {
     let s = scratch();
     let entry = old_home(&s.root, &["0.5.0", "0.6.0"], Some("0.6.0"));
     let leases = entry.folder().join("0.5.0").join(LEASES);
-    std::fs::create_dir_all(&leases).unwrap();
+    crate::test_folders::create_dir_all(&leases).unwrap();
     std::fs::write(leases.join(std::process::id().to_string()), "").unwrap();
     assert_eq!(install_cli(&s, &entry).adoption, Adoption::Adopted);
     assert!(entry.folder().join("0.5.0").exists());
@@ -240,7 +240,7 @@ fn a_link_to_a_gone_old_launcher_is_replaced_but_anything_else_is_kept() {
     assert_eq!(linked.linked, vec!["ardia".to_owned()]);
     let other = scratch();
     let entry = old_home(&other.root, &["0.6.0"], Some("0.6.0"));
-    std::fs::create_dir_all(&other.places.bin_dir).unwrap();
+    crate::test_folders::create_dir_all(&other.places.bin_dir).unwrap();
     symlink("/usr/bin/true", other.places.bin_dir.join("ardia")).unwrap();
     let linked = install_cli(&other, &entry);
     assert!(linked.linked.is_empty(), "someone else's link stays");

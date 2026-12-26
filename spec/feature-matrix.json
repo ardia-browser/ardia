@@ -44,7 +44,7 @@
       "title": "Auto-archive inactive tabs",
       "core": "ardia-browsing-core",
       "macos": "shared",
-      "windows": "tracked:#16038",
+      "windows": "shared",
       "linux": "shared",
       "iphone": "shared",
       "android": "shared"
@@ -144,7 +144,7 @@
       "core": "platform-native",
       "macos": "implemented",
       "windows": "implemented",
-      "linux": "tracked:#7265",
+      "linux": "implemented",
       "iphone": "implemented",
       "android": "implemented"
     },
@@ -444,7 +444,7 @@
     },
     "cleanUpInactiveTabsAfterMinutes": {
       "macos": "shared",
-      "windows": "tracked:#16038",
+      "windows": "shared",
       "linux": "shared",
       "iphone": "shared",
       "android": "shared",
@@ -534,7 +534,7 @@
     },
     "containerIndicator": {
       "macos": "implemented",
-      "windows": "tracked:#9792",
+      "windows": "implemented",
       "linux": "implemented",
       "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
       "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
@@ -748,7 +748,7 @@
     "littleArdiaOpensNewTabLinks": {
       "macos": "implemented",
       "windows": "implemented",
-      "linux": "tracked:#7265",
+      "linux": "tracked:#15572",
       "iphone": "desktop-only:desktop-little-ardia",
       "android": "desktop-only:desktop-little-ardia"
     },
@@ -877,7 +877,7 @@
     "newTabLinksOpenIn": {
       "macos": "implemented",
       "windows": "implemented",
-      "linux": "tracked:#7265",
+      "linux": "tracked:#15572",
       "iphone": "desktop-only:desktop-session-and-resource-policy",
       "android": "desktop-only:desktop-session-and-resource-policy"
     },
@@ -993,7 +993,7 @@
     "peekLinksToOtherSites": {
       "macos": "implemented",
       "windows": "implemented",
-      "linux": "tracked:#7265",
+      "linux": "tracked:#15572",
       "iphone": "implemented",
       "android": "implemented",
       "mobileBasis": "built-in-link-peek"
@@ -1001,7 +1001,7 @@
     "peekModifier": {
       "macos": "implemented",
       "windows": "implemented",
-      "linux": "tracked:#7265",
+      "linux": "implemented",
       "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
       "android": "desktop-only:desktop-pointer-and-keyboard-ux"
     },
@@ -1333,7 +1333,7 @@
     "splitLinkModifier": {
       "macos": "implemented",
       "windows": "implemented",
-      "linux": "tracked:#7265",
+      "linux": "implemented",
       "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
       "android": "desktop-only:desktop-pointer-and-keyboard-ux"
     },
@@ -1647,7 +1647,7 @@
     },
     "cleanUpTabs": {
       "macos": "shared",
-      "windows": "tracked:#16038",
+      "windows": "shared",
       "linux": "shared",
       "iphone": "shared",
       "android": "shared",
@@ -2574,6 +2574,13 @@
       "linux": "implemented",
       "iphone": "implemented",
       "android": "implemented"
+    },
+    "toggleSidePanel": {
+      "macos": "implemented",
+      "windows": "implemented",
+      "linux": "implemented",
+      "iphone": "desktop-only:desktop-extensions-and-plugins",
+      "android": "desktop-only:desktop-extensions-and-plugins"
     },
     "toggleSidebar": {
       "macos": "implemented",

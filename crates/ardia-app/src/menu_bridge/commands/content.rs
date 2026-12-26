@@ -116,6 +116,29 @@ impl AppCoordinator {
                 };
                 self.choose_setting("sidebarSide", Some(side))
             }
+            Command::ToggleSidePanel => {
+                let window = need_window()?;
+                if let Some(browser) = state
+                    .window(window.as_str())
+                    .filter(|w| w.kind != ardia_state::windows::WindowKind::LittleArdia)
+                {
+                    let private = browser.kind == ardia_state::windows::WindowKind::Incognito;
+                    let ops = ardia_ui::window::dock_rails::toggle_ops(&browser.docks, private);
+                    if !ops.is_empty() {
+                        for op in ops {
+                            act(Action::Dock {
+                                window: window.clone(),
+                                op,
+                            })?;
+                        }
+                        return ran;
+                    }
+                    if self.side_panel_view(&window).is_some() {
+                        self.close_side_panel_on_tab(&window);
+                    }
+                }
+                ran
+            }
             Command::ToggleMute => {
                 let tab = need_tab()?;
                 for action in ardia_state::mute::toggle(state, &tab, arg == Some("site")) {

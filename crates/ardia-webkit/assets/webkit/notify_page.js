@@ -187,8 +187,9 @@
         reply = parse(apply(detailOf, e, []));
       } catch (error) {}
       if (!reply || typeof reply.type !== "string") return;
-      if (reply.type === "permission") permission = reply.value;
-      else if (reply.type === "answer") {
+      if (reply.type === "permission") {
+        if (reply.origin === location.origin) permission = reply.value;
+      } else if (reply.type === "answer") {
         const done = requests.get(reply.id);
         requests.delete(reply.id);
         if (done) done(reply.value);

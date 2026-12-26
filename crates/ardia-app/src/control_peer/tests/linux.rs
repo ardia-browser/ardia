@@ -94,8 +94,9 @@ fn linux_names_its_own_executable_by_path_without_reading_it() {
 }
 
 pub(crate) mod programs {
+    use std::io::Write;
     use std::path::{Path, PathBuf};
-    use std::process::{Child, Command};
+    use std::process::{Child, Command, Stdio};
     use std::time::{Duration, Instant};
 
     use sha2::{Digest, Sha256};
@@ -153,16 +154,35 @@ pub(crate) mod programs {
         shell(r#"printf '\n' >> "$2""#, system_sleep(), path);
     }
 
+    fn write_in_a_child(script: &str, path: &Path, input: &[u8]) {
+        let mut child = Command::new("sh")
+            .args(["-c", script, "sh"])
+            .arg(path)
+            .stdin(Stdio::piped())
+            .spawn()
+            .expect("sh");
+        let mut stdin = child.stdin.take().expect("its input");
+        stdin.write_all(input).expect("write");
+        drop(stdin);
+        assert!(child.wait().expect("wait").success(), "{script}");
+    }
+
+    pub(crate) fn write(path: &Path, body: &str) {
+        write_in_a_child(r#"cat > "$1" && chmod 755 "$1""#, path, body.as_bytes());
+    }
+
+    pub(crate) fn append(path: &Path, bytes: &[u8]) {
+        write_in_a_child(r#"cat >> "$1""#, path, bytes);
+    }
+
     pub(crate) fn hash_of(path: &Path) -> String {
         format!("{:x}", Sha256::digest(std::fs::read(path).expect("read")))
     }
 
     pub(crate) fn run_script(interpreter: &Path, script: &Path) -> Program {
-        let child = Command::new(interpreter)
-            .arg(script)
-            .stdin(std::process::Stdio::piped())
-            .spawn()
-            .expect("spawn");
+        let child =
+            crate::spawn::spawn(Command::new(interpreter).arg(script).stdin(Stdio::piped()))
+                .expect("spawn");
         program(child)
     }
 
@@ -195,11 +215,7 @@ pub(crate) mod programs {
 
     pub(crate) fn run(path: &Path) -> Program {
         use std::os::unix::process::CommandExt;
-        let child = Command::new(path)
-            .arg0("sleep")
-            .arg("60")
-            .spawn()
-            .expect("spawn");
+        let child = crate::spawn::spawn(Command::new(path).arg0("sleep").arg("60")).expect("spawn");
         program(child)
     }
 }
@@ -523,36 +539,53 @@ fn hashing_refuses_special_unlinked_and_oversized_files() {
 
 #[test]
 fn repeated_linux_peer_resolution_hits_digest_cache() {
-    use std::io::Write;
     use std::time::Instant;
 
     let dir = tempfile::tempdir().expect("dir");
     let path = programs::install(dir.path());
-    let mut padded = std::fs::OpenOptions::new()
-        .append(true)
-        .open(&path)
-        .expect("open");
-    let block = vec![0x90u8; 1024 * 1024];
-    for _ in 0..32 {
-        padded.write_all(&block).expect("pad");
-    }
-    drop(padded);
+    programs::append(&path, &vec![0x90u8; 32 << 20]);
 
     let running = programs::run(&path);
-    let cold_start = Instant::now();
-    let first = linux::resolve_checking(&running.token, &|_, _| Some(false));
-    let cold_us = cold_start.elapsed().as_micros();
+    use ardia_fs::settled_times::{FILE_TIME_STEP, clock::after_the_last_change};
+    after_the_last_change(&path, FILE_TIME_STEP, || {
+        let cold_start = Instant::now();
+        let first = linux::resolve_checking(&running.token, &|_, _| Some(false));
+        let cold_us = cold_start.elapsed().as_micros();
 
-    let warm_start = Instant::now();
-    let iters = 200u128;
-    for _ in 0..iters {
-        let again = linux::resolve_checking(&running.token, &|_, _| Some(false));
-        assert_eq!(again, first);
+        let warm_start = Instant::now();
+        let iters = 200u128;
+        for _ in 0..iters {
+            let again = linux::resolve_checking(&running.token, &|_, _| Some(false));
+            assert_eq!(again, first);
+        }
+        let warm_us = warm_start.elapsed().as_micros() as f64 / iters as f64;
+        assert!(first.cdhash.is_some());
+        assert!(
+            warm_us < cold_us as f64 / 10.0,
+            "expected warm resolve ({warm_us:.1}us) to be >10x faster than cold ({cold_us}us)"
+        );
+    });
+}
+
+#[test]
+fn a_program_file_is_read_again_until_its_times_settle() {
+    use std::io::{Seek, Write};
+
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("program");
+    let digest = || {
+        let mut file = std::fs::File::open(&path).expect("open");
+        linux::executable_digest(&mut file, 1 << 20).expect("a digest")
+    };
+    std::fs::write(&path, vec![0u8; 4096]).expect("write");
+    let mut file = std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .expect("open");
+    let mut digests = std::collections::HashSet::new();
+    for round in 0u16..500 {
+        file.rewind().expect("rewind");
+        file.write_all(&round.to_le_bytes()).expect("write");
+        assert!(digests.insert(digest()), "round {round} wasn't read");
     }
-    let warm_us = warm_start.elapsed().as_micros() as f64 / iters as f64;
-    assert!(first.cdhash.is_some());
-    assert!(
-        warm_us < cold_us as f64 / 10.0,
-        "expected warm resolve ({warm_us:.1}us) to be >10x faster than cold ({cold_us}us)"
-    );
 }

@@ -82,6 +82,7 @@ TEST_FN = re.compile(
 )
 TEST_ATTR = re.compile(r'#\[(?:[\w:]+::)?test\b')
 BRACE_TOKEN = re.compile(r'''[{}"']|/[*/]|b?r#*"|b"''')
+QUOTE_TOKEN = re.compile(r'''["']|/[*/]|b?r#*"|b"''')
 MACOS_APP_CASES = (
     "applescript_main_thread",
     "hosted_input",
@@ -1864,89 +1865,24 @@ def manifest_custom_harnesses(package, root=REPO):
 INLINE_MOD_DECL = re.compile(r'\b(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z0-9_]+)\s*\{')
 
 
-def skip_rust_non_code(text, idx):
-    length = len(text)
-    if text.startswith("//", idx):
-        nl = text.find("\n", idx + 2)
-        return length if nl == -1 else nl + 1
-    if text.startswith("/*", idx):
-        idx += 2
-        nest = 1
-        while idx < length and nest > 0:
-            if text.startswith("/*", idx):
-                nest += 1
-                idx += 2
-            elif text.startswith("*/", idx):
-                nest -= 1
-                idx += 2
-            else:
-                idx += 1
-        return idx
-    if text[idx] in {"r", "b"}:
-        pos = idx + 1
-        if text[idx] == "b" and pos < length and text[pos] == "r":
-            pos += 1
-        if text[idx] == "r" or pos > idx + 1:
-            hashes = 0
-            while pos < length and text[pos] == "#":
-                hashes += 1
-                pos += 1
-            if pos < length and text[pos] == '"':
-                closing = '"' + ("#" * hashes)
-                end = text.find(closing, pos + 1)
-                return length if end == -1 else end + len(closing)
-        elif pos < length and text[pos] == '"':
-            idx = pos
-    if text[idx] == '"':
-        idx += 1
-        while idx < length:
-            if text[idx] == "\\":
-                idx += 2
-            elif text[idx] == '"':
-                return idx + 1
-            else:
-                idx += 1
-        return length
-    if text[idx] == "'" and idx + 1 < length:
-        if text[idx + 1] == "\\":
-            end = text.find("'", idx + 3)
-            if end != -1 and end - idx <= 12:
-                return end + 1
-        elif idx + 2 < length and text[idx + 2] == "'" and text[idx + 1] != "'":
-            return idx + 3
-    return None
-
-
-def brace_end(text, open_pos):
-    depth = 0
-    idx = open_pos
-    length = len(text)
-    while match := BRACE_TOKEN.search(text, idx):
-        idx = match.start()
-        skipped = skip_rust_non_code(text, idx)
-        if skipped is not None:
-            idx = skipped
-            continue
-        ch = text[idx]
-        if ch == "{":
-            depth += 1
-        elif ch == "}":
-            depth -= 1
-            if depth == 0:
-                return idx + 1
-        idx += 1
-    return length
-
-
 def brace_body(text, open_pos):
-    return text[open_pos:brace_end(text, open_pos)]
+    return text[open_pos:planner_cfg_helpers().brace_end(text, open_pos)]
+
+
+def find_in_code(pattern, text):
+    code = 0
+    for match in pattern.finditer(text):
+        while (token := QUOTE_TOKEN.search(text, code, match.start())):
+            code = skip_rust_non_code(text, token.start()) or token.end()
+        if code <= match.start():
+            yield match
 
 
 def inline_mod_spans(text):
     spans = []
-    for match in INLINE_MOD_DECL.finditer(text):
+    for match in find_in_code(INLINE_MOD_DECL, text):
         open_pos = match.end() - 1
-        spans.append((open_pos, brace_end(text, open_pos), match.group(1)))
+        spans.append((open_pos, planner_cfg_helpers().brace_end(text, open_pos), match.group(1)))
     return spans
 
 
@@ -1973,7 +1909,7 @@ def resolve_mod_prefixes(root, files, platform=None):
             continue
         folder = owner.parent if owner.stem in {"mod", "lib", "main"} else owner.with_suffix("")
         scopes = [
-            (match.end() - 1, brace_end(text, match.end() - 1), match[1], planner.attributes_before(text, match.start()))
+            (match.end() - 1, planner.brace_end(text, match.end() - 1), match[1], planner.attributes_before(text, match.start()))
             for match in planner.MODULE.finditer(text) if match[2] == "{"
         ]
         for match in declarations:
@@ -2095,7 +2031,22 @@ def windows_modules_may_have_tests(prefixes, mod_prefixes, inline):
     return False
 
 
+def reads_all_sources(text):
+    return 'env!("CARGO_MANIFEST_DIR")' in text and '.join("src")' in text
+
+
+def helpers_that_read_all_sources(text):
+    if not reads_all_sources(text):
+        return []
+    return [
+        match.group(1) for match in find_in_code(re.compile(r'\bfn\s+(\w+)\s*\('), text)
+        if (open_pos := text.find("{", match.end())) != -1 and reads_all_sources(brace_body(text, open_pos))
+    ]
+
+
 def uses_platform_test_inputs(text, platform, filesystem=False):
+    if reads_all_sources(text):
+        return True
     if filesystem and FILESYSTEM_CALL.search(text):
         return True
     if platform == "macos":
@@ -2173,6 +2124,7 @@ def scan_source_tree(root, platform, *, filesystem=False):
                         inline.append((owner, attrs + followed[0][mod_pos - match.end():-1] + brace_body(text, followed.end() - 1)))
         if "macro_rules!" in text and f'cfg!(target_os = "{platform}")' in text:
             prefixes.update(f"{base}::" if base else "" for base in bases)
+        source_readers = helpers_that_read_all_sources(text)
         for match in TEST_FN.finditer(text):
             attrs, fn_name = match.group(1), match.group(2)
             if not TEST_ATTR.search(attrs):
@@ -2182,7 +2134,9 @@ def scan_source_tree(root, platform, *, filesystem=False):
                 continue
             open_pos = text.find("{", match.end())
             body = brace_body(text, open_pos) if open_pos != -1 else ""
-            if text_has_platform_cfg(body, platform) or uses_platform_test_inputs(body, platform, filesystem):
+            if text_has_platform_cfg(body, platform) or uses_platform_test_inputs(body, platform, filesystem) or any(
+                re.search(rf'\b{name}\(', body) for name in source_readers
+            ):
                 direct_tests.update((owner, fn_name) for owner in owners(match.start()))
     if platform == "windows" and root.name == "src" and prefixes and "" not in prefixes and not direct_tests:
         if not windows_modules_may_have_tests(prefixes, mod_prefixes, inline):
@@ -2352,12 +2306,6 @@ def run_nextest(flags, identities, scratch, expr=None, *, serial_bundle_script=F
         for case in ET.parse(junit).iter("testcase")
         if case.find("failure") is None and case.find("error") is None and case.find("skipped") is None
     }
-
-
-def binary_filter_expr(data, allowed_binaries):
-    if len(allowed_binaries) == len(data["rust-suites"]):
-        return None
-    return " | ".join(f"binary_id(={bid})" for bid in allowed_binaries)
 
 
 def report(expected=(), ignored=(), passed=(), doctests=0, ignored_doctests=0):
@@ -4284,6 +4232,8 @@ def main():
 def dispatch(args):
     if args.command == "prune-lint":
         prune_stale_artifacts(set(), cutoff=time.time() - 86400)
+        if not any(sticky_children(target_root() / "debug" / "incremental")):
+            raise ValueError("Clippy left no incremental state to cache; set CARGO_INCREMENTAL=1, because Cargo ignores per-package overrides on CI")
         stage_incremental("clippy-incremental", CLIPPY_INCREMENTAL_UNITS)
     elif args.command == "stage-windows-incremental":
         stage_incremental("windows-incremental", WINDOWS_INCREMENTAL_UNITS, args.profile, time.time() - 2 * 86400)

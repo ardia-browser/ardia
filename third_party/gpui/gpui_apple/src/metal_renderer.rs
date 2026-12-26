@@ -34,7 +34,8 @@ use image::{Rgba32FImage, RgbaImage};
 use objc2::{Message, rc::Retained, runtime::ProtocolObject};
 use objc2_core_foundation::{CFRetained, CFString, CGSize};
 use objc2_core_graphics::{
-    CGColorSpace, kCGColorSpaceDisplayP3, kCGColorSpaceExtendedDisplayP3, kCGColorSpaceExtendedSRGB,
+    CGColorSpace, kCGColorSpaceDisplayP3, kCGColorSpaceExtendedDisplayP3,
+    kCGColorSpaceExtendedSRGB, kCGColorSpaceSRGB,
 };
 use objc2_core_video::{
     CVMetalTexture, CVMetalTextureCache, CVMetalTextureGetTexture, CVPixelBufferGetHeightOfPlane,
@@ -133,7 +134,7 @@ pub fn drawable_pixel_format(deep_color: bool) -> MTLPixelFormat {
 fn layer_color_space_name(use_display_p3: bool, deep_color: bool) -> Option<&'static CFString> {
     unsafe {
         match (use_display_p3, deep_color) {
-            (false, false) => None,
+            (false, false) => Some(kCGColorSpaceSRGB),
             (true, false) => Some(kCGColorSpaceDisplayP3),
             (false, true) => Some(kCGColorSpaceExtendedSRGB),
             (true, true) => Some(kCGColorSpaceExtendedDisplayP3),
@@ -1435,6 +1436,30 @@ impl MetalRenderer {
 
     pub fn layer(&self) -> Option<&CAMetalLayer> {
         self.layer.as_deref()
+    }
+
+    #[allow(missing_docs)]
+    #[cfg(target_os = "macos")]
+    pub fn renew_layer(&mut self) -> bool {
+        let Some(old) = self.layer.take() else {
+            return false;
+        };
+        let layer = CAMetalLayer::new();
+        let deep_color = self.drawable_format == drawable_pixel_format(true);
+        let transparent = !old.isOpaque();
+        Self::configure_layer(
+            &layer,
+            &self.device,
+            transparent,
+            self.use_display_p3,
+            deep_color,
+        );
+        layer.setDrawableSize(old.drawableSize());
+        layer.setContentsScale(old.contentsScale());
+        layer.setContentsGravity(&old.contentsGravity());
+        layer.setPresentsWithTransaction(old.presentsWithTransaction());
+        self.layer = Some(layer);
+        true
     }
 
     pub fn layer_ptr(&self) -> *mut CAMetalLayer {
@@ -5431,16 +5456,14 @@ mod tests {
 
     #[test]
     fn a_window_layer_without_deep_color_stays_eight_bit() -> Result<()> {
-        let today = CAMetalLayer::new();
-        today.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
         for (use_display_p3, name) in [
-            (false, color_space_name(&today)),
-            (true, Some(unsafe { kCGColorSpaceDisplayP3 }.to_string())),
+            (false, unsafe { kCGColorSpaceSRGB }),
+            (true, unsafe { kCGColorSpaceDisplayP3 }),
         ] {
             let renderer = new_renderer(Default::default(), false, use_display_p3, false)?;
             let layer = renderer.layer().context("a window layer")?;
             assert_eq!(layer.pixelFormat(), MTLPixelFormat::BGRA8Unorm);
-            assert_eq!(color_space_name(layer), name);
+            assert_eq!(color_space_name(layer), Some(name.to_string()));
             assert!(!layer.wantsExtendedDynamicRangeContent());
         }
         Ok(())

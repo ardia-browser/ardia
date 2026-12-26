@@ -1171,7 +1171,7 @@ fn settings_slash_follows_the_character_on_the_active_layout(cx: &mut TestAppCon
 fn settings_slash_hint_only_offers_an_available_shortcut(cx: &mut TestAppContext) {
     let mut s = Win::settings(cx);
     let hint = s.bounds("settings-search-hint").expect("slash hint");
-    assert_eq!(hint.size, gpui::size(px(16.), px(16.)));
+    assert_eq!(hint.size, gpui::size(px(20.), px(20.)));
     for keys in [
         "cmd-/", "ctrl-/", "super-/", "alt-/", "shift-/", "?", "fn-/",
     ] {
@@ -2113,7 +2113,7 @@ fn onboarding_switching_browsers_replaces_the_previous_live_layout(cx: &mut Test
             assert_eq!(preview.tab_layout, journal.tab_layout);
             assert_eq!(preview.address_bar, journal.address_bar);
             assert_eq!(v.step(), Step::Layout);
-            assert_eq!(context.window_layout, Some(layout));
+            assert_eq!(context.setting("tabLayout"), serde_json::json!(layout));
             for key in ["tabLayout", "addressBar", "commandBarPlacement"] {
                 assert_eq!(v.flow.resolve(key, &context), source.preset()[key]);
             }

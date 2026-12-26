@@ -78,6 +78,7 @@ class MainActivity : ComponentActivity() {
                 ElementZapLayer(app)
             }
         }
+        InsetHold.install(this)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 val handled = browser?.back() ?: false

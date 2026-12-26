@@ -388,7 +388,10 @@ mod linux_host {
             div()
                 .size_full()
                 .track_focus(&self.focus)
-                .on_key_down(cx.listener(|view, _, window, _| {
+                .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, _| {
+                    if event.keystroke.key != "a" {
+                        return;
+                    }
                     view.presses.set(view.presses.get() + 1);
                     if view.closes {
                         window.remove_window();
@@ -399,6 +402,7 @@ mod linux_host {
 
     fn a_held_key_closes_only_the_window_it_was_pressed_in() {
         const A: u8 = 38;
+        const S: u8 = 39;
         let host = Rc::new(PollLoop::default());
         let application =
             gpui_platform::attached_linux_application(host.clone()).expect("an attached X11 app");
@@ -445,14 +449,28 @@ mod linux_host {
         };
         let [first, second, stays] = [true, true, false].map(open);
 
+        let page_key_is_dropped = |name: &str| {
+            handle.update(|cx| {
+                let window = cx.windows()[0].window_id();
+                cx.page_key_outlived_its_window(window, &[name.to_owned()], false)
+            })
+        };
+
         focus_window(&host, &engine, first.0);
+        fake_pointer(&engine, xproto::KEY_PRESS_EVENT, S, None);
         hold(true);
         host.pump_until(|| first.1.get() == 1, "the press to close its window");
         focus_window(&host, &engine, second.0);
         host.pump_for(Duration::from_millis(1200));
         assert_eq!(second.1.get(), 0, "the held key closed the window behind");
+        assert!(page_key_is_dropped("a"), "a page gets the held key, too");
         hold(false);
         host.pump_for(Duration::from_millis(100));
+        assert!(
+            !page_key_is_dropped("a"),
+            "a key let go runs again while another one stays down"
+        );
+        fake_pointer(&engine, xproto::KEY_RELEASE_EVENT, S, None);
         hold(true);
         host.pump_until(|| second.1.get() == 1, "a new press to close the window");
         hold(false);

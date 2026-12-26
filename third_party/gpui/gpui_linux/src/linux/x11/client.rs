@@ -334,9 +334,7 @@ impl X11ClientStatePtr {
         let state = &mut *state;
         state
             .fast_key_repeats
-            .window_closed(&state.xcb_connection, |key| {
-                state.xkb.key_get_one_sym(key.into()).is_modifier_key()
-            })
+            .window_closed(&state.xcb_connection, |key| key_names(&state.xkb, key))
             .log_err();
     }
 
@@ -1601,13 +1599,15 @@ impl X11Client {
                     }
                     keystroke
                 };
-                gpui::note_key_press(state.fast_key_repeats.is_repeat(&event));
+                let is_repeat = state.fast_key_repeats.is_repeat(&event);
                 drop(state);
-                window.handle_input(PlatformInput::KeyDown(gpui::KeyDownEvent {
-                    keystroke,
-                    is_held: false,
-                    prefer_character_input: false,
-                }));
+                gpui::dispatch_native_key(is_repeat, || {
+                    window.handle_input(PlatformInput::KeyDown(gpui::KeyDownEvent {
+                        keystroke,
+                        is_held: false,
+                        prefer_character_input: false,
+                    }))
+                });
             }
             Event::KeyRelease(event) => {
                 let window = self.get_window(event.event)?;
@@ -3478,6 +3478,18 @@ fn valid_scale_factor(scale_factor: f32) -> bool {
 }
 
 #[inline]
+fn key_names(xkb: &xkbc::State, key: xproto::Keycode) -> Vec<String> {
+    if xkb.key_get_one_sym(key.into()).is_modifier_key() {
+        return Vec::new();
+    }
+    [xproto::KeyButMask::default(), xproto::KeyButMask::SHIFT]
+        .map(|held| {
+            let state = xkb_state_for_key_event(xkb, held);
+            keystroke_from_xkb(&state, modifiers_from_state(held), key.into()).key
+        })
+        .into()
+}
+
 fn xkb_state_for_key_event(xkb: &xkbc::State, event_state: xproto::KeyButMask) -> xkbc::State {
     let keymap = xkb.get_keymap();
     let mut key_event_state = xkbc::State::new(&keymap);

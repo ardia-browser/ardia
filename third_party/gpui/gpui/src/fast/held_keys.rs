@@ -1,20 +1,28 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use crate::{App, DispatchEventResult, PlatformInput, Window, WindowId};
 
 thread_local! {
     static PRESS_IS_A_REPEAT: Cell<bool> = const { Cell::new(false) };
-    static HELD_SINCE_A_WINDOW_CLOSED: Cell<bool> = const { Cell::new(false) };
+    static HELD_SINCE_A_WINDOW_CLOSED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
 #[doc(hidden)]
-pub fn note_key_press(is_a_repeat: bool) {
+pub fn dispatch_native_key<R>(is_a_repeat: bool, dispatch: impl FnOnce() -> R) -> R {
+    struct Ended;
+    impl Drop for Ended {
+        fn drop(&mut self) {
+            PRESS_IS_A_REPEAT.set(false);
+        }
+    }
+    let _ended = Ended;
     PRESS_IS_A_REPEAT.set(is_a_repeat);
+    dispatch()
 }
 
 #[doc(hidden)]
-pub fn note_key_held_since_a_window_closed(held: bool) {
-    HELD_SINCE_A_WINDOW_CLOSED.set(held);
+pub fn note_keys_held_since_a_window_closed(names: Vec<String>) {
+    HELD_SINCE_A_WINDOW_CLOSED.set(names);
 }
 
 #[derive(Clone, Copy)]
@@ -71,7 +79,8 @@ pub(crate) fn drop_outlived(
     let PlatformInput::KeyDown(press) = event else {
         return None;
     };
-    let kind = if press.is_held || PRESS_IS_A_REPEAT.get() {
+    let marked = PRESS_IS_A_REPEAT.take();
+    let kind = if press.is_held || marked {
         Press::Repeat
     } else {
         Press::New
@@ -105,7 +114,8 @@ impl App {
             names,
             Press::InPage {
                 marked_repeat,
-                held_since_a_window_closed: HELD_SINCE_A_WINDOW_CLOSED.get(),
+                held_since_a_window_closed: HELD_SINCE_A_WINDOW_CLOSED
+                    .with_borrow(|held| names.iter().any(|name| held.contains(name))),
             },
             |origin| windows.contains_key(origin),
         )

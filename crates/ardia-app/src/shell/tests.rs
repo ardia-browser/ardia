@@ -1146,10 +1146,10 @@ fn a_shortcut_held_in_a_page_stops_with_the_window_it_closed(cx: &mut gpui::Test
     assert_eq!(press(cx, 0, false), [0]);
     assert_eq!(press(cx, 0, true), [0], "it repeats in its own window");
     close(cx, 0);
-    gpui::note_key_held_since_a_window_closed(true);
+    gpui::note_keys_held_since_a_window_closed(vec!["w".to_owned(), "x".to_owned()]);
     assert_eq!(press(cx, 1, true), [0usize; 0]);
     assert_eq!(press(cx, 1, false), [0usize; 0], "Chromium can miss it");
-    gpui::note_key_held_since_a_window_closed(false);
+    gpui::note_keys_held_since_a_window_closed(vec!["x".to_owned()]);
     assert_eq!(
         press(cx, 1, true),
         [1],

@@ -16,21 +16,24 @@ use crate::linux::get_reply;
 const REMEMBERED: usize = 64;
 
 type KeyTime = (Keycode, Timestamp);
+type HeldKey = (Keycode, Vec<String>);
 
 #[derive(Default)]
 pub(crate) struct KeyRepeats {
     released: Option<KeyTime>,
     repeats: VecDeque<KeyTime>,
-    held: Vec<Keycode>,
+    held: Vec<HeldKey>,
 }
 
 fn keys_down(
     xcb: &XCBConnection,
-    counts: impl Fn(Keycode) -> bool,
-) -> anyhow::Result<Vec<Keycode>> {
+    names: impl Fn(Keycode) -> Vec<String>,
+) -> anyhow::Result<Vec<HeldKey>> {
     let keymap = get_reply(|| "X11 QueryKeymap failed.", xcb.query_keymap())?.keys;
     Ok((8..=Keycode::MAX)
-        .filter(|key| keymap[usize::from(key / 8)] & (1 << (key % 8)) != 0 && counts(*key))
+        .filter(|key| keymap[usize::from(key / 8)] & (1 << (key % 8)) != 0)
+        .map(|key| (key, names(key)))
+        .filter(|(_, names)| !names.is_empty())
         .collect())
 }
 
@@ -59,23 +62,24 @@ impl KeyRepeats {
     pub(crate) fn window_closed(
         &mut self,
         xcb: &XCBConnection,
-        is_modifier: impl Fn(Keycode) -> bool,
+        names: impl Fn(Keycode) -> Vec<String>,
     ) -> anyhow::Result<()> {
-        if keys_down(xcb, |key| !is_modifier(key))?.is_empty() {
+        if keys_down(xcb, &names)?.is_empty() {
             return Ok(());
         }
         select(xcb, xcb.setup().roots[0].root, XIEventMask::RAW_KEY_RELEASE)?;
-        self.held = keys_down(xcb, |key| !is_modifier(key))?;
+        self.held = keys_down(xcb, names)?;
         self.held_keys_changed(xcb)
     }
 
     pub(crate) fn raw_released(&mut self, key: u32, xcb: &XCBConnection) -> anyhow::Result<()> {
-        self.held.retain(|held| u32::from(*held) != key);
+        self.held.retain(|(held, _)| u32::from(*held) != key);
         self.held_keys_changed(xcb)
     }
 
     fn held_keys_changed(&self, xcb: &XCBConnection) -> anyhow::Result<()> {
-        gpui::note_key_held_since_a_window_closed(!self.held.is_empty());
+        let names = self.held.iter().flat_map(|(_, names)| names.clone());
+        gpui::note_keys_held_since_a_window_closed(names.collect());
         if self.held.is_empty() {
             select(xcb, xcb.setup().roots[0].root, XIEventMask::default())?;
         }

@@ -23,6 +23,7 @@ class PageMediaDocumentTest {
         var shownFrame: String? = null
         var shownTitle: String? = null
         val sound = PageSound<Any>({ _, _ -> }, { now }, {})
+        val typedText = PageTypedText<Any>()
         val media = PageMediaPublisher<Any>(
             pageId = "page",
             isPrivate = false,
@@ -35,7 +36,10 @@ class PageMediaDocumentTest {
                 shownTitle = report.frame?.report?.title
             },
             emit = {},
-            documentStarting = sound::reset,
+            documentStarting = {
+                sound.reset()
+                typedText.reset()
+            },
         )
         val document = PageMediaDocument<Any>(
             clock = { now },
@@ -54,8 +58,11 @@ class PageMediaDocumentTest {
             retire = {
                 media.forget(it)
                 sound.forget(it)
+                typedText.forget(it)
             },
-            receive = { reply, isMain, data -> if (!media.heard(data, reply, media.currentGeneration, isMain)) sound.heard(data, reply) },
+            receive = { reply, isMain, data ->
+                if (!media.heard(data, reply, media.currentGeneration, isMain) && !sound.heard(data, reply)) typedText.heard(data, reply, isMain)
+            },
         )
 
         fun start() {
@@ -190,6 +197,33 @@ class PageMediaDocumentTest {
         assertFalse(browser.sound.isSounding)
         browser.document.heard(replacement, true, "sound:1")
         assertTrue(browser.sound.isSounding)
+    }
+
+    @Test
+    fun typedTextReportsFlowOnlyFromAdmittedFramesAndClearOnNavigationOrRetirement() {
+        val browser = Browser()
+        val top = Any()
+        val iframe = Any()
+        val stranger = Any()
+        browser.start()
+        browser.commit(top)
+        browser.document.heard(stranger, false, "typedText:1")
+        assertFalse(browser.typedText.hasTypedText)
+        browser.document.heard(top, true, "typedText:1")
+        assertTrue(browser.typedText.hasTypedText)
+        browser.document.heard(top, true, "typedText:0")
+        assertFalse(browser.typedText.hasTypedText)
+        browser.admitFrame(iframe)
+        browser.document.heard(iframe, false, "typedText:1")
+        browser.advance()
+        browser.proveFrame(iframe)
+        assertTrue(browser.typedText.hasTypedText)
+        browser.document.heard(iframe, false, "ardiaMediaDocument:leave:" + "a".repeat(32))
+        assertFalse(browser.typedText.hasTypedText)
+        browser.document.heard(top, true, "typedText:1")
+        assertTrue(browser.typedText.hasTypedText)
+        browser.start()
+        assertFalse(browser.typedText.hasTypedText)
     }
 
     @Test

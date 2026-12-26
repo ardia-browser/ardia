@@ -1,0 +1,262 @@
+import Foundation
+
+nonisolated public enum TypedTextScript {
+  public static let handler = "ardiaTypedText"
+
+  public static let source = #"""
+  (() => {
+    if (window.__ardiaTypedText) { return; }
+    Object.defineProperty(window, '__ardiaTypedText', { value: true });
+    const frame = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+    const post = (dirty) => {
+      try { window.webkit.messageHandlers.ardiaTypedText.postMessage({ frame, dirty: !!dirty }); } catch (error) {}
+    };
+    const postPrune = () => {
+      try { window.webkit.messageHandlers.ardiaTypedText.postMessage({ frame, prune: true }); } catch (error) {}
+    };
+    const EXCLUDED = new Set(['hidden', 'password', 'submit', 'button', 'reset', 'image', 'file']);
+    const MAX_TRACKED = 256;
+    const tracked = new Set();
+    const baselines = new WeakMap();
+    let said = false;
+    const isElement = (node) => !!node && node.nodeType === 1;
+    const tagOf = (el) => String(el.tagName || '').toUpperCase();
+    const isFormField = (el) => {
+      if (!isElement(el) || el.disabled) { return false; }
+      const tag = tagOf(el);
+      if (tag === 'TEXTAREA') { return !el.readOnly; }
+      if (tag === 'SELECT') { return true; }
+      if (tag !== 'INPUT') { return false; }
+      const type = String(el.type || 'text').toLowerCase();
+      if (EXCLUDED.has(type)) { return false; }
+      if (type !== 'checkbox' && type !== 'radio' && el.readOnly) { return false; }
+      return true;
+    };
+    const editableRoot = (node) => {
+      let cur = node;
+      if (cur && cur.nodeType === 3) { cur = cur.parentElement; }
+      if (!isElement(cur) || !cur.isContentEditable) { return null; }
+      while (cur.parentElement && cur.parentElement.isContentEditable) { cur = cur.parentElement; }
+      return cur;
+    };
+    const resolveTarget = (node) => {
+      if (!node) { return null; }
+      if (isFormField(node)) { return node; }
+      return editableRoot(node);
+    };
+    const targetOf = (event) => {
+      const path = typeof event.composedPath === 'function' ? event.composedPath() : null;
+      return (path && path.length > 0 ? path[0] : event.target) || null;
+    };
+    const normalizedText = (el) => String(el.textContent || '').replace(/[\u00a0\u200b]/g, ' ').trim();
+    const isDirty = (el) => {
+      if (!el || el.isConnected === false) { return false; }
+      if (isFormField(el)) {
+        const tag = tagOf(el);
+        if (tag === 'SELECT') {
+          return Array.from(el.options || []).some((opt) => Boolean(opt.selected) !== Boolean(opt.defaultSelected));
+        }
+        if (tag === 'INPUT') {
+          const type = String(el.type || 'text').toLowerCase();
+          if (type === 'checkbox' || type === 'radio') { return Boolean(el.checked) !== Boolean(el.defaultChecked); }
+        }
+        return String(el.value || '') !== String(el.defaultValue || '');
+      }
+      if (el.isContentEditable) {
+        const initial = baselines.has(el) ? baselines.get(el) : '';
+        return normalizedText(el) !== initial;
+      }
+      return false;
+    };
+    const evaluate = () => {
+      for (const el of Array.from(tracked)) {
+        if (!isDirty(el)) { tracked.delete(el); }
+      }
+      return tracked.size > 0;
+    };
+    const report = (force) => {
+      const dirty = evaluate();
+      if (dirty === said && force !== true) { return; }
+      said = dirty;
+      post(dirty);
+    };
+    const rememberBaseline = (event, requireTrusted) => {
+      if (requireTrusted && !event.isTrusted) { return; }
+      const target = resolveTarget(targetOf(event));
+      if (target && target.isContentEditable && !baselines.has(target)) {
+        baselines.set(target, normalizedText(target));
+      }
+    };
+    const edited = (event) => {
+      if (!event.isTrusted) { return; }
+      const target = resolveTarget(targetOf(event));
+      if (!target) { return; }
+      if (isDirty(target)) {
+        if (!tracked.has(target)) {
+          if (tracked.size >= MAX_TRACKED) { evaluate(); }
+          if (tracked.size < MAX_TRACKED) { tracked.add(target); }
+        }
+      } else {
+        tracked.delete(target);
+      }
+      report();
+    };
+    const clearForm = (form) => {
+      if (!isElement(form)) { return; }
+      for (const el of Array.from(tracked)) {
+        if (el.form === form || (typeof form.contains === 'function' && form.contains(el))) {
+          tracked.delete(el);
+        }
+      }
+    };
+    document.addEventListener('focusin', (event) => rememberBaseline(event, false), true);
+    document.addEventListener('beforeinput', (event) => rememberBaseline(event, true), true);
+    document.addEventListener('input', edited, true);
+    document.addEventListener('change', edited, true);
+    document.addEventListener('focusout', () => { if (tracked.size > 0) { report(); } }, true);
+    document.addEventListener('visibilitychange', () => { if (tracked.size > 0) { report(); } }, true);
+    document.addEventListener('keydown', (event) => {
+      if (event.isTrusted && !event.repeat && event.key === 'Enter' && tracked.size > 0 && typeof setTimeout === 'function') {
+        setTimeout(() => report(), 50);
+      }
+    }, true);
+    document.addEventListener('submit', (event) => {
+      const form = targetOf(event);
+      const finish = () => {
+        if (!event.defaultPrevented) { clearForm(form); }
+        report();
+      };
+      if (typeof setTimeout === 'function') { setTimeout(finish, 0); } else { finish(); }
+    }, true);
+    document.addEventListener('reset', (event) => {
+      const form = targetOf(event);
+      const recheck = () => {
+        if (!event.defaultPrevented && isElement(form)) {
+          for (const el of Array.from(tracked)) {
+            if (el.isContentEditable && typeof form.contains === 'function' && form.contains(el)) {
+              baselines.set(el, normalizedText(el));
+            }
+          }
+        }
+        report();
+      };
+      if (typeof setTimeout === 'function') { setTimeout(recheck, 0); } else { recheck(); }
+    }, true);
+    const hasIframe = (node) => isElement(node) && (tagOf(node) === 'IFRAME' || (typeof node.querySelector === 'function' && !!node.querySelector('iframe')));
+    if (window === window.top && typeof MutationObserver === 'function') {
+      let pruneTimer = null;
+      const schedulePrune = () => {
+        if (pruneTimer !== null) { return; }
+        if (typeof setTimeout === 'function') {
+          pruneTimer = setTimeout(() => {
+            pruneTimer = null;
+            postPrune();
+          }, 0);
+        } else {
+          postPrune();
+        }
+      };
+      new MutationObserver((records) => {
+        for (const record of records) {
+          if (!record.removedNodes || record.removedNodes.length === 0) { continue; }
+          for (const node of record.removedNodes) {
+            if (hasIframe(node)) {
+              schedulePrune();
+              return;
+            }
+          }
+        }
+      }).observe(document, { subtree: true, childList: true });
+    }
+    window.addEventListener('pagehide', (event) => {
+      if (!event || !event.persisted) { tracked.clear(); }
+      if (said) {
+        said = false;
+        post(false);
+      }
+    }, true);
+    window.addEventListener('pageshow', (event) => {
+      if (event && event.persisted) { report(true); }
+    }, true);
+  })();
+  """#
+}
+
+nonisolated public enum TypedTextReport: Hashable, Sendable {
+  case state(frame: String, isDirty: Bool)
+  case prune(frame: String)
+
+  public static func parse(_ body: Any) -> TypedTextReport? {
+    guard let fields = body as? [String: Any], fields.count == 2 else { return nil }
+    guard let frame = fields["frame"] as? String, isFrameToken(frame) else { return nil }
+    if let dirty = strictBool(fields["dirty"]) {
+      return .state(frame: frame, isDirty: dirty)
+    }
+    if strictBool(fields["prune"]) == true {
+      return .prune(frame: frame)
+    }
+    return nil
+  }
+
+  private static func isFrameToken(_ value: String) -> Bool {
+    guard value.utf8.count == 32 else { return false }
+    return value.utf8.allSatisfy { ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102) }
+  }
+
+  private static func strictBool(_ value: Any?) -> Bool? {
+    guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+    return number.boolValue
+  }
+}
+
+nonisolated public struct TypedTextTracker: Sendable {
+  public static let maxFrames = 64
+
+  private var mainFrameDirty = false
+  private var dirtySubframes: Set<String> = []
+
+  public init() {}
+
+  public var hasTypedText: Bool { mainFrameDirty || !dirtySubframes.isEmpty }
+  public var dirtyFrameCount: Int { (mainFrameDirty ? 1 : 0) + dirtySubframes.count }
+  public var dirtySubframeCount: Int { dirtySubframes.count }
+
+  @discardableResult
+  public mutating func apply(_ report: TypedTextReport, isMainFrame: Bool) -> Bool {
+    let before = hasTypedText
+    switch report {
+    case .state(let frame, let isDirty):
+      if isMainFrame {
+        mainFrameDirty = isDirty
+      } else if isDirty {
+        if !dirtySubframes.contains(frame), dirtySubframes.count < Self.maxFrames {
+          dirtySubframes.insert(frame)
+        }
+      } else {
+        dirtySubframes.remove(frame)
+      }
+    case .prune:
+      break
+    }
+    return hasTypedText != before
+  }
+
+  @discardableResult
+  public mutating func removeSubframe(_ frame: String) -> Bool {
+    let before = hasTypedText
+    dirtySubframes.remove(frame)
+    return hasTypedText != before
+  }
+
+  public func containsSubframe(_ frame: String) -> Bool {
+    dirtySubframes.contains(frame)
+  }
+
+  @discardableResult
+  public mutating func reset() -> Bool {
+    guard hasTypedText else { return false }
+    mainFrameDirty = false
+    dirtySubframes.removeAll()
+    return true
+  }
+}

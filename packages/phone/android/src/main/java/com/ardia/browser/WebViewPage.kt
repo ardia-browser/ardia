@@ -120,14 +120,18 @@ internal class WebViewPage(
     private fun isCurrentMediaFrame(reply: JavaScriptReplyProxy): Boolean = mediaDocument?.admits(reply) == true
     internal val media = PageMedia(id, isPrivate, mainHandler, engine::mediaHeard, engine::mediaEvent, engine::mediaKeepsPlaying, ::isCurrentMediaFrame) {
         sound.reset()
+        typedText.reset()
         engine.mediaDocumentStarted(id)
     }
     private val sound = PageSound<JavaScriptReplyProxy>(
         { frame, text -> if (isCurrentMediaFrame(frame)) frame.postMessage(text) },
         SystemClock::elapsedRealtime,
     ) { engine.soundChanged() }
+    private val typedText = PageTypedText<JavaScriptReplyProxy>()
 
     internal val isSounding: Boolean get() = sound.isSounding
+
+    internal val hasTypedText: Boolean get() = webView != null && typedText.hasTypedText
 
     internal fun pauseSound() = sound.pause()
 
@@ -837,8 +841,11 @@ internal class WebViewPage(
                 retire = { reply ->
                     media.forget(reply)
                     sound.forget(reply)
+                    typedText.forget(reply)
                 },
-                receive = { reply, isMainFrame, data -> if (!media.heard(data, reply, generation, isMainFrame)) sound.heard(data, reply) },
+                receive = { reply, isMainFrame, data ->
+                    if (!media.heard(data, reply, generation, isMainFrame) && !sound.heard(data, reply)) typedText.heard(data, reply, isMainFrame)
+                },
             ).also { mediaDocument = it }
         } else null
         if (documents != null) {
@@ -847,6 +854,7 @@ internal class WebViewPage(
             PageMediaScript.load(engine.appContext.assets, engine.mediaKeepsPlaying())?.let { WebViewCompat.addDocumentStartJavaScript(web, it, setOf("*")) }
             PageVideoButton.load(engine.appContext.assets)?.let { WebViewCompat.addDocumentStartJavaScript(web, it, setOf("*")) }
             WebViewCompat.addDocumentStartJavaScript(web, PageSound.script, setOf("*"))
+            WebViewCompat.addDocumentStartJavaScript(web, PageTypedText.script, setOf("*"))
             WebViewCompat.addDocumentStartJavaScript(web, PageMediaDocument.script, setOf("*"))
             PageMediaParking.watch(web) {
                 media.transferring()
@@ -989,6 +997,7 @@ internal class WebViewPage(
         nightShadeUrl = null
         blobs.reset()
         sound.reset()
+        typedText.reset()
         installedStart = null
         installedEnd = null
         installedBundle = null
@@ -1098,6 +1107,7 @@ internal class WebViewPage(
         logins.navigated()
         logins.documentStarted()
         mediaDocument?.started()
+        typedText.reset()
         viewMoved()
         filterPageUrl = url
         reportsContent = false

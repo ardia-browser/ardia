@@ -1,0 +1,292 @@
+package com.ardia.browser
+
+import java.io.File
+import java.util.concurrent.TimeUnit
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.BeforeClass
+import org.junit.Test
+
+class PageTypedTextScriptTest {
+    companion object {
+        private lateinit var seen: JSONObject
+
+        private val driver = """
+const vm = require("vm");
+const fs = require("fs");
+const posted = [];
+const bridgeListeners = [];
+const documentListeners = {};
+const windowListeners = {};
+const timers = [];
+class EventTarget {
+  addEventListener(type, listener) { this.listeners = this.listeners || {}; (this.listeners[type] = this.listeners[type] || []).push(listener); }
+}
+const document = Object.assign(new EventTarget(), {
+  set listeners(value) {},
+  get listeners() { return documentListeners; },
+});
+const context = {
+  ardiaPage: { postMessage: (text) => posted.push(text), addEventListener: (type, listener) => bridgeListeners.push(listener) },
+  EventTarget,
+  document,
+  setTimeout: (run) => { timers.push(run); return timers.length; },
+};
+context.window = Object.assign(new EventTarget(), context, {
+  set listeners(value) {},
+  get listeners() { return windowListeners; },
+});
+vm.createContext(context);
+const source = fs.readFileSync(process.argv[2], "utf8");
+vm.runInContext(source, context);
+vm.runInContext(source, context);
+const fireDoc = (type, event) => { for (const fn of documentListeners[type] || []) fn(event); };
+const fireWin = (type, event) => { for (const fn of windowListeners[type] || []) fn(event); };
+const tell = (data) => bridgeListeners.forEach((fn) => fn({ data }));
+const flushTimers = () => { while (timers.length) timers.shift()(); };
+const makeForm = () => {
+  const fields = [];
+  return {
+    nodeType: 1,
+    tagName: "FORM",
+    fields,
+    contains(el) { return fields.includes(el); },
+    add(el) { el.form = this; fields.push(el); return el; },
+  };
+};
+const makeInput = (type, value = "", defaultValue = "") => ({
+  nodeType: 1, tagName: "INPUT", type, value, defaultValue,
+  checked: false, defaultChecked: false, disabled: false, readOnly: false, isConnected: true,
+});
+const makeTextarea = (value = "", defaultValue = "") => ({
+  nodeType: 1, tagName: "TEXTAREA", value, defaultValue, disabled: false, readOnly: false, isConnected: true,
+});
+const makeSelect = () => {
+  const optA = { selected: true, defaultSelected: true };
+  const optB = { selected: false, defaultSelected: false };
+  return { nodeType: 1, tagName: "SELECT", options: [optA, optB], disabled: false, isConnected: true };
+};
+const makeEditable = (text = "") => ({
+  nodeType: 1, tagName: "DIV", isContentEditable: true, textContent: text, isConnected: true,
+});
+const seen = {};
+
+const text = makeInput("text");
+text.value = "programmatic";
+fireDoc("input", { target: text, isTrusted: false });
+seen.untrustedIgnored = posted.length;
+
+for (const excluded of ["hidden", "password", "submit", "button", "reset", "image", "file"]) {
+  const el = makeInput(excluded, "secret", "");
+  fireDoc("input", { target: el, isTrusted: true });
+}
+seen.excludedIgnored = posted.length;
+
+text.value = "hello world";
+fireDoc("input", { target: text, isTrusted: true });
+seen.afterTyping = posted.slice();
+
+text.value = "hello world!";
+fireDoc("input", { target: text, isTrusted: true });
+seen.dedupedCount = posted.length;
+
+text.value = "";
+fireDoc("input", { target: text, isTrusted: true });
+seen.afterClearing = posted.slice();
+
+const area = makeTextarea();
+area.value = "draft reply";
+fireDoc("input", { target: area, isTrusted: true });
+seen.textareaDirty = posted[posted.length - 1];
+area.value = "";
+fireDoc("input", { target: area, isTrusted: true });
+seen.textareaCleared = posted[posted.length - 1];
+
+const select = makeSelect();
+select.options[0].selected = false;
+select.options[1].selected = true;
+fireDoc("change", { target: select, isTrusted: true });
+seen.selectDirty = posted[posted.length - 1];
+select.options[0].selected = true;
+select.options[1].selected = false;
+fireDoc("change", { target: select, isTrusted: true });
+seen.selectCleared = posted[posted.length - 1];
+
+const box = makeInput("checkbox");
+box.checked = true;
+fireDoc("change", { target: box, isTrusted: true });
+seen.checkboxDirty = posted[posted.length - 1];
+box.checked = false;
+fireDoc("change", { target: box, isTrusted: true });
+seen.checkboxCleared = posted[posted.length - 1];
+
+const editor = makeEditable("");
+fireDoc("focusin", { target: editor, isTrusted: true });
+editor.textContent = "Rich draft";
+fireDoc("input", { target: editor, isTrusted: true });
+seen.editableDirty = posted[posted.length - 1];
+fireDoc("focusout", { target: editor, isTrusted: true });
+fireDoc("visibilitychange", { target: document, isTrusted: true });
+seen.editableStaysDirtyOnBlur = posted[posted.length - 1];
+fireDoc("focusin", { target: editor, isTrusted: true });
+editor.textContent = "\u00a0";
+fireDoc("input", { target: editor, isTrusted: true });
+seen.editableCleared = posted[posted.length - 1];
+
+const formA = makeForm();
+const formB = makeForm();
+const fieldA = formA.add(makeInput("text"));
+const fieldB = formB.add(makeTextarea());
+fieldA.value = "search query";
+fireDoc("input", { target: fieldA, isTrusted: true });
+fieldB.value = "other draft";
+fireDoc("input", { target: fieldB, isTrusted: true });
+fireDoc("submit", { target: formA, isTrusted: true, defaultPrevented: false });
+flushTimers();
+seen.submitKeepsOtherForm = posted[posted.length - 1];
+fireDoc("submit", { target: formB, isTrusted: true, defaultPrevented: false });
+flushTimers();
+seen.submitClearsLastForm = posted[posted.length - 1];
+
+const spaForm = makeForm();
+const spaField = spaForm.add(makeInput("text"));
+spaField.value = "validation error draft";
+fireDoc("input", { target: spaField, isTrusted: true });
+const preventedKeep = { target: spaForm, isTrusted: true, defaultPrevented: false };
+fireDoc("submit", preventedKeep);
+preventedKeep.defaultPrevented = true;
+flushTimers();
+seen.preventedSubmitKeepsText = posted[posted.length - 1];
+
+const preventedClear = { target: spaForm, isTrusted: true, defaultPrevented: false };
+fireDoc("submit", preventedClear);
+preventedClear.defaultPrevented = true;
+spaField.value = "";
+flushTimers();
+seen.preventedSubmitClearedField = posted[posted.length - 1];
+
+const spaRemoveForm = makeForm();
+const spaRemoveField = spaRemoveForm.add(makeTextarea());
+spaRemoveField.value = "removed after submit";
+fireDoc("input", { target: spaRemoveField, isTrusted: true });
+const preventedRemove = { target: spaRemoveForm, isTrusted: true, defaultPrevented: false };
+fireDoc("submit", preventedRemove);
+preventedRemove.defaultPrevented = true;
+spaRemoveField.isConnected = false;
+flushTimers();
+seen.preventedSubmitRemovedField = posted[posted.length - 1];
+
+const formC = makeForm();
+const fieldC = formC.add(makeInput("text"));
+fieldC.value = "to reset";
+fireDoc("input", { target: fieldC, isTrusted: true });
+fireDoc("reset", { target: formC, isTrusted: true, defaultPrevented: false });
+fieldC.value = "";
+flushTimers();
+seen.resetCleared = posted[posted.length - 1];
+
+const formD = makeForm();
+const editableD = formD.add(makeEditable(""));
+fireDoc("focusin", { target: editableD, isTrusted: true });
+editableD.textContent = "kept on prevented reset";
+fireDoc("input", { target: editableD, isTrusted: true });
+fireDoc("reset", { target: formD, isTrusted: true, defaultPrevented: true });
+flushTimers();
+seen.preventedResetKeepsEditable = posted[posted.length - 1];
+editableD.textContent = "";
+fireDoc("input", { target: editableD, isTrusted: true });
+
+const chat = makeTextarea();
+chat.value = "sending via enter";
+fireDoc("input", { target: chat, isTrusted: true });
+tell("${PageMediaDocument.REFRESH}");
+seen.refreshReasserts = posted[posted.length - 1];
+const timersBeforeRepeat = timers.length;
+fireDoc("keydown", { target: chat, key: "Enter", isTrusted: true, repeat: true });
+seen.repeatEnterIgnored = timers.length === timersBeforeRepeat;
+chat.value = "";
+fireDoc("keydown", { target: chat, key: "Enter", isTrusted: true, repeat: false });
+flushTimers();
+seen.enterClearReevaluated = posted[posted.length - 1];
+
+const cached = makeInput("text");
+cached.value = "bfcache draft";
+fireDoc("input", { target: cached, isTrusted: true });
+fireWin("pagehide", { persisted: true });
+seen.pagehidePersistedClears = posted[posted.length - 1];
+fireWin("pageshow", { persisted: true });
+seen.pageshowPersistedRestores = posted[posted.length - 1];
+fireWin("pagehide", { persisted: false });
+seen.pagehideNonPersistedClears = posted[posted.length - 1];
+seen.onlyBooleansPosted = posted.every((entry) => entry === "typedText:1" || entry === "typedText:0");
+console.log(JSON.stringify(seen));
+""".trimIndent()
+
+        @BeforeClass
+        @JvmStatic
+        fun runScript() {
+            val folder = kotlin.io.path.createTempDirectory("page-typed-text-script").toFile()
+            try {
+                val script = File(folder, "script.js").apply { writeText(PageTypedText.script) }
+                val drive = File(folder, "drive.js").apply { writeText(driver) }
+                val process = ProcessBuilder("node", drive.absolutePath, script.absolutePath).redirectErrorStream(true).start()
+                val output = process.inputStream.bufferedReader().readText()
+                assertTrue("node finished", process.waitFor(30, TimeUnit.SECONDS))
+                assertEquals(output, 0, process.exitValue())
+                seen = JSONObject(output.trim().lines().last())
+            } finally {
+                folder.deleteRecursively()
+            }
+        }
+    }
+
+    @Test
+    fun untrustedAndExcludedInputsNeverMarkThePageDirty() {
+        assertEquals(0, seen.getInt("untrustedIgnored"))
+        assertEquals(0, seen.getInt("excludedIgnored"))
+    }
+
+    @Test
+    fun typingAndClearingFormFieldsTogglesDirtyStateOnce() {
+        assertEquals("[\"typedText:1\"]", seen.getJSONArray("afterTyping").toString())
+        assertEquals(1, seen.getInt("dedupedCount"))
+        assertEquals("[\"typedText:1\",\"typedText:0\"]", seen.getJSONArray("afterClearing").toString())
+        assertEquals("typedText:1", seen.getString("textareaDirty"))
+        assertEquals("typedText:0", seen.getString("textareaCleared"))
+        assertEquals("typedText:1", seen.getString("selectDirty"))
+        assertEquals("typedText:0", seen.getString("selectCleared"))
+        assertEquals("typedText:1", seen.getString("checkboxDirty"))
+        assertEquals("typedText:0", seen.getString("checkboxCleared"))
+    }
+
+    @Test
+    fun contentEditableDraftSurvivesBlurAndClearsWhenEmptied() {
+        assertEquals("typedText:1", seen.getString("editableDirty"))
+        assertEquals("typedText:1", seen.getString("editableStaysDirtyOnBlur"))
+        assertEquals("typedText:0", seen.getString("editableCleared"))
+    }
+
+    @Test
+    fun submitResetAndEnterClearReevaluateRemainingDirtyFields() {
+        assertEquals("typedText:1", seen.getString("submitKeepsOtherForm"))
+        assertEquals("typedText:0", seen.getString("submitClearsLastForm"))
+        assertEquals("typedText:1", seen.getString("preventedSubmitKeepsText"))
+        assertEquals("typedText:0", seen.getString("preventedSubmitClearedField"))
+        assertEquals("typedText:0", seen.getString("preventedSubmitRemovedField"))
+        assertEquals("typedText:0", seen.getString("resetCleared"))
+        assertEquals("typedText:1", seen.getString("preventedResetKeepsEditable"))
+        assertEquals("typedText:1", seen.getString("refreshReasserts"))
+        assertTrue(seen.getBoolean("repeatEnterIgnored"))
+        assertEquals("typedText:0", seen.getString("enterClearReevaluated"))
+    }
+
+    @Test
+    fun pagehideClearsAndBfcachePageshowRestoresWithBooleanMessagesOnly() {
+        assertEquals("typedText:0", seen.getString("pagehidePersistedClears"))
+        assertEquals("typedText:1", seen.getString("pageshowPersistedRestores"))
+        assertEquals("typedText:0", seen.getString("pagehideNonPersistedClears"))
+        assertTrue(seen.getBoolean("onlyBooleansPosted"))
+    }
+}

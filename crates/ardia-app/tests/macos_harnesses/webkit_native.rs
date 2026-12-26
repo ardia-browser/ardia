@@ -1575,6 +1575,14 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
             "once the panel exists, WebKit names the spelling items again",
             spelling_panel_built() && wait(5, || text_panel_items(&tab) == both(true, shown)),
         );
+        unsafe {
+            if let Some(view) = page::view(&tab) {
+                let _: () = msg_send![view.0.cast::<AnyObject>(), removeFromSuperview];
+            }
+            if let Some(window) = window {
+                let _: () = msg_send![&*window, close];
+            }
+        }
         page::close(&tab);
     }
 

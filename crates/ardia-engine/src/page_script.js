@@ -403,8 +403,6 @@
     let pressedAt = -Infinity;
     let opensLink = false;
     let movedOnce = false;
-    let movedAt = -Infinity;
-    let movedBeforeAt = -Infinity;
     let started = null;
     const leadsAway = (e) => {
       if (!linkUrl || (e.type === "keydown" && e.key !== "Enter")) return false;
@@ -438,8 +436,6 @@
       const from = address;
       address = addressOf(location.href);
       if (address === from || (replaced && sameContent(from, address))) return;
-      movedBeforeAt = movedAt;
-      movedAt = now();
       const recent = now() - PLAY_REQUEST_LIFESPAN_MS;
       if (pressedAt > recent && !opensLink && !movedOnce) {
         movedOnce = true;
@@ -470,13 +466,10 @@
       }
       return { at, chosen: chosen || keeps(media) };
     };
-    let askedAt = -Infinity;
     const askAt = (at) => {
-      if (at === askedAt || at < pressedAt || at < movedBeforeAt) return;
-      askedAt = at;
+      if (at < pressedAt || (asked && at === pressedAt)) return;
       ask(false);
       pressedAt = at;
-      movedOnce = at < movedAt;
     };
     return { ask: () => ask(false), askAt, fresh: () => asked && now() - pressedAt < PLAY_REQUEST_LIFESPAN_MS, asked: () => asked, start, keep, keeps, drop: (media) => kept?.delete(media) };
   };

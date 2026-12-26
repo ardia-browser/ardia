@@ -3248,7 +3248,7 @@ test("in every order of four presses, starts, moves, pauses and setting changes,
     const videos = [];
     let blocked = true;
     let press = null;
-    let unseen = null;
+    let controls = null;
     let pressedAt = -Infinity;
     let page = 0;
     const add = (kept) => {
@@ -3259,17 +3259,16 @@ test("in every order of four presses, starts, moves, pauses and setting changes,
     };
     for (const step of path) {
       clock.now += 100;
-      if (step === "start" && blocked && unseen) [press, unseen] = [unseen, null];
+      if (step === "start" && blocked && controls && !(press?.at >= controls.at)) press = { ...controls };
       pressedAt = press?.at ?? pressedAt;
       const fresh = press && clock.now - press.at < LASTS;
       if (step === "native") {
-        const native = { at: clock.now, link: false, moves: 0, spent: blocked };
-        if (blocked) press = native;
-        else unseen = native;
+        controls = { at: clock.now, link: false, moves: 0, spent: false };
+        if (blocked) press = { ...controls, spent: true };
         pressNativeControls(env, add(true));
       } else if (step === "button" || step === "link") {
         env.setUserActive(false);
-        unseen = null;
+        controls = null;
         press = { at: clock.now, link: step === "link", moves: 0, spent: false };
         pressOn(env, [env.sandbox, env.document, step === "link" ? linkTo(env, `${WATCH}${page + 1}`) : button]);
       } else if (step === "start") {
@@ -3290,7 +3289,7 @@ test("in every order of four presses, starts, moves, pauses and setting changes,
         }
       } else if (step === "wait") {
         clock.now += LASTS;
-        unseen = null;
+        controls = null;
         env.setUserActive(false);
       } else {
         const next = step === "block";
@@ -3496,7 +3495,7 @@ test("a mouse-caused focus on the video counts only with the browser's activatio
   assert.equal(video.paused, true);
 });
 
-test("in every order of presses on a video's own controls, link presses, moves and next videos, only the latest press counts: a link's until the page moves, the controls' for one move", async () => {
+test("in every order of presses on a video's own controls, link presses, moves and next videos, only the latest press counts: a link's until the page moves, the controls' for five seconds", async () => {
   const LENGTH = 6;
   const STEPS = ["controls", "link", "move", "next"];
   for (let number = 0; number < STEPS.length ** LENGTH; number++) {
@@ -3505,26 +3504,44 @@ test("in every order of presses on a video's own controls, link presses, moves a
     const { env, clock, video } = autoplayPage();
     env.setUserActive(true);
     let page = 0;
-    let movesLeft = -1;
+    let pressed = null;
     for (const step of [...path, "next"]) {
       clock.now += 100;
       if (step === "controls") {
         focusOn(env, video);
-        movesLeft = 1;
+        pressed = "controls";
       } else if (step === "link") {
         pressOn(env, [env.sandbox, env.document, linkTo(env, `${WATCH}link`)]);
-        movesLeft = 0;
+        pressed = "link";
       } else if (step === "move") {
         moveTo(env, `${WATCH}${++page}`);
-        movesLeft--;
+        if (pressed === "link") pressed = null;
       } else {
         video.pause();
         env.dispatchAlong([env.sandbox, env.document, video], mediaEvent("emptied", video));
         video.currentSrc = `blob:${++page}`;
         const played = await video.play().then(() => true, () => false);
-        assert.equal(played, movesLeft >= 0, `${path} at video ${page}`);
+        assert.equal(played, !!pressed, `${path} at video ${page}`);
       }
     }
+  }
+});
+
+test("a press on controls that already have focus plays the next video after two moves, and the page can't once the press is old", async () => {
+  for (const byPage of [false, true]) {
+    const { env, clock, video } = autoplayPage();
+    video.currentSrc = "blob:first";
+    pressNativeControls(env, video);
+    for (const id of [1, 2]) moveTo(env, `${WATCH}${id}`);
+    video.pause();
+    env.dispatchAlong([env.sandbox, env.document, video], mediaEvent("emptied", video));
+    video.currentSrc = "blob:second";
+    clock.now += byPage ? 5000 : 1500;
+    if (byPage) {
+      env.setUserActive(false);
+      await refusesPlay(video);
+    } else startedByBrowser(env, video);
+    assert.equal(video.paused, byPage);
   }
 });
 

@@ -164,6 +164,7 @@ source_set("host") {
     "//skia",
     "//third_party/blink/public/common",
     "//third_party/blink/public/mojom:mojom_core",
+    "//ui/aura",
     "//ui/base",
     "//ui/base/clipboard",
     "//ui/base/mojom",

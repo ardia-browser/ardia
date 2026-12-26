@@ -115,7 +115,8 @@ class DesktopHostCore {
   Browser* CreateHostedBrowser(Profile* profile,
                                TabStripModelObserver* observer,
                                uint64_t window);
-  void SizeInactiveTabs(Browser* browser, uint64_t window);
+  enum class PageUnit { kPixels, kDips };
+  void SizeInactiveTabs(Browser* browser, uint64_t window, PageUnit unit);
   void ClearBrowsers();
   bool IsForeignBrowser(Browser* browser) const;
   Browser* ForeignOwnerOf(const TabStripModel* model) const;

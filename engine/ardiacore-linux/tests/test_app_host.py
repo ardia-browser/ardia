@@ -74,11 +74,19 @@ bool wayland = false;
 bool IsRunningOnWayland() { return wayland; }
 void SizeHiddenWaylandPage(Browser* browser, gfx::Size size) { browser->dip = size; }
 void SizeHiddenX11Page(Browser* browser, gfx::Size size) { browser->px = size; }
+namespace ardia::desktop {
+struct DesktopHostCore {
+  enum class PageUnit { kPixels, kDips };
+};
+}
 struct Core {
   ardia::desktop::DesktopPageAreas areas;
   ardia::desktop::DesktopPageAreas& page_areas() { return areas; }
   static std::string KeyOf(content::WebContents* contents) { return contents ? contents->key : ""; }
-  void SizeInactiveTabs(Browser* browser, uint64_t) { ++browser->inactive_sized; }
+  void SizeInactiveTabs(Browser* browser, uint64_t, ardia::desktop::DesktopHostCore::PageUnit unit) {
+    ++browser->inactive_sized;
+    assert((unit == ardia::desktop::DesktopHostCore::PageUnit::kDips) == wayland);
+  }
 };
 struct HostedBrowser {
   uint64_t parent = 0;

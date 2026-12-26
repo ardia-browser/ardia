@@ -1,5 +1,6 @@
 #include "ardia/desktop/ac_desktop_host_core.h"
 
+#include <cstdlib>
 #include <memory>
 #include <utility>
 
@@ -46,10 +47,13 @@
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "third_party/blink/public/mojom/window_features/window_features.mojom.h"
+#include "ui/aura/window.h"
+#include "ui/aura/window_tree_host.h"
 #include "ui/base/base_window.h"
 #include "ui/base/mojom/window_show_state.mojom.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/gfx/geometry/rect.h"
+#include "ui/gfx/geometry/transform.h"
 #include "url/gurl.h"
 
 namespace ardia::desktop {
@@ -202,7 +206,13 @@ Browser* DesktopHostCore::CreateHostedBrowser(Profile* profile,
   return browser;
 }
 
-void DesktopHostCore::SizeInactiveTabs(Browser* browser, uint64_t window) {
+void DesktopHostCore::SizeInactiveTabs(Browser* browser,
+                                       uint64_t window,
+                                       PageUnit unit) {
+  gfx::NativeWindow native =
+      unit == PageUnit::kPixels ? browser->GetWindow()->GetNativeWindow()
+                                : gfx::NativeWindow();
+  const aura::WindowTreeHost* host = native ? native->GetHost() : nullptr;
   TabStripModel* model = browser->GetTabStripModel();
   for (int index = 0; index < model->count(); ++index) {
     content::WebContents* contents = model->GetWebContentsAt(index);
@@ -213,7 +223,17 @@ void DesktopHostCore::SizeInactiveTabs(Browser* browser, uint64_t window) {
     if (!area || DevToolsWindow::GetInTabWebContents(contents, nullptr)) {
       continue;
     }
-    const gfx::Size size(area->width_dip, area->height_dip);
+    const gfx::Size area_px(area->width_px, area->height_px);
+    gfx::Size size(area->width_dip, area->height_dip);
+    if (host) {
+      size = host->GetInverseRootTransform().MapRect(gfx::Rect(area_px)).size();
+      const gfx::Size root = host->window()->bounds().size();
+      if (host->GetBoundsInPixels().size() == area_px &&
+          std::abs(root.width() - size.width()) <= 1 &&
+          std::abs(root.height() - size.height()) <= 1) {
+        size = root;
+      }
+    }
     if (contents->GetSize() != size) {
       contents->Resize(gfx::Rect(size));
     }

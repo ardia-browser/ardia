@@ -2197,7 +2197,10 @@ class LinuxAppHost : public BrowserCollectionObserver,
         SizeHiddenX11Page(browser, gfx::Size(area->width_px, area->height_px));
       }
     }
-    core_.SizeInactiveTabs(browser, hosted.parent);
+    using PageUnit = ardia::desktop::DesktopHostCore::PageUnit;
+    core_.SizeInactiveTabs(
+        browser, hosted.parent,
+        IsRunningOnWayland() ? PageUnit::kDips : PageUnit::kPixels);
   }
 
   void SizeHiddenPages(uint64_t parent) {

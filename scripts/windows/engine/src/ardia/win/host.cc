@@ -1746,7 +1746,8 @@ void Host::SizeHiddenPage(Browser* browser) {
                    SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE |
                        SWP_NOOWNERZORDER);
   }
-  core_.SizeInactiveTabs(browser, parent);
+  core_.SizeInactiveTabs(browser, parent,
+                         ardia::desktop::DesktopHostCore::PageUnit::kPixels);
 }
 
 void Host::SizeHiddenPages(HWND parent) {

@@ -267,8 +267,8 @@ remade Windows patch, a line newly naming `win` that moves the ones after it) is
 `series_win.py rewind` reverses the recorded copies back to that entry, and apply goes on from there. A ledger from
 before the copies (names only) is kept when it is a prefix of the plan the tree still carries, and otherwise needs
 the files the series touches restored from a fresh `03-helium.py` run. `03-helium.py` doesn't touch the ledger, so
-remove `.series-win-applied` and `.series-win-applied.d` beside `src` too before applying again. `series_win_test.py` covers it. Today Windows applies 141 shared lines (105 for every platform, 32 `linux,win`, 4
-`mac,win`) and the 23 Windows-only patches of `series-win` ([Windows-only patches](#windows-only-patches)): 164, the
+remove `.series-win-applied` and `.series-win-applied.d` beside `src` too before applying again. `series_win_test.py` covers it. Windows applies the
+shared lines for every platform or naming `win`, then `series-win`'s own ([Windows-only patches](#windows-only-patches)): the
 list `accepted-patches.txt` keeps.
 A shared `chromium` line names the platforms it is for when it isn't for all of them: `mac`, `linux` and `win` joined by
 commas (`linux,win`, `mac,win`, `mac,linux`). Windows applies a line for every platform or one naming `win`; a line
@@ -444,6 +444,7 @@ a Windows build needs.
 | `chromium-linux-devtools-open-tab.patch` | applies (`linux,win`) | OS-neutral | `g_ardia_linux_devtools_opened_tab`/`-open_url`, widened; with both null the open-in-tab path is stock |
 | `chromium-desktop-devtools-lifecycle.patch` | applies (`linux,win`) | OS-neutral | Windows shares Linux's `DesktopTabObserver` hook for `devToolsChanged` and uses `DevToolsWindow::CloseWindow()` to close the inspected tab's docked or undocked tools |
 | `chromium-media-session-main-frame-handler.patch` | applies | OS-neutral | Shared; nothing more |
+| `chromium-audio-focus-active-prefers-playing.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-pip-user-agent-ignores-page-opt-out.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-widevine-without-cdm.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-angle-metal-shader-cache.patch` | left out (`mac`) | Mac only | Adds ANGLE Metal shader data to the macOS framework bundle |

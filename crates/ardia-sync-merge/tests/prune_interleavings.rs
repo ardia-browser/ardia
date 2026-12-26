@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 const NOW: Millis = 1_790_000_000_000;
 const HOUR: Millis = 3_600_000;
+const DAY: Millis = 24 * HOUR;
 const DELETION_LIMIT: Millis = 45 * 24 * HOUR;
 const PAST_DELETION_LIMIT: u16 = 46 * 24;
 const SCOPE: &str = "profile";
@@ -37,6 +38,7 @@ struct Bounds {
     crashes: u8,
     listings: Listings,
     deletions_expire: bool,
+    waits: &'static [&'static str],
 }
 
 struct File {
@@ -74,6 +76,7 @@ struct Folder {
     listed: RefCell<Vec<FileId>>,
     wrote: Cell<Option<FileId>>,
     removed: RefCell<Vec<FileId>>,
+    wait: Cell<Millis>,
 }
 
 impl Folder {
@@ -107,6 +110,10 @@ impl Transport for Folder {
             present: listed.iter().map(|id| name(*id)).collect(),
             ..Default::default()
         })
+    }
+
+    fn removal_wait(&self, usual: Millis) -> Millis {
+        usual.max(self.wait.get())
     }
 
     fn remove(&self, _: &str, ids: &[String]) -> Result<(), TransportError> {
@@ -256,6 +263,8 @@ impl Walk {
         let mut options = ScopeOptions::default();
         self.folder.wrote.set(None);
         self.folder.copy.set(0);
+        let waits = self.bounds.waits.contains(&device);
+        self.folder.wait.set(if waits { DAY } else { 0 });
         match &key.2 {
             Step::Write(n) => {
                 let (k, value) = self.bounds.writes[*n];
@@ -289,7 +298,8 @@ impl Walk {
                 assert_eq!(wrote, Ok(force));
                 peer.removing = self.folder.removed.take();
                 let mut ages = peer.removing.iter().map(|id| now - self.folder.get(*id).at);
-                if ages.any(|age| age < options.prune_grace) {
+                let least = self.folder.removal_wait(options.prune_grace);
+                if ages.any(|age| age < least) {
                     return Err("it removes a file within the grace period".to_owned());
                 }
             }
@@ -412,6 +422,11 @@ impl Walk {
                 !removing.is_empty() && wrote_none,
             );
             self.reach("older snapshot removed without a new one", of_snapshots);
+            let waits = self.bounds.waits.contains(&device);
+            self.reach(
+                "clean-up after a longer wait",
+                waits && !removing.is_empty(),
+            );
             out.push((self.label, world.with(i, done)));
         }
         self.reach("two devices remove at once", cleaning > 1);
@@ -502,6 +517,7 @@ fn two_keys_survive_old_listings_and_a_crash() {
             crashes: 1,
             listings: Listings::WithRemoved,
             deletions_expire: false,
+            waits: &[],
         },
         &[
             "clean-up for another device",
@@ -526,8 +542,28 @@ fn a_deletion_holds_through_a_crash_and_past_its_age_limit() {
             crashes: 1,
             listings: Listings::Partial,
             deletions_expire: true,
+            waits: &[],
         },
         &["crash while removing", "deletion forgotten"],
+    );
+}
+
+#[test]
+fn nothing_is_lost_while_one_device_leaves_the_clean_up_to_the_others() {
+    walk(
+        Bounds {
+            devices: &["A", "B"],
+            writes: &[("k", Some("one")), ("k", None)],
+            crashes: 1,
+            listings: Listings::Partial,
+            deletions_expire: true,
+            waits: &["B"],
+        },
+        &[
+            "clean-up after a longer wait",
+            "clean-up for another device",
+            "older snapshot removed without a new one",
+        ],
     );
 }
 
@@ -540,6 +576,7 @@ fn a_key_added_again_after_its_deletion_survives() {
             crashes: 0,
             listings: Listings::Whole,
             deletions_expire: false,
+            waits: &[],
         },
         &["re-add over a deletion", "snapshot removed"],
     );
@@ -554,6 +591,7 @@ fn three_devices_keep_a_deletion() {
             crashes: 0,
             listings: Listings::Whole,
             deletions_expire: false,
+            waits: &[],
         },
         &[
             "clean-up for another device",

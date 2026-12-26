@@ -641,6 +641,10 @@ pub trait Transport {
         PART_BYTES
     }
 
+    fn removal_wait(&self, usual: Millis) -> Millis {
+        usual
+    }
+
     fn overview(&self, scope: &str, known: &[String]) -> Result<Overview, TransportError> {
         self.read(scope, known).map(Overview::whole)
     }
@@ -1694,7 +1698,8 @@ pub fn compact(
     force: bool,
 ) -> Result<bool, TransportError> {
     if !force && !compaction_due(state, now, options) {
-        let ids = superseded::files(&state.files, now, options.prune_grace);
+        let wait = transport.removal_wait(options.prune_grace);
+        let ids = superseded::files(&state.files, now, wait);
         let _ = prune(state, transport, scope, ids);
         return Ok(false);
     }
@@ -1761,7 +1766,8 @@ pub fn compact(
         },
     );
     state.snapshot_at = now;
-    let ids = retired_by(&state.files, &id, &vv, now, options.prune_grace);
+    let wait = transport.removal_wait(options.prune_grace);
+    let ids = retired_by(&state.files, &id, &vv, now, wait);
     prune(state, transport, scope, ids)?;
     Ok(true)
 }

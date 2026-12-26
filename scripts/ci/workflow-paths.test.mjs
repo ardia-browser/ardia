@@ -1124,6 +1124,129 @@ test("GPUI Linux unifies focused builds on warm sticky disks and prunes stale ar
   check("", false);
 });
 
+const WINDOWS_SOURCE = "third_party/gpui/gpui_windows/src";
+const WINDOWS_TESTS_RUN_BY_HAND = [
+  "fast::app_borrow::tests::nested_pump_while_app_borrowed",
+  "fast::drop_target_helper::tests::bench_drag_enter_latency",
+  "fast::drop_target_helper::tests::bench_windows_platform_startup",
+  "fast::initial_placement::tests::window_opens_at_its_size_on_every_display",
+  "fast::native_tests::interactive_frame_lifecycle",
+];
+const WINDOWS_CHECKS_IN_PARALLEL = ["window icon", "shadow knockout"];
+const WINDOWS_CHECKS_TO_KEEP = [...WINDOWS_CHECKS_IN_PARALLEL, "foreign window shade", "window frame", "taskbar icon", "file dialogs", "real clipboard"];
+const COUNTED_OPTIONS = ["--ignored", "--include-ignored", "--test-threads=1"];
+
+function windowsChecks(source) {
+  const table = source.match(/^GPUI_WINDOWS_CHECKS = \(\n((?: {4}[^\n]*\n)+)\)/m)?.[1] ?? "";
+  return table.trimEnd().split("\n").map((line) => {
+    const row = line.match(/^ {4}\("([^"]+)", "([^"]+)", (\(\)|\("[^"]+",\)|\("[^"]+"(?:, "[^"]+")+\)), (\d+)\),$/);
+    assert.ok(row, `a row of GPUI_WINDOWS_CHECKS this test can't read: ${line}`);
+    return { name: row[1], selector: row[2], options: [...row[3].matchAll(/"([^"]+)"/g)].map(([, option]) => option), count: Number(row[4]) };
+  });
+}
+
+const modulesOf = (file) => file.replace(/\.rs$/, "").split("/").filter((part) => part !== "mod" && part !== "gpui_windows");
+
+function testsIn(files, read) {
+  const placed = new Map(files.map((file) => [file, modulesOf(file)]));
+  for (const file of files) {
+    for (const [, path, module] of read(file).matchAll(/^#\[path = "([^"]+)"\]\s*(?:pub(?:\([^)]*\))? )?mod (\w+);/gm)) {
+      placed.set(posix.join(posix.dirname(file), path), [...modulesOf(file), module]);
+    }
+  }
+  return [...placed].flatMap(([file, modules]) => rustTests(modules, read(file)));
+}
+
+const RUST_TEXT_OR_COMMENT = /r#"[^]*?"#|"(?:[^"\\]|\\.)*"|'(?:[^'\\\n]|\\[^'\n]+)'|\/\*[^]*?\*\/|\/\/[^\n]*/g;
+
+function rustTests(modules, source) {
+  const inside = [];
+  const found = [];
+  let attributes = [];
+  let open = null;
+  for (const line of source.replace(RUST_TEXT_OR_COMMENT, (found) => (found.startsWith("/") ? "" : found)).replace(/\] +(?=#\[|(?:pub|async|unsafe|fn)\b)/g, "]\n").split("\n")) {
+    const code = line.trim();
+    if (open !== null || code.startsWith("#[")) {
+      open = `${open ?? ""}${code}`;
+      if (code.endsWith("]")) {
+        attributes.push(open);
+        open = null;
+      }
+      continue;
+    }
+    if (code === "") continue;
+    const indent = line.length - line.trimStart().length;
+    if (code === "}" && inside.at(-1)?.indent === indent) inside.pop();
+    const module = code.match(/^(?:pub(?:\([^)]*\))? )?mod (\w+) \{$/)?.[1];
+    if (module) inside.push({ name: module, indent });
+    const name = code.match(/^(?:pub(?:\([^)]*\))? )?(?:async )?(?:unsafe )?fn (\w+)/)?.[1];
+    if (name && attributes.some((attribute) => /^#\[(?:\w+::)?test\b/.test(attribute))) {
+      found.push({ path: [...modules, ...inside.map((entry) => entry.name), name].join("::"), ignored: attributes.some((attribute) => /^#\[ignore\b/.test(attribute)) });
+    }
+    attributes = [];
+  }
+  return found;
+}
+
+function windowsCheckProblems(checks, tests, { byHand, parallel }) {
+  const problems = [];
+  const ran = new Set();
+  for (const { name, selector, options, count } of checks) {
+    const uncounted = options.filter((option) => !COUNTED_OPTIONS.includes(option));
+    if (uncounted.length) problems.push(`${name}: this test can't count with ${uncounted.join(" ")}`);
+    if (options.includes("--test-threads=1") === parallel.includes(name)) problems.push(`${name}: ${parallel.includes(name) ? "is listed as parallel but runs one test at a time" : "needs --test-threads=1"}`);
+    const selected = tests.filter(({ path, ignored }) => path.includes(selector) && (options.includes("--include-ignored") || ignored === options.includes("--ignored")));
+    if (selected.length === 0 || selected.length !== count) problems.push(`${name}: the source has ${selected.length}, GPUI_WINDOWS_CHECKS says ${count}`);
+    for (const { path } of selected) ran.add(path);
+  }
+  const left = tests.filter(({ path, ignored }) => ignored && !ran.has(path)).map(({ path }) => path);
+  for (const path of left.filter((found) => !byHand.includes(found))) problems.push(`${path} is ignored and no check runs it`);
+  for (const path of byHand.filter((found) => !left.includes(found))) problems.push(`${path} is listed as run by hand, but isn't`);
+  return problems;
+}
+
+test("GPUI_WINDOWS_CHECKS counts the tests its selectors match, and every other ignored gpui_windows test is listed as run by hand", () => {
+  const files = globSync("**/*.rs", { cwd: join(REPO, WINDOWS_SOURCE) }).map((file) => file.replaceAll("\\", "/"));
+  const tests = testsIn(files, (file) => repoFile(posix.join(WINDOWS_SOURCE, file)));
+  assert.ok(tests.some(({ path }) => path.startsWith("fast::layers::tests::frame_blur_tests::")), "a file named by #[path] belongs to the module that declares it");
+  const lists = { byHand: WINDOWS_TESTS_RUN_BY_HAND, parallel: WINDOWS_CHECKS_IN_PARALLEL };
+  const checks = windowsChecks(repoFile("scripts/ci/gpui-tests.py"));
+  assert.deepEqual(windowsCheckProblems(checks, tests, lists), []);
+  assert.deepEqual(WINDOWS_CHECKS_TO_KEEP.filter((name) => !checks.some((check) => check.name === name)), [], "a check that runs in every Windows job was dropped");
+});
+
+test("the GPUI_WINDOWS_CHECKS rules see every way to write a test and every row they can't count", () => {
+  const source = [
+    "fn helper() {}", "", "mod tests {", "    #[test] // a note", "    fn one() {}", "",
+    "    #[ignore = \"a desktop // see the issue\"]", "    // why it is ignored", "    #[test]", "    fn two() {}", "",
+    "    mod one_cases {", "        #[gpui::test]", "        async fn draws() {}", "    }", "}", "",
+    "mod more {", "    #[test]", "    /* a comment", "       after the test attribute */", "    #[cfg(any(", "        windows,", "    ))]", "    #[ignore]", "    fn two() {}", "}", "",
+  ].join("\n");
+  const testsOf = (sources) => testsIn(Object.keys(sources).filter((file) => !file.startsWith("..")), (file) => sources[file]);
+  const tests = testsOf({ "deep/part/mod.rs": source });
+  const [one, two, draws, other] = ["tests::one", "tests::two", "tests::one_cases::draws", "more::two"].map((path) => `deep::part::${path}`);
+  assert.deepEqual(tests, [{ path: one, ignored: false }, { path: two, ignored: true }, { path: draws, ignored: false }, { path: other, ignored: true }]);
+  const top = "#[test]\nfn at_the_top() {}\n";
+  assert.deepEqual(testsOf({ "deep.rs": "#[test] #[ignore] fn on_one_line() {}\n" }), [{ path: "deep::on_one_line", ignored: true }]);
+  const placed = testsOf({ "deep/tests.rs": `#[path = "blur.rs"]\nmod blur_cases;\n#[path = "../../shared.rs"]\nmod shared;\n\n${top}`, "deep/blur.rs": top, "../shared.rs": top });
+  assert.deepEqual(placed.map(({ path }) => path), ["deep::tests::at_the_top", "deep::tests::blur_cases::at_the_top", "deep::tests::shared::at_the_top"]);
+
+  const table = (...rows) => windowsChecks(`GPUI_WINDOWS_CHECKS = (\n${rows.map((row) => `    ${row},\n`).join("")})\n`);
+  const problems = (rows, lists = {}) => windowsCheckProblems(table(...rows), tests, { byHand: [], parallel: [], ...lists });
+  const serial = '"--test-threads=1"';
+  assert.deepEqual(problems([`("all", "deep::part::", ("--include-ignored", ${serial}), 4)`]), []);
+  assert.deepEqual(problems([`("one", "tests::one", (${serial},), 2)`], { byHand: [two, other] }), [], "a name that starts another module's selects both");
+  assert.deepEqual(problems([`("tests", "part::tests::", ("--ignored", ${serial}), 1)`]), [`${other} is ignored and no check runs it`], "the other test of that name isn't covered");
+  assert.deepEqual(problems([`("all", "deep::part::", ("--include-ignored", ${serial}), 3)`]), ["all: the source has 4, GPUI_WINDOWS_CHECKS says 3"]);
+  assert.deepEqual(problems([`("all", "deep::part::", ("--include-ignored", ${serial}), 4)`], { byHand: [two] }), [`${two} is listed as run by hand, but isn't`]);
+  assert.deepEqual(problems(['("all", "deep::part::", ("--include-ignored",), 4)']), ["all: needs --test-threads=1"]);
+  assert.deepEqual(problems(['("all", "deep::part::", ("--include-ignored",), 4)'], { parallel: ["all"] }), []);
+  assert.deepEqual(problems([`("all", "deep::part::", ("--include-ignored", ${serial}, "--exact"), 4)`]), ["all: this test can't count with --exact"]);
+  assert.deepEqual(problems([`("gone", "elsewhere::", (${serial},), 0)`], { byHand: [two, other] }), ["gone: the source has 0, GPUI_WINDOWS_CHECKS says 0"]);
+  assert.throws(() => table('("odd", "deep::part::", [], 1)'), /can't read/);
+  assert.throws(() => table(`("odd", "deep::part::", (${serial}), 1)`), /can't read/, "without its comma it is a string, not a tuple");
+});
+
 test("gpui.yml builds and runs the Windows tests on one Blacksmith desktop with every Windows-only check", () => {
   const text = workflow("gpui.yml");
   const { jobs } = YAML.parse(text);
@@ -1153,29 +1276,6 @@ test("gpui.yml builds and runs the Windows tests on one Blacksmith desktop with 
   const overrides = [...repoFile("scripts/ci/gpui-tests.py").matchAll(/"--config", "(profile\.test\.package\.[\w-]+\.opt-level=\d+)"/g)].map(([, flag]) => `--config ${flag}`).join(" ");
   assert.ok(overrides, "gpui-tests.py raises some packages' test opt-level");
   assert.equal(linux.match(/^      GPUI_TEST_PROFILE: (.+)$/m)?.[1], overrides, "the one-off cargo test steps reuse the binaries gpui-tests.py built");
-  const gpuiTests = repoFile("scripts/ci/gpui-tests.py");
-  const checks = gpuiTests.match(/^GPUI_WINDOWS_CHECKS = \(\n((?: {4}[^\n]*\n)+)\)/m)?.[1] ?? "";
-  const windowsChecks = [...checks.matchAll(/^ {4}\("([^"]+)", "([^"]+)", (\([^)]*\)), (\d+)\),$/gm)]
-    .map(([, , selector, options, count]) => [selector, options, Number(count)]);
-  const windowFrame = repoFile("third_party/gpui/gpui_windows/src/window_frame.rs");
-  assert.equal(
-    windowsChecks.find(([selector]) => selector === "window_frame::")?.[2],
-    windowFrame.match(/^[ \t]*#\[test\][ \t]*$/gm)?.length ?? 0,
-    "GPUI_WINDOWS_CHECKS must match the number of tests in window_frame.rs",
-  );
-  assert.deepEqual(
-    windowsChecks,
-    [
-      ["window_icon::", "()", 7],
-      ["foreign_window_shade::", '("--test-threads=1",)', 11],
-      ["window_frame::", '("--test-threads=1",)', 14],
-      ["taskbar_icon::", '("--test-threads=1",)', 7],
-      ["dialog::tests::", '("--include-ignored", "--test-threads=1")', 14],
-      ["clipboard::native_tests::", '("--ignored", "--test-threads=1")', 4],
-      ["fast::layers::tests::a_knocked_out_shadow", "()", 1],
-    ],
-    "every gpui_windows check keeps its selector, options and exact passing count",
-  );
   const plan = text.match(/^  plan:\n((?: {4}[^\n]*\n|\n)+)/m)?.[1];
   assert.ok(plan.indexOf("      - id: draft\n") < plan.indexOf("      - id: scope\n"), "the label step runs before the plan reads it");
   assert.match(plan, /case "\$labels" in \*'"full-ci"'\*\) full_ci=true ;; esac/);

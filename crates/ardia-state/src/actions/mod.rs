@@ -38,6 +38,7 @@ mod layout_restore;
 mod library;
 mod move_tabs;
 mod new_tab_command;
+mod parked_pins;
 mod peek;
 mod pin_homes;
 mod pin_keys;
@@ -46,6 +47,7 @@ mod pinning;
 mod placement;
 mod profile_moves;
 mod profile_ops;
+mod profile_sharing;
 mod rearrange;
 mod reduce;
 mod reopen;
@@ -62,7 +64,7 @@ mod tab_ops;
 mod tear_off;
 mod tidy_ops;
 mod tile_folders;
-mod top_app_mirror;
+pub(crate) mod top_app_mirror;
 mod window_ops;
 mod window_placement;
 
@@ -866,6 +868,7 @@ impl<'a> Tx<'a> {
                 Ok(())
             }
             Action::UpdateProfile { profile, patch } => self.update_profile(&profile, patch),
+            Action::MoveSpace(profile, target) => self.move_space(&profile, target),
             Action::ShareProfileData { profile, with } => self.share_profile_data(&profile, &with),
             Action::DeleteProfile { profile } => self.delete_profile(&profile),
             Action::CreateContainer {
@@ -873,14 +876,14 @@ impl<'a> Tx<'a> {
                 name,
                 color,
                 icon,
-            } => self.create_container(&profile, &name, color, icon),
+            } => self.save_container(&profile, None, &name, color, icon),
             Action::UpdateContainer {
                 profile,
                 container,
                 name,
                 color,
                 icon,
-            } => self.update_container(&profile, &container, &name, color, icon),
+            } => self.save_container(&profile, Some(container), &name, color, icon),
             Action::DeleteContainer { profile, container } => {
                 self.delete_container(&profile, &container)
             }
@@ -1059,19 +1062,9 @@ impl BrowserState {
     pub(crate) fn settled_at_load(mut self, now: Millis) -> BrowserState {
         let empty = BrowserState::default();
         let ids = IdGen::with_launch(format!("{}s", crate::ids::to_base36(now.max(0) as u64)));
-        let active_windows: Vec<(WindowId, ProfileId)> = self
-            .window_order
-            .iter()
-            .filter_map(|id| self.windows.get(id))
-            .filter(|w| w.kind == WindowKind::Main)
-            .map(|w| (w.id.clone(), w.profile_id.clone()))
-            .collect();
         let mut tx = Tx::new(&mut self, now, &ids);
-        for (window, profile) in &active_windows {
-            if tx.s.persisted.parked_pins.contains_key(profile) {
-                tx.adopt_parked_pins(window, profile);
-            }
-        }
+        tx.prepare_spaces(true);
+        tx.restore_window_pins();
         tx.window_restore = Some(WindowRestore::Session);
         tx.settle_pins(&empty, &HashSet::new());
         match tx.s.settings.on_launch() {

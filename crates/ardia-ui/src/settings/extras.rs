@@ -1072,7 +1072,7 @@ pub fn plugin_page(view: &SettingsWindowView, name: &str) -> AnyElement {
                     .description(line)
                     .child(
                         PushButton::new("plugin-manager-profiles-button", "Profiles…", &p)
-                            .on_click(view.emit.click(Msg::SettingsPane(Pane::Profiles.index()))),
+                            .on_click(view.emit.click(Msg::SettingsPane(Pane::Profiles))),
                     ),
             )],
         ));
@@ -1231,24 +1231,15 @@ pub fn sharing_data(state: &BrowserState, profile: &ProfileId) -> Vec<ProfileId>
     let Some(owner) = state.profiles.get(&own) else {
         return Vec::new();
     };
-    let data_of = |p: &ardia_state::profiles::Profile| {
-        p.data_id
-            .clone()
-            .unwrap_or_else(|| p.id.as_str().to_owned())
-    };
-    let data = data_of(owner);
-    let mut order: Vec<ProfileId> = vec![ProfileId::new(&data)];
-    let mut ids: Vec<&ProfileId> = state.profiles.keys().collect();
-    ids.sort_by(|a, b| a.as_str().cmp(b.as_str()));
-    for id in ids {
-        if !order.contains(id) {
-            order.push(id.clone());
-        }
-    }
-    order
-        .into_iter()
-        .filter(|id| state.profiles.get(id).is_some_and(|p| data_of(p) == data))
-        .collect()
+    let data = owner.data_key();
+    let mut sharing: Vec<_> = state
+        .profiles
+        .values()
+        .filter(|p| p.data_key() == data)
+        .map(|p| p.id.clone())
+        .collect();
+    sharing.sort_by(|a, b| (a.as_str() != data, a.as_str()).cmp(&(b.as_str() != data, b.as_str())));
+    sharing
 }
 
 pub fn stored_choice(state: &BrowserState, profile: &ProfileId) -> Option<String> {
@@ -1421,7 +1412,7 @@ pub fn password_manager_description(
     let stored_plugin = stored_plugin(view, stored);
     let sharing: Vec<String> = profiles
         .iter()
-        .filter(|id| *id != profile)
+        .filter(|id| !view.state.settings.spaces_enabled && *id != profile)
         .filter_map(|id| view.state.profiles.get(id).map(|p| p.name.clone()))
         .collect();
     let parts: Vec<String> = [

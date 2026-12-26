@@ -1,5 +1,7 @@
+mod sharing;
 use crate::primitives::controls::TabControl;
 use crate::primitives::tokens::typography::TextRole;
+pub use sharing::{description, identity_rows, space_rows};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -14,7 +16,7 @@ use gpui::{
     AnyElement, App, Bounds, DispatchPhase, ElementId, Entity, FocusHandle, Hsla, IntoElement,
     KeyDownEvent, Keystroke, MouseButton, MouseMoveEvent, MouseUpEvent, OngoingScroll,
     ParentElement, Pixels, Point, RenderOnce, ScrollHandle, SharedString, Styled, Window, canvas,
-    deferred, div, point, prelude::*, rgba,
+    deferred, div, point, prelude::*,
 };
 
 use crate::host::UiHost;
@@ -31,7 +33,7 @@ use crate::primitives::theme_bridge::hsla;
 use crate::primitives::tokens::{Curve, SpringPair, Tween, duration};
 use crate::primitives::tokens::{capsule, space};
 use crate::profiles::layer::{PeopleMsg, ProfilePlace};
-use crate::profiles::{PROFILE_SYMBOLS, profile_badge, tokens as profile_tokens};
+use crate::profiles::{PROFILE_SYMBOLS, create::color_stack, profile_badge};
 use crate::reorder_row::trade_index;
 use crate::scale::px;
 use crate::settings::SettingsWindowView;
@@ -114,71 +116,6 @@ pub fn icon_title(icon: Option<&str>) -> String {
             .unwrap_or_else(|| "Symbol".to_owned());
     }
     icon.map(str::to_owned).unwrap_or_else(|| "None".to_owned())
-}
-
-pub fn description(view: &SettingsWindowView, id: &str) -> Option<String> {
-    let state = &view.state;
-    let profile = selected_profile(view)?;
-    let sharing = profile_circles::shared_with(state, &profile).len() > 1;
-    match id {
-        "profiles.icon" => state
-            .profile(profile.as_str())?
-            .icon
-            .as_deref()
-            .map(|icon| icon_title(Some(icon))),
-        "profiles.syncThisProfile" if sharing => Some(
-            "Its tabs sync here; the data it shares syncs with the profile that owns it."
-                .to_owned(),
-        ),
-        "profiles.clearBrowsingData" => Some(if sharing {
-            "History, cookies, site data and cached files, for every profile that shares them."
-                .to_owned()
-        } else {
-            "History, cookies, site data and cached files for this profile.".to_owned()
-        }),
-        "profiles.deleteProfile" => Some(if state.profile_order.len() <= 1 {
-            "You can't delete your only profile.".to_owned()
-        } else if sharing {
-            "Removes its tabs. The data it shares stays.".to_owned()
-        } else {
-            "Removes its tabs, history, bookmarks and site data.".to_owned()
-        }),
-        "profiles.shareTopApps" => Some(
-            if profile_circles::data_sharing_profile_ids(state).is_empty() {
-                "For profiles that share data with another. None do yet.".to_owned()
-            } else {
-                "For profiles that share data: the same Top Apps, one live page each.".to_owned()
-            },
-        ),
-        _ => None,
-    }
-}
-
-fn color_stack(colors: &[Hsla], dark: bool) -> AnyElement {
-    let shown = &colors[..colors.len().min(4)];
-    let ring: Hsla = rgba(if dark {
-        profile_tokens::STACK_RING_DARK
-    } else {
-        profile_tokens::STACK_RING_LIGHT
-    })
-    .into();
-    div()
-        .flex_none()
-        .flex()
-        .w(px(
-            STACK_DOT + shown.len().saturating_sub(1) as f32 * STACK_DOT * 0.6
-        ))
-        .children(shown.iter().enumerate().map(|(i, color)| {
-            div()
-                .flex_none()
-                .size(px(STACK_DOT))
-                .rounded_full()
-                .bg(*color)
-                .border(px(1.))
-                .border_color(ring)
-                .when(i > 0, |this| this.ml(px(-STACK_DOT * 0.4)))
-        }))
-        .into_any_element()
 }
 
 fn extra_row(
@@ -304,7 +241,7 @@ pub fn shared_data_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
     vec![extra_row(
         &p,
         "profile-shared-data".to_owned(),
-        Some(color_stack(&colors, p.dark)),
+        Some(color_stack(&colors, p.dark, STACK_DOT)),
         SharedString::new_static(crate::i18n::t("Shared data")),
         Some(crate::i18n::tf(
             "{profiles} share cookies, passwords, extensions, bookmarks and history. Each keeps its own tabs.",
@@ -383,7 +320,9 @@ pub fn sync_tab_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
         None,
         SharedString::new_static(crate::i18n::t("Sync All Open Tabs")),
         Some(
-            if tabs_type {
+            if tabs_type && view.state.settings.spaces_enabled {
+                crate::i18n::t("Sync all tabs in this Space across your devices.")
+            } else if tabs_type {
                 crate::i18n::t(
                     "Every open tab in this profile, not just pinned ones, is the same on all your devices.",
                 )
@@ -834,6 +773,7 @@ pub fn dropped_order(order: &[ProfileId], id: &ProfileId, to: usize) -> Vec<Prof
 
 #[derive(IntoElement)]
 pub struct ProfileTray {
+    identities: bool,
     profiles: Vec<Arc<Profile>>,
     selected: Option<ProfileId>,
     p: Palette,
@@ -842,25 +782,40 @@ pub struct ProfileTray {
 }
 
 pub fn profile_bar(view: &SettingsWindowView) -> AnyElement {
+    let identities = view.state.settings.spaces_enabled && view.pane == super::rows::Pane::Profiles;
     let p = view.look.p;
-    let profiles: Vec<Arc<Profile>> = view
-        .state
-        .profile_order
-        .iter()
-        .filter_map(|id| view.state.profile(id.as_str()).cloned())
-        .collect();
+    let mut selected = selected_profile(view);
+    let profiles = if identities {
+        sharing::identity_pills(view, &mut selected)
+    } else {
+        view.state
+            .profile_order
+            .iter()
+            .filter_map(|id| view.state.profile(id.as_str()).cloned())
+            .collect()
+    };
     let tray = ProfileTray {
+        identities,
         profiles,
-        selected: selected_profile(view),
+        selected,
         p,
         host: Arc::clone(&view.host),
         emit: view.emit.clone(),
     };
+    let title = if view.state.settings.spaces_enabled && !identities {
+        "Create Space"
+    } else {
+        "Create Profile"
+    };
     let create = IconButton::new("profile-create", Icon::Plus, &p)
         .square(PILL_HEIGHT, capsule(PILL_HEIGHT))
-        .tooltip("Create Profile", &p)
+        .tooltip(title, &p)
         .on_click({
-            let create = view.emit.click(Msg::People(PeopleMsg::CreateProfile));
+            let create = view.emit.click(if identities {
+                Msg::Command("settings:createIdentity".into())
+            } else {
+                Msg::People(PeopleMsg::CreateProfile)
+            });
             move |event, window, cx| {
                 ardia_telemetry::counts::count("settings_create_profile_asks");
                 ardia_telemetry::counts::count("settings_create_profile_sheets");
@@ -881,7 +836,7 @@ pub fn profile_bar(view: &SettingsWindowView) -> AnyElement {
                         .child(create),
                 ),
         )
-        .children(head(view))
+        .children((!identities).then(|| head(view)).flatten())
         .into_any_element()
 }
 
@@ -970,6 +925,7 @@ impl RenderOnce for ProfileTray {
             .filter(|press| press.dragging)
             .map(|press| press.id.clone());
         let dragging = lifted.is_some();
+        let identities = self.identities;
         let listener_state = state.clone();
         let listener_host = Arc::clone(&self.host);
         let listener_emit = self.emit.clone();
@@ -987,7 +943,7 @@ impl RenderOnce for ProfileTray {
                     let x = crate::scale::points(event.position.x);
                     let (moved, was_dragging, is_dragging) = moving.update(cx, |motion, _| {
                         let was = motion.press.as_ref().is_some_and(|press| press.dragging);
-                        let moved = motion.drag_to(x, now);
+                        let moved = !identities && motion.drag_to(x, now);
                         let is = motion.press.as_ref().is_some_and(|press| press.dragging);
                         (moved, was, is)
                     });
@@ -1090,9 +1046,11 @@ impl RenderOnce for ProfileTray {
             })
             .on_mouse_down(
                 MouseButton::Right,
-                self.emit.on(Msg::Command(SharedString::from(format!(
-                    "settings:profileMenu:{id}"
-                )))),
+                self.emit.on(Msg::Command(if identities {
+                    format!("settings:profile:{id}").into()
+                } else {
+                    format!("settings:profileMenu:{id}").into()
+                })),
             )
             .child(
                 canvas(

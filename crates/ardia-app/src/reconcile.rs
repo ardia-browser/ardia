@@ -5120,7 +5120,44 @@ mod little_frame_tests {
     }
 
     #[test]
-    fn clearing_profile_data_asks_the_engine_once_for_the_profile_itself() {
+    fn deleting_a_space_preserves_its_profiles_containers() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, engine) = coordinator_with_mock();
+        let home = app.store().snapshot().profile_order[0].clone();
+        app.dispatch_action(Action::UpdateSettings {
+            patch: ardia_state::settings::SettingsPatch::new().set("spacesEnabled", true),
+            from_sync: false,
+        })
+        .unwrap();
+        let side = create_profile(&app, "Side");
+        share_profile(&app, &side, &home);
+        app.resolve_profile(&side);
+        pump_settled(&app);
+        assert_eq!(
+            app.engine_profile(&side).unwrap(),
+            app.engine_profile(&home).unwrap()
+        );
+        assert_eq!(
+            first_container_of(&app, &home),
+            first_container_of(&app, &side)
+        );
+        app.dispatch_action(Action::DeleteProfile {
+            profile: side.clone(),
+        })
+        .unwrap();
+        pump_settled(&app);
+        assert!(!app.store().snapshot().profiles.contains_key(&side));
+        assert!(
+            !engine
+                .calls()
+                .iter()
+                .any(|call| matches!(call, MockCall::ContainerDelete(..)))
+        );
+    }
+
+    #[test]
+    fn clearing_profile_data_only_sends_requested_kinds_to_the_selected_profile() {
+        use ardia_engine::BrowsingDataKind::{Cache, Downloads, History, SiteData};
         let _scope = crate::control_scope::ControlScope::isolated();
         let (app, engine) = coordinator_with_mock();
         let window = app.store().snapshot().window_order[0].clone();
@@ -5138,25 +5175,45 @@ mod little_frame_tests {
             engine_profile_of_tab(&app, &engine, &tab),
             Some(home_engine)
         );
-        let request = ardia_ui::ClearBrowsingData {
-            history: false,
-            site_data: true,
-            since: None,
-            started_at: 0,
-        };
-        let answer = app.clear_browsing_data_for(home, request);
-        pump_settled(&app);
-        assert_eq!(futures::executor::block_on(answer), Ok(true));
-        let cleared: Vec<EngineProfileId> = engine
-            .calls()
-            .into_iter()
-            .filter_map(|call| match call {
-                MockCall::ClearBrowsingData(profile, _) => Some(profile),
-                _ => None,
-            })
-            .collect();
-        assert!(cleared.contains(&home_engine));
-        assert_eq!(cleared, vec![home_engine]);
+        let side = create_profile(&app, "Side");
+        assert!(app.engine_profile(&side).is_none());
+        for (profile, history, site_data) in [
+            (&home, false, true),
+            (&side, true, true),
+            (&side, true, false),
+            (&home, false, false),
+        ] {
+            let request = ardia_ui::ClearBrowsingData {
+                history,
+                site_data,
+                since: None,
+                started_at: 0,
+            };
+            let answer = app.clear_browsing_data_for(profile.clone(), request);
+            pump_settled(&app);
+            assert_eq!(
+                futures::executor::block_on(answer),
+                Ok(history || site_data)
+            );
+            let cleared: Vec<_> = engine
+                .take_calls()
+                .into_iter()
+                .filter_map(|call| match call {
+                    MockCall::ClearBrowsingData(profile, kinds) => Some((profile, kinds)),
+                    _ => None,
+                })
+                .collect();
+            let loaded = app.engine_profile(profile).unwrap();
+            assert_eq!(loaded == home_engine, profile == &home);
+            let mut expected = Vec::new();
+            if history {
+                expected.push((loaded, vec![History, Downloads]));
+            }
+            if site_data {
+                expected.push((loaded, vec![SiteData, Cache]));
+            }
+            assert_eq!(cleared, expected);
+        }
     }
 }
 

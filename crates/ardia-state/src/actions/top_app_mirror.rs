@@ -18,28 +18,18 @@ struct Member {
 }
 
 pub(crate) fn top_app_circles(s: &BrowserState) -> Vec<Vec<ProfileId>> {
-    let mut groups: Vec<(String, Vec<ProfileId>)> = Vec::new();
+    let mut groups = indexmap::IndexMap::<Option<&str>, Vec<ProfileId>>::new();
     for id in s.profile_order.iter() {
         let Some(p) = s.profiles.get(id) else {
             continue;
         };
-        let data = p.data_id.clone().unwrap_or_else(|| p.id.to_string());
-        let at = match groups.iter().position(|(d, _)| *d == data) {
-            Some(at) => at,
-            None => {
-                groups.push((data, Vec::new()));
-                groups.len() - 1
-            }
-        };
-        if p.share_top_apps {
-            groups[at].1.push(p.id.clone());
+        let global = s.settings.spaces_enabled && p.global_top_apps();
+        let members = groups.entry((!global).then(|| p.data_key())).or_default();
+        if global || p.share_top_apps {
+            members.push(id.clone());
         }
     }
-    groups
-        .into_iter()
-        .map(|(_, ids)| ids)
-        .filter(|ids| ids.len() > 1)
-        .collect()
+    groups.into_values().filter(|ids| ids.len() > 1).collect()
 }
 
 fn circle_key(ids: &[ProfileId]) -> String {

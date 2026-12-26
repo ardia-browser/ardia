@@ -521,7 +521,9 @@ impl Adapter for BookmarksAdapter {
         _changed: &IndexSet<String>,
         _records: &ApplyRecords,
     ) -> bool {
-        let state = self.cx.host.state();
+        let Some(state) = self.cx.view.profile_view(&self.profile) else {
+            return false;
+        };
         if !self.read_from_chrome(&state) {
             return false;
         }
@@ -540,9 +542,11 @@ impl Adapter for BookmarksAdapter {
         let profile = self.profile.clone();
         let visible = visible.clone();
         data_engine::edit_state(&self.cx, move |state| {
+            if state.engine_profile(&profile) != seen.engine_profile {
+                return None;
+            }
             replaced(state, &profile, &visible, Some((&seen, &built)))
-        });
-        true
+        })
     }
 }
 

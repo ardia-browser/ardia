@@ -53,6 +53,7 @@ impl FastLookups {
 #[derive(Clone, Debug, Default)]
 pub struct BrowserState {
     pub profiles: Arc<ProfileMap>,
+    pub(crate) paused_spaces: Option<Arc<crate::persistence::profile_config::Config>>,
     pub profile_order: Arc<Vec<ProfileId>>,
     pub windows: Arc<WindowMap>,
     pub window_order: Arc<Vec<WindowId>>,
@@ -236,6 +237,7 @@ impl BrowserState {
 
     pub(crate) fn same_apart_from(&self, other: &Self, any_tabs: bool, any_windows: bool) -> bool {
         let BrowserState {
+            paused_spaces: _,
             profiles,
             profile_order,
             windows,
@@ -285,7 +287,15 @@ impl BrowserState {
         Self::hydrate(data, now).0
     }
 
-    pub fn hydrate(mut data: SessionData, now: Millis) -> (BrowserState, usize) {
+    pub fn hydrate(data: SessionData, now: Millis) -> (BrowserState, usize) {
+        Self::hydrate_with_profiles(data, now, None)
+    }
+
+    pub(crate) fn hydrate_with_profiles(
+        mut data: SessionData,
+        now: Millis,
+        paused_spaces: Option<Arc<crate::persistence::profile_config::Config>>,
+    ) -> (BrowserState, usize) {
         let mut discarded = relisted::relist(&mut data, now);
         let mut profiles: ProfileMap = data
             .profiles
@@ -423,15 +433,13 @@ impl BrowserState {
         closed
             .cleaned_tabs
             .retain(|c| !c.tab.profile_id.is_incognito());
-        let keep_profile = |p: &str| profiles.contains_key(p);
-        let unknown = data
-            .parked_pins
-            .keys()
-            .filter(|p| !keep_profile(p.as_str()))
-            .count()
-            + data.pin_choices.keys().filter(|p| !keep_profile(p)).count()
-            + data.pin_sync.keys().filter(|p| !keep_profile(p)).count();
-        discarded += unknown;
+        let mut keep_profile = |id: &str| {
+            let keep = profiles.contains_key(id);
+            discarded += usize::from(!keep);
+            keep
+        };
+        data.pin_choices.retain(|id, _| keep_profile(id));
+        data.pin_sync.retain(|id, _| keep_profile(id));
         let persisted = Persisted {
             orphaned_profile_data: data.orphaned_profile_data,
             data_to_delete: data.data_to_delete,
@@ -442,21 +450,14 @@ impl BrowserState {
                 .filter(|(p, _)| keep_profile(p.as_str()))
                 .map(|(profile, parked)| (profile, parked.with_pin_homes()))
                 .collect(),
-            pin_choices: data
-                .pin_choices
-                .into_iter()
-                .filter(|(p, _)| keep_profile(p))
-                .collect(),
-            pin_sync: data
-                .pin_sync
-                .into_iter()
-                .filter(|(p, _)| keep_profile(p))
-                .collect(),
+            pin_choices: data.pin_choices,
+            pin_sync: data.pin_sync,
             top_apps_merged: data.top_apps_merged,
             extra: data.extra,
             row_tables: data.row_tables,
         };
         let state = BrowserState {
+            paused_spaces,
             last_profile_id: data.last_profile_id.filter(|p| profiles.contains_key(p)),
             profiles: Arc::new(profiles),
             profile_order: Arc::new(profile_order),

@@ -3,6 +3,7 @@ pub mod guard;
 mod locked;
 pub mod migrations;
 pub mod pin_guard;
+pub(crate) mod profile_config;
 mod profile_folders;
 pub mod session;
 #[cfg(test)]

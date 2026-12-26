@@ -68,7 +68,9 @@ pub fn container_entries(state: &BrowserState, tab: &Tab) -> Vec<MenuEntry> {
     let Some(profile) = state.profile(tab.profile_id.as_str()) else {
         return Vec::new();
     };
-    if profile.containers.is_empty() {
+    if tab.container_id.is_none()
+        && (!state.settings.containers_enabled || profile.containers.is_empty())
+    {
         return Vec::new();
     }
     let tab_id = tab.id.clone();
@@ -91,7 +93,7 @@ pub fn new_tab_container_entries(
     window: &ardia_state::WindowId,
     profile_id: &ProfileId,
 ) -> Vec<MenuEntry> {
-    if profile_id.is_incognito() {
+    if !state.settings.containers_enabled || profile_id.is_incognito() {
         return Vec::new();
     }
     let Some(profile) = state.profile(profile_id.as_str()) else {

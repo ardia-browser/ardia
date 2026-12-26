@@ -193,6 +193,11 @@ pub struct Container {
     pub icon: Option<String>,
 }
 
+pub(crate) fn merge_containers<'a>(items: impl Iterator<Item = &'a Container>) -> Vec<Container> {
+    let mut seen = std::collections::HashSet::new();
+    items.filter(|c| seen.insert(&c.id)).cloned().collect()
+}
+
 pub fn default_containers(profile: &ProfileId) -> Vec<Container> {
     [
         ("personal", "Personal", ProfileColor::Blue, "house.fill"),
@@ -378,8 +383,35 @@ impl Profile {
         )
     }
 
+    pub fn global_top_apps(&self) -> bool {
+        !self.share_top_apps && self.extra.get("globalTopApps") == Some(&Value::Bool(true))
+    }
+
+    pub(crate) fn set_global_top_apps(&mut self, on: bool) {
+        if on {
+            self.share_top_apps = false;
+            self.extra.insert("globalTopApps".into(), Value::Bool(true));
+        } else {
+            self.extra.shift_remove("globalTopApps");
+        }
+    }
+
+    pub fn top_apps_mode(&self) -> &'static str {
+        if self.global_top_apps() {
+            "all"
+        } else if self.share_top_apps {
+            "profile"
+        } else {
+            "none"
+        }
+    }
+
+    pub fn data_key(&self) -> &str {
+        self.data_id.as_deref().unwrap_or(self.id.as_str())
+    }
+
     pub fn engine_profile(&self) -> String {
-        let id = self.data_id.as_deref().unwrap_or(self.id.as_str());
+        let id = self.data_key();
         if id == DEFAULT_PROFILE_ID {
             String::new()
         } else {
@@ -466,6 +498,22 @@ mod tests {
         assert_eq!(out["syncTabs"], json!(true));
         assert!(out.get("shareTopApps").is_none());
         assert_eq!(out["createdAt"], json!(1795539679330u64));
+    }
+
+    #[test]
+    fn global_sharing_never_sets_the_legacy_flag() {
+        let mut p = Profile::default_profile();
+        p.share_top_apps = true;
+        p.set_global_top_apps(true);
+        let saved = serde_json::to_value(&p).unwrap();
+        assert!(saved.get("shareTopApps").is_none());
+        assert!(
+            serde_json::from_value::<Profile>(saved)
+                .unwrap()
+                .global_top_apps()
+        );
+        p.set_global_top_apps(false);
+        assert!(!p.global_top_apps());
     }
 
     #[test]

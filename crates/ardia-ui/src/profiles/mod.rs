@@ -2,8 +2,9 @@ pub mod create;
 pub mod layer;
 pub mod menu;
 
+use ardia_state::BrowserState;
+pub use ardia_state::profile_circles::{DataGroup, data_groups, sharing_profiles};
 use ardia_state::profiles::Profile;
-use ardia_state::{BrowserState, ProfileId};
 use ardia_theme::ProfileColor;
 
 use gpui::{
@@ -87,52 +88,6 @@ pub fn unused_profile_color(state: &BrowserState) -> ProfileColor {
                 .any(|profile| profile.color.preset() == *color)
         })
         .unwrap_or(ProfileColor::Blue)
-}
-
-pub fn data_id_of(profile: &Profile) -> &str {
-    profile.data_id.as_deref().unwrap_or(profile.id.as_str())
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct DataGroup {
-    pub data_id: String,
-    pub profile_ids: Vec<ProfileId>,
-}
-
-pub fn data_groups(state: &BrowserState) -> Vec<DataGroup> {
-    let mut groups: Vec<DataGroup> = Vec::new();
-    for id in state.profile_order.iter() {
-        let Some(profile) = state.profile(id.as_str()) else {
-            continue;
-        };
-        let key = data_id_of(profile);
-        match groups.iter_mut().find(|g| g.data_id == key) {
-            Some(group) => group.profile_ids.push(id.clone()),
-            None => groups.push(DataGroup {
-                data_id: key.to_owned(),
-                profile_ids: vec![id.clone()],
-            }),
-        }
-    }
-    groups
-}
-
-pub fn sharing_profiles(state: &BrowserState, id: &ProfileId) -> Vec<ProfileId> {
-    let Some(profile) = state.profile(id.as_str()) else {
-        return Vec::new();
-    };
-    let key = data_id_of(profile);
-    state
-        .profile_order
-        .iter()
-        .filter(|other| *other != id)
-        .filter(|other| {
-            state
-                .profile(other.as_str())
-                .is_some_and(|p| data_id_of(p) == key)
-        })
-        .cloned()
-        .collect()
 }
 
 pub fn profile_names(names: &[String]) -> String {
@@ -302,6 +257,7 @@ mod tests {
 
     #[test]
     fn unused_color_and_data_groups() {
+        use ardia_state::ProfileId;
         use std::sync::Arc;
         let mut state = BrowserState::default();
         let a = ProfileId::new("a");

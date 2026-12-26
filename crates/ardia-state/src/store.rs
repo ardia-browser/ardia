@@ -207,7 +207,11 @@ pub fn load_state(
                         .collect()
                 })
                 .ok();
-            let loaded = session::load(dir, options, now, |data| BrowserState::hydrate(data, now));
+            let profiles = crate::persistence::profile_config::load(dir);
+            let mut loaded = session::load(dir, options, now, |data| {
+                BrowserState::hydrate_with_profiles(data, now, profiles.clone())
+            });
+            loaded.files.profile_config = profiles;
             let downloads = match downloads {
                 Some(handle) => handle
                     .join()
@@ -298,7 +302,9 @@ impl BrowserStore {
             true,
             Some(Arc::clone(files.dir().fence())),
         );
-        let pin_guard = PinGuard::new(Arc::clone(&shared.published.latest().state));
+        let initial = Arc::clone(&shared.published.latest().state);
+        save::seed_profiles(&shared, &files, &initial);
+        let pin_guard = PinGuard::new(initial);
         let worker = Arc::clone(&shared);
         let persister = BackgroundThread::spawn("ardia-state-save", move || {
             persist_loop(&worker, files, pin_guard)

@@ -3,18 +3,41 @@ use ardia_state::profiles::ColorChoice;
 use ardia_state::{Action, TabId};
 use gpui::TestAppContext;
 
-use super::support::Browser;
-use crate::msg::Msg;
+use super::support::{Browser, send_msg};
+use crate::msg::{MenuTarget, Msg};
 use crate::popovers::context_menu::{MenuEntry, find, titles};
 use crate::popovers::menu_items::{sidebar_menu, tab_or_selection};
+use ardia_state::settings::SettingsPatch;
 
-fn tab_profile(browser: &Browser, tab: &TabId) -> ardia_state::ProfileId {
-    let state = browser.state();
-    state.tab(tab.as_str()).expect("tab").profile_id.clone()
+fn enable(browser: &Browser, cx: &mut TestAppContext, on: bool) {
+    browser.patch(cx, SettingsPatch::new().set("containersEnabled", on));
+}
+
+fn assign(browser: &Browser, cx: &mut TestAppContext, tab: &TabId, id: ContainerId) {
+    browser.act(
+        cx,
+        Action::MoveTabToContainer {
+            tab: tab.clone(),
+            container: Some(id),
+        },
+    );
+}
+
+fn open_move_menu(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
+    let at = gpui::point(gpui::px(60.), gpui::px(80.));
+    send_msg(
+        browser,
+        cx,
+        Msg::Menu(Some((MenuTarget::Tab(tab.clone()), at))),
+    );
+    browser.redraw(cx);
+    browser.click(cx, "menu-moveToContainer");
+    browser.redraw(cx);
 }
 
 fn create(browser: &Browser, cx: &mut TestAppContext, tab: &TabId, name: &str) -> ContainerId {
-    let profile = tab_profile(browser, tab);
+    enable(browser, cx, true);
+    let profile = browser.state().tabs[tab].profile_id.clone();
     browser.act(
         cx,
         Action::CreateContainer {
@@ -24,10 +47,7 @@ fn create(browser: &Browser, cx: &mut TestAppContext, tab: &TabId, name: &str) -
             icon: None,
         },
     );
-    let state = browser.state();
-    state
-        .profile(profile.as_str())
-        .expect("profile")
+    browser.state().profiles[&profile]
         .containers
         .iter()
         .find(|container| container.name == name)
@@ -38,11 +58,12 @@ fn create(browser: &Browser, cx: &mut TestAppContext, tab: &TabId, name: &str) -
 
 fn tab_menu(browser: &Browser, tab: &TabId) -> Vec<MenuEntry> {
     let state = browser.state();
-    let window = state
-        .window(browser.window.as_str())
-        .map(|w| w.as_ref().clone())
-        .expect("window");
-    tab_or_selection(&state, &window, tab)
+    tab_or_selection(&state, &state.windows[&browser.window], tab)
+}
+
+fn new_tab_menu(browser: &Browser) -> Vec<MenuEntry> {
+    let state = browser.state();
+    sidebar_menu(&state, &state.windows[&browser.window])
 }
 
 fn children<'a>(entries: &'a [MenuEntry], path: &[&str]) -> &'a [MenuEntry] {
@@ -63,19 +84,14 @@ fn checked_titles(entries: &[MenuEntry]) -> Vec<String> {
 }
 
 fn remove_defaults(browser: &Browser, cx: &mut TestAppContext) {
-    let profile = tab_profile(browser, &browser.active());
-    let containers = browser
-        .state()
-        .profile(profile.as_str())
-        .expect("profile")
-        .containers
-        .clone();
-    for container in containers {
+    let state = browser.state();
+    let profile = &state.tabs[&browser.active()].profile_id;
+    for container in &state.profiles[profile].containers {
         browser.act(
             cx,
             Action::DeleteContainer {
                 profile: profile.clone(),
-                container: container.id,
+                container: container.id.clone(),
             },
         );
     }
@@ -85,14 +101,27 @@ fn remove_defaults(browser: &Browser, cx: &mut TestAppContext) {
 fn a_profile_without_containers_has_no_container_menus(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     remove_defaults(&browser, cx);
+    enable(&browser, cx, true);
     let tab = browser.active();
     assert!(find(&tab_menu(&browser, &tab), &["Move to Container"]).is_none());
+    assert!(find(&new_tab_menu(&browser), &["New Tab in Container"]).is_none());
+}
+
+#[gpui::test]
+fn a_container_tab_can_return_to_default_with_containers_off(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let tab = browser.active();
     let state = browser.state();
-    let window = state
-        .window(browser.window.as_str())
-        .map(|w| w.as_ref().clone())
-        .expect("window");
-    assert!(find(&sidebar_menu(&state, &window), &["New Tab in Container"]).is_none());
+    let window = &state.windows[&browser.window];
+    assert!(!state.settings.containers_enabled);
+    assert!(find(&tab_menu(&browser, &tab), &["Move to Container"]).is_none());
+    assert!(find(&new_tab_menu(&browser), &["New Tab in Container"]).is_none());
+    let container = state.profiles[&window.profile_id].containers[0].id.clone();
+    assign(&browser, cx, &tab, container);
+    open_move_menu(&browser, cx, &tab);
+    browser.click(cx, "menu-container:default");
+    assert!(browser.state().tabs[&tab].container_id.is_none());
+    assert!(find(&tab_menu(&browser, &tab), &["Move to Container"]).is_none());
 }
 
 #[gpui::test]
@@ -108,13 +137,7 @@ fn move_to_container_lists_default_and_checks_the_current_one(cx: &mut TestAppCo
     assert_eq!(titles(items), ["Default", "Bank", "Shop"]);
     assert_eq!(checked_titles(items), ["Default"]);
 
-    browser.act(
-        cx,
-        Action::MoveTabToContainer {
-            tab: tab.clone(),
-            container: Some(bank),
-        },
-    );
+    assign(&browser, cx, &tab, bank);
     let menu = tab_menu(&browser, &tab);
     let items = children(&menu, &["Move to Container"]);
     assert_eq!(checked_titles(items), ["Bank"]);
@@ -142,12 +165,7 @@ fn the_new_tab_menu_lists_containers(cx: &mut TestAppContext) {
     remove_defaults(&browser, cx);
     let tab = browser.active();
     let bank = create(&browser, cx, &tab, "Bank");
-    let state = browser.state();
-    let window = state
-        .window(browser.window.as_str())
-        .map(|w| w.as_ref().clone())
-        .expect("window");
-    let menu = sidebar_menu(&state, &window);
+    let menu = new_tab_menu(&browser);
     let items = children(&menu, &["New Tab in Container"]);
     assert_eq!(titles(items), ["Default", "Bank"]);
     assert!(checked_titles(items).is_empty());
@@ -166,13 +184,7 @@ fn the_indicator_shows_only_for_tabs_with_a_container(cx: &mut TestAppContext) {
     let plain = browser.active();
     let boxed = browser.new_tab(cx, "https://example.com/");
     let bank = create(&browser, cx, &boxed, "Bank");
-    browser.act(
-        cx,
-        Action::MoveTabToContainer {
-            tab: boxed.clone(),
-            container: Some(bank),
-        },
-    );
+    assign(&browser, cx, &boxed, bank);
     browser.settle_rows(cx);
 
     let state = browser.state();
@@ -189,6 +201,18 @@ fn the_indicator_shows_only_for_tabs_with_a_container(cx: &mut TestAppContext) {
     };
     assert!(wash(&plain).is_none());
     assert!(wash(&boxed).is_some());
+    enable(&browser, cx, false);
+    browser.settle_rows(cx);
+    assert!(
+        browser
+            .bounds(
+                cx,
+                Box::leak(format!("tab-container:{boxed}").into_boxed_str())
+            )
+            .is_some()
+    );
+    let state = browser.state();
+    assert!(crate::sidebar::row_look::container_mark(&state, &state.tabs[&boxed]).is_some());
 }
 
 #[gpui::test]
@@ -199,23 +223,21 @@ fn the_selected_strip_tab_wears_its_container_on_its_own_surface(cx: &mut TestAp
     let resting = browser.new_tab(cx, "https://example.org/");
     let bank = create(&browser, cx, &boxed, "Bank");
     for tab in [&boxed, &resting] {
-        browser.act(
-            cx,
-            Action::MoveTabToContainer {
-                tab: tab.clone(),
-                container: Some(bank.clone()),
-            },
-        );
+        assign(&browser, cx, tab, bank.clone());
     }
     browser.activate_tab(cx, &boxed);
     let leak = |prefix: &str, id: &TabId| -> &'static str {
         Box::leak(format!("{prefix}:{id}").into_boxed_str())
     };
-    for style in ["tint", "glossy", "lines"] {
+    for (enabled, style) in [true, false]
+        .into_iter()
+        .flat_map(|enabled| ["tint", "glossy", "lines"].map(|style| (enabled, style)))
+    {
         browser.patch(
             cx,
-            ardia_state::settings::SettingsPatch::new()
-                .set("containerIndicator", serde_json::json!(style)),
+            SettingsPatch::new()
+                .set("containersEnabled", enabled)
+                .set("containerIndicator", style),
         );
         browser.redraw(cx);
         assert!(
@@ -260,7 +282,6 @@ fn the_selected_strip_tab_wears_its_container_on_its_own_surface(cx: &mut TestAp
 fn container_swatches_sit_beside_aligned_names_and_keep_their_colour_when_checked(
     cx: &mut TestAppContext,
 ) {
-    use crate::msg::MenuTarget;
     use crate::primitives::icons::Icon;
     use ardia_theme::layout::panel;
     let browser = Browser::open(cx);
@@ -269,30 +290,12 @@ fn container_swatches_sit_beside_aligned_names_and_keep_their_colour_when_checke
     let bank = create(&browser, cx, &tab, "Bank");
     let shop = create(&browser, cx, &tab, "Shop");
     let work = create(&browser, cx, &tab, "Work");
-    browser.act(
-        cx,
-        Action::MoveTabToContainer {
-            tab: tab.clone(),
-            container: Some(bank.clone()),
-        },
-    );
+    assign(&browser, cx, &tab, bank.clone());
     match find(&tab_menu(&browser, &tab), &["Move to Container"]) {
         Some(MenuEntry::Submenu(sub)) => assert_eq!(sub.icon, Some(Icon::Layers)),
         other => panic!("Move to Container: {other:?}"),
     }
-    browser.update(cx, |view, window, cx| {
-        view.handle(
-            Msg::Menu(Some((
-                MenuTarget::Tab(tab.clone()),
-                gpui::point(gpui::px(60.), gpui::px(80.)),
-            ))),
-            window,
-            cx,
-        )
-    });
-    browser.redraw(cx);
-    browser.click(cx, "menu-moveToContainer");
-    browser.redraw(cx);
+    open_move_menu(&browser, cx, &tab);
     let selector = |text: String| -> &'static str { Box::leak(text.into_boxed_str()) };
     let default = browser.drawn(cx, "menu-container:default:title");
     for (id, name) in [(&bank, "Bank"), (&shop, "Shop"), (&work, "Work")] {

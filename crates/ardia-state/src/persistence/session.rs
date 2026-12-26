@@ -286,6 +286,7 @@ pub fn session_from_doc(mut doc: Map<String, Value>, options: LoadOptions) -> (S
         &mut settings_meta,
         options.retired_defaults_wait_for_sync,
     );
+    let infer_containers = !settings_fields.contains_key("containersEnabled");
     let settings = Settings::from_value(Some(&Value::Object(settings_fields)));
     let sidebar_against_setting = Value::Bool(settings.auto_hide_tabs);
     let windows_against_auto_hide_tabs = windows
@@ -390,7 +391,7 @@ pub fn session_from_doc(mut doc: Map<String, Value>, options: LoadOptions) -> (S
     let splits: IndexMap<SplitId, SplitView> =
         splits.into_iter().map(|v| (v.id.clone(), v)).collect();
     keyed(splits_listed, splits.len(), &mut dropped);
-    let data = SessionData {
+    let mut data = SessionData {
         profiles,
         profile_order: ids(&mut doc, "profileOrder"),
         orphaned_profile_data: crate::json::strings(
@@ -428,6 +429,7 @@ pub fn session_from_doc(mut doc: Map<String, Value>, options: LoadOptions) -> (S
             })
             .collect(),
     };
+    super::profile_config::infer_containers(&mut data, infer_containers);
     (data, dropped)
 }
 
@@ -700,6 +702,7 @@ pub struct SessionFiles {
     recovering: bool,
     premigration: Option<String>,
     next_daily_check: Millis,
+    pub(crate) profile_config: Option<std::sync::Arc<super::profile_config::Config>>,
     written: crate::persistence::written::Written,
     unlisted: unlisted::Unlisted,
 }
@@ -717,17 +720,10 @@ impl SessionFiles {
             recovering: false,
             premigration: None,
             next_daily_check: 0,
+            profile_config: None,
             written: Default::default(),
             unlisted: Default::default(),
         }
-    }
-
-    pub fn target(&self) -> &str {
-        &self.target
-    }
-
-    pub fn dir(&self) -> &DataDir {
-        &self.dir
     }
 
     pub fn keeps_aside(&self) -> bool {
@@ -1075,6 +1071,30 @@ mod tests {
                 icon: None,
             })
         );
+    }
+
+    #[test]
+    fn containers_follow_existing_usage_unless_explicitly_disabled() {
+        let mut doc = sample();
+        let enabled = |doc: &Value| {
+            session_from_doc(doc.as_object().unwrap().clone(), LoadOptions::default())
+                .0
+                .settings
+                .containers_enabled
+        };
+        doc["profiles"]["default"]["containers"] = json!(Profile::default_profile().containers);
+        assert!(!enabled(&doc));
+        doc["tabs"][0]["containerId"] = json!("default-work");
+        assert!(enabled(&doc));
+        doc["settings"]["containersEnabled"] = json!(false);
+        assert!(!enabled(&doc));
+        doc["settings"]
+            .as_object_mut()
+            .unwrap()
+            .remove("containersEnabled");
+        doc["tabs"][0]["containerId"] = Value::Null;
+        doc["profiles"]["default"]["containers"][0]["name"] = json!("School");
+        assert!(enabled(&doc));
     }
 
     #[test]

@@ -343,41 +343,58 @@ impl SyncHost {
     pub fn engine_call(
         &self,
         profile: &ProfileId,
+        expected: String,
         name: &str,
         args: Value,
         timeout: Duration,
     ) -> Option<Value> {
-        let call = (profile.clone(), name.to_owned());
-        self.engine_answer(profile, name, timeout, move |coordinator, sender| {
-            coordinator.call(&call.0, &call.1, args, sender)
-        })
+        self.engine_answer(
+            profile,
+            expected,
+            name,
+            timeout,
+            move |coordinator, id, method, sender| coordinator.call(id, method, args, sender),
+        )
     }
 
     pub fn engine_call_secret(
         &self,
         profile: &ProfileId,
+        expected: String,
         name: &str,
         args: Value,
         timeout: Duration,
     ) -> Option<SecretValue> {
-        let call = (profile.clone(), name.to_owned());
-        self.engine_answer(profile, name, timeout, move |coordinator, sender| {
-            coordinator.call_secret(&call.0, &call.1, args, sender)
-        })
+        self.engine_answer(
+            profile,
+            expected,
+            name,
+            timeout,
+            move |coordinator, id, method, sender| {
+                coordinator.call_secret(id, method, args, sender)
+            },
+        )
     }
 
     fn engine_answer<T: Send + 'static>(
         &self,
         profile: &ProfileId,
+        expected: String,
         name: &str,
         timeout: Duration,
-        start: impl FnOnce(&dyn MainThread, SyncSender<Option<T>>) -> bool + Send + 'static,
+        start: impl FnOnce(&dyn MainThread, &ProfileId, &str, SyncSender<Option<T>>) -> bool
+        + Send
+        + 'static,
     ) -> Option<T> {
         if self.open_writes.holds_back(profile, name) {
             return None;
         }
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-        let started = self.on_main(MAIN_TIMEOUT, move |coordinator| start(coordinator, sender));
+        let call = (profile.clone(), name.to_owned());
+        let started = self.on_main(MAIN_TIMEOUT, move |coordinator| {
+            coordinator.store().snapshot().engine_profile(&call.0) == expected
+                && start(coordinator, &call.0, &call.1, sender)
+        });
         let answer = match started {
             Some(false) => return None,
             Some(true) => self.answer_unless_quitting(&receiver, timeout),

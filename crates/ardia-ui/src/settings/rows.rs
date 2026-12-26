@@ -20,6 +20,7 @@ pub enum Pane {
     Plugins,
     Shortcuts,
     Advanced,
+    Spaces,
 }
 
 const SECTION_ALIASES: [(&str, Pane); 19] = [
@@ -73,6 +74,7 @@ impl Pane {
         match self {
             Pane::General => "General",
             Pane::Profiles => "Profiles",
+            Pane::Spaces => "Spaces",
             Pane::Tabs => "Tabs",
             Pane::Appearance => "Appearance",
             Pane::Automations => "Automations",
@@ -90,6 +92,7 @@ impl Pane {
         match self {
             Pane::General => include_bytes!("../../assets/settings/general.svg"),
             Pane::Profiles => include_bytes!("../../assets/settings/profiles.svg"),
+            Pane::Spaces => include_bytes!("../../assets/settings/spaces.svg"),
             Pane::Tabs => include_bytes!("../../assets/settings/tabs.svg"),
             Pane::Appearance => include_bytes!("../../assets/settings/appearance.svg"),
             Pane::Automations => include_bytes!("../../assets/settings/automations.svg"),
@@ -98,24 +101,9 @@ impl Pane {
             Pane::Advanced => include_bytes!("../../assets/settings/advanced.svg"),
         }
     }
-
-    pub const fn icon(self) -> Icon {
-        match self {
-            Pane::General => Icon::Gear,
-            Pane::Profiles => Icon::PersonPair,
-            Pane::Tabs => Icon::Tabs,
-            Pane::Appearance => Icon::HalfCircle,
-            Pane::Automations => Icon::Wand,
-            Pane::Plugins => Icon::Puzzle,
-            Pane::Shortcuts => Icon::Keyboard,
-            Pane::Advanced => Icon::Sliders,
-        }
-    }
-
-    pub fn index(self) -> usize {
-        Pane::ALL.iter().position(|p| *p == self).unwrap_or(0)
-    }
 }
+
+mod spaces;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Act {
@@ -309,6 +297,9 @@ impl Row {
     }
 
     fn turned_on_by(&self, settings: &Settings, system: &System) -> bool {
+        if let Some(shown) = self.workspace_visibility(settings) {
+            return shown;
+        }
         use ardia_state::model::TabLayout;
         use ardia_state::settings::{
             AddressBar, CommandBarPlacement, EngineMode, InterfaceStyle, NewTabCommandBar,
@@ -752,7 +743,9 @@ pub const ROWS: &[Row] = &[
         .keys("onboarding setup redo welcome start over walkthrough first run"),
     row("profiles.profiles", Profiles, "Profiles", "Profiles", Control::Custom(C::ProfileBar))
         .says("Pick one to edit it; drag to reorder. ⌃1–⌃9 switch.")
-        .keys("create profile new profile delete profile reorder work personal drag switch profiles profile settings"),
+        .keys("create profile new profile delete profile reorder work personal drag switch profiles profile settings spaces"),
+    spaces::IDENTITIES,
+    spaces::LOCAL_NAME,
     row("profiles.name", Profiles, "This profile", "Name", Control::Custom(C::ProfileName))
         .keys("profile name rename"),
     row("profiles.icon", Profiles, "This profile", "Icon", Control::Custom(C::ProfileIcon))
@@ -1175,6 +1168,8 @@ pub const ROWS: &[Row] = &[
         .explains("Press the middle button on a page, then move the pointer to scroll. Click to stop. Takes effect after you quit and reopen Ardia.")
         .keys("autoscroll auto scroll middle click middle button wheel click scroll pan panning windows linux firefox")
         .when(MAC_ONLY, ""),
+    spaces::CONTAINERS_ENABLED,
+    spaces::SPACES_ENABLED,
     row("advanced.commandScrollZoom", Advanced, "Browsing", "Zoom pages with ⌘-scroll", Toggle("commandScrollZoom"))
         .says("Sites that use ⌘-scroll themselves, like maps, still get it.")
         .keys("scroll wheel mouse wheel command scroll cmd scroll ctrl scroll mouse zoom wheel zoom accidental zoom page zoom pinch bettermouse"),
@@ -1574,6 +1569,50 @@ mod tests {
             ["new", "little"]
         );
         assert!(keyword_note(row("appearance.pageFrame"), "frame").is_none());
+    }
+
+    #[test]
+    fn spaces_split_the_switcher_from_browsing_identities_only_when_enabled() {
+        let mut settings = Settings::default();
+        assert_eq!(Pane::visible(false).collect::<Vec<_>>(), Pane::ALL);
+        for (index, pane) in Pane::ALL.into_iter().chain([Pane::Spaces]).enumerate() {
+            assert_eq!(pane as usize, index);
+        }
+        assert_ne!(Pane::Spaces.tile_svg(), Pane::Tabs.tile_svg());
+        assert!(!row("profiles.identities").shown(&settings));
+        assert!(!row("profiles.containers").shown(&settings));
+        settings.containers_enabled = true;
+        assert!(row("profiles.containers").shown(&settings));
+        assert_eq!(row("profiles.name").pane_for(&settings), Pane::Profiles);
+        settings.spaces_enabled = true;
+        assert_eq!(
+            Pane::visible(true).take(3).collect::<Vec<_>>(),
+            [Pane::General, Pane::Spaces, Pane::Profiles]
+        );
+        assert!(row("profiles.identities").shown(&settings));
+        assert!(row("profiles.containers").shown(&settings));
+        assert!(!row("profiles.shareTopApps").shown(&settings));
+        assert!(row("profiles.clearBrowsingData").shown(&settings));
+        settings.containers_enabled = false;
+        assert!(!row("profiles.containerIndicator").shown(&settings));
+        for id in [
+            "profiles.profiles",
+            "profiles.name",
+            "profiles.themeColor",
+            "profiles.icon",
+            "profiles.defaultProfile",
+        ] {
+            assert_eq!(row(id).pane_for(&settings), Pane::Spaces);
+        }
+        for id in [
+            "profiles.identities",
+            "profiles.localName",
+            "profiles.clearBrowsingData",
+            "profiles.siteSettings",
+            "profiles.passwordManager",
+        ] {
+            assert_eq!(row(id).pane_for(&settings), Pane::Profiles);
+        }
     }
 
     #[test]

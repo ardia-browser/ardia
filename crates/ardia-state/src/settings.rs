@@ -127,7 +127,11 @@ pub const DEFAULT_PAGE_ZOOM_STOPS: [(u16, f64); 11] = [
 pub const MAX_LAUNCH_ACTIONS: usize = 20;
 pub const COMMAND_BAR_START_MAX_TABS: u64 = 50;
 
-const LOCAL_ONLY_KEYS: [&str; 19] = [
+const LOCAL_ONLY_KEYS: [&str; 23] = [
+    "containersEnabled",
+    "localProfileIcons",
+    "spacesEnabled",
+    "localProfileNames",
     "cliControl",
     "cliPrivateWindows",
     "allowJavaScriptFromAppleEvents",
@@ -464,6 +468,10 @@ settings! {
     load_profiles_when_opened: "loadProfilesWhenOpened" => bool = true, any, false;
     keep_active_sites: "keepActiveSites" => Vec<String> = Vec::new(), any, true;
     extension_side_panel_width: "extensionSidePanelWidth" => f64 = 360.0, positive, false;
+    containers_enabled: "containersEnabled" => bool = false, any, false;
+    local_profile_icons: "localProfileIcons" => IndexMap<String, String> = IndexMap::new(), any, false;
+    spaces_enabled: "spacesEnabled" => bool = false, any, false;
+    local_profile_names: "localProfileNames" => IndexMap<String, String> = IndexMap::new(), any, false;
     show_full_url: "showFullUrl" => bool = false, any, true;
     allow_javascript_from_apple_events: "allowJavaScriptFromAppleEvents" => bool = false, any, false;
     cli_control: "cliControl" => bool = true, any, false;
@@ -842,8 +850,8 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), SETTINGS.len());
         assert_eq!(Settings::from_value(Some(&Value::Object(fields))), defaults);
-        assert_eq!(SETTINGS.len(), 165);
-        assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 19);
+        assert_eq!(SETTINGS.len(), 169);
+        assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 23);
     }
 
     #[test]

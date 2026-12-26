@@ -734,3 +734,65 @@ fn repairing_a_window_does_not_recreate_another_profiles_synced_unpin() {
     assert!(profile_tiles(&w.state, &main, &work).is_empty());
     check_invariants(&w.state);
 }
+
+#[test]
+fn global_shortcuts_copy_tiles_but_never_share_live_pages_between_identities() {
+    let mut w = World::new();
+    let a = w.open();
+    let b = w.open();
+    let home = w.default_profile();
+    let work = w.create_profile("Work");
+    w.act(Action::SwitchProfile {
+        window: b.clone(),
+        profile: work.clone(),
+    });
+    w.set_setting("spacesEnabled", true);
+    let mode = |profile, mode| Action::UpdateProfile {
+        profile,
+        patch: ardia_state::ProfilePatch::top_apps(mode),
+    };
+    w.act(mode(home.clone(), "all"));
+    w.act(mode(work.clone(), "all"));
+    let mail = "https://mail.example/";
+    pin_tile(&mut w, &a, mail);
+    assert_eq!(profile_tiles(&w.state, &b, &work), [mail]);
+    assert_ne!(w.state.engine_profile(&home), w.state.engine_profile(&work));
+    assert!(!ardia_state::pin_share::top_apps_shared(
+        &w.state, &home, &work
+    ));
+    w.act(mode(work.clone(), "none"));
+    pin_tile(&mut w, &a, "https://second.example/");
+    assert_eq!(profile_tiles(&w.state, &b, &work), [mail]);
+    check_invariants(&w.state);
+}
+
+#[test]
+fn restoring_a_shared_space_does_not_duplicate_parked_shortcuts_with_new_keys() {
+    let (mut w, _) = with_work_profile();
+    let home = w.default_profile();
+    let window = w.open();
+    w.set_setting("spacesEnabled", true);
+    share_top_apps(&mut w);
+    pin_tile(&mut w, &window, "https://mail.example/");
+    let tile = w
+        .state
+        .tabs
+        .values()
+        .find(|tab| tab.profile_id == home && tab.pin.is_some())
+        .unwrap();
+    let mut parked = serde_json::to_value(tile.snapshot()).unwrap();
+    parked["id"] = Value::from("other-key");
+    let Value::Object(mut doc) = w.state.to_session_value() else {
+        panic!()
+    };
+    doc["parkedPins"][home.as_str()] = serde_json::json!({"tabs":[parked],"groups":[]});
+    let (data, dropped) = session_from_doc(doc, LoadOptions::default());
+    assert_eq!(dropped, 0);
+    assert!(data.parked_pins.contains_key(&home));
+    let restored = BrowserState::from_session(data, T1);
+    assert_eq!(
+        profile_tiles(&restored, &window, &home),
+        ["https://mail.example/"]
+    );
+    check_invariants(&restored);
+}

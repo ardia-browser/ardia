@@ -696,18 +696,20 @@ impl Tx<'_> {
         {
             return 0;
         }
-        let Some(parked) = self.s.persisted.parked_pins.get(profile).cloned() else {
+        let Some(mut parked) = self.s.persisted.parked_pins.get(profile).cloned() else {
             return 0;
         };
         Arc::make_mut(&mut self.s.persisted)
             .parked_pins
             .shift_remove(profile);
         self.out.changes.note(Topics::PINS, false);
-        let held_groups: HashMap<String, GroupId> = self
+        let pinned_groups = self
             .s
             .groups
             .values()
-            .filter(|g| g.pinned && g.window_id == *window && &g.profile_id == profile)
+            .filter(|g| g.pinned && g.window_id == *window && &g.profile_id == profile);
+        let held_groups: HashMap<String, GroupId> = pinned_groups
+            .clone()
             .map(|g| (g.pin_key().to_owned(), g.id.clone()))
             .collect();
         let mut held_pins: HashMap<String, TabId> = self.s.windows[window]
@@ -717,12 +719,7 @@ impl Tx<'_> {
             .filter(|t| t.is_pinned() && &t.profile_id == profile)
             .map(|t| (t.pin_key().to_owned(), t.id.clone()))
             .collect();
-        for g in self
-            .s
-            .groups
-            .values()
-            .filter(|g| g.pinned && g.window_id == *window && &g.profile_id == profile)
-        {
+        for g in pinned_groups {
             for tid in &g.tab_ids {
                 if let Some(t) = self.s.tabs.get(tid) {
                     held_pins
@@ -748,6 +745,7 @@ impl Tx<'_> {
         let mut tab_of: HashMap<String, TabId> = HashMap::new();
         let mut first_new: Option<TabId> = None;
         let mut adopted = 0u64;
+        parked_pins::skip_mirrors(self.s, profile, &mut parked.tabs, &held_pins, &split_panes);
         for parked_tab in &parked.tabs {
             if let Some(held_id) = held_pins.get(&parked_tab.id) {
                 if split_panes.contains(&parked_tab.id)

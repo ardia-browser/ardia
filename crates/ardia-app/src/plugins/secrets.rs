@@ -52,10 +52,47 @@ pub fn index_account(plugin: &str) -> String {
     format!("ardia.plugin-index.{plugin}")
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct ClearingNow {
     plugins: BTreeMap<String, usize>,
+    calls: BTreeMap<String, usize>,
     waiting: usize,
+    held: usize,
+}
+
+fn one_less(counts: &mut BTreeMap<String, usize>, plugin: &str) {
+    if let Some(count) = counts.get_mut(plugin) {
+        *count -= 1;
+        if *count == 0 {
+            counts.remove(plugin);
+        }
+    }
+}
+
+impl ClearingNow {
+    fn begin(&mut self, plugin: &str) {
+        *self.plugins.entry(plugin.to_owned()).or_default() += 1;
+    }
+
+    fn end(&mut self, plugin: &str) {
+        one_less(&mut self.plugins, plugin);
+    }
+
+    fn enter(&mut self, plugin: &str) -> bool {
+        let free = !self.plugins.contains_key(plugin);
+        if free {
+            *self.calls.entry(plugin.to_owned()).or_default() += 1;
+        }
+        free
+    }
+
+    fn leave(&mut self, plugin: &str) {
+        one_less(&mut self.calls, plugin);
+    }
+
+    fn may_clear(&self, plugin: &str) -> bool {
+        !self.calls.contains_key(plugin)
+    }
 }
 
 #[derive(Default)]
@@ -69,44 +106,65 @@ pub struct ClearingPlugin {
     plugin: String,
 }
 
+pub struct SecretCall {
+    clearing: Arc<Clearing>,
+    plugin: String,
+}
+
 impl Clearing {
     pub fn begin(self: &Arc<Self>, plugin: &str) -> ClearingPlugin {
-        *self
-            .now
-            .lock()
-            .plugins
-            .entry(plugin.to_owned())
-            .or_default() += 1;
+        self.now.lock().begin(plugin);
         ClearingPlugin {
             clearing: Arc::clone(self),
             plugin: plugin.to_owned(),
         }
     }
 
-    pub fn wait_until_cleared(&self, plugin: &str) {
+    pub fn enter_once_cleared(self: &Arc<Self>, plugin: &str) -> SecretCall {
         let mut now = self.now.lock();
         now.waiting += 1;
-        while now.plugins.contains_key(plugin) {
+        while !now.enter(plugin) {
             self.ended.wait(&mut now);
         }
         now.waiting -= 1;
+        SecretCall {
+            clearing: Arc::clone(self),
+            plugin: plugin.to_owned(),
+        }
     }
 
     #[cfg(test)]
     pub fn waiting(&self) -> usize {
         self.now.lock().waiting
     }
+
+    #[cfg(test)]
+    pub fn held(&self) -> usize {
+        self.now.lock().held
+    }
+}
+
+impl ClearingPlugin {
+    pub fn wait_for_earlier_calls(&self) {
+        let mut now = self.clearing.now.lock();
+        now.held += 1;
+        while !now.may_clear(&self.plugin) {
+            self.clearing.ended.wait(&mut now);
+        }
+        now.held -= 1;
+    }
 }
 
 impl Drop for ClearingPlugin {
     fn drop(&mut self) {
-        let mut now = self.clearing.now.lock();
-        if let Some(count) = now.plugins.get_mut(&self.plugin) {
-            *count -= 1;
-            if *count == 0 {
-                now.plugins.remove(&self.plugin);
-            }
-        }
+        self.clearing.now.lock().end(&self.plugin);
+        self.clearing.ended.notify_all();
+    }
+}
+
+impl Drop for SecretCall {
+    fn drop(&mut self) {
+        self.clearing.now.lock().leave(&self.plugin);
         self.clearing.ended.notify_all();
     }
 }
@@ -297,12 +355,12 @@ mod tests {
         let clearing = Arc::new(Clearing::default());
         let first = clearing.begin("p");
         let second = clearing.begin("p");
-        clearing.wait_until_cleared("q");
+        drop(clearing.enter_once_cleared("q"));
         let order = Arc::new(Mutex::new(Vec::new()));
         let caller = {
             let (clearing, order) = (Arc::clone(&clearing), Arc::clone(&order));
             std::thread::spawn(move || {
-                clearing.wait_until_cleared("p");
+                let _call = clearing.enter_once_cleared("p");
                 order.lock().push("called");
             })
         };
@@ -314,6 +372,121 @@ mod tests {
         drop(second);
         caller.join().unwrap();
         assert_eq!(*order.lock(), ["cleared", "called"]);
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+    enum Call {
+        Asks,
+        Entered,
+        Stores,
+        Leaves,
+        Done,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+    enum Removal {
+        Stops,
+        Begins,
+        Clears,
+        Ends,
+        Done,
+    }
+
+    #[derive(Clone)]
+    struct Race {
+        now: ClearingNow,
+        calls: [Call; 3],
+        removals: [Removal; 2],
+        running: bool,
+        kept: usize,
+    }
+
+    impl Race {
+        fn call(&self, at: usize) -> Option<Race> {
+            let mut next = self.clone();
+            next.calls[at] = match self.calls[at] {
+                Call::Asks => next.now.enter("p").then_some(Call::Entered)?,
+                Call::Entered if self.running => Call::Stores,
+                Call::Entered => Call::Leaves,
+                Call::Stores => {
+                    next.kept += 1;
+                    Call::Leaves
+                }
+                Call::Leaves => {
+                    next.now.leave("p");
+                    Call::Done
+                }
+                Call::Done => return None,
+            };
+            Some(next)
+        }
+
+        fn removal(&self, at: usize) -> Option<Race> {
+            let mut next = self.clone();
+            next.removals[at] = match self.removals[at] {
+                Removal::Stops => {
+                    next.running = false;
+                    Removal::Begins
+                }
+                Removal::Begins => {
+                    next.now.begin("p");
+                    Removal::Clears
+                }
+                Removal::Clears => {
+                    self.now.may_clear("p").then_some(())?;
+                    next.kept = 0;
+                    Removal::Ends
+                }
+                Removal::Ends => {
+                    next.now.end("p");
+                    Removal::Done
+                }
+                Removal::Done => return None,
+            };
+            Some(next)
+        }
+
+        fn over(&self) -> bool {
+            self.calls.iter().all(|call| *call == Call::Done)
+                && self
+                    .removals
+                    .iter()
+                    .all(|removal| *removal == Removal::Done)
+        }
+    }
+
+    #[test]
+    fn no_order_of_secret_calls_and_removals_leaves_a_secret_or_gets_stuck() {
+        let first = Race {
+            now: ClearingNow::default(),
+            calls: [Call::Asks; 3],
+            removals: [Removal::Stops; 2],
+            running: true,
+            kept: 0,
+        };
+        let mut seen = std::collections::BTreeSet::new();
+        let mut open = vec![(first, Vec::new())];
+        while let Some((race, path)) = open.pop() {
+            if !seen.insert((race.calls, race.removals, race.running, race.kept)) {
+                continue;
+            }
+            let said_clean = race.removals.contains(&Removal::Done);
+            assert!(!said_clean || race.kept == 0, "a secret stayed: {path:?}");
+            let calls = (0..3).filter_map(|at| Some((format!("call {at}"), race.call(at)?)));
+            let removals =
+                (0..2).filter_map(|at| Some((format!("removal {at}"), race.removal(at)?)));
+            let next: Vec<(String, Race)> = calls.chain(removals).collect();
+            assert!(
+                race.over() || !next.is_empty(),
+                "nobody can go on: {path:?}"
+            );
+            for (step, race) in next {
+                let mut path = path.clone();
+                path.push(step);
+                open.push((race, path));
+            }
+        }
+        assert!(seen.len() > 500, "{} states", seen.len());
     }
 
     #[test]

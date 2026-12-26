@@ -11,6 +11,9 @@ import sys
 HELP = """Builds Ardia.app for each side of a before/after film on CI's macOS, and builds the before side of one commit only once:
 later film runs download it.
 
+Supported runner: --runner macos only (macOS 27, arm64). before and after refuse every other system, including --runner macos-26
+and --runner macos-15.
+
   scripts/agent/film-macos-app find --before REF             here: prints --download RUN/NAME, or nothing if none is kept
   scripts/agent/film-macos-app before --before SHA --out DIR on the runner: the kept app, else a build that is kept
   scripts/agent/film-macos-app after --out DIR               on the runner: builds the checkout the same way, never kept

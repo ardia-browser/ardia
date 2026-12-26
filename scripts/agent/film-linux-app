@@ -16,6 +16,9 @@ import typing
 HELP = """Builds the Linux app library for each side of a before/after film on CI, and builds the before side of one commit only
 once: later film runs download it.
 
+Supported runner: --runner ubuntu (Ubuntu 24.04, x86_64). before and after refuse every other system. --runner ubuntu-24.04 is
+the same system on GitHub's machines, so it passes that check too, but only --runner ubuntu keeps its before build for later films.
+
   scripts/agent/film-linux-app find --before REF             here: prints --download RUN/NAME, or nothing if none is kept
   scripts/agent/film-linux-app before --before SHA --out DIR on the runner: the kept library, else a build that is kept
   scripts/agent/film-linux-app after --out DIR               on the runner: builds the checkout the same way, never kept

@@ -245,6 +245,15 @@ test("an app gets its commit's own engine, or the newest one its commit lists, n
   assert.match(readFileSync(join(films.dir, "bundled"), "utf8"), /engine-listed/, "an engine listed since isn't taken from the older one's download");
 });
 
+test("--help names the runner and system that before and after accept", () => {
+  const [runner, [, cpu, , version]] = answer("print(json.dumps([film.APP.runner, film.APP.system]))");
+  const shown = spawnSync("python3", ["-I", "-B", script, "--help"], { encoding: "utf8", timeout: 60_000 });
+  assert.equal(shown.status, 0, shown.stderr);
+  const help = shown.stdout.replace(/\s+/g, " ");
+  assert.ok(help.includes(`Supported runner: --runner ${runner} only (macOS ${version}, ${cpu})`), help);
+  assert.ok(help.includes("before and after refuse every other system, including --runner macos-26 and --runner macos-15."), help);
+});
+
 test("nothing compiles outside CI or on another system", (t) => {
   const films = lab(t);
   assert.match(films.before({ env: { GITHUB_ACTIONS: "" } }).stderr, /only runs on the CI machine that scripts\/agent\/run --ci --runner macos starts/);

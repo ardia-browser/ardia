@@ -19,8 +19,33 @@ mod imp;
 
 #[cfg(test)]
 mod tests {
-    use super::cmd::{LAUNCHER_IO, read_bytes};
+    use super::cmd::{LAUNCHER_IO, once_free, read_bytes};
     use std::io::{self, Read};
+
+    #[test]
+    fn a_launcher_swap_waits_only_for_a_file_that_may_come_free() {
+        let run = |code: i32, free_after: usize| {
+            let (mut tries, mut waited) = (0, 0);
+            let outcome = once_free(
+                || {
+                    tries += 1;
+                    if tries > free_after {
+                        Ok(())
+                    } else {
+                        Err(io::Error::from_raw_os_error(code))
+                    }
+                },
+                |_| waited += 1,
+            );
+            (outcome.is_ok(), waited)
+        };
+        for busy in [32, 6800] {
+            assert_eq!(run(busy, 0), (true, 0));
+            assert_eq!(run(busy, 6), (true, 6));
+            assert_eq!(run(busy, 7), (false, 6), "it gives up");
+        }
+        assert_eq!(run(2, 1), (false, 0), "a missing file is no wait");
+    }
 
     #[test]
     fn launcher_read_excludes_transactions_from_open_through_close() {

@@ -440,6 +440,7 @@ struct Recorded {
     readers: HashMap<TabId, ReaderStatus>,
     installed_apps: HashMap<TabId, String>,
     confirm_answer: bool,
+    data_clears_to_fail: usize,
     sync_actions: Vec<crate::sync_api::SyncAction>,
     sync_answers: std::collections::VecDeque<crate::sync_api::SyncAnswer>,
     settings_values: HashMap<crate::settings::data::SettingsQuery, serde_json::Value>,
@@ -1123,6 +1124,10 @@ impl MockUiHost {
 
     pub fn set_prompt_answer(&self, answer: Option<Option<String>>) {
         self.recorded.lock().prompt_answer = answer;
+    }
+
+    pub fn fail_data_clears(&self, count: usize) {
+        self.recorded.lock().data_clears_to_fail = count;
     }
 
     pub fn set_confirm_answer(&self, answer: bool) {
@@ -2634,7 +2639,13 @@ impl UiHost for MockUiHost {
             profile: profile_id.clone(),
             request,
         });
-        if request.history {
+        let cleared = {
+            let left = &mut self.recorded.lock().data_clears_to_fail;
+            let fails = *left > 0;
+            *left = left.saturating_sub(1);
+            !fails
+        };
+        if request.history && cleared {
             self.act(Action::ClearHistory {
                 profile: profile_id,
                 since: request.since,
@@ -2642,7 +2653,7 @@ impl UiHost for MockUiHost {
             });
         }
         let (answer, reply) = futures::channel::oneshot::channel();
-        let _ = answer.send(true);
+        let _ = answer.send(cleared);
         reply
     }
 

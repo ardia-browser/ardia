@@ -1955,6 +1955,7 @@ impl Render for ImportWindowView {
                 &self.scroll,
                 canvas,
                 self.look.high_contrast,
+                window,
                 body,
             ))
             .child(

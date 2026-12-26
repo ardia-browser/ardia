@@ -74,6 +74,7 @@ mod catch_panic_tests;
 mod control_click;
 #[cfg(test)]
 mod drag_frame_tests;
+mod frame_shown;
 #[cfg(test)]
 mod input_frame_tests;
 mod liquid_glass;
@@ -2778,6 +2779,7 @@ pub struct Window {
     presentation_retry: Option<(Instant, Duration)>,
     pub(crate) hovered: Rc<Cell<bool>>,
     pub(crate) needs_present: Rc<Cell<bool>>,
+    present_hold: frame_shown::PresentHold,
     /// The rendered scene's [`Scene::animation_frame_interval`]. While it is
     /// `Some`, the scene must keep being presented even when nothing is redrawn.
     scene_animation_interval: Rc<Cell<Option<Duration>>>,
@@ -4193,6 +4195,7 @@ impl Window {
             presentation_retry: None,
             hovered,
             needs_present,
+            present_hold: Default::default(),
             scene_animation_interval,
             input_rate_tracker,
             #[cfg(feature = "profiler")]
@@ -6721,6 +6724,9 @@ impl Window {
 
     #[profiling::function]
     fn present(&mut self) -> bool {
+        if self.holds_present() {
+            return false;
+        }
         #[cfg(feature = "profiler")]
         let _foreground_turn = profiler::journal::foreground_turn();
         #[cfg(feature = "profiler")]
@@ -6730,6 +6736,7 @@ impl Window {
                 .set_native_view_input(&self.native_view_input_steps());
         }
         let submitted = crate::fast::composition::present(self);
+        self.note_present(submitted);
         if submitted {
             self.note_submitted();
         }

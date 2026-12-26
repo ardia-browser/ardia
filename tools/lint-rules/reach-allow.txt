@@ -56,8 +56,9 @@ crates/ardia-app/src/coordinator/quit/saving.rs::state_files_saved from finish_a
 crates/ardia-app/src/coordinator/quit/saving.rs::state_files_saved from start flush_folder at quit, asks for the save with a limit of zero, so it never waits
 crates/ardia-app/src/dev_hot_tokens/macos.rs::open_for_events from start open the watched theme file, only in development builds
 crates/ardia-app/src/download_watch.rs::keep_downloads_in from list_engine_downloads create_dir_all only scratch profiles get their own downloads folder
-crates/ardia-app/src/extension_package.rs::open from listed_messages canonicalize+is_dir every translated extension's manifest and messages, on each refresh of the extension settings (#13501)
-crates/ardia-app/src/extension_package.rs::read_path_bounded from load_object open+opened_path+read_limited+symlink_metadata every translated extension's manifest and messages, on each refresh of the extension settings (#13501)
+crates/ardia-app/src/extension_package.rs::listed_messages from localized_listing_in open_chosen every translated extension's manifest and messages, on each refresh of the extension settings (#13501)
+crates/ardia-app/src/extension_package.rs::load_object from listed_messages read_path_bounded every translated extension's manifest and messages, on each refresh of the extension settings (#13501)
+crates/ardia-app/src/extension_package.rs::load_object from messages read_path_bounded every translated extension's manifest and messages, on each refresh of the extension settings (#13501)
 crates/ardia-app/src/file_arms/mod.rs::finish from crates/ardia-app/src/control_ops/files.rs::answer_armed_chooser remove_dir_all deletes or makes folders for files a control client picked; only control sessions have any (#13501)
 crates/ardia-app/src/file_arms/mod.rs::finish from crates/ardia-app/src/control_ops/files.rs::answer_armed_panel_in remove_dir_all deletes or makes folders for files a control client picked; only control sessions have any (#13501)
 crates/ardia-app/src/file_arms/mod.rs::finish from crates/ardia-app/src/control_ops/files.rs::answer_armed_webkit_panel remove_dir_all deletes or makes folders for files a control client picked; only control sessions have any (#13501)

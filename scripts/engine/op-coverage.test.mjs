@@ -21,6 +21,10 @@ const DESKTOP_HOSTS_ONLY_OPS = new Map([
     "engine.setDefaultSearchEngine",
     "syncs Chromium's own page context menu search, which the Linux and Windows hosts show; macOS builds its own menu",
   ],
+  [
+    "profile.clearBrowsingData",
+    "macOS calls the ac_browsing_data_clear service behind it directly; ArdiaCore's own clearBrowsingData reports no result",
+  ],
 ]);
 const EXTENSION_VIEW_ONLY_OPS = new Set(["setPopupMaxHeight"]);
 const ALLOWED_DESKTOP_VERBS = new Set(["tab.op", "tab.call", "tab.close", "tab.show"]);
@@ -204,6 +208,7 @@ export function extractDeclaredOps() {
   for (const file of [
     "crates/ardia-engine/src/desktop_ops.rs",
     "crates/ardia-engine/src/desktop.rs",
+    "crates/ardia-engine/src/desktop/clipboard.rs",
     "crates/ardia-engine/src/wire_engine/mod.rs",
   ]) {
     const code = production(read(file));
@@ -366,7 +371,8 @@ function extractRustRouting() {
     }
   }
   const linuxOnlyRustOps = new Set();
-  for (const fn of extractFnBlocks(desktopCode)) {
+  const clipboardCode = production(read("crates/ardia-engine/src/desktop/clipboard.rs"));
+  for (const fn of [...extractFnBlocks(desktopCode), ...extractFnBlocks(clipboardCode)]) {
     if (!/self\.backend\(\)\s*!=\s*EngineBackend::Linux[\s\S]*?EngineError::Unsupported/.test(fn.body)) {
       continue;
     }

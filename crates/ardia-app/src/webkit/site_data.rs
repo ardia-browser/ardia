@@ -662,7 +662,7 @@ impl AppCoordinator {
         reach: SiteReach,
     ) -> oneshot::Receiver<ardia_engine::EngineResult<Value>> {
         let (answer, reply) = oneshot::channel();
-        let change = self.begin_site_change();
+        let change = self.begin_clear_in(&carry_profile);
         let settled = begin_site_data_clear(&carry_profile);
         let guard = SiteClearGuard(Some(carry_profile.clone()));
         let data_dir = self.config().data_dir.clone();

@@ -4,6 +4,7 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 use parking_lot::{Mutex, RwLock};
 use serde_json::{Value, json};
 
+mod backend;
 mod capture_fixtures;
 mod downloads;
 mod extension_tabs;
@@ -126,6 +127,7 @@ struct MockState {
     windows: BTreeMap<EngineWindowId, MockWindow>,
     tabs: BTreeMap<EngineTabId, MockTab>,
     calls: Vec<MockCall>,
+    clipboard: Option<backend::MockClipboard>,
     scroll_observer: bool,
     auto_pip: bool,
     pip_close_pauses_video: bool,
@@ -162,6 +164,8 @@ struct MockState {
     redirects: HashMap<String, String>,
     profile_info_errors: HashMap<EngineProfileId, EngineError>,
     idle_unload_error: Option<EngineError>,
+    kept_data: Vec<BrowsingDataKind>,
+    forgotten_downloads: Vec<String>,
     defer_tab_opens: bool,
     opening_tabs: HashMap<EngineTabId, (i32, Vec<EngineEvent>)>,
     defer_component_loads: bool,
@@ -488,15 +492,6 @@ impl MockBrowserEngine {
         let engine = Self::new();
         engine.run_with_args(&[]).expect("the mock always starts");
         engine
-    }
-
-    pub fn reporting(self, backend: EngineBackend) -> Self {
-        self.report_backend(backend);
-        self
-    }
-
-    pub fn report_backend(&self, backend: EngineBackend) {
-        *self.reported_backend.write() = backend;
     }
 
     fn install_builtin_services(&self) {
@@ -1372,7 +1367,11 @@ impl BrowserEngine for MockBrowserEngine {
         if let Some(profile) = state.profiles.get_mut(&id) {
             profile.released = false;
         }
-        Reply::ok(id)
+        drop(state);
+        let kind = crate::mock_gate::HeldKind::LoadProfile {
+            folder: directory_name.to_owned(),
+        };
+        self.gate.pass(kind, Reply::ok(id))
     }
 
     fn off_the_record_profile(&self, profile: EngineProfileId) -> Reply<EngineProfileId> {
@@ -1515,7 +1514,9 @@ impl BrowserEngine for MockBrowserEngine {
         state
             .calls
             .push(MockCall::ClearBrowsingData(profile, kinds.to_vec()));
-        if kinds.contains(&BrowsingDataKind::History) {
+        if kinds.contains(&BrowsingDataKind::History)
+            && !state.kept_data.contains(&BrowsingDataKind::History)
+        {
             let cutoff_all = since_ms.is_none();
             for tab in state
                 .tabs
@@ -1530,9 +1531,10 @@ impl BrowserEngine for MockBrowserEngine {
             }
         }
         let dir = state.profile(profile).map(|p| p.info.path.clone());
+        let answer = state.answer_clear(kinds);
         drop(state);
         self.clear_ended_downloads(&dir.unwrap_or_default(), kinds, since_ms);
-        Reply::ok(())
+        self.held_clear("clearBrowsingData", Reply::ready(answer))
     }
 
     fn clear_container(
@@ -1553,11 +1555,13 @@ impl BrowserEngine for MockBrowserEngine {
             kinds.to_vec(),
             origin.map(str::to_owned),
         ));
-        Reply::ok(())
+        drop(state);
+        self.held_clear("container_clear", Reply::ok(()))
     }
 
     fn delete_container(&self, profile: EngineProfileId, container: &str) -> Reply<()> {
-        Reply::ready(self.answer_container_delete(profile, container))
+        let answer = self.answer_container_delete(profile, container);
+        self.held_clear("container_delete", Reply::ready(answer))
     }
 
     fn app_window_closed(&self, native: u64) {
@@ -2941,6 +2945,13 @@ mod tests {
         );
         assert!(entries.last().unwrap().current);
         assert!(!engine.tab_info(tab).unwrap().can_go_forward);
+        let history = [BrowsingDataKind::History];
+        for (kept, left) in [(&history[..], 3), (&[][..], 1)] {
+            engine.keep_data(kept);
+            let cleared = block_on(engine.clear_browsing_data(profile, &history, None));
+            assert_eq!(cleared.is_ok(), kept.is_empty());
+            assert_eq!(engine.navigation_entries(tab).unwrap().len(), left);
+        }
     }
 
     #[test]

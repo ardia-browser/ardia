@@ -375,6 +375,11 @@ impl WindowsPlatform {
     fn generate_creation_info(&self) -> WindowCreationInfo {
         WindowCreationInfo {
             icon: self.icon,
+            app_name: self
+                .app_identity
+                .borrow()
+                .as_ref()
+                .map(|(_, name)| name.as_str().into()),
             executor: self.foreground_executor.clone(),
             current_cursor: self.inner.state.current_cursor.get(),
             cursor_visible: self.inner.state.cursor_visible.clone(),
@@ -1082,6 +1087,7 @@ impl Platform for WindowsPlatform {
     }
 
     fn set_app_identity(&self, identifier: &str, name: &str) {
+        *self.app_identity.borrow_mut() = Some((identifier.to_string(), name.to_string()));
         // If the process has package identity, it's automatally granted an AUMID by the system.
         if self.has_package_identity {
             return;
@@ -1097,7 +1103,6 @@ impl Platform for WindowsPlatform {
             log::warn!("failed to set the process AppUserModelID: {error}");
         }
         crate::taskbar_icon::use_app_id(identifier);
-        *self.app_identity.borrow_mut() = Some((identifier.to_string(), name.to_string()));
     }
 
     fn show_system_notification(&self, notification: gpui::SystemNotification) {
@@ -1593,11 +1598,7 @@ impl WindowsPlatformInner {
             return false;
         };
         let mut lock = all_windows.write();
-        let index = lock
-            .iter()
-            .position(|handle| handle.as_raw() == target_window)
-            .unwrap();
-        lock.remove(index);
+        lock.retain(|window| window.as_raw() != target_window);
 
         lock.is_empty()
     }
@@ -1881,6 +1882,7 @@ impl Drop for WindowsPlatform {
 
 pub(crate) struct WindowCreationInfo {
     pub(crate) icon: HICON,
+    pub(crate) app_name: Option<windows::core::HSTRING>,
     pub(crate) executor: ForegroundExecutor,
     pub(crate) current_cursor: Option<HCURSOR>,
     pub(crate) cursor_visible: Arc<AtomicBool>,
@@ -2474,6 +2476,12 @@ mod tests {
             DestroyWindow(stranger).unwrap();
             DestroyWindow(app_window).unwrap();
         }
+    }
+
+    #[test]
+    fn closing_a_window_that_never_finished_opening_is_not_an_error() {
+        let platform = super::WindowsPlatform::new(true).unwrap();
+        platform.inner.close_one_window(Default::default());
     }
 
     #[test]

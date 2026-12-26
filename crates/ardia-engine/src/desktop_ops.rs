@@ -2194,6 +2194,17 @@ mod tests {
             (last(&s.host).0.as_str(), last(&s.host).1["op"].as_str()),
             ("profile.op", Some("clearBrowsingData"))
         );
+        for refusal in [json!({ "ok": false }), json!({}), Value::Null] {
+            answer(&s.host, "profile.op clearBrowsingData", refusal.clone());
+            let cleared = s
+                .engine
+                .clear_browsing_data(s.profile, &[BrowsingDataKind::Cache], None)
+                .block();
+            assert!(
+                matches!(cleared, Err(EngineError::BadReply(_))),
+                "{refusal}: {cleared:?}"
+            );
+        }
 
         sink(
             "tab",

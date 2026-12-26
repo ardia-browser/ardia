@@ -478,7 +478,7 @@ jobs:
           (
             app_target="$STICKY_ROOT/target"
             if [ "$FAST_CI" != 1 ]; then app_target="$STICKY_ROOT/target-zigbuild"; fi
-            if [ "$FAST_CI" = 1 ] && [ "$CPU" = arm64 ]; then export RUSTC_WORKSPACE_WRAPPER="$PWD/scripts/linux/rustc-threads.sh"; fi
+            if [ "$RELEASE_MODE" != true ] && [ "$CPU" = arm64 ]; then export RUSTC_WORKSPACE_WRAPPER="$PWD/scripts/linux/rustc-threads.sh"; fi
             if [ "$RELEASE_MODE" != true ]; then
               app_lib=$(CARGO_INCREMENTAL=${APP_INCREMENTAL:-1} scripts/linux/build-gpui.sh app-lib --cpu "$CPU" --profile ci-package --target-dir "$app_target")
             else

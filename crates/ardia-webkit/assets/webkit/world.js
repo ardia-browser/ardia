@@ -159,6 +159,92 @@
     queued = true;
     setTimeout(report, 100);
   };
+  const PLAY_REQUEST_LIFESPAN_MS = 5000;
+  const askedPlayback = () => {
+    const addressOf = (url) => url.split("#")[0];
+    const namesNoVideo = /^(t|start|time_continue|pp|si|feature|utm_[a-z]+)$/;
+    const contentOf = (url) => {
+      const { origin, pathname, searchParams } = new URL(url);
+      const named = [...searchParams].filter(([name]) => !namesNoVideo.test(name));
+      return JSON.stringify([origin, pathname, named.sort(([a], [b]) => (a < b ? -1 : Number(a > b)))]);
+    };
+    const told = window.navigation?.addEventListener ? window.navigation : null;
+    const started = new Set();
+    const grants = new WeakMap();
+    let address = addressOf(location.href);
+    let visit = 0;
+    let press = { at: -Infinity, link: false, moved: false, choice: null };
+    let asked = false;
+    const covers = (at) => !press.link && at - press.at < PLAY_REQUEST_LIFESPAN_MS;
+    const moved = (replaced) => {
+      const from = address;
+      address = addressOf(location.href);
+      if (address === from || (replaced && contentOf(address) === contentOf(from))) return;
+      const now = Date.now();
+      if (covers(now) && !press.moved) {
+        press.moved = true;
+        return;
+      }
+      asked = false;
+      visit++;
+      const since = Math.max(press.at, now - PLAY_REQUEST_LIFESPAN_MS);
+      for (const m of started) {
+        const { chosen, at } = grants.get(m);
+        if (!chosen && at >= since && playing(m)) m.pause();
+      }
+    };
+    const look = () => {
+      if (!told) moved(true);
+    };
+    const ask = (link) => {
+      look();
+      asked = true;
+      press = { at: Date.now(), link, moved: false, choice: null };
+    };
+    const choose = (m, source, at) => {
+      if (!asked || !covers(at)) return false;
+      const { choice } = press;
+      if (choice && (choice.m !== m || (choice.source && choice.source !== source))) return false;
+      press.choice = { m, source };
+      return true;
+    };
+    const play = (m) => {
+      const source = m.srcObject || m.currentSrc;
+      const grant = grants.get(m);
+      const kept = grant && source && grant.source === source && (grant.chosen || grant.visit === visit) ? grant : null;
+      if (!asked && !kept) return m.pause();
+      const now = Date.now();
+      const chosen = choose(m, source, now) || !!kept?.chosen;
+      grants.set(m, { source, chosen, visit, at: kept ? kept.at : now });
+      started.add(m);
+    };
+    const leadsAway = (e) => {
+      if (e.type === "keydown" && e.key !== "Enter") return false;
+      const link = e.composedPath().find((el) => el instanceof HTMLAnchorElement && el.href);
+      return !!link && /^https?:/.test(link.href) && addressOf(link.href) !== addressOf(location.href);
+    };
+    const pressed = (e) => {
+      if (e.isTrusted && !(e.type === "keydown" && (e.key === "Escape" || e.metaKey))) ask(leadsAway(e));
+    };
+    for (const type of ["pointerdown", "keydown"]) addEventListener(type, pressed, true);
+    if (told) told.addEventListener("currententrychange", (e) => moved(e.navigationType === "replace"));
+    else {
+      document.addEventListener("ardia:address-look", look, true);
+      document.addEventListener("ardia:address-pushed", () => moved(false), true);
+      addEventListener("popstate", () => moved(false));
+    }
+    return {
+      ask: () => ask(false),
+      heard: (e) => {
+        if (!e.isTrusted) return;
+        look();
+        if (e.type === "play") return play(e.target);
+        if (e.type === "pause" || e.type === "ended" || e.type === "emptied") started.delete(e.target);
+        if (e.type === "ended" || e.type === "emptied") grants.delete(e.target);
+      },
+    };
+  };
+  let askedPlay = null;
   const listen = (m) => {
     if (listened.has(m)) return;
     listened.add(m);
@@ -176,6 +262,7 @@
   const onMedia = (e) => {
     const m = e.target;
     if (!(m instanceof HTMLMediaElement)) return;
+    askedPlay?.heard(e);
     if (e.type === "durationchange") return schedule();
     if (!m.isConnected) track(m);
     lastMedia = m;
@@ -785,6 +872,9 @@
     fieldProviderHint(state) {
       fieldProviders.hint(state);
     },
+    blockAutoplay() {
+      if (isTop) askedPlay ??= askedPlayback();
+    },
     mute(on) {
       muted = !!on;
       for (const m of allMedia()) {
@@ -802,6 +892,7 @@
         pageActions.includes(name) &&
         !document.dispatchEvent(new CustomEvent("ardia:media-action", { cancelable: true, detail: JSON.stringify({ action: name, ...details }) }));
       const isPlaying = sessionState() === "playing" || (!!m && playing(m));
+      if (action === "play" || (action === "toggle" && !isPlaying) || action === "next" || action === "previous") askedPlay?.ask();
       if (action === "play") call("play") || (m && m.play());
       else if (action === "pause") call("pause") || (m && m.pause());
       else if (action === "stop") call("stop") || (m && m.pause());

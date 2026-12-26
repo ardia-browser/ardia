@@ -577,6 +577,8 @@ pub enum Action {
         since: Option<Millis>,
         until: Option<Millis>,
     },
+    KeepDownloadAddresses(String, Option<Millis>),
+    SettleDownloadAddresses(Vec<String>),
     RecordVisit {
         profile: ProfileId,
         url: String,

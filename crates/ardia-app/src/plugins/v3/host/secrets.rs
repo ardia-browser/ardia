@@ -70,16 +70,27 @@ impl SecretStore {
     }
 }
 
-struct ClearedFirst {
+pub(in super::super) struct ClearedFirst {
     store: SecretStore,
     clearing: Arc<Clearing>,
 }
 
 impl ClearedFirst {
-    fn store_of(&self, ctx: &PluginCtx) -> Result<&SecretStore, String> {
-        self.clearing.wait_until_cleared(&ctx.id);
+    pub(in super::super) fn new(store: SecretStore, ctx: &PluginCtx) -> Self {
+        ClearedFirst {
+            store,
+            clearing: Arc::clone(&ctx.clearing),
+        }
+    }
+
+    pub(in super::super) fn call<T>(
+        &self,
+        ctx: &PluginCtx,
+        job: impl FnOnce(&SecretStore) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let _call = self.clearing.enter_once_cleared(&ctx.id);
         if ctx.alive() {
-            Ok(&self.store)
+            job(&self.store)
         } else {
             Err(STOPPED.to_owned())
         }
@@ -96,10 +107,10 @@ fn key_arg(args: &[Value]) -> Result<String, String> {
 }
 
 pub fn module(ctx: &Arc<PluginCtx>) -> HostModule {
-    let store = Arc::new(ClearedFirst {
-        store: SecretStore::for_plugin(ctx.isolated),
-        clearing: Arc::clone(&ctx.clearing),
-    });
+    let store = Arc::new(ClearedFirst::new(
+        SecretStore::for_plugin(ctx.isolated),
+        ctx,
+    ));
     let calls: [Arc<ClearedFirst>; 4] = std::array::from_fn(|_| Arc::clone(&store));
     let [get_store, set_store, delete_store, keys_store] = calls;
     let (get_ctx, set_ctx, delete_ctx, keys_ctx) = (
@@ -118,10 +129,8 @@ pub fn module(ctx: &Arc<PluginCtx>) -> HostModule {
             move |args, responder| {
                 let store = Arc::clone(&get_store);
                 get_ctx.io(responder, move |ctx| {
-                    Ok(store
-                        .store_of(ctx)?
-                        .get(&ctx.id, &key_arg(&args)?)?
-                        .map_or(Value::Null, Value::String))
+                    let found = store.call(ctx, |store| store.get(&ctx.id, &key_arg(&args)?))?;
+                    Ok(found.map_or(Value::Null, Value::String))
                 });
             },
         )
@@ -135,9 +144,7 @@ pub fn module(ctx: &Arc<PluginCtx>) -> HostModule {
                 let store = Arc::clone(&set_store);
                 set_ctx.io(responder, move |ctx| {
                     let value = text_arg(&args, 1, "value")?;
-                    store
-                        .store_of(ctx)?
-                        .set(&ctx.id, &key_arg(&args)?, &value)?;
+                    store.call(ctx, |store| store.set(&ctx.id, &key_arg(&args)?, &value))?;
                     Ok(Value::Null)
                 });
             },
@@ -148,7 +155,7 @@ pub fn module(ctx: &Arc<PluginCtx>) -> HostModule {
             move |args, responder| {
                 let store = Arc::clone(&delete_store);
                 delete_ctx.io(responder, move |ctx| {
-                    store.store_of(ctx)?.delete(&ctx.id, &key_arg(&args)?)?;
+                    store.call(ctx, |store| store.delete(&ctx.id, &key_arg(&args)?))?;
                     Ok(Value::Null)
                 });
             },
@@ -159,14 +166,8 @@ pub fn module(ctx: &Arc<PluginCtx>) -> HostModule {
             move |_, responder| {
                 let store = Arc::clone(&keys_store);
                 keys_ctx.io(responder, move |ctx| {
-                    Ok(Value::Array(
-                        store
-                            .store_of(ctx)?
-                            .keys(&ctx.id)?
-                            .into_iter()
-                            .map(Value::String)
-                            .collect(),
-                    ))
+                    let keys = store.call(ctx, |store| store.keys(&ctx.id))?;
+                    Ok(Value::Array(keys.into_iter().map(Value::String).collect()))
                 });
             },
         )
@@ -189,11 +190,8 @@ mod tests {
         );
         enable(&bench.manager, "mine");
         let ctx = bench.manager.running("mine").unwrap();
-        let store = ClearedFirst {
-            store: SecretStore::for_plugin(true),
-            clearing: Arc::clone(&ctx.clearing),
-        };
-        let save = |key| store.store_of(&ctx)?.set("mine", key, "abc");
+        let store = ClearedFirst::new(SecretStore::for_plugin(true), &ctx);
+        let save = |key| store.call(&ctx, |store| store.set("mine", key, "abc"));
         save("before").unwrap();
         let clearing = ctx.clearing.begin("mine");
         std::thread::scope(|scope| {

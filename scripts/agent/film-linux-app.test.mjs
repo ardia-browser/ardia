@@ -195,6 +195,17 @@ test("both sides build with the same flags, and files the before build left olde
   assert.equal(existsSync(join(films.dir, "first/film-linux-app", films.name(films.head))), false, "after is never kept");
 });
 
+test("--help names the runner and system that before and after accept", () => {
+  const [runner, [, cpu, , version]] = answer("print(json.dumps([film.APP.runner, film.APP.system]))");
+  const shown = spawnSync("python3", ["-I", "-B", script, "--help"], { encoding: "utf8", timeout: 60_000 });
+  assert.equal(shown.status, 0, shown.stderr);
+  const help = shown.stdout.replace(/\s+/g, " ");
+  assert.ok(help.includes(`Supported runner: --runner ${runner} (Ubuntu ${version}, ${cpu})`), help);
+  assert.ok(help.includes(`only --runner ${runner} keeps its before build for later films`), help);
+  const keeps = step("Find the before build to keep for later films").if;
+  assert.deepEqual([...keeps.matchAll(/inputs\.runner == '([^']+)'/g)].map(([, kept]) => kept).filter((kept) => kept.startsWith("ubuntu")), [runner]);
+});
+
 test("nothing compiles outside CI or on another system", (t) => {
   const films = lab(t);
   const before = ["before", "--before", films.base, "--out", films.out];

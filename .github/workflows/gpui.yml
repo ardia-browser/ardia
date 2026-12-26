@@ -196,6 +196,7 @@ jobs:
             /crates/**/Cargo.toml
             /third_party/gpui/**/Cargo.toml
             /scripts/ci/gpui-plan.py
+            /scripts/ci/check-reuse.mjs
             /scripts/ci/gpui-reuse.mjs
       - id: draft
         name: Resolve draft and full-ci overrides

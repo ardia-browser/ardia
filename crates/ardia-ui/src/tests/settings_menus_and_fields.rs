@@ -6,7 +6,7 @@ use ardia_state::shortcuts::Shortcut as Keys;
 use gpui::{Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext, WindowHandle, px, size};
 
 use super::support::open_settings;
-use crate::host::UiHost;
+use crate::host::{NativeMenuItem, UiHost};
 use crate::mock::MockUiHost;
 use crate::platform_copy::{PLATFORM, Platform};
 use crate::settings::SettingsWindowView;
@@ -172,7 +172,7 @@ fn a_menu_opened_from_the_left_of_the_pane_moves_right_instead_of_covering_the_s
             .update(cx, |view, window, cx| {
                 let p = view.look.p;
                 let popup = view.popup.clone();
-                let item = crate::host::NativeMenuItem {
+                let item = NativeMenuItem {
                     id: "row".into(),
                     title: label.repeat(count),
                     enabled: true,
@@ -216,8 +216,6 @@ fn many_engines(host: &MockUiHost, cx: &mut TestAppContext) -> usize {
 fn a_settings_menu_opens_with_the_ticked_row_in_view(cx: &mut TestAppContext) {
     let (host, handle) = opened(cx, 900., 200.);
     let last = many_engines(&host, cx);
-    let ticked: &'static str =
-        Box::leak(format!("popup-item:general.searchEngine:{last}").into_boxed_str());
     for _ in 0..2 {
         open_menu(
             cx,
@@ -225,12 +223,7 @@ fn a_settings_menu_opens_with_the_ticked_row_in_view(cx: &mut TestAppContext) {
             "general.searchEngine",
             "popup:general.searchEngine",
         );
-        let menu = bounds(cx, handle, "popup-menu:general.searchEngine");
-        let row = bounds(cx, handle, ticked);
-        assert!(
-            row.top() >= menu.top() && row.bottom() <= menu.bottom(),
-            "{row:?} in {menu:?}"
-        );
+        assert!(shows_whole(cx, handle, last));
         cx.simulate_keystrokes(handle.into(), "home escape");
         cx.run_until_parked();
     }
@@ -307,9 +300,11 @@ fn shows_whole(
     handle: WindowHandle<SettingsWindowView>,
     index: usize,
 ) -> bool {
-    let menu = bounds(cx, handle, ENGINES);
+    let list = handle
+        .update(cx, |view, _, _| view.menu_scroll.rows.bounds())
+        .expect("open");
     let row = bounds(cx, handle, engine_row(index));
-    row.top() >= menu.top() && row.bottom() <= menu.bottom()
+    row.top() >= list.top() && row.bottom() <= list.bottom()
 }
 
 fn list_offset(cx: &mut TestAppContext, handle: WindowHandle<SettingsWindowView>) -> Pixels {
@@ -384,6 +379,55 @@ fn a_ticked_row_scrolled_half_out_stays_there_until_the_window_changes(cx: &mut 
     assert_eq!(list_offset(cx, handle), place);
     resize(cx, handle, 440.);
     assert!(shows_whole(cx, handle, last));
+}
+
+#[gpui::test]
+fn a_ticked_row_scrolled_out_below_its_separator_never_pulls_the_list_back(
+    cx: &mut TestAppContext,
+) {
+    let (host, handle) = opened(cx, 900., 480.);
+    let trigger = Bounds::new(gpui::point(px(500.), px(100.)), size(px(60.), px(24.)));
+    handle
+        .update(cx, |view, window, cx| {
+            let p = view.look.p;
+            let popup = view.popup.clone();
+            let row = |id: usize| NativeMenuItem {
+                checked: id == 20,
+                ..NativeMenuItem::new(&format!("row{id}"), format!("Row {id}"), "")
+            };
+            let mut items: Vec<_> = (0..20).map(row).collect();
+            items.extend([NativeMenuItem::separator(), row(20)]);
+            drop(crate::settings::fitted_menu::Popup::show(
+                &popup, &*host, items, trigger, p, window, cx,
+            ));
+        })
+        .expect("open");
+    cx.run_until_parked();
+    let list = |cx: &mut TestAppContext| {
+        let popup = handle.update(cx, |view, _, _| view.popup.clone());
+        popup
+            .expect("open")
+            .read_with(cx, |popup, _| popup.rows().expect("a menu"))
+    };
+    let rows = list(cx);
+    let row = bounds(cx, handle, "menu-item:row20");
+    let room = rows.bounds();
+    assert!(row.bottom() <= room.bottom(), "{row:?} in {room:?}");
+    let hidden = room.bottom() - row.top() + px(1.);
+    let position = room.center();
+    visual(cx, handle).simulate_event(gpui::ScrollEvent {
+        position,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), hidden)),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    let place = rows.offset().y;
+    let whole = rows.bounds_for_item(20).expect("drawn");
+    assert!(whole.top() + place < room.bottom(), "the separator shows");
+    assert!(bounds(cx, handle, "menu-item:row20").top() > room.bottom());
+    resize(cx, handle, 478.);
+    assert_ne!(list(cx).bounds(), room, "the list got shorter");
+    assert_eq!(list(cx).offset().y, place);
 }
 
 fn shortcut_fields(

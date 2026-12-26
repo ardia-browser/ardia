@@ -18,6 +18,7 @@ use crate::settings::panes::place_menu;
 
 pub const MENU_MARGIN: f32 = ardia_theme::tokens::space::M;
 pub const MENU_GAP: f32 = ardia_theme::tokens::space::XXS;
+const SEPARATOR_HEIGHT: f32 = 0.5 + 2.0 * ardia_theme::layout::panel::SEPARATOR_GAP;
 const FITTED_MENU_COMMAND: &str = "settings:fittedMenu:";
 pub const MENU_ACTIVE_COMMAND: &str = "settings:menuActive:";
 
@@ -144,14 +145,16 @@ pub(crate) struct MenuScroll {
 }
 
 impl MenuScroll {
-    fn loses(&self, row: usize, room: Pixels) -> bool {
+    fn loses(&self, row: usize, separator: Pixels, room: Pixels) -> bool {
         let before = self.room.replace(room);
         let Some(row) = self.rows.bounds_for_item(row) else {
             return true;
         };
         let list = self.rows.bounds();
-        let top = row.top() + self.rows.offset().y;
-        room != before && top < list.bottom() && top + row.size.height > list.top()
+        let offset = self.rows.offset().y;
+        room != before
+            && row.top() + separator + offset < list.bottom()
+            && row.bottom() + offset > list.top()
     }
 }
 
@@ -182,7 +185,7 @@ fn render_surface(
         .filter(|(index, item)| *index > 0 && item.separated)
         .count();
     let rows_height = items.len() as f32 * ardia_theme::layout::panel::ROW_HEIGHT
-        + separators as f32 * (0.5 + 2.0 * ardia_theme::layout::panel::SEPARATOR_GAP)
+        + separators as f32 * SEPARATOR_HEIGHT
         + 2.0 * ardia_theme::layout::panel::LIST_PADDING;
     let place = place_menu(
         trigger,
@@ -202,7 +205,11 @@ fn render_surface(
     let active = active.unwrap_or(start).min(count.saturating_sub(1));
     let rows_room =
         (place.max_height - 2.0 * f32::from(px(ardia_theme::layout::panel::LIST_PADDING))).max(0.0);
-    if scroll.loses(active, gpui::px(rows_room)) {
+    let separator_above = items
+        .get(active)
+        .filter(|item| active > 0 && item.separated)
+        .map_or(Pixels::ZERO, |_| px(SEPARATOR_HEIGHT));
+    if scroll.loses(active, separator_above, gpui::px(rows_room)) {
         scroll.rows.scroll_to_item(active);
     }
     let enter_submenu = items
@@ -386,6 +393,11 @@ struct OpenMenu {
 impl Popup {
     pub(crate) fn in_settings() -> Self {
         Self(None, crate::settings::NAV_WIDTH)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn rows(&self) -> Option<ScrollHandle> {
+        self.0.as_ref().map(|menu| menu.scroll.rows.clone())
     }
 
     pub(crate) fn show(

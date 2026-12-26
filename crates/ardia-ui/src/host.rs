@@ -11,7 +11,6 @@ use futures::channel::oneshot;
 use gpui::{AnyWindowHandle, App, ExternalWindowHandle, Image, Window};
 
 pub use crate::onboarding::OnboardingRecord;
-use crate::pages::reader::ReaderStatus;
 pub use dispatched_new_tab::DispatchedNewTab;
 pub use extension_command::ExtensionCommand;
 pub use window_corner::WindowCorner;
@@ -305,6 +304,7 @@ pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static 
     fn register_gpui_window(&self, window_id: WindowId, handle: AnyWindowHandle);
     fn unregister_gpui_window(&self, window_id: WindowId);
     fn raise_window(&self, _window_id: WindowId) {}
+    fn note_window_left_key(&self, _window_id: &WindowId) {}
     fn settings_pane_shown(&self, _pane: Option<&'static str>) {}
 
     fn replace_note(&self, _tab_id: &TabId) -> Option<ReplaceNote> {
@@ -863,9 +863,9 @@ pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static 
         let _ = command;
     }
 
-    fn reader_status(&self, tab_id: &TabId) -> ReaderStatus {
+    fn reader_status(&self, tab_id: &TabId) -> crate::pages::reader::ReaderStatus {
         let _ = tab_id;
-        ReaderStatus::default()
+        crate::pages::reader::ReaderStatus::default()
     }
 
     fn installed_app(&self, tab_id: &TabId) -> Option<String> {

@@ -47,6 +47,10 @@ inline bool ReportsModifierRelease(const PageShortcutPress& press) {
          press.key_code != kShortcutVkeyAltGr && IsModifierOnlyKey(press.key_code);
 }
 
+inline bool ControlHidTheLayoutCharacter(char32_t unmodified, char32_t layout) {
+  return unmodified < 0x20 && layout >= 0x20;
+}
+
 inline bool AsksAppForPageShortcut(const PageShortcutPress& press) {
   if (press.released || press.altgr || press.key_code <= 0 ||
       press.key_code == kShortcutVkeyProcessKey || press.composing ||

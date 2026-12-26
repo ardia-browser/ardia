@@ -6102,6 +6102,26 @@ mod tests {
             "once the command ran, the switcher follows GPUI's own key state again"
         );
 
+        assert!(
+            h.app
+                .take_linux_page_shortcut(engine_window, &press(0x09, "\t", ctrl))
+        );
+        let hold = hold_of(h.app.take_effects());
+        ardia_ui::UiHost::note_window_left_key(&*h.app, &h.window);
+        h.app.step_linux_page_hold(
+            hold,
+            crate::linux_page_keys::HoldStep::Activate {
+                window_active: true,
+            },
+        );
+        assert_eq!(
+            h.app.linux_page_keys_held(ctrl_tab),
+            Some(false),
+            "a window that left key and came back before the queued Ctrl+Tab ran holds no keys"
+        );
+        h.app
+            .step_linux_page_hold(hold, crate::linux_page_keys::HoldStep::Finish);
+
         let windows = SlotApp::build(EngineBackend::Windows, false);
         let engine_window = windows
             .app

@@ -43,6 +43,19 @@ class PageShortcutsTests(unittest.TestCase):
     def test_focused_docked_devtools_keeps_ctrl_shift_c_and_nothing_else(self):
         self.run_case('devtools')
 
+    def test_control_keeps_the_layouts_character_for_a_symbol_key(self):
+        self.run_case('layout')
+
+    def test_the_layout_character_comes_from_the_dom_key_before_control_masks_it(self):
+        host = (LINUX / 'ac_linux_app_host.cc').read_text()
+        page = host[host.index('base::DictValue PageKeyEventDict('):]
+        page = page[:page.index('\n}\n')]
+        self.assertIn('const ui::DomKey layout(static_cast<ui::DomKey::Base>(event.dom_key));', page)
+        self.assertIn('layout.IsCharacter() &&', page)
+        self.assertIn('ControlHidTheLayoutCharacter(event.unmodified_text[0],', page)
+        self.assertIn('static_cast<base_icu::UChar32>(layout.ToCharacter()), &character);', page)
+        self.assertIn('key_event.Set("charactersIgnoringModifiers", std::move(character));', page)
+
     def test_the_host_asks_before_chromium_or_the_page_sees_the_key(self):
         host = (LINUX / 'ac_linux_app_host.cc').read_text()
         start = host[host.index('bool StartLibrary('):host.index('void StopLibrary(')]
@@ -74,8 +87,12 @@ class PageShortcutsTests(unittest.TestCase):
     def test_both_key_questions_share_one_event_shape(self):
         host = (LINUX / 'ac_linux_app_host.cc').read_text()
         unhandled = host[host.index('bool HandleUnhandledKey('):host.index('bool AskKeyQuestion(')]
-        self.assertIn('return AskKeyQuestion("handleKey", hosted->second.parent, contents,\n                          KeyEventDict(event, kind));', unhandled)
+        self.assertIn('return AskKeyQuestion("handleKey", hosted->second.parent, contents,\n                          PageKeyEventDict(event, kind));', unhandled)
+        offer = host[host.index('void OfferPageShortcut('):host.index('bool TakesOpenUrls(')]
+        self.assertEqual(offer.count('PageKeyEventDict('), 2)
+        self.assertEqual(offer.count('KeyEventDict('), 2)
         self.assertIn('using ardia::desktop::KeyEventDict;', host)
+        self.assertEqual(host.count('KeyEventDict(event, kind);'), 1)
         api = (DESKTOP / 'ac_desktop_engine_api.cc').read_text()
         self.assertEqual(api.count('key_event.Set("charactersIgnoringModifiers"'), 1)
 

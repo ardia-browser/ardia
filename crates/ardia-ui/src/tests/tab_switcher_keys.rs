@@ -330,6 +330,29 @@ fn a_mouse_switcher_shortcut_follows_the_mouse_chord_instead_of_the_keyboard_bin
     assert_ne!(browser.active(), before);
 }
 
+#[gpui::test]
+fn leaving_key_tells_the_host(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let left_key = |browser: &Browser| {
+        browser
+            .host
+            .calls()
+            .into_iter()
+            .filter(|call| *call == crate::mock::HostCall::LeftKey(browser.window.clone()))
+            .count()
+    };
+    let before = left_key(&browser);
+    browser.visual(cx).deactivate_window();
+    assert_eq!(
+        left_key(&browser),
+        before + 1,
+        "queued page shortcuts drop the keys held when the window left"
+    );
+    browser.update(cx, |_, window, _| window.activate_window());
+    cx.run_until_parked();
+    assert_eq!(left_key(&browser), before + 1, "coming back is not leaving");
+}
+
 fn bind_switcher(browser: &Browser, cx: &mut TestAppContext, forward: &str, backward: &str) {
     for (id, glyphs) in [
         ("tabSwitcher:forward", forward),

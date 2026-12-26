@@ -84,6 +84,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/strings/stringprintf.h"
+#include "base/strings/utf_string_conversion_utils.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/task/thread_pool.h"
@@ -182,6 +183,7 @@
 #include "ui/compositor/compositor.h"
 #include "ui/events/event.h"
 #include "ui/events/event_handler.h"
+#include "ui/events/keycodes/dom/dom_key.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/views/widget/widget.h"
 #include "url/gurl.h"
@@ -248,6 +250,7 @@ using linux_app::AppPhase;
 using linux_app::AsksAppForPageShortcut;
 using linux_app::AttachedWindows;
 using linux_app::ClearX11WindowShape;
+using linux_app::ControlHidTheLayoutCharacter;
 using linux_app::CreateLinuxHostedFrameView;
 using linux_app::DeviceScaleForBrowser;
 using linux_app::FocusedX11Window;
@@ -324,6 +327,21 @@ using ardia::desktop::OptionalIntArg;
 using ardia::desktop::RunEngineServiceCall;
 using ardia::desktop::SerializeJson;
 using ardia::desktop::StringArg;
+
+base::DictValue PageKeyEventDict(const input::NativeWebKeyboardEvent& event,
+                                 const char* kind) {
+  base::DictValue key_event = KeyEventDict(event, kind);
+  const ui::DomKey layout(static_cast<ui::DomKey::Base>(event.dom_key));
+  if (layout.IsCharacter() &&
+      ControlHidTheLayoutCharacter(event.unmodified_text[0],
+                                   layout.ToCharacter())) {
+    std::string character;
+    base::WriteUnicodeCharacter(
+        static_cast<base_icu::UChar32>(layout.ToCharacter()), &character);
+    key_event.Set("charactersIgnoringModifiers", std::move(character));
+  }
+  return key_event;
+}
 
 void RunLinuxTabMediaCommand(content::WebContents* contents,
                              const base::DictValue& args,
@@ -1298,7 +1316,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
       return false;
     }
     return AskKeyQuestion("handleKey", hosted->second.parent, contents,
-                          KeyEventDict(event, kind));
+                          PageKeyEventDict(event, kind));
   }
 
   LinuxDialogParent DialogParent(uint64_t asked_from) {
@@ -1387,16 +1405,16 @@ class LinuxAppHost : public BrowserCollectionObserver,
       };
       if (ReportsModifierRelease(press)) {
         AskKeyQuestion("preHandleKey", hosted.parent, contents,
-                       KeyEventDict(input::NativeWebKeyboardEvent(*event),
-                                    "up"));
+                       PageKeyEventDict(input::NativeWebKeyboardEvent(*event),
+                                        "up"));
         return;
       }
       if (!AsksAppForPageShortcut(press)) {
         return;
       }
       if (AskKeyQuestion("preHandleKey", hosted.parent, contents,
-                         KeyEventDict(input::NativeWebKeyboardEvent(*event),
-                                      "down")) ||
+                         PageKeyEventDict(
+                             input::NativeWebKeyboardEvent(*event), "down")) ||
           ExtensionShortcutPressed(browser, hosted, contents, *event)) {
         event->StopPropagation();
       }

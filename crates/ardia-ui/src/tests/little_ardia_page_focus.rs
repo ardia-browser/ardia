@@ -273,6 +273,22 @@ fn leaving_little_ardia_closes_its_open_menu_like_the_browser_window(cx: &mut Te
 }
 
 #[gpui::test]
+fn leaving_little_ardia_tells_the_host(cx: &mut TestAppContext) {
+    let host = MockUiHost::fresh();
+    let (handle, _) = little_ardia(cx, &host, true);
+    let window = handle.read_view(cx, |view, _| view.window_id.clone());
+    let left_key = || {
+        host.calls()
+            .into_iter()
+            .filter(|call| *call == crate::mock::HostCall::LeftKey(window.clone()))
+            .count()
+    };
+    let before = left_key();
+    gpui::VisualTestContext::from_window(handle.into(), cx).deactivate_window();
+    assert_eq!(left_key(), before + 1);
+}
+
+#[gpui::test]
 fn a_native_menu_keeps_little_ardia_keys_until_menu_tracking_ends(cx: &mut TestAppContext) {
     let host = MockUiHost::fresh();
     let (handle, tab) = little_ardia(cx, &host, true);

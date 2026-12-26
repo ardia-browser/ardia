@@ -848,6 +848,8 @@ the pre-translate hook does on Windows. The Linux engine needs to ask before the
   "event":<KeyEvent>}`, where `KeyEvent` is `ardia_engine::KeyEvent` in camelCase (`kind`, `keyCode`,
   `characters`, `charactersIgnoringModifiers`, `modifiers`, `isRepeat`) with `keyCode` the X keycode and
   `modifiers` in the Mac's bit layout (`Modifiers::CONTROL`, `SHIFT`, `OPTION` for Alt, `COMMAND` for Super).
+  Under Control, `charactersIgnoringModifiers` carries the layout's own character (the event's `dom_key`), not the
+  control character Chromium masks it to, so AZERTY Ctrl+`'` reads as `ctrl-'` as it does in GPUI, not `ctrl-4`.
 - The app answers before `ask` returns. `true` means GPUI used the key: the engine drops it, along with its
   character and its release, and the page never sees them. `false` or no answer gives the page the key as today.
 

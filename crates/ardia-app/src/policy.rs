@@ -449,7 +449,10 @@ impl AppCoordinator {
         {
             return false;
         }
-        let hold = self.linux_page_holds.lock().take(event.modifiers);
+        let hold = self
+            .linux_page_holds
+            .lock()
+            .take(window.clone(), event.modifiers);
         let pressed = crate::linux_page_keys::key_names(event);
         ardia_telemetry::counts::count(match reach {
             PageKeyReach::Reserved => "linux_page_shortcuts_taken",

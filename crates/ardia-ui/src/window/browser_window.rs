@@ -497,6 +497,7 @@ impl BrowserWindowView {
                 this.window_left_key(window, cx);
                 if !window.is_window_active() {
                     this.abandon_swipe(cx);
+                    this.host.note_window_left_key(&this.window_id);
                 }
                 if !window.is_window_active()
                     && this.keeps_calendar_alert_with_pip()

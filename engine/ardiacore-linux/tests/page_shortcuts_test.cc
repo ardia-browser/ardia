@@ -92,6 +92,22 @@ void FocusedDevToolsKeepsOnlyCtrlShiftC() {
   assert(AsksAppForPageShortcut(with_alt));
 }
 
+void ControlKeepsTheLayoutsCharacter() {
+  assert(ControlHidTheLayoutCharacter(U'&' & 0x1F, U'&'));
+  assert(ControlHidTheLayoutCharacter(U'+' & 0x1F, U'+'));
+  assert(ControlHidTheLayoutCharacter(U'1' & 0x1F, U'1'));
+  assert(ControlHidTheLayoutCharacter(U'z' & 0x1F, U'z'));
+  assert(ControlHidTheLayoutCharacter(0, U'&'));
+  assert(ControlHidTheLayoutCharacter(0, U' '));
+  assert(!ControlHidTheLayoutCharacter(U'&', U'&'));
+  assert(!ControlHidTheLayoutCharacter(U'\u00e9', U'\u00e9'));
+  assert(!ControlHidTheLayoutCharacter(U'\u00df', U'\u00df'));
+  assert(!ControlHidTheLayoutCharacter(U'\t', U'\t'));
+  assert(!ControlHidTheLayoutCharacter(0x1B, 0x1B));
+  assert(!ControlHidTheLayoutCharacter(U'&' & 0x1F, U'\x1f'));
+  assert(!ControlHidTheLayoutCharacter(0, 0));
+}
+
 }
 
 int main(int argc, char** argv) {
@@ -107,6 +123,7 @@ int main(int argc, char** argv) {
   run("altgr", AltGrTypingStaysWithThePage);
   run("releases", ModifierReleasesAreReportedButNeverOffered);
   run("devtools", FocusedDevToolsKeepsOnlyCtrlShiftC);
+  run("layout", ControlKeepsTheLayoutsCharacter);
   std::puts("ok");
   return 0;
 }

@@ -1,10 +1,8 @@
 use ardia_ui::window::swipe_overlay::{DetentWeight, PageSwipe, SwipeHaptic, SwipeList};
-use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::{Arc, atomic::Ordering};
 
 use ardia_engine::{EngineBackend, Rect};
-use ardia_state::actions::Action;
-use ardia_state::{BrowserStore, ProfileId, TabId, WindowId};
+use ardia_state::{BrowserStore, ProfileId, TabId, WindowId, actions::Action};
 use ardia_theme::IconTheme;
 use ardia_ui::host_data::{
     CastPanel, ExtensionList, ExtensionPopupView, HostSignal, ImportProgress, SyncStatus,
@@ -1353,6 +1351,10 @@ impl UiHost for AppCoordinator {
 
     fn switcher_keys_held(&self, binding: ardia_state::shortcuts::Modifiers) -> bool {
         crate::popup_host::switcher_keys_held(self, binding)
+    }
+
+    fn note_window_left_key(&self, window_id: &WindowId) {
+        crate::linux_page_keys::window_left_key(self, window_id);
     }
 
     fn video_tour(&self) -> bool {

@@ -1,12 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { appendFileSync, existsSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const WORKFLOW = "GPUI";
 const VERDICT = "GPUI crates";
-const DRAFT_RUN = " (draft)";
+const SCOPE_JOB = "GPUI test scope";
+const RECORD = "GPUI job scopes";
 const ACTIONS_APP_ID = 15368;
 export const MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
@@ -41,14 +41,32 @@ export const QUERY = `query($owner: String!, $name: String!, $number: Int!, $sha
     }
     object(oid: $sha) { ... on Commit {
       associatedPullRequests(first: 20) { totalCount nodes { number headRefOid } }
-      checkSuites(first: 100, filterBy: { appId: ${ACTIONS_APP_ID} }) { totalCount nodes {
+      checkSuites(first: 45, filterBy: { appId: ${ACTIONS_APP_ID} }) { totalCount nodes {
         createdAt
-        workflowRun { databaseId runAttempt event workflow { name } }
+        workflowRun { databaseId event workflow { name } }
         checkRuns(first: 40, filterBy: { checkType: LATEST }) { totalCount nodes { name conclusion } }
+        ready: checkRuns(first: 1, filterBy: { checkType: LATEST, checkName: "${SCOPE_JOB}" }) { ...Record }
+        draft: checkRuns(first: 1, filterBy: { checkType: LATEST, checkName: "${SCOPE_JOB} (draft)" }) { ...Record }
       } }
     } }
   }
-}`;
+}
+fragment Record on CheckRunConnection { nodes { annotations(first: 10) { nodes { title message } } } }`;
+
+export function fingerprints(scope) {
+  return Object.fromEntries(Object.entries(JOBS).flatMap(([job, { reads }]) => {
+    const values = reads.map((name) => scope[name]);
+    if (values.includes(undefined)) return [];
+    return [[job, createHash("sha256").update(JSON.stringify(values)).digest("hex").slice(0, 16)]];
+  }));
+}
+
+export const record = (scope) => `::notice title=${RECORD}::${Object.entries(fingerprints(scope)).map((entry) => entry.join("=")).join(" ")}`;
+
+function recorded(suite) {
+  const notes = [...suite.ready.nodes, ...suite.draft.nodes].flatMap((check) => check.annotations.nodes).filter((note) => note.title === RECORD);
+  return notes.length === 1 ? Object.fromEntries(notes[0].message.trim().split(" ").map((entry) => entry.split("="))) : {};
+}
 
 const whole = (connection) => connection.totalCount <= connection.nodes.length && connection.nodes.every(Boolean);
 
@@ -61,12 +79,7 @@ export function earlierRuns({ repository, sha, number, defaultBranch, runId, now
   const runs = suites.nodes
     .filter(({ workflowRun: run }) => run?.workflow.name === WORKFLOW && run.event === "pull_request" && run.databaseId !== runId)
     .filter((suite) => Date.parse(suite.createdAt) > since)
-    .map(({ workflowRun: run, checkRuns }) => ({
-      id: run.databaseId,
-      complete: whole(checkRuns),
-      checks: checkRuns.nodes,
-      narrow: run.runAttempt !== 1 || checkRuns.nodes.some((check) => check?.name.endsWith(DRAFT_RUN)),
-    }))
+    .map((suite) => ({ id: suite.workflowRun.databaseId, complete: whole(suite.checkRuns), checks: suite.checkRuns.nodes, scopes: recorded(suite) }))
     .sort((a, b) => b.id - a.id);
   return runs.every((run) => run.complete) ? runs : [];
 }
@@ -78,13 +91,12 @@ function passed(run, names) {
   });
 }
 
-export function reuse({ runs, scope, scopeOf }) {
+export function reuse({ runs, scope }) {
   const found = {};
-  for (const [job, { checks, reads }] of Object.entries(JOBS)) {
+  const wanted = fingerprints(scope);
+  for (const [job, { checks }] of Object.entries(JOBS)) {
     const run = runs.find((earlier) => earlier.checks.some((check) => checks.includes(check.name) && check.conclusion !== "SKIPPED"));
-    if (!run || !passed(run, checks)) continue;
-    const before = scopeOf(run.narrow);
-    if (reads.every((name) => scope[name] !== undefined && scope[name] === before[name])) found[job] = run;
+    if (run && passed(run, checks) && wanted[job] && run.scopes[job] === wanted[job]) found[job] = run;
   }
   const outputs = Object.fromEntries(Object.keys(found).map((job) => [`reuse_${job}`, "true"]));
   if (scope.run_macos !== "true") return outputs;
@@ -96,34 +108,16 @@ export function reuse({ runs, scope, scopeOf }) {
   return outputs;
 }
 
-function planned(flags) {
-  const dir = mkdtempSync(join(tmpdir(), "gpui-reuse-"));
-  try {
-    const output = join(dir, "output");
-    execFileSync("python3", ["-I", "scripts/ci/gpui-plan.py", "--base", "HEAD^1", ...flags], { env: { ...process.env, GITHUB_OUTPUT: output }, stdio: ["ignore", "ignore", "inherit"], timeout: 60_000 });
-    return Object.fromEntries(readFileSync(output, "utf8").trim().split("\n").map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]));
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
-
-export function scopes({ scope, fullCi, plan = planned }) {
-  const known = new Map(fullCi ? [] : [[false, scope]]);
-  return (narrow) => {
-    if (!known.has(narrow)) known.set(narrow, { ...scope, ...(fullCi && { planner_tests_full: "false" }), ...plan(narrow ? [] : ["--land"]) });
-    return known.get(narrow);
-  };
-}
-
-function main(env) {
+function main(env, mode) {
+  const scope = JSON.parse(env.SCOPE);
+  if (mode === "--record") return console.log(record(scope));
   const [owner, name] = env.GITHUB_REPOSITORY.split("/");
   const fields = Object.entries({ owner, name, sha: env.HEAD_SHA, query: QUERY }).flatMap(([key, value]) => ["-f", `${key}=${value}`]);
   const { data } = JSON.parse(execFileSync("gh", ["api", "graphql", "-F", `number=${env.PR}`, ...fields], { encoding: "utf8", timeout: 30_000 }));
   const runs = earlierRuns({
     repository: data.repository, sha: env.HEAD_SHA, number: Number(env.PR), defaultBranch: env.DEFAULT_BRANCH, runId: Number(env.GITHUB_RUN_ID), now: Date.now(),
   });
-  const scope = JSON.parse(env.SCOPE);
-  const outputs = reuse({ runs, scope, scopeOf: scopes({ scope, fullCi: env.FULL_CI === "true" }) });
+  const outputs = reuse({ runs, scope });
   const lines = Object.entries(outputs).map(([key, value]) => `${key}=${value}`);
   console.log(lines.length ? `Already passed on ${env.HEAD_SHA}: ${lines.join(" ")}` : `Nothing to reuse on ${env.HEAD_SHA}`);
   if (lines.length) appendFileSync(env.GITHUB_OUTPUT, `${lines.join("\n")}\n`);
@@ -131,8 +125,8 @@ function main(env) {
 
 if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   try {
-    main(process.env);
+    main(process.env, process.argv[2]);
   } catch (error) {
-    console.log(`::warning::Could not look up earlier GPUI runs, so every planned job runs: ${String(error.message).split("\n")[0]}`);
+    console.log(`::warning::Could not record or look up GPUI job scopes, so passed jobs run again: ${String(error.message).split("\n")[0]}`);
   }
 }

@@ -388,8 +388,9 @@ gone from the source.
 
 **What a label reruns.** Adding `land` or `full-ci` starts `gpui.yml` again, and `scripts/ci/gpui-reuse.mjs` skips each job
 whose newest run on the same head passed. `GPUI crates` accepts that skip, and still compares the Mac report with the Linux
-ones, from the earlier run if it has to. A job runs again when it failed, was cancelled or never ran, when the label widens what
-it covers (`gpui-plan.py` decides, so `full-ci` reruns most jobs), when the pull request isn't based on main or its base changed
+ones, from the earlier run if it has to. A job runs again when it failed, was cancelled or never ran, when its scope
+isn't the one that run recorded (each `GPUI test scope` job puts a hash per job in a `GPUI job scopes` notice, since GitHub's API
+doesn't return step summaries), when the pull request isn't based on main or its base changed
 since, or when the earlier run started over 24 hours ago. The skipped job isn't tested against main as it is now, which the Land
 gate never asked for; the push to main tests that. If the lookup fails, everything runs. "Re-run all jobs" always runs
 everything. A job that reads a new `needs.plan.outputs` value needs it in `JOBS` in that script (`gpui-reuse.test.mjs` checks).

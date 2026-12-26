@@ -6,9 +6,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import YAML from "yaml";
-import { earlierRuns, JOBS, MAX_AGE_MS, QUERY, reuse, scopes } from "./gpui-reuse.mjs";
+import { requirePackage } from "../lib/packages.cjs";
+import { earlierRuns, fingerprints, JOBS, MAX_AGE_MS, QUERY, record, reuse } from "./gpui-reuse.mjs";
 
+const YAML = requirePackage("yaml");
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
 const { jobs } = YAML.parse(readFileSync(join(REPO, ".github/workflows/gpui.yml"), "utf8"));
 const gate = createRequire(import.meta.url)("../../.github/land/gate.cjs");
@@ -26,13 +27,19 @@ const SCOPE = {
   full: "false", linux_shards: "[1,2]", planner_tests_full: "false", windows_tests: "focused", windows_refresh: "false",
 };
 
-const suite = (id, conclusions = {}, { draft = false, attempt = 1, age = 60_000, workflow = "GPUI", event = "pull_request", total } = {}) => {
+const noted = (scope) => {
+  const [, title, message] = record(scope).match(/^::notice title=([^:]+)::(.*)$/);
+  return [{ title: "", message: "GPUI macOS and Windows tests skip a draft pull request." }, { title, message }];
+};
+const suite = (id, conclusions = {}, { draft = false, scope = SCOPE, notes = noted(scope), age = 60_000, workflow = "GPUI", event = "pull_request", total } = {}) => {
   const results = { [`GPUI test scope${draft ? " (draft)" : ""}`]: "SUCCESS", ...Object.fromEntries(ALL.map((name) => [name, "SUCCESS"])), "GPUI crates": "SUCCESS", ...conclusions };
   const nodes = Object.entries(results).map(([name, conclusion]) => ({ name, conclusion }));
   return {
     createdAt: new Date(NOW - age).toISOString(),
-    workflowRun: { databaseId: id, runAttempt: attempt, event, workflow: { name: workflow } },
+    workflowRun: { databaseId: id, event, workflow: { name: workflow } },
     checkRuns: { totalCount: total ?? nodes.length, nodes },
+    ready: { nodes: draft ? [] : [{ annotations: { nodes: notes } }] },
+    draft: { nodes: draft ? [{ annotations: { nodes: notes } }] : [] },
   };
 };
 const BUNDLE_SKIPPED = { "GPUI macOS bundle": "SKIPPED" };
@@ -43,8 +50,7 @@ const repositoryOf = (suites, { base = "main", changes = [], pulls = [{ number: 
   object: { associatedPullRequests: { totalCount: pulls.length, nodes: pulls }, checkSuites: { totalCount: totalSuites ?? suites.length, nodes: suites } },
 });
 const runsOf = (suites, options) => earlierRuns({ repository: repositoryOf(suites, options), sha: SHA, number: 7, defaultBranch: "main", runId: 99, now: NOW });
-const decide = (suites, { scope = SCOPE, fullCi = false, plan = () => ({}), ...options } = {}) =>
-  reuse({ runs: runsOf(suites, options), scope, scopeOf: scopes({ scope, fullCi, plan }) });
+const decide = (suites, { scope = SCOPE, ...options } = {}) => reuse({ runs: runsOf(suites, options), scope });
 
 function evaluate(expression, context) {
   return new Function(...Object.keys(context), `return ${String(expression).replace(/^\$\{\{|\}\}$/g, "")}`)(...Object.values(context));
@@ -108,24 +114,49 @@ test("reports are compared again unless one green run already compared both", ()
   assert.deepEqual([failed.linux_reports_run, failed.macos_reports_run], ["10", "10"]);
   const split = decide([suite(10, { "GPUI macOS (native)": "SKIPPED" }), suite(20, { "GPUI Linux (x64) build": "SKIPPED", "GPUI Linux shards": "SKIPPED" })]);
   assert.deepEqual([split.reports_verified, split.linux_reports_run, split.macos_reports_run], [undefined, "10", "20"]);
-  const macOnly = decide([suite(10)], { scope: { ...SCOPE, run_linux_portable: "false" } });
+  const macScope = { ...SCOPE, run_linux_portable: "false" };
+  const macOnly = decide([suite(10, {}, { scope: macScope })], { scope: macScope });
   assert.deepEqual([macOnly.reports_verified, macOnly.linux_reports_run], ["true", undefined]);
-  const noMac = decide([suite(10, { "GPUI crates": "FAILURE" })], { scope: { ...SCOPE, run_macos: "false" } });
+  const noMacScope = { ...SCOPE, run_macos: "false" };
+  const noMac = decide([suite(10, { "GPUI crates": "FAILURE" }, { scope: noMacScope })], { scope: noMacScope });
   assert.deepEqual([noMac.reports_verified, noMac.linux_reports_run, noMac.macos_reports_run], [undefined, undefined, undefined]);
 });
 
-test("full-ci and drafts rerun a job whose earlier run covered less", () => {
-  const wide = { ...SCOPE, full: "true", linux_crates_csv: "ardia-app,ardia-ui", run_macos_bundle: "true" };
-  const asked = [];
-  const plan = (flags) => { asked.push(flags); return { ...SCOPE }; };
-  const outputs = decide([suite(10)], { scope: wide, fullCi: true, plan });
-  assert.deepEqual(asked, [["--land"]], "one plan per kind of earlier run");
-  assert.deepEqual(started(outputs), ["lint", "linux", "linux-shards", "macos", "macos-lint", "windows-lint", "windows-build"]);
-  assert.equal(outputs.reuse_bundle, "true", "a job full-ci doesn't widen is still reused");
-  const draftPlan = (flags) => { assert.deepEqual(flags, []); return { windows_lint_crates_csv: "less" }; };
-  assert.ok(started(decide([suite(10, DRAFT_SKIPPED, { draft: true })], { plan: draftPlan })).includes("windows-lint"));
-  assert.ok(started(decide([suite(10, {}, { attempt: 2 })], { plan: draftPlan })).includes("windows-lint"), "a re-run read its labels live, so it may have planned as a draft");
-  assert.equal(scopes({ scope: { ...SCOPE, planner_tests_full: "true" }, fullCi: true, plan })(false).planner_tests_full, "false");
+const FULL = { ...SCOPE, full: "true", planner_tests_full: "true", linux_crates_csv: "ardia-app,ardia-ui" };
+
+test("a job reruns when main added a crate that widens what it covers", () => {
+  const widened = { ...SCOPE, linux_crates_csv: "ardia-new,ardia-ui" };
+  const outputs = decide([suite(10)], { scope: widened });
+  assert.deepEqual(started(outputs, widened), ["linux", "linux-shards"], "the earlier Linux run never built ardia-new");
+  assert.equal(outputs.macos_reports_run, "10");
+  for (const [job, { reads }] of Object.entries(JOBS)) {
+    for (const name of reads) assert.equal(decide([suite(10)], { scope: { ...SCOPE, [name]: "changed" } })[`reuse_${job}`], undefined, `${job} ${name}`);
+  }
+});
+
+test("land after a green full-ci run reuses it, and full-ci after a narrower run reruns what it widens", () => {
+  assert.deepEqual(started(decide([suite(10, {}, { scope: FULL })], { scope: FULL }), FULL), []);
+  const widened = decide([suite(10)], { scope: FULL });
+  assert.deepEqual(started(widened, FULL), HEAVY.filter((id) => id !== "bundle"));
+  assert.equal(widened.reuse_bundle, "true", "a job full-ci doesn't widen is still reused");
+  const narrower = { ...SCOPE, windows_lint_crates_csv: "less" };
+  assert.ok(started(decide([suite(10, DRAFT_SKIPPED, { draft: true, scope: narrower })])).includes("windows-lint"));
+});
+
+test("a run whose scope can't be read is never reused", () => {
+  const [draftNote, note] = noted(SCOPE);
+  for (const [why, notes] of [
+    ["no notice", []],
+    ["only another notice", [draftNote]],
+    ["two records", [note, note]],
+    ["an empty record", [{ ...note, message: "" }]],
+    ["a cut-off record", [{ ...note, message: note.message.slice(0, 20) }]],
+    ["another title", [{ ...note, title: "Other" }]],
+  ]) assert.deepEqual(started(decide([suite(10, {}, { notes })])), HEAVY, why);
+  const { linux_crates_csv: _, ...unplanned } = SCOPE;
+  assert.equal(fingerprints(unplanned).linux, undefined);
+  assert.equal(decide([suite(10, {}, { scope: unplanned })], { scope: unplanned }).reuse_linux, undefined, "two unknown scopes don't match");
+  assert.ok(record(SCOPE).length < 4096, "the runner cuts longer notices");
 });
 
 test("a run counts only for this pull request's commit, base and last day", () => {
@@ -153,6 +184,11 @@ test("the lookup runs only for a label's first attempt, and never for a push or 
   for (const action of ["opened", "synchronize", "reopened", "ready_for_review"]) assert.equal(runs("pull_request", action), false, action);
   assert.equal(runs("push"), false);
   assert.equal(step["continue-on-error"], true);
+  const recorder = jobs.plan.steps.find((item) => item.run === "node scripts/ci/gpui-reuse.mjs --record");
+  assert.equal(recorder.if, "github.event_name == 'pull_request'", "every pull request run records its scopes, so a later label can compare them");
+  assert.equal(recorder["continue-on-error"], true);
+  assert.equal(recorder.env.SCOPE, step.env.SCOPE);
+  assert.match(QUERY, new RegExp(`checkName: "${jobs.plan.name.split("$")[0]}"`));
   assert.equal(jobs.plan.permissions.checks, "read");
   assert.ok(jobs.plan.steps.findIndex((item) => item.id === "scope") < jobs.plan.steps.indexOf(step));
   const checkout = jobs.plan.steps.find((item) => item.uses?.startsWith("actions/checkout@"));
@@ -224,6 +260,8 @@ test("the Land gate passes on a run that reused every job and fails on one whose
 test("the script asks GitHub once and runs everything when the answer is an error or unreadable", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "gpui-reuse-test-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const recording = spawnSync(process.execPath, [join(REPO, "scripts/ci/gpui-reuse.mjs"), "--record"], { encoding: "utf8", env: { PATH: dir, SCOPE: JSON.stringify(SCOPE) } });
+  assert.deepEqual([recording.status, recording.stdout], [0, `${record(SCOPE)}\n`], "recording asks GitHub nothing");
   const run = (body, status = 0) => {
     writeFileSync(join(dir, "answer"), body);
     writeFileSync(join(dir, "gh"), '#!/bin/bash\necho "$1 $2" >>"$DIR/calls"\ncat "$DIR/answer"\nexit "$STATUS"\n', { mode: 0o755 });
@@ -232,7 +270,7 @@ test("the script asks GitHub once and runs everything when the answer is an erro
       encoding: "utf8",
       env: {
         PATH: `${dir}:${process.env.PATH}`, DIR: dir, STATUS: String(status), GITHUB_REPOSITORY: "o/r", GITHUB_RUN_ID: "99", GITHUB_OUTPUT: join(dir, "output"),
-        PR: "7", HEAD_SHA: SHA, DEFAULT_BRANCH: "main", FULL_CI: "false", SCOPE: JSON.stringify(SCOPE),
+        PR: "7", HEAD_SHA: SHA, DEFAULT_BRANCH: "main", SCOPE: JSON.stringify(SCOPE),
       },
     });
     assert.equal(result.status, 0, result.stderr);
@@ -246,7 +284,7 @@ test("the script asks GitHub once and runs everything when the answer is an erro
   for (const [body, status] of [["", 1], ["not json", 0], [JSON.stringify({ data: { repository: { pullRequest: null, object: null } } }), 0]]) {
     const failed = run(body, status);
     assert.deepEqual(failed.outputs, {});
-    assert.match(failed.stdout, /^::warning::Could not look up earlier GPUI runs/);
+    assert.match(failed.stdout, /^::warning::Could not record or look up GPUI job scopes/);
     assert.deepEqual(started(failed.outputs), HEAVY);
   }
   assert.doesNotMatch(QUERY, /mutation/);

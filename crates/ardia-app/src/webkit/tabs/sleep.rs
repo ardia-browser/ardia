@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 
-use ardia_state::TabId;
 use ardia_state::model::PageKind;
 use ardia_state::tabs::Tab;
+use ardia_state::{Action, TabId};
 
 use crate::coordinator::AppCoordinator;
 use crate::tab_lifecycle::KeptAwake;
@@ -45,6 +45,11 @@ impl AppCoordinator {
                 if kept_by.is_some() {
                     log::info!("{} stays awake: it's busy", listed.id);
                     self.mark_page_awake(listed);
+                } else if listed.page.made_by.is_some() {
+                    self.dispatch_quietly(Action::MarkPageMade {
+                        tab: listed.id.clone(),
+                        engine: None,
+                    });
                 }
                 kept_by.is_none()
             }
@@ -56,7 +61,6 @@ impl AppCoordinator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ardia_state::Action;
 
     use crate::tab_lifecycle::tests::World;
     use crate::webkit::services::PageMessage;
@@ -150,6 +154,14 @@ mod tests {
             );
         }
         assert!(state.tabs[written].page.has_page());
+        assert!(
+            world.app.opened_by_page(written),
+            "a popup that stayed awake still asks for its opener before it changes engine"
+        );
+        assert_eq!(
+            state.tabs[read].page.made_by, None,
+            "the mark goes with the page"
+        );
     }
 
     #[test]

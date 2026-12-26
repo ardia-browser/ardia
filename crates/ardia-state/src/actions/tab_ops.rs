@@ -687,7 +687,7 @@ impl Tx<'_> {
                     wake: t.page.wake.clone(),
                     nav: None,
                     nav_seq: 0,
-                    made_by: None,
+                    made_by: t.page.made_by.filter(|made| *made == PageEngine::Webkit),
                 };
                 t.live.loading = false;
                 t.live.discarded = discarded;

@@ -170,7 +170,17 @@ fn a_webkit_popup_stays_a_webkit_tab_when_it_sleeps_without_its_opener() {
         tabs: vec![popup.clone()],
     });
     assert!(w.state.tabs[&popup].page.is_asleep());
+    assert_eq!(w.state.tabs[&popup].page.adopted_from(), None);
     assert_eq!(tab_engine(&w.state, popup.as_str()), PageEngine::Webkit);
+    page_moves_to(&mut w, &popup, "https://popup.example/");
+    assert_eq!(
+        w.state.tabs[&popup].page.adopted_from(),
+        Some(PageEngine::Webkit),
+        "a page that refused to sleep is still the popup"
+    );
+    w.act(Action::SleepTabs {
+        tabs: vec![popup.clone()],
+    });
     w.act(Action::ActivateTab { tab: popup.clone() });
     assert_eq!(
         tab_engine(&w.state, popup.as_str()),

@@ -214,10 +214,9 @@ impl GrantBook {
 
     pub fn lost_earlier_choices(&self) -> bool {
         self.loaded().map_or(true, |loaded| loaded.damaged_on_disk)
-            || self
-                .path
-                .as_deref()
-                .is_some_and(|path| !state_files::kept_aside(path).is_empty())
+            || self.path.as_deref().is_some_and(|path| {
+                state_files::kept_aside(path).map_or(true, |kept| !kept.is_empty())
+            })
     }
 
     pub fn landed(&self) -> u64 {
@@ -753,7 +752,7 @@ mod tests {
             assert!(book.get("p").is_none());
             assert!(book.lost_earlier_choices());
             book.turn_on_with_access(&other).unwrap();
-            let copies = state_files::kept_aside(&file);
+            let copies = state_files::kept_aside(&file).unwrap();
             assert_eq!(copies.len(), 1);
             assert_eq!(std::fs::read(&copies[0]).unwrap(), damage);
 
@@ -813,7 +812,26 @@ mod tests {
         book.turn_on_with_access(&other).unwrap();
         let again = GrantBook::load(dir.path());
         assert!(again.get("p").is_some() && again.get("q").is_some());
-        assert!(state_files::kept_aside(&file).is_empty());
+        assert!(state_files::kept_aside(&file).unwrap().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn earlier_choices_count_as_lost_when_the_damaged_copies_cannot_be_listed() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let file = grants_file(dir.path());
+        let folder = file.parent().unwrap();
+        std::fs::create_dir_all(folder).unwrap();
+        let book = GrantBook::load(dir.path());
+        assert!(!book.lost_earlier_choices());
+        let set_mode = |mode| {
+            std::fs::set_permissions(folder, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        set_mode(0o300);
+        let lost = book.lost_earlier_choices();
+        set_mode(0o700);
+        assert!(lost);
     }
 
     #[test]

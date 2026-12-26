@@ -9,6 +9,7 @@ use crate::opened_file::Opened;
 
 pub const RESTORED_FROM_BACKUP: &str = "state_file_restored_from_backup";
 pub const MOST_KEPT_ASIDE: usize = 3;
+const UNREADABLE: &str = "-unreadable-";
 
 pub fn string_map(bytes: &[u8]) -> bool {
     serde_json::from_slice::<std::collections::BTreeMap<String, String>>(bytes).is_ok()
@@ -95,16 +96,30 @@ pub fn read_saved_object<T: DeserializeOwned>(
     Ok(serde_json::from_slice(&bytes).map_or(Saved::Damaged, Saved::Good))
 }
 
-pub fn kept_aside(path: &Path) -> Vec<PathBuf> {
-    let Ok((folder, name)) = folder_and_name(path) else {
-        return Vec::new();
-    };
+fn copy_prefix(name: &str) -> String {
     let stem = name.strip_suffix(".json").unwrap_or(name);
-    folder
-        .list(&format!("{stem}-unreadable-"))
+    format!("{stem}{UNREADABLE}")
+}
+
+fn made(copy: &str, prefix: &str) -> Option<(i64, u64)> {
+    let numbers = copy.strip_prefix(prefix)?.strip_suffix(".json")?;
+    let (at_ms, nth) = numbers.rsplit_once('-')?;
+    Some((at_ms.parse().ok()?, nth.parse().ok()?))
+}
+
+fn copies_oldest_first(folder: &DataDir, name: &str) -> std::io::Result<Vec<String>> {
+    let prefix = copy_prefix(name);
+    let mut copies = folder.try_list(&prefix)?;
+    copies.sort_by_key(|copy| made(copy, &prefix));
+    Ok(copies)
+}
+
+pub fn kept_aside(path: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let (folder, name) = folder_and_name(path).map_err(std::io::Error::other)?;
+    Ok(copies_oldest_first(&folder, name)?
         .into_iter()
         .map(|copy| path.with_file_name(copy))
-        .collect()
+        .collect())
 }
 
 pub fn keep_aside(path: &Path) -> Result<(), PersistError> {
@@ -113,15 +128,21 @@ pub fn keep_aside(path: &Path) -> Result<(), PersistError> {
 
 fn keep_aside_at(path: &Path, now_ms: i64) -> Result<(), PersistError> {
     let (folder, name) = folder_and_name(path)?;
-    let Some(newest) = folder.keep_aside(name, now_ms)? else {
+    let older = copies_oldest_first(&folder, name).unwrap_or_else(|problem| {
+        log::warn!("[state] couldn't list the damaged copies of {name}: {problem}");
+        Vec::new()
+    });
+    let after_older = older
+        .last()
+        .and_then(|copy| made(copy, &copy_prefix(name)))
+        .map_or(now_ms, |(at_ms, _)| now_ms.max(at_ms.saturating_add(1)));
+    let Some(newest) = folder.keep_aside(name, after_older)? else {
         return Ok(());
     };
     log::warn!("[state] {name} was damaged; kept it as {newest}");
-    let mut older = kept_aside(path);
-    older.retain(|copy| !copy.ends_with(&newest));
     let extra = older.len().saturating_sub(MOST_KEPT_ASIDE - 1);
     for old in &older[..extra] {
-        if let Err(problem) = std::fs::remove_file(old) {
+        if let Err(problem) = std::fs::remove_file(path.with_file_name(old)) {
             log::warn!("[state] couldn't remove an old damaged copy of {name}: {problem}");
         }
     }
@@ -129,7 +150,7 @@ fn keep_aside_at(path: &Path, now_ms: i64) -> Result<(), PersistError> {
 }
 
 pub fn remove_kept_aside(path: &Path) -> std::io::Result<()> {
-    for copy in kept_aside(path) {
+    for copy in kept_aside(path)? {
         match std::fs::remove_file(copy) {
             Err(problem) if problem.kind() != std::io::ErrorKind::NotFound => return Err(problem),
             _ => {}
@@ -142,37 +163,93 @@ pub fn remove_kept_aside(path: &Path) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
+    fn damage_and_keep(path: &Path, times_ms: impl IntoIterator<Item = i64>) {
+        for (n, at_ms) in times_ms.into_iter().enumerate() {
+            std::fs::write(path, format!("damaged {n}")).expect("damage");
+            keep_aside_at(path, at_ms).expect("kept");
+        }
+    }
+
+    fn kept_contents(path: &Path) -> Vec<String> {
+        kept_aside(path)
+            .expect("listed")
+            .iter()
+            .map(|copy| std::fs::read_to_string(copy).expect("copy"))
+            .collect()
+    }
+
     #[test]
     fn only_the_newest_damaged_copies_are_kept_and_all_can_be_removed() {
         let dir = tempfile::tempdir().expect("dir");
         let path = dir.path().join("doc.json");
-        for n in 0..5 {
-            std::fs::write(&path, format!("damaged {n}")).expect("damage");
-            keep_aside_at(&path, 1_795_000_000_000 + n).expect("kept");
-        }
-        let kept: Vec<String> = kept_aside(&path)
-            .iter()
-            .map(|copy| std::fs::read_to_string(copy).expect("copy"))
-            .collect();
-        assert_eq!(kept, ["damaged 2", "damaged 3", "damaged 4"]);
+        damage_and_keep(&path, 1_795_000_000_000..1_795_000_000_005);
+        assert_eq!(
+            kept_contents(&path),
+            ["damaged 2", "damaged 3", "damaged 4"]
+        );
         remove_kept_aside(&path).expect("removed");
-        assert!(kept_aside(&path).is_empty());
+        assert!(kept_contents(&path).is_empty());
         assert!(path.exists(), "only the copies go");
     }
 
     #[test]
-    fn the_copy_just_made_is_never_the_one_removed_even_if_the_clock_went_back() {
+    fn the_newest_copies_stay_when_the_clock_goes_back_and_stays_there() {
         let dir = tempfile::tempdir().expect("dir");
         let path = dir.path().join("doc.json");
-        for (n, now_ms) in [5, 6, 7, 1].into_iter().enumerate() {
-            std::fs::write(&path, format!("damaged {n}")).expect("damage");
-            keep_aside_at(&path, 1_795_000_000_000 + now_ms).expect("kept");
+        damage_and_keep(&path, [5_000, 6_000, 7_000, 1_000, 1_001, 1_002]);
+        assert_eq!(
+            kept_contents(&path),
+            ["damaged 3", "damaged 4", "damaged 5"]
+        );
+    }
+
+    #[test]
+    fn copies_already_named_in_the_same_millisecond_are_ordered_by_number() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("doc.json");
+        for n in 8..=11 {
+            let name = ardia_state::persistence::aside_name("doc.json", 7, n);
+            std::fs::write(dir.path().join(name), format!("number {n}")).expect("copy");
         }
-        let kept: Vec<String> = kept_aside(&path)
-            .iter()
-            .map(|copy| std::fs::read_to_string(copy).expect("copy"))
-            .collect();
-        assert_eq!(kept, ["damaged 3", "damaged 1", "damaged 2"]);
+        assert_eq!(
+            kept_contents(&path),
+            ["number 8", "number 9", "number 10", "number 11"]
+        );
+        damage_and_keep(&path, [7]);
+        assert_eq!(
+            kept_contents(&path),
+            ["number 10", "number 11", "damaged 0"]
+        );
+    }
+
+    #[test]
+    fn a_folder_that_is_not_there_has_no_copies_to_remove() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("missing").join("doc.json");
+        assert!(kept_contents(&path).is_empty());
+        remove_kept_aside(&path).expect("nothing to remove");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn removing_the_copies_fails_when_their_folder_cannot_be_listed() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().expect("dir");
+        let folder = dir.path().join("plugin");
+        std::fs::create_dir(&folder).expect("folder");
+        let path = folder.join("doc.json");
+        damage_and_keep(&path, [1]);
+        let set_mode = |mode| {
+            std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).expect("mode");
+        };
+        set_mode(0o300);
+        let removed = remove_kept_aside(&path);
+        set_mode(0o700);
+        assert_eq!(
+            removed.expect_err("copies are still there").kind(),
+            std::io::ErrorKind::PermissionDenied
+        );
+        assert_eq!(kept_contents(&path), ["damaged 0"]);
     }
 
     #[cfg(unix)]

@@ -3,9 +3,9 @@ use crate::state::BrowserState;
 use std::collections::HashSet;
 use std::sync::Arc;
 
-pub(crate) fn settle_closed_tabs(next: &mut BrowserState, prev: &BrowserState) {
-    if !Arc::ptr_eq(&next.closed, &prev.closed) && next.closed.tabs.len() > MAX_CLOSED_TABS {
-        Arc::make_mut(&mut next.closed).keep_newest(&prev.closed);
+pub(crate) fn settle_closed_tabs(next: &mut BrowserState, before: &Arc<ClosedLists>) {
+    if !Arc::ptr_eq(&next.closed, before) && next.closed.tabs.len() > MAX_CLOSED_TABS {
+        Arc::make_mut(&mut next.closed).keep_newest(before);
     }
 }
 

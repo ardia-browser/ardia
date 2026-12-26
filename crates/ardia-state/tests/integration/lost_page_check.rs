@@ -1,4 +1,4 @@
-use crate::common::{World, lost_for_good, lost_pages};
+use crate::common::{World, lost_for_good, lost_pages, reloaded};
 use ardia_state::actions::{Action, PageUpdate};
 use ardia_state::ids::{TabId, WindowId};
 use ardia_state::model::{Orientation, PageKind, TabPin};
@@ -1135,5 +1135,43 @@ fn separate_closes_still_push_the_oldest_page_off_the_list() {
         let kept = listed(&w.state);
         assert_eq!(kept.len(), 50, "{in_the_same_millisecond}");
         assert!(!kept.contains(&PAGE), "{in_the_same_millisecond}");
+    }
+}
+
+#[test]
+fn a_page_listed_while_loading_drops_the_oldest_closed_tab() {
+    for closed_before in [3, 50] {
+        let mut w = World::new();
+        let one = w.open();
+        let pin = w.open_tab(&one, "https://home.test/");
+        w.set_pin(&pin, Some(TabPin::TILE));
+        for n in 0..closed_before {
+            let tab = w.open_tab(&one, &format!("https://closed.test/{n}"));
+            w.act(Action::CloseTabs {
+                tabs: vec![tab],
+                last_closes_window: false,
+            });
+        }
+        let two = w.open();
+        let copy = w
+            .order(&two)
+            .into_iter()
+            .find(|id| w.state.tabs[id].pin_key() == pin.as_str())
+            .unwrap();
+        w.act(Action::FocusWindow { window: one });
+        let tab = Arc::make_mut(Arc::make_mut(&mut w.state.tabs).get_mut(&copy).unwrap());
+        tab.pinned_url = Some("https://old-home.test/".into());
+        tab.url = PAGE.into();
+        let loaded = reloaded(&w.state, w.now + 1);
+        let listed: Vec<_> = loaded
+            .closed
+            .tabs
+            .iter()
+            .map(|c| c.tab.url.as_str())
+            .collect();
+        assert_eq!(listed.last(), Some(&PAGE), "{listed:?}");
+        assert_eq!(listed.len(), (closed_before + 1).min(50));
+        let oldest = (closed_before + 1).saturating_sub(50);
+        assert_eq!(listed[0], format!("https://closed.test/{oldest}"));
     }
 }

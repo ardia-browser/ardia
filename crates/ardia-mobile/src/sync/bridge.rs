@@ -45,7 +45,7 @@ impl From<FolderError> for SyncFolderError {
         match error {
             FolderError::Missing => Self::Missing,
             FolderError::TimedOut => Self::TimedOut,
-            FolderError::TooLarge => Self::TooLarge,
+            FolderError::TooLarge | FolderError::TooLargeRead(_) => Self::TooLarge,
             FolderError::Exists => Self::Exists,
             FolderError::Io(_) => Self::Unavailable,
         }
@@ -108,8 +108,9 @@ impl ardia_mobile_sync::SyncFolder for FolderBridge {
 
     fn read(&self, path: &str, max_bytes: u64) -> Result<Vec<u8>, FolderError> {
         let bytes = self.0.read(path.to_owned(), max_bytes)?;
-        if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > max_bytes {
-            return Err(FolderError::TooLarge);
+        let read_len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        if read_len > max_bytes {
+            return Err(FolderError::TooLargeRead(read_len));
         }
         Ok(bytes)
     }

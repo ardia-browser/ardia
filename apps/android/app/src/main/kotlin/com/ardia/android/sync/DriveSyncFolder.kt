@@ -17,6 +17,7 @@ internal class DriveSyncFolder(
 ) : SyncTransport {
     private data class Markers(val present: Set<String>, val deleted: Set<String>)
 
+    private val cacheLock = Any()
     private var markers: Markers? = null
     private val scopes = HashMap<List<String>, Map<String, List<GoogleDriveClient.Entry>>>()
 
@@ -30,12 +31,13 @@ internal class DriveSyncFolder(
 
     override fun hasAccess(): Boolean = stillAllowed()
 
-    @Synchronized
     override fun resume() {
-        cancelled = false
-        drive.resume()
-        markers = null
-        scopes.clear()
+        synchronized(cacheLock) {
+            cancelled = false
+            drive.resume()
+            markers = null
+            scopes.clear()
+        }
     }
 
     override fun cancelAll() {
@@ -43,39 +45,40 @@ internal class DriveSyncFolder(
         drive.cancel()
     }
 
-    @Synchronized
     override fun list(path: String): List<FolderEntry> = guarded(path) { parts ->
-        when (parts.size) {
-            0 -> root()
-            1 -> {
-                if (parts[0] !in markers().present) throw SyncFolderException.Missing()
-                val prefix = "${key(parts)}."
-                drive.list(prefix, prefix = true)
-                    .filter { it.size == 0L && it.name.endsWith(SCOPE_SUFFIX) }
-                    .map { it.name.removePrefix(prefix).removeSuffix(SCOPE_SUFFIX) }
-                    .filter(Base32::isTag)
-                    .distinct()
-                    .sorted()
-                    .map { FolderEntry(it, true, 0uL, null, true) }
+        synchronized(cacheLock) {
+            when (parts.size) {
+                0 -> root()
+                1 -> {
+                    if (parts[0] !in markers().present) throw SyncFolderException.Missing()
+                    val prefix = "${key(parts)}."
+                    drive.list(prefix, prefix = true)
+                        .filter { it.size == 0L && it.name.endsWith(SCOPE_SUFFIX) }
+                        .map { it.name.removePrefix(prefix).removeSuffix(SCOPE_SUFFIX) }
+                        .filter(Base32::isTag)
+                        .distinct()
+                        .sorted()
+                        .map { FolderEntry(it, true, 0uL, null, true) }
+                }
+                2 -> {
+                    val entries = scope(parts, refresh = true)
+                    if (entries.isEmpty()) throw SyncFolderException.Missing()
+                    entries.filterKeys { it != SCOPE_MARKER }
+                        .toSortedMap()
+                        .map { (name, copies) ->
+                            val newest = copies.maxBy(GoogleDriveClient.Entry::modifiedAt)
+                            FolderEntry(name, false, newest.size.toULong(), newest.modifiedAt, true)
+                        }
+                }
+                else -> throw SyncFolderException.Missing()
             }
-            2 -> {
-                val entries = scope(parts, refresh = true)
-                if (entries.isEmpty()) throw SyncFolderException.Missing()
-                entries.filterKeys { it != SCOPE_MARKER }
-                    .toSortedMap()
-                    .map { (name, copies) ->
-                        val newest = copies.maxBy(GoogleDriveClient.Entry::modifiedAt)
-                        FolderEntry(name, false, newest.size.toULong(), newest.modifiedAt, true)
-                    }
-            }
-            else -> throw SyncFolderException.Missing()
         }
     }
 
-    @Synchronized
-    override fun read(path: String, maxBytes: ULong): ByteArray = guarded(path) { parts ->
+    override fun read(path: String, maxBytes: ULong): ByteArray = guarded(path, perOperationBudget = true) { parts ->
         if (!isFile(parts)) throw SyncFolderException.Missing()
-        val copies = (scopes[parts.take(2)]?.get(parts[2]) ?: drive.list(fileKey(parts), prefix = false)).sortedBy(GoogleDriveClient.Entry::id)
+        val cached = synchronized(cacheLock) { scopes[parts.take(2)]?.get(parts[2]) }
+        val copies = (cached ?: drive.list(fileKey(parts), prefix = false)).sortedBy(GoogleDriveClient.Entry::id)
         if (copies.isEmpty()) throw SyncFolderException.Missing()
         val readable = copies.filter { it.size in 1L..GoogleDriveClient.MAX_MEDIA_BYTES.toLong() && it.size.toULong() <= maxBytes }
         if (readable.isEmpty()) throw SyncFolderException.TooLarge()
@@ -89,54 +92,57 @@ internal class DriveSyncFolder(
         fallback ?: throw SyncFolderException.Missing()
     }
 
-    @Synchronized
     override fun write(path: String, bytes: ByteArray): Unit = guarded(path) { parts ->
-        if (!isFile(parts)) throw SyncFolderException.Unexpected()
-        if (parts[0] !in markers().present) throw SyncFolderException.Missing()
-        if (bytes.size > GoogleDriveClient.MAX_MEDIA_BYTES) throw SyncFolderException.TooLarge()
-        try {
-            drive.create(fileKey(parts), bytes)
-        } finally {
-            scopes.remove(parts.take(2))
+        synchronized(cacheLock) {
+            if (!isFile(parts)) throw SyncFolderException.Unexpected()
+            if (parts[0] !in markers().present) throw SyncFolderException.Missing()
+            if (bytes.size > GoogleDriveClient.MAX_MEDIA_BYTES) throw SyncFolderException.TooLarge()
+            try {
+                drive.create(fileKey(parts), bytes)
+            } finally {
+                scopes.remove(parts.take(2))
+            }
         }
     }
 
-    @Synchronized
     override fun createDirectory(path: String): Unit = guarded(path) { parts ->
-        when (parts.size) {
-            1 -> {
-                val chain = parts[0]
-                val known = markers()
-                if (chain in known.deleted) throw SyncFolderException.Unavailable()
-                if (chain in known.present) throw SyncFolderException.Exists()
-                try {
-                    drive.create(rootMarker(chain, "chain"), byteArrayOf())
-                } finally {
-                    markers = null
+        synchronized(cacheLock) {
+            when (parts.size) {
+                1 -> {
+                    val chain = parts[0]
+                    val known = markers()
+                    if (chain in known.deleted) throw SyncFolderException.Unavailable()
+                    if (chain in known.present) throw SyncFolderException.Exists()
+                    try {
+                        drive.create(rootMarker(chain, "chain"), byteArrayOf())
+                    } finally {
+                        markers = null
+                    }
                 }
-            }
-            2 -> {
-                if (parts[0] !in markers().present) throw SyncFolderException.Missing()
-                if (!scope(parts)[SCOPE_MARKER].isNullOrEmpty()) throw SyncFolderException.Exists()
-                try {
-                    drive.create("${key(parts)}$SCOPE_SUFFIX", byteArrayOf())
-                } finally {
-                    scopes.remove(parts)
+                2 -> {
+                    if (parts[0] !in markers().present) throw SyncFolderException.Missing()
+                    if (!scope(parts)[SCOPE_MARKER].isNullOrEmpty()) throw SyncFolderException.Exists()
+                    try {
+                        drive.create("${key(parts)}$SCOPE_SUFFIX", byteArrayOf())
+                    } finally {
+                        scopes.remove(parts)
+                    }
                 }
+                else -> throw SyncFolderException.Exists()
             }
-            else -> throw SyncFolderException.Exists()
         }
     }
 
-    @Synchronized
     override fun remove(path: String): Unit = guarded(path) { parts ->
-        if (!isFile(parts)) throw SyncFolderException.Missing()
-        val copies = drive.list(fileKey(parts), prefix = false)
-        if (copies.isEmpty()) throw SyncFolderException.Missing()
-        try {
-            copies.forEach(drive::delete)
-        } finally {
-            scopes.remove(parts.take(2))
+        synchronized(cacheLock) {
+            if (!isFile(parts)) throw SyncFolderException.Missing()
+            val copies = drive.list(fileKey(parts), prefix = false)
+            if (copies.isEmpty()) throw SyncFolderException.Missing()
+            try {
+                copies.forEach(drive::delete)
+            } finally {
+                scopes.remove(parts.take(2))
+            }
         }
     }
 
@@ -183,12 +189,11 @@ internal class DriveSyncFolder(
 
     private fun fileKey(parts: List<String>): String = "${key(parts.take(2))}.${parts[2]}"
 
-    private fun <T> guarded(path: String, block: (List<String>) -> T): T {
+    private fun <T> guarded(path: String, perOperationBudget: Boolean = false, block: (List<String>) -> T): T {
         val parts = parts(path) ?: throw SyncFolderException.Missing()
         if (cancelled) throw SyncFolderException.TimedOut()
-        drive.resume()
         try {
-            return block(parts)
+            return if (perOperationBudget) drive.withOperationBudget { block(parts) } else block(parts)
         } catch (error: SyncFolderException) {
             throw error
         } catch (error: DriveAccessRequired) {

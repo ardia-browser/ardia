@@ -287,6 +287,21 @@ class GoogleDriveSyncStorageTest {
         assertEquals(1000L, storage.ageMillis(listOf(tag, tag, "$tag.nns")))
     }
 
+    @Test fun withOperationBudgetKeepsCancellationSet() = server { fake ->
+        val drive = fake.client()
+        drive.cancel()
+        assertEquals(true, drive.isCancelled)
+        assertThrows(SyncStorageUnavailable::class.java) {
+            drive.withOperationBudget {
+                assertEquals(true, drive.isCancelled)
+                drive.accountId()
+            }
+        }
+        assertEquals(true, drive.isCancelled)
+        drive.resume()
+        assertFalse(drive.isCancelled)
+    }
+
     private fun chainListing(keys: SyncKeys) =
         listOfFiles(entry("chain", "ardia-sync-v1.root.${keys.chainTag}.chain", 0))
 

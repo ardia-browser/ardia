@@ -20,6 +20,8 @@ pub enum FolderError {
     TimedOut,
     #[error("that sync file is larger than Ardia reads")]
     TooLarge,
+    #[error("that sync file is larger than Ardia reads")]
+    TooLargeRead(u64),
     #[error("that item is already in the sync folder")]
     Exists,
     #[error("the sync folder can't be used: {0}")]
@@ -297,12 +299,16 @@ impl SyncFolder for FsFolder {
 
     fn read(&self, path: &str, max_bytes: u64) -> Result<Vec<u8>, FolderError> {
         let file = std::fs::File::open(self.path(path)?).map_err(|e| io(&e))?;
+        if file.metadata().is_ok_and(|m| m.len() > max_bytes) {
+            return Err(FolderError::TooLarge);
+        }
         let mut bytes = Vec::new();
         file.take(max_bytes.saturating_add(1))
             .read_to_end(&mut bytes)
             .map_err(|e| io(&e))?;
-        if bytes.len() as u64 > max_bytes {
-            return Err(FolderError::TooLarge);
+        let read_len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        if read_len > max_bytes {
+            return Err(FolderError::TooLargeRead(read_len));
         }
         Ok(bytes)
     }

@@ -729,7 +729,7 @@ fn a_folder_that_returns_more_than_asked_is_refused() {
     let bridge = crate::sync::FolderBridge(Arc::new(OverlongFolder));
     assert_eq!(
         bridge.read("a/b/c.nns", 16),
-        Err(ardia_mobile_sync::FolderError::TooLarge)
+        Err(ardia_mobile_sync::FolderError::TooLargeRead(17))
     );
     assert_eq!(
         bridge.write("a/b/c.nns", b"x"),

@@ -34,6 +34,7 @@ class DocumentSyncFolder(
 ) : SyncTransport {
     private val treeUri: Uri = Uri.parse(place.treeUri)
     private val treeRootId: String = DocumentsContract.getTreeDocumentId(treeUri)
+    private val stateLock = Any()
     private val directories = HashMap<String, String>()
     private val listings = HashMap<String, Map<String, Item>>()
     private val running = ConcurrentHashMap<CancellationSignal, Future<*>>()
@@ -60,94 +61,99 @@ class DocumentSyncFolder(
 
     override fun hasAccess(): Boolean = hasPersistedAccess(resolver, place.treeUri)
 
-    @Synchronized
     override fun list(path: String): List<FolderEntry> = guarded(path) {
-        val id = directoryId(path) ?: throw FileNotFoundException(path)
-        listing(path, id).values
-            .asSequence()
-            .take(MOST_ENTRIES)
-            .map { FolderEntry(it.name, it.directory, it.size.toULong(), it.modifiedMs, !it.pending) }
-            .toList()
+        synchronized(stateLock) {
+            val id = directoryId(path) ?: throw FileNotFoundException(path)
+            listing(path, id).values
+                .asSequence()
+                .take(MOST_ENTRIES)
+                .map { FolderEntry(it.name, it.directory, it.size.toULong(), it.modifiedMs, !it.pending) }
+                .toList()
+        }
     }
 
-    @Synchronized
     override fun read(path: String, maxBytes: ULong): ByteArray = guarded(path) {
         if (path.isEmpty()) throw FileNotFoundException(path)
-        val item = item(path)?.takeIf { !it.directory } ?: throw FileNotFoundException(path)
+        val item = synchronized(stateLock) {
+            item(path)?.takeIf { !it.directory }
+        } ?: throw FileNotFoundException(path)
         if (item.pending) throw NotDownloaded()
         val limit = minOf(maxBytes, 2_147_483_646uL).toLong()
         if (item.size > limit) throw TooLarge()
         readLimited(item.id, limit)
     }
 
-    @Synchronized
     override fun write(path: String, bytes: ByteArray): Unit = guarded(path) {
-        if (path.isEmpty()) throw FileNotFoundException(path)
-        val parentPath = parentOf(path)
-        val wanted = nameOf(path)
-        val parent = directoryId(parentPath) ?: throw FileNotFoundException(parentPath)
-        val existing = children(parentPath, parent)[wanted]
-        if (existing?.directory == true) throw AlreadyThere()
-        val staging = create(parent, ".$wanted.${UUID.randomUUID().toString().replace("-", "").take(12)}$STAGING_SUFFIX", directory = false)
-        listings.remove(parentPath)
-        var placed: Item? = null
-        try {
-            if (staging.canRename) {
-                writeDocument(staging.id, bytes)
-                prove(staging.id, bytes)
-                if (existing != null) deleteDocument(existing.id)
-                placed = try {
-                    rename(staging.id, wanted)
-                } catch (failed: IOException) {
-                    if (failed is Late || failed is Stopped) throw failed
-                    null
-                }
-            }
-        } finally {
-            if (placed == null) runCatching { deleteDocument(staging.id) }
+        synchronized(stateLock) {
+            if (path.isEmpty()) throw FileNotFoundException(path)
+            val parentPath = parentOf(path)
+            val wanted = nameOf(path)
+            val parent = directoryId(parentPath) ?: throw FileNotFoundException(parentPath)
+            val existing = children(parentPath, parent)[wanted]
+            if (existing?.directory == true) throw AlreadyThere()
+            val staging = create(parent, ".$wanted.${UUID.randomUUID().toString().replace("-", "").take(12)}$STAGING_SUFFIX", directory = false)
             listings.remove(parentPath)
-        }
-        val landed = placed
-        if (landed == null) {
-            writeInPlace(parent, parentPath, wanted, bytes)
-            return@guarded
-        }
-        var proven = false
-        try {
-            if (landed.name != wanted) throw IOException("the folder renamed the file")
-            prove(landed.id, bytes)
-            proven = true
-        } finally {
-            if (!proven) {
-                runCatching { deleteDocument(landed.id) }
+            var placed: Item? = null
+            try {
+                if (staging.canRename) {
+                    writeDocument(staging.id, bytes)
+                    prove(staging.id, bytes)
+                    if (existing != null) deleteDocument(existing.id)
+                    placed = try {
+                        rename(staging.id, wanted)
+                    } catch (failed: IOException) {
+                        if (failed is Late || failed is Stopped) throw failed
+                        null
+                    }
+                }
+            } finally {
+                if (placed == null) runCatching { deleteDocument(staging.id) }
                 listings.remove(parentPath)
             }
+            val landed = placed
+            if (landed == null) {
+                writeInPlace(parent, parentPath, wanted, bytes)
+                return@synchronized
+            }
+            var proven = false
+            try {
+                if (landed.name != wanted) throw IOException("the folder renamed the file")
+                prove(landed.id, bytes)
+                proven = true
+            } finally {
+                if (!proven) {
+                    runCatching { deleteDocument(landed.id) }
+                    listings.remove(parentPath)
+                }
+            }
         }
     }
 
-    @Synchronized
     override fun createDirectory(path: String): Unit = guarded(path) {
-        if (path.isEmpty()) throw AlreadyThere()
-        val parentPath = parentOf(path)
-        val wanted = nameOf(path)
-        val parent = directoryId(parentPath) ?: throw FileNotFoundException(parentPath)
-        if (children(parentPath, parent)[wanted] != null) throw AlreadyThere()
-        val made = create(parent, wanted, directory = true)
-        listings.remove(parentPath)
-        if (made.name != wanted || !made.directory) {
-            runCatching { deleteDocument(made.id) }
+        synchronized(stateLock) {
+            if (path.isEmpty()) throw AlreadyThere()
+            val parentPath = parentOf(path)
+            val wanted = nameOf(path)
+            val parent = directoryId(parentPath) ?: throw FileNotFoundException(parentPath)
             if (children(parentPath, parent)[wanted] != null) throw AlreadyThere()
-            throw IOException("the folder named the new folder differently")
+            val made = create(parent, wanted, directory = true)
+            listings.remove(parentPath)
+            if (made.name != wanted || !made.directory) {
+                runCatching { deleteDocument(made.id) }
+                if (children(parentPath, parent)[wanted] != null) throw AlreadyThere()
+                throw IOException("the folder named the new folder differently")
+            }
+            directories[path] = made.id
         }
-        directories[path] = made.id
     }
 
-    @Synchronized
     override fun remove(path: String): Unit = guarded(path) {
-        if (path.isEmpty()) throw Refused()
-        val item = item(path) ?: throw FileNotFoundException(path)
-        deleteDocument(item.id)
-        forget(path)
+        synchronized(stateLock) {
+            if (path.isEmpty()) throw Refused()
+            val item = item(path) ?: throw FileNotFoundException(path)
+            deleteDocument(item.id)
+            forget(path)
+        }
     }
 
     override fun startDownload(path: String) {}
@@ -279,18 +285,28 @@ class DocumentSyncFolder(
 
     private fun readLimited(id: String, limit: Long): ByteArray = timed { signal ->
         val descriptor = resolver.openFileDescriptor(document(id), "r", signal) ?: throw FileNotFoundException(id)
-        ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { readUpTo(it, limit) }
+        signal.setOnCancelListener { runCatching { descriptor.close() } }
+        try {
+            ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { readUpTo(it, limit) }
+        } finally {
+            signal.setOnCancelListener(null)
+        }
     }
 
     private fun writeDocument(id: String, bytes: ByteArray) {
         timed<Unit> { signal ->
             val descriptor = resolver.openFileDescriptor(document(id), "wt", signal) ?: throw FileNotFoundException(id)
-            descriptor.use {
-                FileOutputStream(it.fileDescriptor).let { out ->
-                    out.write(bytes)
-                    out.flush()
-                    runCatching { it.fileDescriptor.sync() }
+            signal.setOnCancelListener { runCatching { descriptor.close() } }
+            try {
+                descriptor.use {
+                    FileOutputStream(it.fileDescriptor).let { out ->
+                        out.write(bytes)
+                        out.flush()
+                        runCatching { it.fileDescriptor.sync() }
+                    }
                 }
+            } finally {
+                signal.setOnCancelListener(null)
             }
         }
     }
@@ -323,8 +339,10 @@ class DocumentSyncFolder(
     }
 
     private fun forgetAll() {
-        directories.clear()
-        listings.clear()
+        synchronized(stateLock) {
+            directories.clear()
+            listings.clear()
+        }
     }
 
     private fun <T> guarded(path: String, block: () -> T): T {

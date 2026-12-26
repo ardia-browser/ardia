@@ -245,6 +245,8 @@ mod tests {
         let folder = std::fs::metadata(temporary_folder()).expect("the folder is there");
         if KEEPS_EXECUTE_BITS {
             assert_eq!(mode_of(&folder) & 0o777, 0o700, "only its owner opens it");
+            let kit = std::fs::metadata(&path).expect("the kit is there");
+            assert_eq!(mode_of(&kit) & 0o777, 0o600, "only its owner reads it");
         }
         assert_eq!(path.parent(), Some(temporary_folder().as_path()));
         assert_eq!(

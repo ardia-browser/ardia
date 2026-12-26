@@ -28,18 +28,13 @@ os-split-outside-adapter crates/ardia-app/src/plugins/v3/bridge.rs 7 native: wak
 os-split-outside-adapter crates/ardia-app/src/plugins/v3/crx.rs 3 native: a path's raw bytes per OS, as Chromium hashes them
 os-split-outside-adapter crates/ardia-app/src/plugins/v3/host/fs.rs 2 native: prints through lp or the Windows shell
 os-split-outside-adapter crates/ardia-app/src/plugins/v3/host/net/websocket/mod.rs 1 native: Windows can't wait on the socket and the queue together
-os-split-outside-adapter crates/ardia-app/src/plugins/v3/manager_intact.rs 1 native: file stamps differ per file system
 os-split-outside-adapter crates/ardia-app/src/plugins/v3/pillars.rs 1 native: the WebKit engine is macOS only
-os-split-outside-adapter crates/ardia-app/src/policy.rs 1 native: the Escape key's code per OS
 os-split-outside-adapter crates/ardia-app/src/popup_host/fake.rs 1 history: the test host repeats the OS question of the real one
 os-split-outside-adapter crates/ardia-app/src/popup_host/mod.rs 2 native: tells the popup policy which OS it runs on
-os-split-outside-adapter crates/ardia-app/src/private_folder.rs 4 native: Unix folder modes, owner and open flags
 os-split-outside-adapter crates/ardia-app/src/race_lab/mod.rs 1 history: a test helper kept from Windows
 os-split-outside-adapter crates/ardia-app/src/relaunch/no_update.rs 2 native: the Windows installer restarts Ardia itself
 os-split-outside-adapter crates/ardia-app/src/screen_capture/patience.rs 4 native: only on Windows does a capture wait for another program's window to draw
-os-split-outside-adapter crates/ardia-app/src/sync_engine/recovery_kit/files.rs 3 native: kill(2) and OpenProcess
 os-split-outside-adapter crates/ardia-app/src/telemetry_events/crashes.rs 5 native: crash report formats differ per OS
-os-split-outside-adapter crates/ardia-app/src/updater/staged_copies.rs 2 native: access(2)
 os-split-outside-adapter crates/ardia-app/src/windows_updates.rs 13 native: Windows file handles, paths and process flags; the Unix half serves its tests
 os-split-outside-adapter crates/ardia-app/src/windows_updates/at_quit.rs 6 native: starts the Windows installer while Ardia or Windows ends; the other half serves its tests
 os-split-outside-adapter crates/ardia-engine-ipc/src/engine.rs 1 native: a shared texture is passed differently per OS
@@ -51,7 +46,6 @@ os-split-outside-adapter crates/ardia-import-readers/src/chromium_secrets.rs 4 n
 os-split-outside-adapter crates/ardia-import-readers/src/sqlite.rs 4 native: a Unix folder mode and a Windows security descriptor
 os-split-outside-adapter crates/ardia-mobile-store/src/legacy/files.rs 2 native: a file's inode exists only on Unix
 os-split-outside-adapter crates/ardia-mobile-store/src/outbox.rs 4 native: open flags and reparse points
-os-split-outside-adapter crates/ardia-shell/src/materialize.rs 1 native: file addresses carry a drive letter on Windows
 os-split-outside-adapter crates/ardia-state/src/commands/availability.rs 2 history: the table of commands each OS can't run; new per-OS commands go here
 os-split-outside-adapter crates/ardia-state/src/shortcuts.rs 6 history: the shared table of keys and key names per OS; new per-OS keys go here
 os-split-outside-adapter crates/ardia-state/src/shortcuts/text_fields.rs 1 native: Option types characters on macOS
@@ -111,7 +105,6 @@ unix-only-test-module crates/ardia-app/src/plugins/legacy_install.rs 1 existing 
 unix-only-test-module crates/ardia-app/src/plugins/mod.rs 1 existing Unix-only test module predates the rule; split its Unix-only tests out under #12476
 unix-only-test-module crates/ardia-app/src/plugins/official.rs 1 existing Unix-only test module predates the rule; split its Unix-only tests out under #12476
 unix-only-test-module crates/ardia-app/src/plugins/v3/mod.rs 4 existing Unix-only test module predates the rule; split its Unix-only tests out under #12476
-unix-only-test-module crates/ardia-app/src/private_folder.rs 1 existing Unix-only test module predates the rule; split its Unix-only tests out under #12476
 unix-only-test-module crates/ardia-app/src/relaunch/mod.rs 1 existing Unix-only test module predates the rule; split its Unix-only tests out under #12476
 unix-only-test-module crates/ardia-app/src/shared_folders.rs 2 existing Unix-only test module predates the rule; split its Unix-only tests out under #12476
 unix-only-test-module crates/ardia-app/src/shared_folders/bindings.rs 1 existing Unix-only test module predates the rule; split its Unix-only tests out under #12476

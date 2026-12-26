@@ -88,7 +88,7 @@ pub enum ShellEffect {
         hold: u64,
         pressed: Vec<String>,
         is_repeat: bool,
-        held_since_a_window_closed: bool,
+        key_hold: gpui::KeyHold,
     },
     AskControlPeer {
         question: crate::control_doorbell::Question,

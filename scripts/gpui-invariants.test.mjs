@@ -699,10 +699,12 @@ test("a held key can't act on the window behind the one it closed (#17115)", () 
   const dispatch = block(gpui, /(fn dispatch_scoped_event\([\s\S]*?let frame_demand_before)/, "dispatch_scoped_event");
   assert.match(dispatch, /held_keys::drop_outlived\(self, &event, cx\)/);
   const x11 = read("third_party/gpui/gpui_linux/src/linux/x11/client.rs");
-  assert.match(block(x11, /(\n {12}Event::KeyPress\(event\) => \{[\s\S]*?PlatformInput::KeyDown)/, "KeyPress"), /fast_key_repeats\.is_repeat\(&event\)[\s\S]*dispatch_native_key\(is_repeat, names, /, "X11 sends a repeat as a new press");
+  assert.match(block(x11, /(\n {12}Event::KeyPress\(event\) => \{[\s\S]*?PlatformInput::KeyDown)/, "KeyPress"), /fast_key_repeats\.repeat\(&event\)[\s\S]*dispatch_native_key\(repeat, names, /, "X11 sends a repeat as a new press");
   assert.match(block(x11, /(pub fn drop_window\([\s\S]*?\n {4}\}\n)/, "drop_window"), /\.window_closed\(/);
   const effects = read("crates/ardia-app/src/shell/effects.rs");
   assert.match(block(effects, /(ShellEffect::RunPageShortcut \{[\s\S]*?dispatch_page_shortcut)/, "RunPageShortcut"), /page_key_outlived_its_window\(/);
+  assert.match(x11, /KeyRepeats::watching\(\)/, "an X11 release can be half of a repeat");
+  assert.match(block(production(read("crates/ardia-app/src/page_keys.rs")), /(WM_KEYUP \| WM_SYSKEYUP => \{[\s\S]*?\n {8}\}\n)/, "WM_KEYUP"), /note_key_is_up\(/, "a key let go over a page is held no longer (#17224)");
 });
 
 test("a held key can't answer the question its first press opened (#17158)", () => {

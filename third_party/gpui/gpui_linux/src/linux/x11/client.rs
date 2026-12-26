@@ -610,7 +610,7 @@ impl X11Connection {
                 common,
                 clicks: ClickCount::new(Instant::now()),
                 fast_unseen_presses: Default::default(),
-                fast_key_repeats: Default::default(),
+                fast_key_repeats: crate::fast::x11_key_repeats::KeyRepeats::watching(),
                 pinch_scale: 1.0,
                 gpu_context: Rc::new(RefCell::new(None)),
                 compositor_gpu,
@@ -1600,10 +1600,10 @@ impl X11Client {
                     }
                     keystroke
                 };
-                let is_repeat = state.fast_key_repeats.is_repeat(&event);
+                let repeat = state.fast_key_repeats.repeat(&event);
                 let names = key_names(&state.xkb, event.detail);
                 drop(state);
-                gpui::dispatch_native_key(is_repeat, names, || {
+                gpui::dispatch_native_key(repeat, names, || {
                     window.handle_input(PlatformInput::KeyDown(gpui::KeyDownEvent {
                         keystroke,
                         is_held: false,

@@ -197,6 +197,9 @@ pub fn check(
         .filter(|xml| crate::update_cadence::feed_complete(xml))
         .ok_or(Failure::Refused(UpdateError::Manifest))?;
     let listed = listed_versions(xml, channel);
+    if listed.is_empty() {
+        return Ok(Checked::OtherFeed);
+    }
     let newer_than_latest = listed
         .first()
         .is_some_and(|(latest, _)| *latest < installed);

@@ -631,6 +631,11 @@ impl PaneSlot<CardSpec> {
         spec: &CardSpec,
         cx: &mut App,
     ) -> AnyElement {
+        let window = &source.window.id;
+        crate::content::toolbar_extensions::draw_buttons_anew(window);
+        if source.state.shown_peek(window.as_str()).is_some() {
+            note_hole_in(Some(self.id()));
+        }
         self.place_inner(source, spec, Keep::Background, cx)
     }
 }

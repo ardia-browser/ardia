@@ -437,6 +437,7 @@ fn extension_actions(
 ) -> gpui::Stateful<gpui::Div> {
     let c = bar.c;
     let row = bar.row;
+    let front = c.is_active(&tab.id);
     target
         .children({
             let shown = items.actions.min(actions.len());
@@ -446,7 +447,7 @@ fn extension_actions(
                 .take(items.actions)
                 .enumerate()
                 .map(move |(index, action)| {
-                    action_button(bar, &tab.id, action, (index, shown), reorderable)
+                    action_button(bar, &tab.id, action, (index, shown), reorderable, front)
                 })
         })
         .on_drop({
@@ -470,11 +471,11 @@ fn extension_actions(
             }
         })
         .when(items.overflow, |this| {
-            this.child(extensions_menu_button(bar, &tab.id))
+            this.child(extensions_menu_button(bar, &tab.id, front))
         })
 }
 
-fn extensions_menu_button(bar: &Bar, tab: &ardia_state::TabId) -> AnyElement {
+fn extensions_menu_button(bar: &Bar, tab: &ardia_state::TabId, front: bool) -> AnyElement {
     let c = bar.c;
     let row = bar.row;
     let ink = bar.ink;
@@ -484,8 +485,10 @@ fn extensions_menu_button(bar: &Bar, tab: &ardia_state::TabId) -> AnyElement {
     let emit = c.emit.clone();
     let pressed = bar.pressed;
     let window_id = c.window.id.clone();
+    let probe = front.then(|| crate::content::toolbar_extensions::button_probe(&c.window.id));
     let tab = tab.clone();
     div()
+        .relative()
         .flex_none()
         .on_children_prepainted(move |children, window, _| {
             if let Some(bounds) = children.first() {
@@ -519,6 +522,7 @@ fn extensions_menu_button(bar: &Bar, tab: &ardia_state::TabId) -> AnyElement {
                     )
                 }),
         )
+        .children(probe)
         .into_any_element()
 }
 

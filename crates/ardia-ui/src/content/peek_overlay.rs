@@ -182,6 +182,7 @@ pub type PeekPinch = Rc<dyn Fn(&PinchEvent, &mut Window, &mut App)>;
 pub struct PeekShown {
     pub geometry: StageGeometry,
     pub frame: PeekFrame,
+    pub settled: bool,
     pub on_pinch: Option<PeekPinch>,
     pub shot: Option<(ShotSink, u64)>,
 }
@@ -243,6 +244,7 @@ pub fn resting_stage(c: &Chrome, page: Rect) -> PeekShown {
     PeekShown {
         frame: PeekFrame::at_rest(&geometry),
         geometry,
+        settled: true,
         on_pinch: None,
         shot: None,
     }
@@ -328,6 +330,15 @@ pub fn peek_overlay(
             },
             f.chrome_alpha,
         ));
+    let closes = scrim_shown && f.mesh.is_none();
+    let toolbar_height = g.tab.y.clamp(0.0, area.h);
+    let cover = crate::content::peek_cover::cover(
+        c.window.id.clone(),
+        area,
+        toolbar_height,
+        shown.settled,
+        closes.then(|| emit.on::<gpui::MouseDownEvent>(dismiss.clone())),
+    );
     let overlay = div()
         .id("peek-overlay")
         .debug_selector(|| "peek-overlay".into())
@@ -335,9 +346,8 @@ pub fn peek_overlay(
         .left(px(area.x))
         .top(px(area.y))
         .w(px(area.w))
-        .h(px(area.h))
-        .occlude();
-    pinchable(overlay, shown.on_pinch.as_ref())
+        .h(px(area.h));
+    let overlay = pinchable(overlay, shown.on_pinch.as_ref())
         .child(
             div()
                 .id("peek-scrim")
@@ -356,18 +366,24 @@ pub fn peek_overlay(
                     }
                     PeekScrim::LeavesPage => this,
                 })
-                .when(scrim_shown && f.mesh.is_none(), |this| {
+                .when(closes, |this| {
                     this.child(
                         PushButton::on_press("dismiss-peek", "Close Peek", move |window, cx| {
                             emit.send(dismiss.clone(), window, cx);
                         })
                         .absolute()
-                        .inset_0(),
+                        .inset_0()
+                        .top(px(toolbar_height)),
                     )
                 }),
         )
         .children(shot)
-        .map(|shell| crate::chrome_surfaces::peek(c, &tab.id, shell, side, chrome, page_layer))
+        .map(|shell| crate::chrome_surfaces::peek(c, &tab.id, shell, side, chrome, page_layer));
+    div()
+        .absolute()
+        .inset_0()
+        .child(cover)
+        .child(overlay)
         .into_any_element()
 }
 

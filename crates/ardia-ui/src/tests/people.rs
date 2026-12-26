@@ -3,6 +3,7 @@ use ardia_state::live::{LiveCommand, LiveFolderKind, LiveState};
 use gpui::TestAppContext;
 
 use super::support::{Browser, InWindow, send_and_park as send};
+use crate::host::UiHost;
 use crate::mock::HostCall;
 use crate::msg::Msg;
 use crate::profiles::layer::{PeopleMsg, ProfilePlace};
@@ -227,6 +228,51 @@ fn icon_picker_searches_and_sets_the_profile_icon(cx: &mut TestAppContext) {
         Some("🚀".to_owned())
     );
     assert!(!people(&browser, cx, |layer| layer.is_open()));
+}
+
+#[gpui::test]
+fn a_custom_profile_image_can_be_removed_to_restore_the_previous_icon(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let id = ProfileId::default_profile();
+    browser.host.dispatch(ardia_state::Action::UpdateProfile {
+        profile: id.clone(),
+        patch: ardia_state::ProfilePatch {
+            icon: Some(Some("💼".into())),
+            ..Default::default()
+        },
+    });
+    let png = {
+        use image::ImageEncoder;
+        let pixels = image::RgbaImage::from_pixel(16, 16, image::Rgba([20, 40, 60, 255]));
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::codecs::png::PngEncoder::new(&mut out)
+            .write_image(pixels.as_raw(), 16, 16, image::ExtendedColorType::Rgba8)
+            .unwrap();
+        out.into_inner()
+    };
+    let payload = crate::profiles::icon_image::process_bytes(&png).unwrap();
+    browser.host.dispatch(ardia_state::Action::UpdateProfile {
+        profile: id.clone(),
+        patch: ardia_state::ProfilePatch {
+            icon_image: Some(Some(payload)),
+            ..Default::default()
+        },
+    });
+    let pictured = browser.state();
+    let profile = pictured.profile(id.as_str()).unwrap();
+    assert_eq!(profile.icon.as_deref(), Some("💼"));
+    assert!(profile.icon_image.is_some());
+    browser.host.dispatch(ardia_state::Action::UpdateProfile {
+        profile: id.clone(),
+        patch: ardia_state::ProfilePatch {
+            icon_image: Some(None),
+            ..Default::default()
+        },
+    });
+    let restored = browser.state();
+    let profile = restored.profile(id.as_str()).unwrap();
+    assert_eq!(profile.icon.as_deref(), Some("💼"));
+    assert_eq!(profile.icon_image, None);
 }
 
 #[gpui::test]

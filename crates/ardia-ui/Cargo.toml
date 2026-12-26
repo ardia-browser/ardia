@@ -37,7 +37,7 @@ futures.workspace = true
 base64.workspace = true
 usvg = { version = "0.50", default-features = false }
 resvg = { version = "0.50", default-features = false }
-image = { version = "0.25", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 unicode-segmentation = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 unicode-normalization = "0.1"

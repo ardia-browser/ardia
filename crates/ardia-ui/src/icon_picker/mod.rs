@@ -1,3 +1,4 @@
+mod action_row;
 pub mod emoji;
 pub mod symbols;
 
@@ -291,6 +292,7 @@ pub struct PickerSetup {
 #[derive(Clone, Debug, PartialEq)]
 pub enum IconPickerEvent {
     Choose(Option<String>),
+    PickImage,
     Close,
 }
 
@@ -583,49 +585,6 @@ impl IconPickerView {
                         view.scroll.set_offset(point(px(0.), px(-offset)));
                         cx.notify();
                     }))
-                }))
-                .into_any_element(),
-        )
-    }
-
-    fn action_row(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        if self.actions.is_empty() {
-            return None;
-        }
-        let p = self.p;
-        Some(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(space::S))
-                .children(self.actions.iter().map(|action| {
-                    let choice = action.choice.clone();
-                    let primary = action.primary;
-                    let ink = if primary { p.on_go } else { p.text };
-                    crate::primitives::controls::action_chip(
-                        SharedString::from(format!("icon-action:{}", action.title)),
-                        action.title.clone(),
-                        tokens::ACTION_HEIGHT,
-                        ardia_theme::tokens::capsule(tokens::ACTION_HEIGHT),
-                        primary,
-                        &p,
-                        cx.listener(move |_, _, _, cx| {
-                            cx.emit(IconPickerEvent::Choose(choice.clone()))
-                        }),
-                    )
-                    .flex_1()
-                    .min_w_0()
-                    .when_some(action.icon, |this, name| {
-                        this.child(symbol(
-                            self.host.as_ref(),
-                            name,
-                            10.5,
-                            14.,
-                            SymbolWeight::Semibold,
-                            ink,
-                        ))
-                    })
-                    .child(action.title.clone())
                 }))
                 .into_any_element(),
         )

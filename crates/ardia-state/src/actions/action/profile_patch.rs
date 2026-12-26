@@ -5,6 +5,7 @@ pub struct ProfilePatch {
     pub name: Option<String>,
     pub color: Option<ProfileColor>,
     pub icon: Option<Option<String>>,
+    pub icon_image: Option<Option<String>>,
     pub theme: Option<Option<Arc<ProfileTheme>>>,
     pub pinned_collapsed: Option<bool>,
     pub share_top_apps: Option<bool>,

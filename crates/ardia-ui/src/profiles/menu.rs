@@ -47,14 +47,17 @@ pub fn profile_item_menu(
                 .icon(Icon::Pencil)
                 .msg(Msg::People(PeopleMsg::Rename(profile.clone())))
                 .entry(),
-            MenuItem::new("profile-icon", icon_title(found.icon.is_some()))
-                .icon(Icon::Photo)
-                .msg(Msg::People(PeopleMsg::AnchorAt(anchor)))
-                .msg(Msg::People(PeopleMsg::OpenIconPicker {
-                    profile: profile.clone(),
-                    place: ProfilePlace::Sidebar,
-                }))
-                .entry(),
+            MenuItem::new(
+                "profile-icon",
+                icon_title(found.icon.is_some() || found.icon_image.is_some()),
+            )
+            .icon(Icon::Photo)
+            .msg(Msg::People(PeopleMsg::AnchorAt(anchor)))
+            .msg(Msg::People(PeopleMsg::OpenIconPicker {
+                profile: profile.clone(),
+                place: ProfilePlace::Sidebar,
+            }))
+            .entry(),
             MenuEntry::submenu("profile-color", "Color", Some(Icon::Palette), colors),
         ],
         vec![

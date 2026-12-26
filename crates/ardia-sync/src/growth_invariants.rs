@@ -1723,11 +1723,12 @@ fn all_registered_sync_engine_adapters_are_enumerated_and_stay_o1() {
         )
     };
 
-    let expected_app: BTreeSet<String> =
-        ["set:", "share:", "prof:", "pth:", "pta:", "ptab:", "dev:"]
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
+    let expected_app: BTreeSet<String> = [
+        "set:", "share:", "prof:", "pth:", "pim:", "pta:", "ptab:", "dev:",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
     let expected_profile: BTreeSet<String> = [
         "tilefold:",
         "pinrow:",
@@ -1854,6 +1855,7 @@ fn all_registered_sync_engine_adapters_are_enumerated_and_stay_o1() {
             json!({ "n": "Renamed", "c": "blue", "i": null }),
         ),
         (format!("pth:{remote_sync_id}"), json!({ "preset": true })),
+        (format!("pim:{remote_sync_id}"), json!({ "p": "abcd" })),
         (format!("pta:{remote_sync_id}"), json!({ "on": true })),
         (format!("ptab:{remote_sync_id}"), json!({ "on": true })),
         (

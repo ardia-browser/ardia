@@ -992,11 +992,41 @@ fn control_n_and_p_walk_the_command_bar_suggestions(cx: &mut TestAppContext) {
     assert!(rows >= 2, "{rows} rows");
     let sel = |cx: &mut TestAppContext| b.read(cx, |v, cx| v.panel().input.read(cx).selection());
     let caret = sel(cx);
-    for (key, expected) in [("ctrl-n", first + 1), ("ctrl-p", first), ("ctrl-v", first)] {
+    for (key, expected) in [
+        ("ctrl-n", first + 1),
+        ("ctrl-p", first),
+        ("ctrl-j", first + 1),
+        ("ctrl-k", first),
+        ("ctrl-v", first),
+    ] {
         b.keys(cx, key);
         assert_eq!(b.panel_sel(cx), expected, "{key}");
     }
     assert!(b.panel_text(cx).starts_with("github") && sel(cx).start <= caret.end);
+}
+
+#[gpui::test]
+fn control_j_and_k_walk_the_command_bar_suggestions_on_linux_and_windows(cx: &mut TestAppContext) {
+    use ardia_state::platform::Platform;
+    let zed = [("https://github.com/zed-industries/zed", "Zed on GitHub")];
+    for platform in [Platform::Linux, Platform::Windows] {
+        cx.update(|cx| crate::platform::set(platform, cx));
+        let b = H::open_gh(cx, &zed, "github");
+        let (rows, first) = b.view(cx, |v| {
+            (v.panel().result.items.len(), v.panel().selected_index())
+        });
+        assert!(rows >= 2, "{platform:?}: {rows} rows");
+        b.host.take_calls();
+        b.keys(cx, "ctrl-j");
+        assert_eq!(b.panel_sel(cx), first + 1, "{platform:?} ctrl-j");
+        assert!(
+            b.host.take_calls().is_empty(),
+            "{platform:?} ctrl-j in command bar must not trigger downloads"
+        );
+        b.keys(cx, "ctrl-k");
+        assert_eq!(b.panel_sel(cx), first, "{platform:?} ctrl-k");
+        assert!(b.panel_text(cx).starts_with("github"), "{platform:?}");
+    }
 }
 
 #[gpui::test]

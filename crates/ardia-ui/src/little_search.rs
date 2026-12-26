@@ -24,7 +24,9 @@ use crate::omnibox::{
 
 use crate::primitives::icons::Icon;
 use crate::primitives::suggestion;
-use crate::primitives::text_input::{AcceptCompletion, Backspace, InputEvent, TextInput};
+use crate::primitives::text_input::{
+    AcceptCompletion, Backspace, InputEvent, KillToEnd, NextLine, PreviousLine, TextInput,
+};
 use crate::scale::px;
 
 pub const WINDOW_ID: &str = "little-ardia-search";
@@ -540,10 +542,22 @@ impl Render for LittleSearchView {
         div()
             .id("little-search")
             .debug_selector(|| "little-search".into())
-            .key_context("LittleArdiaSearch")
+            .key_context("LittleArdiaSearch CommandBar")
             .capture_action(cx.listener(|this, _: &AcceptCompletion, window, cx| {
                 cx.stop_propagation();
                 this.handle_key(PanelKey::Tab, window, cx);
+            }))
+            .capture_action(cx.listener(|this, _: &NextLine, window, cx| {
+                cx.stop_propagation();
+                this.handle_key(PanelKey::Next, window, cx);
+            }))
+            .capture_action(cx.listener(|this, _: &PreviousLine, window, cx| {
+                cx.stop_propagation();
+                this.handle_key(PanelKey::Previous, window, cx);
+            }))
+            .capture_action(cx.listener(|this, _: &KillToEnd, window, cx| {
+                cx.stop_propagation();
+                this.handle_key(PanelKey::Previous, window, cx);
             }))
             .capture_action(cx.listener(|this, _: &Backspace, window, cx| {
                 if this.panel.scope.is_some() && this.panel.typed().is_empty() {

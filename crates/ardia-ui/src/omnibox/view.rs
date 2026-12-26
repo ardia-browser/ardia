@@ -39,7 +39,7 @@ use crate::primitives::controls::{IconButton, PillButton, level_shadow};
 use crate::primitives::favicon::{favicon_of, render_favicon};
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::text_input::{
-    AcceptCompletion, Backspace, Copy, InputStyle, NextLine, PreviousLine,
+    AcceptCompletion, Backspace, Copy, InputStyle, KillToEnd, NextLine, PreviousLine,
 };
 use crate::primitives::theme_bridge::hsla;
 use crate::primitives::tokens::ease;
@@ -764,6 +764,7 @@ pub fn command_panel(c: &Chrome, panel: &CommandPanel) -> AnyElement {
     let leave_emit = c.emit.clone();
     let next_emit = c.emit.clone();
     let previous_emit = c.emit.clone();
+    let kill_emit = c.emit.clone();
     let copy_emit = c.emit.clone();
     let leaves_scope = panel.scope.is_some() && panel.typed().is_empty();
     let look = super::motion::look();
@@ -805,7 +806,8 @@ pub fn command_panel(c: &Chrome, panel: &CommandPanel) -> AnyElement {
             crate::window::page_overlays::takes_tab_drops(this, c, to)
         })
         .when(live, |this| {
-            this.occlude()
+            this.key_context("CommandBar")
+                .occlude()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                 .capture_action(move |_: &AcceptCompletion, window, cx| {
@@ -819,6 +821,10 @@ pub fn command_panel(c: &Chrome, panel: &CommandPanel) -> AnyElement {
                 .capture_action(move |_: &PreviousLine, window, cx| {
                     cx.stop_propagation();
                     previous_emit.send(Msg::Panel(PanelMsg::Key(PanelKey::Previous)), window, cx);
+                })
+                .capture_action(move |_: &KillToEnd, window, cx| {
+                    cx.stop_propagation();
+                    kill_emit.send(Msg::Panel(PanelMsg::Key(PanelKey::Previous)), window, cx);
                 })
                 .capture_action(move |_: &Copy, window, cx| {
                     copy_emit.send(Msg::Panel(PanelMsg::Copying), window, cx);
@@ -868,8 +874,8 @@ pub fn panel_key(event: &KeyDownEvent, platform: crate::platform::Platform) -> O
         "pageup" if !m.modified() => Some(PanelKey::PageUp),
         "pagedown" if !m.modified() => Some(PanelKey::PageDown),
         "tab" if m.shift && !m.control && !m.platform && !m.alt => Some(PanelKey::Previous),
-        "n" if m.control && !m.platform && !m.alt && !m.shift => Some(PanelKey::Next),
-        "p" if m.control && !m.platform && !m.alt && !m.shift => Some(PanelKey::Previous),
+        "n" | "j" if m.control && !m.platform && !m.alt && !m.shift => Some(PanelKey::Next),
+        "p" | "k" if m.control && !m.platform && !m.alt && !m.shift => Some(PanelKey::Previous),
         "delete" if m.shift && !m.platform && !m.control && !m.alt => {
             Some(PanelKey::RemoveSelected)
         }

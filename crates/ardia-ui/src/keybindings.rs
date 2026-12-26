@@ -675,6 +675,8 @@ pub fn fixed_bindings_for(platform: Platform) -> Vec<KeyBinding> {
         KeyBinding::new("escape", Dismiss, Some(LITTLE_CONTEXT)),
         KeyBinding::new("escape", Dismiss, Some(APP_CONTEXT)),
         KeyBinding::new(find, RunCommand::new("findInPage"), Some(SETTINGS_CONTEXT)),
+        KeyBinding::new("ctrl-j", text_input::NextLine, Some("CommandBar")),
+        KeyBinding::new("ctrl-k", text_input::PreviousLine, Some("CommandBar")),
     ]);
     for k in SWITCHER_KEYS {
         let act = RunReservedCommand { id: key_id.clone() };

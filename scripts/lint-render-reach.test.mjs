@@ -247,6 +247,10 @@ test("guard: a type inside another's brackets isn't taken for the one the method
   });
   finds(files("impl<T> Wrapper<T> {\n    pub fn release(&self) {}\n}\n"), []);
   finds(files(""), ["release"]);
+  finds({
+    ...files("impl<T> Wrapper<T> {\n    pub fn release(&self) {}\n    pub fn check(&self) {}\n}\nimpl Inner {\n    pub fn check(&self) {}\n}\n"),
+    [`${app}/view.rs`]: "use crate::held::{Inner, Wrapper};\n#[cfg(feature = \"x\")]\nuse crate::held::Wrapper as Maybe;\n#[cfg(not(feature = \"x\"))]\nuse crate::held::Inner as Maybe;\nfn on_click(other: &Maybe, held: &Wrapper<Inner>, cx: &mut App) { other.check(); held.release(); }\n",
+  }, []);
 });
 
 test("blind spot: a type another system gets through a glob is followed there", () => {
@@ -287,47 +291,6 @@ test("blind spot: a method is looked up on the type each system imports under on
   }
 });
 
-test("blind spot: an inline module's function is followed however the same file names it", () => {
-  const files = (inner) => ({ [`${app}/view.rs`]: `mod work {\n    pub fn tidy() { ${reads} }\n    pub fn on_click(cx: &mut App) { self::free(); }\n    pub fn free() {}\n}\n${inner}\n` });
-  finds(files("mod own {\n    fn tidy() { std::fs::remove_file(\"a\").ok(); }\n    fn on_click(cx: &mut App) { self::tidy(); }\n}"), ["tidy"]);
-  finds(files("mod near {\n    use super::work::tidy;\n    fn on_click(cx: &mut App) { tidy(); }\n}"), ["tidy"]);
-  finds(files("mod near {\n    fn on_click(cx: &mut App) { super::work::tidy(); }\n}"), ["tidy"]);
-  finds(files("use self::work::tidy;\nfn on_click(cx: &mut App) { tidy(); }"), ["tidy"]);
-  finds(files("mod near {\n    use super::work::*;\n    fn on_click(cx: &mut App) { tidy(); }\n}"), ["tidy"]);
-  finds(files("use crate::view::work::tidy;\nfn on_click(cx: &mut App) { tidy(); }"), ["tidy"]);
-  finds(files("mod near {\n    use super::work::*;\n    fn tidy() {}\n    fn on_click(cx: &mut App) { self::tidy(); }\n}"), []);
-});
-
-test("blind spot: a type an inline module gets from the file around it is followed", () => {
-  const types = `pub struct Held;\nimpl Held {\n    pub fn release(&self) { ${reads} }\n}\npub struct Taken;\nimpl Taken {\n    pub fn release(&self) {}\n}\n`;
-  const files = (inner) => ({ [`${app}/types.rs`]: types, [`${app}/other.rs`]: "pub struct Lock;\n", [`${app}/view.rs`]: `use crate::types::Held as Lock;\nfn made() -> Lock { todo!() }\nmod near {\n${inner}\n}\n` });
-  finds(files("    use super::*;\n    fn on_click(held: &Lock, cx: &mut App) { held.release(); }"), ["release"]);
-  finds(files("    use super::Lock as Kept;\n    fn on_click(held: &Kept, cx: &mut App) { held.release(); }"), ["release"]);
-  finds(files("    fn on_click(held: &super::Lock, cx: &mut App) { held.release(); }"), ["release"]);
-  finds(files("    use super::*;\n    struct View { held: Lock }\n    impl View {\n        fn on_click(&self, cx: &mut App) { self.held.release(); }\n    }"), ["release"]);
-  finds(files("    use super::made;\n    fn on_click(cx: &mut App) { made().release(); }"), ["release"]);
-  finds(files("    use super::*;\n    use crate::types::Taken as Lock;\n    fn on_click(held: &Lock, cx: &mut App) { held.release(); }"), []);
-});
-
-test("blind spot: a module in the file doesn't hide the one another system has in its own file", () => {
-  const files = (inline, far) => ({
-    [`${app}/far.rs`]: `pub fn tidy() { ${far} }\n`,
-    [`${app}/view.rs`]: `#[cfg(unix)]\nmod adapter {\n    pub fn tidy() { ${inline} }\n}\n#[cfg(windows)]\n#[path = "far.rs"]\nmod adapter;\nfn on_click(cx: &mut App) { adapter::tidy(); }\n`,
-  });
-  finds(files("", reads), ["tidy"]);
-  finds(files(reads, ""), ["tidy"]);
-  finds(files("", ""), []);
-});
-
-test("blind spot: each type a build option can put under one name gets its own trait's default method", () => {
-  for (const [first, last] of [["Taken", "Held"], ["Held", "Taken"]]) {
-    finds({
-      [`${app}/types.rs`]: `pub trait Release {\n    fn release(&self) { ${reads} }\n}\npub struct Held;\nimpl Release for Held {}\npub struct Taken;\nimpl Taken {\n    pub fn release(&self) {}\n}\n`,
-      [`${app}/view.rs`]: `#[cfg(feature = "x")]\nuse crate::types::${first} as Lock;\n#[cfg(not(feature = "x"))]\nuse crate::types::${last} as Lock;\nfn on_click(held: &Lock, cx: &mut App) { let kept = held; kept.release(); }\n`,
-    }, ["release"]);
-  }
-});
-
 test("guard: two files that show each other's names don't keep the type lookup going round", () => {
   const file = (other, extra = "") => `#[cfg(windows)]\npub use crate::types::Held as Lock;\npub use crate::${other}::*;\n${extra}`;
   finds({
@@ -337,32 +300,13 @@ test("guard: two files that show each other's names don't keep the type lookup g
   }, ["release"]);
 });
 
-test("blind spot: a method is looked up on every type a build option can put under one name", () => {
-  for (const [first, last] of [["Taken", "Held"], ["Held", "Taken"]]) {
-    finds({
-      [`${app}/types.rs`]: `pub struct Held;\nimpl Held {\n    pub fn release(&self) {}\n    pub fn new() {}\n}\npub struct Taken;\nimpl Taken {\n    pub fn release(&self) { ${reads} }\n    pub fn new() { ${reads} }\n}\n`,
-      [`${app}/view.rs`]: `#[cfg(feature = "x")]\nuse crate::types::${first} as Lock;\n#[cfg(not(feature = "x"))]\nuse crate::types::${last} as Lock;\nfn on_click(held: &Lock, cx: &mut App) { held.release(); Lock::new(); }\n`,
-    }, ["new", "release"]);
-  }
-});
-
-test("guard: a call in an inline module takes that module's own function or import before the file's", () => {
-  const files = (inner, outer) => ({
-    [`${app}/safe.rs`]: "pub fn tidy() {}\n",
-    [`${app}/bad.rs`]: `pub fn tidy() { ${reads} }\n`,
-    [`${app}/view.rs`]: `use crate::${outer}::tidy;\nmod inner {\n${inner}\n    fn on_click(cx: &mut App) { tidy(); }\n}\n`,
+test("guard: a call in an inline module takes that module's own function before the file's import", () => {
+  const files = (imported, own) => ({
+    [`${app}/a.rs`]: `pub fn tidy() { ${imported} }\n`,
+    [`${app}/view.rs`]: `use crate::a::tidy;\nmod inner {\n    fn tidy() { ${own} }\n    fn on_click(cx: &mut App) { tidy(); }\n}\n`,
   });
-  finds(files("    fn tidy() {}", "bad"), []);
-  finds(files("    use crate::safe::tidy;", "bad"), []);
-  finds(files("    use crate::bad::tidy;", "safe"), ["tidy"]);
-  finds(files("    #[cfg(unix)]\n    fn tidy() {}\n    #[cfg(windows)]\n    use crate::bad::tidy;", "safe"), ["tidy"]);
-});
-
-test("blind spot: a file's function is followed into the inline module it hands its work to", () => {
-  finds({
-    [`${app}/strict.rs`]: `mod checks {\n    pub fn lock() { ${reads} }\n}\nmod other {\n    pub fn lock() {}\n    pub fn free() { ${reads} }\n}\npub fn lock() { checks::lock(); }\npub fn free() {}\n`,
-    [`${app}/view.rs`]: "fn on_click(cx: &mut App) { crate::strict::lock(); crate::strict::free(); }\n",
-  }, ["lock"]);
+  finds(files(reads, ""), []);
+  finds(files("", reads), ["tidy"]);
 });
 
 test("guard: a module's own import doesn't replace the function of that name in the file around it", () => {

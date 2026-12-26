@@ -333,10 +333,18 @@ pub fn cleaned_up_here(s: &BrowserState, profile: &ProfileId) -> HashSet<String>
 
 fn still_where_restored(groups: &Groups, copies: &[Arc<Tab>]) -> bool {
     copies.iter().any(|tab| {
-        tab.live
-            .restored_place
-            .as_ref()
-            .is_some_and(|place| groups::innermost_group_of(groups, tab.id.as_str()) == place.group)
+        let Some(place) = &tab.live.restored_place else {
+            return false;
+        };
+        let current = groups::innermost_group_of(groups, tab.id.as_str());
+        match (current, place.group.as_deref()) {
+            (None, None) => true,
+            (Some(id), Some(saved)) if id == saved.id => {
+                let group = &groups[&id];
+                group.name == saved.name && group.icon == saved.icon && group.color == saved.color
+            }
+            _ => false,
+        }
     })
 }
 

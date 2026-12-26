@@ -2,7 +2,7 @@ mod snapshot;
 
 pub use snapshot::TabSnapshot;
 
-use crate::ids::{ContainerId, GroupId, ProfileId, TabId, WindowId};
+use crate::ids::{ContainerId, ProfileId, TabId, WindowId};
 use crate::json::{self, Fields};
 use crate::macros::string_enum;
 use crate::model::{LiveItem, Millis, PageEngine, TabPage, TabPin, page_from_disk, pin_from_disk};
@@ -108,7 +108,7 @@ pub struct TabLive {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct RestoredPlace {
-    pub group: Option<GroupId>,
+    pub group: Option<Arc<crate::groups::ClosedGroupInfo>>,
 }
 
 mod compare;

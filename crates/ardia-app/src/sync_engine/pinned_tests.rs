@@ -1331,6 +1331,48 @@ fn a_restored_tab_is_not_published_until_its_live_details_are_installed() {
 }
 
 #[test]
+fn editing_a_restored_group_keeps_it_after_a_peer_ungrouped_the_tab() {
+    for edits in 0..8 {
+        let (folder, mut a, mut b, _) = open_tabs_with_idle("m", 1);
+        create_group(&b, "m1", "Before");
+        sync_both(&folder, &mut b, &mut a);
+        b.dispatch(Action::CleanUpTabs {
+            tabs: vec![TabId::new("m1")],
+        });
+        sync_both(&folder, &mut b, &mut a);
+        let group = a.state().group_of("m1").unwrap().id.clone();
+        a.dispatch(Action::Ungroup { group });
+        sync_both(&folder, &mut a, &mut b);
+        assert!(b.live(&format!("{OPEN_TAB}m1"))["g"].is_null());
+        b.restore_closed("https://m1.example/", true, "wB");
+        let s = b.state();
+        let restored = &s.tabs.values().find(|t| t.pin_key() == "m1").unwrap().id;
+        let group = s.group_of(restored.as_str()).unwrap().id.clone();
+        b.dispatch(Action::UpdateGroup {
+            group: group.clone(),
+            patch: ardia_state::GroupPatch {
+                name: (edits & 1 != 0).then(|| "Mine".into()),
+                icon: (edits & 2 != 0).then(|| Some("star".into())),
+                color: (edits & 4 != 0).then_some(Some(GroupColor::NoColor)),
+                ..Default::default()
+            },
+        });
+        let expected = b.state().groups[&group].clone();
+        sync_both(&folder, &mut b, &mut a);
+        for (device, tab) in [(&b, restored.as_str()), (&a, "m1")] {
+            let state = device.state();
+            let actual = state.group_of(tab);
+            assert_eq!(actual.is_some(), edits != 0, "edits {edits}, tab {tab}");
+            if let Some(g) = actual {
+                assert_eq!(g.name, expected.name);
+                assert_eq!(g.icon, expected.icon);
+                assert_eq!(g.color, expected.color);
+            }
+        }
+    }
+}
+
+#[test]
 fn a_restored_tab_taken_out_of_an_automatic_group_stays_out() {
     stays_out_of_an_automatic_group(|tab, _| Action::RemoveFromGroups { tabs: vec![tab] });
     stays_out_of_an_automatic_group(|_, group| Action::Ungroup { group });

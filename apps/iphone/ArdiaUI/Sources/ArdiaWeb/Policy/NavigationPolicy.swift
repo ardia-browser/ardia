@@ -60,6 +60,10 @@ nonisolated public enum NavigationPolicy {
   static let localSchemes: Set<String> = ["data", "blob", "file"]
   static let allowedAboutPages: Set<String> = ["about:blank", "about:srcdoc"]
   static let appStoreHosts: Set<String> = ["apps.apple.com", "itunes.apple.com"]
+  static let fileEndings: Set<String> = [
+    "7z", "aab", "apk", "apkm", "apks", "appimage", "bz2", "deb", "dmg", "exe", "gz", "iso", "msi", "pkg", "rar", "rpm", "tar", "tgz", "xapk", "xz", "zip",
+    "zst",
+  ]
   static let ownSchemes: Set<String> = AppIdentity.knownURLSchemes
 
   public static func route(_ request: NavigationRequest) -> LinkRoute {
@@ -87,7 +91,7 @@ nonisolated public enum NavigationPolicy {
 
   public static func triesAppFirst(_ request: NavigationRequest, from page: URL?) -> Bool {
     guard request.isMainFrame, request.isLinkTap, !request.isRedirect, !request.isPrivate, route(request) == .web,
-      let url = request.url, url.scheme?.lowercased() == "https",
+      let url = request.url, url.scheme?.lowercased() == "https", !fileEndings.contains(url.pathExtension.lowercased()),
       let target = url.host(percentEncoded: false)?.lowercased(), !target.isEmpty,
       let current = page?.host(percentEncoded: false)?.lowercased(), !current.isEmpty
     else { return false }

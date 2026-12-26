@@ -1433,10 +1433,8 @@ internal class WebViewPage(
     }
 
     internal fun opensInApp(url: String): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
-        val target = BrowserUrl.host(url) ?: return false
-        if (target == mutableState.value.host || !engine.sitePreferences.opensLinksInApps(target, isPrivate)) return false
-        return launch(ExternalLauncher.appLinkIntent(url))
+        if (!ExternalLinks.triesAppFirst(url, mutableState.value.host) || !engine.sitePreferences.opensLinksInApps(BrowserUrl.host(url), isPrivate)) return false
+        return ExternalLauncher.tappedLinkIntent(engine.appContext, url)?.let(::launch) ?: false
     }
 
     internal fun emit(event: PageEvent) {

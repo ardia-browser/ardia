@@ -258,7 +258,7 @@ internal class WebViewPageChromeClient(private val page: WebViewPage) : WebChrom
                     page.askToOpenExternal(url, route)
                     return false
                 }
-                LinkRoute.Web -> Unit
+                LinkRoute.Web -> if (isUserGesture && page.opensInApp(url)) return false
             }
         }
         page.emit(PageEvent.OpenWindow(PopupRequest(url, isUserGesture, page.isPrivate, page.id, resultMsg)))

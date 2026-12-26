@@ -25,6 +25,9 @@ object ExternalLinks {
     private val webSchemes = setOf("http", "https", "about", "data", "blob", "file", BrowserUrl.BROWSE_SCHEME)
     private val blockedSchemes = setOf("javascript", "vbscript")
     private val storeHosts = setOf("play.google.com", "market.android.com")
+    private val fileEndings = setOf(
+        "7z", "aab", "apk", "apkm", "apks", "appimage", "bz2", "deb", "dmg", "exe", "gz", "iso", "msi", "pkg", "rar", "rpm", "tar", "tgz", "xapk", "xz", "zip", "zst",
+    )
     private const val STORE_PACKAGE = "com.android.vending"
 
     fun route(url: String, isMainFrame: Boolean = true): LinkRoute {
@@ -45,6 +48,12 @@ object ExternalLinks {
             "intent" -> routeIntent(url, isMainFrame)
             else -> if (isMainFrame) LinkRoute.External(ExternalApp.Other) else LinkRoute.Blocked
         }
+    }
+
+    fun triesAppFirst(url: String, currentHost: String?): Boolean {
+        val target = BrowserUrl.host(url) ?: return false
+        if (!BrowserUrl.isWeb(url) || target == currentHost) return false
+        return BrowserUrl.path(url).substringAfterLast('/').substringAfterLast('.', "").lowercase() !in fileEndings
     }
 
     fun asksBeforeOpening(isMainFrame: Boolean, hasGesture: Boolean): Boolean = isMainFrame || hasGesture

@@ -231,10 +231,12 @@ test("the window tracker hears show, hide and reorder, and measures real monitor
   assert.doesNotMatch(added, /VIRTUALSCREEN/);
 });
 
-test("a taskbar preview that dies unseen is dropped, and a wake with no window tracked hooks nothing", () => {
+test("every open taskbar preview counts until it is gone, even one that dies unseen, and a wake with no window tracked hooks nothing", () => {
   const patch = read("../patches/chromium-win-covered-windows.patch");
-  assert.match(patch, /^       showing_thumbnails_ = true;\n\+      ardia_thumbnails_ = hwnd;$/m);
-  assert.match(patch, /^     return;\n\+  showing_thumbnails_ =\n\+      showing_thumbnails_ && ::IsWindowVisible\(ardia_thumbnails_\);$/m);
+  assert.match(patch, /^   if \(event == EVENT_OBJECT_SHOW\) \{\n(-.*\n)+     std::string hwnd_class_name = /m);
+  assert.match(patch, /^\+      ardia_previews_\.Shown\(hwnd\);\n\+      if \(showing_thumbnails_\) \{\n\+        return;\n\+      \}\n       showing_thumbnails_ = true;$/m);
+  assert.match(patch, /^-      showing_thumbnails_ = false;\n\+      ardia_previews_\.Hidden\(hwnd\);\n\+      showing_thumbnails_ = ardia_previews_\.AnyOpen\(&::IsWindowVisible\);$/m);
+  assert.match(patch, /^     return;\n\+  showing_thumbnails_ = ardia_previews_\.AnyOpen\(&::IsWindowVisible\);$/m);
   assert.match(patch, /^     ForceRecalculation\(\) \{\n.*\n\+  if \(root_window_hwnds_occlusion_state_\.empty\(\)\) \{\n\+    return;\n\+  \}\n \n   MaybeRegisterEventHooks\(\);$/m);
 });
 

@@ -2,6 +2,7 @@
 #define ARDIA_WIN_OCCLUSION_POLICY_H_
 
 #include <optional>
+#include <set>
 
 namespace ardia_win::occlusion_policy {
 
@@ -53,6 +54,22 @@ inline Recheck RecheckAfter(const WindowEvent& event) {
   }
   return event.covers_known ? Recheck::kIfCoverChanged : Recheck::kAlways;
 }
+
+template <typename Window>
+class Previews {
+ public:
+  void Shown(Window window) { windows_.insert(window); }
+  void Hidden(Window window) { windows_.erase(window); }
+
+  template <typename IsVisible>
+  bool AnyOpen(IsVisible is_visible) {
+    std::erase_if(windows_, [&](Window window) { return !is_visible(window); });
+    return !windows_.empty();
+  }
+
+ private:
+  std::set<Window> windows_;
+};
 
 }
 

@@ -1,15 +1,6 @@
 --- a/ui/aura/native_window_occlusion_tracker_win.cc
 +++ b/ui/aura/native_window_occlusion_tracker_win.cc
-@@ -27,6 +27,8 @@
- #include "ui/gfx/geometry/skia_conversions.h"
- #include "ui/gfx/win/hwnd_util.h"
- 
-+#include "ardia/win/occlusion_policy.h"  // nogncheck
-+
- namespace aura {
- 
- namespace {
-@@ -40,6 +42,32 @@ const base::TimeDelta kUpdateOcclusionDelayMax = base::Milliseconds(100);
+@@ -40,6 +40,32 @@ const base::TimeDelta kUpdateOcclusionDelayMax = base::Milliseconds(100);
  // This global variable can be accessed only on main thread.
  NativeWindowOcclusionTrackerWin* g_tracker = nullptr;
  
@@ -42,7 +33,7 @@
  // The occluded region is calcuated in window pixel coordinates (aka screen
  // coordinates). This maps it to DIPs (which the rest of the code needs) and
  // converts to client coordinates (if necessary).
-@@ -121,6 +149,9 @@ void NativeWindowOcclusionTrackerWin::Disable(Window* window) {
+@@ -121,6 +147,9 @@ void NativeWindowOcclusionTrackerWin::Disable(Window* window) {
    // Check that the root_window_hwnd doesn't get cleared before this is called.
    CHECK(root_window_hwnd, base::NotFatalUntil::M163);
    hwnd_root_window_map_.erase(root_window_hwnd);
@@ -52,7 +43,7 @@
    window->RemoveObserver(this);
    update_occlusion_task_runner_->PostTask(
        FROM_HERE,
-@@ -203,6 +234,7 @@ void NativeWindowOcclusionTrackerWin::UpdateOcclusionState(
+@@ -203,6 +232,7 @@ void NativeWindowOcclusionTrackerWin::UpdateOcclusionState(
    // calls to recompute occlusion in WindowOcclusionTracker.
    WindowOcclusionTracker::ScopedPause pause_occlusion_tracking;
    num_visible_root_windows_ = 0;
@@ -60,7 +51,7 @@
    for (const auto& root_window_pair : root_window_hwnds_occlusion_state) {
      auto it = hwnd_root_window_map_.find(root_window_pair.first);
      // The window was destroyed while processing occlusion.
-@@ -235,10 +267,31 @@ void NativeWindowOcclusionTrackerWin::UpdateOcclusionState(
+@@ -235,10 +265,31 @@ void NativeWindowOcclusionTrackerWin::UpdateOcclusionState(
                ->GetBoundsInAcceleratedWidgetPixelCoordinates());
      }
  
@@ -92,7 +83,7 @@
  }
  
  void NativeWindowOcclusionTrackerWin::OnSessionChange(
-@@ -287,9 +340,11 @@ void NativeWindowOcclusionTrackerWin::OnResume() {
+@@ -287,9 +338,11 @@ void NativeWindowOcclusionTrackerWin::OnResume() {
        FROM_HERE, base::BindOnce(&WindowOcclusionCalculator::HandleResumeSuspend,
                                  base::Unretained(
                                      WindowOcclusionCalculator::GetInstance())));
@@ -104,7 +95,7 @@
    // Notify the window occlusion calculator of the device going to sleep.
    // This must be run on the WindowOcclusionCalculator thread.
    update_occlusion_task_runner_->PostTask(
-@@ -299,6 +354,7 @@ void NativeWindowOcclusionTrackerWin::OnSuspend() {
+@@ -299,6 +352,7 @@ void NativeWindowOcclusionTrackerWin::OnSuspend() {
  }
  
  void NativeWindowOcclusionTrackerWin::MarkNonIconicWindowsOccluded() {
@@ -112,7 +103,7 @@
    // Set all visible root windows as occluded. If not visible,
    // set them as hidden.
    for (const auto& root_window_hwnd_pair : hwnd_root_window_map_) {
-@@ -388,6 +444,9 @@ void NativeWindowOcclusionTrackerWin::WindowOcclusionCalculator::
+@@ -388,6 +442,9 @@ void NativeWindowOcclusionTrackerWin::WindowOcclusionCalculator::
  void NativeWindowOcclusionTrackerWin::WindowOcclusionCalculator::
      ForceRecalculation() {
    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
@@ -122,12 +113,11 @@
  
    MaybeRegisterEventHooks();
    ScheduleOcclusionCalculationIfNeeded();
-@@ -455,16 +514,17 @@ void NativeWindowOcclusionTrackerWin::WindowOcclusionCalculator::
+@@ -455,16 +512,16 @@ void NativeWindowOcclusionTrackerWin::WindowOcclusionCalculator::
    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
    if (root_window_hwnds_occlusion_state_.empty())
      return;
-+  showing_thumbnails_ =
-+      showing_thumbnails_ && ::IsWindowVisible(ardia_thumbnails_);
++  showing_thumbnails_ = ardia_previews_.AnyOpen(&::IsWindowVisible);
    // Set up initial conditions for occlusion calculation.
    bool should_unregister_event_hooks = true;
  
@@ -146,7 +136,7 @@
    num_root_windows_with_unknown_occlusion_state_ = 0;
  
    for (auto& root_window_pair : root_window_hwnds_occlusion_state_) {
-@@ -497,7 +557,7 @@ void NativeWindowOcclusionTrackerWin::WindowOcclusionCalculator::
+@@ -497,7 +554,7 @@ void NativeWindowOcclusionTrackerWin::WindowOcclusionCalculator::
      UnregisterEventHooks();
    } else {
      base::flat_set<DWORD> current_pids_with_visible_windows;
@@ -155,7 +145,7 @@
      // Reset the map of occluding top-level HWNDs, which will be repopulated
      // by ProcessComputeNativeWindowOcclusionStatusCallback during enumeration.
      occluding_window_rects_.clear();
-@@ -637,11 +697,7 @@ void NativeWindowOcclusionTrackerWin::WindowOcclusionCalculator::
+@@ -637,11 +694,7 @@ void NativeWindowOcclusionTrackerWin::WindowOcclusionCalculator::
    // filtered against `occluding_window_rects_` in ProcessEventHookCallback to
    // avoid recalculating for unrelated window destruction (menus, tooltips,
    // etc.).
@@ -168,7 +158,7 @@
  
    // Detects object state changes, e.g., enable/disable state, native window
    // maximize and native window restore events.
-@@ -736,9 +792,11 @@ bool NativeWindowOcclusionTrackerWin::WindowOcclusionCalculator::
+@@ -736,9 +789,11 @@ bool NativeWindowOcclusionTrackerWin::WindowOcclusionCalculator::
  
    // On Win7, default theme makes root windows have complex regions by
    // default. But we can still check if their bounding rect is occluded.
@@ -180,7 +170,7 @@
        SkRegion window_region(
            SkIRect::MakeLTRB(rect.left, rect.top, rect.right, rect.bottom));
  
-@@ -746,7 +804,10 @@ bool NativeWindowOcclusionTrackerWin::WindowOcclusionCalculator::
+@@ -746,7 +801,10 @@ bool NativeWindowOcclusionTrackerWin::WindowOcclusionCalculator::
        curr_unoccluded_destkop.op(window_region, SkRegion::kDifference_Op);
      }
    }
@@ -192,7 +182,7 @@
      it->second.occlusion_state = Window::OcclusionState::OCCLUDED;
      return true;
    }
-@@ -769,6 +830,34 @@ void NativeWindowOcclusionTrackerWin::WindowOcclusionCalculator::
+@@ -769,6 +827,34 @@ void NativeWindowOcclusionTrackerWin::WindowOcclusionCalculator::
    if (!hwnd)
      return;
  
@@ -227,7 +217,7 @@
    // We only care about events for window objects. In particular, we don't care
    // about OBJID_CARET, which is spammy.
    if (id_object != OBJID_WINDOW)
-@@ -784,7 +873,7 @@ void NativeWindowOcclusionTrackerWin::WindowOcclusionCalculator::
+@@ -784,7 +870,7 @@ void NativeWindowOcclusionTrackerWin::WindowOcclusionCalculator::
    // rather than querying the HWND, because Win32 calls like GetWindowLong and
    // GetWindowThreadProcessId can return zero for an already-destroyed HWND.
    if (event == EVENT_OBJECT_DESTROY) {
@@ -236,15 +226,35 @@
        return;
      }
      occluding_window_rects_.erase(hwnd);
-@@ -835,6 +924,7 @@ void NativeWindowOcclusionTrackerWin::WindowOcclusionCalculator::
+@@ -827,13 +913,13 @@ void NativeWindowOcclusionTrackerWin::WindowOcclusionCalculator::
+   // we're in the showing_thumbnails state. This lasts until we get told that
+   // either the alt tab view or task list thumbnail are hidden.
+   if (event == EVENT_OBJECT_SHOW) {
+-    // Avoid getting the hwnd's class name, and recomputing occlusion, if not
+-    // needed.
+-    if (showing_thumbnails_)
+-      return;
+     std::string hwnd_class_name = base::WideToUTF8(gfx::GetClassName(hwnd));
      if ((hwnd_class_name == "MultitaskingViewFrame" ||
           hwnd_class_name == "TaskListThumbnailWnd")) {
++      ardia_previews_.Shown(hwnd);
++      if (showing_thumbnails_) {
++        return;
++      }
        showing_thumbnails_ = true;
-+      ardia_thumbnails_ = hwnd;
        ui_thread_task_runner_->PostTask(
            FROM_HERE, base::BindOnce(update_occlusion_state_callback_,
-                                     root_window_hwnds_occlusion_state_,
-@@ -924,8 +1014,19 @@ bool NativeWindowOcclusionTrackerWin::WindowOcclusionCalculator::
+@@ -849,7 +935,8 @@ void NativeWindowOcclusionTrackerWin::WindowOcclusionCalculator::
+     std::string hwnd_class_name = base::WideToUTF8(gfx::GetClassName(hwnd));
+     if (hwnd_class_name == "MultitaskingViewFrame" ||
+         hwnd_class_name == "TaskListThumbnailWnd") {
+-      showing_thumbnails_ = false;
++      ardia_previews_.Hidden(hwnd);
++      showing_thumbnails_ = ardia_previews_.AnyOpen(&::IsWindowVisible);
+       // Let occlusion calculation fix occlusion state, even though hwnd might
+       // be a popup window.
+       calculate_occlusion = true;
+@@ -924,8 +1011,19 @@ bool NativeWindowOcclusionTrackerWin::WindowOcclusionCalculator::
      WindowCanOccludeOtherWindowsOnCurrentVirtualDesktop(
          HWND hwnd,
          gfx::Rect* window_rect) {
@@ -268,7 +278,16 @@
  std::optional<bool> NativeWindowOcclusionTrackerWin::WindowOcclusionCalculator::
 --- a/ui/aura/native_window_occlusion_tracker_win.h
 +++ b/ui/aura/native_window_occlusion_tracker_win.h
-@@ -308,6 +308,8 @@ class AURA_EXPORT NativeWindowOcclusionTrackerWin
+@@ -33,6 +33,8 @@
+ #include "ui/base/win/session_change_observer.h"
+ #include "ui/gfx/geometry/rect.h"
+ 
++#include "ardia/win/occlusion_policy.h"  // nogncheck
++
+ namespace base {
+ class WaitableEvent;
+ }
+@@ -308,6 +310,8 @@ class AURA_EXPORT NativeWindowOcclusionTrackerWin
      // doesn't change, the root window was already occluded.
      SkRegion unoccluded_desktop_region_;
  
@@ -277,15 +296,15 @@
      // Keeps track of how many root windows we need to compute the occlusion
      // state of in a call to ComputeNativeWindowOcclusionStatus. Once we've
      // determined the state of all root windows, we can stop subtracting
-@@ -317,6 +319,7 @@ class AURA_EXPORT NativeWindowOcclusionTrackerWin
+@@ -317,6 +321,7 @@ class AURA_EXPORT NativeWindowOcclusionTrackerWin
      // This is true if the task bar thumbnails or the alt tab thumbnails are
      // showing.
      bool showing_thumbnails_ = false;
-+    HWND ardia_thumbnails_ = nullptr;
++    ardia_win::occlusion_policy::Previews<HWND> ardia_previews_;
  
      // Used to keep track of the window that's currently moving. That window
      // is ignored for calculation occlusion so that tab dragging won't
-@@ -358,6 +361,8 @@ class AURA_EXPORT NativeWindowOcclusionTrackerWin
+@@ -358,6 +363,8 @@ class AURA_EXPORT NativeWindowOcclusionTrackerWin
    // Marks all root windows as either occluded, or if hwnd IsIconic, hidden.
    void MarkNonIconicWindowsOccluded();
  
@@ -294,7 +313,7 @@
    // Task runner to call ComputeNativeWindowOcclusionStatus, and to handle
    // Windows event notifications, off of the UI thread.
    const scoped_refptr<base::SequencedTaskRunner> update_occlusion_task_runner_;
-@@ -382,6 +387,8 @@ class AURA_EXPORT NativeWindowOcclusionTrackerWin
+@@ -382,6 +389,8 @@ class AURA_EXPORT NativeWindowOcclusionTrackerWin
    // If the display is off, windows are considered occluded.
    bool display_on_ = true;
  

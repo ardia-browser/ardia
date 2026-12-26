@@ -3,11 +3,13 @@
 #include <cassert>
 #include <iostream>
 #include <optional>
+#include <set>
 
 using ardia_win::occlusion_policy::CanCover;
 using ardia_win::occlusion_policy::Cover;
 using ardia_win::occlusion_policy::IsCovered;
 using ardia_win::occlusion_policy::kRecheckSeconds;
+using ardia_win::occlusion_policy::Previews;
 using ardia_win::occlusion_policy::Recheck;
 using ardia_win::occlusion_policy::RecheckAfter;
 using ardia_win::occlusion_policy::RecheckOnTimer;
@@ -117,6 +119,36 @@ void TestOnlyAShownPageOnAScreenThatShowsIsRechecked() {
   }
 }
 
+void ExercisePreviews(Previews<int> previews, std::set<int> on_screen, int steps) {
+  auto look = previews;
+  assert(look.AnyOpen([&](int window) { return on_screen.contains(window); }) ==
+         !on_screen.empty());
+  if (steps == 0) {
+    return;
+  }
+  ExercisePreviews(look, on_screen, steps - 1);
+  for (int window : {1, 2}) {
+    auto after = previews;
+    auto left = on_screen;
+    if (left.erase(window)) {
+      ExercisePreviews(after, left, steps - 1);
+      after.Hidden(window);
+    } else {
+      after.Shown(window);
+      left.insert(window);
+    }
+    ExercisePreviews(after, left, steps - 1);
+  }
+}
+
+void TestPagesDrawAsLongAsAnyPreviewIsOpen() {
+  ExercisePreviews({}, {}, 7);
+  Previews<int> hidden;
+  hidden.Shown(1);
+  hidden.Hidden(1);
+  assert(!hidden.AnyOpen([](int) { return true; }));
+}
+
 }
 
 int main() {
@@ -126,6 +158,7 @@ int main() {
   TestShowHideAndReorderOfTopLevelWindowsAreRechecked();
   TestACoverThatFadesOrMovesWithoutAnEventIsNoticed();
   TestOnlyAShownPageOnAScreenThatShowsIsRechecked();
+  TestPagesDrawAsLongAsAnyPreviewIsOpen();
   std::cout << "occlusion_policy_test: all assertions passed\n";
   return 0;
 }

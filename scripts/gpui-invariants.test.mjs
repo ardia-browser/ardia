@@ -7269,6 +7269,41 @@ test("a Windows window releases its AccessKit adapter as WM_DESTROY begins", () 
     .replace("pub(crate) struct A11yActivationHandler {", "pub(crate) struct KeptAdapter {\n    adapter: accesskit_windows::Adapter,\n}\n\npub(crate) struct A11yActivationHandler {"))), assert.AssertionError);
 });
 
+function checkNativeQuestionsAndFailedSetup(source) {
+  const gpui = "third_party/gpui";
+  const windows = production(source(`${gpui}/gpui_windows/src/window.rs`));
+  assert.match(functionBody(windows, "prompt") ?? "", /config\.pszWindowTitle = app_name\b/,
+    "a native question on Windows is titled with the app's name, not with its level");
+  const guard = windows.indexOf("let mut setup = WindowSetup::blocking(owner);");
+  const create = windows.indexOf("CreateWindowExW(");
+  const owned = windows.indexOf("setup.window = Some(hwnd);");
+  const registered = windows.indexOf("register_drag_drop(&this)?");
+  assert.ok(guard >= 0 && guard < create && create < owned && owned < registered,
+    "a Windows window that fails to set up must be destroyed and its parent enabled again (#7616)");
+  assert.match(windows, /parent_hwnd: setup\.parent,/,
+    "closing a dialog may only free the window that this dialog blocked");
+  assert.doesNotMatch(functionBody(production(source(`${gpui}/gpui_windows/src/platform.rs`)), "close_one_window") ?? "", /unwrap\(/,
+    "a window destroyed before it finished opening was never tracked");
+  assert.match(production(source(`${gpui}/gpui_linux/src/linux/x11/window.rs`)), /if setup_result\.is_err\(\) \{\s*if let Some\(parent\) = &parent_window \{\s*parent\.remove_child\(x_window\);/,
+    "an X11 dialog that fails to set up must stop blocking its parent");
+  assert.match(production(source(`${gpui}/gpui_linux/src/linux/wayland/window.rs`)), /Err\(error\) => \{\s*if let Some\(parent\) = &parent \{\s*parent\.state\.borrow_mut\(\)\.children\.remove\(&surface\.id\(\)\);/,
+    "a Wayland dialog that fails to set up must stop blocking its parent");
+}
+
+test("native questions name the app and a window that fails to open frees its parent", () => {
+  checkNativeQuestionsAndFailedSetup(read);
+  for (const [line, without] of [
+    ["config.pszWindowTitle = app_name", "config.pszWindowTitle = level_name"],
+    ["setup.window = Some(hwnd);", ""],
+    ["parent_hwnd: setup.parent,", "parent_hwnd: owner,"],
+    ["lock.retain(|window| window.as_raw() != target_window);", "lock.remove(lock.iter().position(|window| window.as_raw() == target_window).unwrap());"],
+    ["parent.remove_child(x_window);", ""],
+    ["parent.state.borrow_mut().children.remove(&surface.id());", ""],
+  ]) {
+    assert.throws(() => checkNativeQuestionsAndFailedSetup((path) => read(path).replace(line, without)), assert.AssertionError);
+  }
+});
+
 function checkLostDeviceReleasedBeforeRebuild(source) {
   const platform = production(source("third_party/gpui/gpui_windows/src/platform.rs"));
   assert.match(platform, /Worker::release_device\(&mut fast_worker\);\s*if let Err\(err\) = handle_gpu_device_lost\(/,

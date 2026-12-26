@@ -104,6 +104,7 @@ pub struct WindowsWindowState {
 pub(crate) struct WindowsWindowInner {
     hwnd: HWND,
     pub(crate) dialog_owner: Rc<crate::dialog::DialogOwner>,
+    app_name: Option<HSTRING>,
     drop_target_helper: crate::fast::drop_target_helper::LazyDropTargetHelper,
     pub(crate) state: WindowsWindowState,
     system_settings: WindowsSystemSettings,
@@ -313,6 +314,7 @@ impl WindowsWindowInner {
         Ok(Rc::new(Self {
             hwnd,
             dialog_owner: crate::dialog::DialogOwner::new(hwnd),
+            app_name: context.app_name.clone(),
             drop_target_helper: context.drop_target_helper.clone(),
             state,
             handle: context.handle,
@@ -451,6 +453,7 @@ pub(crate) struct Callbacks {
 
 struct WindowCreateContext {
     inner: Option<Result<Rc<WindowsWindowInner>>>,
+    app_name: Option<HSTRING>,
     handle: AnyWindowHandle,
     hide_title_bar: bool,
     display: WindowsDisplay,
@@ -475,6 +478,38 @@ struct WindowCreateContext {
     parent_hwnd: Option<HWND>,
 }
 
+struct WindowSetup {
+    parent: Option<HWND>,
+    window: Option<HWND>,
+}
+
+impl WindowSetup {
+    fn blocking(owner: Option<HWND>) -> Self {
+        Self {
+            parent: owner.filter(|owner| !unsafe { EnableWindow(*owner, false) }.as_bool()),
+            window: None,
+        }
+    }
+
+    fn finish(mut self) {
+        self.parent = None;
+        self.window = None;
+    }
+}
+
+impl Drop for WindowSetup {
+    fn drop(&mut self) {
+        if let Some(parent) = self.parent {
+            unsafe {
+                let _ = EnableWindow(parent, true);
+            }
+        }
+        if let Some(window) = self.window {
+            unsafe { DestroyWindow(window).log_err() };
+        }
+    }
+}
+
 impl WindowsWindow {
     pub(crate) fn new(
         handle: AnyWindowHandle,
@@ -489,6 +524,7 @@ impl WindowsWindow {
 
         let WindowCreationInfo {
             icon,
+            app_name,
             executor,
             current_cursor,
             cursor_visible,
@@ -503,20 +539,10 @@ impl WindowsWindow {
         } = creation_info;
         register_window_class(icon);
         crate::fast::page_pointer::watch();
-        let parent_hwnd = if params.kind == WindowKind::Dialog {
-            let parent_window = unsafe { GetActiveWindow() };
-            if parent_window.is_invalid() {
-                None
-            } else {
-                // Disable the parent window to make this dialog modal
-                unsafe {
-                    EnableWindow(parent_window, false).as_bool();
-                };
-                Some(parent_window)
-            }
-        } else {
-            None
-        };
+        let owner = (params.kind == WindowKind::Dialog)
+            .then(|| unsafe { GetActiveWindow() })
+            .filter(|owner| !owner.is_invalid());
+        let mut setup = WindowSetup::blocking(owner);
         let hide_title_bar = params
             .titlebar
             .as_ref()
@@ -552,6 +578,7 @@ impl WindowsWindow {
         let appearance = system_appearance().unwrap_or_default();
         let mut context = WindowCreateContext {
             inner: None,
+            app_name,
             handle,
             hide_title_bar,
             display,
@@ -573,7 +600,7 @@ impl WindowsWindow {
             directx_devices,
             invalidate_devices,
             draw_coordinator,
-            parent_hwnd,
+            parent_hwnd: setup.parent,
         };
         let fast_rect = crate::fast::initial_placement::create_rect(display, params.bounds);
         let creation_result = unsafe {
@@ -586,7 +613,7 @@ impl WindowsWindow {
                 fast_rect.1,
                 fast_rect.2,
                 fast_rect.3,
-                parent_hwnd,
+                owner,
                 None,
                 Some(hinstance.into()),
                 Some(&context as *const _ as *const _),
@@ -597,6 +624,7 @@ impl WindowsWindow {
         // so check the inner result first.
         let this = context.inner.take().transpose()?;
         let hwnd = creation_result?;
+        setup.window = Some(hwnd);
         let this = this.unwrap();
 
         register_drag_drop(&this)?;
@@ -629,6 +657,7 @@ impl WindowsWindow {
             this.state.window_icon.show(hwnd, params.icon);
         }
 
+        setup.finish();
         Ok(Self(this))
     }
 }
@@ -828,6 +857,7 @@ impl PlatformWindow for WindowsWindow {
         let msg = msg.to_string();
         let detail_string = detail.map(|detail| detail.to_string());
         let answers = answers.to_vec();
+        let app_name = self.0.app_name.clone();
         let dialog = crate::dialog::show_dialog(
             Some(self.0.dialog_owner.clone()),
             &self.0.executor,
@@ -837,24 +867,14 @@ impl PlatformWindow for WindowsWindow {
                     config.cbSize = std::mem::size_of::<TASKDIALOGCONFIG>() as _;
                     config.hwndParent = handle.unwrap_or_default();
                     config.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION;
-                    let title;
-                    let main_icon;
-                    match level {
-                        PromptLevel::Info => {
-                            title = windows::core::w!("Info");
-                            main_icon = TD_INFORMATION_ICON;
-                        }
-                        PromptLevel::Warning => {
-                            title = windows::core::w!("Warning");
-                            main_icon = TD_WARNING_ICON;
-                        }
-                        PromptLevel::Critical => {
-                            title = windows::core::w!("Critical");
-                            main_icon = TD_ERROR_ICON;
-                        }
+                    config.pszWindowTitle = app_name
+                        .as_ref()
+                        .map_or(PCWSTR::null(), |name| PCWSTR::from_raw(name.as_ptr()));
+                    config.Anonymous1.pszMainIcon = match level {
+                        PromptLevel::Info => TD_INFORMATION_ICON,
+                        PromptLevel::Warning => TD_WARNING_ICON,
+                        PromptLevel::Critical => TD_ERROR_ICON,
                     };
-                    config.pszWindowTitle = title;
-                    config.Anonymous1.pszMainIcon = main_icon;
                     let instruction = HSTRING::from(msg);
                     config.pszMainInstruction = PCWSTR::from_raw(instruction.as_ptr());
                     let hints_encoded;
@@ -2030,6 +2050,67 @@ mod tests {
     use windows::Win32::UI::WindowsAndMessaging::{
         HTCAPTION, SC_MAXIMIZE, SC_MOVE, SC_RESTORE, SW_MAXIMIZE, SW_NORMAL,
     };
+
+    #[test]
+    fn a_window_that_fails_to_set_up_is_destroyed_and_gives_its_parent_back() {
+        use super::WindowSetup;
+        use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, IsWindowEnabled};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, IsWindow, WINDOW_EX_STYLE, WS_OVERLAPPED,
+        };
+        use windows::core::w;
+
+        let window = || unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("STATIC"),
+                w!("setup"),
+                WS_OVERLAPPED,
+                0,
+                0,
+                10,
+                10,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap()
+        };
+        let parent = window();
+        for (created, finished, blocked) in [
+            (false, false, false),
+            (true, false, false),
+            (true, true, false),
+            (false, false, true),
+            (true, false, true),
+            (true, true, true),
+        ] {
+            let child = window();
+            unsafe {
+                let _ = EnableWindow(parent, !blocked);
+            }
+            let mut setup = WindowSetup::blocking(Some(parent));
+            assert_eq!(setup.parent.is_some(), !blocked);
+            assert!(!unsafe { IsWindowEnabled(parent) }.as_bool());
+            setup.window = created.then_some(child);
+            if finished {
+                setup.finish();
+            } else {
+                drop(setup);
+            }
+            assert_eq!(
+                unsafe { IsWindowEnabled(parent) }.as_bool(),
+                !finished && !blocked
+            );
+            let kept = finished || !created;
+            assert_eq!(unsafe { IsWindow(Some(child)) }.as_bool(), kept);
+            if kept {
+                unsafe { DestroyWindow(child) }.unwrap();
+            }
+        }
+        unsafe { DestroyWindow(parent) }.unwrap();
+    }
 
     #[test]
     fn a_destroyed_window_releases_its_accessibility_tree_exactly_once() {

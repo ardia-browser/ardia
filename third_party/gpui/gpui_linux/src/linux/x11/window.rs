@@ -702,7 +702,7 @@ impl X11WindowState {
                 }
             }
 
-            let parent = match parent_window {
+            let parent = match parent_window.clone() {
                 Some(parent) if role.modal => {
                     parent.add_child(x_window);
                     Some(parent)
@@ -943,6 +943,9 @@ impl X11WindowState {
         });
 
         if setup_result.is_err() {
+            if let Some(parent) = &parent_window {
+                parent.remove_child(x_window);
+            }
             check_reply(
                 || "X11 DestroyWindow failed while cleaning it up after setup failure.",
                 xcb.destroy_window(x_window),
@@ -969,9 +972,7 @@ impl Drop for X11Window {
         let mut state = self.0.state.borrow_mut();
 
         if let Some(parent) = state.parent.as_ref() {
-            let mut parent_state = parent.state.borrow_mut();
-            parent_state.children.remove(&self.0.x_window);
-            parent_state.transients.remove(&self.0.x_window);
+            parent.remove_child(self.0.x_window);
         }
 
         for transient in std::mem::take(&mut state.transients) {
@@ -1106,7 +1107,22 @@ impl X11Window {
             pickers: OpenPickers::default(),
         };
 
-        ptr.read_wm_properties(&mut ptr.state.borrow_mut())?;
+        let read = ptr.read_wm_properties(&mut ptr.state.borrow_mut());
+        if let Err(error) = read {
+            let mut state = ptr.state.borrow_mut();
+            if let Some(parent) = &state.parent {
+                parent.remove_child(x_window);
+            }
+            crate::fast::composition::x11::Composition::destroy(&state.fast_composition);
+            state.renderer.take();
+            check_reply(
+                || "X11 DestroyWindow failed while cleaning it up after setup failure.",
+                xcb.destroy_window(x_window),
+            )
+            .log_err();
+            xcb_flush(xcb);
+            return Err(error);
+        }
 
         Ok(Self(ptr))
     }
@@ -1341,6 +1357,12 @@ impl X11WindowStatePtr {
     pub fn add_child(&self, child: xproto::Window) {
         let mut state = self.state.borrow_mut();
         state.children.insert(child);
+    }
+
+    fn remove_child(&self, child: xproto::Window) {
+        let mut state = self.state.borrow_mut();
+        state.children.remove(&child);
+        state.transients.remove(&child);
     }
 
     pub fn add_transient(&self, transient: xproto::Window) {

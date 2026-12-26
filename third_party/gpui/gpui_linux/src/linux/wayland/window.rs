@@ -612,7 +612,7 @@ impl WaylandWindowState {
     pub(crate) fn new(
         handle: AnyWindowHandle,
         surface: wl_surface::WlSurface,
-        surface_state: WaylandSurfaceState,
+        mut surface_state: WaylandSurfaceState,
         appearance: WindowAppearance,
         viewport: Option<wp_viewport::WpViewport>,
         client: WaylandClientStatePtr,
@@ -641,7 +641,24 @@ impl WaylandWindowState {
                 // Prefer Mailbox to avoid blocking. Falls back to FIFO if Mailbox is unsupported.
                 preferred_present_mode: Some(wgpu::PresentMode::Mailbox),
             };
-            WgpuRenderer::new(gpu_context, &raw_window, config, compositor_gpu)?
+            WgpuRenderer::new(gpu_context, &raw_window, config, compositor_gpu)
+        };
+        let renderer = match renderer {
+            Ok(renderer) => renderer,
+            Err(error) => {
+                if let Some(parent) = &parent {
+                    parent.state.borrow_mut().children.remove(&surface.id());
+                }
+                if let Some(decoration) = surface_state.decoration() {
+                    decoration.destroy();
+                }
+                surface_state.destroy();
+                if let Some(viewport) = &viewport {
+                    viewport.destroy();
+                }
+                surface.destroy();
+                return Err(error);
+            }
         };
 
         if let WaylandSurfaceState::Xdg(ref xdg_state) = surface_state {
@@ -1222,7 +1239,8 @@ impl WaylandWindow {
             parent.clone(),
             popup_grab,
             target_output,
-        )?;
+        )
+        .inspect_err(|_| surface.destroy())?;
 
         if let Some(fractional_scale_manager) = globals.fractional_scale_manager.as_ref() {
             fractional_scale_manager.get_fractional_scale(&surface, &globals.qh, surface.id());

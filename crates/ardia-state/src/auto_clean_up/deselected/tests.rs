@@ -1,5 +1,11 @@
 use super::*;
+use crate::tabs::Tab;
 use crate::{ProfileId, WindowId};
+use std::collections::HashSet;
+
+fn family_of(t: &Tab) -> (&str, &str) {
+    (t.profile_id.as_str(), t.pin_key())
+}
 
 #[derive(Clone, Default)]
 struct Reference {
@@ -98,6 +104,7 @@ fn ops() -> Vec<Op> {
         Op::Close(2),
         Op::Open(4, 0, 1),
         Op::Open(0, 1, 0),
+        Op::PinKey(0, 2),
         Op::PinKey(1, 0),
         Op::PinKey(3, 2),
         Op::PinKey(2, 1),
@@ -105,7 +112,12 @@ fn ops() -> Vec<Op> {
         Op::Retitle(3),
     ];
     if cfg!(not(debug_assertions)) {
-        ops.extend([Op::Profile(2, 2), Op::PinKey(0, 3), Op::Leave(4)]);
+        ops.extend([
+            Op::Profile(2, 2),
+            Op::PinKey(0, 3),
+            Op::Leave(4),
+            Op::Open(4, 2, 0),
+        ]);
     }
     ops
 }
@@ -252,26 +264,33 @@ fn every_short_history_of_tabs_and_deselections_matches_the_whole_scan() {
 }
 
 #[test]
-fn a_second_deselection_reuses_the_family_index_while_tabs_keep_their_families() {
+fn pinned_family_index_is_reused_across_unpinned_tab_changes() {
     let s = start();
     let mut deselected = Deselected::default();
     deselected.note(&s, &[TabId::new("t1")], 1);
-    let first = Arc::clone(&deselected.families.as_ref().unwrap().members);
+    let first = Arc::clone(&deselected.families.as_ref().unwrap().pinned);
     let mut next = s.clone();
     edit(&mut next, 0, |t| t.title = "renamed".into());
+    Arc::make_mut(&mut next.tabs).insert(TabId::new("t4"), tab("t4", "a", None));
     deselected.note(&next, &[TabId::new("t0")], 2);
     assert!(
-        Arc::ptr_eq(&first, &deselected.families.as_ref().unwrap().members),
-        "a title edit keeps every family, so the second deselection reuses the index"
+        Arc::ptr_eq(&first, &deselected.families.as_ref().unwrap().pinned),
+        "title edits and unpinned tab opens reuse the pinned-family index"
     );
-    edit(&mut next, 3, |t| t.pin_key = None);
+    Arc::make_mut(&mut next.tabs).shift_remove("t4");
     deselected.note(&next, &[TabId::new("t0")], 3);
     assert!(
-        !Arc::ptr_eq(&first, &deselected.families.as_ref().unwrap().members),
-        "a pin key change moves a tab to another family, so the index is rebuilt"
+        Arc::ptr_eq(&first, &deselected.families.as_ref().unwrap().pinned),
+        "closing an unpinned tab reuses the pinned-family index"
+    );
+    edit(&mut next, 3, |t| t.pin_key = None);
+    deselected.note(&next, &[TabId::new("t0")], 4);
+    assert!(
+        !Arc::ptr_eq(&first, &deselected.families.as_ref().unwrap().pinned),
+        "changing a tab's pin key updates the pinned-family index"
     );
     assert_eq!(deselected.of("t1"), 1);
     assert_eq!(deselected.of("t2"), 1);
     assert_eq!(deselected.of("t3"), 0);
-    assert_eq!(deselected.of("t0"), 3);
+    assert_eq!(deselected.of("t0"), 4);
 }

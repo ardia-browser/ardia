@@ -683,6 +683,35 @@ fn a_page_update_through_the_store_allocates_the_same_at_any_tab_count() {
 }
 
 #[test]
+fn opening_and_closing_a_tab_keeps_a_flat_allocation_count_at_any_tab_count() {
+    let allocs = |tabs: usize| {
+        let scale = Scale {
+            tabs,
+            iters: 16,
+            ..Scale::small(1, false, false)
+        };
+        Bench::build(scale)
+            .run("cmd-t-and-cmd-w", scale.iters)
+            .into_iter()
+            .map(|samples| {
+                (
+                    samples.label,
+                    samples.allocations / samples.times.len() as u64,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let few = allocs(12);
+    let many = allocs(100);
+    for ((label, few), (_, many)) in few.into_iter().zip(many) {
+        assert!(
+            many <= few + 24,
+            "{label} does {many} allocations per op at 202 tabs against {few} at 26: deselecting a tab rescans every tab to rebuild the family index"
+        );
+    }
+}
+
+#[test]
 fn every_store_scale_phase_runs_on_the_store_and_owned_paths() {
     let mut progress_bytes = Vec::new();
     for scale in [

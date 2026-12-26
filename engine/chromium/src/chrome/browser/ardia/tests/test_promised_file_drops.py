@@ -192,9 +192,15 @@ static NSString* NameFor(NSString* suggested, NSString* type) {
   return ArdiaPromisedFileName(item, (NSFilePromiseReceiver*)receiver);
 }
 
-static DropData PlaceFromPasteboard(WebContentsViewCocoa* view, NSArray<NSString*>* names, NSArray<Namer*>* namers) {
-  NSPasteboard* board = [NSPasteboard pasteboardWithUniqueName];
+static NSPasteboard* FreshPasteboard() {
+  NSString* name = [@"dev.ardia.test." stringByAppendingString:NSUUID.UUID.UUIDString];
+  NSPasteboard* board = [NSPasteboard pasteboardWithName:name];
   [board clearContents];
+  return board;
+}
+
+static DropData PlaceFromPasteboard(WebContentsViewCocoa* view, NSArray<NSString*>* names, NSArray<Namer*>* namers) {
+  NSPasteboard* board = FreshPasteboard();
   NSMutableArray* providers = [NSMutableArray array];
   for (NSUInteger index = 0; index < names.count; ++index) {
     namers[index].name = names[index];
@@ -276,7 +282,9 @@ int main() {
                               draggingInfo:std::make_unique<remote_cocoa::mojom::DraggingInfo>()]);
     DropData next;
     next.filenames.emplace_back("/tmp/finder.png", "finder.png");
-    [view ardiaPlacePromisedFilesInDropData:next fromPasteboard:[NSPasteboard pasteboardWithUniqueName]];
+    NSPasteboard* empty = FreshPasteboard();
+    [view ardiaPlacePromisedFilesInDropData:next fromPasteboard:empty];
+    [empty releaseGlobally];
     EXPECT(next.filenames.size() == 1);
     EXPECT(WaitFor(^{ return view->_ardiaPromisedDrops.empty(); }));
     EXPECT(host.performs == 1 && host.exits == 1);
@@ -320,8 +328,7 @@ int main() {
     EXPECT([[NSString stringWithContentsOfURL:swappedFile encoding:NSUTF8StringEncoding error:nil]
         isEqualToString:@"promised bytes"]);
 
-    NSPasteboard* pictures = [NSPasteboard pasteboardWithUniqueName];
-    [pictures clearContents];
+    NSPasteboard* pictures = FreshPasteboard();
     NSPasteboardItem* picture = [NSPasteboardItem new];
     NSData* pictureBytes = [@"png bytes" dataUsingEncoding:NSUTF8StringEncoding];
     [picture setData:pictureBytes forType:NSPasteboardTypePNG];
@@ -354,8 +361,7 @@ int main() {
     EXPECT(host.performs == 4);
     [pictures releaseGlobally];
 
-    NSPasteboard* mixed = [NSPasteboard pasteboardWithUniqueName];
-    [mixed clearContents];
+    NSPasteboard* mixed = FreshPasteboard();
     namers[0].name = @"photo.heic";
     PromiseWithData* withData = [[PromiseWithData alloc] initWithFileType:@"public.heic" delegate:namers[0]];
     [mixed writeObjects:@[ withData ]];
@@ -374,8 +380,7 @@ int main() {
 
     DropData renderer;
     renderer.did_originate_from_renderer = true;
-    NSPasteboard* board = [NSPasteboard pasteboardWithUniqueName];
-    [board clearContents];
+    NSPasteboard* board = FreshPasteboard();
     namers[0].name = @"page.png";
     [board writeObjects:@[ [[NSFilePromiseProvider alloc] initWithFileType:@"public.png" delegate:namers[0]] ]];
     [view ardiaPlacePromisedFilesInDropData:renderer fromPasteboard:board];
@@ -401,6 +406,10 @@ int main() {
 
 
 class PromisedFileDropTests(unittest.TestCase):
+    def test_pasteboard_names_do_not_depend_on_the_clock(self):
+        self.assertNotIn('pasteboardWithUniqueName', HARNESS)
+        self.assertIn('NSUUID.UUID.UUIDString', block(HARNESS, 'static NSPasteboard* FreshPasteboard()'))
+
     @unittest.skipUnless(sys.platform == 'darwin' and shutil.which('clang++'), 'macOS AppKit is required')
     def test_each_promise_lands_before_the_drop_and_every_folder_has_an_owner(self):
         text = post_image()

@@ -818,6 +818,9 @@ standard bindings as `NSTextField` had them. ⌥⌫ / ⌥⌦ / ⌘⌫ / ⌘⌦, 
 and NSTextView's word stops (measured): `:` breaks a word, `.` doesn't, so `https://example.com/path` deletes `path`, `example.com/`, then `https://`, and double-click selects `example.com` whole.
 A key the keymap doesn't bind falls back to the text command the input method or `DefaultKeyBinding.dict` gives it.
 No new telemetry: no existing event covers these keys.
+On Windows and Linux these fields also take Ctrl+Insert (copy), Shift+Insert (paste) and Shift+Delete (cut), as Chromium's own fields do (#9057). In the command bar Shift+Delete cuts selected text;
+with nothing selected, or only an inline completion, it removes the highlighted history suggestion. Shift+Insert on an extension's new-tab page opens the command bar with the clipboard, like Ctrl+V.
+Watch `usage_counts.extension_new_tab_pastes`.
 
 **Mouse** (checked with CDP clicks on a link): ⌘-click → background tab, ⇧⌘-click → foreground tab, ⇧-click →
 Peek for http(s) links without a `download` attribute (Settings › Tabs › "Peek a link with"; with ⌥-click chosen there, or Off, ⇧-click opens a new window, a private one from a

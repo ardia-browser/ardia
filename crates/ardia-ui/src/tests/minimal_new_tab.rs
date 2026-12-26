@@ -696,6 +696,24 @@ fn pasting_opens_the_bar_on_an_extensions_new_tab_page(cx: &mut TestAppContext) 
     }
 }
 
+#[cfg(not(target_os = "macos"))]
+#[gpui::test]
+fn shift_insert_opens_the_bar_on_an_extensions_new_tab_page(cx: &mut TestAppContext) {
+    for layout in [Layout::Vertical, Layout::Horizontal] {
+        let browser = extension_page(cx, layout);
+        cx.write_to_clipboard(ClipboardItem::new_string(
+            "  https://exa\nmple.com/a\n".to_owned(),
+        ));
+        browser.keys(cx, "shift-insert");
+        browser.redraw(cx);
+        assert_eq!(
+            browser.view(cx, |view| view.panel.typed().to_owned()),
+            "https://example.com/a",
+            "{layout:?}: Shift+Insert opens the bar with the clipboard"
+        );
+    }
+}
+
 #[gpui::test]
 fn an_empty_clipboard_and_the_wrong_platform_chord_do_not_open_the_bar(cx: &mut TestAppContext) {
     let browser = extension_page(cx, Layout::Vertical);
@@ -842,6 +860,79 @@ fn a_shortcut_pressed_while_a_slow_paste_waits_cancels_it(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn a_paste_pressed_elsewhere_cancels_the_one_still_waiting(cx: &mut TestAppContext) {
+    let mut chords = vec!["cmd-v"];
+    if !cfg!(target_os = "macos") {
+        chords.push("shift-insert");
+    }
+    for chord in chords {
+        let answer = slow_clipboard(cx);
+        let browser = extension_page(cx, Layout::Vertical);
+        browser.keys(cx, "cmd-v");
+        browser.open_peek(cx, "https://peek.example", Some(browser.active()));
+        browser.redraw(cx);
+        browser.update(cx, |view, window, cx| window.focus(&view.focus, cx));
+        browser.keys(cx, chord);
+        browser.act(
+            cx,
+            Action::ClosePeek {
+                window: browser.window.clone(),
+            },
+        );
+        browser.redraw(cx);
+        answer("https://example.com/first-paste");
+        cx.run_until_parked();
+        browser.redraw(cx);
+        assert!(
+            !browser.view(cx, |view| view.panel.is_open()),
+            "{chord}: a paste pressed over a peek cancels the one waiting on the page below"
+        );
+    }
+}
+
+#[gpui::test]
+fn a_waiting_paste_survives_a_peek_that_took_no_keys(cx: &mut TestAppContext) {
+    let answer = slow_clipboard(cx);
+    let browser = extension_page(cx, Layout::Vertical);
+    browser.keys(cx, "cmd-v");
+    browser.open_peek(cx, "https://peek.example", Some(browser.active()));
+    browser.redraw(cx);
+    browser.act(
+        cx,
+        Action::ClosePeek {
+            window: browser.window.clone(),
+        },
+    );
+    browser.redraw(cx);
+    answer("https://example.com/first-paste");
+    cx.run_until_parked();
+    browser.redraw(cx);
+    assert_eq!(
+        browser.view(cx, |view| view.panel.typed().to_owned()),
+        "https://example.com/first-paste",
+        "only a key pressed elsewhere cancels the waiting paste"
+    );
+}
+
+#[gpui::test]
+fn pasting_twice_before_the_clipboard_answers_pastes_once(cx: &mut TestAppContext) {
+    let answer = slow_clipboard(cx);
+    let browser = extension_page(cx, Layout::Vertical);
+    browser.keys(cx, "cmd-v");
+    browser.keys(cx, "cmd-v");
+    answer("https://example.com/first");
+    cx.run_until_parked();
+    answer("https://example.com/second");
+    cx.run_until_parked();
+    browser.redraw(cx);
+    assert_eq!(
+        browser.view(cx, |view| view.panel.typed().to_owned()),
+        "https://example.com/second",
+        "the latest paste wins"
+    );
+}
+
+#[gpui::test]
 fn a_late_clipboard_answer_pastes_only_into_the_tab_it_was_pressed_on(cx: &mut TestAppContext) {
     let answer = slow_clipboard(cx);
     let browser = extension_page(cx, Layout::Vertical);
@@ -889,11 +980,13 @@ fn only_each_platforms_paste_chords_open_the_bar() {
         "v",
         "fn-cmd-v",
         "cmd-c",
+        "shift-insert",
+        "cmd-insert",
     ] {
         assert!(!opens(Platform::Mac, keys), "{keys} stays put on macOS");
     }
     for platform in [Platform::Windows, Platform::Linux] {
-        for keys in ["ctrl-v", "ctrl-shift-v"] {
+        for keys in ["ctrl-v", "ctrl-shift-v", "shift-insert"] {
             assert!(opens(platform, keys), "{keys} pastes on {platform:?}");
         }
         for keys in [
@@ -905,6 +998,12 @@ fn only_each_platforms_paste_chords_open_the_bar() {
             "v",
             "fn-ctrl-v",
             "ctrl-c",
+            "insert",
+            "ctrl-insert",
+            "ctrl-shift-insert",
+            "alt-shift-insert",
+            "cmd-shift-insert",
+            "fn-shift-insert",
         ] {
             assert!(!opens(platform, keys), "{keys} stays put on {platform:?}");
         }

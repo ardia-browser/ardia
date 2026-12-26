@@ -26,6 +26,7 @@ use gpui::{
 use unicode_segmentation::UnicodeSegmentation;
 
 pub use super::text_input_event::{Edit, InputEvent, SubmitKind};
+mod cutting;
 mod limits;
 mod selection_drag;
 
@@ -52,6 +53,7 @@ actions!(
         SelectAll,
         Copy,
         Cut,
+        CutSelected,
         Paste,
         Submit,
         SubmitAlternate,
@@ -335,6 +337,9 @@ pub fn bindings_for(platform: ardia_state::platform::Platform) -> Vec<KeyBinding
             KeyBinding::new("ctrl-y", Redo, context),
             KeyBinding::new("ctrl-shift-v", PasteAndMatchStyle, context),
             KeyBinding::new("ctrl-delete", DeleteWordRight, context),
+            KeyBinding::new("ctrl-insert", Copy, context),
+            KeyBinding::new("shift-insert", Paste, context),
+            KeyBinding::new("shift-delete", CutSelected, context),
         ]);
     }
     list
@@ -3538,9 +3543,9 @@ impl Render for TextInput {
         listen_actions!(field, cx {
             backspace delete delete_word_left delete_decomposing_action delete_to_start left right
             word_left word_right select_left select_right select_word_left select_word_right home
-            end select_home select_end select_all copy cut paste submit submit_alternate
-            submit_shift cancel move_up move_down accept show_character_palette select_up
-            select_down document_start document_end select_document_start select_document_end
+            end select_home select_end select_all copy cut cut_selected paste submit
+            submit_alternate submit_shift cancel move_up move_down accept show_character_palette
+            select_up select_down document_start document_end select_document_start select_document_end
             undo_action redo_action paste_and_match_style delete_word_right delete_to_end
             kill_to_end yank transpose open_line previous_line next_line page_down_line
             check_spelling toggle_spell_checking uppercase_word lowercase_word capitalize_word
@@ -6723,6 +6728,112 @@ mod tests {
         assert_eq!(selection_of(&input, cx), 0..0);
         cx.simulate_keystrokes("alt-right");
         assert_eq!(selection_of(&input, cx), 14..14);
+    }
+
+    const INSERT_KEY_PLATFORMS: [ardia_state::platform::Platform; 2] = [
+        ardia_state::platform::Platform::Linux,
+        ardia_state::platform::Platform::Windows,
+    ];
+
+    fn clipboard_of(cx: &mut VisualTestContext) -> Option<String> {
+        cx.read_from_clipboard().and_then(|item| item.text())
+    }
+
+    fn press_on(input: &Entity<TextInput>, cx: &mut VisualTestContext, keys: &str) -> String {
+        cx.write_to_clipboard(ClipboardItem::new_string("clip".to_owned()));
+        type_text(input, cx, "one two");
+        input.update(cx, |i, cx| {
+            i.move_to(0, cx);
+            i.select_to(3, cx);
+        });
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+        text_of(input, cx)
+    }
+
+    #[gpui::test]
+    fn insert_and_shift_delete_edit_like_the_letter_chords(cx: &mut TestAppContext) {
+        for platform in INSERT_KEY_PLATFORMS {
+            for multiline in [false, true] {
+                let (input, cx) = field_on(cx, multiline, platform);
+                let at = format!("{platform:?}, multiline {multiline}");
+                for keys in ["ctrl-c", "ctrl-insert"] {
+                    assert_eq!(press_on(&input, cx, keys), "one two", "{keys} on {at}");
+                    assert_eq!(clipboard_of(cx).as_deref(), Some("one"), "{keys} on {at}");
+                }
+                for keys in ["ctrl-v", "ctrl-shift-v", "shift-insert"] {
+                    assert_eq!(press_on(&input, cx, keys), "clip two", "{keys} on {at}");
+                    assert_eq!(clipboard_of(cx).as_deref(), Some("clip"), "{keys} on {at}");
+                }
+                for keys in ["ctrl-x", "shift-delete"] {
+                    assert_eq!(press_on(&input, cx, keys), " two", "{keys} on {at}");
+                    assert_eq!(clipboard_of(cx).as_deref(), Some("one"), "{keys} on {at}");
+                    cx.simulate_keystrokes("ctrl-z");
+                    assert_eq!(text_of(&input, cx), "one two", "undo {keys} on {at}");
+                }
+                for keys in ["delete", "ctrl-delete"] {
+                    assert_eq!(press_on(&input, cx, keys), " two", "{keys} on {at}");
+                    assert_eq!(clipboard_of(cx).as_deref(), Some("clip"), "{keys} on {at}");
+                }
+                for keys in ["insert", "ctrl-shift-insert", "alt-shift-insert"] {
+                    assert_eq!(press_on(&input, cx, keys), "one two", "{keys} on {at}");
+                    assert_eq!(clipboard_of(cx).as_deref(), Some("clip"), "{keys} on {at}");
+                }
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn insert_and_shift_delete_leave_the_clipboard_alone_with_nothing_selected(
+        cx: &mut TestAppContext,
+    ) {
+        for platform in INSERT_KEY_PLATFORMS {
+            let (input, cx) = field_on(cx, false, platform);
+            for text in ["", "one two"] {
+                for keys in ["ctrl-c", "ctrl-x", "ctrl-insert", "shift-delete"] {
+                    cx.write_to_clipboard(ClipboardItem::new_string("clip".to_owned()));
+                    type_text(&input, cx, text);
+                    input.update(cx, |i, cx| i.move_to(0, cx));
+                    cx.simulate_keystrokes(keys);
+                    assert_eq!(text_of(&input, cx), text, "{keys} on {platform:?}");
+                    assert_eq!(
+                        clipboard_of(cx).as_deref(),
+                        Some("clip"),
+                        "{keys} on {platform:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn a_secure_field_takes_shift_insert_but_never_gives_its_text_away(cx: &mut TestAppContext) {
+        for platform in INSERT_KEY_PLATFORMS {
+            let (input, cx) = field_on(cx, false, platform);
+            input.update(cx, |i, cx| i.set_secure(true, cx));
+            for keys in ["ctrl-c", "ctrl-x", "ctrl-insert", "shift-delete"] {
+                assert_eq!(
+                    press_on(&input, cx, keys),
+                    "one two",
+                    "{keys} on {platform:?}"
+                );
+                assert_eq!(
+                    clipboard_of(cx).as_deref(),
+                    Some("clip"),
+                    "{keys} on {platform:?}"
+                );
+            }
+            assert_eq!(press_on(&input, cx, "shift-insert"), "clip two");
+        }
+    }
+
+    #[gpui::test]
+    fn mac_fields_leave_insert_and_shift_delete_unbound(cx: &mut TestAppContext) {
+        let (input, cx) = mac_field(cx, false);
+        for keys in ["ctrl-insert", "shift-insert", "shift-delete"] {
+            assert_eq!(press_on(&input, cx, keys), "one two", "{keys}");
+            assert_eq!(clipboard_of(cx).as_deref(), Some("clip"), "{keys}");
+        }
     }
 
     #[test]

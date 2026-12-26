@@ -128,7 +128,7 @@ os-split-outside-adapter crates/ardia-ui/src/window/browser_window/store_draw.rs
 os-split-outside-adapter crates/ardia-ui/src/window/caption_buttons.rs 1 native: where the OS puts the window buttons
 os-split-outside-adapter crates/ardia-ui/src/window/capture/overlay.rs 2 history: wording per OS; ask ardia_state::platform_copy for the finished text
 os-split-outside-adapter crates/ardia-ui/src/window/command_home.rs 2 history: which part of the app runs a command per OS
-os-split-outside-adapter crates/ardia-ui/src/window/extension_new_tab_keys.rs 3 history: Command or Control as the main key; keybindings.rs has it
+os-split-outside-adapter crates/ardia-ui/src/window/extension_new_tab_keys.rs 2 history: Command or Control as the main key; keybindings.rs has it
 os-split-outside-adapter crates/ardia-ui/src/window/mod.rs 3 native: window kind and background per OS and compositor
 os-split-outside-adapter crates/ardia-ui/src/window/page_overlays.rs 1 history: a Unix open flag; ardia_fs::fs_modes wraps it
 unix-only-test-module crates/ardia-app/src/download_mover.rs 1 existing Unix-only test module predates the rule; split its Unix-only tests out under #12476

@@ -760,8 +760,7 @@ mod tests {
         fn drop(&mut self) {
             if !std::thread::panicking() {
                 let ended = self.reaches(|| {
-                    self.backend.active_session().is_none()
-                        && !self.backend.worker.0.lock().check.undelivered
+                    self.backend.active_session().is_none() && !self.backend.undelivered()
                 });
                 assert!(ended, "a check outlived its test");
             }
@@ -810,6 +809,12 @@ mod tests {
             assert!(downloading());
             run.ask(Install);
             drop(arrives);
+            let deadline = std::time::Instant::now() + Duration::from_secs(20);
+            while run.backend.busy() && std::time::Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(run.backend.undelivered(), "{package}");
+            updater::retry_switch();
             assert!(run.reaches(|| run.installed().is_some()), "{package}");
             assert_eq!(run.installed().as_deref(), Some(installs));
             let checked = run.reaches(|| {

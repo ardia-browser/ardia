@@ -118,6 +118,10 @@ pub(crate) mod desktop_update_worker {
             unreachable!()
         }
 
+        pub fn undelivered(&self) -> bool {
+            unreachable!()
+        }
+
         pub fn active_session(&self) -> Option<u64> {
             unreachable!()
         }

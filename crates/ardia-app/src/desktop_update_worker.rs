@@ -157,6 +157,10 @@ impl<R> UpdateWorker<R> {
         self.0.lock().gate.active != WorkerActivity::Idle
     }
 
+    pub(crate) fn undelivered(&self) -> bool {
+        self.0.lock().check.undelivered
+    }
+
     pub(crate) fn active_session(&self) -> Option<u64> {
         self.0.lock().gate.checking_session()
     }

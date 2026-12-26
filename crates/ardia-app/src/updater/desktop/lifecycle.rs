@@ -233,6 +233,8 @@ pub trait SessionBackend: Clone + Send + 'static {
 
     fn busy(&self) -> bool;
 
+    fn undelivered(&self) -> bool;
+
     fn active_session(&self) -> Option<u64>;
 
     fn current_session(&self) -> u64;
@@ -328,6 +330,10 @@ impl<A: UpdateInstaller> SessionBackend for DesktopBackend<A> {
 
     fn busy(&self) -> bool {
         self.worker.busy()
+    }
+
+    fn undelivered(&self) -> bool {
+        self.worker.undelivered()
     }
 
     fn active_session(&self) -> Option<u64> {

@@ -427,11 +427,11 @@ impl<D: DesktopUpdateDriver> DesktopSparkle<D> {
     }
 
     pub fn can_check(&self) -> bool {
-        !self.backend.busy()
+        !self.session_in_progress()
     }
 
     pub fn session_in_progress(&self) -> bool {
-        self.backend.busy()
+        self.backend.busy() || self.backend.undelivered()
     }
 
     pub fn current_session(&self) -> Option<u64> {
@@ -637,6 +637,10 @@ pub(super) mod tests {
 
         fn busy(&self) -> bool {
             self.1.busy()
+        }
+
+        fn undelivered(&self) -> bool {
+            self.1.undelivered()
         }
 
         fn active_session(&self) -> Option<u64> {

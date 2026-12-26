@@ -17,6 +17,9 @@ class ExternalLinksTest {
         assertFalse(ExternalLinks.triesAppFirst("https://www.youtube.com/watch?v=1", "youtube.com"))
         assertFalse(ExternalLinks.triesAppFirst("https://github.com/ardia-browser/ardia/releases/download/android-v1.1.4/Ardia-1.1.4.apk", "ardia.dev"))
         assertFalse(ExternalLinks.triesAppFirst("https://github.com/a/App.DMG?raw=1#top", "news.example"))
+        assertFalse(ExternalLinks.triesAppFirst("https://github.com/a/App%2Eapk", "news.example"))
+        assertFalse(ExternalLinks.triesAppFirst("https://github.com/a/App.%61pk", "news.example"))
+        assertFalse(ExternalLinks.triesAppFirst("https://github.com/a/100%.apk", "news.example"))
         assertFalse(ExternalLinks.triesAppFirst("ardia://start", null))
         assertFalse(ExternalLinks.triesAppFirst("about:blank", null))
     }

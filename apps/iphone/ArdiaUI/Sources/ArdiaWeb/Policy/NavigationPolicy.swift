@@ -91,11 +91,17 @@ nonisolated public enum NavigationPolicy {
 
   public static func triesAppFirst(_ request: NavigationRequest, from page: URL?) -> Bool {
     guard request.isMainFrame, request.isLinkTap, !request.isRedirect, !request.isPrivate, route(request) == .web,
-      let url = request.url, url.scheme?.lowercased() == "https", !fileEndings.contains(url.pathExtension.lowercased()),
+      let url = request.url, url.scheme?.lowercased() == "https", !isFile(url),
       let target = url.host(percentEncoded: false)?.lowercased(), !target.isEmpty,
       let current = page?.host(percentEncoded: false)?.lowercased(), !current.isEmpty
     else { return false }
     return PageHost.registrable(target) != PageHost.registrable(current)
+  }
+
+  static func isFile(_ url: URL) -> Bool {
+    let name = url.path(percentEncoded: false).split(separator: "/", omittingEmptySubsequences: false).last ?? ""
+    guard let dot = name.lastIndex(of: ".") else { return false }
+    return fileEndings.contains(name[name.index(after: dot)...].lowercased())
   }
 
   public static func isWebPage(_ url: URL?) -> Bool {

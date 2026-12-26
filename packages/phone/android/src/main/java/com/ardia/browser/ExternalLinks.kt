@@ -53,7 +53,8 @@ object ExternalLinks {
     fun triesAppFirst(url: String, currentHost: String?): Boolean {
         val target = BrowserUrl.host(url) ?: return false
         if (!BrowserUrl.isWeb(url) || target == currentHost) return false
-        return BrowserUrl.path(url).substringAfterLast('/').substringAfterLast('.', "").lowercase() !in fileEndings
+        val name = BrowserUrl.path(url).substringAfterLast('/')
+        return (decode(name) ?: name).substringAfterLast('.', "").lowercase() !in fileEndings
     }
 
     fun asksBeforeOpening(isMainFrame: Boolean, hasGesture: Boolean): Boolean = isMainFrame || hasGesture

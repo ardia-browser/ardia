@@ -1,3 +1,5 @@
+use std::cell::Cell;
+
 use futures::channel::oneshot;
 
 use gpui::{
@@ -130,21 +132,27 @@ struct Surface<'a> {
     narrowest: Pixels,
     pane_left: f32,
     focus: &'a FocusHandle,
-    scroll: &'a ScrollHandle,
+    scroll: &'a MenuScroll,
     active: Option<usize>,
     priority: usize,
 }
 
-fn loses_its_row(scroll: &ScrollHandle, row: usize, room: Pixels) -> bool {
-    let Some(row) = scroll.bounds_for_item(row) else {
-        return true;
-    };
-    let list = scroll.bounds();
-    let height = room.min(list.size.height + scroll.max_offset().y);
-    let top = row.top() + scroll.offset().y;
-    (list.size.height - height).abs() > gpui::px(1.)
-        && top < list.bottom()
-        && top + row.size.height > list.top()
+#[derive(Default)]
+pub(crate) struct MenuScroll {
+    pub(crate) rows: ScrollHandle,
+    room: Cell<Pixels>,
+}
+
+impl MenuScroll {
+    fn loses(&self, row: usize, room: Pixels) -> bool {
+        let before = self.room.replace(room);
+        let Some(row) = self.rows.bounds_for_item(row) else {
+            return true;
+        };
+        let list = self.rows.bounds();
+        let top = row.top() + self.rows.offset().y;
+        room != before && top < list.bottom() && top + row.size.height > list.top()
+    }
 }
 
 fn render_surface(
@@ -194,8 +202,8 @@ fn render_surface(
     let active = active.unwrap_or(start).min(count.saturating_sub(1));
     let rows_room =
         (place.max_height - 2.0 * f32::from(px(ardia_theme::layout::panel::LIST_PADDING))).max(0.0);
-    if loses_its_row(scroll, active, gpui::px(rows_room)) {
-        scroll.scroll_to_item(active);
+    if scroll.loses(active, gpui::px(rows_room)) {
+        scroll.rows.scroll_to_item(active);
     }
     let enter_submenu = items
         .get(active)
@@ -334,7 +342,7 @@ fn render_surface(
                                     .flex_col()
                                     .max_h(gpui::px(rows_room))
                                     .overflow_y_scroll()
-                                    .track_scroll(scroll)
+                                    .track_scroll(&scroll.rows)
                                     .children(rows),
                             ),
                     ),
@@ -371,7 +379,7 @@ struct OpenMenu {
     p: Palette,
     focus: FocusHandle,
     previous: Option<FocusHandle>,
-    scroll: ScrollHandle,
+    scroll: MenuScroll,
     active: Option<usize>,
 }
 
@@ -413,7 +421,7 @@ impl Popup {
                 p,
                 focus: focus.clone(),
                 previous,
-                scroll: ScrollHandle::new(),
+                scroll: MenuScroll::default(),
                 active: None,
             });
             window.defer(cx, move |window, cx| window.focus(&focus, cx));
@@ -428,7 +436,7 @@ impl Popup {
         let choice = match event {
             MenuEvent::Active(index) => {
                 menu.active = Some(index);
-                menu.scroll.scroll_to_item(index);
+                menu.scroll.rows.scroll_to_item(index);
                 return;
             }
             MenuEvent::Pick(index) => {
@@ -454,7 +462,7 @@ impl Popup {
                 if !item.children.is_empty() {
                     menu.submenu = Some(slot);
                     menu.active = None;
-                    menu.scroll = ScrollHandle::new();
+                    menu.scroll = MenuScroll::default();
                     return;
                 }
                 Some(item.id.clone())

@@ -314,7 +314,7 @@ fn shows_whole(
 
 fn list_offset(cx: &mut TestAppContext, handle: WindowHandle<SettingsWindowView>) -> Pixels {
     handle
-        .update(cx, |view, _, _| view.menu_scroll.offset().y)
+        .update(cx, |view, _, _| view.menu_scroll.rows.offset().y)
         .expect("open")
 }
 
@@ -327,6 +327,18 @@ fn the_ticked_row_stays_in_view_when_the_window_gets_less_tall_and_taller(cx: &m
         assert!(shows_whole(cx, handle, last), "at {height}");
         assert!(height > 480. || !shows_whole(cx, handle, 0));
     }
+}
+
+#[gpui::test]
+fn the_ticked_row_stays_in_view_while_the_window_shrinks_a_pixel_at_a_time(
+    cx: &mut TestAppContext,
+) {
+    let (handle, last) = open_engines(cx, 520.);
+    for height in (440..520).rev() {
+        resize(cx, handle, height as f32);
+        assert!(shows_whole(cx, handle, last), "at {height}");
+    }
+    assert!(!shows_whole(cx, handle, 0));
 }
 
 #[gpui::test]

@@ -104,7 +104,7 @@ fn mac_copy(relative: &str, source: &str) -> Vec<String> {
 #[test]
 fn settings_reports_and_the_theme_editor_name_mac_things_only_on_a_mac() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut files = Vec::new();
+    let mut files = vec![root.join("theme_editor.rs")];
     for folder in FOLDERS {
         sources(&root.join(folder), &mut files);
     }

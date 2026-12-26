@@ -196,7 +196,7 @@ pub struct SettingsWindowView {
         std::cell::RefCell<std::collections::HashMap<SharedString, gpui::Bounds<gpui::Pixels>>>,
     >,
     pub(crate) menu_focus: FocusHandle,
-    pub(crate) menu_scroll: gpui::ScrollHandle,
+    pub(crate) menu_scroll: fitted_menu::MenuScroll,
     pub(crate) menu_active: Option<usize>,
     pub(crate) menu_return: Option<FocusHandle>,
     pub(crate) system: rows::System,
@@ -424,7 +424,7 @@ impl SettingsWindowView {
             menu_viewport: gpui::size(px(SETTINGS_SIZE[0]), px(SETTINGS_SIZE[1])),
             menu_anchors: Default::default(),
             menu_focus: cx.focus_handle(),
-            menu_scroll: gpui::ScrollHandle::new(),
+            menu_scroll: fitted_menu::MenuScroll::default(),
             menu_active: None,
             menu_return: None,
             system: rows::System::default(),
@@ -1803,7 +1803,7 @@ impl SettingsWindowView {
     fn focus_fitted_menu(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.menu_active = None;
         if open {
-            self.menu_scroll = gpui::ScrollHandle::new();
+            self.menu_scroll = fitted_menu::MenuScroll::default();
             if !self.menu_focus.is_focused(window) {
                 self.menu_return = window.focused(cx);
             }
@@ -1837,7 +1837,7 @@ impl SettingsWindowView {
             other if other.starts_with(panes::MENU_ACTIVE_COMMAND) => {
                 if let Ok(index) = other[panes::MENU_ACTIVE_COMMAND.len()..].parse::<usize>() {
                     self.menu_active = Some(index);
-                    self.menu_scroll.scroll_to_item(index);
+                    self.menu_scroll.rows.scroll_to_item(index);
                     cx.notify();
                 }
             }

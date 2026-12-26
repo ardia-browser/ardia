@@ -517,7 +517,6 @@ pub(crate) struct WaylandNativeViews {
     input_stop: RefCell<Option<InputStop>>,
     views: RefCell<Vec<AttachedView>>,
     stacked: RefCell<Vec<NativeViewId>>,
-    stacked_pointer_locked: Cell<Option<NativeViewId>>,
     pointer_locked: Cell<Option<NativeViewId>>,
     pointer_lock_changed: RefCell<Option<PointerLockChanged>>,
     focused: Cell<Option<NativeViewId>>,
@@ -566,7 +565,6 @@ impl WaylandNativeViews {
             input_stop: RefCell::default(),
             views: RefCell::default(),
             stacked: RefCell::default(),
-            stacked_pointer_locked: Cell::new(None),
             pointer_locked: Cell::new(None),
             pointer_lock_changed: RefCell::new(None),
             focused: Cell::new(None),
@@ -670,56 +668,20 @@ impl WaylandNativeViews {
             input_stop.subsurface.place_below(&self.parent);
         }
         *self.stacked.borrow_mut() = shown_order.to_vec();
-        self.stacked_pointer_locked.set(locked);
     }
 
-    fn notify_pointer_lock_changed(&self, locked: bool) {
+    pub(crate) fn set_pointer_locked(&self, id: NativeViewId, locked: bool) {
+        if (self.pointer_locked.get() == Some(id)) == locked {
+            return;
+        }
+        self.pointer_locked.set(locked.then_some(id));
+        let order = self.stacked.borrow().clone();
+        self.apply_stacking(&order);
         if let Ok(changed) = self.pointer_lock_changed.try_borrow()
             && let Some(changed) = changed.as_ref()
         {
             changed(locked);
         }
-    }
-
-    pub(crate) fn set_pointer_locked(&self, id: NativeViewId, locked: bool) {
-        let next = if locked {
-            let Ok(views) = self.views.try_borrow() else {
-                return;
-            };
-            if !views.iter().any(|attached| attached.id == id) {
-                return;
-            }
-            Some(id)
-        } else if self.pointer_locked.get() == Some(id) {
-            None
-        } else {
-            return;
-        };
-        if self.pointer_locked.get() == next {
-            return;
-        }
-        self.pointer_locked.set(next);
-        let order = self
-            .stacked
-            .try_borrow()
-            .map(|stacked| stacked.clone())
-            .unwrap_or_default();
-        if !order.is_empty() {
-            self.apply_stacking(&order);
-        } else if let Some(subsurface) = self.views.try_borrow().ok().and_then(|views| {
-            views
-                .iter()
-                .find(|attached| attached.id == id)
-                .and_then(|attached| attached.subsurface.clone())
-        }) {
-            if next.is_some() {
-                subsurface.place_above(&self.parent);
-            } else {
-                subsurface.place_below(&self.parent);
-            }
-            self.stacked_pointer_locked.set(next);
-        }
-        self.notify_pointer_lock_changed(next.is_some());
         self.parent.commit();
         self.connection.flush().log_err();
     }
@@ -833,12 +795,7 @@ impl WaylandNativeViews {
         if let Ok(mut stacked) = self.stacked.try_borrow_mut() {
             stacked.retain(|stacked| *stacked != id);
         }
-        if self.pointer_locked.get() == Some(id) {
-            self.pointer_locked.set(None);
-            self.stacked_pointer_locked.set(None);
-            self.notify_pointer_lock_changed(false);
-            self.parent.commit();
-        }
+        self.set_pointer_locked(id, false);
         if self.focused.get() == Some(id) {
             self.set_focused(None);
             if let Ok(released) = self.keyboard_released.try_borrow()
@@ -1109,7 +1066,6 @@ impl WaylandNativeViews {
             || input_stop_created
             || !mapped.is_empty()
             || *self.stacked.borrow() != shown_order
-            || self.stacked_pointer_locked.get() != self.pointer_locked.get()
         {
             self.apply_stacking(&shown_order);
         }

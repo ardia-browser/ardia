@@ -107,7 +107,7 @@ struct PageNotice {
   uint64_t page = 0;
   bool gone = false;
   uint64_t committed = 0;
-  int8_t pointer_lock = 0;
+  std::optional<bool> pointer_locked = std::nullopt;
 };
 
 class PageNotices {
@@ -122,7 +122,7 @@ class PageNotices {
         IsFocus(notices_.back())) {
       return;
     }
-    notices_.push_back(PageNotice{page, gone, 0, 0});
+    notices_.push_back(PageNotice{page, gone, 0});
     Trim();
   }
 
@@ -136,7 +136,7 @@ class PageNotices {
         return;
       }
     }
-    notices_.push_back(PageNotice{page, false, seq, 0});
+    notices_.push_back(PageNotice{page, false, seq});
     Trim();
   }
 
@@ -144,14 +144,13 @@ class PageNotices {
     if (page == 0) {
       return;
     }
-    const int8_t state = locked ? 1 : -1;
     for (PageNotice& notice : notices_) {
-      if (notice.page == page && notice.pointer_lock != 0) {
-        notice.pointer_lock = state;
+      if (notice.page == page && notice.pointer_locked.has_value()) {
+        notice.pointer_locked = locked;
         return;
       }
     }
-    notices_.push_back(PageNotice{page, false, 0, state});
+    notices_.push_back(PageNotice{page, false, 0, locked});
     Trim();
   }
 
@@ -169,7 +168,8 @@ class PageNotices {
 
  private:
   static bool IsFocus(const PageNotice& notice) {
-    return !notice.gone && notice.committed == 0 && notice.pointer_lock == 0;
+    return !notice.gone && notice.committed == 0 &&
+           !notice.pointer_locked.has_value();
   }
 
   bool EraseFirst(bool (*evictable)(const std::deque<PageNotice>&, size_t)) {
@@ -221,10 +221,10 @@ inline std::string PageNoticeJson(const PageNotice& notice) {
            "\",\"event\":\"committed\",\"seq\":\"" +
            std::to_string(notice.committed) + "\"}";
   }
-  if (notice.pointer_lock != 0) {
+  if (notice.pointer_locked.has_value()) {
     return std::string("{\"page\":\"") + std::to_string(notice.page) +
            "\",\"event\":\"" +
-           (notice.pointer_lock > 0 ? "pointer_locked" : "pointer_unlocked") +
+           (*notice.pointer_locked ? "pointer_locked" : "pointer_unlocked") +
            "\"}";
   }
   return std::string("{\"page\":\"") + std::to_string(notice.page) +

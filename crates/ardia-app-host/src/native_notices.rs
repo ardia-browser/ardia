@@ -40,9 +40,9 @@ pub(crate) fn take(notice: NativeViewNotice) {
             ));
         });
         tell(notice);
-    } else if matches!(notice, NativeViewNotice::PointerLock(_, _)) {
-        tell(notice);
-    } else if DRAWING.get() || HELD.with_borrow(|held| !held.is_empty()) {
+    } else if !matches!(notice, NativeViewNotice::PointerLock(..))
+        && (DRAWING.get() || HELD.with_borrow(|held| !held.is_empty()))
+    {
         HELD.with_borrow_mut(|held| held.push_back(notice));
     } else {
         tell(notice);

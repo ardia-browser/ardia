@@ -351,13 +351,19 @@ mod tests {
         let (mut client, host) = connect(2, 4);
         assert_eq!(client.submit_command(navigate(1)), Ok(CommandSeq(1)));
         assert_eq!(client.submit_command(navigate(2)), Ok(CommandSeq(2)));
+        let (begun_tx, begun_rx) = sync_channel(1);
         let (done_tx, done_rx) = sync_channel(1);
         std::thread::spawn(move || {
+            let _ = begun_tx.try_send(());
             let started = Instant::now();
             let answer = client.submit_command(navigate(3));
             let prompt = started.elapsed() < PROMPT;
             let _ = done_tx.try_send((client, answer, prompt));
         });
+        assert!(
+            arrives_within(HANG_GUARD, &begun_rx).is_some(),
+            "the submitting thread never started"
+        );
         if let Some((client, answer, prompt)) = arrives_within(ROOM_AFTER, &done_rx) {
             return prompt.then_some((client, host, answer));
         }

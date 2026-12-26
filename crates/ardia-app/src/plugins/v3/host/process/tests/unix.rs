@@ -30,13 +30,16 @@ fn close_returns_while_a_write_is_stuck() -> bool {
     let writer = Arc::clone(&proc);
     let blocked = std::thread::spawn(move || writer.write_stdin("x"));
     writing.recv_timeout(HANG_GUARD).expect("the write starts");
+    let (begin, begun) = std::sync::mpsc::channel();
     let (closed, close) = std::sync::mpsc::channel();
     let closer = Arc::clone(&proc);
     let closing = std::thread::spawn(move || {
+        let _ = begin.send(());
         let started = Instant::now();
         let was_open = closer.close_stdin();
         closed.send(was_open && started.elapsed() < PROMPT)
     });
+    begun.recv_timeout(HANG_GUARD).expect("the close starts");
     let returned = close.recv_timeout(FREED_AFTER);
     assert!(
         proc.stdin.try_lock().is_none(),

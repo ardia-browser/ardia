@@ -33,7 +33,7 @@ use crate::primitives::theme_bridge::hsla;
 use crate::primitives::tokens::{Curve, SpringPair, Tween, duration};
 use crate::primitives::tokens::{capsule, space};
 use crate::profiles::layer::{PeopleMsg, ProfilePlace};
-use crate::profiles::{PROFILE_SYMBOLS, create::color_stack, profile_badge};
+use crate::profiles::{PROFILE_SYMBOLS, create::color_stack, profile_badge, update_profile};
 use crate::reorder_row::trade_index;
 use crate::scale::px;
 use crate::settings::SettingsWindowView;
@@ -180,15 +180,10 @@ pub fn icon_control(view: &SettingsWindowView) -> AnyElement {
     let remove = has_icon.then(|| {
         let profile = profile.clone();
         div().debug_selector(|| "profile-icon-remove".into()).child(
-            PushButton::new("profile-icon-remove", "Remove", &p).on_click(view.emit.click(
-                Msg::Store(Action::UpdateProfile {
-                    profile,
-                    patch: state::ProfilePatch {
-                        icon: Some(None),
-                        ..state::ProfilePatch::default()
-                    },
-                }),
-            )),
+            PushButton::new("profile-icon-remove", "Remove", &p).on_click(
+                view.emit
+                    .click(Msg::Store(update_profile(profile, |p| p.icon = Some(None)))),
+            ),
         )
     });
     let emit = view.emit.clone();
@@ -350,13 +345,8 @@ pub fn share_top_apps_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
                 on,
                 false,
                 move |on| {
-                    vec![Msg::Store(Action::UpdateProfile {
-                        profile: target.clone(),
-                        patch: state::ProfilePatch {
-                            share_top_apps: Some(on),
-                            ..state::ProfilePatch::default()
-                        },
-                    })]
+                    let action = update_profile(target.clone(), |p| p.share_top_apps = Some(on));
+                    vec![Msg::Store(action)]
                 },
             );
             Some(extra_row(

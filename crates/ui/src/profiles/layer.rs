@@ -4,7 +4,8 @@ use gpui::{
     AnyElement, Context, Entity, IntoElement, MouseButton, ParentElement, Render, SharedString,
     Styled, Subscription, Window, deferred, div, prelude::*,
 };
-use state::{Action, ProfileId, ProfilePatch, WindowId};
+use state::live::LiveCommand;
+use state::{Action, ProfileId, WindowId};
 use theme::ProfileColor;
 use theme::tokens::{space, swatch};
 
@@ -24,8 +25,11 @@ use crate::primitives::tokens::SheetSize;
 use crate::profiles::create::{
     self, CreateForm, SUBTITLE, TITLE, chosen_name, selected_group, share_description, share_title,
 };
-use crate::profiles::{PROFILE_SYMBOLS, tokens, unused_profile_color};
+use crate::profiles::{
+    PROFILE_SYMBOLS, create_profile, rename_action, tokens, unused_profile_color, update_profile,
+};
 use crate::scale::px;
+use crate::sidebar::icon_picker as folder_icons;
 
 mod filter;
 mod names;
@@ -60,16 +64,28 @@ struct CreateSheet {
     _input: Subscription,
 }
 
+enum EditTarget {
+    Profile(ProfileId),
+    LiveFolder(String),
+}
+
+impl EditTarget {
+    fn profile(&self) -> Option<&ProfileId> {
+        match self {
+            Self::Profile(id) => Some(id),
+            Self::LiveFolder(_) => None,
+        }
+    }
+}
+
 struct RenameSheet {
-    profile: ProfileId,
-    live_folder: Option<String>,
+    target: EditTarget,
     input: Entity<TextInput>,
     _input: Subscription,
 }
 
 struct Picker {
-    profile: ProfileId,
-    live_folder: Option<String>,
+    target: EditTarget,
     view: Entity<IconPickerView>,
     _events: Subscription,
 }
@@ -131,7 +147,7 @@ impl PeopleLayer {
     }
 
     pub fn renaming(&self) -> Option<&ProfileId> {
-        self.rename.as_ref().map(|r| &r.profile)
+        self.rename.as_ref()?.target.profile()
     }
 
     #[cfg(test)]
@@ -144,7 +160,7 @@ impl PeopleLayer {
     }
 
     pub fn picking_for(&self) -> Option<&ProfileId> {
-        self.picker.as_ref().map(|p| &p.profile)
+        self.picker.as_ref()?.target.profile()
     }
 
     fn look(&self, window: &Window) -> Look {
@@ -156,14 +172,23 @@ impl PeopleLayer {
         match msg {
             PeopleMsg::CreateProfile => self.open_create(Vec::new(), None, window, cx),
             PeopleMsg::CreateProfileMovingTabs(tabs) => self.open_create(tabs, None, window, cx),
-            PeopleMsg::Rename(profile) => self.open_rename(profile, window, cx),
+            PeopleMsg::Rename(profile) => {
+                self.open_rename(EditTarget::Profile(profile), window, cx)
+            }
             PeopleMsg::OpenIconPicker { profile, place } => {
-                self.open_picker(profile, place, window, cx)
+                self.open_picker(EditTarget::Profile(profile), place, window, cx)
             }
             PeopleMsg::AnchorAt(anchor) => self.anchor = anchor,
-            PeopleMsg::RenameLiveFolder(folder) => self.open_live_rename(folder, window, cx),
+            PeopleMsg::RenameLiveFolder(folder) => {
+                self.open_rename(EditTarget::LiveFolder(folder), window, cx)
+            }
             PeopleMsg::FilterLiveFolder(folder) => self.open_live_filter(folder, window, cx),
-            PeopleMsg::OpenLiveIconPicker(folder) => self.open_live_picker(folder, window, cx),
+            PeopleMsg::OpenLiveIconPicker(folder) => self.open_picker(
+                EditTarget::LiveFolder(folder),
+                ProfilePlace::Sidebar,
+                window,
+                cx,
+            ),
         }
         cx.notify();
     }
@@ -183,24 +208,13 @@ impl PeopleLayer {
         }
     }
 
-    pub fn submit_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn submit_create(&mut self, cx: &mut Context<Self>) {
         let Some(sheet) = self.create.take() else {
             return;
         };
         let state = self.host.store().snapshot();
         let name = chosen_name(sheet.input.read(cx).text(), &state);
-        self.host.dispatch(Action::CreateProfile {
-            name,
-            color: Some(sheet.form.color),
-            icon: None,
-        });
-        let after = self.host.store().snapshot();
-        if let Some(created) = after
-            .profile_order
-            .iter()
-            .find(|id| !state.profile_order.contains(id))
-            .cloned()
-        {
+        if let Some(created) = create_profile(&*self.host, name, Some(sheet.form.color)) {
             if sheet.form.share {
                 let groups = super::data_groups(&state);
                 if let Some(with) = selected_group(&groups, sheet.form.share_with.as_ref())
@@ -219,31 +233,38 @@ impl PeopleLayer {
                     before: None,
                     background: false,
                 });
-            } else if after.window(self.window_id.as_str()).is_some() {
+            } else if state.window(self.window_id.as_str()).is_some() {
                 self.host.dispatch(Action::SwitchProfile {
                     window: self.window_id.clone(),
                     profile: created,
                 });
             }
         }
-        let _ = window;
         cx.notify();
     }
 
-    fn open_rename(&mut self, profile: ProfileId, window: &mut Window, cx: &mut Context<Self>) {
-        let state = self.host.store().snapshot();
-        let Some(found) = state.profile(profile.as_str()) else {
-            return;
+    fn open_rename(&mut self, target: EditTarget, window: &mut Window, cx: &mut Context<Self>) {
+        let (prompt, name) = match &target {
+            EditTarget::Profile(id) => {
+                let state = self.host.store().snapshot();
+                let Some(profile) = state.profiles.get(id) else {
+                    return;
+                };
+                (create::name_prompt(&state), profile.name.clone())
+            }
+            EditTarget::LiveFolder(id) => {
+                let Some(live) = self.host.live() else {
+                    return;
+                };
+                let Some(folder) = live.folders.get(id) else {
+                    return;
+                };
+                ("Live folder name", folder.name.clone())
+            }
         };
-        let (input, subscription) = self.name_input(
-            create::name_prompt(&state),
-            Some(found.name.clone()),
-            window,
-            cx,
-        );
+        let (input, subscription) = self.name_input(prompt, Some(name), window, cx);
         self.rename = Some(RenameSheet {
-            profile,
-            live_folder: None,
+            target,
             input,
             _input: subscription,
         });
@@ -253,173 +274,86 @@ impl PeopleLayer {
         let Some(sheet) = self.rename.take() else {
             return;
         };
+        cx.notify();
         let name = sheet.input.read(cx).text().trim().to_owned();
-        if let Some(folder) = sheet.live_folder {
-            if !name.is_empty() {
-                self.host
-                    .live_command(state::live::LiveCommand::Rename { folder, name });
-            }
-            cx.notify();
+        if name.is_empty() {
             return;
         }
-        let state = self.host.store().snapshot();
-        let changed = state
-            .profile(sheet.profile.as_str())
-            .is_some_and(|p| !name.is_empty() && p.name != name);
-        if changed {
-            self.host.dispatch(Action::UpdateProfile {
-                profile: sheet.profile,
-                patch: ProfilePatch {
-                    name: Some(name),
-                    ..ProfilePatch::default()
-                },
-            });
+        match sheet.target {
+            EditTarget::LiveFolder(folder) => {
+                self.host.live_command(LiveCommand::Rename { folder, name })
+            }
+            EditTarget::Profile(id) => {
+                let state = self.host.store().snapshot();
+                if state.profiles.get(&id).is_some_and(|p| p.name != name) {
+                    self.host.dispatch(rename_action(id, name));
+                }
+            }
         }
-        cx.notify();
     }
 
     fn open_picker(
         &mut self,
-        profile: ProfileId,
+        target: EditTarget,
         place: ProfilePlace,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let state = self.host.store().snapshot();
-        let Some(found) = state.profile(profile.as_str()) else {
-            return;
+        let (current, symbols, actions) = match &target {
+            EditTarget::Profile(id) => {
+                let state = self.host.store().snapshot();
+                let Some(profile) = state.profiles.get(id) else {
+                    return;
+                };
+                let actions = picker_actions(place, profile.icon.as_deref());
+                (profile.icon.clone(), PROFILE_SYMBOLS, actions)
+            }
+            EditTarget::LiveFolder(id) => {
+                let Some(live) = self.host.live() else {
+                    return;
+                };
+                let Some(folder) = live.folders.get(id) else {
+                    return;
+                };
+                let actions = folder_icons::actions(false, folder.icon.as_deref());
+                (folder.icon.clone(), folder_icons::SIDEBAR_SYMBOLS, actions)
+            }
         };
-        let current = found.icon.clone();
-        let p = self.look(window).p;
         let viewport = window.viewport_size();
         let room = Room {
             width: crate::scale::points(viewport.width),
             height: crate::scale::points(viewport.height),
         };
-        let height = picker::height(true);
-        let place_at = near_anchor(self.anchor.take(), height, room);
-        let actions = picker_actions(place, current.as_deref());
-        let host = Arc::clone(&self.host);
-        let view = cx.new(|cx| {
-            IconPickerView::new(
-                host,
-                PickerSetup {
-                    current,
-                    symbols: PROFILE_SYMBOLS,
-                    actions,
-                    place: place_at,
-                    p,
-                },
-                window,
-                cx,
-            )
-        });
-        let chosen_for = profile.clone();
-        let events = cx.subscribe(&view, move |layer, _, event, cx| match event {
-            IconPickerEvent::Choose(icon) => layer.choose_icon(&chosen_for, icon.clone(), cx),
-            IconPickerEvent::Close => {
-                layer.picker = None;
-                cx.notify();
+        let height = picker::height(!actions.is_empty());
+        let setup = PickerSetup {
+            current,
+            symbols,
+            actions,
+            place: near_anchor(self.anchor.take(), height, room),
+            p: self.look(window).p,
+        };
+        let view = cx.new(|cx| IconPickerView::new(self.host.clone(), setup, window, cx));
+        let events = cx.subscribe(&view, |layer, _, event, cx| {
+            if let Some(picker) = layer.picker.take()
+                && let IconPickerEvent::Choose(icon) = event
+            {
+                let icon = icon.clone();
+                match picker.target {
+                    EditTarget::Profile(id) => layer
+                        .host
+                        .dispatch(update_profile(id, |p| p.icon = Some(icon))),
+                    EditTarget::LiveFolder(folder) => layer
+                        .host
+                        .live_command(LiveCommand::SetIcon { folder, icon }),
+                }
             }
+            cx.notify();
         });
         self.picker = Some(Picker {
-            profile,
-            live_folder: None,
+            target,
             view,
             _events: events,
         });
-    }
-
-    fn open_live_rename(&mut self, folder: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(name) = self
-            .host
-            .live()
-            .and_then(|l| l.folders.get(&folder).map(|f| f.name.clone()))
-        else {
-            return;
-        };
-        let (input, subscription) = self.name_input("Live folder name", Some(name), window, cx);
-        self.rename = Some(RenameSheet {
-            profile: ProfileId::default_profile(),
-            live_folder: Some(folder),
-            input,
-            _input: subscription,
-        });
-    }
-
-    fn open_live_picker(&mut self, folder: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(current) = self
-            .host
-            .live()
-            .and_then(|l| l.folders.get(&folder).map(|f| f.icon.clone()))
-        else {
-            return;
-        };
-        let p = self.look(window).p;
-        let viewport = window.viewport_size();
-        let room = Room {
-            width: crate::scale::points(viewport.width),
-            height: crate::scale::points(viewport.height),
-        };
-        let actions = crate::sidebar::icon_picker::actions(false, current.as_deref());
-        let place_at = near_anchor(
-            self.anchor.take(),
-            picker::height(!actions.is_empty()),
-            room,
-        );
-        let host = Arc::clone(&self.host);
-        let view = cx.new(|cx| {
-            IconPickerView::new(
-                host,
-                PickerSetup {
-                    current,
-                    symbols: crate::sidebar::icon_picker::SIDEBAR_SYMBOLS,
-                    actions,
-                    place: place_at,
-                    p,
-                },
-                window,
-                cx,
-            )
-        });
-        let target = folder.clone();
-        let events = cx.subscribe(&view, move |layer, _, event, cx| match event {
-            IconPickerEvent::Choose(icon) => {
-                layer.host.live_command(state::live::LiveCommand::SetIcon {
-                    folder: target.clone(),
-                    icon: icon.clone(),
-                });
-                layer.picker = None;
-                cx.notify();
-            }
-            IconPickerEvent::Close => {
-                layer.picker = None;
-                cx.notify();
-            }
-        });
-        self.picker = Some(Picker {
-            profile: ProfileId::default_profile(),
-            live_folder: Some(folder),
-            view,
-            _events: events,
-        });
-    }
-
-    pub fn choose_icon(
-        &mut self,
-        profile: &ProfileId,
-        icon: Option<String>,
-        cx: &mut Context<Self>,
-    ) {
-        self.host.dispatch(Action::UpdateProfile {
-            profile: profile.clone(),
-            patch: ProfilePatch {
-                icon: Some(icon),
-                ..ProfilePatch::default()
-            },
-        });
-        self.picker = None;
-        cx.notify();
     }
 
     fn render_create(
@@ -539,7 +473,7 @@ impl PeopleLayer {
                     ("create-cancel", "Cancel"),
                     ("create-confirm", if spaces {"Create Space"} else {"Create Profile"}),
                     cx.listener(|layer, _, _, cx| layer.close(cx)),
-                    cx.listener(|layer, _, window, cx| layer.submit_create(window, cx)),
+                    cx.listener(|layer, _, _, cx| layer.submit_create(cx)),
                 ),
             ],
         )
@@ -561,7 +495,7 @@ impl PeopleLayer {
                     .flex_col()
                     .gap(px(space::L))
                     .child(dialog_title(
-                        if sheet.live_folder.is_some() {
+                        if matches!(sheet.target, EditTarget::LiveFolder(_)) {
                             "Rename Live Folder"
                         } else if self.host.store().snapshot().settings.spaces_enabled {
                             "Rename Space"
@@ -646,16 +580,11 @@ impl Render for PeopleLayer {
             return div().into_any_element();
         }
         let state = self.host.store().snapshot();
-        if let Some(picker) = &self.picker
-            && picker.live_folder.is_none()
-            && state.profile(picker.profile.as_str()).is_none()
-        {
+        let missing = |id: &ProfileId| !state.profiles.contains_key(id);
+        if self.picking_for().is_some_and(missing) {
             self.picker = None;
         }
-        if let Some(rename) = &self.rename
-            && rename.live_folder.is_none()
-            && state.profile(rename.profile.as_str()).is_none()
-        {
+        if self.renaming().is_some_and(missing) {
             self.rename = None;
         }
         let p = self.look(window).p;

@@ -40,6 +40,7 @@ const RESULTS_LIST: &str = "settings:results";
 
 use std::sync::{Arc, OnceLock};
 
+use crate::profiles::{rename_action, update_profile};
 use crate::scale::px;
 use crate::sidebar::motion_clock;
 use gpui::{
@@ -75,16 +76,6 @@ pub use theme::motion::SETTINGS_PREVIEW_DELAY_MS as PREVIEW_DELAY_MS;
 const PROFILE_COMMAND: &str = "settings:profile:";
 pub const SETTINGS_PEOPLE_WINDOW: &str = "settings";
 const KEYS_COMMAND: &str = "settings:revealKeys:";
-
-fn rename_action(profile: state::ProfileId, name: String) -> Action {
-    Action::UpdateProfile {
-        profile,
-        patch: state::ProfilePatch {
-            name: Some(name),
-            ..state::ProfilePatch::default()
-        },
-    }
-}
 
 fn bold() -> gpui::HighlightStyle {
     gpui::HighlightStyle {
@@ -1331,13 +1322,8 @@ impl SettingsWindowView {
                 .into_iter()
                 .find(|c| c.key() == key)
             {
-                self.host.dispatch(Action::UpdateProfile {
-                    profile,
-                    patch: state::ProfilePatch {
-                        color: Some(color),
-                        ..state::ProfilePatch::default()
-                    },
-                });
+                self.host
+                    .dispatch(update_profile(profile, |p| p.color = Some(color)));
             }
             return;
         }
@@ -1358,13 +1344,8 @@ impl SettingsWindowView {
                     .state
                     .profile(profile.as_str())
                     .is_some_and(|found| found.share_top_apps);
-                self.host.dispatch(Action::UpdateProfile {
-                    profile,
-                    patch: state::ProfilePatch {
-                        share_top_apps: Some(!on),
-                        ..state::ProfilePatch::default()
-                    },
-                });
+                self.host
+                    .dispatch(update_profile(profile, |p| p.share_top_apps = Some(!on)));
             }
             "default" => self.host.dispatch(crate::settings::panes::update_settings(
                 state::settings::SettingsPatch::new().set("defaultProfileId", profile.to_string()),

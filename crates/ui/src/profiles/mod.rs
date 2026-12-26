@@ -2,9 +2,9 @@ pub mod create;
 pub mod layer;
 pub mod menu;
 
-use state::BrowserState;
 pub use state::profile_circles::{DataGroup, data_groups, sharing_profiles};
 use state::profiles::Profile;
+use state::{Action, BrowserState, ProfileId, ProfilePatch};
 use theme::ProfileColor;
 
 use gpui::{
@@ -77,6 +77,32 @@ pub const PROFILE_SYMBOLS: &[PickerSymbol] = &[
     PickerSymbol::new("flame.fill", "Hot"),
     PickerSymbol::new("bolt.fill", "Energy"),
 ];
+
+pub(crate) fn create_profile(
+    host: &dyn UiHost,
+    name: String,
+    color: Option<ProfileColor>,
+) -> Option<ProfileId> {
+    let id = host.store().ids().profile();
+    host.dispatch(Action::CreateProfileAs {
+        id: id.clone(),
+        name,
+        color,
+        icon: None,
+    });
+    let state = host.store().snapshot();
+    state.profiles.contains_key(&id).then_some(id)
+}
+
+pub(crate) fn rename_action(profile: ProfileId, name: String) -> Action {
+    update_profile(profile, |patch| patch.name = Some(name))
+}
+
+pub(crate) fn update_profile(profile: ProfileId, change: impl FnOnce(&mut ProfilePatch)) -> Action {
+    let mut patch = ProfilePatch::default();
+    change(&mut patch);
+    Action::UpdateProfile { profile, patch }
+}
 
 pub fn unused_profile_color(state: &BrowserState) -> ProfileColor {
     ProfileColor::NEW_PROFILE_CYCLE

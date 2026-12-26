@@ -17,17 +17,12 @@ impl PeopleLayer {
                 input.set_text(name, true, cx);
             }
         });
-        let subscription =
-            cx.subscribe_in(
-                &input,
-                window,
-                move |layer, _, event, window, cx| match event {
-                    InputEvent::Submit(_) if creating => layer.submit_create(window, cx),
-                    InputEvent::Submit(_) => layer.submit_rename(cx),
-                    InputEvent::Cancel => layer.close(cx),
-                    _ => {}
-                },
-            );
+        let subscription = cx.subscribe(&input, move |layer, _, event, cx| match event {
+            InputEvent::Submit(_) if creating => layer.submit_create(cx),
+            InputEvent::Submit(_) => layer.submit_rename(cx),
+            InputEvent::Cancel => layer.close(cx),
+            _ => {}
+        });
         self.remember_opener(window, cx);
         focus_input(&input, window, cx);
         (input, subscription)

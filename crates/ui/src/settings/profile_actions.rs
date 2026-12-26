@@ -201,17 +201,12 @@ impl SettingsWindowView {
                 owner
             }
             ProfileEdit::Create => {
-                let new = self.host.store().ids().profile();
-                self.host.dispatch(Action::CreateProfileAs {
-                    id: new.clone(),
-                    name: "New Space".into(),
-                    color: None,
-                    icon: None,
-                });
-                state = self.host.store().snapshot();
-                if !state.profiles.contains_key(&new) {
+                let Some(new) =
+                    crate::profiles::create_profile(&*self.host, "New Space".into(), None)
+                else {
                     return;
-                }
+                };
+                state = self.host.store().snapshot();
                 self.profile = Some(new.clone());
                 new.to_string()
             }

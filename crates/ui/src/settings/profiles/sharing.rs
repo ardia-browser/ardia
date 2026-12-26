@@ -146,25 +146,15 @@ pub fn identity_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
                 .disabled(!profile_circles::can_delete_profile(state, &id)),
         );
     let p = &view.look.p;
-    let spaces = list_of(&names, "and");
+    let row = |id: &str, title, detail, control| {
+        extra_row(p, id.into(), None, t(title).into(), detail, control)
+    };
+    let spaces = Some(list_of(&names, "and"));
+    let buttons = Some(actions.into_any_element());
     vec![
         select,
-        extra_row(
-            p,
-            "identity-spaces".into(),
-            None,
-            t("Spaces").into(),
-            Some(spaces),
-            None,
-        ),
-        extra_row(
-            p,
-            "identity-actions".into(),
-            None,
-            t("Profile data").into(),
-            None,
-            Some(actions.into_any_element()),
-        ),
+        row("identity-spaces", "Spaces", spaces, None),
+        row("identity-actions", "Profile data", None, buttons),
     ]
 }
 

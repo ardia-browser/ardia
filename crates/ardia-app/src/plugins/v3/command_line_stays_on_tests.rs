@@ -433,6 +433,39 @@ fn a_rebuilt_plugin_with_the_same_version_stays_on_after_a_restart() {
 }
 
 #[test]
+fn quitting_during_a_removal_never_leaves_control_on_without_the_plugin() {
+    let mut machine = Machine::with_command_line_on("removal-at-quit");
+    let remove = |machine: &Machine| {
+        let manager = &machine.bench.manager;
+        let identity = manager.removal_identity(CONTROL_PLUGIN).unwrap();
+        let removing = manager.remove_in_background(CONTROL_PLUGIN, &identity);
+        futures::executor::block_on(removing).unwrap().removed
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let store = machine.run().app.store().clone();
+    assert!(store.save_and_close_by(deadline).succeeded);
+    assert!(
+        !remove(&machine),
+        "nothing is removed once \"off\" can't be saved any more"
+    );
+    machine.quit();
+    machine.launch();
+    assert!(machine.setting_on());
+    assert!(machine.bench.manager.owns_official(CONTROL_PLUGIN));
+
+    assert!(remove(&machine));
+    let session = std::fs::read(machine.bench.data.join("session.json")).unwrap();
+    let session: Value = serde_json::from_slice(&session).unwrap();
+    assert_eq!(
+        session["settings"]["cliControl"], false,
+        "off is on the disk before anyone hears of the removal"
+    );
+    machine.quit();
+    machine.launch();
+    assert!(!machine.setting_on(), "off is saved with the removal");
+}
+
+#[test]
 fn a_rebuilt_plugin_with_the_same_version_stays_on_after_a_crash() {
     let mut machine = Machine::with_command_line_on("same version, crash");
     machine.crash();

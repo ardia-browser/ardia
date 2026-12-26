@@ -224,8 +224,7 @@ pub fn page(
     let mut clauses: Vec<&str> = Vec::new();
     let mut values: Vec<rusqlite::types::Value> = Vec::new();
     if let Some(cursor) = before {
-        clauses.push("(visited_ms < ? OR (visited_ms = ? AND id < ?))");
-        values.push(cursor.visited_ms.into());
+        clauses.push("(visited_ms, id) < (?, ?)");
         values.push(cursor.visited_ms.into());
         values.push(cursor.id.into());
     }
@@ -275,6 +274,42 @@ pub fn delete_urls(
         deleted.asked(url, space.map(|space| space.map(str::to_owned)));
     }
     Ok((removed, deleted.without_visits_left(tx)?))
+}
+
+fn site_of(url: &str) -> String {
+    if !keeps_url(url) {
+        return String::new();
+    }
+    let after_scheme = url.split_once("://").map_or("", |(_, rest)| rest);
+    let authority = after_scheme.split(['/', '?', '#', '\\']).next();
+    let authority = authority.unwrap_or_default();
+    let host = authority.rsplit('@').next().unwrap_or_default();
+    let host = if host.starts_with('[') {
+        host.split_inclusive(']').next()
+    } else {
+        host.split(':').next()
+    };
+    let host = host.unwrap_or_default().to_lowercase();
+    let host = host.trim_end_matches('.');
+    let host = host.strip_prefix("www.").unwrap_or(host);
+    host.strip_prefix("www.").unwrap_or(host).to_owned()
+}
+
+pub fn urls_of_site(conn: &Connection, url: &str) -> StoreResult<Vec<String>> {
+    let site = site_of(url);
+    let mut urls = vec![url.to_owned()];
+    if site.is_empty() {
+        return Ok(urls);
+    }
+    let mut statement = conn.prepare_cached("SELECT DISTINCT url FROM visits")?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let visited: String = row.get(0)?;
+        if visited != url && site_of(&visited) == site {
+            urls.push(visited);
+        }
+    }
+    Ok(urls)
 }
 
 pub fn delete_visits(tx: &Transaction<'_>, ids: &[i64]) -> StoreResult<(Vec<i64>, GonePages)> {

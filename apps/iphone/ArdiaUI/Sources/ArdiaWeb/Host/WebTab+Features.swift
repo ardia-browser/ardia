@@ -73,7 +73,7 @@ extension WebTab {
       desktopSiteHost = enabled ? host : nil
     }
     state.isDesktopSite = enabled
-    afterHistoryRepair { $0.load(URLRequest(url: url)) }
+    afterHistoryRepair { [weak self] in self?.requested($0.load(URLRequest(url: url))) }
   }
 
   public func printPage() {

@@ -1568,6 +1568,19 @@ fn a_stacked_pane_gives_the_empty_toolbar_row_back_to_the_page(cx: &mut TestAppC
                 .bounds(cx, selector("toolbar-pane-split", &lower))
                 .unwrap();
             assert!(inset >= f64::from(f32::from(menu.bottom() - pane.top()) * scale) - 1.0);
+            if gpui::BorderStyle::CONTINUOUS_EXTENT > 1.0 {
+                with_win(&b, cx, |window, _| {
+                    let scene = window.rendered_scene();
+                    assert!(
+                        !scene.polychrome_sprites.iter().any(|sprite| {
+                            sprite.bounds == pane.scale(scale)
+                                && sprite.corner_radii.top_right.0 > 0.0
+                                && gpui::rounded_clip_group(scene, sprite.tile.texture_id).is_some()
+                        }),
+                        "a circular pane clip cuts into the lower toolbar curve"
+                    );
+                });
+            }
         }
     }
 }

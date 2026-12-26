@@ -18,7 +18,7 @@ impl Scratch {
 }
 
 pub fn scratch() -> Scratch {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::test_folders::tempdir().unwrap();
     let root = std::fs::canonicalize(dir.path()).unwrap();
     let mut places = Places::new(root.join("Programs"), root.join("bin"));
     places.shadowable = vec![root.join("system")];
@@ -33,7 +33,7 @@ pub fn plugin_folder(
     programs: &[&str],
 ) -> (PathBuf, String) {
     let folder = root.join("plugins").join(format!("{name}-{version}"));
-    std::fs::create_dir_all(folder.join("bin")).unwrap();
+    crate::test_folders::create_dir_all(folder.join("bin")).unwrap();
     let listed: Vec<String> = programs
         .iter()
         .map(|p| format!(r#"{{"name":"{p}","path":"bin/{}"}}"#, program_file(p)))
@@ -188,9 +188,9 @@ fn installing_copies_seals_and_links_into_the_bin_folder() {
 #[test]
 fn conflicts_are_refused_with_the_old_copy() {
     let s = scratch();
-    std::fs::create_dir_all(&s.places.bin_dir).unwrap();
+    crate::test_folders::create_dir_all(&s.places.bin_dir).unwrap();
     std::fs::write(bin_entry(&s, "taken"), b"mine").unwrap();
-    std::fs::create_dir_all(s.root.join("system")).unwrap();
+    crate::test_folders::create_dir_all(s.root.join("system")).unwrap();
     let hidden = shadow_in(&s.root.join("system"), "ls");
     write_script(&hidden, "system ls");
     let linked = install_version(&s, "kit", "1.0.0", &["kit", "taken", "ls"]).unwrap();
@@ -306,7 +306,7 @@ fn links_in_a_plugin_are_refused() {
 fn reserved_names_and_changed_manifests_in_a_plugin_are_refused() {
     let s = scratch();
     let (folder, text) = plugin_folder(&s.root, "kit", "1.0.0", &["kit"]);
-    std::fs::create_dir(folder.join(LEASES)).unwrap();
+    crate::test_folders::create_dir_all(folder.join(LEASES)).unwrap();
     let error = install(
         "kit",
         &folder,
@@ -357,7 +357,7 @@ fn reserved_names_and_changed_manifests_in_a_plugin_are_refused() {
 fn scratch_instances_only_link_inside_their_data_folder() {
     let s = scratch();
     let data = s.root.join("data");
-    std::fs::create_dir_all(&data).unwrap();
+    crate::test_folders::create_dir_all(&data).unwrap();
     assert_eq!(
         places_for(&data, true, None, None).err().unwrap(),
         SCRATCH_NEEDS_BIN
@@ -380,7 +380,7 @@ fn scratch_instances_only_link_inside_their_data_folder() {
             .unwrap(),
         SCRATCH_OUTSIDE
     );
-    std::fs::create_dir_all(s.root.join("real-bin")).unwrap();
+    crate::test_folders::create_dir_all(s.root.join("real-bin")).unwrap();
     std::os::unix::fs::symlink(s.root.join("real-bin"), data.join("sneaky")).unwrap();
     let sneaky = format!("cliBinDir={}/sneaky/bin", data.display());
     assert_eq!(
@@ -392,7 +392,7 @@ fn scratch_instances_only_link_inside_their_data_folder() {
     assert_eq!(places.bin_dir, data.join("bin"));
     assert_eq!(places.store, data.join("Programs"));
     assert_eq!(places.confined, Some(data.clone()));
-    std::fs::create_dir_all(data.join("bin")).unwrap();
+    crate::test_folders::create_dir_all(data.join("bin")).unwrap();
     std::fs::remove_dir(data.join("bin")).unwrap();
     std::os::unix::fs::symlink(s.root.join("real-bin"), data.join("bin")).unwrap();
     let refused = Bin::open(&places, true).err().unwrap();
@@ -413,7 +413,7 @@ fn scratch_instances_only_link_inside_their_data_folder() {
 #[test]
 fn a_shared_bin_folder_is_refused() {
     let s = scratch();
-    std::fs::create_dir_all(&s.places.bin_dir).unwrap();
+    crate::test_folders::create_dir_all(&s.places.bin_dir).unwrap();
     std::fs::set_permissions(&s.places.bin_dir, std::fs::Permissions::from_mode(0o777)).unwrap();
     let linked = install_version(&s, "kit", "1.0.0", &["kit"]).unwrap();
     assert!(linked.linked.is_empty());
@@ -590,8 +590,8 @@ fn a_windows_launcher_someone_else_wrote_is_never_taken_as_ours() {
             .join("bin")
             .join("kit.cmd"),
     );
-    std::fs::create_dir_all(&s.places.bin_dir).unwrap();
-    std::fs::create_dir_all(&s.places.store).unwrap();
+    crate::test_folders::create_dir_all(&s.places.bin_dir).unwrap();
+    crate::test_folders::create_dir_all(&s.places.store).unwrap();
     let ours = os::launcher_text(&target, &s.places.store, &s.places.bin_dir).unwrap();
     std::fs::write(
         bin_entry(&s, "kit"),
@@ -713,8 +713,8 @@ fn only_a_plain_version_folder_name_counts_as_a_version() {
 #[test]
 fn a_launcher_that_cant_be_created_never_removes_what_was_there() {
     let s = scratch();
-    std::fs::create_dir_all(&s.places.bin_dir).unwrap();
-    std::fs::create_dir_all(s.places.plugin_store("kit")).unwrap();
+    crate::test_folders::create_dir_all(&s.places.bin_dir).unwrap();
+    crate::test_folders::create_dir_all(s.places.plugin_store("kit")).unwrap();
     let entry = bin_entry(&s, "kit");
     std::fs::write(&entry, b"someone else's").unwrap();
     let target = os::path_bytes(
@@ -774,7 +774,7 @@ fn a_windows_launcher_refuses_a_current_pointer_that_isnt_a_plain_version() {
 #[test]
 fn a_windows_bin_folder_others_may_write_is_refused() {
     let s = scratch();
-    std::fs::create_dir_all(&s.places.bin_dir).unwrap();
+    crate::test_folders::create_dir_all(&s.places.bin_dir).unwrap();
     let granted = std::process::Command::new("icacls")
         .arg(&s.places.bin_dir)
         .args(["/grant", "*S-1-1-0:(M)"])
@@ -804,7 +804,7 @@ fn a_windows_launcher_is_never_shadowed_by_a_runnable_file_beside_it() {
 #[test]
 fn a_windows_program_with_an_exe_beside_its_launcher_is_refused() {
     let s = scratch();
-    std::fs::create_dir_all(&s.places.bin_dir).unwrap();
+    crate::test_folders::create_dir_all(&s.places.bin_dir).unwrap();
     let beside = s.places.bin_dir.join("kit.exe");
     std::fs::write(&beside, b"someone else's").unwrap();
     let linked = install_version(&s, "kit", "1.0.0", &["kit"]).unwrap();
@@ -947,7 +947,7 @@ fn a_launcher_replaced_between_the_check_and_the_swap_is_never_overwritten() {
 #[cfg(unix)]
 #[test]
 fn a_failed_pointer_swap_preserves_the_live_link_and_leaves_no_sibling() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::test_folders::tempdir().unwrap();
     let folder = dir.path();
     assert!(pointer::swap(folder, CURRENT, "original"));
     assert!(!pointer::swap(folder, CURRENT, "invalid\0target"));
@@ -1151,10 +1151,10 @@ fn an_update_whose_launcher_fails_after_the_switch_rolls_current_back() {
 #[cfg(windows)]
 #[test]
 fn a_windows_launcher_runs_from_a_profile_folder_with_accents() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::test_folders::tempdir().unwrap();
     let real = std::fs::canonicalize(dir.path()).unwrap();
     let root = real.join("José");
-    std::fs::create_dir_all(&root).unwrap();
+    crate::test_folders::create_dir_all(&root).unwrap();
     let mut places = Places::new(root.join("Programs"), root.join("bin"));
     places.shadowable = vec![root.join("system")];
     places.confined = Some(real);
@@ -1183,7 +1183,7 @@ fn a_windows_launcher_runs_from_a_profile_folder_with_accents() {
 fn a_windows_program_never_hides_a_system_tool_of_any_pathext_kind() {
     let s = scratch();
     let system = s.root.join("system");
-    std::fs::create_dir_all(&system).unwrap();
+    crate::test_folders::create_dir_all(&system).unwrap();
     std::fs::write(system.join("certmgr.msc"), b"console").unwrap();
     std::fs::write(system.join("helper.vbs"), b"script").unwrap();
     let linked = install_version(&s, "kit", "1.0.0", &["kit", "certmgr", "helper"]).unwrap();
@@ -1198,7 +1198,7 @@ fn a_windows_program_never_hides_a_system_tool_of_any_pathext_kind() {
 fn a_windows_bin_folder_reached_through_a_junction_is_refused() {
     let s = scratch();
     let real = s.root.join("real-bin");
-    std::fs::create_dir_all(&real).unwrap();
+    crate::test_folders::create_dir_all(&real).unwrap();
     let junction = s.root.join("bin");
     let made = std::process::Command::new("cmd")
         .arg("/C")

@@ -490,6 +490,25 @@ fn a_relaunch_in_the_same_pump_as_the_last_window_closing_opens_a_window(
 }
 
 #[gpui::test]
+fn the_search_bar_keeps_the_global_shortcuts_that_close_it(cx: &mut gpui::TestAppContext) {
+    let ids = ardia_state::ids::IdGen::with_launch("search-bar-in-front");
+    let app = crate::AppCoordinator::new(
+        std::sync::Arc::new(crate::test_fixtures::fresh_store(ids)),
+        std::sync::Arc::new(ardia_engine::MockBrowserEngine::started()),
+        crate::CoordinatorConfig::default(),
+    );
+    let bar = cx
+        .update(|cx| ardia_ui::little_search::open(app, true, cx))
+        .expect("the search bar opens");
+    let window = cx
+        .add_empty_window()
+        .update(|window, _| window.window_handle());
+
+    assert!(!super::in_front(Some(bar)));
+    assert!(super::in_front(Some(window)));
+}
+
+#[gpui::test]
 fn presenting_the_first_window_leaves_activation_to_the_launcher(cx: &mut gpui::TestAppContext) {
     use std::sync::Arc;
 
@@ -526,7 +545,7 @@ fn presenting_the_first_window_leaves_activation_to_the_launcher(cx: &mut gpui::
         .cloned()
         .expect("a fresh session has a window");
     assert_eq!(
-        app.present_window(&focused),
+        app.window_presentation(&focused),
         crate::coordinator::Presentation::Activate
     );
     let mut shell = super::Shell::new(app, super::ShellMode::Standalone);
@@ -798,9 +817,24 @@ fn the_downloads_question_names_what_cancels_them() {
 }
 
 #[gpui::test]
+fn escape_keeps_the_downloads(cx: &mut gpui::TestAppContext) {
+    cx.update(ardia_ui::alert::install_prompt_builder);
+    let (_, cx) = cx.add_window_view(|_, _| gpui::Empty);
+
+    for quitting in [false, true] {
+        let question = DownloadsQuestion::new(1, quitting);
+        let mut answer = cx.update(|window, cx| question.prompt(window, cx));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("escape");
+        assert_eq!(answer.try_recv(), Ok(Some(1)), "{:?}", question.title);
+    }
+}
+
+#[gpui::test]
 fn a_pump_that_stays_busy_gives_the_platform_a_turn_before_pumping_again(
     cx: &mut gpui::TestAppContext,
 ) {
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -931,6 +965,7 @@ fn launch_warms_the_first_frame_faces_and_leaves_bold_and_tabular_digits_for_lat
 fn launch_binds_the_keymap_the_first_window_would_otherwise_reinstall(
     cx: &mut gpui::TestAppContext,
 ) {
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
     let _scope = crate::control_scope::ControlScope::isolated();
     let world = crate::tab_lifecycle::tests::World::new(0);
     let state = world.app.store().snapshot();
@@ -1033,4 +1068,100 @@ fn copied_diagnostics_end_with_the_graphics_line(cx: &mut gpui::TestAppContext) 
     cx.update(|cx| shell.apply(copied, cx));
     let text = cx.read_from_clipboard().and_then(|item| item.text());
     assert_eq!(text, Some(expected));
+}
+
+#[gpui::test]
+fn a_shortcut_held_in_a_page_stops_with_the_window_it_closed(cx: &mut gpui::TestAppContext) {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::sync::Arc;
+
+    use ardia_engine::{BrowserEngine, MockBrowserEngine};
+    use ardia_ui::keybindings::{RunCommand, RunReservedCommand};
+    use gpui::{InteractiveElement as _, ParentElement as _};
+
+    use crate::ShellEffect;
+
+    type Ran = Rc<RefCell<Vec<usize>>>;
+    struct Browser(usize, Ran, gpui::FocusHandle);
+    impl gpui::Render for Browser {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            let note = |at: usize, ran: &Ran| {
+                let ran = ran.clone();
+                move || ran.borrow_mut().push(at)
+            };
+            let (reserved, plain) = (note(self.0, &self.1), note(self.0, &self.1));
+            gpui::div()
+                .track_focus(&self.2)
+                .on_action(move |_: &RunReservedCommand, _, _| reserved())
+                .on_action(move |_: &RunCommand, _, _| plain())
+                .child("page")
+        }
+    }
+
+    let store = Arc::new(crate::test_fixtures::fresh_store(
+        ardia_state::ids::IdGen::with_launch("held-page-close"),
+    ));
+    let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
+    let app = crate::AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
+    let ran = Ran::default();
+    let mut shell = super::Shell::new(app.clone(), super::ShellMode::Standalone);
+    let windows: Vec<(ardia_state::WindowId, gpui::AnyWindowHandle)> = (0..3)
+        .map(|at| {
+            let handle = cx.add_window(|_, cx| Browser(at, ran.clone(), cx.focus_handle()));
+            handle
+                .update(cx, |view, window, cx| window.focus(&view.2, cx))
+                .unwrap();
+            let id = ardia_state::WindowId::from(format!("held-{at}"));
+            app.bridge.lock().gpui.insert(id.clone(), handle.into());
+            (id, handle.into())
+        })
+        .collect();
+    cx.run_until_parked();
+    let mut press = |cx: &mut gpui::TestAppContext, at: usize, is_repeat: bool, held: bool| {
+        let effect = ShellEffect::RunPageShortcut {
+            window: windows[at].0.clone(),
+            command: "closeWindow".to_owned(),
+            hold: 0,
+            pressed: vec!["w".to_owned()],
+            is_repeat,
+            held_since_a_window_closed: held,
+        };
+        cx.update(|cx| shell.apply(effect, cx));
+        cx.run_until_parked();
+        std::mem::take(&mut *ran.borrow_mut())
+    };
+    let close = |cx: &mut gpui::TestAppContext, at: usize| {
+        cx.update(|cx| {
+            windows[at]
+                .1
+                .update(cx, |_, window, _| window.remove_window())
+        })
+        .unwrap();
+    };
+
+    assert_eq!(press(cx, 0, false, false), [0]);
+    assert_eq!(
+        press(cx, 0, true, false),
+        [0],
+        "it repeats in its own window"
+    );
+    close(cx, 0);
+    assert_eq!(press(cx, 1, true, true), [0usize; 0]);
+    assert_eq!(
+        press(cx, 1, false, true),
+        [0usize; 0],
+        "Chromium can miss it"
+    );
+    assert_eq!(
+        press(cx, 1, true, false),
+        [1],
+        "let go while another app was in front"
+    );
+    close(cx, 1);
+    assert_eq!(press(cx, 2, false, false), [2]);
 }

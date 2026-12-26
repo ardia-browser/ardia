@@ -111,6 +111,7 @@ function issueNode(number, issues, pulls, comments = {}) {
   const found = issue || { state: "open", labels: [], assignees: [], rules: {} };
   return {
     __typename: "Issue",
+    id: `I_${number}`,
     number,
     state: found.state.toUpperCase(),
     labels: { nodes: found.labels },
@@ -138,7 +139,8 @@ function graphNode(item, issues, mergeableOf, pulls = []) {
     labels: { nodes: item.labels },
     closingIssuesReferences: { nodes: (rules.linked || []).map((number) => issueNode(number, issues, pulls)) },
     reviewThreads: {
-      nodes: (rules.threads || []).map((thread) => ({
+      nodes: (rules.threads || []).map((thread, index) => ({
+        id: `T_${item.number}_${index}`,
         isResolved: Boolean(thread.resolved),
         comments: { nodes: [{ author: graphAuthor(thread.by) }] },
       })),
@@ -154,6 +156,14 @@ function graphNode(item, issues, mergeableOf, pulls = []) {
         },
       ],
     },
+  };
+}
+
+function listedNode(node) {
+  return {
+    ...node,
+    closingIssuesReferences: { nodes: node.closingIssuesReferences.nodes.map(({ id }) => ({ id })) },
+    reviewThreads: { nodes: node.reviewThreads.nodes.map(({ id, isResolved }) => ({ id, isResolved })) },
   };
 }
 
@@ -246,7 +256,9 @@ function fakeGithub({
         const open = issues.filter((issue) => issue.state === "open");
         if (assignee === "*") return { data: open.filter((issue) => issue.assignees.length) };
         if (assignee) return { data: open.filter((issue) => assignedTo(issue, assignee)) };
-        return { data: open.filter((issue) => issue.user && issue.user.login === creator) };
+        const openPulls = pulls.filter((item) => item.state === "open").map((item) => ({ ...item, pull_request: {} }));
+        const byCreator = (item) => item.user && item.user.login.toLowerCase() === creator.toLowerCase();
+        return { data: [...open, ...openPulls].filter(byCreator) };
       }),
       addAssignees: record("issues.addAssignees", ({ issue_number, assignees }) => {
         const issue = issueByNumber(issue_number);
@@ -324,6 +336,15 @@ function fakeGithub({
       };
       return { repository: { pullRequest: commit ? { commits: { nodes: [{ commit }] } } : null } };
     }
+    if (operation === "VouchRuleDetails") {
+      return {
+        nodes: variables.ids.map((id) => {
+          const [kind, number, index] = id.split("_");
+          if (kind === "I") return issueNode(Number(number), issues, pulls);
+          return graphNode(pullByNumber(Number(number)), issues, () => null, pulls).reviewThreads.nodes[index];
+        }),
+      };
+    }
     if (operation === "VouchRulePulls") {
       const open = pulls
         .filter((item) => item.state === "open")
@@ -336,7 +357,7 @@ function fakeGithub({
           defaultBranchRef,
           pullRequests: {
             pageInfo: { hasNextPage: end < open.length, endCursor: String(end) },
-            nodes: page.map((item) => graphNode(item, issues, mergeableOf, pulls)),
+            nodes: page.map((item) => listedNode(graphNode(item, issues, mergeableOf, pulls))),
           },
         },
       };
@@ -1731,7 +1752,49 @@ test("an outsider's push reads the pull request once and their open pull request
   const pull = fresh(63, "stranger", { association: "CONTRIBUTOR", labels: [vouch.READY], bugFix: OK_STATUS });
   const github = fakeGithub({ pulls: [pull], issues: [BUG] });
   await event(github, "synchronize", pull);
-  assert.deepEqual(github.calls.map((call) => call.name), ["graphql.VouchRulePull", "pulls.list"]);
+  assert.deepEqual(github.calls.map((call) => call.name), ["graphql.VouchRulePull", "issues.listForRepo"]);
+});
+
+test("an author's open pull requests are listed by author, once per event, never by scanning the whole repository", async () => {
+  const { pulls, github } = stranglerFixture();
+  await event(github, "opened", pulls[3]);
+  assert.deepEqual(github.named("pulls.list"), []);
+  assert.deepEqual(github.named("issues.listForRepo").map((call) => call.params), [
+    { owner: "acme", repo: "ardia", creator: "stranger", state: "open", per_page: 100 },
+  ]);
+});
+
+test("an author's open issues and other people's pull requests never count toward the open pull request limit", async () => {
+  const pull = fresh(66, "stranger");
+  const issues = [BUG, ...[201, 202, 203].map((number) => pr(number, "stranger", { created_at: OLD }))];
+  const others = [1, 2, 3].map((number) => pr(number, "someone", { created_at: OLD }));
+  const github = fakeGithub({ pulls: [...others, pull], issues });
+  await event(github, "opened", pull);
+  assert.ok(!ruleWrites(github).some((write) => write.includes(OVER_LIMIT)));
+});
+
+test("the open pull request limit ignores the letter case of the author's login", async () => {
+  const old = [1, 2, 3].map((number) => pr(number, "Stranger", { created_at: `2026-11-0${number}T00:00:00Z` }));
+  const pull = fresh(67, "stranger");
+  const github = fakeGithub({ pulls: [...old, pull], issues: [BUG] });
+  await event(github, "opened", pull);
+  assert.ok(ruleWrites(github).some((write) => write[0] === "add" && write[1] === 67 && write.includes(OVER_LIMIT)));
+});
+
+test("a pull request whose author's account is gone lists nobody's pull requests", async () => {
+  const pull = fresh(68, null);
+  const github = fakeGithub({ pulls: [pull, fresh(69, null)], issues: [BUG] });
+  await event(github, "edited", pull);
+  assert.deepEqual([...github.named("pulls.list"), ...github.named("issues.listForRepo")], []);
+  assert.deepEqual(ruleWrites(github), [["add", 68, READY], ["status", "sha68", "success"]]);
+});
+
+test("the sweep reads every author's open pull requests from its one full list", async () => {
+  const { github } = stranglerFixture();
+  await invoke("run", { github, eventName: "schedule" });
+  assert.equal(github.named("pulls.list").length, 1);
+  assert.ok(github.named("issues.listForRepo").every((call) => call.params.creator !== "stranger"));
+  assert.ok(ruleWrites(github).some((write) => write[0] === "add" && write[1] === 74 && write.includes(OVER_LIMIT)));
 });
 
 test("a team pull request's opened event reads no rules for itself and never waits on mergeable", async () => {
@@ -2116,7 +2179,7 @@ test("the sweep reads a pull request again before it writes, so a change made me
   const graphql = github.graphql;
   github.graphql = async (query, variables) => {
     const answer = await graphql(query, variables);
-    if (/query VouchRulePulls/.test(query)) issues[1].assignees.push({ login: "alice", type: "User" });
+    if (/query VouchRuleDetails/.test(query)) issues[1].assignees.push({ login: "alice", type: "User" });
     return answer;
   };
   await invoke("run", { github, eventName: "schedule" });
@@ -2125,6 +2188,78 @@ test("the sweep reads a pull request again before it writes, so a change made me
 });
 
 const { ALREADY_CLAIMED } = vouch;
+
+function queryCost(query, ids = 0) {
+  const fragments = new Map([...query.matchAll(/fragment (\w+) on \w+ (\{[\s\S]*?\n\})/g)].map(([, name, body]) => [name, body]));
+  const whole = query.replace(/\nfragment [\s\S]*$/, "").replace(/\.\.\.(\w+)/g, (_, name) => `... ${fragments.get(name)}`).replace("(ids: $ids)", `(first: ${ids})`).replace("first: $first", "first: 25");
+  const multipliers = [1];
+  let next = 1;
+  let requests = 0;
+  for (const [token, count] of whole.slice(whole.indexOf("{")).matchAll(/\((?:[^()]*?\b(?:first|last): (\d+))?[^()]*\)|[{}]/g)) {
+    if (token === "{") {
+      multipliers.push(multipliers.at(-1) * next);
+      next = 1;
+    } else if (token === "}") multipliers.pop();
+    else if (count) {
+      requests += multipliers.at(-1);
+      next = Number(count);
+    }
+  }
+  return Math.max(1, Math.round(requests / 100));
+}
+
+test("a sweep page of 25 pull requests costs one GraphQL point, and 100 linked issues or threads at most four", () => {
+  const { RULE_PULL_QUERY, RULE_PULLS_QUERY, RULE_DETAILS_QUERY } = vouch.QUERIES;
+  const nested = RULE_PULLS_QUERY.replace("nodes { id }", "nodes { ...ClaimIssue }").replace("nodes { id isResolved }", "nodes { isResolved comments(first: 1) { nodes { id } } }");
+  assert.equal(queryCost(`${nested}${RULE_DETAILS_QUERY.slice(RULE_DETAILS_QUERY.indexOf("\nfragment"))}`), 41, "what GitHub charged on 2026-12-26 for the nested page");
+  assert.equal(queryCost(RULE_PULLS_QUERY), 1);
+  assert.ok(queryCost(RULE_DETAILS_QUERY, 100) <= 4);
+  assert.ok(queryCost(RULE_PULL_QUERY) <= 2);
+});
+
+test("the sweep reads linked issues and unresolved threads once, for ruled pull requests only, and labels from them", async () => {
+  const bot = "coderabbitai[bot]";
+  const pulls = [
+    fresh(601, "one", { threads: [{ by: bot }] }),
+    fresh(602, "two", { threads: [{ by: bot, resolved: true }] }),
+    fresh(603, "three", { threads: [{ by: "alice" }] }),
+    fresh(604, "four", { created_at: CLAIMED, linked: [101] }),
+    fresh(605, "shivamhwp", { linked: [102], threads: [{ by: bot }] }),
+    fresh(606, "mallory", { linked: [103], threads: [{ by: bot }] }),
+    pr(607, "seven", { created_at: OLD, linked: [104], threads: [{ by: bot }] }),
+  ];
+  const github = fakeGithub({ pulls, issues: [BUG, { ...FEATURE, assignees: [restUser("alice")] }] });
+  await invoke("run", { github, eventName: "schedule" });
+  const asked = github.named("graphql.VouchRuleDetails").map((call) => [...call.params.ids].sort());
+  assert.deepEqual(asked, [["I_100", "I_101", "T_601_0", "T_603_0"]]);
+  const added = Object.fromEntries(ruleWrites(github).filter(([kind]) => kind === "add").map(([, number, ...labels]) => [number, labels]));
+  assert.deepEqual(added, { 601: [INCOMPLETE], 602: [READY], 603: [READY], 604: [ALREADY_CLAIMED, INCOMPLETE] });
+});
+
+test("the sweep asks for at most 100 issues or threads at a time, and for none when nothing is linked", async () => {
+  const pulls = Array.from({ length: 130 }, (_, index) => fresh(700 + index, `person${index}`, { linked: [1000 + index] }));
+  const github = fakeGithub({ pulls });
+  await invoke("run", { github, eventName: "workflow_dispatch", payload: { inputs: { dry_run: "true" } } });
+  assert.deepEqual(github.named("graphql.VouchRuleDetails").map((call) => call.params.ids.length), [100, 30]);
+  const bare = fakeGithub({ pulls: [fresh(900, "stranger", { linked: [] })] });
+  await invoke("run", { github: bare, eventName: "schedule" });
+  assert.deepEqual(bare.named("graphql.VouchRuleDetails"), []);
+});
+
+test("an issue deleted between the sweep's two reads is left out, and any other GraphQL error still fails the sweep", async () => {
+  for (const [type, fails] of [["NOT_FOUND", false], ["RATE_LIMIT", true]]) {
+    const github = fakeGithub({ pulls: [fresh(950, "stranger", { linked: [100, 101] })], issues: [BUG, FEATURE] });
+    const graphql = github.graphql;
+    github.graphql = async (query, variables) => {
+      const data = await graphql(query, variables);
+      if (!/query VouchRuleDetails/.test(query)) return data;
+      throw Object.assign(new Error(type), { errors: [{ type }], data: { nodes: [data.nodes[0], null] } });
+    };
+    const swept = invoke("run", { github, eventName: "schedule" });
+    if (fails) await assert.rejects(swept, /RATE_LIMIT/);
+    else assert.deepEqual((await swept).result.rules.map((change) => [change.number, change.add]), [[950, [READY]]]);
+  }
+});
 const DAY = 24 * 60 * 60 * 1000;
 const CLAIM_CALLS = ["issues.addAssignees", "issues.removeAssignees", "reactions.createForIssueComment", "graphql.VouchMinimize", "issues.createComment"];
 

@@ -1,3 +1,4 @@
+use std::cell::LazyCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -1209,26 +1210,21 @@ pub fn closed_open_tabs(
     if quitting || Arc::ptr_eq(&prev.tabs, &next.tabs) {
         return Vec::new();
     }
-    let members = pinned_members(prev);
-    let cleaned_up = newly_cleaned_up(prev, next);
+    let members = LazyCell::new(|| pinned_members(prev));
+    let cleaned_up = LazyCell::new(|| newly_cleaned_up(prev, next));
     let mut kept_local = 0u64;
-    let families: HashSet<(ProfileId, String)> = next
-        .tabs
-        .values()
-        .map(|t| (t.profile_id.clone(), t.pin_key().to_owned()))
-        .collect();
+    let families: LazyCell<HashSet<(&ProfileId, &str)>, _> = LazyCell::new(|| {
+        next.tabs
+            .values()
+            .map(|t| (&t.profile_id, t.pin_key()))
+            .collect()
+    });
     let mut out = Vec::new();
-    let mut ids: Vec<&TabId> = prev.tabs.keys().collect();
-    ids.extend(next.tabs.keys().filter(|k| !prev.tabs.contains_key(*k)));
-    for id in ids {
-        let was = prev.tabs.get(id);
+    for (id, was) in prev.tabs.iter() {
         let now = next.tabs.get(id);
-        if let (Some(a), Some(b)) = (was, now)
-            && Arc::ptr_eq(a, b)
-        {
+        if now.is_some_and(|now| Arc::ptr_eq(was, now)) {
             continue;
         }
-        let Some(was) = was else { continue };
         if !next
             .profiles
             .get(&was.profile_id)
@@ -1244,7 +1240,7 @@ pub fn closed_open_tabs(
             continue;
         }
         let key = was.pin_key().to_owned();
-        if families.contains(&(was.profile_id.clone(), key.clone())) {
+        if families.contains(&(&was.profile_id, key.as_str())) {
             continue;
         }
         if now.is_none() && cleaned_up.contains(&(was.profile_id.clone(), key.clone())) {

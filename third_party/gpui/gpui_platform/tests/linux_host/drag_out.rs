@@ -17,6 +17,7 @@ const OVER_RECEIVER: (i16, i16) = (750, 150);
 const OVER_NOTHING: (i16, i16) = (1200, 900);
 const CHECK_INTERVAL: Duration = Duration::from_millis(250);
 const A_BUSY_APPS_ANSWER: Duration = Duration::from_millis(2500);
+const A_KEY_REPEATS: Duration = Duration::from_millis(1200);
 const ASKING_AGAIN: Duration = Duration::from_millis(25 * 20);
 
 #[derive(Clone, Copy, PartialEq)]
@@ -688,6 +689,7 @@ pub fn run(host: &PollLoop, platform: &Rc<dyn Platform>, engine: &RustConnection
         locks.iter().for_each(|lock| press(engine, *lock));
         assert_eq!(locks_on(engine), xproto::KeyButMask::default());
     }
+    an_escape_held_after_it_cancelled_a_drag_reaches_nobody(&source, &typed_in);
     escape_is_known_by_its_name_not_its_place(&source, &typed_in);
     drop(typed_in);
     escape_let_go_after_an_earlier_drag_cancels_no_other(&source);
@@ -705,7 +707,9 @@ pub fn run(host: &PollLoop, platform: &Rc<dyn Platform>, engine: &RustConnection
     assert_eq!(silent.times_heard("position"), 1);
     assert_eq!(silent.times_heard("drop"), 0);
     source.close();
-    closing_the_window_mid_drag_ends_the_drag(host, platform, engine);
+    for key_down in [false, true] {
+        closing_the_window_mid_drag_ends_the_drag(host, platform, engine, key_down);
+    }
     if engine.setup().roots.len() > 1 {
         a_drag_from_a_second_screen_works_there_and_on_the_first(host, platform, engine);
         move_to_screen(engine, 0);
@@ -1268,6 +1272,24 @@ fn escape_cancels_the_drag_and_nobody_else_hears_it(source: &Source, typed_in: &
     assert!(typed_in.hears_a_key(), "Escape is back with everybody");
 }
 
+fn an_escape_held_after_it_cancelled_a_drag_reaches_nobody(source: &Source, typed_in: &Receiver) {
+    let (engine, host) = (source.engine, source.host);
+    let escape = key(engine, ESCAPE);
+    let mut receiver = Receiver::new(host, Manner::Accepts, 5);
+    typed_in.hears_a_key();
+    source.drag_over(&mut receiver);
+    fake_pointer(engine, xproto::KEY_PRESS_EVENT, escape, None);
+    receiver.hears("leave");
+    host.pump_for(A_KEY_REPEATS);
+    let_go(engine);
+    host.pump_for(CHECK_INTERVAL);
+    assert!(!typed_in.hears_a_key(), "a held Escape stays the drag's");
+    fake_pointer(engine, xproto::KEY_RELEASE_EVENT, escape, None);
+    source.is_done(&["ended"]);
+    press(engine, ESCAPE);
+    assert!(typed_in.hears_a_key(), "Escape is back with everybody");
+}
+
 fn escape_is_known_by_its_name_not_its_place(source: &Source, typed_in: &Receiver) {
     let (engine, host) = (source.engine, source.host);
     let last_key = engine.setup().max_keycode;
@@ -1504,13 +1526,25 @@ fn closing_the_window_mid_drag_ends_the_drag(
     host: &PollLoop,
     platform: &Rc<dyn Platform>,
     engine: &RustConnection,
+    key_down: bool,
 ) {
     let source = Source::new(host, platform, engine);
     let mut receiver = Receiver::new(host, Manner::Silent, 5);
     source.drag_over(&mut receiver);
+    let key_goes = |kind| {
+        if key_down {
+            fake_pointer(engine, kind, key(engine, LETTER_A), None);
+            host.pump_for(Duration::from_millis(20));
+        }
+    };
+    let is_held = || gpui::key_held_since_a_window_closed(&["a".to_owned()]);
+    key_goes(xproto::KEY_PRESS_EVENT);
     source.close();
     receiver.hears("leave");
     drop(Shortcut::on_escape(engine, xproto::ModMask::ANY));
+    assert_eq!(is_held(), key_down, "a key that stays down is known");
+    key_goes(xproto::KEY_RELEASE_EVENT);
+    assert!(!is_held(), "a key let go is known, too");
     let_go(engine);
     nothing_stays_grabbed(host, engine);
 }

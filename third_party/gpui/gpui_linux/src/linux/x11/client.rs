@@ -87,6 +87,7 @@ pub(crate) struct WindowRef {
     refresh_state: Option<RefreshState>,
     last_visibility: Visibility,
     is_mapped: bool,
+    fast_popup: bool,
 }
 
 impl WindowRef {
@@ -199,6 +200,7 @@ pub struct X11ClientState {
 
     pub(crate) clicks: ClickCount,
     pub(crate) fast_unseen_presses: crate::fast::x11_unseen_presses::UnseenPresses,
+    pub(crate) fast_key_repeats: crate::fast::x11_key_repeats::KeyRepeats,
     pub(crate) pinch_scale: f32,
 
     pub(crate) gpu_context: GpuContext,
@@ -219,6 +221,7 @@ pub struct X11ClientState {
     pub(crate) mouse_focused_window: Option<xproto::Window>,
     pub(crate) keyboard_focused_window: Option<xproto::Window>,
     last_active_window: Option<xproto::Window>,
+    fast_front_window: crate::fast::x11_unfocused_open::FrontWindow,
     floating_windows: HashSet<xproto::Window>,
     lifted_family: HashSet<xproto::Window>,
     family_windows: HashMap<xproto::Window, bool>,
@@ -262,17 +265,39 @@ pub struct X11ClientStatePtr(pub Weak<RefCell<X11ClientState>>);
 
 impl X11ClientState {
     fn note_active(&mut self, window: xproto::Window) {
-        if !self.floating_windows.contains(&window) {
+        if !self.is_temporary(window) {
             self.last_active_window = Some(window);
+            if self
+                .windows
+                .get(&window)
+                .is_some_and(|open| !open.fast_popup)
+            {
+                self.fast_front_window.came_forward(window);
+            }
         }
+    }
+
+    fn is_shown(&self, window: xproto::Window) -> bool {
+        self.windows
+            .get(&window)
+            .is_some_and(|open| !open.window.is_minimized())
     }
 
     fn floating_parent(&self) -> Option<xproto::Window> {
         crate::linux::toplevel_role::floating_parent(
             self.keyboard_focused_window,
             self.last_active_window,
-            |window| self.floating_windows.contains(window),
+            |window| self.is_temporary(*window),
         )
+    }
+
+    fn is_temporary(&self, window: xproto::Window) -> bool {
+        self.floating_windows.contains(&window) || self.is_popup(window)
+    }
+
+    fn is_popup(&self, window: xproto::Window) -> bool {
+        let window = self.windows.get(&window);
+        window.is_some_and(|window| window.window.popup_keyboard.is_some())
     }
 }
 
@@ -311,6 +336,11 @@ impl X11ClientStatePtr {
         }
         state.cursor_styles.remove(&x_window);
         state.end_drag_from(x_window);
+        let state = &mut *state;
+        state
+            .fast_key_repeats
+            .window_closed(&state.xcb_connection, |key| key_names(&state.xkb, key))
+            .log_err();
     }
 
     pub fn update_ime_position(&self, bounds: Bounds<Pixels>) {
@@ -471,7 +501,12 @@ impl X11Connection {
             .context("Failed to get XCB atoms")?;
 
         let root = xcb_connection.setup().roots[0].root;
-        crate::fast::x11_unseen_presses::select(&xcb_connection, root).log_err();
+        crate::fast::x11_unseen_presses::select(
+            &xcb_connection,
+            root,
+            xinput::XIEventMask::default(),
+        )
+        .log_err();
         check_reply(
             || "X11 ChangeWindowAttributes watching the root window's client list failed.",
             xcb_connection.change_window_attributes(
@@ -580,6 +615,7 @@ impl X11Connection {
                 common,
                 clicks: ClickCount::new(Instant::now()),
                 fast_unseen_presses: Default::default(),
+                fast_key_repeats: Default::default(),
                 pinch_scale: 1.0,
                 gpu_context: Rc::new(RefCell::new(None)),
                 compositor_gpu,
@@ -598,6 +634,7 @@ impl X11Connection {
                 mouse_focused_window: None,
                 keyboard_focused_window: None,
                 last_active_window: None,
+                fast_front_window: Default::default(),
                 floating_windows: HashSet::default(),
                 lifted_family: HashSet::default(),
                 family_windows: HashMap::default(),
@@ -752,6 +789,7 @@ impl X11Client {
             let mut events = Vec::new();
             let mut windows_to_refresh = HashSet::new();
 
+            self.0.borrow_mut().fast_key_repeats.forget_dispatched();
             let mut last_key_release = None;
 
             // event handlers for new keyboard / remapping refresh the state without using event
@@ -761,6 +799,7 @@ impl X11Client {
             loop {
                 match xcb_connection.poll_for_event() {
                     Ok(Some(event)) => {
+                        self.0.borrow_mut().fast_key_repeats.observe(&event);
                         match event {
                             Event::ButtonPress(press)
                                 if press.response_type == xproto::BUTTON_PRESS_EVENT =>
@@ -1203,6 +1242,11 @@ impl X11Client {
                 if let Some(window_ref) = state.windows.get_mut(&event.window) {
                     window_ref.is_mapped = true;
                 }
+                if let Some(window_ref) = state.windows.get(&event.window) {
+                    window_ref
+                        .window
+                        .finish_unfocused_open(|front| state.is_shown(front));
+                }
                 handle_visibility_changed(state, event.window);
             }
             Event::VisibilityNotify(event) => {
@@ -1387,11 +1431,26 @@ impl X11Client {
                 }
             }
             Event::XinputFocusIn(event) => {
-                self.get_window(event.event)?
-                    .native_views
-                    .move_keys_off_window(event.time);
+                let window = self.get_window(event.event)?;
+                window.native_views.move_keys_off_window(event.time);
+                if let Some(keyboard) = &window.popup_keyboard {
+                    keyboard.focused_at.set(event.time);
+                }
+            }
+            Event::XinputFocusOut(event)
+                if !matches!(
+                    event.mode,
+                    xinput::NotifyMode::GRAB | xinput::NotifyMode::UNGRAB
+                ) =>
+            {
+                crate::fast::x11_keyboard_loss::popup_lost_keyboard(event.time);
             }
             Event::FocusIn(event) if crate::fast::x11_focus::is_inferior(event.detail) => {}
+            Event::FocusIn(event) | Event::FocusOut(event)
+                if crate::fast::x11_focus::is_only_a_grab(
+                    &event,
+                    self.0.borrow().is_popup(event.event),
+                ) => {}
             Event::FocusOut(event) if crate::fast::x11_focus::is_inferior(event.detail) => {}
             Event::FocusIn(event) => {
                 let Some(window) = self.get_window(event.event) else {
@@ -1553,12 +1612,16 @@ impl X11Client {
                     }
                     keystroke
                 };
+                let is_repeat = state.fast_key_repeats.is_repeat(&event);
+                let names = key_names(&state.xkb, event.detail);
                 drop(state);
-                window.handle_input(PlatformInput::KeyDown(gpui::KeyDownEvent {
-                    keystroke,
-                    is_held: false,
-                    prefer_character_input: false,
-                }));
+                gpui::dispatch_native_key(is_repeat, names, || {
+                    window.handle_input(PlatformInput::KeyDown(gpui::KeyDownEvent {
+                        keystroke,
+                        is_held: false,
+                        prefer_character_input: false,
+                    }))
+                });
             }
             Event::KeyRelease(event) => {
                 let window = self.get_window(event.event)?;
@@ -1669,11 +1732,27 @@ impl X11Client {
                     }
                 }
             }
+            Event::XinputRawKeyRelease(event) => {
+                let mut state = self.0.borrow_mut();
+                let state = &mut *state;
+                state
+                    .fast_key_repeats
+                    .raw_released(&event, &state.xcb_connection)
+                    .log_err();
+            }
             Event::XinputRawButtonPress(event) => {
                 self.0
                     .borrow_mut()
                     .fast_unseen_presses
                     .raw_pressed(event.detail);
+                if crate::fast::x11_unseen_presses::WHEEL_BUTTONS.contains(&event.detail) {
+                    return Some(());
+                }
+                for window in self.0.borrow().windows.values() {
+                    if let Some(keyboard) = &window.window.popup_keyboard {
+                        keyboard.pressed_somewhere(&window.window.native_views);
+                    }
+                }
             }
             Event::XinputButtonRelease(event) => {
                 let window = self
@@ -2157,6 +2236,11 @@ impl X11Client {
             .resource_database
             .get_string("Xft.rgba", "Xft.Rgba")
             .is_some_and(|v| v.eq_ignore_ascii_case("bgr"));
+        let opening = crate::fast::x11_unfocused_open::Opening {
+            focus: params.focus,
+            popup: params.kind == gpui::WindowKind::PopUp,
+            floating: state.floating_windows.contains(&x_window),
+        };
         let window = X11Window::new(
             handle,
             X11ClientStatePtr(Rc::downgrade(&self.0)),
@@ -2194,8 +2278,13 @@ impl X11Client {
             refresh_state: None,
             last_visibility: Visibility::UNOBSCURED,
             is_mapped: false,
+            fast_popup: opening.popup,
         };
 
+        let mut front = state.fast_front_window;
+        window.0.state.borrow_mut().fast_unfocused_open =
+            front.opening(x_window, opening, |window| state.is_shown(window));
+        state.fast_front_window = front;
         state.windows.insert(x_window, window_ref);
         Ok(Box::new(window))
     }
@@ -3411,6 +3500,18 @@ fn get_dpi_factor((width_px, height_px): (u32, u32), (width_mm, height_mm): (u64
 #[inline]
 fn valid_scale_factor(scale_factor: f32) -> bool {
     scale_factor.is_sign_positive() && scale_factor.is_normal()
+}
+
+fn key_names(xkb: &xkbc::State, key: xproto::Keycode) -> Vec<String> {
+    if xkb.key_get_one_sym(key.into()).is_modifier_key() {
+        return Vec::new();
+    }
+    [xproto::KeyButMask::default(), xproto::KeyButMask::SHIFT]
+        .map(|held| {
+            let state = xkb_state_for_key_event(xkb, held);
+            keystroke_from_xkb(&state, modifiers_from_state(held), key.into()).key
+        })
+        .into()
 }
 
 #[inline]

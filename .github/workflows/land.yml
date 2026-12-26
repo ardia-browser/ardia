@@ -32,7 +32,7 @@ jobs:
     if: >-
       github.event_name == 'pull_request_target' &&
       ((github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
-      contains(fromJSON('["land","hold","codex-waived","ui-approved","vouch:trusted","vouch:unvouched","vouch:denounced"]'), github.event.label.name))
+      contains(fromJSON('["land","hold","ai-review-waived","codex-waived","ui-approved","vouch:trusted","vouch:unvouched","vouch:denounced"]'), github.event.label.name))
     concurrency:
       group: land-gate-pr-${{ github.event.pull_request.number }}
       cancel-in-progress: true

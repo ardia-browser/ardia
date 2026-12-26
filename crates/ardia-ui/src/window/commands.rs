@@ -630,10 +630,11 @@ impl BrowserWindowView {
         }
         if let Some(arg) = id.strip_prefix(crate::sidebar::clean_up_upsell::UNDO_PREFIX) {
             ardia_telemetry::counts::count("clean_up_undos");
-            for action in
-                crate::sidebar::clean_up_upsell::undo_actions(&self.state, &self.window_id, arg)
-            {
-                self.dispatch(action, window, cx);
+            let actions =
+                crate::sidebar::clean_up_upsell::undo_actions(&self.state, &self.window_id, arg);
+            if !actions.is_empty() {
+                self.host.dispatch_batch(actions);
+                self.on_store(ardia_state::Topics::ALL, window, cx);
             }
             return;
         }

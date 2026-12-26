@@ -29,6 +29,7 @@
 #include "ardia/win/page_links.h"
 #include "ardia/win/profiles.h"
 #include "ardia/win/renderer_efficiency.h"
+#include "ardia/win/shutdown_threads.h"
 #include "ardia/win/start_failure.h"
 #include "ardia/win/test_gate.h"
 #include "ardia/win/webui/webui_mode.h"
@@ -854,8 +855,10 @@ void RelaunchIntoWebUIProfile() {
 }
 
 void InstallWinAgentHooks() {
+  g_ardia_win_raise_low_threads = &RaiseLowThreadsForShutdown;
   ardia::InstallCliTabInterceptors();
   ardia::InstallCliVisibleTabs();
+  ardia::desktop::SkipAutomationTabsInTabRestore();
   g_ardia_will_create_subresource_url_loader_factory =
       &ardia::MaybeProxyLeanURLLoaderFactory;
   static auto* previous_prompt = g_ardia_create_permission_prompt;
@@ -1007,6 +1010,7 @@ void AfterChromeMain(int exit_code) {
   if (!g_ardia_win_add_main_parts) {
     return;
   }
+  RaiseLowThreadsForShutdown();
   base::Process::TerminateCurrentProcessImmediately(
       exit_code != 0 ? exit_code : RequestedExitCode());
 }
@@ -1065,6 +1069,7 @@ void QuitWasCancelled() {
   QuitStillGoingWatch().Stop();
   QuitStall().Stop();
   QuitWatch().reset();
+  ClearExiting();
   if (!KeepAlive()) {
     KeepAlive() = std::make_unique<ScopedKeepAlive>(
         KeepAliveOrigin::APP_CONTROLLER, KeepAliveRestartOption::DISABLED);
@@ -1129,6 +1134,11 @@ void QuitApp() {
 void QuitAppWithExitCode(int exit_code) {
   RequestedExitCode() = exit_code;
   QuitApp();
+}
+
+bool IsQuitting() {
+  return QuitPending() || browser_shutdown::IsTryingToQuit() ||
+         browser_shutdown::HasShutdownStarted();
 }
 
 }

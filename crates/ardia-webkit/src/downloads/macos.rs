@@ -29,7 +29,9 @@ use destination::{
     CLAIMS_LOST_AT_MOST, Moved, claim_name_and_move, place, place_with, still_claimed,
 };
 pub use destination::{FileIdentity, identity, mark_downloaded, place_checked};
-use destination::{ask_where, background, decide_destination, drop_staging, settle_staged};
+use destination::{
+    ask_where, background, copy_staged, decide_destination, drop_staging, settle_staged,
+};
 pub use transfer::command;
 use transfer::{did_fail, did_finish};
 
@@ -170,6 +172,7 @@ struct Destination {
     accept: Box<dyn FnOnce(Option<PathBuf>, bool)>,
     fallback: PathBuf,
     name: String,
+    message: Option<&'static str>,
 }
 
 fn park_destination(waiting: Destination) -> Option<u64> {
@@ -200,10 +203,11 @@ fn give_destination(id: u64, folder: Option<PathBuf>, ask: bool) {
             (
                 folder.unwrap_or_else(|| waiting.fallback.clone()),
                 waiting.name.clone(),
+                waiting.message,
             )
         })
     });
-    let Some((folder, name)) = place else {
+    let Some((folder, name, message)) = place else {
         return;
     };
     if !ask || background() {
@@ -212,6 +216,7 @@ fn give_destination(id: u64, folder: Option<PathBuf>, ask: bool) {
         ask_where(
             folder,
             name,
+            message,
             Box::new(move |chosen| finish_destination(id, chosen, true)),
         );
     }

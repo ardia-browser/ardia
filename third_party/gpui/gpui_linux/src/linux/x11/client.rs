@@ -890,6 +890,7 @@ impl X11Client {
 
             for event in events.into_iter() {
                 let mut state = self.0.borrow_mut();
+                state.fast_last_press.heard(&event);
                 if !state.has_xim() {
                     drop(state);
                     self.handle_event(event);
@@ -1211,7 +1212,6 @@ impl X11Client {
     }
 
     fn handle_event(&self, event: Event) -> Option<()> {
-        self.0.borrow_mut().fast_last_press.heard(&event);
         crate::fast::composition::x11::observe_stacking(&self.0.borrow().xcb_connection, &event);
         if let Event::XinputEnter(crossing) | Event::XinputLeave(crossing) = &event
             && let Some(window) = self

@@ -812,11 +812,12 @@ fn a_process_is_really_ended() {
     } else {
         ("sleep", ["60"].as_slice())
     };
-    let mut child = std::process::Command::new(program)
-        .args(arguments)
-        .stdout(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
+    let mut child = crate::spawn::spawn(
+        std::process::Command::new(program)
+            .args(arguments)
+            .stdout(std::process::Stdio::null()),
+    )
+    .unwrap();
     assert!(crate::platform::ending::end_child(child.id()));
     assert!(!child.wait().unwrap().success());
 }

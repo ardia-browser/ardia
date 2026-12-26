@@ -33,6 +33,11 @@ internal class KeyboardRoom {
     }
 }
 
+internal suspend fun untilKeyboardStands(room: Int, now: () -> Int, end: () -> Int) {
+    withTimeoutOrNull(SearchDismiss.KEYBOARD_RETURN_MILLIS) { snapshotFlow { maxOf(now(), end()) }.first { it > 0 } } ?: return
+    withTimeoutOrNull(SearchDismiss.KEYBOARD_RETURN_MILLIS) { snapshotFlow { now() to end() }.first { (at, to) -> at >= room || at > 0 && at == to } }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun OpensWithItsKeyboard(serial: Long, pull: SearchPull, reduceMotion: Boolean, rooms: KeyboardRoom = KeyboardRoom.app) {
@@ -41,13 +46,14 @@ internal fun OpensWithItsKeyboard(serial: Long, pull: SearchPull, reduceMotion: 
     val ime = WindowInsets.ime
     val target = WindowInsets.imeAnimationTarget
     LaunchedEffect(serial) {
-        if (!reduceMotion) pull.open(rooms.expected(window.containerSize))
+        val opening = window.containerSize
+        if (!reduceMotion) pull.open(rooms.expected(opening))
         val comes = withContext(Dispatchers.Main) {
             withTimeoutOrNull(SearchDismiss.KEYBOARD_RETURN_MILLIS) {
                 snapshotFlow { maxOf(ime.getBottom(density), target.getBottom(density)) }.first { it > 0 }
             }
         }
-        if (comes == null) rooms.forget(window.containerSize)
+        if (comes == null) rooms.forget(opening)
         snapshotFlow { Triple(window.containerSize, ime.getBottom(density), target.getBottom(density)) }.collect { (size, now, end) ->
             if (now > 0 && now == end) rooms.settled(size, now)
         }

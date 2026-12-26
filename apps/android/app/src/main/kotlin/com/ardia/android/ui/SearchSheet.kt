@@ -12,12 +12,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -431,11 +433,13 @@ internal fun SearchSheet(browser: Browser, search: OpenSearch, progress: Animata
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun rememberSearchPull(serial: Long, onDismiss: () -> Unit): SearchPull {
     val scope = rememberCoroutineScope()
     val screen by rememberUpdatedState(LocalDensity.current)
     val ime = WindowInsets.ime
+    val target = WindowInsets.imeAnimationTarget
     val window = LocalWindowInfo.current
     val keyboard = LocalSoftwareKeyboardController.current
     val haptic = LocalHapticFeedback.current
@@ -464,6 +468,10 @@ internal fun rememberSearchPull(serial: Long, onDismiss: () -> Unit): SearchPull
 
             override suspend fun keyboardBack(room: Int) {
                 withTimeoutOrNull(SearchDismiss.KEYBOARD_RETURN_MILLIS) { snapshotFlow { ime.getBottom(screen) }.first { it >= room } }
+            }
+
+            override suspend fun keyboardOpens(room: Int) = withContext(Dispatchers.Main) {
+                untilKeyboardStands(room, { ime.getBottom(screen) }, { target.getBottom(screen) })
             }
         })
     }

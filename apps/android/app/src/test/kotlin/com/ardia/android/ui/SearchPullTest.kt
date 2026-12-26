@@ -71,6 +71,8 @@ class SearchPullTest {
         override suspend fun glide(from: Float, to: Float, move: (Float) -> Unit) = move(to)
 
         override suspend fun keyboardBack(room: Int) = CompletableDeferred<Unit>().also { settling = it }.await()
+
+        override suspend fun keyboardOpens(room: Int) = keyboardBack(room)
     }
 
     private val host = Host()

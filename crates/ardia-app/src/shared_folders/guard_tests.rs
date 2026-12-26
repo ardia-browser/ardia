@@ -161,6 +161,78 @@ fn asked() -> usize {
     SCRIPTED_REMOVAL.get().unwrap().1
 }
 
+fn group_of(mac: &Mac) -> Arc<ardia_state::groups::TabGroup> {
+    mac.app.store.snapshot().groups[&mac.group].clone()
+}
+
+fn drag_header(mac: &Mac, pinned: bool, parent: Option<GroupId>) {
+    let _ = mac.app.dispatch_action(Action::MoveGroup {
+        group: mac.group.clone(),
+        before: None,
+        pinned,
+        parent,
+    });
+}
+
+fn another_pinned_folder(mac: &Mac) -> GroupId {
+    let tab = ardia_state::TabId::from(mac.app.store.ids().next("t"));
+    let window = group_of(mac).window_id.clone();
+    let mut next = (*mac.app.store.snapshot()).clone();
+    let mut link = ardia_state::tabs::Tab::new(
+        tab.clone(),
+        window.clone(),
+        ProfileId::new("default"),
+        "https://other.example/",
+        1,
+    );
+    link.pinned_url = Some("https://other.example/".into());
+    Arc::make_mut(&mut next.tabs).insert(tab.clone(), Arc::new(link));
+    Arc::make_mut(Arc::make_mut(&mut next.windows).get_mut(&window).unwrap())
+        .tab_ids
+        .push(tab.clone());
+    let id = GroupId::from(mac.app.store.ids().next("g"));
+    let mut other = ardia_state::groups::TabGroup::new(
+        id.clone(),
+        window,
+        ProfileId::new("default"),
+        vec![tab],
+        1,
+    );
+    other.pinned = true;
+    Arc::make_mut(&mut next.groups).insert(id.clone(), Arc::new(other));
+    mac.app.store.replace(next);
+    id
+}
+
+#[test]
+fn dragging_a_shared_folder_out_of_pinned_asks_and_cancel_keeps_it_shared() {
+    for into_folder in [false, true] {
+        script(false);
+        let (mac, _) = mac(&format!("guard-drag-{into_folder}"), false);
+        mac.pump_until(|mac| mac.bound());
+        let parent = into_folder.then(|| another_pinned_folder(&mac));
+        drag_header(&mac, into_folder, parent.clone());
+        mac.pump();
+        assert_eq!(
+            asked(),
+            1,
+            "the drag didn't ask (into a folder: {into_folder})"
+        );
+        let after = group_of(&mac);
+        assert!(
+            after.pinned && after.parent_id.is_none(),
+            "Cancel still moved it"
+        );
+        assert!(mac.bound(), "Cancel unbound it");
+
+        script(true);
+        drag_header(&mac, into_folder, parent);
+        mac.pump_until(|mac| !mac.bound());
+        assert_eq!(asked(), 1);
+        mac.app.begin_shutdown();
+    }
+}
+
 #[test]
 fn removing_a_shared_group_while_sync_gets_ready_waits_and_then_asks() {
     script(false);

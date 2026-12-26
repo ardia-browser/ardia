@@ -41,10 +41,6 @@ mod tests {
 
     const PERSONS: &str = "the person's own copy";
 
-    fn coordinator(background: bool, backend: EngineBackend) -> Arc<AppCoordinator> {
-        with_engine(background, MockBrowserEngine::started().reporting(backend))
-    }
-
     fn with_engine(background: bool, engine: MockBrowserEngine) -> Arc<AppCoordinator> {
         AppCoordinator::new(
             Arc::new(crate::test_fixtures::fresh_store(
@@ -77,7 +73,12 @@ mod tests {
         for backend in [EngineBackend::Linux, EngineBackend::Windows] {
             let cx = &mut cx.new_app();
             cx.write_to_clipboard(ClipboardItem::new_string(PERSONS.into()));
-            let coordinator = coordinator(true, backend);
+            let coordinator = with_engine(
+                true,
+                MockBrowserEngine::started()
+                    .reporting(backend)
+                    .with_system_clipboard(PERSONS),
+            );
             let engine = coordinator.engine().unwrap();
             cx.update(|cx| super::install(cx, coordinator));
             assert_eq!(
@@ -87,7 +88,7 @@ mod tests {
             assert_eq!(pasted(cx), None);
             cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string("a link".into())));
             assert_eq!(pasted(cx).as_deref(), Some("a link"));
-            assert!(engine.read_clipboard_text(true).block().is_err());
+            assert_eq!(engine.read_clipboard_text(false).block().unwrap(), PERSONS);
             assert_eq!(system_text(cx).as_deref(), Some(PERSONS));
         }
     }
@@ -140,7 +141,12 @@ mod tests {
         for backend in [EngineBackend::Linux, EngineBackend::Windows] {
             let cx = &mut cx.new_app();
             cx.write_to_clipboard(ClipboardItem::new_string(PERSONS.into()));
-            let coordinator = coordinator(false, backend);
+            let coordinator = with_engine(
+                false,
+                MockBrowserEngine::started()
+                    .reporting(backend)
+                    .with_private_clipboard(),
+            );
             let engine = coordinator.engine().unwrap();
             cx.update(|cx| super::install(cx, coordinator));
             assert_eq!(
@@ -149,7 +155,21 @@ mod tests {
             );
             cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string("a link".into())));
             assert_eq!(system_text(cx).as_deref(), Some("a link"));
-            assert!(engine.read_clipboard_text(true).block().is_err());
+            assert_eq!(engine.read_clipboard_text(true).block().unwrap(), "");
         }
+    }
+
+    #[gpui::test]
+    fn a_visible_linux_instance_pastes_what_the_engine_reads(cx: &mut TestAppContext) {
+        let _commands = crate::text_services::CommandsForTest::hold();
+        cx.write_to_clipboard(ClipboardItem::new_string("gpui's own read".into()));
+        let coordinator = with_engine(
+            false,
+            MockBrowserEngine::started()
+                .reporting(EngineBackend::Linux)
+                .with_system_clipboard(PERSONS),
+        );
+        cx.update(|cx| super::install(cx, coordinator));
+        assert_eq!(pasted(cx).as_deref(), Some(PERSONS));
     }
 }

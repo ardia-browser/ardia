@@ -4658,7 +4658,7 @@ mod test {
         assert_eq!(cx.update(|cx| cx.read_from_clipboard()), None);
         cx.update(|cx| cx.write_to_clipboard(item("private")));
         cx.update(|cx| cx.isolate_clipboard(|_| panic!("the first listener stays")));
-        cx.update(|cx| cx.write_to_clipboard(item("private")));
+        assert!(cx.update(|cx| cx.write_to_clipboard(item("private"))));
         assert_eq!(*copies.borrow(), [item("private"), item("private")]);
         assert_eq!(
             cx.update(|cx| cx.read_from_clipboard()),

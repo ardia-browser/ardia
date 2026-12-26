@@ -94,7 +94,7 @@ export function quickRoundProblems(results, { launchRuns = 4, runs = 1 } = {}) {
   const launch = Array.isArray(results.launch) ? results.launch : [];
   const quick = Array.isArray(results.quick) ? results.quick : [];
   if (launch.length !== launchRuns) problems.push(`${launch.length} launches, wanted ${launchRuns}`);
-  launch.forEach((l, i) => !finite(l?.window, l?.withContent) && problems.push(`launch ${i} is missing a time`));
+  launch.forEach((l, i) => !finite(l?.window, l?.withContent) && problems.push(`launch ${i} is missing a time${kept(l)}`));
   if (quick.length !== runs) problems.push(`${quick.length} quick runs, wanted ${runs}`);
   quick.forEach((r, i) => {
     const good = (xs, ok = Number.isFinite) => (Array.isArray(xs) ? xs.filter(ok).length : 0);
@@ -120,6 +120,7 @@ function reportedRows(rounds) {
 }
 
 const finite = (...xs) => xs.every(Number.isFinite);
+const kept = (l) => (l?.missing ? ` (${l.missing})` : "");
 const WINDOW_FIELDS = (w) => finite(w?.window, w?.firstPaint, w?.firstFrame);
 const IDLE_FIELDS = (i) => finite(i?.total?.cpu, i?.total?.wakeups, i?.kinds?.browser?.cpu, i?.kinds?.browser?.wakeups);
 
@@ -154,7 +155,7 @@ export function roundProblems(results, { launchRuns = 6, runs = 2 } = {}) {
   const count = (what, have, want) => have !== want && problems.push(`${have} ${what}, wanted ${want}`);
   count("launches", launch.length, launchRuns);
   const js = (l) => (isGpui(results) ? [] : [l?.js]);
-  launch.forEach((l, i) => !finite(l?.window, l?.withContent, ...js(l), l?.firstPaint, l?.firstFrame) && problems.push(`launch ${i} is missing a time`));
+  launch.forEach((l, i) => !finite(l?.window, l?.withContent, ...js(l), l?.firstPaint, l?.firstFrame) && problems.push(`launch ${i} is missing a time${kept(l)}`));
   count("session runs", session.length, runs);
   session.forEach((r, i) => {
     const short = (name, xs, want, ok = Number.isFinite) => {

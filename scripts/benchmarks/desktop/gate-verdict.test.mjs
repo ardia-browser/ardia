@@ -78,6 +78,13 @@ test("a row with one surviving sample makes the round invalid, it doesn't pass",
   assert.deepEqual(roundProblems(r), ["session 0: 1 of 16 tab switches"]);
 });
 
+test("a launch without a mark says what the bench kept about it", () => {
+  const r = complete();
+  r.launch[2] = { ...r.launch[2], withContent: NaN, missing: "frames its windows drew: 203; app.log in /out/missing/launch-2" };
+  r.launch[3] = { ...r.launch[3], withContent: null };
+  assert.deepEqual(roundProblems(r), ["launch 2 is missing a time (frames its windows drew: 203; app.log in /out/missing/launch-2)", "launch 3 is missing a time"]);
+});
+
 test("a missing phase, run or idle window, a part-only session, or too few launches makes the round invalid", () => {
   const r = complete();
   r.meta.only = ["launch", "session"];

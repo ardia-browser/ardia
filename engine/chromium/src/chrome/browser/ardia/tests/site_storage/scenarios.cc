@@ -358,6 +358,8 @@ void ASiteClearSweepsContainersOnlyWhenAsked() {
   Expect(everywhere.result.FindBool("storage") == true, scenario, "it says every container cleared");
   for (const bool containers : {true, false}) {
     container_clears_succeed = false;
+    profile.partition.cookie_manager.cookies = {
+        {"own", "example.com", ""}, {"embed", "other.net", "https://example.com"}, {"other", "other.net", ""}};
     ardia::Outcome kept;
     ardia::Call again(&profile,
                       base::DictValue().Set("origin", std::string("https://example.com")).Set("containers", containers),
@@ -367,7 +369,7 @@ void ASiteClearSweepsContainersOnlyWhenAsked() {
     container_clears_succeed = true;
     Expect(kept.replies == 1 && kept.result.FindBool("storage") == !containers, scenario,
            "it says when a container kept the site, and only when containers were asked for");
-    Expect(kept.result.FindInt("cookies").has_value(), scenario, "it still counts the cookies it deleted");
+    Expect(kept.result.FindInt("cookies") == 2, scenario, "it still counts the cookies it deleted");
   }
 }
 

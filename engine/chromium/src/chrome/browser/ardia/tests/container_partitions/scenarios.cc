@@ -232,15 +232,14 @@ void ADroppedCacheReplyFailsAProfileWideClear() {
   fake::NetworkServiceDropsReplies() = false;
   Expect(cleared == false, scenario,
          "the clear finishes and reports that the cache was not cleared");
-  bool site_clear_finished = false;
+  std::optional<bool> site_cleared;
   fake::NetworkServiceDropsReplies() = true;
   ardia::ClearContainerPartitionsWithOutcome(&profile, cookies_and_cache, base::Time(),
                                   "example.com",
-                                  [&site_clear_finished](bool) {
-                                    site_clear_finished = true;
-                                  });
+                                  [&site_cleared](bool ok) { site_cleared = ok; });
   fake::NetworkServiceDropsReplies() = false;
-  Expect(site_clear_finished, scenario, "a site clear still finishes");
+  Expect(site_cleared == false, scenario,
+         "a site clear finishes too and reports that the cache was not cleared");
   ardia::ClearContainerPartitionsWithOutcome(
       &profile, cookies_and_cache, base::Time(), "",
       [&cleared](bool ok) { cleared = ok; });

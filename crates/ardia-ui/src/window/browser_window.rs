@@ -347,10 +347,15 @@ fn recover_chrome(
     recovered
 }
 
-fn pointer_tracker(cx: &Context<BrowserWindowView>) -> AnyElement {
-    let moved = cx.listener(|view, event: &gpui::MouseMoveEvent, window, _| {
+fn pointer_tracker(status_pane: Option<Rect>, cx: &Context<BrowserWindowView>) -> AnyElement {
+    let moved = cx.listener(move |view, event: &gpui::MouseMoveEvent, window, cx| {
         let inside = gpui::Bounds::new(gpui::Point::default(), window.viewport_size());
         view.pointer_exited = !inside.contains(&event.position);
+        if let Some(pane) = status_pane
+            && view.overlays.move_status(pane, event.position)
+        {
+            cx.notify();
+        }
     });
     let exited = cx.listener(|view, _: &gpui::MouseExitEvent, _, _| view.pointer_exited = true);
     gpui::canvas(
@@ -6304,6 +6309,10 @@ impl BrowserWindowView {
         } else {
             Vec::new()
         };
+        let overlay_pane = active_id
+            .as_ref()
+            .filter(|_| !root_replaced)
+            .map(|tab| self.active_pane(page, tab));
         let root = div().id("browser-window");
         let body = crate::sidebar::drag::track_cross_window(root, &chrome)
             .key_context(
@@ -6321,7 +6330,10 @@ impl BrowserWindowView {
             .on_any_mouse_down(cx.listener(Self::keep_focus_on_chrome_press))
             .capture_any_mouse_down(cx.listener(|view, _, _, _| view.pointer_exited = false))
             .children(backdrop_fallback)
-            .child(pointer_tracker(cx))
+            .child(pointer_tracker(
+                pane_overlay.status.as_ref().and(overlay_pane),
+                cx,
+            ))
             .child(crate::sidebar::tab_switcher::press_catcher(
                 self.window_id.as_str(),
             ))
@@ -6395,30 +6407,26 @@ impl BrowserWindowView {
             sidebar_toggle,
         };
         let body = body
-            .when_some(
-                active_id.as_ref().filter(|_| !root_replaced),
-                |this, tab| {
-                    let pane = self.active_pane(page, tab);
-                    let undimmable = self.peek_motion.motion().warping();
-                    this.when(!undimmable, |this| {
-                        this.children(self.overlays.render(
-                            &chrome,
-                            pane,
-                            tab,
-                            &pane_overlay,
-                            now,
-                            &self.overlay_stage,
-                        ))
-                    })
-                    .children(self.swipe.render(&chrome, pane, swipe_closes, now))
-                    .children(self.other_pane_marks(
+            .when_some(active_id.as_ref().zip(overlay_pane), |this, (tab, pane)| {
+                let undimmable = self.peek_motion.motion().warping();
+                this.when(!undimmable, |this| {
+                    this.children(self.overlays.render(
                         &chrome,
-                        page,
+                        pane,
                         tab,
+                        &pane_overlay,
+                        now,
                         &self.overlay_stage,
                     ))
-                },
-            )
+                })
+                .children(self.swipe.render(&chrome, pane, swipe_closes, now))
+                .children(self.other_pane_marks(
+                    &chrome,
+                    page,
+                    tab,
+                    &self.overlay_stage,
+                ))
+            })
             .when_some(
                 install.filter(|_| !self.confirm_close && !pin_open),
                 |this, install| {

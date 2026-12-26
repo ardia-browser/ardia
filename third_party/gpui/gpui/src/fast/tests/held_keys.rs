@@ -270,3 +270,41 @@ fn letting_go_of_shift_makes_no_new_key_of_a_held_one(cx: &mut TestAppContext) {
     slash(cx, second, "/", false);
     assert!(cx.windows().is_empty(), "a new press runs");
 }
+
+#[crate::test]
+fn another_key_pressed_meanwhile_frees_no_held_key(cx: &mut TestAppContext) {
+    let [first, second, third] = [(); 3].map(|()| {
+        let window = cx.add_window(|_, cx| ClosesOnKey(cx.focus_handle()));
+        window
+            .update(cx, |view, window, cx| window.focus(&view.0, cx))
+            .unwrap();
+        AnyWindowHandle::from(window)
+    });
+    let press = |cx: &mut TestAppContext, window: AnyWindowHandle, key: &'static str, is_held| {
+        cx.update_window(window, |_, window, cx| {
+            window.dispatch_event(
+                KeyDownEvent {
+                    keystroke: Keystroke::parse(key).unwrap(),
+                    is_held,
+                    prefer_character_input: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+        })
+        .unwrap();
+    };
+    press(cx, first, "ctrl-shift-w", false);
+    press(cx, third, "ctrl-t", false);
+    press(cx, second, "ctrl-shift-w", true);
+    press(cx, second, "ctrl-t", true);
+    assert_eq!(cx.windows(), [second]);
+    let page_drops = |cx: &mut TestAppContext, name: &str, held| {
+        cx.update(|cx| {
+            cx.page_key_outlived_its_window(second.window_id(), &[name.to_owned()], false, held)
+        })
+    };
+    assert!(page_drops(cx, "w", true) && page_drops(cx, "t", true));
+    assert!(!page_drops(cx, "w", false), "a new press");
+    assert!(page_drops(cx, "t", true), "says nothing about another key");
+}

@@ -1,6 +1,8 @@
-use std::cell::RefCell;
+use std::{cell::RefCell, collections::VecDeque};
 
 use crate::{App, DispatchEventResult, PlatformInput, Window, WindowId};
+
+const MOST_KEYS: usize = 16;
 
 #[derive(Default)]
 struct NativePress {
@@ -53,13 +55,15 @@ enum Press {
     },
 }
 
-#[derive(Default)]
-pub(crate) struct HeldKey {
+struct HeldKey {
     names: Vec<String>,
-    pressed_in: Option<WindowId>,
+    pressed_in: WindowId,
 }
 
-impl HeldKey {
+#[derive(Default)]
+pub(crate) struct HeldKeys(VecDeque<HeldKey>);
+
+impl HeldKeys {
     fn outlived_its_window(
         &mut self,
         window: WindowId,
@@ -67,25 +71,30 @@ impl HeldKey {
         press: Press,
         is_open: impl Fn(WindowId) -> bool,
     ) -> bool {
-        let same_key = names.iter().any(|name| self.names.contains(name));
-        let closed = self.pressed_in.is_some_and(|origin| !is_open(origin));
+        let is_this = |key: &HeldKey| names.iter().any(|name| key.names.contains(name));
+        let known = self.0.iter().find(|key| is_this(key));
+        let closed = known.is_some_and(|key| !is_open(key.pressed_in));
         let held = match press {
             Press::New => false,
             Press::Repeat => true,
             Press::InPage {
                 held_since_a_window_closed,
                 ..
-            } if closed => same_key && held_since_a_window_closed,
-            Press::InPage { marked_repeat, .. } => same_key && marked_repeat,
+            } if closed => held_since_a_window_closed,
+            Press::InPage { marked_repeat, .. } => known.is_some() && marked_repeat,
         };
-        if !held {
-            *self = HeldKey {
-                names: names.to_vec(),
-                pressed_in: Some(window),
-            };
-            return false;
+        if held {
+            return closed;
         }
-        same_key && closed
+        self.0.retain(|key| !is_this(key));
+        if self.0.len() == MOST_KEYS {
+            self.0.pop_front();
+        }
+        self.0.push_back(HeldKey {
+            names: names.to_vec(),
+            pressed_in: window,
+        });
+        false
     }
 }
 
@@ -106,7 +115,7 @@ pub(crate) fn drop_outlived(
         Press::New
     };
     let windows = &cx.windows;
-    cx.held_key
+    cx.held_keys
         .outlived_its_window(window.window_handle().window_id(), &names, kind, |origin| {
             windows.contains_key(origin)
         })
@@ -127,7 +136,7 @@ impl App {
         held_since_a_window_closed: bool,
     ) -> bool {
         let windows = &self.windows;
-        self.held_key.outlived_its_window(
+        self.held_keys.outlived_its_window(
             window,
             names,
             Press::InPage {

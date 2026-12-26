@@ -369,7 +369,7 @@ pub fn extract_pinned(
     let mut values = pinned_values(&s, profile, &|k| cx.base(k), &recorded, cx.now);
     let outgoing = super::told_pages::hold_told_pages(
         cycle,
-        profile,
+        (&s, profile),
         (PIN_TAB, "ti"),
         &mut values,
         &|k| cx.base(k),

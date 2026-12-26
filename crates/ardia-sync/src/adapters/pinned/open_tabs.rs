@@ -707,7 +707,7 @@ impl OpenTabsAdapter {
         });
         let outgoing = super::told_pages::hold_told_pages(
             &self.cx,
-            &self.profile,
+            (&s, &self.profile),
             (OPEN_TAB, "t"),
             &mut values,
             &|k| cx.base(k),

@@ -7,7 +7,7 @@ use ardia_state::{BrowserState, ProfileId, TabId};
 
 use super::super::open_tabs::OPEN_TAB;
 use super::super::{main_windows, tab_mut};
-use super::{Next, Page, TITLE_REST_MS, Told, forget_pages_sync_wrote, with_told};
+use super::{Next, Page, Sent, TITLE_REST_MS, Told, forget_pages_sync_wrote, with_told};
 use crate::adapters::data_engine::fake;
 
 const DEVICES: usize = 3;
@@ -17,10 +17,11 @@ type Look = (u8, u8);
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct Device {
+    copy: bool,
     here: Look,
     base: Look,
     told: Option<Told>,
-    looked_at: Option<u8>,
+    looked_at: Option<(bool, u8)>,
     loaded: bool,
 }
 
@@ -30,6 +31,10 @@ struct World {
     record: Look,
     now: i64,
     changes: usize,
+}
+
+fn sent(copy: bool, look: Look) -> Sent {
+    (copy.to_string(), page(look))
 }
 
 fn page((url, title): Look) -> Page {
@@ -42,6 +47,7 @@ fn page((url, title): Look) -> Page {
 impl World {
     fn new() -> World {
         let device = |i: usize| Device {
+            copy: false,
             here: (0, i as u8),
             base: (0, 0),
             told: None,
@@ -58,19 +64,21 @@ impl World {
 
     fn cycle(&mut self, i: usize) -> usize {
         let device = &mut self.devices[i];
-        let (here, shared) = (page(device.here), page(device.base));
-        let next = Told::next(device.told.as_ref(), &here, &shared, self.now);
-        let navigated = device.looked_at.is_none_or(|url| url != device.here.0);
+        let (here, shared) = (sent(device.copy, device.here), page(device.base));
+        let next = Told::look(device.told.as_mut(), &here, &shared, self.now);
+        let navigated = device
+            .looked_at
+            .is_none_or(|at| at != (device.copy, device.here.0));
         assert!(
-            !navigated || !matches!(next, Next::Held | Next::Rests),
+            !navigated || here.1.url == shared.url || next == Next::Goes,
             "a page opened here since the last look was held back: {self:?}"
         );
         assert!(
-            navigated || next != Next::Goes || here.url == shared.url || device.told.is_none(),
+            navigated || next != Next::Goes || here.1.url == shared.url || device.told.is_none(),
             "a new title alone replaced the page another Mac opened: {self:?}"
         );
         let device = &mut self.devices[i];
-        device.looked_at = Some(device.here.0);
+        device.looked_at = Some((device.copy, device.here.0));
         match next {
             Next::Agreed => device.told = Some(Told::after(device.told.as_ref(), here, None)),
             Next::Held | Next::Rests => {}
@@ -83,7 +91,7 @@ impl World {
         if !device.loaded && device.here != self.record {
             device.here = self.record;
             device.told = None;
-            device.looked_at = Some(device.here.0);
+            device.looked_at = Some((device.copy, device.here.0));
         }
         usize::from(next == Next::Goes)
     }
@@ -114,9 +122,13 @@ impl World {
                 step(&|w| w.devices[i].loaded = false);
             }
             if self.changes < CHANGES {
-                for look in [(0, 0), (0, 1), (1, 0), (1, 1)] {
-                    if look != self.devices[i].here {
+                for (copy, look) in [false, true]
+                    .into_iter()
+                    .flat_map(|copy| [(0, 0), (0, 1), (1, 0), (1, 1)].map(|look| (copy, look)))
+                {
+                    if (copy, look) != (self.devices[i].copy, self.devices[i].here) {
                         step(&|w| {
+                            w.devices[i].copy = copy;
                             w.devices[i].here = look;
                             w.devices[i].loaded = true;
                             w.changes += 1;
@@ -204,7 +216,7 @@ fn only_a_page_sync_wrote_to_the_copy_that_is_sent_is_forgotten() {
     let key = before.tabs[&copies[0]].pin_key().to_owned();
     tab_mut(&mut before, copies[1].as_str()).unwrap().pin_key = Some(key.clone());
     let record = format!("{OPEN_TAB}{key}");
-    let told = Told::after(None, page((0, 0)), None);
+    let told = Told::after(None, sent(false, (0, 0)), None);
     with_told(&cx, &profile, OPEN_TAB, |all| {
         all.insert(record.clone(), told)
     });

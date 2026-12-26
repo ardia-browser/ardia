@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use ardia_state::actions::{Action, PageUpdate, ProfilePatch};
 use ardia_state::model::TabPin;
-use ardia_state::{ProfileId, TabId};
+use ardia_state::{ProfileId, TabId, WindowId};
 
 use super::tests::{Mac, folder_files, mac, open_win, pstr, tmp};
 
@@ -38,12 +38,15 @@ fn shared_tab(m: &Mac) -> TabId {
 }
 
 fn show(m: &Mac, url: &str, title: &str) {
+    show_in(m, shared_tab(m), url, title);
+}
+
+fn show_in(m: &Mac, tab: TabId, url: &str, title: &str) {
     let update = PageUpdate {
         url: Some(url.into()),
         title: Some(title.into()),
         ..PageUpdate::default()
     };
-    let tab = shared_tab(m);
     m.store
         .dispatch(Action::UpdatePage { tab, update })
         .unwrap();
@@ -289,4 +292,47 @@ fn a_title_waiting_to_go_out_goes_with_the_tabs_next_other_change() {
     round(&macs);
     assert_ne!(there(&macs[2]).1, "4 new", "the title rests again");
     assert_eq!(rename("Friends"), "4 new");
+}
+
+#[test]
+fn a_page_opened_in_one_window_goes_out_though_another_window_sent_it_before() {
+    let (_folder, macs) = three_macs(Shared::GroupMember);
+    let m = &macs[2];
+    let page = |name: &str| format!("{PAGE}{name}");
+    let focus = |window: &WindowId| {
+        let window = window.clone();
+        m.store.dispatch(Action::FocusWindow { window }).unwrap();
+    };
+    let elsewhere = |name: &str| {
+        show(&macs[0], &page(name), name);
+        macs[0].cycles(1);
+        m.cycles(1);
+    };
+    show(m, &page("first"), "first");
+    for _ in 0..3 {
+        round(&macs);
+    }
+    let one = shared_tab(m);
+    let window_one = m.store.snapshot().tabs[&one].window_id.clone();
+    let window_two = open_win(&m.store, &profile(), None);
+    elsewhere("second");
+    let s = m.store.snapshot();
+    let mut copies = s.windows[&window_two].tab_ids.iter();
+    let two = copies.find(|id| s.tabs[*id].url.starts_with(PAGE));
+    let two = two.expect("window two has a copy").clone();
+    assert_eq!(s.tabs[&two].url, page("second"));
+    focus(&window_one);
+    m.cycles(1);
+    elsewhere("third");
+    let tabs = vec![one.clone()];
+    m.store.dispatch(Action::SleepTabs { tabs }).unwrap();
+    let s = m.store.snapshot();
+    assert!(!s.tabs[&one].page.has_page() && s.tabs[&one].url == page("first"));
+    assert_eq!(s.tabs[&two].url, page("second"), "each copy keeps its page");
+    focus(&window_two);
+    show_in(m, two, &page("first"), "first");
+    for _ in 0..3 {
+        round(&macs);
+    }
+    assert_eq!(there(&macs[1]).0, page("first"));
 }

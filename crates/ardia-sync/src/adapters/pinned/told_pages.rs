@@ -15,8 +15,11 @@ pub(super) struct Page {
     title: String,
 }
 
+type Sent = (String, Page);
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct Told {
+    copy: String,
     page: Page,
     titled_at: Option<i64>,
 }
@@ -30,11 +33,13 @@ enum Next {
 }
 
 impl Told {
-    fn next(told: Option<&Told>, here: &Page, shared: &Page, now: i64) -> Next {
+    fn next(told: Option<&Told>, (copy, here): &Sent, shared: &Page, now: i64) -> Next {
         if here == shared {
             return Next::Agreed;
         }
-        let Some(told) = told.filter(|told| told.page.url == here.url) else {
+        let Some(told) = told.filter(|told| {
+            told.page.url == here.url && (told.copy == *copy || here.url == shared.url)
+        }) else {
             return Next::Goes;
         };
         let rests = |at: i64| (at..at.saturating_add(TITLE_REST_MS)).contains(&now);
@@ -48,11 +53,20 @@ impl Told {
         }
     }
 
-    fn after(before: Option<&Told>, page: Page, sent_at: Option<i64>) -> Told {
+    fn look(told: Option<&mut Told>, here: &Sent, shared: &Page, now: i64) -> Next {
+        let next = Told::next(told.as_deref(), here, shared, now);
+        if let (Next::Held | Next::Rests, Some(told)) = (next, told) {
+            told.copy.clone_from(&here.0);
+        }
+        next
+    }
+
+    fn after(before: Option<&Told>, (copy, page): Sent, sent_at: Option<i64>) -> Told {
         let same_page = before.filter(|told| told.page.url == page.url);
         Told {
             titled_at: same_page.and_then(|told| sent_at.or(told.titled_at)),
             page,
+            copy,
         }
     }
 }
@@ -73,7 +87,7 @@ fn with_told<T>(
 pub(super) struct Outgoing {
     prefix: &'static str,
     now: i64,
-    pages: HashMap<String, Page>,
+    pages: HashMap<String, Sent>,
 }
 
 fn same_but_for(field: &str, value: &Value, was: &Value) -> bool {
@@ -86,7 +100,7 @@ fn same_but_for(field: &str, value: &Value, was: &Value) -> bool {
 
 pub(super) fn hold_told_pages(
     cx: &CycleContext,
-    profile: &ProfileId,
+    (s, profile): (&BrowserState, &ProfileId),
     (prefix, title): (&'static str, &str),
     values: &mut IndexMap<String, Value>,
     base: &dyn Fn(&str) -> Option<Value>,
@@ -99,11 +113,13 @@ pub(super) fn hold_told_pages(
             title: text(title).to_owned(),
         }
     };
+    let copies = sent_pages(s, profile, prefix);
     let mut pages = HashMap::new();
     with_told(cx, profile, prefix, |told| {
         told.retain(|key, _| values.contains_key(key));
         for (key, value) in values.iter_mut().filter(|(k, _)| k.starts_with(prefix)) {
-            let here = page_of(value);
+            let copy = copies.get(key).map(|(copy, _)| copy.clone());
+            let here = (copy.unwrap_or_default(), page_of(value));
             let Some(was) = base(key) else {
                 pages.insert(key.clone(), here);
                 continue;
@@ -111,8 +127,8 @@ pub(super) fn hold_told_pages(
             let shared = page_of(&was);
             let group = value.get("g").filter(|g| !g.is_null());
             let moved = group != was.get("g").filter(|g| !g.is_null());
-            let home_set = prefix == PIN_TAB && group.is_none() && here.url != shared.url;
-            match Told::next(told.get(key), &here, &shared, now) {
+            let home_set = prefix == PIN_TAB && group.is_none() && here.1.url != shared.url;
+            match Told::look(told.get_mut(key), &here, &shared, now) {
                 Next::Agreed => {
                     let agreed = Told::after(told.get(key), here, None);
                     told.insert(key.clone(), agreed);
@@ -133,30 +149,22 @@ pub(super) fn hold_told_pages(
     Outgoing { prefix, now, pages }
 }
 
-fn sent_pages(s: &BrowserState, profile: &ProfileId, prefix: &str) -> HashMap<String, Page> {
+fn sent_pages(s: &BrowserState, profile: &ProfileId, prefix: &str) -> HashMap<String, Sent> {
     let pins = prefix == PIN_TAB;
     let members = pinned_members(s);
     let home = pins.then(|| home_window(s, profile)).flatten();
     let mut pages = HashMap::new();
-    let mut add = |key: &str, url: &str, title: &str| {
-        pages
-            .entry(format!("{prefix}{key}"))
-            .or_insert_with(|| Page {
-                url: url.to_owned(),
-                title: title.to_owned(),
-            });
-    };
     for w in windows_home_first(s, home.as_ref()) {
         for t in w.tab_ids.iter().filter_map(|id| s.tabs.get(id)) {
             let pinned = t.pin.is_some() || members.contains(&t.id);
             if t.profile_id == *profile && pinned == pins {
-                add(t.pin_key(), &t.url, &t.title);
+                let key = format!("{prefix}{}", t.pin_key());
+                pages.entry(key).or_insert_with(|| {
+                    let (url, title) = (t.url.clone(), t.title.clone());
+                    (t.id.to_string(), Page { url, title })
+                });
             }
         }
-    }
-    let parked = s.persisted.parked_pins.get(profile).filter(|_| pins);
-    for p in parked.into_iter().flat_map(|park| &park.tabs) {
-        add(&p.id, &p.snapshot.url, &p.snapshot.title);
     }
     pages
 }

@@ -411,6 +411,7 @@ pub(crate) struct WaylandClientState {
     external_drag: Option<ExternalDrag>,
     click: ClickCount,
     repeat: KeyRepeat,
+    fast_resent_keys: crate::fast::wayland_resent_keys::ResentKeys,
     pub modifiers: Modifiers,
     pub capslock: Capslock,
     axis_source: AxisSource,
@@ -2275,6 +2276,7 @@ impl WaylandConnection {
                 current_keycode: None,
                 target: None,
             },
+            fast_resent_keys: Default::default(),
             modifiers: Modifiers {
                 shift: false,
                 control: false,
@@ -3464,7 +3466,9 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                 key,
                 state: WEnum::Value(key_state),
             } => {
-                if key_state == wl_keyboard::KeyState::Pressed {
+                let pressed = key_state == wl_keyboard::KeyState::Pressed;
+                let is_held = state.fast_resent_keys.repeats(key, time, pressed);
+                if pressed {
                     let focused_surface = state
                         .keyboard_focused_window
                         .as_ref()
@@ -3508,14 +3512,13 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                 let keymap_state = state.keymap_state.as_ref().unwrap();
 
                 if focused_window.native_keyboard() {
-                    let pressed = key_state == wl_keyboard::KeyState::Pressed;
                     let keystroke = (pressed && !plan.modifier)
                         .then(|| keystroke_from_xkb(keymap_state, state.modifiers, keycode));
                     drop(state);
                     if let Some(keystroke) = keystroke {
                         let event = KeyDownEvent {
                             keystroke: keystroke.clone(),
-                            is_held: false,
+                            is_held,
                             prefer_character_input: false,
                         };
                         let used = focused_window.offer_key_before_native_view(event);
@@ -3592,7 +3595,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                         }
                         let input = PlatformInput::KeyDown(KeyDownEvent {
                             keystroke: keystroke.clone(),
-                            is_held: false,
+                            is_held,
                             prefer_character_input: false,
                         });
 

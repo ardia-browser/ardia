@@ -1641,6 +1641,31 @@ fn the_handle_opens_the_split_menu_and_closes_its_pane(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn a_handle_fades_only_where_the_page_shows_through_it(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let (browser, first, second) = toolbarless_split(cx, "addressBar", "sidebar");
+    for (platform, fades) in [
+        (Platform::Mac, true),
+        (Platform::Windows, false),
+        (Platform::Linux, false),
+    ] {
+        cx.update(|cx| crate::platform::set(platform, cx));
+        hover_pane(&browser, cx, 0);
+        assert!(on_screen(&browser, cx, "pane-handle", &first));
+        let other = pane_centre(&browser, cx, 1);
+        move_to(&browser, cx, other, None);
+        browser.redraw(cx);
+        assert_eq!(
+            on_screen(&browser, cx, "pane-handle", &first),
+            fades,
+            "{platform:?}: a hole cut in the page shows blank behind a fading handle"
+        );
+        assert!(on_screen(&browser, cx, "pane-handle", &second));
+        browser.settle_split_motion(cx);
+    }
+}
+
+#[gpui::test]
 fn a_page_that_takes_the_pointer_itself_still_shows_its_panes_handle(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
     let (browser, first, second) = toolbarless_split(cx, "addressBar", "sidebar");

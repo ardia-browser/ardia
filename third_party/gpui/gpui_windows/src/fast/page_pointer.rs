@@ -15,17 +15,9 @@ use windows::Win32::{
 
 use crate::{WINDOW_CLASS_NAME, WM_GPUI_PAGE_POINTER};
 
-#[derive(Clone, Copy, Default, PartialEq)]
-struct Over {
-    page: HWND,
-    window: HWND,
-}
-
 thread_local! {
     static WATCHING: Cell<bool> = const { Cell::new(false) };
-    static OVER: Cell<Over> = const {
-        Cell::new(Over { page: HWND(std::ptr::null_mut()), window: HWND(std::ptr::null_mut()) })
-    };
+    static PAGE_AND_WINDOW: Cell<(HWND, HWND)> = Cell::default();
 }
 
 pub(crate) fn watch() {
@@ -56,30 +48,26 @@ unsafe extern "system" fn message_hook(code: i32, wparam: WPARAM, lparam: LPARAM
 }
 
 fn moved_over(page: HWND) {
-    if OVER.get().page == page {
+    if PAGE_AND_WINDOW.get().0 == page {
         return;
     }
-    let window = window_hosting(page);
-    OVER.set(Over {
-        page,
-        window: window.unwrap_or_default(),
-    });
-    if let Some(window) = window {
-        tell(window, page);
-    }
+    let window = window_hosting(page).unwrap_or_default();
+    PAGE_AND_WINDOW.set((page, window));
+    tell(window, page);
 }
 
 fn left(page: HWND) {
-    if OVER.get().page != page {
-        return;
-    }
-    let window = OVER.replace(Over::default()).window;
-    if !window.is_invalid() {
+    let (current, window) = PAGE_AND_WINDOW.get();
+    if current == page {
+        PAGE_AND_WINDOW.take();
         tell(window, HWND::default());
     }
 }
 
 fn tell(window: HWND, page: HWND) {
+    if window.is_invalid() {
+        return;
+    }
     unsafe {
         PostMessageW(
             Some(window),

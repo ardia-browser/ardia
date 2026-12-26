@@ -292,6 +292,8 @@ impl RenderOnce for PaneHandles {
             .as_ref()
             .and_then(|tab| self.watched.iter().position(|(watched, _)| watched == tab));
         let now = crate::sidebar::motion_clock::now();
+        let fades = crate::platform::profile(cx).chrome.overlays_fade_over_pages
+            && crate::content::split_view::animates();
         let mut fading = false;
         let mut shown = Vec::new();
         for (tab, handle) in self.handles {
@@ -303,7 +305,7 @@ impl RenderOnce for PaneHandles {
             let visible = handle_visible(hovered.as_ref() == Some(&tab), drag);
             let key = SharedString::from(format!("pane-handle-fade:{tab}"));
             let fade = window.use_keyed_state(key, cx, |_, _| Tween::at(0.0));
-            let instant = drag == HandleDrag::Other || !crate::content::split_view::animates();
+            let instant = drag == HandleDrag::Other || !fades;
             let opacity = fade.update(cx, |fade, _| {
                 hover_fill_tween(fade, visible, instant, now);
                 fading |= fade.running(now);

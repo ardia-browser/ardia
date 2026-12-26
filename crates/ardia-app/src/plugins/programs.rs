@@ -1057,11 +1057,18 @@ fn stage(
 }
 
 pub(super) fn is_leased(version_folder: &Path) -> bool {
-    let Ok(entries) = std::fs::read_dir(version_folder.join(LEASES)) else {
-        return false;
-    };
+    match std::fs::read_dir(version_folder.join(LEASES)) {
+        Ok(entries) => any_live_lease(entries),
+        Err(problem) => problem.kind() != std::io::ErrorKind::NotFound,
+    }
+}
+
+fn any_live_lease(entries: impl IntoIterator<Item = std::io::Result<std::fs::DirEntry>>) -> bool {
     let mut live = false;
-    for entry in entries.flatten() {
+    for entry in entries {
+        let Ok(entry) = entry else {
+            return true;
+        };
         let Some(pid) = entry
             .file_name()
             .to_str()
@@ -1432,9 +1439,8 @@ pub fn remove(plugin: &str, places: &Places) -> bool {
     if !is_real_folder(&plugin_store) {
         return true;
     }
-    let left_only_hidden = std::fs::read_dir(&plugin_store).is_ok_and(|dir| {
-        dir.flatten()
-            .all(|e| e.file_name().to_string_lossy().starts_with('.'))
+    let left_only_hidden = std::fs::read_dir(&plugin_store).is_ok_and(|mut dir| {
+        dir.all(|entry| entry.is_ok_and(|e| e.file_name().to_string_lossy().starts_with('.')))
     });
     if !left_only_hidden {
         return false;

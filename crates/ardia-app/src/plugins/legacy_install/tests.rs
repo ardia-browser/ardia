@@ -231,6 +231,27 @@ fn a_version_a_running_program_leases_is_kept() {
 }
 
 #[test]
+fn a_version_whose_leases_cant_be_read_is_kept() {
+    for mode in [0o000, 0o400] {
+        let s = scratch();
+        let entry = old_home(&s.root, &["0.5.0", "0.6.0"], Some("0.6.0"));
+        let leases = entry.folder().join("0.5.0").join(LEASES);
+        crate::test_folders::create_dir_all(&leases).unwrap();
+        std::fs::write(leases.join(std::process::id().to_string()), "").unwrap();
+        std::fs::set_permissions(&leases, std::fs::Permissions::from_mode(mode)).unwrap();
+        let adoption = install_cli(&s, &entry).adoption;
+        let kept = entry.folder().join("0.5.0").exists();
+        let _ = std::fs::set_permissions(&leases, std::fs::Permissions::from_mode(0o700));
+        assert_eq!(adoption, Adoption::Adopted);
+        assert!(kept, "leases with mode {mode:o}");
+        assert!(
+            !entry.folder().join("0.6.0").exists(),
+            "a version with no leases folder still goes"
+        );
+    }
+}
+
+#[test]
 fn a_link_to_a_gone_old_launcher_is_replaced_but_anything_else_is_kept() {
     let s = scratch();
     let entry = old_home(&s.root, &[], None);

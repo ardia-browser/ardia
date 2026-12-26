@@ -1242,6 +1242,17 @@ fn a_reused_copy_always_has_a_private_lease_folder() {
 }
 
 #[test]
+fn a_version_whose_leases_cant_be_listed_counts_as_leased() {
+    let s = scratch();
+    let version = s.root.join("version");
+    crate::test_folders::create_dir_all(&version).unwrap();
+    assert!(!is_leased(&version), "no leases folder means no lease");
+    std::fs::write(version.join(LEASES), b"not a folder").unwrap();
+    assert!(is_leased(&version));
+    assert!(any_live_lease([Err(std::io::Error::other("read failed"))]));
+}
+
+#[test]
 fn a_program_path_a_cmd_launcher_cant_spell_is_refused_up_front() {
     assert!(os::cmd::launchable("bin/kit.cmd"));
     assert!(os::cmd::launchable("tools/v1.2/kit-cli.exe"));

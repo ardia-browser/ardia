@@ -443,5 +443,6 @@ pub struct Bridge {
     pub capture: crate::capture::Captures,
     pub webkit: crate::webkit::tabs::WebKitBook,
     pub lifecycle: crate::tab_lifecycle::LifecycleBook,
+    pub(crate) boost_pushes: crate::boosts::BoostPushes,
     pub typed_redirects: crate::typed_redirects::TypedRedirectWatch,
 }

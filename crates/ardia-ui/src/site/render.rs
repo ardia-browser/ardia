@@ -23,6 +23,10 @@ use crate::window::layout::Rect;
 
 pub const HIDDEN_ELEMENTS_POPOVER: &str = "hiddenElements";
 
+fn is_boosts(popover: &Popover) -> bool {
+    matches!(popover, Popover::Custom(name) if name == crate::boosts::BOOSTS_POPOVER)
+}
+
 pub fn page_anchor(c: &Chrome, page: Rect, sidebar_toggle: bool) -> PageAnchor {
     let has_toolbar = c.layout.toolbar > 0.0 && !c.layout.sidebar_shows_address();
     let row = ardia_theme::layout::toolbar::row(c.state.settings.compact_toolbar);
@@ -85,6 +89,7 @@ pub fn page_layer(
     let panel_open = c.window.chrome.popover.as_ref().is_some_and(|popover| {
         *popover == Popover::SiteControls
             || matches!(popover, Popover::Custom(name) if name == HIDDEN_ELEMENTS_POPOVER)
+            || is_boosts(popover)
     });
     if !panel_open {
         ui.note_panel_closed();
@@ -324,6 +329,7 @@ pub fn popover_layer(
         Popover::Custom(name) if name == HIDDEN_ELEMENTS_POPOVER => {
             Some(origin(HIDDEN_ELEMENTS_WIDTH))
         }
+        popover if is_boosts(popover) => Some(origin(crate::boosts::tokens::WIDTH)),
         _ => None,
     };
     let element = match popover {
@@ -357,6 +363,10 @@ pub fn popover_layer(
             let data = c.host.site_panel(&tab.id);
             hidden_elements_panel(c, tab, &data, at(HIDDEN_ELEMENTS_WIDTH))
         }
+        popover if is_boosts(popover) => {
+            let panel = ui.boosts.as_ref()?;
+            crate::boosts::panel::placed(panel, &at(crate::boosts::tokens::WIDTH))
+        }
         _ => return None,
     };
     let element = match corner {
@@ -380,7 +390,7 @@ pub fn popover_layer(
 pub fn fades_when_closed(popover: &Popover) -> bool {
     match popover {
         Popover::SiteControls | Popover::Zoom => true,
-        Popover::Custom(name) => name == HIDDEN_ELEMENTS_POPOVER,
+        Popover::Custom(name) => name == HIDDEN_ELEMENTS_POPOVER || name == crate::boosts::BOOSTS_POPOVER,
         _ => false,
     }
 }

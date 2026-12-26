@@ -104,6 +104,7 @@ chromium chromium-hold-compositor-for-recent-tabs.patch mac
 chromium chromium-mac-async-root-frame-sink-teardown.patch mac
 chromium chromium-share-picker-finishes-once.patch mac
 chromium chromium-windowless-page-screen-rects.patch mac,win
+chromium chromium-page-color-matrix.patch mac
 chromium chromium-mac-soft-navigation-time-origin.patch mac
 chromium chromium-freeze-spares-live-connections.patch
 chromium chromium-memory-saver-pinned-tabs.patch

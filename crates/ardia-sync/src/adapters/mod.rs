@@ -1,5 +1,6 @@
 pub mod app;
 pub mod bookmarks;
+pub mod boosts;
 pub mod data_engine;
 pub mod extensions;
 pub mod history;
@@ -228,7 +229,7 @@ impl CycleContext {
 pub fn type_synced_for(doc: &SyncDoc, data_type: &str, owns_data: bool) -> bool {
     let profile_data = matches!(
         data_type,
-        "bookmarks" | "history" | "passwords" | "extensions"
+        "bookmarks" | "history" | "passwords" | "extensions" | "boosts"
     );
     doc.types.get(data_type).copied().unwrap_or(false) && (owns_data || !profile_data)
 }
@@ -611,6 +612,9 @@ fn profile_adapter_list(
     }
     if cx.type_synced("extensions", profile) {
         list.extend(extensions::adapter(cx, profile));
+    }
+    if cx.type_synced("boosts", profile) {
+        list.push(boosts::adapter(cx, profile));
     }
     list
 }

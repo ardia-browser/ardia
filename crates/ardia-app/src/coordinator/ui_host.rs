@@ -1135,6 +1135,30 @@ impl UiHost for AppCoordinator {
         self.shown_installed_app(tab_id).map(|app| app.name)
     }
 
+    fn preview_boost(&self, tab_id: TabId, boost: ardia_state::boosts::Boost) -> bool {
+        self.preview_boost_on(&tab_id, &boost)
+    }
+
+    fn clear_boost_preview(&self, tab_id: TabId) {
+        self.clear_boost_preview_on(&tab_id);
+    }
+
+    fn boost_zap_start(&self, tab_id: TabId) {
+        self.start_zap_on(&tab_id);
+    }
+
+    fn boost_zap_stop(&self, tab_id: TabId) {
+        self.stop_zap_on(&tab_id);
+    }
+
+    fn boost_zap_related(&self, tab_id: TabId, level: u32) {
+        self.zap_related_on(&tab_id, level);
+    }
+
+    fn take_zap_pick(&self, tab_id: &TabId) -> Option<ardia_ui::site::model::ZapPick> {
+        self.take_zap_pick_of(tab_id)
+    }
+
     fn note_system_dark(&self, dark: bool) {
         self.note_reader_system_dark(dark);
         self.theme_stale();

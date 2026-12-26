@@ -69,6 +69,7 @@ pub struct BrowserState {
     pub history: Arc<HistoryMap>,
     pub bookmarks: Arc<BookmarkMap>,
     pub typed_redirects: Arc<TypedRedirects>,
+    pub boosts: Arc<crate::boosts::Boosts>,
     pub air_traffic: Arc<AirTrafficConfig>,
     pub cleared: Arc<IndexMap<WindowId, ClearedTabs>>,
     pub private_site_mutes: Arc<IndexMap<WindowId, IndexMap<String, bool>>>,
@@ -251,6 +252,7 @@ impl BrowserState {
             downloads: _,
             history: _,
             bookmarks,
+            boosts,
             typed_redirects: _,
             air_traffic: _,
             cleared,
@@ -274,6 +276,7 @@ impl BrowserState {
             && Arc::ptr_eq(settings_meta, &other.settings_meta)
             && *last_profile_id == other.last_profile_id
             && Arc::ptr_eq(bookmarks, &other.bookmarks)
+            && Arc::ptr_eq(boosts, &other.boosts)
             && Arc::ptr_eq(cleared, &other.cleared)
             && Arc::ptr_eq(private_site_mutes, &other.private_site_mutes)
             && Arc::ptr_eq(persisted, &other.persisted)
@@ -1087,6 +1090,22 @@ impl BrowserState {
     pub fn suggestion_bookmarks(&self, profile: &ProfileId) -> Option<&Arc<BookmarkTree>> {
         self.bookmarks_of(&profile.suggestion_source())
             .filter(|_| self.settings.show_bookmarks)
+    }
+
+    pub fn boosts_key(&self, profile: &ProfileId) -> String {
+        let own = if profile.is_incognito() {
+            profile.incognito_original()
+        } else {
+            profile.clone()
+        };
+        self.profiles
+            .get(&own)
+            .and_then(|p| p.data_id.clone())
+            .unwrap_or_else(|| own.to_string())
+    }
+
+    pub fn boosts_of(&self, profile: &ProfileId) -> &[crate::boosts::Boost] {
+        self.boosts.of(&self.boosts_key(profile))
     }
 
     pub fn suggestion_redirects(&self, profile: &ProfileId) -> &[TypedRedirect] {

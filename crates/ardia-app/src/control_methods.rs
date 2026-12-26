@@ -65,6 +65,7 @@ const AUTOMATION: &[(&str, Decision)] = &[
     ("findPrevious", Decision::Run),
     ("hideElement", Decision::NeedsPerson),
     ("showHiddenElements", Decision::Run),
+    ("boostThisSite", Decision::Run),
     ("setAppearance", Decision::Run),
     ("reload", Decision::Run),
     ("forceReload", Decision::Run),

@@ -2748,6 +2748,7 @@ NSDictionary<NSString *, ProfileOp> *ProfileOps() {
       @"loadComponentExtension" : ^id(ArdiaCoreEngine *, ArdiaCoreProfile *profile, NSDictionary *a) {
         return [profile loadComponentExtension:Str(a, @"path")];
       },
+      @"setBoosts" : PROFILE_VOID(profile.boosts = Str(a, @"json")),
       @"warmSpareRenderer" : PROFILE_VOID([profile warmSpareRenderer]),
       @"holdNavigationsUntilRulesetsOf" : PROFILE_VOID([profile holdNavigationsUntilRulesetsOf:Str(a, @"extensionId")]),
       @"releaseNavigationHold" : PROFILE_VOID([profile releaseNavigationHold:Str(a, @"reason")]),
@@ -2974,6 +2975,8 @@ NSDictionary<NSString *, TabOp> *TabOps() {
       },
       @"setTemporary" : TAB_VOID(tab.temporary = Flag(a, @"temporary")),
       @"setTemporarySource" : TAB_VOID([tab setTemporarySource:Absent(a, @"source") ? nil : NeedTab(a, @"source")]),
+      @"clearBoostPreview" : TAB_VOID([tab clearBoostPreview]),
+      @"previewBoost" : TAB_BOOL([tab previewBoost:Str(a, @"json")]),
       @"discard" : TAB_BOOL([tab discard]),
       @"unloadKeepingHistory" : TAB_BOOL([tab unloadKeepingHistory]),
       @"showCastDialog" : TAB_BOOL([tab showCastDialog]),

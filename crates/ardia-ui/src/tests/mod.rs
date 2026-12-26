@@ -14,6 +14,7 @@ pub(crate) mod blank_pin_home;
 mod bookmarks_bar;
 mod bookmarks_menu_page_focus;
 mod bookmarks_page;
+mod boosts;
 mod browser;
 mod capture;
 mod capture_blocks;

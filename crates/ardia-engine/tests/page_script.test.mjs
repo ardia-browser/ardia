@@ -11,7 +11,7 @@ const defaultScriptPath = new NativeURL("../src/page_script.js", import.meta.url
 
 const LATE_SECURE_OBJECTS = ["MediaKeySystemAccess", "MediaKeys", "MediaKeySession", "MediaKeyStatusMap", "Notification", "ServiceWorkerRegistration"];
 
-function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultScriptPath, top = true, idle = false, hidden = false, viewport = { width: 1280, height: 800 }, overrides = {} } = {}) {
+function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultScriptPath, top = true, idle = false, hidden = false, viewport = { width: 1280, height: 800 }, overrides = {}, prepare = () => {} } = {}) {
   const source = readFileSync(scriptPath, "utf8");
   const messages = [];
   const frames = [];
@@ -385,6 +385,8 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
       this.readyState = "complete";
       this.documentElement = new HTMLElement({ localName: "html" });
       this.body = new HTMLElement({ localName: "body" });
+      this.documentElement.children = [];
+      this.body.children = [];
       this.head = new HTMLElement({ localName: "head" });
       this._activeElement = null;
     }
@@ -543,6 +545,7 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
   }
 
   const document = new Document();
+  prepare(document, HTMLElement);
   document.hidden = hidden;
   const navigator = new Navigator();
   const sandbox = {
@@ -2170,10 +2173,8 @@ test("a translucent fixed header keeps sampling at most every 100 ms while scrol
   assert.equal(page.reads.hits, 8);
 });
 
-function styledPage({ children = () => [] } = {}) {
-  const env = loadPageScript({ idle: true });
-  env.document.documentElement.children = children(env);
-  env.document.body.children = [];
+function styledPage(scriptPath, prepare) {
+  const env = loadPageScript({ idle: true, ...(scriptPath ? { scriptPath } : {}), ...(prepare ? { prepare } : {}) });
   env.paintFirstFrame();
   env.flushTimers();
   env.runIdle();
@@ -2196,93 +2197,133 @@ function styledPage({ children = () => [] } = {}) {
   return { env, element, changed, settle, root: env.document.documentElement, head: env.document.head };
 }
 
-test("a stylesheet added, edited or removed after the page settled gives the toolbar its new color, as Stylus does", () => {
-  const { env, element, changed, settle, root, head } = styledPage();
-  const text = (style) => ({ nodeType: 3, parentNode: style });
-  const inHead = element("style");
-  const stylus = element("style", root);
-  const inBody = element("style", env.document.body);
-  const steps = {
-    "a style in the head": () => changed(head, { addedNodes: [inHead] }),
-    "its text replaced": () => changed(head, { target: inHead, addedNodes: [text(inHead)] }),
-    "its text edited": () => changed(head, { type: "characterData", target: text(inHead) }),
-    "its media changed": () => changed(head, { type: "attributes", target: inHead, attributeName: "media" }),
-    "it removed": () => changed(head, { removedNodes: [inHead] }),
-    "a style after the body": () => changed(root, { addedNodes: [stylus] }),
-    "that one edited": () => changed(stylus, { addedNodes: [text(stylus)] }),
-    "that one removed": () => changed(root, { removedNodes: [stylus] }),
-    "a style in the body": () => changed(env.document.body, { addedNodes: [inBody] }),
-    "the one in the body edited": () => changed(inBody, { addedNodes: [text(inBody)] }),
-    "the one in the body removed": () => changed(env.document.body, { removedNodes: [inBody] }),
-  };
-  Object.entries(steps).forEach(([what, step], index) => {
-    env.setPageColor(`rgb(${index + 1}, 0, 0)`);
-    step();
-    assert.equal(settle(), `#${(index + 1).toString(16).padStart(2, "0").toUpperCase()}0000`, what);
+const scriptOf = (platform) => (platform === "Linux" ? linuxScriptPath : undefined);
+
+for (const platform of ["Mac", "Linux"]) {
+  test(`${platform}: a stylesheet added, edited or removed after the page settled gives the toolbar its new color, as Stylus does`, () => {
+    const { env, element, changed, settle, root, head } = styledPage(scriptOf(platform));
+    const text = (style) => ({ nodeType: 3, parentNode: style });
+    const inHead = element("style");
+    const stylus = element("style", root);
+    const inBody = element("style", env.document.body);
+    const steps = {
+      "a style in the head": () => changed(head, { addedNodes: [inHead] }),
+      "its text replaced": () => changed(head, { target: inHead, addedNodes: [text(inHead)] }),
+      "its text edited": () => changed(head, { type: "characterData", target: text(inHead) }),
+      "its media changed": () => changed(head, { type: "attributes", target: inHead, attributeName: "media" }),
+      "it removed": () => changed(head, { removedNodes: [inHead] }),
+      "a style after the body": () => changed(root, { addedNodes: [stylus] }),
+      "that one edited": () => changed(stylus, { addedNodes: [text(stylus)] }),
+      "that one removed": () => changed(root, { removedNodes: [stylus] }),
+      "a style in the body": () => changed(env.document.body, { addedNodes: [inBody] }),
+      "the one in the body edited": () => changed(inBody, { addedNodes: [text(inBody)] }),
+      "the one in the body removed": () => changed(env.document.body, { removedNodes: [inBody] }),
+    };
+    Object.entries(steps).forEach(([what, step], index) => {
+      env.setPageColor(`rgb(${index + 1}, 0, 0)`);
+      step();
+      assert.equal(settle(), `#${(index + 1).toString(16).padStart(2, "0").toUpperCase()}0000`, what);
+    });
   });
-});
 
-test("a style that sat behind the body before the page was read is watched, too", () => {
-  let early = null;
-  const { env, changed, settle } = styledPage({ children: (env) => [(early = new env.sandbox.HTMLElement({ localName: "style" }))] });
-  env.setPageColor("rgb(16, 56, 32)");
-  changed(early, { addedNodes: [{ nodeType: 3, parentNode: early }] });
-  assert.equal(settle(), "#103820");
-});
+  test(`${platform}: a style that sat behind the body before the page was read is watched, too`, () => {
+    let early = null;
+    const { env, changed, settle } = styledPage(scriptOf(platform), (document, HTMLElement) => {
+      document.documentElement.children = [(early = new HTMLElement({ localName: "style" }))];
+    });
+    env.setPageColor("rgb(16, 56, 32)");
+    changed(early, { addedNodes: [{ nodeType: 3, parentNode: early }] });
+    assert.equal(settle(), "#103820");
+  });
 
-test("a linked stylesheet counts once it has loaded, also after its address changes", () => {
-  const { env, element, changed, settle, head } = styledPage();
-  const link = element("link");
-  changed(head, { addedNodes: [link] });
-  assert.equal(settle(), "#FFFFFF");
-  env.setPageColor("rgb(16, 56, 32)");
-  link.dispatchEvent(new env.sandbox.Event("load"));
-  assert.equal(settle(), "#103820");
-  changed(head, { type: "attributes", target: link, attributeName: "href" });
-  settle();
-  env.setPageColor("rgb(1, 2, 3)");
-  link.dispatchEvent(new env.sandbox.Event("load"));
-  assert.equal(settle(), "#010203");
-});
+  test(`${platform}: a linked stylesheet or a style with imports counts each time it has loaded`, () => {
+    const { env, element, changed, settle, root, head } = styledPage(scriptOf(platform));
+    let shade = 0;
+    for (const parent of [head, root, env.document.body]) {
+      for (const tag of ["link", "style"]) {
+        const node = element(tag, parent);
+        changed(parent, { addedNodes: [node] });
+        settle();
+        for (const what of ["first", "after its address or text changed"]) {
+          env.setPageColor(`rgb(${++shade}, 2, 3)`);
+          node.dispatchEvent(new env.sandbox.Event("load", { isTrusted: false }));
+          assert.notEqual(settle(), `#${shade.toString(16).padStart(2, "0").toUpperCase()}0203`, "a load event the page made up counts for nothing");
+          node.dispatchEvent(new env.sandbox.Event("load"));
+          assert.equal(settle(), `#${shade.toString(16).padStart(2, "0").toUpperCase()}0203`, `${tag} in ${parent.localName}, ${what}`);
+        }
+      }
+    }
+  });
 
-test("a head that replaces the first one is watched, too, with the stylesheets still loading in it", () => {
-  const { env, element, changed, settle, root } = styledPage();
-  const head = element("head", root);
-  const link = element("link", head);
-  head.querySelectorAll = () => [link];
-  changed(root, { addedNodes: [head] });
-  settle();
-  env.setPageColor("rgb(1, 2, 3)");
-  link.dispatchEvent(new env.sandbox.Event("load"));
-  assert.equal(settle(), "#010203");
-  env.setPageColor("rgb(16, 56, 32)");
-  changed(head, { addedNodes: [element("style", head)] });
-  assert.equal(settle(), "#103820");
-});
+  test(`${platform}: a head that replaces the first one is watched, too, with the stylesheets still loading in it`, () => {
+    const { env, element, changed, settle, root } = styledPage(scriptOf(platform));
+    const head = element("head", root);
+    const link = element("link", head);
+    head.querySelectorAll = () => [link];
+    changed(root, { addedNodes: [head] });
+    settle();
+    env.setPageColor("rgb(1, 2, 3)");
+    link.dispatchEvent(new env.sandbox.Event("load"));
+    assert.equal(settle(), "#010203");
+    env.setPageColor("rgb(16, 56, 32)");
+    changed(head, { addedNodes: [element("style", head)] });
+    assert.equal(settle(), "#103820");
+  });
 
-test("a page is read again when its window or tab is shown, since an extension's own stylesheet leaves no trace in it", () => {
-  const { env, settle } = styledPage();
-  env.setPageColor("rgb(16, 56, 32)");
-  env.sandbox.dispatchEvent(new env.sandbox.Event("focus"));
-  assert.equal(settle(), "#103820");
-  env.setPageColor("rgb(1, 2, 3)");
-  env.document.dispatchEvent(new env.sandbox.Event("visibilitychange"));
-  assert.equal(settle(), "#010203");
-});
+  test(`${platform}: a page is read again when its window or tab is shown, since an extension's own stylesheet leaves no trace in it`, () => {
+    const { env, settle } = styledPage(scriptOf(platform));
+    env.setPageColor("rgb(16, 56, 32)");
+    env.sandbox.dispatchEvent(new env.sandbox.Event("focus"));
+    assert.equal(settle(), "#103820");
+    env.setPageColor("rgb(1, 2, 3)");
+    env.document.dispatchEvent(new env.sandbox.Event("visibilitychange"));
+    assert.equal(settle(), "#010203");
+  });
 
-test("a page that keeps writing stylesheets is read once per pause, and other changes in the head read nothing", () => {
-  const { env, element, changed, head } = styledPage();
-  const reads = env.layoutReads();
-  for (let i = 0; i < 50; i++) changed(head, { addedNodes: [element("style")] });
-  assert.deepEqual(env.pendingDelays(), [250]);
-  env.flushTimers();
-  assert.equal(env.idles.length, 1);
-  assert.equal(env.layoutReads(), reads, "nothing is read before the page is idle");
-  env.runIdle();
-  env.runFrames();
-  changed(head, { addedNodes: [element("meta"), element("script"), element("title")] });
-  assert.deepEqual(env.pendingDelays(), []);
-});
+  test(`${platform}: a page that keeps writing stylesheets is read once per pause, and other changes in the head read nothing`, () => {
+    const { env, element, changed, head } = styledPage(scriptOf(platform));
+    const reads = env.layoutReads();
+    for (let i = 0; i < 50; i++) changed(head, { addedNodes: [element("style")] });
+    assert.deepEqual(env.pendingDelays(), [250]);
+    env.flushTimers();
+    assert.equal(env.idles.length, 1);
+    assert.equal(env.layoutReads(), reads, "nothing is read before the page is idle");
+    env.runIdle();
+    env.runFrames();
+    assert.equal(env.layoutReads(), reads + 4, "fifty stylesheets cost one reading at the four points");
+    changed(head, { addedNodes: [element("meta"), element("script"), element("title")] });
+    assert.deepEqual(env.pendingDelays(), []);
+    env.runIdle();
+    env.runFrames();
+    assert.equal(env.layoutReads(), reads + 4, "and other changes cost nothing");
+  });
+
+  test(`${platform}: a head that is removed takes its stylesheets with it`, () => {
+    const { env, changed, settle, root, head } = styledPage(scriptOf(platform));
+    env.setPageColor("rgb(16, 56, 32)");
+    changed(root, { removedNodes: [head] });
+    assert.equal(settle(), "#103820");
+  });
+
+  test(`${platform}: a body that replaces the first one is watched like it, with the styles already in it`, () => {
+    const { env, element, changed, settle, root } = styledPage(scriptOf(platform));
+    const body = element("body", root);
+    const early = element("style", body);
+    body.children = [early];
+    env.document.body = body;
+    env.setPageColor("rgb(1, 0, 0)");
+    changed(root, { removedNodes: [element("body", root)], addedNodes: [body] });
+    assert.equal(settle(), "#010000", "the new body itself");
+    env.setPageColor("rgb(2, 0, 0)");
+    changed(early, { addedNodes: [{ nodeType: 3, parentNode: early }] });
+    assert.equal(settle(), "#020000", "a style that came with it");
+    env.setPageColor("rgb(3, 0, 0)");
+    changed(body, { addedNodes: [element("style", body)] });
+    assert.equal(settle(), "#030000", "a style added to it");
+    const attributes = env.observed.filter((o) => o.target === body && o.options.attributeFilter?.includes("class"));
+    assert.equal(attributes.length, 1, "its class and style are watched");
+  });
+}
 
 function bandPage({ scrollY = 0, page = "rgb(255, 255, 255)", scriptPath } = {}) {
   const env = loadPageScript(scriptPath ? { scriptPath } : {});

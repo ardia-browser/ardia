@@ -740,7 +740,7 @@
       "id": "page-script-listener-count:packages/ardiacore/ios/page_script.js",
       "source": "page",
       "guard": "The copy the Linux engine compiles in. Listener calls excluding aliases supplied through object arguments. Each event type has its own row",
-      "count": 62,
+      "count": 65,
       "checks": [
         "packages/ardiacore/ios/page_script.js"
       ]

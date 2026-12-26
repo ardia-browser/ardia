@@ -328,6 +328,24 @@ fn history_counts_only_rows_the_engine_keeps_and_a_failed_batch_shows() {
 }
 
 #[test]
+fn pinned_tabs_that_failed_never_borrow_the_count_of_the_open_tabs() {
+    let app = coordinator(|_| {});
+    let read = ReadProfile {
+        tabs: Some(Ok(vec![ImportedTab {
+            url: "https://open.example/".into(),
+            ..Default::default()
+        }])),
+        refused: vec!["pinnedTabs"],
+        ..ReadProfile::default()
+    };
+    apply(&app, chrome(&["tabs", "pinnedTabs"]), vec![read]);
+    assert_eq!(stage(&app, "tabs").done, 1);
+    let pinned = stage(&app, "pinnedTabs");
+    assert!(matches!(pinned.state, StageState::Failed(_)));
+    assert_eq!(pinned.done, 0);
+}
+
+#[test]
 fn history_counts_each_new_page_once_and_skips_pages_already_in_history() {
     let app = coordinator(|engine| {
         engine.set_service_handler("ac_history_import", |_, _| Ok(json!({ "ok": true })));

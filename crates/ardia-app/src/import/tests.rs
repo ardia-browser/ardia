@@ -403,6 +403,37 @@ fn windows_discovery_finds_dia_from_its_installer_folder() {
 }
 
 #[test]
+fn dias_sidebar_is_only_offered_where_it_can_be_read() {
+    let home = tempfile::tempdir().unwrap();
+    for (platform, folder, read) in [
+        (Platform::Windows, "AppData/Local/Dia/User Data", false),
+        (
+            Platform::Mac,
+            "Library/Application Support/Dia/User Data",
+            true,
+        ),
+    ] {
+        copy_tree(&mac_support("Dia/User Data"), &home.path().join(folder));
+        let found = detect_browsers_at(&Places::on(platform, home.path()), &|_| false);
+        let dia = found.iter().find(|browser| browser.id == "dia").unwrap();
+        assert!(
+            dia.profiles
+                .iter()
+                .any(|p| Path::new(&p.path).join("tabs.db").exists())
+        );
+        assert_eq!(
+            dia.profiles.iter().any(|p| p.dia_sidebar),
+            read,
+            "{platform:?}"
+        );
+        for kind in ["pinnedTabs", "favorites"] {
+            assert_eq!(dia.kinds.iter().any(|k| k == kind), read, "{platform:?}");
+        }
+        assert_eq!(ardia_ui::import::dia_tabs_note(dia).is_some(), read);
+    }
+}
+
+#[test]
 fn windows_dia_prefers_the_store_package_that_holds_a_profile() {
     let local = tempfile::tempdir().unwrap();
     let packages = local.path().join("Packages");

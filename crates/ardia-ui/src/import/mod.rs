@@ -46,10 +46,9 @@ pub const BROWSER_ROW: f32 = 52.0;
 pub const AVATAR: f32 = 28.0;
 pub const LOADING_TOP: f32 = 80.0;
 pub const CHOOSE_TITLE: &str = "Import from Another Browser";
-pub const CHOOSE_SUBTITLE: &str = "Import once and stay in your flow. Your tabs, passwords, bookmarks and history come with you, and you stay signed in.";
-pub const PROFILES_TITLE: &str = "Unlock your data for import";
-pub const PROFILES_SUBTITLE: &str = "Select the profiles you want to import.";
-pub const PROFILES_NOTE: &str = "Customize which profiles to bring over to Ardia. The first goes into your selected profile; the others become new profiles.";
+pub const PROFILES_TITLE: &str = "Choose profiles to import";
+pub const PROFILES_NOTE: &str =
+    "The first goes into your current Ardia profile; each other one becomes a new profile.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Stage {
@@ -950,7 +949,7 @@ fn choose_body(view: &ImportWindowView) -> gpui::AnyElement {
     div()
         .child(title_block(
             CHOOSE_TITLE.to_owned(),
-            Some(CHOOSE_SUBTITLE),
+            Some(crate::platform_copy::IMPORT_CHOOSE_SUBTITLE),
             false,
             &p,
         ))
@@ -1242,17 +1241,10 @@ fn profiles_body(view: &ImportWindowView) -> gpui::AnyElement {
     div()
         .child(title_block(
             PROFILES_TITLE.to_owned(),
-            Some(PROFILES_SUBTITLE),
+            Some(PROFILES_NOTE),
             false,
             &p,
         ))
-        .child(
-            div()
-                .mb(px(space::ML))
-                .text_size(px(TypeSize::Small.points()))
-                .text_color(p.text_secondary)
-                .child(PROFILES_NOTE),
-        )
         .child(crate::primitives::list::group(
             &p,
             browser.profiles.iter().map(|profile| {
@@ -1370,19 +1362,17 @@ pub fn plural(n: usize, word: &str) -> String {
 }
 
 pub fn summary(progress: &ImportProgress) -> Vec<String> {
-    let counted = |key: &str, word: &str| {
+    let done = |key: &str| {
         progress
             .stage(key)
-            .filter(|stage| stage.state != StageState::Waiting && stage.done > 0)
-            .map(|stage| plural(stage.done, word))
+            .filter(|stage| !matches!(stage.state, StageState::Waiting | StageState::Failed(_)))
+            .map_or(0, |stage| stage.done)
     };
-    let autofill = progress.stage("autofill").map_or(0, |stage| stage.done);
+    let counted =
+        |key: &str, word: &str| Some(done(key)).filter(|n| *n > 0).map(|n| plural(n, word));
+    let autofill = done("autofill");
     let addresses = progress.addresses.min(autofill);
-    let cards = autofill - addresses
-        + progress
-            .stage("cards")
-            .filter(|stage| stage.state != StageState::Waiting)
-            .map_or(0, |stage| stage.done);
+    let cards = autofill - addresses + done("cards");
     [
         counted("bookmarks", "bookmark"),
         counted("history", "history item"),
@@ -1408,12 +1398,23 @@ pub fn summary(progress: &ImportProgress) -> Vec<String> {
     .collect()
 }
 
+fn came_over(stage: &ImportStage) -> bool {
+    stage.done > 0 && stage.key != "extensions"
+}
+
 pub fn failures(progress: &ImportProgress) -> Vec<String> {
     progress
         .stages
         .iter()
         .filter(|stage| matches!(stage.state, StageState::Failed(_)))
-        .map(|stage| format!("{} import failed", kind_look(&stage.key).0))
+        .map(|stage| {
+            let kind = kind_look(&stage.key).0;
+            if came_over(stage) {
+                format!("{kind}: only part was imported")
+            } else {
+                format!("{kind} import failed")
+            }
+        })
         .collect()
 }
 
@@ -1627,17 +1628,16 @@ fn done_body(
     let summary = summary(progress);
     let failed = failures(progress);
     if !failed.is_empty() {
+        let (title, subtitle) = if progress.stages.iter().any(came_over) {
+            (
+                "Partially imported",
+                "Some of your data didn't come over. The rest is in Ardia.",
+            )
+        } else {
+            ("Import failed", "None of your data came over.")
+        };
         return div()
-            .child(title_block(
-                if summary.is_empty() {
-                    "Import failed".to_owned()
-                } else {
-                    "Partially imported".to_owned()
-                },
-                Some("Only some of your data imported. Please try again!"),
-                false,
-                p,
-            ))
+            .child(title_block(title.to_owned(), Some(subtitle), false, p))
             .child(
                 TextRole::Label
                     .apply(div())
@@ -1676,9 +1676,7 @@ fn done_body(
                     .mt(px(space::L))
                     .text_size(px(TypeSize::Small.points()))
                     .text_color(p.text_tertiary)
-                    .child(crate::i18n::t(
-                        "You can retry the import later from the app menu.",
-                    )),
+                    .child(crate::i18n::t(crate::platform_copy::IMPORT_AGAIN_LATER)),
             )
             .into_any_element();
     }
@@ -1984,6 +1982,37 @@ mod tests {
     }
 
     #[test]
+    fn a_kind_of_data_is_never_listed_as_both_failed_and_imported() {
+        for key in KIND_ORDER.into_iter().chain(["cards", "spaces"]) {
+            for done in [0, 3] {
+                for addresses in 0..=done {
+                    for failed in [false, true] {
+                        let mut stage = ImportStage::new(key, key);
+                        stage.done = done;
+                        stage.state = if failed {
+                            StageState::Failed("disk full".into())
+                        } else {
+                            StageState::Done
+                        };
+                        let mut progress = ImportProgress::new(1, "Chrome", vec![stage]);
+                        progress.addresses = addresses;
+                        let lines = failures(&progress);
+                        assert_eq!(lines.len(), usize::from(failed), "{key}");
+                        assert!(!failed || summary(&progress).is_empty(), "{key}");
+                        let part = done > 0 && key != "extensions";
+                        assert!(
+                            lines
+                                .iter()
+                                .all(|l| l.ends_with("only part was imported") == part),
+                            "{lines:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn addresses_cards_and_the_search_engine_read_like_the_old_done_step() {
         let mut progress = ImportProgress::new(
             1,
@@ -2000,11 +2029,11 @@ mod tests {
         progress.stages[1].done = 5;
         assert_eq!(
             summary(&progress),
-            vec![
-                "5 history items".to_owned(),
-                "2 addresses".to_owned(),
-                "1 card".to_owned()
-            ]
+            vec!["2 addresses".to_owned(), "1 card".to_owned()]
+        );
+        assert_eq!(
+            failures(&progress),
+            vec!["History: only part was imported".to_owned()]
         );
         progress.search_engine = Some(crate::host_data::EngineNotice {
             name: "DuckDuckGo".into(),

@@ -106,6 +106,7 @@ mod tests {
     struct Rig {
         app: Arc<AppCoordinator>,
         window: WindowId,
+        screen: Arc<FakeHostWindowBridge>,
         _bridge: crate::host_window::TestBridgeGuard,
     }
 
@@ -137,6 +138,7 @@ mod tests {
             let rig = Self {
                 app,
                 window,
+                screen: bridge.clone(),
                 _bridge: crate::host_window::install_test_bridge(bridge),
             };
             rig.warn(true);
@@ -709,6 +711,38 @@ mod tests {
         let drawn = handle.update(cx, |_, window, _| window.has_active_prompt());
         assert_eq!(drawn.ok(), Some(!native), "it asks once the dialog is gone");
         assert!(CloseQuestion::is_open(&rig.window));
+    }
+
+    #[gpui::test]
+    fn a_close_never_asks_in_another_window(cx: &mut gpui::TestAppContext) {
+        let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let leaves: [fn(&Rig); 2] = [
+            |rig| {
+                rig.app.bridge.lock().gpui.remove(&rig.window);
+            },
+            |rig| rig.screen.remove_window(&rig.window),
+        ];
+        for leave in leaves {
+            let rig = Rig::new();
+            let handle: gpui::AnyWindowHandle = cx.add_window(|_, _| gpui::Empty).into();
+            let window = rig.window.clone();
+            rig.app.bridge.lock().gpui.insert(window, handle);
+            let other = cx.add_window(|window, _| {
+                window.activate_window();
+                gpui::Empty
+            });
+            cx.run_until_parked();
+            assert_eq!(cx.update(|cx| cx.active_window()), Some(other.into()));
+
+            let reply = rig.close(0);
+            leave(&rig);
+            rig.present(cx);
+            assert!(!cx.has_pending_prompt());
+            let message = rig.answer(reply).expect_err("its window can't be seen");
+            assert!(message.contains("isn't on screen"), "{message}");
+            assert!(rig.is_open());
+        }
     }
 
     fn a_close_by_hand_asks_over_an_open_dialog(cx: &mut gpui::TestAppContext) {

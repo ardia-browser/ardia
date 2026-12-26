@@ -461,11 +461,15 @@ impl Shell {
         if !coordinator.confirm_wanted(id) {
             return coordinator.unanswered_confirm(id);
         }
-        let shown = request
-            .window
-            .as_ref()
-            .and_then(|window| coordinator.gpui_window(window))
-            .or_else(|| cx.active_window());
+        let named = request.window.as_ref();
+        let named_handle = named.and_then(|window| coordinator.gpui_window(window));
+        let shown = if request.keeps_open_dialog {
+            named_handle.filter(|_| {
+                named.is_some_and(|window| crate::host_window::is_visible(&coordinator, window))
+            })
+        } else {
+            named_handle.or_else(|| cx.active_window())
+        };
         let prompt = shown.and_then(|handle| {
             handle
                 .update(cx, |_, window, cx| {

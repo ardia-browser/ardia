@@ -33,6 +33,7 @@ use crate::window::lost_screen::{Sighting, WindowSight};
 
 mod find;
 mod new_tab;
+mod page_slots;
 mod plugins;
 mod profiles;
 mod window_sight;
@@ -354,6 +355,7 @@ struct Recorded {
     window_sights_asked: usize,
     editing_pages: HashMap<TabId, Option<bool>>,
     page_slots: Vec<(TabId, ardia_engine::Rect)>,
+    page_area: Option<(ardia_engine::Rect, f32)>,
     page_holes: Vec<(TabId, ardia_engine::PageHole)>,
     mounted_viewports: HashMap<WindowId, Vec<TabId>>,
     page_presses: std::collections::HashSet<WindowId>,
@@ -536,20 +538,6 @@ impl MockUiHost {
             .get(window)
             .cloned()
             .unwrap_or_default()
-    }
-
-    pub fn measured_page_slots(&self) -> Vec<(TabId, ardia_engine::Rect)> {
-        self.recorded.lock().page_slots.clone()
-    }
-
-    pub fn measured_page_holes_for(&self, tab: &TabId) -> Vec<ardia_engine::PageHole> {
-        self.recorded
-            .lock()
-            .page_holes
-            .iter()
-            .filter(|(cut, _)| cut == tab)
-            .map(|(_, hole)| *hole)
-            .collect()
     }
 
     pub fn set_tab_picture(&self, tab: &TabId, picture: Arc<gpui::RenderImage>) {
@@ -2027,6 +2015,10 @@ impl UiHost for MockUiHost {
         let mut recorded = self.recorded.lock();
         recorded.page_slots = frames;
         recorded.page_holes = holes;
+    }
+
+    fn page_area(&self, _: WindowId, area: ardia_engine::Rect, scale: f32) {
+        self.recorded.lock().page_area = Some((area, scale));
     }
 
     fn devtools_layout(

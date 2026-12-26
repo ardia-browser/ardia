@@ -1,11 +1,30 @@
 use std::sync::Arc;
 
+use ardia_state::TabId;
 use gpui::{Context, Window};
 
 use super::BrowserWindowView;
+use crate::window::layout::Rect;
 use crate::window::swipe_done::finished_by_engine;
 
 impl BrowserWindowView {
+    pub(super) fn swipe_panes(&self, page: Rect) -> Vec<(TabId, Rect)> {
+        let Some(active) = self.state.active_tab(self.window_id.as_str()) else {
+            return Vec::new();
+        };
+        match self.state.split_of(active.id.as_str()) {
+            Some(split) => split
+                .tab_ids()
+                .into_iter()
+                .map(|tab| {
+                    let pane = self.active_pane(page, &tab);
+                    (tab, pane)
+                })
+                .collect(),
+            None => vec![(active.id.clone(), page)],
+        }
+    }
+
     pub(super) fn abandon_swipe(&mut self, cx: &mut Context<Self>) -> bool {
         let abandoned = self.swipe.abandon(
             self.host.as_ref(),

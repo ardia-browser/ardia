@@ -5227,23 +5227,6 @@ impl BrowserWindowView {
         }
     }
 
-    fn swipe_panes(&self, page: Rect) -> Vec<(TabId, Rect)> {
-        let Some(active) = self.state.active_tab(self.window_id.as_str()) else {
-            return Vec::new();
-        };
-        match self.state.split_of(active.id.as_str()) {
-            Some(split) => split
-                .tab_ids()
-                .into_iter()
-                .map(|tab| {
-                    let pane = self.active_pane(page, &tab);
-                    (tab, pane)
-                })
-                .collect(),
-            None => vec![(active.id.clone(), page)],
-        }
-    }
-
     fn other_pane_marks(
         &self,
         c: &Chrome,
@@ -6169,6 +6152,14 @@ impl BrowserWindowView {
             .children(sidebar_view)
             .children(embedded)
             .children(strip_under)
+            .when_some(
+                page_slots.as_ref().filter(|_| stock_shown && !page_full),
+                |div, slots| {
+                    let bars =
+                        full_toolbar_row + crate::bookmarks_bar::room_in_any_tab(&state, &browser);
+                    div.child(slots.measure_area(layout.card, bars))
+                },
+            )
             .when(stock_shown, |this| {
                 let under = this
                     .children(docked_resize.map(&resize_handle))

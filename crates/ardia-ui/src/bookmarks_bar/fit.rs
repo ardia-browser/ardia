@@ -51,6 +51,15 @@ pub const PANEL_ICON: f32 = ardia_theme::layout::panel::ICON_SIZE;
 pub const FAVICON_LEFT: f32 = ROW_INSET + ROW_PADDING;
 pub const FOOTER_ROWS: usize = 4;
 
+pub fn room_in_any_tab(state: &BrowserState, window: &BrowserWindow) -> f32 {
+    let always = state.settings.bookmarks_bar == BookmarksBar::Always;
+    if always && window.kind != WindowKind::LittleArdia {
+        HEIGHT
+    } else {
+        0.0
+    }
+}
+
 pub fn bar_height(state: &BrowserState, window: &BrowserWindow, page_full_screen: bool) -> f32 {
     let active = state.active_tab(window.id.as_str());
     let in_split = active.is_some_and(|t| state.split_of(t.id.as_str()).is_some());

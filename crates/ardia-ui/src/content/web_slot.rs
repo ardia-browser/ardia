@@ -1,3 +1,5 @@
+mod page_area;
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -13,6 +15,7 @@ use gpui::{
     ParentElement, Pixels, SharedString, Styled, Window, canvas, div, prelude::*, relative,
 };
 
+use self::page_area::device_frame;
 use super::page_cuts::holes_by_tab;
 use crate::look::Palette;
 use crate::primitives::controls::spinner;
@@ -24,6 +27,7 @@ struct Measured {
     frames: Vec<(TabId, Rect)>,
     holes: Vec<(usize, PageHole)>,
     shades: Vec<(usize, f32)>,
+    area: Option<Rect>,
 }
 
 type Shared = Rc<RefCell<Measured>>;
@@ -72,6 +76,9 @@ impl PageSlots {
             let holes = holes_by_tab(&measured.frames, &measured.holes);
             if window.shades_foreign_windows() {
                 window.set_foreign_window_shades(page_shades(&measured));
+            }
+            if let Some(area) = measured.area {
+                host.page_area(id.clone(), area, window.scale_factor());
             }
             super::page_cuts::send(&host, id, measured.frames, holes, window);
         });
@@ -778,22 +785,6 @@ fn covering_frame(bounds: Bounds<Pixels>, scale: f32) -> Option<Rect> {
         top,
         f64::from((edges[2] - float_noise(edges[2])).ceil()) - left,
         f64::from((edges[3] - float_noise(edges[3])).ceil()) - top,
-    );
-    (frame.is_valid() && frame.width > 0.0 && frame.height > 0.0).then_some(frame)
-}
-
-fn device_frame(bounds: Bounds<Pixels>, scale: f32) -> Option<Rect> {
-    let snap = |edge: Pixels| {
-        let scaled = f32::from(edge) * scale;
-        f64::from((scaled.abs() - 0.5).ceil().copysign(scaled))
-    };
-    let left = snap(bounds.left());
-    let top = snap(bounds.top());
-    let frame = Rect::new(
-        left,
-        top,
-        snap(bounds.right()) - left,
-        snap(bounds.bottom()) - top,
     );
     (frame.is_valid() && frame.width > 0.0 && frame.height > 0.0).then_some(frame)
 }

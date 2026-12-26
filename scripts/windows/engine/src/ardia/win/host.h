@@ -141,6 +141,8 @@ class Host : public TabStripModelObserver,
   void DispatchExtensionViewOp(HostedExtensionView& hosted,
                                const base::DictValue& args,
                                ValueReply reply);
+  void SizeHiddenPage(Browser* browser);
+  void SizeHiddenPages(HWND parent);
   void DispatchWindowOp(const base::DictValue& args,
                         HWND window,
                         ValueReply reply);

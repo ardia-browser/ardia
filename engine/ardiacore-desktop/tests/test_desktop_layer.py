@@ -1906,6 +1906,165 @@ int main() {
 '''.replace('IS_QUITTING', re.search(r'^bool IsQuitting\(\) \{\n.*?^\}$', (WIN / 'main.cc').read_text(), re.S | re.M).group())
 
 
+INACTIVE_TABS_HARNESS = r'''
+#include <cassert>
+#include <cmath>
+#include <cstdlib>
+#include <string>
+#include <vector>
+#include "ardia/desktop/ac_desktop_page_area.h"
+namespace gfx {
+struct Size {
+  int w = 0, h = 0;
+  Size() = default;
+  Size(int width, int height) : w(width), h(height) {}
+  int width() const { return w; }
+  int height() const { return h; }
+  bool operator==(const Size&) const = default;
+};
+struct Rect {
+  Size extent;
+  explicit Rect(Size size) : extent(size) {}
+  Rect(int w, int h) : extent(w, h) {}
+  Size size() const { return extent; }
+};
+struct Transform {
+  double scale;
+  Rect MapRect(const Rect& px) const {
+    return Rect(std::ceil(px.extent.w / scale), std::ceil(px.extent.h / scale));
+  }
+};
+}
+namespace aura {
+struct WindowTreeHost;
+struct Window {
+  WindowTreeHost* host;
+  gfx::Rect root{0, 0};
+  WindowTreeHost* GetHost() { return host; }
+  gfx::Rect bounds() const { return root; }
+};
+struct WindowTreeHost {
+  double scale;
+  gfx::Rect pixels{0, 0};
+  Window* root = nullptr;
+  gfx::Rect GetBoundsInPixels() const { return pixels; }
+  const Window* window() const { return root; }
+  gfx::Transform GetInverseRootTransform() const { return {scale}; }
+};
+}
+namespace gfx { using NativeWindow = aura::Window*; }
+namespace content {
+struct WebContents {
+  std::string key;
+  bool docked_tools = false;
+  gfx::Size size;
+  int resized = 0;
+  gfx::Size GetSize() const { return size; }
+  void Resize(const gfx::Rect& to) { size = to.size(); ++resized; }
+};
+}
+struct DevToolsWindow {
+  static content::WebContents* GetInTabWebContents(content::WebContents* contents, void*) {
+    return contents->docked_tools ? contents : nullptr;
+  }
+};
+struct TabStripModel {
+  std::vector<content::WebContents*> tabs;
+  int count() const { return static_cast<int>(tabs.size()); }
+  int active_index() const { return 0; }
+  content::WebContents* GetWebContentsAt(int index) { return tabs[index]; }
+};
+struct BaseWindow {
+  gfx::NativeWindow native;
+  gfx::NativeWindow GetNativeWindow() { return native; }
+};
+struct Browser {
+  TabStripModel strip;
+  BaseWindow window;
+  TabStripModel* GetTabStripModel() { return &strip; }
+  BaseWindow* GetWindow() { return &window; }
+};
+using ardia::desktop::DesktopPageArea;
+struct DesktopHostCore {
+  enum class PageUnit { kPixels, kDips };
+  ardia::desktop::DesktopPageAreas page_areas_;
+  static std::string KeyOf(content::WebContents* contents) { return contents->key; }
+  void SizeInactiveTabs(Browser* browser, uint64_t window, PageUnit unit);
+};
+METHOD
+int main() {
+  using Unit = DesktopHostCore::PageUnit;
+  aura::WindowTreeHost host{1.25};
+  aura::Window native{&host};
+  host.root = &native;
+  content::WebContents shown{"shown"}, hidden{"hidden"}, pane{"pane"}, tools{"tools", true};
+  Browser browser{{{&shown, &hidden, &pane, &tools}}, {&native}};
+  DesktopHostCore core;
+  core.SizeInactiveTabs(&browser, 7, Unit::kPixels);
+  assert(hidden.resized == 0);
+  core.page_areas_.Set(7, *ardia::desktop::MakeDesktopPageArea(1233, 867, 986, 694, {"pane"}));
+  core.SizeInactiveTabs(&browser, 7, Unit::kPixels);
+  core.SizeInactiveTabs(&browser, 7, Unit::kPixels);
+  assert((hidden.size == gfx::Size{987, 694}) && hidden.resized == 1);
+  assert(shown.resized == 0 && pane.resized == 0 && tools.resized == 0);
+  host.pixels = gfx::Rect(1233, 867);
+  native.root = gfx::Rect(988, 695);
+  core.SizeInactiveTabs(&browser, 7, Unit::kPixels);
+  assert((hidden.size == gfx::Size{988, 695}));
+  for (const gfx::Rect& stale : {gfx::Rect(480, 694), gfx::Rect(987, 480), gfx::Rect(989, 694), gfx::Rect(987, 692)}) {
+    native.root = stale;
+    core.SizeInactiveTabs(&browser, 7, Unit::kPixels);
+    assert((hidden.size == gfx::Size{987, 694}));
+  }
+  host.pixels = gfx::Rect(600, 867);
+  native.root = gfx::Rect(988, 694);
+  core.SizeInactiveTabs(&browser, 7, Unit::kPixels);
+  assert((hidden.size == gfx::Size{987, 694}));
+  core.SizeInactiveTabs(&browser, 7, Unit::kDips);
+  assert((hidden.size == gfx::Size{986, 694}));
+  host.scale = 1;
+  core.SizeInactiveTabs(&browser, 7, Unit::kPixels);
+  assert((hidden.size == gfx::Size{1233, 867}));
+  browser.window.native = nullptr;
+  core.SizeInactiveTabs(&browser, 7, Unit::kPixels);
+  assert((hidden.size == gfx::Size{986, 694}));
+}
+'''
+
+
+class PageAreaTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
+    def test_hidden_pages_take_their_windows_area(self):
+        with tempfile.TemporaryDirectory(prefix='ardia-desktop-page-area-') as scratch:
+            binary = pathlib.Path(scratch, 'page_area_test')
+            built = subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-Wall', '-Wextra', '-Werror', '-I', str(SOURCE),
+                                    str(ROOT / 'tests/page_area_test.cc'), '-o', str(binary)],
+                                   capture_output=True, text=True, timeout=300)
+            self.assertEqual(built.returncode, 0, built.stderr)
+            ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=120)
+            self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+            self.assertRegex(ran.stdout, r'^[1-9]\d* checks, 0 failures$')
+
+
+    @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
+    def test_tabs_beside_the_shown_one_round_like_their_window(self):
+        core = (DESKTOP / 'ac_desktop_host_core.cc').read_text()
+        method = re.search(r'^void DesktopHostCore::SizeInactiveTabs\(.*?^\}$', core, re.S | re.M).group()
+        with tempfile.TemporaryDirectory(prefix='ardia-desktop-inactive-tabs-') as scratch:
+            unit = pathlib.Path(scratch, 'inactive_tabs.cc')
+            unit.write_text(INACTIVE_TABS_HARNESS.replace('METHOD', method))
+            binary = unit.with_suffix('')
+            built = subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-I', str(SOURCE), str(unit), '-o', str(binary)],
+                                   capture_output=True, text=True, timeout=120)
+            self.assertEqual(built.returncode, 0, built.stderr)
+            ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30)
+            self.assertEqual(ran.returncode, 0, ran.stderr)
+        linux = (ROOT.parent / 'ardiacore-linux/src/ardia/linux/ac_linux_app_host.cc').read_text()
+        self.assertIn('IsRunningOnWayland() ? PageUnit::kDips : PageUnit::kPixels', linux)
+        self.assertIn('core_.SizeInactiveTabs(browser, parent,\n                         ardia::desktop::DesktopHostCore::PageUnit::kPixels);',
+                      (WIN / 'host.cc').read_text())
+
+
 class CommittedQuitStallTests(unittest.TestCase):
     def build_and_run(self, scratch, name, extra):
         compiler = os.environ.get('CXX', 'c++')

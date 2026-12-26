@@ -290,6 +290,8 @@ using linux_app::SelectEngineApiTable;
 using linux_app::SetWaylandPageKeyboard;
 using linux_app::ShowWaylandPageInParent;
 using linux_app::ShowX11PageInParent;
+using linux_app::SizeHiddenWaylandPage;
+using linux_app::SizeHiddenX11Page;
 using linux_app::TableSelection;
 using linux_app::ValidateWindowSurface;
 using linux_app::WaylandHooks;
@@ -1054,6 +1056,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     extension_view_browsers_.erase(window_handle);
     automation_parents_.erase(window_handle);
     CloseExtensionViewsOf(window_handle);
+    core_.page_areas().Forget(window_handle);
     for (auto& [browser, hosted] : hosted_) {
       const uint32_t page_xid = X11WindowOf(browser);
       const bool owned_by_window = hosted.parent == window_handle;
@@ -2161,7 +2164,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
         prefs->SetBoolean("helium.browser.rounded_frame", false);
       }
     }
-    Browser* browser = core_.CreateHostedBrowser(profile, this);
+    Browser* browser = core_.CreateHostedBrowser(profile, this, parent);
     if (!browser) {
       return nullptr;
     }
@@ -2171,7 +2174,41 @@ class LinuxAppHost : public BrowserCollectionObserver,
     hosted_[browser] = std::move(hosted);
     extension_windows_.Hosted(browser);
     ParkBrowser(browser);
+    SizeHiddenPage(browser);
     return browser;
+  }
+
+  void SizeHiddenPage(Browser* browser) {
+    auto found = hosted_.find(browser);
+    if (found == hosted_.end()) {
+      return;
+    }
+    const HostedBrowser& hosted = found->second;
+    const std::string key =
+        core_.KeyOf(browser->GetTabStripModel()->GetActiveWebContents());
+    const ardia::desktop::DesktopPageArea* area =
+        core_.page_areas().ForHiddenPage(hosted.parent,
+                                         key.empty() ? hosted.owner_key : key);
+    if (area && hosted.shown.empty()) {
+      if (IsRunningOnWayland()) {
+        SizeHiddenWaylandPage(browser,
+                              gfx::Size(area->width_dip, area->height_dip));
+      } else {
+        SizeHiddenX11Page(browser, gfx::Size(area->width_px, area->height_px));
+      }
+    }
+    using PageUnit = ardia::desktop::DesktopHostCore::PageUnit;
+    core_.SizeInactiveTabs(
+        browser, hosted.parent,
+        IsRunningOnWayland() ? PageUnit::kDips : PageUnit::kPixels);
+  }
+
+  void SizeHiddenPages(uint64_t parent) {
+    for (const auto& [browser, hosted] : hosted_) {
+      if (hosted.parent == parent) {
+        SizeHiddenPage(browser);
+      }
+    }
   }
 
   void ParkBrowser(Browser* browser) {
@@ -2240,6 +2277,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
         }
       }
       current->second.parent = parent;
+      SizeHiddenPage(from);
       extension_windows_.MembershipChanged();
       return true;
     }
@@ -2458,6 +2496,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
       core_.SetTab(key, offered);
       extension_windows_.KeyBound(key);
       AppTabObserver* observer = AttachTab(offered, key);
+      SizeHiddenPage(BrowserOf(offered));
       if (!offered_profile.empty()) {
         observer->set_profile_name(offered_profile);
       }
@@ -3457,6 +3496,8 @@ class LinuxAppHost : public BrowserCollectionObserver,
           return host->extension_views_.contains(key);
         },
         base::Unretained(this));
+    hooks.size_hidden_pages = base::BindRepeating(
+        &LinuxAppHost::SizeHiddenPages, base::Unretained(this));
     hooks.is_shutting_down = base::BindRepeating(
         [](const LinuxAppHost* host) {
           return host->library_stopped_ || host->quit_committed_;

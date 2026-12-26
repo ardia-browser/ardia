@@ -1,5 +1,6 @@
 #include "ardia/desktop/ac_desktop_host_core.h"
 
+#include <cstdlib>
 #include <memory>
 #include <utility>
 
@@ -16,6 +17,7 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/download/download_core_service.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
+#include "chrome/browser/devtools/devtools_window.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/ui/browser.h"
@@ -45,10 +47,13 @@
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "third_party/blink/public/mojom/window_features/window_features.mojom.h"
+#include "ui/aura/window.h"
+#include "ui/aura/window_tree_host.h"
 #include "ui/base/base_window.h"
 #include "ui/base/mojom/window_show_state.mojom.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/gfx/geometry/rect.h"
+#include "ui/gfx/geometry/transform.h"
 #include "url/gurl.h"
 
 namespace ardia::desktop {
@@ -134,6 +139,12 @@ Browser* DesktopHostCore::BrowserOf(content::WebContents* contents) {
              : nullptr;
 }
 
+std::string DesktopHostCore::KeyOf(content::WebContents* contents) {
+  const DesktopTabObserver* observer =
+      contents ? DesktopTabObserver::FromWebContents(contents) : nullptr;
+  return observer ? observer->key() : std::string();
+}
+
 std::optional<int> DesktopHostCore::ParseOfferId(std::string_view adopt) {
   const std::string_view prefix = kDesktopOfferedPrefix;
   if (!adopt.starts_with(prefix)) {
@@ -167,7 +178,8 @@ void DesktopHostCore::TabDestroyed(DesktopTabObserver* observer) {
 }
 
 Browser* DesktopHostCore::CreateHostedBrowser(Profile* profile,
-                                              TabStripModelObserver* observer) {
+                                              TabStripModelObserver* observer,
+                                              uint64_t window) {
   if (GetBrowserWindowCreationStatusForProfile(*profile) !=
       BrowserWindowInterface::CreationStatus::kOk) {
     return nullptr;
@@ -181,7 +193,10 @@ Browser* DesktopHostCore::CreateHostedBrowser(Profile* profile,
                                      *profile, true);
     params.omit_from_session_restore = true;
     params.should_trigger_session_restore = false;
-    params.initial_bounds = gfx::Rect(0, 0, 1280, 800);
+    const DesktopPageArea* area = page_areas_.Of(window);
+    params.initial_bounds =
+        area ? gfx::Rect(area->width_dip, area->height_dip)
+             : gfx::Rect(0, 0, 1280, 800);
     params.initial_show_state = ui::mojom::WindowShowState::kNormal;
     browser = static_cast<Browser*>(CreateBrowserWindow(std::move(params)));
   }
@@ -189,6 +204,40 @@ Browser* DesktopHostCore::CreateHostedBrowser(Profile* profile,
     browser->GetTabStripModel()->AddObserver(observer);
   }
   return browser;
+}
+
+void DesktopHostCore::SizeInactiveTabs(Browser* browser,
+                                       uint64_t window,
+                                       PageUnit unit) {
+  gfx::NativeWindow native =
+      unit == PageUnit::kPixels ? browser->GetWindow()->GetNativeWindow()
+                                : gfx::NativeWindow();
+  const aura::WindowTreeHost* host = native ? native->GetHost() : nullptr;
+  TabStripModel* model = browser->GetTabStripModel();
+  for (int index = 0; index < model->count(); ++index) {
+    content::WebContents* contents = model->GetWebContentsAt(index);
+    const DesktopPageArea* area =
+        index == model->active_index()
+            ? nullptr
+            : page_areas_.ForHiddenPage(window, KeyOf(contents));
+    if (!area || DevToolsWindow::GetInTabWebContents(contents, nullptr)) {
+      continue;
+    }
+    const gfx::Size area_px(area->width_px, area->height_px);
+    gfx::Size size(area->width_dip, area->height_dip);
+    if (host) {
+      size = host->GetInverseRootTransform().MapRect(gfx::Rect(area_px)).size();
+      const gfx::Size root = host->window()->bounds().size();
+      if (host->GetBoundsInPixels().size() == area_px &&
+          std::abs(root.width() - size.width()) <= 1 &&
+          std::abs(root.height() - size.height()) <= 1) {
+        size = root;
+      }
+    }
+    if (contents->GetSize() != size) {
+      contents->Resize(gfx::Rect(size));
+    }
+  }
 }
 
 void DesktopHostCore::ClearBrowsers() {

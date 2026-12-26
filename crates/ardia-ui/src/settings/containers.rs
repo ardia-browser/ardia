@@ -1,3 +1,5 @@
+pub(super) mod default_container;
+
 use std::sync::Arc;
 
 use ardia_state::profiles::{ColorChoice, Container};

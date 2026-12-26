@@ -264,7 +264,7 @@ impl Tx<'_> {
             NewTab {
                 url: Some(home.to_owned()),
                 profile: Some(source.profile_id.clone()),
-                container: source.container_id.clone(),
+                container: Some(source.container_id.clone()),
                 background: true,
                 index: Some(self.arrival_index(&window, &source.profile_id)),
                 ..Default::default()

@@ -868,32 +868,12 @@ impl<'a> Tx<'a> {
             Action::UpdateProfile { profile, patch } => self.update_profile(&profile, patch),
             Action::ShareProfileData { profile, with } => self.share_profile_data(&profile, &with),
             Action::DeleteProfile { profile } => self.delete_profile(&profile),
-            Action::CreateContainer {
-                profile,
-                name,
-                color,
-                icon,
-            } => self.create_container(&profile, &name, color, icon),
-            Action::UpdateContainer {
-                profile,
-                container,
-                name,
-                color,
-                icon,
-            } => self.update_container(&profile, &container, &name, color, icon),
-            Action::DeleteContainer { profile, container } => {
-                self.delete_container(&profile, &container)
-            }
-            Action::OpenInContainer {
-                profile,
-                container,
-                window,
-                url,
-                new_window,
-            } => self.open_in_container(&profile, container, window, url, new_window),
-            Action::MoveTabToContainer { tab, container } => {
-                self.move_tab_to_container(&tab, container)
-            }
+            action @ (Action::CreateContainer { .. }
+            | Action::UpdateContainer { .. }
+            | Action::DeleteContainer { .. }
+            | Action::SetDefaultContainer { .. }
+            | Action::OpenInContainer { .. }
+            | Action::MoveTabToContainer { .. }) => self.run_container(action),
             Action::ReorderProfiles { order } => self.reorder_profiles(order),
             Action::UpdateSettings { patch, from_sync } => {
                 self.update_settings(&patch, from_sync);

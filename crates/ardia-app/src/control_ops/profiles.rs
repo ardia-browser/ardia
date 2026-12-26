@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use ardia_state::actions::{Action, ProfilePatch};
-use ardia_state::{BrowserState, ProfileId};
+use ardia_state::{BrowserState, ContainerId, ProfileId};
 use ardia_theme::ProfileColor;
 use ardia_theme::profile_theme::ProfileTheme;
 use serde_json::{Value, json};
@@ -36,6 +36,8 @@ fn row(s: &BrowserState, id: &ProfileId) -> Value {
         "shareTopApps": p.share_top_apps,
         "syncTabs": p.sync_tabs,
         "pinnedCollapsed": p.pinned_collapsed.unwrap_or(false),
+        "containers": p.containers.iter().map(|c| json!({ "id": c.id, "name": c.name })).collect::<Vec<_>>(),
+        "defaultContainer": p.default_container().map(|c| &c.id),
         "createdAt": p.created_at,
     })
 }
@@ -135,12 +137,40 @@ fn create(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> 
     Ok(row(&now(c), &made))
 }
 
+fn default_container_param(
+    s: &BrowserState,
+    id: &ProfileId,
+    p: &Value,
+) -> Result<Option<Option<ContainerId>>, ControlError> {
+    let Some(given) = p.get("defaultContainer") else {
+        return Ok(None);
+    };
+    if !ardia_ui::popovers::tab_menu_extras::TAB_CONTAINERS && !given.is_null() {
+        return Err(refused(
+            "Tab containers aren't available on this system yet.",
+        ));
+    }
+    let listed = s
+        .profiles
+        .get(id)
+        .filter(|_| !given.is_null())
+        .and_then(|profile| profile.container(&ContainerId::new(given.as_str()?)));
+    match listed {
+        Some(container) => Ok(Some(Some(container.id.clone()))),
+        None if given.is_null() => Ok(Some(None)),
+        None => Err(bad(
+            "defaultContainer is the id of one of this profile's containers (profiles.list shows them), or null.",
+        )),
+    }
+}
+
 fn update(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
     let s = now(c);
     let id = profile_arg(&s, p.get("profile"))?;
     if p.get("name").is_some() && !is_name(p.get("name")) {
         return Err(bad("name is 1 to 200 characters."));
     }
+    let default_container = default_container_param(&s, &id, p)?;
     let patch = ProfilePatch {
         name: p
             .get("name")
@@ -156,9 +186,9 @@ fn update(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> 
         || patch.pinned_collapsed.is_some()
         || patch.share_top_apps.is_some();
     let sync_tabs = p.get("syncTabs").and_then(Value::as_bool);
-    if !touched && sync_tabs.is_none() {
+    if !touched && sync_tabs.is_none() && default_container.is_none() {
         return Err(bad(
-            "profiles.update needs name, icon, pinnedCollapsed, shareTopApps or syncTabs.",
+            "profiles.update needs name, icon, pinnedCollapsed, shareTopApps, syncTabs or defaultContainer.",
         ));
     }
     if touched {
@@ -167,6 +197,15 @@ fn update(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> 
             Action::UpdateProfile {
                 profile: id.clone(),
                 patch,
+            },
+        )?;
+    }
+    if let Some(container) = default_container {
+        act(
+            c,
+            Action::SetDefaultContainer {
+                profile: id.clone(),
+                container,
             },
         )?;
     }
@@ -372,14 +411,15 @@ pub const METHODS: &[SocketMethod] = &[
     },
     method! {
         "profiles.update", true, Now(update), "profile",
-        "Rename a profile or change its icon and switches",
+        "Rename a profile or change its icon, switches and default container",
         schema::obj(json!({
             "profile": schema::profile(),
             "name": schema::text("Its name"),
             "icon": {"type": ["string", "null"], "description": "An emoji, or null for none"},
             "pinnedCollapsed": schema::bool("Fold its pinned area"),
             "shareTopApps": schema::bool("Share Top Apps"),
-            "syncTabs": schema::bool("Sync its open tabs")
+            "syncTabs": schema::bool("Sync its open tabs"),
+            "defaultContainer": {"type": ["string", "null"], "description": "The id of one of its containers (profiles.list shows them) that new tabs open in, or null for none"}
         }), &["profile"])
     },
     method! {

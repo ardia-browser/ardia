@@ -376,7 +376,7 @@ impl AppCoordinator {
         let tab = ardia_state::NewTab {
             url: Some(link.url.into()),
             profile: Some(original.profile_id.clone()),
-            container: original.container_id.clone(),
+            container: Some(original.container_id.clone()),
             background,
             by_page: link.opener.is_some(),
             opener: link.opener.filter(|id| {

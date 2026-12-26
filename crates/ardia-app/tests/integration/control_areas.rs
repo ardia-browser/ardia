@@ -667,6 +667,7 @@ fn profiles_answer_like_the_old_socket() {
     let listed = rig.result("profiles.list", json!({}));
     assert_eq!(listed.as_array().map(Vec::len), Some(1));
     assert_eq!(listed[0]["default"], true);
+    assert_eq!(listed[0]["defaultContainer"], Value::Null);
     assert_eq!(
         rig.error("profiles.create", json!({ "name": "  " })),
         err("bad_request", "name is 1 to 200 characters.")
@@ -683,9 +684,47 @@ fn profiles_answer_like_the_old_socket() {
         rig.error("profiles.update", json!({ "profile": work })),
         err(
             "bad_request",
-            "profiles.update needs name, icon, pinnedCollapsed, shareTopApps or syncTabs."
+            "profiles.update needs name, icon, pinnedCollapsed, shareTopApps, syncTabs or defaultContainer."
         )
     );
+    assert_eq!(renamed["defaultContainer"], Value::Null);
+    let work_container = renamed["containers"]
+        .as_array()
+        .and_then(|listed| listed.iter().find(|c| c["name"] == "Work"))
+        .map(|c| c["id"].clone())
+        .expect("profiles list their containers");
+    let defaulted = rig.result(
+        "profiles.update",
+        json!({ "profile": work, "defaultContainer": work_container }),
+    );
+    assert_eq!(defaulted["defaultContainer"], work_container);
+    let relisted = rig.result("profiles.list", json!({}));
+    let job = relisted
+        .as_array()
+        .and_then(|all| all.iter().find(|p| p["id"] == work))
+        .expect("profiles.list shows the profile");
+    assert_eq!(job["defaultContainer"], work_container);
+    assert!(
+        job["containers"]
+            .as_array()
+            .is_some_and(|listed| listed.iter().any(|c| c["id"] == work_container))
+    );
+    assert_eq!(
+        rig.error(
+            "profiles.update",
+            json!({ "profile": work, "defaultContainer": "ghost", "name": "Lost" })
+        ),
+        err(
+            "bad_request",
+            "defaultContainer is the id of one of this profile's containers (profiles.list shows them), or null."
+        )
+    );
+    let cleared = rig.result(
+        "profiles.update",
+        json!({ "profile": work, "defaultContainer": null }),
+    );
+    assert_eq!(cleared["name"], "Job");
+    assert_eq!(cleared["defaultContainer"], Value::Null);
     assert_eq!(
         rig.error(
             "profiles.setLook",

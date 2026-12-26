@@ -21,7 +21,7 @@ impl Runner<'_> {
                         profile: Some(to.profile.clone()),
                         background: true,
                         after: ids.last().cloned(),
-                        container: container.cloned(),
+                        container: container.cloned().map(Some),
                         ..NewTab::default()
                     },
                 })

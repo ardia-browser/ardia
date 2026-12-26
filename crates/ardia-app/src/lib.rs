@@ -151,6 +151,7 @@ pub mod notifications;
 pub mod ntp_extras;
 pub mod onboarding_doc;
 pub mod onboarding_launch;
+mod opener_container;
 pub use ardia_import_readers::opened_file;
 mod mac_switcher_keys;
 pub use platform::os_secrets;

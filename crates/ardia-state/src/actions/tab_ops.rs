@@ -35,6 +35,7 @@ impl Tx<'_> {
             w.profile_id.clone()
         } else {
             spec.profile
+                .take()
                 .filter(|p| self.s.profiles.contains_key(p))
                 .unwrap_or_else(|| w.profile_id.clone())
         };
@@ -52,13 +53,7 @@ impl Tx<'_> {
             .opener
             .clone()
             .filter(|_| w.kind != WindowKind::LittleArdia);
-        let inherited_container = spec.container.clone().or_else(|| {
-            spec.opener
-                .as_ref()
-                .and_then(|opener| self.s.tabs.get(opener))
-                .filter(|opener| opener.profile_id == profile)
-                .and_then(|opener| opener.container_id.clone())
-        });
+        let chosen_container = self.new_tab_container(&spec, &profile);
         let mut tab = Tab::new(id.clone(), window.clone(), profile.clone(), "", self.now);
         tab.zoom = self.s.settings.page_zoom();
         match spec.snapshot {
@@ -77,7 +72,7 @@ impl Tx<'_> {
                 }
             }
         }
-        let container = inherited_container.or_else(|| tab.container_id.take());
+        let container = chosen_container.unwrap_or_else(|| tab.container_id.take());
         tab.container_id = self.owned_container(&profile, container);
         if spec.pin.is_some() {
             tab.pin = spec.pin;

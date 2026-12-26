@@ -313,7 +313,7 @@ impl AppCoordinator {
                         tab: ardia_state::NewTab {
                             url: Some(rewrite.unwrap_or(url).to_owned()),
                             profile: Some(profile.clone()),
-                            container: container.cloned(),
+                            container: Some(container.cloned()),
                             opener: Some(opener.clone()),
                             by_page: true,
                             ..Default::default()

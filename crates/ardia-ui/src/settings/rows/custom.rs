@@ -30,6 +30,7 @@ pub enum Custom {
     ProfileBar,
     ProfileColour,
     Containers,
+    DefaultContainer,
     TabIndicator,
     SearchEngine,
     DefaultProfile,

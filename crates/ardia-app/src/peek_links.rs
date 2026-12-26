@@ -389,10 +389,10 @@ impl AppCoordinator {
         } else {
             listed.profile_id.clone()
         };
-        let action = match listed.container_id.clone() {
-            Some(container) if kind == WindowKind::Main => Action::OpenInContainer {
+        let action = match kind {
+            WindowKind::Main => Action::OpenInContainer {
                 profile,
-                container: Some(container),
+                container: listed.container_id.clone(),
                 window: None,
                 url: Some(url),
                 new_window: true,
@@ -827,6 +827,29 @@ mod tests {
             personal,
             "it keeps the private window's own profile, not the last active one"
         );
+    }
+
+    #[test]
+    fn a_new_window_link_from_a_page_outside_any_container_skips_the_spaces_default() {
+        let live = Live::new("engine-window-default");
+        let state = live.app.store().snapshot();
+        let profile = state.tabs[&live.tab].profile_id.clone();
+        let work = state.profiles[&profile].containers[1].id.clone();
+        live.open(Action::SetDefaultContainer {
+            profile,
+            container: Some(work),
+        });
+        live.app
+            .open_link_window(&live.tab, "https://example.com/next-window".into());
+        live.pump();
+        let state = live.app.store().snapshot();
+        let opened = state
+            .tabs
+            .values()
+            .find(|t| t.url == "https://example.com/next-window")
+            .expect("the link opens");
+        assert_ne!(opened.window_id, live.window);
+        assert_eq!(opened.container_id, None);
     }
 
     #[test]

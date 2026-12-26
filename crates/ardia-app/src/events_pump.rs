@@ -2391,21 +2391,6 @@ impl AppCoordinator {
         });
     }
 
-    pub(crate) fn give_opener_container(&self, tab: &TabId, opener: Option<&TabId>) {
-        let container = opener
-            .and_then(|opener| self.store.snapshot().tab(opener.as_str()).cloned())
-            .and_then(|opener| opener.container_id.clone());
-        if container.is_none() {
-            return;
-        }
-        if let Err(problem) = self.store.dispatch(Action::MoveTabToContainer {
-            tab: tab.clone(),
-            container,
-        }) {
-            log::warn!("{tab} opened from a container page but can't carry it: {problem}");
-        }
-    }
-
     pub(crate) fn list_engine_tab(
         &self,
         window: &WindowId,
@@ -2432,7 +2417,7 @@ impl AppCoordinator {
                 url: url.filter(|url| !is_blank_link(url)),
                 profile,
                 opener,
-                container: container.clone(),
+                container: Some(container.clone()),
                 background: opened_behind(disposition) || splits,
                 opens_split: splits,
                 by_page,

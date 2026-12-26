@@ -1,4 +1,5 @@
 mod command_bar;
+mod containers;
 mod link_options;
 mod little_ardia;
 
@@ -772,12 +773,9 @@ pub const ROWS: &[Row] = &[
     row("profiles.themeColor", Profiles, "This profile", "Color", Control::Custom(C::ProfileColour))
         .says("Pick a theme color and edit it: colors, intensity, blur, noise and direction.")
         .keys("theme theme colour theme color color gradient custom theme custom colour edit theme reset theme intensity pass-through blur noise grain direction tint"),
-    row("profiles.containers", Profiles, "Containers", "Containers", Control::Custom(C::Containers))
-        .explains("Containers keep site data separate within this profile. Tabs in a container share its cookies and sign-ins.")
-        .keys("container containers isolated site data separate cookies sign-ins accounts banking shopping work personal"),
-    row("profiles.containerIndicator", Profiles, "Containers", "Tab indicator", Control::Custom(C::TabIndicator))
-        .says("How a tab shows which container it belongs to.")
-        .keys("tab indicator container indicator tint lines glossy container color isolated site data"),
+    containers::PROFILES_CONTAINERS,
+    containers::PROFILES_DEFAULT_CONTAINER,
+    containers::PROFILES_CONTAINER_INDICATOR,
     row("profiles.passwordManager", Profiles, "Passwords and autofill", "Password manager", Control::Custom(C::PasswordManager))
         .says("Ardia's own, a plugin, or none for an extension.")
         .keys("password manager passwords app passkeys verification codes"),

@@ -54,13 +54,11 @@ nonisolated public struct SyncSecrets: Sendable {
       switch error {
       case .kept(.passcodeRequired):
         try items.write(entropy, to: .syncEntropy(deviceId: deviceId))
-        return
       case .kept(.unavailable): throw .unavailable
       case .kept: throw .failed(errSecInternalComponent)
       case .unsaved(let problem): throw problem
       }
     }
-    try? deleteMatchingExpo { $0 == entropy }
   }
 
   enum SealFailure: Error {
@@ -131,13 +129,19 @@ nonisolated public struct SyncSecrets: Sendable {
     items.delete(.expoSyncEntropy(deviceId: deviceId))
   }
 
-  private func pruneMatchingExpo(deviceId: String) {
+  func pruneMatchingExpo(deviceId: String) {
     guard (try? items.read(.sealedSyncEntropy(deviceId: deviceId))) != nil,
       let material = try? items.read(.syncMaterial(deviceId: deviceId))
     else { return }
     try? deleteMatchingExpo { candidate in
       (try? materialOf(candidate)) == material
     }
+  }
+
+  func removeMatchingExpo(deviceId: String) {
+    guard let secret = (try? items.read(.syncMaterial(deviceId: deviceId))) ?? (try? items.read(.syncEntropy(deviceId: deviceId)))
+    else { return }
+    try? deleteMatchingExpo { $0 == secret || (try? materialOf($0)) == secret }
   }
 
   private func deleteMatchingExpo(excluding excluded: String? = nil, matching predicate: (Data) -> Bool) throws(KeychainProblem) {

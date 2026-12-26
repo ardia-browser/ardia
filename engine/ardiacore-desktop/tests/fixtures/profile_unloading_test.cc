@@ -260,7 +260,6 @@ void WhatKeepsAProfile() {
       {"profile", [](World& w, auto*) { w.work->regular = false; }},
       {"profile", [](World& w, auto*) { ardia::g_deleting.insert(w.work->GetPath()); }},
       {"private", [](World& w, auto*) { w.work->private_open = true; }},
-      {"clearing", [](World& w, auto*) { w.work->clearing = true; }},
       {"download", [](World& w, auto*) { w.work->downloads.items = {&dropped, &running}; }},
       {"nativeMessaging", [&](World&, auto*) { held(Activity::MESSAGE_PORT, Timeout::kDoesNotTimeout); }},
       {"nativeMessaging",

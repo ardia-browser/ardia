@@ -16,9 +16,7 @@
 #include "base/supports_user_data.h"
 #include "base/time/time.h"
 #include "base/types/expected.h"
-#include "chrome/browser/ardia/ac_engine.h"
 #include "chrome/browser/ardia/ac_profile_deletion.h"
-#include "chrome/browser/ardia/ac_storage_clears.h"
 #include "chrome/browser/ardia/ac_tab_restore.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/download/download_core_service.h"
@@ -378,10 +376,6 @@ std::optional<std::string> DesktopProfileHeldOpenBy(Profile* profile) {
   }
   if (RunsDownload(profile)) {
     return "download";
-  }
-  const auto* clears = ardia::ExistingStateFor<ardia::StorageClears>(profile);
-  if (clears && clears->Clearing(std::string())) {
-    return "clearing";
   }
   if (UsesNativeMessaging(profile)) {
     return "nativeMessaging";

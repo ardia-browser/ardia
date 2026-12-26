@@ -442,10 +442,9 @@ shared document names). The GPUI app keeps its documents in `${XDG_DATA_HOME:-~/
   `ac_desktop_profile_unloading.cc`) answers `busy` with `heldBy` when a
   tab of that profile has no binding (`tab`) or is visible, in its own window, capturing, in picture in picture or has
   DevTools open; when the profile is the app profile, has a private profile or a download (`profile`, `private`,
-  `download`), is clearing every site's data (`clearing`) or uses native messaging (`nativeMessaging`); when a
-  window's own Browser or active profile is it (`window`); when a tab's history can't be kept (`history`); or when
-  Chrome's discard policy keeps a page (`page`, its strip's active tab excepted). Otherwise it sleeps every tab of the
-  companion Browsers and answers `sleeping` until all are discarded with their history
+  `download`); when a window's own Browser or active profile is it (`window`); when a tab's history can't be kept
+  (`history`); or when Chrome's discard policy keeps a page (`page`, its strip's active tab excepted). Otherwise it
+  sleeps every tab of the companion Browsers and answers `sleeping` until all are discarded with their history
   saved, then closes each tab keeping its history (`KeepTabHistoryWhenClosed`, no closed-tab entry), closes the empty
   companions, drops the profile's first-window keep-alive and answers `released` (the profile is gone) or `pending`,
   with the unloaded tabs' keys in `tabs`. A profile that isn't loaded answers `released`. Test:
@@ -464,10 +463,9 @@ shared document names). The GPUI app keeps its documents in `${XDG_DATA_HOME:-~/
   it is asleep and its history is on disk, and the app hears one `windowClose` for it. The profile's last window
   closing then destroys the profile with its renderers and extension workers.
   - It stays loaded for the reasons macOS gives, a posted document and a live WebRTC peer included, for every reason
-    `kept_awake` gives (a live connection, a web lock or an IndexedDB lock, #15830), and for three macOS doesn't check: a
-    download Chrome blocked that hasn't finished, a clear of every site's data that is still running, and an open
-    native-messaging port. A port held by a background page can't be told apart, so such a page with the
-    `nativeMessaging` permission keeps the profile too.
+    `kept_awake` gives (a live connection, a web lock or an IndexedDB lock, #15830), and for two macOS doesn't check: a
+    download Chrome blocked that hasn't finished, and an open native-messaging port. A port held by a
+    background page can't be told apart, so such a page with the `nativeMessaging` permission keeps the profile too.
   - A New Tab nobody used doesn't keep a profile for not being a web page; every other reason still counts for it. The
     engine creates every tab visible, so the pages of a profile no window shows are marked hidden before Chrome is asked.
   - A profile the app loads again (`load`) before it is gone stays loaded, held until a window of it opens or the app

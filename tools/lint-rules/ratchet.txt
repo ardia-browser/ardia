@@ -16,7 +16,7 @@ os-split-outside-adapter crates/ardia-app/src/coordinator/quit.rs 1 history: onl
 os-split-outside-adapter crates/ardia-app/src/coordinator/ui_host.rs 1 native: takes the keyboard back from the page's window on Windows
 os-split-outside-adapter crates/ardia-app/src/extension_package.rs 4 history: opens a folder by handle; ardia_fs::beneath wraps that call
 os-split-outside-adapter crates/ardia-app/src/file_arms/mod.rs 1 history: file transfers are offered only on macOS though the Unix code runs on Linux
-os-split-outside-adapter crates/ardia-app/src/file_arms/paths.rs 2 native: Unix file calls and their Windows refusals in inline modules; #17273 moves them to adapter files
+os-split-outside-adapter crates/ardia-app/src/file_arms/paths.rs 1 native: Unix file calls in an inline module; #17273 moves them to an adapter file
 os-split-outside-adapter crates/ardia-app/src/folder_watch/backend.rs 6 native: Windows watches a folder's parents by itself
 os-split-outside-adapter crates/ardia-app/src/folder_watch/paths.rs 5 native: Windows path separators and letter case
 os-split-outside-adapter crates/ardia-app/src/global_hotkey/mod.rs 1 history: passes the current OS to a shared shortcut function; one entry point without it is enough

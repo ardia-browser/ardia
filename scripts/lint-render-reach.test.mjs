@@ -90,6 +90,15 @@ test("blind spot: calls into other crates are followed, through re-exports and p
   }, ["beside", "flush", "flush_again", "flush_included", "flush_nested", "flush_private", "read_lossy", "secret", "stop", "sync"]);
 });
 
+test("blind spot: a re-exported adapter file is followed beside an inline module with the same function", () => {
+  const result = finds({
+    [`${app}/paths.rs`]: `#[cfg(unix)]\nmod unix {\n    pub fn tidy() { ${reads} }\n}\n#[cfg(unix)]\npub use unix::{tidy};\n#[cfg(not(unix))]\n#[path = "paths/windows.rs"]\nmod unsupported;\n#[cfg(not(unix))]\npub use unsupported::*;\n`,
+    [`${app}/paths/windows.rs`]: `pub fn tidy() { ${reads} }\n`,
+    [`${app}/view.rs`]: "fn on_click(cx: &mut App) { crate::paths::tidy(); }\n",
+  }, ["tidy"]);
+  assert.deepEqual(result.findings.map((finding) => finding.file).sort(), [`${app}/paths.rs`, `${app}/paths/windows.rs`]);
+});
+
 test("blind spot: a full path to a type picks its crate when two crates have a type of that name", () => {
   finds({
     [`crates/${"ardia-notes"}/src/lib.rs`]: `pub struct Identity;\nimpl Identity { pub fn of(path: &str) -> Self { ${reads} Identity } }\n`,

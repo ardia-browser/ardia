@@ -534,7 +534,7 @@ class Workspace {
 
   exports(entry, name, seesPrivate = false) {
     const { names, globs } = seesPrivate ? entry.uses : entry.uses.shared;
-    return names.has(name) ? [this.expand(entry, [name])] : globs.map((glob) => [...this.expand(entry, glob), name]);
+    return [...(names.has(name) ? [this.expand(entry, [name])] : []), ...globs.map((glob) => [...this.expand(entry, glob), name])];
   }
 
   expand(entry, segments) {
@@ -566,12 +566,14 @@ class Workspace {
     const key = `${base.join("/")}::${name}${seesPrivate ? " private" : ""}`;
     if (this.moduleNames.has(key)) return this.moduleNames.get(key);
     this.moduleNames.set(key, []);
-    const found = [...this.filesOf(base)].flatMap((entry) => {
+    const found = [...this.filesOf(base)].map((entry) => {
       const own = (entry.functions ?? []).filter((fn) => fn.name === name && fn.owners.length === 0);
-      return own.length > 0 ? own : this.exports(entry, name, seesPrivate).flatMap((path) => this.firstIn(this.basesOf(entry, path.slice(0, -1)), path.at(-1), seesPrivate && path[0] === "super"));
+      const outside = own.filter((fn) => fn.column === 0);
+      if (outside.length > 0) return outside;
+      return [...own, ...this.exports(entry, name, seesPrivate).flatMap((path) => this.firstIn(this.basesOf(entry, path.slice(0, -1)), path.at(-1), seesPrivate && path[0] === "super"))];
     });
-    const outermost = found.filter((fn) => fn.column === 0);
-    this.moduleNames.set(key, [...new Set(outermost.length > 0 ? outermost : found)]);
+    const outermost = found.filter((targets) => targets.some((fn) => fn.column === 0));
+    this.moduleNames.set(key, [...new Set((outermost.length > 0 ? outermost : found).flat())]);
     return this.moduleNames.get(key);
   }
 

@@ -193,3 +193,44 @@ fn a_quit_tries_every_refused_file_at_once_without_waiting() {
         std::thread::yield_now();
     }
 }
+
+fn queued_pair(first: &str, second: &str) -> (Writer, PathBuf, PathBuf) {
+    let writer = Writer::with_threads(|_, _, _| Ok(()), false);
+    let mut queue = lock(&writer.inner);
+    owed(&mut queue, first);
+    owed(&mut queue, second);
+    let mut paths = queue.entries.keys().cloned();
+    let other = paths.next().unwrap();
+    let target = paths.next().unwrap();
+    drop(queue);
+    (writer, target, other)
+}
+
+#[test]
+fn inline_path_flush_leaves_its_sibling_pending() {
+    let (writer, target, other) = queued_pair("one/a", "one/b");
+    assert!(writer.flush_path(&target, HOUR));
+    assert!(!writer.is_pending(&target));
+    assert!(writer.is_pending(&other));
+    assert!(writer.flush(HOUR));
+    assert!(!writer.is_pending(&other));
+}
+
+#[test]
+fn inline_folder_flush_leaves_other_folders_pending() {
+    let (writer, target, other) = queued_pair("one/a", "two/b");
+    assert!(writer.flush_folder(target.parent().unwrap(), HOUR));
+    assert!(!writer.is_pending(&target));
+    assert!(writer.is_pending(&other));
+}
+
+#[test]
+fn inline_quit_leaves_other_folders_pending() {
+    let (writer, target, other) = queued_pair("one/a", "two/b");
+    assert_eq!(
+        writer.end_folder_by(target.parent().unwrap(), Instant::now() + HOUR),
+        Ended::Saved
+    );
+    assert!(!writer.is_pending(&target));
+    assert!(writer.is_pending(&other));
+}

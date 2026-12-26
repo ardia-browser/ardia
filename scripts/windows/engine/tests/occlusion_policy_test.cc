@@ -8,8 +8,6 @@ using ardia_win::occlusion_policy::CanCover;
 using ardia_win::occlusion_policy::Cover;
 using ardia_win::occlusion_policy::IsCovered;
 using ardia_win::occlusion_policy::kRecheckSeconds;
-using ardia_win::occlusion_policy::MayBecomeCover;
-using ardia_win::occlusion_policy::NoCover;
 using ardia_win::occlusion_policy::Recheck;
 using ardia_win::occlusion_policy::RecheckAfter;
 using ardia_win::occlusion_policy::RecheckOnTimer;
@@ -77,51 +75,44 @@ void TestShowHideAndReorderOfTopLevelWindowsAreRechecked() {
   }
 }
 
-void TestOnlyAWindowWhoseLookCanChangeMayCoverLater() {
-  for (int bits = 0; bits < 8; ++bits) {
-    const NoCover window{.never_covers = (bits & 1) != 0,
-                         .sets_opacity = (bits & 2) != 0,
-                         .complex_shape = (bits & 4) != 0};
-    assert(MayBecomeCover(window) == ((bits & 1) == 0 && bits != 0));
-  }
-}
-
-void TestACoverThatFadesAndComesBackWithoutAnEventIsNoticed() {
-  Cover cover{.visible_and_opaque = true,
+void TestACoverThatFadesOrMovesWithoutAnEventIsNoticed() {
+  Cover cover{.visible_and_opaque = false,
               .on_current_desktop = true,
               .may_be_translucent = false,
               .visible_frame_known = true};
+  bool over_page = false;
   bool covered = false;
-  std::optional<int> next;
-  const auto calculate = [&](int now) {
-    covered = IsCovered(true, true, !CanCover(cover));
-    next = RecheckOnTimer(
-               covered, !covered && MayBecomeCover({.sets_opacity = true}),
-               true, true)
-               ? std::optional<int>(now + kRecheckSeconds)
+  std::optional<int> next = 0;
+  const auto look = [&] {
+    assert(next.has_value());
+    covered = IsCovered(true, true, !(over_page && CanCover(cover)));
+    next = RecheckOnTimer(true, true, true)
+               ? std::optional<int>(*next + kRecheckSeconds)
                : std::nullopt;
   };
-  calculate(0);
-  assert(covered && next == 1);
-  calculate(*next);
-  assert(covered && next == 2);
-  cover.visible_and_opaque = false;
-  calculate(*next);
-  assert(!covered && next == 3);
+  look();
+  assert(!covered && next == 1);
+  over_page = true;
+  look();
+  assert(!covered && next == 2);
   cover.visible_and_opaque = true;
-  calculate(*next);
-  assert(covered && next == 4);
+  look();
+  assert(covered && next == 3);
+  cover.visible_and_opaque = false;
+  look();
+  assert(!covered && next == 4);
+  cover.visible_and_opaque = true;
+  look();
+  assert(covered && next == 5);
 }
 
-void TestOnlyAPageThatIsOrMayBeCoveredOnAScreenThatShowsIsRechecked() {
+void TestOnlyAShownPageOnAScreenThatShowsIsRechecked() {
   for (std::optional<bool> desktop :
        {std::optional<bool>(), std::optional<bool>(false),
         std::optional<bool>(true)}) {
-    for (int bits = 0; bits < 8; ++bits) {
-      const bool screen_shows = (bits & 4) != 0;
-      assert(RecheckOnTimer((bits & 1) != 0, (bits & 2) != 0, desktop,
-                            screen_shows) ==
-             ((bits & 3) != 0 && screen_shows && desktop != false));
+    for (int bits = 0; bits < 4; ++bits) {
+      assert(RecheckOnTimer((bits & 1) != 0, desktop, (bits & 2) != 0) ==
+             (bits == 3 && desktop != false));
     }
   }
 }
@@ -133,9 +124,8 @@ int main() {
   TestAWindowNothingIsKnownAboutIsNoCover();
   TestAPageIsCoveredOnlyWhenEverythingIsKnown();
   TestShowHideAndReorderOfTopLevelWindowsAreRechecked();
-  TestOnlyAWindowWhoseLookCanChangeMayCoverLater();
-  TestACoverThatFadesAndComesBackWithoutAnEventIsNoticed();
-  TestOnlyAPageThatIsOrMayBeCoveredOnAScreenThatShowsIsRechecked();
+  TestACoverThatFadesOrMovesWithoutAnEventIsNoticed();
+  TestOnlyAShownPageOnAScreenThatShowsIsRechecked();
   std::cout << "occlusion_policy_test: all assertions passed\n";
   return 0;
 }

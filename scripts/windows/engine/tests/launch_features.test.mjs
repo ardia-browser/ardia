@@ -231,10 +231,12 @@ test("the window tracker hears show, hide and reorder, and measures real monitor
   assert.doesNotMatch(added, /VIRTUALSCREEN/);
 });
 
-test("a page that is covered or may become so is looked at again every second, and never while the screen is locked or off", () => {
+test("a page window that is shown is looked at again every second, covered or not, and never while the screen is locked or off", () => {
   const added = read("../patches/chromium-win-covered-windows.patch").split("\n").filter((line) => line.startsWith("+")).map((line) => line.slice(1)).join("\n");
-  assert.match(added, /RecheckOnTimer\(\s*occl_state == Window::OcclusionState::OCCLUDED,\s*root_window_pair\.second\.ardia_may_become_covered,\s*root_window_pair\.second\.on_current_workspace,\s*display_on_ && !screen_locked_\)/);
+  assert.match(added, /RecheckOnTimer\(\s*root_window_pair\.second\.occlusion_state !=\s*Window::OcclusionState::HIDDEN &&\s*::IsWindowVisible\(root_window_pair\.first\),\s*root_window_pair\.second\.on_current_workspace,\s*display_on_ && !screen_locked_\)/);
   assert.match(added, /if \(!ardia_recheck\) \{\s*ardia_recheck_timer_\.Stop\(\);\s*\} else if \(!ardia_recheck_timer_\.IsRunning\(\)\) \{\s*ardia_recheck_timer_\.Start\([\s\S]*kRecheckSeconds\), this,\s*&NativeWindowOcclusionTrackerWin::ArdiaRecheck\);/);
   assert.match(added, /::ArdiaRecheck\(\) \{\s*update_occlusion_task_runner_->PostTask\([\s\S]*ForceRecalculation/);
-  assert.equal(added.match(/ardia_recheck_timer_\.Stop\(\);/g).length, 3);
+  assert.equal(added.match(/ardia_recheck_timer_\.Stop\(\);/g).length, 4);
+  const patch = read("../patches/chromium-win-covered-windows.patch");
+  assert.match(patch, /^\+  ArdiaRecheck\(\);\n }\n \n void NativeWindowOcclusionTrackerWin::OnSuspend\(\) \{\n\+  ardia_recheck_timer_\.Stop\(\);$/m);
 });

@@ -22,28 +22,16 @@ inline bool CanCover(const Cover& window) {
   return window.own_process ? !window.has_owner : !window.may_be_translucent;
 }
 
-struct NoCover {
-  bool never_covers = false;
-  bool sets_opacity = false;
-  bool complex_shape = false;
-};
-
-inline bool MayBecomeCover(const NoCover& window) {
-  return !window.never_covers && (window.sets_opacity || window.complex_shape);
-}
-
 inline bool IsCovered(bool bounds_known, bool on_screen, bool part_shows) {
   return bounds_known && on_screen && !part_shows;
 }
 
 inline constexpr int kRecheckSeconds = 1;
 
-inline bool RecheckOnTimer(bool covered,
-                           bool may_become_covered,
+inline bool RecheckOnTimer(bool shown,
                            std::optional<bool> on_current_desktop,
                            bool screen_shows) {
-  return (covered || may_become_covered) &&
-         on_current_desktop != false && screen_shows;
+  return shown && on_current_desktop != false && screen_shows;
 }
 
 struct WindowEvent {

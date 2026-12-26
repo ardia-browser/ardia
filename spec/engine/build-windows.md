@@ -372,6 +372,7 @@ a Windows build needs.
 | `chromium-component-updater-security-only.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-linux-widevine-component.patch` | left out (`linux`) | OS-neutral | Linux only |
 | `chromium-no-clear-data-on-exit-flag.patch` | applies | OS-neutral | Shared; nothing more |
+| `chromium-ipv6-reachability.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-captive-portal.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-extension-omaha-attributes.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-extension-management-policy-hook.patch` | applies | OS-neutral | Calls `ardia::RegisterManagementPolicyProviders`, defined in the Mac-only `chrome/browser/ardia`: `chromium-win-ardia-layer-calls-mac-only.patch` leaves the call out on Windows until that layer builds there |

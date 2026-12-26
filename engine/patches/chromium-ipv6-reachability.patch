@@ -1,0 +1,83 @@
+SPDX-License-Identifier: BSD-3-Clause
+
+--- a/chrome/browser/ungoogled_flag_entries.h
++++ b/chrome/browser/ungoogled_flag_entries.h
+@@ -6,7 +6,7 @@
+ #define CHROME_BROWSER_UNGOOGLED_FLAG_ENTRIES_H_
+     {"set-ipv6-probe-false",
+      "SetIpv6ProbeFalse",
+-     "Forces the result of the browser's IPv6 probing (i.e. IPv6 connectivity test) to be unsuccessful. This causes IPv4 addresses to be prioritized over IPv6 addresses. Without this flag, the probing result is set to be successful, which causes IPv6 to be used over IPv4 when possible. ungoogled-chromium flag.",
++     "Treat IPv6 as unavailable instead of checking whether the network has a usable IPv6 source address.",
+      kOsAll, FEATURE_VALUE_TYPE(net::features::kSetIpv6ProbeFalse)},
+     {"extension-mime-request-handling",
+      "Handling of extension MIME type requests",
+--- a/net/dns/host_resolver_manager.cc
++++ b/net/dns/host_resolver_manager.cc
+@@ -152,6 +152,12 @@
+ // some platform's resolvers.
+ const size_t kMaxHostLength = 4096;
+
++const int kIPv6ProbePeriodMs = 1000;
++
++const uint8_t kIPv6ProbeAddress[] = {0x20, 0x01, 0x48, 0x60, 0x48, 0x60,
++                                     0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++                                     0x00, 0x00, 0x88, 0x88};
++
+ // True if |hostname| ends with either ".local" or ".local.".
+ bool ResemblesMulticastDNSName(std::string_view hostname) {
+   return hostname.ends_with(".local") || hostname.ends_with(".local.");
+@@ -172,5 +178,12 @@
+   }
+   return kDefault;
++}
++
++base::DictValue NetLogIPv6AvailableParams(bool ipv6_available, bool cached) {
++  base::DictValue dict;
++  dict.Set("ipv6_available", ipv6_available);
++  dict.Set("cached", cached);
++  return dict;
+ }
+
+ // Maximum of 64 concurrent resolver calls (excluding retries).
+@@ -1588,10 +1601,37 @@
+     return OK;
+   }
+
+-  probing_ipv6_ = false;
+-  last_ipv6_probe_result_ = !base::FeatureList::IsEnabled(features::kSetIpv6ProbeFalse);
+-  last_ipv6_probe_time_ = base::TimeTicks();
+-  return OK;
++  if (base::FeatureList::IsEnabled(features::kSetIpv6ProbeFalse)) {
++    SetLastIPv6ProbeResult(false);
++    return OK;
++  }
++
++  if (probing_ipv6_) {
++    ipv6_request_callbacks_.push_back(std::move(callback));
++    return ERR_IO_PENDING;
++  }
++  int rv = OK;
++  bool cached = true;
++  if (last_ipv6_probe_time_.is_null() ||
++      (tick_clock_->NowTicks() - last_ipv6_probe_time_).InMilliseconds() >
++          kIPv6ProbePeriodMs) {
++    probing_ipv6_ = true;
++    rv = StartGloballyReachableCheck(
++        IPAddress(kIPv6ProbeAddress),
++        target_network, net_log, client_socket_factory,
++        base::BindOnce(&HostResolverManager::FinishIPv6ReachabilityCheck,
++                       weak_ptr_factory_.GetWeakPtr(), std::move(callback)));
++    if (rv != ERR_IO_PENDING) {
++      SetLastIPv6ProbeResult(rv == OK);
++      rv = OK;
++    }
++    cached = false;
++  }
++  net_log.AddEvent(
++      NetLogEventType::HOST_RESOLVER_MANAGER_IPV6_REACHABILITY_CHECK, [&] {
++        return NetLogIPv6AvailableParams(last_ipv6_probe_result_, cached);
++      });
++  return rv;
+ }
+
+ void HostResolverManager::SetLastIPv6ProbeResult(bool last_ipv6_probe_result) {

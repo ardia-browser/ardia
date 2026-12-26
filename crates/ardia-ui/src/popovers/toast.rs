@@ -1074,11 +1074,8 @@ pub fn toasts(c: &Chrome, page: Rect, stack: &ToastStack) -> Option<gpui::Statef
         .copied()
         .chain(departures.iter().map(|departure| &departure.toast))
         .collect();
-    let placement::Placement {
-        top,
-        lean_left,
-        lean_right,
-    } = placement::stack(c.layout, page, &placed);
+    let at = placement::stack(c.layout, page, &placed);
+    let page = at.page;
     let motion = |late, arrived, leave_start, recovery, departing| CardMotion {
         late,
         arrived,
@@ -1095,9 +1092,9 @@ pub fn toasts(c: &Chrome, page: Rect, stack: &ToastStack) -> Option<gpui::Statef
             .absolute()
             .left(px(page.x))
             .w(px(page.w))
-            .pl(px(lean_left))
-            .pr(px(lean_right))
-            .top(px(top))
+            .pl(px(at.lean_left))
+            .pr(px(at.lean_right))
+            .top(px(at.top))
             .flex()
             .flex_col()
             .items_center()
@@ -1130,8 +1127,8 @@ pub fn toasts(c: &Chrome, page: Rect, stack: &ToastStack) -> Option<gpui::Statef
                 div()
                     .debug_selector(|| "toast-leaving".into())
                     .absolute()
-                    .left(px(lean_left))
-                    .right(px(lean_right))
+                    .left(px(at.lean_left))
+                    .right(px(at.lean_right))
                     .top(px(departure.top + pose.dy))
                     .flex()
                     .justify_center()

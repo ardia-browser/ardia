@@ -85,6 +85,15 @@ impl ChromeLayout {
         Some(Rect::new(left, 0., (right - left).max(0.), self.height))
     }
 
+    pub(crate) fn clear_of_peek(&self, page: Rect) -> Rect {
+        let Some(beside) = self.area_beside_peek() else {
+            return page;
+        };
+        let left = page.x.max(beside.x).min(page.right());
+        let right = page.right().min(beside.right()).max(left);
+        Rect::new(left, page.y, right - left, page.h)
+    }
+
     pub fn chrome_beside_card(&self) -> Rect {
         let card = self.unreserved_card;
         if self.strip.is_some() {

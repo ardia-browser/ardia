@@ -1068,6 +1068,41 @@ mod tests {
     }
 
     #[test]
+    fn a_group_pushed_off_the_menu_by_later_ones_is_asked_about_again() {
+        let mut w = World::new();
+        let window = w.window(&["https://a.example"]);
+        let grouped = |w: &mut World, tabs| {
+            let made = w.act(Action::CreateGroup {
+                tabs,
+                name: "Work".into(),
+            });
+            Action::CloseGroup {
+                group: made.group.expect("group"),
+            }
+        };
+        let tabs = w.tabs(&window);
+        let close = grouped(&mut w, tabs);
+        let asked = w.warning(&close).expect("groups ask");
+        assert!(way_back::named(&asked).is_some(), "{}", asked.message);
+        let before_the_clock_went_back = ardia_state::store::now_ms() + 60_000;
+        for _ in 0..crate::menu_bridge::RECENTLY_CLOSED_GROUPS_SHOWN {
+            let other = w.window(&["https://b.example", ""]);
+            let tabs = vec![w.tabs(&other)[0].clone()];
+            let later = grouped(&mut w, tabs);
+            w.state
+                .apply(later, before_the_clock_went_back, &w.ids)
+                .expect("action");
+        }
+        let menu = PlatformProfile::current().capabilities.closed_groups_menu();
+        let fresh = question_before(&w.state, &w.ids, &close, Some(&asked), false);
+        let message = fresh.map(|asked| asked.message);
+        assert_eq!(
+            message.as_deref(),
+            menu.then_some("This group's 1 tab closes with it.")
+        );
+    }
+
+    #[test]
     fn a_group_question_covers_only_the_way_back_it_named() {
         let mut w = World::new();
         let window = w.window(&["https://a.example", "https://b.example"]);

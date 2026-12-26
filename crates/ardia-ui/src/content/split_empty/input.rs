@@ -15,6 +15,9 @@ fn search_placeholder(host: &dyn crate::host::UiHost) -> &'static str {
 
 impl BrowserWindowView {
     pub(crate) fn sync_split_placeholder(&mut self, cx: &mut Context<Self>) {
+        if self.split_empty.panes.is_empty() {
+            return;
+        }
         let placeholder = search_placeholder(self.host.as_ref());
         for pane in self.split_empty.panes.values_mut() {
             if pane.placeholder != placeholder {

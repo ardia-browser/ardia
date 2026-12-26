@@ -470,10 +470,18 @@ pub(super) fn user_initiated(action: &WKNavigationAction) -> bool {
     }
 }
 
-fn load_dropped(web: &WKWebView) -> bool {
+fn page_delegate(web: &WKWebView) -> Option<Retained<PageDelegate>> {
     unsafe { web.navigationDelegate() }
         .and_then(|delegate| delegate.downcast::<PageDelegate>().ok())
-        .is_some_and(|delegate| delegate.ivars().stopped_load.get().dropped())
+}
+
+fn load_dropped(web: &WKWebView) -> bool {
+    page_delegate(web).is_some_and(|delegate| delegate.ivars().stopped_load.get().dropped())
+}
+
+fn list_lags(web: &WKWebView) -> bool {
+    page_delegate(web)
+        .is_some_and(|delegate| delegate.ivars().history_step.borrow().missed().is_some())
 }
 
 pub fn still_loading(web: &WKWebView) -> bool {
@@ -485,7 +493,7 @@ fn listed_address(web: &WKWebView) -> Option<Retained<NSURL>> {
 }
 
 fn committed_address(web: &WKWebView) -> Option<Retained<NSURL>> {
-    if !load_dropped(web) {
+    if !load_dropped(web) && !list_lags(web) {
         return listed_address(web);
     }
     if !responds(web, sel!(_committedURL)) {

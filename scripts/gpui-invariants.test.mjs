@@ -1949,7 +1949,8 @@ test("Back and Forward over a running load keep a WebKit tab's place in history 
   assert.match(functionBody(gate, "step"), /\bunshown\(\) \{\s*stop_load\([^]*\bgoBack\(\)/, "stop a load that hasn't shown before stepping");
   assert.match(delegate, /fn heading_for\([^{]*\{[^}]*\bhistory_step\b[^;]*\.heading_for\(/, "swipes and pages step without Ardia: WebKit names the entry");
   assert.match(functionBody(navigation, "decide_navigation"), /\bnote_history_step\(delegate, action\)/);
-  assert.match(functionBody(delegate, "committed"), /\bfinish_history_step\(/, "compare the page with the list once it shows");
+  assert.match(functionBody(delegate, "committed"), /\bcompare_with_history\([^]*\bself\.on_commit\([^]*\bfinish_history_step\(self\)/, "compare the page with the list before reporting its address, and repair the list after");
+  assert.match(functionBody(navigation, "committed_address"), /!load_dropped\(web\) && !list_lags\(web\)/, "a list that lags names the wrong page");
   assert.match(functionBody(delegate, "terminated"), /\bhistory_step\.take\(\)/);
   assert.match(functionBody(gate, "finish_history_step"), /\bif missed && !delegate\.ivars\(\)\.first_load\.waiting\(\) \{[^}]*queue_delegate_step\(/, "a repair never overtakes a newer request");
 });

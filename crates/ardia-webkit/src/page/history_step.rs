@@ -38,20 +38,15 @@ impl<N, I> HistoryStep<N, I> {
         self.asked = (!repairs).then_some((navigation, entry));
     }
 
-    pub fn committed(
-        &mut self,
-        ours: impl Fn(&N) -> bool,
-        left_behind: impl Fn(&I) -> bool,
-    ) -> bool {
+    pub fn committed(&mut self, ours: impl Fn(&N) -> bool, left_behind: impl Fn(&I) -> bool) {
         let committed = self.asked.take_if(|(navigation, _)| ours(navigation));
         self.missed = committed
             .map(|(_, entry)| entry)
             .filter(|entry| left_behind(entry));
-        self.missed.is_some()
     }
 
-    pub fn missed(&mut self) -> Option<I> {
-        self.missed.take()
+    pub fn missed(&self) -> Option<&I> {
+        self.missed.as_ref()
     }
 
     pub fn repairing(&mut self, navigation: Option<N>) {

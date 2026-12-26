@@ -43,7 +43,7 @@ impl StepTarget for OpeningPage {
         let target = match step {
             Step::Back | Step::LeaveError => unsafe { list.backItem() },
             Step::Forward => unsafe { list.forwardItem() },
-            Step::ReachMissedEntry => delegate.ivars().history_step.borrow_mut().missed(),
+            Step::ReachMissedEntry => delegate.ivars().history_step.borrow().missed().cloned(),
             Step::Reload { .. } | Step::ProceedThroughError => None,
         };
         if target.is_some() && delegate.ivars().stopped_load.get().unshown() {
@@ -114,19 +114,23 @@ pub(super) fn note_history_step(delegate: &PageDelegate, action: &WKNavigationAc
     }
 }
 
-pub(super) fn finish_history_step(
+pub(super) fn compare_with_history(
     delegate: &PageDelegate,
     web: &WKWebView,
     navigation: Option<&WKNavigation>,
 ) {
     let listed = unsafe { web.backForwardList().currentItem() };
-    let missed = delegate.ivars().history_step.borrow_mut().committed(
+    delegate.ivars().history_step.borrow_mut().committed(
         |asked| navigation.is_some_and(|committed| std::ptr::eq(&**asked, committed)),
         |item| {
             listed.as_ref().map(Retained::as_ptr) != Some(Retained::as_ptr(item))
                 && shown_address(web) == Some(unsafe { item.URL() })
         },
     );
+}
+
+pub(super) fn finish_history_step(delegate: &PageDelegate) {
+    let missed = delegate.ivars().history_step.borrow().missed().is_some();
     if missed && !delegate.ivars().first_load.waiting() {
         ardia_telemetry::counts::count("webkit_history_steps_repaired");
         queue_delegate_step(delegate, Step::ReachMissedEntry);

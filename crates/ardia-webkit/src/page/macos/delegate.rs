@@ -46,8 +46,9 @@ define_class!(
                 with_safety(self, |s| {
                     s.strict_url = s.pending_block_pages.committed_strict_url(navigation);
                 });
+                compare_with_history(self, web, navigation);
                 self.on_commit(web, self.finish_site_data_navigation(navigation));
-                finish_history_step(self, web, navigation);
+                finish_history_step(self);
             }
 
             #[unsafe(method(webView:didFinishNavigation:))]

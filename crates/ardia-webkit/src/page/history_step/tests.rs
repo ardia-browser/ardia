@@ -69,10 +69,8 @@ fn in_every_order_a_history_step_is_repaired_once_and_a_repair_never() {
                         break;
                     };
                     let entry = entries[navigation];
-                    let left = step.committed(|asked| *asked == navigation, |_| left_behind);
-                    let missed = step.missed();
-                    assert_eq!(left, missed.is_some(), "{log:?}");
-                    assert_eq!(step.missed(), None, "{log:?}");
+                    step.committed(|asked| *asked == navigation, |_| left_behind);
+                    let missed = step.missed().copied();
                     let straight = newest
                         && before == Some(Moment::Asks(entry))
                         && before_that == Some(Moment::HeadsFor(entry));

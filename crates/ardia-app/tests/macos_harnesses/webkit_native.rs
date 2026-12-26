@@ -1410,6 +1410,7 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
                     && history_entry(&web, 0).as_ref().map(Retained::as_ptr)
                         == target.as_ref().map(Retained::as_ptr)
             };
+            let before = event_count(&seen);
             let came = arrives(path, &|| step(&tab, &web));
             let kept = came && wait(5, || on_target() && settled_on(path));
             pump(Duration::from_millis(200));
@@ -1421,10 +1422,30 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
                 &format!("{name} over a load from another site keeps the page's place in history"),
                 placed && running && kept,
             );
+            let reported = seen.lock().is_ok_and(|events| {
+                let mut commits = events
+                    .iter()
+                    .skip(before)
+                    .filter_map(|(_, event)| match event {
+                        WebKitEvent::Committed { url, .. } => Some(url.ends_with(path)),
+                        _ => None,
+                    });
+                commits.next() == Some(true) && commits.all(|right| right)
+            });
+            run.check(
+                &format!(
+                    "{name} over a running load reports only the address of the page it shows"
+                ),
+                reported,
+            );
             if name == "Back" {
                 run.check(
                     "Back over a running load shows an uncached page without asking for it again",
                     kept && !requested(server, path),
+                );
+                run.check(
+                    "Forward after that goes to the page that was left",
+                    arrives(second, &|| page::go_forward(&tab)),
                 );
             }
             drop(server.pending.lock().expect("pending request").take());

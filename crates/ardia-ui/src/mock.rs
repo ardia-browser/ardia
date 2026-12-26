@@ -29,6 +29,7 @@ use crate::host_data::{
     SyncStatus,
 };
 use crate::pages::reader::ReaderStatus;
+use crate::window::icon_reads::{IconKey, note_icon_read};
 use crate::window::lost_screen::{Sighting, WindowSight};
 
 mod find;
@@ -2515,6 +2516,7 @@ impl UiHost for MockUiHost {
     }
 
     fn favicon_image(&self, _profile: &ProfileId, url: &str) -> Option<Arc<gpui::RenderImage>> {
+        note_icon_read(IconKey::of_url(url));
         self.recorded.lock().favicons.get(url).cloned()
     }
 
@@ -2552,6 +2554,7 @@ impl UiHost for MockUiHost {
     }
 
     fn page_favicon(&self, _profile: &ProfileId, url: &str) -> Option<Arc<gpui::RenderImage>> {
+        note_icon_read(IconKey::of_page(url));
         self.recorded.lock().page_favicons.get(url).cloned()
     }
 

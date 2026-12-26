@@ -107,6 +107,9 @@ fn forget_holes(parts: Vec<EntityId>) {
     if parts.is_empty() {
         return;
     }
+    for part in &parts {
+        crate::window::icon_reads::forget_part(*part);
+    }
     let _ = HOLED_PARTS.try_with(|holed| {
         let mut holed = holed.borrow_mut();
         for part in parts {
@@ -298,6 +301,7 @@ impl Part {
 impl Render for Part {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
+        crate::window::icon_reads::forget_part(cx.entity_id());
         let (Some(props), Some(build)) = (self.props.clone(), self.build.as_ref()) else {
             return div().into_any_element();
         };

@@ -6,6 +6,7 @@ use ardia_engine::Services;
 use ardia_engine::recent::Recent;
 use ardia_state::ProfileId;
 use ardia_theme::IconTheme;
+use ardia_ui::window::icon_reads::{IconKey, note_icon_read};
 use base64::Engine as _;
 use gpui::RenderImage;
 use parking_lot::Mutex;
@@ -289,6 +290,7 @@ impl AppCoordinator {
             return None;
         }
         let key = page_icon_key(profile, url);
+        note_icon_read(IconKey::of_page(&key));
         {
             let mut bridge = self.bridge.lock();
             if let Some(found) = bridge.page_icons.get(&key) {
@@ -401,11 +403,12 @@ impl AppCoordinator {
             .collect();
         let replaced = self.forget_other_page_icon(listed);
         let unanswered = self.forget_unanswered_page_icons(&listed.profile_id, &pages, None);
-        if replaced {
-            self.refresh_favicon_windows();
-        } else if unanswered {
-            self.touch(listed.window_id.clone());
-            self.wake();
+        if replaced || unanswered {
+            self.icons_changed(
+                pages
+                    .iter()
+                    .map(|page| IconKey::of_page(&page_icon_key(&listed.profile_id, page))),
+            );
         }
     }
 
@@ -422,6 +425,7 @@ impl AppCoordinator {
         if prepared.is_empty() {
             return;
         }
+        let mut answered = Vec::new();
         {
             let mut bridge = self.bridge.lock();
             if bridge.profile_generation(profile) != generation {
@@ -429,6 +433,7 @@ impl AppCoordinator {
             }
             for icon in prepared {
                 if matches!(bridge.page_icons.get(&icon.key), Some(None)) {
+                    answered.push(IconKey::of_page(&icon.key));
                     bridge.remember_page_icon(Arc::clone(&icon.key), icon.entry);
                     if let Some(Some(stored)) = bridge.page_icons.get_mut(&icon.key) {
                         stored.address = icon.address;
@@ -436,7 +441,7 @@ impl AppCoordinator {
                 }
             }
         }
-        self.refresh_favicon_windows();
+        self.icons_changed(answered);
     }
 
     fn look_up_page_icons(&self) {
@@ -680,13 +685,12 @@ mod tests {
             &profile,
             generation,
             vec![PreparedPageIcon {
-                key,
+                key: key.clone(),
                 address: None,
                 entry: Some(colorful),
             }],
         );
-        let little = ardia_state::WindowId::new(ardia_ui::little_search::WINDOW_ID);
-        assert!(coordinator.pump().repaint.contains(&little));
+        assert_eq!(coordinator.pump().icons, [IconKey::of_page(&key)]);
         assert_eq!(coordinator.bridge.lock().icons.revision(), remote);
         assert_ne!(coordinator.favicon_revision(), before);
     }

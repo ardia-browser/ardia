@@ -9,6 +9,7 @@ use ardia_theme::tokens::{self, space};
 use ardia_ui::look::system_dark;
 use ardia_ui::primitives::theme_bridge::hsla;
 use ardia_ui::primitives::tokens::typography::TextRole;
+use ardia_ui::window::icon_reads::redraw_readers;
 use ardia_ui::{OpenWindowTarget, UiHost, UtilityWindowKind};
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, ExternalWindowHandle, IntoElement,
@@ -261,6 +262,9 @@ impl Shell {
             return true;
         }
         let report = self.coordinator.pump();
+        if !redraw_readers(&report.icons, cx) {
+            self.coordinator.refresh_favicon_windows();
+        }
         let opened = self.apply_effects(cx);
         self.check_windows_ran_out(cx);
         let hidden =

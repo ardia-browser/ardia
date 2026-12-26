@@ -5,6 +5,7 @@ use gpui::RenderImage;
 
 use super::MockUiHost;
 use crate::primitives::favicon::SiteIcons;
+use crate::window::icon_reads::{IconKey, note_icon_read};
 
 impl MockUiHost {
     pub fn set_page_favicon_address(&self, page: &str, icon: &str) {
@@ -16,6 +17,7 @@ impl MockUiHost {
 
 impl SiteIcons for MockUiHost {
     fn page_favicon_at(&self, _: &ProfileId, page: &str, icon: &str) -> Option<Arc<RenderImage>> {
+        note_icon_read(IconKey::of_page(page));
         let recorded = self.recorded.lock();
         let address = recorded.page_favicon_addresses.get(page);
         let image = recorded.page_favicons.get(page)?;

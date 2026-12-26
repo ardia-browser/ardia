@@ -5,6 +5,7 @@ use ardia_state::tabs::Tab;
 use ardia_state::{ProfileId, TabId};
 use ardia_theme::IconTheme;
 use ardia_ui::primitives::favicon::{Favicon, PinnedFace, tab_favicon_of};
+use ardia_ui::window::icon_reads::{IconKey, note_icon_read};
 use futures::channel::oneshot;
 use gpui::RenderImage;
 
@@ -16,6 +17,7 @@ impl AppCoordinator {
         if !favicons::is_remote(url) {
             return None;
         }
+        note_icon_read(IconKey::of_url(url));
         {
             let bridge = self.bridge.lock();
             if let Some(entry) = bridge.icons.get(url) {
@@ -325,7 +327,12 @@ impl AppCoordinator {
         {
             self.refresh_icon(&profile, url);
         }
-        self.refresh_favicon_windows();
+        self.icons_changed([IconKey::of_url(url)]);
+    }
+
+    pub(crate) fn icons_changed(&self, icons: impl IntoIterator<Item = IconKey>) {
+        self.changed_icons.lock().extend(icons);
+        self.wake();
     }
 
     pub(crate) fn refresh_favicon_windows(&self) {
@@ -408,22 +415,17 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn downloaded_icons_repaint_both_browser_and_little_search_once_per_batch() {
+    fn downloaded_icons_are_reported_by_name_once_per_batch_and_repaint_no_window() {
         let (app, _) = coordinator_with_tab("https://mail.example/");
-        let little = ardia_state::WindowId::new(ardia_ui::little_search::WINDOW_ID);
-        let state = app.store.snapshot();
-        assert!(!state.window_order.contains(&little));
-        for name in ["a", "b"] {
-            app.icon_settled(
-                &format!("https://{name}.example/icon.png"),
-                Some(entry(colourful)),
-            );
+        app.pump();
+        let icons = ["a", "b"].map(|name| format!("https://{name}.example/icon.png"));
+        for icon in &icons {
+            app.icon_settled(icon, Some(entry(colourful)));
         }
-        let repaint = app.pump().repaint;
-        assert_eq!(repaint.len(), state.window_order.len() + 1);
-        assert!(repaint.contains(&little));
-        assert!(state.window_order.iter().all(|id| repaint.contains(id)));
-        assert!(app.pump().repaint.is_empty());
+        let report = app.pump();
+        assert_eq!(report.icons, icons.map(|icon| IconKey::of_url(&icon)));
+        assert!(report.repaint.is_empty());
+        assert!(app.pump().icons.is_empty());
     }
 
     #[test]

@@ -8,6 +8,7 @@ use ardia_ui::primitives::favicon::{
     Favicon, favicon_of, resolve_history_favicon, resolve_listed_favicon, resolve_page_favicon,
     tab_favicon_of,
 };
+use ardia_ui::window::icon_reads::IconKey;
 use base64::Engine as _;
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
@@ -226,13 +227,6 @@ fn a_guess_is_dropped_once_the_page_reports_its_own_icon() {
     };
     let opened = world.app.dispatch_action(Action::NewTab { window, tab });
     let tab = opened.unwrap().tab.unwrap();
-    let another = Action::OpenWindow {
-        kind: ardia_state::windows::WindowKind::Main,
-        profile: None,
-        url: None,
-        frame: None,
-    };
-    let another = world.app.store.dispatch(another).unwrap().window.unwrap();
     let engine_tab = world.wait_for("the page opens", || world.app.engine_tab(&tab));
     for app in APPS {
         world.engine.emit(EngineEvent::UrlChanged {
@@ -247,10 +241,11 @@ fn a_guess_is_dropped_once_the_page_reports_its_own_icon() {
             tab: engine_tab,
             url: Some(icon_of(app)),
         });
-        let repainted = world.app.pump().repaint.contains(&another);
+        let page = crate::page_icons::page_icon_key(&world.profile, &page_of(app));
+        let redrawn = world.app.pump().icons.contains(&IconKey::of_page(&page));
         assert!(
-            repainted || app == "document",
-            "the other window, for {app}"
+            redrawn || app == "document",
+            "every row showing the page's guess, for {app}"
         );
         world.wait_for("the tab shows the icon its page reported", || {
             shows(world.drawn_tab(&tab), app).then_some(())

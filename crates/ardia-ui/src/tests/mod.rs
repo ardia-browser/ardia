@@ -67,6 +67,7 @@ mod hover_card_aim;
 mod hover_card_fade;
 mod hover_card_reload;
 mod hover_flicker;
+mod icon_rows;
 mod import_steps;
 pub(crate) mod interactive_motion;
 mod keyboard_owner;

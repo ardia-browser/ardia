@@ -13,7 +13,7 @@ fn favicon_png(paint: impl Fn(f32, f32) -> [u8; 4]) -> Arc<gpui::RenderImage> {
     crate::primitives::favicon::favicon_from_rgba(pixels)
 }
 
-fn dark_glyph() -> Arc<gpui::RenderImage> {
+pub(super) fn dark_glyph() -> Arc<gpui::RenderImage> {
     favicon_png(|dx, dy| {
         let radius = (dx * dx + dy * dy).sqrt();
         if radius < 14.0 && (radius > 9.0 || dx.abs() < 3.0) {
@@ -78,7 +78,7 @@ fn sidebar_with(
     (browser, tab)
 }
 
-fn drawn(
+pub(super) fn drawn(
     browser: &Browser,
     cx: &mut TestAppContext,
     selector: &str,

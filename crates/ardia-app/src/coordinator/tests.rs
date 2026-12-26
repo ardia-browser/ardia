@@ -2637,6 +2637,9 @@ fn a_repeated_favicon_report_redraws_the_row_whose_missing_page_icon_it_cleared(
         (listed.profile_id.clone(), listed.window_id.clone())
     };
     let page = "https://late-icon.example/";
+    let shown = ardia_ui::window::icon_reads::IconKey::of_page(&crate::page_icons::page_icon_key(
+        &profile, page,
+    ));
     let icon = "https://late-icon.example/favicon.png";
     mock.emit(EngineEvent::UrlChanged {
         tab: engine_tab,
@@ -2667,9 +2670,14 @@ fn a_repeated_favicon_report_redraws_the_row_whose_missing_page_icon_it_cleared(
     app.favicon_for_tab(tab, Some(icon.into()));
 
     assert!(!missing_page_icon(&app, &profile, page));
+    let report = app.pump();
     assert!(
-        app.pump().refresh.contains(&window),
+        report.icons.contains(&shown),
         "the row redraws, so it asks for the page icon right away"
+    );
+    assert!(
+        !report.repaint.contains(&window),
+        "the other rows stay cached"
     );
 }
 

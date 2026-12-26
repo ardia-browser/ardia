@@ -348,7 +348,7 @@ pub fn user_filters_text(text: String) {
     });
 }
 
-fn use_user_filters(parsed: UserFilters) {
+pub fn use_user_filters(parsed: UserFilters) {
     let base = with(|b| {
         if parsed.digest == b.user.digest {
             return None;
@@ -819,6 +819,15 @@ fn compile(rulesets: Vec<String>, wanted: String) {
         let encoded = assemble(&rulesets, &directory, &user);
         on_main(move || compile_lists(rulesets, wanted, encoded, started, user));
     });
+}
+
+fn compile_again(rulesets: Vec<String>, wanted: String) {
+    if with(|b| b.desired_key == wanted) {
+        compile(rulesets, wanted);
+        return;
+    }
+    with(|b| b.loading_key = None);
+    reselect();
 }
 
 fn compile_finished(wanted: &str) {

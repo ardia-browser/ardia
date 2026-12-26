@@ -6671,8 +6671,8 @@ test("WebKit parses content rule lists in the helper process, never on the app's
     if (!/let Some\(helper\) = &self\.helper else \{\s*return compile_here\(/.test(compiling)) found.push("without a folder to share, the app compiles");
     if (!/Outcome::Unavailable\(json\) => compile_here\(/.test(compiling)) found.push("without a helper, the app compiles");
     if (/Outcome::(Stored|Refused\(\w+\)|Ended) => compile_here\(/.test(compiling)) found.push("a list the helper answered compiles again in the app");
-    if (!/Some\(Failure::Ended\)\) \{\s*compile\(rulesets\.to_vec\(\), wanted\);\s*return;/.test(compiling)) found.push("after a helper that died, another one tries, up to the guard's limit");
-    if (!/Err\(Failure::Ended\) => return give_up\(\),/.test(text(`${folder}/content_rules/mac/isolation.rs`))) found.push("a helper that died never counts against the person's own filters");
+    if (!/Some\(Failure::Ended\)\) \{\s*compile_again\(rulesets\.to_vec\(\), wanted\);\s*return;/.test(compiling)) found.push("after a helper that died, another one tries, up to the guard's limit");
+    if (!/Err\(Failure::Ended\) => return self\.step_again\(\),/.test(text(`${folder}/content_rules/mac/isolation.rs`))) found.push("a helper that died never counts against the person's own filters");
     const main = text("crates/ardia-app/src/main.rs");
     if (!/fn main\(\) \{\s*ardia_app::enter_pty_if_requested\(\);\s*ardia_app::enter_content_rules_if_requested\(\);\s*let code = ardia_app::run\(/.test(main)) found.push("the helper starts before Ardia does");
     return found;
@@ -6682,8 +6682,8 @@ test("WebKit parses content rule lists in the helper process, never on the app's
   const source = production(read(compiling));
   for (const [path, text] of [
     [compiling, source.replace("Outcome::Ended => answer(Err(Failure::Ended)),", "Outcome::Ended => compile_here(&store, &name, \"\", answer),")],
-    [compiling, source.replace("compile(rulesets.to_vec(), wanted);", "")],
-    [`${folder}/content_rules/mac/isolation.rs`, production(read(`${folder}/content_rules/mac/isolation.rs`)).replace("Err(Failure::Ended) => return give_up(),", "Err(Failure::Ended) => false,")],
+    [compiling, source.replace("compile_again(rulesets.to_vec(), wanted);", "")],
+    [`${folder}/content_rules/mac/isolation.rs`, production(read(`${folder}/content_rules/mac/isolation.rs`)).replace("Err(Failure::Ended) => return self.step_again(),", "Err(Failure::Ended) => false,")],
     [`${folder}/content_rules/mac.rs`, `${production(read(`${folder}/content_rules/mac.rs`))}\nfn again() { store.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(None, None, None); }\n`],
     ["crates/ardia-app/src/main.rs", production(read("crates/ardia-app/src/main.rs")).replace("    ardia_app::enter_content_rules_if_requested();\n", "")],
   ]) assert.notDeepEqual(problems({ [path]: text }), [], path);

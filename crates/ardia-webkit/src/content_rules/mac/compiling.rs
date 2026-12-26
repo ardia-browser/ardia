@@ -10,7 +10,7 @@ use super::helper::{Helper, Outcome};
 use super::submission::{self, Gather};
 use super::{
     Instant, MainThreadMarker, NSError, NSString, NSURL, Rc, RcBlock, RefCell, Retained, SendBox,
-    WKContentRuleList, WKContentRuleListStore, compile, compile_finished, finish_loading,
+    WKContentRuleList, WKContentRuleListStore, compile_again, compile_finished, finish_loading,
     identifiers, isolate_uncompiled, on_main, remove_stale, store, user_filters, with,
 };
 
@@ -116,10 +116,6 @@ impl Compiler {
         }
     }
 
-    pub(super) fn store(&self) -> &WKContentRuleListStore {
-        &self.store
-    }
-
     pub(super) fn compile(
         &self,
         name: String,
@@ -182,9 +178,7 @@ pub(super) fn compile_lists(
                     Ok(list) => {
                         g.found.insert(index, list);
                     }
-                    Err(failure) => {
-                        g.failure.get_or_insert(failure);
-                    }
+                    Err(failure) => g.failed(failure),
                 }
                 g.left -= 1;
                 g.left == 0
@@ -193,7 +187,7 @@ pub(super) fn compile_lists(
                 return;
             }
             if matches!(gather.borrow().failure, Some(Failure::Ended)) {
-                compile(rulesets.to_vec(), wanted);
+                compile_again(rulesets.to_vec(), wanted);
                 return;
             }
             compile_finished(&wanted);

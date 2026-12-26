@@ -17,6 +17,12 @@ impl Gather {
             failure: None,
         }))
     }
+
+    pub(super) fn failed(&mut self, failure: Failure) {
+        if self.failure.is_none() || failure == Failure::Ended {
+            self.failure = Some(failure);
+        }
+    }
 }
 
 pub(super) type Submission = Box<dyn FnOnce()>;
@@ -70,6 +76,22 @@ mod tests {
 
     fn run_queued() -> bool {
         NEXT.with(|slot| slot.take()).map(|job| job()).is_some()
+    }
+
+    #[test]
+    fn a_helper_that_ended_outranks_a_refusal_in_any_order() {
+        let refused = |text: &str| Failure::Refused(text.to_owned());
+        for (failures, kept) in [
+            (vec![refused("a"), Failure::Ended], Failure::Ended),
+            (vec![Failure::Ended, refused("a")], Failure::Ended),
+            (vec![refused("a"), refused("b")], refused("a")),
+        ] {
+            let gather = Gather::new(failures.len());
+            for failure in failures {
+                gather.borrow_mut().failed(failure);
+            }
+            assert_eq!(gather.borrow().failure, Some(kept));
+        }
     }
 
     #[test]

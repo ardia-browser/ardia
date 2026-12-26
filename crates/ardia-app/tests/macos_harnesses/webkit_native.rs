@@ -2,7 +2,7 @@ pub(crate) fn run() {
     std::process::exit(macos::run());
 }
 
-pub(crate) use macos::let_the_first_rules_helper_die;
+pub(crate) use macos::let_a_rules_helper_die;
 
 mod macos {
     use std::collections::HashSet;
@@ -243,24 +243,90 @@ mod macos {
         encoder.finish().unwrap_or_default()
     }
 
-    const FIRST_HELPER_DIED: &str = "first-helper-died";
+    const HELPERS_UNTIL_ONE_DIES: &str = "helpers-until-one-dies";
 
-    pub(crate) fn let_the_first_rules_helper_die() {
+    pub(crate) fn let_a_rules_helper_die() {
         let mut args = std::env::args_os();
         if args.next().as_deref() != Some("ardia-content-rules".as_ref()) {
             return;
         }
-        let first = args.next().is_some_and(|store| {
-            Path::new(&store)
-                .parent()
-                .is_some_and(|base| std::fs::File::create_new(base.join(FIRST_HELPER_DIED)).is_ok())
-        });
-        if first {
-            let mut out = std::io::stdout();
-            let _ = out.write_all(b"R\x01").and_then(|()| out.flush());
-            let _ = std::io::stdin().read(&mut [0]);
-            std::process::exit(1);
+        let Some(file) = args
+            .next()
+            .and_then(|store| Some(Path::new(&store).parent()?.join(HELPERS_UNTIL_ONE_DIES)))
+        else {
+            return;
+        };
+        let left = std::fs::read_to_string(&file)
+            .ok()
+            .and_then(|text| text.parse::<u32>().ok());
+        match left {
+            None => {}
+            Some(0) => {
+                let _ = std::fs::remove_file(&file);
+                let mut out = std::io::stdout();
+                let _ = out.write_all(b"R\x01").and_then(|()| out.flush());
+                let _ = std::io::stdin().read(&mut [0]);
+                std::process::exit(1);
+            }
+            Some(more) => {
+                let _ = std::fs::write(&file, (more - 1).to_string());
+            }
         }
+    }
+
+    fn a_helper_dies_after(others: u32) -> PathBuf {
+        let base = std::env::temp_dir()
+            .join(format!("ardia-webkit-native-{}", std::process::id()))
+            .join(content_rules::FOLDER);
+        let _ = std::fs::create_dir_all(&base);
+        let file = base.join(HELPERS_UNTIL_ONE_DIES);
+        let _ = std::fs::write(&file, others.to_string());
+        file
+    }
+
+    fn a_dead_helper_costs_no_filter(run: &mut Run, _base: &str) {
+        let block = |pattern: &str| {
+            serde_json::json!({
+                "priority": 10,
+                "json": format!(
+                    r#"{{"action":{{"type":"block"}},"trigger":{{"url-filter":"{pattern}"}}}}"#
+                ),
+            })
+        };
+        let filters = serde_json::json!({
+            "digest": "nativetest",
+            "network": [block("good-one"), block("(refused"), block("good-two")],
+        });
+        let waiting_to_die = a_helper_dies_after(1);
+        if let Ok(filters) = serde_json::from_value(filters) {
+            content_rules::use_user_filters(filters);
+        }
+        let told = wait(20, || {
+            let rules = content_rules::state();
+            rules["loading"].is_null()
+                && rules["error"]
+                    .as_str()
+                    .is_some_and(|error| error.starts_with("1 of your filters didn't compile"))
+        });
+        let rejected = || {
+            waiting_to_die
+                .parent()
+                .and_then(|base| {
+                    std::fs::read_to_string(base.join("user-filters-rejected.json")).ok()
+                })
+                .unwrap_or_default()
+        };
+        let only_the_bad_one =
+            wait(5, || rejected().contains("(refused")) && !rejected().contains("good-");
+        run.check(
+            "a helper that dies in the search for a refused filter costs no other filter",
+            told && !waiting_to_die.exists() && only_the_bad_one,
+        );
+        content_rules::user_filters_text(String::new());
+        let _ = wait(10, || {
+            let rules = content_rules::state();
+            rules["loading"].is_null() && rules["error"].is_null()
+        });
     }
 
     fn rules(dir: &Path) -> PathBuf {
@@ -2404,6 +2470,7 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
 
     const LAST_GROUPS: &[Group] = groups![
         the_spelling_panel_is_built_only_when_opened(base),
+        a_dead_helper_costs_no_filter(base),
         theme_removals_resample_the_page(base),
         an_early_stop_ends_only_the_load_it_was_pressed_for(base, server),
         a_peek_page_waits_for_its_first_paint_on_ardias_backdrop(base, server),
@@ -2451,6 +2518,7 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
         let _ = std::fs::remove_dir_all(&scratch);
         let _ = std::fs::create_dir_all(&scratch);
         let resources = rules(&scratch);
+        let first_helper_waits = a_helper_dies_after(0);
         content_rules::start(Some(&scratch), Some(resources));
         page::set_history_dir(Some(scratch.join("Chromium")));
         let reported: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
@@ -2568,7 +2636,7 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
         run.check(
             "after a helper that died, another one compiles, and nothing stays marked unfinished",
             compiled
-                && rules_folder.join(FIRST_HELPER_DIED).exists()
+                && !first_helper_waits.exists()
                 && wait(5, || {
                     !rules_folder
                         .join(content_rules::compile_guard::MARKER_FILE)

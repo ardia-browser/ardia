@@ -182,6 +182,31 @@ for (const navigationApi of [true, false]) {
     assert.equal(m.play(), false);
   });
 
+  test(`the next video in the same player isn't the one somebody chose (${kind})`, () => {
+    const p = page(navigationApi);
+    const m = p.video("a");
+    p.press();
+    p.push(at(1));
+    assert.equal(m.play(), true);
+    p.wait(1000);
+    m.load("b");
+    assert.equal(m.play(), true);
+    p.push(at(2));
+    assert.equal(m.paused, true);
+  });
+
+  test(`a player that gets its source after Play keeps what somebody chose (${kind})`, () => {
+    const p = page(navigationApi);
+    const m = p.video("");
+    p.press();
+    assert.equal(m.play(), true);
+    m.load("a");
+    assert.equal(m.play(), true);
+    p.push(at(1));
+    p.push(at(2));
+    assert.equal(m.paused, false);
+  });
+
   test(`a video the page pauses and resumes counts from its first start (${kind})`, () => {
     const p = page(navigationApi);
     const m = p.video("a");
@@ -245,7 +270,7 @@ test("every five clicks, moves, plays, pauses and waits that begin with a click 
   const check = (chosen, navigationApi) => {
     const p = page(navigationApi);
     const m = p.video("0");
-    let address = 0, source = 0, time = 0, pressedAt = -Infinity, link = false, movedOnce = false, asked = false, allowed = null, playing = false;
+    let address = 0, source = 0, time = 0, pressedAt = -Infinity, link = false, movedOnce = false, picked = null, asked = false, allowed = null, playing = false;
     const moved = () => {
       if (pressedAt > time - 5000 && !link && !movedOnce) return (movedOnce = true);
       asked = false;
@@ -254,7 +279,7 @@ test("every five clicks, moves, plays, pauses and waits that begin with a click 
     for (const step of chosen) {
       if (step === "press" || step === "link") {
         p.press(step === "link" ? at(address + 1) : null);
-        [asked, pressedAt, link, movedOnce] = [true, time, step === "link", false];
+        [asked, pressedAt, link, movedOnce, picked] = [true, time, step === "link", false, null];
       } else if (step === "push") {
         p.push(at(++address));
         moved();
@@ -272,7 +297,11 @@ test("every five clicks, moves, plays, pauses and waits that begin with a click 
       } else if (!playing) {
         m.play();
         playing = asked || !!allowed;
-        if (playing) allowed ??= { at: time, chosen: asked && !link && time - pressedAt < 5000 };
+        if (playing && !allowed) {
+          const chosen = asked && !link && time - pressedAt < 5000 && (picked ?? source) === source;
+          if (chosen) picked = source;
+          allowed = { at: time, chosen };
+        }
       } else m.play();
       assert.equal(!m.paused, playing, `${chosen} at ${step} (${navigationApi})`);
     }

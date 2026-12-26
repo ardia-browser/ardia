@@ -219,10 +219,10 @@
         look();
         return asked;
       },
-      start: (m) => {
+      start: (m, source) => {
         const at = Date.now();
-        const mine = asked && !opensLink && at - pressedAt < PLAY_REQUEST_LIFESPAN_MS && (!chosen || chosen === m);
-        if (mine) chosen = m;
+        const mine = asked && !opensLink && at - pressedAt < PLAY_REQUEST_LIFESPAN_MS && (!chosen || (chosen.m === m && (!chosen.source || chosen.source === source)));
+        if (mine) chosen = { m, source };
         const start = { at, chosen: mine, revoked: false };
         fresh = fresh.filter((old) => at - old.at < PLAY_REQUEST_LIFESPAN_MS);
         fresh.push(start);
@@ -244,7 +244,7 @@
     const before = allowedToPlay.get(m);
     const resumed = !!source && before?.source === source && !before.start.revoked;
     if (!playRequest.asked() && !resumed) return m.pause();
-    const start = resumed ? before.start : playRequest.start(m);
+    const start = resumed ? before.start : playRequest.start(m, source);
     starts.set(m, start);
     allowedToPlay.set(m, { source, start });
   };

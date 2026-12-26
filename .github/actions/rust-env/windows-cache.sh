@@ -17,9 +17,10 @@ find_copy() {
   copies="repos/$GITHUB_REPOSITORY/actions/artifacts"
   listed=$(timeout 20 gh api "$copies?name=$ARTIFACT&per_page=30" --jq '[.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == "main" and .workflow_run.head_repository_id == .workflow_run.repository_id)] | sort_by(.created_at) | reverse | .[:5][] | "\(.id) \(.size_in_bytes) \(.workflow_run.id) \(.created_at | fromdate) \(.workflow_run.head_sha)"' | tr -d '\r')
   copy=""
+  unread=""
   while read -r id bytes run made sha; do
     [[ -n $run ]] || continue
-    supplier=$(timeout 20 gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '"\(.path | split("@")[0]) \(.event)"' | tr -d '\r') || supplier="unknown"
+    supplier=$(timeout 20 gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '"\(.path | split("@")[0]) \(.event)"' | tr -d '\r') || { supplier="unknown"; unread=$id; }
     case "$supplier" in
       "$WORKFLOW_PATH push"|"$WORKFLOW_PATH workflow_dispatch")
         copy=$id
@@ -39,6 +40,10 @@ if [[ $1 == copy-is-fresh ]]; then
     exit 1
   fi
   find_copy
+  if [[ -n $unread ]]; then
+    echo "Cargo cache copy: uploading, because the run that made artifact $unread couldn't be read"
+    exit 1
+  fi
   if [[ -z $copy ]]; then
     echo "Cargo cache copy: uploading, because main's ${WORKFLOW_PATH##*/} has no $ARTIFACT"
     exit 1

@@ -266,10 +266,13 @@ execution environment.
   Join the parts into a file before unpacking: piping them through Git Bash's `cat` into Windows `tar` took 135 seconds, a file 17.
 - `GPUI Windows (x64)` does the same for its test cache, which Blacksmith dropped 22 minutes after a save (#17583). `main` uploads
   `gpui-windows-cargo-cache-x64-<toolchain>.tar.zst`, kept 2 days, after the `gpui-windows-cache-saved` marker. At 3.7 to 3.9 GB it adds
-  about 33 seconds to a `main` run that saves. A 3.5 GB copy restored in 49 to 60 seconds on a fresh runner, and a cold build took 268. 40 parts were no faster than 16.
+  about 30 seconds to a `main` run that uploads it. A 3.5 GB copy restored in 49 to 60 seconds on a fresh runner, and a cold build took 268. 40 parts were no faster than 16.
   `fallback_workflow` names the one workflow whose `main` runs may supply a copy, so `gpui.yml` and `windows.yml` never restore
   each other's. The cache carries its lockfile hash in `target/gpui-lock-hash`: a copy has no cache key to show it, and a focused build
   must turn on `UNIFY_CRATES` when it matches, or Cargo rebuilds dependencies with other features.
+- A push to `main` that saves one of these three caches uploads its copy only when it has to (`windows-cache.sh copy-is-fresh`, #17643).
+  It keeps the newest copy when the same workflow made it on `main` under 6 hours ago from the same `Cargo.lock`. A manual run, a run that
+  matched no cache, and any lookup that fails or takes too long still upload, so a copy can be about 6 hours behind `main`, plus the time to the next save.
 - On a warm macOS or Windows test build, select `ardia-test-features` alongside the requested packages.
   Focused Windows pushes also need it on a lockfile miss so the next full PR can reuse the saved dependency
   features. Keep fresh tests for packages used only for feature unification when pruning a scoped cache.

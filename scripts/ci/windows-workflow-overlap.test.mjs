@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { requirePackage } from "../lib/packages.cjs";
+import "../lib/scratch-git.mjs";
 
 const YAML = requirePackage("yaml");
 
@@ -371,7 +372,7 @@ test("main uploads another Cargo cache copy unless its own workflow's newest one
   writeFileSync(join(ws, script), readFileSync(join(REPO, script)));
   writeFileSync(join(ws, "Cargo.lock"), "version = 4\n");
   const git = (...args) => {
-    const run = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", ...args], { cwd: ws, encoding: "utf8" });
+    const run = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: ws, encoding: "utf8" });
     assert.equal(run.status, 0, run.stderr);
     return run.stdout.trim();
   };
@@ -438,6 +439,7 @@ esac`);
       "a commit without a Cargo.lock": [[copy(5, 1)], { locks: { sha5: {} } }],
       "a failed list": [[copy(5, 1)], { env: { FAILS: "repos/o/r/actions/artifacts" } }],
       "a failed run lookup": [[copy(5, 1)], { env: { FAILS: "repos/o/r/actions/runs" } }],
+      "a failed run lookup over an older match": [[copy(4, 2), copy(5, 1)], { env: { FAILS: "repos/o/r/actions/runs/500" } }],
       "a failed Cargo.lock lookup": [[copy(5, 1)], { env: { FAILS: "repos/o/r/contents" } }],
       "a list that isn't JSON": [[copy(5, 1)], { list: "<html>gateway timeout</html>" }],
       "a slow list": [[copy(5, 1)], { env: { EXPIRES: "20" } }],

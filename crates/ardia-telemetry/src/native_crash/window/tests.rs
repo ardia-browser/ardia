@@ -188,24 +188,36 @@ fn every_order_of_steps_sends_each_crash_of_this_period_once_and_no_other() {
 
 #[test]
 fn a_report_already_read_stays_read_when_the_clock_goes_back_before_a_new_period() {
-    let doc = json!({"sharing": true, "installId": "a", "epoch": "e",
-        "crashCursor": 2_000, "crashesSince": 900});
-    let saved = Saved::from_doc(doc.as_object().cloned().unwrap_or_default());
     let report = |crashed: f64, written: f64| Report {
         time: crashed,
         file_time: written,
         ..Report::default()
     };
     let switch = |on: bool| Map::from_iter([("sharing".to_owned(), json!(on))]);
-    let reset = vec![new_identity(&saved, "b", "session")];
-    for patches in [reset, vec![switch(false), switch(true)]] {
-        let mut saved = saved.clone();
+    for (began, reset, begins) in [
+        (900, true, 1_000),
+        (900, false, 1_000),
+        (1_800, true, 1_800),
+        (1_800, false, 1_800),
+    ] {
+        let doc = json!({"sharing": true, "installId": "a", "epoch": "e",
+            "crashCursor": 2_000, "crashesSince": began});
+        let mut saved = Saved::from_doc(doc.as_object().cloned().unwrap_or_default());
+        let patches = if reset {
+            vec![new_identity(&saved, "b", "session")]
+        } else {
+            vec![switch(false), switch(true)]
+        };
         for patch in patches {
             saved.apply_at(patch, 1_000);
         }
         let window = Window::read(|field| saved.number(field)).expect("a start");
-        assert_eq!((window.written_after, window.crashed_after), (2_000, 1_000));
+        assert_eq!(
+            (window.written_after, window.crashed_after),
+            (2_000, begins)
+        );
         assert!(!window.takes(&report(1_500.0, 2_000.0)));
+        assert_eq!(window.takes(&report(1_700.0, 2_100.0)), began == 900);
         assert!(window.takes(&report(2_100.0, 2_200.0)));
     }
 }

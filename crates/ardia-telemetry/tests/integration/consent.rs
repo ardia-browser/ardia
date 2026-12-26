@@ -1542,3 +1542,57 @@ fn only_crashes_from_after_an_id_reset_or_sharing_was_turned_on_are_sent() {
         stop();
     }
 }
+
+#[test]
+fn a_reset_during_a_scan_leaves_the_crashes_it_refused_for_the_next_one() {
+    use ardia_telemetry::native_crash::{Owner, note_run, report_new, report_new_dumps};
+
+    let _serial = SERIAL.lock();
+    let owner = Owner {
+        executable: "/Applications/Ardia.app/Contents/MacOS/Ardia".into(),
+        bundle: "/Applications/Ardia.app".into(),
+        ..Owner::default()
+    };
+    for mac in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let pending = dir.path().join("pending");
+        std::fs::create_dir_all(&pending).unwrap();
+        note_run(dir.path(), 700, 1_797_900_468_876, &Default::default());
+        for n in 1..=2 {
+            let at = std::time::SystemTime::now() + n * MINUTE;
+            if mac {
+                let body = json!({
+                    "procPath": owner.executable, "exception": {"signal": "SIGSEGV"},
+                    "pid": 700, "procLaunch": "2026-12-22 00:47:48.8769 +0000",
+                });
+                let report = dir.path().join(format!("Ardia-{n}.ips"));
+                write_at(&report, format!("{{}}\n{body}"), at);
+            } else {
+                let dump = small_dump(LINUX, seconds(at));
+                write_at(&pending.join(format!("{n}.dmp")), dump, at);
+            }
+        }
+        sharing_doc(dir.path(), true);
+        start(dir.path(), Capture::new(200));
+        let client = ardia_telemetry::client().unwrap();
+        let resets = std::cell::Cell::new(1);
+        let report = || {
+            let consent = ardia_telemetry::consent_now();
+            let context = |_: &_| {
+                if resets.replace(0) == 1 {
+                    client.replace_install_id();
+                }
+                Map::new()
+            };
+            if mac {
+                report_new(&client, &owner, dir.path(), consent.as_ref(), &context)
+            } else {
+                report_new_dumps(&client, dir.path(), consent.as_ref(), &context)
+            }
+        };
+        assert_eq!(report(), 0, "mac report: {mac}, the period ended");
+        assert_eq!(report(), 2, "mac report: {mac}, both are still there");
+        assert_eq!(report(), 0, "mac report: {mac}, sent once");
+        stop();
+    }
+}

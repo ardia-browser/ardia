@@ -205,12 +205,12 @@ impl Saved {
         for (key, value) in patch {
             self.doc.insert(key, value);
         }
-        self.keep_at_least(CRASHES_SINCE, began);
         let replaced = was_id.is_some() && self.install_id() != was_id;
         let changed = self.sharing() != was_sharing || self.install_id() != was_id;
         if replaced || changed && self.sharing() {
             self.doc.extend(crashes_count_from(now));
         }
+        self.keep_at_least(CRASHES_SINCE, began);
         self.keep_at_least(CRASH_CURSOR, read_until);
         let rotated = changed || self.epoch().is_none();
         if rotated {

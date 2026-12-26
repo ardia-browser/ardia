@@ -83,6 +83,9 @@ pub(super) fn send(
     let now = now_ms();
     let mut sent = Sent::default();
     for Outgoing { report, uuid } in reports {
+        if consent.is_some() && !still_valid(consent) {
+            break;
+        }
         let (mut props, raw) = properties(report, now);
         props.extend(context(report));
         let accepted = client.capture(
@@ -99,7 +102,7 @@ pub(super) fn send(
         );
         if accepted {
             sent.accepted += 1;
-        } else if still_valid(consent) {
+        } else if consent.is_some() {
             break;
         }
         sent.settled += 1;

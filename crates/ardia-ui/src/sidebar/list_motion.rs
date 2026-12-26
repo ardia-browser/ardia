@@ -35,6 +35,7 @@ struct RowPlace {
     height: f32,
     slide_from: Point<f32>,
     since: Option<Instant>,
+    painted_shift: f32,
     pass: u64,
 }
 
@@ -365,39 +366,32 @@ fn fresh(window: &str, place: &RowPlace) -> bool {
     place.pass != 0 && place.pass == pass(window)
 }
 
+fn place_of(window: &str, tab: &TabId) -> Option<RowPlace> {
+    PLACES.with_borrow(|places| places.get(&(window.to_owned(), tab.clone())).copied())
+}
+
+fn recent_place(window: &str, tab: &TabId) -> Option<RowPlace> {
+    place_of(window, tab).filter(|place| place.pass != 0 && place.pass + 1 >= pass(window))
+}
+
 pub fn row_top(window: &str, tab: &TabId) -> Option<f32> {
-    PLACES.with(|places| {
-        let places = places.borrow();
-        let place = places.get(&(window.to_owned(), tab.clone()))?;
-        if !fresh(window, place) {
-            return None;
-        }
-        Some(place.top)
-    })
+    let place = place_of(window, tab)?;
+    fresh(window, &place).then_some(place.top)
+}
+
+pub fn row_drawn_top(window: &str, tab: &TabId) -> Option<f32> {
+    let place = place_of(window, tab)?;
+    fresh(window, &place).then_some(place.top + place.painted_shift)
 }
 
 pub fn row_rect(window: &str, tab: &TabId) -> Option<(f32, f32, f32)> {
-    let now_pass = pass(window);
-    PLACES.with(|places| {
-        let places = places.borrow();
-        let place = places.get(&(window.to_owned(), tab.clone()))?;
-        if place.pass == 0 || place.pass + 1 < now_pass {
-            return None;
-        }
-        Some((place.drawn_top(), place.drawn_left(), place.width))
-    })
+    let place = recent_place(window, tab)?;
+    Some((place.drawn_top(), place.drawn_left(), place.width))
 }
 
 pub fn row_rest(window: &str, tab: &TabId) -> Option<(f32, f32, f32)> {
-    let now_pass = pass(window);
-    PLACES.with(|places| {
-        let places = places.borrow();
-        let place = places.get(&(window.to_owned(), tab.clone()))?;
-        if place.pass == 0 || place.pass + 1 < now_pass {
-            return None;
-        }
-        Some((place.top, place.left, place.width))
-    })
+    let place = recent_place(window, tab)?;
+    Some((place.top, place.left, place.width))
 }
 
 pub fn row_origin_since(window: &str, tab: &TabId, pass: u64) -> Option<Point<f32>> {
@@ -577,7 +571,9 @@ fn observe(
                 place.since = Some(motion_clock::now());
             }
         }
-        shift_of(place)
+        let shift = shift_of(place);
+        place.painted_shift = shift.map_or(0.0, |shift| shift.y);
+        shift
     })
 }
 

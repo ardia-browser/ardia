@@ -107,7 +107,7 @@ const SURFACES: [Surface; 6] = [
     },
 ];
 
-fn pin_the_fonts() {
+pub(super) fn pin_the_fonts() {
     let mut problems = Vec::new();
     let look = ardia_theme::theme_look::parse_look(
         "goldens.json",

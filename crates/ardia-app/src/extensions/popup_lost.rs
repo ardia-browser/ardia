@@ -14,10 +14,13 @@ impl AppCoordinator {
     }
 
     pub(crate) fn forget_lost_popups(&self, engine: &dyn BrowserEngine) {
-        let mut lost: Vec<_> = self.bridge.lock().popup_tabs.keys().copied().collect();
-        lost.retain(|popup| matches!(engine.tab_info(*popup), Err(problem) if problem.is_gone()));
-        if !lost.is_empty() {
-            self.post(move |app| lost.into_iter().for_each(|popup| app.popup_tab_gone(popup)));
+        let mut lost = self.bridge.lock().popup_tabs.clone();
+        lost.retain(
+            |popup, _| matches!(engine.tab_info(*popup), Err(problem) if problem.is_gone()),
+        );
+        for (popup, window) in lost {
+            self.take_down_popup(&window, popup);
+            self.post(move |app| app.popup_tab_gone(popup));
         }
     }
 }
@@ -101,6 +104,35 @@ mod tests {
         let bridge = app.bridge.lock();
         assert!(bridge.popups.is_empty() && bridge.popup_tabs.is_empty());
         assert_eq!(bridge.strip_tabs, strips);
+    }
+
+    #[test]
+    fn a_shortcut_right_behind_lost_events_opens_the_popup_again() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let world = World::on(EngineBackend::Windows, 0);
+        let app = &world.app;
+        let url = Some("chrome-extension://alpha/popup.html");
+        world.engine.set_extension_popup("alpha", url);
+        let window = app.store().snapshot().window_order[0].clone();
+        app.open_extension_popup(&window, &world.front, "alpha", None, None);
+        world.pump();
+        let lost = app.bridge.lock().popups[&window].engine_tab;
+        world.engine.remove_tab_losing_its_events(lost);
+        world.engine.emit(EngineEvent::EventsDropped {
+            count: 8,
+            resync: true,
+        });
+        let shortcut = json!({ "extensionId": "alpha" });
+        world.engine.emit(EngineEvent::ExtensionActionShortcut {
+            tab: app.engine_tab(&world.front),
+            shortcut,
+        });
+        world.pump();
+        let bridge = app.bridge.lock();
+        let popup = bridge.popups[&window].engine_tab;
+        assert_ne!(popup, lost);
+        assert!(world.engine.live_tabs().contains(&popup));
+        assert!(bridge.popup_tabs.keys().eq([&popup]));
     }
 
     #[test]

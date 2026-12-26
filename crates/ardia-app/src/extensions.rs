@@ -1915,17 +1915,20 @@ impl AppCoordinator {
             bridge.strip_tabs.remove(&tab);
             bridge.popup_tabs.remove(&tab)
         };
-        let Some(window) = window else {
-            return;
-        };
+        if let Some(window) = window {
+            self.take_down_popup(&window, tab);
+        }
+    }
+
+    fn take_down_popup(&self, window: &WindowId, tab: EngineTabId) {
         let removed = {
             let mut bridge = self.bridge.lock();
-            let popup = match bridge.popups.get(&window) {
-                Some(entry) if entry.engine_tab == tab => bridge.popups.remove(&window).is_some(),
+            let popup = match bridge.popups.get(window) {
+                Some(entry) if entry.engine_tab == tab => bridge.popups.remove(window).is_some(),
                 _ => false,
             };
-            bridge.mirror_escape_facts(&window);
-            let panel = match bridge.side_panels.get_mut(&window) {
+            bridge.mirror_escape_facts(window);
+            let panel = match bridge.side_panels.get_mut(window) {
                 Some(entry) if entry.cards.iter().any(|card| card.engine_tab == tab) => {
                     entry.cards.retain(|card| card.engine_tab != tab);
                     if entry.engine_tab == Some(tab) {
@@ -1933,7 +1936,7 @@ impl AppCoordinator {
                         entry.hidden = true;
                     }
                     if entry.cards.is_empty() {
-                        bridge.side_panels.remove(&window);
+                        bridge.side_panels.remove(window);
                     }
                     true
                 }

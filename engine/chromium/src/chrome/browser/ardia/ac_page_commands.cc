@@ -5,13 +5,16 @@
 
 #include "ardia/core/ac_host_visibility.h"
 #include "base/functional/bind.h"
+#include "base/json/json_writer.h"
 #include "base/location.h"
 #include "base/memory/weak_ptr.h"
 #include "base/task/sequenced_task_runner.h"
+#include "base/values.h"
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
 #include "chrome/browser/devtools/devtools_toggle_action.h"
+#include "chrome/browser/devtools/devtools_ui_bindings.h"
 #include "chrome/browser/devtools/devtools_window.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_commands.h"
@@ -31,6 +34,7 @@
 #include "components/find_in_page/find_types.h"
 #include "components/policy/core/common/policy_pref_names.h"
 #include "components/prefs/pref_service.h"
+#include "components/prefs/scoped_user_pref_update.h"
 #include "components/web_modal/web_contents_modal_dialog_manager.h"
 #include "components/zoom/page_zoom.h"
 #include "components/zoom/zoom_controller.h"
@@ -223,6 +227,26 @@ void ShowDevTools(content::WebContents* contents, std::string_view panel) {
                                               : 0;
   if (command_id && ExecuteChromeCommand(contents, command_id)) {
     return;
+  }
+  if (!panel.empty() && panel != "toggle" && panel != "inspect") {
+    const std::string name(panel);
+    if (Profile* profile =
+            Profile::FromBrowserContext(contents->GetBrowserContext());
+        profile && profile->GetPrefs()) {
+      ScopedDictPrefUpdate preferences(profile->GetPrefs(),
+                                       prefs::kDevToolsPreferences);
+      preferences->Set(
+          "panel-selected-tab",
+          base::WriteJson(base::Value(name)).value_or(std::string()));
+    }
+    DevToolsWindow* window =
+        DevToolsWindow::GetInstanceForInspectedWebContents(contents);
+    if (DevToolsUIBindings* bindings =
+            window ? DevToolsUIBindings::ForWebContents(
+                         window->GetDevToolsWebContents())
+                   : nullptr) {
+      bindings->CallClientMethod("DevToolsAPI", "showPanel", base::Value(name));
+    }
   }
   DevToolsWindow::OpenDevToolsWindow(contents, DevToolsToggleAction::Show(),
                                      DevToolsOpenedByAction::kUnknown);

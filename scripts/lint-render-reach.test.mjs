@@ -287,6 +287,24 @@ test("blind spot: a method is looked up on the type each system imports under on
   }
 });
 
+test("guard: two files that show each other's names don't keep the type lookup going round", () => {
+  const file = (other, extra = "") => `#[cfg(windows)]\npub use crate::types::Held as Lock;\npub use crate::${other}::*;\n${extra}`;
+  finds({
+    [`${app}/types.rs`]: `pub struct Held;\nimpl Held {\n    pub fn release(&self) { ${reads} }\n}\n`,
+    [`${app}/a.rs`]: file("b", "#[cfg(windows)]\nfn render(held: &Lock) { held.release(); }\n"),
+    [`${app}/b.rs`]: file("a"),
+  }, ["release"]);
+});
+
+test("blind spot: a method is looked up on every type a build option can put under one name", () => {
+  for (const [first, last] of [["Taken", "Held"], ["Held", "Taken"]]) {
+    finds({
+      [`${app}/types.rs`]: `pub struct Held;\nimpl Held {\n    pub fn release(&self) {}\n    pub fn new() {}\n}\npub struct Taken;\nimpl Taken {\n    pub fn release(&self) { ${reads} }\n    pub fn new() { ${reads} }\n}\n`,
+      [`${app}/view.rs`]: `#[cfg(feature = "x")]\nuse crate::types::${first} as Lock;\n#[cfg(not(feature = "x"))]\nuse crate::types::${last} as Lock;\nfn on_click(held: &Lock, cx: &mut App) { held.release(); Lock::new(); }\n`,
+    }, ["new", "release"]);
+  }
+});
+
 test("guard: a call in an inline module takes that module's own function or import before the file's", () => {
   const files = (inner, outer) => ({
     [`${app}/safe.rs`]: "pub fn tidy() {}\n",
@@ -297,6 +315,13 @@ test("guard: a call in an inline module takes that module's own function or impo
   finds(files("    use crate::safe::tidy;", "bad"), []);
   finds(files("    use crate::bad::tidy;", "safe"), ["tidy"]);
   finds(files("    #[cfg(unix)]\n    fn tidy() {}\n    #[cfg(windows)]\n    use crate::bad::tidy;", "safe"), ["tidy"]);
+});
+
+test("blind spot: a file's function is followed into the inline module it hands its work to", () => {
+  finds({
+    [`${app}/strict.rs`]: `mod checks {\n    pub fn lock() { ${reads} }\n}\nmod other {\n    pub fn lock() {}\n    pub fn free() { ${reads} }\n}\npub fn lock() { checks::lock(); }\npub fn free() {}\n`,
+    [`${app}/view.rs`]: "fn on_click(cx: &mut App) { crate::strict::lock(); crate::strict::free(); }\n",
+  }, ["lock"]);
 });
 
 test("guard: a module's own import doesn't replace the function of that name in the file around it", () => {

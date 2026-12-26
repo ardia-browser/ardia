@@ -458,25 +458,32 @@ class Workspace {
   }
 
   typeId(entry, name) {
-    const crates = this.declared.get(name);
-    const [head, ...rest] = this.importsOf(entry, name).at(-1)?.path ?? [];
-    if (head && rest.at(-1) !== name && rest.length > 0) return this.typeId({ ...entry, uses: parseUses("") }, rest.at(-1));
-    if (!crates) return head ? null : this.typeFromGlobs(entry, name);
-    const imported = this.crateNamed(head);
-    if (imported && crates.has(imported)) return `${imported}#${name}`;
-    if (head && !imported && !/^(crate|self|super)$/.test(head) && !entry.uses.names.has(head) && !this.basesOf(entry, [head]).some((base) => this.filesOf(base).size > 0)) return null;
-    if (crates.has(entry.crate)) return `${entry.crate}#${name}`;
-    const usable = crates.size === 1 ? [...crates] : [...crates].filter((crate) => this.dependsOn(entry.crate, crate));
-    return usable.length === 1 ? `${usable[0]}#${name}` : null;
+    return this.typeIds(entry, name).at(-1) ?? null;
   }
 
-  typeFromGlobs(entry, name) {
-    for (const { path } of entry.uses.globs.filter(({ possible }) => possible & this.platform)) {
-      for (const base of this.basesOf(entry, path)) {
-        for (const file of this.filesOf(base)) if (file !== entry && file.uses.shared.names.has(name)) return this.typeId(file, name);
-      }
-    }
-    return null;
+  typeIds(entry, name, seen = new Set()) {
+    const key = `${entry.file} ${entry.name ?? ""} ${name}`;
+    if (seen.has(key)) return [];
+    seen.add(key);
+    const imports = this.importsOf(entry, name);
+    return [...new Set((imports.length > 0 ? imports : [{ path: [] }]).flatMap(({ path }) => this.typesFrom(entry, name, path, seen)))];
+  }
+
+  typesFrom(entry, name, [head, ...rest], seen) {
+    const crates = this.declared.get(name);
+    if (head && rest.at(-1) !== name && rest.length > 0) return this.typeIds({ ...entry, uses: parseUses("") }, rest.at(-1));
+    if (!crates) return head ? [] : this.typesFromGlobs(entry, name, seen);
+    const imported = this.crateNamed(head);
+    if (imported && crates.has(imported)) return [`${imported}#${name}`];
+    if (head && !imported && !/^(crate|self|super)$/.test(head) && !entry.uses.names.has(head) && !this.basesOf(entry, [head]).some((base) => this.filesOf(base).size > 0)) return [];
+    if (crates.has(entry.crate)) return [`${entry.crate}#${name}`];
+    const usable = crates.size === 1 ? [...crates] : [...crates].filter((crate) => this.dependsOn(entry.crate, crate));
+    return usable.length === 1 ? [`${usable[0]}#${name}`] : [];
+  }
+
+  typesFromGlobs(entry, name, seen) {
+    const bases = entry.uses.globs.filter(({ possible }) => possible & this.platform).flatMap(({ path }) => this.basesOf(entry, path));
+    return bases.flatMap((base) => [...this.filesOf(base)].flatMap((file) => (file.uses.shared.names.has(name) ? this.typeIds(file, name, seen) : [])));
   }
 
   dependsOn(crate, other) {
@@ -490,7 +497,12 @@ class Workspace {
   typesIn(entry, type, self = null) {
     const names = new Set(type.match(/\b[A-Z]\w+/g) ?? []);
     if (names.size === 0) return /[a-z]/.test(type.replace(/\b(mut|dyn|impl)\b/g, "")) ? [null] : [];
-    return [...names].map((name) => (name === "Self" ? self : this.typeId(entry, name)));
+    return [...names].flatMap((name) => (name === "Self" ? [self] : this.typesNamed(entry, name)));
+  }
+
+  typesNamed(entry, name) {
+    const types = this.typeIds(entry, name);
+    return types.length > 0 ? types : [null];
   }
 
   crateNamed(segment) {
@@ -550,11 +562,13 @@ class Workspace {
     if (/^[A-Z]/.test(path.at(-2) ?? "")) {
       const named = path.length > 2 ? (path[0] === "crate" ? entry.crate : this.crateNamed(path[0])) : null;
       if (named && this.declared.get(path.at(-2))?.has(named)) return this.methods([`${named}#${path.at(-2)}`], name);
-      return this.methods([this.typeId(entry, segments.length > 1 ? segments.at(-2) : path.at(-2))], name);
+      return this.methods(this.typesNamed(entry, segments.length > 1 ? segments.at(-2) : path.at(-2)), name);
     }
     if (/^(std|core|alloc)$/.test(path[0])) return [];
     const wanted = path.at(-1);
     const inner = path.slice(0, -1);
+    const inFile = inner.length === 1 ? entry.inline.flatMap((module) => (module.name === inner[0] ? module.own.get(wanted) ?? [] : [])) : [];
+    if (inFile.length > 0) return inFile;
     const direct = inner.length > 0 || this.importsOf(entry, segments[0]).length > 0 ? this.firstIn(this.basesOf(entry, inner), wanted, path[0] === "super") : [];
     const found = direct.length > 0 ? direct : this.globTargets(entry, path);
     if (found.length > 0 || inner.length === 0 || this.onAnotherSystem(() => this.firstIn(this.basesOf(entry, inner), wanted, path[0] === "super"))) return found;

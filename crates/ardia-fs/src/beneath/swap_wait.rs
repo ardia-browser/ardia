@@ -8,6 +8,8 @@ use windows_sys::Win32::Storage::FileSystem as fs;
 use super::{Folder, absent, contents};
 use crate::swaps::{Swaps, once_swapped};
 
+const PROBE_SHARING: u32 = fs::FILE_SHARE_READ | fs::FILE_SHARE_DELETE;
+
 struct Reading<'a, P> {
     folder: &'a Folder,
     name: &'a str,
@@ -64,7 +66,7 @@ impl Folder {
             fs::FILE_GENERIC_READ,
             nt::FILE_OPEN,
             nt::FILE_NON_DIRECTORY_FILE,
-            fs::FILE_SHARE_READ,
+            PROBE_SHARING,
         );
         alone.is_err_and(|error| {
             error.kind() == io::ErrorKind::NotFound
@@ -137,10 +139,11 @@ mod tests {
                 fs::FILE_GENERIC_READ,
                 nt::FILE_OPEN,
                 nt::FILE_NON_DIRECTORY_FILE,
-                fs::FILE_SHARE_READ,
+                PROBE_SHARING,
             )
             .unwrap();
         assert!(!folder.is_held(&name));
+        folder.delete_regular(&name).unwrap();
     }
 
     #[test]

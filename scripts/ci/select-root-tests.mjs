@@ -136,12 +136,14 @@ const HEAVY_SECONDS = {
 };
 
 const TEST_PARTS = {
-  "scripts/agent/run.test.mjs": 4,
+  "scripts/agent/run.test.mjs": 6,
   "scripts/ci/workflow-paths.test.mjs": 3,
   "scripts/gpui-checks.test.mjs": 2,
   "scripts/linux/crash-report-test.test.mjs": 3,
   "scripts/linux/smoke-gpui-wayland-input.test.mjs": 2,
   "scripts/linux/smoke-gpui-wayland.test.mjs": 2,
+  "scripts/release/appcast.test.mjs": 2,
+  "scripts/release/publish.test.mjs": 2,
   "scripts/release/signed-carryover.test.mjs": 3,
 };
 

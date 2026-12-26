@@ -219,6 +219,10 @@ class ChatGPTAccount(context: Context, private val secrets: ChatGPTSecrets = Cha
 
     private suspend fun authorize(activity: Activity): ChatGPTConnection {
         val endpoints = discover()
+        return ChatGPTSignInService.keepingAwake(activity.applicationContext) { tooLong -> authorize(activity, endpoints, tooLong) }
+    }
+
+    private suspend fun authorize(activity: Activity, endpoints: ChatGPTEndpoints, tooLong: Deferred<Unit>): ChatGPTConnection {
         val previousSubject = connection?.identity?.subject
         var started: ChatGPTLoopback? = null
         try {
@@ -232,6 +236,7 @@ class ChatGPTAccount(context: Context, private val secrets: ChatGPTSecrets = Cha
                 val raced = withTimeoutOrNull(SIGN_IN_TIMEOUT_MS) {
                     select<LoopbackRequest.Outcome?> {
                         server.outcome.onAwait { it }
+                        tooLong.onAwait { LoopbackRequest.Outcome.Incomplete }
                         returned.cameBackEmpty.onAwait { null }
                     }
                 }

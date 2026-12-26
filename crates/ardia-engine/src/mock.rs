@@ -1541,7 +1541,7 @@ impl BrowserEngine for MockBrowserEngine {
         let answer = state.answer_clear(kinds);
         drop(state);
         self.clear_ended_downloads(&dir.unwrap_or_default(), kinds, since_ms);
-        Reply::ready(answer)
+        self.held_clear("clearBrowsingData", Reply::ready(answer))
     }
 
     fn clear_container(
@@ -1562,11 +1562,13 @@ impl BrowserEngine for MockBrowserEngine {
             kinds.to_vec(),
             origin.map(str::to_owned),
         ));
-        Reply::ok(())
+        drop(state);
+        self.held_clear("container_clear", Reply::ok(()))
     }
 
     fn delete_container(&self, profile: EngineProfileId, container: &str) -> Reply<()> {
-        Reply::ready(self.answer_container_delete(profile, container))
+        let answer = self.answer_container_delete(profile, container);
+        self.held_clear("container_delete", Reply::ready(answer))
     }
 
     fn app_window_closed(&self, native: u64) {

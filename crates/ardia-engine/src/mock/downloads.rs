@@ -3,9 +3,15 @@ use serde_json::json;
 use super::{MockBrowserEngine, MockState};
 use crate::error::EngineResult;
 use crate::events::EngineEvent;
+use crate::reply::Reply;
 use crate::types::{BrowsingDataKind, DownloadEvent};
 
 impl MockBrowserEngine {
+    pub(super) fn held_clear(&self, name: &str, answer: Reply<()>) -> Reply<()> {
+        let kind = crate::mock_gate::HeldKind::service(name, "", "{}");
+        self.gate.pass(kind, answer)
+    }
+
     pub fn keep_data(&self, kinds: &[BrowsingDataKind]) {
         self.state.lock().kept_data = kinds.to_vec();
     }

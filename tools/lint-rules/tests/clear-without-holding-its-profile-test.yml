@@ -1,0 +1,7 @@
+id: clear-without-holding-its-profile
+valid:
+  - "fn clear(&self) { let change = self.begin_clear_in(&folder); self.spawn(async move { engine.clear_container(profile, id, kinds, None, None).await; drop(change); }); }"
+  - "fn ask(&self) { self.clear_browsing_data(profile, request); }"
+invalid:
+  - "fn clear(&self) { self.spawn(async move { engine.clear_container(profile, id, kinds, None, None).await; }); }"
+  - "fn clear(&self) { let change = self.begin_site_change(); services.sites().clear_data_in(&origin, false, true); }"

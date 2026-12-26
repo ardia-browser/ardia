@@ -481,15 +481,11 @@ impl AppCoordinator {
             self.bridge.lock().lifecycle.history_pages.unload(tab);
             unloaded_tabs.push(tab.clone());
         }
-        self.close_blocker_for_profile(engine_profile);
-        let status = engine
-            .unload_idle_profile(engine_profile)
-            .unwrap_or_else(|_| "busy".into());
+        let closed = self.close_orphaned_engine_profile(engine_profile, engine.as_ref());
         self.apply_profile_unload(&unloaded_tabs);
-        if status == "busy" {
+        if !closed {
             return UnloadOutcome::Busy("engine".into());
         }
-        self.forget_engine_profile(engine_profile);
         for (profile, other_id) in &ids {
             if *other_id != engine_profile {
                 self.forget_profile_binding(profile);
@@ -770,28 +766,31 @@ impl AppCoordinator {
                     all_released = false;
                     continue;
                 }
-                if orphaned == Some(engine_profile) {
-                    let closed =
-                        self.close_orphaned_engine_profile(engine_profile, engine.as_ref());
-                    all_released &=
-                        closed || self.bridge.lock().lifecycle.profiles.unload_unsupported;
+                if self.close_orphaned_engine_profile(engine_profile, engine.as_ref()) {
                     continue;
                 }
-                self.close_blocker_for_profile(engine_profile);
-                match engine.release_profile(engine_profile) {
-                    Ok(()) => {
-                        self.forget_engine_profile(engine_profile);
-                    }
-                    Err(problem) if problem.is_gone() => {
-                        self.forget_engine_profile(engine_profile);
-                    }
-                    Err(problem) => {
-                        all_released = false;
-                        log::debug!("{engine_profile} stayed loaded: {problem}");
-                    }
+                if orphaned == Some(engine_profile)
+                    || !self.bridge.lock().lifecycle.profiles.unload_unsupported
+                    || !self.can_release_unused_profile(engine_profile, engine.as_ref())
+                {
+                    all_released = false;
+                    continue;
                 }
+                if let Err(problem) = engine.release_profile(engine_profile)
+                    && !problem.is_gone()
+                {
+                    all_released = false;
+                    log::debug!("{engine_profile} stayed loaded: {problem}");
+                    continue;
+                }
+                self.forget_engine_profile(engine_profile);
             }
-            if all_released {
+            let deleted = orphaned.is_some()
+                && self.bridge.lock().lifecycle.profiles.unload_unsupported
+                && !state.profiles.keys().any(|profile| {
+                    crate::reconcile::canonical_profile_folder(state, profile) == folder
+                });
+            if all_released || deleted {
                 self.bridge
                     .lock()
                     .lifecycle
@@ -799,6 +798,28 @@ impl AppCoordinator {
                     .had_pages
                     .remove(&folder);
             }
+        }
+    }
+
+    fn can_release_unused_profile(
+        &self,
+        profile: EngineProfileId,
+        engine: &dyn ardia_engine::BrowserEngine,
+    ) -> bool {
+        match engine.sleep_idle_profile(profile, &[]) {
+            Ok(held_by) => held_by.is_none(),
+            Err(EngineError::Unsupported(_)) => {
+                let windows: Vec<_> = {
+                    let bridge = self.bridge.lock();
+                    bridge.windows.iter().map(|(_, id)| *id).collect()
+                };
+                windows.into_iter().all(|window| {
+                    engine
+                        .tabs_for_profile(window, profile)
+                        .is_ok_and(|tabs| tabs.is_empty())
+                })
+            }
+            Err(problem) => problem.is_gone(),
         }
     }
 
@@ -853,11 +874,10 @@ impl AppCoordinator {
         engine_profile: EngineProfileId,
         engine: &dyn ardia_engine::BrowserEngine,
     ) -> bool {
-        self.close_blocker_for_profile(engine_profile);
-        self.release_hidden_of_profile(engine_profile);
         if self.bridge.lock().lifecycle.profiles.unload_unsupported {
             return false;
         }
+        self.release_hidden_of_profile(engine_profile);
         let answer = engine.unload_idle_profile(engine_profile);
         let closed = match &answer {
             Ok(status) => status != "busy",
@@ -1568,6 +1588,82 @@ mod tests {
         drop(held);
         h.finish_close(hidden);
         assert_eq!(h.app().hidden_state(hidden), None);
+    }
+
+    #[test]
+    fn refusing_idle_unload_preserves_the_blocker_for_the_next_page() {
+        for error in [
+            None,
+            Some(EngineError::Cancelled),
+            Some(EngineError::Unsupported("idle unload")),
+        ] {
+            let h = Harness::new(1);
+            let work = h.create_profile("Work");
+            let tab = &h.world.hidden[0];
+            h.move_tab(tab, &work);
+            let profile = h.ep(&work).unwrap();
+            h.app().unbind_tab(tab);
+            h.app()
+                .set_content_blocker_extension(Some("blocker-fixture".into()));
+            h.app().lose_blocker(profile, true);
+            h.world.engine.set_idle_unload_error(error);
+            h.release_unused();
+            assert!(h.app().blocker_ready_for_page(&work));
+            assert!(h.world.engine.holds_navigations(profile));
+        }
+    }
+
+    #[test]
+    fn an_unsupported_orphan_remains_available_to_its_profile() {
+        let h = Harness::new(0);
+        let work = h.create_profile("Work");
+        let folder = h.canonical(&work);
+        let profile = h.app().resolve_profile(&work).unwrap();
+        h.app().forget_profile_binding(&work);
+        h.app().leave_to_idle_sweep(folder.clone(), profile);
+        h.world
+            .engine
+            .set_idle_unload_error(Some(EngineError::Unsupported("idle unload")));
+        h.release_unused();
+        {
+            let profiles = &h.app().bridge.lock().lifecycle.profiles;
+            assert_eq!(profiles.orphaned.get(&folder), Some(&profile));
+            assert!(profiles.had_pages.contains(&folder));
+        }
+        assert!(h.alive(profile));
+        assert_eq!(h.app().resolve_profile(&work), Some(profile));
+    }
+
+    #[test]
+    fn an_unused_profile_stays_bound_until_the_engine_can_unload_it() {
+        for unsupported in [false, true] {
+            let h = Harness::new(1);
+            let work = h.create_profile("Work");
+            let tab = &h.world.hidden[0];
+            h.move_tab(tab, &work);
+            let profile = h.ep(&work).unwrap();
+            let page = h.et(tab).unwrap();
+            h.app().unbind_tab(tab);
+            if unsupported {
+                h.world
+                    .engine
+                    .set_idle_unload_error(Some(EngineError::Unsupported("idle unload")));
+            }
+            h.release_unused();
+            assert_eq!(
+                h.app().bridge.lock().lifecycle.profiles.unload_unsupported,
+                unsupported
+            );
+            assert_eq!(h.ep(&work), Some(profile));
+            assert!(h.alive(profile));
+            h.release_unused();
+            assert_eq!(h.ep(&work), Some(profile));
+
+            h.world.engine.close_now(page).unwrap();
+            h.release_unused();
+            assert_eq!(h.ep(&work), None);
+            assert!(!h.alive(profile));
+        }
     }
 
     #[test]

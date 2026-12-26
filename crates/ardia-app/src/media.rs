@@ -5,7 +5,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use ardia_engine::{BrowserEngine, EngineEvent, EngineTabId, PageMessage, PipKind, TabCommand};
+use ardia_engine::{
+    BrowserEngine, EngineEvent, EngineTabId, PageMessage, PipKind, TabCommand, TabInfo,
+};
 use ardia_state::actions::{Action, PageUpdate};
 use ardia_state::model::PageKind;
 use ardia_state::tabs::Tab;
@@ -399,22 +401,25 @@ impl AppCoordinator {
         self.clear_page_media(tab);
     }
 
-    pub(crate) fn resume_media_after_discard(&self, tab: &TabId) -> bool {
-        {
-            let mut bridge = self.bridge.lock();
-            if !bridge.media.waiting_for_wake.remove(tab) {
-                return false;
-            }
-            if let Some(applied) = bridge
-                .tab_runtime
-                .get_mut(tab)
-                .and_then(|runtime| runtime.engine.applied.as_mut())
-            {
-                applied.asleep = false;
-            }
+    pub(crate) fn resume_media_after_discard_tab(&self, tab: &TabId, engine_tab: EngineTabId) {
+        if let Some(info) = self.engine().and_then(|e| e.tab_info(engine_tab).ok()) {
+            self.resume_media_after_discard(tab, &info);
         }
+    }
+
+    pub(crate) fn resume_media_after_discard(&self, tab: &TabId, info: &TabInfo) -> bool {
+        if info.closed || info.discarded {
+            return false;
+        }
+        let mut bridge = self.bridge.lock();
+        let woke = bridge.clear_applied_sleep(tab);
+        let waiting = bridge.media.waiting_for_wake.remove(tab);
+        drop(bridge);
         self.mark_woken_page(tab);
-        true
+        if woke || waiting {
+            self.mark_dirty();
+        }
+        waiting
     }
 
     fn set_now_playing(&self, tab: &TabId, report: Option<NowPlaying>) {

@@ -1497,7 +1497,7 @@ classify_actions! {
         ForgetSyncRetired UpdateProfile ShareProfileData CreateContainer UpdateContainer
         DeleteContainer ApplySyncedSettings InferSettings SetShortcut ResetShortcut SetFind
         SetPopover SetCommandBar PushToast DismissToast RemoveDownload RemoveDownloads
-        NoteEngineDownloadsListed ClearDownloadAddresses KeepDownloadAddresses ForgetEngineRemovals RecordVisit UpdateVisit RemoveHistory RemoveHistoryPages
+        NoteEngineDownloadsListed ClearDownloadAddresses KeepDownloadAddresses SettleDownloadAddresses ForgetEngineRemovals RecordVisit UpdateVisit RemoveHistory RemoveHistoryPages
         DropHistoryPages ClearHistory RecordTypedRedirect ReplaceHistory AddBookmark RemoveBookmark MoveBookmark
         SetAirTraffic RenameBookmark UpdateBookmark AddBookmarkFolder AddBookmarkAt
         MoveBookmarks RemoveBookmarks RestoreBookmarks

@@ -301,3 +301,11 @@ fn an_unverifiable_supplied_trash_landing_fails_closed() {
     );
     assert_eq!(taken(TRASH_LANDING_UNKNOWN), 1);
 }
+
+#[test]
+fn a_refused_clear_never_waits_for_an_app_that_is_gone() {
+    use futures::FutureExt;
+    let gone = std::sync::Weak::new();
+    let waited = AppCoordinator::engine_events_applied(&gone).now_or_never();
+    assert_eq!(waited, Some(()));
+}

@@ -1516,7 +1516,9 @@ impl BrowserEngine for MockBrowserEngine {
         state
             .calls
             .push(MockCall::ClearBrowsingData(profile, kinds.to_vec()));
-        if kinds.contains(&BrowsingDataKind::History) {
+        if kinds.contains(&BrowsingDataKind::History)
+            && !state.kept_data.contains(&BrowsingDataKind::History)
+        {
             let cutoff_all = since_ms.is_none();
             for tab in state
                 .tabs
@@ -2929,6 +2931,13 @@ mod tests {
         );
         assert!(entries.last().unwrap().current);
         assert!(!engine.tab_info(tab).unwrap().can_go_forward);
+        let history = [BrowsingDataKind::History];
+        for (kept, left) in [(&history[..], 3), (&[][..], 1)] {
+            engine.keep_data(kept);
+            let cleared = block_on(engine.clear_browsing_data(profile, &history, None));
+            assert_eq!(cleared.is_ok(), kept.is_empty());
+            assert_eq!(engine.navigation_entries(tab).unwrap().len(), left);
+        }
     }
 
     #[test]

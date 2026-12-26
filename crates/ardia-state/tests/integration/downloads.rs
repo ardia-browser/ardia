@@ -747,6 +747,7 @@ enum ClearStep {
     Fails(usize),
     LateReport,
     EngineForgets,
+    RemovalSent,
 }
 
 fn orders_of_two_clears() -> Vec<Vec<ClearStep>> {
@@ -761,7 +762,11 @@ fn orders_of_two_clears() -> Vec<Vec<ClearStep>> {
                 next.extend([ClearStep::Succeeds(n), ClearStep::Fails(n)]);
             }
         }
-        for once in [ClearStep::LateReport, ClearStep::EngineForgets] {
+        for once in [
+            ClearStep::LateReport,
+            ClearStep::EngineForgets,
+            ClearStep::RemovalSent,
+        ] {
             if !has(once) {
                 next.push(once);
             }
@@ -783,6 +788,7 @@ fn orders_of_two_clears() -> Vec<Vec<ClearStep>> {
 #[test]
 fn a_failed_clear_gives_back_exactly_the_addresses_no_other_clear_took_in_every_order() {
     const STARTS: [f64; 3] = [1_000.0, 3_000.0, 3_500.0];
+    const SENT: usize = 0;
     const FORGOTTEN: usize = 1;
     const LATE: usize = 2;
     let id = |row: usize| format!("3f2504e0-4f89-41d3-9a0c-{row:012x}");
@@ -804,7 +810,7 @@ fn a_failed_clear_gives_back_exactly_the_addresses_no_other_clear_took_in_every_
             report(&mut w, 0);
             report(&mut w, 1);
             let address = |row| download(&id(row), None, None, "finished").url;
-            let mut forgotten = false;
+            let (mut forgotten, mut sent) = (false, false);
             for (at, step) in order.iter().enumerate() {
                 let engine_profile = engine_work.clone();
                 let covers = |n: usize, row: usize| {
@@ -838,6 +844,11 @@ fn a_failed_clear_gives_back_exactly_the_addresses_no_other_clear_took_in_every_
                             ids: vec![id(FORGOTTEN)],
                         })
                     }
+                    ClearStep::RemovalSent => {
+                        let row = w.state.downloads.get(&id(SENT)).expect("a row");
+                        sent = row.address_cleared();
+                        sent.then(|| Action::SettleDownloadAddresses(vec![id(SENT)]))
+                    }
                 };
                 if let Some(action) = action {
                     w.act(action);
@@ -851,13 +862,15 @@ fn a_failed_clear_gives_back_exactly_the_addresses_no_other_clear_took_in_every_
                     let engine_forgot = row == FORGOTTEN && forgotten;
                     let taken = (0..2).any(|n| covers(n, row) && cleared_by(now, n));
                     let state = format!("{sinces:?}, row {row} after {now:?}");
-                    assert_eq!(shown.address_cleared(), taken || engine_forgot, "{state}");
+                    let settled = row == SENT && sent;
+                    let empty = taken || engine_forgot || settled;
+                    assert_eq!(shown.address_cleared(), empty, "{state}");
                     assert!(
                         shown.address_cleared() || shown.url == address(row),
                         "{state}"
                     );
                     let asked = w.state.downloads.engine_removals().contains_key(&id(row));
-                    assert_eq!(asked, taken && !engine_forgot, "{state}");
+                    assert_eq!(asked, (taken || settled) && !engine_forgot, "{state}");
                 }
             }
         }

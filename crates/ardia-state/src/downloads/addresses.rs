@@ -108,6 +108,17 @@ impl DownloadList {
         count
     }
 
+    pub(crate) fn holds_addresses_of(&self, ids: &[String]) -> bool {
+        let mut taken = self.cleared_ranges.iter().flat_map(|range| &range.taken);
+        taken.any(|(id, _)| ids.contains(id))
+    }
+
+    pub(crate) fn settle_addresses(&mut self, ids: &[String]) {
+        for range in &mut self.cleared_ranges {
+            range.taken.retain(|(id, _)| !ids.contains(id));
+        }
+    }
+
     pub(crate) fn clear_late_address(&mut self, download: &mut Download) {
         if download.address_cleared() {
             return;

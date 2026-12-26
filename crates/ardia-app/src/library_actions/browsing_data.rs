@@ -134,13 +134,15 @@ impl AppCoordinator {
         }
     }
 
-    async fn engine_events_applied(me: &std::sync::Weak<Self>) {
+    pub(super) async fn engine_events_applied(me: &std::sync::Weak<Self>) {
         let (done, applied) = oneshot::channel();
-        if let Some(me) = me.upgrade() {
-            me.post_effect_under(crate::counted::token(), move |_| {
-                let _ = done.send(());
-            });
-        }
+        let Some(app) = me.upgrade() else {
+            return;
+        };
+        app.post_effect_under(crate::counted::token(), move |_| {
+            let _ = done.send(());
+        });
+        drop(app);
         let _ = applied.await;
     }
 

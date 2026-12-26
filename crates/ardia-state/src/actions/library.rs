@@ -176,6 +176,14 @@ impl Tx<'_> {
         Ok(())
     }
 
+    pub(super) fn settle_download_addresses(&mut self, ids: &[String]) -> Result<(), ActionError> {
+        if self.s.downloads.holds_addresses_of(ids) {
+            Arc::make_mut(&mut self.s.downloads).settle_addresses(ids);
+            self.out.changes.in_memory = true;
+        }
+        Ok(())
+    }
+
     pub(super) fn end_private_downloads(&mut self, profile: &ProfileId) {
         let Some(session) = crate::downloads::private_session(self.s, profile) else {
             return;

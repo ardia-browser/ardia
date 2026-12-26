@@ -717,6 +717,48 @@ fn a_download_the_engine_forgot_before_it_refused_keeps_its_row_without_an_addre
     assert_eq!(left, expected);
 }
 
+#[test]
+fn a_download_that_ends_during_a_refused_clear_keeps_its_row_when_its_record_goes_late() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut running = row(6);
+    running["state"] = json!("downloading");
+    let history = Arc::new(Mutex::new(vec![row(0), running]));
+    let h = launch(dir.path(), &history);
+    settle(&h, |h| listed(h).len() == 2, "the downloads never came");
+    let (engine, records) = (Arc::downgrade(&h.engine), history);
+    h.engine
+        .set_service_handler("ac_downloads_list", move |_, _| {
+            let ended = records.lock()[1]["state"] == "downloading";
+            if ended {
+                *records.lock() = vec![row(0), row(6)];
+                let engine = engine.upgrade().expect("the engine");
+                engine.emit(EngineEvent::Download(DownloadEvent::Changed {
+                    profile: Some("/mock/Default".into()),
+                    item: Box::new(serde_json::from_value(row(6)).expect("an item")),
+                }));
+            }
+            Ok(json!({ "downloads": *records.lock(), "historyLoaded": true }))
+        });
+    let gate = h.engine.gate();
+    gate.hold_services(&["ac_downloads_command"]);
+    h.engine.forget_downloads_then_refuse(&["none of them"]);
+    assert!(!clear_answers(&h, None, false));
+    assert_eq!(gate.held().len(), 1, "Ardia asked for the ended one itself");
+    h.engine.emit(EngineEvent::Download(DownloadEvent::Removed {
+        profile: Some("/mock/Default".into()),
+        id: guid(6),
+        off_the_record: false,
+    }));
+    gate.stop_holding();
+    gate.release_all();
+    for _ in 0..4 {
+        h.pump();
+    }
+    let mut left = addresses(&h);
+    left.sort();
+    assert_eq!(left, [(guid(0), true), (guid(6), false)]);
+}
+
 fn saved_list(dir: &std::path::Path) -> String {
     std::fs::read_to_string(dir.join("downloads.json")).expect("the saved list")
 }

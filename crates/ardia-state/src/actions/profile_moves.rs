@@ -156,9 +156,17 @@ impl Tx<'_> {
             .filter(|v| v.tab_ids().iter().all(|t| members.contains(t)))
             .cloned()
             .collect();
+        let pinned = groups::pinned_group_members(&self.s.groups);
+        let taken = self.pin_keys_in(profile);
         let mut arrivals = Arrivals::new();
         for id in &g.tab_ids {
-            self.move_tab_into_profile(id, profile, None, &mut arrivals);
+            if self.move_tab_into_profile(id, profile, None, &mut arrivals)
+                && pinned.contains(id)
+                && taken.contains(self.s.tabs[id].pin_key())
+            {
+                let key = self.ids.tab().as_str().to_owned();
+                self.edit_tab(id, Topics::TABS, false, |t| t.pin_key = Some(key))?;
+            }
         }
         let arrived = |s: &BrowserState, id: &TabId| {
             s.tabs
@@ -254,6 +262,15 @@ impl Tx<'_> {
             self.switch_to(&last);
         }
         Ok(())
+    }
+
+    fn pin_keys_in(&self, profile: &ProfileId) -> HashSet<String> {
+        let here = self.s.tabs.values().filter(|t| t.profile_id == *profile);
+        let mut keys: HashSet<String> = here.map(|t| t.pin_key().to_owned()).collect();
+        if let Some(parked) = self.s.persisted.parked_pins.get(profile) {
+            keys.extend(parked.tabs.iter().map(|t| t.id.clone()));
+        }
+        keys
     }
 
     fn place_group(&mut self, group: &GroupId, place: &GroupPlace) -> Result<(), ActionError> {

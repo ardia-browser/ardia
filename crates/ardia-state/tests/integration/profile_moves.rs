@@ -2,7 +2,8 @@ use crate::common;
 use crate::common::{World, check_invariants};
 use ardia_state::actions::{Action, GroupPlace};
 use ardia_state::groups;
-use ardia_state::model::Orientation;
+use ardia_state::model::{Orientation, TabPin};
+use ardia_state::{GroupId, ProfileId, TabId, WindowId};
 
 #[test]
 fn a_tab_moved_to_another_profile_keeps_its_page_and_lands_in_that_profile() {
@@ -658,4 +659,211 @@ fn deleting_the_only_profile_is_refused_even_when_the_order_repeats_it() {
     });
     assert!(refused.is_err(), "the only profile can't be deleted");
     assert!(w.state.profiles.contains_key(&home));
+}
+
+const PAGE: &str = "https://a.test/";
+const NEWS: &str = "https://news.test/";
+
+fn urls_in(w: &World, win: &WindowId, profile: &ProfileId) -> Vec<String> {
+    let tabs = w.order(win).into_iter().map(|t| &w.state.tabs[&t]);
+    tabs.filter(|t| &t.profile_id == profile && !t.url.is_empty())
+        .map(|t| t.url.clone())
+        .collect()
+}
+
+fn window_on_page(w: &mut World) -> (WindowId, TabId) {
+    let win = w.open();
+    let page = w.order(&win)[0].clone();
+    navigate(w, &page, PAGE);
+    (win, page)
+}
+
+fn navigate(w: &mut World, tab: &TabId, url: &str) {
+    w.act(Action::Navigate {
+        tab: tab.clone(),
+        input: url.into(),
+    });
+}
+
+struct TwoPins {
+    w: World,
+    home: ProfileId,
+    work: ProfileId,
+    moved: WindowId,
+    kept: WindowId,
+    in_work: TabId,
+    in_home: TabId,
+}
+
+fn one_pin_in_two_profiles() -> TwoPins {
+    let mut w = World::new();
+    let home = w.default_profile();
+    let work = work_profile(&mut w);
+    let (kept, in_home) = window_on_page(&mut w);
+    w.set_pin(&in_home, Some(TabPin::Row));
+    let moved = w.open();
+    let in_work = w.order(&moved)[0].clone();
+    let tabs = w.order(&moved);
+    to_profile(&mut w, tabs, &work, false);
+    let [a, b] = [&in_work, &in_home].map(|t| &w.state.tabs[t]);
+    assert_eq!((a.pin_key(), &a.profile_id), (b.pin_key(), &work));
+    TwoPins {
+        w,
+        home,
+        work,
+        moved,
+        kept,
+        in_work,
+        in_home,
+    }
+}
+
+fn to_profile(w: &mut World, tabs: Vec<TabId>, profile: &ProfileId, background: bool) {
+    w.act(Action::MoveTabsToProfile {
+        tabs,
+        profile: profile.clone(),
+        before: None,
+        background,
+    });
+    check_invariants(&w.state);
+}
+
+fn folder_to_profile(w: &mut World, group: GroupId, to: &ProfileId, background: bool) -> GroupId {
+    let out = w.act(Action::MoveGroupToProfile {
+        group,
+        profile: to.clone(),
+        background,
+        place: None,
+    });
+    check_invariants(&w.state);
+    out.group.expect("the moved folder")
+}
+
+fn grouped(w: &mut World, tabs: &[&TabId], name: &str, pinned: bool) -> GroupId {
+    w.act(Action::GroupTabs {
+        tabs: tabs.iter().map(|t| (*t).clone()).collect(),
+        name: name.into(),
+        pinned,
+    })
+    .group
+    .expect("a group")
+}
+
+fn assert_folder(w: &World, id: &GroupId, name: &str, urls: &[&str], why: &str) {
+    let g = &w.state.groups[id];
+    let held = g.tab_ids.iter().map(|t| w.state.tabs[t].url.as_str());
+    assert_eq!(held.collect::<Vec<_>>(), urls, "{why}");
+    assert!(g.pinned && g.name == name, "{why}");
+}
+
+#[test]
+fn a_folder_moved_to_a_profile_that_already_has_its_pin_stays_a_folder() {
+    for n in 0..32u8 {
+        let [live, split, background, back, nested] =
+            [0, 1, 2, 3, 4].map(|bit| n & (1 << bit) != 0);
+        let why = format!("live {live} split {split} background {background}");
+        let why = format!("{why} back {back} nested {nested}");
+        let mut p = one_pin_in_two_profiles();
+        let news = p.w.open_tab(&p.moved, NEWS);
+        let outer = grouped(&mut p.w, &[&p.in_work, &news], "Outer", true);
+        let mut pairs = vec![[p.in_work.clone(), news]];
+        let mut urls = vec![PAGE, NEWS];
+        if nested {
+            let inner = ["https://c.test/", "https://d.test/"];
+            let tabs = inner.map(|url| p.w.open_tab(&p.moved, url));
+            p.w.act(Action::AddToGroup {
+                group: outer.clone(),
+                tabs: tabs.to_vec(),
+            });
+            grouped(&mut p.w, &[&tabs[0], &tabs[1]], "Inner", true);
+            pairs.push(tabs);
+            urls.extend(inner);
+        }
+        for pair in pairs.iter().filter(|_| split) {
+            p.w.act(Action::SplitTabs {
+                tabs: pair.to_vec(),
+                orientation: Orientation::Horizontal,
+            });
+        }
+        let mail = p.w.open_tab(&p.kept, "https://mail.test/");
+        p.w.set_pin(&mail, Some(TabPin::Row));
+        if live {
+            p.w.act(Action::ActivateTab {
+                tab: p.in_home.clone(),
+            });
+        }
+        assert_folder(&p.w, &outer, "Outer", &urls, &why);
+        let mut folder = outer;
+        let route = [&p.home, &p.work, &p.home];
+        for to in &route[..if back { 3 } else { 1 }] {
+            folder = folder_to_profile(&mut p.w, folder, to, background);
+            assert_folder(&p.w, &folder, "Outer", &urls, &why);
+            let inner = groups::descendants(&p.w.state.groups, folder.as_str());
+            assert_eq!(inner.len(), usize::from(nested), "{why}");
+            for pair in &pairs {
+                let view = p.w.state.split_of(pair[0].as_str());
+                let panes = view.map(|view| view.tab_ids());
+                assert_eq!(panes, split.then(|| pair.to_vec()), "{why}");
+            }
+            for pin in [&p.in_home, &mail] {
+                assert_eq!(p.w.state.tabs[pin].pin, Some(TabPin::Row), "{why}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_folder_moved_to_a_profile_whose_pins_are_parked_stays_a_folder() {
+    let mut p = one_pin_in_two_profiles();
+    let folder = grouped(&mut p.w, &[&p.in_work], "Folder", true);
+    p.w.act(Action::CloseWindow { window: p.kept });
+    assert!(p.w.state.persisted.parked_pins.contains_key(&p.home));
+    let folder = folder_to_profile(&mut p.w, folder, &p.home, false);
+    assert_folder(&p.w, &folder, "Folder", &[PAGE], "parked");
+    assert_eq!(urls_in(&p.w, &p.moved, &p.home), [PAGE, PAGE]);
+}
+
+#[test]
+fn a_shared_unpinned_folder_moved_there_and_back_stays_one_folder() {
+    for from_the_other_window in [false, true] {
+        let mut w = World::new();
+        w.set_setting("shareTabsAcrossWindows", true);
+        let home = w.default_profile();
+        let work = work_profile(&mut w);
+        let (moved, page) = window_on_page(&mut w);
+        let news = w.open_tab(&moved, NEWS);
+        let folder = grouped(&mut w, &[&page, &news], "Folder", false);
+        let kept = w.open();
+        assert_eq!(urls_in(&w, &kept, &home), [PAGE, NEWS]);
+        let folder = folder_to_profile(&mut w, folder, &work, false);
+        let (folder, to) = if from_the_other_window {
+            let left = w.state.groups.values().find(|g| g.window_id == kept);
+            (left.expect("the folder left behind").id.clone(), &work)
+        } else {
+            (folder, &home)
+        };
+        folder_to_profile(&mut w, folder, to, false);
+        for win in [&moved, &kept] {
+            let pages = urls_in(&w, win, to);
+            assert_eq!(pages, [PAGE, NEWS], "{from_the_other_window} {win}");
+        }
+    }
+}
+
+#[test]
+fn a_folder_moved_to_a_profile_without_its_pins_keeps_their_keys() {
+    let mut w = World::new();
+    let work = work_profile(&mut w);
+    let (win, page) = window_on_page(&mut w);
+    let news = w.open_tab(&win, NEWS);
+    let folder = grouped(&mut w, &[&page, &news], "Folder", true);
+    w.open();
+    let keys = |w: &World, folder: &GroupId| -> Vec<String> {
+        let tabs = w.state.groups[folder].tab_ids.iter();
+        tabs.map(|t| w.state.tabs[t].pin_key().to_owned()).collect()
+    };
+    let was = keys(&w, &folder);
+    let folder = folder_to_profile(&mut w, folder, &work, false);
+    assert_folder(&w, &folder, "Folder", &[PAGE, NEWS], "moved");
+    assert_eq!(keys(&w, &folder), was);
 }

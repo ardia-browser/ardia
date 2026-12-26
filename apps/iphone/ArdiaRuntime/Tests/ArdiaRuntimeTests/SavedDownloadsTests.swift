@@ -10,24 +10,23 @@ import Testing
   private struct Saved {
     let name: String
     var createdAt: TimeInterval = 105
-    var bytes = 1
   }
 
   private func listed(
-    _ files: [Saved], recordedAs name: String, bytes: Int64? = 1, from started: Int64 = 100, to finished: Int64 = 110, state: MobileDownloadState = .finished
+    _ files: [Saved], recordedAs name: String, from started: Int64 = 100, to finished: Int64 = 110, state: MobileDownloadState = .finished
   ) throws -> String? {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
     for file in files {
       let path = directory.appending(path: file.name)
-      try Data(count: file.bytes).write(to: path)
+      try Data(count: 7).write(to: path)
       try FileManager.default.setAttributes([.creationDate: Date(timeIntervalSince1970: file.createdAt)], ofItemAtPath: path.path(percentEncoded: false))
     }
     let record = DownloadRecord(
-      id: "a", sourceUrl: "", fileName: cleanFileName(name: name), mimeType: nil, expectedBytes: bytes, receivedBytes: bytes ?? 0, state: state,
+      id: "a", sourceUrl: "", fileName: cleanFileName(name: name), mimeType: nil, expectedBytes: 3, receivedBytes: 3, state: state,
       failure: nil, startedMs: started * 1000, finishedMs: finished * 1000)
-    return LiveLibrarySource.item(record, saved: SavedDownloads(directory: directory)).fileURL?.lastPathComponent
+    return LiveLibrarySource.items([record], savedIn: directory).first?.fileURL?.lastPathComponent
   }
 
   @Test func everyFinishedDownloadHasItsFile() throws {
@@ -36,12 +35,11 @@ import Testing
     for raw in ["plain.pdf", "two  spaces.txt", "a \u{00A0}b.txt", thumbs, accents] {
       let name = DownloadName.clean(raw)
       #expect(try listed([Saved(name: name), Saved(name: "other.txt")], recordedAs: name) == name)
-      #expect(try listed([Saved(name: name, bytes: 7)], recordedAs: name, bytes: nil) == name)
     }
   }
 
   @Test func theFileThatHasTheNameWins() throws {
-    #expect(try listed([Saved(name: "a  b.txt"), Saved(name: "a b.txt", createdAt: 900, bytes: 9)], recordedAs: "a b.txt") == "a b.txt")
+    #expect(try listed([Saved(name: "a  b.txt"), Saved(name: "a b.txt", createdAt: 900)], recordedAs: "a b.txt") == "a b.txt")
     #expect(try listed([Saved(name: "a b.txt")], recordedAs: "a b.txt", state: .failed) == nil)
   }
 
@@ -54,7 +52,6 @@ import Testing
   @Test func anotherFileNeverOpensInstead() throws {
     #expect(try listed([Saved(name: "tax  report.pdf", createdAt: 500)], recordedAs: "tax report.pdf") == nil)
     #expect(try listed([Saved(name: "tax  report.pdf", createdAt: 50)], recordedAs: "tax report.pdf") == nil)
-    #expect(try listed([Saved(name: "tax  report.pdf", bytes: 2)], recordedAs: "tax report.pdf") == nil)
     #expect(try listed([Saved(name: "tax  report.pdf"), Saved(name: "tax   report.pdf")], recordedAs: "tax report.pdf") == nil)
     #expect(try listed([Saved(name: "other.txt")], recordedAs: "tax report.pdf") == nil)
   }

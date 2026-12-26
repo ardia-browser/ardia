@@ -22,9 +22,8 @@ nonisolated struct SavedDownloads {
 
   private static func isFile(_ file: URL, from record: DownloadRecord) -> Bool {
     guard let finished = record.finishedMs,
-      let values = try? file.resourceValues(forKeys: [.creationDateKey, .fileSizeKey]),
-      let created = values.creationDate?.unixMilliseconds, let size = values.fileSize
+      let created = try? file.resourceValues(forKeys: [.creationDateKey]).creationDate?.unixMilliseconds
     else { return false }
-    return created >= record.startedMs - 1000 && created <= finished + 1000 && Int64(size) == record.expectedBytes ?? Int64(size)
+    return created >= record.startedMs - 1000 && created <= finished + 1000
   }
 }

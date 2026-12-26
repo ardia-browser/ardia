@@ -239,7 +239,12 @@ public nonisolated final class LiveLibrarySource: LibrarySource {
     }
   }
 
-  static func item(_ record: DownloadRecord, saved: SavedDownloads) -> DownloadItem {
+  static func items(_ records: [DownloadRecord], savedIn directory: URL?) -> [DownloadItem] {
+    let saved = SavedDownloads(directory: directory)
+    return records.map { item($0, saved: saved) }
+  }
+
+  private static func item(_ record: DownloadRecord, saved: SavedDownloads) -> DownloadItem {
     let state: ArdiaLibrary.DownloadState =
       switch record.state {
       case .running: .running
@@ -329,8 +334,8 @@ public nonisolated final class LiveLibrarySource: LibrarySource {
   public func downloads() async throws -> [DownloadItem] {
     let client = try await client()
     do {
-      let saved = SavedDownloads(directory: downloadsDirectory)
-      let persisted = try await client.downloads.page(before: nil, limit: Self.pageLimit).map { Self.item($0, saved: saved) }
+      let records = try await client.downloads.page(before: nil, limit: Self.pageLimit)
+      let persisted = Self.items(records, savedIn: downloadsDirectory)
       return persisted + actions.privateDownloads()
     } catch {
       throw failed(error)

@@ -70,7 +70,7 @@ private fun viewing(resolver: ContentResolver, record: DownloadRecord): Intent? 
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
 }
 
-private data class SavedFile(val uri: Uri, val name: String, val size: Long, val addedSeconds: Long)
+private data class SavedFile(val uri: Uri, val name: String, val addedSeconds: Long)
 
 private val numbered = Regex("^(.*) \\(\\d+\\)(\\.[^.]*)?$")
 
@@ -81,7 +81,7 @@ private fun locate(resolver: ContentResolver, record: DownloadRecord): Uri? = ru
 
 private fun SavedFile.isFrom(record: DownloadRecord): Boolean {
     val finished = record.finishedMs ?: return false
-    return addedSeconds in record.startedMs / 1000 - 1..finished / 1000 + 1 && size == (record.expectedBytes ?: size)
+    return addedSeconds in record.startedMs / 1000 - 1..finished / 1000 + 1
 }
 
 private fun SavedFile.isCalled(saved: String): Boolean {
@@ -92,11 +92,11 @@ private fun SavedFile.isCalled(saved: String): Boolean {
 
 private fun savedFiles(resolver: ContentResolver, selection: String?, arguments: Array<String>?): List<SavedFile> {
     val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-    val columns = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATE_ADDED)
+    val columns = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.DATE_ADDED)
     return resolver.query(collection, columns, selection, arguments, "${MediaStore.MediaColumns.DATE_ADDED} DESC")?.use { cursor ->
         buildList {
             while (cursor.moveToNext()) {
-                add(SavedFile(ContentUris.withAppendedId(collection, cursor.getLong(0)), cursor.getString(1).orEmpty(), cursor.getLong(2), cursor.getLong(3)))
+                add(SavedFile(ContentUris.withAppendedId(collection, cursor.getLong(0)), cursor.getString(1).orEmpty(), cursor.getLong(2)))
             }
         }
     }.orEmpty()

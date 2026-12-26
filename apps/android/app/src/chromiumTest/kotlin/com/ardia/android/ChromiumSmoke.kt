@@ -1,7 +1,6 @@
 package com.ardia.android
 
 import android.app.Activity
-import android.app.Instrumentation
 import android.content.Intent
 import android.os.Bundle
 import com.ardia.browser.Page
@@ -17,10 +16,14 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.chromium.content_shell.ShellManager
 
-class ChromiumSmoke : Instrumentation() {
-    override fun onCreate(arguments: Bundle?) = start()
+class ChromiumSmoke : EngineComparison() {
+    override fun checkEngine(page: Page) {
+        val manager = page.view.value as ShellManager
+        check(!requireNotNull(manager.activeShell).webContents.isDestroyed)
+    }
 
     override fun onStart() {
+        if (measuring) return super.onStart()
         val result = runCatching {
             ServerSocket(0, 8, InetAddress.getByName("127.0.0.1")).use { http ->
                 thread(isDaemon = true) {

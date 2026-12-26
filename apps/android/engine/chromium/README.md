@@ -30,3 +30,24 @@ real browser tabs, verifies the active WebContents and history after a switch, r
 closes both tabs. The arm64 dispatch builds the device APK. Each job reports the size
 difference between two single-ABI debug APKs. This excludes any estimate of Play download
 size. Neither job publishes a release.
+
+## Comparing both engines on one phone
+
+The arm64 job keeps the two debug APKs, their instrumentation APKs and the engine AAR
+as a CI artifact for three days. The WebView control uses `-PardiaEngineComparison=true`
+and the package `com.ardia.browser.webview.preview`. Both apps use the same ABI and
+native library packaging. Install all four APKs on one dedicated test phone with
+fresh preview profiles. Keep brightness, refresh rate, temperature and power state
+stable. Use `scripts/agent/locked perflab -- python3 scripts/engine/android/compare.py SERIAL`
+with the Android test device serial and adb on PATH.
+
+The test opens the same loopback page with 1,200 articles and scrolls for ten seconds.
+After one warmup per engine it runs eight pairs, alternating which engine goes first.
+Each sample checks the attached view type and that the document scrolled.
+Startup measures process start to a committed activity frame under instrumentation.
+Load measures navigation start to the second animation frame after load. The frame
+intervals measure JavaScript animation callbacks. PSS covers the browser process
+only and excludes separate renderers. The report gives medians and median absolute
+deviations. A charge counter delta covers the whole phone and can be missing or
+too coarse for this workload. Use a longer controlled power test before drawing
+battery conclusions. Debug results describe this workload only.

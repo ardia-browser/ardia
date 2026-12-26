@@ -15,10 +15,16 @@ val chromium = providers.gradleProperty("ardiaChromium").orNull?.let { file(it) 
 if (chromium != null) {
     require(upgradeTarget == null && chromium.resolve("ArdiaChromium.aar").isFile())
 }
-val nativePackage = if (chromium != null) "com.ardia.browser.chromium.preview" else when (upgradeTarget) {
-    "store", "play" -> "com.ardia.browser.android"
-    "dev" -> "com.ardia.browser.android.dev"
-    else -> "com.shivamhwp.ardiarust"
+val comparison = providers.gradleProperty("ardiaEngineComparison").orNull == "true"
+if (comparison) require(upgradeTarget == null)
+val nativePackage = when {
+    chromium != null -> "com.ardia.browser.chromium.preview"
+    comparison -> "com.ardia.browser.webview.preview"
+    else -> when (upgradeTarget) {
+        "store", "play" -> "com.ardia.browser.android"
+        "dev" -> "com.ardia.browser.android.dev"
+        else -> "com.shivamhwp.ardiarust"
+    }
 }
 val phoneShared = projectDir.resolve("../../../packages/phone")
 
@@ -374,12 +380,16 @@ android {
     ndkVersion = "29.0.14206865"
     val architectures = providers.gradleProperty("ardia.core.abis").orElse("arm64-v8a,x86_64").get().split(",")
     sourceSets.getByName("main").kotlin.directories.add(if (chromium == null) "src/system/kotlin" else "src/chromium/kotlin")
+    if (comparison || chromium != null) {
+        sourceSets.getByName("androidTest").kotlin.directories.add("src/engineTest/kotlin")
+        defaultConfig.testInstrumentationRunner = "com.ardia.android.EngineComparison"
+        packaging.jniLibs.useLegacyPackaging = false
+    }
     if (chromium != null) {
         require(architectures == listOf(chromium.resolve("abi").readText().trim()))
         sourceSets.getByName("androidTest").kotlin.directories.add("src/chromiumTest/kotlin")
         defaultConfig.testInstrumentationRunner = "com.ardia.android.ChromiumSmoke"
         androidResources.noCompress += listOf("pak", "bin", "dat")
-        packaging.jniLibs.useLegacyPackaging = false
     }
     val phonon = providers.gradleProperty("ardiaPhononDir").orNull?.let { file(it) }
     if (releaseTarget) requireNotNull(phonon) { "Build Talk to Me with scripts/phonon/build-phonon-android first" }
@@ -480,7 +490,7 @@ tasks.withType<Test>().configureEach {
 }
 
 androidComponents {
-    beforeVariants(selector().withBuildType("release")) { if (chromium != null) it.enable = false }
+    beforeVariants(selector().withBuildType("release")) { if (comparison || chromium != null) it.enable = false }
     beforeVariants(selector().withBuildType("debug")) { variant ->
         if (releaseTarget) variant.enable = false
     }

@@ -80,6 +80,7 @@ pub(crate) mod net {
 pub(crate) mod windows_updates {
     #[derive(Clone, Debug, PartialEq, Eq)]
     pub enum Failure {
+        Status(u16),
         Checksum,
         Unreachable(String),
     }

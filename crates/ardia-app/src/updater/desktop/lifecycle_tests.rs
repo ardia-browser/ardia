@@ -210,6 +210,22 @@ fn a_session_stages_only_a_requested_download_and_reports_monotonic_progress() {
             newer_than_latest: true
         }
     );
+
+    let missing = Scripted {
+        checked: Ok(Checked::Missing),
+        ..Scripted::offering(SIZED, Ok(SIZED))
+    };
+    assert_eq!(
+        run(&missing, true).0,
+        Session::UpToDate {
+            newer_than_latest: false
+        }
+    );
+    assert_eq!(
+        run_over(Some(SIZED), &missing, true).0,
+        Session::Failed(Failure::Status(404)),
+        "a release that can't be read never counts as nothing newer once one is downloaded"
+    );
 }
 
 fn finish_on(backend: &DesktopBackend<Scripted>, channel: UpdateChannel) -> Session<u8, u8> {

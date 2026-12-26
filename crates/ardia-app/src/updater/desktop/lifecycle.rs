@@ -16,6 +16,7 @@ type Reading<O> = Weak<mpsc::Sender<Answer<O>>>;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Checked<O> {
     UpToDate { newer_than_latest: bool },
+    Missing,
     Offer(O),
 }
 
@@ -113,6 +114,12 @@ pub(crate) fn run_session<A: UpdateInstaller>(
         Err(failure) => return Session::Failed(failure),
         Ok(Checked::UpToDate { newer_than_latest }) => {
             return Session::UpToDate { newer_than_latest };
+        }
+        Ok(Checked::Missing) if staged.is_some() => return Session::Failed(Failure::Status(404)),
+        Ok(Checked::Missing) => {
+            return Session::UpToDate {
+                newer_than_latest: false,
+            };
         }
         Ok(Checked::Offer(offer)) => offer,
     };

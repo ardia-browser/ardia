@@ -352,7 +352,7 @@ pub fn check(
         MAX_ENVELOPE_BYTES,
     )?;
     if status == 404 {
-        return Ok(UP_TO_DATE);
+        return Ok(Checked::Missing);
     }
     if !(200..300).contains(&status) {
         return Err(Failure::Status(status));
@@ -1052,8 +1052,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             check(&*transport, &feed, &installed(7300), UpdateChannel::Stable),
-            Ok(UP_TO_DATE),
-            "a channel with no Windows feed yet is up to date"
+            Ok(Checked::Missing)
         );
         let failing = StubTransport::new(Box::new(|_, _, _| reply(503, b"")));
         assert_eq!(
@@ -1491,5 +1490,51 @@ pub(crate) mod tests {
         );
         backend.forget_ready_of(UpdateChannel::Nightly, 7400);
         assert_eq!(backend.ready(UpdateChannel::Nightly), None);
+    }
+
+    #[test]
+    fn a_feed_that_goes_missing_keeps_the_downloaded_installer() {
+        let folder = tempfile::tempdir().unwrap();
+        let files = Arc::new(Mutex::new(release("0.2.51-nightly.4", 7400, b"installer")));
+        let served = files.clone();
+        let transport = StubTransport::new(Box::new(move |_, url, _| {
+            served
+                .lock()
+                .iter()
+                .find(|(path, _)| path == url)
+                .map_or_else(|| reply(404, b""), |(_, reply)| reply.clone())
+        }));
+        let backend = Backend::new(
+            installed(7300),
+            test_feed(),
+            folder.path().to_path_buf(),
+            transport,
+        );
+        let run = |channel| {
+            let (done, wait) = std::sync::mpsc::channel();
+            assert!(backend.begin(channel, true, move |_, session| {
+                done.send(session).ok();
+            }));
+            wait.recv_timeout(Duration::from_secs(10)).unwrap()
+        };
+        assert!(matches!(run(UpdateChannel::Nightly), Session::Ready(_)));
+        files.lock().clear();
+        assert_eq!(
+            run(UpdateChannel::Nightly),
+            Session::Failed(Failure::Status(404))
+        );
+        assert_eq!(
+            backend
+                .ready(UpdateChannel::Nightly)
+                .map(|ready| ready.offer.build),
+            Some(7400)
+        );
+        assert_eq!(
+            run(UpdateChannel::Stable),
+            Session::UpToDate {
+                newer_than_latest: false
+            },
+            "a channel with no Windows feed yet is up to date"
+        );
     }
 }

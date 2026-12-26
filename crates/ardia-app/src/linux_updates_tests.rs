@@ -251,9 +251,7 @@ fn more_unsigned_versions_than_the_scan_tries_fail_the_check_instead_of_reading_
     let transport = with_appcast(&fewer, Vec::new());
     assert_eq!(
         check(&*transport, &feed(), "0.2.49", UpdateChannel::Stable, None),
-        Ok(Checked::UpToDate {
-            newer_than_latest: false
-        })
+        Ok(Checked::Missing)
     );
 }
 

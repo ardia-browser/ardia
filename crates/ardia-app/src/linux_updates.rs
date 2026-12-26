@@ -242,6 +242,9 @@ pub fn check(
     if newer.len() > VERSIONS_TRIED {
         return Err(Failure::Refused(UpdateError::Manifest));
     }
+    if !newer.is_empty() {
+        return Ok(Checked::Missing);
+    }
     Ok(Checked::UpToDate { newer_than_latest })
 }
 

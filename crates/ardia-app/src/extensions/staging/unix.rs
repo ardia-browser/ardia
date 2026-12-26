@@ -564,7 +564,17 @@ mod tests {
             tab: Some(tab),
             paths: vec![path(&dropped), path(&page)],
         });
+        engine.emit(ardia_engine::EngineEvent::ExtensionFilesDropped {
+            tab: Some(tab),
+            paths: vec![path(&dropped), path(&root.join("missing.crx"))],
+        });
         app.pump();
+        let active = app.bridge.lock().crx_installs.clone();
+        pump_until(&app, || {
+            active.load(std::sync::atomic::Ordering::Relaxed) == 0
+        });
+        assert_eq!(active.load(std::sync::atomic::Ordering::Relaxed), 0);
+        assert_eq!(installs(&engine), 0);
         engine.emit(ardia_engine::EngineEvent::ExtensionFilesDropped {
             tab: Some(tab),
             paths: vec![path(&dropped)],

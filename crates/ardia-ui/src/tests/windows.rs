@@ -1673,6 +1673,25 @@ fn little_ardia_window_title_follows_its_page(cx: &mut TestAppContext) {
     );
 }
 
+#[cfg(not(target_os = "macos"))]
+#[gpui::test]
+fn onboarding_keeps_the_latest_import_discovery_and_current_selection(cx: &mut TestAppContext) {
+    let mut o = Win::onboarding(cx, |h| h.set_import_browsers(None));
+    o.host
+        .set_import_browsers(Some(vec![import_browser("arc", "Arc", &[])]));
+    o.host
+        .set_import_browsers(Some(vec![import_browser("chrome", "Chrome", &[])]));
+    o.update(|view, _, _| view.flow.choose_source(Some(Source::Firefox)));
+    o.cx.run_until_parked();
+    assert_eq!(o.read(|v| v.flow.source), Some(Source::Firefox));
+    assert!(o.read(|v| {
+        v.tiles
+            .iter()
+            .any(|t| t.source == Source::Chrome && t.found)
+    }));
+    assert!(o.read(|v| v.tiles.iter().all(|t| t.source != Source::Arc || !t.found)));
+}
+
 #[gpui::test]
 fn import_walks_the_old_choose_and_profiles_steps(cx: &mut TestAppContext) {
     let mut w =

@@ -587,8 +587,8 @@ fn scratch_dir(tag: &str) -> std::path::PathBuf {
     std::fs::canonicalize(dir).unwrap()
 }
 
-fn drop_paths(cx: &mut TestAppContext, paths: &[std::path::PathBuf]) -> Vec<String> {
-    let browser = Browser::open(cx);
+fn submit_drop(browser: &Browser, cx: &mut TestAppContext, paths: &[std::path::PathBuf]) {
+    use gpui::InputEvent;
     let mut visual = gpui::VisualTestContext::from_window(browser.handle.into(), cx);
     let at = gpui::point(gpui::px(600.), gpui::px(400.));
     let paths = gpui::ExternalPaths(paths.iter().cloned().collect());
@@ -597,8 +597,15 @@ fn drop_paths(cx: &mut TestAppContext, paths: &[std::path::PathBuf]) -> Vec<Stri
         paths,
     });
     visual.simulate_event(gpui::FileDropEvent::Pending { position: at });
-    visual.simulate_event(gpui::FileDropEvent::Submit { position: at });
-    visual.run_until_parked();
+    visual.update(|window, cx| {
+        window.dispatch_event(
+            gpui::FileDropEvent::Submit { position: at }.to_platform_input(),
+            cx,
+        );
+    });
+}
+
+fn installs(browser: &Browser) -> Vec<String> {
     browser
         .host
         .calls()
@@ -608,6 +615,65 @@ fn drop_paths(cx: &mut TestAppContext, paths: &[std::path::PathBuf]) -> Vec<Stri
             _ => None,
         })
         .collect()
+}
+
+fn drop_paths(cx: &mut TestAppContext, paths: &[std::path::PathBuf]) -> Vec<String> {
+    let browser = Browser::open(cx);
+    submit_drop(&browser, cx, paths);
+    assert!(
+        installs(&browser).is_empty(),
+        "installation must wait for the background probe"
+    );
+    cx.run_until_parked();
+    installs(&browser)
+}
+
+#[gpui::test]
+fn a_crx_batch_keeps_order_and_rejects_a_missing_member(cx: &mut TestAppContext) {
+    let dir = scratch_dir("crx-batch");
+    let paths = [dir.join("first.CRX"), dir.join("second.crx")];
+    for path in &paths {
+        std::fs::write(path, b"Cr24").unwrap();
+    }
+    assert_eq!(
+        drop_paths(cx, &paths),
+        paths.each_ref().map(|p| p.to_string_lossy().into_owned())
+    );
+    let browser = Browser::open(cx);
+    submit_drop(&browser, cx, &paths);
+    std::fs::remove_file(&paths[1]).unwrap();
+    cx.run_until_parked();
+    assert!(installs(&browser).is_empty());
+}
+
+#[gpui::test]
+fn closing_the_window_cancels_a_pending_extension_drop(cx: &mut TestAppContext) {
+    let file = scratch_dir("crx-close").join("extension.crx");
+    std::fs::write(&file, b"Cr24").unwrap();
+    let browser = Browser::open(cx);
+    submit_drop(&browser, cx, &[file]);
+    browser.remove_window(cx);
+    assert!(installs(&browser).is_empty());
+}
+
+#[gpui::test]
+fn a_crx_drop_does_not_follow_a_profile_switch(cx: &mut TestAppContext) {
+    let file = scratch_dir("crx-profile").join("extension.crx");
+    std::fs::write(&file, b"Cr24").unwrap();
+    let browser = Browser::open(cx);
+    browser.create_profile(cx, "Work", None);
+    let original = browser.profile();
+    let profile = browser
+        .state()
+        .profile_order
+        .iter()
+        .find(|id| **id != original)
+        .unwrap()
+        .clone();
+    submit_drop(&browser, cx, &[file]);
+    browser.switch_profile(cx, &profile);
+    assert_eq!(browser.profile(), profile);
+    assert!(installs(&browser).is_empty());
 }
 
 #[gpui::test]

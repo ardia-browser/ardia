@@ -1,5 +1,6 @@
 use crate::primitives::controls::flow_buttons;
 pub mod copy;
+mod discovery;
 mod entry;
 pub mod flow;
 pub mod intro_window;
@@ -110,6 +111,7 @@ pub struct OnboardingWindowView {
     pub(crate) pinned_keys: HashMap<(ProfileId, &'static str), pins::TrackedPinEntry>,
     pub(crate) probed_system: Option<OnboardingSystem>,
     pub(crate) tiles: Vec<source::SourceTile>,
+    tile_probe: Option<gpui::Task<()>>,
     pub(crate) source_motion: source::SourceMotion,
     pub(crate) selected_preview: Option<mock::PreviewId>,
     pub(crate) mock: mock::MockWindow,
@@ -216,6 +218,7 @@ impl OnboardingWindowView {
             pinned_keys: HashMap::new(),
             probed_system: None,
             tiles: Vec::new(),
+            tile_probe: None,
             source_motion: source::SourceMotion::default(),
             selected_preview: None,
             mock: mock::MockWindow::new(),
@@ -275,7 +278,7 @@ impl OnboardingWindowView {
         };
         view.sync_app_appearance(cx);
         view.probe_system(cx);
-        view.refresh_tiles();
+        view.refresh_tiles(cx);
         if view.flow.step != Step::Intro {
             let flow_cx = view.context();
             view.flow.settle(&flow_cx);
@@ -818,24 +821,6 @@ impl OnboardingWindowView {
         window.remove_window();
     }
 
-    fn refresh_tiles(&mut self) {
-        let detected: Vec<String> = self
-            .host
-            .import_browsers()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|browser| browser.id)
-            .collect();
-        let before = std::mem::replace(
-            &mut self.tiles,
-            source::source_tiles(|path| std::path::Path::new(path).exists(), &detected),
-        );
-        let reconciled = source::reconciled_source(self.flow.source, &before, &self.tiles);
-        if reconciled != self.flow.source {
-            self.flow.follow_tile(reconciled);
-        }
-    }
-
     fn on_host_change(
         &mut self,
         topics: crate::host_data::HostTopics,
@@ -847,7 +832,7 @@ impl OnboardingWindowView {
         }
         let refresh = crate::platform::capabilities(cx).async_import_refresh();
         if refresh && topics.contains(crate::host_data::HostTopics::IMPORT) {
-            self.refresh_tiles();
+            self.refresh_tiles(cx);
         }
         cx.notify();
     }

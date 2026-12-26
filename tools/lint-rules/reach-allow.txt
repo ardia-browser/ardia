@@ -283,8 +283,6 @@ crates/ardia-telemetry/src/native_crash/runs.rs::note_still_running from crates/
 crates/ardia-telemetry/src/store.rs::write_atomic from crates/ardia-telemetry/src/client.rs::write_saved_now replace the usage worker writes this; the main thread only after that worker has gone
 crates/ardia-ui/src/import/mod.rs::import_safari_export from choose_safari_zip is_dir one check of the path the person picked, before the import moves to its worker (#13501)
 crates/ardia-ui/src/import/mod.rs::import_safari_export from handle is_dir one check of the path the person picked, before the import moves to its worker (#13501)
-crates/ardia-ui/src/onboarding/mod.rs::refresh_tiles from on_host_change exists one check per known browser when the import list changes (#13501)
-crates/ardia-ui/src/onboarding/mod.rs::refresh_tiles from open exists one check per known browser when the import list changes (#13501)
 crates/ardia-ui/src/settings/extras.rs::password_app_needs_pairing from crates/ardia-app/src/password_app_pairing.rs::password_app_present exists looks for the password app and its small list of allowed browsers (#13501)
 crates/ardia-ui/src/settings/extras.rs::read_allowed_browsers from password_app_needs_pairing metadata+open+read_to_end+symlink_metadata looks for the password app and its small list of allowed browsers (#13501)
 crates/ardia-ui/src/window/page_overlays.rs::dropped_file_entries from dropped_entries metadata open_dropped_files looks at dropped files on the background executor; this branch only sees drops without files

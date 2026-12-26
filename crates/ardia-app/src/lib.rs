@@ -254,6 +254,8 @@ pub mod telemetry_events;
 pub mod telemetry_snapshot;
 #[cfg(test)]
 mod test_fixtures;
+#[cfg(test)]
+mod test_folders;
 mod text_prompts;
 pub mod text_services;
 pub mod theme_preset_counts;

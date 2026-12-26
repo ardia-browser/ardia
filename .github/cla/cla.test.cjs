@@ -33,10 +33,6 @@ function commentBy(login, body, id, { bot = false, databaseId } = {}) {
   return { fullDatabaseId: String(id), createdAt: "2026-11-23T10:00:00Z", body, author };
 }
 
-function connection(nodes, size = 100) {
-  return { all: nodes, size };
-}
-
 function fakeGithub({ commits = [], comments = [], signed = [], fileMissing = false, truncated = false, runs = [], conflictOnce = false } = {}) {
   const calls = [];
   const file = { signedContributors: signed };
@@ -129,6 +125,27 @@ test("the owner's push costs one GraphQL read and nothing else", async () => {
   const { core } = await runWith(github, pullEvent("synchronize"));
   assert.equal(core.failed, null);
   assert.deepEqual(github.names(), ["graphql.ClaPull"]);
+});
+
+test("a used-up GitHub limit is waited out, and the check then gives its real answer", async () => {
+  for (const [who, failed] of [[users.owner, null], [users.alice, /have to sign the CLA/]]) {
+    const github = fakeGithub({ commits: [commitBy(who)] });
+    let at = Date.UTC(2026, 11, 25, 14, 43);
+    const waits = [];
+    const limit = Object.assign(new Error("Request failed due to following response errors:\n - API rate limit already exceeded for site ID installation."), {
+      name: "GraphqlResponseError",
+      errors: [{ type: "RATE_LIMIT", code: "graphql_rate_limit" }],
+      headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(at / 1000 + 900) },
+    });
+    const refusals = [limit];
+    const limited = { ...github, graphql: async (query, variables) => { if (refusals.length) throw refusals.pop(); return github.graphql(query, variables); } };
+    const core = fakeCore();
+    const clock = { now: () => at, sleep: async (ms) => { waits.push(ms); at += ms; }, random: () => 0 };
+    await cla.run({ github: limited, context: pullEvent("synchronize"), core, clock });
+    assert.deepEqual(waits, [900_000]);
+    if (failed) assert.match(core.failed, failed);
+    else assert.equal(core.failed, null);
+  }
 });
 
 test("a contributor who signed before passes with one read, and the action's re-run lookups are gone", async () => {

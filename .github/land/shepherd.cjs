@@ -19,14 +19,13 @@ const MAX_FLAKY_DAYS = 14;
 const MAX_JSON_MERGES = 5;
 const MAX_FLAKE_RUNS = 10;
 const MAX_NEW_FLAGS = 15;
-const SIBLING_BATCH = 50;
+const SIBLING_BATCH = 35;
 const EXAMINED_KEEP = 500;
 const BOARD_BRANCH = "pr-board";
 const BOARD_FILE = "board.json";
 const BOARD_VERSION = 1;
 const BOARD_COMMIT_PREFIX = "PR board ";
 const PAGE = 20;
-const THREAD_PAGE = 100;
 const TRUSTED = "vouch:trusted";
 const LAND = "land";
 const UNVOUCHED = "vouch:unvouched";
@@ -44,6 +43,9 @@ const CACHE_USAGE_ROUTE = "GET /repos/{owner}/{repo}/actions/cache/usage";
 const CACHE_DISPATCH_BYTES = 7.5e9;
 const CACHE_URGENT_BYTES = 8.5e9;
 const CACHE_PRUNE_COOLDOWN_MS = 30 * 60 * 1000;
+const WINDOWS_WORKFLOW = "windows.yml";
+const WINDOWS_APP_CACHE_MARKER = "windows-app-cache-saved";
+const WINDOWS_APP_CACHE_MAX_AGE_MS = 45 * 60 * 1000;
 const FLAKY_PATH = path.join(__dirname, "flaky.json");
 const OWNER_PATH = path.join(__dirname, "..", "OWNER.td");
 
@@ -51,7 +53,6 @@ const PR_FIELDS = `
   number title url updatedAt isDraft isCrossRepository locked headRefName headRefOid mergeable state ${gate.FACT_FIELDS}
   autoMergeRequest { enabledAt }
   labels(first: 100) { totalCount nodes { name } }
-  reviewThreads(first: ${THREAD_PAGE}) { totalCount nodes { isResolved } }
   commits(last: 1) { nodes { commit { oid checkSuites(first: 100) { totalCount nodes { databaseId status conclusion app { slug } workflowRun { databaseId event workflow { name } } } } statusCheckRollup { contexts(first: ${gate.CONTEXT_PAGE}) { ${gate.CONTEXT_FIELDS} } } } } }`;
 
 const BOARD_QUERY = `query($owner: String!, $name: String!, $cursor: String) {
@@ -182,7 +183,7 @@ function failedRuns(prs, examined) {
   const runs = new Map();
   for (const pr of prs) {
     if (untracked(pr)) continue;
-    for (const context of gate.latestContexts(pr.contexts)) {
+    for (const context of gate.latestContexts(pr.contexts, pr.suites)) {
       if (context.kind !== "check" || context.app !== "github-actions" || !context.runId || !PR_EVENTS.has(context.event)) continue;
       if (context.status !== "COMPLETED" || !["FAILURE", "TIMED_OUT"].includes(context.conclusion)) continue;
       if (examined.includes(String(context.runId)) || runs.has(context.runId)) continue;
@@ -403,7 +404,7 @@ async function siblingsOutsideRead(github, repo, prs, byHead, visualCache, uiSur
       }
       const extra = nodes
         .filter((node) => node.state === "OPEN" && node.headRefOid === head && !known.has(node.number))
-        .map((node) => ({ number: node.number, head: node.headRefOid, base: node.baseRefName, baseOid: node.baseRefOid || "", isDraft: node.isDraft, labels: node.labels.nodes.filter(Boolean).map((item) => item.name), labelsComplete: node.labels.nodes.every(Boolean) && node.labels.totalCount <= node.labels.nodes.length, issue: gate.issueFacts(node), visual: gate.visualFacts(node), uiSurface: gate.uiSurfaceFacts(node), codex: gate.codexFacts(node) }));
+        .map((node) => ({ number: node.number, head: node.headRefOid, base: node.baseRefName, baseOid: node.baseRefOid || "", isDraft: node.isDraft, labels: node.labels.nodes.filter(Boolean).map((item) => item.name), labelsComplete: node.labels.nodes.every(Boolean) && node.labels.totalCount <= node.labels.nodes.length, issue: gate.issueFacts(node), visual: gate.visualFacts(node), uiSurface: gate.uiSurfaceFacts(node), codex: gate.codexFacts(node), coderabbit: gate.coderabbitFacts(node) }));
       if (extra.length) found.set(head, extra);
     });
   }
@@ -572,6 +573,36 @@ async function guardCacheUsage(github, repo, defaultBranch, core, dryRun, now = 
   }
 }
 
+function withinWindowsAppCacheAge(stamp, now) {
+  const age = now - Date.parse(stamp || "");
+  return age >= 0 && age < WINDOWS_APP_CACHE_MAX_AGE_MS;
+}
+
+function windowsAppCacheDue(artifacts, defaultBranch, now, lastBuildAt) {
+  const saved = artifacts
+    .filter(({ workflow_run: from }) => from && from.head_branch === defaultBranch && from.head_repository_id === from.repository_id)
+    .map((artifact) => artifact.created_at);
+  return ![...saved, lastBuildAt].some((stamp) => withinWindowsAppCacheAge(stamp, now));
+}
+
+async function keepWindowsAppCache(github, repo, defaultBranch, core, dryRun, clock = Date.now, lastBuildAt = null) {
+  try {
+    const { data } = await github.rest.actions.listArtifactsForRepo({ owner: repo.owner, repo: repo.repo, name: WINDOWS_APP_CACHE_MARKER, per_page: 100 });
+    if (!windowsAppCacheDue(data.artifacts, defaultBranch, clock(), lastBuildAt)) return null;
+    const { data: history } = await github.rest.actions.listWorkflowRuns({ owner: repo.owner, repo: repo.repo, workflow_id: WINDOWS_WORKFLOW, branch: defaultBranch, event: "workflow_dispatch", per_page: 1 });
+    const observedAt = clock();
+    if (history.workflow_runs.some((build) => withinWindowsAppCacheAge(build.created_at, observedAt))) return null;
+    if (!dryRun) {
+      await github.rest.actions.createWorkflowDispatch({ owner: repo.owner, repo: repo.repo, workflow_id: WINDOWS_WORKFLOW, ref: defaultBranch, inputs: { build: "x64-app" } });
+    }
+    core.info(`Nothing saved the Windows app cache in ${WINDOWS_APP_CACHE_MAX_AGE_MS / 60000} minutes: ${dryRun ? "would dispatch" : "dispatched"} ${WINDOWS_WORKFLOW} on ${defaultBranch}`);
+    return { action: dryRun ? "would-build-windows-app" : "build-windows-app" };
+  } catch (error) {
+    core.warning(`Windows app cache: ${error.message}`);
+    return null;
+  }
+}
+
 function gateStateMatches(verdict, previous) {
   if (!previous) return false;
   if (verdict.state === "pending") return previous.status !== "COMPLETED";
@@ -658,7 +689,8 @@ async function stillMergeable(github, repo, candidate, defaultBranch) {
   return data.state === "open" && !data.draft && data.head.sha === candidate.head && data.base.ref === defaultBranch && !vetoed && labels.includes(TRUSTED) && labels.includes(LAND);
 }
 
-async function run({ github, context, core, now = Date.now(), appToken = process.env.LAND_APP_TOKEN || "", dryRun = false, mergeCandidates = mergeMainModule.mergeCandidates }) {
+async function run({ github, context, core, now: startedAt, clock = startedAt === undefined ? Date.now : () => startedAt, appToken = process.env.LAND_APP_TOKEN || "", dryRun = false, mergeCandidates = mergeMainModule.mergeCandidates }) {
+  const now = startedAt ?? clock();
   github = gate.tolerateIpAllowList(github, (message) => core.warning(message));
   const repo = context.repo;
   const repoName = `${repo.owner}/${repo.repo}`;
@@ -815,6 +847,10 @@ async function run({ github, context, core, now = Date.now(), appToken = process
   if (cacheAction) actions.push(cacheAction);
   const cachePruneAt = cacheAction ? new Date(now).toISOString() : state.cachePruneAt;
 
+  const windowsAction = await keepWindowsAppCache(github, repo, defaultBranch, core, dryRun, clock, state.windowsAppBuildAt);
+  if (windowsAction) actions.push(windowsAction);
+  const windowsAppBuildAt = windowsAction ? new Date(now).toISOString() : state.windowsAppBuildAt;
+
   const wakeAction = await wakeLand(github, repo, defaultBranch, pickLandWakeTarget(prs, byHead, unseenSiblings, rawVerdicts, rerunNumbers), core, dryRun, now);
   if (wakeAction) actions.push(wakeAction);
 
@@ -836,7 +872,7 @@ async function run({ github, context, core, now = Date.now(), appToken = process
     autoMergeAllowed,
     prs: entries,
     actions,
-    state: { stalled: stalledState, jsonTried: tried, visualByHead: visualCache, uiSurfaceByHead: uiSurfaceCache, examinedRuns: examined.slice(-EXAMINED_KEEP), cachePruneAt },
+    state: { stalled: stalledState, jsonTried: tried, visualByHead: visualCache, uiSurfaceByHead: uiSurfaceCache, examinedRuns: examined.slice(-EXAMINED_KEEP), cachePruneAt, windowsAppBuildAt },
   };
   if (dryRun) core.info(JSON.stringify({ actions, prs: entries.length }, null, 1));
   else await writeBoard(github, repo, board, refSha);
@@ -853,6 +889,7 @@ module.exports = {
   QUIET_MS,
   MAX_FLAKY_DAYS,
   MAX_NEW_FLAGS,
+  SIBLING_BATCH,
   LAND_WORKFLOW,
   LAND_RUN_STALE_MS,
   CONTEXT_CONCURRENCY,
@@ -862,6 +899,10 @@ module.exports = {
   CACHE_URGENT_BYTES,
   CACHE_PRUNE_COOLDOWN_MS,
   cachePruneDue,
+  WINDOWS_WORKFLOW,
+  WINDOWS_APP_CACHE_MARKER,
+  windowsAppCacheDue,
+  keepWindowsAppCache,
   guardCacheUsage,
   gateStateMatches,
   pickLandWakeTarget,

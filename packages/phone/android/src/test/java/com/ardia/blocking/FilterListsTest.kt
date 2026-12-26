@@ -111,6 +111,56 @@ class FilterListsTest {
     }
 
     @Test
+    fun aListRemovedWhileItsUpdateDownloadsLeavesNothingBehind() = runBlocking {
+        for (etag in listOf(null, "same")) Fixture().use { fixture ->
+            val url = "https://lists.test/own.txt"
+            fixture.downloader.serve(url, "||old.example^", etag = etag)
+            val lists = fixture.lists()
+            val id = lists.addCustomList(url).id
+            fixture.downloader.beforeReply = { lists.removeList(id).join() }
+            if (etag == null) lists.updateNow() else lists.updateIfNeeded(fixture.clock.now + 30L * 86_400_000L)
+            assertNull("the update ran", fixture.downloader.beforeReply)
+            assertNull(lists.list(id))
+            val left = fixture.directory.file.walk().filter { it.isFile && (id in it.name || id in it.readText()) }.toList()
+            assertEquals(emptyList<File>(), left)
+        }
+    }
+
+    @Test
+    fun aListRemovedBeforeItsTurnLeavesNoFailureForWhenItIsAddedAgain() = runBlocking {
+        Fixture().use { fixture ->
+            val urls = listOf("https://lists.test/a.txt", "https://lists.test/b.txt")
+            for (url in urls) fixture.downloader.serve(url, "||ads.example^")
+            val lists = fixture.lists()
+            val ids = urls.map { lists.addCustomList(it).id }
+            fixture.downloader.requests.clear()
+            fixture.downloader.beforeReply = { lists.removeList(ids[1]).join() }
+            lists.updateNow()
+            assertEquals(urls.take(1), fixture.downloader.requests.map { it.url })
+            assertEquals(ids.take(1), lists.state.value.lists.filter { it.isCustom }.map { it.id })
+            assertEquals(FilterListState.Ready, lists.addCustomList(urls[1]).state)
+        }
+    }
+
+    @Test
+    fun aListAddedAgainWhileItsOldUpdateDownloadsKeepsTheNewerText() = runBlocking {
+        Fixture().use { fixture ->
+            val url = "https://lists.test/own.txt"
+            fixture.downloader.serve(url, "||old.example^")
+            val lists = fixture.lists()
+            val id = lists.addCustomList(url).id
+            fixture.downloader.beforeReply = {
+                lists.removeList(id).join()
+                fixture.downloader.serve(url, "||new.example^")
+                lists.addCustomList(url)
+            }
+            lists.updateNow()
+            assertEquals("||new.example^", lists.sourceFile(id).readText())
+            assertNotNull(lists.list(id))
+        }
+    }
+
+    @Test
     fun launchReadsTheCompiledCacheInsteadOfParsing() = runBlocking {
         Fixture(FilterListCatalog("test", listOf(Fixture.entry("easylist"), Fixture.entry("easyprivacy", group = "privacy")))).use { fixture ->
             fixture.downloader.serve("https://lists.test/easylist.txt", resource("easylist-sample.txt"))

@@ -705,6 +705,8 @@ class FilterLists(
         var offline = false
         try {
             for (id in ids) {
+                if (sourceUrls(id).isEmpty()) continue
+                val wanted = customList(id)
                 states[id] = FilterListState.Downloading
                 publish()
                 var outcome: FilterListState? = FilterListState.Failed(DownloadMessages.GENERIC)
@@ -712,6 +714,10 @@ class FilterLists(
                     try {
                         val previous = if (force || !sourceFile(id).isFile) null else record.lists[id]
                         val fetched = fetch(url, previous, allowExpensive)
+                        if (customList(id) !== wanted) {
+                            outcome = null
+                            break
+                        }
                         if (fetched == null) {
                             if (previous != null) {
                                 record = record.copy(lists = record.lists + (id to previous.copy(downloadedAt = clock())))
@@ -723,7 +729,7 @@ class FilterLists(
                         val previousGeneration = sourceGenerations[id] ?: 0L
                         val nextGeneration = bumpSourceGeneration(id)
                         try {
-                            withContext(Dispatchers.IO) { writeText(sourceFile(id), fetched.text) }
+                            writeText(sourceFile(id), fetched.text)
                         } catch (error: Throwable) {
                             if (sourceGenerations[id] == nextGeneration) sourceGenerations[id] = previousGeneration
                             throw error
@@ -746,7 +752,7 @@ class FilterLists(
                         outcome = FilterListState.Failed(DownloadMessages.forError(error))
                     }
                 }
-                if (outcome == null) states.remove(id) else states[id] = outcome
+                if (outcome == null || customList(id) !== wanted) states.remove(id) else states[id] = outcome
             }
         } finally {
             isUpdating = false
@@ -780,8 +786,10 @@ class FilterLists(
     private fun enabledIds(): List<String> =
         catalog.lists.map { it.id }.filter { it in selection } + custom.map { it.id }.filter { it in selection }
 
+    private fun customList(id: String): CustomFilterList? = custom.firstOrNull { it.id == id }
+
     private fun sourceUrls(id: String): List<String> =
-        catalog.lists.firstOrNull { it.id == id }?.urls ?: custom.firstOrNull { it.id == id }?.let { listOf(it.url) }.orEmpty()
+        catalog.lists.firstOrNull { it.id == id }?.urls ?: customList(id)?.let { listOf(it.url) }.orEmpty()
 
     private fun updateAfterDays(id: String): Long = (catalog.lists.firstOrNull { it.id == id }?.updateAfter ?: 5).toLong()
 

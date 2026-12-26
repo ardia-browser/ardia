@@ -40,16 +40,19 @@ pub const PUSHED_ADDRESSES: &str = r#"(() => {
   if (window.navigation) return;
   const apply = Reflect.apply;
   const dispatch = EventTarget.prototype.dispatchEvent;
-  const Pushed = Event;
+  const Told = Event;
   const doc = document;
-  History.prototype.pushState = new Proxy(History.prototype.pushState, {
-    apply(push, self, args) {
-      apply(dispatch, doc, [new Pushed("ardia:address-pushing")]);
-      const result = apply(push, self, args);
-      apply(dispatch, doc, [new Pushed("ardia:address-pushed")]);
-      return result;
-    },
-  });
+  const telling = (name, change) =>
+    new Proxy(change, {
+      apply(change, self, args) {
+        apply(dispatch, doc, [new Told("ardia:address-look")]);
+        const result = apply(change, self, args);
+        apply(dispatch, doc, [new Told(name)]);
+        return result;
+      },
+    });
+  History.prototype.pushState = telling("ardia:address-pushed", History.prototype.pushState);
+  History.prototype.replaceState = telling("ardia:address-look", History.prototype.replaceState);
 })();"#;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

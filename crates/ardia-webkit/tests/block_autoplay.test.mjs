@@ -38,6 +38,9 @@ const page = (navigationApi) => {
     pushState(_, __, url) {
       location.href = url;
     }
+    replaceState(_, __, url) {
+      location.href = url;
+    }
   }
   const location = { href: HOME };
   const history = new History();
@@ -71,6 +74,7 @@ const page = (navigationApi) => {
   };
   return {
     video,
+    address: () => location.href,
     askFromArdia: () => playRequest().ask(),
     wait: (ms) => (time += ms),
     press: (href, type = "pointerdown", key) => emit(type, { key, composedPath: () => (href ? [{}, new HTMLAnchorElement(href)] : [{}]) }),
@@ -79,7 +83,7 @@ const page = (navigationApi) => {
       if (navigationApi) emit("currententrychange", { navigationType: "push" });
     },
     replace: (url) => {
-      location.href = url;
+      history.replaceState(null, "", url);
       if (navigationApi) emit("currententrychange", { navigationType: "replace" });
     },
     back: (url) => {
@@ -140,6 +144,69 @@ for (const navigationApi of [true, false]) {
     assert.equal(m.play(), true, "the same video resumes, as with a media key");
   });
 
+  test(`a video started with Play goes on when the address changes after the five seconds (${kind})`, () => {
+    const p = page(navigationApi);
+    const [m, other] = [p.video("a"), p.video("b")];
+    p.press();
+    p.wait(1000);
+    assert.equal(m.play(), true);
+    assert.equal(other.play(), true);
+    p.wait(4500);
+    p.push(at(1));
+    assert.equal(m.paused, false, "the one somebody asked for");
+    assert.equal(other.paused, true, "a second one started with it");
+  });
+
+  test(`one click on Play covers one change of the address, not the next video too (${kind})`, () => {
+    const p = page(navigationApi);
+    const m = p.video("a");
+    p.press();
+    p.push(at(1));
+    assert.equal(m.play(), true);
+    p.wait(2000);
+    p.push(at(2));
+    assert.equal(m.paused, false);
+    m.load("b");
+    assert.equal(m.play(), false);
+  });
+
+  test(`a video the page pauses and resumes counts from its first start (${kind})`, () => {
+    const p = page(navigationApi);
+    const m = p.video("a");
+    p.press();
+    assert.equal(m.play(), true);
+    p.wait(60_000);
+    m.pause();
+    assert.equal(m.play(), true);
+    p.push(at(1));
+    assert.equal(m.paused, false);
+  });
+
+  test(`a stream somebody started resumes after the address changed, and another stream waits (${kind})`, () => {
+    const p = page(navigationApi);
+    const m = p.video("");
+    m.srcObject = { stream: 1 };
+    p.press();
+    assert.equal(m.play(), true);
+    p.wait(60_000);
+    p.push(at(1));
+    m.pause();
+    assert.equal(m.play(), true);
+    m.pause();
+    m.srcObject = { stream: 2 };
+    assert.equal(m.play(), false);
+  });
+
+  test(`a video its link opens stops when the page replaces its address with another page's (${kind})`, () => {
+    const p = page(navigationApi);
+    const m = p.video("a");
+    p.press(`${HOME}clip/1`);
+    assert.equal(m.play(), true);
+    p.wait(1000);
+    p.replace(`${HOME}clip/1`);
+    assert.equal(m.paused, true);
+  });
+
   test(`a small change of the address keeps a click (${kind})`, () => {
     const p = page(navigationApi);
     p.press();
@@ -161,44 +228,50 @@ for (const navigationApi of [true, false]) {
   });
 }
 
-test("every sequence of five clicks, moves, plays and waits follows the rule, with and without the Navigation API", () => {
-  const steps = ["press", "link", "push", "replace", "play", "next", "wait"];
+test("every five clicks, moves, plays, pauses and waits that begin with a click follow the rule, with and without the Navigation API", () => {
+  const steps = ["press", "link", "push", "replace", "replace page", "play", "pause", "next", "wait"];
+  const check = (chosen, navigationApi) => {
+    const p = page(navigationApi);
+    const m = p.video("0");
+    let address = 0, source = 0, time = 0, pressedAt = -Infinity, link = false, movedOnce = false, asked = false, allowed = null, playing = false;
+    const moved = () => {
+      if (pressedAt > time - 5000 && !link && !movedOnce) return (movedOnce = true);
+      asked = false;
+      if (playing && !allowed.chosen && allowed.at >= Math.max(pressedAt, time - 5000)) [allowed, playing] = [null, false];
+    };
+    for (const step of chosen) {
+      if (step === "press" || step === "link") {
+        p.press(step === "link" ? at(address + 1) : null);
+        [asked, pressedAt, link, movedOnce] = [true, time, step === "link", false];
+      } else if (step === "push") {
+        p.push(at(++address));
+        moved();
+      } else if (step === "replace page") {
+        p.replace(`${HOME}clip/${++address}`);
+        moved();
+      } else if (step === "replace") p.replace(`${p.address()}${p.address().includes("?") ? "&" : "?"}t=1`);
+      else if (step === "wait") p.wait((time += 3000) && 3000);
+      else if (step === "pause") {
+        m.pause();
+        playing = false;
+      } else if (step === "next") {
+        m.load(String(++source));
+        [allowed, playing] = [null, false];
+      } else if (!playing) {
+        m.play();
+        playing = asked || !!allowed;
+        if (playing) allowed ??= { at: time, chosen: asked && !link && time - pressedAt < 5000 };
+      } else m.play();
+      assert.equal(!m.paused, playing, `${chosen} at ${step} (${navigationApi})`);
+    }
+  };
   let runs = 0;
-  for (let run = 0; run < steps.length ** 5; run++) {
-    const chosen = Array.from({ length: 5 }, (_, i) => steps[Math.floor(run / steps.length ** i) % steps.length]);
-    if (chosen.at(-1) !== "play") continue;
+  for (let run = 0; run < 2 * steps.length ** 4; run++) {
+    const chosen = Array.from({ length: 5 }, (_, i) => steps[Math.floor(run / steps.length ** (4 - i)) % steps.length]);
+    if (!chosen.includes("play")) continue;
+    assert.ok(chosen[0] === "press" || chosen[0] === "link");
     runs++;
-    const results = [true, false].map((navigationApi) => {
-      const p = page(navigationApi);
-      const m = p.video("0");
-      let address = 0, source = 0, time = 0, pressedAt = -Infinity, link = false, asked = false, allowed = null, started = -Infinity;
-      return chosen.map((step) => {
-        if (step === "press" || step === "link") {
-          p.press(step === "link" ? at(address + 1) : null);
-          [asked, pressedAt, link] = [true, time, step === "link"];
-        } else if (step === "push") {
-          p.push(at(++address));
-          if (!(pressedAt > time - 5000 && !link)) {
-            asked = false;
-            if (started >= Math.max(pressedAt, time - 5000)) allowed = null;
-          }
-        } else if (step === "replace") p.replace(address ? `${at(address)}&t=1` : `${HOME}?t=1`);
-        else if (step === "wait") p.wait((time += 6000) && 6000);
-        else if (step === "next") {
-          m.load(String(++source));
-          [allowed, started] = [null, -Infinity];
-        } else {
-          const was = !m.paused;
-          const plays = m.play();
-          if (!was) {
-            assert.equal(plays, asked || allowed === source, `${chosen} (${navigationApi})`);
-            if (plays) [allowed, started] = [source, time];
-          }
-        }
-        return m.paused;
-      });
-    });
-    assert.deepEqual(results[0], results[1], String(chosen));
+    for (const navigationApi of [true, false]) check(chosen, navigationApi);
   }
-  assert.equal(runs, steps.length ** 4);
+  assert.equal(runs, 2 * (steps.length ** 4 - (steps.length - 1) ** 4));
 });

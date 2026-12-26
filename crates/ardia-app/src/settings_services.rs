@@ -1007,7 +1007,6 @@ pub fn reset_install_id(data_dir: &std::path::Path) -> Result<Value, String> {
         doc = json!({});
     }
     doc["installId"] = Value::from(id.clone());
-    doc["sharingSince"] = Value::from(ardia_state::store::now_ms());
     write_versioned(
         &dir,
         crate::sharing_doc::DOC,
@@ -1377,10 +1376,9 @@ mod tests {
         let dir = tempfile::tempdir().expect("dir");
         std::fs::write(
             dir.path().join(crate::sharing_doc::DOC),
-            r#"{"version":2,"sharing":true,"installId":"old","sharingSince":5}"#,
+            r#"{"version":2,"sharing":true,"installId":"old"}"#,
         )
         .expect("write");
-        let before = ardia_state::store::now_ms();
         let local = dir.path().join("Telemetry").join("local");
         std::fs::create_dir_all(&local).expect("local");
         std::fs::write(local.join("app-2026-11-26.jsonl"), b"{}\n").expect("line");
@@ -1394,7 +1392,6 @@ mod tests {
         )
         .expect("json");
         assert_eq!(doc["sharing"], true);
-        assert!(doc["sharingSince"].as_i64() >= Some(before));
     }
 
     #[test]

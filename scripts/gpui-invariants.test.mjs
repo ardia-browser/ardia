@@ -7406,9 +7406,8 @@ test("the app reads the very record of a failed start that the Windows launcher 
   const written = kinds(launcher, /const std::string name =[\s\S]*?;/);
   assert.equal(written.length, 3);
   assert.deepEqual(kinds(app, /\["library"[^\]]*\]/), written);
-  const claimed = app.match(/CLAIMED: &str = "([^"]+)"/)?.[1];
   const left = read("packages/core-rs/crates/ardia-shell-migration/src/names.rs");
-  for (const name of [file, claimed]) assert.ok(left.includes(`"${name}"`), "a move to another shell leaves the record behind");
+  assert.ok(left.includes(`"${file}"`), "a move to another shell leaves the record behind");
 });
 
 test("every Settings call goes through the one gate that opens a profile the engine closed", () => {

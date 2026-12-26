@@ -145,12 +145,11 @@ Linux and Windows it reads them only from inside the profile its engine opened, 
 never sends the everyday app's crashes, and the everyday app never sends that launch's.
 
 On Windows, a start that fails before the app runs leaves `start-failure.json` in the data folder, with only the kind of
-failure, the Windows error or refusal code and whether a security policy blocked it. Ardia looks at it when it starts
-and every hour. It renames the file to `start-failure.sending.json`, sends it as `app_start_failed` if it was written
-after sharing was last turned on and the anonymous ID last reset (`sharingSince` in `telemetry.json`), and removes it
-once the event is saved in the queue. With sharing off, or for an older file, one dated in the future or one that isn't
-a valid record, it removes the file unsent. A file it can't read yet, or whose event couldn't be saved, stays for the
-next look, which sends the same event with the same ID and time. Other systems never read or remove it.
+failure, the Windows error or refusal code and whether a security policy blocked it. The next start that works removes
+the file and then sends it once as `app_start_failed`, like any other event and with the current time. It sends it only
+if sharing is on and the file is newer than the last decision about sharing (`decidedAt` in `telemetry.json`), isn't
+dated in the future and is a valid record. If the file can't be removed, nothing is sent and it stays for the next
+start. Other systems never read or remove it.
 
 - **Linux.** `ardia-launch` gives the crash handler `<profile>/Ardia Crash Reports` in the profile the app itself will
   use, whatever `--user-data-dir` or an inherited `BREAKPAD_DUMP_LOCATION` says. A launch that doesn't run the app, or

@@ -374,7 +374,6 @@ pub fn sharing_patch(
             .map_or_else(install_id, str::to_owned);
         patch.insert("installId".into(), json!(id));
         patch.insert("crashCursor".into(), json!(now));
-        patch.insert("sharingSince".into(), json!(now));
         patch.insert("lastVersion".into(), json!(app_version));
         patch.insert("settingsDay".into(), Value::Null);
         patch.insert("sessionOpen".into(), json!(true));
@@ -667,7 +666,6 @@ mod tests {
         assert!(set_sharing(&dir, true, 50, "9.9", || "fresh".into()));
         let doc = load_telemetry_doc(&dir);
         assert_eq!(doc.get("installId").and_then(Value::as_str), Some("abc"));
-        assert_eq!(doc.get("sharingSince"), Some(&json!(50)));
         assert_eq!(
             load_telemetry(&dir),
             TelemetryChoice {

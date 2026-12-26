@@ -202,7 +202,6 @@ enum Msg {
         line: String,
         after_clears: u64,
     },
-    Past(Box<deferred::Past>),
     SaveChoice,
     PeriodChanged,
     Flush(Option<SyncSender<()>>),
@@ -875,9 +874,6 @@ impl Client {
             return false;
         }
         let epoch = consent.map(|c| c.epoch().to_owned()).unwrap_or_default();
-        if let Some(settle) = delivery.settle {
-            return self.queue_past(record, epoch, settle);
-        }
         self.deliver(Msg::Event {
             record,
             epoch,
@@ -1011,7 +1007,6 @@ impl Client {
             json!(install_id.unwrap_or_else(|| self.upcoming_install_id())),
         );
         patch.insert("crashCursor".into(), json!(now));
-        patch.insert("sharingSince".into(), json!(now));
         patch.insert("lastVersion".into(), json!(info.app_version));
         patch.insert("lastBuild".into(), json!(info.app_build));
         patch.insert("settingsDay".into(), Value::Null);
@@ -1052,7 +1047,6 @@ impl Client {
         patch.shift_remove("watchEndedNotice");
         patch.insert("sharing".into(), json!(keeps_sharing));
         patch.insert("installId".into(), json!(install_id));
-        patch.insert("sharingSince".into(), json!(now_ms()));
         patch.insert(
             "sessionId".into(),
             if had_session {
@@ -1573,7 +1567,6 @@ impl Worker {
                 line,
                 after_clears,
             } => self.record_local(day, line, after_clears),
-            Msg::Past(past) => self.queue_and_settle(*past),
             Msg::SaveChoice => {
                 self.client.write_saved();
             }
@@ -2555,123 +2548,6 @@ pub(crate) mod tests {
         assert!(cleared.try_recv().is_ok());
         h.worker.handle(still_queued);
         assert_eq!(local_lines(&mut h), ["after"]);
-    }
-
-    #[test]
-    fn a_past_event_is_saved_settled_and_listed_in_one_step_whatever_happens_while_it_waits() {
-        type Change = fn(&Client);
-        let cases: [(&str, Change, bool, [bool; 3]); 6] = [
-            ("nothing", |_| (), true, [true, true, true]),
-            (
-                "a full channel",
-                |client| while client.tx.try_send(Msg::Flush(None)).is_ok() {},
-                true,
-                [true, true, true],
-            ),
-            ("a refused settle", |_| (), false, [true, true, false]),
-            (
-                "a cleared history",
-                |client| drop(client.enqueue_local_clear()),
-                true,
-                [true, true, false],
-            ),
-            (
-                "a new id",
-                |client| drop(client.replace_install_id()),
-                true,
-                [false, false, false],
-            ),
-            (
-                "sharing off",
-                |client| client.set_sharing(false, SharingSource::Settings, None),
-                true,
-                [false, false, false],
-            ),
-        ];
-        let _serial = consent::TEST_PERIOD.lock();
-        for (case, change, settles, [queued, asked, listed]) in cases {
-            let _scope = crate::scope::isolated();
-            let mut h = harness(true);
-            let was_asked = Arc::new(AtomicBool::new(false));
-            let ask = was_asked.clone();
-            let client = h.client.clone();
-            let consent = consent::consent_now();
-            let sending = std::thread::spawn(move || {
-                let failure = crate::native_crash::start_failure(
-                    &client,
-                    now_ms(),
-                    Map::new(),
-                    consent.as_ref(),
-                );
-                client.scope.run(|| {
-                    failure.send(Duration::from_secs(60), move |_| {
-                        ask.store(true, Ordering::SeqCst);
-                        settles
-                    })
-                })
-            });
-            let mut sent =
-                std::iter::from_fn(|| h._messages.recv_timeout(Duration::from_secs(10)).ok());
-            let past = sent.find(|it| matches!(it, Msg::Past(_)));
-            let free = h.client.history.try_write_for(Duration::from_secs(10));
-            drop(free.expect("a waiting event holds up no reset"));
-            change(&h.client);
-            h.worker.handle(past.expect("a waiting event"));
-            let settled = sending.join().expect("an answer");
-            assert_eq!(settled, asked && settles, "{case}");
-            assert_eq!(h.worker.events.len(), usize::from(queued), "{case}");
-            assert_eq!(was_asked.load(Ordering::SeqCst), asked, "{case}");
-            let lines = local_lines(&mut h);
-            let line = lines.iter().any(|line| line.contains("app_start_failed"));
-            assert_eq!(line, listed, "{case}");
-        }
-    }
-
-    #[test]
-    fn a_past_event_sent_at_any_step_of_a_reset_never_lists_the_old_id() {
-        let _serial = consent::TEST_PERIOD.lock();
-        for sent_at in 0..5 {
-            for worker_keeps_up in [false, true] {
-                let _scope = crate::scope::isolated();
-                let mut h = harness(true);
-                let client = h.client.clone();
-                let old = client.shown().install_id.expect("an id");
-                let mut step = 0;
-                let mut next = |h: &mut Harness| {
-                    if step == sent_at {
-                        let consent = consent::consent_now();
-                        let props = Map::new();
-                        crate::native_crash::start_failure(
-                            &client,
-                            now_ms(),
-                            props,
-                            consent.as_ref(),
-                        )
-                        .send(Duration::ZERO, |_| true);
-                    }
-                    step += 1;
-                    while (worker_keeps_up || step == 5)
-                        && let Ok(message) = h._messages.try_recv()
-                    {
-                        h.worker.handle(message);
-                    }
-                };
-                next(&mut h);
-                let reset = client.resetting_identity();
-                next(&mut h);
-                drop(client.enqueue_local_clear());
-                next(&mut h);
-                reset.replace_install_id();
-                next(&mut h);
-                drop(reset);
-                next(&mut h);
-                let lines = local_lines(&mut h);
-                let case = format!("sent at step {sent_at}, keeping up {worker_keeps_up}");
-                assert!(!lines.iter().any(|line| line.contains(&old)), "{case}");
-                let listed = lines.iter().any(|line| line.contains("app_start_failed"));
-                assert_eq!(listed, sent_at == 4, "{case}");
-            }
-        }
     }
 
     #[test]

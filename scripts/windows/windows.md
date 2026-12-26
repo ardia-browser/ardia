@@ -257,9 +257,9 @@ The bullets below that name the React Native app describe what it did, for an up
   `QuitApp()` before the run loop and CHECK-crash at `browser_process_impl.cc:1959` with nothing on screen (#2044).
   The app hands back its reason through `ArdiaAppStartFailure`, and that box doesn't suggest installing Ardia again.
   The engine also writes `start-failure.json` in the data folder, with only the kind, the Windows error or refusal code
-  and whether a security policy blocked it. The next start that works renames it to `start-failure.sending.json`, sends
-  it as `app_start_failed` if it is newer than the start of the current sharing period, and removes it once the event is
-  saved in the queue (`crates/ardia-app/src/launch_guard.rs`).
+  and whether a security policy blocked it. The next start that works removes it and then sends it once as
+  `app_start_failed`, if sharing is on and it is newer than the last decision about sharing
+  (`crates/ardia-app/src/launch_guard.rs`).
 - The "opened without your last session" message is a window of the engine that nothing waits for, so the start
   still settles and Ardia still quits while it is open. It opens on top without taking the keyboard focus, and closes
   when Ardia quits.

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use serde_json::{Map, Value};
 
-use super::{CaptureOptions, Client, Consent, Msg, QueuedEvent, utc_day};
+use super::{CaptureOptions, Client, Consent, Msg};
 
 #[derive(Default)]
 pub(super) struct History {
@@ -90,21 +90,11 @@ impl Client {
         let mut delivery = deferred.unwrap_or_else(|| Delivery {
             local: true,
             watch: saved.watch_report_now(crate::ids::now_ms()),
-            settle: None,
         });
         if !sharing {
             delivery.watch = None;
         }
         (saved.install_id(), delivery)
-    }
-
-    pub(super) fn queue_past(&self, record: QueuedEvent, epoch: String, settle: Settle) -> bool {
-        self.deliver(Msg::Past(Box::new(Past {
-            after_clears: self.local_clears(),
-            record,
-            epoch,
-            settle,
-        })))
     }
 }
 
@@ -126,46 +116,11 @@ impl super::Worker {
             self.local.record(day, line);
         }
     }
-
-    pub(super) fn queue_and_settle(&mut self, past: Past) {
-        let uuid = past.record.uuid.clone();
-        self.handle(Msg::Event {
-            record: past.record,
-            epoch: past.epoch.clone(),
-            persist: false,
-            urgent: false,
-            dedupe: true,
-        });
-        let settled = self.queue_epoch.as_deref() == Some(past.epoch.as_str())
-            && self.persist()
-            && (past.settle.done)(&self.client);
-        let now = crate::ids::now_ms();
-        let queued = self.events.iter().find(|(_, event)| event.uuid == uuid);
-        let line = queued.and_then(|(_, event)| crate::local::event_line(event, now, true));
-        if settled && let Some(line) = line {
-            self.record_local(utc_day(now), line, past.after_clears);
-            let _ = self.local.flush();
-        }
-        let _ = past.settle.ack.send(settled);
-    }
 }
 
 pub(super) struct Delivery {
     pub(super) local: bool,
     pub(super) watch: Option<String>,
-    pub(super) settle: Option<Settle>,
-}
-
-pub(super) struct Settle {
-    done: Box<dyn FnOnce(&Client) -> bool + Send>,
-    ack: SyncSender<bool>,
-}
-
-pub(super) struct Past {
-    record: QueuedEvent,
-    epoch: String,
-    after_clears: u64,
-    settle: Settle,
 }
 
 pub struct DeferredCapture {
@@ -194,10 +149,12 @@ impl DeferredCapture {
     pub fn at_frame(self, at: i64) -> impl FnOnce(&'static str, &Map<String, Value>) + Send {
         let watch = self.client.upgrade().and_then(|client| {
             let saved = client.saved.try_lock()?;
-            if saved.epoch().as_deref() != Some(self.consent.as_ref()?.epoch()) {
+            if saved.number("watchStartedAt")? > at
+                || saved.epoch().as_deref() != Some(self.consent.as_ref()?.epoch())
+            {
                 return None;
             }
-            saved.watch_report_at(at)
+            saved.watch_report_now(at)
         });
         move |event, props| self.capture(event, props, at, watch)
     }
@@ -228,67 +185,8 @@ impl DeferredCapture {
                 Some(Delivery {
                     local: self.generation == history.generation,
                     watch,
-                    settle: None,
                 }),
             );
         });
-    }
-}
-
-pub struct PastEvent<'a> {
-    client: &'a Client,
-    consent: Option<&'a Consent>,
-    event: &'static str,
-    props: Map<String, Value>,
-    uuid: String,
-    at: i64,
-}
-
-impl<'a> PastEvent<'a> {
-    pub(crate) fn new(
-        client: &'a Client,
-        consent: Option<&'a Consent>,
-        event: &'static str,
-        props: Map<String, Value>,
-        uuid: String,
-        at: i64,
-    ) -> Self {
-        Self {
-            client,
-            consent,
-            event,
-            props,
-            uuid,
-            at,
-        }
-    }
-
-    pub fn send(self, wait: Duration, done: impl FnOnce(&Client) -> bool + Send + 'static) -> bool {
-        let (ack, settled) = mpsc::sync_channel(1);
-        let watch = self.client.saved.lock().watch_report_at(self.at);
-        let history = self.client.history.read();
-        if history.clearing != 0 {
-            return false;
-        }
-        let queued = self.client.capture_event(
-            self.event,
-            &self.props,
-            self.consent,
-            CaptureOptions {
-                at: Some(self.at),
-                uuid: Some(self.uuid),
-                ..CaptureOptions::default()
-            },
-            Some(Delivery {
-                local: false,
-                watch,
-                settle: Some(Settle {
-                    done: Box::new(done),
-                    ack,
-                }),
-            }),
-        );
-        drop(history);
-        queued && settled.recv_timeout(wait).unwrap_or(false)
     }
 }

@@ -439,15 +439,10 @@ fn sharing_saved_without_an_install_id_reads_as_off_and_turning_on_keeps_the_id(
     let first = client.shown().install_id.expect("id");
     assert_eq!(&first[14..15], "4");
     ardia_telemetry::set_sharing(false, SharingSource::Settings, None);
-    let long_ago = || client.save_fields(Map::from_iter([("sharingSince".to_owned(), json!(1))]));
-    long_ago();
     ardia_telemetry::set_sharing(true, SharingSource::Settings, None);
-    assert!(client.saved_number("sharingSince") > Some(1));
     assert_eq!(client.shown().install_id, Some(first.clone()));
-    long_ago();
     let replaced = client.replace_install_id();
     assert_ne!(replaced, first);
-    assert!(client.saved_number("sharingSince") > Some(1));
     assert!(client.is_sharing());
     stop();
 }

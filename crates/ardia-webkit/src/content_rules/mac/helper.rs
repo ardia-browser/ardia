@@ -54,7 +54,7 @@ fn identity(path: PathBuf) -> Option<Program> {
     Some((path, file.dev(), file.ino()))
 }
 
-pub fn enter_if_requested() {
+pub fn enter_if_requested(end: fn(i32) -> !) {
     let mut args = std::env::args_os();
     if args.next().as_deref() != Some(OsStr::new(NAME)) {
         if let Some(program) = std::env::current_exe().ok().and_then(identity) {
@@ -65,7 +65,7 @@ pub fn enter_if_requested() {
     let served = args
         .next()
         .and_then(|folder| super::compiling::compiler_in(Path::new(&folder)))
-        .zip(until_the_end_of(io::stdin(), || unsafe { libc::_exit(0) }).ok())
+        .zip(until_the_end_of(io::stdin(), move || end(0)).ok())
         .is_some_and(|(compile, requests)| serve(requests, io::stdout().lock(), compile).is_ok());
     std::process::exit(if served { 0 } else { 126 });
 }

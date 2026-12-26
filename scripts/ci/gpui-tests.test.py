@@ -3042,8 +3042,9 @@ class RunnerTest(unittest.TestCase):
         for path in directory.glob("*.rs"):
             source = path.read_text()
             classes.extend(re.findall(r'#\[name = "(\w+)"\]', source))
-            if "std::env::current_exe()" in source:
-                self.assertIn(f'.arg("{path.stem}")', source)
+            for relaunch in source.split("std::env::current_exe()")[1:]:
+                command = re.split(r"\.(?:spawn|output|status)\(", relaunch)[0]
+                self.assertRegex(command, rf'\.arg\("{path.stem}"\)|\.arg0\("ardia-content-rules"\)', path.name)
         self.assertCountEqual(classes, set(classes))
 
     def test_macos_app_builds_one_target_and_dispatches_each_case_in_its_own_process(self):

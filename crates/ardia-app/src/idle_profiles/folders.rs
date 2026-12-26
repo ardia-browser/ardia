@@ -5,29 +5,8 @@ fn single_folder_component(name: &str) -> bool {
     !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', '\0'])
 }
 
-#[cfg(unix)]
 pub(super) fn dir_identity_match(a: &std::path::Path, b: &std::path::Path) -> Option<bool> {
-    use std::os::unix::fs::MetadataExt;
-    match (std::fs::metadata(a), std::fs::metadata(b)) {
-        (Ok(meta_a), Ok(meta_b)) => {
-            Some(meta_a.dev() == meta_b.dev() && meta_a.ino() == meta_b.ino())
-        }
-        (Ok(_), Err(err)) | (Err(err), Ok(_)) if err.kind() == std::io::ErrorKind::NotFound => {
-            Some(false)
-        }
-        _ => None,
-    }
-}
-
-#[cfg(not(unix))]
-pub(super) fn dir_identity_match(a: &std::path::Path, b: &std::path::Path) -> Option<bool> {
-    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
-        (Ok(ca), Ok(cb)) => Some(ca == cb),
-        (Ok(_), Err(err)) | (Err(err), Ok(_)) if err.kind() == std::io::ErrorKind::NotFound => {
-            Some(false)
-        }
-        _ => None,
-    }
+    ardia_fs::file_id::same_target(a, b)
 }
 
 pub(super) fn is_linked_folder(data: Option<&std::path::Path>, folder: &str) -> bool {

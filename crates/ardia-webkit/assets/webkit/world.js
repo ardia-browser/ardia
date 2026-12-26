@@ -348,7 +348,7 @@
     (e) => e.isTrusted && e.target === document.documentElement && hovered && post("status", { text: (hovered = "") }),
     true,
   );
-  addEventListener("pagehide", (e) => e.isTrusted && (hovered = ""));
+  addEventListener("pagehide", (e) => e.isTrusted && hovered && post("status", { text: (hovered = "") }));
 
   let sentIcons = "";
   const sendIcons = () => {

@@ -44,12 +44,13 @@ test("leaving the page clears the address", () => {
   assert.deepEqual(posted, ["status https://a.test/", "status "]);
 });
 
-test("going back to a page shows the address of a link the pointer is still on", () => {
+test("a page or frame that is left clears its address, and shows it again after going back", () => {
   const { posted, over, hide } = page();
   over("https://a.test/");
   hide();
+  hide();
   over("https://a.test/");
-  assert.deepEqual(posted, ["status https://a.test/", "status https://a.test/"]);
+  assert.deepEqual(posted, ["status https://a.test/", "status ", "status https://a.test/"]);
 });
 
 test("a page can't fake a hovered link, and a link inside a drawing breaks nothing", () => {

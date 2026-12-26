@@ -80,13 +80,13 @@ pub fn png_size(png: &[u8]) -> Option<(u32, u32)> {
 
 pub struct PagePicture {
     pub png: Vec<u8>,
-    pub bitmap: Option<gpui::Image>,
+    pub bitmap: Option<full_page::PageBitmap>,
 }
 
 #[derive(Debug)]
 pub struct ImageCopy {
     pub(crate) image: CapturedImage,
-    pub(crate) bitmap: Option<gpui::Image>,
+    pub(crate) bitmap: Option<full_page::PageBitmap>,
     pub(crate) answer: Responder<CapturedImage>,
 }
 
@@ -97,17 +97,24 @@ impl PartialEq for ImageCopy {
 }
 
 impl ImageCopy {
-    pub(crate) fn take_item(&mut self) -> gpui::ClipboardItem {
-        if full_page::spare_memory(self.image.png.len().saturating_mul(2)).is_err() {
-            self.bitmap = None;
-        }
-        let png = gpui::Image::from_bytes(gpui::ImageFormat::Png, self.image.png.clone());
-        gpui::ClipboardItem {
+    pub(crate) fn take_item(&mut self) -> Option<gpui::ClipboardItem> {
+        let size = self.image.png.len();
+        let mut png = full_page::room_for_png(size, size.saturating_mul(2))?;
+        png.extend_from_slice(&self.image.png);
+        let png = gpui::Image::from_bytes(gpui::ImageFormat::Png, png);
+        let bitmap = self.bitmap.take().and_then(|bitmap| {
+            let bitmap = bitmap.take();
+            if bitmap.is_none() {
+                log::warn!("the capture is copied without a bitmap: its memory was needed");
+            }
+            bitmap
+        });
+        Some(gpui::ClipboardItem {
             entries: std::iter::once(png)
-                .chain(self.bitmap.take())
+                .chain(bitmap)
                 .map(gpui::ClipboardEntry::Image)
                 .collect(),
-        }
+        })
     }
 
     pub(crate) fn answer(mut self, copied: bool) {
@@ -377,6 +384,8 @@ impl AppCoordinator {
 #[cfg(test)]
 pub(crate) mod tests {
     use ardia_state::WindowId;
+
+    pub(crate) static ONE_BITMAP: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
     pub(crate) fn change_header(png: &mut [u8], at: usize, bytes: &[u8]) {
         png[at..at + bytes.len()].copy_from_slice(bytes);

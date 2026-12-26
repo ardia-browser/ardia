@@ -194,8 +194,8 @@ impl Shell {
                 cx.write_to_clipboard(ClipboardItem::new_string(format!("{text}\n{graphics}")));
             }
             ShellEffect::CopyImage(mut copy) => {
-                let image = copy.take_item();
-                copy.answer(cx.write_to_clipboard(image));
+                let item = copy.take_item();
+                copy.answer(item.is_some_and(|item| cx.write_to_clipboard(item)));
             }
             ShellEffect::SyntheticInput { window, steps } => {
                 let found = if window.as_str() == crate::synthetic_input::IMPORT_WINDOW {

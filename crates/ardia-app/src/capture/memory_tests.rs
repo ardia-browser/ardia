@@ -1,11 +1,30 @@
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
 use ardia_engine::{CapturedImage, Reply};
+use base64::Engine as _;
 
 use crate::capture::ImageCopy;
-use crate::capture::full_page::bitmap_of;
+use crate::capture::full_page::{PageBitmap, bitmap_of, decoded};
 
 const CHILD: &str = "ARDIA_TEST_CAPTURE_MEMORY";
 const NAME: &str = "platform::backend::capture_memory_tests::little_memory_costs_a_capture_its_bitmap_and_nothing_else";
 const MB: usize = 1 << 20;
+static LEFT_OUT: AtomicUsize = AtomicUsize::new(0);
+
+struct CountsLeftOut;
+
+impl log::Log for CountsLeftOut {
+    fn enabled(&self, _: &log::Metadata) -> bool {
+        true
+    }
+
+    fn log(&self, record: &log::Record) {
+        let said = record.args().to_string();
+        LEFT_OUT.fetch_add(said.contains("without a bitmap").into(), Relaxed);
+    }
+
+    fn flush(&self) {}
+}
 
 #[test]
 fn little_memory_costs_a_capture_its_bitmap_and_nothing_else() {
@@ -26,6 +45,8 @@ fn little_memory_costs_a_capture_its_bitmap_and_nothing_else() {
 }
 
 fn copy_with_little_memory() {
+    log::set_logger(&CountsLeftOut).expect("no other logger");
+    log::set_max_level(log::LevelFilter::Warn);
     let png = noise(1024, 2048);
     assert!((6 * MB..7 * MB).contains(&png.len()), "{}", png.len());
 
@@ -38,23 +59,12 @@ fn copy_with_little_memory() {
         "{made:?}"
     );
 
-    let whole = bitmap_of(&png);
     let kept: Vec<bool> = (8 * MB..20 * MB)
         .step_by(MB / 4)
         .map(|room| {
-            let (answer, _reply) = Reply::channel();
-            let mut copy = ImageCopy {
-                image: CapturedImage {
-                    width: 1024,
-                    height: 2048,
-                    png: png.clone(),
-                    copied: false,
-                },
-                bitmap: whole.clone(),
-                answer,
-            };
+            let mut copy = pending(&png, bitmap_of(&png));
             limited(room, || {
-                let item = copy.take_item();
+                let item = copy.take_item().expect("the picture");
                 let both = item.entries.len() == 2;
                 let mut native: Vec<u8> = Vec::new();
                 assert!(!both || native.try_reserve_exact(png.len()).is_ok());
@@ -66,6 +76,43 @@ fn copy_with_little_memory() {
         kept.is_sorted() && !kept[0] && kept[kept.len() - 1],
         "{kept:?}"
     );
+
+    let text = base64::engine::general_purpose::STANDARD.encode(&png);
+    for room in (2 * MB..6 * MB).step_by(MB / 2) {
+        let mut first = pending(&png, bitmap_of(&png));
+        assert!(first.bitmap.is_some());
+        let mut second = pending(&png, None);
+        let copied = limited(room, || second.take_item().map(|item| item.entries.len()));
+        assert_eq!(copied, Some(1), "the other bitmap gives way at {room}");
+        let said = LEFT_OUT.load(Relaxed);
+        assert_eq!(first.take_item().unwrap().entries.len(), 1);
+        assert_eq!(LEFT_OUT.load(Relaxed), said + 1, "the log says why");
+        assert!(limited(room, || second.take_item().is_none()), "{room}");
+
+        let first = pending(&png, bitmap_of(&png));
+        assert!(first.bitmap.is_some());
+        let arrived = limited(room, || decoded(&text, false).is_some());
+        assert!(arrived, "a capture arrives at {room}");
+        assert!(limited(room, || decoded(&text, false).is_none()), "{room}");
+    }
+
+    let mut first = pending(&png, bitmap_of(&png));
+    let mut second = pending(&png, bitmap_of(&png));
+    assert_eq!(first.take_item().unwrap().entries.len(), 1);
+    assert_eq!(second.take_item().unwrap().entries.len(), 2);
+}
+
+fn pending(png: &[u8], bitmap: Option<PageBitmap>) -> ImageCopy {
+    ImageCopy {
+        image: CapturedImage {
+            width: 1024,
+            height: 2048,
+            png: png.to_vec(),
+            copied: false,
+        },
+        bitmap,
+        answer: Reply::channel().0,
+    }
 }
 
 fn noise(width: u32, height: u32) -> Vec<u8> {

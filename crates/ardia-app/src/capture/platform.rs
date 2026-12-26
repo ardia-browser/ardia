@@ -89,6 +89,7 @@ mod tests {
 
     #[gpui::test]
     fn a_capture_says_copied_only_once_the_clipboard_took_it(cx: &mut gpui::TestAppContext) {
+        let _alone = crate::capture::tests::ONE_BITMAP.lock();
         let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
         let png = crate::capture::tests::png_of(4, 3);
         for refuses in [false, true] {

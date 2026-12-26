@@ -10,6 +10,12 @@ ignores:
   - crates/**/tests/**
   - crates/**/tests.rs
   - crates/**/*_tests.rs
+utils:
+  guarded-write:
+    kind: call_expression
+    has:
+      field: function
+      regex: ^cx\s*\.write_to_clipboard$
 rule:
   all:
     - any:
@@ -49,6 +55,23 @@ rule:
           not:
             has:
               field: value
-              regex: '^(\{\s*(let image = [^;]*;\s*)?)?(copy\.answer\()?cx\s*\.write_to_clipboard\('
+              any:
+                - matches: guarded-write
+                - kind: block
+                  has:
+                    kind: expression_statement
+                    nthChild: { position: 1, reverse: true }
+                    any:
+                      - has:
+                          matches: guarded-write
+                        any:
+                          - nthChild: 1
+                          - follows:
+                              nthChild: 1
+                              regex: ^let image =
+                      - regex: ^copy\.answer\(item\.is_some_and\(\|item\| cx\.write_to_clipboard\(item\)\)\);$
+                        follows:
+                          nthChild: 1
+                          regex: ^let item = copy\.take_item\(\);$
     - not:
         matches: in-test-code

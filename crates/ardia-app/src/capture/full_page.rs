@@ -7,6 +7,7 @@ use ardia_engine::CapturedImage;
 use ardia_state::windows::ToastKind;
 use ardia_state::{Action, TabId, WindowId};
 use base64::Engine as _;
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use super::{PAGES, PageCapture as _, PagePicture};
@@ -400,21 +401,69 @@ impl AppCoordinator {
 }
 
 pub(crate) fn decoded(data: &str, wants_bitmap: bool) -> Option<PagePicture> {
-    let png = base64::engine::general_purpose::STANDARD
-        .decode(data)
+    let size = base64::decoded_len_estimate(data.len());
+    let mut png = room_for_png(size, size)?;
+    base64::engine::general_purpose::STANDARD
+        .decode_vec(data, &mut png)
         .ok()?;
     let bitmap = wants_bitmap.then(|| bitmap_of(&png)).flatten();
     Some(PagePicture { png, bitmap })
 }
 
-pub(crate) fn bitmap_of(png: &[u8]) -> Option<gpui::Image> {
+static BITMAP: Mutex<(u64, Vec<u8>)> = Mutex::new((0, Vec::new()));
+
+#[derive(Debug, PartialEq)]
+pub struct PageBitmap(u64);
+
+impl PageBitmap {
+    fn reserve(size: usize, beside: usize) -> Result<Self, TryReserveError> {
+        let mut held = BITMAP.lock();
+        *held = (held.0 + 1, Vec::new());
+        let _beside = spare_memory(beside)?;
+        held.1.try_reserve_exact(size)?;
+        Ok(Self(held.0))
+    }
+
+    fn with<R>(&self, run: impl FnOnce(&mut Vec<u8>) -> R) -> Option<R> {
+        let mut held = BITMAP.lock();
+        (held.0 == self.0).then(|| run(&mut held.1))
+    }
+
+    pub(super) fn take(self) -> Option<gpui::Image> {
+        Some(gpui::Image {
+            format: gpui::ImageFormat::Bmp,
+            bytes: self.with(std::mem::take)?,
+            id: self.0,
+        })
+    }
+}
+
+impl Drop for PageBitmap {
+    fn drop(&mut self) {
+        self.with(std::mem::take);
+    }
+}
+
+pub(super) fn room_for_png(size: usize, needed: usize) -> Option<Vec<u8>> {
+    if spare_memory(needed).is_err() {
+        let mut held = BITMAP.lock();
+        *held = (held.0 + 1, Vec::new());
+    }
+    let mut room = Vec::new();
+    room.try_reserve_exact(size)
+        .inspect_err(|error| log::error!("no memory for the captured picture: {error}"))
+        .ok()?;
+    Some(room)
+}
+
+pub(crate) fn bitmap_of(png: &[u8]) -> Option<PageBitmap> {
     bitmap_file(png)
-        .map(|file| gpui::Image::from_bytes(gpui::ImageFormat::Bmp, file))
         .inspect_err(|error| log::warn!("the capture is copied without a bitmap: {error}"))
         .ok()
 }
 
-fn bitmap_file(png: &[u8]) -> anyhow::Result<Vec<u8>> {
+fn bitmap_file(png: &[u8]) -> anyhow::Result<PageBitmap> {
+    const TAKEN: &str = "another capture needed the memory";
     let mut decoder = png::Decoder::new(std::io::Cursor::new(png));
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let header = decoder.read_header_info()?;
@@ -423,11 +472,12 @@ fn bitmap_file(png: &[u8]) -> anyhow::Result<Vec<u8>> {
     let row = (u64::from(width) * 3).next_multiple_of(4);
     let size = row.saturating_mul(u64::from(height)).saturating_add(54);
     let size = u32::try_from(size)?;
-    let for_reading = spare_memory(row as usize * 64)?;
-    let mut file = blank(size as usize)?;
-    drop(for_reading);
-    file[..2].copy_from_slice(b"BM");
-    for (at, value) in [
+    let (row, whole) = (row as usize, size as usize);
+    let bitmap = PageBitmap::reserve(whole, row * 64)?;
+    for end in (0..whole).step_by(1 << 20).skip(1).chain([whole]) {
+        bitmap.with(|file| file.resize(end, 0)).context(TAKEN)?;
+    }
+    let head = [
         (2, size),
         (10, 54),
         (14, 40),
@@ -435,35 +485,38 @@ fn bitmap_file(png: &[u8]) -> anyhow::Result<Vec<u8>> {
         (22, height),
         (26, 1 | 24 << 16),
         (34, size - 54),
-    ] {
-        file[at..at + 4].copy_from_slice(&value.to_le_bytes());
-    }
+    ];
+    bitmap
+        .with(|file| {
+            file[..2].copy_from_slice(b"BM");
+            for (at, value) in head {
+                file[at..at + 4].copy_from_slice(&value.to_le_bytes());
+            }
+        })
+        .context(TAKEN)?;
     let mut reader = decoder.read_info()?;
     let samples = reader.output_color_type().0.samples();
-    for line in file[54..].rchunks_exact_mut(row as usize) {
+    for start in (54..whole).step_by(row).rev() {
         let pixels = reader.next_row()?.context("the picture ends early")?.data();
-        let line = line.as_chunks_mut::<3>().0.iter_mut();
-        for (to, from) in line.zip(pixels.chunks_exact(samples)) {
-            *to = match from {
-                [red, green, blue, ..] => [*blue, *green, *red],
-                _ => [from[0]; 3],
-            };
-        }
+        bitmap
+            .with(|file| {
+                let line = file[start..start + row].as_chunks_mut::<3>().0.iter_mut();
+                for (to, from) in line.zip(pixels.chunks_exact(samples)) {
+                    *to = match from {
+                        [red, green, blue, ..] => [*blue, *green, *red],
+                        _ => [from[0]; 3],
+                    };
+                }
+            })
+            .context(TAKEN)?;
     }
-    Ok(file)
+    Ok(bitmap)
 }
 
-pub(super) fn spare_memory(bytes: usize) -> Result<Vec<u8>, TryReserveError> {
+fn spare_memory(bytes: usize) -> Result<Vec<u8>, TryReserveError> {
     let mut room = Vec::new();
     room.try_reserve_exact(bytes.saturating_add(1 << 20))?;
     Ok(room)
-}
-
-fn blank(size: usize) -> Result<Vec<u8>, TryReserveError> {
-    let mut bytes = Vec::new();
-    bytes.try_reserve_exact(size)?;
-    bytes.resize(size, 0);
-    Ok(bytes)
 }
 
 fn capitalized(text: &str) -> String {
@@ -582,9 +635,10 @@ mod tests {
         let png = png.into_inner();
         let text = base64::engine::general_purpose::STANDARD.encode(&png);
 
+        let _alone = crate::capture::tests::ONE_BITMAP.lock();
         let made = decoded(&text, true).expect("a picture");
         assert_eq!(made.png, png);
-        let bitmap = made.bitmap.expect("a bitmap");
+        let bitmap = made.bitmap.and_then(PageBitmap::take).expect("a bitmap");
         assert_eq!(bitmap.format, gpui::ImageFormat::Bmp);
         let file = bitmap.bytes();
         let long = |at: usize| u32::from_le_bytes(file[at..at + 4].try_into().unwrap());
@@ -635,6 +689,7 @@ mod tests {
     #[test]
     fn every_kind_of_picture_becomes_the_bitmap_the_image_crate_makes() {
         use png::{BitDepth, ColorType};
+        let _alone = crate::capture::tests::ONE_BITMAP.lock();
         for (color, depth, clear) in [
             (ColorType::Rgb, BitDepth::Eight, &[][..]),
             (ColorType::Rgb, BitDepth::Eight, &[0, 0, 0, 37, 0, 74]),
@@ -651,10 +706,11 @@ mod tests {
                 let mut expected = Vec::new();
                 let encoder = image::codecs::bmp::BmpEncoder::new(&mut expected);
                 picture.write_with_encoder(encoder).unwrap();
-                let file = bitmap_file(&png).unwrap();
+                let bitmap = bitmap_file(&png).unwrap().take().unwrap();
+                let file = bitmap.bytes();
                 assert_eq!(file, expected, "{color:?} {depth:?} {width} wide");
                 let format = image::ImageFormat::Bmp;
-                let read = image::load_from_memory_with_format(&file, format).unwrap();
+                let read = image::load_from_memory_with_format(file, format).unwrap();
                 assert_eq!(read.into_rgb8(), picture);
             }
         }
@@ -670,7 +726,28 @@ mod tests {
 
     #[test]
     fn memory_that_runs_out_is_an_error_and_not_the_end_of_the_app() {
-        assert!(blank(isize::MAX as usize).is_err());
-        assert_eq!(blank(3).unwrap(), [0; 3]);
+        let _alone = crate::capture::tests::ONE_BITMAP.lock();
+        assert!(PageBitmap::reserve(isize::MAX as usize, 0).is_err());
+        assert!(room_for_png(isize::MAX as usize, 0).is_none());
+        assert_eq!(room_for_png(3, 3), Some(Vec::new()));
+    }
+
+    #[test]
+    fn only_the_newest_bitmap_is_held_and_it_gives_way_to_a_picture() {
+        let _alone = crate::capture::tests::ONE_BITMAP.lock();
+        let older = PageBitmap::reserve(3, 0).unwrap();
+        let newer = PageBitmap::reserve(3, 0).unwrap();
+        assert!(newer.with(|file| file.push(7)).is_some());
+        assert!(older.with(|_| ()).is_none(), "an older one stops");
+        assert_eq!(older.take(), None);
+        assert_eq!(newer.take().unwrap().bytes, [7], "and leaves the newer one");
+
+        let making = PageBitmap::reserve(3, 0).unwrap();
+        assert!(room_for_png(3, isize::MAX as usize).is_some());
+        assert!(making.with(|_| ()).is_none(), "it gives way");
+        assert_eq!(BITMAP.lock().1.capacity(), 0);
+
+        drop(PageBitmap::reserve(3, 0).unwrap());
+        assert_eq!(BITMAP.lock().1.capacity(), 0, "a lost copy frees it");
     }
 }

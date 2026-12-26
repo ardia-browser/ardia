@@ -127,7 +127,7 @@ pub(crate) struct EngineTabState {
     pub devtools_open: bool,
     pub devtools_tool: Option<ardia_ui::DevToolsTool>,
     pub new_tab: bool,
-    pub theme_stale: bool,
+    pub theme: crate::page_theme::PageTheme,
     pub home: super::TabHomeState,
     pub first_page: FirstPage,
     pub opened_here: Option<crate::stopped_loads::OpenedHere>,
@@ -216,7 +216,14 @@ impl Bridge {
     pub(crate) fn take_theme_stale(&mut self, tab: &TabId) -> bool {
         self.tab_runtime
             .get_mut(tab)
-            .is_some_and(|runtime| std::mem::take(&mut runtime.engine.theme_stale))
+            .is_some_and(|runtime| std::mem::take(&mut runtime.engine.theme.stale))
+    }
+
+    pub(crate) fn leave_page_theme(&mut self, tab: &TabId) {
+        if let Some(runtime) = self.tab_runtime.get_mut(tab) {
+            runtime.engine.theme.stale = false;
+            runtime.engine.theme.drop_picture();
+        }
     }
 }
 
@@ -294,6 +301,7 @@ pub struct Bridge {
     pub(crate) link_notes: HashMap<EngineTabId, crate::link_clicks::LinkNotes>,
     pub(crate) app_link_tabs: crate::app_link_tabs::AppLinkTabs,
     pub(crate) link_clicks: HashMap<EngineTabId, crate::link_clicks::LinkClick>,
+    pub(crate) offered_plain_clicks: HashSet<EngineTabId>,
     pub(crate) link_waits: HashSet<EngineTabId>,
     pub(crate) little_downloads:
         HashMap<EngineTabId, crate::counted::Counted<crate::little_downloads::LittleDownload>>,
@@ -303,6 +311,7 @@ pub struct Bridge {
     pub(crate) new_tab_offers: HashSet<EngineTabId>,
     pub(crate) link_keys_applied: Option<(&'static str, &'static str)>,
     pub(crate) pages_peeking_other_sites: Vec<EngineTabId>,
+    pub(crate) open_link_pages: crate::peek_links::open_pages::OpenPages,
     pub(crate) search_settings_sent: Option<Arc<ardia_state::settings::Settings>>,
     pub(crate) adaptive_dark_sent: Option<crate::adaptive_dark::Plan>,
     pub(crate) unbound_commits: crate::control_events::UnboundCommits,
@@ -377,8 +386,10 @@ pub struct Bridge {
     pub(crate) focused_link_frames: crate::maps::SharedMap<TabId, String>,
     pub(crate) extension_windows: crate::extension_windows::ExtensionWindows,
     pub closing_tabs: HashSet<EngineTabId>,
+    pub(crate) leaving_pages: crate::leaving_pages::LeavingPages,
     pub reparenting_tabs: HashSet<EngineTabId>,
     pub leave_states: HashMap<EngineTabId, LeaveState>,
+    pub open_questions: HashMap<EngineTabId, super::leaving::OpenQuestion>,
     pub strays: HashMap<WindowId, EngineTabId>,
     pub gpui: HashMap<WindowId, AnyWindowHandle>,
     pub(crate) gpui_geometry: crate::platform::host_window::GeometryCache,
@@ -432,7 +443,6 @@ pub struct Bridge {
     pub imported_folders: Option<crate::bookmark_merge::ImportedFolders>,
     pub window_failures: HashMap<WindowId, u32>,
     pub unattached: HashMap<WindowId, (u64, ardia_engine::Rect)>,
-    pub menu_signature: Option<u64>,
     pub pin_handoffs: crate::pin_handoff::Handoffs,
     pub(crate) pin_links: HashMap<u64, (crate::links::LinkTab, Vec<crate::links::Batch>)>,
     pub(crate) pin_splits: HashMap<u64, ardia_state::splits::SplitSide>,

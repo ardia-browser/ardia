@@ -365,6 +365,7 @@ impl AppCoordinator {
         let state = self.shown_state();
         self.apply_tab_settings(&state, &engine);
         self.apply_pages_peeking_other_sites(&state, &engine);
+        self.tell_open_pages_link_keys(&state, engine.as_ref());
         self.place_adopted_extension_tabs();
         let state = self.shown_state();
         self.sync_extension_windows(&state, &engine);
@@ -502,7 +503,7 @@ impl AppCoordinator {
                                 frame: window.frame,
                                 display: window.display.as_deref(),
                                 little_size: state.settings.little_ardia_size,
-                                pointer: window.chrome.link_pointer,
+                                pointer: crate::little_handoff::link_pointer(&window.id),
                                 first_opening: self.opens_for_the_first_time(&window.id),
                             },
                         )
@@ -782,10 +783,13 @@ impl AppCoordinator {
     ) {
         self.note_shown_tab_closing(engine_tab);
         self.drop_tab_held_prompts(engine_tab);
+        let capturing = (self.bridge.lock().tab_runtime.get(tab)).is_some_and(|r| r.capturing());
+        let view = self.held_page_view(engine_tab).map(|view| view.token());
         self.unbind_tab(tab);
         let confirmed = {
             let mut bridge = self.bridge.lock();
             bridge.closing_tabs.insert(engine_tab);
+            bridge.open_questions.remove(&engine_tab);
             if bridge.leave_states.get(&engine_tab)
                 == Some(&crate::coordinator::LeaveState::Confirmed)
             {
@@ -795,17 +799,8 @@ impl AppCoordinator {
                 false
             }
         };
-        let closed = if confirmed {
-            engine.close_now(engine_tab)
-        } else {
-            engine.close(engine_tab)
-        };
-        if let Err(problem) = closed
-            && !problem.is_gone()
-        {
-            log::warn!("{tab}'s old page didn't close: {problem}");
-        }
-        self.schedule_memory_trim();
+        let view = view.filter(|_| !capturing);
+        self.leave_chromium_page(tab, view, engine_tab, confirmed, engine);
     }
 
     fn refresh_profile_bindings(&self, state: &BrowserState) {
@@ -1288,19 +1283,19 @@ impl AppCoordinator {
         if app_owned {
             self.reconcile_page_slots(&window.id, engine_window, &live, engine.as_ref());
         }
-        let active = window
-            .active_tab()
-            .and_then(|tab| live.iter().find(|(shown, _)| shown == tab))
-            .map(|(tab, engine_tab)| (tab, *engine_tab))
-            .filter(|(_, tab)| {
-                !app_owned
-                    || self
-                        .bridge
-                        .lock()
-                        .placed_slots
-                        .get(&window.id)
-                        .is_some_and(|slots| slots.get(tab).is_some_and(SlotPlacement::is_visible))
-            });
+        let in_place =
+            |tab: &TabId| {
+                live.iter()
+                    .find(|(shown, _)| shown == tab)
+                    .map(|(tab, engine_tab)| (tab, *engine_tab))
+                    .filter(|(_, tab)| {
+                        !app_owned
+                            || self.bridge.lock().placed_slots.get(&window.id).is_some_and(
+                                |slots| slots.get(tab).is_some_and(SlotPlacement::is_visible),
+                            )
+                    })
+            };
+        let active = window.active_tab().and_then(in_place);
         let tabs_shown =
             if active.is_some() || window.active_tab().is_none_or(crate::webkit::page::has) {
                 WindowTabs::Started
@@ -1310,8 +1305,8 @@ impl AppCoordinator {
         let mut profile_page_shown = false;
         let peek = active
             .and_then(|_| state.shown_peek(window.id.as_str()))
-            .and_then(|peek| live.iter().find(|(shown, _)| *shown == peek.tab_id))
-            .map(|(_, engine_tab)| *engine_tab);
+            .and_then(|peek| in_place(&peek.tab_id))
+            .map(|(_, engine_tab)| engine_tab);
         if let Some((tab, engine_tab)) = active {
             let (current, already_deferred) = {
                 let bridge = self.bridge.lock();
@@ -1377,6 +1372,7 @@ impl AppCoordinator {
         for (tab, engine_tab) in &live {
             if !before.contains(tab) {
                 let _ = engine.note_shown(*engine_tab, true);
+                self.read_picture_theme_when_shown(tab);
                 let _ = engine.tab_command(*engine_tab, ardia_engine::TabCommand::NoteInShownSlot);
                 let _ = engine.tab_command(*engine_tab, ardia_engine::TabCommand::LoadIfNeeded);
             }
@@ -5093,7 +5089,7 @@ mod little_frame_tests {
                         "tab": { "url": url, "profileId": home.as_str() }
                     }));
                     let closed = std::sync::Arc::make_mut(&mut next.closed);
-                    closed.cleaned_tabs = vec![entry.unwrap()];
+                    closed.cleaned_tabs = vec![entry.unwrap()].into();
                     Some((next, ()))
                 });
                 let profile = home.clone();
@@ -5538,6 +5534,11 @@ mod tests {
         }
 
         fn engine_sends(&self, topic: &str, payload: Value) {
+            self.engine_queues(topic, payload);
+            self.pump_all();
+        }
+
+        fn engine_queues(&self, topic: &str, payload: Value) {
             let sink = self
                 .transport
                 .sink
@@ -5548,7 +5549,6 @@ mod tests {
                 topic,
                 ardia_engine::desktop::HostPayload::Json(&payload.to_string()),
             );
-            self.pump_all();
         }
 
         fn calls_of(&self, wanted: &str) -> Vec<Value> {
@@ -5879,6 +5879,105 @@ mod tests {
                     .and_then(|slots| slots.get(&side_engine))
                     .is_some_and(SlotPlacement::is_visible),
                 "{backend:?}: an unmounted viewport gives up its slot"
+            );
+        }
+    }
+
+    #[test]
+    fn a_peek_shows_its_page_only_once_it_has_a_place() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        for backend in [EngineBackend::Linux, EngineBackend::Windows] {
+            let h = SlotApp::build(backend, false);
+            h.slots(Vec::new());
+            h.pump_all();
+            let peek = h
+                .app
+                .dispatch_action(Action::OpenPeek {
+                    window: h.window.clone(),
+                    url: "https://peek.test/".into(),
+                    source: Some(h.tab.clone()),
+                })
+                .unwrap()
+                .tab
+                .unwrap();
+            h.pump_all();
+            h.app.reconcile();
+            h.pump_all();
+            let source = h.show_calls()[0]["key"].clone();
+            let peek_shows = || -> Vec<Value> {
+                h.show_calls()
+                    .into_iter()
+                    .filter(|args| args["key"] != source && args["visible"] == true)
+                    .collect()
+            };
+            let front = || h.app.bridge.lock().engine_active.get(&h.window).copied();
+            assert_eq!(
+                peek_shows(),
+                Vec::<Value>::new(),
+                "{backend:?}: a peek without a place never covers the whole page"
+            );
+            assert_eq!(front(), h.app.engine_tab(&h.tab), "{backend:?}");
+
+            let card = Rect::new(300.0, 90.0, 580.0, 470.0);
+            h.app.page_slots(
+                h.window.clone(),
+                vec![(h.tab.clone(), h.frame), (peek.clone(), card)],
+                Vec::new(),
+            );
+            h.pump_all();
+            let shown = peek_shows();
+            assert_eq!(shown.len(), 1, "{backend:?}: {shown:?}");
+            assert_eq!(
+                (&shown[0]["x"], &shown[0]["width"]),
+                (&json!(card.x), &json!(card.width)),
+                "{backend:?}"
+            );
+            assert_eq!(front(), h.app.engine_tab(&peek), "{backend:?}");
+
+            h.app
+                .dispatch_action(Action::ClosePeek {
+                    window: h.window.clone(),
+                })
+                .unwrap();
+            h.pump_all();
+            assert!(
+                h.app
+                    .store()
+                    .snapshot()
+                    .shown_peek(h.window.as_str())
+                    .is_none(),
+                "{backend:?}"
+            );
+            assert_eq!(front(), h.app.engine_tab(&h.tab), "{backend:?}");
+        }
+    }
+
+    #[test]
+    fn a_queued_page_shortcut_remembers_that_its_key_was_still_held_when_pressed() {
+        use ardia_engine::{KeyEvent, KeyEventKind, Modifiers};
+        let h = SlotApp::build(EngineBackend::Linux, false);
+        let engine_window = h.app.engine_window(&h.window).expect("attached");
+        let press = KeyEvent {
+            kind: KeyEventKind::Down,
+            key_code: 0x57,
+            characters_ignoring_modifiers: "W".to_owned(),
+            modifiers: Modifiers::CONTROL | Modifiers::SHIFT,
+            ..Default::default()
+        };
+        for held in [vec!["w".to_owned()], vec!["x".to_owned()], Vec::new()] {
+            let expected = held.contains(&"w".to_owned());
+            h.app.take_effects();
+            gpui::note_window_closed(held);
+            assert!(h.app.take_linux_page_shortcut(engine_window, &press));
+            gpui::note_keys_still_held(&[]);
+            let effects = h.app.take_effects();
+            assert!(
+                matches!(
+                    effects.as_slice(),
+                    [ShellEffect::RunPageShortcut { command, key_hold, .. }]
+                        if command == "std:closeWindow:" && key_hold.survived_a_closing() == expected
+                ),
+                "{effects:?}"
             );
         }
     }
@@ -6863,17 +6962,26 @@ mod tests {
     }
 
     #[test]
-    fn a_clicked_new_tab_link_peeks_on_windows_only_when_the_engine_saw_the_click() {
+    fn a_clicked_new_tab_link_peeks_only_when_the_engine_saw_the_click() {
         const ELSEWHERE: &str = "https://elsewhere.example/";
-        for (opens_in, pinned, clicked, peeks) in [
-            ("peek", false, true, true),
-            ("tab", true, true, true),
-            ("tab", false, true, false),
-            ("peek", true, false, false),
-        ] {
-            let case = format!("opens in {opens_in}, pinned {pinned}, clicked {clicked}");
+        let cases = [
+            ("peek", false, true, true, true),
+            ("tab", true, true, true, true),
+            ("tab", false, true, true, false),
+            ("peek", true, false, true, false),
+            ("peek", true, true, false, false),
+        ];
+        for (backend, (opens_in, pinned, clicked, plain, peeks)) in
+            [EngineBackend::Windows, EngineBackend::Linux]
+                .into_iter()
+                .flat_map(|backend| cases.map(|case| (backend, case)))
+        {
+            let case = format!(
+                "{backend:?}, opens in {opens_in}, pinned {pinned}, clicked {clicked}, plain {plain}"
+            );
             let _scope = crate::control_scope::ControlScope::isolated();
-            let h = SlotApp::build(EngineBackend::Windows, false);
+            crate::peek_links::spend_mouse_up();
+            let h = SlotApp::build(backend, false);
             h.slots(Vec::new());
             h.app
                 .dispatch_action(ardia_state::Action::UpdateSettings {
@@ -6907,18 +7015,92 @@ mod tests {
                     .map_or(0, |window| window.tab_ids.len())
             };
             let before = listed(&h);
-            crate::peek_links::note_mouse_up(0, Instant::now());
-            h.engine_sends(
-                "tab.opened",
-                json!({
-                    "adopt": "ardiacore:81", "url": ELSEWHERE, "foreground": true,
-                    "window": false, "profile": "", "opener": page, "parent": "0",
-                    "fromClick": clicked
-                }),
-            );
+            let mut offer = json!({
+                "adopt": "ardiacore:81", "url": ELSEWHERE, "foreground": true,
+                "window": false, "profile": "", "opener": page, "parent": "0",
+                "fromClick": clicked
+            });
+            if backend == EngineBackend::Linux {
+                offer["mouseClick"] = json!(clicked && plain);
+            } else {
+                let keys = if plain {
+                    0
+                } else {
+                    crate::peek_links::KEY_CONTROL
+                };
+                crate::peek_links::note_mouse_up(keys, Instant::now());
+            }
+            h.engine_sends("tab.opened", offer);
             h.wait_until(|h| peek(h).is_some() || listed(h) > before);
             assert_eq!(peek(&h), peeks.then(|| h.tab.clone()), "{case}");
         }
+    }
+
+    #[test]
+    fn two_clicked_links_offered_together_both_keep_their_click_on_linux() {
+        const FIRST: &str = "https://first.example/";
+        const SECOND: &str = "https://second.example/";
+        let _scope = crate::control_scope::ControlScope::isolated();
+        crate::peek_links::spend_mouse_up();
+        let h = SlotApp::build(EngineBackend::Linux, false);
+        h.slots(Vec::new());
+        h.app
+            .dispatch_action(ardia_state::Action::UpdateSettings {
+                patch: ardia_state::settings::SettingsPatch::new().set("newTabLinksOpenIn", "peek"),
+                from_sync: false,
+            })
+            .expect("the setting is saved");
+        let page = h.calls_of("tab.create")[0]["key"]
+            .as_str()
+            .expect("the first tab has a key")
+            .to_owned();
+        let listed = |h: &SlotApp| {
+            let state = h.app.store().snapshot();
+            state
+                .window(h.window.as_str())
+                .map_or(0, |window| window.tab_ids.len())
+        };
+        let peeked = |h: &SlotApp| {
+            let state = h.app.store().snapshot();
+            let peek = state.shown_peek(h.window.as_str())?;
+            state.tab(peek.tab_id.as_str()).map(|tab| tab.url.clone())
+        };
+        let before = listed(&h);
+        let peeks = Arc::new(Mutex::new(Vec::new()));
+        let (seen, window) = (Arc::clone(&peeks), h.window.clone());
+        let _watching = h.app.store().subscribe(
+            ardia_state::Interest::Topics(ardia_state::Topics::ALL),
+            move |update| {
+                let state = &update.state;
+                let peek = state.shown_peek(window.as_str());
+                let shown = peek.and_then(|peek| state.tab(peek.tab_id.as_str()));
+                if let Some(tab) = shown {
+                    let mut seen = seen.lock();
+                    if seen.last() != Some(&tab.url) {
+                        seen.push(tab.url.clone());
+                    }
+                }
+            },
+        );
+        for (adopt, url) in [("ardiacore:81", FIRST), ("ardiacore:82", SECOND)] {
+            h.engine_queues(
+                "tab.opened",
+                json!({
+                    "adopt": adopt, "url": url, "foreground": true, "window": false, "profile": "",
+                    "opener": page, "parent": "0", "fromClick": true, "mouseClick": true
+                }),
+            );
+        }
+        h.pump_all();
+        h.wait_until(|h| peeked(h).as_deref() == Some(SECOND) || listed(h) > before);
+        assert_eq!(*peeks.lock(), [FIRST, SECOND], "each link opened in a Peek");
+        assert_eq!(peeked(&h).as_deref(), Some(SECOND));
+        assert_eq!(listed(&h), before, "neither link became an ordinary tab");
+        assert_eq!(
+            crate::peek_links::last_mouse_up().at,
+            None,
+            "a click the engine reports isn't mistaken for one the app saw"
+        );
     }
 
     #[test]
@@ -9503,7 +9685,10 @@ mod tests {
                     None,
                 ))),
                 new_tab: true,
-                theme_stale: true,
+                theme: crate::page_theme::PageTheme {
+                    stale: true,
+                    ..Default::default()
+                },
                 home: crate::coordinator::TabHomeState {
                     pending_auto_home: true,
                     document: Some(crate::coordinator::HomeDocument {
@@ -9616,7 +9801,7 @@ mod tests {
                 },
             );
             let runtime = bridge.runtime_mut(tab);
-            runtime.engine.theme_stale = true;
+            runtime.engine.theme.stale = true;
             runtime.launch_card = true;
             runtime.closing = true;
             bridge.set_link_peek(tab, Instant::now());
@@ -9625,7 +9810,7 @@ mod tests {
         assert!(bridge.tab_icons.contains_key(&open_tab));
         assert!(!bridge.tab_icons.contains_key(&closed_tab));
         let kept = &bridge.tab_runtime[&open_tab];
-        assert!(kept.engine.theme_stale);
+        assert!(kept.engine.theme.stale);
         assert!(kept.launch_card);
         assert!(kept.has_link_peek());
         assert_eq!(bridge.link_peek_count, 1);

@@ -170,8 +170,7 @@ impl AppCoordinator {
                         "input is only available when Ardia starts with ARDIA_TEST_INPUT=1",
                     ));
                 }
-                let steps = crate::synthetic_input::parse(params)
-                    .map_err(|problem| ControlError::new("bad_request", problem))?;
+                let steps = crate::synthetic_input::requested(params)?;
                 let state = self.store().snapshot();
                 let window = match text(params, "window") {
                     Some(id) if crate::shell::INPUT_WINDOWS.contains(&id) => WindowId::new(id),
@@ -492,7 +491,7 @@ impl AppCoordinator {
                             "split": state.split_of(tab.id.as_str()).map(|s| s.id.to_string()),
                             "loading": tab.live.loading,
                             "canGoBack": tab.live.can_go_back,
-                            "live": self.engine_tab(&tab.id).is_some(),
+                            "live": self.has_loaded_page(&tab.id),
                         })
                     })
                     .collect::<Vec<_>>()

@@ -5,8 +5,8 @@ use ardia_shell::{HostModule, Signature};
 use parking_lot::Mutex;
 use serde_json::Value;
 
-use super::{PluginCtx, text_arg};
-use crate::plugins::secrets::{MAX_KEYS, MAX_VALUE_BYTES, PluginSecrets, is_secret_key};
+use super::{PluginCtx, STOPPED, text_arg};
+use crate::plugins::secrets::{Clearing, MAX_KEYS, MAX_VALUE_BYTES, PluginSecrets, is_secret_key};
 
 pub const V3_NAMESPACE: &str = "v3";
 
@@ -70,6 +70,22 @@ impl SecretStore {
     }
 }
 
+struct ClearedFirst {
+    store: SecretStore,
+    clearing: Arc<Clearing>,
+}
+
+impl ClearedFirst {
+    fn store_of(&self, ctx: &PluginCtx) -> Result<&SecretStore, String> {
+        self.clearing.wait_until_cleared(&ctx.id);
+        if ctx.alive() {
+            Ok(&self.store)
+        } else {
+            Err(STOPPED.to_owned())
+        }
+    }
+}
+
 fn key_arg(args: &[Value]) -> Result<String, String> {
     let key = text_arg(args, 0, "key")?;
     if is_secret_key(&key) {
@@ -80,8 +96,11 @@ fn key_arg(args: &[Value]) -> Result<String, String> {
 }
 
 pub fn module(ctx: &Arc<PluginCtx>) -> HostModule {
-    let store = Arc::new(SecretStore::for_plugin(ctx.isolated));
-    let calls: [Arc<SecretStore>; 4] = std::array::from_fn(|_| Arc::clone(&store));
+    let store = Arc::new(ClearedFirst {
+        store: SecretStore::for_plugin(ctx.isolated),
+        clearing: Arc::clone(&ctx.clearing),
+    });
+    let calls: [Arc<ClearedFirst>; 4] = std::array::from_fn(|_| Arc::clone(&store));
     let [get_store, set_store, delete_store, keys_store] = calls;
     let (get_ctx, set_ctx, delete_ctx, keys_ctx) = (
         Arc::clone(ctx),
@@ -100,6 +119,7 @@ pub fn module(ctx: &Arc<PluginCtx>) -> HostModule {
                 let store = Arc::clone(&get_store);
                 get_ctx.io(responder, move |ctx| {
                     Ok(store
+                        .store_of(ctx)?
                         .get(&ctx.id, &key_arg(&args)?)?
                         .map_or(Value::Null, Value::String))
                 });
@@ -115,7 +135,9 @@ pub fn module(ctx: &Arc<PluginCtx>) -> HostModule {
                 let store = Arc::clone(&set_store);
                 set_ctx.io(responder, move |ctx| {
                     let value = text_arg(&args, 1, "value")?;
-                    store.set(&ctx.id, &key_arg(&args)?, &value)?;
+                    store
+                        .store_of(ctx)?
+                        .set(&ctx.id, &key_arg(&args)?, &value)?;
                     Ok(Value::Null)
                 });
             },
@@ -126,7 +148,7 @@ pub fn module(ctx: &Arc<PluginCtx>) -> HostModule {
             move |args, responder| {
                 let store = Arc::clone(&delete_store);
                 delete_ctx.io(responder, move |ctx| {
-                    store.delete(&ctx.id, &key_arg(&args)?)?;
+                    store.store_of(ctx)?.delete(&ctx.id, &key_arg(&args)?)?;
                     Ok(Value::Null)
                 });
             },
@@ -139,6 +161,7 @@ pub fn module(ctx: &Arc<PluginCtx>) -> HostModule {
                 keys_ctx.io(responder, move |ctx| {
                     Ok(Value::Array(
                         store
+                            .store_of(ctx)?
                             .keys(&ctx.id)?
                             .into_iter()
                             .map(Value::String)
@@ -151,7 +174,42 @@ pub fn module(ctx: &Arc<PluginCtx>) -> HostModule {
 
 #[cfg(test)]
 mod tests {
+    use super::super::super::programs_tests::{
+        bench, enable, programs_manifest, tool, write_plugin,
+    };
     use super::*;
+
+    #[test]
+    fn a_call_that_waited_for_a_clearing_is_refused_once_its_plugin_is_gone() {
+        let bench = bench();
+        write_plugin(
+            &bench.data.join("Plugins").join("mine"),
+            &programs_manifest("mine", "1.0.0", &tool("mine"), ""),
+            &["mine"],
+        );
+        enable(&bench.manager, "mine");
+        let ctx = bench.manager.running("mine").unwrap();
+        let store = ClearedFirst {
+            store: SecretStore::for_plugin(true),
+            clearing: Arc::clone(&ctx.clearing),
+        };
+        let save = |key| store.store_of(&ctx)?.set("mine", key, "abc");
+        save("before").unwrap();
+        let clearing = ctx.clearing.begin("mine");
+        std::thread::scope(|scope| {
+            let late = scope.spawn(|| save("late"));
+            while ctx.clearing.waiting() == 0 && !late.is_finished() {
+                std::thread::yield_now();
+            }
+            let identity = bench.manager.user_removal_identity("mine").unwrap();
+            let removal = bench.manager.remove_in_background("mine", &identity);
+            assert!(futures::executor::block_on(removal).unwrap().removed);
+            drop(clearing);
+            assert_eq!(late.join().unwrap(), Err(STOPPED.to_owned()));
+        });
+        assert_eq!(store.store.keys("mine").unwrap(), ["before"]);
+        bench.manager.shutdown();
+    }
 
     #[test]
     fn the_isolated_store_never_touches_the_keychain_and_keeps_limits() {

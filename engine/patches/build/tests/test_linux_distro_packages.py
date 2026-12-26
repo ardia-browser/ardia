@@ -863,6 +863,24 @@ class FlatpakTests(unittest.TestCase):
                 fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
     @unittest.skipUnless(pathlib.Path('/proc/self/stat').exists(), 'needs /proc')
+    def test_an_interrupt_that_does_not_wake_the_wait_for_the_builder_still_stops_it(self):
+        builder = 'import os, sys, time; os.close(1); time.sleep(15); print("finished", file=sys.stderr)'
+        code = (
+            'import runpy, signal, sys, threading\n'
+            'formats = runpy.run_path(sys.argv[1])\n'
+            'signal.signal(signal.SIGINT, signal.default_int_handler)\n'
+            'threading.Timer(1, signal.raise_signal, (signal.SIGINT,)).start()\n'
+            'try:\n'
+            '    formats["run_flatpak_builder"]([sys.executable, "-c", sys.argv[2]])\n'
+            '    print("not interrupted")\n'
+            'except KeyboardInterrupt:\n'
+            '    print("interrupted")\n'
+        )
+        result = run(sys.executable, '-IBc', code, formats.__file__, builder)
+        self.assertEqual(result.stdout, 'interrupted\n', result.stderr)
+        self.assertNotIn('finished', result.stderr)
+
+    @unittest.skipUnless(pathlib.Path('/proc/self/stat').exists(), 'needs /proc')
     def test_stopping_a_wrapped_builder_stops_the_child_its_wrapper_does_not_signal(self):
         wrapper = subprocess.Popen(['sh', '-c', 'sleep 60 & echo $!; wait'], stdout=subprocess.PIPE, text=True)
         child = int(wrapper.stdout.readline())

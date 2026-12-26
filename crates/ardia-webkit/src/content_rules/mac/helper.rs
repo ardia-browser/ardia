@@ -63,11 +63,13 @@ pub fn enter_if_requested(end: fn(i32) -> !) {
         }
         return;
     }
-    let served = args
+    let requests = until_the_end_of(io::stdin(), move || end(0)).ok();
+    let compile = args
         .next()
-        .and_then(|folder| super::compiling::compiler_in(Path::new(&folder)))
-        .zip(until_the_end_of(io::stdin(), move || end(0)).ok())
-        .is_some_and(|(compile, requests)| serve(requests, io::stdout().lock(), compile).is_ok());
+        .and_then(|folder| super::compiling::compiler_in(Path::new(&folder)));
+    let served = requests
+        .zip(compile)
+        .is_some_and(|(requests, compile)| serve(requests, io::stdout().lock(), compile).is_ok());
     std::process::exit(if served { 0 } else { 126 });
 }
 
@@ -213,27 +215,46 @@ impl Process {
             Err(ErrorKind::InvalidData.into())
         }
     }
+}
 
+trait Compiles {
+    fn compile(&mut self, name: &str, json: &str) -> io::Result<Result<(), String>>;
+}
+
+impl Compiles for Process {
     fn compile(&mut self, name: &str, json: &str) -> io::Result<Result<(), String>> {
         let until = Instant::now() + self.patience.list;
         let requests = self.requests.as_mut().ok_or(ErrorKind::BrokenPipe)?;
-        let requests = &mut Timed::new(requests, until);
-        let answers = &mut Timed::new(&mut self.answers, until);
-        write_text(requests, name)?;
-        write_text(requests, json)?;
-        requests.flush()?;
-        let mut kind = [0];
-        answers.read_exact(&mut kind)?;
-        match kind[0] {
-            STORED => {
-                STORED_LISTS.fetch_add(1, Ordering::Relaxed);
-                Ok(Ok(()))
-            }
-            REFUSED => read_text(answers, LONGEST_PROBLEM)?
-                .map(Err)
-                .ok_or(ErrorKind::UnexpectedEof.into()),
-            _ => Err(ErrorKind::InvalidData.into()),
+        let made = exchange(
+            Timed::new(requests, until),
+            Timed::new(&mut self.answers, until),
+            name,
+            json,
+        )?;
+        if made.is_ok() {
+            STORED_LISTS.fetch_add(1, Ordering::Relaxed);
         }
+        Ok(made)
+    }
+}
+
+fn exchange(
+    mut requests: impl Write,
+    mut answers: impl Read,
+    name: &str,
+    json: &str,
+) -> io::Result<Result<(), String>> {
+    write_text(&mut requests, name)?;
+    write_text(&mut requests, json)?;
+    requests.flush()?;
+    let mut kind = [0];
+    answers.read_exact(&mut kind)?;
+    match kind[0] {
+        STORED => Ok(Ok(())),
+        REFUSED => read_text(&mut answers, LONGEST_PROBLEM)?
+            .map(Err)
+            .ok_or(ErrorKind::UnexpectedEof.into()),
+        _ => Err(ErrorKind::InvalidData.into()),
     }
 }
 
@@ -245,7 +266,7 @@ impl Drop for Process {
     }
 }
 
-fn relay(requests: &Receiver<Request>, start: impl FnOnce() -> Option<Process>) {
+fn relay<P: Compiles>(requests: &Receiver<Request>, start: impl FnOnce() -> Option<P>) {
     let mut process = start();
     let available = process.is_some();
     for Request { name, json, answer } in requests {
@@ -299,6 +320,7 @@ impl Helper {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
 
     fn shell(script: &str) -> io::Result<Process> {
         shell_within(script, PATIENCE)
@@ -312,7 +334,7 @@ mod tests {
         )
     }
 
-    fn outcomes(start: impl FnOnce() -> Option<Process>, lists: &[&str]) -> Vec<Outcome> {
+    fn outcomes<P: Compiles>(start: impl FnOnce() -> Option<P>, lists: &[&str]) -> Vec<Outcome> {
         let (sender, requests) = channel();
         let (seen, answers) = channel();
         for json in lists {
@@ -371,7 +393,7 @@ mod tests {
     #[test]
     fn without_a_helper_every_list_comes_back_to_compile_in_the_app() {
         assert_eq!(
-            outcomes(|| None, &["[1]", "[2]"]),
+            outcomes(|| None::<Process>, &["[1]", "[2]"]),
             ["[1]", "[2]"].map(|json| Outcome::Unavailable(json.into()))
         );
         for script in ["exit 0", "printf X1", "printf R"] {
@@ -415,21 +437,267 @@ mod tests {
         );
     }
 
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Moment {
+        BeforeItServes,
+        AfterAnswer(usize),
+        WhileItCompiles(usize),
+    }
+
+    struct Ardia {
+        rest: Option<(Sender<Vec<u8>>, Vec<u8>)>,
+        ends: Moment,
+        noticed: Receiver<()>,
+    }
+
+    impl Ardia {
+        fn reach(&mut self, now: Moment) {
+            if now != self.ends {
+                return;
+            }
+            let (input, rest) = self.rest.take().expect("ends once");
+            input.send(rest).unwrap();
+            drop(input);
+            self.noticed
+                .recv_timeout(Duration::from_secs(20))
+                .expect("the helper ends without waiting for its list");
+        }
+    }
+
+    struct Input(Receiver<Vec<u8>>, Vec<u8>);
+
+    impl Read for Input {
+        fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+            while self.1.is_empty() {
+                let Ok(more) = self.0.recv() else {
+                    return Ok(0);
+                };
+                self.1 = more;
+            }
+            let size = into.len().min(self.1.len());
+            into[..size].copy_from_slice(&self.1[..size]);
+            self.1.drain(..size);
+            Ok(size)
+        }
+    }
+
+    struct Answers<'a>(&'a std::cell::RefCell<Ardia>, usize);
+
+    impl Write for Answers<'_> {
+        fn write(&mut self, from: &[u8]) -> io::Result<usize> {
+            Ok(from.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            self.0.borrow_mut().reach(Moment::AfterAnswer(self.1));
+            self.1 += 1;
+            Ok(())
+        }
+    }
+
     #[test]
-    fn the_end_of_ardia_is_noticed_while_a_list_compiles() {
-        let (ardia, mut requests) = io::pipe().unwrap();
-        write_text(&mut requests, "list").unwrap();
-        write_text(&mut requests, "[1]").unwrap();
-        let (told, ended) = channel();
-        let from = until_the_end_of(ardia, move || told.send(()).unwrap()).unwrap();
-        let mut requests = Some(requests);
-        serve(from, Vec::new(), |_, _| {
-            assert!(ended.try_recv().is_err());
-            requests = None;
-            ended.recv().map_err(|error| error.to_string())
-        })
-        .unwrap();
-        assert!(requests.is_none());
+    fn ardia_may_end_at_any_byte_and_moment_and_the_helper_ends_with_it() {
+        let mut whole = Vec::new();
+        let mut complete = Vec::new();
+        for (name, json) in [("a", "[1]"), ("b", "")] {
+            write_text(&mut whole, name).unwrap();
+            write_text(&mut whole, json).unwrap();
+            complete.push(whole.len());
+        }
+        let lists_in = |bytes: usize| complete.iter().filter(|end| **end <= bytes).count();
+        let mut runs = 0;
+        for sent in 0..=whole.len() {
+            for early in 0..=sent {
+                let ready = lists_in(early);
+                let moments = [Moment::BeforeItServes]
+                    .into_iter()
+                    .chain((0..=ready).map(Moment::AfterAnswer))
+                    .chain((0..ready).map(Moment::WhileItCompiles));
+                for ends in moments {
+                    runs += 1;
+                    let (input, fed) = channel();
+                    let (told, noticed) = channel();
+                    input.send(whole[..early].to_vec()).unwrap();
+                    let ardia = std::cell::RefCell::new(Ardia {
+                        rest: Some((input, whole[early..sent].to_vec())),
+                        ends,
+                        noticed,
+                    });
+                    let requests = until_the_end_of(Input(fed, Vec::new()), move || {
+                        told.send(()).unwrap();
+                    })
+                    .unwrap();
+                    ardia.borrow_mut().reach(Moment::BeforeItServes);
+                    let mut compiled = Vec::new();
+                    let served = serve(requests, Answers(&ardia, 0), |name, json| {
+                        ardia
+                            .borrow_mut()
+                            .reach(Moment::WhileItCompiles(compiled.len()));
+                        compiled.push((name.to_owned(), json.to_owned()));
+                        Ok(())
+                    });
+                    let state = format!("{early} of {sent} bytes, ends {ends:?}");
+                    assert!(ardia.borrow().rest.is_none(), "{state}");
+                    assert_eq!(
+                        served.is_ok(),
+                        sent == 0 || complete.contains(&sent),
+                        "{state}"
+                    );
+                    let wanted = [("a", "[1]"), ("b", "")].map(|(a, b)| (a.into(), b.into()));
+                    assert_eq!(compiled, wanted[..lists_in(sent)], "{state}");
+                }
+            }
+        }
+        assert!(runs > 1_000, "{runs}");
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Does {
+        Stores,
+        Refuses,
+        Hangs,
+        Dies,
+        Babbles,
+    }
+
+    const EVERYTHING: [Does; 5] = [
+        Does::Stores,
+        Does::Refuses,
+        Does::Hangs,
+        Does::Dies,
+        Does::Babbles,
+    ];
+
+    struct Scripted<'a> {
+        does: std::slice::Iter<'a, Does>,
+        alive: Arc<AtomicUsize>,
+    }
+
+    impl Compiles for Scripted<'_> {
+        fn compile(&mut self, _: &str, _: &str) -> io::Result<Result<(), String>> {
+            match self.does.next().expect("never asked again after it failed") {
+                Does::Stores => Ok(Ok(())),
+                Does::Refuses => Ok(Err("no".into())),
+                Does::Hangs => Err(ErrorKind::TimedOut.into()),
+                Does::Dies => Err(ErrorKind::UnexpectedEof.into()),
+                Does::Babbles => Err(ErrorKind::InvalidData.into()),
+            }
+        }
+    }
+
+    impl Drop for Scripted<'_> {
+        fn drop(&mut self) {
+            self.alive.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn every_course_of_four_lists_answers_each_once_and_ends_a_failed_helper_first() {
+        let lists = 4;
+        for course in 0..EVERYTHING.len().pow(lists) {
+            let does: Vec<Does> = (0..lists)
+                .map(|at| EVERYTHING[course / EVERYTHING.len().pow(at) % EVERYTHING.len()])
+                .collect();
+            let fails = does
+                .iter()
+                .position(|one| !matches!(one, Does::Stores | Does::Refuses));
+            for starts in [true, false] {
+                let alive = Arc::new(AtomicUsize::new(usize::from(starts)));
+                let (sender, requests) = channel();
+                let (seen, answers) = channel();
+                for list in 0..does.len() {
+                    let (seen, alive) = (seen.clone(), alive.clone());
+                    Helper(sender.clone()).compile("list".into(), list.to_string(), move |made| {
+                        seen.send((list, made, alive.load(Ordering::SeqCst)))
+                            .unwrap();
+                    });
+                }
+                drop((sender, seen));
+                let script = Scripted {
+                    does: does[..fails.map_or(does.len(), |at| at + 1)].iter(),
+                    alive: alive.clone(),
+                };
+                if starts {
+                    relay(&requests, || Some(script));
+                } else {
+                    std::mem::forget(script);
+                    relay(&requests, || None::<Scripted>);
+                }
+                let wanted: Vec<_> = (0..does.len())
+                    .map(|list| {
+                        let failed = fails.is_some_and(|at| list >= at);
+                        let made = match does[list] {
+                            _ if !starts => Outcome::Unavailable(list.to_string()),
+                            _ if failed => Outcome::Ended,
+                            Does::Stores => Outcome::Stored(list.to_string()),
+                            _ => Outcome::Refused("no".into()),
+                        };
+                        (list, made, usize::from(starts && !failed))
+                    })
+                    .collect();
+                assert_eq!(answers.into_iter().collect::<Vec<_>>(), wanted, "{does:?}");
+                assert_eq!(alive.load(Ordering::SeqCst), 0, "{does:?}");
+            }
+        }
+    }
+
+    struct Cut<'a> {
+        bytes: &'a [u8],
+        then: Option<ErrorKind>,
+    }
+
+    impl Read for Cut<'_> {
+        fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+            if self.bytes.is_empty() {
+                return self.then.map_or(Ok(0), |kind| Err(kind.into()));
+            }
+            into[0] = self.bytes[0];
+            self.bytes = &self.bytes[1..];
+            Ok(1)
+        }
+    }
+
+    impl Write for Cut<'_> {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            if self.bytes.is_empty() {
+                return self.then.map_or(Ok(0), |kind| Err(kind.into()));
+            }
+            self.bytes = &self.bytes[1..];
+            Ok(1)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn room(bytes: &[u8], then: Option<ErrorKind>) -> Cut<'_> {
+        Cut { bytes, then }
+    }
+
+    #[test]
+    fn an_exchange_cut_short_at_any_byte_is_never_taken_for_an_answer() {
+        let mut refusal = vec![REFUSED];
+        write_text(&mut refusal, "no").unwrap();
+        let sent = vec![0; 16 + "list".len() + "[1]".len()];
+        for then in [None, Some(ErrorKind::TimedOut), Some(ErrorKind::BrokenPipe)] {
+            for (answer, wanted) in [(vec![STORED], Ok(())), (refusal.clone(), Err("no".into()))] {
+                for end in 0..=answer.len() {
+                    let made =
+                        exchange(room(&sent, then), room(&answer[..end], then), "list", "[1]");
+                    if end == answer.len() {
+                        assert_eq!(made.unwrap(), wanted);
+                    } else {
+                        assert!(made.is_err(), "answer cut after {end}, then {then:?}");
+                    }
+                }
+                for end in 0..sent.len() {
+                    let made =
+                        exchange(room(&sent[..end], then), room(&answer, then), "list", "[1]");
+                    assert!(made.is_err(), "request cut after {end}, then {then:?}");
+                }
+            }
+        }
     }
 
     #[test]

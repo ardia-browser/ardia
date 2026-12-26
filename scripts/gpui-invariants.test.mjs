@@ -4925,6 +4925,11 @@ test("nothing deletes text or says Copied without asking whether the clipboard t
   const input = production(read(`${ui}/primitives/text_input.rs`));
   assert.match(functionBody(input, "cut"), /^\{\s*if self\.copy_selection\(cx\) \{\s*self\.delete_selection\(cx\);\s*\}\s*\}$/);
   assert.match(functionBody(input, "copy_selection"), /let copied = cx\.write_to_clipboard\([^]*\bcopied\s*\}/);
+  const native = read("third_party/gpui/gpui_windows/src/clipboard.rs").split("mod native_tests {")[1] ?? "";
+  const tests = native.match(/#\[test\]/g) ?? [];
+  assert.equal(tests.length, 4);
+  assert.equal((native.match(/#\[test\]\s*#\[ignore = /g) ?? []).length, tests.length, "a test that writes the real clipboard wipes what the person copied");
+  assert.match(read("scripts/ci/gpui-tests.py"), /"clipboard::native_tests::", \("--ignored", "--test-threads=1"\), 4\)/);
   assert.deepEqual(unheardCopies("fn cut(cx: &mut App) { let text = text(); cx.write_to_clipboard(text); self.delete_selection(cx); }"), ["cut"]);
   assert.deepEqual(unheardCopies("fn copy(cx: &mut App) {\n    cx.write_to_clipboard(text);\n    show(toast::copied(message, now));\n}"), ["copy"]);
   assert.deepEqual(unheardCopies("fn copy(cx: &mut App) { if !cx.write_to_clipboard(text) { return; } show(toast::copied(message, now)); }"), []);

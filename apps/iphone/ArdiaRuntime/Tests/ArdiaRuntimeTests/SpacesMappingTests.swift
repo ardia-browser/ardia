@@ -12,9 +12,9 @@ import Testing
     ViewBookmark(key: key, title: key, url: children == nil ? "https://\(key).example/" : nil, added: 0, root: .bar, children: children)
   }
 
-  private func profile(_ id: String, pinned: ViewPinned, bookmarks: [ViewBookmark], isDefault: Bool) -> ViewProfile {
+  private func profile(_ id: String, icon: String? = nil, pinned: ViewPinned = ViewPinned(tiles: [], sections: []), bookmarks: [ViewBookmark] = [], isDefault: Bool = false) -> ViewProfile {
     ViewProfile(
-      syncId: id, name: id, color: nil, icon: nil, isDefault: isDefault, theme: nil, sendTargets: [],
+      syncId: id, name: id, color: nil, icon: icon, isDefault: isDefault, theme: nil, sendTargets: [],
       deviceTabs: [ViewDeviceTabs(deviceId: "mac", deviceName: "Mac", kind: .mac, tabs: [ViewTab(url: "https://open.example/", title: "Open")], lastSeen: 1_700_000_000_000)],
       pinned: pinned, bookmarks: bookmarks, history: [], loginsOwner: id)
   }
@@ -62,5 +62,48 @@ import Testing
   @Test("Spaces stay hidden until sync is on")
   func syncOffShowsNoSpaces() {
     #expect(ViewMapping.spaces(view: nil, health: .off, currentSpace: nil) == SpacesState(sync: .off))
+  }
+
+  @Test("Synced spaces carry emoji and symbol icons from the shared core rule")
+  func syncedSpacesCarrySharedIconFaces() {
+    let cases: [(id: String, raw: String?, symbol: String?, emoji: String?)] = [
+      ("rocket", "🚀", nil, "🚀"),
+      ("dev", "👨‍💻", nil, "👨‍💻"),
+      ("family3", "👨‍👩‍👧", nil, "👨‍👩‍👧"),
+      ("family4", "👨‍👩‍👧‍👦", nil, "👨‍👩‍👧‍👦"),
+      ("kiss4", "👩🏽‍❤️‍💋‍👨🏽", nil, "👩🏽‍❤️‍💋‍👨🏽"),
+      ("blackflag", "🏴", nil, "🏴"),
+      ("england", "🏴󠁧󠁢󠁥󠁮󠁧󠁿", nil, "🏴󠁧󠁢󠁥󠁮󠁧󠁿"),
+      ("heart", "❤", nil, "❤\u{fe0f}"),
+      ("prefixed", "symbol:briefcase.fill", "briefcase.fill", nil),
+      ("plain", "laptopcomputer", "laptopcomputer", nil),
+      ("default-icon", "symbol:square.stack.fill", nil, nil),
+      ("accented", "é", nil, nil),
+      ("two-emoji", "🚀🚀", nil, nil),
+      ("five-part", "👨‍👩‍👧‍👦\u{200d}🚀", nil, nil),
+      ("five-rockets", "🚀\u{200d}🚀\u{200d}🚀\u{200d}🚀\u{200d}🚀", nil, nil),
+      ("bad-tag-colon", "🏴\u{e003a}\u{e007f}", nil, nil),
+      ("bad-tag-upper", "🏴\u{e0041}\u{e007f}", nil, nil),
+      ("bad-tag-grave", "🏴\u{e0060}\u{e007f}", nil, nil),
+      ("none", nil, nil, nil),
+    ]
+    for item in cases {
+      let parsed = LiveDeckSource.parsedIcon(item.raw)
+      #expect(parsed.symbol == item.symbol, "parsedIcon symbol for \(item.id)")
+      #expect(parsed.emoji == item.emoji, "parsedIcon emoji for \(item.id)")
+    }
+
+    let profiles = cases.enumerated().map { index, item in
+      profile(item.id, icon: item.raw, isDefault: index == 0)
+    }
+    let view = SyncView(devices: [], profiles: profiles, logins: [], loginsTruncated: false, search: nil, look: nil)
+    let state = ViewMapping.spaces(view: view, health: .ok(syncedAtMs: nil), currentSpace: nil)
+
+    #expect(state.pages.count == cases.count)
+    for (page, item) in zip(state.pages, cases) {
+      #expect(page.id == item.id)
+      #expect(page.symbol == item.symbol, "SpacePage symbol for \(item.id)")
+      #expect(page.emoji == item.emoji, "SpacePage emoji for \(item.id)")
+    }
   }
 }

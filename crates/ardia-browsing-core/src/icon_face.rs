@@ -9,6 +9,7 @@ const KEYCAP: char = '\u{20e3}';
 const BLACK_FLAG: char = '\u{1f3f4}';
 const TAG_END: char = '\u{e007f}';
 const MOST_CHARS: usize = 32;
+const MOST_JOINED_PARTS: usize = 4;
 const LONGEST_SYMBOL: usize = 64;
 const NO_ICON: &str = "square.stack.fill";
 
@@ -54,8 +55,31 @@ fn single_emoji(text: &str) -> Option<String> {
             format!("{shown}{EMOJI_STYLE}")
         });
     }
-    let is_one = is_flag(&chars) || is_keycap(&chars) || chars.split(|c| *c == JOINER).all(is_part);
+    let is_one = is_flag(&chars) || is_keycap(&chars) || is_tag_flag(&chars) || is_joined(&chars);
     is_one.then(|| text.to_owned())
+}
+
+fn is_joined(chars: &[char]) -> bool {
+    let mut parts = 0;
+    for part in chars.split(|c| *c == JOINER) {
+        parts += 1;
+        if parts > MOST_JOINED_PARTS || !is_part(part) {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_tag(c: char) -> bool {
+    matches!(c, '\u{e0030}'..='\u{e0039}' | '\u{e0061}'..='\u{e007a}')
+}
+
+fn is_tag_flag(chars: &[char]) -> bool {
+    matches!(
+        chars,
+        [BLACK_FLAG, tags @ .., TAG_END]
+            if !tags.is_empty() && tags.iter().copied().all(is_tag)
+    )
 }
 
 fn is_flag(chars: &[char]) -> bool {
@@ -89,11 +113,6 @@ fn is_part(part: &[char]) -> bool {
             if CodePointSetData::new::<EmojiModifier>().contains(*tone) =>
         {
             CodePointSetData::new::<EmojiModifierBase>().contains(*base)
-        }
-        [tags @ .., TAG_END] => {
-            *base == BLACK_FLAG
-                && !tags.is_empty()
-                && tags.iter().all(|c| ('\u{e0030}'..='\u{e007a}').contains(c))
         }
         _ => false,
     }
@@ -167,6 +186,36 @@ mod tests {
             family_after_family.as_str(),
         ] {
             assert_eq!(emoji(text), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn joined_emoji_stop_at_four_parts() {
+        assert_eq!(emoji("👨‍👩‍👧‍👦").as_deref(), Some("👨‍👩‍👧‍👦"));
+        assert_eq!(emoji("👩🏽‍❤️‍💋‍👨🏽").as_deref(), Some("👩🏽‍❤️‍💋‍👨🏽"));
+        for too_long in ["👨‍👩‍👧‍👦\u{200d}🚀", "🚀\u{200d}🚀\u{200d}🚀\u{200d}🚀\u{200d}🚀"]
+        {
+            assert_eq!(emoji(too_long), None, "{too_long:?}");
+        }
+    }
+
+    #[test]
+    fn flag_tags_allow_only_digits_and_lowercase_letters() {
+        let with_digits = "🏴\u{e0067}\u{e0062}\u{e0030}\u{e0039}\u{e007f}";
+        assert_eq!(emoji(with_digits).as_deref(), Some(with_digits));
+        assert_eq!(emoji("🏴󠁧󠁢󠁥󠁮󠁧󠁿").as_deref(), Some("🏴󠁧󠁢󠁥󠁮󠁧󠁿"));
+        for bad_tag in [
+            "🏴\u{e002f}\u{e007f}",
+            "🏴\u{e003a}\u{e007f}",
+            "🏴\u{e0041}\u{e007f}",
+            "🏴\u{e005a}\u{e007f}",
+            "🏴\u{e0060}\u{e007f}",
+            "🏴\u{e0067}\u{e0042}\u{e007f}",
+            "🏴\u{e007b}\u{e007f}",
+            "🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}\u{200d}🚀",
+            "🚀\u{200d}🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}",
+        ] {
+            assert_eq!(emoji(bad_tag), None, "{bad_tag:?}");
         }
     }
 

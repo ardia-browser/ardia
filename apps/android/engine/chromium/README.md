@@ -1,21 +1,32 @@
-# One Android tab on Chromium
+# Embedded Chromium preview
 
-The Engine Android workflow builds Chromium Content Shell in a fresh checkout. It reads the same
-Chromium commit as desktop from `engine/patches/build/helium-pins.ini`. The Android build applies
-the five portable patches listed in `scripts/engine/android/prepare.py` in desktop series order.
-It rejects a missing patch, a platform restriction, a skipped file or a hunk that moves. A pin
-update needs a passing build and test against the new sources.
+Engine Android builds Ardia's Compose app with a bundled Chromium engine. It checks out the
+desktop Chromium revision from `engine/patches/build/helium-pins.ini` and applies the five
+portable patches selected by `scripts/engine/android/prepare.py` in series order. The workflow
+rejects missing, duplicate, restricted and offset patches. Chromium sources and binaries stay
+on the runner.
 
-`content-shell.patch` wires the shell controls to `ChromiumNavigation`. It implements the
-`PageNavigation` interface that the Kotlin browser already uses through `Page`. The tab owns
-one Chromium `WebContents`. Chromium handles rendering, network requests and history.
+Chromium's Android Content Shell supplies the native library, generated JNI bindings, assets
+and rendering surface. The build turns those pieces into an AAR. Its manifest includes the
+child process services, without the shell launcher or its intent filters. Gradle assigns final
+resource IDs, so the packaging step remaps Chromium's resource references to the AAR namespace.
+The only launcher is Ardia's. The Rust core, address field, tab strip and settings belong to
+the same app as the engine.
 
-On an internal pull request with Engine CI enabled, the x64 job builds the instrumentation APK.
-It opens two offline pages in the Android 14 emulator, checks both history directions and reload,
-then calls Stop. A missing, skipped or retried test fails the job. A manual arm64 run builds
-the standalone shell for a device and skips the emulator. Neither job publishes an APK.
+The preview builds with `-PardiaChromium=<engine directory>` and one matching
+`-Pardia.core.abis=<abi>`. The directory contains `ArdiaChromium.aar`, `abi` and `version`.
+The app ID is `com.ardia.browser.chromium.preview`. The Gradle selector disables release
+variants and refuses upgrade targets. Normal builds use the system provider.
 
-The shell has its own Android application ID and storage. The Gradle app still uses WebView.
-Switching the app needs a complete `Page` implementation, including private sessions, saved tabs,
-site permissions, content blocking, media and downloads. Desktop window integration and the
-desktop Helium patch stack are outside this target.
+Ordinary web tabs each hold a Chromium WebContents. Switching tabs moves the shared rendering
+surface between them. Private browsing and restored WebView state stay on the WebView path.
+A Chromium page cannot create an unmanaged popup. Native Chromium data clearing, session
+serialization, permission and blocking integrations, media controls, reading, find, zoom and
+tab previews are incomplete. Use a disposable emulator and test data. Removing the preview
+package clears its profile.
+
+The x64 job runs the Ardia instrumentation test on Android 14. It opens local pages in two
+real browser tabs, verifies the active WebContents and history after a switch, reloads and
+closes both tabs. The arm64 dispatch builds the device APK. Each job reports the size
+difference between two single-ABI debug APKs. This excludes any estimate of Play download
+size. Neither job publishes a release.

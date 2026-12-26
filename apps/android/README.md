@@ -6,7 +6,8 @@ The native app uses Compose, WebView and the Rust mobile core. The default build
 
 ## Page engine
 
-Ardia draws the browser controls in Compose. Each live page uses Android’s Chromium-based WebView.
+Ardia draws the browser controls in Compose. The shipping app uses Android’s Chromium-based WebView.
+The [embedded Chromium preview](engine/chromium/README.md) uses a separate debug package and profile.
 Android selects the provider, which can receive updates independently of Ardia. This keeps a second
 copy of Chromium out of the APK, but the web features available depend on the phone’s provider.
 

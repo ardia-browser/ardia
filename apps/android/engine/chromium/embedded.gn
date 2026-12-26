@@ -1,0 +1,26 @@
+
+dist_aar("ardia_chromium") {
+  testonly = true
+  output = "$root_build_dir/ChromiumJava.aar"
+  deps = [
+    ":content_shell_apk_java",
+    "//components/crash/android:java",
+    "//components/metrics:metrics_java",
+    "//media/capture/video/android:capture_java",
+    "//services/shape_detection:shape_detection_java",
+  ]
+  jar_excluded_patterns = [
+    "META-INF/*",
+    "androidx/*",
+    "android/support/*",
+    "kotlin/*",
+    "kotlinx/*",
+    "org/jetbrains/*",
+    "com/google/common/*",
+    "com/google/android/*",
+  ]
+  resource_excluded_patterns = [
+    "*third_party/androidx/*",
+    "*third_party/android_deps/*",
+  ]
+}

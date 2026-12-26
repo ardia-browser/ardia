@@ -1,5 +1,4 @@
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -7,7 +6,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 PATCHES = ROOT / "engine/patches"
 ANDROID = ROOT / "apps/android/engine/chromium"
-PHONE = ROOT / "packages/phone/android/src/main/java/com/ardia/browser"
 SHARED = {
     "chromium-html-fastpath-character-references.patch",
     "chromium-regexp-interpreter-fallback.patch",
@@ -42,12 +40,8 @@ def prepare(src):
         if result.returncode or "offset " in result.stderr or "Skipped patch" in result.stderr:
             raise SystemExit(f"{patch.name}: {result.stderr}")
         print(f"Applied {patch.name}")
-    package = shell / "java/src/com/ardia/browser"
-    package.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(PHONE / "PageNavigation.java", package / "PageNavigation.java")
-    shutil.copyfile(ANDROID / "ChromiumNavigation.java", package / "ChromiumNavigation.java")
-    shutil.copy(ANDROID / "ArdiaNavigationTest.java",
-                shell / "javatests/src/org/chromium/content_shell_apk")
+    with (shell / "BUILD.gn").open("a") as build:
+        build.write((ANDROID / "embedded.gn").read_text())
 
 
 if __name__ == "__main__":

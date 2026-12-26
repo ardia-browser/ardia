@@ -1,94 +1,67 @@
---- a/content/shell/android/BUILD.gn
-+++ b/content/shell/android/BUILD.gn
-@@ -103,4 +103,6 @@
-   srcjar_deps = [ ":content_shell_jni_headers" ]
-   sources = [
-+    "java/src/com/ardia/browser/ChromiumNavigation.java",
-+    "java/src/com/ardia/browser/PageNavigation.java",
-     "java/src/org/chromium/content_shell/Shell.java",
-     "java/src/org/chromium/content_shell/ShellManager.java",
-@@ -272,4 +274,5 @@
-   ]
-   sources = [
-+    "javatests/src/org/chromium/content_shell_apk/ArdiaNavigationTest.java",
-     "javatests/src/org/chromium/content_shell_apk/ContentShellActivityTestRule.java",
-     "javatests/src/org/chromium/content_shell_apk/ContentShellNetworkTest.java",
---- a/content/shell/android/java/src/org/chromium/content_shell/Shell.java
-+++ b/content/shell/android/java/src/org/chromium/content_shell/Shell.java
-@@ -5,5 +5,4 @@
- package org.chromium.content_shell;
-
--import static org.chromium.build.NullUtil.assertNonNull;
- import static org.chromium.build.NullUtil.assumeNonNull;
-
-@@ -27,4 +26,7 @@
- import android.widget.TextView.OnEditorActionListener;
-
-+import com.ardia.browser.ChromiumNavigation;
-+import com.ardia.browser.PageNavigation;
-+
- import org.jni_zero.CalledByNative;
- import org.jni_zero.JNINamespace;
-@@ -44,6 +46,4 @@
- import org.chromium.content_public.browser.ActionModeCallback;
- import org.chromium.content_public.browser.ActionModeCallbackHelper;
--import org.chromium.content_public.browser.LoadUrlParams;
--import org.chromium.content_public.browser.NavigationController;
- import org.chromium.content_public.browser.SelectionMenuItem;
- import org.chromium.content_public.browser.SelectionPopupController;
-@@ -76,5 +76,5 @@
-
-     private WebContents mWebContents;
--    private NavigationController mNavigationController;
-+    private PageNavigation mPageNavigation;
-     private EditText mUrlTextView;
-     private ImageButton mPrevButton;
-@@ -230,7 +230,7 @@
-
-         if (TextUtils.equals(url, mWebContents.getLastCommittedUrl().getSpec())) {
--            mNavigationController.reload(true);
-+            mPageNavigation.reload();
-         } else {
--            mNavigationController.loadUrl(new LoadUrlParams(sanitizeUrl(url)));
-+            mPageNavigation.load(sanitizeUrl(url));
-         }
-         mUrlTextView.clearFocus();
-@@ -248,4 +248,8 @@
+--- a/content/shell/android/java/src/org/chromium/content_shell/ShellManager.java
++++ b/content/shell/android/java/src/org/chromium/content_shell/ShellManager.java
+@@ -83,4 +83,26 @@
      }
 
-+    public PageNavigation getPageNavigation() {
-+        return mPageNavigation;
++    public Shell openArdiaTab(String url) {
++        ThreadUtils.assertOnUiThread();
++        if (mActiveShell != null) {
++            mActiveShell.getWebContents().updateWebContentsVisibility(Visibility.HIDDEN);
++        }
++        ShellManagerJni.get().launchShell(url);
++        if (mActiveShell == null) throw new IllegalStateException("No Chromium tab");
++        mActiveShell.findViewById(R.id.toolbar).setVisibility(GONE);
++        return mActiveShell;
 +    }
 +
-     private void initializeNavigationButtons() {
-         mPrevButton = (ImageButton) findViewById(R.id.prev);
-@@ -254,5 +258,5 @@
-                     @Override
-                     public void onClick(View v) {
--                        if (mNavigationController.canGoBack()) mNavigationController.goBack();
-+                        mPageNavigation.goBack();
-                     }
-                 });
-@@ -263,5 +267,5 @@
-                     @Override
-                     public void onClick(View v) {
--                        if (mNavigationController.canGoForward()) mNavigationController.goForward();
-+                        mPageNavigation.goForward();
-                     }
-                 });
-@@ -271,6 +275,6 @@
-                     @Override
-                     public void onClick(View v) {
--                        if (mLoading) mWebContents.stop();
--                        else mNavigationController.reload(true);
-+                        if (mLoading) mPageNavigation.stop();
-+                        else mPageNavigation.reload();
-                     }
-                 });
-@@ -337,5 +341,5 @@
-         SelectionPopupController.fromWebContents(webContents)
-                 .setActionModeCallback(defaultActionCallback());
--        mNavigationController = assertNonNull(mWebContents.getNavigationController());
-+        mPageNavigation = new ChromiumNavigation(mWebContents);
-         if (getParent() != null) mWebContents.updateWebContentsVisibility(Visibility.VISIBLE);
-         mUrlTextView.setText(mWebContents.getVisibleUrl().getSpec());
++    public void selectArdiaTab(Shell next) {
++        ThreadUtils.assertOnUiThread();
++        if (mActiveShell == next) return;
++        if (mActiveShell != null) {
++            mActiveShell.getWebContents().updateWebContentsVisibility(Visibility.HIDDEN);
++            removeShell(mActiveShell);
++        }
++        if (mContentViewRenderView == null) throw new IllegalStateException("No render surface");
++        showShell(next);
++    }
++
+     @SuppressWarnings("unused")
+     @CalledByNative
+--- a/content/shell/browser/shell.cc
++++ b/content/shell/browser/shell.cc
+@@ -365,9 +365,8 @@
+ #endif  // !BUILDFLAG(IS_ANDROID)
+
+-  WebContents* result = new_contents.get();
+-  CreateShell(
+-      std::move(new_contents), AdjustWindowSize(window_features.bounds.size()),
+-      !delay_popup_contents_delegate_for_testing_ /* should_set_delegate */);
+-  return result;
++  if (was_blocked) {
++    *was_blocked = true;
++  }
++  return nullptr;
+ }
+
+@@ -466,4 +465,7 @@
+     base::OnceCallback<void(content::NavigationHandle&)>
+         navigation_handle_callback) {
++  if (params.disposition != ui::mojom::WindowOpenDisposition::kCurrentTab) {
++    return nullptr;
++  }
+   WebContents* target = nullptr;
+   switch (params.disposition) {
+--- a/content/shell/android/java/src/org/chromium/content_shell/Shell.java
++++ b/content/shell/android/java/src/org/chromium/content_shell/Shell.java
+@@ -112,4 +112,5 @@
+             contentViewHolder.addView(
+                     contentViewRenderView,
++                    0,
+                     new FrameLayout.LayoutParams(
+                             FrameLayout.LayoutParams.MATCH_PARENT,
+@@ -295,4 +296,4 @@
+         mIsFullscreen = enterFullscreen;
+         LinearLayout toolBar = (LinearLayout) findViewById(R.id.toolbar);
+-        toolBar.setVisibility(enterFullscreen ? GONE : VISIBLE);
++        toolBar.setVisibility(GONE);
+     }

@@ -1,6 +1,5 @@
 package com.ardia.android
 
-import android.app.Application
 import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.content.res.Configuration
@@ -48,7 +47,7 @@ sealed interface Launch {
 
 private const val FIRST_FRAME_WAIT_MS = 500L
 
-class ArdiaRustApp : Application(), SyncOwner {
+class ArdiaRustApp : EngineApplication(), SyncOwner {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val launchState = MutableStateFlow<Launch>(Launch.Opening)
     val launch: StateFlow<Launch> = launchState.asStateFlow()
@@ -79,10 +78,11 @@ class ArdiaRustApp : Application(), SyncOwner {
 
     override fun onCreate() {
         super.onCreate()
+        if (engineChild) return
         com.ardia.logins.NativeLogins.install(this)
         FaviconCache.install(this)
         com.ardia.browser.SystemTrust.watch(this)
-        warmUpWebViewEarly()
+        if (bundledTabs == null) warmUpWebViewEarly()
         open()
     }
 
@@ -104,11 +104,11 @@ class ArdiaRustApp : Application(), SyncOwner {
                     opened.start()
                     Triple(opened, TabPictures(this@ArdiaRustApp), AndroidBlocking(this@ArdiaRustApp, opened, scope))
                 }
-                val engine = DevelopmentWebViewEngine(this@ArdiaRustApp, AppLinkPreferences(store))
+                val engine = DevelopmentWebViewEngine(this@ArdiaRustApp, AppLinkPreferences(store), bundled = bundledTabs)
                 val downloads = DownloadCenter(this@ArdiaRustApp, store, { engine }, scope)
                 val browser = Browser(this@ArdiaRustApp, store, engine, downloads, pictures, blocking, scope)
                 browser.blocking.startPreparing()
-                engine.warmUp()
+                if (bundledTabs == null) engine.warmUp()
                 browser.clearLeftFromLastSession()
                 browser.start()
                 browser
@@ -164,7 +164,7 @@ class ArdiaRustApp : Application(), SyncOwner {
         }
         scope.launch { store.maintain() }
         browser.runAutoArchive()
-        browser.engine.prepareNewWebView()
+        if (bundledTabs == null) browser.engine.prepareNewWebView()
         AppUpdates.start(this, scope, browser::openSettings)
     }
 
@@ -179,6 +179,7 @@ class ArdiaRustApp : Application(), SyncOwner {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        if (engineChild) return
         SystemEntryPoints.configurationChanged(this, newConfig.uiMode, scope)
     }
 
@@ -194,6 +195,7 @@ class ArdiaRustApp : Application(), SyncOwner {
     }
 
     private fun trimMemory(level: Int) {
+        if (engineChild) return
         FaviconCache.trimImages(level)
         val ready = launchState.value as? Launch.Ready ?: return
         ready.browser.pictures.trimImages(level)

@@ -1088,6 +1088,16 @@ pub(crate) fn admit_live(app: &AppCoordinator, id: u64, instance: bool) -> impl 
     other
 }
 
+#[test]
+#[cfg(windows)]
+fn a_caller_that_closed_its_pipe_is_gone_at_once() {
+    let (app, _) = coordinator_with_control(true);
+    let caller = admit_live(&app, 61, false);
+    assert!(app.control_connection_live(61));
+    drop(caller);
+    assert!(!app.control_connection_live(61));
+}
+
 #[cfg(any(unix, windows))]
 fn program_grant() -> Grant {
     Grant {
@@ -1105,14 +1115,7 @@ fn windows_devtools_requires_both_engine_services_before_returning_a_grant() {
 
     for (issuer, revoker) in [(false, false), (true, false), (false, true), (true, true)] {
         let (app, engine) = coordinator_with_control(true);
-        app.admit_same_user_peer(
-            51,
-            false,
-            crate::ipc::socket::Pipe::from(std::os::windows::io::OwnedHandle::from(
-                tempfile::tempfile().unwrap(),
-            )),
-        )
-        .expect("a live Windows peer");
+        let _caller = admit_live(&app, 51, false);
         engine.take_calls();
         if issuer {
             engine.set_service_handler(DEVTOOLS_ENDPOINT_CALL, |_, args| {
@@ -1171,9 +1174,7 @@ fn an_abandoned_revoker_probe_never_issues_a_devtools_grant() {
     use std::sync::atomic::AtomicBool;
 
     let (app, engine) = coordinator_with_control(true);
-    let pipe = std::os::windows::io::OwnedHandle::from(tempfile::tempfile().unwrap());
-    app.admit_same_user_peer(61, false, crate::ipc::socket::Pipe::from(pipe))
-        .expect("a live Windows peer");
+    let _caller = admit_live(&app, 61, false);
     engine.set_service_handler(DEVTOOLS_REVOKE_CALL, |_, _| {
         Ok(serde_json::json!({"revoked": false, "closed": 0}))
     });

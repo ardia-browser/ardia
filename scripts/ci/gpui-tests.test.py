@@ -2054,21 +2054,26 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(sum(len(shard) for shard in weighted), len(jobs) + 2)
 
     def test_linux_shard_initial_loads_keep_heavy_singletons_off_the_harness_shard(self):
-        self.assertEqual(set(gpui.LINUX_HARNESS_WEIGHTS), set(gpui.LINUX_HARNESSES))
+        self.assertEqual(set(gpui.LINUX_HARNESS_SECONDS), set(gpui.LINUX_HARNESSES))
+        per_second = gpui.LINUX_WEIGHT_PER_HARNESS_SECOND
         self.assertEqual(gpui.linux_shard_initial_loads(gpui.LINUX_HARNESSES, 1), [0])
         self.assertEqual(gpui.linux_shard_initial_loads([], 8), [0] * 8)
         self.assertEqual(
             gpui.linux_shard_initial_loads(gpui.LINUX_HARNESSES, 8),
-            [0, 0, 0, 0, 0, 0, 0, gpui.LINUX_HARNESS_WEIGHTS[gpui.GOLDEN_IMAGES]],
+            [0, 0, 0, 0, 0, 0, 0, gpui.LINUX_HARNESS_SECONDS["gpui_platform", "attached_linux"] * per_second],
         )
         non_visual = [pair for pair in gpui.LINUX_HARNESSES if pair != gpui.GOLDEN_IMAGES]
         self.assertEqual(
             gpui.linux_shard_initial_loads(non_visual, 4),
-            [0, 0, 0, gpui.LINUX_HARNESS_WEIGHTS[non_visual[0]]],
+            [0, 0, 0, gpui.LINUX_HARNESS_SECONDS["gpui_platform", "attached_linux"] * per_second],
+        )
+        self.assertEqual(
+            gpui.linux_shard_initial_loads([gpui.GOLDEN_IMAGES], 4),
+            [0, 0, 0, gpui.LINUX_HARNESS_SECONDS[gpui.GOLDEN_IMAGES] * per_second],
         )
         standard = [("ardia-sync", "stateright_adapters", ("test",), Path("stateright"), self.scratch)]
         pinned = "stateright_adapters::model::pinned_peers"
-        names = [pinned, *(f"ordinary{i}" for i in range(24000))]
+        names = [pinned, *(f"ordinary{i}" for i in range(64000))]
         with patch.object(gpui, "list_libtests", side_effect=[[], names]):
             jobs, expected, _ = gpui.linux_libtest_jobs(standard, ["ardia-sync"])
         initial = gpui.linux_shard_initial_loads(gpui.LINUX_HARNESSES, 8)
@@ -2089,6 +2094,43 @@ class RunnerTest(unittest.TestCase):
         ]
         self.assertEqual(tiny_shards[1], [])
         self.assertCountEqual([job.identity(n) for shard in tiny_shards for job in shard for n in job.names], tiny_expected)
+
+    def test_the_linux_harness_shard_ends_with_the_others_on_a_full_run(self):
+        harness_seconds = {"attached_linux": 31.5, "refusal_dialog_attached": 2.1, "fake_engine": 4.3, "shots": 22.0}
+        workers = 4
+        scenarios = (
+            ("full", gpui.LINUX_HARNESSES, ((6, 2000, 25.0), (82, 380, 5.0), (160, 30, 1.5)), 4030, 0.30),
+            ("images only", (gpui.GOLDEN_IMAGES,), ((6, 2000, 25.0), (74, 380, 5.0), (150, 30, 1.7)), 2740, 0.38),
+        )
+        for name, harnesses, isolated, chunks, chunk_seconds in scenarios:
+            seconds = {}
+            jobs = []
+
+            def add(label, count, weight, duration, tests):
+                for i in range(count):
+                    job = gpui.LibtestJob("ardia-app", label, Path(label), self.scratch, [f"t{i}_{n}" for n in range(tests)], weight=weight)
+                    seconds[job] = duration
+                    jobs.append(job)
+
+            for tier, (count, weight, duration) in enumerate(isolated):
+                add(f"isolated{tier}", count, weight, duration, 1)
+            add("ordinary", chunks, 5, chunk_seconds, 4)
+            shards = [gpui.shard_linux_libtest_jobs(jobs, i, 8, harnesses) for i in range(1, 9)]
+            self.assertCountEqual([job for shard in shards for job in shard], jobs)
+            ends = [sum(seconds[job] for job in shard) / workers for shard in shards]
+            ends[-1] += max(harness_seconds[target] for _, target in harnesses)
+            with self.subTest(name=name, ends=[round(end, 1) for end in ends]):
+                self.assertGreater(len(shards[-1]), 0)
+                self.assertLess(abs(ends[-1] - max(ends[:-1])), 10)
+
+    def test_a_harness_logs_how_long_it_ran(self):
+        exe = self.scratch / "attached_linux-0123456789abcdef"
+        clock = iter((100.0, 131.5))
+        with patch.object(gpui, "run_logged", return_value=(0, "attached_linux: all checks passed\n")), \
+                patch.object(gpui.time, "monotonic", side_effect=lambda: next(clock)), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            gpui.run_harness_binary(exe, self.scratch, xvfb_display=99, capture_output=True)
+        self.assertEqual(out.getvalue(), f"==> harness {exe.name} ended after 31.5s\n")
 
     def test_linux_timer_waits_leave_every_cpu_worker_to_other_tests(self):
         waits = [

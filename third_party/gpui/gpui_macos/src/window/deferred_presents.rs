@@ -3,7 +3,6 @@ use crate::renderer::{DeferredPresent, DeferredPresentReady};
 use dispatch2::{
     _dispatch_source_type_data_add, DispatchObject, DispatchQueue, DispatchRetained, DispatchSource,
 };
-use objc2_quartz_core::CATransaction;
 use parking_lot::Mutex;
 use std::{
     collections::VecDeque,
@@ -281,7 +280,6 @@ fn present_ready(window_state: &Rc<Mutex<MacWindowState>>) {
         log.watch_input(drawable, input, frame);
     }
     let deferred_gesture = layout.deferred_gesture.take();
-    let answers_key = layout.answers_key;
     let presented_with_transaction = lock.renderer.presents_with_transaction();
     lock.renderer.set_presents_with_transaction(true);
     drop(lock);
@@ -290,9 +288,6 @@ fn present_ready(window_state: &Rc<Mutex<MacWindowState>>) {
         present.present();
         native_views::apply_layout(window_state, layout);
     });
-    if answers_key {
-        CATransaction::flush();
-    }
     let (metal_frames, in_gesture, wake_non_gesture) = {
         let mut lock = window_state.lock();
         let metal_frames = match &lock.frame_source {

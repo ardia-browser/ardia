@@ -792,7 +792,7 @@ pub(crate) struct MacWindowState {
     appearance_changed_callback: Option<Box<dyn FnMut()>>,
     input_handler: Option<PlatformInputHandler>,
     last_key_equivalent: Option<SeenKeyEquivalent>,
-    key_awaits_frame: bool,
+    frame_wakes: u64,
     last_left_mouse_down_event: Option<Retained<AnyObject>>,
     pub(crate) handed_window_move: Option<crate::fast::composition::HandedWindowMove>,
     pub(crate) window_move_serial: u64,
@@ -1784,6 +1784,7 @@ fn wake_frame(window_state: &Rc<Mutex<MacWindowState>>) {
         return;
     }
     lock.note_frame_activity();
+    lock.frame_wakes = lock.frame_wakes.wrapping_add(1);
     let state = &mut *lock;
     match &mut state.frame_source {
         FrameSource::Metal(frames) => {
@@ -2041,7 +2042,7 @@ impl MacWindow {
                 appearance_changed_callback: None,
                 input_handler: None,
                 last_key_equivalent: None,
-                key_awaits_frame: false,
+                frame_wakes: 0,
                 last_left_mouse_down_event: None,
                 handed_window_move: None,
                 window_move_serial: 0,
@@ -2641,7 +2642,6 @@ impl MacWindow {
             crate::fast::anchored_popup::drawn(&this);
             this.unpresented_frames = 0;
             let needs_idle_park = this.note_idle_park_activity();
-            native_view_layout.answers_key = std::mem::take(&mut this.key_awaits_frame);
             if let Some(present) = this.renderer.take_deferred_present() {
                 this.last_present_deferred = true;
                 if let FrameSource::Metal(frames) = &this.frame_source {
@@ -5254,6 +5254,21 @@ extern "C" fn handle_key_event(
     key_equivalent: bool,
 ) -> Bool {
     let window_state = unsafe { get_window_state(this) };
+    let wakes = window_state.lock().frame_wakes;
+    let handled = dispatch_key_event(this, native_event, key_equivalent);
+    let asked_for_a_frame = window_state.lock().frame_wakes != wakes;
+    if asked_for_a_frame {
+        gesture_present::present_key(&window_state);
+    }
+    handled
+}
+
+fn dispatch_key_event(
+    this: &AnyObject,
+    native_event: *mut AnyObject,
+    key_equivalent: bool,
+) -> Bool {
+    let window_state = unsafe { get_window_state(this) };
     let mut lock = window_state.as_ref().lock();
 
     let view_frame = lock.view_frame();
@@ -5276,7 +5291,6 @@ extern "C" fn handle_key_event(
 
     match event {
         PlatformInput::KeyDown(key_down_event) => {
-            lock.key_awaits_frame = true;
             // For certain keystrokes, macOS will first dispatch a "key equivalent" event.
             // If that event isn't handled, it will then dispatch a "key down" event. GPUI
             // makes no distinction between these two types of events, so we need to ignore

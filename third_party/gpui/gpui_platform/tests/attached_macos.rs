@@ -143,6 +143,7 @@ mod macos {
         hosted_window_can_be_replaced_at_once,
         hosted_window_will_close_stops_display_link_immediately,
         recovery_draws_the_owed_frame_without_a_display_link,
+        a_key_that_asks_for_a_frame_draws_it_without_waiting_for_the_display_link,
         a_restarted_frame_source_never_shows_an_older_sidebar,
         a_link_whose_drawables_never_come_back_draws_again =
             renewed_layer::a_link_whose_drawables_never_come_back_draws_again,
@@ -164,7 +165,6 @@ mod macos {
         a_parked_unseen_window_keeps_placing_its_pages,
         parked_window_missed = parked_window::run_missed,
         own_window_presents_each_layout_with_its_frame_behind_a_stalled_gpu,
-        own_window_commits_only_the_deferred_frame_that_answers_a_key_as_it_presents,
         a_closed_window_presents_nothing_its_stalled_gpu_schedules_later,
         a_natively_closed_window_presents_nothing_its_stalled_gpu_schedules_later,
         a_closed_host_presents_nothing_its_stalled_gpu_schedules_later,
@@ -2980,6 +2980,72 @@ mod macos {
             window.debug_state()
         );
         gpui_macos::wait_for_last_frame(&*window).expect("the recovery frame renders");
+        set_host_visible(&host, false);
+    }
+
+    fn a_key_that_asks_for_a_frame_draws_it_without_waiting_for_the_display_link() {
+        let platform = MacPlatform::new_attached();
+        let host = display_link_host();
+        let (window, gpui_view) = open_hosted(&platform, 152, &host, None);
+        let window: Rc<dyn PlatformWindow> = window.into();
+        set_host_visible(&host, true);
+        let state = window.debug_state();
+        if state["frame_source"]["kind"] != "CAMetalDisplayLink"
+            || state["frame_source"]["gesture_present"] != true
+            || state["present_mode"]["direct_present"] != true
+        {
+            return;
+        }
+        start_link_burst(&*window);
+        let wake: Rc<dyn Fn()> = Rc::from(window.frame_waker().unwrap());
+        let (draws, mut drew) = counter();
+        window.on_request_frame(Box::new({
+            let (window, wake) = (Rc::downgrade(&window), wake.clone());
+            move |_| {
+                wake();
+                if window.upgrade().unwrap().draw(&first_frame_scene()) {
+                    drew();
+                }
+            }
+        }));
+        window.on_input(Box::new(move |input| {
+            let asks = matches!(&input, PlatformInput::KeyDown(key) if key.keystroke.key == "space");
+            if asks {
+                wake();
+            }
+            DispatchEventResult {
+                propagate: false,
+                default_prevented: true,
+                invalidated: asks,
+            }
+        }));
+        let attached = || window.debug_state()["frame_source"]["attached"] == true;
+        let press = |characters: &CStr, code: u16| {
+            assert!(run_main_queue_until(attached), "{}", window.debug_state());
+            let before = draws.get();
+            unsafe {
+                let _: () =
+                    msg_send![gpui_view, keyDown: &*key_event(&host, characters, code, false)];
+            }
+            draws.get() - before
+        };
+        for _ in 0..3 {
+            assert_eq!(press(c"\r", 36), 0, "a key that changes nothing draws nothing");
+            assert!(attached(), "and leaves the display link alone");
+            assert_eq!(
+                press(c" ", 49),
+                1,
+                "the key's own frame is drawn before the key returns: {}",
+                window.debug_state()
+            );
+            assert!(in_gesture_mode(&*window));
+            assert!(!attached());
+        }
+        assert!(
+            run_main_queue_until(|| attached() && !in_gesture_mode(&*window)),
+            "the display link comes back: {}",
+            window.debug_state()
+        );
         set_host_visible(&host, false);
     }
 
@@ -6496,139 +6562,6 @@ mod macos {
         drain_window_teardown(platform.as_ref());
     }
 
-    thread_local! {
-        static LAYOUT_PASSES: Cell<usize> = const { Cell::new(0) };
-        static AROUND_HAND_OVER: RefCell<Option<Box<dyn FnMut(HandOver)>>> =
-            const { RefCell::new(None) };
-    }
-
-    #[derive(Clone, Copy, PartialEq)]
-    enum HandOver {
-        Before,
-        After,
-    }
-
-    extern "C" fn count_layout_pass(_: &AnyObject, _: Sel, _: *mut AnyObject) {
-        LAYOUT_PASSES.set(LAYOUT_PASSES.get() + 1);
-    }
-
-    extern "C" fn before_hand_over(_: *mut c_void, _: usize, _: *mut c_void) {
-        AROUND_HAND_OVER.with_borrow_mut(|watch| watch.as_mut().map(|run| run(HandOver::Before)));
-    }
-
-    extern "C" fn after_hand_over(_: *mut c_void, _: usize, _: *mut c_void) {
-        AROUND_HAND_OVER.with_borrow_mut(|watch| watch.as_mut().map(|run| run(HandOver::After)));
-    }
-
-    fn own_window_commits_only_the_deferred_frame_that_answers_a_key_as_it_presents() {
-        let platform = MacPlatform::new_attached();
-        let handle = WindowHandle::<Blank>::new(WindowId::from(145)).into();
-        let window: Rc<dyn PlatformWindow> = Rc::from(
-            platform
-                .open_window(handle, window_params(None))
-                .expect("a GPUI window of its own"),
-        );
-        window.set_background_appearance(WindowBackgroundAppearance::LiquidGlass);
-        let layout_counter: Retained<AnyObject> = unsafe {
-            let mut class = ClassBuilder::new(c"GPUITestLayoutCounter", class!(NSObject))
-                .expect("a fresh layout manager class");
-            class.add_method(
-                sel!(layoutSublayersOfLayer:),
-                count_layout_pass as extern "C" fn(_, Sel, *mut AnyObject),
-            );
-            msg_send![class.register(), new]
-        };
-        let Ok(RawWindowHandle::AppKit(handle)) =
-            window.window_handle().map(|handle| handle.as_raw())
-        else {
-            panic!("a GPUI window has an AppKit view");
-        };
-        let gpui_view = handle.ns_view.as_ptr().cast::<AnyObject>();
-        let probe: Retained<AnyObject> = unsafe { msg_send![class!(CALayer), layer] };
-        unsafe {
-            let drawn_layer: *mut AnyObject = msg_send![gpui_view, layer];
-            assert!(!drawn_layer.is_null(), "GPUI draws into its view's layer");
-            let _: () = msg_send![&*probe, setLayoutManager: &*layout_counter];
-            let _: () = msg_send![drawn_layer, addSublayer: &*probe];
-        }
-        let presented = |window: &dyn PlatformWindow| {
-            window.debug_state()["renderer"]["deferred_presents_presented"]
-                .as_u64()
-                .expect("the window counts its deferred presents")
-        };
-        run_main_queue(0.05);
-
-        let committed: Rc<RefCell<Vec<bool>>> = Rc::default();
-        AROUND_HAND_OVER.replace(Some(Box::new({
-            let (window, probe, committed) = (window.clone(), probe.clone(), committed.clone());
-            let mut before = (0, 0);
-            move |step| match step {
-                HandOver::Before => {
-                    let _: () = unsafe { msg_send![&*probe, setNeedsLayout] };
-                    before = (presented(&*window), LAYOUT_PASSES.get());
-                }
-                HandOver::After if presented(&*window) > before.0 => {
-                    committed.borrow_mut().push(LAYOUT_PASSES.get() > before.1);
-                }
-                HandOver::After => {}
-            }
-        })));
-        let observers = [
-            (BEFORE_GPUI_COMMIT, before_hand_over as ObserverCallout),
-            (AFTER_GPUI_COMMIT, after_hand_over as ObserverCallout),
-        ]
-        .map(|(order, callout)| unsafe {
-            let observer = CFRunLoopObserverCreate(
-                ptr::null(),
-                BEFORE_WAITING,
-                1,
-                order,
-                callout,
-                ptr::null_mut(),
-            );
-            assert!(!observer.is_null(), "run loop observer");
-            CFRunLoopAddObserver(CFRunLoopGetMain(), observer, kCFRunLoopCommonModes);
-            observer
-        });
-
-        let mut all_shown = true;
-        for (frame, key_pressed) in [false, true, false].into_iter().enumerate() {
-            let stall = gpui_macos::stall_gpu_queue(&*window).expect("a stalled GPU queue");
-            if key_pressed {
-                let ns_window = unsafe { &*gpui_ns_window(&*window) };
-                let _: () =
-                    unsafe { msg_send![gpui_view, keyDown: &*key_event(ns_window, c"a", 0, false)] };
-            }
-            let mut scene = Scene::default();
-            scene.insert_liquid_glass(region(
-                1,
-                scaled(40. + 60. * frame as f32, 40., 200., 200.),
-                None,
-            ));
-            scene.finish();
-            assert!(drawn(&*window, &scene));
-            stall.release();
-            all_shown &= run_main_queue_until(|| committed.borrow().len() > frame);
-        }
-
-        for observer in observers {
-            unsafe {
-                CFRunLoopObserverInvalidate(observer);
-                CFRelease(observer.cast());
-            }
-        }
-        AROUND_HAND_OVER.replace(None);
-        assert!(all_shown, "each deferred frame presents before the run loop waits");
-        assert_eq!(
-            *committed.borrow(),
-            [false, true, false],
-            "Core Animation takes the frame that answers a key in the turn that presents it"
-        );
-        let _: () = unsafe { msg_send![&*probe, removeFromSuperlayer] };
-        drop(window);
-        drain_window_teardown(platform.as_ref());
-    }
-
     fn a_closed_window_presents_nothing_its_stalled_gpu_schedules_later() {
         let platform = MacPlatform::new_attached();
         let handle = WindowHandle::<Blank>::new(WindowId::from(73)).into();
@@ -8336,7 +8269,6 @@ mod macos {
 
     const BEFORE_WAITING: usize = 1 << 5;
     const BEFORE_GPUI_COMMIT: isize = 999_999;
-    const AFTER_GPUI_COMMIT: isize = 1_000_001;
     const AFTER_CORE_ANIMATION_COMMIT: isize = 2_000_001;
 
     thread_local! {

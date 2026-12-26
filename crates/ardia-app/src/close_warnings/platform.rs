@@ -100,6 +100,7 @@ mod tests {
 
     const NOBODY: u64 = u64::MAX;
     const CALLER: u64 = 7;
+    const PROCESS: u32 = 4_000_002;
 
     type Reply = mpsc::Receiver<Result<Value, ControlError>>;
 
@@ -214,6 +215,30 @@ mod tests {
             assert!(self.engine.tab_info(page).is_err(), "it is on its way out");
             assert!(self.is_open() && reply.try_recv().is_err(), "it waits");
             (page, reply)
+        }
+
+        fn silent_page(&self, connection: u64) -> (ardia_engine::EngineTabId, Reply) {
+            self.warn(false);
+            let page = self.page_that_asks();
+            let session = self.engine.tab_info(page).expect("a page").tab_id;
+            self.engine
+                .set_service_handler("ac_tasks_list", move |_, _| {
+                    let task = json!({ "type": "renderer", "pid": PROCESS, "tabIds": [session] });
+                    Ok(json!({ "tasks": [task] }))
+                });
+            let started = Instant::now();
+            self.app.set_clock(move || started);
+            let reply = self.close(connection);
+            self.settle();
+            assert_eq!(self.engine.leave_prompts(), [page]);
+            (page, reply)
+        }
+
+        fn answer_time_passes(&self) {
+            let later = Instant::now() + Duration::from_secs(60);
+            self.app.set_clock(move || later);
+            self.app.clock().moved();
+            self.settle();
         }
 
         fn page_gone(&self, page: ardia_engine::EngineTabId) {
@@ -558,6 +583,81 @@ mod tests {
         assert_eq!(window.tab_ids.len(), 2, "no tab went");
         let bridge = rig.app.bridge.lock();
         assert!(!window.tab_ids.iter().any(|t| bridge.runtime(t).closing));
+    }
+
+    #[test]
+    fn a_silent_page_lives_until_a_late_download_is_confirmed() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let already = crate::coordinator::leaving::ended().len();
+        let ended = || crate::coordinator::leaving::ended().split_off(already);
+        for yes in [false, true] {
+            let rig = Rig::new();
+            let (page, reply) = rig.silent_page(0);
+            rig.download("downloading");
+            rig.answer_time_passes();
+            let asked = rig.wait_for_question();
+            assert_eq!(asked.title, "A download is still in progress");
+            assert!(ended().is_empty(), "nothing ends while it asks");
+            rig.app.answer_confirm(asked.id, yes);
+            rig.settle();
+            if yes {
+                assert_eq!(ended(), [PROCESS], "now it ends");
+                rig.engine.answer_leave_prompt(page, true);
+            }
+            assert_eq!(rig.answer(reply).is_ok(), yes);
+            assert_eq!(rig.is_open(), !yes);
+            assert_eq!(rig.engine.tab_info(page).is_ok(), !yes);
+            assert_eq!(ended(), vec![PROCESS; usize::from(yes)]);
+        }
+    }
+
+    #[test]
+    fn a_silent_page_lives_when_its_caller_leaves() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let already = crate::coordinator::leaving::ended().len();
+        let rig = Rig::new();
+        let caller = rig.caller();
+        let (page, reply) = rig.silent_page(CALLER);
+        drop(caller);
+        rig.app.dispatch_quietly(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("cliControl", false),
+            from_sync: false,
+        });
+        rig.answer_time_passes();
+        rig.answer(reply).expect_err("nobody waits");
+        assert!(rig.is_open() && rig.engine.tab_info(page).is_ok());
+        assert_eq!(crate::coordinator::leaving::ended().len(), already);
+    }
+
+    #[test]
+    fn a_caller_that_leaves_during_a_pages_question_frees_the_window() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let rig = Rig::new();
+        let caller = rig.caller();
+        let (page, reply) = rig.silent_page(CALLER);
+        rig.engine
+            .emit(ardia_engine::EngineEvent::ActivationRequested {
+                tab: page,
+                reason: "page".into(),
+                from_other_app: false,
+            });
+        rig.app.pump();
+        rig.answer_time_passes();
+        assert!(reply.try_recv().is_err(), "the question is on screen");
+        drop(caller);
+        rig.app.dispatch_quietly(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("cliControl", false),
+            from_sync: false,
+        });
+        rig.answer(reply).expect_err("nobody waits");
+        assert!(rig.is_open());
+        assert_eq!(rig.engine.leave_prompts(), [page], "the question stays");
+        let again = rig.close(0);
+        rig.settle();
+        assert!(again.try_recv().is_err(), "a second close may ask");
+        assert!(rig.engine.answer_leave_prompt(page, true));
+        assert_eq!(rig.answer(again), Ok(json!({ "ok": true })));
+        assert!(!rig.is_open());
     }
 
     #[test]

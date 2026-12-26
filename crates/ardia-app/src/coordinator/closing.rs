@@ -5,6 +5,7 @@ use ardia_engine::{BrowserEngine, EngineTabId};
 use ardia_state::TabId;
 use ardia_state::actions::Action;
 use ardia_state::windows::WindowKind;
+use futures::future::pending;
 
 use super::leaving::{Answer, ask_page, end_silent_pages};
 use super::{AppCoordinator, LeaveState, action_name};
@@ -229,7 +230,7 @@ impl AppCoordinator {
                     return;
                 }
                 log::info!("{tab} asks before it closes");
-                let leave = match ask_page(&me, &engine, &tab, engine_tab).await {
+                let leave = match ask_page(&me, &engine, &tab, engine_tab, &pending()).await {
                     Answer::Leaves => true,
                     Answer::Stays => false,
                     Answer::Silent(page) => {
@@ -261,7 +262,9 @@ impl AppCoordinator {
             let closes = |app: &AppCoordinator, staying: &[TabId]| {
                 app.pages_closed_after_asking(&action, &all, staying)
             };
-            leaving.extend(end_silent_pages(&me, &engine, &mut silent, &mut staying, closes).await);
+            leaving.extend(
+                end_silent_pages(&me, &engine, &mut silent, &mut staying, &pending(), closes).await,
+            );
             let Some(coordinator) = me.upgrade() else {
                 return;
             };

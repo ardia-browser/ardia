@@ -4,6 +4,8 @@ use std::time::{Duration, Instant};
 use ardia_engine::{BrowserEngine, EngineTabId};
 use ardia_state::actions::Action;
 use ardia_state::{TabId, WindowId};
+use futures::FutureExt as _;
+use futures::future::pending;
 use serde_json::json;
 
 use super::{POLL, ask_and_close, nobody_waits};
@@ -18,9 +20,16 @@ use crate::ipc::ControlError;
 const PAGE_CLOSE_POLLS: usize = 120;
 const CLOSE_WAIT: Duration = Duration::from_secs(100);
 
+enum Next {
+    Ask(TabId, EngineTabId),
+    End(Vec<(TabId, EngineTabId)>),
+    Close,
+}
+
 #[derive(Default)]
 pub(super) struct Leaving {
     agreed: Vec<EngineTabId>,
+    silent: Vec<EngineTabId>,
     gone: Vec<TabId>,
 }
 
@@ -35,12 +44,29 @@ pub(super) fn leave_and_close(
     if serving.still().is_err() {
         return finish(Err(nobody_waits(&w, false)));
     }
-    let Some((tab, page)) = asks_next(c, &w, &leaving.agreed) else {
+    let next = asks_next(c, &w, &leaving);
+    if matches!(next, Next::Close) {
         return close_pages_then_window(c, w, serving, warned, leaving, finish);
-    };
+    }
     let me = c.weak();
     c.spawn(async move {
-        let stayed = asked_to_leave(&me, &w, tab, page, &mut leaving.agreed).await;
+        let left = caller_left(serving.clone()).shared();
+        let stayed = match next {
+            Next::Ask(tab, page) => asked_to_leave(&me, tab, page, &left, &mut leaving).await,
+            Next::End(pages) => {
+                let closes = |c: &AppCoordinator| {
+                    let action = Action::CloseWindow { window: w.clone() };
+                    let sure = matches!(c.begin_warning(&action, warned.as_ref(), true), Ok(None));
+                    if sure && serving.serving() {
+                        tabs_of(c, &w)
+                    } else {
+                        Vec::new()
+                    }
+                };
+                end_silent(&me, pages, &left, closes, &mut leaving).await
+            }
+            Next::Close => false,
+        };
         let Some(c) = me.upgrade() else {
             return finish(Err(ControlError::new("failed", "Ardia is shutting down.")));
         };
@@ -155,12 +181,20 @@ fn close_agreed_pages(
     pages
 }
 
+async fn caller_left(serving: Serving) {
+    while serving.serving() {
+        if timer(POLL).await.is_err() {
+            return pending().await;
+        }
+    }
+}
+
 async fn asked_to_leave(
     me: &Weak<AppCoordinator>,
-    window: &WindowId,
     tab: TabId,
     page: EngineTabId,
-    left: &mut Vec<EngineTabId>,
+    left: &(impl Future<Output = ()> + Clone),
+    leaving: &mut Leaving,
 ) -> bool {
     let Some(engine) = me.upgrade().and_then(|c| {
         c.bridge
@@ -171,24 +205,53 @@ async fn asked_to_leave(
     }) else {
         return true;
     };
-    let mut staying = Vec::new();
-    match ask_page(me, &engine, &tab, page).await {
-        Answer::Leaves => left.push(page),
-        Answer::Stays => staying.push(tab.clone()),
+    leaving.silent.retain(|silent| *silent != page);
+    let answer = ask_page(me, &engine, &tab, page, left).await;
+    let stays = matches!(answer, Answer::Stays);
+    let Some(c) = me.upgrade() else {
+        return true;
+    };
+    match answer {
+        Answer::Leaves => leaving.agreed.push(page),
+        Answer::Stays => {}
         Answer::Silent(silent) => {
-            let mut silent = vec![silent];
-            let closes = |c: &AppCoordinator, _: &[TabId]| tabs_of(c, window);
-            let ended = end_silent_pages(me, &engine, &mut silent, &mut staying, closes).await;
-            left.extend(ended.into_iter().map(|(_, page)| page));
-            if let Some(c) = me.upgrade() {
-                c.keep_open_questions(silent);
-            }
+            leaving.silent.push(page);
+            c.keep_open_questions(vec![silent]);
         }
     }
-    if let Some(c) = me.upgrade() {
+    c.page_stays(&tab, page);
+    stays
+}
+
+async fn end_silent(
+    me: &Weak<AppCoordinator>,
+    pages: Vec<(TabId, EngineTabId)>,
+    left: &(impl Future<Output = ()> + Clone),
+    closes: impl Fn(&AppCoordinator) -> Vec<TabId>,
+    leaving: &mut Leaving,
+) -> bool {
+    let Some((c, engine)) = me.upgrade().and_then(|c| c.engine().map(|e| (c, e))) else {
+        return true;
+    };
+    let (kept, mut silent): (Vec<_>, Vec<_>) = pages
+        .into_iter()
+        .filter_map(|(tab, page)| c.take_silent_page(&tab, page).map(|silent| (page, silent)))
+        .unzip();
+    drop(c);
+    let mut staying = Vec::new();
+    let closes = |c: &AppCoordinator, _: &[TabId]| closes(c);
+    let ended = end_silent_pages(me, &engine, &mut silent, &mut staying, left, closes).await;
+    let Some(c) = me.upgrade() else {
+        return true;
+    };
+    for (tab, page) in ended {
         c.page_stays(&tab, page);
+        leaving.agreed.push(page);
     }
-    !left.contains(&page)
+    c.keep_open_questions(silent);
+    leaving.silent = kept;
+    leaving.silent.retain(|page| !leaving.agreed.contains(page));
+    !staying.is_empty()
 }
 
 fn tabs_of(c: &AppCoordinator, window: &WindowId) -> Vec<TabId> {
@@ -199,12 +262,10 @@ fn tabs_of(c: &AppCoordinator, window: &WindowId) -> Vec<TabId> {
         .unwrap_or_default()
 }
 
-fn asks_next(
-    c: &AppCoordinator,
-    window: &WindowId,
-    left: &[EngineTabId],
-) -> Option<(TabId, EngineTabId)> {
-    let engine = c.engine().filter(|engine| engine.is_started())?;
+fn asks_next(c: &AppCoordinator, window: &WindowId, leaving: &Leaving) -> Next {
+    let Some(engine) = c.engine().filter(|engine| engine.is_started()) else {
+        return Next::Close;
+    };
     let tabs = tabs_of(c, window);
     let pages: Vec<_> = {
         let bridge = c.bridge.lock();
@@ -212,12 +273,21 @@ fn asks_next(
             .filter_map(|tab| bridge.tabs.by_left(&tab).map(|page| (tab.clone(), *page)))
             .collect()
     };
-    pages.into_iter().find(|(_, page)| {
-        !left.contains(page)
+    let asks = |page: EngineTabId| {
+        !leaving.agreed.contains(&page)
             && engine
-                .tab_info(*page)
+                .tab_info(page)
                 .is_ok_and(|info| info.asks_before_leaving)
-    })
+    };
+    let (silent, asking): (Vec<_>, Vec<_>) = pages
+        .into_iter()
+        .filter(|(_, page)| asks(*page))
+        .partition(|(_, page)| leaving.silent.contains(page) && !c.leave_question_shown(*page));
+    match asking.into_iter().next() {
+        Some((tab, page)) => Next::Ask(tab, page),
+        None if silent.is_empty() => Next::Close,
+        None => Next::End(silent),
+    }
 }
 
 fn closing_tabs(c: &AppCoordinator, window: &WindowId, gone: &[TabId]) -> bool {

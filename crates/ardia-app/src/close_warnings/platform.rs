@@ -370,17 +370,30 @@ mod tests {
     #[test]
     fn a_yes_given_while_ardia_quits_asks_nothing_more() {
         let _scope = crate::control_scope::ControlScope::isolated();
-        let rig = Rig::new();
-        rig.by_hand();
-        let id = rig.shown().expect("closing by hand asks").id;
-        rig.add_tab("https://late.example/");
-        rig.app.take_effects();
-        rig.app.shutting_down.store(true, Ordering::Release);
-        rig.app.answer_confirm(id, true);
-        rig.settle();
-        assert!(rig.shown().is_none());
-        assert!(!crate::close_warnings::has_open_warning(&rig.window));
-        rig.app.shutting_down.store(false, Ordering::Release);
+        for by_hand in [true, false] {
+            let rig = Rig::new();
+            let (id, reply) = if by_hand {
+                rig.by_hand();
+                (rig.shown().expect("closing by hand asks").id, None)
+            } else {
+                let (id, reply) = rig.ask(0);
+                (id, Some(reply))
+            };
+            rig.add_tab("https://late.example/");
+            rig.app.take_effects();
+            rig.app.shutting_down.store(true, Ordering::Release);
+            rig.app.answer_confirm(id, true);
+            rig.settle();
+            assert!(rig.shown().is_none(), "by_hand={by_hand}");
+            assert!(!crate::close_warnings::has_open_warning(&rig.window));
+            for reply in reply.into_iter().chain([rig.close(0)]) {
+                let message = rig.answer(reply).expect_err("Ardia is quitting");
+                assert!(message.contains("shutting down"), "{message}");
+            }
+            assert!(rig.shown().is_none(), "by_hand={by_hand}");
+            assert!(rig.is_open());
+            rig.app.shutting_down.store(false, Ordering::Release);
+        }
     }
 
     #[test]

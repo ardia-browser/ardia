@@ -359,6 +359,9 @@ fn ask_and_close(
     agreed: Option<&[TabId]>,
     finish: Done,
 ) {
+    if c.is_shutting_down() {
+        return finish(Err(ControlError::new("failed", "Ardia is shutting down.")));
+    }
     let action = Action::CloseWindow { window: w.clone() };
     let (asking, warning) = match c.begin_warning(&action, agreed) {
         Ok(Some(begun)) => begun,

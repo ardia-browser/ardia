@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 use std::fs::{File, OpenOptions, TryLockError};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -251,12 +252,15 @@ pub(crate) fn own_folder(root: &Path, name: &str) -> std::io::Result<OwnFolder> 
         let path = root.join(format!("{name}-{slot}"));
         let held = OpenOptions::new()
             .create(true)
+            .read(true)
             .append(true)
             .open(root.join(format!("{name}-{slot}.lock")))?;
         match held.try_lock() {
             Ok(()) => {
-                let _ = std::fs::remove_dir_all(&path);
-                std::fs::create_dir_all(&path)?;
+                match std::fs::remove_dir_all(&path) {
+                    Err(problem) if problem.kind() != ErrorKind::NotFound => return Err(problem),
+                    _ => std::fs::create_dir_all(&path)?,
+                }
                 return Ok(OwnFolder { path, _held: held });
             }
             Err(TryLockError::WouldBlock) => slot += 1,

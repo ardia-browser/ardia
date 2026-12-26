@@ -43,3 +43,11 @@ fn runs_at_the_same_time_never_share_a_folder_and_a_finished_one_leaves_its_plac
     assert_eq!(next.path(), place);
     assert!(!place.join("cookies").exists());
 }
+
+#[test]
+fn a_place_that_cannot_be_cleared_is_an_error() {
+    let root = tempfile::tempdir().expect("a scratch folder");
+    std::fs::write(root.path().join("videos-0"), "in the way").expect("a file in its place");
+    let problem = own_folder(root.path(), "videos").err().expect("no folder");
+    assert_eq!(problem.kind(), std::io::ErrorKind::NotADirectory);
+}

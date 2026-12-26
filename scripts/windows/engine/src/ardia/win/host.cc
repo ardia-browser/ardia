@@ -15,6 +15,7 @@
 #include "ardia/desktop/ac_desktop_clipboard.h"
 #include "ardia/desktop/ac_desktop_engine_api.h"
 #include "ardia/desktop/ac_desktop_engine_ops.h"
+#include "ardia/desktop/ac_desktop_extension_requests.h"
 #include "ardia/desktop/ac_desktop_extension_view_policy.h"
 #include "ardia/desktop/ac_desktop_ruleset_hold.h"
 #include "ardia/desktop/ac_desktop_tab_calls.h"
@@ -597,6 +598,19 @@ void Host::Start() {
         Emit("bridge", std::move(event));
       }),
       ProfileDisplayNames());
+  ardia::desktop::InstallDesktopExtensionRequests(
+      base::BindRepeating([](base::DictValue event) {
+        Emit("bridge", std::move(event));
+      }),
+      base::BindRepeating(&AskQuestion),
+      [](const BrowserWindowInterface* browser) {
+        for (const auto& entry : Host::Get()->hosted_) {
+          if (entry.first == browser) {
+            return ParentId(entry.second.parent);
+          }
+        }
+        return uint64_t{0};
+      });
   g_ardia_win_prompt_window = &PromptWindow;
   g_ardia_win_open_as_offer = &HostOpensAsOffer;
   g_ardia_win_offer_inserted = &HostNotesOfferInserted;
@@ -650,6 +664,7 @@ void Host::Stop() {
   }
   g_ardia_linux_unhandled_key = nullptr;
   ardia::desktop::UninstallDesktopExtensionInstallPrompt();
+  ardia::desktop::UninstallDesktopExtensionRequests();
   while (!parents_.empty()) {
     UnwatchParent(*parents_.begin());
   }
@@ -690,6 +705,7 @@ void Host::DetachWindow(HWND window) {
       SetOwner(page, nullptr);
     }
     hosted.parent = nullptr;
+    ardia::desktop::EndExtensionPopupOfMovedTab(entry.first);
   }
   keyboard_wanted_.erase(window);
   front_pages_.erase(window);
@@ -1083,6 +1099,7 @@ base::DictValue Host::ShowTab(const base::DictValue& args, HWND parent) {
     model->ActivateTabAt(index);
   }
   hosted.parent = parent;
+  ardia::desktop::EndExtensionPopupOfMovedTab(browser);
   WatchParent(parent);
   SetOwner(window, parent);
   double scale = Text(args, "unit") == "px"
@@ -1264,8 +1281,11 @@ void Host::DispatchExtensionViewOp(HostedExtensionView& hosted,
     HWND hwnd = ardia::desktop::WantsDesktopPageView(args)
                     ? WindowOfNative(hosted.view->native_window())
                     : nullptr;
-    std::move(reply).Run(ardia::desktop::DesktopNativeViewReply(
-        hwnd && ::IsWindow(hwnd) ? ParentId(hwnd) : 0));
+    const uint64_t handle = hwnd && ::IsWindow(hwnd) ? ParentId(hwnd) : 0;
+    std::move(reply).Run(ardia::desktop::DesktopNativeViewReply(handle));
+    if (handle != 0) {
+      hosted.view->TakenByApp();
+    }
     return;
   }
   if (op == "hasLiveFrame") {
@@ -1432,7 +1452,7 @@ void Host::OpenExtensionView(const base::DictValue& args,
       key, Text(args, "source"), url,
       kind == "popup" ? ardia::desktop::DesktopExtensionViewKind::kPopup
                       : ardia::desktop::DesktopExtensionViewKind::kSidePanel,
-      parent, std::move(reply), profile);
+      args.FindInt("request").value_or(0), parent, std::move(reply), profile);
 }
 
 void Host::FinishOpenExtensionView(
@@ -1440,6 +1460,7 @@ void Host::FinishOpenExtensionView(
     std::string source,
     GURL url,
     ardia::desktop::DesktopExtensionViewKind kind,
+    int popup_request,
     HWND parent,
     ValueReply reply,
     Profile* profile) {
@@ -1464,13 +1485,16 @@ void Host::FinishOpenExtensionView(
     std::move(reply).Run(base::Value(base::DictValue().Set("tab", base::Value())));
     return;
   }
+  ardia::desktop::DesktopExtensionViewOptions options;
+  options.popup_request = popup_request;
   std::unique_ptr<ardia::desktop::DesktopExtensionView> view =
       ardia::desktop::DesktopExtensionView::Open(
           browser, url, kind,
           base::BindRepeating(&Host::ExtensionViewResized,
                               weak_factory_.GetWeakPtr(), key),
           base::BindOnce(&Host::ExtensionViewClosed, weak_factory_.GetWeakPtr(),
-                         key));
+                         key),
+          std::move(options));
   if (!view) {
     std::move(reply).Run(base::Value(base::DictValue().Set("tab", base::Value())));
     return;

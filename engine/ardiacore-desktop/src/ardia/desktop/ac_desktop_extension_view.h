@@ -52,6 +52,7 @@ struct DesktopExtensionViewOptions {
 
   base::OnceCallback<void(views::Widget::InitParams*)> configure_params;
   base::OnceCallback<void(gfx::NativeWindow)> before_widget_close;
+  int popup_request = 0;
 };
 
 class DesktopExtensionView : public extensions::ExtensionView,
@@ -80,6 +81,7 @@ class DesktopExtensionView : public extensions::ExtensionView,
   gfx::NativeWindow native_window() const;
   views::Widget* widget() const;
   void ShowInactive();
+  void TakenByApp();
   void SetMaximumWidth(int width);
   bool SetMaximumHeight(int height);
   float ContentScale() const;
@@ -127,6 +129,7 @@ class DesktopExtensionView : public extensions::ExtensionView,
       base::OnceCallback<void(views::Widget::InitParams*)> configure_params);
   void SetMaximumSize(const gfx::Size& maximum);
   void EnableAutoResize(content::RenderFrameHost* frame);
+  void AnswerPopupRequest();
   void ClosedByChrome(extensions::ExtensionHost* host);
   void CloseSoon();
   void CloseNow();
@@ -137,6 +140,8 @@ class DesktopExtensionView : public extensions::ExtensionView,
   Resized resized_;
   base::OnceClosure closed_;
   base::OnceCallback<void(gfx::NativeWindow)> before_widget_close_;
+  int popup_request_ = 0;
+  bool taken_by_app_ = false;
   PopupSizeReport report_;
   gfx::Size maximum_size_;
   std::unique_ptr<views::WidgetDelegate> delegate_;

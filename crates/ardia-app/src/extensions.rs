@@ -955,6 +955,7 @@ impl AppCoordinator {
         tab: &TabId,
         extension_id: &str,
         anchor: Option<Rect>,
+        request: Option<i64>,
     ) {
         let (Some(engine_tab), Some(engine), Some(engine_window), Some(profile)) = (
             self.engine_tab(tab),
@@ -988,7 +989,7 @@ impl AppCoordinator {
             engine_tab,
             &url,
             profile,
-            ExtensionViewKind::Popup,
+            ExtensionViewKind::Popup { request },
         ) {
             Ok(Some(opened)) => opened,
             Ok(None) => return,
@@ -997,6 +998,20 @@ impl AppCoordinator {
                 return;
             }
         };
+        self.bridge.lock().popup_tabs.insert(opened, window.clone());
+        let view = if self.hands_out_page_views() {
+            match engine.native_view_handle(opened) {
+                Ok(view) => Some(view),
+                Err(problem) => {
+                    log::warn!("the popup of {extension_id} can't be shown: {problem}");
+                    let _ = engine.tab_command(opened, TabCommand::CloseNow);
+                    return;
+                }
+            }
+        } else {
+            None
+        };
+        self.close_popup(window);
         let name = self
             .extension_profile(window)
             .and_then(|(profile, _)| {
@@ -1029,7 +1044,6 @@ impl AppCoordinator {
         }
         {
             let mut bridge = self.bridge.lock();
-            bridge.popup_tabs.insert(opened, window.clone());
             bridge.popups.insert(
                 window.clone(),
                 PopupEntry {
@@ -1045,9 +1059,7 @@ impl AppCoordinator {
             );
             bridge.mirror_escape_facts(window);
         }
-        if self.hands_out_page_views()
-            && let Ok(view) = engine.native_view_handle(opened)
-        {
+        if let Some(view) = view {
             self.keep_page_view(opened, view);
         }
         self.signal.emit(HostTopics::EXTENSIONS);
@@ -1946,7 +1958,9 @@ impl AppCoordinator {
                 return;
             };
             match bridge.popups.get_mut(&window) {
-                Some(entry) if width.is_finite() && height.is_finite() => {
+                Some(entry)
+                    if entry.engine_tab == tab && width.is_finite() && height.is_finite() =>
+                {
                     entry.size = (width as f32, height as f32);
                     entry.content_scale = content_scale.map(|scale| scale as f32);
                     entry.sized = true;

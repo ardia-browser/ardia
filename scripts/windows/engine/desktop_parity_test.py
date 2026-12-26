@@ -180,6 +180,85 @@ class DesktopHostParityTests(unittest.TestCase):
                 self.assertIn('Emit("bridge", std::move(event));', start)
                 self.assertIn('ardia::desktop::UninstallDesktopExtensionInstallPrompt();', stop)
 
+    def test_both_hosts_answer_extension_popups_for_their_lifetime(self):
+        self.assertIn('ardia::desktop::InstallDesktopExtensionRequests(', body(self.linux, r'bool StartLibrary\('))
+        self.assertIn('ardia::desktop::InstallDesktopExtensionRequests(', body(self.win_host, r'void Host::Start\(\)'))
+        for host, source in (('linux', self.linux), ('windows', self.win_host)):
+            with self.subTest(host=host):
+                self.assertEqual(source.count('UninstallDesktopExtensionRequests();'),
+                                 source.count('UninstallDesktopExtensionInstallPrompt();'))
+                self.assertIn('args.FindInt("request").value_or(0)', source)
+                self.assertIn('options.popup_request = popup_request;', source)
+                moved = 'ardia::desktop::EndExtensionPopupOfMovedTab('
+                for start in (r'DetachWindow\((?:uint64_t|HWND) \w+\) \{', r'base::DictValue (?:Host::)?ShowTab\('):
+                    placed = body(source, start)
+                    self.assertGreater(placed.index(moved), placed.index('hosted.parent = '))
+        self.assertIn('return TheHost().ParentOfBrowser(browser);', body(self.linux, r'bool StartLibrary\('))
+        self.assertIn('return ParentId(entry.second.parent);', body(self.win_host, r'void Host::Start\(\)'))
+        self.assertIn('InstallDesktopExtensionRequests(\n        emit_bridge, ask_app, [](',
+                      body(self.linux, r'bool StartLibrary\('))
+        self.assertRegex(body(self.win_host, r'void Host::Start\(\)'),
+                         r'InstallDesktopExtensionRequests\([^}]*\}\),\s*base::BindRepeating\(&AskQuestion\),')
+        placed = body(self.linux, r'bool PlaceTabInParent\(')
+        self.assertRegex(placed, r'second\.parent = parent;[^}]*EndExtensionPopupOfMovedTab\(from\);\s*return true;')
+        requests = (DESKTOP / 'ac_desktop_extension_requests.cc').read_text()
+        self.assertRegex(body(requests, r'void EndExtensionPopupOfMovedTab\('),
+                         r'Requests\(\)\.Move\(page->key\(\), browser, g_window_of\(browser\)\)[^}]*'
+                         r'EndExtensionPopup\(moved\);')
+        self.assertRegex(body(requests, r'void EndExtensionPopup\(int request\) \{'),
+                         r'close = std::move\(Wait\(\)->close_popup\);\s*AnswerExtensionPopup\(request, nullptr\);\s*'
+                         r'if \(close\) \{\s*std::move\(close\)\.Run\(\);')
+        self.assertRegex(body(requests, r'void EndExtensionPopupOfClosedTab\('),
+                         r'closed = Requests\(\)\.RequestOf\(key\)\) \{\s*EndExtensionPopup\(closed\);')
+        core = (DESKTOP / 'ac_desktop_host_core.cc').read_text()
+        for closing, key in ((r'DesktopHostCore::CloseTab\(', 'key'),
+                             (r'void DesktopHostCore::ForceCloseBrowser\(', r'observer->key\(\)')):
+            closed = body(core, closing)
+            released = re.findall(r'observer->ReleaseKey\(', closed)
+            self.assertTrue(released)
+            self.assertEqual(len(re.findall(
+                rf'EndExtensionPopupOfClosedTab\({key}\);\s*(?:if \(observer\) \{{\s*)?'
+                r'(?:observer->set_closed_by_host\(\);\s*)?observer->ReleaseKey\(', closed)), len(released))
+        wait = body(requests, r'class PopupWait ')
+        self.assertRegex(wait, r'tab_inserted_\(tab->RegisterDidInsert\([^}]*EndExtensionPopupOfMovedTab\(\s*'
+                               r'inserted->GetBrowserWindowInterface\(\)\);')
+        self.assertRegex(wait, r'tab_deleted_\(tab->RegisterWillDetach\([^}]*DetachReason::kDelete\) \{\s*'
+                               r'EndExtensionPopup\(ended\);')
+        self.assertRegex(wait, r'void OnBrowserClosed\([^}]*EndExtensionPopup\(request_\);')
+        self.assertRegex(body(requests, r'OpenActionPopup\('),
+                         r'close =\s*Wait\(\) \? std::move\(Wait\(\)->close_popup\) : base::OnceClosure\(\);\s*'
+                         r'Wait\(\) = std::make_unique<PopupWait>\(\*request, tab\);[\s\S]*'
+                         r'if \(close\) \{\s*std::move\(close\)\.Run\(\);')
+        self.assertIn('g_window_of(&browser)', body(requests, r'OpenActionPopup\('))
+        self.assertRegex(body(requests, r'OpenActionPopup\('),
+                         r'taken = Ask\(\)\.Run\([^;]*"extensionActionPopup"[^;]*\.Set\("tab", key\)[^;]*'
+                         r'\.Set\("extensionId", extension\.id\(\)\)\)\);\s*if \(taken != "true"\) \{\s*'
+                         r'return std::nullopt;\s*\}[^}]*Requests\(\)\.Begin\(')
+        self.assertIn('g_window_of(browser)', body(requests, r'bool IsExtensionPopupWaiting\('))
+        view = (DESKTOP / 'ac_desktop_extension_view.cc').read_text()
+        opened = body(view, r'DesktopExtensionView::Open\(')
+        self.assertLess(opened.index('!IsExtensionPopupWaiting('), opened.index('CreatePopupHost('))
+        self.assertLess(opened.index('view->popup_request_ = options.popup_request;'), opened.index('CreateRendererSoon()'))
+        failed = 'AnswerExtensionPopup(popup_request_, nullptr);'
+        for ending in (r'DesktopExtensionView::~DesktopExtensionView\(\)', r'void DesktopExtensionView::CloseSoon\(\)'):
+            self.assertIn(failed, body(view, ending))
+        self.assertRegex(opened, r'CloseExtensionPopupIfTabMoves\(\s*options\.popup_request,\s*'
+                                 r'base::BindOnce\(&DesktopExtensionView::CloseSoon,\s*view->weak_factory_')
+        self.assertNotIn('RegisterWillDetach', view)
+        self.assertIn('AnswerPopupRequest();', body(view, r'void DesktopExtensionView::OnLoaded\(\)'))
+        self.assertRegex(body(view, r'void DesktopExtensionView::TakenByApp\(\)'),
+                         r'taken_by_app_ = true;\s*AnswerPopupRequest\(\);')
+        self.assertRegex(body(view, r'void DesktopExtensionView::AnswerPopupRequest\(\)'),
+                         r'const bool drawn =\s*'
+                         r'host_->IsRendererLive\(\) && host_->document_element_available\(\);\s*'
+                         r'if \(PopupRequestIsOver\(host_->has_loaded_once\(\), drawn, taken_by_app_\)\) \{\s*'
+                         r'AnswerExtensionPopup\(popup_request_, drawn \? host_\.get\(\) : nullptr\);')
+        for host, signature in ((self.win_host, r'void Host::DispatchExtensionViewOp\('),
+                                (self.linux, r'void DispatchExtensionViewOp\(')):
+            self.assertRegex(body(host, signature),
+                             r'DesktopNativeViewReply\(handle\)\);\s*if \(handle != 0\) \{\s*'
+                             r'hosted\.view->TakenByApp\(\);\s*\}\s*return;')
+
     def test_windows_install_prompts_name_profiles_the_way_the_host_does(self):
         profiles = strip_comments((WIN / 'profiles.cc').read_text())
         naming = re.search(r'DesktopNameOfProfile\(\s*profile,\s*base::BindRepeating\(&(\w+)\)',

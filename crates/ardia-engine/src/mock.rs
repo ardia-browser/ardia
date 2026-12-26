@@ -142,6 +142,7 @@ struct MockState {
     extension_popups: BTreeMap<String, String>,
     side_panels_on_action_click: HashSet<String>,
     no_extension_views: bool,
+    ended_popup: Option<ExtensionViewKind>,
     tabs_without_side_panels: HashSet<EngineTabId>,
     leave_prompts: BTreeMap<EngineTabId, LeaveAsker>,
     chosen_files: Vec<PathBuf>,
@@ -673,6 +674,10 @@ impl MockBrowserEngine {
 
     pub fn set_extension_views_unsupported(&self, unsupported: bool) {
         self.state.lock().no_extension_views = unsupported;
+    }
+
+    pub fn set_ended_popup(&self, popup: ExtensionViewKind) {
+        self.state.lock().ended_popup = Some(popup);
     }
 
     pub fn set_side_panel_on_action_click(&self, extension_id: &str, opens: bool) {
@@ -1721,7 +1726,7 @@ impl BrowserEngine for MockBrowserEngine {
                 "host extension views: this engine has no popup surface",
             ));
         }
-        if !url.starts_with("chrome-extension://") {
+        if !url.starts_with("chrome-extension://") || self.state.lock().ended_popup == Some(kind) {
             return Ok(None);
         }
         let mut events = Vec::new();
@@ -1733,7 +1738,7 @@ impl BrowserEngine for MockBrowserEngine {
                 window,
                 url,
                 profile,
-                kind == ExtensionViewKind::Popup,
+                matches!(kind, ExtensionViewKind::Popup { .. }),
                 &mut events,
             );
             state.tab(tab)?.info.temporary = true;

@@ -71,6 +71,8 @@ source_set("host") {
     "ac_desktop_engine_api.h",
     "ac_desktop_engine_ops.cc",
     "ac_desktop_engine_ops.h",
+    "ac_desktop_extension_requests.cc",
+    "ac_desktop_extension_requests.h",
     "ac_desktop_extension_view.cc",
     "ac_desktop_extension_view.h",
     "ac_desktop_host_core.cc",

@@ -68,6 +68,10 @@ rule:
                   stopBy:
                     not:
                       kind: attribute_item
+        - kind: attribute_item
+          regex: '^#\[\s*cfg\s*\([^\]]*\btarget_os\b'
+          not: { regex: '\btest\b' }
+          precedes: { kind: mod_item, has: { field: body, kind: declaration_list }, stopBy: { not: { kind: attribute_item } } }
         - kind: macro_invocation
           matches: names-an-os
           regex: '^cfg!\s*\('

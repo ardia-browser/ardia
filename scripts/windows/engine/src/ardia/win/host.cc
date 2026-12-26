@@ -318,6 +318,10 @@ LRESULT CALLBACK ParentProcedure(HWND window,
   if (message == WM_NCDESTROY) {
     ::RemoveWindowSubclass(window, &ParentProcedure, id);
   }
+  if (message == WM_SYSCOMMAND) {
+    base::CurrentThread::ScopedAllowApplicationTasksInNativeNestedLoop allow;
+    return ::DefSubclassProc(window, message, w_param, l_param);
+  }
   return ::DefSubclassProc(window, message, w_param, l_param);
 }
 

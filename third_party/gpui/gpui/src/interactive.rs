@@ -764,7 +764,14 @@ impl MouseEvent for MouseExitEvent {}
 #[allow(missing_docs)]
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NativeViewPointerEvent {
-    pub view: Option<crate::NativeViewId>,
+    pub page: Option<HoveredPage>,
+}
+
+#[allow(missing_docs)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum HoveredPage {
+    View(crate::NativeViewId),
+    AtCursor,
 }
 
 impl Sealed for NativeViewPointerEvent {}

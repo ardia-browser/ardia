@@ -1038,7 +1038,7 @@ impl X11Client {
         if let Some((window, id)) = page {
             window.handle_input(PlatformInput::NativeViewPointer(
                 gpui::NativeViewPointerEvent {
-                    view: entered.then_some(id),
+                    page: entered.then_some(gpui::HoveredPage::View(id)),
                 },
             ));
         }

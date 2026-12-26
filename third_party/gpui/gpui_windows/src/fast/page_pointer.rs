@@ -7,13 +7,13 @@ use windows::Win32::{
     UI::{
         Controls::WM_MOUSELEAVE,
         WindowsAndMessaging::{
-            CallNextHookEx, GA_PARENT, GetAncestor, GetClassNameW, HC_ACTION, MSG, PM_REMOVE,
-            PostMessageW, SetWindowsHookExW, WH_GETMESSAGE, WM_MOUSEMOVE,
+            CallNextHookEx, GA_ROOT, GW_OWNER, GetAncestor, GetClassNameW, GetWindow, HC_ACTION,
+            MSG, PM_REMOVE, PostMessageW, SetWindowsHookExW, WH_GETMESSAGE, WM_MOUSEMOVE,
         },
     },
 };
 
-use crate::{NATIVE_VIEW_HOST_CLASS_NAME, WM_GPUI_PAGE_POINTER};
+use crate::{WINDOW_CLASS_NAME, WM_GPUI_PAGE_POINTER};
 
 #[derive(Clone, Copy, Default, PartialEq)]
 struct Over {
@@ -92,17 +92,17 @@ fn tell(window: HWND, page: HWND) {
 }
 
 fn window_hosting(page: HWND) -> Option<HWND> {
-    let parent = |window: HWND| {
-        let parent = unsafe { GetAncestor(window, GA_PARENT) };
-        (!parent.is_invalid()).then_some(parent)
-    };
-    std::iter::successors(parent(page), |window| parent(*window))
-        .find(|window| is_native_view_host(*window))
-        .and_then(parent)
+    let root = unsafe { GetAncestor(page, GA_ROOT) };
+    if is_gpui_window(root) {
+        return (root != page).then_some(root);
+    }
+    unsafe { GetWindow(root, GW_OWNER) }
+        .ok()
+        .filter(|owner| is_gpui_window(*owner))
 }
 
-fn is_native_view_host(window: HWND) -> bool {
+fn is_gpui_window(window: HWND) -> bool {
     let mut name = [0u16; 64];
     let length = unsafe { GetClassNameW(window, &mut name) }.max(0) as usize;
-    name[..length] == *unsafe { NATIVE_VIEW_HOST_CLASS_NAME.as_wide() }
+    name[..length] == *unsafe { WINDOW_CLASS_NAME.as_wide() }
 }

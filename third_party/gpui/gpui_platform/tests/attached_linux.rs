@@ -14,8 +14,8 @@ fn main() {
 mod linux_host {
     use gpui::{
         AppContext as _, Bounds, ContentMask, Context, Corners, DispatchEventResult, FileDropEvent,
-        FocusHandle, Focusable as _, HitboxId, Hsla, InteractiveElement as _, IntoElement,
-        MouseButton, NativeView, NativeViewId, NativeViewInputStep, PaintNativeView,
+        FocusHandle, Focusable as _, HitboxId, HoveredPage, Hsla, InteractiveElement as _,
+        IntoElement, MouseButton, NativeView, NativeViewId, NativeViewInputStep, PaintNativeView,
         ParentElement as _, Pixels, Platform, PlatformInput, PlatformWindow, Point, Quad, Render,
         ScaledPixels, Scene, Styled as _, Window, WindowBackgroundAppearance, WindowBounds,
         WindowHandle, WindowId, WindowKind, WindowOptions, WindowParams, div, point, px, rgba,
@@ -1155,7 +1155,12 @@ mod linux_host {
                 .borrow()
                 .iter()
                 .filter_map(|input| match input {
-                    PlatformInput::NativeViewPointer(crossed) => Some(crossed.view),
+                    PlatformInput::NativeViewPointer(crossed) => {
+                        Some(crossed.page.map(|page| match page {
+                            HoveredPage::View(id) => id,
+                            HoveredPage::AtCursor => unreachable!("X11 names the page"),
+                        }))
+                    }
                     _ => None,
                 })
                 .collect()

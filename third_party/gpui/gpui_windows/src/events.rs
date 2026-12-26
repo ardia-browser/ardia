@@ -410,7 +410,7 @@ impl WindowsWindowInner {
     fn handle_mouse_move_msg(&self, handle: HWND, lparam: LPARAM, wparam: WPARAM) -> Option<isize> {
         self.start_tracking_mouse(handle, TME_LEAVE);
         self.restore_cursor_after_hide();
-        self.pointer_over_view(None);
+        self.pointer_over_page(HWND::default());
 
         let x = lparam.signed_loword() as f32;
         let y = lparam.signed_hiword() as f32;

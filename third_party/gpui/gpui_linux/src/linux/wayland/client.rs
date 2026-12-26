@@ -1740,12 +1740,12 @@ impl WaylandClientStatePtr {
         let window = page
             .as_ref()
             .and_then(|page| get_window(&mut state, &page.views.parent_surface()));
-        let view = page.as_ref().map(|page| page.id);
+        let hovered = page.as_ref().map(|page| gpui::HoveredPage::View(page.id));
         state.page_pointer = page;
         drop(state);
         if let Some(window) = window {
             window.handle_input(PlatformInput::NativeViewPointer(NativeViewPointerEvent {
-                view,
+                page: hovered,
             }));
         }
     }
@@ -3834,7 +3834,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                     if let Some(window) = window {
                         window.handle_input(PlatformInput::NativeViewPointer(
                             NativeViewPointerEvent {
-                                view: Some(page.id),
+                                page: Some(gpui::HoveredPage::View(page.id)),
                             },
                         ));
                     }

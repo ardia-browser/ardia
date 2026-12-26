@@ -8,7 +8,7 @@ use std::{
 };
 
 use gpui::{
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseUpEvent,
+    HoveredPage, KeyDownEvent, MouseButton, MouseDownEvent, MouseUpEvent,
     NativeViewDevicePlacement as NativeViewPlacement, NativeViewId, NativeViewPointerEvent,
     NavigationDirection, Pixels, PlatformInput, Point, Scene,
 };
@@ -28,7 +28,7 @@ type HitTestCallback = Box<dyn FnMut(Point<Pixels>) -> Option<NativeViewId>>;
 type FocusedCallback = Box<dyn FnMut(NativeViewId)>;
 type KeyDownBeforeCallback = Box<dyn FnMut(KeyDownEvent) -> bool>;
 
-pub(crate) const NATIVE_VIEW_HOST_CLASS_NAME: PCWSTR = w!("Zed::NativeViewHost");
+const NATIVE_VIEW_HOST_CLASS_NAME: PCWSTR = w!("Zed::NativeViewHost");
 
 struct AttachedView {
     id: NativeViewId,
@@ -44,7 +44,7 @@ pub(crate) struct NativeViews {
     views: RefCell<Vec<AttachedView>>,
     stacked: RefCell<Vec<NativeViewId>>,
     focused: Cell<Option<NativeViewId>>,
-    under_pointer: Cell<Option<NativeViewId>>,
+    page_under_pointer: Cell<HWND>,
     buttons_pressed_in_view: RefCell<Vec<MouseButton>>,
     hit_test: Cell<Option<HitTestCallback>>,
     focused_callback: Cell<Option<FocusedCallback>>,
@@ -179,7 +179,6 @@ impl NativeViews {
         {
             self.host_owner.set(Some(root));
         }
-        crate::fast::page_pointer::watch();
         self.views.borrow_mut().push(AttachedView {
             id,
             view,
@@ -683,15 +682,14 @@ impl WindowsWindowInner {
     }
 
     pub(crate) fn handle_page_pointer(&self, page: WPARAM) -> Option<isize> {
-        let page = HWND(page.0 as *mut c_void);
-        self.pointer_over_view(self.native_views.view_containing(page));
+        self.pointer_over_page(HWND(page.0 as *mut c_void));
         Some(0)
     }
 
-    pub(crate) fn pointer_over_view(&self, view: Option<NativeViewId>) {
-        if self.native_views.under_pointer.replace(view) != view {
+    pub(crate) fn pointer_over_page(&self, page: HWND) {
+        if self.native_views.page_under_pointer.replace(page) != page {
             self.dispatch_input(PlatformInput::NativeViewPointer(NativeViewPointerEvent {
-                view,
+                page: (!page.is_invalid()).then_some(HoveredPage::AtCursor),
             }));
         }
     }

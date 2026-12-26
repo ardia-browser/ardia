@@ -7594,17 +7594,18 @@ test("a Wayland drag stays with its window until the button is released (#17098)
 
 test("Linux and Windows tell the window which page the pointer is over (#17098)", () => {
   const wayland = production(read(waylandClient));
-  assert.match(wayland, /NativeViewPointerEvent \{\s*view: Some\(page\.id\),?\s*\}/, "Wayland: entering a page");
+  assert.match(wayland, /NativeViewPointerEvent \{\s*page: Some\(gpui::HoveredPage::View\(page\.id\)\),?\s*\}/, "Wayland: entering a page");
   assert.match(wayland, /NativeViewPointerEvent::default\(\)/, "Wayland: leaving it");
   const x11 = production(read("third_party/gpui/gpui_linux/src/linux/x11/client.rs"));
   assert.match(x11, /Event::EnterNotify\(crossing\) => self\.page_crossed\(&crossing, true\)/);
   assert.match(x11, /Event::LeaveNotify\(crossing\) => self\.page_crossed\(&crossing, false\)/);
   const windows = production(read("third_party/gpui/gpui_windows/src/native_views.rs"));
   const route = block(windows, /fn route_native_view_message\([\s\S]*?\{([\s\S]*?)\n    \}/, "route_native_view_message");
-  assert.doesNotMatch(route, /pointer_over_view/, "Windows: the engine keeps its own windows' messages from pre_translate_message, and every page is one, so page hover can't be read there");
-  assert.match(windows, /crate::fast::page_pointer::watch\(\);/, "Windows: a hosted page starts the message hook that sees them");
+  assert.doesNotMatch(route, /pointer_over_page/, "Windows: the engine keeps its own windows' messages from pre_translate_message, and every page is one, so page hover can't be read there");
+  assert.match(production(read("third_party/gpui/gpui_windows/src/window.rs")), /crate::fast::page_pointer::watch\(\);/, "Windows: opening a window starts the message hook that sees them");
+  assert.match(production(read("third_party/gpui/gpui_windows/src/fast/page_pointer.rs")), /GetWindow\(root, GW_OWNER\)/, "Windows: a real page is a top-level window the app's window owns, not a child of it");
   assert.match(production(read("third_party/gpui/gpui_windows/src/fast/page_pointer.rs")), /WM_MOUSEMOVE => moved_over\(message\.hwnd\),\s*WM_MOUSELEAVE => left\(message\.hwnd\),/);
-  assert.match(production(read("third_party/gpui/gpui_windows/src/events.rs")), /fn handle_mouse_move_msg\([\s\S]{0,300}?self\.pointer_over_view\(None\);/, "Windows: a move over the window itself ends the page's hover before the move is dispatched");
+  assert.match(production(read("third_party/gpui/gpui_windows/src/events.rs")), /fn handle_mouse_move_msg\([\s\S]{0,300}?self\.pointer_over_page\(HWND::default\(\)\);/, "Windows: a move over the window itself ends the page's hover before the move is dispatched");
   const handle = production(read("crates/ardia-ui/src/content/pane_handle.rs"));
   assert.match(handle, /NativeViewPointerEvent/, "a page there takes the mouse moves itself, so a hover watch that only hears MouseMoveEvent never fires over it");
 });

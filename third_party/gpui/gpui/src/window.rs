@@ -2756,7 +2756,7 @@ pub struct Window {
     press_mark: Option<PressMark>,
     pointer_exits: u64,
     last_drag_move: Option<(Point<Pixels>, MouseButton, Modifiers)>,
-    native_view_pointer: Option<NativeViewId>,
+    hovered_page: Option<crate::HoveredPage>,
     modifiers: Modifiers,
     capslock: Capslock,
     scale_factor: f32,
@@ -4171,7 +4171,7 @@ impl Window {
             press_mark: None,
             pointer_exits: 0,
             last_drag_move: None,
-            native_view_pointer: None,
+            hovered_page: None,
             modifiers,
             capslock,
             scale_factor,
@@ -10761,7 +10761,7 @@ impl Window {
                 PlatformInput::MouseExited(mouse_exited)
             }
             PlatformInput::NativeViewPointer(pointer) => {
-                self.native_view_pointer = pointer.view;
+                self.hovered_page = pointer.page;
                 PlatformInput::NativeViewPointer(pointer)
             }
             PlatformInput::ModifiersChanged(modifiers_changed) => {

@@ -11,11 +11,11 @@ fn main() {
 mod windows_host {
     use gpui::{
         AppContext as _, Bounds, ContentMask, Context, DispatchEventResult, FocusHandle,
-        Focusable as _, HitboxId, Hsla, InteractiveElement as _, IntoElement, KeyBinding,
-        NativeView, NativeViewId, PaintNativeView, ParentElement as _, Platform, PlatformInput,
-        PlatformWindow, Render, ScaledPixels, Scene, Styled as _, Window, WindowBounds,
-        WindowControlArea, WindowHandle, WindowId, WindowKind, WindowOptions, WindowParams, div,
-        point, px, size,
+        Focusable as _, HitboxId, HoveredPage, Hsla, InteractiveElement as _, IntoElement,
+        KeyBinding, NativeView, NativeViewId, PaintNativeView, ParentElement as _, Platform,
+        PlatformInput, PlatformWindow, Render, ScaledPixels, Scene, Styled as _, Window,
+        WindowBounds, WindowControlArea, WindowHandle, WindowId, WindowKind, WindowOptions,
+        WindowParams, div, point, px, size,
     };
     use gpui_platform::windows_pre_translate_message;
     use gpui_windows::WindowsPlatform;
@@ -1180,7 +1180,7 @@ mod windows_host {
                 .borrow_mut()
                 .drain(..)
                 .filter_map(|input| match input {
-                    PlatformInput::NativeViewPointer(crossed) => Some(crossed.view),
+                    PlatformInput::NativeViewPointer(crossed) => Some(crossed.page),
                     _ => None,
                 })
                 .collect::<Vec<_>>()
@@ -1197,19 +1197,56 @@ mod windows_host {
             pump_for(Duration::from_millis(50));
             crossings()
         };
+        let over = Some(HoveredPage::AtCursor);
+        let popup = create_test_window(WS_POPUP, Some(hwnd));
+        let inner = create_test_window(WS_CHILD, Some(popup));
+        for (page, what) in [
+            (page, "a page inside the window"),
+            (
+                popup,
+                "a page in a window of its own, as the engine makes them",
+            ),
+            (inner, "a window inside such a page"),
+        ] {
+            post(page, WM_MOUSEMOVE, at);
+            post(page, WM_MOUSEMOVE, at);
+            assert_eq!(
+                heard(),
+                [over],
+                "GPUI hears once that the pointer is over {what}"
+            );
+            post(hwnd, WM_MOUSEMOVE, [5, 5]);
+            post(page, WM_MOUSELEAVE, [0, 0]);
+            assert_eq!(
+                heard(),
+                [None],
+                "and once that it is back on the window: {what}"
+            );
+            post(page, WM_MOUSEMOVE, at);
+            post(page, WM_MOUSELEAVE, [0, 0]);
+            assert_eq!(heard(), [over, None], "or that it left altogether: {what}");
+        }
         post(page, WM_MOUSEMOVE, at);
-        post(page, WM_MOUSEMOVE, at);
+        post(popup, WM_MOUSEMOVE, at);
+        post(page, WM_MOUSELEAVE, [0, 0]);
         assert_eq!(
             heard(),
-            [Some(page_id)],
-            "GPUI hears once that the pointer is over the page"
+            [over, over],
+            "a late leave doesn't end the hover of the next page"
         );
-        post(hwnd, WM_MOUSEMOVE, [5, 5]);
-        post(page, WM_MOUSELEAVE, [0, 0]);
-        assert_eq!(heard(), [None], "and once that it is back on the window");
-        post(page, WM_MOUSEMOVE, at);
-        post(page, WM_MOUSELEAVE, [0, 0]);
-        assert_eq!(heard(), [Some(page_id), None], "or that it left altogether");
+        post(popup, WM_MOUSELEAVE, [0, 0]);
+        assert_eq!(heard(), [None]);
+        let foreign = create_test_window(WS_POPUP, None);
+        post(foreign, WM_MOUSEMOVE, at);
+        assert_eq!(
+            heard(),
+            [],
+            "another window of the app is no page of this one"
+        );
+        unsafe {
+            DestroyWindow(popup).ok();
+            DestroyWindow(foreign).ok();
+        }
         page_messages();
 
         inputs.borrow_mut().clear();

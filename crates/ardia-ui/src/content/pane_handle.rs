@@ -5,8 +5,8 @@ use ardia_state::tabs::Tab;
 use ardia_state::{BrowserState, TabId};
 use ardia_theme::tokens::space;
 use gpui::{
-    AnyElement, App, Bounds, DispatchPhase, IntoElement, MouseExitEvent, MouseMoveEvent,
-    NativeViewPointerEvent, ParentElement, Pixels, RenderOnce, SharedString, Styled, Window,
+    AnyElement, App, DispatchPhase, IntoElement, MouseExitEvent, MouseMoveEvent,
+    NativeViewPointerEvent, ParentElement, Pixels, Point, RenderOnce, SharedString, Styled, Window,
     canvas, div, prelude::*,
 };
 
@@ -327,8 +327,8 @@ impl RenderOnce for PaneHandles {
     }
 }
 
-fn pane_of_page(panes: &[(TabId, Rect)], page: Option<Bounds<Pixels>>) -> Option<usize> {
-    let (x, y) = crate::scale::logical_point(page?.center());
+fn pane_of_page(panes: &[(TabId, Rect)], pointer: Option<Point<Pixels>>) -> Option<usize> {
+    let (x, y) = crate::scale::logical_point(pointer?);
     pane_at(panes, None, x, y)
 }
 
@@ -355,7 +355,7 @@ fn hover_watch(
                 }
             });
             if blocked.is_none()
-                && let Some(page) = window.native_view_under_pointer()
+                && let Some(page) = window.pointer_over_page()
             {
                 let over = pane_of_page(&panes, Some(page));
                 if over != reported {
@@ -374,13 +374,13 @@ fn hover_watch(
             let (crossed, watched) = (Rc::clone(&report), Rc::clone(&panes));
             window.on_mouse_event(move |_: &NativeViewPointerEvent, phase, window, cx| {
                 if phase == DispatchPhase::Capture {
-                    let page = window.native_view_under_pointer();
+                    let page = window.pointer_over_page();
                     crossed(pane_of_page(&watched, page), window, cx);
                 }
             });
             window.on_mouse_event(move |_: &MouseExitEvent, phase, window, cx| {
                 if phase == DispatchPhase::Capture {
-                    let page = window.native_view_under_pointer();
+                    let page = window.pointer_over_page();
                     report(pane_of_page(&panes, page), window, cx);
                 }
             });

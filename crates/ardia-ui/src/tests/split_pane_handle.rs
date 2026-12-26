@@ -1656,10 +1656,12 @@ fn a_page_that_takes_the_pointer_itself_still_shows_its_panes_handle(cx: &mut Te
             .expect("a page takes the pointer")
     });
     assert_ne!(left, right);
-    let crosses = |cx: &mut TestAppContext, view| {
+    let crosses = |cx: &mut TestAppContext, view: Option<gpui::NativeViewId>| {
         browser
             .visual(cx)
-            .simulate_event(gpui::NativeViewPointerEvent { view });
+            .simulate_event(gpui::NativeViewPointerEvent {
+                page: view.map(gpui::HoveredPage::View),
+            });
         browser.settle_split_motion(cx);
     };
     let leaves_the_window = |cx: &mut TestAppContext| {

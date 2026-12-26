@@ -22,11 +22,22 @@ struct ExtensionWindow {
 
 impl ExtensionWindow {
     fn differs_only_in_size(&self, other: &Self) -> bool {
-        let same_size = Self {
-            size: other.size,
-            ..self.clone()
-        };
-        same_size == *other
+        let Self {
+            engine_window,
+            tabs,
+            focused,
+            state,
+            active,
+            pinned,
+            size,
+        } = self;
+        *size != other.size
+            && *engine_window == other.engine_window
+            && *tabs == other.tabs
+            && *focused == other.focused
+            && *state == other.state
+            && *active == other.active
+            && *pinned == other.pinned
     }
 }
 

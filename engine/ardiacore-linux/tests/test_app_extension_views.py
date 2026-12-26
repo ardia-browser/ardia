@@ -103,7 +103,7 @@ class AppExtensionViewTests(unittest.TestCase):
         corners = top_body(self.view, 'void DesktopExtensionView::SetCornerRadii(')
         self.assertIn('web_view_->holder()->SetNativeViewCornerRadii(radii);', corners)
         placed = body(self.host, 'base::DictValue PlaceExtensionView(')
-        self.assertLess(placed.index('SetCornerRadii(corners)'), placed.index('hosted.view->ShowInactive()'))
+        self.assertLess(placed.index('SetCornerRadii('), placed.index('hosted.view->ShowInactive()'))
         self.assertLess(placed.index('PlaceWaylandNative('), placed.index('hosted.view->ShowInactive()'))
 
     def test_a_view_closes_with_its_window_and_tells_the_app_when_chrome_closes_it(self):

@@ -55,7 +55,9 @@ bool PlaceWaylandPage(BrowserWindowInterface* browser,
                       uint64_t seq);
 void RoundWaylandPage(BrowserWindowInterface* browser,
                       const gfx::RoundedCornersF& corners,
+                      const gfx::Size& frame,
                       const gfx::Rect& clip_in_frame);
+float WaylandUiScale(gfx::NativeWindow native);
 bool WaylandPageAttachedTo(BrowserWindowInterface* browser, uint64_t parent);
 void* WaylandSurfaceOfNative(gfx::NativeWindow native);
 void SetWaylandDialogParent(gfx::NativeWindow dialog, void* parent_toplevel);

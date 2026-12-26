@@ -218,7 +218,9 @@ patch("js/cachestorage.js",
 
         invalidateSnapshot() {
             snapshotEpoch += 1;
-            const unpublished = extensionStorage.remove([ snapshotPointer, ...snapshotKeys ]).catch(ubolog);
+            const unpublished = extensionStorage.remove([ snapshotPointer, ...snapshotKeys ]).catch(( ) =>
+                extensionStorage.set({ [snapshotPointer]: 0 })
+            ).catch(ubolog);
             snapshotWork = Promise.all([ snapshotWork, unpublished ]).then(( ) =>
                 idbStorage.remove(snapshotKeys)
             );

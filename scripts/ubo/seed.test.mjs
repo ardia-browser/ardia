@@ -239,6 +239,7 @@ test("the command line writes a fresh seed the packaged loader takes and exits c
   writeFileSync(join(blocker, "js/cachestorage.js"), `if (!self.µBlock) throw new Error("loaded before uBlock Origin started");\nexport default { loadSnapshot: async () => ${parts} };`);
   writeFileSync(join(blocker, "js/s14e-serializer.js"), "export const serialize = (part, { compress }) => compress ? `packed ${part}` : `${part} builtFrom`;");
   const local = { ...settings(), version: FIXTURE_APP_VERSION, selectedFilterLists: ["user-filters", "easylist"], "cache/compiled/ublock-filters": undefined, assetCacheRegistry: "UOSC_1 easylist assets.json compiled/easylist", ardiaSnapshotGeneration: "g1" };
+  for (const key of SELFIE_KEYS) local[key] = "kept here while IndexedDB fails";
   const chrome = join(dirname(blocker), "engine.mjs");
   writeFileSync(chrome, `#!${process.execPath}
 import { mkdirSync, writeFileSync } from "node:fs";

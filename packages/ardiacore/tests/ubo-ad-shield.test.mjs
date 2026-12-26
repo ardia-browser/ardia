@@ -545,6 +545,10 @@ async function assertSnapshotStore(js, name) {
     assert.deepEqual(fallbackRecords(edited), [], `${label}: changed lists drop the fallback`);
     await run(edited, { faults }, startAndSave);
     assert.deepEqual((await run(edited, { faults }, (s) => s.start())).engine, { ext: "r2", net: "r2" }, `${label}: the next fallback holds the changed lists`);
+    const kept = copyDisk(disk);
+    await run(kept, { faults: { removal: true } }, async (s) => (await s.start(), s.changeLists("r2")));
+    assert.equal(fallbackRecords(kept).length, 3, `${label}: the fallback can't be deleted`);
+    await assertServes(kept, `${label}: changed lists outlive a fallback that can't be deleted`, false);
   }
 
   const refused = launch(copyDisk(saved), { faults: { removal: true } });

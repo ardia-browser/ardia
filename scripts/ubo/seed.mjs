@@ -232,11 +232,11 @@ export async function testEngine(chrome, platform = process.platform) {
   return { chrome: join(copy, basename(chrome)), remove: () => rm(copy, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }) };
 }
 
-const STORAGE_SUMMARY = `(async () => {
+const STORAGE_SUMMARY = (keys) => `(async () => {
   if (self.µBlock?.readyToFilter !== true) return JSON.stringify({ ready: false });
   const { default: cache } = await import("/js/cachestorage.js");
   const [storage, parts] = [await chrome.storage.local.get(null), await cache.loadSnapshot()];
-  return JSON.stringify({ ready: true, version: storage.version ?? null, parts: parts.length, unregistered: (${unregistered})(storage), bytes: JSON.stringify(storage).length });
+  return JSON.stringify({ ready: true, version: storage.version ?? null, parts: parts.length, unregistered: (${unregistered})(storage, ${JSON.stringify(keys)}), bytes: JSON.stringify(storage).length });
 })()`;
 const STORAGE_DUMP = (keys) => `(async () => {
   const [{ default: cache }, { serialize }] = await Promise.all([import("/js/cachestorage.js"), import("/js/s14e-serializer.js")]);
@@ -385,7 +385,7 @@ export async function seed({ chrome, blocker, timeoutMs = 240000, ifUnseeded = f
     await until(async () => {
       target ??= (await browser.json("/json/list").catch(() => [])).find((t) => t.url.startsWith("chrome-extension://") && t.url.endsWith("/background.html"));
       if (!target) return false;
-      const now = await evaluate(target.webSocketDebuggerUrl, STORAGE_SUMMARY);
+      const now = await evaluate(target.webSocketDebuggerUrl, STORAGE_SUMMARY(keys));
       stable = saved(now) && sameSummary(now, last) ? stable + 1 : 0;
       last = now;
       return stable >= 2;

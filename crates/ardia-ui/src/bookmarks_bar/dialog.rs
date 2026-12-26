@@ -701,6 +701,8 @@ fn picker(ctx: &BarCtx, tree: &BookmarkTree, fields: &Fields) -> AnyElement {
                 fields.folder.as_ref() == Some(&row.id),
                 fields.expanded.contains(&row.id),
                 &p,
+                None,
+                None,
                 move |_, cx| {
                     pick.ui.update(cx, |ui, cx| {
                         if let Some(dialog) = ui.dialog.as_mut() {

@@ -228,11 +228,13 @@ pub fn folder_rows(tree: &BookmarkTree, expanded: &HashSet<BookmarkId>) -> Vec<F
 pub enum Drop {
     Into(BookmarkId),
     At { parent: BookmarkId, index: usize },
+    TreeAt { parent: BookmarkId, index: usize },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
     Folder(BookmarkId),
+    Tree(BookmarkId),
     Row {
         id: BookmarkId,
         index: usize,
@@ -250,6 +252,7 @@ pub fn drop_for(
     let folder = folder?;
     match target {
         Target::Folder(id) => (!dragging.contains(id)).then(|| Drop::Into(id.clone())),
+        Target::Tree(_) => None,
         Target::Row {
             id,
             index,
@@ -267,6 +270,76 @@ pub fn drop_for(
             })
         }
     }
+}
+
+pub fn tree_drop_for(
+    tree: &BookmarkTree,
+    target: &BookmarkId,
+    fraction: f32,
+    dragging: &[BookmarkId],
+    expanded: bool,
+) -> Option<Drop> {
+    if dragging.is_empty()
+        || dragging
+            .iter()
+            .any(|id| id == &tree.bar() || id == &tree.other())
+    {
+        return None;
+    }
+    let node = tree.get(target.as_str())?;
+    if !matches!(node, BookmarkNode::Folder { .. }) {
+        return None;
+    }
+    let mut ancestor = Some(target);
+    while let Some(current) = ancestor {
+        if dragging.iter().any(|id| id == current) {
+            return None;
+        }
+        ancestor = tree.get(current.as_str()).and_then(BookmarkNode::parent);
+    }
+    let root = target == &tree.bar() || target == &tree.other();
+    let middle = fraction > 0.25 && fraction < 0.75;
+    if root || middle {
+        return Some(Drop::Into(target.clone()));
+    }
+    let (parent, index) = if fraction >= 0.75 && expanded {
+        let has_folder = tree
+            .children(target.as_str())
+            .iter()
+            .any(|id| matches!(tree.get(id.as_str()), Some(BookmarkNode::Folder { .. })));
+        if has_folder {
+            (target.clone(), 0)
+        } else {
+            let parent = node.parent()?.clone();
+            let index = tree
+                .children(parent.as_str())
+                .iter()
+                .position(|id| id == target)?
+                + 1;
+            (parent, index)
+        }
+    } else {
+        let parent = node.parent()?.clone();
+        let index = tree
+            .children(parent.as_str())
+            .iter()
+            .position(|id| id == target)?;
+        (parent, index + usize::from(fraction >= 0.75))
+    };
+    let siblings = tree.children(parent.as_str());
+    let index = drop_index(siblings, dragging, index);
+    let next = siblings
+        .iter()
+        .filter(|id| !dragging.contains(id))
+        .cloned()
+        .collect::<Vec<_>>();
+    let insertion = index.min(next.len());
+    let mut reordered = next;
+    reordered.splice(insertion..insertion, dragging.iter().cloned());
+    if reordered == siblings {
+        return None;
+    }
+    Some(Drop::TreeAt { parent, index })
 }
 
 pub fn drop_index(ids: &[BookmarkId], moving: &[BookmarkId], index: usize) -> usize {
@@ -361,6 +434,44 @@ mod tests {
             None
         );
         assert_eq!(drop_index(&ids(&["a", "b", "c"]), &ids(&["a"]), 2), 1);
+    }
+
+    #[test]
+    fn tree_drops_nest_and_reorder_folders_without_cycles_or_noops() {
+        let made = IdGen::with_launch("tree-drop");
+        let mut tree = BookmarkTree::new("p", 0);
+        let bar = tree.bar();
+        let first = tree.add_folder(&made, &bar, None, "First", 0).unwrap();
+        let second = tree.add_folder(&made, &bar, None, "Second", 0).unwrap();
+        let third = tree.add_folder(&made, &bar, None, "Third", 0).unwrap();
+        let child = tree.add_folder(&made, &first, None, "Child", 0).unwrap();
+
+        assert_eq!(
+            tree_drop_for(&tree, &second, 0.1, std::slice::from_ref(&third), false),
+            Some(Drop::TreeAt {
+                parent: bar.clone(),
+                index: 1,
+            })
+        );
+        assert_eq!(
+            tree_drop_for(&tree, &first, 0.5, std::slice::from_ref(&child), false),
+            Some(Drop::Into(first.clone()))
+        );
+        assert_eq!(
+            tree_drop_for(&tree, &child, 0.1, std::slice::from_ref(&first), false),
+            None
+        );
+        assert_eq!(
+            tree_drop_for(&tree, &first, 0.1, std::slice::from_ref(&first), false),
+            None
+        );
+        assert_eq!(
+            tree_drop_for(&tree, &first, 0.9, &[third], true),
+            Some(Drop::TreeAt {
+                parent: first,
+                index: 0,
+            })
+        );
     }
 
     #[test]

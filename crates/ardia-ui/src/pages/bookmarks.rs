@@ -296,6 +296,8 @@ pub struct PageCtx {
     pub glass: bool,
 }
 
+type TreeRowContextMenu = Box<dyn Fn(&gpui::MouseDownEvent, &mut Window, &mut App)>;
+
 impl PageCtx {
     pub fn tree(&self) -> Option<Arc<BookmarkTree>> {
         self.host
@@ -389,6 +391,7 @@ impl PageCtx {
     fn move_to(&self, moving: &[BookmarkId], drop: &Drop, listed: &[BookmarkId]) {
         let (parent, index) = match drop {
             Drop::Into(folder) => (folder.clone(), None),
+            Drop::TreeAt { parent, index } => (parent.clone(), Some(*index)),
             Drop::At { parent, index } => (
                 parent.clone(),
                 Some(model::drop_index(listed, moving, *index)),
@@ -614,6 +617,7 @@ fn row_data(
     };
     let (line, into) = match drop {
         Some(Drop::At { index, .. }) => (Some(*index), None),
+        Some(Drop::TreeAt { .. }) => (None, None),
         Some(Drop::Into(id)) => (None, Some(id)),
         None => (None, None),
     };
@@ -748,6 +752,7 @@ impl RenderOnce for BookmarksPage {
             &tree_rows,
             folder.as_ref().filter(|_| !searching),
             into_folder.as_ref(),
+            state.drop.clone(),
             &state.expanded,
         );
         let list = list_card(
@@ -866,6 +871,7 @@ fn folder_tree(
     rows: &TreeRows,
     selected: Option<&BookmarkId>,
     into: Option<&BookmarkId>,
+    drop: Option<Drop>,
     expanded: &HashSet<BookmarkId>,
 ) -> AnyElement {
     let p = ctx.p;
@@ -894,11 +900,27 @@ fn folder_tree(
                     let select = ctx.clone();
                     let toggle = ctx.clone();
                     let mover = ctx.clone();
-                    let target = Target::Folder(id.clone());
+                    let target = Target::Tree(id.clone());
                     let toggled = id.clone();
-                    let picked = id;
+                    let picked = id.clone();
                     let probe = CoverProbe::default();
                     let marker = probe.marker();
+                    let drag = BookmarkDrag {
+                        ids: DragIds {
+                            row: row.id.clone(),
+                            selection: None,
+                            resolved: Rc::new(OnceCell::new()),
+                        },
+                        label: row.title.clone().into(),
+                        detail: SharedString::default(),
+                        favicon: None,
+                        width: model::TREE_WIDTH,
+                        p,
+                        host: ctx.host.clone(),
+                    };
+                    let menu = ctx.clone();
+                    let menu_id = id.clone();
+                    let menu_ids = vec![id];
                     div()
                         .flex_none()
                         .rounded(px(radius::control()))
@@ -911,6 +933,18 @@ fn folder_tree(
                             chosen,
                             open,
                             &p,
+                            Some(drag),
+                            Some(Box::new(move |event, window, cx| {
+                                cx.stop_propagation();
+                                menu.open_row_menu(
+                                    &menu_id,
+                                    false,
+                                    &menu_ids,
+                                    event.position,
+                                    window,
+                                    cx,
+                                );
+                            })),
                             move |_, cx| select.open_folder(picked.clone(), cx),
                             move |_, cx| {
                                 toggle.ui.update(cx, |ui, cx| {
@@ -925,10 +959,52 @@ fn folder_tree(
                         .relative()
                         .map(|this| aims_drops(this, &mover, target, &probe))
                         .child(marker)
+                        .when_some(
+                            tree_drop_edge(ctx, &row.id, drop.as_ref()),
+                            |this, after| {
+                                this.child(
+                                    div()
+                                        .absolute()
+                                        .left(px(space::M + row.depth as f32 * model::TREE_INDENT))
+                                        .right(px(space::M))
+                                        .h(px(model::DROP_LINE))
+                                        .rounded(px(ardia_theme::tokens::capsule(model::DROP_LINE)))
+                                        .bg(p.form_accent)
+                                        .when(after, |this| this.bottom(px(-model::DROP_LINE / 2.)))
+                                        .when(!after, |this| this.top(px(-model::DROP_LINE / 2.))),
+                                )
+                            },
+                        )
                         .into_any_element()
                 }),
         )
         .into_any_element()
+}
+
+fn tree_drop_edge(ctx: &PageCtx, row: &BookmarkId, drop: Option<&Drop>) -> Option<bool> {
+    let drop = drop?;
+    let Drop::TreeAt { parent, index } = drop else {
+        return None;
+    };
+    if parent == row && *index == 0 {
+        return Some(true);
+    }
+    let tree = ctx.tree()?;
+    let node = tree.get(row.as_str())?;
+    if node.parent() != Some(parent) {
+        return None;
+    }
+    let at = tree
+        .children(parent.as_str())
+        .iter()
+        .position(|id| id == row)?;
+    if *index == at {
+        Some(false)
+    } else if *index == at + 1 {
+        Some(true)
+    } else {
+        None
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -940,6 +1016,8 @@ pub fn tree_row(
     selected: bool,
     expanded: bool,
     p: &Palette,
+    drag: Option<BookmarkDrag>,
+    on_context: Option<TreeRowContextMenu>,
     on_select: impl Fn(&mut Window, &mut App) + 'static,
     on_toggle: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
@@ -951,6 +1029,12 @@ pub fn tree_row(
         .selected(selected)
         .height(height)
         .on_click(move |_, window, cx| on_select(window, cx))
+        .when_some(on_context, |this, on_context| {
+            this.on_mouse_down(MouseButton::Right, on_context)
+        })
+        .when_some(drag, |this, drag| {
+            this.on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
+        })
         .debug_selector(move || selector)
         .cursor_pointer()
         .child(
@@ -1105,20 +1189,44 @@ fn track_drop(
     ctx.ui.update(cx, |ui, cx| {
         let mine = |drop: &Drop| match (drop, target) {
             (Drop::Into(into), Target::Folder(id)) => into == id,
+            (Drop::Into(into), Target::Tree(id)) => into == id,
             (Drop::Into(into), Target::Row { id, .. }) => into == id,
+            (Drop::TreeAt { parent, index }, Target::Tree(id)) => ctx
+                .tree()
+                .and_then(|tree| {
+                    tree.get(id.as_str())
+                        .and_then(BookmarkNode::parent)
+                        .cloned()
+                        .map(|row_parent| (tree, row_parent))
+                })
+                .is_some_and(|(tree, row_parent)| {
+                    if &row_parent == parent {
+                        tree.children(parent.as_str())
+                            .iter()
+                            .position(|child| child == id)
+                            .is_some_and(|at| *index == at || *index == at + 1)
+                    } else {
+                        parent == id && *index == 0
+                    }
+                }),
             (Drop::At { index, .. }, Target::Row { index: at, .. }) => {
                 *index == *at || *index == at + 1
             }
             _ => false,
         };
         let next = if inside {
-            model::drop_for(
-                target,
-                fraction,
-                &dragging,
-                ui.folder.as_ref(),
-                !query.trim().is_empty(),
-            )
+            match target {
+                Target::Tree(id) => ctx.tree().and_then(|tree| {
+                    model::tree_drop_for(&tree, id, fraction, &dragging, ui.expanded.contains(id))
+                }),
+                _ => model::drop_for(
+                    target,
+                    fraction,
+                    &dragging,
+                    ui.folder.as_ref(),
+                    !query.trim().is_empty(),
+                ),
+            }
         } else if ui.drop.as_ref().is_some_and(mine) {
             None
         } else {

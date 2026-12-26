@@ -153,7 +153,7 @@ function outgoingLookup(state: ScopeState, transport: Transport, scope: string, 
 
 function finishOutgoing(state: ScopeState, file: LogFile, { logId }: OutgoingMatch, bytes: number, now: number) {
   if (logId !== undefined) {
-    state.files[logId] = { d: file.device, k: "log", s: file.seq, at: file.at, b: bytes };
+    putOwn(state.files, logId, { d: file.device, k: "log", s: file.seq, at: file.at, b: bytes });
   }
   markApplied(state, file.device, file.seq);
   see(state, file.device, now);

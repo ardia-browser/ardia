@@ -389,7 +389,7 @@ mod linux_host {
                 .size_full()
                 .track_focus(&self.focus)
                 .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, _| {
-                    if event.keystroke.key != "a" {
+                    if event.keystroke.key == "s" {
                         return;
                     }
                     view.presses.set(view.presses.get() + 1);
@@ -403,6 +403,8 @@ mod linux_host {
     fn a_held_key_closes_only_the_window_it_was_pressed_in() {
         const A: u8 = 38;
         const S: u8 = 39;
+        const SHIFT: u8 = 50;
+        const SLASH: u8 = 61;
         let host = Rc::new(PollLoop::default());
         let application =
             gpui_platform::attached_linux_application(host.clone()).expect("an attached X11 app");
@@ -447,7 +449,7 @@ mod linux_host {
             };
             fake_pointer(&engine, kind, A, None);
         };
-        let [first, second, stays] = [true, true, false].map(open);
+        let [first, second, stays, third, fourth] = [true, true, false, true, true].map(open);
 
         let page_key_is_dropped = |name: &str| {
             handle.update(|cx| {
@@ -481,6 +483,16 @@ mod linux_host {
         hold(true);
         host.pump_until(|| stays.1.get() > 5, "a key to repeat in an open window");
         hold(false);
+
+        focus_window(&host, &engine, third.0);
+        fake_pointer(&engine, xproto::KEY_PRESS_EVENT, SHIFT, None);
+        fake_pointer(&engine, xproto::KEY_PRESS_EVENT, SLASH, None);
+        host.pump_until(|| third.1.get() == 1, "the slash key to close its window");
+        focus_window(&host, &engine, fourth.0);
+        fake_pointer(&engine, xproto::KEY_RELEASE_EVENT, SHIFT, None);
+        host.pump_for(Duration::from_millis(1200));
+        assert_eq!(fourth.1.get(), 0, "without Shift it is still the same key");
+        fake_pointer(&engine, xproto::KEY_RELEASE_EVENT, SLASH, None);
 
         handle.update(|cx| {
             for window in cx.windows() {

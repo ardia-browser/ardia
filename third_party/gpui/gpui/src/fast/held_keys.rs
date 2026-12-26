@@ -1,22 +1,35 @@
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 
 use crate::{App, DispatchEventResult, PlatformInput, Window, WindowId};
 
+#[derive(Default)]
+struct NativePress {
+    is_a_repeat: bool,
+    any_shift_names: Vec<String>,
+}
+
 thread_local! {
-    static PRESS_IS_A_REPEAT: Cell<bool> = const { Cell::new(false) };
+    static NATIVE_PRESS: RefCell<Option<NativePress>> = const { RefCell::new(None) };
     static HELD_SINCE_A_WINDOW_CLOSED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
 #[doc(hidden)]
-pub fn dispatch_native_key<R>(is_a_repeat: bool, dispatch: impl FnOnce() -> R) -> R {
+pub fn dispatch_native_key<R>(
+    is_a_repeat: bool,
+    any_shift_names: Vec<String>,
+    dispatch: impl FnOnce() -> R,
+) -> R {
     struct Ended;
     impl Drop for Ended {
         fn drop(&mut self) {
-            PRESS_IS_A_REPEAT.set(false);
+            NATIVE_PRESS.take();
         }
     }
     let _ended = Ended;
-    PRESS_IS_A_REPEAT.set(is_a_repeat);
+    NATIVE_PRESS.set(Some(NativePress {
+        is_a_repeat,
+        any_shift_names,
+    }));
     dispatch()
 }
 
@@ -84,20 +97,19 @@ pub(crate) fn drop_outlived(
     let PlatformInput::KeyDown(press) = event else {
         return None;
     };
-    let marked = PRESS_IS_A_REPEAT.take();
-    let kind = if press.is_held || marked {
+    let native = NATIVE_PRESS.take().unwrap_or_default();
+    let mut names = native.any_shift_names;
+    names.push(press.keystroke.key.clone());
+    let kind = if press.is_held || native.is_a_repeat {
         Press::Repeat
     } else {
         Press::New
     };
     let windows = &cx.windows;
     cx.held_key
-        .outlived_its_window(
-            window.window_handle().window_id(),
-            std::slice::from_ref(&press.keystroke.key),
-            kind,
-            |origin| windows.contains_key(origin),
-        )
+        .outlived_its_window(window.window_handle().window_id(), &names, kind, |origin| {
+            windows.contains_key(origin)
+        })
         .then_some(DispatchEventResult {
             propagate: false,
             default_prevented: true,

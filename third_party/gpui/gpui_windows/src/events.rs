@@ -578,7 +578,8 @@ impl WindowsWindowInner {
             return Some(1);
         };
 
-        let handled = !func(input).propagate;
+        let handled =
+            !gpui::dispatch_native_key(false, any_shift_names(wparam), || func(input)).propagate;
 
         self.state.callbacks.input.set(Some(func));
 
@@ -1730,6 +1731,10 @@ impl Drop for ImeContext {
             ImmReleaseContext(self.hwnd, self.himc).ok().log_err();
         }
     }
+}
+
+fn any_shift_names(wparam: WPARAM) -> Vec<String> {
+    vec![format!("virtual key {}", wparam.loword())]
 }
 
 fn handle_key_event<F>(

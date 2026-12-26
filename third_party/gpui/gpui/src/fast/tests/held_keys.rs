@@ -75,7 +75,7 @@ impl X11<'_> {
             is_held: false,
             prefer_character_input: false,
         };
-        dispatch_native_key(repeat, || {
+        dispatch_native_key(repeat, Vec::new(), || {
             self.cx.update_window(front, |_, window, cx| {
                 window.dispatch_event(press.to_platform_input(), cx);
                 std::mem::take(&mut window.removed)
@@ -203,7 +203,7 @@ fn a_repeat_marks_only_its_own_event(cx: &mut TestAppContext) {
             is_held: false,
             prefer_character_input: false,
         };
-        dispatch_native_key(repeat, || {
+        dispatch_native_key(repeat, Vec::new(), || {
             cx.update_window(window, |_, window, cx| {
                 window.dispatch_event(press.to_platform_input(), cx);
             })
@@ -221,7 +221,7 @@ fn a_repeat_marks_only_its_own_event(cx: &mut TestAppContext) {
     assert_eq!(cx.windows().len(), 2, "the repeat is dropped");
     sent(cx, second);
     assert_eq!(cx.windows(), [third], "a shortcut sent after it runs");
-    dispatch_native_key(true, || {
+    dispatch_native_key(true, Vec::new(), || {
         cx.update_window(third, |_, window, cx| {
             let repeat = KeyDownEvent {
                 keystroke: shortcut(),
@@ -235,4 +235,38 @@ fn a_repeat_marks_only_its_own_event(cx: &mut TestAppContext) {
         sent(cx, third);
     });
     assert!(cx.windows().is_empty(), "one sent during it runs too");
+}
+
+#[crate::test]
+fn letting_go_of_shift_makes_no_new_key_of_a_held_one(cx: &mut TestAppContext) {
+    let [first, second] = [(); 2].map(|()| {
+        let window = cx.add_window(|_, cx| ClosesOnKey(cx.focus_handle()));
+        window
+            .update(cx, |view, window, cx| window.focus(&view.0, cx))
+            .unwrap();
+        AnyWindowHandle::from(window)
+    });
+    let slash = |cx: &mut TestAppContext, window: AnyWindowHandle, name: &str, repeat| {
+        let press = KeyDownEvent {
+            keystroke: Keystroke {
+                key: name.to_owned(),
+                ..Keystroke::parse("ctrl-a").unwrap()
+            },
+            is_held: false,
+            prefer_character_input: false,
+        };
+        let names = vec!["/".to_owned(), "?".to_owned()];
+        dispatch_native_key(repeat, names, || {
+            cx.update_window(window, |_, window, cx| {
+                window.dispatch_event(press.to_platform_input(), cx);
+            })
+        })
+        .unwrap();
+    };
+    slash(cx, first, "?", false);
+    slash(cx, second, "?", true);
+    slash(cx, second, "/", true);
+    assert_eq!(cx.windows(), [second]);
+    slash(cx, second, "/", false);
+    assert!(cx.windows().is_empty(), "a new press runs");
 }

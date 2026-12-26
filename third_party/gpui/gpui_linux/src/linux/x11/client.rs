@@ -1601,8 +1601,9 @@ impl X11Client {
                     keystroke
                 };
                 let is_repeat = state.fast_key_repeats.is_repeat(&event);
+                let names = key_names(&state.xkb, event.detail);
                 drop(state);
-                gpui::dispatch_native_key(is_repeat, || {
+                gpui::dispatch_native_key(is_repeat, names, || {
                     window.handle_input(PlatformInput::KeyDown(gpui::KeyDownEvent {
                         keystroke,
                         is_held: false,

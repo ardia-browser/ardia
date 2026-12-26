@@ -3,9 +3,11 @@ use std::time::{Duration, Instant};
 const SENT_TOGETHER: Duration = Duration::from_millis(10);
 const SHORTEST_HOLD: Duration = Duration::from_millis(80);
 const LONGEST_WAIT_FOR_A_HOLD: Duration = Duration::from_millis(200);
+const BEFORE_A_FIRST_REPEAT: Duration = Duration::from_millis(350);
 
 struct Down {
     key: u32,
+    since: Instant,
     held: Duration,
     handled: Instant,
 }
@@ -13,6 +15,8 @@ struct Down {
 struct Release {
     key: u32,
     time: u32,
+    since: Instant,
+    read: Instant,
     held: Duration,
     handled: Instant,
     batch_ended: bool,
@@ -34,16 +38,19 @@ impl ResentKeys {
         repeat_delay: Duration,
     ) -> bool {
         let release = self.just_released.take();
+        for down in &mut self.down {
+            down.held += now.saturating_duration_since(down.handled);
+            down.handled = now;
+        }
         let down = self.down.iter().position(|down| down.key == key);
         let down = down.map(|at| self.down.swap_remove(at));
         if !pressed {
-            let held = down.map_or(Duration::ZERO, |down| {
-                down.held + now.saturating_duration_since(down.handled)
-            });
-            self.just_released = Some(Release {
+            self.just_released = down.map(|down| Release {
                 key,
                 time,
-                held,
+                since: down.since,
+                read: now,
+                held: down.held,
                 handled: now,
                 batch_ended: false,
             });
@@ -54,13 +61,20 @@ impl ResentKeys {
                 && (!release.batch_ended
                     || now.saturating_duration_since(release.handled) < SENT_TOGETHER)
         });
-        let held = resent.map_or(Duration::ZERO, |release| release.held);
+        let (since, held) = resent.as_ref().map_or((now, Duration::ZERO), |release| {
+            (release.since, release.held)
+        });
         self.down.push(Down {
             key,
+            since,
             held,
             handled: now,
         });
         held >= (repeat_delay / 2).clamp(SHORTEST_HOLD, LONGEST_WAIT_FOR_A_HOLD)
+            || resent.is_some_and(|release| {
+                release.read.saturating_duration_since(release.since)
+                    >= repeat_delay.clamp(LONGEST_WAIT_FOR_A_HOLD, BEFORE_A_FIRST_REPEAT)
+            })
     }
 
     pub(crate) fn batch_ended(&mut self) {
@@ -72,7 +86,8 @@ impl ResentKeys {
     pub(crate) fn handled(&mut self, now: Instant) {
         if let Some(release) = &mut self.just_released {
             release.handled = now;
-        } else if let Some(down) = self.down.last_mut() {
+        }
+        for down in &mut self.down {
             down.handled = now;
         }
     }
@@ -190,7 +205,7 @@ mod tests {
         assert_eq!(repeats(&instant), [false; 4]);
         let read_after_a_slow_answer = [
             Step {
-                handling: 400,
+                handling: 300,
                 ..down(0)
             },
             up(TOGETHER),
@@ -217,14 +232,40 @@ mod tests {
     }
 
     #[test]
-    fn a_hold_whose_first_press_took_long_is_recognized_after_a_few_repeats() {
-        let slow = Step {
-            handling: 400,
-            ..down(0)
+    fn a_hold_whose_first_press_took_long_is_recognized_at_its_first_repeat() {
+        let held = |delay, handling, rest| {
+            let slow = Step {
+                handling,
+                ..down(0)
+            };
+            repeats_with(delay, &[slow, up(rest), down(TOGETHER)])[2]
         };
-        let held = [slow, up(150), down(0), up(40), down(0), up(40), down(0)];
-        let expected = [false, false, false, false, false, false, true];
-        assert_eq!(repeats(&held), expected);
+        for handling in [0, 100, 300, 400, 550, 600, 2000] {
+            let rest = REPEAT_DELAY.saturating_sub(handling);
+            assert!(held(REPEAT_DELAY, handling, rest), "{handling} ms");
+        }
+        assert!(held(REPEAT_DELAY, 300, 50) && !held(REPEAT_DELAY, 300, 49));
+        for delay in [0, 100, 200] {
+            assert!(held(delay, 150, 50) && !held(delay, 150, 49), "{delay} ms");
+        }
+    }
+
+    #[test]
+    fn time_spent_on_another_key_does_not_make_a_tap_a_hold() {
+        let other = |pressed| Step {
+            handling: 250,
+            ..step(10, LEFT, 650, pressed)
+        };
+        let tap = [down(0), other(true), up(50), down(TOGETHER)];
+        assert_eq!(repeats(&tap), [false; 4]);
+        let tap = [other(true), down(5), other(false), up(50), down(TOGETHER)];
+        assert_eq!(repeats(&tap), [false; 5]);
+        let late = |pressed| Step {
+            after: 180,
+            ..other(pressed)
+        };
+        let hold = [down(0), late(true), up(20), down(TOGETHER)];
+        assert_eq!(repeats(&hold), [false, false, false, true]);
     }
 
     #[test]
@@ -264,43 +305,62 @@ mod tests {
 
     #[test]
     fn only_a_held_key_resent_at_once_repeats_in_every_order_of_steps() {
-        const LENGTH: u32 = 5;
+        const LENGTH: u32 = 4;
         let mut all = Vec::new();
-        for after in [TOGETHER, REPEAT_DELAY] {
+        for (after, handling) in [(0, 0), (150, 0), (0, 200), (150, 200)] {
             for (key, time) in [(DELETE, 700), (DELETE, 701), (LEFT, 700)] {
-                all.extend([true, false].map(|pressed| step(after, key, time, pressed)));
+                all.extend([true, false].map(|pressed| Step {
+                    handling,
+                    ..step(after, key, time, pressed)
+                }));
             }
         }
-        for plan in 0..all.len().pow(LENGTH) {
-            let steps: Vec<Step> = (0..LENGTH)
-                .map(|at| all[plan / all.len().pow(at) % all.len()])
-                .collect();
+        let slow = Step {
+            handling: 200,
+            ..down(0)
+        };
+        for (first, plan) in [down(0), slow, up(0)]
+            .into_iter()
+            .flat_map(|first| (0..all.len().pow(LENGTH)).map(move |plan| (first, plan)))
+        {
+            let mut steps = vec![first];
+            steps.extend((0..LENGTH).map(|at| all[plan / all.len().pow(at) % all.len()]));
+            let mut end = 0;
+            let mut read = Vec::new();
+            for step in &steps {
+                read.push(end + step.after);
+                end += step.after + step.handling;
+            }
+            let resent = |at: usize| {
+                let (now, before) = (steps[at], at.checked_sub(1).map(|at| steps[at]));
+                let same = |step: Step| (step.key, step.time) == (now.key, now.time);
+                now.pressed
+                    && now.after == TOGETHER
+                    && before.is_some_and(|step| !step.pressed && same(step))
+            };
             let mut expected = Vec::new();
-            for (at, now) in steps.iter().enumerate() {
-                let resent = |at: usize| {
-                    let (now, before) = (steps[at], at.checked_sub(1).map(|at| steps[at]));
-                    let same = |step: Step| (step.key, step.time) == (now.key, now.time);
-                    now.pressed
-                        && now.after == TOGETHER
-                        && before.is_some_and(|step| !step.pressed && same(step))
-                };
-                let mut held = 0;
-                let mut press = at;
+            for at in 0..steps.len() {
+                let (mut idle, mut press) = (0, at);
                 while resent(press) {
                     let release = press - 1;
                     let last = steps[..release]
                         .iter()
-                        .rposition(|step| step.key == now.key);
+                        .rposition(|step| step.key == steps[at].key);
                     let Some(earlier) = last.filter(|&last| steps[last].pressed) else {
                         break;
                     };
-                    held += steps[earlier + 1..=release]
+                    idle += steps[earlier + 1..=release]
                         .iter()
                         .map(|step| step.after)
                         .sum::<u64>();
                     press = earlier;
                 }
-                expected.push(held >= REPEAT_DELAY);
+                let whole = if press < at {
+                    read[at - 1] - read[press]
+                } else {
+                    0
+                };
+                expected.push(idle >= 200 || whole >= 350);
             }
             assert_eq!(repeats(&steps), expected, "{steps:?}");
         }

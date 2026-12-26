@@ -14,9 +14,11 @@ A frame change on each side of a state notification can mean a quick resize and 
 
 If no configure arrives within the 250 ms save delay, an entering window keeps its last confirmed normal frame and a restoring window accepts its live geometry. A later restore configure updates the saved frame again. An app request during a pending restore leaves the frame untouched. Only deduplicate observations while a save is pending, since clearing a tile can change the state without changing either reported rectangle.
 
-A drag of files out of Ardia has its own hidden window, which stays for ten minutes after the drag. An app that answers a window that is gone gets an X error, and that ends a plain Xlib app (#16316).
+# X11 file drag
 
-While the drag's grabbed Escape is down, the X server sends Ardia no raw key releases. So at each release the drag gets instead, `fast/x11_key_repeats.rs` asks which of its keys are still down, or a key let go meanwhile would count as held.
+A drag of files out of Ardia has its own hidden window, which stays for ten minutes after the drag. An app that answers a window that is gone gets an X error, and that ends a plain Xlib app (#17002).
+
+While the drag's grabbed Escape is down, the X server sends Ardia no raw key releases. So at each release the drag gets instead, `fast/x11_key_repeats.rs` asks which of its keys are still down, or a key let go meanwhile would count as held (#17002).
 
 # X11 page windows
 

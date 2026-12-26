@@ -12,6 +12,7 @@ const YAML = requirePackage("yaml");
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const script = join(root, "scripts/agent/film-macos-app");
 const job = YAML.parse(readFileSync(join(root, ".github/workflows/agent-check.yml"), "utf8")).jobs.run;
+const cacheEnv = YAML.parse(readFileSync(join(root, ".github/workflows/gpui.yml"), "utf8"), { merge: true }).jobs.macos.env;
 const step = (name) => job.steps.find((candidate) => candidate.name === name);
 const SHA = "a".repeat(40);
 const OTHER = "b".repeat(40);
@@ -89,7 +90,9 @@ function lab(t) {
 set -e
 echo "$(cat source) $*" >> "${dir}/builds"
 cat "$ARDIACORE_ENGINE_TABLE" > "${dir}/engine"
-env | grep -v ENGINE_TABLE | grep -E 'RUSTFLAGS|CARGO_(PROFILE|INCREMENTAL|TARGET_DIR)|^ARDIA' | sort > "${dir}/env" || true
+[ -e "$ARDIA_ENGINE_CACHE/downloaded" ] || cp "$ARDIACORE_ENGINE_TABLE" "$ARDIA_ENGINE_CACHE/downloaded"
+cat "$ARDIA_ENGINE_CACHE/downloaded" > "${dir}/bundled"
+env | grep -vE "ENGINE_(TABLE|CACHE)" | grep -E 'RUSTFLAGS|CARGO_(PROFILE|INCREMENTAL|TARGET_DIR)|^ARDIA' | sort > "${dir}/env" || true
 [ ! -e "${dir}/broken" ]
 while [ "$1" != --out ]; do shift; done
 rm -rf "$2/Ardia.app"
@@ -214,7 +217,9 @@ test("both sides build with the GPUI cache's flags, and only files that match th
   utimesSync(join(films.repo, "source"), old, old);
   keepFirst(films);
   const sides = readFileSync(join(films.dir, "env"), "utf8");
-  assert.equal(sides, `CARGO_INCREMENTAL=1\nCARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS=${job.env.CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS.match(/'(-C [^']+)'/)[1]}\nCARGO_TARGET_DIR=${join(films.repo, "target")}\n`);
+  const cached = Object.entries({ ...cacheEnv, CARGO_TARGET_DIR: join(films.repo, "target") }).filter(([key]) => /^CARGO_(INCREMENTAL|PROFILE_DEV_|TARGET_)/.test(key));
+  assert.equal(cached.length, 6);
+  assert.deepEqual(sides.trim().split("\n").toSorted(), cached.map(([key, value]) => `${key}=${value}`).toSorted(), "the flags of the GPUI job that saves the cache");
   const after = films.run(["after", "--out", films.out], { env: { RUSTFLAGS: "-C x", CARGO_INCREMENTAL: "0", CARGO_PROFILE_DEV_DEBUG: "0", ARDIACORE_ENGINE_COMMIT: "x" } });
   assert.equal(after.status, 0, after.stderr);
   assert.equal(films.app(), "head", "after replaces the app that was there");
@@ -234,6 +239,10 @@ test("an app gets its commit's own engine, or the newest one its commit lists, n
   assert.deepEqual(engineFor(OWN), [`${OWN}\tengine-own\tsum-own\t${OWN}\n`, false]);
   assert.deepEqual(engineFor(OLDER), [`${OLDER}\tengine-older\tsum-older\t${SHARED}\n`, false]);
   assert.deepEqual(engineFor(SHA), [`${SHA}\tengine-newest\tsum-newest\t${NEWEST}\n`, true]);
+  const table = join(films.repo, "packages/ardiacore/prebuilt-engines.tsv");
+  writeFileSync(table, `${readFileSync(table, "utf8")}${SHA}\tengine-listed\tsum-listed\n`);
+  assert.deepEqual(engineFor(SHA), [`${SHA}\tengine-listed\tsum-listed\t${SHA}\n`, false]);
+  assert.match(readFileSync(join(films.dir, "bundled"), "utf8"), /engine-listed/, "an engine listed since isn't taken from the older one's download");
 });
 
 test("nothing compiles outside CI or on another system", (t) => {

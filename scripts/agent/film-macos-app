@@ -33,7 +33,13 @@ system. Only runs of main's Agent check workflow count, and a download that is m
 HERE = pathlib.Path(__file__).resolve().parent
 SHARED = HERE / "film-linux-app"
 BUILD = ("scripts/build-gpui-macos.sh", "--brand", "dev")
-BUILD_ENV = {"CARGO_INCREMENTAL": "1", "CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS": "-C link-arg=-Wl,-no_deduplicate"}
+BUILD_ENV = {
+    "CARGO_INCREMENTAL": "1",
+    "CARGO_PROFILE_DEV_DEBUG": "0",
+    "CARGO_PROFILE_DEV_OPT_LEVEL": "0",
+    "CARGO_PROFILE_DEV_CODEGEN_UNITS": "128",
+    "CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS": "-C link-arg=-Wl,-no_deduplicate",
+}
 BUNDLE = "Ardia.app"
 ENGINES = "packages/ardiacore/prebuilt-engines.tsv"
 
@@ -57,7 +63,7 @@ def in_place(sha, name):
         film.output("git", "checkout", "-q", "--detach", head)
 
 
-def engine_table(tree):
+def engine(tree):
     key = film.output(tree / "engine/engine-key.sh", "--platform", "macos", "HEAD", cwd=tree)
     rows = [line.split("\t") for line in (tree / ENGINES).read_text().splitlines() if re.match(r"[0-9a-f]{40}\t", line)]
     if not rows:
@@ -65,15 +71,15 @@ def engine_table(tree):
     row = next((row for row in rows if row[0] == key), rows[-1])
     if row[0] != key:
         print(f"film-macos-app: {ENGINES} has no engine {key[:12]}, so this app gets its newest, {row[0][:12]}; later engine changes aren't in the film", file=sys.stderr)
-    table = pathlib.Path(os.environ["RUNNER_TEMP"]) / "film-macos-app-engine.tsv"
-    table.write_text("\t".join([key, *row[1:3], (row[3:] or row)[0]]) + "\n")
-    return str(table)
+    cache = pathlib.Path(os.environ["RUNNER_TEMP"]) / "film-macos-app-engines" / row[2]
+    cache.mkdir(parents=True, exist_ok=True)
+    (cache / "engine.tsv").write_text("\t".join([key, *row[1:3], (row[3:] or row)[0]]) + "\n")
+    return {"ARDIACORE_ENGINE_TABLE": str(cache / "engine.tsv"), "ARDIA_ENGINE_CACHE": str(cache)}
 
 
 def build(tree, target, env):
     out = pathlib.Path(os.environ["RUNNER_TEMP"]) / "film-macos-app-build"
-    engine = {"ARDIACORE_ENGINE_TABLE": engine_table(tree)}
-    film.output(*BUILD, "--out", out, cwd=tree, env={**env, **BUILD_ENV, **engine, "CARGO_TARGET_DIR": str(target)})
+    film.output(*BUILD, "--out", out, cwd=tree, env={**env, **BUILD_ENV, **engine(tree), "CARGO_TARGET_DIR": str(target)})
     return out / BUNDLE
 
 

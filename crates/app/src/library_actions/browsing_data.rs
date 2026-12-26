@@ -158,7 +158,7 @@ impl AppCoordinator {
             return reply;
         }
         if profile.is_incognito() || self.engine_profile(&profile).is_some() {
-            self.clear_loaded_data(profile, request, kinds, answer);
+            self.clear_loaded_data(profile, request, answer);
         } else {
             let owner = self.store().snapshot().engine_profile(&profile);
             self.when_profile_loaded(
@@ -171,7 +171,7 @@ impl AppCoordinator {
                         let _ = answer.send(false);
                         return;
                     }
-                    app.clear_loaded_data(profile, request, kinds, answer);
+                    app.clear_loaded_data(profile, request, answer);
                 }),
             );
         }
@@ -182,7 +182,6 @@ impl AppCoordinator {
         &self,
         profile: ProfileId,
         request: ClearBrowsingData,
-        kinds: Vec<BrowsingDataKind>,
         answer: oneshot::Sender<bool>,
     ) {
         let engine_side = (!profile.is_incognito())

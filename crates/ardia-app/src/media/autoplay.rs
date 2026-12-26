@@ -99,11 +99,19 @@ impl AutoplayCache {
     }
 }
 
+struct Settled {
+    me: Arc<AppCoordinator>,
+    decision: AutoplayDecision,
+    origin: Option<String>,
+    blocked_at_first: bool,
+}
+
 async fn settled_autoplay(
     me: Weak<AppCoordinator>,
     tab: &TabId,
     origin: Option<String>,
-) -> Option<(Arc<AppCoordinator>, AutoplayDecision, Option<String>)> {
+) -> Option<Settled> {
+    let mut first = None;
     loop {
         let (lookup, asked) = {
             let me = me.upgrade()?;
@@ -111,9 +119,15 @@ async fn settled_autoplay(
             (lookup, me.autoplay_question(tab))
         };
         let decision = lookup.await;
+        let blocked_at_first = *first.get_or_insert(decision.blocked);
         let me = me.upgrade()?;
         if me.autoplay_question(tab) == asked {
-            return Some((me, decision, asked.1));
+            return Some(Settled {
+                me,
+                decision,
+                origin: asked.1,
+                blocked_at_first,
+            });
         }
     }
 }
@@ -170,7 +184,7 @@ impl AppCoordinator {
         };
         if let Some(decision) = lookup.peek() {
             if decision.blocked {
-                self.send_page_config(tab, &message.frame_id);
+                self.send_page_config(tab, &message.frame_id, false);
             }
             return;
         }
@@ -179,10 +193,11 @@ impl AppCoordinator {
         let frame = message.frame_id.clone();
         let origin = origin.cloned();
         self.spawn(async move {
-            if let Some((me, decision, _)) = settled_autoplay(me, &tab, origin).await
-                && decision.blocked
+            if let Some(settled) = settled_autoplay(me, &tab, origin).await
+                && settled.decision.blocked
             {
-                me.send_page_config(&tab, &frame);
+                let keep_playing = !settled.blocked_at_first;
+                (settled.me).send_page_config(&tab, &frame, keep_playing);
             }
         });
     }
@@ -210,17 +225,19 @@ impl AppCoordinator {
             }
             let me = self.weak();
             self.spawn(async move {
-                let Some((me, decision, origin)) = settled_autoplay(me, &tab, None).await else {
+                let Some(settled) = settled_autoplay(me, &tab, None).await else {
                     return;
                 };
+                let Settled { me, decision, .. } = settled;
                 if !decision.blocked && !decision.cacheable {
                     return;
                 }
                 let Some(engine) = me.engine().filter(|_| me.engine_tab(&tab) == Some(page)) else {
                     return;
                 };
-                let json = serde_json::json!({ "blocked": decision.blocked, "origin": origin })
-                    .to_string();
+                let json =
+                    serde_json::json!({ "blocked": decision.blocked, "origin": settled.origin })
+                        .to_string();
                 if let Err(problem) = engine.call_page(page, "autoplay", &json) {
                     log::debug!("{tab} didn't hear about autoplay: {problem}");
                 }
@@ -290,6 +307,34 @@ mod tests {
                 frame
             })
             .collect()
+    }
+
+    fn keeps_playing(world: &World) -> Vec<bool> {
+        let page = world.engine_tab(&world.front);
+        let calls = world.engine.page_calls(page).into_iter();
+        calls
+            .filter(|(kind, _, _)| kind == "config")
+            .map(|(_, _, json)| {
+                serde_json::from_str::<Value>(&json).unwrap()["keepPlaying"] == true
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_page_blocked_from_the_start_is_paused_even_when_something_else_changes_meanwhile() {
+        let _scope = ControlScope::isolated();
+        let world = World::new(0);
+        policy(&world, "block", false);
+        let gate = world.engine.gate();
+        gate.hold_services(&[GET]);
+        hello(&world, "", ORIGIN);
+        world.app.invalidate_autoplay();
+        while gate.release_all() > 0 {
+            world.pump();
+            world.app.poll_parked();
+        }
+        assert_eq!(blocked_frames(&world), [""]);
+        assert_eq!(keeps_playing(&world), [false]);
     }
 
     fn policy(world: &World, value: &'static str, default: bool) {
@@ -576,6 +621,11 @@ mod tests {
         hello(&world, "later", ORIGIN);
         assert_eq!(queries(&world).len(), 2);
         assert_eq!(blocked_frames(&world), ["new", "old", "later"]);
+        assert_eq!(
+            keeps_playing(&world),
+            [false, true, false],
+            "a page allowed when it loaded keeps what it started"
+        );
     }
 
     #[test]

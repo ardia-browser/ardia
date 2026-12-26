@@ -379,18 +379,23 @@
     const now = () => apply(wallNow, Date, []);
     const linkUrl = window.HTMLAnchorElement && Object.getOwnPropertyDescriptor(HTMLAnchorElement.prototype, "href")?.get;
     const addressOf = (url) => apply(split, url, ["#"])[0];
-    const placeInVideo = /^(t|start|time_continue)=/;
-    const sameContent = (from, to) => {
-      const [path, query = ""] = apply(split, from, ["?"]);
-      const [newPath, newQuery = ""] = apply(split, to, ["?"]);
-      if (path !== newPath) return false;
-      const before = apply(split, query, ["&"]);
-      const after = apply(split, newQuery, ["&"]);
-      for (let i = 0; i < after.length; i++) {
-        if (apply(matchesPattern, placeInVideo, [after[i]])) continue;
-        const name = apply(split, after[i], ["="])[0];
-        for (let j = 0; j < before.length; j++) if (before[j] !== after[i] && apply(split, before[j], ["="])[0] === name) return false;
+    const { slice } = String.prototype;
+    const namesNoVideo = /^(t|start|time_continue|pp|si|feature|utm_[a-z]+)$/;
+    const contentOf = (url) => {
+      const path = apply(split, url, ["?"])[0];
+      const names = new Map();
+      const parts = apply(split, apply(slice, url, [path.length + 1]), ["&"]);
+      for (let i = 0; i < parts.length; i++) {
+        const name = apply(split, parts[i], ["="])[0];
+        if (name && !apply(matchesPattern, namesNoVideo, [name])) names.set(name, `${names.get(name) ?? ""}&${parts[i]}`);
       }
+      return { path, names };
+    };
+    const sameContent = (from, to) => {
+      const before = contentOf(from);
+      const after = contentOf(to);
+      if (before.path !== after.path || before.names.size !== after.names.size) return false;
+      for (const [name, value] of after.names) if (before.names.get(name) !== value) return false;
       return true;
     };
     let address = addressOf(location.href);
@@ -2553,7 +2558,7 @@
     pipTrace = !!config.pipTrace;
     if (pipTrace && pipHandlerSet !== null)
       send("pipTrace", { event: "setActionHandler", action: "enterpictureinpicture", set: pipHandlerSet });
-    if (blockAutoplay)
+    if (blockAutoplay && !config.keepPlaying)
       noteAutoplayBlocked(pauseUnasked([...playingMedia.keys(), ...document.querySelectorAll("video, audio")], askedToPlay()));
     if (config.displayMediaPicker) installDisplayMedia();
     else restoreDisplayMedia();

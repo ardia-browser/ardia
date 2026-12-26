@@ -3090,6 +3090,49 @@ test("a replaced address with another video needs a new click, another place in 
   await refusesPlay(video);
 });
 
+test("a replaced address that adds or drops the video's name needs a new click, one that only drops a tracker doesn't", async () => {
+  const page = "https://site.example/watch";
+  const cases = [
+    [`${page}?v=1`, page, false],
+    [page, `${page}?v=2`, false],
+    [`${page}?v=1&list=a`, `${page}?v=1`, false],
+    [`${page}?v=1&v=2`, `${page}?v=1&v=3`, false],
+    [`${page}?v=1&list=a`, `${page}?list=a&v=1&t=5`, true],
+    [`${page}?v=1&pp=x&si=y&utm_source=z`, `${page}?v=1`, true],
+  ];
+  for (const [from, to, keeps] of cases) {
+    const { env, clock, video } = autoplayPage();
+    moveTo(env, from);
+    pressOn(env, [env.sandbox, env.document, video]);
+    clock.now += 60_000;
+    moveTo(env, to, "replace");
+    if (keeps) await video.play();
+    else await refusesPlay(video);
+  }
+});
+
+test("thousands of address parameters don't stall the page", () => {
+  const { env, video } = autoplayPage();
+  const many = (value) => Array.from({ length: 20_000 }, (_, i) => `p${i}=${value}`).join("&");
+  moveTo(env, `https://site.example/a?${many(1)}`);
+  pressOn(env, [env.sandbox, env.document, video]);
+  const began = performance.now();
+  moveTo(env, `https://site.example/a?${many(1)}&t=2`, "replace");
+  assert.ok(performance.now() - began < 1000);
+});
+
+test("a block that came while the page loaded keeps what is playing, one from before doesn't", async () => {
+  for (const keepPlaying of [true, false]) {
+    const { env, video } = autoplayPage();
+    env.receive("autoplay", JSON.stringify({ blocked: false, origin: env.sandbox.location.origin }));
+    await video.play();
+    startedByBrowser(env, video);
+    env.receive("config", JSON.stringify({ blockAutoplay: true, keepPlaying }));
+    assert.equal(video.paused, !keepPlaying);
+    await refusesPlay(new env.sandbox.HTMLMediaElement());
+  }
+});
+
 test("one press covers one address change, and the video it started survives the next", async () => {
   const { env, clock, video } = autoplayPage();
   pressOn(env, [env.sandbox, env.document, new env.sandbox.HTMLElement({ localName: "button" })]);

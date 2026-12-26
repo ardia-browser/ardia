@@ -836,6 +836,11 @@ platform, and, when `platform` is Windows or Linux, also the ones the Mac keeps 
 (`MENU_RESERVED`, which the Mac's `policy::reserved_chords` reads), since those platforms have no menu bar to catch
 them.
 
+On the Mac, a key with Command, Control or Option held reaches `reservedKeyEvent`, `preHandleKey` and `handleKey` with
+`charactersIgnoringModifiers` read through the layout's Command layer when the layout's own letters aren't ASCII but its
+Command layer is (the Russian layout: ⌘T arrives as `t`, not `е`), the same test GPUI's key parsing uses. ArdiaCore's
+menu-shortcut preflight reads the key the same way. ABC, AZERTY, Dvorak and Dvorak-QWERTY⌘ keep what AppKit reports.
+
 ### Requested engine addition: the X11 key hook
 
 On X11 the X server delivers a key press straight to the focused page window, so the app can't look first the way

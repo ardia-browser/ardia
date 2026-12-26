@@ -8,6 +8,7 @@
 #import "answers.h"
 #import "code_range.h"
 #import "link_event.h"
+#import "shortcut_characters.h"
 #import "bridge.h"
 #import "pip/ACPiPHost.h"
 #import "capture/ACCapture.h"
@@ -1365,7 +1366,7 @@ NSDictionary *KeyEventDict(NSEvent *event) {
     @"kind" : event.type == NSEventTypeKeyDown ? @"down" : event.type == NSEventTypeKeyUp ? @"up" : @"flagsChanged",
     @"keyCode" : @(key || flags ? event.keyCode : 0),
     @"characters" : key ? (event.characters ?: @"") : @"",
-    @"charactersIgnoringModifiers" : key ? (event.charactersIgnoringModifiers ?: @"") : @"",
+    @"charactersIgnoringModifiers" : key ? ardia_shortcut::Characters(event) : @"",
     @"modifiers" : @(event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask),
     @"isRepeat" : @(key && event.isARepeat),
   };
@@ -1791,7 +1792,7 @@ static void RevealInsertedTab(ArdiaCoreWindow *window, ArdiaCoreTab *tab, ArdiaC
   const NSEventModifierFlags chord = event.modifierFlags &
       (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption);
   if (chord == NSEventModifierFlagCommand) {
-    NSString *key = event.charactersIgnoringModifiers;
+    NSString *key = ardia_shortcut::Characters(event);
     if (key.length == 1) {
       const unichar character = [key characterAtIndex:0];
       if (character == NSLeftArrowFunctionKey || character == NSRightArrowFunctionKey) {
@@ -2480,7 +2481,7 @@ NSMutableSet<ABPopupWindow *> *PopupWindows() {
 
 - (BOOL)window:(ArdiaCoreWindow *)window preHandleKeyEvent:(NSEvent *)event {
   const NSEventModifierFlags chord = event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagShift);
-  if (event.type == NSEventTypeKeyDown && chord == NSEventModifierFlagCommand && [event.charactersIgnoringModifiers isEqualToString:@"w"]) {
+  if (event.type == NSEventTypeKeyDown && chord == NSEventModifierFlagCommand && [ardia_shortcut::Characters(event) isEqualToString:@"w"]) {
     [_coreWindow close];
     return YES;
   }

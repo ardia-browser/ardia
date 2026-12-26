@@ -1121,19 +1121,23 @@ extern "C" fn container_perform_key_equivalent(_: &AnyObject, _: Sel, _: *mut An
 /// scene asks for. Presenting scenes in step with AppKit would close the gap,
 /// but costs every frame of a window that shows a native view.
 ///
-/// The color stays until a scene without native views is drawn. The last
-/// view's opening is still on screen when the view goes, and would show the
-/// window's own black through it if the color went with the view.
+/// Keeps the last native-view background color on opaque windows so the
+/// lagging AppKit cutout never exposes pure black when native views leave.
+fn next_opaque_background(current: Option<Rgba>, scene_background: Option<Rgba>) -> Option<Rgba> {
+    scene_background.or(current)
+}
+
 pub(super) fn update_background(state: &mut MacWindowState, scene: &Scene) {
     // The background of a transparent or blurred window is meant to show through.
     if state.background_appearance != WindowBackgroundAppearance::Opaque {
         return;
     }
-    let background = scene
+    let scene_background = scene
         .attached_native_views()
         .rev()
         .map(|native_view| Rgba::from(native_view.background))
         .find(|background| background.a > 0.);
+    let background = next_opaque_background(state.native_views.background, scene_background);
     if state.native_views.background == background {
         return;
     }
@@ -5901,6 +5905,29 @@ mod tests {
             assert_eq!(asked, vec![page.clone()]);
             assert_eq!(holder, InputHolder::GpuiView);
         }
+    }
+
+    #[test]
+    fn opaque_window_keeps_last_native_view_background_when_views_leave() {
+        let dark = Rgba {
+            r: 0.13,
+            g: 0.13,
+            b: 0.13,
+            a: 1.,
+        };
+        let light = Rgba {
+            r: 0.96,
+            g: 0.96,
+            b: 0.96,
+            a: 1.,
+        };
+        assert_eq!(next_opaque_background(None, None), None);
+        assert_eq!(next_opaque_background(None, Some(dark)), Some(dark));
+        assert_eq!(next_opaque_background(Some(dark), None), Some(dark));
+        assert_eq!(
+            next_opaque_background(Some(dark), Some(light)),
+            Some(light)
+        );
     }
 
     #[test]

@@ -56,11 +56,25 @@ fn compile_here(store: &WKContentRuleListStore, name: &str, json: &str, answer: 
     };
 }
 
-fn look_up_stored(store: &WKContentRuleListStore, name: &str, answer: Answer) {
+fn look_up_stored(
+    store: Retained<WKContentRuleListStore>,
+    name: String,
+    json: String,
+    answer: Answer,
+) {
+    let looked_in = store.clone();
+    let looked_for = NSString::from_str(&name);
+    let found: Answer = Box::new(move |list| match list {
+        Ok(list) => answer(Ok(list)),
+        Err(problem) => {
+            log::warn!("[blocker] a compiled WebKit rule list didn't load: {problem}");
+            compile_here(&store, &name, &json, answer);
+        }
+    });
     unsafe {
-        store.lookUpContentRuleListForIdentifier_completionHandler(
-            Some(&NSString::from_str(name)),
-            Some(&answer_once(answer)),
+        looked_in.lookUpContentRuleListForIdentifier_completionHandler(
+            Some(&looked_for),
+            Some(&answer_once(found)),
         )
     };
 }
@@ -132,7 +146,7 @@ impl Compiler {
                 let held = held;
                 let (store, answer) = held.0;
                 match outcome {
-                    Outcome::Stored => look_up_stored(&store, &name, answer),
+                    Outcome::Stored(json) => look_up_stored(store, name, json, answer),
                     Outcome::Refused(problem) => answer(Err(Failure::Refused(problem))),
                     Outcome::Ended => answer(Err(Failure::Ended)),
                     Outcome::Unavailable(json) => compile_here(&store, &name, &json, answer),

@@ -244,18 +244,40 @@ mod macos {
     }
 
     const HELPERS_UNTIL_ONE_DIES: &str = "helpers-until-one-dies";
+    const HELPERS_STORE_NOTHING: &str = "helpers-store-nothing";
+
+    fn claim_every_list() -> std::io::Result<()> {
+        let (mut asked, mut out) = (std::io::stdin().lock(), std::io::stdout());
+        out.write_all(b"R\x01")?;
+        out.flush()?;
+        loop {
+            for _ in ["name", "json"] {
+                let mut size = [0; 8];
+                asked.read_exact(&mut size)?;
+                let size = u64::from_le_bytes(size);
+                std::io::copy(&mut asked.by_ref().take(size), &mut std::io::sink())?;
+            }
+            out.write_all(&[0])?;
+            out.flush()?;
+        }
+    }
 
     pub(crate) fn let_a_rules_helper_die() {
         let mut args = std::env::args_os();
         if args.next().as_deref() != Some("ardia-content-rules".as_ref()) {
             return;
         }
-        let Some(file) = args
+        let Some(base) = args
             .next()
-            .and_then(|store| Some(Path::new(&store).parent()?.join(HELPERS_UNTIL_ONE_DIES)))
+            .and_then(|store| Some(Path::new(&store).parent()?.to_path_buf()))
         else {
             return;
         };
+        if base.join(HELPERS_STORE_NOTHING).exists() {
+            let _ = claim_every_list();
+            std::process::exit(0);
+        }
+        let file = base.join(HELPERS_UNTIL_ONE_DIES);
         let left = std::fs::read_to_string(&file)
             .ok()
             .and_then(|text| text.parse::<u32>().ok());
@@ -274,25 +296,65 @@ mod macos {
         }
     }
 
-    fn a_helper_dies_after(others: u32) -> PathBuf {
+    fn tell_helpers(name: &str, text: &str) -> PathBuf {
         let base = std::env::temp_dir()
             .join(format!("ardia-webkit-native-{}", std::process::id()))
             .join(content_rules::FOLDER);
         let _ = std::fs::create_dir_all(&base);
-        let file = base.join(HELPERS_UNTIL_ONE_DIES);
-        let _ = std::fs::write(&file, others.to_string());
+        let file = base.join(name);
+        let _ = std::fs::write(&file, text);
         file
     }
 
+    fn a_helper_dies_after(others: u32) -> PathBuf {
+        tell_helpers(HELPERS_UNTIL_ONE_DIES, &others.to_string())
+    }
+
+    fn block(pattern: &str) -> Value {
+        serde_json::json!({
+            "priority": 10,
+            "json": format!(
+                r#"{{"action":{{"type":"block"}},"trigger":{{"url-filter":"{pattern}"}}}}"#
+            ),
+        })
+    }
+
+    fn a_list_that_does_not_load_costs_no_filter(run: &mut Run, _base: &str) {
+        let settled = wait(20, || {
+            let rules = content_rules::state();
+            rules["loading"].is_null() && rules["lists"].as_u64() == Some(1)
+        });
+        let before = content_rules::state();
+        let claim = tell_helpers(HELPERS_STORE_NOTHING, "");
+        let filters = serde_json::json!({
+            "digest": "nativeclaim",
+            "network": [block("good-three"), block("good-four")],
+        });
+        if let Ok(filters) = serde_json::from_value(filters) {
+            content_rules::use_user_filters(filters);
+        }
+        let loaded = wait(20, || {
+            let rules = content_rules::state();
+            rules["loading"].is_null() && rules["key"] != before["key"]
+        });
+        let after = content_rules::state();
+        run.check(
+            "a compiled list that doesn't load is compiled in the app and costs no filter",
+            settled
+                && loaded
+                && after["error"].is_null()
+                && after["lists"].as_u64() >= Some(1)
+                && after["helperLists"].as_u64() > before["helperLists"].as_u64(),
+        );
+        let _ = std::fs::remove_file(claim);
+        content_rules::user_filters_text(String::new());
+        let _ = wait(10, || {
+            let rules = content_rules::state();
+            rules["loading"].is_null() && rules["key"] != after["key"]
+        });
+    }
+
     fn a_dead_helper_costs_no_filter(run: &mut Run, _base: &str) {
-        let block = |pattern: &str| {
-            serde_json::json!({
-                "priority": 10,
-                "json": format!(
-                    r#"{{"action":{{"type":"block"}},"trigger":{{"url-filter":"{pattern}"}}}}"#
-                ),
-            })
-        };
         let filters = serde_json::json!({
             "digest": "nativetest",
             "network": [block("good-one"), block("(refused"), block("good-two")],
@@ -2475,6 +2537,7 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
     const LAST_GROUPS: &[Group] = groups![
         the_spelling_panel_is_built_only_when_opened(base),
         a_dead_helper_costs_no_filter(base),
+        a_list_that_does_not_load_costs_no_filter(base),
         theme_removals_resample_the_page(base),
         an_early_stop_ends_only_the_load_it_was_pressed_for(base, server),
         a_peek_page_waits_for_its_first_paint_on_ardias_backdrop(base, server),

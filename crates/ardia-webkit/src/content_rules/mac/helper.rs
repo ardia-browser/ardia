@@ -20,7 +20,7 @@ static STORED_LISTS: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Outcome {
-    Stored,
+    Stored(String),
     Refused(String),
     Ended,
     Unavailable(String),
@@ -141,7 +141,7 @@ impl Process {
         }
     }
 
-    fn compile(&mut self, name: &str, json: &str) -> io::Result<Outcome> {
+    fn compile(&mut self, name: &str, json: &str) -> io::Result<Result<(), String>> {
         let requests = self.requests.as_mut().ok_or(ErrorKind::BrokenPipe)?;
         write_text(requests, name)?;
         write_text(requests, json)?;
@@ -151,10 +151,10 @@ impl Process {
         match kind[0] {
             STORED => {
                 STORED_LISTS.fetch_add(1, Ordering::Relaxed);
-                Ok(Outcome::Stored)
+                Ok(Ok(()))
             }
             REFUSED => read_text(&mut self.answers)?
-                .map(Outcome::Refused)
+                .map(Err)
                 .ok_or(ErrorKind::UnexpectedEof.into()),
             _ => Err(ErrorKind::InvalidData.into()),
         }
@@ -174,11 +174,15 @@ fn relay(requests: &Receiver<Request>, start: impl FnOnce() -> Option<Process>) 
     let available = process.is_some();
     for Request { name, json, answer } in requests {
         let outcome = match &mut process {
-            Some(running) => running.compile(&name, &json).unwrap_or_else(|problem| {
-                log::warn!("[blocker] the helper for WebKit rules ended: {problem}");
-                process = None;
-                Outcome::Ended
-            }),
+            Some(running) => match running.compile(&name, &json) {
+                Ok(Ok(())) => Outcome::Stored(json),
+                Ok(Err(problem)) => Outcome::Refused(problem),
+                Err(problem) => {
+                    log::warn!("[blocker] the helper for WebKit rules ended: {problem}");
+                    process = None;
+                    Outcome::Ended
+                }
+            },
             None if available => Outcome::Ended,
             None => Outcome::Unavailable(json),
         };
@@ -302,7 +306,7 @@ mod tests {
         };
         assert_eq!(
             outcomes(answers, &["[1]", "[2]"]),
-            [Outcome::Stored, Outcome::Refused("no".into())]
+            [Outcome::Stored("[1]".into()), Outcome::Refused("no".into())]
         );
     }
 }

@@ -1222,12 +1222,15 @@ fn parse_folded(bytes: &[u8]) -> Option<HashSet<String>> {
         .map(|names| names.into_iter().collect())
 }
 
+fn read_folded(fs: &dyn Durable, copy: &Path) -> io::Result<Option<HashSet<String>>> {
+    match fs.read_regular(&copy.join(FOLDED))? {
+        Some(bytes) if bytes.len() as u64 > MAX_FOLDED => Err(io::ErrorKind::FileTooLarge.into()),
+        bytes => Ok(bytes.and_then(|bytes| parse_folded(&bytes))),
+    }
+}
+
 fn folded_in(fs: &dyn Durable, copy: &Path) -> Option<HashSet<String>> {
-    fs.read_regular(&copy.join(FOLDED))
-        .ok()
-        .flatten()
-        .filter(|bytes| bytes.len() as u64 <= MAX_FOLDED)
-        .and_then(|bytes| parse_folded(&bytes))
+    read_folded(fs, copy).ok().flatten()
 }
 
 fn unread_in_copy(
@@ -3596,6 +3599,52 @@ mod tests {
         hold_key(&RealFs, &d, "DEV").unwrap();
         let _ = discard_held_legacy(&shared(&d, Arc::new(RealFs)).unwrap(), &d, &RealFs);
         assert!(theirs.exists() && read_bytes(&theirs) == b"not ours");
+    }
+
+    #[test]
+    fn discarding_keeps_a_copy_whose_manifest_cannot_be_read_and_its_key() {
+        let _quiet = quiet();
+        let d = migrated_device();
+        let aside = legacy_aside(&d, 1);
+        let (state, manifest) = (aside.join(LEGACY_STATE), aside.join(FOLDED));
+        let (folded, listed) = (read_bytes(&state), read_bytes(&manifest));
+        assert!(!folded.is_empty() && folded_in(&RealFs, &aside).is_some());
+        let other = legacy_aside(&d, 7);
+        fs::create_dir(&other).unwrap();
+        fs::write(other.join(legacy_part(3)), b"unread").unwrap();
+        hold_key(&RealFs, &d, "DEV").unwrap();
+        let h = shared(&d, Arc::new(RealFs)).unwrap();
+
+        fs::write(&manifest, vec![b' '; MAX_FOLDED as usize + 1]).unwrap();
+        assert!(discard_held_legacy(&h, &d, &RealFs).is_err());
+        assert!(read_bytes(&state) == folded && held(&d) == ["DEV"]);
+        assert!(!other.join(legacy_part(3)).exists());
+
+        fs::write(&manifest, listed).unwrap();
+        discard_held_legacy(&h, &d, &RealFs).unwrap();
+        assert!(read_bytes(&state) == folded && held(&d).is_empty());
+    }
+
+    #[cfg(not(unix))]
+    #[test]
+    fn discarding_again_after_a_failed_flush_flushes_before_letting_go_of_the_key() {
+        let _quiet = quiet();
+        let d = migrated_device();
+        let copy = legacy_aside(&d, 7);
+        fs::create_dir(&copy).unwrap();
+        fs::write(copy.join(legacy_part(3)), b"unread").unwrap();
+        hold_key(&RealFs, &d, "DEV").unwrap();
+        let h = shared(&d, Arc::new(RealFs)).unwrap();
+        let unflushed = TestFs {
+            weak_dir: Some(copy.clone()),
+            ..Default::default()
+        };
+        for _ in 0..2 {
+            assert!(discard_held_legacy(&h, &d, &unflushed).is_err());
+            assert!(!copy.join(legacy_part(3)).exists() && held(&d) == ["DEV"]);
+        }
+        discard_held_legacy(&h, &d, &RealFs).unwrap();
+        assert!(held(&d).is_empty());
     }
 
     #[test]

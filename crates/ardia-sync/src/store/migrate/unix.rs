@@ -22,6 +22,7 @@ pub(super) fn unread_kept(_: &dyn Durable, data_dir: &Path) -> io::Result<()> {
         Err(problem) if problem.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(problem) => return Err(problem),
     };
+    let mut unreadable = Ok(());
     for name in root.names()? {
         if !is_legacy_copy(&name) {
             continue;
@@ -39,20 +40,20 @@ pub(super) fn unread_kept(_: &dyn Durable, data_dir: &Path) -> io::Result<()> {
             Err(problem) => return Err(problem),
         };
         let names = copy.names()?;
-        let folded = copy
-            .read_bounded(FOLDED, MAX_FOLDED as usize)
-            .ok()
-            .flatten()
-            .and_then(|bytes| parse_folded(&bytes));
+        let folded = match copy.read_bounded(FOLDED, MAX_FOLDED as usize) {
+            Ok(bytes) => bytes.and_then(|bytes| parse_folded(&bytes)),
+            Err(problem) => {
+                unreadable = Err(problem);
+                continue;
+            }
+        };
         let unread = unread_in_copy(&names, folded.as_ref(), &|part| {
             !matches!(copy.regular_size(part), Ok(Some(0)))
         });
         for part in &unread {
             unlink_at(&copy, part)?;
         }
-        if !unread.is_empty() {
-            sync(&copy)?;
-        }
+        sync(&copy)?;
     }
-    Ok(())
+    unreadable
 }

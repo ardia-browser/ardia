@@ -415,6 +415,7 @@ struct AttachedView {
     view_alive: bool,
     placement: Option<NativeViewPlacement>,
     view_shaped: bool,
+    keeps_picture: bool,
     opaque_host: bool,
     host_pixel: u32,
     radii: Corners<Pixels>,
@@ -430,6 +431,7 @@ pub(crate) struct OpaqueVisual {
 }
 
 pub(crate) const OPAQUE_HOST_UNSET_PIXEL: u32 = 0;
+const CHROMIUM_PAGE_PIXEL: u32 = 0;
 
 pub(crate) fn opaque_host_pixel(background: Hsla) -> Option<u32> {
     let Rgba { r, g, b, a } = Rgba::from(background);
@@ -723,6 +725,7 @@ impl X11NativeViews {
             view_alive: true,
             placement: None,
             view_shaped,
+            keeps_picture: false,
             opaque_host,
             host_pixel: OPAQUE_HOST_UNSET_PIXEL,
             radii: Corners::default(),
@@ -755,6 +758,7 @@ impl X11NativeViews {
         };
         attached.view_shaped = shaped;
         self.apply_container_shape(attached, true);
+        self.keep_picture(attached, shaped && attached.placement.is_some());
         self.xcb.flush().log_err();
     }
 
@@ -842,6 +846,22 @@ impl X11NativeViews {
         }
         attached.applied_shape = wanted;
         true
+    }
+
+    fn keep_picture(&self, attached: &mut AttachedView, keeps: bool) {
+        if attached.keeps_picture == keeps || !attached.view_alive {
+            return;
+        }
+        attached.keeps_picture = keeps;
+        let attributes = xproto::ChangeWindowAttributesAux::new();
+        let attributes = if keeps {
+            attributes.background_pixmap(x11rb::NONE)
+        } else {
+            attributes.background_pixel(CHROMIUM_PAGE_PIXEL)
+        };
+        self.xcb
+            .change_window_attributes(attached.view, &attributes)
+            .log_err();
     }
 
     fn copy_shape(&self, from: xproto::Window, to: xproto::Window, (x, y): (i16, i16)) {
@@ -1040,7 +1060,8 @@ impl X11NativeViews {
         self.xcb.flush().log_err();
     }
 
-    fn release(&self, attached: AttachedView) {
+    fn release(&self, mut attached: AttachedView) {
+        self.keep_picture(&mut attached, false);
         let released = !attached.view_alive || self.return_view(&attached);
         if released {
             self.xcb.destroy_window(attached.container).log_err();
@@ -1352,9 +1373,11 @@ impl X11NativeViews {
                     .log_err();
                 self.apply_container_shape(attached, true);
                 self.xcb.map_window(attached.container).log_err();
+                self.keep_picture(attached, attached.view_shaped);
             }
             None => {
                 self.xcb.unmap_window(attached.container).log_err();
+                self.keep_picture(attached, false);
             }
         }
     }

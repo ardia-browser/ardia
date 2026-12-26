@@ -34,7 +34,6 @@ os-split-outside-adapter crates/ardia-app/src/middle_click_autoscroll.rs 1 nativ
 os-split-outside-adapter crates/ardia-app/src/os_secrets/mod.rs 2 native: DPAPI
 os-split-outside-adapter crates/ardia-app/src/password_app_pairing.rs 1 history: wording per OS; ask ardia_state::platform_copy for the finished text
 os-split-outside-adapter crates/ardia-app/src/path_picker.rs 1 native: the Windows save dialog picks its own first folder
-os-split-outside-adapter crates/ardia-app/src/plugins/programs/os.rs 3 native: Unix links and Windows launchers in inline modules; #17273 moves them to adapter files
 os-split-outside-adapter crates/ardia-app/src/plugins/v3/bridge.rs 7 native: wakes a blocked accept through a Unix pipe
 os-split-outside-adapter crates/ardia-app/src/plugins/v3/bridge_shim.rs 1 history: a Unix file mode; ardia_fs::fs_modes wraps the call
 os-split-outside-adapter crates/ardia-app/src/plugins/v3/crx.rs 3 native: a path's raw bytes per OS, as Chromium hashes them

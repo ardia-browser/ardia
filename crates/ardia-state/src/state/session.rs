@@ -1,4 +1,6 @@
-use super::{BrowserState, HashSet, WRITTEN_SESSION_VERSION};
+use super::{
+    Arc, BrowserState, BrowserWindow, HashSet, Millis, WRITTEN_SESSION_VERSION, WindowId, WindowKind,
+};
 use serde::{Serialize, Serializer, ser::SerializeMap};
 
 struct Session<'a>(&'a BrowserState);
@@ -135,5 +137,32 @@ mod tests {
             let saved: Value = serde_json::from_str(&state.session_json()).unwrap();
             assert_eq!(saved, state.to_session_value());
         }
+    }
+}
+
+impl BrowserState {
+    pub(super) fn closed_for_launch(mut self, now: Millis) -> BrowserState {
+        let ids = crate::ids::IdGen::with_launch(crate::ids::to_base36(now.max(0) as u64));
+        let windows: Vec<WindowId> = self.window_order.iter().cloned().collect();
+        let main_windows: Vec<Arc<BrowserWindow>> = windows
+            .iter()
+            .filter_map(|id| self.windows.get(id))
+            .filter(|w| w.kind == WindowKind::Main)
+            .cloned()
+            .collect();
+        let mut tx = crate::actions::Tx::new(&mut self, now, &ids);
+        for w in &main_windows {
+            tx.park_pins_for_launch(w);
+        }
+        for w in windows {
+            tx.close_window(&w, false);
+        }
+        for park in Arc::make_mut(&mut self.persisted).parked_pins.values_mut() {
+            for group in &mut park.groups {
+                group.collapsed = true;
+            }
+        }
+        Arc::make_mut(&mut self.closed).forget_launch_hints();
+        self
     }
 }

@@ -480,26 +480,6 @@ impl BrowserState {
         (state.settled_at_load(now), discarded)
     }
 
-    fn closed_for_launch(mut self, now: Millis) -> BrowserState {
-        let ids = crate::ids::IdGen::with_launch(crate::ids::to_base36(now.max(0) as u64));
-        let windows: Vec<WindowId> = self.window_order.iter().cloned().collect();
-        let main_windows: Vec<Arc<BrowserWindow>> = windows
-            .iter()
-            .filter_map(|id| self.windows.get(id))
-            .filter(|w| w.kind == WindowKind::Main)
-            .cloned()
-            .collect();
-        let mut tx = crate::actions::Tx::new(&mut self, now, &ids);
-        for w in &main_windows {
-            tx.park_pins_for_launch(w);
-        }
-        for w in windows {
-            tx.close_window(&w, false);
-        }
-        Arc::make_mut(&mut self.closed).forget_launch_hints();
-        self
-    }
-
     pub fn tab(&self, id: &str) -> Option<&Arc<Tab>> {
         self.tabs.get(id)
     }

@@ -25,6 +25,7 @@ struct Told {
 enum Next {
     Agreed,
     Held,
+    Rests,
     Goes,
 }
 
@@ -38,8 +39,10 @@ impl Told {
         };
         let rests = |at: i64| (at..at.saturating_add(TITLE_REST_MS)).contains(&now);
         let answered = told.page == *here || here.url != shared.url;
-        if answered || told.titled_at.is_some_and(rests) {
+        if answered {
             Next::Held
+        } else if told.titled_at.is_some_and(rests) {
+            Next::Rests
         } else {
             Next::Goes
         }
@@ -71,6 +74,14 @@ pub(super) struct Outgoing {
     prefix: &'static str,
     now: i64,
     pages: HashMap<String, Page>,
+}
+
+fn same_but_for(field: &str, value: &Value, was: &Value) -> bool {
+    value.as_object().is_some_and(|fields| {
+        fields
+            .iter()
+            .all(|(k, v)| k == field || was.get(k).unwrap_or(&Value::Null) == v)
+    })
 }
 
 pub(super) fn hold_told_pages(
@@ -110,7 +121,10 @@ pub(super) fn hold_told_pages(
                     value["u"] = Value::String(shared.url);
                     value[title] = Value::String(shared.title);
                 }
-                Next::Held | Next::Goes => {
+                Next::Rests if same_but_for(title, value, &was) => {
+                    value[title] = Value::String(shared.title);
+                }
+                Next::Held | Next::Rests | Next::Goes => {
                     pages.insert(key.clone(), here);
                 }
             }

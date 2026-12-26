@@ -62,7 +62,7 @@ impl World {
         let next = Told::next(device.told.as_ref(), &here, &shared, self.now);
         let navigated = device.looked_at.is_none_or(|url| url != device.here.0);
         assert!(
-            !navigated || next != Next::Held,
+            !navigated || !matches!(next, Next::Held | Next::Rests),
             "a page opened here since the last look was held back: {self:?}"
         );
         assert!(
@@ -73,7 +73,7 @@ impl World {
         device.looked_at = Some(device.here.0);
         match next {
             Next::Agreed => device.told = Some(Told::after(device.told.as_ref(), here, None)),
-            Next::Held => {}
+            Next::Held | Next::Rests => {}
             Next::Goes => {
                 device.told = Some(Told::after(device.told.as_ref(), here, Some(self.now)));
                 self.record = device.here;

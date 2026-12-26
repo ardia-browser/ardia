@@ -262,3 +262,31 @@ fn a_title_that_changes_before_every_sync_is_not_sent_every_time() {
         assert!((2..=3).contains(&arrived.len()), "{shared:?}: {arrived:?}");
     }
 }
+
+#[test]
+fn a_title_waiting_to_go_out_goes_with_the_tabs_next_other_change() {
+    let (_folder, macs) = three_macs(Shared::Tile);
+    for n in 0..4 {
+        show(&macs[0], PAGE, &format!("{n} new"));
+        round(&macs);
+    }
+    assert_ne!(there(&macs[2]).1, "3 new", "the title rests");
+    let rename = |title: &str| {
+        let act = Action::RenameTab {
+            tab: shared_tab(&macs[0]),
+            title: Some(title.to_owned()),
+        };
+        macs[0].store.dispatch(act).unwrap();
+        round(&macs);
+        let s = macs[2].store.snapshot();
+        let tab = &s.tabs[&shared_tab(&macs[2])];
+        assert_eq!(tab.custom_title.as_deref(), Some(title));
+        tab.title.clone()
+    };
+    assert_eq!(rename("Team"), "3 new");
+    show(&macs[1], &format!("{PAGE}other"), "Other");
+    show(&macs[0], PAGE, "4 new");
+    round(&macs);
+    assert_ne!(there(&macs[2]).1, "4 new", "the title rests again");
+    assert_eq!(rename("Friends"), "4 new");
+}

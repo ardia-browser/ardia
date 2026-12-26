@@ -137,8 +137,8 @@ test("test runners finish their setup before they wait, and the build hands over
       assert.ok(jobs[id].needs.includes("identity") && jobs.identity.outputs.started);
       assert.ok(Number(steps[wait].env.WAIT_MINUTES) > jobs[`gpui-${cpu}-build`]["timeout-minutes"], "the wait outlasts the build");
       assert.ok(jobs[id]["timeout-minutes"] > Number(steps[wait].env.WAIT_MINUTES) + 30);
-      assert.equal(steps[wait + 1].with.name, `windows-${cpu}-bins`);
-      assert.equal(steps[wait + 2].id, "bins");
+      assert.equal(steps[wait + 1].with.name, steps[wait].env.BINS);
+      assert.equal(steps[wait + 4].id, "bins");
       for (const step of steps.slice(wait)) assert.doesNotMatch(step.uses ?? "", /checkout|cache\/restore|setup-node/);
       assert.match(steps.find((step) => step.id === "assemble").if, /steps\.bins\.outcome == 'success'/);
     }
@@ -149,7 +149,7 @@ test("the wait for a build's binaries ends when they arrive, when the build fail
   const { script } = workflow().jobs["gpui-x64"].steps.find((step) => step.env?.BINS).with;
   const claims = Buffer.from(JSON.stringify({ scp: "Actions.Other Actions.Results:run-id:job-id" })).toString("base64url");
   const wait = async (replies, minutes = "50") => {
-    const env = { ACTIONS_RUNTIME_TOKEN: `h.${claims}.s`, ACTIONS_RESULTS_URL: "https://results.test/", BINS: "windows-x64-bins", BUILD_FAILED: "windows-x64-build-failed-2", BUILT_SINCE: "2026-12-26T10:00:00Z", WAIT_MINUTES: minutes };
+    const env = { ACTIONS_RUNTIME_TOKEN: `h.${claims}.s`, ACTIONS_RESULTS_URL: "https://results.test/", BINS: "windows-x64-bins", BUILD_FAILED: "windows-x64-build-failed-2", BUILT_SINCE: "2026-12-26T10:00:00Z", WAIT_MINUTES: minutes, LOOKS: "1" };
     let now = 0;
     const calls = [];
     const failures = [];

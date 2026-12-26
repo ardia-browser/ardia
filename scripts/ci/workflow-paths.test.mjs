@@ -2231,7 +2231,7 @@ test("Linux releases fan out from each compiler to native packaging and Flatpak 
     for (const job of [packages, flatpak, verifyJob, ...(cpu === "x64" ? [jobs["gpui-install"]] : [])]) {
       const i = job.steps.findIndex((step) => step.uses?.startsWith("actions/download-artifact@"));
       assert.deepEqual(job.steps[i].with, { name: upload.with.name, path: "${{ runner.temp }}/linux-bins-archive" });
-      const extract = job.steps[i + 1].run;
+      const extract = job.steps.slice(i + 1).find((step) => step.run).run;
       assert.match(extract, /tar -I 'zstd -d -T0' -xf "\$RUNNER_TEMP\/linux-bins-archive\/linux-bins\.tar\.zst" -C "\$RUNNER_TEMP\/linux-bins"/);
       assert.ok(extract.includes('chmod +x "$RUNNER_TEMP/linux-bins/ardia-update-verify"'));
     }
@@ -3272,8 +3272,8 @@ test("Windows reuses only a nonempty exact verifier hit and retains the Cargo fa
 test("Windows x64 package and smoke extract both compressed binaries before assembly", (t) => {
   const { jobs } = YAML.parse(workflow("windows.yml"));
   const build = jobs["gpui-x64-build"].steps;
-  const artifact = (steps) => steps.findIndex((step) => step.with?.name === "windows-x64-bins");
-  const upload = artifact(build);
+  const download = (steps) => steps.findIndex((step) => step.id === "first-bins");
+  const upload = build.findIndex((step) => step.with?.name === "windows-x64-bins");
   const dir = mkdtempSync(join(tmpdir(), "windows binaries "));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, "win-bins"));
@@ -3296,11 +3296,12 @@ test("Windows x64 package and smoke extract both compressed binaries before asse
   checkZstd(build[upload - 1], "-T0 -1 ardia_app_host.dll ardia_app_host.pdb ardia-update-verify.exe ardia_update_verify.pdb");
   for (const id of ["gpui-x64", "gpui-x64-smoke", "gpui-x64-update"]) {
     const { steps } = jobs[id];
-    const download = artifact(steps);
-    assert.equal(steps[download].with.path, "${{ runner.temp }}/win-bins");
-    assert.equal(steps[download + 1].if, steps[download].if);
-    checkZstd(steps[download + 1], "-d ardia_app_host.dll.zst ardia_app_host.pdb.zst ardia-update-verify.exe.zst ardia_update_verify.pdb.zst");
-    assert.ok(download + 1 < steps.findIndex((step) => step.id === "assemble"));
+    const first = download(steps);
+    const extract = steps.findIndex((step) => step.id === "bins");
+    assert.ok(first > 0 && extract === first + 3);
+    assert.equal(steps[first].with.path, "${{ runner.temp }}/win-bins");
+    checkZstd(steps[extract], "-d ardia_app_host.dll.zst ardia_app_host.pdb.zst ardia-update-verify.exe.zst ardia_update_verify.pdb.zst");
+    assert.ok(extract < steps.findIndex((step) => step.id === "assemble"));
   }
   const armBuild = jobs["gpui-arm64-build"].steps;
   const armUpload = armBuild.findIndex((step) => step.with?.name === "windows-arm64-bins");
@@ -3310,11 +3311,13 @@ test("Windows x64 package and smoke extract both compressed binaries before asse
   assert.equal(armBuild[armUpload].with["compression-level"], 0);
   checkZstd(armBuild[armUpload - 1], "-T0 -1 ardia_app_host.dll ardia_app_host.pdb ardia-update-verify.exe ardia_update_verify.pdb");
   const armPackage = jobs["gpui-arm64"].steps;
-  const armDownload = armPackage.findIndex((step) => step.with?.name === "windows-arm64-bins");
+  const armDownload = download(armPackage);
+  const armExtract = armPackage.findIndex((step) => step.id === "bins");
+  assert.ok(armDownload > 0 && armExtract === armDownload + 3);
   assert.equal(armPackage[armDownload].with.path, "${{ runner.temp }}/win-bins");
-  assert.equal(armPackage[armDownload + 1].if, armPackage[armDownload].if);
-  checkZstd(armPackage[armDownload + 1], "-d ardia_app_host.dll.zst ardia_app_host.pdb.zst ardia-update-verify.exe.zst ardia_update_verify.pdb.zst");
-  assert.ok(armDownload + 1 < armPackage.findIndex((step) => step.id === "assemble"));
+  assert.equal(armPackage[armExtract].if, armPackage[armDownload].if);
+  checkZstd(armPackage[armExtract], "-d ardia_app_host.dll.zst ardia_app_host.pdb.zst ardia-update-verify.exe.zst ardia_update_verify.pdb.zst");
+  assert.ok(armExtract < armPackage.findIndex((step) => step.id === "assemble"));
 });
 
 test("Linux and Windows package triggers drop unused actions and scripts and Windows cache uses zstd -1", () => {

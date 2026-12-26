@@ -407,6 +407,55 @@ mod macos {
         let _ = wait(10, || content_rules::state()["loading"].is_null());
     }
 
+    fn a_helper_ends_with_ardia_in_the_middle_of_a_list(run: &mut Run, _base: &str) {
+        use std::os::unix::process::CommandExt;
+        let store = std::env::temp_dir()
+            .join(format!("ardia-webkit-native-{}", std::process::id()))
+            .join("orphan")
+            .join("Store");
+        let _ = std::fs::create_dir_all(&store);
+        let rules: Vec<String> = (0..60_000)
+            .map(|n| {
+                format!(
+                    r#"{{"action":{{"type":"block"}},"trigger":{{"url-filter":"host{n}[a-z]+/path{n}"}}}}"#
+                )
+            })
+            .collect();
+        let json = format!("[{}]", rules.join(","));
+        let ended = std::env::current_exe()
+            .and_then(|program| {
+                std::process::Command::new(program)
+                    .arg0("ardia-content-rules")
+                    .arg(&store)
+                    .stdin(std::process::Stdio::piped())
+                    .stdout(std::process::Stdio::piped())
+                    .spawn()
+            })
+            .and_then(|mut helper| {
+                let mut ready = [0; 2];
+                if let Some(answers) = &mut helper.stdout {
+                    answers.read_exact(&mut ready)?;
+                }
+                if let Some(mut requests) = helper.stdin.take() {
+                    for text in ["orphan", json.as_str()] {
+                        requests.write_all(&(text.len() as u64).to_le_bytes())?;
+                        requests.write_all(text.as_bytes())?;
+                    }
+                }
+                Ok(ready == *b"R\x01" && helper.wait()?.success())
+            });
+        let left = std::fs::read_dir(&store).map_or(0, |files| {
+            files
+                .flatten()
+                .filter(|file| file.file_name().to_string_lossy().contains("orphan"))
+                .count()
+        });
+        run.check(
+            "a helper ends with Ardia in the middle of a list and leaves no list behind",
+            ended.is_ok_and(|ended| ended) && left == 0,
+        );
+    }
+
     fn quitting_while_the_helper_works_counts_as_no_crash(run: &mut Run, _base: &str) {
         let settled = wait(20, || {
             let rules = content_rules::state();
@@ -2670,6 +2719,7 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
         helpers_that_keep_dying_leave_the_next_start_free_to_compile(base),
         quitting_while_the_helper_works_counts_as_no_crash(base),
         a_page_left_on_screen_leaves_its_reopened_tab_alone(base),
+        a_helper_ends_with_ardia_in_the_middle_of_a_list(base),
         theme_removals_resample_the_page(base),
         an_early_stop_ends_only_the_load_it_was_pressed_for(base, server),
         a_peek_page_waits_for_its_first_paint_on_ardias_backdrop(base, server),

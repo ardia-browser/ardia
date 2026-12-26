@@ -268,6 +268,10 @@ const REVIEWED: &[(&str, &str)] = &[
         "no-telemetry",
     ),
     (
+        "webkit/content_rules/mac/helper.rs until_the_end_of thread",
+        "no-telemetry",
+    ),
+    (
         "webkit/content_rules/mac/isolation.rs reject_user thread",
         "no-telemetry",
     ),

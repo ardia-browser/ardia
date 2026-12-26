@@ -1361,7 +1361,7 @@ fn a_restored_tab_is_not_published_until_its_live_details_are_installed() {
 
 #[test]
 fn editing_a_restored_group_keeps_it_after_a_peer_ungrouped_the_tab() {
-    for edits in 0..16 {
+    for edits in 0..24 {
         let (folder, mut a, mut b, _) = open_tabs_with_idle("m", 2);
         create_group(&b, "m1", "Before");
         sync_both(&folder, &mut b, &mut a);
@@ -1395,10 +1395,28 @@ fn editing_a_restored_group_keeps_it_after_a_peer_ungrouped_the_tab() {
                 parent: Some(parent),
             });
         }
+        let before_sibling = |state: &BrowserState, tab: &str| {
+            let order = &state.windows[&state.tabs[tab].window_id].tab_ids;
+            order.iter().position(|id| id.as_str() == tab).unwrap()
+                < order.iter().position(|id| id.as_str() == "m2").unwrap()
+        };
+        let earlier = before_sibling(&s, restored.as_str());
+        if edits & 16 != 0 {
+            b.dispatch(Action::MoveGroup {
+                group: group.clone(),
+                before: (!earlier).then(|| TabId::new("m2")),
+                pinned: false,
+                parent: None,
+            });
+            assert_ne!(earlier, before_sibling(&b.state(), restored.as_str()));
+        }
         let expected = b.state().groups[&group].clone();
         sync_both(&folder, &mut b, &mut a);
         for (device, tab) in [(&b, restored.as_str()), (&a, "m1")] {
             let state = device.state();
+            if edits & 16 != 0 {
+                assert_ne!(earlier, before_sibling(&state, tab));
+            }
             let actual = state.group_of(tab);
             assert_eq!(actual.is_some(), edits != 0, "edits {edits}, tab {tab}");
             if let Some(g) = actual {

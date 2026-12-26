@@ -176,6 +176,19 @@ impl Tx<'_> {
             w.tab_ids = order;
         }
         self.reorder_window(&window.id);
+        if self.s.windows[&window.id].tab_ids != window.tab_ids {
+            for id in &g.tab_ids {
+                if self
+                    .s
+                    .tabs
+                    .get(id)
+                    .is_some_and(|t| t.live.restored_place.is_some())
+                    && let Some(tab) = self.tab_mut(id)
+                {
+                    tab.live.restored_place = None;
+                }
+            }
+        }
         Ok(())
     }
 }

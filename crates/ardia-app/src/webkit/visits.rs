@@ -11,6 +11,7 @@ impl AppCoordinator {
         self.record_visit(tab, &nav.title, Some(&nav.url), None);
         if settled {
             self.flush_deferred_visit(tab, None);
+            self.schedule_history_index_capture(tab.clone());
         }
     }
 

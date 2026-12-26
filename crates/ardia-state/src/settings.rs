@@ -127,53 +127,8 @@ pub const DEFAULT_PAGE_ZOOM_STOPS: [(u16, f64); 11] = [
 pub const MAX_LAUNCH_ACTIONS: usize = 20;
 pub const COMMAND_BAR_START_MAX_TABS: u64 = 50;
 
-const LOCAL_ONLY_KEYS: [&str; 19] = [
-    "cliControl",
-    "cliPrivateWindows",
-    "allowJavaScriptFromAppleEvents",
-    "extensionSearchEngines",
-    "defaultProfileId",
-    "customSearchUrl",
-    "newTabUrl",
-    "customSearchEngines",
-    "customSiteSearches",
-    "engineMode",
-    "pageEngine",
-    "websiteEngines",
-    "protectedVideoInWebKit",
-    "offerWebKitForProtectedVideo",
-    "engineSwitchKeepsPage",
-    "engineSwitchAsksAboutUnsavedWork",
-    "engineSwitchCarriesSiteData",
-    "showCliPill",
-    "webKitFraudWarnings",
-];
-
-const fn same_text(a: &str, b: &str) -> bool {
-    let (a, b) = (a.as_bytes(), b.as_bytes());
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut i = 0;
-    while i < a.len() {
-        if a[i] != b[i] {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
-
-const fn in_config_file(key: &str) -> bool {
-    let mut i = 0;
-    while i < LOCAL_ONLY_KEYS.len() {
-        if same_text(LOCAL_ONLY_KEYS[i], key) {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
+mod local_keys;
+use local_keys::in_config_file;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SettingInfo {
@@ -233,6 +188,14 @@ fn touches_search_shortcuts(key: &str) -> bool {
         key,
         "customSiteSearches" | "customSearchEngines" | "customSearchUrl"
     )
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "settings validators share the fn(&T) -> bool shape of the settings table"
+)]
+fn valid_history_full_text_retention_days(v: &u32) -> bool {
+    crate::history_index::valid_retention_days(*v)
 }
 
 pub fn valid_default_page_zoom(v: &f64) -> bool {
@@ -526,6 +489,9 @@ settings! {
     omnibox_providers: "omniboxProviders" => Value = empty_array(), providers, false;
     reader_text_size: "readerTextSize" => ReaderTextSize = ReaderTextSize::Medium, any, true;
     reader_font: "readerFont" => ReaderFont = ReaderFont::Serif, any, true;
+    history_full_text_enabled: "historyFullTextEnabled" => bool = false, any, false;
+    history_full_text_retention_days: "historyFullTextRetentionDays" => u32 = crate::history_index::DEFAULT_RETENTION_DAYS, valid_history_full_text_retention_days, false;
+    history_full_text_excluded_sites: "historyFullTextExcludedSites" => Vec<String> = Vec::new(), any, false;
 }
 
 mod meta;
@@ -637,6 +603,12 @@ impl Settings {
                 self.adaptive_dark_mode_sites = crate::adaptive_dark::normalize_sites(
                     std::mem::take(&mut self.adaptive_dark_mode_sites),
                 );
+            }
+            "historyFullTextExcludedSites" => {
+                self.history_full_text_excluded_sites =
+                    crate::history_index::normalize_excluded_sites(std::mem::take(
+                        &mut self.history_full_text_excluded_sites,
+                    ));
             }
             _ => {}
         }
@@ -842,8 +814,56 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), SETTINGS.len());
         assert_eq!(Settings::from_value(Some(&Value::Object(fields))), defaults);
-        assert_eq!(SETTINGS.len(), 165);
-        assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 19);
+        assert_eq!(SETTINGS.len(), 168);
+        assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 22);
+    }
+
+    #[test]
+    fn history_full_text_settings_default_off_stay_local_and_validate() {
+        let mut settings = Settings::default();
+        assert!(!settings.history_full_text_enabled);
+        assert_eq!(
+            settings.history_full_text_retention_days,
+            crate::history_index::DEFAULT_RETENTION_DAYS
+        );
+        assert!(settings.history_full_text_excluded_sites.is_empty());
+        for key in [
+            "historyFullTextEnabled",
+            "historyFullTextRetentionDays",
+            "historyFullTextExcludedSites",
+        ] {
+            let info = Settings::info(key).expect("setting info");
+            assert!(!info.synced);
+            assert!(!info.config_file);
+        }
+        assert!(
+            settings
+                .set("historyFullTextRetentionDays", &json!(0))
+                .is_err()
+        );
+        assert!(
+            settings
+                .set("historyFullTextRetentionDays", &json!(3651))
+                .is_err()
+        );
+        settings
+            .set("historyFullTextRetentionDays", &json!(7))
+            .unwrap();
+        assert_eq!(settings.history_full_text_retention_days, 7);
+        settings
+            .set(
+                "historyFullTextExcludedSites",
+                &json!([
+                    "https://Bank.Example.com/login",
+                    "bank.example.com",
+                    "invalid host"
+                ]),
+            )
+            .unwrap();
+        assert_eq!(
+            settings.history_full_text_excluded_sites,
+            vec!["bank.example.com".to_owned()]
+        );
     }
 
     #[test]

@@ -34,7 +34,7 @@
 // act (ARDIA_INSTANCE allowOcclusion; no switch) and minimize the window through CDP. All get --mute-audio.
 // Metrics per process, summed per kind: CPU time, idle + interrupt wakeups, ri_energy_nj (macOS's per-process energy
 // estimate), ri_billed_energy, and GPU time from the AGX user clients the process created.
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { loadavg } from "node:os";
@@ -44,7 +44,7 @@ import { parseArgs } from "node:util";
 import { appEnv, isAlive, launchVariables, mergeLaunchEnv, sleep } from "../../lib/instance.mjs";
 import { median } from "./median.mjs";
 import { kindOf, processRows } from "./processes.mjs";
-import { onCancel, stopApps } from "./rival-stop.mjs";
+import { onCancel, openApp, stopApps } from "./rival-stop.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, "../../..");
@@ -425,14 +425,12 @@ class Instance {
       "--no-default-browser-check", "--password-store=basic", "--use-mock-keychain", "--mute-audio", `--window-size=${WIN.w},${WIN.h}`,
       `--window-position=${WIN.x},${WIN.y}`, ...(this.mode === "visible" ? ["--disable-backgrounding-occluded-windows"] : []), ...extra];
   }
-  ownPids() {
-    const rows = processRows();
+  ownPids(rows = processRows({ timeout: 10_000 })) {
     const prefix = dirname(dirname(this.info.exe));
     const pids = new Set();
     const walk = (pid) => {
       for (const r of rows) if (r.ppid === pid && !pids.has(r.pid)) pids.add(r.pid), walk(r.pid);
     };
-    if (this.pid && rows.some((r) => r.pid === this.pid)) pids.add(this.pid), walk(this.pid);
     for (const r of rows) if (r.command.startsWith(prefix + "/") || r.command.startsWith(prefix.replace(/^\/private/, "") + "/")) pids.add(r.pid), walk(r.pid);
     return rows.filter((r) => pids.has(r.pid)).map((r) => ({ pid: r.pid, kind: kindOf(r.command) }));
   }
@@ -447,25 +445,42 @@ class Instance {
     if (this.b.guardPrefs) this.prefs = new PrefsGuard(this.info.id).save();
     const argv = ["-g", "-n", ...Object.entries(this.env()).flatMap(([k, v]) => ["--env", `${k}=${v}`]), "-a", this.app, "--args", ...this.args()];
     this.t0 = Date.now();
-    execFileSync("open", argv);
-    for (let i = 0; i < 400 && !this.pid; i++) {
-      const r = spawnSync("pgrep", ["-f", exeRe(this.info.exe)], { encoding: "utf8" });
-      if (r.status === 0) this.pid = +r.stdout.trim().split("\n")[0];
-      else await sleep(25);
-    }
-    if (!this.pid) throw new Error(`${this.name} didn't start`);
     live.add(this);
-    for (const end = Date.now() + 60_000; Date.now() < end; await sleep(100)) {
-      if (!this.alive()) throw new Error(`${this.name} died at launch`);
-      if (await this.cdp.browser().catch(() => null)) return this;
+    this.launching = true;
+    try {
+      await openApp(argv);
+      for (let i = 0; i < 400 && !this.pid; i++) {
+        const r = spawnSync("pgrep", ["-f", exeRe(this.info.exe)], { encoding: "utf8" });
+        if (r.status === 0) this.pid = +r.stdout.trim().split("\n")[0];
+        else await sleep(25);
+      }
+      this.launching = false;
+      if (!this.pid) throw new Error(`${this.name} didn't start`);
+      for (const end = Date.now() + 60_000; Date.now() < end; await sleep(100)) {
+        if (!this.alive()) throw new Error(`${this.name} died at launch`);
+        if (await this.cdp.browser().catch(() => null)) return this;
+      }
+      throw new Error(`${this.name}: no CDP endpoint on ${port}`);
+    } catch (error) {
+      this.launching = false;
+      await this.quit();
+      throw error;
     }
-    throw new Error(`${this.name}: no CDP endpoint on ${port}`);
   }
   async hold(ms) {
     for (const end = Date.now() + ms; Date.now() < end; await sleep(Math.min(2000, Math.max(0, end - Date.now())))) this.watched();
   }
   async quit() {
-    const pids = () => this.ownPids().map((p) => p.pid);
+    const pids = () => {
+      try {
+        return this.ownPids().map((p) => p.pid);
+      } catch (error) {
+        stopApps([this]);
+        this.prefs?.restore();
+        this.prefs = null;
+        throw error;
+      }
+    };
     let left = pids();
     if (left.length) {
       await this.cdp.call("Browser.close").catch(() => null);
@@ -481,6 +496,7 @@ class Instance {
     this.cdp.close();
     for (const end = Date.now() + 10_000; Date.now() < end && (await this.cdp.get("/json/version")); ) await sleep(200);
     this.prefs?.restore();
+    this.prefs = null;
     live.delete(this);
   }
 }
@@ -793,14 +809,18 @@ function plan(names) {
   return items;
 }
 
+const lockOwner = `energy-${process.pid}`;
 function takeLock() {
-  const r = spawnSync(join(repoRoot, "scripts/agent/locked"), ["perflab", "--take", "energy", "--ttl", "30", "--wait", "590"], { encoding: "utf8" });
+  const held = lockHeld;
+  const r = spawnSync(join(repoRoot, "scripts/agent/locked"), ["perflab", "--take", lockOwner, "--ttl", "30", "--wait", "0"], { encoding: "utf8" });
   lockHeld = r.status === 0;
+  if (held && !lockHeld) releaseLock();
   return lockHeld;
 }
+const clearLeftoverHold = () => spawn(join(repoRoot, "scripts/agent/locked"), ["perflab", "--wait", "20", "--", "true"], { stdio: "ignore" }).unref();
 function releaseLock() {
   lockHeld = false;
-  spawnSync(join(repoRoot, "scripts/agent/locked"), ["perflab", "--release", "energy"], { encoding: "utf8" });
+  spawnSync(join(repoRoot, "scripts/agent/locked"), ["perflab", "--release", lockOwner, "--wait", "5"], { encoding: "utf8", timeout: 10_000, killSignal: "SIGKILL" });
 }
 
 async function run(names) {
@@ -829,9 +849,9 @@ async function run(names) {
         if (lockHeld) releaseLock();
         log(`yielding the lab to ${opt["yield-to"].join(", ")}`);
       }
-    while (!takeLock()) {
+    for (let said = 0; !takeLock(); await sleep(3000)) {
       if (Date.now() + estimate[item.launch] > deadline) return 75;
-      log("perflab is busy; waiting");
+      if (Date.now() - said > 600_000) said = Date.now(), log("perflab is busy; waiting"), clearLeftoverHold();
     }
     for (let said = 0; loadavg()[0] > +opt["max-load"] && Date.now() + estimate[item.launch] < deadline; await sleep(15_000))
       if (Date.now() - said > 300_000) said = Date.now(), log(`load ${loadavg()[0].toFixed(1)} is over ${opt["max-load"]}: waiting`);
@@ -916,7 +936,7 @@ onCancel(() => {
       app.prefs?.restore();
     } catch {}
   } finally {
-    if (lockHeld) releaseLock();
+    releaseLock();
   }
 });
 const command = positionals[0];

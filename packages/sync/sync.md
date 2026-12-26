@@ -613,7 +613,8 @@ reads and writes files, and `crates/ardia-sync/src/adapters/local_files.rs` runs
 - **Only files opened on this computer.** A pin's address comes from another device, and unpinning it there leaves a
   regular tab here. So applying pins notes every local file address they carry, and that of each pin they undo, as a
   hash in the session (`fileAddressesFromSync`), in the same change as the tabs, and each cycle notes those of the pins
-  already synced before it sends anything. This includes the person's own pinned files. A tab on a noted address never sends its
+  already synced before it sends anything. When that can't be saved, the profile doesn't sync in that cycle, so its
+  records keep the addresses for the next one. This includes the person's own pinned files. A tab on a noted address never sends its
   file, whichever window, copy or reopened tab shows it, even if the person opens the same file later. A full list (256)
   sends nothing.
 - **What stays.** HTML, SVG and anything else that can run a script; links, folders and special files; hidden folders,
@@ -625,7 +626,8 @@ reads and writes files, and `crates/ardia-sync/src/adapters/local_files.rs` runs
   the file's name. A file that isn't whole yet, or changed in the last 10
   minutes and doesn't authenticate, is tried again each cycle; after that one that doesn't match is refused for good.
   A cycle takes in at most 4 files over all profiles. One that was read but isn't whole yet, or can't be saved, as on a
-  full disk, counts too. It is tried again after the files that haven't had a turn.
+  full disk, counts too. It is tried again after its profile's files that haven't had a turn. After a cycle that used up
+  its tries, for sending or receiving, the next one starts with another profile, so no profile keeps the others waiting.
   A copy counts as delivered once the session holding its tab is saved; if Ardia crashes first, it is delivered again.
 - **Going away.** When the tab closes or leaves the file, or the profile stops syncing, its device deletes the record and
   then the sealed file. A sealed file the storage won't delete is tried again each cycle, also for a profile that no

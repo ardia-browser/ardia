@@ -12,18 +12,20 @@ use ardia_state::tabs::Tab;
 use ardia_state::windows::{Toast, ToastKind};
 use ardia_state::{BrowserState, ProfileId, TabId};
 use ardia_sync_protocol::local_files::FileRecord;
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::pinned::open_tabs::{Mode, holds_open_tabs, mode, regular_open_tab};
 use super::pinned::{home_window, new_tab_id, pinned_members};
-use super::{CycleContext, DEVICE};
+use super::{AdapterMemory, CycleContext, DEVICE};
 use crate::host::MAIN_TIMEOUT;
 use crate::local_files::from_sync::opened_only_here;
 use crate::local_files::{CACHE_FOLDER, LocalFiles, Received, Refusal, blobs_in_use, cached_blob};
 
 pub const LOCAL_FILE: &str = "lfile:";
 const LEDGER: &str = "localFiles";
+const TURN: &str = "localFiles:turn";
 const DELIVERED: &str = "deliveredBySync";
 const MOST_FILES: usize = 20;
 const MOST_PER_CYCLE: usize = 4;
@@ -49,6 +51,9 @@ struct OpenedThisLaunch(HashMap<String, Arc<AtomicBool>>);
 #[derive(Default)]
 struct ReadInVain(Vec<String>);
 
+#[derive(Default)]
+struct Turn(usize);
+
 pub struct Round<'a> {
     files: LocalFiles<'a>,
     sends: usize,
@@ -64,6 +69,19 @@ impl<'a> Round<'a> {
             copies: MOST_PER_CYCLE,
             close_owed: false,
         }
+    }
+}
+
+pub fn order_profiles<T>(memory: &Mutex<AdapterMemory>, profiles: &mut [T]) {
+    let turn = memory.lock().slot::<Turn>(TURN).0;
+    profiles.rotate_left(turn.checked_rem(profiles.len()).unwrap_or(0));
+}
+
+pub fn end_round(memory: &Mutex<AdapterMemory>, round: &Round) {
+    if round.sends == 0 || round.copies == 0 {
+        let mut memory = memory.lock();
+        let turn = &mut memory.slot::<Turn>(TURN).0;
+        *turn = turn.wrapping_add(1);
     }
 }
 

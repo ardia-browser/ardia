@@ -297,9 +297,7 @@ fn a_copy_counts_as_delivered_only_once_its_session_is_saved() {
     assert!(saved(&p));
 }
 
-#[test]
-fn one_cycle_sends_and_opens_four_files_over_all_profiles() {
-    let p = pair();
+fn four_files_in_each_of_two_profiles(p: &Pair) -> ProfileId {
     let work = create_profile(&p.a.store, "Work");
     cycle(&[&p.a, &p.b, &p.a, &p.b]);
     let sync_id = p.a.engine.doc.lock().profiles[work.as_str()]
@@ -318,6 +316,44 @@ fn one_cycle_sends_and_opens_four_files_over_all_profiles() {
         let theirs = Url::from_file_path(p.file(&format!("work {n}.pdf"), bytes.as_bytes()));
         open_win(&p.a.store, &work, Some(theirs.unwrap().as_str()));
     }
+    there
+}
+
+#[test]
+fn a_profile_whose_files_cant_be_saved_holds_no_other_profile_back() {
+    for work_is_blocked in [false, true] {
+        let p = pair();
+        let work = four_files_in_each_of_two_profiles(&p);
+        cycle(&[&p.a, &p.a]);
+        let first = ProfileId::new("default");
+        let (blocked, free) = if work_is_blocked {
+            (&work, &first)
+        } else {
+            (&first, &work)
+        };
+        let sync_id = p.b.engine.doc.lock().profiles[blocked.as_str()]
+            .sync_id
+            .clone();
+        let cache = p.b.data.path().join(CACHE_FOLDER);
+        let in_the_way = cache.join(p.vault().blob_folder_name(&profile_scope(&sync_id)));
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::write(&in_the_way, "in the way").unwrap();
+        let arrived = |profile: &ProfileId| {
+            let copies = copies(&p.b);
+            copies.iter().filter(|t| t.profile_id == *profile).count()
+        };
+        cycle(&[&p.b, &p.b]);
+        assert_eq!((arrived(blocked), arrived(free)), (0, 4), "{blocked}");
+        std::fs::remove_file(&in_the_way).unwrap();
+        cycle(&[&p.b, &p.b]);
+        assert_eq!(arrived(blocked), 4, "{blocked}");
+    }
+}
+
+#[test]
+fn one_cycle_sends_and_opens_four_files_over_all_profiles() {
+    let p = pair();
+    four_files_in_each_of_two_profiles(&p);
     let sent = || -> usize {
         let doc = p.a.engine.doc.lock();
         let ledgers = doc.extra["localFiles"].as_object().unwrap();
@@ -991,9 +1027,7 @@ fn a_file_address_another_device_pinned_is_never_sent() {
     }
 }
 
-#[test]
-fn a_file_address_pinned_before_this_was_checked_is_not_sent_once_unpinned_here() {
-    let p = pair();
+fn unpin_a_file_address_nobody_noted(p: &Pair) -> Url {
     let secret = Url::from_file_path(p.file("Documents/secret.pdf", PDF)).unwrap();
     let tab = add_tab(&p.a, secret.as_str());
     let pin = Some(TabPin::TILE);
@@ -1019,7 +1053,31 @@ fn a_file_address_pinned_before_this_was_checked_is_not_sent_once_unpinned_here(
     let state = p.b.store.snapshot();
     let mut left = state.tabs.values().filter(|t| t.url == secret.as_str());
     assert!(left.any(|tab| tab.pin.is_none()));
+    secret
+}
+
+#[test]
+fn a_file_address_pinned_before_this_was_checked_is_not_sent_once_unpinned_here() {
+    let p = pair();
+    unpin_a_file_address_nobody_noted(&p);
     cycle(&[&p.b, &p.b]);
+    assert!(p.blobs().is_empty());
+}
+
+#[test]
+fn no_file_is_sent_while_the_addresses_from_sync_cant_be_saved() {
+    let p = pair();
+    let secret = unpin_a_file_address_nobody_noted(&p);
+    let known = || !opened_only_here(&p.b.store.snapshot())(secret.as_str());
+    let before_install = p.b.engine.host().before_install.clone();
+    *before_install.lock() = Some(Box::new(|store: &BrowserStore| {
+        store.replace((*store.snapshot()).clone());
+    }));
+    cycle(&[&p.b, &p.b]);
+    assert!(!known() && p.blobs().is_empty());
+    *before_install.lock() = None;
+    cycle(&[&p.b, &p.b]);
+    assert!(known(), "the pin's record waited for the list");
     assert!(p.blobs().is_empty());
 }
 

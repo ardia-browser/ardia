@@ -84,6 +84,7 @@ use host::SyncHost;
 pub use host::device_name;
 pub use keys::phrase_entropy;
 use keys::{KeyState, KeyStore};
+use local_files::from_sync::note_pin_records;
 use outside::EngineOutside;
 pub use store::Scopes;
 use store::{CommitError, Durable, RealFs, StoreHandle};
@@ -1833,13 +1834,7 @@ impl SyncEngine {
             }
         }
         let mut pending = inner.scopes.get(APP_SCOPE).map_or(0, |s| s.pending);
-        let links_now: Vec<(String, ardia_state::sync::ProfileLink)> = inner
-            .doc
-            .lock()
-            .profiles
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
+        let links_now = self.links_in_turn(&inner.doc);
         let mut round = adapters::local_files::Round::new(self.local_files(vault));
         for (profile_id, link) in links_now {
             let profile = ProfileId::new(profile_id.as_str());
@@ -1853,6 +1848,10 @@ impl SyncEngine {
                 .scopes
                 .entry(scope.clone())
                 .or_insert_with(|| links::scope_for_link(&link));
+            if !retire && !note_pin_records(&self.host, &inner.scopes, &scope) {
+                pending += inner.scopes.get(&scope).map_or(0, |s| s.pending);
+                continue;
+            }
             let cx = self.context(inner, device, Some(&view));
             let mut prepared = None;
             if !retire && let Some(state) = inner.scopes.get_mut(&scope) {
@@ -1897,6 +1896,7 @@ impl SyncEngine {
                 }
             }
         }
+        adapters::local_files::end_round(&self.memory, &round);
         local_files::remove_unused_copies(&self.data_dir, &self.host.state());
         Ok(pending)
     }

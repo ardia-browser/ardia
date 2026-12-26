@@ -6,13 +6,16 @@ use ardia_fs::durable;
 use ardia_fs::fs_modes::UnixMode;
 use ardia_fs::opened_file::{self, Links, Opened};
 use ardia_state::BrowserState;
+use ardia_state::sync::{ProfileLink, SyncDoc};
 use ardia_state::sync_engine::sync_core::new_file_id;
 use ardia_sync_protocol::local_files::{
     FileRecord, FileType, MAX_FILE_BYTES, clean_name, is_blob_id, shareable_place,
 };
+use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
 use url::Url;
 
+use crate::adapters::local_files::order_profiles;
 use crate::vault::{BlobRead, Vault};
 
 pub(crate) mod from_sync;
@@ -78,6 +81,13 @@ fn hash_of(bytes: &[u8]) -> String {
 }
 
 impl crate::SyncEngine {
+    pub(crate) fn links_in_turn(&self, doc: &Mutex<SyncDoc>) -> Vec<(String, ProfileLink)> {
+        let profiles = doc.lock().profiles.clone();
+        let mut links: Vec<_> = profiles.into_iter().collect();
+        order_profiles(&self.memory, &mut links);
+        links
+    }
+
     pub(crate) fn local_files<'a>(&'a self, vault: &'a Vault) -> LocalFiles<'a> {
         #[cfg(test)]
         let home = self.hooks.lock().home.clone();

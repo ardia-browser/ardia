@@ -487,7 +487,6 @@ fn until_joined(
 }
 
 pub fn prepare_scope(cx: &CycleContext, profile: &ProfileId, state: &mut ScopeState) {
-    crate::local_files::from_sync::note_pin_records(&cx.host, state);
     open_tabs::prepare(cx, profile, state);
     keep_folds(cx, profile, state);
 }

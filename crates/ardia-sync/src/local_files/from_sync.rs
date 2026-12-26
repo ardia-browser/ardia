@@ -4,11 +4,11 @@ use std::sync::Arc;
 
 use ardia_state::BrowserState;
 use ardia_state::sync_engine::IndexMap;
-use ardia_state::sync_engine::scope::ScopeState;
 use serde_json::{Value, json};
 use url::Url;
 
 use super::hash_of;
+use crate::Scopes;
 use crate::adapters::pinned::{PIN_TAB, pinned_members};
 use crate::host::SyncHost;
 
@@ -72,19 +72,22 @@ pub(crate) fn note_synced_pins(
     note_addresses(after, &addresses)
 }
 
-pub(crate) fn note_pin_records(host: &SyncHost, synced: &ScopeState) {
+pub(crate) fn note_pin_records(host: &SyncHost, scopes: &Scopes, scope: &str) -> bool {
+    let Some(synced) = scopes.get(scope) else {
+        return true;
+    };
     let pins = synced.visible(PIN_TAB);
     let addresses: Vec<&str> = pin_addresses(&pins)
         .filter(|address| place_of(address).is_some())
         .collect();
-    if addresses.is_empty() {
-        return;
-    }
-    host.update_state(|state| {
-        let mut next = state.clone();
-        let new = note_addresses(&mut next, &addresses);
-        (new.then_some(next), ())
-    });
+    let saved = || {
+        host.update_state(|state| {
+            let mut next = state.clone();
+            let new = note_addresses(&mut next, &addresses);
+            (new.then_some(next), ())
+        })
+    };
+    addresses.is_empty() || saved().is_some()
 }
 
 pub(crate) fn opened_only_here(state: &BrowserState) -> impl Fn(&str) -> bool + use<> {

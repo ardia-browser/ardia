@@ -1,6 +1,7 @@
 pub mod chosen;
 pub mod enter_keys;
 pub mod frame;
+pub mod held_rows;
 pub mod hero;
 mod index;
 pub(crate) use index::IndexReady;
@@ -12,6 +13,8 @@ pub mod provider_queries;
 pub mod pulse;
 mod selection;
 mod start_rows;
+#[cfg(test)]
+mod switch_in_this_window_tests;
 #[cfg(test)]
 mod switch_to_tab_tests;
 pub mod view;
@@ -46,9 +49,10 @@ use ardia_state::{BrowserState, TabId, WindowId};
 use gpui::{AppContext, Entity, Pixels, Point, Window};
 
 use crate::keybindings;
-use crate::primitives::text_input::{InputStyle, TextInput};
+use crate::primitives::text_input::{Edit, InputStyle, TextInput};
 
 pub use frame::Variant;
+pub use held_rows::{rows_wait, same_rows};
 use start_rows::{StartRows, open_tab_start};
 pub use view::command_panel;
 
@@ -61,7 +65,7 @@ struct IndexKey {
     data_store: String,
     history: Option<Arc<History>>,
     bookmarks: Option<Weak<BookmarkTree>>,
-    redirects: Option<Weak<TypedRedirects>>,
+    redirects: Option<Arc<TypedRedirects>>,
 }
 
 fn same_weak<T>(seen: &Option<Weak<T>>, current: Option<&Arc<T>>) -> bool {
@@ -85,21 +89,23 @@ impl IndexKey {
             data_store,
             history: history.cloned(),
             bookmarks: bookmarks.map(Arc::downgrade),
-            redirects: redirects.map(Arc::downgrade),
+            redirects: redirects.cloned(),
         }
     }
 
-    fn same_inputs(
+    fn same_base(
         &self,
         profile: &ardia_state::ProfileId,
         data_store: &str,
         bookmarks: Option<&Arc<BookmarkTree>>,
-        redirects: Option<&Arc<TypedRedirects>>,
     ) -> bool {
         self.profile == *profile
             && self.data_store == data_store
             && same_weak(&self.bookmarks, bookmarks)
-            && same_weak(&self.redirects, redirects)
+    }
+
+    fn same_redirects(&self, redirects: Option<&Arc<TypedRedirects>>) -> bool {
+        self.redirects.as_ref().map(Arc::as_ptr) == redirects.map(Arc::as_ptr)
     }
 }
 
@@ -172,20 +178,6 @@ struct WaitingRows {
     offered: Option<SearchScope>,
 }
 
-pub fn same_rows(a: &[Suggestion], b: &[Suggestion]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.key() == y.key())
-}
-
-pub fn rows_wait(
-    holding: bool,
-    shown_key: Option<&str>,
-    shown: &[Suggestion],
-    key: &str,
-    next: &[Suggestion],
-) -> bool {
-    holding && shown_key == Some(key) && !shown.is_empty() && !same_rows(shown, next)
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub enum Outcome {
     Stay,
@@ -217,6 +209,7 @@ struct IndexedState {
 struct IndexCache {
     key: IndexKey,
     data: Arc<OnceLock<IndexedState>>,
+    build: index::Build,
 }
 
 struct HostsCache {
@@ -235,7 +228,7 @@ pub struct CommandPanel {
     pub input: Entity<TextInput>,
     pub result: SuggestionResult,
     pub selected: Option<usize>,
-    scroll: gpui::ScrollHandle,
+    pub(crate) scroll: gpui::ScrollHandle,
     pub new_tab: Option<NewTabTarget>,
     pub placement: CommandBarPlacementState,
     pub variant: Variant,
@@ -370,7 +363,13 @@ fn base_actions(platform: crate::platform::Platform, incognito: bool) -> Vec<Com
         .iter()
         .filter(|spec| !spec.command.id().starts_with("std:"))
         .filter(|spec| spec.offered_on(platform) && !needs_a_window(spec.command))
-        .filter(|spec| !incognito || spec.command != Command::ToggleAdaptiveDarkModeForSite)
+        .filter(|spec| {
+            !incognito
+                || !matches!(
+                    spec.command,
+                    Command::ToggleAdaptiveDarkModeForSite | Command::TogglePinnedRow
+                )
+        })
         .filter(|spec| spec.variants.is_empty() || spec.chooses.is_some())
         .flat_map(|spec| {
             let base = spec.command.id();
@@ -620,7 +619,13 @@ impl CommandPanel {
         window: &WindowId,
         cx: &mut gpui::App,
     ) {
-        self.refresh(state, window, false, ardia_state::store::now_ms(), cx);
+        self.refresh(
+            state,
+            window,
+            Edit::default(),
+            ardia_state::store::now_ms(),
+            cx,
+        );
     }
 
     pub fn go_enabled(&self) -> bool {
@@ -822,7 +827,7 @@ impl CommandPanel {
         &mut self,
         state: &BrowserState,
         window: &WindowId,
-        deleting: bool,
+        edit: Edit,
         now: i64,
         cx: &mut gpui::App,
     ) {
@@ -841,7 +846,8 @@ impl CommandPanel {
             && let Some(by_space) = keyword
         {
             let Some(indexed) = self.prepare_suggestions(state, window, cx) else {
-                self.prevent_inline = deleting || selection::inserted_many(&before, &next);
+                self.prevent_inline =
+                    edit.deleting || selection::inserted_many(&before, &next, edit.inserted);
                 self.typed = next;
                 self.edited = true;
                 self.defer_rows();
@@ -869,7 +875,8 @@ impl CommandPanel {
         if !self.remote_fits_typed() || self.remote_request(state, window).is_none() {
             self.forget_remote();
         }
-        let prevent = deleting || selection::inserted_many(&before, &self.typed);
+        let prevent =
+            edit.deleting || selection::inserted_many(&before, &self.typed, edit.inserted);
         self.rebuild(state, window, prevent, now, cx);
     }
 
@@ -941,7 +948,9 @@ impl CommandPanel {
         if self.freed_rows_key.as_deref() != Some(waiting.key.as_str()) {
             self.freed_rows_key = None;
         }
-        let holding = self.pointer_over_rows && self.freed_rows_key.is_none();
+        let dropping_completion = prevent_inline && !self.completion.is_empty();
+        let holding =
+            self.pointer_over_rows && self.freed_rows_key.is_none() && !dropping_completion;
         if rows_wait(
             holding,
             self.shown_rows_key.as_deref(),
@@ -1089,7 +1098,7 @@ impl CommandPanel {
             &self.typed,
             index,
             &state.tabs,
-            index::tab_rows(state, &profile),
+            index::tab_rows(state, &profile, window),
             &options,
         )
     }
@@ -2069,12 +2078,22 @@ mod tests {
         let all = start_urls(&s, &b);
         assert_eq!(
             all.len(),
-            5,
-            "pin copies in each window keep their own rows: {all:?}"
+            3,
+            "a pinned tab every window has is one row: {all:?}"
         );
         assert!(all.contains(&"https://one.com".to_owned()));
         assert!(all.contains(&"https://row.com".to_owned()));
         assert!(all.contains(&"https://tile.com".to_owned()));
+        let mut moved = s.clone();
+        for tab in Arc::make_mut(&mut moved.tabs).values_mut() {
+            if tab.window_id == a && tab.url == "https://row.com" {
+                Arc::make_mut(tab).url = "https://row.com/next".into();
+            }
+        }
+        let urls = start_urls(&moved, &b);
+        assert_eq!(urls.len(), 4, "a copy on another page keeps its row");
+        assert!(urls.contains(&"https://row.com".to_owned()));
+        assert!(urls.contains(&"https://row.com/next".to_owned()));
         let set = |s: &mut BrowserState, value: serde_json::Value| {
             s.apply(
                 ardia_state::actions::Action::UpdateSettings {
@@ -2179,13 +2198,14 @@ mod tests {
         assert!(actions.iter().any(|a| a.id == "setAppearance:dark"));
         assert!(actions.iter().all(|a| !a.id.starts_with("std:")));
         assert!(!actions.iter().any(|a| a.id == "selectTab"));
-        let site_command = Command::ToggleAdaptiveDarkModeForSite.id();
-        assert!(actions.iter().any(|a| a.id == site_command));
-        assert!(
-            !base_actions(Platform::current(), true)
-                .iter()
-                .any(|a| a.id == site_command)
-        );
+        let private = base_actions(Platform::current(), true);
+        for command in [
+            Command::ToggleAdaptiveDarkModeForSite,
+            Command::TogglePinnedRow,
+        ] {
+            assert!(actions.iter().any(|a| a.id == command.id()));
+            assert!(!private.iter().any(|a| a.id == command.id()));
+        }
     }
 
     #[test]
@@ -2377,9 +2397,28 @@ mod tests {
 
     #[test]
     fn pasting_several_characters_suppresses_inline_completion() {
-        assert!(selection::inserted_many("", "git"));
-        assert!(!selection::inserted_many("gi", "git"));
-        assert!(!selection::inserted_many("git", "gi"));
+        assert!(selection::inserted_many("", "git", 0));
+        assert!(selection::inserted_many("", "git", 3));
+        assert!(!selection::inserted_many("gi", "git", 1));
+        assert!(!selection::inserted_many("git", "gi", 0));
+    }
+
+    #[test]
+    fn pasting_over_a_longer_selection_suppresses_inline_completion() {
+        let address = "https://example.com/a/current/page/that/is/long/enough";
+        let link = "https://github.com/ardia-browser/ardia/issues/23";
+        assert!(link.len() < address.len());
+        assert!(selection::inserted_many(
+            address,
+            link,
+            link.chars().count()
+        ));
+        assert!(selection::inserted_many(
+            address,
+            address,
+            address.chars().count()
+        ));
+        assert!(!selection::inserted_many(address, "g", 1));
     }
 
     #[gpui::test]
@@ -2412,7 +2451,7 @@ mod tests {
                 panel.input.update(cx, |input, cx| {
                     input.set_text(text[..end].to_owned(), false, cx)
                 });
-                panel.refresh(&state, &win, false, 20_000, cx);
+                panel.refresh(&state, &win, Edit::default(), 20_000, cx);
             }
         };
         cx.update(|cx| type_text(&mut panel, "maps", cx));
@@ -2515,6 +2554,48 @@ mod tests {
     }
 
     #[gpui::test]
+    fn typing_starts_its_own_build_beside_one_that_only_warms(cx: &mut gpui::TestAppContext) {
+        use ardia_state::actions::Action;
+        use ardia_state::history::HistoryEntry;
+        let (mut state, ids, window, _) = start_world();
+        let profile = CommandPanel::profile_of(&state, &window);
+        state
+            .apply(
+                Action::ReplaceHistory {
+                    profile,
+                    entries: (0..1800)
+                        .map(|i| HistoryEntry {
+                            url: format!("https://site.test/{i}"),
+                            title: String::new(),
+                            favicon: None,
+                            visits: 1,
+                            last_visit: 1,
+                            visit_times: vec![],
+                        })
+                        .collect(),
+                },
+                10,
+                &ids,
+            )
+            .unwrap();
+        let mut panel = cx.update(CommandPanel::new);
+        let builds = |panel: &CommandPanel| {
+            let cache = panel.index.as_ref().unwrap();
+            Arc::strong_count(&cache.data) - 1
+        };
+        cx.update(|cx| panel.warm_index(&state, &window, cx));
+        assert_eq!(builds(&panel), 1);
+        for _ in 0..2 {
+            assert!(cx.update(|cx| panel.prepare_suggestions(&state, &window, cx).is_none()));
+            assert_eq!(builds(&panel), 2);
+        }
+        cx.run_until_parked();
+        assert_eq!(builds(&panel), 0);
+        let ready = cx.update(|cx| panel.prepare_suggestions(&state, &window, cx));
+        assert_eq!(ready.unwrap().index.len(), 1800);
+    }
+
+    #[gpui::test]
     fn known_hosts_cache_invalidates_while_panel_stays_open(cx: &mut gpui::TestAppContext) {
         use ardia_state::actions::Action;
         use ardia_state::omnibox::site_search::ScopeKind;
@@ -2560,7 +2641,7 @@ mod tests {
                 panel
                     .input
                     .update(cx, |input, cx| input.set_text(text.to_owned(), false, cx));
-                panel.refresh(state, &win, false, 20_000, cx);
+                panel.refresh(state, &win, Edit::default(), 20_000, cx);
             });
         };
 
@@ -2693,7 +2774,7 @@ mod tests {
                 panel
                     .input
                     .update(cx, |input, cx| input.set_text(host.to_owned(), false, cx));
-                panel.refresh(state, &win, false, 20_000, cx);
+                panel.refresh(state, &win, Edit::default(), 20_000, cx);
                 panel.offered.as_ref().map(|scope| scope.host.clone())
             })
         };
@@ -2853,7 +2934,7 @@ mod tests {
                 panel
                     .input
                     .update(cx, |input, cx| input.set_text(host.to_owned(), false, cx));
-                panel.refresh(state, &win, false, 20_000, cx);
+                panel.refresh(state, &win, Edit::default(), 20_000, cx);
                 panel.offered.as_ref().map(|scope| scope.host.clone())
             })
         };
@@ -2991,7 +3072,7 @@ mod tests {
                 panel
                     .input
                     .update(cx, |input, cx| input.set_text(typed.to_owned(), false, cx));
-                panel.refresh(&s, &win, false, 20_000, cx);
+                panel.refresh(&s, &win, Edit::default(), 20_000, cx);
             });
         }
         assert_eq!(panel.shown_completion(), "hub.com");
@@ -3049,7 +3130,7 @@ mod tests {
                 panel
                     .input
                     .update(cx, |input, cx| input.set_text(typed.to_owned(), false, cx));
-                panel.refresh(&s, &win, false, 20_000, cx);
+                panel.refresh(&s, &win, Edit::default(), 20_000, cx);
             });
         }
         assert_eq!(panel.shown_completion(), "hub.com");

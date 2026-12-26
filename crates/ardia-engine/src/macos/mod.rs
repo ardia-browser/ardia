@@ -459,15 +459,6 @@ pub fn missing_classes() -> Vec<String> {
 }
 
 #[allow(clippy::missing_safety_doc)]
-pub unsafe fn retain_view(view: *mut c_void) -> Option<NativeView> {
-    if view.is_null() {
-        return None;
-    }
-    unsafe { ffi::ardia_bridge_retain(view) };
-    Some(unsafe { NativeView::adopt_retained(NativeViewHandle(view), ownership()) })
-}
-
-#[allow(clippy::missing_safety_doc)]
 pub unsafe fn retain_window(window: *mut c_void) -> Option<NativeWindow> {
     if window.is_null() {
         return None;
@@ -1334,6 +1325,11 @@ impl BrowserEngine for MacEngine {
         }
     }
 
+    fn close_agreed(&self, tab: EngineTabId, document: i32) -> EngineResult<()> {
+        let request = json!({ "op": "closeAgreed", "document": document });
+        self.tab_call(tab, &request, false).map(|_| ())
+    }
+
     fn tab_action(&self, tab: EngineTabId, action: TabAction) -> EngineResult<bool> {
         typed(self.tab_call(tab, &action, false)?)
     }
@@ -1394,6 +1390,10 @@ impl BrowserEngine for MacEngine {
         )?)
     }
 
+    fn run_extension_shortcut(&self, _: EngineTabId, _: PressedKey) -> EngineResult<bool> {
+        Ok(false)
+    }
+
     fn side_panel_url(&self, tab: EngineTabId, extension_id: &str) -> EngineResult<Option<String>> {
         typed(self.tab_call(
             tab,
@@ -1403,14 +1403,9 @@ impl BrowserEngine for MacEngine {
     }
 
     fn page_window_drag_document_current(&self, tab: EngineTabId, press: f64) -> bool {
-        self.tab_call(
-            tab,
-            &json!({ "op": "pageWindowDragDocumentCurrent", "press": press }),
-            false,
-        )
-        .ok()
-        .and_then(|value| value.as_bool())
-        .unwrap_or(false)
+        let ask = json!({ "op": "pageWindowDragDocumentCurrent", "press": press });
+        self.tab_call(tab, &ask, false)
+            .is_ok_and(|current| current.as_bool() == Some(true))
     }
 
     fn page_window_drag_hit(&self, tab: EngineTabId, press: f64, code: &str) -> Reply<bool> {
@@ -2684,16 +2679,10 @@ mod tests {
         assert!(!unsafe { wake_tab_object_if_sleeping(std::ptr::null_mut()) });
     }
 
-    #[test]
-    fn document_commit_dismisses_popup_sheets_and_clears_early_asks() {
-        unsafe extern "C" {
-            fn ardia_bridge_test_popup_external_ask_commit_cleanup(
-                out_error: *mut *mut c_char,
-            ) -> bool;
-        }
+    fn assert_bridge_test(run: unsafe extern "C" fn(*mut *mut c_char) -> bool) {
         let _slot = HOST_SLOT.lock();
         let mut error = std::ptr::null_mut();
-        let ok = unsafe { ardia_bridge_test_popup_external_ask_commit_cleanup(&mut error) };
+        let ok = unsafe { run(&mut error) };
         let detail = if error.is_null() {
             String::new()
         } else {
@@ -2706,5 +2695,21 @@ mod tests {
             text
         };
         assert!(ok, "{detail}");
+    }
+
+    unsafe extern "C" {
+        fn ardia_bridge_test_popup_external_ask_commit_cleanup(out_error: *mut *mut c_char)
+        -> bool;
+        fn ardia_bridge_test_lost_panel_sessions(out_error: *mut *mut c_char) -> bool;
+    }
+
+    #[test]
+    fn document_commit_dismisses_popup_sheets_and_clears_early_asks() {
+        assert_bridge_test(ardia_bridge_test_popup_external_ask_commit_cleanup);
+    }
+
+    #[test]
+    fn a_lost_save_panel_knows_the_session_of_page_popups() {
+        assert_bridge_test(ardia_bridge_test_lost_panel_sessions);
     }
 }

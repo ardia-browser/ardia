@@ -2,10 +2,10 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use ardia_state::TabId;
-use gpui::{Context, Subscription, Window};
+use gpui::{App, Context, Subscription, Window};
 
 use crate::content::toolbar::shows_extension_new_tab_page;
-use crate::primitives::text_input::{InputEvent, SubmitKind, TextInput};
+use crate::primitives::text_input::{Edit, InputEvent, SubmitKind, TextInput};
 use crate::window::browser_window::BrowserWindowView;
 
 fn function_key_name(key: &str) -> bool {
@@ -136,9 +136,20 @@ impl BrowserWindowView {
     fn extension_new_tab_taking_keys(&self, window: &Window) -> Option<TabId> {
         if self.panel.is_open()
             || !self.focus.is_focused(window)
-            || self.state.shown_peek(self.window_id.as_str()).is_some()
             || crate::sidebar::tab_switcher::is_open(self.window_id.as_str())
         {
+            return None;
+        }
+        self.shown_extension_new_tab()
+    }
+
+    pub(super) fn keep_keys_off_an_extension_new_tab(&self, window: &mut Window, cx: &App) {
+        let leaves = self.shown_extension_new_tab().is_none();
+        window.set_leaves_keys_to_pointer(&self.focus, leaves, cx);
+    }
+
+    fn shown_extension_new_tab(&self) -> Option<TabId> {
+        if self.state.shown_peek(self.window_id.as_str()).is_some() {
             return None;
         }
         let tab = self.state.active_tab(self.window_id.as_str())?;
@@ -233,7 +244,7 @@ impl BrowserWindowView {
         self.panel.refresh(
             &self.state,
             &self.window_id,
-            false,
+            Edit::default(),
             ardia_state::store::now_ms(),
             cx,
         );

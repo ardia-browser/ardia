@@ -286,6 +286,9 @@ pub enum EngineEvent {
     Responsive {
         tab: EngineTabId,
     },
+    PageQuestionShown {
+        tab: EngineTabId,
+    },
     MediaAccessChanged {
         tab: EngineTabId,
         access: MediaAccess,
@@ -309,9 +312,11 @@ pub enum EngineEvent {
         activation: LinkActivation,
         urls: Vec<String>,
         sender: Option<UrlSender>,
+        pointer: Option<[f64; 2]>,
     },
     ContinuedActivity {
         url: String,
+        pointer: Option<[f64; 2]>,
     },
     DockReopen,
     WindowRequested {
@@ -325,10 +330,9 @@ pub enum EngineEvent {
     },
 }
 
+mod bus_loss;
 mod coalesce;
 mod loss;
-
-use coalesce::CoalesceKey;
 
 impl EngineEvent {
     pub fn tab(&self) -> Option<EngineTabId> {
@@ -387,6 +391,7 @@ impl EngineEvent {
             | DiscardedChanged { tab, .. }
             | Unresponsive { tab }
             | Responsive { tab }
+            | PageQuestionShown { tab }
             | MediaAccessChanged { tab, .. } => Some(*tab),
             _ => None,
         }
@@ -489,7 +494,7 @@ impl EngineEvent {
                 .iter()
                 .map(|path| std::mem::size_of::<String>() + path.len())
                 .sum(),
-            ContinuedActivity { url } => url.len(),
+            ContinuedActivity { url, .. } => url.len(),
             NotificationRefused { frame_id, id, .. } => frame_id.len() + id.len(),
             PermissionRequested { request, .. } => serialized_weight(request),
             ExtensionInstallPrompt { prompt, .. } => serialized_weight(prompt),
@@ -548,24 +553,6 @@ impl EngineEvent {
                 | QuitCancelled
                 | WillShutDown
         ) || matches!(self, MenuCommand { command, .. } if TERMINATE_COMMANDS.contains(&command.as_str()))
-    }
-
-    fn merge_into(self, older: EngineEvent) -> EngineEvent {
-        match (older, self) {
-            (
-                EngineEvent::RequestsBlocked { count: before, .. },
-                EngineEvent::RequestsBlocked {
-                    tab,
-                    count,
-                    last_url,
-                },
-            ) => EngineEvent::RequestsBlocked {
-                tab,
-                count: before.saturating_add(count),
-                last_url,
-            },
-            (_, newer) => newer,
-        }
     }
 }
 
@@ -740,11 +727,11 @@ struct Limits {
 const SCROLL_HISTORY: usize = 256;
 
 struct QueueState {
-    slots: VecDeque<Option<(EngineEvent, Option<CoalesceKey>, EventStamp)>>,
+    slots: VecDeque<Option<(EngineEvent, Option<coalesce::CoalesceKey>, EventStamp)>>,
     head_seq: u64,
     live: usize,
     bytes: usize,
-    latest: HashMap<CoalesceKey, u64>,
+    latest: HashMap<coalesce::CoalesceKey, u64>,
     lost_scrolls: Recent<ViewToken, bool, SCROLL_HISTORY>,
     require_scroll_begin: bool,
     refused: VecDeque<(EngineEvent, EventStamp)>,
@@ -1612,6 +1599,25 @@ mod tests {
             ev.drain().as_slice(),
             [E::EventsDropped { count: 1, .. }]
         ));
+    }
+
+    #[test]
+    fn transport_loss_wakes_and_stamps_each_subscriber() {
+        let (bus, first) = sub(EventBus::new());
+        let second = bus.subscribe();
+        let wakes = count_wakes(&first);
+        second.set_stamp(|| Some("second".into()));
+        bus.record_loss(0, true);
+        bus.record_loss(2, false);
+        assert_eq!(wakes.load(Ordering::SeqCst), 1);
+        assert_eq!(first.drain(), [drop_ev(2)]);
+        assert_eq!(
+            second.drain_stamped(),
+            [(drop_ev(2), Some("second".into()))]
+        );
+        bus.close();
+        bus.record_loss(1, false);
+        assert!(first.is_finished() && second.is_finished());
     }
 
     #[test]

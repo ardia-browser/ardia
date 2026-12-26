@@ -8,7 +8,8 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { CONTROL_PROTOCOL, RUN_MARKER, SOCKET_NAME, checkLayout, launchCommand, resolveAppLayout, seedSession, statusReady, tryConnectUnix, unpackPackage, watchProcessFamily } from "./smoke-gpui.mjs";
+import { CONTROL_PROTOCOL, RUN_MARKER, SOCKET_NAME, checkLayout, launchCommand, resolveAppLayout, seedSession, tryConnectUnix, unpackPackage, watchProcessFamily } from "./smoke-gpui.mjs";
+import { waitForStart } from "../lib/control-start.mjs";
 
 const USAGE = `usage: node scripts/linux/drm-check.mjs (--app DIR | --package FILE) --out DIR [options]
 
@@ -122,8 +123,8 @@ function startPageServer(page) {
   });
 }
 
-async function launchArdia({ layout, dataDir, args, xvfb, out, name }) {
-  const env = { ...process.env, ARDIA_BACKGROUND: "1", ARDIA_DATA_DIR: dataDir, RUST_LOG: "info", XDG_SESSION_TYPE: "x11", [RUN_MARKER]: randomUUID() };
+export async function launchArdia({ layout, dataDir, args, xvfb, out, name, env: extra = {} }) {
+  const env = { ...process.env, ...extra, ARDIA_BACKGROUND: "1", ARDIA_DATA_DIR: dataDir, RUST_LOG: "info", XDG_SESSION_TYPE: "x11", [RUN_MARKER]: randomUUID() };
   delete env.WAYLAND_DISPLAY;
   const [command, commandArgs] = launchCommand({ launcher: layout.launcher, args, xvfb, compositor: false });
   const proc = spawn(command, commandArgs, { cwd: layout.runtime, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
@@ -182,33 +183,20 @@ async function launchArdia({ layout, dataDir, args, xvfb, out, name }) {
 }
 
 async function connectReady(run, socketPath) {
-  const { name } = run;
-  const socketDeadline = Date.now() + 90_000;
-  while (!run.client) {
-    run.alive(SOCKET_NAME);
-    if (Date.now() > socketDeadline) throw new Error(`Ardia (${name}) did not open ${SOCKET_NAME} within 90 s`);
-    if (existsSync(socketPath)) {
-      try {
-        run.client = await tryConnectUnix(socketPath);
-        break;
-      } catch {}
-    }
-    await sleep(200);
-  }
-  const hello = await run.request("hello", { protocol: CONTROL_PROTOCOL });
-  if (hello?.app !== "Ardia") throw new Error(`hello returned ${JSON.stringify(hello)}`);
-  const statusDeadline = Date.now() + 30_000;
-  let status = null;
-  while (!statusReady(status)) {
-    run.alive("a started window");
-    if (Date.now() > statusDeadline) throw new Error(`Ardia (${name}) reported no started window: ${JSON.stringify(status)}`);
-    status = await run.request("status");
-    if (!statusReady(status)) await sleep(250);
-  }
+  const { hello } = await waitForStart({
+    protocol: CONTROL_PROTOCOL,
+    alive: () => run.alive("a started window"),
+    connect: async () => {
+      if (!existsSync(socketPath)) return null;
+      run.client = await tryConnectUnix(socketPath).catch(() => null);
+      return run.client;
+    },
+    request: run.request,
+  });
   run.version = hello.version;
 }
 
-async function quitArdia(run) {
+export async function quitArdia(run) {
   const quit = await run.request("quit");
   if (quit?.quitting !== true) throw new Error(`quit returned ${JSON.stringify(quit)}`);
   run.client.close();

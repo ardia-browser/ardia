@@ -350,7 +350,54 @@ pub fn take_for_start(
     )
 }
 
+pub struct Unanswered {
+    refusal: Refusal,
+    pending: Option<PendingCounts>,
+}
+
+impl Unanswered {
+    pub fn refusal(&self) -> &Refusal {
+        &self.refusal
+    }
+
+    pub fn ask(
+        self,
+        cx: &mut gpui::App,
+        answered: impl FnOnce(Answer, Refusal, &mut gpui::App) + 'static,
+    ) {
+        ask_in_window(cx, self.refusal, self.pending, answered);
+    }
+}
+
+pub fn answers_itself(config: &crate::cli::LaunchConfig) -> bool {
+    let test_hooks = crate::cli::test_hooks_allowed(config.scratch);
+    config.background || test_refusal_answer(test_hooks, &|name| std::env::var(name).ok()).is_some()
+}
+
+pub fn take_or_leave_open(
+    adoption: Adoption,
+    config: &crate::cli::LaunchConfig,
+) -> Result<Adopted, Box<Unanswered>> {
+    adoption
+        .take(
+            &crate::sync_engine::store::durable::RealFs,
+            &config.data_dir,
+        )
+        .map_err(|refusal| {
+            Box::new(Unanswered {
+                refusal,
+                pending: PendingCounts::for_start(&config.data_dir),
+            })
+        })
+}
+
 pub fn refuse_without_backup(refusal: &Refusal) -> i32 {
+    note_start_refused(refusal);
+    drop_queued_links(refusal);
+    4
+}
+
+pub(crate) fn note_start_refused(refusal: &Refusal) {
     log::error!(
         "not starting without a backup of {}: {refusal}",
         refusal.data_dir.display()
@@ -359,10 +406,12 @@ pub fn refuse_without_backup(refusal: &Refusal) -> i32 {
         SKIP_TITLE,
         &format!("{}\n\n{SKIP_DETAIL}", refusal.reason.plain()),
     );
+}
+
+pub(crate) fn drop_queued_links(refusal: &Refusal) {
     if let Some(queue) = crate::instance::launch_queue(&refusal.data_dir) {
         crate::instance::discard_queued(&queue);
     }
-    4
 }
 
 struct SystemHost;

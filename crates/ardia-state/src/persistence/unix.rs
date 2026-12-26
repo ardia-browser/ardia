@@ -1,5 +1,5 @@
-use super::PRIVATE_FILE_MODE;
 use std::fs::{DirBuilder, OpenOptions};
+use std::io;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 
 pub(super) fn read_options() -> OpenOptions {
@@ -9,15 +9,12 @@ pub(super) fn read_options() -> OpenOptions {
     options
 }
 
-pub(super) fn private_new_file() -> OpenOptions {
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    options.mode(PRIVATE_FILE_MODE);
-    options
-}
-
 pub(super) fn directory(mode: u32) -> DirBuilder {
     let mut builder = DirBuilder::new();
     builder.mode(mode);
     builder
+}
+
+pub(super) fn held_by_another_program(_error: &io::Error) -> bool {
+    false
 }

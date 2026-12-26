@@ -8,6 +8,7 @@ import socket
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -87,11 +88,21 @@ SCRIPTS = {
 }
 
 
+def add_timeout_tool(tools):
+    found = shutil.which('timeout')
+    if found:
+        (tools / 'timeout').symlink_to(found)
+        return
+    (tools / 'timeout').write_text(f'#!{shutil.which("bash")}\nshift 3\nexec "$@"\n')
+    (tools / 'timeout').chmod(0o755)
+
+
 def run_with_stub_engine(script, package, root, repo=False, images=(), **env):
     tools = root / 'bin'
     tools.mkdir()
     for name in HOST_TOOLS:
         (tools / name).symlink_to(shutil.which(name))
+    add_timeout_tool(tools)
     engine = tools / 'docker'
     engine.write_text(CONTAINER_ENGINE.format(bash=shutil.which('bash')))
     engine.chmod(0o755)
@@ -192,6 +203,214 @@ install which
                     self.assertIn('--setopt=timeout=10', line)
                     self.assertIn('--setopt=minrate=16384', line)
                     self.assertTrue(line.endswith((' install findutils', ' install which')))
+
+    def run_install(self, scratch, stubs, *packages, **env):
+        command = stubs + """
+source "$1" rpm
+eval "${after:-}"
+sleep() { echo "sleep $1" >> calls; SECONDS=$((SECONDS + $1 + ${slow:-0})); }
+status=0
+install "${@:2}" || status=$?
+echo "status=$status failure=$install_failure"
+"""
+        result = subprocess.run([shutil.which('bash'), '-c', command, 'test', HERE / 'install-test-deps.sh', *packages],
+                                cwd=scratch, env=dict(PATH=scratch, ARDIA_TOOLS_READY='1', **env), capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = pathlib.Path(scratch) / 'calls'
+        return result.stdout, calls.read_text().splitlines() if calls.exists() else []
+
+    def test_dnf_retries_only_failed_downloads(self):
+        dnf = """
+dnf() {
+  local count=0
+  [ ! -f count ] || count=$(<count)
+  echo $((count + 1)) > count
+  echo "$*" >> calls
+  (( count >= failures )) && return 0
+  echo "$message" >&2
+  return 1
+}
+"""
+        curl_23 = ('Failed to download metadata (metalink: "https://mirrors.fedoraproject.org/metalink?repo=fedora-43&arch=x86_64") for repository "fedora": '
+                   'Download failed: Curl error (23): Failed writing received data to disk/application')
+        for message, failures, modes, status, failure in (
+            (curl_23, 0, ['first'], 0, ''),
+            (curl_23, 1, ['first', 'sleep 5', 'retry'], 0, ''),
+            (curl_23, 9, ['first', 'sleep 5', 'retry', 'sleep 15', 'retry', 'sleep 30', 'retry'], 1, 'network'),
+            ("Error: Failed to download metadata for repo 'baseos': Cannot prepare internal mirrorlist: Curl error (6): Could not resolve hostname", 1,
+             ['first', 'sleep 5', 'retry'], 0, ''),
+            ('Failed to resolve the transaction:\nNo match for argument: libgone.so.1', 9, ['first'], 1, 'dependencies'),
+            (f'{curl_23}\nError: Unable to find a match: libgone.so.1', 9, ['first'], 1, 'dependencies'),
+            (f'{curl_23}\nProblem: nothing provides libgone.so.1 needed by ardia', 9, ['first'], 1, 'dependencies'),
+            (f'{curl_23}\nNo match for argument: libgone.so.1', 9, ['first'], 1, 'dependencies'),
+            ('Failed to download metadata: Zchunk error: Error writing data: No space left on device', 9, ['first'], 1, 'disk'),
+            (f'{curl_23}\ninstalling package ardia-1.x86_64 needs 41MB more space on the / filesystem', 9, ['first'], 1, 'disk'),
+            ('Transaction failed: Rpm transaction failed.', 9, ['first'], 1, 'dependencies'),
+        ):
+            with self.subTest(message=message, failures=failures), tempfile.TemporaryDirectory() as scratch:
+                output, calls = self.run_install(scratch, dnf, 'libgtk-3.so.0()(64bit)', '(curl or curl-minimal)', message=message, failures=str(failures))
+                self.assertEqual([line if line.startswith('sleep') else 'retry' if line.startswith('--refresh ') else 'first' for line in calls], modes)
+                self.assertIn(f'status={status} failure={failure}\n', output)
+                self.assertEqual(message in output, failures > 0)
+                for line in calls:
+                    if not line.startswith('sleep'):
+                        self.assertTrue(line.endswith(' install libgtk-3.so.0()(64bit) (curl or curl-minimal)'))
+
+    def test_every_dnf_container_downloads_metadata_without_zchunk(self):
+        for name in ('install-test-deps.sh', 'rpm-install-test.sh'):
+            settings = [line for line in (HERE / name).read_text().splitlines() if 'retries=' in line and '/etc/dnf/dnf.conf' in line]
+            self.assertEqual(len(settings), 1, name)
+            self.assertIn(' zchunk=False ', settings[0], name)
+
+    def test_the_rpm_check_says_why_dependencies_were_not_installed(self):
+        script = (HERE / 'rpm/install-check.sh').read_text()
+        block = script[script.index('unresolved() {\n'):script.index('echo "ok   dependencies resolve')]
+        for failing, kind, installs, message in (
+            ('libneeded', 'network', 1, "FAIL dnf could not download from the distribution's repositories, so the dependencies were not checked"),
+            ('libneeded', 'disk', 1, 'FAIL dnf ran out of disk space, so the dependencies were not checked'),
+            ('libneeded', 'dependencies', 1, 'FAIL the dependencies do not resolve on dnf'),
+            ('libwanted', 'network', 2, "FAIL dnf could not download from the distribution's repositories, so the dependencies were not checked"),
+            ('libwanted', 'dependencies', 4, 'FAIL the recommended dependency libwanted does not resolve on dnf'),
+        ):
+            with self.subTest(failing=failing, kind=kind), tempfile.TemporaryDirectory() as scratch:
+                command = """
+set -euo pipefail
+fail() { echo "FAIL $*"; exit 1; }
+install() {
+  echo "$*" >> calls
+  case " $* " in *" $failing "*) install_failure=$kind; echo 'dnf output'; return 1 ;; esac
+}
+family=dnf requires=(libneeded) recommends=(libother libwanted) install_failure=""
+""" + block.replace('/tmp/deps.log', 'deps.log')
+                result = subprocess.run([shutil.which('bash'), '-c', command], cwd=scratch, env=dict(PATH=os.environ['PATH'], failing=failing, kind=kind),
+                                        capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(result.stdout.splitlines(), ['dnf output', message])
+                self.assertEqual(len((pathlib.Path(scratch) / 'calls').read_text().splitlines()), installs)
+
+    def test_the_rpm_check_tries_each_recommended_package_when_zypper_cannot_download_them_together(self):
+        script = (HERE / 'rpm/install-check.sh').read_text()
+        block = script[script.index('unresolved() {\n'):script.index('echo "ok   dependencies resolve')]
+        for family, kind, status, installs in (('zypper', 'network', 0, 4), ('zypper', 'disk', 1, 2), ('dnf', 'network', 1, 2)):
+            with self.subTest(family=family, kind=kind), tempfile.TemporaryDirectory() as scratch:
+                command = """
+set -euo pipefail
+fail() { echo "FAIL $*"; exit 1; }
+install() {
+  echo "$*" >> calls
+  if [ $# = 2 ]; then install_failure=$kind; return 1; fi
+}
+requires=(libneeded) recommends=(libother libwanted) install_failure=""
+""" + block.replace('/tmp/deps.log', 'deps.log')
+                result = subprocess.run([shutil.which('bash'), '-c', command], cwd=scratch, env=dict(PATH=os.environ['PATH'], family=family, kind=kind),
+                                        capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+                self.assertEqual(len((pathlib.Path(scratch) / 'calls').read_text().splitlines()), installs)
+
+    def test_the_rpm_check_skips_the_optional_vulkan_driver_on_arm_only_when_it_is_missing(self):
+        script = (HERE / 'rpm/install-check.sh').read_text()
+        block = script[script.index('unresolved() {\n'):script.index('echo "ok   dependencies resolve')]
+        for kind, status, last_line in (
+            ('dependencies', 0, 'note (libvulkan_lvp or mesa-vulkan-drivers) is unavailable on this aarch64 distro; continuing without optional Vulkan ICD'),
+            ('network', 1, "FAIL dnf could not download from the distribution's repositories, so the dependencies were not checked"),
+            ('disk', 1, 'FAIL dnf ran out of disk space, so the dependencies were not checked'),
+        ):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as scratch:
+                command = """
+set -euo pipefail
+fail() { echo "FAIL $*"; exit 1; }
+uname() { echo aarch64; }
+install() {
+  case "$*" in
+    libneeded) return 0 ;;
+    *vulkan*libother*) install_failure=dependencies; return 1 ;;
+    libother) return 0 ;;
+    *) install_failure=$kind; return 1 ;;
+  esac
+}
+family=dnf requires=(libneeded) recommends=("(libvulkan_lvp or mesa-vulkan-drivers)" libother) install_failure=""
+""" + block.replace('/tmp/deps.log', 'deps.log')
+                result = subprocess.run([shutil.which('bash'), '-c', command], cwd=scratch, env=dict(PATH=os.environ['PATH'], kind=kind),
+                                        capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+                self.assertEqual(result.stdout.splitlines()[-1], last_line)
+
+    def test_dnf_starts_no_retry_after_two_minutes(self):
+        dnf = "dnf() { echo dnf >> calls; echo 'Curl error (28): Timeout was reached'; return 1; }"
+        for slow, calls in (('45', ['dnf', 'sleep 5', 'dnf', 'sleep 15', 'dnf', 'sleep 30']), ('130', ['dnf', 'sleep 5'])):
+            with self.subTest(slow=slow), tempfile.TemporaryDirectory() as scratch:
+                output, seen = self.run_install(scratch, dnf, 'which', slow=slow)
+                self.assertIn('status=1 failure=network', output)
+                self.assertEqual(seen, calls)
+
+    def test_a_failed_download_on_a_full_disk_is_not_retried(self):
+        dnf = """
+dnf() { echo dnf >> calls; echo 'Curl error (23): Failed writing received data to disk/application'; return 1; }
+df() {
+  echo 'Filesystem 1024-blocks Used Available Capacity Mounted on'
+  echo '/dev/root 90000000 1 80000000 1% /'
+  echo "tmpfs 300000 1 $space_left 1% /var/cache/libdnf5"
+}
+"""
+        for free, attempts, failure in (('204799', 1, 'disk'), ('204800', 4, 'network')):
+            with self.subTest(free=free), tempfile.TemporaryDirectory() as scratch:
+                output, calls = self.run_install(scratch, dnf, 'which', space_left=free)
+                self.assertIn(f'status=1 failure={failure}', output)
+                self.assertEqual(calls.count('dnf'), attempts)
+
+    def test_a_running_package_manager_is_visible_in_the_tool_log(self):
+        stub = """
+{tool}() {{
+  echo 'fetching metadata'
+  local deadline=$((SECONDS + 5))
+  until [[ $(<tools.log) == *'fetching metadata'* ]]; do
+    (( SECONDS < deadline )) || return 1
+    read -rt 0.02 <> <(:) || true
+  done
+  echo visible >> calls
+}}
+"""
+        for tool in ('dnf', 'zypper'):
+            with self.subTest(tool=tool), tempfile.TemporaryDirectory() as scratch:
+                after = 'exec > tools.log; grep() { return 1; }; opensuse_source() { :; }; refresh_opensuse() { return 1; }'
+                _, calls = self.run_install(scratch, stub.format(tool=tool), 'which', after=after)
+                self.assertEqual(calls, ['visible'])
+
+    def test_zypper_keeps_the_install_failure_when_the_refresh_fails_too(self):
+        zypper = """
+zypper() { echo "No provider of 'libgone.so.1' found."; return 1; }
+grep() { return 1; }
+"""
+        with tempfile.TemporaryDirectory() as scratch:
+            output, _ = self.run_install(scratch, zypper, 'libgone.so.1', after='refresh_opensuse() { return 1; }; opensuse_source() { :; }')
+        self.assertIn('status=1 failure=dependencies', output)
+
+    def test_dnf_retries_a_failed_metadata_download_while_installing_the_rpm_file(self):
+        script = (HERE / 'rpm/install-check.sh').read_text()
+        line = next(line.strip() for line in script.splitlines() if line.strip().startswith('install_file() {') and 'dnf' in line)
+        dnf = """
+dnf() { echo dnf >> calls; [ -f failed ] && return 0; : > failed; echo 'Curl error (6): Could not resolve hostname'; return 1; }
+"""
+        with tempfile.TemporaryDirectory() as scratch:
+            output, calls = self.run_install(scratch, dnf, '/pkg/older.rpm', after=line + '; install() { install_file "$@"; }')
+        self.assertIn('status=0 failure=\n', output)
+        self.assertEqual(calls, ['dnf', 'sleep 5', 'dnf'])
+
+    def test_zypper_reports_why_an_install_failed(self):
+        zypper = """
+zypper() { echo zypper >> calls; echo "$message"; return 1; }
+grep() { return 1; }
+"""
+        for message, failure in (
+            ("No provider of 'libgone.so.1' found.", 'dependencies'),
+            ("Curl error (22)\nWarning: Skipping repository 'repo-oss' because of the above error.\nNo provider of 'libgone.so.1' found.", 'network'),
+            ("Problem: 1: nothing provides 'libgone.so.1' needed by the to be installed ardia", 'dependencies'),
+            ("Download (curl) error for 'https://download.opensuse.org/tumbleweed/x.rpm':\nError code: Connection failed", 'network'),
+        ):
+            with self.subTest(message=message), tempfile.TemporaryDirectory() as scratch:
+                output, calls = self.run_install(scratch, zypper, 'libgone.so.1', message=message, after='refresh_opensuse() { :; }; opensuse_source() { :; }')
+                self.assertEqual(calls.count('zypper'), 3)
+                self.assertIn(f'status=1 failure={failure}', output)
 
     def test_dnf5_keeps_fedora_download_settings(self):
         with tempfile.TemporaryDirectory() as scratch:
@@ -295,7 +514,7 @@ install 'libgtk-3.so.0()(64bit)' '(curl or curl-minimal)'
             self.assertIn('/out/foreign/v0.2.53-nightly.2', recorded)
             self.assertNotIn('/out/older', recorded)
 
-    def test_linux_workflow_distro_prep_aborts_before_commit_on_run_failure(self):
+    def run_workflow_distro_prep(self, root, docker_cases, limit=None):
         workflow = (HERE.parent.parent / '.github/workflows/linux.yml').read_text(encoding='utf-8')
         match = re.search(
             r'            prepared="ardia-install-\$SUITE"\n'
@@ -305,33 +524,58 @@ install 'libgtk-3.so.0()(64bit)' '(curl or curl-minimal)'
         )
         self.assertIsNotNone(match, 'missing distro_pid block in linux.yml')
         block = '\n'.join(line[10:] if line.startswith('          ') else line for line in match.group(0).splitlines())
+        if limit:
+            block = block.replace('$((540 - SECONDS))', limit)
+        stub_bin = root / 'bin'
+        stub_bin.mkdir()
+        add_timeout_tool(stub_bin)
+        calls = root / 'docker.log'
+        docker = stub_bin / 'docker'
+        docker.write_text(f'#!/usr/bin/env bash\necho "$*" >> "{calls}"\ncase "$1" in\n{docker_cases}\nesac\n', encoding='utf-8')
+        docker.chmod(0o755)
+        logs = root / 'logs'
+        logs.mkdir()
+        script = (
+            'set -euo pipefail\n'
+            f'logs="{logs}"\nSUITE=rpm-alma\nFAMILY=rpm\nimage=almalinux:9\nmount=/tmp:/tmp\nARDIA_DNF_CACHE_HIT=false\n'
+            f'{block}\n'
+            'wait "$distro_pid" || true\n'
+        )
+        env = {**os.environ, 'PATH': f'{stub_bin}:{os.environ["PATH"]}'}
+        result = subprocess.run([shutil.which('bash'), '-c', script], cwd=HERE.parent.parent, capture_output=True, text=True, env=env, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        status = (logs / 'distro.status').read_text(encoding='utf-8').strip()
+        return status, (logs / 'distro.log').read_text(encoding='utf-8'), calls.read_text(encoding='utf-8').splitlines()
+
+    def test_linux_workflow_distro_prep_aborts_before_commit_on_run_failure(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            status, log, calls = self.run_workflow_distro_prep(pathlib.Path(scratch), 'run) exit 42 ;;')
+        self.assertEqual(status, '42', log)
+        self.assertIn('run', [call.split()[0] for call in calls])
+        self.assertNotIn('commit', [call.split()[0] for call in calls])
+
+    @unittest.skipIf(shutil.which('timeout') is None and not TOOLS_REQUIRED, 'needs timeout')
+    def test_linux_workflow_distro_prep_reports_what_a_stuck_container_was_doing(self):
         with tempfile.TemporaryDirectory() as scratch:
             root = pathlib.Path(scratch)
-            stub_bin = root / 'bin'
-            stub_bin.mkdir()
-            calls = root / 'docker.log'
-            docker = stub_bin / 'docker'
-            docker.write_text(
-                f'#!/usr/bin/env bash\necho "$1" >> "{calls}"\n'
-                'if [ "$1" = "run" ]; then exit 42; fi\nexit 0\n',
-                encoding='utf-8',
-            )
-            docker.chmod(0o755)
-            logs = root / 'logs'
-            logs.mkdir()
-            script = (
-                'set -euo pipefail\n'
-                f'logs="{logs}"\nSUITE=rpm-alma\nFAMILY=rpm\nimage=almalinux:9\nmount=/tmp:/tmp\nARDIA_DNF_CACHE_HIT=false\n'
-                f'{block}\n'
-                'wait "$distro_pid" || true\n'
-            )
-            env = {**os.environ, 'PATH': f'{stub_bin}:{os.environ["PATH"]}'}
-            result = subprocess.run([shutil.which('bash'), '-c', script], capture_output=True, text=True, env=env, timeout=30)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertEqual((logs / 'distro.status').read_text(encoding='utf-8').strip(), '42')
-            docker_calls = calls.read_text(encoding='utf-8').splitlines()
-            self.assertIn('run', docker_calls)
-            self.assertNotIn('commit', docker_calls)
+            (root / 'tools.log').write_text(''.join(f'tool log line {number}\n' for number in range(1, 61)))
+            started = time.monotonic()
+            status, log, calls = self.run_workflow_distro_prep(root, (
+                'run) exec sleep 20 ;;\n'
+                'top) echo "7 09:41 dnf -y -q install findutils" ;;\n'
+                f'cp) tar -cf - -C "{root}" tools.log ;;'
+            ), limit='2')
+            elapsed = time.monotonic() - started
+        self.assertNotEqual(status, '0', log)
+        self.assertIn('Installing the test tools in almalinux:9 at ', log)
+        self.assertRegex(log, r'FAIL installing the rpm test tools in almalinux:9 timed out after \d+s')
+        self.assertIn('7 09:41 dnf -y -q install findutils', log)
+        self.assertIn('tool log line 21\n', log)
+        self.assertIn('tool log line 60\n', log)
+        self.assertNotIn('tool log line 20\n', log)
+        self.assertEqual(calls[-1], 'rm -f ardia-install-rpm-alma')
+        self.assertNotIn('commit', [call.split()[0] for call in calls])
+        self.assertLess(elapsed, 15)
 
     def test_host_older_rpm_helper_aborts_under_or_list_when_rpm2cpio_fails(self):
         source = (HERE / 'rpm-install-test.sh').read_text(encoding='utf-8')

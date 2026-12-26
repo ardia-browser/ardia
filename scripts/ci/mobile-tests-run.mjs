@@ -23,7 +23,6 @@ export function repository(root = REPO) {
 }
 
 export const isKotlinTest = (path) => /\/src\/(?:test|androidTest)\w*\/.*\.kt$/.test(path);
-export const isDeviceTest = (path) => /\/src\/androidTest\w*\//.test(path);
 export const isSwiftTest = (path) => /\/Tests\/[^/]+\/.*\.swift$|^packages\/sync\/tests\/[^/]+\.swift$/.test(path);
 
 const matcher = (glob) => new RegExp(`^${glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*\*/g, "\0").replace(/\*/g, "[^/]*").replace(/\0/g, ".*")}$`);
@@ -54,7 +53,7 @@ function kotlinTestsRun(repo) {
     const runs = (task) => gradle.some((line) => new RegExp(`\\s:${name}:${task}(?=\\s|$)`).test(line));
     const script = repo.read(`${dir}/build.gradle.kts`);
     if (runs("testDebugUnitTest")) {
-      compiled.push(matcher(`${dir}/src/test/**`), ...sharedInto(name, script, manifest));
+      compiled.push(matcher(`${dir}/src/test/**`), matcher(`${dir}/src/testDebug/**`), ...sharedInto(name, script, manifest));
       if (/hostTests\[HostTestBuilder\.UNIT_TEST_TYPE\]\?\.sources\?\.java\?\.addStaticSourceDirectory\(phoneDesignTests\.path\)/.test(script)) {
         const shared = script.match(/val phoneDesignTests = projectDir\.resolve\("([^"]+)"\)/)[1];
         compiled.push(matcher(`${posix.join(dir, shared)}/**`));

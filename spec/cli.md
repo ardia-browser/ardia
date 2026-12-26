@@ -32,10 +32,9 @@ is what Ardia does for it: how it ships, how it's installed, and the contract th
   and `ardia-cli-<version>-windows-{x64,arm64}.tar.gz` (tag `cli-v<version>`), then `official-plugins.py pin cli
   <version>` here pins all four alongside the macOS and Linux ones. After a release pins them, every later
   `pin cli` requires them.
-- **`apps/cli/install.sh`** is the one file of the command kept here: the engine's Linux packaging test
-  (`engine/patches/build/tests/test_linux_release.py`) reads it, and moving it would change the engine key. It is a copy
-  of the pinned release's `install.sh`; when the engine is next rebuilt, that test can read the fetched installer and
-  the copy can go.
+- **`apps/cli/install.sh`** is the one file of the command kept here: `scripts/linux/package.py` puts it in the Linux
+  packages. It is a copy of the pinned release's `install.sh`, and `scripts/release/official-plugins.py check` fails
+  when it isn't.
 
 ## Installing it
 
@@ -52,9 +51,18 @@ control Ardia, or Settings › Plugins › Command Line once installed. Turning 
 control pill keeps it off across launches, installs and updates. Closing the pill only hides it.
 Older versions saved Off as the default. When a verified, approved Command Line starts with that old default
 and no recorded choice, Ardia saves On. A legacy approval without control does not restore it.
-If the engine fails to start or stops listening, Ardia records its own Off separately. Installing Command Line,
-updating an approved copy (automatically or in Settings) or migrating a legacy approval that included control
-restores that automatic Off to On. Once per install, the first launch of a build that turns plugins on after a
+If the engine fails to start or stops listening, control goes off for the rest of that run and Ardia records its own Off
+separately; only a missed start deadline is tried again at once, three times. The next launch restores that automatic
+Off when the approved Command Line starts, and so do installing it, updating an approved copy (automatically or in
+Settings) and migrating a legacy approval that included control. At launch and after an update Ardia asks the engine
+first, with control still off. Where the administrator's policy refuses it, control stays closed. When the engine has
+answered, Ardia checks again that the installed plugin still matches the approval, and only then saves On. When such a
+restore ends without control, for example because the engine gave no answer, refused it or gave its server away, that is
+final for the run: a plugin restart, Safe Mode or an update doesn't ask again, only the next launch does. The person can
+still turn control on at any time. Ardia skips the restore when it can see that remote debugging is on in
+`chrome://inspect`, which shares the engine's one debugging server. It can't see that for some Linux profiles from the
+old web version, whose engine files are elsewhere.
+Once per install, the first launch of a build that turns plugins on after a
 browser update turns an installed Command Line and its control on even when either was off; a later Off is kept.
 Ardia counts the cause in `usage_counts.cli_control_self_stop_<cause>` (`policy`, `listen`, `deadline`, `stopped`, `other`).
 
@@ -142,7 +150,10 @@ While `cliControl` is on, `ardia` reaches Ardia two ways (`spec/automation.md`, 
     the page logged during it without having turned on `Runtime` or `Log` first. Pass the reply's `next` as `after`
     and its `generation` as `generation`: when the tab's contents were replaced (a new ring) or the watermark is past
     the ring's end, the read starts over with `reset: true` instead of skipping entries. `withheld` counts entries
-    from frames the policy says DevTools may not inspect, which are never returned.
+    from frames the policy says DevTools may not inspect, which are never returned. A page's process sends
+    at most 5,000 warnings and errors in one second, and the ring takes at most 10,000 from the whole tab, which only
+    a page with frames in several processes can reach. The rest of that second is left out, and one warning entry says
+    how many.
   - `Ardia.focusedFrameOrigin {expectedOrigin?}` → `{focused, origin, opaque, secure, frameId, documentId, mainFrame,
     precursorOrigin?, matches?}`: the focused frame's committed origin as the browser process knows it, never what the
     page says, with `matches` against `expectedOrigin`, which must be a bare http or https origin (an opaque origin never matches). It is a check at one moment,

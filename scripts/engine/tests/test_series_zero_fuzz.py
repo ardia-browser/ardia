@@ -18,6 +18,8 @@ from unittest import mock
 
 ENGINE = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ENGINE))
+sys.path.insert(0, str(ENGINE.parent / "lib"))
+from scratch_git import SCRATCH_GIT_CONFIG  # noqa: E402
 import series_base  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("series_zero_fuzz", ENGINE / "series-zero-fuzz.py")
@@ -141,6 +143,28 @@ class StrictApply(Fixture):
         failing, _, _ = checker.judge([("linux", [shifted]), ("mac", [shifted_more])], strict=set())
         self.assertEqual(checker.describe(failing["shared"]),
                          ["chrome/f.cc hunk #1 lands at an offset on linux (+1) and mac (+2)"])
+
+    def test_a_platform_that_could_not_be_checked_puts_no_blame_on_a_patch(self):
+        step = self.patch("shared")
+        self.write_tree("extra\n" + ORIGINAL)
+        [shifted] = self.run_tree([step])
+
+        def outcome(linux):
+            answers = {"linux": linux, "mac": (0, [shifted])}
+            out = io.StringIO()
+            with mock.patch.object(checker, "check_platform", side_effect=lambda args, platform: answers[platform]), \
+                    mock.patch.object(sys, "argv", ["series-zero-fuzz.py", "--platform", "all"]), \
+                    contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as ended:
+                checker.main()
+            return ended.exception.code, out.getvalue()
+
+        code, text = outcome((2, []))
+        self.assertEqual(code, 2)
+        self.assertIn("linux couldn't be checked", text)
+        self.assertNotIn("FAIL", text)
+        code, text = outcome((0, [shifted]))
+        self.assertEqual(code, 1)
+        self.assertIn("FAIL offset shared", text)
 
     def test_fuzz_fails_and_names_the_hunk(self):
         step = self.patch("fuzzy", after=edited(ORIGINAL, l5="line five\n", l30="line thirty\n"))
@@ -442,7 +466,7 @@ class Pins(unittest.TestCase):
 def git_patch(directory, *commands):
     repo = os.path.join(directory, "repo")
     os.makedirs(repo, exist_ok=True)
-    env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+    env = dict(os.environ, GIT_CONFIG_GLOBAL=SCRATCH_GIT_CONFIG, GIT_CONFIG_NOSYSTEM="1")
     git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main"]
     if not os.path.isdir(os.path.join(repo, ".git")):
         subprocess.run(git + ["init", "-q"], cwd=repo, env=env, check=True)
@@ -507,7 +531,7 @@ class GitForms(Fixture):
 class ChangedPatches(unittest.TestCase):
     def test_nested_patch_names_stay_relative_to_the_series(self):
         with tempfile.TemporaryDirectory() as repo:
-            env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+            env = dict(os.environ, GIT_CONFIG_GLOBAL=SCRATCH_GIT_CONFIG, GIT_CONFIG_NOSYSTEM="1")
             git = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
             subprocess.run(git + ["init", "-q"], cwd=repo, env=env, check=True)
             os.makedirs(os.path.join(repo, "engine/patches/nested"))
@@ -676,7 +700,7 @@ class Packer(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             with self.assertRaises(SystemExit):
                 packer.verify_helium(os.path.join(root, "helium"), "0" * 40, "helium_chromium")
-            env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+            env = dict(os.environ, GIT_CONFIG_GLOBAL=SCRATCH_GIT_CONFIG, GIT_CONFIG_NOSYSTEM="1")
             git = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
             subprocess.run(git + ["init", "-q"], cwd=root, env=env, check=True)
             pathlib.Path(root, "a").write_text("a")

@@ -5,8 +5,8 @@ import { appendFileSync, chmodSync, closeSync, constants, copyFileSync, existsSy
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import "./lib/scratch-git.mjs";
 
-process.env.GIT_CONFIG_GLOBAL = "/dev/null";
 process.env.GIT_CONFIG_NOSYSTEM = "1";
 
 const scripts = dirname(fileURLToPath(import.meta.url));
@@ -22,7 +22,7 @@ let fixtures = 0;
 
 function quietEnv(extra = {}) {
   const env = { ...process.env, GPUI_CHECKS_RUNTIME_SHADERS: "0", ...extra };
-  for (const name of ["GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "CI"]) if (!(name in extra)) delete env[name];
+  if (!("CI" in extra)) delete env.CI;
   return env;
 }
 
@@ -136,7 +136,7 @@ test("touched Clippy scopes the pre-push check while workspace Clippy covers all
   commitFile(tree, "crates/ardia-ui/src/lib.rs", "pub fn more() {}\n");
   const log = join(tree, "cargo.log");
   assert.equal(checks(tree, ["--touched", "clippy"], { log }).status, 0);
-  assert.match(readFileSync(log, "utf8"), /^cargo clippy --locked --no-deps -p ardia-ui --all-targets --/m);
+  assert.match(readFileSync(log, "utf8"), /^cargo clippy --locked --no-deps -p ardia-ui( -p ardia-test-features)? --all-targets --/m);
   assert.equal(checks(tree, ["clippy"], { log }).status, 0);
   assert.match(readFileSync(log, "utf8"), /cargo clippy .* -p ardia-state .* -p ardia-ui /);
 });

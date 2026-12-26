@@ -106,14 +106,20 @@ impl AppCoordinator {
             refuse("no window");
             return;
         };
+        self.note_offered_link_click(&offer);
         match engine.adopt_offer(engine_window, &offer.id) {
             Ok(tab) => {
+                self.note_offered_plain_click(tab, offer.click);
                 let mut bridge = self.bridge.lock();
                 bridge.adopting_offers.insert(tab);
                 if new_tab_page {
                     bridge.new_tab_offers.insert(tab);
                 }
                 drop(bridge);
+                let owner = (offer.profile_id).and_then(|profile| self.profile_owner(profile));
+                if let Some(known) = owner {
+                    self.bring_back_blocker(known.owner.original());
+                }
                 if offer.target_window == Some(engine_window) {
                     self.note_extension_tab_placement(tab, offer.before);
                 }

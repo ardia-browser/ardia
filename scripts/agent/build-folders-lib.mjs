@@ -6,7 +6,10 @@ import { fileURLToPath } from "node:url";
 import { LockUnavailableError, withKernelLock } from "../lib/worktree-deps.mjs";
 
 export const DEFAULT_IDLE_HOURS = 6;
+const KEPT_CACHES = 6;
 const HOUR_MS = 3_600_000;
+const MEASURE_TIMEOUT_MS = 120_000;
+export const TIDY_LSOF_TIMEOUT_MS = 20_000;
 const GIB = 1024 ** 3;
 const here = path.dirname(fileURLToPath(import.meta.url));
 const UNIQUE_BLOCKS = path.join(here, "..", "lib", "unique-blocks.py");
@@ -42,13 +45,32 @@ export function usablePython() {
   return python;
 }
 
-export function measureBlocks(paths, { filesFrom = null } = {}) {
+function openList(names) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "build-folders-list-"));
+  try {
+    const file = path.join(dir, "list");
+    fs.writeFileSync(file, names.join("\0"));
+    return fs.openSync(file, "r");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+export function measureBlocks(paths, { filesFrom = null, timeoutMs = MEASURE_TIMEOUT_MS } = {}) {
   const python = process.platform === "darwin" ? usablePython() : null;
   if (!python) return null;
-  const args = filesFrom ? ["--files-from-stdin"] : paths;
-  const result = spawnSync(python, ["-I", UNIQUE_BLOCKS, ...args], { encoding: "utf8", input: filesFrom ? filesFrom.join("\0") : undefined, maxBuffer: 64 * 1024 * 1024 });
-  if (result.error || result.status !== 0) return null;
-  return JSON.parse(result.stdout);
+  let list = null;
+  try {
+    if (filesFrom) list = openList(filesFrom);
+    const args = filesFrom ? ["--files-from-stdin"] : paths;
+    const result = spawnSync(python, ["-I", UNIQUE_BLOCKS, ...args], { encoding: "utf8", stdio: [list ?? "ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024, timeout: timeoutMs, killSignal: "SIGKILL" });
+    if (result.error || result.status !== 0) return null;
+    return JSON.parse(result.stdout);
+  } catch {
+    return null;
+  } finally {
+    if (list !== null) fs.closeSync(list);
+  }
 }
 
 function generationsNamedIn(file, unit) {
@@ -98,13 +120,14 @@ function staleObjectsIn(dir, names) {
   return stale;
 }
 
-export function staleObjects(target) {
+export function staleObjects(target, { skip = () => false } = {}) {
   const stale = [];
   const visit = (dir) => {
     const names = [];
     for (const entry of entriesOf(dir)) {
       if (entry.isDirectory()) {
-        if (!SKIPPED.has(entry.name)) visit(path.join(dir, entry.name));
+        const child = path.join(dir, entry.name);
+        if (!SKIPPED.has(entry.name) && !skip(child)) visit(child);
       } else if (entry.isFile()) names.push(entry.name);
     }
     stale.push(...staleObjectsIn(dir, names));
@@ -137,20 +160,20 @@ export function isCargoTarget(dir) {
   return ["CACHEDIR.TAG", ".rustc_info.json", ".warm-main.json"].some((name) => lstatOrNull(path.join(dir, name)));
 }
 
-export function lastUsedMs(dir, { statOf = lstatOrNull } = {}) {
+export function lastUsedMs(dir, { statOf = lstatOrNull, levels = 3 } = {}) {
   let newest = 0;
   const visit = (file, depth) => {
     const stat = statOf(file);
     if (!stat) return;
     newest = Math.max(newest, stat.mtimeMs, stat.ctimeMs, stat.birthtimeMs);
-    if (stat.isDirectory() && depth < 3) for (const entry of entriesOf(file)) visit(path.join(file, entry.name), depth + 1);
+    if (stat.isDirectory() && depth < levels) for (const entry of entriesOf(file)) visit(path.join(file, entry.name), depth + 1);
   };
   visit(dir, 0);
   return newest;
 }
 
-export function openPaths() {
-  const result = spawnSync("lsof", ["-w", "-n", "-P", "-FpRn"], { encoding: "utf8", maxBuffer: 512 * 1024 * 1024 });
+export function openPaths({ timeoutMs } = {}) {
+  const result = spawnSync("lsof", ["-w", "-n", "-P", "-FpRn"], { encoding: "utf8", maxBuffer: 512 * 1024 * 1024, timeout: timeoutMs, killSignal: "SIGKILL" });
   if (result.error || !result.stdout.includes(`\np${process.pid}\n`)) return null;
   const files = [];
   let ownLockHolder = false;
@@ -176,6 +199,50 @@ function cargoLocks(target) {
   };
   visit(target, 0);
   return locks.sort();
+}
+
+export function pruneIncremental(target, { now = Date.now(), measure = measureBlocks } = {}) {
+  const profiles = new Set(cargoLocks(target).map((lock) => path.dirname(lock)));
+  const units = [...profiles].flatMap((profile) => {
+    const incremental = path.join(profile, "incremental");
+    if (!lstatOrNull(incremental)?.isDirectory()) return [];
+    return entriesOf(incremental).filter((entry) => entry.isDirectory()).map((entry) => path.join(incremental, entry.name));
+  });
+  const idle = units.filter((unit) => lastUsedMs(unit) < now - DEFAULT_IDLE_HOURS * HOUR_MS);
+  if (!idle.length) return { folders: 0, unique: 0 };
+  const unique = measure(idle)?.together.unique ?? null;
+  for (const unit of idle) fs.rmSync(unit, { recursive: true, force: true });
+  return { folders: idle.length, unique };
+}
+
+export function supersededCaches(profile, { statOf = lstatOrNull } = {}) {
+  const incremental = path.join(profile, "incremental");
+  if (!lstatOrNull(incremental)?.isDirectory()) return [];
+  const caches = entriesOf(incremental)
+    .filter((entry) => entry.isDirectory())
+    .map(({ name }) => ({ dir: path.join(incremental, name), crate: name.replace(/-[^-]*$/, ""), usedMs: lastUsedMs(path.join(incremental, name), { statOf, levels: 1 }) }))
+    .sort((a, b) => b.usedMs - a.usedMs);
+  const idleSince = (caches[0]?.usedMs ?? 0) - DEFAULT_IDLE_HOURS * HOUR_MS;
+  return [...Map.groupBy(caches, (cache) => cache.crate).values()].flatMap((same) => {
+    const oldestKept = same[KEPT_CACHES - 1]?.usedMs ?? 0;
+    return same.filter((cache) => cache.usedMs < Math.min(idleSince, oldestKept)).map((cache) => cache.dir);
+  });
+}
+
+const isTargetRoot = (dir) => Boolean(lstatOrNull(path.join(dir, ".rustc_info.json")));
+
+function ownProfiles(target) {
+  const inNestedTarget = (dir) => isTargetRoot(dir) || (path.dirname(dir) !== target && isTargetRoot(path.dirname(dir)));
+  return [...new Set(cargoLocks(target).map((lock) => path.dirname(lock)))].filter((dir) => dir !== target && !inNestedTarget(dir));
+}
+
+export function tidyTarget(target, { statOf = lstatOrNull } = {}) {
+  const profiles = ownProfiles(target);
+  const caches = profiles.flatMap((profile) => supersededCaches(profile, { statOf }));
+  const objects = profiles.flatMap((profile) => staleObjects(profile, { skip: isCargoTarget }));
+  for (const file of objects) fs.rmSync(file, { force: true });
+  for (const cache of caches) fs.rmSync(cache, { recursive: true, force: true });
+  return { objects: objects.length, caches: caches.length };
 }
 
 export function withIdleTarget(target, action, { open = openPaths } = {}) {

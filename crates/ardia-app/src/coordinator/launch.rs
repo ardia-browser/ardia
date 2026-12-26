@@ -119,6 +119,11 @@ impl AppCoordinator {
     }
 
     pub(crate) fn boot_session(&self) {
+        if !ardia_fs::durable::start_saving() {
+            log::warn!("the thread that saves files couldn't start yet");
+        }
+        #[cfg(test)]
+        crate::test_fixtures::app_starts();
         self.sync_control_server();
         self.load_last_tab_policy();
         self.report_cli_active_tab();
@@ -176,6 +181,7 @@ impl AppCoordinator {
             self.effect(ShellEffect::OpenUtility(kind));
         }
         self.schedule_release_notes_after_update();
+        self.finish_profile_deletions();
         self.mark_dirty();
     }
 }

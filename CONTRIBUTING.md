@@ -14,7 +14,9 @@ much you can have open at once depends on who you are.
 | --- | --- | --- |
 | Anyone | Bug reports, feature requests, bug fixes and features | 3 claimed issues and 3 open PRs; CI waits for a maintainer |
 | On the vouched list, `.github/VOUCHED.td` | The same | None; CI runs by itself |
-| The team, `.github/TEAM.td` | Anything | None |
+| The team, `.github/TEAM.td` | Feature PRs and bug fixes | None |
+| Mobile releasers, `.github/MOBILE_RELEASERS.td` | Mobile releases (iOS and Android) | None |
+| Owner, `.github/OWNER.td` | Everything, including cutting desktop releases | None |
 
 A crash, a regression, and something that shipped and behaves wrong are bugs. A new setting, a new shortcut, a
 restyle, a new platform, and a Dia feature Ardia doesn't have yet are features. Both start as an issue: use the bug
@@ -337,8 +339,7 @@ issue.
   failing check before and the passing one after. You don't need a local build to open the PR: push it, let CI
   build and test it (once a maintainer starts it, if you aren't vouched), and add screenshots or a video once you
   or a maintainer can build it.
-- **Handle the review bots.** Codex reviews every PR and must finish on your latest push before it can land;
-  CodeRabbit and Greptile may comment too. Fix or answer each comment and resolve its thread.
+- **Handle the review bots.** CodeRabbit reviews every PR and must finish cleanly on your latest push with all of its threads resolved before it can land (a clean Codex review on the head is also accepted); Greptile may comment too. Fix or answer each comment and resolve its thread.
 - **`ready` and `incomplete`.** A PR is `ready` when it has a screenshot or video, no open bot threads, no conflicts
   with `main` and no failed check (the Land gate doesn't count: it only says whether a maintainer can land the PR).
   Otherwise it is `incomplete`. The labels update on every push and once a day;

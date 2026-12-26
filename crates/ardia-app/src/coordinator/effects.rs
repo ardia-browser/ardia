@@ -61,6 +61,7 @@ pub enum ShellEffect {
     PluginPageMenu(TabId),
     InstallMenu,
     Copy(String),
+    CopyDiagnostics(String),
     CopyImage(Vec<u8>),
     Quit,
     WindowsRanOut,
@@ -78,10 +79,16 @@ pub enum ShellEffect {
         window: WindowId,
         generation: u64,
     },
+    InterruptHoverCards {
+        window: WindowId,
+    },
     RunPageShortcut {
         window: WindowId,
         command: String,
         hold: u64,
+        pressed: Vec<String>,
+        is_repeat: bool,
+        key_hold: gpui::KeyHold,
     },
     AskControlPeer {
         question: crate::control_doorbell::Question,
@@ -94,6 +101,10 @@ pub enum ShellEffect {
     ChoosePath {
         id: u64,
         request: crate::path_picker::PathRequest,
+    },
+    ChooseFilesToOpen {
+        window: Option<WindowId>,
+        private: bool,
     },
     DisplayOptions(ardia_ui::look::DisplayOptions),
     SystemReduceMotion(bool),

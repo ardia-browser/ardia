@@ -6,15 +6,16 @@ use crate::persistence::documents;
 use crate::persistence::pin_guard::{PinBackupOutcome, PinBackupStats, PinGuard};
 use crate::persistence::session::{self, LoadOptions, LoadReport, SessionFiles};
 use crate::state::BrowserState;
-use parking_lot::{Condvar, Mutex, RwLock};
+use ardia_platform::scheduling::BackgroundThread;
+use parking_lot::{Condvar, Mutex, MutexGuard, RwLock};
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Weak};
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 pub const SAVE_DELAY: Duration = Duration::from_millis(800);
 pub const COSMETIC_SAVE_DELAY: Duration = Duration::from_secs(10);
+pub const EDITS_BEFORE_WAITING: usize = 3;
 
 pub use ardia_sync_merge::now_ms;
 
@@ -121,6 +122,7 @@ struct SaveQueue {
     download_progress_saved: u64,
     download_history: DownloadHistoryWrites,
     pin_backups: PinBackupStats,
+    session_waiters: session_saves::SessionWaiters,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -150,7 +152,7 @@ struct Shared {
 
 pub struct BrowserStore {
     shared: Arc<Shared>,
-    persister: Option<JoinHandle<()>>,
+    persister: Option<BackgroundThread>,
     clock: Box<dyn Fn() -> Millis + Send + Sync>,
 }
 
@@ -242,6 +244,7 @@ pub fn load_state(
     state.bookmarks = Arc::new(bookmarks);
     let mut files = loaded.files;
     files.downloads_aside = refused;
+    files.note_profiles_at_launch(&state.profiles);
     (state, loaded.report, files)
 }
 
@@ -297,11 +300,9 @@ impl BrowserStore {
         );
         let pin_guard = PinGuard::new(Arc::clone(&shared.published.latest().state));
         let worker = Arc::clone(&shared);
-        let persister = std::thread::Builder::new()
-            .name("ardia-state-save".into())
-            .spawn(ardia_platform::scheduling::background(move || {
-                persist_loop(&worker, files, pin_guard)
-            }))?;
+        let persister = BackgroundThread::spawn("ardia-state-save", move || {
+            persist_loop(&worker, files, pin_guard)
+        })?;
         Ok((
             BrowserStore {
                 shared,
@@ -493,6 +494,30 @@ impl BrowserStore {
         }
         self.deliver();
         Ok(())
+    }
+
+    pub fn edit<T>(
+        &self,
+        mut change: impl FnMut(&BrowserState) -> Option<(BrowserState, T)>,
+    ) -> Option<T> {
+        for attempt in 0..=EDITS_BEFORE_WAITING {
+            let stamp = self.stamp_now();
+            let holding = (attempt == EDITS_BEFORE_WAITING).then(|| self.shared.committing.lock());
+            let base = self.snapshot();
+            let (next, made) = change(&base)?;
+            let commit = holding.unwrap_or_else(|| self.shared.committing.lock());
+            if !self.admits() {
+                return None;
+            }
+            if !Arc::ptr_eq(&self.snapshot(), &base) {
+                continue;
+            }
+            self.install(&base, next, stamp);
+            drop(commit);
+            self.deliver();
+            return Some(made);
+        }
+        None
     }
 
     pub fn replace(&self, state: BrowserState) {
@@ -738,7 +763,11 @@ impl BrowserStore {
     }
 
     pub fn hold_saves(&self) {
-        self.shared.queue.lock().held = true;
+        let mut queue = self.shared.queue.lock();
+        queue.held = true;
+        while queue.saving {
+            self.wait_for_the_writer(&mut queue, Instant::now() + Duration::from_secs(1));
+        }
     }
 
     pub fn release_saves(&self) {
@@ -757,12 +786,7 @@ impl BrowserStore {
         self.shared.wake.notify_all();
         let mut settled = true;
         while queue.saving {
-            if self
-                .shared
-                .saved
-                .wait_until(&mut queue, deadline)
-                .timed_out()
-            {
+            if self.wait_for_the_writer(&mut queue, deadline) {
                 settled = false;
                 break;
             }
@@ -791,12 +815,7 @@ impl BrowserStore {
         self.shared.begin_shutdown(&mut queue);
         self.shared.wake.notify_all();
         while !queue.stopped {
-            if self
-                .shared
-                .saved
-                .wait_until(&mut queue, deadline)
-                .timed_out()
-            {
+            if self.wait_for_the_writer(&mut queue, deadline) {
                 break;
             }
         }
@@ -867,17 +886,21 @@ struct SaveOutcome {
     downloads_written: Option<usize>,
     pin_backup: PinBackupOutcome,
     pin_backup_failed: bool,
-    session_written: bool,
+    session_saved: Option<SessionSaved>,
 }
 
+#[cfg(test)]
+mod crash_tests;
 mod download_progress;
 mod flush;
+mod noted_deletion;
 mod published;
 mod retries;
 mod save;
+mod session_saves;
 use published::{Publication, Published};
 use retries::Retries;
-use save::save_dirty;
+use save::{SessionSaved, save_dirty};
 
 fn persist_loop(shared: &Shared, files: SessionFiles, pin_guard: PinGuard) {
     let ended = catch_unwind(AssertUnwindSafe(|| {
@@ -887,6 +910,7 @@ fn persist_loop(shared: &Shared, files: SessionFiles, pin_guard: PinGuard) {
     queue.stopped = true;
     queue.saving = false;
     queue.flush_done = queue.flush_requested;
+    queue.session_waiters = Default::default();
     drop(queue);
     if ended.is_err() {
         *shared.last_error.lock() = Some("the save thread stopped".to_owned());
@@ -922,6 +946,7 @@ fn save_until_shutdown(shared: &Shared, mut files: SessionFiles, mut pin_guard: 
             }
             queue.due = None;
             queue.saving = queue.dirty.any();
+            queue.session_waiters.save_started();
             (
                 std::mem::take(&mut queue.dirty),
                 queue.flush_requested,
@@ -953,7 +978,7 @@ fn save_until_shutdown(shared: &Shared, mut files: SessionFiles, mut pin_guard: 
                 downloads_written: None,
                 pin_backup: PinBackupOutcome::None,
                 pin_backup_failed: false,
-                session_written: false,
+                session_saved: None,
             });
             *shared.last_error.lock() = outcome.error.clone();
             (outcome, progress)
@@ -964,7 +989,7 @@ fn save_until_shutdown(shared: &Shared, mut files: SessionFiles, mut pin_guard: 
                 downloads_written: None,
                 pin_backup: PinBackupOutcome::None,
                 pin_backup_failed: false,
-                session_written: false,
+                session_saved: None,
             };
             (outcome, 0)
         };
@@ -994,7 +1019,7 @@ fn save_until_shutdown(shared: &Shared, mut files: SessionFiles, mut pin_guard: 
         if dirty.any() {
             queue.saves += 1;
         }
-        if outcome.session_written {
+        if outcome.session_saved == Some(SessionSaved::Written) {
             queue.session_writes += 1;
         }
         queue.flush_done = queue.flush_done.max(ticket);
@@ -1010,6 +1035,7 @@ fn save_until_shutdown(shared: &Shared, mut files: SessionFiles, mut pin_guard: 
         }
         let finished = stopping && (!queue.dirty.any() || outcome.failed.any());
         drop(queue);
+        shared.tell_session_waiters(!dirty.session || outcome.session_saved.is_some());
         shared.saved.notify_all();
         if finished {
             return;
@@ -1044,7 +1070,7 @@ mod fence_tests {
         }
     }
 
-    fn pause_next_daily_backup_in(dir: &Path) -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
+    pub(super) fn pause_next_daily_backup_in(dir: &Path) -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
         let key = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
         let (reached_tx, reached_rx) = mpsc::channel();
         let (resume_tx, resume_rx) = mpsc::channel();

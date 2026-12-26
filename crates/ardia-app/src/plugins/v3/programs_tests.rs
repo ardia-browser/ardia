@@ -22,12 +22,22 @@ pub struct Bench {
     pub manager: Arc<Manager>,
 }
 
+pub fn idle_manager(scratch: &Scratch, data: &Path, config: &Path) -> Arc<Manager> {
+    let manager = Manager::new(
+        ManagerConfig::isolated(data, config, false),
+        Arc::new(NoBrowser),
+        Arc::new(Quiet),
+    );
+    manager.set_program_places(Ok(v3_places(scratch.places.clone())));
+    manager
+}
+
 pub fn bench() -> Bench {
     let scratch = scratch();
     let data = scratch.root.join("data");
     let config = scratch.root.join("config");
-    std::fs::create_dir_all(&data).unwrap();
-    std::fs::create_dir_all(&config).unwrap();
+    crate::test_folders::create_dir_all(&data).unwrap();
+    crate::test_folders::create_dir_all(&config).unwrap();
     super::manager::upgrade::write_marker(
         &data,
         &super::manager::upgrade::UpgradeMarker {
@@ -36,12 +46,7 @@ pub fn bench() -> Bench {
         },
     )
     .unwrap();
-    let manager = Manager::new(
-        ManagerConfig::isolated(&data, &config, false),
-        Arc::new(NoBrowser),
-        Arc::new(Quiet),
-    );
-    manager.set_program_places(Ok(v3_places(scratch.places.clone())));
+    let manager = idle_manager(&scratch, &data, &config);
     Bench {
         scratch,
         data,
@@ -61,7 +66,7 @@ pub fn programs_manifest(id: &str, version: &str, programs: &str, extra: &str) -
 }
 
 pub fn write_plugin(dir: &Path, text: &str, programs: &[&str]) {
-    std::fs::create_dir_all(dir.join("bin")).unwrap();
+    crate::test_folders::create_dir_all(dir.join("bin")).unwrap();
     std::fs::write(dir.join("plugin.json"), text).unwrap();
     for program in programs {
         write_script(&dir.join("bin").join(program_file(program)), program);
@@ -73,7 +78,7 @@ pub fn trust(bench: &Bench, id: &str, dir: &Path) {
     let digest = tree_pinned(dir).unwrap().payload().to_owned();
     let receipts = json!({ "version": 1, "plugins": { id: { "sha256": sha, "version": "", "digest": digest } } });
     let path = receipts_path(&bench.data);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    crate::test_folders::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, receipts.to_string()).unwrap();
     bench.manager.set_official_catalog(vec![PinEntry {
         name: id.into(),
@@ -299,7 +304,7 @@ fn the_programs_module_sees_and_relinks_only_its_own_programs() {
     assert!(bench.manager.programs().relink("alpha").is_err());
     let plain = r#"{"manifest":3,"id":"plain","name":"Plain","main":"m.js"}"#;
     let dir = bench.data.join("Plugins").join("plain");
-    std::fs::create_dir_all(&dir).unwrap();
+    crate::test_folders::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("plugin.json"), plain).unwrap();
     std::fs::write(dir.join("m.js"), "").unwrap();
     enable(&bench.manager, "plain");
@@ -319,7 +324,7 @@ pub fn marking_plugin(dir: &Path, version: &str, marks: &Path) -> String {
         serde_json::to_string(&marks.display().to_string()).unwrap()
     );
     let text = programs_manifest("kit", version, &step, "");
-    std::fs::create_dir_all(dir.join("bin")).unwrap();
+    crate::test_folders::create_dir_all(dir.join("bin")).unwrap();
     std::fs::write(dir.join("plugin.json"), &text).unwrap();
     let script = dir.join("bin").join(program_file("kit"));
     #[cfg(unix)]
@@ -396,9 +401,9 @@ fn an_official_plugin_takes_over_its_v2_launcher_without_a_gap() {
         .join("current")
         .join("bin")
         .join(program_file("ardia"));
-    std::fs::create_dir_all(old_target.parent().unwrap()).unwrap();
+    crate::test_folders::create_dir_all(old_target.parent().unwrap()).unwrap();
     write_script(&old_target, "old");
-    std::fs::create_dir_all(&legacy.bin_dir).unwrap();
+    crate::test_folders::create_dir_all(&legacy.bin_dir).unwrap();
     let entry = launcher(&bench.scratch, "ardia");
     std::os::unix::fs::symlink(&old_target, &entry).unwrap();
     let dir = bench.config.join("plugins").join("cli");

@@ -4,16 +4,14 @@ use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use ardia_engine::{
-    BrowserEngine, DownloadEvent, DownloadItem, EngineEvent, EngineProfileId, EngineTabId,
-    EngineWindowId, EventSubscription, NewBrowserKind, PasswordPrompt, PasswordPromptAction,
-    PromptKey, SecurityLevel, TabInfo,
+    BrowserEngine, EngineEvent, EngineProfileId, EngineTabId, EngineWindowId, EventSubscription,
+    NewBrowserKind, PasswordPrompt, PasswordPromptAction, PromptKey, SecurityLevel, TabInfo,
 };
 use ardia_state::actions::{Action, NewTab, PageUpdate};
-use ardia_state::downloads::{Download, DownloadState};
 use ardia_state::new_tab_home::NewTabHome;
 use ardia_state::tabs::{FindState, SecurityState};
 use ardia_state::windows::{Popover, Toast, ToastKind, WindowKind};
-use ardia_state::{BrowserStore, DownloadId, ProfileId, TabId, WindowId};
+use ardia_state::{BrowserStore, ProfileId, TabId, WindowId};
 use ardia_theme::RgbaColor;
 use parking_lot::Mutex;
 
@@ -26,14 +24,15 @@ use ardia_ui::UiHost;
 use ardia_ui::host_data::HostTopics;
 
 mod activation;
+mod app_links;
 mod downloads;
 mod new_tab_home;
+mod page_question;
 mod recovery;
 mod resync_page;
 
-use downloads::download_failure_reason;
+pub use downloads::state_download;
 
-pub const SHUTDOWN_FLUSH: Duration = Duration::from_secs(2);
 const VISIT_TITLE_COALESCE: Duration = Duration::from_secs(5);
 
 type Ready = Arc<dyn Fn() + Send + Sync>;
@@ -88,7 +87,7 @@ impl EngineFeed {
             }
             EngineEvent::WillShutDown => {
                 shutting_down.store(true, Ordering::Release);
-                if !store.flush_before_quit(SHUTDOWN_FLUSH) {
+                if !crate::coordinator::quit::saving::finish_session(&store) {
                     log::warn!("the session didn't finish saving before the engine shut down");
                 }
             }
@@ -186,7 +185,7 @@ impl PendingLink {
     }
 }
 
-const LINK_URL_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
+pub(crate) const LINK_URL_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
 
 pub(crate) fn is_blank_link(url: &str) -> bool {
     url.is_empty() || url == "about:blank"
@@ -238,43 +237,6 @@ pub(crate) fn security_state(level: SecurityLevel) -> SecurityState {
     }
 }
 
-pub fn state_download(profile: Option<String>, item: &DownloadItem) -> Download {
-    let state = DownloadState::from_key(&item.state).unwrap_or_default();
-    Download {
-        id: DownloadId::new(item.id.as_str()),
-        url: item.url.clone(),
-        filename: item.filename.clone(),
-        path: item.path.clone(),
-        state,
-        failure_reason: download_failure_reason(state, item.error.as_deref()),
-        paused: item.paused,
-        dangerous: item.dangerous.then_some(true),
-        received: if item.received.is_finite() {
-            item.received.max(0.0)
-        } else {
-            0.0
-        },
-        total: if item.total.is_finite() {
-            item.total
-        } else {
-            -1.0
-        },
-        speed: if item.speed.is_finite() {
-            item.speed.max(0.0)
-        } else {
-            0.0
-        },
-        mime_type: item.mime_type.clone(),
-        profile,
-        off_the_record: item.off_the_record.then_some(true),
-        staging: None,
-        start_time: (item.start_time.is_finite() && item.start_time > 0.0)
-            .then_some(item.start_time),
-        file: None,
-        extra: Default::default(),
-    }
-}
-
 fn merge_update(into: &mut PageUpdate, from: PageUpdate) {
     let PageUpdate {
         new_tab_home,
@@ -297,7 +259,10 @@ fn merge_update(into: &mut PageUpdate, from: PageUpdate) {
         engine_tab_id,
         fullscreen,
         requested,
+        history_taken,
+        opened_by_page,
     } = from;
+    into.history_taken |= history_taken;
     if favicon.is_some() {
         into.favicon_navigation = favicon_navigation;
     }
@@ -327,7 +292,8 @@ fn merge_update(into: &mut PageUpdate, from: PageUpdate) {
         blocked_requests,
         engine_tab_id,
         fullscreen,
-        requested
+        requested,
+        opened_by_page
     );
 }
 
@@ -521,9 +487,12 @@ impl AppCoordinator {
             self.note_reader_event(&event);
             self.note_page_overlay(&event);
             self.note_media_event(&event);
+            self.note_little_page_event(&event);
             self.note_share_event(&event);
+            self.track_strips(&event);
             self.note_translate_event(&event);
             self.note_blocker_event(&event);
+            self.note_pictured_page_event(&event);
             self.shelve_blocked_link_peek(&event);
             self.note_engine_event(&event);
             self.note_telemetry_event(&event);
@@ -534,6 +503,8 @@ impl AppCoordinator {
             self.note_typed_redirect_event(&event);
             self.note_resize_ack_event(&event);
             crate::pointer_hold::forget_ended(&event);
+            self.note_link_page_event(&event);
+            let event = self.keep_stopped_address(event);
             if self.swallowed_by_internal_page(&event) {
                 continue;
             }
@@ -614,6 +585,7 @@ impl AppCoordinator {
             return;
         };
         self.person_pressed_page(&tab);
+        self.select_pressed_half(&window, tab);
         self.page_pressed_in(window);
     }
 
@@ -770,6 +742,7 @@ impl AppCoordinator {
         }
         if matches!(event, EngineEvent::LoadingChanged { loading: false, .. }) {
             self.flush_deferred_visit(&tab, None);
+            self.reread_picture_theme(&tab, event.tab());
             self.recheck_missing_page_icon(&tab, batch.waiting_url(&tab));
             if Self::USES_PAGE_SCRIPT_TINT && self.bridge.lock().take_theme_stale(&tab) {
                 update.theme_color = Some(None);
@@ -1286,17 +1259,7 @@ impl AppCoordinator {
             }
             EngineEvent::WindowCloseCancelled { window } => self.on_close_cancelled(window),
             EngineEvent::WindowCanTakeTabs { .. } => self.mark_dirty(),
-            EngineEvent::ShowRequested { window, active } => {
-                let Some(window) = self.state_window(window) else {
-                    return;
-                };
-                let awaited = self.bridge.lock().engine_made_unshown.remove(&window);
-                if !awaited {
-                    ardia_telemetry::counts::count("show_requests_kept_focus");
-                } else if active {
-                    self.effect(ShellEffect::FocusWindow { window });
-                }
-            }
+            EngineEvent::ShowRequested { window, active } => self.on_show_requested(window, active),
             EngineEvent::PopupBlocked { tab, popup } => {
                 if let Some(tab) = self.state_tab(tab) {
                     let window = self.window_of(&tab);
@@ -1374,16 +1337,12 @@ impl AppCoordinator {
                     }
                 }
             }
-            EngineEvent::Download(DownloadEvent::Changed { profile, item }) => {
-                self.engine_download_changed(profile, *item);
-            }
-            EngineEvent::Download(DownloadEvent::Removed { id, .. }) => {
-                self.engine_download_removed(id);
-            }
+            EngineEvent::Download(event) => self.engine_download_event(event),
             EngineEvent::OpenUrls {
                 urls,
                 sender,
                 mut activation,
+                pointer,
             } => {
                 if let Some(sender) = sender {
                     crate::link_sources::remember(
@@ -1401,14 +1360,22 @@ impl AppCoordinator {
                     self.open_url_seen(
                         url,
                         crate::links::Batch { index, len, id },
-                        front_incognito.clone(),
-                        activation.take_for_link(),
+                        crate::links::LinkArrival {
+                            front_incognito: front_incognito.clone(),
+                            activation: activation.take_for_link(),
+                            pointer,
+                        },
                     );
                 }
             }
-            EngineEvent::ContinuedActivity { url } => {
+            EngineEvent::ContinuedActivity { url, pointer } => {
                 ardia_telemetry::counts::count("handoffs_continued");
-                self.open_url_at(&url, crate::links::Batch::SINGLE);
+                let arrival = crate::links::LinkArrival {
+                    front_incognito: crate::links::front_incognito(&self.store.snapshot()),
+                    pointer,
+                    ..Default::default()
+                };
+                self.open_url_seen(&url, crate::links::Batch::SINGLE, arrival);
             }
             EngineEvent::DockReopen => self.effect(ShellEffect::DockReopened),
             EngineEvent::WindowRequested {
@@ -1585,7 +1552,6 @@ impl AppCoordinator {
             | EngineEvent::NavigationStateChanged { .. }
             | EngineEvent::ThemeColorChanged { .. }
             | EngineEvent::RequestsBlocked { .. }
-            | EngineEvent::LoadFailed { .. }
             | EngineEvent::StatusText { .. }
             | EngineEvent::FocusGained { .. }
             | EngineEvent::PipChanged { .. }
@@ -1593,9 +1559,11 @@ impl AppCoordinator {
             | EngineEvent::AutofillSuggestionsShown { .. }
             | EngineEvent::ContextMenuShown { .. }
             | EngineEvent::Responsive { .. } => {}
-            EngineEvent::NavigationBecameDownload { tab, .. } => {
-                self.close_little_page_that_became_download(tab);
+            EngineEvent::PageQuestionShown { tab } => self.page_question_shown(tab),
+            EngineEvent::NavigationBecameDownload { tab, url } => {
+                self.little_page_became_download(tab, url);
             }
+            EngineEvent::LoadFailed { tab, .. } => self.show_toolbar_over_load_error(tab),
             EngineEvent::DocumentCommitted { tab: page } => {
                 self.page_committed_in_waiting_window(page);
                 self.note_document_committed_for_file_arms();
@@ -1608,6 +1576,7 @@ impl AppCoordinator {
                     self.clear_recorded_visit(&tab);
                     self.mark_page_theme_stale(&tab);
                     self.capture_document_committed(&tab);
+                    self.show_toolbar_unless_page_answers(page, &tab);
                     self.ask_to_refocus_page(&tab);
                 }
             }
@@ -1734,13 +1703,6 @@ impl AppCoordinator {
             });
             crate::control_events::note_prompts(&self.store.snapshot(), tab, &entries);
         }
-    }
-
-    pub(crate) fn window_of(&self, tab: &TabId) -> Option<WindowId> {
-        self.store
-            .snapshot()
-            .tab(tab.as_str())
-            .map(|tab| tab.window_id.clone())
     }
 
     fn on_started(&self) {
@@ -1908,7 +1870,7 @@ impl AppCoordinator {
         }
     }
 
-    fn shelter_private_tab(&self, tab: EngineTabId, known: &Owner, info: &TabInfo) {
+    fn shelter_private_tab(&self, tab: EngineTabId, known: &Owner, info: &TabInfo, by_page: bool) {
         let Some((window, Some(placeholder))) =
             self.open_window_for(WindowKind::Incognito, Some(known), info.profile)
         else {
@@ -1921,11 +1883,12 @@ impl AppCoordinator {
         };
         log::info!("{tab} is private, so it moves to its own private window");
         self.bridge.lock().strays.insert(window, tab);
-        if !info.url.is_empty() {
+        if by_page || !info.url.is_empty() {
             self.dispatch_quietly(Action::UpdatePage {
                 tab: placeholder,
                 update: PageUpdate {
-                    url: Some(info.url.clone()),
+                    opened_by_page: by_page.then_some(true),
+                    url: (!info.url.is_empty()).then(|| info.url.clone()),
                     title: (!info.title.is_empty()).then(|| info.title.clone()),
                     ..PageUpdate::default()
                 },
@@ -2027,6 +1990,8 @@ impl AppCoordinator {
             None => return,
         };
         let info = engine.tab_info(tab).unwrap_or_default();
+        let by_page = opener.is_some_and(|opener| self.state_tab(opener).is_some())
+            && !is_chromium_new_tab_page(&info.url);
         let known = info.profile.and_then(|profile| self.profile_owner(profile));
         let (window_private, window_engine_profile) = {
             let state = self.store.snapshot();
@@ -2040,7 +2005,7 @@ impl AppCoordinator {
         if let Some(known) = known.as_ref().filter(|known| known.owner.is_private())
             && (!window_private || elsewhere)
         {
-            self.shelter_private_tab(tab, known, &info);
+            self.shelter_private_tab(tab, known, &info, by_page);
             return;
         }
         if disposition == "popup" && self.opens_popup_window(window, tab, opener) {
@@ -2057,6 +2022,15 @@ impl AppCoordinator {
             Some(placeholder) if self.store.snapshot().tab(placeholder.as_str()).is_some() => {
                 let opener = opener.and_then(|opener| self.state_tab(opener));
                 self.give_opener_container(&placeholder, opener.as_ref());
+                if by_page {
+                    self.dispatch_quietly(Action::UpdatePage {
+                        tab: placeholder.clone(),
+                        update: PageUpdate {
+                            opened_by_page: Some(true),
+                            ..PageUpdate::default()
+                        },
+                    });
+                }
                 placeholder
             }
             _ => {
@@ -2136,7 +2110,6 @@ impl AppCoordinator {
                 if routed {
                     return;
                 }
-                let by_page = opener.is_some() && !is_chromium_new_tab_page(&info.url);
                 match self.list_engine_tab(
                     &state_window,
                     LinkSpace { profile, container },
@@ -2214,12 +2187,7 @@ impl AppCoordinator {
         disposition: &str,
         url: &str,
     ) -> bool {
-        let keys = crate::new_tab_links::click_keys(
-            &crate::peek_links::last_mouse_up(),
-            self.clock_now(),
-            crate::peek_links::peek_test_hooks(),
-        )
-        .filter(|_| self.opened_by_click(tab, disposition));
+        let keys = self.keys_behind_link_tab(tab, disposition);
         crate::new_tab_links::route(
             &self.store.snapshot(),
             window,
@@ -2349,7 +2317,9 @@ impl AppCoordinator {
                 .engine()
                 .is_some_and(|engine| engine.tab_info(tab).is_ok());
         if !open {
-            self.bridge.lock().link_clicks.remove(&tab);
+            let mut bridge = self.bridge.lock();
+            bridge.link_clicks.remove(&tab);
+            bridge.offered_plain_clicks.remove(&tab);
         }
         open
     }
@@ -2404,15 +2374,15 @@ impl AppCoordinator {
     }
 
     fn settle_pending_link_by_deadline(&self, tab: EngineTabId) {
-        let started = self.later_under(
-            "ardia-link-wait",
-            crate::counted::token(),
-            LINK_URL_WAIT,
-            move |me| me.settle_late_link(tab),
-        );
-        if !started {
-            self.settle_late_link(tab);
-        }
+        let wait = self.clock().sleep("ardia-link-wait", LINK_URL_WAIT);
+        let me = self.weak();
+        let token = crate::counted::token();
+        self.spawn_under(token.clone(), async move {
+            let _ = wait.await;
+            if let Some(coordinator) = me.upgrade() {
+                coordinator.post_under(token, move |me| me.settle_late_link(tab));
+            }
+        });
     }
 
     fn settle_late_link(&self, tab: EngineTabId) {
@@ -2988,69 +2958,11 @@ impl AppCoordinator {
             .is_some_and(|listed| crate::scroll_zoom::runs_page_script(&listed.url))
     }
 
-    fn mark_page_theme_stale(&self, tab: &TabId) {
-        if !Self::USES_PAGE_SCRIPT_TINT {
-            return;
-        }
-        let had_theme = self
-            .store
-            .snapshot()
-            .tab(tab.as_str())
-            .is_some_and(|listed| listed.live.theme_color.is_some());
-        if had_theme {
-            self.bridge.lock().runtime_mut(tab).engine.theme_stale = true;
-        }
-    }
-
-    fn note_page_theme(&self, tab: EngineTabId, json: &str) {
-        let Some(state_tab) = self.state_tab(tab) else {
-            return;
-        };
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
-            return;
-        };
-        self.bridge.lock().take_theme_stale(&state_tab);
-        let color = value
-            .get("color")
-            .and_then(serde_json::Value::as_str)
-            .and_then(RgbaColor::parse);
-        self.dispatch_quietly(Action::UpdatePage {
-            tab: state_tab,
-            update: PageUpdate {
-                theme_color: Some(color),
-                ..PageUpdate::default()
-            },
-        });
-    }
-
     fn note_page_scroll(&self, tab: EngineTabId, json: &str) {
-        let Some(state_tab) = self.state_tab(tab) else {
-            return;
-        };
-        let down = serde_json::from_str::<serde_json::Value>(json)
-            .ok()
-            .and_then(|value| {
-                value
-                    .get("state")
-                    .and_then(|s| s.as_str())
-                    .map(|s| s == "down")
-            });
-        let Some(down) = down else {
-            return;
-        };
-        let hides = self.store.snapshot().settings.hide_toolbar_while_scrolling;
-        let hidden = down && hides;
-        let was_hidden = std::mem::replace(
-            &mut self.bridge.lock().runtime_mut(&state_tab).scrolled_down,
-            hidden,
-        );
-        if hidden != was_hidden {
-            if hidden {
-                crate::telemetry_events::note_toolbar_hidden(state_tab.as_str());
-            } else {
-                crate::telemetry_events::note_toolbar_shown(state_tab.as_str());
-            }
-            self.signal.emit(ardia_ui::host_data::HostTopics::PAGE);
+        if let Some(state_tab) = self.state_tab(tab)
+            && let Ok(told) = serde_json::from_str(json)
+        {
+            self.note_scroll_direction(&state_tab, &told);
         }
     }
 
@@ -3136,10 +3048,6 @@ impl AppCoordinator {
             count: count.max(1) as u32,
             quitting,
         });
-    }
-
-    pub fn answer_close_with_downloads(&self, request: u64, close: bool) {
-        self.answer_downloads_question(request, close, true);
     }
 
     pub fn answer_downloads_question(&self, request: u64, close: bool, chosen: bool) {

@@ -180,6 +180,7 @@ unsafe extern "C" {
         actual: *mut i64,
     ) -> Status;
     pub fn ardia_bridge_menu_install(json: *const c_char) -> Status;
+    pub fn ardia_bridge_menu_set_enabled(json: *const c_char) -> Status;
     pub fn ardia_bridge_menu_build_describe(
         json: *const c_char,
         out_json: *mut *mut c_char,
@@ -215,6 +216,7 @@ unsafe extern "C" {
     ) -> Status;
     pub fn ardia_bridge_style_browser_window(window: *mut c_void) -> Status;
     pub fn ardia_bridge_prepare_little_link_window(window: *mut c_void);
+    pub fn ardia_bridge_bring_little_window_here(window: *mut c_void);
     pub fn ardia_bridge_close_foreign_window(window: *mut c_void) -> bool;
     pub fn ardia_bridge_hosted_hooks_install(hooks: *const HostedHookTable) -> Status;
     pub fn ardia_bridge_hosted_hooks_remove(restored: *mut u64) -> Status;

@@ -43,8 +43,8 @@ impl WindowLayer {
     }
 }
 
-pub fn browser_layer(kind: WindowKind) -> WindowLayer {
-    if kind == WindowKind::LittleArdia {
+pub fn browser_layer(kind: WindowKind, little_ardia_stays_on_top: bool) -> WindowLayer {
+    if kind == WindowKind::LittleArdia && little_ardia_stays_on_top {
         WindowLayer::AboveOtherApps
     } else {
         WindowLayer::Normal
@@ -57,14 +57,6 @@ pub fn utility_layer(floating_window_open: bool) -> WindowLayer {
     } else {
         WindowLayer::Normal
     }
-}
-
-pub fn keep_above_other_apps(window: &mut gpui::Window) -> bool {
-    crate::host_window::keep_above_other_apps(window)
-}
-
-pub fn toggle_keep_on_top(window: &mut gpui::Window) -> Option<bool> {
-    crate::host_window::toggle_keep_on_top(window)
 }
 
 pub fn utility_keeps_on_top(
@@ -91,12 +83,8 @@ pub fn utility_level(
     (current != wanted).then_some(wanted)
 }
 
-fn floats_above_other_apps(window: &mut gpui::Window) -> bool {
-    crate::host_window::floats_above_other_apps(window)
-}
-
 fn settle_utility_level(window: &mut gpui::Window, kind: UtilityWindowKind, floating: bool) {
-    crate::popup_host::with_bridge(|host| host.settle_utility(window, kind, floating));
+    crate::host_window::settle_utility_level(window, kind, floating);
 }
 
 thread_local! {
@@ -104,19 +92,35 @@ thread_local! {
         const { RefCell::new(Vec::new()) };
 }
 
+fn little_ardia_opens_on_top(
+    coordinator: &AppCoordinator,
+    window: &WindowId,
+    cx: &mut gpui::App,
+) -> bool {
+    let extension_popup = coordinator.take_opening_extension_popup(window);
+    coordinator
+        .store()
+        .snapshot()
+        .settings
+        .little_ardia_stays_on_top
+        || (extension_popup && floating_browser_open(coordinator, cx))
+}
+
 pub fn mark_browser_window(
+    coordinator: &AppCoordinator,
     handle: gpui::AnyWindowHandle,
     window: &WindowId,
     kind: WindowKind,
     cx: &mut gpui::App,
 ) {
-    let layer = browser_layer(kind);
+    let layer = browser_layer(kind, little_ardia_opens_on_top(coordinator, window, cx));
     let kept = handle
         .update(cx, |_, native_window, _| {
             if let Some(native) = crate::window_frames::utility_native(native_window) {
                 describe_browser_window(native, kind);
             }
-            layer == WindowLayer::AboveOtherApps && keep_above_other_apps(native_window)
+            layer == WindowLayer::AboveOtherApps
+                && crate::host_window::keep_above_other_apps(native_window)
         })
         .unwrap_or(false);
     if kept {
@@ -149,7 +153,9 @@ fn browser_windows(coordinator: &AppCoordinator) -> Vec<gpui::AnyWindowHandle> {
 pub fn floating_browser_open(coordinator: &AppCoordinator, cx: &mut gpui::App) -> bool {
     browser_windows(coordinator).into_iter().any(|handle| {
         handle
-            .update(cx, |_, window, _| floats_above_other_apps(window))
+            .update(cx, |_, window, _| {
+                crate::host_window::floats_above_other_apps(window)
+            })
             .unwrap_or(false)
     })
 }
@@ -245,13 +251,18 @@ mod tests {
 
     #[test]
     fn little_ardia_stays_above_other_apps_and_browser_windows_stay_normal() {
+        let floating = browser_layer(WindowKind::LittleArdia, true);
+        assert_eq!(floating, WindowLayer::AboveOtherApps);
+        assert_eq!(floating.level(), 3);
         assert_eq!(
-            browser_layer(WindowKind::LittleArdia),
-            WindowLayer::AboveOtherApps
+            browser_layer(WindowKind::LittleArdia, false),
+            WindowLayer::Normal
         );
-        assert_eq!(browser_layer(WindowKind::LittleArdia).level(), 3);
-        assert_eq!(browser_layer(WindowKind::Main), WindowLayer::Normal);
-        assert_eq!(browser_layer(WindowKind::Incognito), WindowLayer::Normal);
+        assert_eq!(browser_layer(WindowKind::Main, true), WindowLayer::Normal);
+        assert_eq!(
+            browser_layer(WindowKind::Incognito, true),
+            WindowLayer::Normal
+        );
         assert_eq!(WindowLayer::Normal.level(), 0);
     }
 

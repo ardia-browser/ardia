@@ -227,6 +227,10 @@ export function shellMkdirLocks(code) {
   return found;
 }
 
+export function shellUncheckedFolders(code) {
+  return [...code.matchAll(/(?<![\w./-])mktemp\b/g)].filter(({ index }) => /(?:^|[\s;&|(`{])(?:cd|pushd)\s+(?:-[A-Za-z@]+\s+|--\s+)*["']?(?:\$\(|`)[^()`]*$/.test(code.slice(0, index))).length;
+}
+
 const SHELL_DASH_C = /(?:^|[\s;&|(`])(?:[\w./-]*\/)?(?:ba|da|z|k)?sh\s+(?:-[A-Za-z]+\s+)*-[A-Za-z]*c[A-Za-z]*\s+/g;
 
 export function shellInlineScripts({ src, code, codeAndStrings, strings }) {
@@ -469,6 +473,42 @@ function functionStart(code, at) {
     } else if (depth === 0 && c === ">" && code[k - 1] === "=") return k;
   }
   return -1;
+}
+
+function bodyStart(code, from) {
+  let at = functionStart(code, from);
+  while (at >= 0 && code[at] !== "{") at = functionStart(code, at);
+  return at;
+}
+
+const COLLECTS_OUTPUT = /\b([\w$]+)\s*\.\s*(?:stdout|stderr)\s*(?:\.\s*setEncoding\([^)]*\)\s*)?\.\s*on\(\s*(["'])data\2/g;
+
+export function jsOutputReadAtExit(code, codeAndStrings) {
+  const found = new Set();
+  for (const match of codeAndStrings.matchAll(COLLECTS_OUTPUT)) {
+    const listener = codeAndStrings.indexOf("(", match.index + match[0].lastIndexOf("on"));
+    if (!code.slice(listener, closingBracket(code, listener)).includes("+=")) continue;
+    const child = match[1].replaceAll("$", "\\$");
+    const declares = new RegExp(`\\b(?:const|let|var)\\s+${child}(?![\\w$])`, "g");
+    const waitsFor = (event, body) => new RegExp(`(?<![\\w$.])${child}\\s*\\.\\s*(?:on|once)\\(\\s*["']${event}["']|\\bonce\\(\\s*${child}\\s*,\\s*["']${event}["']`).test(body);
+    const starts = [...code.matchAll(declares)].map((declared) => bodyStart(code, declared.index));
+    let owner = bodyStart(code, match.index);
+    for (let at = owner; at >= 0; at = bodyStart(code, at)) {
+      if (!starts.includes(at)) continue;
+      owner = at;
+      break;
+    }
+    const end = owner < 0 ? code.length : closingBracket(code, owner) + 1;
+    let text = codeAndStrings.slice(Math.max(owner, 0), end);
+    for (const at of starts) {
+      if (at <= owner || at >= end) continue;
+      const from = at - Math.max(owner, 0);
+      const to = closingBracket(code, at) + 1 - Math.max(owner, 0);
+      text = text.slice(0, from) + " ".repeat(to - from) + text.slice(to);
+    }
+    if (waitsFor("exit", text) && !waitsFor("close", text)) found.add(`${owner} ${child}`);
+  }
+  return found.size;
 }
 
 function unmatchedOpen(code, at) {

@@ -404,8 +404,8 @@ patch("js/storage.js",
       "                .map(lang => (/^[a-z]+/.exec(lang) || [])[0]).filter(Boolean));\n"
       "            if ( langs.size !== 0 ) {\n"
       "                re = new RegExp('\\\\b(?:' + Array.from(langs).join('|') + ')\\\\b');")
-patch("js/background.js", "        compiledMagic: 72,", "        compiledMagic: 174,")
-patch("js/background.js", "        selfieMagic: 72,", "        selfieMagic: 174,")
+patch("js/background.js", "        compiledMagic: 72,", "        compiledMagic: 175,")
+patch("js/background.js", "        selfieMagic: 72,", "        selfieMagic: 175,")
 for engine in ("Main", "ExtFilteringEngine", "NetFilteringEngine"):
     for call in ("toCache", "fromCache"):
         patch("js/storage.js", f"io.{call}('selfie/static{engine}'", f"io.{call}('selfie/staticArdia2{engine}'")
@@ -642,6 +642,11 @@ const ardiaListFixes = new Map([
     [ 'ublock-filters', [
         'gumtree.com##html > ins[style*="left:-9999px"][style*="top:-9999px"]:style(display: block !important; visibility: visible !important; height: 250px !important;)',
         'gumtree.com##+js(nostif, /isConnected.*offsetHeight/)',
+    ] ],
+    [ 'easyprivacy', [
+        '@@||bifrost-api.hotstar.com^$domain=hotstar.com|jiohotstar.com',
+        '@@||t2.hulu.com^$domain=hulu.com',
+        '@@||vortex.hulu.com^$domain=hulu.com',
     ] ],
 ]);
 

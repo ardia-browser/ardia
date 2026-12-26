@@ -232,4 +232,42 @@ class FilterListsTest {
         assertFalse(FilterLists.looksLikeFilterList("<html><body>404</body></html>"))
         assertEquals("Neighbourhood", FilterLists.title("[Adblock Plus 2.0]\n! Title: Neighbourhood\n"))
     }
+
+    @Test
+    fun easyPrivacyFixesKeepHotstarAndHuluWatchHistoryWorkingWithoutOpeningThirdPartyTracking() = runBlocking {
+        Fixture(FilterListCatalog("test", listOf(Fixture.entry("easyprivacy", group = "privacy")))).use { fixture ->
+            val lists = fixture.lists()
+            fixture.downloader.serve(
+                "https://lists.test/easyprivacy.txt",
+                listOf(
+                    "! Title: EasyPrivacy",
+                    "||bifrost-api.hotstar.com^",
+                    "||hotstar.com/v1/identify",
+                    "||hotstar.com/v1/track",
+                    "||logs.hotstar.com^",
+                    "||t2.hulu.com^",
+                    "||vortex.hulu.com^",
+                    "||hulu.com/metricsconfig",
+                    "!#if env_safari",
+                ).joinToString("\n"),
+            )
+            lists.updateNow()
+            val engine = FilterEngine.build(lists.compiled.value!!.sources)
+            assertFalse(engine.blocks("https://bifrost-api.hotstar.com/v1/events", "https://www.hotstar.com/in/shows/1", type = RequestType.XHR))
+            assertFalse(engine.blocks("https://bifrost-api.hotstar.com/v1/events", "https://www.jiohotstar.com/in/shows/1", type = RequestType.XHR))
+            assertTrue(engine.blocks("https://bifrost-api.hotstar.com/v1/events", "https://thirdparty.example/page", type = RequestType.XHR))
+            assertTrue(engine.blocks("https://www.hotstar.com/v1/identify", "https://www.hotstar.com/in/shows/1", type = RequestType.XHR))
+            assertTrue(engine.blocks("https://www.hotstar.com/v1/track", "https://www.hotstar.com/in/shows/1", type = RequestType.XHR))
+            assertTrue(engine.blocks("https://logs.hotstar.com/event", "https://www.hotstar.com/in/shows/1", type = RequestType.XHR))
+            assertFalse(engine.blocks("https://t2.hulu.com/v1/beacon", "https://www.hulu.com/watch/1", type = RequestType.XHR))
+            assertFalse(engine.blocks("https://vortex.hulu.com/v1/events", "https://www.hulu.com/watch/1", type = RequestType.XHR))
+            assertTrue(engine.blocks("https://t2.hulu.com/v1/beacon", "https://thirdparty.example/page", type = RequestType.XHR))
+            assertTrue(engine.blocks("https://vortex.hulu.com/v1/events", "https://thirdparty.example/page", type = RequestType.XHR))
+            assertTrue(engine.blocks("https://www.hulu.com/metricsconfig", "https://www.hulu.com/watch/1", type = RequestType.XHR))
+
+            lists.applyMyFilters("||bifrost-api.hotstar.com^\$important")
+            val overridden = FilterEngine.build(lists.compiled.value!!.sources)
+            assertTrue(overridden.blocks("https://bifrost-api.hotstar.com/v1/events", "https://www.hotstar.com/in/shows/1", type = RequestType.XHR))
+        }
+    }
 }

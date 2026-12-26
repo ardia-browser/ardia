@@ -119,10 +119,8 @@ fn watch<V: gpui::Render + 'static>(
                 return;
             }
             let (app, waiting) = (app.clone(), Rc::clone(&waiting));
-            let carried = crate::counted::carried();
-            cx.spawn(async move |_, cx| {
+            crate::counted::spawn_in_app(cx, async move |cx| {
                 cx.background_executor().timer(SIZE_INTERVAL).await;
-                let _counting = carried.enter();
                 waiting.set(false);
                 if let Some(app) = app.upgrade() {
                     app.sync_extension_windows_now();

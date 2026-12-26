@@ -8234,6 +8234,7 @@ mod tests {
     fn a_new_linux_window_is_described_to_extensions_before_its_first_tab() {
         let _scope = crate::control_scope::ControlScope::isolated();
         let h = SlotApp::build(EngineBackend::Linux, false);
+        h.transport.speaks_v2.store(true, Ordering::Relaxed);
         h.pump_all();
         let window = h
             .app
@@ -8258,8 +8259,10 @@ mod tests {
         };
         let described = first(&|verb, args| verb == "window.op" && args["op"] == "extensionWindow");
         let created = first(&|verb, _| verb == "tab.create");
-        assert!(described.is_some() && created.is_some());
-        assert!(described < created, "{described:?} {created:?}");
+        assert!(
+            described.is_some() && created.is_some() && described < created,
+            "described {described:?}, first tab {created:?}: {calls:?} {windows:?}"
+        );
     }
 
     fn attach_window(h: &SlotApp, window: &WindowId, handle: usize) -> EngineWindowId {

@@ -196,6 +196,7 @@ views::Widget* DesktopExtensionView::widget() const {
 void DesktopExtensionView::ShowInactive() {
   if (widget_ && !widget_->IsVisible()) {
     widget_->ShowInactive();
+    AnswerPopupRequest();
   }
 }
 
@@ -290,9 +291,7 @@ bool DesktopExtensionView::HandleKeyboardEvent(
 }
 
 void DesktopExtensionView::OnLoaded() {
-  const bool shown =
-      host_->IsRendererLive() && host_->document_element_available();
-  AnswerExtensionPopup(popup_request_, shown ? host_.get() : nullptr);
+  AnswerPopupRequest();
 }
 
 void DesktopExtensionView::RenderFrameHostChanged(
@@ -350,6 +349,17 @@ void DesktopExtensionView::EnableAutoResize(content::RenderFrameHost* frame) {
     return;
   }
   frame->GetView()->EnableAutoResize(kPopupMinimum, maximum_size_);
+}
+
+void DesktopExtensionView::AnswerPopupRequest() {
+  if (!host_->has_loaded_once()) {
+    return;
+  }
+  const bool drawn =
+      host_->IsRendererLive() && host_->document_element_available();
+  if (!drawn || widget_->IsVisible()) {
+    AnswerExtensionPopup(popup_request_, drawn ? host_.get() : nullptr);
+  }
 }
 
 void DesktopExtensionView::ClosedByChrome(extensions::ExtensionHost* host) {

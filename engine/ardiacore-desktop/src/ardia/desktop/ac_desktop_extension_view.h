@@ -128,6 +128,7 @@ class DesktopExtensionView : public extensions::ExtensionView,
       base::OnceCallback<void(views::Widget::InitParams*)> configure_params);
   void SetMaximumSize(const gfx::Size& maximum);
   void EnableAutoResize(content::RenderFrameHost* frame);
+  void AnswerPopupRequest();
   void ClosedByChrome(extensions::ExtensionHost* host);
   void CloseSoon();
   void CloseNow();

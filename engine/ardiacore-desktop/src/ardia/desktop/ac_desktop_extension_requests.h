@@ -5,6 +5,7 @@
 #include <string>
 
 #include "ardia/desktop/ac_desktop_engine_ops.h"
+#include "ardia/desktop/ac_desktop_link_to_copy.h"
 #include "base/functional/callback_forward.h"
 #include "chrome/browser/ui/extensions/extension_popup_types.h"
 
@@ -15,6 +16,7 @@ namespace ardia::desktop {
 using WindowOfBrowser = uint64_t (*)(const BrowserWindowInterface* browser);
 
 void InstallDesktopExtensionRequests(DesktopBridgeEventEmitter emit,
+                                     DesktopQuestion ask,
                                      WindowOfBrowser window_of);
 void UninstallDesktopExtensionRequests();
 bool IsExtensionPopupWaiting(int request,

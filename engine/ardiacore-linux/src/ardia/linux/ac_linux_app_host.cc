@@ -696,10 +696,11 @@ class LinuxAppHost : public BrowserCollectionObserver,
 
     TheLifecycle().BeginStart(std::this_thread::get_id());
     ardia::desktop::InstallDesktopNavigationHold();
-    ardia::desktop::InstallDesktopLinkToCopy(
+    const auto ask_app =
         base::BindRepeating([](const base::DictValue& question) {
           return TheHost().AskQuestion(question);
-        }));
+        });
+    ardia::desktop::InstallDesktopLinkToCopy(ask_app);
     ac_engine_set_event_sink(&LinuxAppHost::OnEngineServiceEvent, nullptr);
     const auto emit_bridge = base::BindRepeating(
         [](base::WeakPtr<LinuxAppHost> host, base::DictValue event) {
@@ -710,7 +711,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
         weak_factory_.GetWeakPtr());
     ardia::desktop::InstallDesktopExtensionInstallPrompt(emit_bridge);
     ardia::desktop::InstallDesktopExtensionRequests(
-        emit_bridge, [](const BrowserWindowInterface* browser) {
+        emit_bridge, ask_app, [](const BrowserWindowInterface* browser) {
           return TheHost().ParentOfBrowser(browser);
         });
     if (IsRunningOnWayland()) {

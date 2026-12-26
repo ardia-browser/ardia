@@ -195,6 +195,10 @@ class DesktopHostParityTests(unittest.TestCase):
                     self.assertGreater(placed.index(moved), placed.index('hosted.parent = '))
         self.assertIn('return TheHost().ParentOfBrowser(browser);', body(self.linux, r'bool StartLibrary\('))
         self.assertIn('return ParentId(entry.second.parent);', body(self.win_host, r'void Host::Start\(\)'))
+        self.assertIn('InstallDesktopExtensionRequests(\n        emit_bridge, ask_app, [](',
+                      body(self.linux, r'bool StartLibrary\('))
+        self.assertRegex(body(self.win_host, r'void Host::Start\(\)'),
+                         r'InstallDesktopExtensionRequests\([^}]*\}\),\s*base::BindRepeating\(&AskQuestion\),')
         placed = body(self.linux, r'bool PlaceTabInParent\(')
         self.assertRegex(placed, r'second\.parent = parent;[^}]*EndExtensionPopupOfMovedTab\(from\);\s*return true;')
         requests = (DESKTOP / 'ac_desktop_extension_requests.cc').read_text()
@@ -226,6 +230,10 @@ class DesktopHostParityTests(unittest.TestCase):
                          r'Wait\(\) = std::make_unique<PopupWait>\(\*request, tab\);[\s\S]*'
                          r'if \(close\) \{\s*std::move\(close\)\.Run\(\);')
         self.assertIn('g_window_of(&browser)', body(requests, r'OpenActionPopup\('))
+        self.assertRegex(body(requests, r'OpenActionPopup\('),
+                         r'taken = Ask\(\)\.Run\([^;]*"extensionActionPopup"[^;]*\.Set\("tab", key\)[^;]*'
+                         r'\.Set\("extensionId", extension\.id\(\)\)\)\);\s*if \(taken != "true"\) \{\s*'
+                         r'return std::nullopt;\s*\}[^}]*Requests\(\)\.Begin\(')
         self.assertIn('g_window_of(browser)', body(requests, r'bool IsExtensionPopupWaiting\('))
         view = (DESKTOP / 'ac_desktop_extension_view.cc').read_text()
         opened = body(view, r'DesktopExtensionView::Open\(')
@@ -237,9 +245,14 @@ class DesktopHostParityTests(unittest.TestCase):
         self.assertRegex(opened, r'CloseExtensionPopupIfTabMoves\(\s*options\.popup_request,\s*'
                                  r'base::BindOnce\(&DesktopExtensionView::CloseSoon,\s*view->weak_factory_')
         self.assertNotIn('RegisterWillDetach', view)
-        self.assertRegex(body(view, r'void DesktopExtensionView::OnLoaded\(\)'),
-                         r'shown =\s*host_->IsRendererLive\(\) && host_->document_element_available\(\);\s*'
-                         r'AnswerExtensionPopup\(popup_request_, shown \? host_\.get\(\) : nullptr\);')
+        self.assertIn('AnswerPopupRequest();', body(view, r'void DesktopExtensionView::OnLoaded\(\)'))
+        self.assertRegex(body(view, r'void DesktopExtensionView::ShowInactive\(\)'),
+                         r'widget_->ShowInactive\(\);\s*AnswerPopupRequest\(\);')
+        self.assertRegex(body(view, r'void DesktopExtensionView::AnswerPopupRequest\(\)'),
+                         r'if \(!host_->has_loaded_once\(\)\) \{\s*return;\s*\}\s*const bool drawn =\s*'
+                         r'host_->IsRendererLive\(\) && host_->document_element_available\(\);\s*'
+                         r'if \(!drawn \|\| widget_->IsVisible\(\)\) \{\s*'
+                         r'AnswerExtensionPopup\(popup_request_, drawn \? host_\.get\(\) : nullptr\);')
 
     def test_windows_install_prompts_name_profiles_the_way_the_host_does(self):
         profiles = strip_comments((WIN / 'profiles.cc').read_text())

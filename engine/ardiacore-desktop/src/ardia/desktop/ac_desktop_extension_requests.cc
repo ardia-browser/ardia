@@ -35,6 +35,11 @@ DesktopBridgeEventEmitter& Emitter() {
   return *emit;
 }
 
+DesktopQuestion& Ask() {
+  static base::NoDestructor<DesktopQuestion> ask;
+  return *ask;
+}
+
 ExtensionPopupRequests<ShowPopupCallback>& Requests() {
   static base::NoDestructor<ExtensionPopupRequests<ShowPopupCallback>> requests;
   return *requests;
@@ -103,6 +108,15 @@ std::optional<bool> OpenActionPopup(BrowserWindowInterface& browser,
   DesktopTabObserver* page =
       contents ? DesktopTabObserver::FromWebContents(contents) : nullptr;
   const std::string key = page ? page->key() : std::string();
+  const std::optional<std::string> taken = Ask().Run(
+      base::DictValue()
+          .Set("question", "extensionActionPopup")
+          .Set("tab", key)
+          .Set("payload",
+               base::DictValue().Set("extensionId", extension.id())));
+  if (taken != "true") {
+    return std::nullopt;
+  }
   ShowPopupCallback replaced;
   const std::optional<int> request =
       Requests().Begin(key, &browser, g_window_of(&browser), extension.id(),
@@ -131,8 +145,10 @@ std::optional<bool> OpenActionPopup(BrowserWindowInterface& browser,
 }
 
 void InstallDesktopExtensionRequests(DesktopBridgeEventEmitter emit,
+                                     DesktopQuestion ask,
                                      WindowOfBrowser window_of) {
   Emitter() = std::move(emit);
+  Ask() = std::move(ask);
   g_window_of = window_of;
   g_ardia_open_action_popup = &OpenActionPopup;
 }
@@ -142,6 +158,7 @@ void UninstallDesktopExtensionRequests() {
     g_ardia_open_action_popup = nullptr;
   }
   Emitter().Reset();
+  Ask().Reset();
   AnswerExtensionPopup(Requests().current(), nullptr);
 }
 

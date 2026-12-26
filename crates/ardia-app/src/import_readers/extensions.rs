@@ -89,6 +89,7 @@ pub fn plan_listing(
         targets,
         left_out,
         store_opened: false,
+        store_tabs: Vec::new(),
     })
 }
 

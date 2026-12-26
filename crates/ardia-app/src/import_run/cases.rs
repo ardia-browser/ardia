@@ -1213,6 +1213,143 @@ fn open_store_pages_preserves_order_with_new_tab_position_top() {
     );
 }
 
+fn store_page_tabs(app: &AppCoordinator, url: &str) -> Vec<ardia_state::TabId> {
+    let state = app.store().snapshot();
+    state
+        .tabs
+        .values()
+        .filter(|t| t.url == url)
+        .map(|t| t.id.clone())
+        .collect()
+}
+
+fn listing_with_store_page(app: &AppCoordinator, profile: &ProfileId, url: &str) -> u64 {
+    let run = begin(app, &chrome(&["extensions"]));
+    app.update_import(run, |progress| {
+        progress.extensions = Some(ardia_ui::host_data::ExtensionListing {
+            source_name: "Arc".into(),
+            targets: vec![ardia_ui::host_data::ExtensionTarget {
+                profile_id: profile.clone(),
+                profile_name: "Person".into(),
+                extensions: vec![ardia_ui::host_data::ListedExtension {
+                    id: "abcdefghijklmnopabcdefghijklmnop".into(),
+                    name: "Store Extension".into(),
+                    web_store_url: url.to_owned(),
+                    off_in_source: false,
+                    pinned_in_source: false,
+                }],
+            }],
+            ..Default::default()
+        });
+    });
+    run
+}
+
+fn store_page_shown(app: &AppCoordinator, profile: &ProfileId, url: &str) -> bool {
+    app.bridge
+        .lock()
+        .import
+        .as_ref()
+        .and_then(|p| p.extensions.as_ref())
+        .is_some_and(|listing| listing.store_page_open(profile, url))
+}
+
+#[test]
+fn clicking_a_store_page_again_keeps_the_one_tab_it_opened() {
+    let app = coordinator(|_| {});
+    let profile = app.store().snapshot().last_active_profile();
+    let url = "https://chromewebstore.google.com/detail/abcdefghijklmnopabcdefghijklmnop";
+    listing_with_store_page(&app, &profile, url);
+    assert!(!store_page_shown(&app, &profile, url));
+
+    app.open_store_pages(&profile, &[url.to_owned()]);
+    let first = store_page_tabs(&app, url);
+    assert_eq!(first.len(), 1, "the first click opens the store page");
+    assert!(
+        store_page_shown(&app, &profile, url),
+        "the row shows its page is open"
+    );
+
+    app.open_store_pages(&profile, &[url.to_owned()]);
+    app.open_store_pages(&profile, &[url.to_owned()]);
+    assert_eq!(
+        store_page_tabs(&app, url),
+        first,
+        "more clicks leave the one tab the first click opened"
+    );
+}
+
+#[test]
+fn a_closed_store_page_opens_again_and_open_all_skips_the_open_one() {
+    let app = coordinator(|_| {});
+    let profile = app.store().snapshot().last_active_profile();
+    let url = "https://chromewebstore.google.com/detail/abcdefghijklmnopabcdefghijklmnop";
+    let other = "https://chromewebstore.google.com/detail/ponmlkjihgfedcbaponmlkjihgfedcba";
+    listing_with_store_page(&app, &profile, url);
+
+    app.open_store_pages(&profile, &[url.to_owned()]);
+    let first = store_page_tabs(&app, url);
+    let _ = app.dispatch_action(ardia_state::Action::CloseTabs {
+        tabs: first.clone(),
+        last_closes_window: false,
+    });
+    assert!(
+        store_page_tabs(&app, url).is_empty(),
+        "the store tab was closed"
+    );
+
+    app.open_store_pages(&profile, &[url.to_owned()]);
+    let reopened = store_page_tabs(&app, url);
+    assert_eq!(reopened.len(), 1, "a closed store page opens again");
+    assert_ne!(reopened, first);
+
+    app.open_store_pages(&profile, &[url.to_owned(), other.to_owned()]);
+    assert_eq!(
+        store_page_tabs(&app, url),
+        reopened,
+        "open all skips the page already open"
+    );
+    assert_eq!(
+        store_page_tabs(&app, other).len(),
+        1,
+        "open all still opens the rest"
+    );
+}
+
+#[test]
+fn a_store_page_opened_in_one_profile_still_opens_once_in_another() {
+    let app = coordinator(|_| {});
+    let home = app.store().snapshot().last_active_profile();
+    let work = app
+        .dispatch_action(ardia_state::Action::CreateProfile {
+            name: "Work".into(),
+            color: None,
+            icon: None,
+        })
+        .expect("a second profile")
+        .profile
+        .expect("its id");
+    let url = "https://chromewebstore.google.com/detail/abcdefghijklmnopabcdefghijklmnop";
+    listing_with_store_page(&app, &home, url);
+
+    app.open_store_pages(&home, &[url.to_owned()]);
+    assert!(store_page_shown(&app, &home, url));
+    assert!(
+        !store_page_shown(&app, &work, url),
+        "the other profile's row still reads Store Page"
+    );
+
+    app.open_store_pages(&work, &[url.to_owned()]);
+    assert!(store_page_shown(&app, &work, url));
+    app.open_store_pages(&home, &[url.to_owned()]);
+    app.open_store_pages(&work, &[url.to_owned()]);
+    assert_eq!(
+        store_page_tabs(&app, url).len(),
+        2,
+        "each profile keeps the one tab its first click opened"
+    );
+}
+
 fn open_tab(url: &str) -> IncomingTab {
     IncomingTab {
         url: url.into(),

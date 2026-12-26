@@ -290,12 +290,60 @@ impl AppCoordinator {
         let Some(window) = self.store_page_window(profile) else {
             return;
         };
-        ardia_telemetry::counts::add("import_extension_store_pages_opened", urls.len() as u64);
-        self.open_pages_in(&window, profile, urls);
+        let state = self.store.snapshot();
+        let already: Vec<String> = self
+            .bridge
+            .lock()
+            .import
+            .as_ref()
+            .and_then(|progress| progress.extensions.as_ref())
+            .map(|listing| {
+                listing
+                    .store_tabs
+                    .iter()
+                    .filter(|(owner, _, tab)| {
+                        owner == profile
+                            && state
+                                .tabs
+                                .get(tab)
+                                .is_some_and(|t| &t.profile_id == profile)
+                    })
+                    .map(|(_, url, _)| url.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let fresh: Vec<String> = urls
+            .iter()
+            .filter(|url| !already.contains(url))
+            .cloned()
+            .collect();
+        ardia_telemetry::counts::add("import_extension_store_pages_opened", fresh.len() as u64);
+        let opened = self.open_pages_in(&window, profile, &fresh);
+        let run = self.bridge.lock().import.as_ref().map(|p| p.run);
+        if let Some(run) = run {
+            self.update_import(run, |progress| {
+                if let Some(listing) = progress.extensions.as_mut() {
+                    listing.store_tabs.retain(|(owner, url, _)| {
+                        owner != profile || !opened.iter().any(|(new, _)| new == url)
+                    });
+                    listing.store_tabs.extend(
+                        opened
+                            .into_iter()
+                            .map(|(url, tab)| (profile.clone(), url, tab)),
+                    );
+                }
+            });
+        }
     }
 
-    fn open_pages_in(&self, window: &ardia_state::WindowId, profile: &ProfileId, urls: &[String]) {
+    fn open_pages_in(
+        &self,
+        window: &ardia_state::WindowId,
+        profile: &ProfileId,
+        urls: &[String],
+    ) -> Vec<(String, ardia_state::TabId)> {
         let mut after = None;
+        let mut opened_tabs = Vec::new();
         for url in urls {
             let action = ardia_state::Action::NewTab {
                 window: window.clone(),
@@ -309,10 +357,12 @@ impl AppCoordinator {
             };
             self.show_held_windows_clicked_into(&action);
             let opened = self.dispatch_quietly(action).and_then(|o| o.tab);
-            if opened.is_some() {
+            if let Some(tab) = &opened {
+                opened_tabs.push((url.clone(), tab.clone()));
                 after = opened;
             }
         }
+        opened_tabs
     }
 
     pub(crate) fn mark_store_pages_opened(&self) {

@@ -1,11 +1,12 @@
 use crate::primitives::tokens::typography::TextRole;
+use ardia_state::ProfileId;
 use ardia_theme::tokens::{TypeSize, space};
 use gpui::{IntoElement, ParentElement, SharedString, Styled, div, prelude::*};
 
 use crate::host_data::{ExtensionListing, source_notes};
 use crate::icon_picker::symbols::{SymbolWeight, symbol};
 use crate::msg::Msg;
-use crate::primitives::controls::{Badge, BadgeSize, BadgeTone, ButtonKind, PushButton};
+use crate::primitives::controls::{Badge, BadgeSize, BadgeTone, ButtonKind, LinkTone, PushButton};
 use crate::scale::px;
 
 use super::{ImportWindowView, title_block};
@@ -391,6 +392,18 @@ pub fn unlock_body(
         .into_any_element()
 }
 
+impl ExtensionListing {
+    pub fn listed_count(&self) -> usize {
+        self.targets.iter().map(|t| t.extensions.len()).sum()
+    }
+
+    pub fn store_page_open(&self, profile: &ProfileId, url: &str) -> bool {
+        self.store_tabs
+            .iter()
+            .any(|(owner, opened, _)| owner == profile && opened == url)
+    }
+}
+
 pub fn listing_body(view: &ImportWindowView, listing: &ExtensionListing) -> gpui::AnyElement {
     let p = view.look.p;
     let total = listing.listed_count();
@@ -456,6 +469,12 @@ pub fn listing_body(view: &ImportWindowView, listing: &ExtensionListing) -> gpui
                         let host = view.host.clone();
                         let profile = profile.clone();
                         let url = extension.web_store_url.clone();
+                        let opened = listing.store_page_open(&profile, &url);
+                        let (link, tone, selector) = if opened {
+                            (crate::i18n::t("Opened"), LinkTone::Quiet, format!("import-store-opened:{}", extension.id))
+                        } else {
+                            (crate::i18n::t("Store Page"), LinkTone::Accent, format!("import-store:{}", extension.id))
+                        };
                         div()
                             .flex()
                             .items_center()
@@ -480,9 +499,9 @@ pub fn listing_body(view: &ImportWindowView, listing: &ExtensionListing) -> gpui
                             .child(
                                 crate::primitives::controls::PushButton::sized_link(
                                     SharedString::from(format!("import-store:{}", extension.id)),
-                                    crate::i18n::t("Store Page"),
+                                    link,
                                     TypeSize::Small,
-                                    crate::primitives::controls::LinkTone::Accent,
+                                    tone,
                                     &p,
                                     move |_, _, _| {
                                         host.import_command(
@@ -491,7 +510,8 @@ pub fn listing_body(view: &ImportWindowView, listing: &ExtensionListing) -> gpui
                                                 urls: vec![url.clone()],
                                             },
                                         );
-                                    }),
+                                    })
+                                    .debug_selector(move || selector),
                             )
                     }))
             }))

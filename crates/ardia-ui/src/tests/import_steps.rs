@@ -823,3 +823,59 @@ fn a_refused_engine_offer_stays_answered_when_the_run_reports_more_progress(
         "the offer button stays gone, so the failure counts once"
     );
 }
+
+#[gpui::test]
+fn a_store_page_link_shows_its_page_is_open(cx: &mut TestAppContext) {
+    let (host, handle) = open(cx, two_profiles());
+    click(cx, handle, "import-start");
+    click(cx, handle, "import-start");
+    let url = "https://chromewebstore.google.com/detail/abcdefghijklmnopabcdefghijklmnop";
+    let mut progress = host.import_progress().expect("a run");
+    for stage in &mut progress.stages {
+        stage.state = crate::host_data::StageState::Done;
+        stage.done = 1;
+    }
+    progress.finished = true;
+    progress.extensions = Some(crate::host_data::ExtensionListing {
+        source_name: "Chrome".into(),
+        targets: vec![crate::host_data::ExtensionTarget {
+            profile_id: ardia_state::ProfileId::new("work"),
+            profile_name: "Work".into(),
+            extensions: vec![crate::host_data::ListedExtension {
+                id: "abcdefghijklmnopabcdefghijklmnop".into(),
+                name: "Store Extension".into(),
+                web_store_url: url.into(),
+                off_in_source: false,
+                pinned_in_source: false,
+            }],
+        }],
+        ..Default::default()
+    });
+    host.set_import_progress(Some(progress.clone()));
+    cx.executor().advance_clock(crate::import::DONE_DELAY * 2);
+    cx.run_until_parked();
+    let mut visual = VisualTestContext::from_window(handle.into(), cx);
+    visual.run_until_parked();
+    assert!(
+        visual
+            .debug_bounds("import-store-opened:abcdefghijklmnopabcdefghijklmnop")
+            .is_none(),
+        "the link reads Store Page before its page is open"
+    );
+
+    if let Some(listing) = progress.extensions.as_mut() {
+        listing.store_tabs.push((
+            ardia_state::ProfileId::new("work"),
+            url.into(),
+            ardia_state::TabId::from("store-tab"),
+        ));
+    }
+    host.set_import_progress(Some(progress));
+    visual.run_until_parked();
+    assert!(
+        visual
+            .debug_bounds("import-store-opened:abcdefghijklmnopabcdefghijklmnop")
+            .is_some(),
+        "the link shows the page is open once it is"
+    );
+}

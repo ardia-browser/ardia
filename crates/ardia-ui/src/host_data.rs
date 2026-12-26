@@ -793,12 +793,7 @@ pub struct ExtensionListing {
     pub targets: Vec<ExtensionTarget>,
     pub left_out: Vec<LeftOutExtension>,
     pub store_opened: bool,
-}
-
-impl ExtensionListing {
-    pub fn listed_count(&self) -> usize {
-        self.targets.iter().map(|t| t.extensions.len()).sum()
-    }
+    pub store_tabs: Vec<(ProfileId, String, TabId)>,
 }
 
 pub fn source_notes(extension: &ListedExtension, source_name: &str) -> String {

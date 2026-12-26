@@ -197,6 +197,46 @@ fn listed(cx: &mut TestAppContext, handle: WindowHandle<SettingsWindowView>) -> 
 }
 
 #[gpui::test]
+fn the_shortcuts_search_finds_a_command_by_its_translated_title(cx: &mut TestAppContext) {
+    let language = |language: &str| ardia_state::Action::UpdateSettings {
+        patch: ardia_state::settings::SettingsPatch::new().set("language", language),
+        from_sync: false,
+    };
+    let (host, handle) = super::a11y_scenes::settings_window(cx, |host| {
+        host.dispatch(language("zh-Hans"));
+    });
+    let found = |cx: &mut TestAppContext, query: &str| {
+        handle.with_view(cx, |view, _, cx| {
+            view.shortcut_query = query.into();
+            cx.notify();
+        });
+        cx.run_until_parked();
+        listed(cx, handle)
+    };
+    let settings = "openSettings".to_owned();
+    assert!(
+        found(cx, "设置").contains(&settings),
+        "the translated title"
+    );
+    assert!(
+        found(cx, "settings").contains(&settings),
+        "the English title still"
+    );
+    assert!(
+        found(cx, "文件").iter().any(|id| id == "newTab"),
+        "the translated menu"
+    );
+    host.dispatch(language("en"));
+    cx.run_until_parked();
+    assert!(
+        found(cx, "设置").is_empty(),
+        "back in English the Chinese title is gone"
+    );
+    assert!(found(cx, "settings").contains(&settings));
+    crate::i18n::set(crate::i18n::Locale::English);
+}
+
+#[gpui::test]
 fn typing_a_combo_in_words_finds_the_command_bound_to_it(cx: &mut TestAppContext) {
     let handle = settings(cx);
     click(cx, handle, "settings-pane:Shortcuts");

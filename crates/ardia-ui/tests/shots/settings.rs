@@ -474,3 +474,23 @@ pub(super) fn shoot_middle_click_autoscroll_in_settings() {
         );
     }
 }
+
+pub(super) fn shoot_the_shortcuts_search_in_simplified_chinese() {
+    let mut shot = settings_shot("zh-Hans", Pane::Shortcuts);
+    let at = bounds_of(&mut shot, "shortcuts-search").center();
+    click(&mut shot, at, 1);
+    shot.settle();
+    shot.cx
+        .update_window(shot.handle, |_, window, cx| {
+            for ch in "设置".chars() {
+                let mut keystroke = gpui::Keystroke::parse("a").expect("a keystroke");
+                keystroke.key = ch.to_string();
+                keystroke.key_char = Some(ch.to_string());
+                window.dispatch_keystroke(keystroke, cx);
+            }
+        })
+        .expect("the window is open");
+    shot.settle();
+    shot.save("shortcuts-search-zh-hans", 0, 700);
+    ardia_ui::i18n::set(ardia_ui::i18n::Locale::English);
+}

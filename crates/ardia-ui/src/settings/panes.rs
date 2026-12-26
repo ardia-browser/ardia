@@ -2226,8 +2226,11 @@ fn resolve_shortcuts(view: &SettingsWindowView) -> Vec<ResolvedShortcut> {
             bindings: map.bindings(&entry.id).to_vec(),
             named_lower: [
                 entry.title.as_ref(),
+                shortcut_names::shortcut_title(&entry.id, &entry.title).as_ref(),
                 entry.menu.as_str(),
+                crate::i18n::tr(&entry.menu),
                 entry.submenu.as_str(),
+                shortcut_names::shown_submenu(&entry.submenu).as_str(),
                 entry.shown.as_str(),
                 entry.also.join("\n").as_str(),
                 entry.mouse.as_deref().unwrap_or_default(),

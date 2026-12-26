@@ -597,6 +597,10 @@ pub fn main() {
             "middle-click-autoscroll-settings",
             settings::shoot_middle_click_autoscroll_in_settings,
         ),
+        (
+            "shortcuts-search-zh-hans",
+            settings::shoot_the_shortcuts_search_in_simplified_chinese,
+        ),
     ];
     if let Ok(only) = std::env::var("ARDIA_SHOT_ONLY") {
         for &(name, film) in films {

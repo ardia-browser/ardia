@@ -5,6 +5,7 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use ardia_shell::HostModule;
+use ardia_state::platform::PlatformProfile;
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
@@ -249,7 +250,9 @@ impl Pillars {
     }
 
     fn webkit_inbound(&self) -> Option<Inbound> {
-        if !ardia_platform::OsKind::current().is_mac()
+        if !PlatformProfile::current()
+            .capabilities
+            .webkit_engine_option()
             || self.manifest.capabilities.scripts.is_none()
         {
             return None;

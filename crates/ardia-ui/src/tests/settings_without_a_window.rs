@@ -1,0 +1,83 @@
+use ardia_state::commands::Command;
+use ardia_state::windows::WindowKind;
+use gpui::{TestAppContext, WindowHandle};
+
+use super::support::{Browser, settings_window};
+use crate::host::SETTINGS_WINDOW_ID;
+use crate::keybindings::RunCommand;
+use crate::mock::HostCall;
+use crate::settings::{SettingsDestination, SettingsWindowView};
+use crate::window::command_home::runs_without_a_window;
+
+fn press(settings: WindowHandle<SettingsWindowView>, cx: &mut TestAppContext, id: &str) {
+    let id = id.to_owned();
+    settings
+        .update(cx, |_, window, cx| {
+            window.activate_window();
+            window.dispatch_action(Box::new(RunCommand::new(id)), cx);
+        })
+        .expect("settings are open");
+    cx.run_until_parked();
+}
+
+fn sent_to_the_app(browser: &Browser) -> Vec<(String, String)> {
+    browser
+        .host
+        .take_calls()
+        .into_iter()
+        .filter_map(|call| match call {
+            HostCall::AppCommand { window, command } => Some((window.as_str().to_owned(), command)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[gpui::test]
+fn app_shortcuts_pressed_in_settings_reach_the_app_when_no_browser_window_is_open(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open(cx);
+    let settings = settings_window(cx, browser.host.clone());
+    cx.run_until_parked();
+    browser.remove_window(cx);
+    let mut reached = 0;
+    for command in Command::ALL.iter().copied().filter(|c| c.is_app_wide()) {
+        if matches!(command, Command::NewWindow | Command::CloseWindow)
+            || SettingsDestination::from_command(command, None, None).is_some()
+        {
+            continue;
+        }
+        browser.host.take_calls();
+        press(settings, cx, command.id());
+        let expected = if runs_without_a_window(command) {
+            reached += 1;
+            vec![(SETTINGS_WINDOW_ID.to_owned(), command.id().to_owned())]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(sent_to_the_app(&browser), expected, "{command:?}");
+    }
+    assert!(reached > 15, "only {reached} commands reached the app");
+}
+
+#[gpui::test]
+fn new_window_pressed_in_settings_still_opens_one_when_no_browser_window_is_open(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open(cx);
+    let settings = settings_window(cx, browser.host.clone());
+    cx.run_until_parked();
+    browser.remove_window(cx);
+    let mains = |browser: &Browser| {
+        browser
+            .state()
+            .windows
+            .values()
+            .filter(|window| window.kind == WindowKind::Main)
+            .count()
+    };
+    let before = mains(&browser);
+    press(settings, cx, "newWindow");
+    assert_eq!(mains(&browser), before + 1);
+    assert_eq!(sent_to_the_app(&browser), Vec::new());
+}

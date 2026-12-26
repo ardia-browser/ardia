@@ -288,6 +288,73 @@ fn every_command_reaches_a_handler_and_app_commands_never_bounce_to_the_window()
     );
 }
 
+fn close_every_window(app: &crate::AppCoordinator) {
+    for window in app.store().snapshot().window_order.clone() {
+        app.dispatch_action(Action::CloseWindow { window })
+            .expect("closed");
+    }
+    app.pump();
+    app.take_effects();
+    assert!(app.store().snapshot().windows.is_empty());
+}
+
+#[test]
+fn the_commands_said_to_run_without_a_window_are_the_ones_that_do() {
+    use ardia_ui::window::command_home::{CommandHome, home, runs_without_a_window};
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let app = routed_app();
+    let mut wrong = Vec::new();
+    for command in Command::ALL.iter().copied().filter(|c| c.is_app_wide()) {
+        if matches!(command, Command::Quit | Command::Undo | Command::Redo)
+            || home(command) == CommandHome::Platform
+            || command.refusal().is_some()
+        {
+            continue;
+        }
+        close_every_window(&app);
+        let id = command.id();
+        let result = app.run_command(id, command.spec().variants.first().map(|v| v.arg));
+        let wants_a_window = matches!(
+            &result,
+            Err(problem) if problem.starts_with("there's no window") || problem.starts_with("there's no tab")
+        );
+        if wants_a_window == runs_without_a_window(command) {
+            wrong.push((id, result));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+#[test]
+fn settings_opens_windows_when_no_browser_window_is_left() {
+    use ardia_ui::UiHost;
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let app = routed_app();
+    let press = |id: &str| {
+        close_every_window(&app);
+        app.run_app_command(
+            ardia_state::WindowId::new(ardia_ui::host::SETTINGS_WINDOW_ID),
+            id,
+        );
+        app.store()
+            .snapshot()
+            .windows
+            .values()
+            .map(|window| window.kind)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(press("newIncognitoWindow"), [WindowKind::Incognito]);
+    assert_eq!(press("newLittleArdia"), [WindowKind::LittleArdia]);
+    assert_eq!(press("reopenClosedWindow"), [WindowKind::Main]);
+    assert_eq!(press("reopenClosedTab"), [WindowKind::Main]);
+    assert_eq!(press("searchWithLittleArdia"), []);
+    assert!(
+        app.take_effects()
+            .iter()
+            .any(|effect| matches!(effect, ShellEffect::ToggleLittleSearch { .. }))
+    );
+}
+
 #[test]
 fn a_command_this_platform_refuses_says_why_on_every_route() {
     let _scope = crate::control_scope::ControlScope::isolated();

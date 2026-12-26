@@ -357,14 +357,6 @@ impl V3Env for CoordinatorV3Env {
             return done(Err("Ardia is closing".into()));
         };
         let method = method.to_owned();
-        if method == crate::control_protocol::OPEN_QUEUED {
-            return crate::instance::on_a_worker(&coordinator, move |c| {
-                let opened = c
-                    .control_admits(0, &method)
-                    .and_then(|()| crate::ipc::wire::open_queued(c, &params));
-                done(opened.map_err(control_failure));
-            });
-        }
         coordinator.post(move |c| answer_control(c, &method, params, done));
     }
 

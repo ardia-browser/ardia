@@ -129,10 +129,7 @@ fn post_under(
     });
 }
 
-pub(crate) fn open_queued(
-    coordinator: &AppCoordinator,
-    params: &Value,
-) -> Result<Value, ControlError> {
+fn open_queued(coordinator: &AppCoordinator, params: &Value) -> Result<Value, ControlError> {
     use crate::control_protocol::OPEN_QUEUED;
     if let Some(problem) = crate::control_methods::params_problem(OPEN_QUEUED, params, &["record"])
     {

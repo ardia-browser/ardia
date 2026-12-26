@@ -614,7 +614,7 @@
  "Create": "创建",
  "Create Profile": "创建个人资料",
  "Create a Profile": "创建个人资料",
- "Create an API token (bitbucket.org › Personal settings › API tokens, with read access to pull requests and repositories), then enter your Atlassian account email with it. Bitbucket can't search review requests across repositories, so the folder lists your own pull requests.": "创建 API 令牌（bitbucket.org › Personal settings › API tokens，需具备拉取请求和代码库的读取权限），然后连同你的 Atlassian 账户电子邮件一起输入。Bitbucket 无法跨代码库搜索审查请求，因此该文件夹列出的是你自己的拉取请求。",
+ "Create an API token (bitbucket.org › Personal settings › API tokens, with read access to your account, workspaces, pull requests and repositories), then enter your Atlassian account email with it. Bitbucket can't search review requests across repositories, so the folder lists your own pull requests in every workspace you belong to.": "创建 API 令牌（bitbucket.org › Personal settings › API tokens，需具备账户、工作区、拉取请求和代码库的读取权限），然后连同你的 Atlassian 账户电子邮件一起输入。Bitbucket 无法跨代码库搜索审查请求，因此该文件夹列出的是你在所加入的每个工作区中自己的拉取请求。",
  "Create an API token at id.atlassian.com › Security › API tokens, then enter your Confluence Cloud site and account email.": "在 id.atlassian.com › Security › API tokens 创建 API 令牌，然后输入你的 Confluence Cloud 站点和账户电子邮件。",
  "Create an internal integration at notion.so/my-integrations (read content; read user information for editor names), copy its secret, and share the pages or teamspaces you want with it (••• › Connections).": "在 notion.so/my-integrations 创建内部集成（读取内容；读取用户信息以显示编辑者姓名），拷贝其密钥，然后将你需要的页面或团队空间共享给它（••• › Connections）。",
  "Created by Me": "我创建的",

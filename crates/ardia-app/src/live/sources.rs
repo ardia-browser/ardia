@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use ardia_state::live::documents::{
     CONFLUENCE_CQL, DRIVE_QUERY, map_bitbucket, map_confluence, map_drive_reply, map_notion,
@@ -1342,6 +1342,35 @@ impl GithubClient {
 
 pub type Viewer = (String, Option<String>, Option<String>);
 
+fn bitbucket_pages(
+    net: &Net,
+    base: &str,
+    auth: &str,
+    url: String,
+) -> Result<Vec<Value>, LiveError> {
+    let mut values = Vec::new();
+    let mut visited = HashSet::new();
+    let mut next = Some(url);
+    while let Some(url) = next {
+        if !url.starts_with(&format!("{base}/")) || !visited.insert(url.clone()) {
+            return Err(LiveError::new(
+                LiveErrorKind::Other,
+                "Bitbucket sent a page link Ardia can't follow",
+            ));
+        }
+        let (page, _) = net.request("GET", &url, &[("Authorization", auth.to_owned())], None)?;
+        values.extend(
+            page.get("values")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .cloned(),
+        );
+        next = page.get("next").and_then(Value::as_str).map(str::to_owned);
+    }
+    Ok(values)
+}
+
 pub fn fetch_bitbucket(
     net: &Net,
     state: &LiveState,
@@ -1359,20 +1388,59 @@ pub fn fetch_bitbucket(
         .get(&LiveSourceId::Bitbucket)
         .ok_or_else(|| LiveError::new(LiveErrorKind::SignedOut, "Not signed in"))?;
     let base = net.endpoints.bitbucket();
-    let (page, _) = net.request(
-        "GET",
-        &format!(
-            "{base}/pullrequests/{}?state=OPEN&pagelen=50",
-            encode(&me.login)
-        ),
-        &[("Authorization", auth.clone())],
-        None,
+    let workspaces = bitbucket_pages(
+        net,
+        &base,
+        &auth,
+        format!("{base}/user/workspaces?pagelen=100"),
     )?;
-    Ok(page
-        .get("values")
-        .and_then(Value::as_array)
+    let slugs: Vec<&str> = workspaces
+        .iter()
+        .filter_map(|w| w.pointer("/workspace/slug").and_then(Value::as_str))
+        .collect();
+    let mut prs = Vec::new();
+    let mut failed_workspaces = HashSet::new();
+    let mut first_failure = None;
+    for slug in &slugs {
+        match bitbucket_pages(
+            net,
+            &base,
+            &auth,
+            format!(
+                "{base}/workspaces/{}/pullrequests/{}?state=OPEN&pagelen=50",
+                encode(slug),
+                encode(&me.login)
+            ),
+        ) {
+            Ok(found) => prs.extend(found),
+            Err(error) => {
+                failed_workspaces.insert(*slug);
+                first_failure.get_or_insert(error);
+            }
+        }
+    }
+    if let Some(error) = first_failure
+        && failed_workspaces.len() == slugs.len()
+    {
+        return Err(error);
+    }
+    let kept_from_failed_workspaces = state
+        .items
+        .get(&folder.id)
         .into_iter()
         .flatten()
+        .filter(|it| {
+            it.source == LiveSourceId::Bitbucket
+                && it.pr.as_ref().is_some_and(|pr| {
+                    pr.repo
+                        .split('/')
+                        .next()
+                        .is_some_and(|ws| failed_workspaces.contains(ws))
+                })
+        })
+        .cloned();
+    Ok(prs
+        .iter()
         .filter_map(|pr| {
             let repo = pr
                 .pointer("/destination/repository/full_name")
@@ -1390,6 +1458,7 @@ pub fn fetch_bitbucket(
                 .map(|(v, _)| v);
             map_bitbucket(pr, statuses.as_ref())
         })
+        .chain(kept_from_failed_workspaces)
         .collect())
 }
 
@@ -1674,6 +1743,127 @@ mod tests {
         );
         assert!(check_reply(&reply(200, json!({"a": 1})), false).is_ok());
         assert_eq!(basic("a", "b"), "Basic YTpi");
+    }
+
+    fn bitbucket_pr(id: u64, repo: &str) -> Value {
+        json!({"id": id, "title": format!("PR {id}"), "updated_on": "2026-01-01T00:00:00Z", "comment_count": 0, "author": {"display_name": "Ann"}, "source": {"branch": {"name": "fix"}}, "destination": {"branch": {"name": "main"}, "repository": {"full_name": repo}}, "links": {"html": {"href": format!("https://bitbucket.org/{repo}/pull-requests/{id}")}}, "participants": []})
+    }
+
+    fn bitbucket_setup(dir: &std::path::Path) -> (SecretStore, Endpoints, LiveState, LiveFolder) {
+        let secrets = SecretStore::isolated(dir.to_path_buf());
+        secrets.set("mock:bitbucket", "api-token");
+        let endpoints = Endpoints {
+            mock: Some("http://stub".into()),
+        };
+        let mut state = LiveState::default();
+        state.config.bitbucket_user = "ann@example.com".into();
+        state.accounts.insert(
+            LiveSourceId::Bitbucket,
+            account("557058:abc", None, None, 0),
+        );
+        let folder: LiveFolder = serde_json::from_value(json!({"id": "f", "profileId": "p", "kind": "pullRequests", "name": "PRs", "sources": ["bitbucket"]})).expect("folder");
+        (secrets, endpoints, state, folder)
+    }
+
+    fn bitbucket_reply(url: &str) -> Reply {
+        let base = "http://stub/bitbucket/2.0";
+        let path = url.strip_prefix(base).unwrap_or(url);
+        match path {
+            "/user/workspaces?pagelen=100" => reply(
+                200,
+                json!({"values": [{"workspace": {"slug": "acme"}}], "next": format!("{base}/user/workspaces?pagelen=100&page=2")}),
+            ),
+            "/user/workspaces?pagelen=100&page=2" => reply(
+                200,
+                json!({"values": [{"workspace": {"slug": "globex"}}, {"workspace": {"slug": "initech"}}]}),
+            ),
+            "/workspaces/acme/pullrequests/557058%3Aabc?state=OPEN&pagelen=50" => reply(
+                200,
+                json!({"values": [bitbucket_pr(7, "acme/app")], "next": format!("{base}/workspaces/acme/pullrequests/557058%3Aabc?state=OPEN&pagelen=50&page=2")}),
+            ),
+            "/workspaces/acme/pullrequests/557058%3Aabc?state=OPEN&pagelen=50&page=2" => {
+                reply(200, json!({"values": [bitbucket_pr(8, "acme/web")]}))
+            }
+            "/workspaces/globex/pullrequests/557058%3Aabc?state=OPEN&pagelen=50" => {
+                reply(200, json!({"values": [bitbucket_pr(9, "globex/api")]}))
+            }
+            "/workspaces/initech/pullrequests/557058%3Aabc?state=OPEN&pagelen=50" => {
+                reply(200, json!({"values": []}))
+            }
+            p if p.ends_with("/statuses?pagelen=50") => reply(200, json!({"values": []})),
+            _ => reply(
+                404,
+                json!({"type": "error", "error": {"message": "There is no API hosted at this URL."}}),
+            ),
+        }
+    }
+
+    #[test]
+    fn bitbucket_fetch_lists_open_pull_requests_from_every_workspace_page() {
+        let dir = tempfile::tempdir().expect("dir");
+        let (secrets, endpoints, state, folder) = bitbucket_setup(dir.path());
+        let transport = StubTransport::new(Box::new(|_, url, _| bitbucket_reply(url)));
+        let net = net_with(&transport, &endpoints, &secrets);
+        let items = fetch_bitbucket(&net, &state, &folder).expect("items");
+        let mut ids: Vec<&str> = items.iter().map(|it| it.id.as_str()).collect();
+        ids.sort();
+        assert_eq!(
+            ids,
+            [
+                "bitbucket:acme/app#7",
+                "bitbucket:acme/web#8",
+                "bitbucket:globex/api#9"
+            ]
+        );
+        let calls = transport.calls.lock();
+        assert!(
+            calls
+                .iter()
+                .all(|(_, url, _, _)| !url.starts_with("http://stub/bitbucket/2.0/pullrequests/"))
+        );
+        assert!(calls.iter().all(|(_, _, headers, _)| {
+            headers
+                .iter()
+                .any(|(k, v)| k == "Authorization" && *v == basic("ann@example.com", "api-token"))
+        }));
+    }
+
+    #[test]
+    fn bitbucket_fetch_keeps_listed_pull_requests_from_a_workspace_that_fails() {
+        let dir = tempfile::tempdir().expect("dir");
+        let (secrets, endpoints, mut state, folder) = bitbucket_setup(dir.path());
+        let listed = map_bitbucket(&bitbucket_pr(3, "initech/ops"), None).expect("item");
+        state.items.insert("f".into(), vec![listed]);
+        let transport = StubTransport::new(Box::new(|_, url, _| {
+            if url.contains("/workspaces/initech/") {
+                reply(403, json!({}))
+            } else {
+                bitbucket_reply(url)
+            }
+        }));
+        let net = net_with(&transport, &endpoints, &secrets);
+        let items = fetch_bitbucket(&net, &state, &folder).expect("items");
+        let mut ids: Vec<&str> = items.iter().map(|it| it.id.as_str()).collect();
+        ids.sort();
+        assert_eq!(
+            ids,
+            [
+                "bitbucket:acme/app#7",
+                "bitbucket:acme/web#8",
+                "bitbucket:globex/api#9",
+                "bitbucket:initech/ops#3"
+            ]
+        );
+
+        let everything_fails = StubTransport::new(Box::new(|_, url, _| {
+            if url.contains("/workspaces/") {
+                reply(403, json!({}))
+            } else {
+                bitbucket_reply(url)
+            }
+        }));
+        let net = net_with(&everything_fails, &endpoints, &secrets);
+        assert!(fetch_bitbucket(&net, &state, &folder).is_err());
     }
 
     #[test]

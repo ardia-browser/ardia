@@ -6761,6 +6761,11 @@ mod tests {
             (press(0x75, "", Modifiers::NONE), "focusCommandBar"),
             (press(0x53, "s", ctrl), "toggleSidebar"),
             (press(0x54, "t", ctrl), "newTab"),
+            (press(0x46, "f", ctrl), "findInPage"),
+            (press(0x72, "", Modifiers::NONE), "findNext"),
+            (press(0x72, "", Modifiers::SHIFT), "findPrevious"),
+            (press(0x45, "e", ctrl), "useSelectionForFind"),
+            (press(0x46, "f", ctrl | Modifiers::OPTION), "findAndReplace"),
         ] {
             assert!(
                 ardia_engine::HostPolicy::handle_key(&policy, engine_window, &event),
@@ -6787,7 +6792,6 @@ mod tests {
         for event in [
             press(0x43, "c", ctrl),
             press(0x41, "a", ctrl),
-            press(0x46, "f", ctrl),
             press(0x50, "p", ctrl),
             press(0x4A, "j", Modifiers::NONE),
             released,

@@ -191,14 +191,6 @@ pub fn keystrokes(event: &KeyEvent) -> Vec<String> {
     out
 }
 
-pub const CHROMIUM_FINDS_IN_LINUX_PAGES: &[&str] = &[
-    "findInPage",
-    "findNext",
-    "findPrevious",
-    "findAndReplace",
-    "useSelectionForFind",
-];
-
 pub const CHROMIUM_RUNS_ON_LINUX_PAGES: &[&str] = &[
     "print",
     "printWithSystemDialog",
@@ -208,8 +200,7 @@ pub const CHROMIUM_RUNS_ON_LINUX_PAGES: &[&str] = &[
 ];
 
 pub fn chromium_keeps_unhandled(command: &str) -> bool {
-    CHROMIUM_FINDS_IN_LINUX_PAGES.contains(&command)
-        || CHROMIUM_RUNS_ON_LINUX_PAGES.contains(&command)
+    CHROMIUM_RUNS_ON_LINUX_PAGES.contains(&command)
 }
 
 #[cfg(test)]

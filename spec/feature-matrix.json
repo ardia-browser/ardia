@@ -117,7 +117,7 @@
       "core": "platform-native",
       "macos": "implemented",
       "windows": "implemented",
-      "linux": "tracked:#7147",
+      "linux": "implemented",
       "iphone": "implemented",
       "android": "implemented"
     },
@@ -1768,28 +1768,28 @@
     "findAndReplace": {
       "macos": "implemented",
       "windows": "implemented",
-      "linux": "tracked:#7147",
+      "linux": "implemented",
       "iphone": "desktop-only:desktop-specific-command",
       "android": "desktop-only:desktop-specific-command"
     },
     "findInPage": {
       "macos": "implemented",
       "windows": "implemented",
-      "linux": "tracked:#7147",
+      "linux": "implemented",
       "iphone": "implemented",
       "android": "implemented"
     },
     "findNext": {
       "macos": "implemented",
       "windows": "implemented",
-      "linux": "tracked:#7147",
+      "linux": "implemented",
       "iphone": "implemented",
       "android": "implemented"
     },
     "findPrevious": {
       "macos": "implemented",
       "windows": "implemented",
-      "linux": "tracked:#7147",
+      "linux": "implemented",
       "iphone": "implemented",
       "android": "implemented"
     },
@@ -2611,7 +2611,7 @@
     "useSelectionForFind": {
       "macos": "implemented",
       "windows": "implemented",
-      "linux": "tracked:#7147",
+      "linux": "implemented",
       "iphone": "desktop-only:desktop-specific-command",
       "android": "desktop-only:desktop-specific-command"
     },

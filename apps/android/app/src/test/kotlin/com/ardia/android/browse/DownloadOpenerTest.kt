@@ -53,6 +53,7 @@ class DownloadOpenerTest {
     internal class SlowMedia : ContentProvider() {
         val files = linkedMapOf("report.pdf" to 7L, "photo.jpg" to 8L)
         val sizes = mutableMapOf<String, Long>()
+        val added = mutableMapOf<String, Long>()
         val askedFrom = java.util.concurrent.CopyOnWriteArrayList<Thread>()
         val asked = CountDownLatch(1)
 
@@ -83,7 +84,7 @@ class DownloadOpenerTest {
             waits()
             val found = MatrixCursor(projection!!)
             for ((name, id) in files) {
-                if (wanted == null || wanted == name) found.addRow(arrayOf(id, name, sizes[name] ?: 1L))
+                if (wanted == null || wanted == name) found.addRow(arrayOf(id, name, sizes[name] ?: 1L, added[name] ?: 0L))
             }
             return found
         }
@@ -222,32 +223,58 @@ class DownloadOpenerTest {
         return opened().singleOrNull()?.data?.lastPathSegment
     }
 
+    private fun stored(name: String, id: Long, bytes: Long, addedSeconds: Long) {
+        media.files[name] = id
+        media.sizes[name] = bytes
+        media.added[name] = addedSeconds
+    }
+
+    private fun downloaded(name: String, bytes: Long?, fromSeconds: Long, toSeconds: Long) =
+        finished("$name $fromSeconds", name, null).copy(expectedBytes = bytes, receivedBytes = bytes ?: 0, startedMs = fromSeconds * 1000, finishedMs = toSeconds * 1000)
+
     @Test
     fun aFileAndroidStoredUnderAnotherNameStillOpens() {
         media.answer.countDown()
-        media.files += listOf("microg (1).apk" to 20L, "photo (1).png" to 21L, "two  spaces.txt" to 22L, "a.tar (12).gz" to 23L)
-        media.sizes += listOf("microg (1).apk" to 500L, "photo (1).png" to 600L, "two  spaces.txt" to 700L, "a.tar (12).gz" to 800L)
+        stored("microg (1).apk", 20, 500, addedSeconds = 101)
+        stored("photo (1).png", 21, 600, addedSeconds = 201)
+        stored("two  spaces.txt", 22, 700, addedSeconds = 301)
+        stored("a.tar (12).gz", 23, 800, addedSeconds = 401)
         showList()
-        fun saved(name: String, bytes: Long) = finished(name, name, null).copy(receivedBytes = bytes)
-        assertEquals("20", opensAs(saved("microg.apk", 500)))
-        assertEquals("21", opensAs(saved("Photo.PNG", 600)))
-        assertEquals("22", opensAs(saved("two spaces.txt", 1)))
-        assertEquals("23", opensAs(saved("a.tar.gz", 800)))
+        assertEquals("20", opensAs(downloaded("microg.apk", 500, 100, 160)))
+        assertEquals("21", opensAs(downloaded("Photo.PNG", null, 200, 260)))
+        assertEquals("22", opensAs(downloaded("two spaces.txt", 700, 300, 360)))
+        assertEquals("23", opensAs(downloaded("a.tar.gz", 800, 400, 460)))
         assertEquals(emptyList<String>(), notices)
     }
 
     @Test
-    fun anotherFileWithANumberedNameNeverOpensInstead() {
+    fun filesWhoseNamesTidyToTheSameEachOpenFromTheirOwnRow() {
         media.answer.countDown()
-        media.files += listOf("microg (1).apk" to 20L, "microg (1) copy.apk" to 21L, "microg.zip" to 22L)
-        media.sizes += listOf("microg (1).apk" to 499L, "microg (1) copy.apk" to 500L, "microg.zip" to 500L)
+        stored("two  spaces.txt", 20, 500, addedSeconds = 101)
+        stored("two   spaces.txt", 21, 500, addedSeconds = 201)
         showList()
-        assertNull(opensAs(finished("m", "microg.apk", null).copy(receivedBytes = 500)))
-        assertEquals(listOf("This file isn\u2019t in Downloads anymore"), notices)
-        media.files["microg.apk"] = 23L
-        media.files["microg (2).apk"] = 24L
-        media.sizes["microg (2).apk"] = 500L
-        assertEquals("the file that has the name wins", "23", opensAs(finished("m", "microg.apk", null).copy(receivedBytes = 500)))
+        assertEquals("20", opensAs(downloaded("two spaces.txt", 500, 100, 110)))
+        assertEquals("21", opensAs(downloaded("two spaces.txt", 500, 200, 210)))
+    }
+
+    @Test
+    fun anotherFileNeverOpensInstead() {
+        media.answer.countDown()
+        stored("report (1).pdf", 20, 1, addedSeconds = 500)
+        stored("report (1) copy.pdf", 21, 1, addedSeconds = 101)
+        stored("report.zip", 22, 1, addedSeconds = 101)
+        media.files -= "report.pdf"
+        showList()
+        assertNull("a file from another time", opensAs(downloaded("report.pdf", 1, 100, 160)))
+        stored("report (2).pdf", 23, 2, addedSeconds = 101)
+        assertNull("a file of another size", opensAs(downloaded("report.pdf", 1, 100, 160)))
+        stored("report (3).pdf", 24, 1, addedSeconds = 102)
+        assertEquals("24", opensAs(downloaded("report.pdf", 1, 100, 160)))
+        stored("report (4).pdf", 25, 1, addedSeconds = 103)
+        assertNull("two files fit", opensAs(downloaded("report.pdf", 1, 100, 160)))
+        stored("report.pdf", 26, 9, addedSeconds = 900)
+        assertEquals("the file that has the name wins", "26", opensAs(downloaded("report.pdf", 1, 100, 160)))
+        assertEquals(List(3) { "This file isn\u2019t in Downloads anymore" }, notices)
     }
 
     @Test

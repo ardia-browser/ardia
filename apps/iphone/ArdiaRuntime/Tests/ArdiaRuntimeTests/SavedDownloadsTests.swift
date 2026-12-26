@@ -30,6 +30,7 @@ import Testing
   @Test func theFileThatHasTheNameWins() throws {
     #expect(try listed(["a  b.txt", "a b.txt"], recordedAs: "a b.txt") == "a b.txt")
     #expect(try listed(["other.txt"], recordedAs: "a b.txt") == nil)
+    #expect(try listed(["a  b.txt", "a   b.txt"], recordedAs: "a b.txt") == nil)
     #expect(try listed(["a b.txt"], recordedAs: "a b.txt", state: .failed) == nil)
   }
 }

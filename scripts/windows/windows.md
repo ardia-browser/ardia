@@ -260,7 +260,9 @@ The bullets below that name the React Native app describe what it did, for an up
   and whether a security policy blocked it. It writes the file only when none is there, so a start that fails while the
   app reads an earlier record can't replace it, and several failed starts in a row leave the first one's record. The
   next start that works removes the file and then sends it once as `app_start_failed`, if sharing is on and it is newer
-  than the last decision about sharing (`crates/ardia-app/src/launch_guard.rs`).
+  than the last decision about sharing (`crates/ardia-app/src/launch_guard.rs`). A report the event queue refuses is
+  lost. An installation with no app library at all never gets here: it starts the web interface instead, whose refusals
+  leave no file.
 - The "opened without your last session" message is a window of the engine that nothing waits for, so the start
   still settles and Ardia still quits while it is open. It opens on top without taking the keyboard focus, and closes
   when Ardia quits.

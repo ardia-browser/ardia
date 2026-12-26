@@ -231,6 +231,13 @@ test("the window tracker hears show, hide and reorder, and measures real monitor
   assert.doesNotMatch(added, /VIRTUALSCREEN/);
 });
 
+test("a taskbar preview that dies unseen is dropped, and a wake with no window tracked hooks nothing", () => {
+  const patch = read("../patches/chromium-win-covered-windows.patch");
+  assert.match(patch, /^       showing_thumbnails_ = true;\n\+      ardia_thumbnails_ = hwnd;$/m);
+  assert.match(patch, /^     return;\n\+  showing_thumbnails_ =\n\+      showing_thumbnails_ && ::IsWindowVisible\(ardia_thumbnails_\);$/m);
+  assert.match(patch, /^     ForceRecalculation\(\) \{\n.*\n\+  if \(root_window_hwnds_occlusion_state_\.empty\(\)\) \{\n\+    return;\n\+  \}\n \n   MaybeRegisterEventHooks\(\);$/m);
+});
+
 test("a page window that is shown is looked at again every second, covered or not, and never while the screen is locked or off", () => {
   const added = read("../patches/chromium-win-covered-windows.patch").split("\n").filter((line) => line.startsWith("+")).map((line) => line.slice(1)).join("\n");
   assert.match(added, /RecheckOnTimer\(\s*root_window_pair\.second\.occlusion_state !=\s*Window::OcclusionState::HIDDEN &&\s*::IsWindowVisible\(root_window_pair\.first\),\s*root_window_pair\.second\.on_current_workspace,\s*display_on_ && !screen_locked_\)/);

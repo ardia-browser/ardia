@@ -504,7 +504,16 @@ androidComponents {
 }
 
 dependencies {
-    if (chromium != null) implementation(files(chromium.resolve("ArdiaChromium.aar")))
+    if (chromium != null) {
+        implementation(files(chromium.resolve("ArdiaChromium.aar")))
+        implementation("androidx.core:core:1.20.0")
+        implementation("androidx.core:core-animation:1.0.0")
+        implementation("androidx.documentfile:documentfile:1.1.0")
+        implementation("androidx.interpolator:interpolator:1.0.0")
+        implementation("androidx.recyclerview:recyclerview:1.4.0")
+        implementation("com.google.android.gms:play-services-location:21.4.0")
+        implementation("com.google.android.gms:play-services-vision:20.1.3")
+    }
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     implementation("com.google.android.gms:play-services-auth:21.5.1")
     implementation("androidx.glance:glance-appwidget:1.2.0")

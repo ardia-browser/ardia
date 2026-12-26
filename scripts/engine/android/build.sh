@@ -31,7 +31,8 @@ assemble() (
   cp "$output/androidTest/debug/app-debug-androidTest.apk" "$results/$variant-test.apk"
 )
 
-assemble webview
+assemble webview :stageChromiumAsm
+python3 "$repo/scripts/engine/android/verify_remapper.py" "$work/webview/root/chromium-asm"
 cd "$work"
 (
   git clone -q --depth=1 https://chromium.googlesource.com/chromium/tools/depot_tools.git
@@ -59,7 +60,7 @@ GCLIENT
   autoninja -j "$(nproc)" -C out/Ardia content_shell_apk content/shell/android:ardia_chromium
 )
 cd "$work/chromium/src"
-if ! python3 "$repo/scripts/engine/android/bundle.py" "$PWD/out/Ardia" "$abi" "$results/engine"; then
+if ! python3 "$repo/scripts/engine/android/bundle.py" "$PWD/out/Ardia" "$abi" "$results/engine" "$work/webview/root/chromium-asm"; then
   tar -cf "$results/packaging-inputs.tar" chrome/VERSION out/Ardia/apks/ContentShell.apk \
     out/Ardia/ChromiumJava.aar out/Ardia/obj/content/shell/android/*.javac.jar \
     out/Ardia/gen/content/shell/android/content_shell_manifest/AndroidManifest.xml

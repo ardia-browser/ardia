@@ -14,6 +14,9 @@ import org.objectweb.asm.commons.Remapper;
 public class ResourceNames extends Remapper {
     @Override
     public String map(String name) {
+        if (name.equals("androidx/interpolator/view/animation/FastOutExtraSlowInInterpolator")) {
+            return "com/ardia/android/ChromiumEmphasizedInterpolator";
+        }
         int resource = name.lastIndexOf("/R$");
         if (resource < 0 || !name.startsWith("org/chromium/")) return name;
         return "com/ardia/chromium" + name.substring(resource);
@@ -29,6 +32,8 @@ public class ResourceNames extends Remapper {
                         var entry = entries.nextElement();
                         String name = entry.getName();
                         if (!name.endsWith(".class") || name.contains("/R$") || name.endsWith("/R.class")) continue;
+                        if (!name.startsWith("org/chromium/") && !name.startsWith("org/jni_zero/")
+                                && !name.startsWith("com/google/protobuf/") && !name.startsWith("J/")) continue;
                         if (!seen.add(name)) throw new IOException("Duplicate class " + name);
                         var reader = new ClassReader(source.getInputStream(entry));
                         var writer = new ClassWriter(0);

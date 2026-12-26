@@ -3,8 +3,8 @@
 Engine Android builds Ardia's Compose app with a bundled Chromium engine. It checks out the
 desktop Chromium revision from `engine/patches/build/helium-pins.ini` and applies the five
 portable patches selected by `scripts/engine/android/prepare.py` in series order. The workflow
-rejects missing, duplicate, restricted and offset patches. Chromium sources and binaries stay
-on the runner.
+rejects missing, duplicate, restricted and offset patches. The repository contains no
+Chromium binaries.
 
 Chromium's Android Content Shell supplies the native library, generated JNI bindings, assets
 and rendering surface. The build turns those pieces into an AAR. Its manifest includes the
@@ -12,6 +12,12 @@ child process services, without the shell launcher or its intent filters. Gradle
 resource IDs, so the packaging step remaps Chromium's resource references to the AAR namespace.
 The only launcher is Ardia's. The Rust core, address field, tab strip and settings belong to
 the same app as the engine.
+
+Gradle stages the pinned ASM dependency with `:stageChromiumAsm`. The build tests it against
+class version 69 before downloading Chromium. The remapper keeps the Chromium, JNI and
+protobuf classes while Gradle supplies the app's other dependencies. Chromium references a
+fast-out-extra-slow-in interpolator absent from the published AndroidX library, so the preview
+uses Android's equivalent path for that reference (#17097).
 
 The preview builds with `-PardiaChromium=<engine directory>` and one matching
 `-Pardia.core.abis=<abi>`. The directory contains `ArdiaChromium.aar`, `abi` and `version`.

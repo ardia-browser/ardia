@@ -58,8 +58,6 @@ jobs:
 
   inputs:
     needs: gate
-    outputs:
-      comparison: ${{ steps.comparison.outputs.ref }}
     if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -72,32 +70,21 @@ jobs:
           python3 engine/patches/build/chromium-pin.py commit
           python3 -m unittest discover -s scripts/engine/android
 
-      - id: comparison
-        if: >-
-          github.event.action == 'synchronize' && github.event.number == 17097 &&
-          github.repository == 'ardia-browser/ardia' && github.event.pull_request.head.repo.full_name == github.repository &&
-          github.actor == 'shivamhwp' && github.run_attempt == '1' &&
-          github.event.before == '5f9934a44d6532366b7885952daaefe4d8511cf0'
-        run: echo "ref=${{ github.event.before }}" >> "$GITHUB_OUTPUT"
-
   chromium:
     needs: inputs
-    if: ${{ !cancelled() && needs.inputs.result == 'success' && (github.event_name == 'workflow_dispatch' || vars.ENGINE_CI_ENABLED == 'true' || needs.inputs.outputs.comparison != '') }}
+    if: ${{ !cancelled() && needs.inputs.result == 'success' && (github.event_name == 'workflow_dispatch' || vars.ENGINE_CI_ENABLED == 'true') }}
     runs-on: blacksmith-32vcpu-ubuntu-2404
-    timeout-minutes: 335
+    timeout-minutes: 350
     env:
-      CPU: ${{ needs.inputs.outputs.comparison && 'arm64' || inputs.cpu || 'x64' }}
+      CPU: ${{ inputs.cpu || 'x64' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ needs.inputs.outputs.comparison || github.sha }}
           persist-credentials: false
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
         with:
           distribution: temurin
           java-version: 17
-      - name: Install resource remapper
-        run: scripts/linux/apt-install.sh libasm-java
       - name: Allow emulator acceleration
         if: env.CPU == 'x64'
         run: sudo chown "$(id -u)" /dev/kvm

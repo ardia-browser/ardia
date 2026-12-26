@@ -46,6 +46,10 @@ class AndroidBundleTest(unittest.TestCase):
                 check(preview, preview, "x86_64")
             with self.assertRaises(ValueError):
                 check(base, preview, "arm64-v8a")
+            with ZipFile(preview, "a") as apk:
+                apk.writestr("lib/x86_64/libtest_trace_processor.so", b"test")
+            with self.assertRaisesRegex(ValueError, "test library"):
+                check(base, preview, "x86_64")
             with ZipFile(preview, "w", ZIP_DEFLATED) as apk:
                 apk.writestr("lib/x86_64/libcontent_shell_content_view.so", b"\x7fELF")
                 apk.writestr("lib/x86_64/libardia_mobile.so", b"\x7fELF")

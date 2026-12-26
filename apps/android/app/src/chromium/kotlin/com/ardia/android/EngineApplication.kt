@@ -2,6 +2,8 @@ package com.ardia.android
 
 import android.app.Activity
 import android.app.Application
+import android.graphics.Path
+import android.view.animation.PathInterpolator
 import com.ardia.browser.BundledTabs
 import com.ardia.browser.Page
 import com.ardia.browser.PageSetup
@@ -14,6 +16,12 @@ import org.chromium.content_shell.ShellManager
 import org.chromium.content_shell_apk.ContentShellApplication
 import org.chromium.ui.base.ActivityWindowAndroid
 import org.chromium.ui.base.IntentRequestTracker
+
+class ChromiumEmphasizedInterpolator : PathInterpolator(Path().apply {
+    moveTo(0f, 0f)
+    cubicTo(0.05f, 0f, 0.133333f, 0.06f, 0.166666f, 0.4f)
+    cubicTo(0.208333f, 0.82f, 0.25f, 1f, 1f, 1f)
+})
 
 open class EngineApplication : ContentShellApplication() {
     val engineChild get() = Application.getProcessName().contains(':')

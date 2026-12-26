@@ -10,6 +10,8 @@ def check(system, bundled, abi):
         if any(path.endswith(library) for path in app.namelist()):
             raise ValueError("The default app bundled Chromium")
     with ZipFile(bundled) as app:
+        if any(path.endswith("/libtest_trace_processor.so") for path in app.namelist()):
+            raise ValueError("Chromium test library in the preview APK")
         libraries = [path for path in app.namelist() if path.endswith(library)]
         if libraries != [f"lib/{abi}/{library}"]:
             raise ValueError(f"Unexpected Chromium ABIs: {libraries}")

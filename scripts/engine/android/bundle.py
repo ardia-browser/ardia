@@ -29,7 +29,12 @@ def manifest(source):
     return ET.tostring(root)
 
 
-def bundle(out, abi, destination):
+def remap(asm, output, *sources):
+    subprocess.run(["java", "-cp", str(asm / "*"),
+                    Path(__file__).with_name("ResourceNames.java"), output, *sources], check=True)
+
+
+def bundle(out, abi, destination, asm):
     destination.mkdir(parents=True, exist_ok=True)
     shell = out / "obj/content/shell/android/content_shell_apk.javac.jar"
     config = out / "gen/content/shell/android/content_shell_manifest/AndroidManifest.xml"
@@ -37,9 +42,7 @@ def bundle(out, abi, destination):
             ZipFile(out / "apks/ContentShell.apk") as apk, \
             ZipFile(destination / "ArdiaChromium.aar", "w", ZIP_DEFLATED) as aar:
         classes = Path(tmp) / "remapped.jar"
-        subprocess.run(["java", "-cp", "/usr/share/java/asm-all.jar",
-                        Path(__file__).with_name("ResourceNames.java"), classes,
-                        java.extract("classes.jar", tmp), shell], check=True)
+        remap(asm, classes, java.extract("classes.jar", tmp), shell)
         with ZipFile(classes) as jar:
             for name in ["org/chromium/content_shell/ShellManager",
                          "org/chromium/build/NativeLibraries"]:
@@ -52,6 +55,8 @@ def bundle(out, abi, destination):
         apk.getinfo(f"lib/{abi}/libcontent_shell_content_view.so")
         apk.getinfo("assets/content_shell.pak")
         for name in apk.namelist():
+            if name.endswith(("/shell", "/libtest_trace_processor.so")):
+                continue
             if name.startswith(("assets/", f"lib/{abi}/")):
                 aar.writestr("jni/" + name[4:] if name.startswith("lib/") else name, apk.read(name))
     (destination / "abi").write_text(abi)
@@ -60,4 +65,4 @@ def bundle(out, abi, destination):
 
 
 if __name__ == "__main__":
-    bundle(Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3]))
+    bundle(Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3]), Path(sys.argv[4]))

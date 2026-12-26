@@ -9,6 +9,7 @@ import {
   ACCEPTED_RISK_LISTS,
   annotationSkipMarkers,
   helpExempt,
+  jsPgrepFirsts,
   jsRcShells,
   jsSkipMarkers,
   jsSleeps,
@@ -19,13 +20,14 @@ import {
   resolveMarker,
   shellInlineScripts,
   shellMkdirLocks,
+  shellPgrepFirsts,
   shellSleeps,
   shellUncheckedFolders,
   swiftSkipMarkers,
 } from "../scripts/conventions/houseRules.mjs";
 import { embeddedToSource, scanHashSimple, scanMarkup, scanPowerShell, scanPython, scanShell, scanYaml } from "../scripts/conventions/scanners.mjs";
 
-const RULES = ["native-loops", "size", "env", "naming", "comments", "file-names", "bare-sleep", "bash-rc", "mkdir-lock", "mktemp-cd", "test-folder", "expiring-skip", "docker-digest"];
+const RULES = ["native-loops", "size", "env", "naming", "comments", "file-names", "bare-sleep", "bash-rc", "mkdir-lock", "mktemp-cd", "pgrep-first", "test-folder", "expiring-skip", "docker-digest"];
 const SIZE_CAP = { js: 400, native: 600 };
 const GENERATED = new Set([".github/pdd-kit/trust-gate.mjs"]);
 const ONE_INJECTED_SCRIPT = new Set(["packages/ardiacore/ios/page_script.js"]);
@@ -460,7 +462,7 @@ function skipMarkers(path, src, lang, parts) {
 }
 
 function countInShell(part, count, depth = 0) {
-  let found = count(part.code);
+  let found = count(part.code, part.codeAndStrings);
   if (depth < 4) for (const script of shellInlineScripts(part)) found += countInShell(scanFile(script, "shell", { embedded: true }).parts[0], count, depth + 1);
   return found;
 }
@@ -483,7 +485,9 @@ function houseRules(path, src, lang, parts, add, markers) {
     for (const part of parts) if (part.lang === "js") add("bash-rc", path, jsRcShells(part.code, part.codeAndStrings));
   }
   for (const part of parts) {
+    if (part.lang === "js") add("pgrep-first", path, jsPgrepFirsts(part.code, part.codeAndStrings));
     if (part.lang !== "shell") continue;
+    add("pgrep-first", path, countInShell(part, shellPgrepFirsts));
     add("mkdir-lock", path, countInShell(part, shellMkdirLocks));
     add("mktemp-cd", path, countInShell(part, shellUncheckedFolders));
   }
@@ -918,6 +922,32 @@ if (ARGS.includes("--expired")) {
     assert.equal(folders('made="$(mktemp -d "$TMPDIR/ac-x.XXXXXX")" || exit 1\nwork="$(cd "${made:?}" && pwd -P)" || exit 1\n'), 0);
     assert.equal(folders('cd "$(dirname "$0")"\nwork="$(mktemp -d)"\n'), 0);
     assert.equal(folders('cd "$root" && work=$(mktemp -d)\n'), 0);
+  });
+  test("one pid taken from pgrep -f counts, since a child that forked without exec has the app's command line too (#15335)", () => {
+    const shell = (src) => violationsOf("scripts/hello.sh", `#!/bin/bash\n${src}\n`)["pgrep-first"] ?? 0;
+    assert.equal(shell('pid="$(pgrep -f "^$app/Contents/MacOS/" 2>/dev/null | head -1 || true)"'), 1);
+    assert.equal(shell('pid="$(pgrep -n -f "^$app/Contents/MacOS/Ardia" || true)"'), 1);
+    assert.equal(shell("pid=$(pgrep -of Ardia)\npid=$(pgrep -f Ardia 2>&1 | sort -n | \\\n  head -n 1)"), 2);
+    assert.equal(shell("bash -c 'pgrep -f Ardia | tail -n1'"), 1);
+    assert.equal(shell('pgrep -x WindowServer | head -1\npgrep -n -x Dock\npgrep -g "$pgid" >/dev/null 2>&1 || break'), 0);
+    assert.equal(shell('if pgrep -f "$app" >/dev/null; then head -1 "$log"; fi\nfor pid in $(pgrep -f "$app"); do echo "$pid"; done\npgrep -f "$app" | head -10'), 0);
+    const js = (src) => violationsOf("scripts/hello.mjs", `${src}\n`)["pgrep-first"] ?? 0;
+    assert.equal(js('const r = spawnSync("pgrep", ["-f", main], { encoding: "utf8" });\nif (r.status === 0) this.pid = +r.stdout.trim().split("\\n")[0];'), 1);
+    assert.equal(js('const pid = +spawnSync("pgrep", ["-f", exeRe(exe)]).stdout.split("\\n").filter((pid) => own(pid)).at(0);'), 1);
+    assert.equal(js('const newest = run("pgrep", ["-n", "-f", exe]).stdout;'), 1);
+    assert.equal(js('const pid = +spawnSync("pgrep", ["-x", "WindowServer"], { encoding: "utf8" }).stdout.trim().split("\\n")[0];'), 0);
+    assert.equal(js('if (spawnSync("pgrep", ["-f", main]).status === 0) throw new Error(names[0]);'), 0);
+    assert.equal(js('for (const pid of spawnSync("pgrep", ["-f", main]).stdout.trim().split("\\n")) process.kill(+pid);\nconst first = rows[0];'), 0);
+    assert.equal(js('function all() {\n  const r = spawnSync("pgrep", ["-f", main]);\n  return r.stdout.split("\\n");\n}\nconst first = (r) => r.stdout[0];'), 0);
+    for (const one of ["sed -n '1p'", 'sed "1q"', "head -n '1'", 'tail -n "1" 2>/dev/null', "awk 'NR == 1'", "awk NR==1", "awk 'NR == 1 { print $1 }'"]) assert.equal(shell(`pid="$(pgrep -f "$app" 2>&1 | \\\n  ${one})"`), 1, one);
+    for (const many of ["sed -n '1p;3p'", "head -n '10'", "awk 'NR == 10'", "awk 'NR == 1 { next } { print }'", "awk 'NR == 1 || NR == 3'", "grep 'x | head -1 y'"]) assert.equal(shell(`pids="$(pgrep -f "$app" 2>&1 | \\\n  ${many})"`), 0, many);
+    assert.equal(js('const [pid] = spawnSync("pgrep", ["-f", main]).stdout.trim().split("\\n");'), 1);
+    assert.equal(js('if (!this.pid) [this.pid] = (await run("pgrep", ["-f", main])).stdout.split("\\n").map(Number);'), 1);
+    assert.equal(js('const [pid, ...rest] = spawnSync("pgrep", ["-f", main]).stdout.split("\\n");'), 0);
+    assert.equal(js('found[name] = spawnSync("pgrep", ["-f", main]).stdout.split("\\n");'), 0);
+    assert.equal(js('const [pid] = spawnSync("pgrep", ["-x", "Dock"]).stdout.split("\\n");'), 0);
+    assert.equal(js(`const source = 'run("pgrep", ["-n", "-f", exe])';`), 0);
+    assert.equal(js('const text = `${run("pgrep", ["-n", "-f", exe]).stdout}`;'), 1);
   });
   test("a bare mkdir lock counts inside a bash -c or sh -c script and as a silenced mkdir that branches (#12208)", () => {
     const locks = (src, path = "scripts/hello.sh") => violationsOf(path, `#!/bin/bash\n${src}`)["mkdir-lock"] ?? 0;

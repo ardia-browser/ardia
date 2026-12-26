@@ -291,30 +291,14 @@ impl StripMotion {
             .unwrap_or_else(|| self.reflow(key, now).unwrap_or(self.xs[key]))
     }
 
-    pub fn land(&mut self, key: &str, delta: f32, now: Instant) -> Option<f32> {
-        let index = self.was.get(key)?.index;
-        if let Some(bounds) = self.drawn_bounds.get_mut(index) {
-            bounds.0 += delta;
-            return Some(bounds.0);
-        }
-        Some(self.shown_bounds(key, now).0 + delta)
-    }
-
-    pub fn settle_landed(&mut self, landed: Vec<(String, f32)>, now: Instant) {
-        for (key, shown_x) in landed {
-            if self.slides.contains_key(&key) {
-                continue;
-            }
-            if let Some(&(x, width)) = self.xs.get(&key)
-                && (shown_x - x).abs() >= 0.5
-            {
-                let from = Slide {
-                    from: shown_x,
-                    from_width: width,
-                    start: now,
-                };
-                self.slides.insert(key, from);
-            }
+    pub fn lag(&self, key: &str) -> (f32, f32) {
+        let drawn = self
+            .was
+            .get(key)
+            .and_then(|was| self.drawn_bounds.get(was.index));
+        match (drawn, self.xs.get(key)) {
+            (Some(drawn), Some(laid)) => (drawn.0 - laid.0, drawn.1 - laid.1),
+            _ => (0.0, 0.0),
         }
     }
 

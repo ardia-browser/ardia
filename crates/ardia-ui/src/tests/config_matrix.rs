@@ -1712,7 +1712,11 @@ fn run_motion_case(
                 out.push((tag, msg));
             }
             if track_chips {
-                let ms = if act == StripAct::GroupChip { 180 } else { 200 };
+                let ms = match act {
+                    StripAct::GroupChip => 180,
+                    StripAct::ReorderChip => 76,
+                    _ => 200,
+                };
                 let faults = strip_faults(&film, ms, &held_by(act, &stage));
                 push_all(&mut out, "strip motion", faults);
             }

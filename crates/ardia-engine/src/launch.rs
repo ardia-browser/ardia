@@ -26,6 +26,7 @@ pub const UNFOCUSED_FULL_SCREEN_REFUSAL: &str = "SuppressFullscreenFromUnfocused
 pub const NATIVE_SHARE_PICKER: &str = "UseSCContentSharingPicker";
 pub const MIDDLE_CLICK_AUTOSCROLL: &str = "HeliumMiddleClickAutoscroll";
 pub const PWA_NAVIGATION_CAPTURING: &str = "PwaNavigationCapturing";
+pub const NETWORK_LAUNCH_FAILURE_OUTLIVES_SESSION: &str = "PersistFailedLaunchState";
 pub const ENERGY_SAVER_KEEPS_FULL_FRAME_RATE: &str = "--energy-saver-fps-limit=9001";
 pub const PROFILE_DISK_CACHE_BYTES: u32 = 512 * 1024 * 1024;
 const AUTO_ACCEPT_PREFIXES: &[&str] = &[
@@ -1060,6 +1061,22 @@ mod tests {
             MACOS,
             "{args:?}"
         );
+    }
+
+    #[test]
+    fn a_failed_network_launch_unsandboxes_the_mac_network_process_for_one_session_only() {
+        for options in [
+            LaunchOptions::new("/Users/x/Library/Application Support/Ardia/Chromium"),
+            hidden_test_launch(),
+        ] {
+            let args = options.to_args();
+            assert_eq!(
+                disabled_features(&args)
+                    .contains(&NETWORK_LAUNCH_FAILURE_OUTLIVES_SESSION.to_owned()),
+                MACOS,
+                "{args:?}"
+            );
+        }
     }
 
     #[test]

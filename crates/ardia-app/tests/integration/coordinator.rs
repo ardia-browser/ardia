@@ -1106,6 +1106,34 @@ fn a_dock_click_reaches_the_shell_and_brings_back_a_minimized_browser_window() {
 }
 
 #[test]
+fn copying_a_link_with_no_window_view_says_so() {
+    let h = Harness::new();
+    let window = h.window();
+    let toasts = |h: &Harness| -> Vec<String> {
+        h.state()
+            .window(window.as_str())
+            .unwrap()
+            .chrome
+            .toasts
+            .iter()
+            .map(|toast| toast.message.clone())
+            .collect()
+    };
+    h.open(&window, "https://shop.example/item?utm_source=mail&id=7");
+    h.app.run_command("copyUrlAsMarkdown", None).unwrap();
+    assert!(toasts(&h).is_empty());
+    h.app.run_command("copyUrl", None).unwrap();
+    assert_eq!(toasts(&h), ["Copied a clean link without trackers"]);
+
+    h.open(&window, "https://shop.example/item?id=8");
+    h.app.run_command("copyUrl", None).unwrap();
+    assert_eq!(
+        toasts(&h).last().map(String::as_str),
+        Some("Copied Current URL")
+    );
+}
+
+#[test]
 fn menu_commands_platform_focus_window_close_and_dock_profiles() {
     let h = Harness::new();
     let work = h.create_profile("Work");

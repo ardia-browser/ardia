@@ -6,6 +6,7 @@ use ardia_state::omnibox::copied_link::copied_links;
 use ardia_state::splits::{PaneDirection, SplitSide};
 use ardia_state::windows::{Popover, WindowKind};
 use ardia_ui::pages::PageKind;
+use ardia_ui::popovers::menu_items::copied_link_message;
 use ardia_ui::{HostCommand, PageCommand, UiHost};
 
 use super::CommandTarget;
@@ -315,6 +316,18 @@ impl AppCoordinator {
                     [(listed.display_title().as_str(), listed.url.as_str())],
                     cmd == Command::CopyUrlAsMarkdown,
                 ));
+                if cmd == Command::CopyUrl {
+                    let message = copied_link_message(&listed.url);
+                    if !self.toast_copied_url_of(tab, message.to_owned()) {
+                        let _ = self.dispatch_quietly(Action::PushToast {
+                            window: listed.window_id.clone(),
+                            toast: ardia_ui::popovers::toast::copied(
+                                message,
+                                ardia_state::store::now_ms(),
+                            ),
+                        });
+                    }
+                }
                 ran
             }
             Command::CopyDiagnostics => {

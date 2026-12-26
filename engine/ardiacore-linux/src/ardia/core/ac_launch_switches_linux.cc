@@ -562,12 +562,7 @@ void InitializeLinuxLaunchConfig() {
     MergeLinuxFeaturesUnlessListed(line, kDisableFeaturesSwitch, features,
                                    kEnableFeaturesSwitch);
   };
-  const auto enable_defaults = [](base::CommandLine* line,
-                                  std::string_view features) {
-    MergeLinuxFeaturesUnlessListed(line, kEnableFeaturesSwitch, features,
-                                   kDisableFeaturesSwitch);
-  };
-  ardia::desktop_launch::Apply(command, disable_defaults, enable_defaults);
+  ardia::desktop_launch::Apply(command, disable_defaults);
   ardia::desktop_memory::Apply(command, disable_defaults);
   if (!command->HasSwitch(switches::kDiskCacheSize)) {
     command->AppendSwitchASCII(switches::kDiskCacheSize,

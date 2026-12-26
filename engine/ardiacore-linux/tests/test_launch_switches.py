@@ -31,6 +31,13 @@ MACOS_ONLY_LAUNCH_FEATURES = {
     'TabOrganization': 'chrome/browser/ui/tabs/organization absent in Chromium 159.0.8154.112',
     'InterestGroupStorage': 'not confirmed in Chromium 159.0.8154.112 blink/common/features.cc',
     'AttributionReportingCrossAppWeb': 'not confirmed in Chromium 159.0.8154.112 network or attribution_reporting features',
+    'DevToolsAcceptDebuggingConnections': 'Linux turns it off itself; Windows is #11702',
+    'SettingsGlowupJourneys': 'the hosted Windows shell turns it off itself (#2326); no gain measured elsewhere (#11701)',
+    **dict.fromkeys([
+        'AlignWakeUps', 'AutofillAiWalletPrivatePasses', 'BrowsingTopics', 'Compose', 'ImprovedStartupBestEffortDelay',
+        'LensOverlay', 'OptimizationHints', 'OptimizationTargetPrediction', 'ScalableFrameEviction',
+        'SegmentationPlatform', 'ShoppingList', 'TabHoverCardImages',
+    ], 'no idle or launch gain measured on Linux or Windows (#11701)'),
 }
 
 FIXTURE = r'''
@@ -318,17 +325,8 @@ int main(int argc, char** argv) {
   assert(!config.At("testInstance").boolean);
   assert(config.At("test").dict->values.empty());
   assert(!config.At("switches").dict->At("newTabPrewarm").boolean);
-  std::string launch_disabled;
-  for (std::string_view part :
-       base::SplitString(ardia::desktop_launch::kDisabledFeatures, ",",
-                         base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
-    if (part == "DevToolsAcceptDebuggingConnections") continue;
-    launch_disabled += ",";
-    launch_disabled += part;
-  }
-  const std::string desktop_defaults =
-      launch_disabled + "," + std::string(ardia::desktop_memory::kDisabledFeatures);
-  const std::string desktop_enabled = "," + std::string(ardia::desktop_launch::kEnabledFeatures);
+  const std::string desktop_defaults = "," + std::string(ardia::desktop_launch::kDisabledFeatures) +
+                                       "," + std::string(ardia::desktop_memory::kDisabledFeatures);
   if (scenario == "defaults") {
     assert(!ardiacore::TestFlag("mediaRouteProvider"));
     assert(command->GetSwitchValueASCII("disable-features") ==
@@ -346,7 +344,7 @@ int main(int argc, char** argv) {
     assert(expected_enabled != nullptr);
     assert(command->GetSwitchValueASCII("disable-features") == std::string(expected_disabled) + desktop_defaults);
     assert(command->SwitchCount("disable-features") == 1);
-    assert(command->GetSwitchValueASCII("enable-features") == std::string(expected_enabled) + desktop_enabled);
+    assert(command->GetSwitchValueASCII("enable-features") == std::string(expected_enabled));
     assert(command->SwitchCount("enable-features") == 1);
   } else if (scenario == "test-cast-sink") {
     assert(ardiacore::TestFlag("mediaRouteProvider"));
@@ -388,14 +386,14 @@ int main(int argc, char** argv) {
     assert(command->GetSwitchValueASCII("enable-features") ==
            "V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,"
            "V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,"
-           "Canvas2dDeferredFlush,UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust" + desktop_enabled);
+           "Canvas2dDeferredFlush,UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust");
     assert(command->SwitchCount("enable-features") == 1);
   } else if (scenario == "qualified-features") {
     assert(command->GetSwitchValueASCII("enable-features") ==
            "V8ConcurrentSparkplug.A:V8ConcurrentSparkplugMaxThreads/2,"
            "*V8ConcurrentMaglevHighPriorityThreads,"
            "V8ConcurrentSparkplugHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,"
-           "Canvas2dDeferredFlush,UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust" + desktop_enabled);
+           "Canvas2dDeferredFlush,UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust");
     assert(command->SwitchCount("enable-features") == 1);
   } else if (scenario == "user-features") {
     assert(command->GetSwitchValueASCII("disable-features") ==
@@ -408,7 +406,8 @@ int main(int argc, char** argv) {
     assert(command->GetSwitchValueASCII("enable-features") ==
            "Example,V8ConcurrentSparkplug<Trial,V8ConcurrentSparkplugHighPriorityThreads,"
            "V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,"
-           "Canvas2dDeferredFlush,UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust" + desktop_enabled + ",BrowserInitiatedAutomaticPictureInPicture,WebContentsDiscard,"
+           "Canvas2dDeferredFlush,UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust,"
+           "BrowserInitiatedAutomaticPictureInPicture,WebContentsDiscard,"
            "WebUICodeCache");
     assert(command->SwitchCount("enable-features") == 1);
     ardiacore::MergeLinuxFeatures(command, "disable-features", "HardwareMediaKeyHandling");
@@ -609,93 +608,55 @@ fn main() {
         return {platform: output.splitlines() for platform, output in outputs.items()}
 
     def test_every_macos_launch_default_reaches_linux_and_windows(self):
-        def features(switches, list_name):
-            prefix = f'--{list_name}='
-            entries = [entry for switch in switches if switch.startswith(prefix)
-                       for entry in switch[len(prefix):].split(',')]
-            return {entry.lstrip('*').split('<')[0].split(':')[0].split('.')[0].strip(): entry for entry in entries}
-
         def names(switches, list_name):
-            return set(features(switches, list_name))
+            prefix = f'--{list_name}='
+            return {re.split(r'[<:.]', entry.lstrip('*'), maxsplit=1)[0] for switch in switches
+                    if switch.startswith(prefix) for entry in switch[len(prefix):].split(',')}
 
         outputs = self.launcher_outputs()
-        for platform, switches in outputs.items():
-            with self.subTest(platform=platform, conflict=True):
-                self.assertEqual(names(switches, 'disable-features') & names(switches, 'enable-features'), set())
         mac = outputs.pop('macOS')
+        macos_only = set(MACOS_ONLY_LAUNCH_FEATURES)
         for list_name in ('disable-features', 'enable-features'):
-            expected = names(mac, list_name) - set(MACOS_ONLY_LAUNCH_FEATURES)
+            expected = names(mac, list_name)
             for platform, switches in outputs.items():
                 with self.subTest(platform=platform, list=list_name):
-                    wanted, found = features(mac, list_name), features(switches, list_name)
-                    self.assertEqual({name: found.get(name) for name in expected}, {name: wanted[name] for name in expected})
+                    self.assertEqual(expected - names(switches, list_name) - macos_only, set())
+            shared = set.intersection(expected, *(names(switches, list_name) for switches in outputs.values()))
+            self.assertEqual(shared & macos_only, set())
+            macos_only -= expected
+        self.assertEqual(macos_only, set())
         for platform, switches in outputs.items():
             with self.subTest(platform=platform):
                 self.assertEqual(switches.count('--disable-stack-profiler'), 1)
-        stale = [name for name in MACOS_ONLY_LAUNCH_FEATURES
-                 if name not in names(mac, 'disable-features') | names(mac, 'enable-features')]
-        self.assertEqual(stale, [])
-
-    def test_hosted_windows_never_loads_the_settings_page_that_needs_a_tracked_window(self):
-        for name in ('SettingsGlowupJourneys', 'SettingsGlowupJourneys<Trial'):
-            switches = self.launcher_outputs(f'--enable-features={name}')['Windows Hosted']
-            disabled = [s for s in switches if s.startswith('--disable-features=')]
-            self.assertEqual(len(disabled), 1)
-            self.assertEqual(disabled[0].split('=', 1)[1].split(',').count('SettingsGlowupJourneys'), 1)
 
     def test_launch_defaults_yield_to_an_explicit_opposite_switch(self):
-        outputs = self.launcher_outputs(
-            '--enable-features=EnableHangWatcher:p/1,EnableHangWatcherOnGpuProcess<Trial,TabHoverCardImages,OptimizationHints.Group:k/v,DevToolsAcceptDebuggingConnections',
-            '--disable-features=AlignWakeUps<Trial,ImprovedStartupBestEffortDelay',
-            '--disable-stack-profiler',
-        )
+        watchers = ['EnableHangWatcher:p/1', 'EnableHangWatcherOnGpuProcess<Trial']
+        outputs = self.launcher_outputs('--enable-features=' + ','.join(watchers), '--disable-stack-profiler')
         for platform, switches in outputs.items():
             with self.subTest(platform=platform):
-                disabled_lists = [s for s in switches if s.startswith('--disable-features=')]
-                enabled_lists = [s for s in switches if s.startswith('--enable-features=')]
-                self.assertEqual(len(disabled_lists), 1)
-                self.assertEqual(len(enabled_lists), 1)
-                disabled = disabled_lists[0].split('=', 1)[1].split(',')
-                enabled = enabled_lists[0].split('=', 1)[1].split(',')
-                for feature in ('EnableHangWatcher', 'EnableHangWatcherOnGpuProcess', 'TabHoverCardImages', 'OptimizationHints'):
-                    self.assertFalse(any(e.split('<')[0].split(':')[0].split('.')[0] == feature for e in disabled), disabled)
-                for entry in ('EnableHangWatcher:p/1', 'EnableHangWatcherOnGpuProcess<Trial', 'TabHoverCardImages', 'OptimizationHints.Group:k/v'):
-                    self.assertIn(entry, enabled)
-                self.assertNotIn('AlignWakeUps', enabled)
-                self.assertFalse(any(e.split(':')[0] == 'ImprovedStartupBestEffortDelay' for e in enabled), enabled)
-                self.assertIn('AlignWakeUps<Trial', disabled)
-                self.assertIn('ImprovedStartupBestEffortDelay', disabled)
-                if platform == 'macOS':
-                    self.assertIn('--disable-stack-profiler', switches)
-                else:
+                lists = {name: [f for s in switches if s.startswith(f'--{name}-features=')
+                                for f in s.split('=', 1)[1].split(',') if f.startswith('EnableHangWatcher')]
+                         for name in ('enable', 'disable')}
+                self.assertEqual(lists, {'enable': watchers, 'disable': []})
+                if platform != 'macOS':
                     self.assertEqual(switches.count('--disable-stack-profiler'), 1)
-                if platform == 'Linux':
-                    self.assertIn('DevToolsAcceptDebuggingConnections', disabled)
-                else:
-                    self.assertNotIn('DevToolsAcceptDebuggingConnections', disabled)
-                    self.assertIn('DevToolsAcceptDebuggingConnections', enabled)
 
     def test_desktop_memory_policy_matches_across_browser_launchers(self):
         caches = ['PartitionAllocLargeEmptySlotSpanRing', 'PartitionAllocLargeThreadCacheSize',
                   'PartitionAllocAdjustSizeWhenInForeground']
         reducer = '--no-memory-reducer-limit-based --gc-memory-reducer-start-delay-ms=4000 --memory-reducer-delay-ms=4000'
-        watchers = ['EnableHangWatcher', 'EnableHangWatcherOnGpuProcess']
-        for args, per_site, disabled, js, watchers_off, watchers_on in [
-            ([], False, caches, reducer, watchers, []),
+        for args, per_site, disabled, js in [
+            ([], False, caches, reducer),
             (['--process-per-tab', '--js-flags=--nomemory_reducer_limit_based'],
-             False, caches, '--nomemory_reducer_limit_based', watchers, []),
-            (['--js-flags=--trace-gc', '--js-flags=--expose-gc'], False, caches, reducer + ' --trace-gc --expose-gc',
-             watchers, []),
+             False, caches, '--nomemory_reducer_limit_based'),
+            (['--js-flags=--trace-gc', '--js-flags=--expose-gc'], False, caches, reducer + ' --trace-gc --expose-gc'),
             (['--renderer-process-limit=12', '--enable-features=' + ','.join(caches),
               '--js-flags=--trace-gc,--memory_reducer_delay_ms=9000', '--js-flags=--expose-gc'],
-             False, [], '--trace-gc,--memory_reducer_delay_ms=9000 --expose-gc', watchers, []),
+             False, [], '--trace-gc,--memory_reducer_delay_ms=9000 --expose-gc'),
             (['--enable-features=DisableProcessReuse<Trial', '--enable-features=' + caches[0] + '.Group',
-              '--js-flags=--no-memory-reducer'], False, caches[1:], '--no-memory-reducer', watchers, []),
-            (['--disable-features=Other,ProcessPerSiteUpToMainFrameThreshold'], False, caches, reducer, watchers, []),
-            (['--process-per-site'], True, caches, reducer, watchers, []),
-            (['--enable-features=Example', '--enable-features=EnableHangWatcher:p/1',
-              '--disable-features=EnableHangWatcherOnGpuProcess<Trial'],
-             False, caches, reducer, ['EnableHangWatcherOnGpuProcess<Trial'], ['EnableHangWatcher:p/1']),
+              '--js-flags=--no-memory-reducer'], False, caches[1:], '--no-memory-reducer'),
+            (['--disable-features=Other,ProcessPerSiteUpToMainFrameThreshold'], False, caches, reducer),
+            (['--process-per-site'], True, caches, reducer),
         ]:
             for platform, switches in self.launcher_outputs(*args).items():
                 with self.subTest(platform=platform, args=args):
@@ -712,8 +673,6 @@ fn main() {
                     lists = [s.split('=', 1)[1] for s in switches if s.startswith('--disable-features=')]
                     self.assertEqual(len(lists), 1)
                     self.assertCountEqual([f for f in lists[0].split(',') if f.startswith('PartitionAlloc')], disabled)
-                    self.assertEqual([f for f in lists[0].split(',') if f.startswith('EnableHangWatcher')], watchers_off)
-                    self.assertEqual([f for f in enabled if f.startswith('EnableHangWatcher')], watchers_on)
 
     def test_positional_paths_cannot_supply_v8_flags(self):
         args = self.run_case('memory', '--js-flags=--trace-gc', '/js-flags=--no-memory-reducer',

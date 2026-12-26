@@ -5,8 +5,9 @@ fn mac_timer_alignment_preserves_freezing_and_allows_independent_overrides() {
     let mut options = LaunchOptions::new("/tmp/x");
     let defaults = options.to_args();
     let enabled = enabled_features(&defaults);
-    assert!(enabled.iter().any(|entry| entry == "AlignWakeUps"));
-    assert_eq!(enabled.iter().any(|entry| entry == "TimerSlackMac"), MACOS);
+    for feature in ["AlignWakeUps", "TimerSlackMac"] {
+        assert_eq!(enabled.iter().any(|entry| entry == feature), MACOS);
+    }
     assert!(enabled.iter().any(|entry| {
         entry == "CPUMeasurementInFreezingPolicy:freezing_visible_protection_time/0s"
     }));
@@ -14,7 +15,10 @@ fn mac_timer_alignment_preserves_freezing_and_allows_independent_overrides() {
     let args = options.to_args();
     assert!(disabled_features(&args).contains(&"TimerSlackMac".to_owned()));
     assert!(!enabled_features(&args).contains(&"TimerSlackMac".to_owned()));
-    assert!(enabled_features(&args).contains(&"AlignWakeUps".to_owned()));
+    assert_eq!(
+        enabled_features(&args).contains(&"AlignWakeUps".to_owned()),
+        MACOS
+    );
 }
 
 #[test]

@@ -104,13 +104,9 @@ app path (named after the React Native app it first loaded), taken with `--ardia
 the launcher, is the one every GPUI install uses.
 The bullets below that name the React Native app describe what it did, for an upgrade from it.
 
-- Features the engine turns off at launch (`AddLaunchSwitches` and `BeforeWebUIChromeMain` in
-  `scripts/windows/engine/src/ardia/win/main.cc`): `CalculateNativeWinOcclusion` is appended unconditionally to
-  `--disable-features`, and so is `SettingsGlowupJourneys` in the hosted shell (engine `windows-engine-20261117-9`,
-  #2326). `DevToolsAcceptDebuggingConnections` (#11702) and the other cross-platform quiet launch defaults come from
-  `engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_launch_policy.h` via `AddDefaultDisabledFeatures` and
-  `AddDefaultEnabledFeatures`, so an explicit opposite feature switch still wins; `BeforeWebUIChromeMain` takes
-  `SettingsGlowupJourneys` from there too. `SettingsGlowupJourneys`
+- Features the engine turns off at launch (`AddLaunchSwitches` in `scripts/windows/engine/src/ardia/win/main.cc`,
+  appended to any `--disable-features` the launcher passed, which a launcher's `--enable-features` can't undo):
+  `CalculateNativeWinOcclusion`, and `SettingsGlowupJourneys` (engine `windows-engine-20261117-9`, #2326). The latter
   feeds Chrome's own guided tours, which Ardia never shows, and its chrome://settings handlers CHECK for a tracked
   browser view in the tab's window, which a hidden page window doesn't have. The Mac turns it off too (#2289). The
   `engine settings:` self-checks change a search engine, a site permission, the theme and browsing data through
@@ -118,7 +114,9 @@ The bullets below that name the React Native app describe what it did, for an up
   `AddLaunchSwitches` and `BeforeWebUIChromeMain` also disable `MemoryMeasurementInFreezingPolicy` (`launch_features.h`
   `kFrozenTabMemoryPoll`, #9871) by default via `AddDefaultDisabledFeatures` to stop Chromium 159's 60 s idle
   MemoryInfra global dump (matching macOS #9863 and Linux `ac_launch_switches_linux.cc`), while preserving an explicit
-  `--enable-features=MemoryMeasurementInFreezingPolicy` override.
+  `--enable-features=MemoryMeasurementInFreezingPolicy` override. The same two functions turn off Chromium's hang
+  watcher (`EnableHangWatcher`, `EnableHangWatcherOnGpuProcess`, unless `--enable-features` names them) and its stack
+  sampler (`--disable-stack-profiler`) through `ac_desktop_launch_policy.h`, which Linux shares (#11701).
 - Features the engine turns on at launch, in both the GPUI host's `AddLaunchSwitches` and the WebUI shell's
   `BeforeWebUIChromeMain`: `WebContentsDiscard` (GPUI host only) and V8's concurrent Sparkplug with high-priority
   Sparkplug, Maglev and marking threads (`launch_features.h` `kV8HighPriorityThreads`, #9679), the same four the Mac

@@ -242,6 +242,7 @@ jobs:
               - "apps/android/**"
               - "apps/iphone/ArdiaRuntime/Sources/ArdiaRuntime/NightShade.swift"
               - "apps/iphone/ArdiaUI/Sources/ArdiaSearch/Model/SearchOutcome.swift"
+              - "apps/iphone/ArdiaUI/Sources/ArdiaWeb/Policy/NavigationPolicy.swift"
               - "apps/iphone/ArdiaUI/Sources/ArdiaWeb/Summary/ReadableContent.swift"
               - "packages/mobile-core/android/**"
               - "packages/phone/android/**"
@@ -965,6 +966,7 @@ jobs:
             .github/actions
             apps/android
             apps/iphone/ArdiaRuntime/Sources
+            apps/iphone/ArdiaUI/Sources/ArdiaWeb/Policy
             apps/iphone/ArdiaUI/Sources/ArdiaWeb/Summary
             packages/mobile-core
             packages/phone

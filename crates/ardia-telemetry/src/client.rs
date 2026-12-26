@@ -272,7 +272,7 @@ fn set_current(client: Option<Arc<Client>>) -> Option<Arc<Client>> {
 pub fn start(config: Config) -> (Arc<Client>, ClientSession) {
     stop();
     let (client, rx) = build(config);
-    let ended = client.end_lapsed_watch(now_ms());
+    let ended = client.end_lapsed_watch();
     client.publish_initial();
     let (jobs, job_rx) = mpsc::channel::<Job>();
     {
@@ -377,8 +377,8 @@ fn upload_loop(client: Arc<Client>, jobs: Receiver<Job>, results: SyncSender<Msg
 }
 
 fn dispatch(client: &Client, job: &Job) -> u16 {
-    if client.temporary_sharing_lapsed(now_ms()) {
-        client.check_watch(now_ms());
+    if client.temporary_sharing_lapsed() {
+        client.check_watch(now_ms);
         return SKIPPED_POST;
     }
     if !consent::still_valid(Consent::from_epoch(&job.epoch).as_ref()) {
@@ -414,7 +414,7 @@ fn turn_on(saved: &Saved, now: i64, upcoming_id: String, info: &AppInfo) -> Map<
 }
 
 fn schedule_watch_check(client: &Arc<Client>) {
-    let Some(delay) = client.watch_check_delay(now_ms()) else {
+    let Some(delay) = client.watch_check_delay() else {
         return;
     };
     let watched = Arc::downgrade(client);
@@ -423,8 +423,8 @@ fn schedule_watch_check(client: &Arc<Client>) {
         None,
         TimerHook::Rescheduling(Arc::new(move || {
             let client = watched.upgrade()?;
-            client.check_watch(now_ms());
-            client.watch_check_delay(now_ms())
+            client.check_watch(now_ms);
+            client.watch_check_delay()
         })),
     );
 }
@@ -455,42 +455,45 @@ impl Client {
 
     fn settle_watch(
         &self,
-        now: i64,
-        check: impl FnOnce(&Saved) -> WatchCheck,
+        clock: impl FnOnce() -> i64,
+        check: impl FnOnce(&Saved, i64) -> WatchCheck,
     ) -> Option<EndedWatch> {
         let mut ended = None;
-        self.save_from(|saved| match check(saved) {
-            WatchCheck::Idle => None,
-            WatchCheck::Running { counted_ms, .. } => Some(Map::from_iter([
-                ("watchCountedMs".to_owned(), json!(counted_ms)),
-                ("watchCheckedAt".to_owned(), json!(now)),
-            ])),
-            WatchCheck::Ended(reason) => {
-                let turned_sharing_on = saved.number("sharingUntil").is_some();
-                let notice = if reason == WatchEnd::Stopped {
-                    saved.text("watchEndedNotice")
-                } else {
-                    saved.text("watchReport").filter(|_| turned_sharing_on)
-                };
-                let mut patch = if turned_sharing_on {
-                    opt_out(saved, now)
-                } else {
-                    no_watch(None)
-                };
-                patch.insert("watchEndedNotice".into(), json!(notice));
-                ended = Some(EndedWatch {
-                    reason,
-                    turned_sharing_on,
-                    report: saved.watch_report_now(now_ms()),
-                });
-                Some(patch)
+        self.save_from(|saved| {
+            let now = clock();
+            match check(saved, now) {
+                WatchCheck::Idle => None,
+                WatchCheck::Running { counted_ms, .. } => Some(Map::from_iter([
+                    ("watchCountedMs".to_owned(), json!(counted_ms)),
+                    ("watchCheckedAt".to_owned(), json!(now)),
+                ])),
+                WatchCheck::Ended(reason) => {
+                    let turned_sharing_on = saved.number("sharingUntil").is_some();
+                    let notice = if reason == WatchEnd::Stopped {
+                        saved.text("watchEndedNotice")
+                    } else {
+                        saved.text("watchReport").filter(|_| turned_sharing_on)
+                    };
+                    let mut patch = if turned_sharing_on {
+                        opt_out(saved, now)
+                    } else {
+                        no_watch(None)
+                    };
+                    patch.insert("watchEndedNotice".into(), json!(notice));
+                    ended = Some(EndedWatch {
+                        reason,
+                        turned_sharing_on,
+                        report: saved.watch_report_now(now_ms()),
+                    });
+                    Some(patch)
+                }
             }
         });
         ended
     }
 
-    fn end_lapsed_watch(&self, now: i64) -> Option<EndedWatch> {
-        self.settle_watch(now, |saved| {
+    fn end_lapsed_watch(&self) -> Option<EndedWatch> {
+        self.settle_watch(now_ms, |saved, now| {
             *self.watch_steady.lock() = Some(Instant::now());
             saved.check_watch(now, None)
         })
@@ -533,9 +536,9 @@ impl Client {
         );
     }
 
-    pub fn check_watch(&self, now: i64) -> Option<WatchEnd> {
+    pub fn check_watch(&self, clock: impl FnOnce() -> i64) -> Option<WatchEnd> {
         let consent = consent::consent_now();
-        let ended = self.settle_watch(now, |saved| {
+        let ended = self.settle_watch(clock, |saved, now| {
             let mut last = self.watch_steady.lock();
             let at = Instant::now();
             let steady_ms = last.map(|previous| at.duration_since(previous).as_millis() as i64);
@@ -559,7 +562,7 @@ impl Client {
 
     pub fn stop_watch(&self) {
         let consent = consent::consent_now();
-        let ended = self.settle_watch(now_ms(), |saved| {
+        let ended = self.settle_watch(now_ms, |saved, _| {
             saved
                 .text("watchReport")
                 .map_or(WatchCheck::Idle, |_| WatchCheck::Ended(WatchEnd::Stopped))
@@ -571,12 +574,12 @@ impl Client {
     }
 
     pub fn start_watch(self: &Arc<Self>, report: &str, days: i64) {
-        let now = now_ms();
         let span = days.clamp(1, WATCH_DAYS) * DAY_MS;
-        let until = now + span;
         let (info, upcoming_id) = (self.info(), self.upcoming_install_id());
         let (mut was_sharing, mut switched) = (false, false);
         self.save_from(|saved| {
+            let now = now_ms();
+            let until = now + span;
             switched = !saved.sharing();
             was_sharing = !switched && saved.number("sharingUntil").is_none();
             let mut patch = if switched {
@@ -621,16 +624,18 @@ impl Client {
         ))
     }
 
-    fn temporary_sharing_lapsed(&self, now: i64) -> bool {
+    fn temporary_sharing_lapsed(&self) -> bool {
         let saved = self.saved.lock();
+        let now = now_ms();
         let steady = self.steady_since_check_ms();
         saved.number("sharingUntil").is_some_and(|until| {
             now >= until || matches!(saved.check_watch(now, Some(steady)), WatchCheck::Ended(_))
         })
     }
 
-    fn watch_check_delay(&self, now: i64) -> Option<Duration> {
+    fn watch_check_delay(&self) -> Option<Duration> {
         let saved = self.saved.lock();
+        let now = now_ms();
         let steady = self.steady_since_check_ms();
         match saved.check_watch(now, Some(steady)) {
             WatchCheck::Running { left_ms, .. } => Some(
@@ -2199,7 +2204,7 @@ pub(crate) mod tests {
                 client.stop_watch()
             }),
             ("a watch that ran out", watched(), false, &|client| {
-                client.check_watch(now + 61_000);
+                client.check_watch(|| now + 61_000);
             }),
         ];
         for (name, h, sharing, change) in changes {
@@ -2238,7 +2243,7 @@ pub(crate) mod tests {
                 .save_fields(Map::from_iter([("sharingUntil".to_owned(), until.clone())]));
             let client = h.client.clone();
             BEFORE_SAVE.set(Some(Box::new(move || client.start_watch("FB-2", 14))));
-            assert_eq!(h.client.check_watch(now + 61_000), None);
+            assert_eq!(h.client.check_watch(|| now + 61_000), None);
             let (report, _, turned_on) = h.client.watch_status().expect("the new watch");
             assert_eq!((report.as_str(), turned_on), ("FB-2", !until.is_null()));
             assert!(h.client.is_sharing());
@@ -2248,13 +2253,41 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_watch_started_after_the_check_began_is_not_taken_for_a_clock_set_back() {
+        let _serial = consent::TEST_PERIOD.lock();
+        let now = now_ms();
+        let h = watch_harness(now - 1_000, now + 60_000);
+        let (client, later) = (h.client.clone(), Arc::new(AtomicBool::new(false)));
+        let passed = later.clone();
+        BEFORE_SAVE.set(Some(Box::new(move || {
+            client.start_watch("FB-2", 14);
+            client.save_fields(Map::from_iter([
+                ("watchStartedAt".to_owned(), json!(now + 10_000)),
+                ("watchCheckedAt".to_owned(), json!(now + 10_000)),
+            ]));
+            passed.store(true, Ordering::SeqCst);
+        })));
+        let clock = || {
+            assert!(h.client.saved.try_lock().is_none(), "read before the lock");
+            now + 20_000 * i64::from(later.load(Ordering::SeqCst))
+        };
+        assert_eq!(h.client.check_watch(clock), None);
+        let (report, ..) = h.client.watch_status().expect("the new watch");
+        assert_eq!(report, "FB-2");
+        assert!(h.client.is_sharing());
+        assert_eq!(watch_ends(&h), Vec::<Value>::new());
+        assert_eq!(h.client.check_watch(|| now), Some(WatchEnd::Clock));
+        assert!(!h.client.is_sharing());
+    }
+
+    #[test]
     fn a_watch_whose_sharing_ends_while_it_starts_turns_sharing_on_again() {
         let _serial = consent::TEST_PERIOD.lock();
         let now = now_ms();
         let h = watch_harness(now - 1_000, now + 60_000);
         let client = h.client.clone();
         BEFORE_SAVE.set(Some(Box::new(move || {
-            assert_eq!(client.check_watch(now + 61_000), Some(WatchEnd::Expired));
+            assert_eq!(client.check_watch(|| now + 61_000), Some(WatchEnd::Expired));
             assert!(!client.is_sharing());
         })));
         h.client.start_watch("FB-2", 14);
@@ -2274,10 +2307,10 @@ pub(crate) mod tests {
         let ends: [End; 3] = [
             ("expired", Value::Null, &|client| {
                 client.save_fields(Map::from_iter([("watchUntil".to_owned(), json!(now))]));
-                client.check_watch(now + 1);
+                client.check_watch(|| now + 1);
             }),
             ("clock", json!("FB-1"), &|client| {
-                client.check_watch(now - 5_000);
+                client.check_watch(|| now - 5_000);
             }),
             ("stopped", json!("FB-1"), &|client| client.stop_watch()),
         ];
@@ -2370,7 +2403,7 @@ pub(crate) mod tests {
         *h.client.watch_steady.lock() = anchor;
         let held = h.client.saved.lock();
         let client = h.client.clone();
-        let checker = std::thread::spawn(move || client.check_watch(now_ms()));
+        let checker = std::thread::spawn(move || client.check_watch(now_ms));
         let deadline = Instant::now() + Duration::from_millis(300);
         while Instant::now() < deadline && *h.client.watch_steady.lock() == anchor {
             std::thread::yield_now();

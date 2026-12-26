@@ -697,7 +697,7 @@ fn temporary_sharing_ends_while_running_through_the_opt_out_path() {
     start(dir.path(), poster);
     assert!(ardia_telemetry::consent_now().is_some());
     let client = ardia_telemetry::client().expect("client");
-    client.check_watch(now + 601_000);
+    client.check_watch(|| now + 601_000);
     assert!(ardia_telemetry::consent_now().is_none());
     assert!(!client.is_sharing());
     assert_eq!(
@@ -744,7 +744,7 @@ fn launch_keeps_the_time_a_watch_ran_while_quit_even_if_the_clock_then_goes_back
             .saved_number("watchCheckedAt")
             .is_some_and(|at| at >= now)
     );
-    client.check_watch(now - 8 * day);
+    client.check_watch(|| now - 8 * day);
     assert!(
         client
             .saved_number("watchCountedMs")

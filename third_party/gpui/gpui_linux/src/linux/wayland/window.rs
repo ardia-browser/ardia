@@ -2439,7 +2439,9 @@ impl WaylandWindowStatePtr {
             &state.globals.qh,
             state.native_view_input.as_deref().filter(|_| !keep),
         );
-        state.surface.commit();
+        if state.held_frame.is_none() {
+            state.surface.commit();
+        }
     }
 
     pub(crate) fn catches_page_click(&self, position: Point<Pixels>) -> bool {

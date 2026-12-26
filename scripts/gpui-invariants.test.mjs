@@ -240,6 +240,7 @@ test("a Wayland frame that resizes a page is shown only with the page's own fram
   const present = source.match(/fn present_held_frame\(&self\) \{[\s\S]*?\n    \}\n/)?.[0] ?? "";
   assert.match(present, /held_frame_step\([\s\S]*HeldFrameStep::Wait[\s\S]*return;[\s\S]*stage_native_views\([\s\S]*renderer\.present_rendered\(frame\);\s*self\.native_views\.after_commit\(\);/, `${window}: pages move right before the held frame's commit, once held_frame_step lets it go`);
   assert.match(source, /FrameLoop::Holding => \{\s*self\.frame_hold\.wanted\.set\(true\);\s*self\.frame_ping\.ping\(\);/, `${window}: a redraw request looks at a held frame again, so one whose timer ran out while the window was suspended is shown once it is back`);
+  assert.match(source, /fn keep_pointer\(&self, keep: bool\) \{[\s\S]*?if state\.held_frame\.is_none\(\) \{\s*state\.surface\.commit\(\);\s*\}\s*\}/, `${window}: a press or release during a hold leaves its input region to the held frame, so the page's new size never shows without its frame`);
 });
 
 test("a window that gets its graphics device back keeps its own transparency, whatever blending the driver offers (#13872)", () => {

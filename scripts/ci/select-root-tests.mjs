@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { availableParallelism, cpus, tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -392,12 +392,20 @@ export function macTestFiles({ changedFiles, sources }) {
 function selectedMacTests() {
   const files = expandFromGitTree(readRootTestGlobs());
   if (!files) throw new Error("git couldn't list this checkout's files");
-  return macTestFiles({ changedFiles: readChangedFiles(), sources: new Map(files.map((file) => [file, readFileSync(file, "utf8")])) });
+  return macTestFiles({ changedFiles: readChangedFiles(), sources: new Map(files.map((file) => [file, testSource(file)])) });
+}
+
+const CHECK_FOLDERS = new Map([["scripts/gpui-invariants.test.mjs", "scripts/gpui-invariants"]]);
+
+export function testSource(testFile) {
+  const folder = CHECK_FOLDERS.get(testFile);
+  const checks = folder && existsSync(folder) ? readdirSync(folder).filter((name) => name.endsWith(".mjs")).sort() : [];
+  return [testFile, ...checks.map((name) => `${folder}/${name}`)].map((file) => readFileSync(file, "utf8")).join("\n");
 }
 
 function namedPathsOnDisk(testFile) {
   try {
-    return namedPaths(testFile, readFileSync(testFile, "utf8"));
+    return namedPaths(testFile, testSource(testFile));
   } catch {
     return new Set();
   }

@@ -1127,6 +1127,39 @@ fn removing_the_installed_copy_stops_a_runtime_even_when_a_dev_copy_matches() {
 }
 
 #[test]
+fn closing_lets_a_folder_change_that_waits_for_its_turn_finish() {
+    let world = World::new();
+    let dir = world.plugin("poke", manifest("poke", json!({})), &[("main.ts", "")]);
+    world.approve("poke");
+    let handling = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (manager, entered) = (Arc::downgrade(&world.manager), Arc::clone(&handling));
+    let watcher = Arc::new(crate::folder_watch::FolderWatcher::new(Box::new(
+        move |_| {
+            entered.store(true, Ordering::Release);
+            while let Some(manager) = manager.upgrade() {
+                if !manager.is_running("poke") {
+                    manager.take_a_lifecycle_turn();
+                    return;
+                }
+                std::thread::yield_now();
+            }
+        },
+    )));
+    watcher.watch(vec![dir.to_string_lossy().into_owned()]);
+    world.manager.watch_with(watcher);
+    crate::folder_watch::write_until_seen(
+        |touch| std::fs::write(dir.join("main.ts"), touch.to_string()).unwrap(),
+        || handling.load(Ordering::Acquire),
+        "watcher handling a plugin change",
+    );
+    world.manager.shutdown();
+    assert!(
+        !world.manager.gave_up_waiting(),
+        "closing held the turn that the folder change was waiting for"
+    );
+}
+
+#[test]
 fn closing_never_deadlocks_on_a_folder_change_that_is_still_being_handled() {
     let world = World::new();
     let dir = world.plugin("poke", manifest("poke", json!({})), &[("main.ts", "")]);

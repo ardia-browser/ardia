@@ -12,6 +12,8 @@ pub use paths::{OnChange, resolved, touches};
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+pub(crate) use test_backend::any_open_under;
+#[cfg(test)]
 pub(crate) use tests::write_until_seen;
 #[cfg(test)]
 #[path = "tests/macos.rs"]

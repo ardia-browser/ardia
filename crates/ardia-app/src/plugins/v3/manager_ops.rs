@@ -124,6 +124,9 @@ impl Manager {
 
     pub fn rediscover(self: &Arc<Self>) {
         let _serial = self.lifecycle.lock();
+        if self.closing() {
+            return;
+        }
         let broken: Vec<String> = self
             .plugins
             .lock()
@@ -203,6 +206,7 @@ impl Manager {
             .values_mut()
             .filter_map(|entry| entry.running.take())
             .collect();
+        drop(serial);
         let count = all.len();
         for Running { ctx, runtime, .. } in all {
             let ui = Arc::clone(&self.ui);
@@ -224,10 +228,12 @@ impl Manager {
         for _ in 0..stopping {
             let left = deadline.saturating_duration_since(Instant::now());
             if waiting.recv_timeout(left).is_err() {
+                log::warn!(target: "ardia_app::plugins::v3", "a plugin was still stopping when Ardia closed");
+                #[cfg(test)]
+                self.work.gave_up_waiting.store(true, Ordering::Release);
                 break;
             }
         }
-        drop(serial);
         self.pillar_shared.stop();
         if count > 0 {
             telemetry::note_many(Event::ShutDown, count as u64);

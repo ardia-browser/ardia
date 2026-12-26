@@ -7,6 +7,10 @@ use std::time::Duration;
 
 pub(super) const SHORTEST_WAITING_STOP: Duration = HELD;
 
+pub(crate) fn any_open_under(_folder: &Path) -> bool {
+    false
+}
+
 pub(super) fn watch_and_write(
     watcher: &FolderWatcher,
     file: &Path,

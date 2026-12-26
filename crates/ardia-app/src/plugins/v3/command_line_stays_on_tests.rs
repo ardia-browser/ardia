@@ -231,6 +231,15 @@ impl Machine {
             );
             std::thread::yield_now();
         }
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let data = &bench.data;
+        while bench.manager.reads_plugin_files() || crate::folder_watch::any_open_under(data) {
+            assert!(
+                Instant::now() < deadline,
+                "the data folder is still in use after Ardia quit"
+            );
+            std::thread::yield_now();
+        }
         bench.manager = idle_manager(&bench.scratch, &bench.data, &bench.config);
     }
 

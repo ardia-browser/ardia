@@ -8,6 +8,49 @@ use std::time::{Duration, Instant};
 
 static WATCH_REBUILD_STRESS: Mutex<()> = Mutex::new(());
 
+static OPEN_FOLDERS: Mutex<Vec<(usize, PathBuf)>> = parking_lot::const_mutex(Vec::new());
+
+pub(super) struct OpenFolders(usize);
+
+impl OpenFolders {
+    pub(super) fn note(watches: &[streams::StreamWatch]) -> Arc<Self> {
+        static LAST: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let id = LAST.fetch_add(1, Ordering::Relaxed);
+        let paths = watches.iter().map(|watch| (id, watch.path.clone()));
+        OPEN_FOLDERS.lock().extend(paths);
+        Arc::new(OpenFolders(id))
+    }
+}
+
+impl Drop for OpenFolders {
+    fn drop(&mut self) {
+        OPEN_FOLDERS.lock().retain(|(id, _)| *id != self.0);
+    }
+}
+
+pub(crate) fn any_open_under(folder: &Path) -> bool {
+    let folder = fs::canonicalize(folder).unwrap_or_else(|_| folder.to_owned());
+    let open = OPEN_FOLDERS.lock();
+    open.iter().any(|(_, path)| path.starts_with(&folder))
+}
+
+#[test]
+fn a_folder_counts_as_open_until_its_watch_is_really_gone() {
+    let (dir, plugins) = tmp_sub("data/plugins");
+    let data = dir.path().join("data");
+    assert!(!any_open_under(&data));
+    let watcher = FolderWatcher::new(Box::new(|_| {}));
+    watcher.watch(vec![to_s(&plugins)]);
+    assert!(any_open_under(&data));
+    drop(watcher);
+    let until = Instant::now() + Duration::from_secs(60);
+    while any_open_under(&data) {
+        assert!(Instant::now() < until, "the watch never let go");
+        std::thread::yield_now();
+    }
+    fs::rename(&data, dir.path().join("moved")).unwrap();
+}
+
 fn to_s(path: &Path) -> String {
     path.to_str().unwrap().to_owned()
 }

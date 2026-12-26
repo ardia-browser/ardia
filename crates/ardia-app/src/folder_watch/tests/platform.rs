@@ -1,5 +1,6 @@
 use super::FolderWatcher;
 use super::backend::FLUSH_WAIT;
+pub(crate) use super::backend::tests::any_open_under;
 use super::tests::{mkdir, tmp_sub, write_until_seen};
 use std::fs;
 use std::path::Path;

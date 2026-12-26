@@ -398,7 +398,11 @@ impl FolderWatcher {
         }
         let plan = super::streams::watches(&state.roots);
         let weak = Arc::downgrade(shared);
+        #[cfg(test)]
+        let open = tests::OpenFolders::note(&plan);
         let noticing = move |event: notify::Result<notify::Event>| {
+            #[cfg(test)]
+            let _open = &open;
             if let Some(shared) = weak.upgrade() {
                 noticed(&shared, event);
             }
@@ -552,4 +556,4 @@ impl Drop for FolderWatcher {
 
 #[cfg(test)]
 #[path = "notify_backend/tests.rs"]
-mod tests;
+pub(super) mod tests;

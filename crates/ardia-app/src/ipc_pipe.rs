@@ -908,8 +908,15 @@ pub(crate) mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(!app.control_connection_live(connection));
-        app.pump();
-        assert_eq!(revocations.recv_timeout(wait).unwrap(), id);
+        let deadline = Instant::now() + wait;
+        let revoked = loop {
+            app.pump();
+            match revocations.recv_timeout(Duration::from_millis(5)) {
+                Ok(revoked) => break revoked,
+                Err(_) => assert!(Instant::now() < deadline, "the grant is still live"),
+            }
+        };
+        assert_eq!(revoked, id);
     }
 
     const PATIENT: Duration = Duration::from_secs(30);

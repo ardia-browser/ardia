@@ -4,7 +4,6 @@ use ardia_state::actions::Action;
 use ardia_state::group_names::{Member, group_label};
 use ardia_state::groups;
 use ardia_state::ids::IdGen;
-use ardia_state::platform::PlatformProfile;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::WindowKind;
 use ardia_state::{BrowserState, DownloadId, ProfileId, TabId, WindowId};
@@ -16,6 +15,7 @@ use crate::coordinator::AppCoordinator;
 mod dialog_test;
 mod membership;
 mod needed;
+mod way_back;
 use crate::platform::close_warnings as platform;
 
 pub use dialog_test::{read_pick, test_answer};
@@ -27,7 +27,6 @@ pub const QUIT_ASK_AGAIN: &str = "Don't ask again";
 pub const MOVE_ASK_AGAIN: &str = "Don't warn me again";
 pub const MOVE_MESSAGE: &str = "Moving tabs between profiles could result in some data being lost.";
 pub const CANCEL: &str = "Cancel";
-const COMES_BACK: &str = " brings it back.";
 
 pub(crate) fn quit_question_tag(attempt: u64) -> String {
     format!("quit-question-{attempt}")
@@ -321,14 +320,6 @@ pub fn group_title(state: &BrowserState, group: &groups::TabGroup) -> String {
     group_label(&group.name, &members)
 }
 
-fn group_way_back(state: &BrowserState) -> Option<String> {
-    if PlatformProfile::current().capabilities.closed_groups_menu() {
-        Some("History \u{203a} Recently Closed Groups".to_owned())
-    } else {
-        ardia_ui::keybindings::hint(state, "reopenClosedTab")
-    }
-}
-
 fn group_warning(state: &BrowserState, next: &BrowserState, group: &str) -> Option<Warning> {
     let g = state.groups.get(group)?;
     let newest = |s: &BrowserState| s.closed.groups.last().map(|closed| closed.id.clone());
@@ -336,9 +327,9 @@ fn group_warning(state: &BrowserState, next: &BrowserState, group: &str) -> Opti
     let closes = if count == 1 { "closes" } else { "close" };
     let mut message = format!("This group's {} {closes} with it.", plural(count, "tab"));
     if newest(next) != newest(state)
-        && let Some(way) = group_way_back(state)
+        && let Some(offer) = way_back::offer(state)
     {
-        message.push_str(&format!(" {way}{COMES_BACK}"));
+        message.push_str(&offer);
     }
     Some(Warning {
         kind: WarningKind::ClosingTabGroup,
@@ -442,7 +433,7 @@ fn question_before(
         Some(asked) => {
             membership::has_unnamed(&asked.closing, &fresh.closing)
                 || membership::has_unnamed(&asked.downloads, &running)
-                || (asked.message.contains(COMES_BACK) && !fresh.message.contains(COMES_BACK))
+                || way_back::named(asked).is_some_and(|way| way_back::named(&fresh) != Some(way))
         }
     };
     ask.then(|| needed::over_downloads(fresh, running))
@@ -666,6 +657,8 @@ mod tests {
     use ardia_state::NewTab;
     use ardia_state::ids::IdGen;
     use ardia_state::persistence::session::{LoadOptions, SessionData};
+    use ardia_state::platform::PlatformProfile;
+    use ardia_state::shortcuts::Shortcut as Keys;
 
     struct World {
         state: BrowserState,
@@ -1032,7 +1025,7 @@ mod tests {
             question_before(&w.state, &w.ids, &close, Some(asked), false)
         };
         let asked = w.warning(&close).expect("groups ask");
-        assert!(asked.message.contains(COMES_BACK), "{}", asked.message);
+        assert!(way_back::named(&asked).is_some(), "{}", asked.message);
         assert_eq!(again(&w, &asked), None);
         w.act(Action::CloseTabs {
             tabs: vec![tabs[1].clone()],
@@ -1041,6 +1034,33 @@ mod tests {
         let fresh = again(&w, &asked).expect("the promise no longer holds");
         assert_eq!(fresh.message, "This group's 1 tab closes with it.");
         assert_eq!(again(&w, &fresh), None);
+    }
+
+    #[test]
+    fn a_group_question_covers_only_the_way_back_it_named() {
+        let mut w = World::new();
+        let window = w.window(&["https://a.example", "https://b.example"]);
+        let group = w.act(Action::CreateGroup {
+            tabs: w.tabs(&window),
+            name: "Work".into(),
+        });
+        let close = Action::CloseGroup {
+            group: group.group.expect("group"),
+        };
+        let by_shortcut = !PlatformProfile::current().capabilities.closed_groups_menu();
+        let other = Keys::parse_glyphs("\u{21e7}\u{2318}Y");
+        let mut asked = w.warning(&close).expect("groups ask");
+        for keys in [other, None] {
+            let settings = Arc::make_mut(&mut w.state.settings);
+            let shortcuts = &mut settings.shortcuts;
+            ardia_state::shortcuts::set_override(shortcuts, "reopenClosedTab", keys.as_ref());
+            let fresh = question_before(&w.state, &w.ids, &close, Some(&asked), false);
+            assert_eq!(fresh.is_some(), by_shortcut, "{keys:?}");
+            asked = fresh.unwrap_or(asked);
+            let again = question_before(&w.state, &w.ids, &close, Some(&asked), false);
+            assert_eq!(again, None, "{keys:?}");
+        }
+        assert_eq!(way_back::named(&asked).is_some(), !by_shortcut);
     }
 
     #[test]

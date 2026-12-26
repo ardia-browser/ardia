@@ -36,7 +36,8 @@ mod tests {
 
     #[cfg(not(target_vendor = "apple"))]
     fn since_start_with_sleep() -> Millis {
-        let text = std::fs::read_to_string("/proc/uptime").unwrap();
+        let text = std::fs::read("/proc/uptime").unwrap();
+        let text = String::from_utf8_lossy(&text);
         let seconds: f64 = text.split_whitespace().next().unwrap().parse().unwrap();
         (seconds * 1000.0) as Millis
     }

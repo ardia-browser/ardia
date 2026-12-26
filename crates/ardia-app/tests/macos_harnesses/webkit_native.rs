@@ -2211,6 +2211,45 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
         page::close(&tab);
     }
 
+    fn a_page_left_on_screen_leaves_its_reopened_tab_alone(run: &mut Run, base: &str) {
+        use ardia_app::webkit::{page_events, permissions};
+        let tab = TabId::new("native-left");
+        let details = serde_json::json!({ "secure": true });
+        let first = Seen::default();
+        let opened = page::open(spec(&tab, format!("{base}/strict"), &first)).is_some();
+        page_events::remember_security(&tab, details.clone());
+        let left = page::leave(&tab);
+        run.check(
+            "a closed WebKit page kept on screen gives up its tab at once",
+            opened && left.is_some() && !page::has(&tab) && page_events::security(&tab).is_none(),
+        );
+        let again = Seen::default();
+        let reopened = page::open(spec(&tab, format!("{base}/strict"), &again)).is_some();
+        page_events::remember_security(&tab, details.clone());
+        let answered = Arc::new(Mutex::new(false));
+        let asked = {
+            let answered = Arc::clone(&answered);
+            permissions::hold_display(&tab, Box::new(move |_| *answered.lock().unwrap() = true))
+                .is_ok()
+        };
+        if let Some(left) = left {
+            page::close_left(left);
+        }
+        run.check(
+            "letting that page go keeps the reopened tab's page, security details and permission question",
+            reopened
+                && asked
+                && page::has(&tab)
+                && page_events::security(&tab) == Some(details)
+                && !*answered.lock().unwrap(),
+        );
+        page::close(&tab);
+        run.check(
+            "closing the reopened tab answers its own question",
+            *answered.lock().unwrap() && page_events::security(&tab).is_none(),
+        );
+    }
+
     fn titled<'a>(seen: &'a Seen, title: &'static str) -> impl FnMut() -> bool + 'a {
         move || {
             any(
@@ -2583,6 +2622,7 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
         a_dead_helper_costs_no_filter(base),
         a_list_that_does_not_load_costs_no_filter(base),
         helpers_that_keep_dying_leave_the_next_start_free_to_compile(base),
+        a_page_left_on_screen_leaves_its_reopened_tab_alone(base),
         theme_removals_resample_the_page(base),
         an_early_stop_ends_only_the_load_it_was_pressed_for(base, server),
         a_peek_page_waits_for_its_first_paint_on_ardias_backdrop(base, server),

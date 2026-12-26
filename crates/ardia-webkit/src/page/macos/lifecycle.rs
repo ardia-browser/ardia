@@ -375,22 +375,27 @@ pub fn drop_held(held: &str) {
     }
 }
 
+fn let_go_of_tab(delegate: &PageDelegate) {
+    cancel_history_save(delegate);
+    save_history_now(delegate);
+    let tab = delegate.ivars().tab.take();
+    if let Some(tab) = tab {
+        crate::page_events::forget_security(&tab);
+        drop_capture_requests(&tab);
+    }
+}
+
 fn retire(page: Page) {
     for decision in page.delegate.ivars().held_decisions.take() {
         decision.cancel();
     }
     page.delegate.ivars().first_load.close_page();
     answer_popup_decisions_of(&page.delegate);
-    cancel_history_save(&page.delegate);
-    save_history_now(&page.delegate);
+    let_go_of_tab(&page.delegate);
     forget_safety(&page.delegate);
     forget_external_asks_for_delegate(&page.delegate);
     if let Some(host) = crate::host::current() {
         host.retired(handle_of(&page.web));
-    }
-    if let Some(tab) = page.delegate.ivars().tab.borrow().as_ref() {
-        crate::page_events::forget_security(tab);
-        drop_capture_requests(tab);
     }
     page.delegate.unwatch(&page.web);
     unsafe {
@@ -615,7 +620,7 @@ pub fn leave(tab: &TabId) -> Option<u64> {
     let page = PAGES.with(|pages| pages.borrow_mut().remove(tab))?;
     retire_dialogs(&page.delegate);
     forget_external_asks_for_delegate(&page.delegate);
-    save_history_now(&page.delegate);
+    let_go_of_tab(&page.delegate);
     *page.delegate.ivars().sink.borrow_mut() = None;
     let left = NEXT_LEFT.with(|next| next.replace(next.get() + 1));
     LEFT.with(|pages| pages.borrow_mut().insert(left, page));

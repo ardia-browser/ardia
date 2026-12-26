@@ -275,7 +275,7 @@ impl HotReloader {
             let watched = state.watched.get(id)?;
             (watched.dir.clone(), watched.epoch)
         };
-        let fresh = self.in_turn(|| (self.scanner)(dir.as_path()));
+        let fresh = self.in_turn(&dir, || (self.scanner)(dir.as_path()));
         if self.stopped() {
             return None;
         }
@@ -294,7 +294,7 @@ impl HotReloader {
     }
 
     fn baseline(&self, id: &str, dir: &Path, epoch: u64) {
-        let seen = self.in_turn(|| shown(dir));
+        let seen = self.in_turn(dir, || shown(dir));
         {
             let mut state = self.state.lock();
             let Some(watched) = state
@@ -306,10 +306,8 @@ impl HotReloader {
             };
             watched.shown = Some(seen);
         }
-        let prints = self.in_turn(|| {
-            self.rewatch();
-            (self.scanner)(dir)
-        });
+        self.rewatch();
+        let prints = self.in_turn(dir, || (self.scanner)(dir));
         if let Some(watched) = self
             .state
             .lock()
@@ -321,10 +319,12 @@ impl HotReloader {
         }
     }
 
-    fn in_turn<T>(&self, read: impl FnOnce() -> T) -> T {
+    fn in_turn<T>(&self, dir: &Path, read: impl FnOnce() -> T) -> T {
         match self.manager.upgrade() {
-            Some(manager) => manager.folders().read(read),
-            None => read(),
+            Some(manager) if dir.starts_with(manager.official_root()) => {
+                manager.folders().read(read)
+            }
+            _ => read(),
         }
     }
 
@@ -343,7 +343,10 @@ impl HotReloader {
             paths
         };
         if let Some(watcher) = self.watcher.lock().clone() {
-            watcher.watch(paths);
+            match self.manager.upgrade() {
+                Some(manager) => manager.folders().read(|| watcher.watch(paths)),
+                None => watcher.watch(paths),
+            }
         }
     }
 
@@ -426,7 +429,7 @@ impl HotReloader {
     fn run(&self, job: Job) {
         match job {
             Job::Baseline { id, dir, epoch } => self.baseline(&id, &dir, epoch),
-            Job::Rewatch => self.in_turn(|| self.rewatch()),
+            Job::Rewatch => self.rewatch(),
             Job::Rescan(id) => {
                 if let Some((epoch, plan)) = self.rescan_with_epoch(&id) {
                     self.dispatch(&id, epoch, &plan);

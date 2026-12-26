@@ -390,6 +390,7 @@ impl Shortcut {
         let mut out = String::new();
         let windows = platform == Platform::Windows;
         for (on, name) in [
+            (self.modifiers.function, "Fn"),
             (self.modifiers.command, "Ctrl"),
             (
                 self.modifiers.control,

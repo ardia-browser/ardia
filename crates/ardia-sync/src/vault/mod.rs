@@ -242,7 +242,6 @@ impl Vault {
         payload: &[u8],
         id: &str,
     ) -> Result<(), TransportError> {
-        #[cfg(windows)]
         if !is_tag(id) {
             return Err(TransportError::Failed("invalid vault record id".into()));
         }

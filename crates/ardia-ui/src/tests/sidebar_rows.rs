@@ -659,6 +659,40 @@ fn single_move_onto_the_page_splits_from_sidebar_and_tab_strip(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn a_tab_pulled_off_the_strip_shows_the_page_it_can_split(cx: &mut TestAppContext) {
+    let b = H::open(cx);
+    let page_tab = b.active();
+    let dragged = b.new_tab(cx, "https://other.test/");
+    b.activate(cx, &page_tab);
+    b.keys(cx, "shift-cmd-s");
+    let source = b.box_of(cx, "strip-tab", &dragged).center();
+    let page = b.rect(cx, "page");
+    let mut v = b.visual(cx);
+    v.simulate_mouse_down(source, MouseButton::Left, Modifiers::none());
+    assert_eq!(b.active(), dragged);
+    let below = point(page.center().x, page.origin.y + page.size.height * 0.7);
+    let mut v = b.visual(cx);
+    mv(
+        &mut v,
+        source + point(px(12.), px(0.)),
+        Some(MouseButton::Left),
+    );
+    mv(&mut v, below, Some(MouseButton::Left));
+    assert_eq!(b.active(), page_tab);
+    let mut v = b.visual(cx);
+    mv(&mut v, source, Some(MouseButton::Left));
+    assert_eq!(b.active(), dragged);
+    let mut v = b.visual(cx);
+    mv(&mut v, below, Some(MouseButton::Left));
+    let mut v = b.visual(cx);
+    release(&mut v, below);
+    let state = b.state();
+    let split = state.split_of(dragged.as_str()).expect("a split");
+    assert_eq!(split.orientation, ardia_state::model::Orientation::Vertical);
+    assert_eq!(split.tab_ids(), [page_tab, dragged]);
+}
+
+#[gpui::test]
 fn unpinned_sidebar_divider_meets_the_toolbar_hairline(cx: &mut TestAppContext) {
     let b = H::open(cx);
     b.new_tab(cx, "https://page.test/");

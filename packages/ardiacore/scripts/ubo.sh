@@ -539,6 +539,7 @@ patch("js/storage.js",
             {
                 magic: µb.systemSettings.selfieMagic,
                 availableFilterLists: µb.availableFilterLists,
+                builtFrom: µb.ardiaBuiltFrom,
             },
             staticExtFilteringEngine.toSelfie(),
             staticNetFilteringEngine.toSelfie(),
@@ -548,8 +549,23 @@ patch("js/storage.js",
 patch("js/storage.js",
       """    const loadMain = async function() {
         const selfie = await io.fromCache('selfie/staticMain');
+        if ( selfie instanceof Object === false ) { return false; }
+        if ( selfie.magic !== µb.systemSettings.selfieMagic ) { return false; }
+        if ( selfie.availableFilterLists instanceof Object === false ) { return false; }
+        if ( Object.keys(selfie.availableFilterLists).length === 0 ) { return false; }
+        µb.availableFilterLists = selfie.availableFilterLists;
+        return true;
 """,
       """    const loadMain = function(selfie) {
+        if ( selfie instanceof Object === false ) { return; }
+        if ( selfie.magic !== µb.systemSettings.selfieMagic ) { return; }
+        if ( selfie.availableFilterLists instanceof Object === false ) { return; }
+        if ( Object.keys(selfie.availableFilterLists).length === 0 ) { return; }
+        const { builtFrom } = selfie;
+        if ( Array.isArray(builtFrom?.chosen) === false ) { return; }
+        if ( builtFrom.chosen.toSorted().join('\\n') !== µb.selectedFilterLists.toSorted().join('\\n') ) { return; }
+        µb.availableFilterLists = selfie.availableFilterLists;
+        return builtFrom;
 """)
 patch("js/storage.js",
       """            r = await Promise.all([
@@ -564,12 +580,15 @@ patch("js/storage.js",
             return r.every(v => v);
 """,
       """            const [ main, ext, net ] = await cacheStorage.loadSnapshot();
-            if ( loadMain(main) !== true ) { throw new Error('Filtering engine selfie main is not valid'); }
+            const builtFrom = loadMain(main);
+            if ( builtFrom === undefined ) { throw new Error('Filtering engine selfie main is not valid'); }
             r = await Promise.all([
                 staticExtFilteringEngine.fromSelfie(ext),
                 staticNetFilteringEngine.fromSelfie(net),
             ]);
-            return r.every(v => v) && µb.selfieIsInvalid === false;
+            if ( r.every(v => v) === false || µb.selfieIsInvalid ) { return false; }
+            µb.ardiaBuiltFrom = builtFrom;
+            return true;
 """)
 patch("js/storage.js",
       """        if ( µb.selfieIsInvalid === false ) {
@@ -1504,47 +1523,6 @@ patch("js/storage.js",
       "        createTimer.off();\n"
       "        if ( µb.ardiaBuiltFrom === undefined ) { return; }\n"
       "        if ( µb.inMemoryFilters.length !== 0 ) { return; }\n")
-patch("js/storage.js",
-      "                availableFilterLists: µb.availableFilterLists,\n"
-      "            },\n",
-      "                availableFilterLists: µb.availableFilterLists,\n"
-      "                builtFrom: µb.ardiaBuiltFrom,\n"
-      "            },\n")
-patch("js/storage.js",
-      "        if ( selfie instanceof Object === false ) { return false; }\n"
-      "        if ( selfie.magic !== µb.systemSettings.selfieMagic ) { return false; }\n"
-      "        if ( selfie.availableFilterLists instanceof Object === false ) { return false; }\n"
-      "        if ( Object.keys(selfie.availableFilterLists).length === 0 ) { return false; }\n"
-      "        µb.availableFilterLists = selfie.availableFilterLists;\n"
-      "        return true;\n",
-      "        if ( selfie instanceof Object === false ) { return; }\n"
-      "        if ( selfie.magic !== µb.systemSettings.selfieMagic ) { return; }\n"
-      "        if ( selfie.availableFilterLists instanceof Object === false ) { return; }\n"
-      "        if ( Object.keys(selfie.availableFilterLists).length === 0 ) { return; }\n"
-      "        const { builtFrom } = selfie;\n"
-      "        if ( Array.isArray(builtFrom?.chosen) === false ) { return; }\n"
-      "        if ( builtFrom.chosen.toSorted().join('\\n') !== µb.selectedFilterLists.toSorted().join('\\n') ) { return; }\n"
-      "        µb.availableFilterLists = selfie.availableFilterLists;\n"
-      "        return builtFrom;\n")
-patch("js/storage.js",
-      "            if ( loadMain(main) !== true ) { throw new Error('Filtering engine selfie main is not valid'); }\n",
-      "            const builtFrom = loadMain(main);\n"
-      "            if ( builtFrom === undefined ) { throw new Error('Filtering engine selfie main is not valid'); }\n")
-patch("js/storage.js",
-      "            return r.every(v => v) && µb.selfieIsInvalid === false;\n"
-      "        }\n"
-      "        catch (reason) {\n"
-      "            ubolog(reason);\n"
-      "        }\n"
-      "        ubolog('Filtering engine selfie not available');\n",
-      "            if ( r.every(v => v) === false || µb.selfieIsInvalid ) { return false; }\n"
-      "            µb.ardiaBuiltFrom = builtFrom;\n"
-      "            return true;\n"
-      "        }\n"
-      "        catch (reason) {\n"
-      "            ubolog(reason);\n"
-      "        }\n"
-      "        ubolog('Filtering engine selfie not available');\n")
 PY
   [ -d "$ubo/ext" ] && mv "$ubo/ext" "$ubo/ext.old"
   mv "$ubo/ext.new" "$ubo/ext"

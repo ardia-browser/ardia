@@ -186,9 +186,12 @@ patch("js/cachestorage.js",
                 records[key] = { generation, part: parts[i] };
             }
             snapshotWork = snapshotWork.then(async ( ) => {
-                if ( await idbStorage.set(records) !== true ) { return false; }
+                const published = { [snapshotPointer]: generation };
+                if ( await idbStorage.set(records) !== true ) {
+                    await Promise.all(snapshotKeys.map(key => compress(published, key, records[key])));
+                }
                 if ( epoch !== snapshotEpoch ) { return false; }
-                await extensionStorage.set({ [snapshotPointer]: generation });
+                await extensionStorage.set(published);
                 return epoch === snapshotEpoch;
             }).catch(reason => {
                 ubolog(reason);
@@ -200,15 +203,22 @@ patch("js/cachestorage.js",
         async loadSnapshot() {
             const { [snapshotPointer]: generation } = await extensionStorage.get(snapshotPointer);
             if ( typeof generation !== 'string' ) { return []; }
-            const bin = await idbStorage.get(snapshotKeys);
-            const records = snapshotKeys.map(key => bin[key]);
-            if ( records.some(record => record?.generation !== generation) ) { return []; }
-            return records.map(record => record.part);
+            const published = bin => snapshotKeys.every(key => bin[key]?.generation === generation);
+            let bin = await idbStorage.get(snapshotKeys);
+            let inIndexedDB = published(bin);
+            if ( inIndexedDB === false ) {
+                bin = await extensionStorage.get(snapshotKeys);
+                await Promise.all(snapshotKeys.map(key => decompress(bin, key)));
+                if ( published(bin) === false ) { return []; }
+                inIndexedDB = await idbStorage.set(bin) === true;
+            }
+            if ( inIndexedDB ) { extensionStorage.remove(snapshotKeys).catch(ubolog); }
+            return snapshotKeys.map(key => bin[key].part);
         },
 
         invalidateSnapshot() {
             snapshotEpoch += 1;
-            const unpublished = extensionStorage.remove(snapshotPointer).catch(ubolog);
+            const unpublished = extensionStorage.remove([ snapshotPointer, ...snapshotKeys ]).catch(ubolog);
             snapshotWork = Promise.all([ snapshotWork, unpublished ]).then(( ) =>
                 idbStorage.remove(snapshotKeys)
             );
@@ -598,21 +608,8 @@ patch("js/storage.js",
         }
 """,
       """        µb.selfieIsInvalid = true;
-        const invalidated = Promise.all([
-            cacheStorage.invalidateSnapshot(),
-            options.janitor && io.remove(/^selfie\\/static(?!Ardia3)/, options).then(( ) =>
-                cacheStorage.removeOldSnapshots()
-            ),
-        ]);
+        cacheStorage.invalidateSnapshot();
         ubolog('Filtering engine selfie marked for invalidation');
-""")
-patch("js/storage.js",
-      """        createTimer.offon({ sec: µb.hiddenSettings.selfieDelayInSeconds });
-    };
-""",
-      """        createTimer.offon({ sec: µb.hiddenSettings.selfieDelayInSeconds });
-        return invalidated;
-    };
 """)
 patch("js/start.js",
       "cacheStorage.get({ compiledMagic: 0, selfieMagic: 0 })",
@@ -620,7 +617,9 @@ patch("js/start.js",
 patch("js/start.js",
       "    µb.selfieManager.destroy({ janitor: true });\n"
       "    cacheStorage.set(µb.systemSettings);\n",
-      "    const [ , oldSnapshotsGone ] = await µb.selfieManager.destroy({ janitor: true });\n"
+      "    if ( µb.compiledFormatChanged ) { µb.selfieManager.destroy(); }\n"
+      "    await io.remove(/^selfie\\/static(?!Ardia3)/, { janitor: true });\n"
+      "    const oldSnapshotsGone = await cacheStorage.removeOldSnapshots();\n"
       "    const { compiledMagic } = µb.systemSettings;\n"
       "    cacheStorage.set(oldSnapshotsGone ? µb.systemSettings : { compiledMagic });\n")
 hiding_cleanup = r'''

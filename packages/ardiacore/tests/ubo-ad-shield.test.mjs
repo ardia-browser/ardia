@@ -431,6 +431,7 @@ function snapshotRunner(js, name) {
 const freshDisk = (rev = "r1") => ({ local: new Map([["lists", rev]]), idb: new Map() });
 const copyDisk = (disk) => ({ local: new Map(disk.local), idb: new Map(disk.idb) });
 const snapshotRecords = (disk) => [...disk.idb.keys()].filter((key) => SNAPSHOT_RECORD.test(key));
+const fallbackRecords = (disk) => [...disk.local.keys()].filter((key) => SNAPSHOT_RECORD.test(key));
 const startAndSave = async (session) => {
   await session.start();
   await session.µb.selfieManager.create();
@@ -449,7 +450,7 @@ async function assertSnapshotStore(js, name) {
     if (!session.fromSnapshot) assert.deepEqual([snapshotRecords(disk), disk.local.has(SNAPSHOT_POINTER)], [[], false], `${label}: nothing unusable is left behind`);
   };
 
-  assert.deepEqual([...saved.local.keys()].filter((key) => SNAPSHOT_RECORD.test(key)), [], `${name}: storage.local holds no snapshot`);
+  assert.deepEqual(fallbackRecords(saved), [], `${name}: storage.local holds no snapshot`);
   assert.equal(snapshotRecords(saved).length, 3, name);
   await assertServes(copyDisk(saved), `${name}: a saved snapshot`, true);
 
@@ -516,10 +517,34 @@ async function assertSnapshotStore(js, name) {
 
   for (const faults of [{ open: "error" }, { open: "hangs" }, { transaction: true }]) {
     const disk = freshDisk();
+    const label = `${name}: ${JSON.stringify(faults)}`;
     const session = await run(disk, { faults }, startAndSave);
-    assert.ok(session.done, `${name}: ${JSON.stringify(faults)} never hangs a start or a save`);
-    assert.equal(disk.local.has(SNAPSHOT_POINTER), false, `${name}: ${JSON.stringify(faults)} publishes nothing`);
-    await assertServes(disk, `${name}: the launch after ${JSON.stringify(faults)}`, false);
+    assert.ok(session.done, `${label} never hangs a start or a save`);
+    assert.deepEqual([snapshotRecords(disk).length, fallbackRecords(disk).length], [0, 3], `${label} saves to storage.local`);
+
+    const written = disk.local.get(SNAPSHOT_POINTER);
+    const again = await run(disk, { faults }, (s) => s.start());
+    assert.deepEqual([again.fromSnapshot, again.engine, disk.local.get(SNAPSHOT_POINTER)], [true, { ext: "r1", net: "r1" }, written], `${label}: the next launch starts from the fallback and doesn't write it again`);
+
+    const recovery = (await run(copyDisk(disk), {}, (s) => s.start())).writes();
+    for (let quitAfter = 0; quitAfter <= recovery; quitAfter++) {
+      const recovered = copyDisk(disk);
+      await run(recovered, { quitAfter }, (s) => s.start());
+      await assertServes(recovered, `${label}: recovered, quit after write ${quitAfter}`, true);
+      assert.deepEqual([snapshotRecords(recovered).length, fallbackRecords(recovered)], [3, []], `${label}: one copy is left after recovery`);
+    }
+
+    const otherBuild = await run(copyDisk(disk), { faults, selfieMagic: 176 }, (s) => s.start());
+    assert.equal(otherBuild.fromSnapshot, false, `${label}: a fallback in another build's format is ignored`);
+    const mixed = copyDisk(disk);
+    mixed.local.set(SNAPSHOT_POINTER, "another generation");
+    assert.equal((await run(mixed, { faults }, (s) => s.start())).fromSnapshot, false, `${label}: a fallback the pointer doesn't name is ignored`);
+
+    const edited = copyDisk(disk);
+    await run(edited, { faults }, async (s) => (await s.start(), s.changeLists("r2")));
+    assert.deepEqual(fallbackRecords(edited), [], `${label}: changed lists drop the fallback`);
+    await run(edited, { faults }, startAndSave);
+    assert.deepEqual((await run(edited, { faults }, (s) => s.start())).engine, { ext: "r2", net: "r2" }, `${label}: the next fallback holds the changed lists`);
   }
 
   const refused = launch(copyDisk(saved), { faults: { removal: true } });
@@ -556,6 +581,7 @@ async function assertSnapshotStore(js, name) {
   seeded.idb.clear();
   const rolledBack = copyDisk(saved);
   for (const key of lists) rolledBack.local.set(key, "kept");
+  rolledBack.local.set("version", "1");
   rolledBack.local.set("lists", "r2");
   rolledBack.local.set("selfieMagic", "packed:174");
   for (const disk of [legacy, seeded, rolledBack]) disk.local.set("compiledMagic", "packed:174");
@@ -580,7 +606,8 @@ async function assertSnapshotStore(js, name) {
       const disk = copyDisk(before);
       const label = `${name}: a ${layout} upgrade that started with ${JSON.stringify(faults)}`;
       for (let launches = 0; launches < 2; launches++) {
-        await run(disk, { faults }, startAndSave);
+        const { fromSnapshot } = await run(disk, { faults }, startAndSave);
+        assert.equal(fromSnapshot, launches > 0, `${label} compiles once, not at every launch`);
         if (faults.removal || layout !== "rolledBack") assert.notDeepEqual(old(disk), [], `${label} can't remove everything yet`);
       }
       await run(disk, {}, startAndSave);

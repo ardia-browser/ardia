@@ -117,6 +117,7 @@ pub(in crate::scope) struct Shelf {
     pub(in crate::scope) gone: RefCell<HashSet<String>>,
     pub(in crate::scope) leaves: Cell<Option<String>>,
     pub(in crate::scope) never_twice: Cell<bool>,
+    pub(in crate::scope) fails: Cell<bool>,
     reads: RefCell<Vec<Vec<String>>>,
 }
 
@@ -130,6 +131,7 @@ impl Shelf {
             gone: RefCell::default(),
             leaves: Cell::new(None),
             never_twice: Cell::new(false),
+            fails: Cell::new(false),
             reads: RefCell::default(),
         }
     }
@@ -152,6 +154,9 @@ impl Transport for Shelf {
     }
 
     fn read(&self, _: &str, known: &[String]) -> Result<Listing, TransportError> {
+        if self.fails.get() {
+            return Err(TransportError::Failed("away".into()));
+        }
         let gone = self.gone.borrow();
         let listed = self.files.iter().filter(|(id, _)| !gone.contains(id));
         let new = listed.clone().filter(|(id, _)| !known.contains(id));

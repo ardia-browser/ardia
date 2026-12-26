@@ -142,15 +142,20 @@ impl ScopeState {
         !self.runtime.lost.is_empty()
     }
 
-    pub(super) fn forget_found_files(&mut self, read: &[String], now: Millis, give_up: Millis) {
+    pub(super) fn count_waiting(&mut self, now: Millis) {
+        for file in self.runtime.lost.values_mut() {
+            file.waited += now.saturating_sub(file.checked).max(0);
+            file.checked = now;
+        }
+    }
+
+    pub(super) fn forget_found_files(&mut self, read: &[String], give_up: Millis) {
         let mut lost = std::mem::take(&mut self.runtime.lost);
         if lost.is_empty() {
             return;
         }
         let read: HashSet<&String> = read.iter().collect();
         lost.retain(|id, file| {
-            file.waited += now.saturating_sub(file.checked).max(0);
-            file.checked = now;
             let found = read.contains(id) || file.place.is_merged(self);
             !found && file.waited <= give_up
         });

@@ -1563,7 +1563,7 @@ pub fn pull(
         pending,
         present,
     } = interrupted::merge_or_undo(state, clock, transport, scope, overview, now)?;
-    state.forget_found_files(&read, now, options.damaged_give_up);
+    state.forget_found_files(&read, options.damaged_give_up);
     state.files.retain(|id, _| present.contains(id));
     state.runtime.retry_at.retain(|id, _| present.contains(id));
     note_file_health(
@@ -1945,6 +1945,7 @@ fn sync_cycle(args: SyncScopeArgs) -> Result<CycleResult, TransportError> {
         monotonic: (options.monotonic)(),
         native_save_ms: options.native_save_ms,
     };
+    state.count_waiting(now());
     super::apply_batches::start_applying(state, now(), started);
     super::apply_batches::settle_owed_retirements(state, &mut options);
     let give_up = options.damaged_give_up;

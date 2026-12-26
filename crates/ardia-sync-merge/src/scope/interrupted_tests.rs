@@ -164,16 +164,20 @@ fn a_clock_set_back_neither_ends_the_hold_nor_starts_the_day_again() {
     const HOUR: Millis = 3_600_000;
     let moves = [HOUR, 11 * HOUR, 23 * HOUR, -HOUR, -DAY, -5 * DAY];
     let mut ended = 0;
-    for code in 0..moves.len().pow(4) {
-        let steps = [0, 1, 2, 3].map(|at| moves[code / moves.len().pow(at) % moves.len()]);
+    for code in 0..(2 * moves.len()).pow(4) {
+        let steps = [0, 1, 2, 3].map(|at| {
+            let step = code / (2 * moves.len()).pow(at) % (2 * moves.len());
+            (moves[step / 2], step % 2 == 1)
+        });
         let (mut device, shelf, _) = with_a_lost_deletion();
         let (mut now, mut passed) = (NOW, 0);
-        for step in steps {
+        for (step, fails) in steps {
             now += step;
             passed += step.max(0);
-            assert!(round_at(&mut device, &shelf, now).0);
+            shelf.fails.set(fails);
+            assert_eq!(round_at(&mut device, &shelf, now).0, !fails);
             let waits = device.state.waits_for_lost_files();
-            assert_eq!(waits, passed <= DAY, "{steps:?} after {passed}");
+            assert_eq!(waits, fails || passed <= DAY, "{steps:?} after {passed}");
             if !waits {
                 ended += 1;
                 break;

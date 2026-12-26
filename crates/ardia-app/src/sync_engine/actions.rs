@@ -114,6 +114,9 @@ pub fn run(context: &ActionContext, action: SyncAction) -> SyncAnswer {
         SyncAction::RemoveRemoteProfile(sync_id) => {
             SyncAnswer::Flag(engine.remove_remote_profile(&sync_id))
         }
+        SyncAction::SetICloudCleanupMac(id) => {
+            SyncAnswer::Flag(engine.set_icloud_retirement_mac(id.as_deref()))
+        }
         SyncAction::RemoveDevice(id) => SyncAnswer::Flag(engine.remove_device(&id)),
         SyncAction::RecoveryWords => SyncAnswer::Words(disclose(context, Some)),
         SyncAction::RecoveryQrCode => {

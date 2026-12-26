@@ -7,6 +7,7 @@ mod cycle_crash;
 mod drive;
 mod folder_news;
 pub mod host;
+mod icloud_retirement;
 pub mod keys;
 pub mod links;
 pub mod local_files;
@@ -235,9 +236,9 @@ impl Drop for CycleTimer {
 impl TurnOnError {
     pub fn text(&self) -> String {
         match self {
-            TurnOnError::Unavailable => "Sync isn’t available in this build.".to_owned(),
-            TurnOnError::Keychain(store) => format!("Couldn’t save the sync key in {store}."),
-            TurnOnError::Folder(problem) => format!("Couldn’t use that folder: {problem}"),
+            TurnOnError::Unavailable => "Sync isnâ€™t available in this build.".to_owned(),
+            TurnOnError::Keychain(store) => format!("Couldnâ€™t save the sync key in {store}."),
+            TurnOnError::Folder(problem) => format!("Couldnâ€™t use that folder: {problem}"),
         }
     }
 }
@@ -637,7 +638,7 @@ impl SyncEngine {
         open: impl FnOnce(&str),
     ) -> Result<String, String> {
         if !drive::configured() {
-            return Err("Google Drive sign-in isn’t configured in this build.".into());
+            return Err("Google Drive sign-in isnâ€™t configured in this build.".into());
         }
         let Some(_claimed) = Claimed::of(&self.drive_sign_in) else {
             return Err("Google Drive sign-in is already open.".into());
@@ -1062,13 +1063,19 @@ impl SyncEngine {
                 inner.status = patch;
             }
             let doc = inner.doc.lock().clone();
-            summary::Published::build(
+            let mut pub_view = summary::Published::build(
                 &doc,
                 &inner.scopes,
                 &inner.status,
                 &self.host.state(),
                 now_ms(),
-            )
+            );
+            pub_view.view.icloud_cleanup_available = icloud_retirement::offered_for_display(&doc);
+            pub_view.view.icloud_cleanup_mac = self
+                .keys
+                .keys()
+                .and_then(|keys| icloud_retirement::current(&doc, Some(keys.chain_tag())));
+            pub_view
         };
         #[cfg(test)]
         if let Some(built) = built {
@@ -1297,7 +1304,7 @@ impl SyncEngine {
             None => match problem {
                 TransportError::Unreadable(_) => self.publish_status(
                     SyncState::Offline,
-                    Some("The sync folder can’t be read. Check that it’s still there and that Ardia can open it.".to_owned()),
+                    Some("The sync folder canâ€™t be read. Check that itâ€™s still there and that Ardia can open it.".to_owned()),
                     None,
                 ),
                 problem => {
@@ -1697,6 +1704,12 @@ impl SyncEngine {
             let now = || now_ms();
             #[allow(unused_mut)]
             let mut options = ScopeOptions {
+                retirement_delegation: icloud_retirement::for_scope(
+                    &doc.lock(),
+                    &vault.chain_path(),
+                    device,
+                    scope,
+                ),
                 expired: history.then_some(&expired as &dyn Fn(&str, &Value, i64) -> bool),
                 persist: Some(Box::new(persist)),
                 hold_apply: Some(&hold),
@@ -2808,6 +2821,12 @@ fn reseed_one(
             Ok(())
         };
         let mut options = ScopeOptions {
+            retirement_delegation: icloud_retirement::for_scope(
+                &doc.lock(),
+                &vault.chain_path(),
+                device,
+                scope,
+            ),
             expired: (scope != APP_SCOPE).then_some(&expired as &dyn Fn(&str, &Value, i64) -> bool),
             persist: Some(Box::new(persist)),
             before_durable: Some(Box::new(before_durable)),

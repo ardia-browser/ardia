@@ -1153,3 +1153,97 @@ fn a_long_stall_reason_wraps_inside_the_section_instead_of_running_off_the_windo
         "the reason wraps onto more lines: {text:?}"
     );
 }
+
+#[gpui::test]
+fn icloud_retirement_controls_require_opt_in_confirmation_and_can_reset(cx: &mut TestAppContext) {
+    let host = MockUiHost::fresh();
+    let handle = open(cx, &host);
+    let mut state = on(SyncState::Updated);
+    state.profiles = vec![SyncedProfile {
+        profile_id: ardia_state::ProfileId::new("default"),
+        enabled: true,
+    }];
+    state.devices = vec![SyncDevice::default()];
+    state.engine.devices = vec![
+        SyncedDevice {
+            id: "M".into(),
+            name: "Test Mac".into(),
+            os: Some("macOS 27".into()),
+            ..Default::default()
+        },
+        SyncedDevice {
+            id: "P".into(),
+            name: "Phone".into(),
+            os: Some("iOS 27".into()),
+            ..Default::default()
+        },
+    ];
+    host.set_sync_status(state.clone());
+    cx.run_until_parked();
+    assert!(!shown(cx, handle, "sync-icloud-cleanup:M"));
+    run(cx, handle, "icloudCleanup:M");
+    assert!(
+        !host
+            .sync_actions()
+            .iter()
+            .any(|a| matches!(a, SyncAction::SetICloudCleanupMac(_)))
+    );
+    state.engine.icloud_cleanup_available = true;
+    host.set_sync_status(state.clone());
+    cx.run_until_parked();
+    let (eligible, targets) = handle.read_view(cx, |v, _| {
+        (
+            v.sync_status().engine.icloud_cleanup_available,
+            v.sync_status().engine.devices.clone(),
+        )
+    });
+    assert!(
+        eligible,
+        "mock window did not receive the configured provider status"
+    );
+    assert!(
+        targets
+            .iter()
+            .any(|d| d.id == "M" && d.os.as_deref() == Some("macOS 27") && !d.current)
+    );
+    assert!(
+        shown(cx, handle, "sync-section"),
+        "expected visible sync panel"
+    );
+    assert!(
+        shown(cx, handle, "sync-connect"),
+        "expected enabled sync panel"
+    );
+    assert!(
+        shown(cx, handle, "sync-device-remove:M"),
+        "expected visible device row"
+    );
+    assert!(shown(cx, handle, "sync-icloud-cleanup:M"));
+    assert!(!shown(cx, handle, "sync-icloud-cleanup:P"));
+    host.set_confirm_answer(false);
+    run(cx, handle, "icloudCleanup:M");
+    assert!(
+        !host
+            .sync_actions()
+            .iter()
+            .any(|a| matches!(a, SyncAction::SetICloudCleanupMac(_)))
+    );
+    host.set_confirm_answer(true);
+    run(cx, handle, "icloudCleanup:M");
+    assert!(
+        host.sync_actions()
+            .iter()
+            .any(|a| matches!(a,SyncAction::SetICloudCleanupMac(Some(x)) if x=="M"))
+    );
+    state.engine.icloud_cleanup_mac = Some("M".into());
+    state.engine.devices.clear();
+    host.set_sync_status(state);
+    cx.run_until_parked();
+    assert!(shown(cx, handle, "icloud-cleanup-reset"));
+    run(cx, handle, "clearICloudCleanup");
+    assert!(
+        host.sync_actions()
+            .iter()
+            .any(|a| matches!(a, SyncAction::SetICloudCleanupMac(None)))
+    );
+}

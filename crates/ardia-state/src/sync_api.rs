@@ -136,6 +136,8 @@ pub struct SendTarget {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SyncEngineView {
+    pub icloud_cleanup_available: bool,
+    pub icloud_cleanup_mac: Option<String>,
     pub state: SyncState,
     pub error: Option<String>,
     pub pending: u64,

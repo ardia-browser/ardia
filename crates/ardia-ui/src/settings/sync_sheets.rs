@@ -813,6 +813,19 @@ pub fn run(
                         cx,
                     );
                 }
+            } else if other == "clearICloudCleanup" && status.engine.icloud_cleanup_mac.is_some() {
+                confirm_then(view, Confirmation {title:"Resume cleanup on this PC?".into(), message:"Existing records will keep syncing. Older files removed by this PC may appear in Finder’s Trash again.".into(), confirm:"Resume PC cleanup".into(), destructive:false }, SyncAction::SetICloudCleanupMac(None),window,cx);
+            } else if let Some(id) = other.strip_prefix("icloudCleanup:")
+                && status.engine.icloud_cleanup_available
+                && let Some(d) = status.engine.devices.iter().find(|d| {
+                    d.id == id
+                        && !d.current
+                        && d.os
+                            .as_deref()
+                            .is_some_and(|s| s == "macOS" || s.starts_with("macOS "))
+                })
+            {
+                confirm_then(view, Confirmation {title:format!("Use {} for iCloud cleanup?",d.name), message:"This PC will keep syncing but stop its routine file cleanup for the currently synced profiles. A Mac can clean up old files when Ardia runs there. If no Mac runs, files accumulate. You can switch back here.".into(), confirm:"Use this Mac".into(), destructive:false },SyncAction::SetICloudCleanupMac(Some(id.to_owned())),window,cx);
             } else if let Some(id) = other.strip_prefix("removeDevice:")
                 && let Some(device) = status.engine.devices.iter().find(|d| d.id == id)
             {
@@ -2210,6 +2223,30 @@ pub fn section(view: &SettingsWindowView) -> AnyElement {
             Vec::new(),
         ),
     ];
+    if let Some(cleaner) = &engine.icloud_cleanup_mac {
+        let name = engine
+            .devices
+            .iter()
+            .find(|d| &d.id == cleaner)
+            .map(|d| d.name.as_str())
+            .unwrap_or("the selected Mac");
+        rows.push(row(
+            &p,
+            None,
+            Some("iCloud file cleanup".into()),
+            Some(format!(
+                "This PC defers cleanup. Use {name} regularly. Other eligible Macs can also clean up."
+            )),
+            vec![button(
+                view,
+                "icloud-cleanup-reset",
+                "Use this PC…",
+                ButtonKind::Plain,
+                false,
+                cmd("clearICloudCleanup"),
+            )],
+        ));
+    }
     for device in &engine.devices {
         let title = if device.current {
             format!("{} (This {COMPUTER_TITLE})", device.name)
@@ -2231,13 +2268,31 @@ pub fn section(view: &SettingsWindowView) -> AnyElement {
                 cmd(&format!("removeDevice:{}", device.id)),
             )
         });
+        let mut controls: Vec<_> = remove.into_iter().collect();
+        if engine.icloud_cleanup_available
+            && !device.current
+            && engine.icloud_cleanup_mac.as_ref() != Some(&device.id)
+            && device
+                .os
+                .as_deref()
+                .is_some_and(|s| s == "macOS" || s.starts_with("macOS "))
+        {
+            controls.push(button(
+                view,
+                format!("sync-icloud-cleanup:{}", device.id),
+                "Use for iCloud cleanup…",
+                ButtonKind::Plain,
+                false,
+                cmd(&format!("icloudCleanup:{}", device.id)),
+            ));
+        }
         rows.push(keyed_row(
             device_row_id(device),
             &p,
             None,
             Some(title),
             Some(detail),
-            remove.into_iter().collect(),
+            controls,
         ));
     }
     out = out.child(crate::primitives::list::group(&p, lit(view, rows)));

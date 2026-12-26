@@ -834,7 +834,19 @@ pub struct Durable {
 
 pub type BeforeDurable<'a> = dyn FnMut(Durable) -> Result<(), TransportError> + 'a;
 
+/// Opt-in local policy for one scope of a paired folder transport.
+pub struct RetirementDelegation {
+    pub scope: String,
+    pub from: String,
+    pub to: String,
+}
+impl RetirementDelegation {
+    fn defers(&self, scope: &str, device: &str) -> bool {
+        self.scope == scope && self.from == device && !self.to.is_empty() && self.to != device
+    }
+}
 pub struct ScopeOptions<'a> {
+    pub retirement_delegation: Option<RetirementDelegation>,
     pub expired: Option<Expiry<'a>>,
     pub write_deadline: Option<WriteDeadline<'a>>,
     pub on_outgoing_recovery: Option<Box<OnOutgoingRecovery<'a>>>,
@@ -885,6 +897,7 @@ impl Default for ScopeOptions<'_> {
             expired: None,
             write_deadline: None,
             on_outgoing_recovery: None,
+            retirement_delegation: None,
             checkpoint_outgoing: None,
             tombstone_ttl: 45 * 86_400_000,
             compact_after_files: 40,
@@ -1695,6 +1708,13 @@ pub fn compact(
     options: &mut ScopeOptions,
     force: bool,
 ) -> Result<bool, TransportError> {
+    let delegated = options
+        .retirement_delegation
+        .as_ref()
+        .is_some_and(|d| d.defers(scope, device));
+    if delegated && !force {
+        return Ok(false);
+    }
     if !force && !compaction_due(state, now, options) {
         if let Some((id, own)) = newest_snapshot(&state.files, Some(device)) {
             let ids = retired_by(
@@ -1772,8 +1792,10 @@ pub fn compact(
         },
     );
     state.snapshot_at = now;
-    let ids = retired_by(&state.files, &id, &vv, now, options.prune_grace, true);
-    prune(state, transport, scope, ids)?;
+    if !delegated {
+        let ids = retired_by(&state.files, &id, &vv, now, options.prune_grace, true);
+        prune(state, transport, scope, ids)?;
+    }
     Ok(true)
 }
 

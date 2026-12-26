@@ -1623,3 +1623,42 @@ fn idle_cycles_and_reobserved_files_never_rewrite_the_sync_folder() {
         );
     }
 }
+
+// Both engines and their keystores reside in temporary directories. The fake
+// provider predicate allows positive testing without touching a real iCloud vault.
+#[cfg(windows)]
+#[test]
+fn icloud_retirement_saved_for_one_local_host_reopens_and_can_be_reversed() {
+    let (folder, a, b) = paired();
+    let target = b.dev_id();
+    assert!(a.engine.published().view.icloud_cleanup_mac.is_none());
+    assert!(
+        !a.engine
+            .set_icloud_retirement_mac_if(Some(&target), |_| false)
+    );
+    assert!(
+        !a.engine
+            .set_icloud_retirement_mac_if(Some("not-a-member"), |_| true)
+    );
+    let path = pstr(folder.path());
+    assert!(
+        a.engine
+            .set_icloud_retirement_mac_if(Some(&target), |doc| doc.folder.as_deref()
+                == Some(&path))
+    );
+    a.cycles(1);
+    b.cycles(1);
+    assert_eq!(
+        a.engine.published().view.icloud_cleanup_mac.as_deref(),
+        Some(target.as_str())
+    );
+    assert!(b.engine.published().view.icloud_cleanup_mac.is_none());
+    let reopened = open_engine(a.data.path(), a.store.clone(), "cleaner policy reopen test");
+    reopened.run_cycle_now(false, false);
+    assert_eq!(
+        reopened.published().view.icloud_cleanup_mac.as_deref(),
+        Some(target.as_str())
+    );
+    assert!(reopened.set_icloud_retirement_mac(None));
+    assert!(reopened.published().view.icloud_cleanup_mac.is_none());
+}

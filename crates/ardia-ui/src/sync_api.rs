@@ -33,6 +33,7 @@ pub enum SyncAction {
     AddRemoteProfile(String),
     RemoveRemoteProfile(String),
     RemoveDevice(String),
+    SetICloudCleanupMac(Option<String>),
     RecoveryWords,
     RecoveryQrCode,
     RecoveryKitPreview {

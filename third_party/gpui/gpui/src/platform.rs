@@ -725,7 +725,7 @@ pub trait Platform: 'static {
     fn should_auto_hide_scrollbars(&self) -> bool;
 
     fn read_from_clipboard(&self) -> Option<ClipboardItem>;
-    fn write_to_clipboard(&self, item: ClipboardItem);
+    fn write_to_clipboard(&self, item: ClipboardItem) -> bool;
 
     /// Reads the clipboard, resolving once its contents are available.
     ///
@@ -1504,6 +1504,9 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         detail: Option<&str>,
         answers: &[PromptButton],
     ) -> Option<oneshot::Receiver<usize>>;
+    fn has_native_dialog(&self) -> bool {
+        false
+    }
     fn activate(&self);
     fn activate_with_token(&self, _token: &str) {
         self.activate();
@@ -1671,6 +1674,10 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     #[allow(missing_docs)]
     fn native_view_placements_shown(&self) -> bool {
         true
+    }
+    #[allow(missing_docs)]
+    fn frame_on_screen(&self) -> Option<bool> {
+        None
     }
     #[allow(missing_docs)]
     fn shades_foreign_windows(&self) -> bool {

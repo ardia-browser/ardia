@@ -4704,7 +4704,7 @@ impl BrowserWindowView {
                 _ => self.natives.round(&tab, false, shape, window, cx),
             }
             self.watch_page_focus(&tab, &view, window, cx);
-            self.drawn_pages.add(Some(&tab), Some(&view));
+            self.drawn_pages.add(&self.natives, Some(&tab), Some(&view));
             views.insert(tab, view);
         }
         crate::window::viewports::publish(me, views);
@@ -4897,12 +4897,14 @@ impl BrowserWindowView {
                     .as_ref()
                     .and_then(|outgoing| self.natives.view_of(outgoing, self.gpui_window, cx));
                 if outgoing.is_none() || kept.is_some() {
-                    self.drawn_pages.add(outgoing.as_ref(), kept.as_ref());
+                    self.drawn_pages
+                        .add(&self.natives, outgoing.as_ref(), kept.as_ref());
                     pane.configure(&kept, !is_peek, hold);
                     out.insert(crate::window::switch_hold::held_slot(&tab.id), (kept, None));
                 }
             }
-            self.drawn_pages.add(Some(&tab.id), page.as_ref());
+            self.drawn_pages
+                .add(&self.natives, Some(&tab.id), page.as_ref());
             out.insert(tab.id.clone(), (page, devtools));
         }
         let page_had_focus = page_had_focus || self.picture_left_without_focus(window, cx);

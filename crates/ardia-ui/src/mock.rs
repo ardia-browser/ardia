@@ -367,7 +367,7 @@ struct Recorded {
     media_pips: HashSet<TabId>,
     remembered_pictures: Vec<TabId>,
     finished_tab_switches: Vec<(WindowId, TabId)>,
-    pages_on_screen: Vec<Vec<TabId>>,
+    pages_on_screen: Vec<Vec<ardia_engine::ViewToken>>,
     switcher_keys_up: bool,
     launch_cards: std::collections::HashSet<TabId>,
     user_zooms: Vec<(WindowId, TabId)>,
@@ -440,6 +440,7 @@ struct Recorded {
     readers: HashMap<TabId, ReaderStatus>,
     installed_apps: HashMap<TabId, String>,
     confirm_answer: bool,
+    data_clears_to_fail: usize,
     sync_actions: Vec<crate::sync_api::SyncAction>,
     sync_answers: std::collections::VecDeque<crate::sync_api::SyncAnswer>,
     settings_values: HashMap<crate::settings::data::SettingsQuery, serde_json::Value>,
@@ -604,7 +605,7 @@ impl MockUiHost {
         self.recorded.lock().remembered_pictures.clone()
     }
 
-    pub fn take_pages_on_screen(&self) -> Vec<Vec<TabId>> {
+    pub fn take_pages_on_screen(&self) -> Vec<Vec<ardia_engine::ViewToken>> {
         std::mem::take(&mut self.recorded.lock().pages_on_screen)
     }
 
@@ -1125,6 +1126,10 @@ impl MockUiHost {
         self.recorded.lock().prompt_answer = answer;
     }
 
+    pub fn fail_data_clears(&self, count: usize) {
+        self.recorded.lock().data_clears_to_fail = count;
+    }
+
     pub fn set_confirm_answer(&self, answer: bool) {
         self.recorded.lock().confirm_answer = answer;
     }
@@ -1434,8 +1439,8 @@ impl UiHost for MockUiHost {
             .push(tab_id.clone());
     }
 
-    fn pages_on_screen(&self, _window_id: &WindowId, tabs: Vec<TabId>) {
-        self.recorded.lock().pages_on_screen.push(tabs);
+    fn pages_on_screen(&self, _window_id: &WindowId, pages: Vec<ardia_engine::ViewToken>) {
+        self.recorded.lock().pages_on_screen.push(pages);
     }
 
     fn finish_tab_switch(&self, window_id: &WindowId, tab_id: &TabId, _ticket: u64) {
@@ -2634,7 +2639,13 @@ impl UiHost for MockUiHost {
             profile: profile_id.clone(),
             request,
         });
-        if request.history {
+        let cleared = {
+            let left = &mut self.recorded.lock().data_clears_to_fail;
+            let fails = *left > 0;
+            *left = left.saturating_sub(1);
+            !fails
+        };
+        if request.history && cleared {
             self.act(Action::ClearHistory {
                 profile: profile_id,
                 since: request.since,
@@ -2642,7 +2653,7 @@ impl UiHost for MockUiHost {
             });
         }
         let (answer, reply) = futures::channel::oneshot::channel();
-        let _ = answer.send(true);
+        let _ = answer.send(cleared);
         reply
     }
 

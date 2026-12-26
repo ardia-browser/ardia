@@ -370,7 +370,12 @@ impl HotReloader {
 
     fn spawn_worker(self: &Arc<Self>) {
         let me = Arc::clone(self);
+        let reading = self
+            .manager
+            .upgrade()
+            .map(|manager| manager.begin_reading());
         let spawned = crate::counted::thread_under(WORKER, crate::counted::token(), move || {
+            let _reading = reading;
             me.drain();
         });
         if spawned.is_err() {
@@ -442,6 +447,11 @@ impl HotReloader {
                 log::warn!(target: "ardia_app::plugins::v3", "{id} didn't hot-reload: {problem}")
             }
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn watcher(&self) -> Option<Arc<FolderWatcher>> {
+        self.watcher.lock().clone()
     }
 
     pub fn working(&self) -> bool {

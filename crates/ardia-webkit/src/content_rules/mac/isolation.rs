@@ -2,7 +2,7 @@ use super::{
     Bisect, Finish, NSError, NSString, Rc, RcBlock, RefCell, RejectedUserFilters, Retained,
     WKContentRuleListStore, app_compile_ended,
     compiling::{Compiler, Failure},
-    finish_loading, store, user_filters, with,
+    finish_loading, save_rejected, store, user_filters, with,
 };
 use std::cell::Cell;
 
@@ -16,19 +16,11 @@ fn reject_user(digest: String, error: String, rules: Vec<String>) {
         error,
         rules: Some(rules),
     };
-    let base = with(|b| {
+    with(|b| {
         b.user_edited = true;
         b.rejected_user = Some(rejected.clone());
-        b.base.clone()
     });
-    if let Some(base) = base {
-        std::thread::spawn(move || {
-            let _ = std::fs::create_dir_all(&base);
-            if let Ok(data) = serde_json::to_vec(&rejected) {
-                let _ = std::fs::write(base.join("user-filters-rejected.json"), data);
-            }
-        });
-    }
+    save_rejected(rejected);
 }
 
 struct Isolation {

@@ -244,7 +244,7 @@ test("main shares its Arm64 Cargo cache after everyone else's files, and only a 
   assert.ok(fetch < action.findIndex((step) => step.name === "Rust toolchain"), "the copy arrives while Rust installs");
 });
 
-test("a missing Cargo cache comes from main's newest copy, never a fork's or a branch's, and a broken one leaves nothing", (t) => {
+test("a missing Cargo cache comes from main's newest copy, never a fork's, a branch's or another workflow's, and a broken one leaves nothing", (t) => {
   if (spawnSync("zstd", ["--version"]).status !== 0) return t.skip("requires zstd");
   const dir = mkdtempSync(join(tmpdir(), "cargo-copy-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -258,33 +258,51 @@ test("a missing Cargo cache comes from main's newest copy, never a fork's or a b
   assert.equal(spawnSync("zstd", ["-q", "--long=27", "--rm", "-o", join(dir, "copy.tar.zst"), join(dir, "copy.tar")]).status, 0);
   sh("cygpath", '[ "$1" = -m ] && echo "$2" || echo "$SYSTEMROOT"');
   sh("timeout", 'shift; exec "$@"');
-  sh("gh", 'echo "$2" >> "$LOG"; jq -r "$4" "$LIST"');
+  sh("gh", 'echo "$2" >> "$LOG"; case $2 in */actions/runs/*) jq -er ".[\\"${2##*/}\\"] | $4" "$RUNS" ;; *) jq -r "$4" "$LIST" ;; esac');
   sh("curl", `while [ $# -gt 1 ]; do case $1 in -r) range=$2; shift ;; -o) out=$2; shift ;; -w) url=1; shift ;; esac; shift; done
 if [ -n "\${url:-}" ]; then echo "$1" >> "$LOG"; printf https://blob.test/copy; exit; fi
 [ "$1" = https://blob.test/copy ] || exit 9
 [ "\${range%%-*}" = 0 ] && sleep 0.3
 if [ "\${range%%-*}" != 0 ] && [ -n "\${LOSES:-}" ]; then exit 22; fi
 tail -c "+$((\${range%%-*} + 1))" "$BODY" | head -c "$((\${range#*-} - \${range%%-*} + 1))" > "$out"`);
-  const copy = (id, hour, from = {}, more = {}) => ({ id, size_in_bytes: statSync(join(dir, "copy.tar.zst")).size, expired: false, created_at: `2026-12-26T${hour}:00:00Z`, workflow_run: { head_branch: "main", repository_id: 1, head_repository_id: 1, ...from }, ...more });
-  const fetch = (artifacts, body = "copy.tar.zst", more = {}) => {
+  const copy = (id, hour, from = {}, more = {}) => ({ id, size_in_bytes: statSync(join(dir, "copy.tar.zst")).size, expired: false, created_at: `2026-12-26T${hour}:00:00Z`, workflow_run: { id: id * 100, head_branch: "main", repository_id: 1, head_repository_id: 1, ...from }, ...more });
+  const windows = { path: ".github/workflows/windows.yml", event: "push" };
+  const fetch = (artifacts, body = "copy.tar.zst", more = {}, runs = {}) => {
     const log = join(dir, "log");
     const ws = join(dir, "ws");
     rmSync(log, { force: true });
     rmSync(join(ws, ".cargo-cache-restore"), { recursive: true, force: true });
     writeFileSync(join(dir, "list.json"), JSON.stringify({ artifacts }));
+    writeFileSync(join(dir, "runs.json"), JSON.stringify({ ...Object.fromEntries(artifacts.map((entry) => [entry.workflow_run.id, windows])), ...runs }));
     const run = spawnSync("bash", ["--norc", join(REPO, ".github/actions/rust-env/windows-cache.sh"), "fetch"], {
       cwd: ws, encoding: "utf8",
-      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, SYSTEMROOT: dir, RUNNER_TEMP: dir, GITHUB_WORKSPACE: ws, GITHUB_REPOSITORY: "o/r", GITHUB_API_URL: "https://api.test", GH_TOKEN: "t", ARTIFACT: "copy.tar.zst", LOG: log, LIST: join(dir, "list.json"), BODY: join(dir, body), ...more },
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, SYSTEMROOT: dir, RUNNER_TEMP: dir, GITHUB_WORKSPACE: ws, GITHUB_REPOSITORY: "o/r", GITHUB_API_URL: "https://api.test", GH_TOKEN: "t", ARTIFACT: "copy.tar.zst", LOG: log, LIST: join(dir, "list.json"), RUNS: join(dir, "runs.json"), BODY: join(dir, body), ...more },
     });
     return { status: run.status, asked: readFileSync(log, "utf8").trim().split("\n"), left: readdirSync(join(ws, ".cargo-cache-restore")), out: run.stdout + run.stderr };
   };
   const good = fetch([copy(4, "09"), copy(5, "11"), copy(6, "12", { head_repository_id: 2 }), copy(7, "13", { head_branch: "topic" }), copy(8, "14", {}, { expired: true })]);
   assert.equal(good.status, 0, good.out);
-  assert.deepEqual(good.asked, ["repos/o/r/actions/artifacts?name=copy.tar.zst&per_page=30", "https://api.test/repos/o/r/actions/artifacts/5/zip"]);
+  assert.deepEqual(good.asked, ["repos/o/r/actions/artifacts?name=copy.tar.zst&per_page=30", "repos/o/r/actions/runs/500", "https://api.test/repos/o/r/actions/artifacts/5/zip"]);
   assert.deepEqual(good.left, ["ready"]);
   assert.equal(readFileSync(join(dir, "ws/.cargo-cache-restore/ready/target/marker"), "utf8"), "main".repeat(20000), "16 parts arrive in order");
   const none = fetch([copy(6, "12", { head_repository_id: 2 })]);
   assert.deepEqual([none.status, none.asked.length, none.left], [0, 1, []], none.out);
+  const lookups = ({ asked }) => asked.slice(1).map((url) => url.replace(/^.*\/actions\//, ""));
+  const strangers = {
+    900: { path: ".github/workflows/gpui.yml", event: "push" },
+    800: { ...windows, event: "pull_request" },
+    700: { path: ".github/workflows/windows.yml.yml", event: "push" },
+    600: undefined,
+  };
+  const theirs = [copy(6, "12"), copy(7, "13"), copy(8, "14"), copy(9, "15")];
+  const skipped = ["runs/900", "runs/800", "runs/700", "runs/600"];
+  const older = fetch([copy(4, "09"), copy(5, "11"), ...theirs], "copy.tar.zst", {}, { ...strangers, 500: { path: `${windows.path}@main`, event: "workflow_dispatch" } });
+  assert.deepEqual([older.status, lookups(older), older.left], [0, [...skipped, "runs/500", "artifacts/5/zip"], ["ready"]], older.out);
+  const nobody = fetch(theirs, "copy.tar.zst", {}, strangers);
+  assert.deepEqual([nobody.status, lookups(nobody), nobody.left], [0, skipped, []], nobody.out);
+  const crowd = [1, 2, 3, 4, 5, 6, 7].map((id) => copy(id, `1${id}`));
+  const capped = fetch(crowd, "copy.tar.zst", {}, Object.fromEntries(crowd.map((entry) => [entry.workflow_run.id, strangers[900]])));
+  assert.deepEqual([capped.status, lookups(capped).length, capped.left], [0, 5, []], "at most five runs are looked up");
   writeFileSync(join(dir, "broken"), "<html>gateway timeout</html>");
   const broken = fetch([copy(5, "11")], "broken");
   assert.notEqual(broken.status, 0);

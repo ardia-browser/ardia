@@ -154,6 +154,7 @@ jobs:
           sparse-checkout: |
             version.env
             scripts/ci/gpui-plan.py
+            scripts/ci/check-reuse.mjs
             scripts/ci/windows-reuse.mjs
           sparse-checkout-cone-mode: false
       - id: identity

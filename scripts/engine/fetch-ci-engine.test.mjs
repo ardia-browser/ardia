@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -443,45 +443,37 @@ for (const [how, wrapped] of Object.entries(MISSED_SIGNALS))
     }
   });
 
-const UNTIMED_WAIT = /\bas_completed\(|\.(?:result|wait|join|acquire|get)\(\s*\)|\bfutures\.wait\((?![^\n]*\btimeout=)/;
+const UNTIMED_WAIT = /\bas_completed\(|\bpool\.map\(|\bfor \w+ in [\w.]+\.std(?:out|err):|\.(?:result|wait|join|acquire|get)\(\s*\)|\bfutures\.wait\((?![^\n]*\btimeout=)/;
 
-const indentOf = (line) => line.length - line.trimStart().length;
+const CATCHES_INTERRUPT = /^[ \t]*except\b[^:]{0,400}\bKeyboardInterrupt\b/m;
 
-function raisesInside(lines, name) {
-  return lines.some((line, at) => {
-    if (!line.trimStart().startsWith(`def ${name}(`)) return false;
-    const after = lines.slice(at + 1);
-    const end = after.findIndex((next) => next.trim() && indentOf(next) <= indentOf(line));
-    return after.slice(0, end < 0 ? after.length : end).some((next) => /^raise\b/.test(next.trimStart()));
-  });
-}
+const STORE_WAITS_ON_ITS_OWN_THREADS = ["tar_rc = tar_proc.wait()", "zstd_rc = zstd_proc.wait()", "rc = proc.wait()", "self.cond.wait()", "self.cond.wait()", "tar_rc = tar_proc.wait()", "zstd_rc = zstd_proc.wait()", "self.cond.wait()"];
+const PACKAGING_WAITS_ON_POOL_THREADS = ["scripts/linux/package.py: xz.wait()", "scripts/linux/package.py: if xz.wait() != 0:"];
+const STORE_URL_LOOKUPS = Array(3).fill("location, generation = url.get()");
 
-function untimedWaitsUnderRaisingHandler(source) {
-  const lines = source.split("\n");
+function untimedWaitsThatMissInterrupts(source) {
   const handlers = [...source.matchAll(/\bsignal\.signal\(\s*[\w.]+,\s*(\w+)\s*\)/g)].map(([, name]) => name);
-  return handlers.some((name) => raisesInside(lines, name)) ? lines.filter((line) => UNTIMED_WAIT.test(line)) : [];
+  return CATCHES_INTERRUPT.test(source) || handlers.some((name) => source.includes(`def ${name}(`)) ? source.split("\n").filter((line) => UNTIMED_WAIT.test(line)) : [];
 }
 
-test("a long signal handler is scanned to its end and no further", () => {
-  const scan = (last, after = "") => untimedWaitsUnderRaisingHandler(`def stop(*_):\n${"    pass\n\n".repeat(30)}${last}${after}signal.signal(signal.SIGTERM, stop)\njob.result()\n`);
-  assert.deepEqual(scan("    pass\n"), []);
-  assert.deepEqual(scan("    pass\n", "def other():\n    raise ValueError\n"), []);
-  assert.deepEqual(scan("    if True:\n        raise KeyboardInterrupt\n"), ["job.result()"]);
-});
-
-test("no Python script whose signal handler raises waits on its main thread without a timeout", () => {
+test("no Python script that acts on a signal waits on its main thread without a timeout", () => {
   const handler = "def stop(*_):\n    raise KeyboardInterrupt\nsignal.signal(signal.SIGTERM, stop)\n";
-  for (const wait of ["for done in futures.as_completed(jobs):", "job.result()", "event.wait()", "futures.wait(jobs)"]) {
-    assert.deepEqual(untimedWaitsUnderRaisingHandler(`${handler}${wait}\n`), [wait]);
-    assert.deepEqual(untimedWaitsUnderRaisingHandler(`${wait}\n`), []);
+  const caught = ["KeyboardInterrupt", "(OSError, KeyboardInterrupt) as error", "(\n    OSError,\n    KeyboardInterrupt,\n)"].map((errors) => `try:\n    work()\nexcept ${errors}:\n    pass\n`);
+  for (const wait of ["for done in futures.as_completed(jobs):", "job.result()", "event.wait()", "thread.join()", "futures.wait(jobs)", "list(pool.map(work, jobs))", "for line in process.stdout:"]) {
+    for (const stops of [handler, handler.replace("raise KeyboardInterrupt", "child.terminate()"), ...caught]) assert.deepEqual(untimedWaitsThatMissInterrupts(`${stops}${wait}\n`), [wait]);
+    for (const other of ["raise KeyboardInterrupt\n", "with self.assertRaises(KeyboardInterrupt):\n", "try:\n    work()\nexcept OSError:\n    raise KeyboardInterrupt\n"]) assert.deepEqual(untimedWaitsThatMissInterrupts(`${other}${wait}\n`), []);
+    assert.deepEqual(untimedWaitsThatMissInterrupts(`${wait}\n`), []);
   }
-  assert.deepEqual(untimedWaitsUnderRaisingHandler(`${handler}futures.wait(jobs, timeout=1)\njob.result(timeout=0)\n`), []);
+  assert.deepEqual(untimedWaitsThatMissInterrupts(`${handler}futures.wait(jobs, timeout=1)\njob.result(timeout=0)\n`), []);
   const root = join(here, "../..");
-  const listed = spawnSync("git", ["ls-files", "-z", "--", "*.py", ":!third_party"], { cwd: root, encoding: "utf8" });
+  const listed = spawnSync("git", ["ls-files", "-z", "--", ":!third_party"], { cwd: root, encoding: "utf8", maxBuffer: 64 * MB });
   assert.equal(listed.status, 0, listed.stderr);
-  const files = listed.stdout.split("\0").filter((file) => file && existsSync(join(root, file)));
-  assert.ok(files.includes("scripts/engine/fetch_ranges.py"));
-  assert.deepEqual(files.flatMap((file) => untimedWaitsUnderRaisingHandler(readFileSync(join(root, file), "utf8")).map((line) => `${file}: ${line.trim()}`)), []);
+  const files = listed.stdout.split("\0").filter((file) => {
+    if (!statSync(join(root, file), { throwIfNoEntry: false })?.isFile()) return false;
+    return file.endsWith(".py") || (/(^|\/)[^./]+$/.test(file) && /^#!.*python/.test(readFileSync(join(root, file), "utf8")));
+  });
+  for (const file of ["scripts/engine/fetch_ranges.py", "scripts/ci/gpui-tests.py", "scripts/linux/linux_formats.py", "scripts/linux/browser_slot.py", "scripts/engine/ci/artifact_store.py", "scripts/engine/ci/bin/timeout"]) assert.ok(files.includes(file), file);
+  assert.deepEqual(files.flatMap((file) => untimedWaitsThatMissInterrupts(readFileSync(join(root, file), "utf8")).map((line) => `${file}: ${line.trim()}`)), [...STORE_URL_LOOKUPS, ...STORE_WAITS_ON_ITS_OWN_THREADS].map((line) => `scripts/engine/ci/artifact_store.py: ${line}`).concat(PACKAGING_WAITS_ON_POOL_THREADS));
 });
 
 function engineOnStorage(t) {

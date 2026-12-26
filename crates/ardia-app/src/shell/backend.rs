@@ -6,6 +6,7 @@ use super::{
 pub(crate) trait ShellBackend {
     const QUIT_WORDS: (&'static str, &'static str);
     const SHOW_ONBOARDING_INTRO: bool;
+    const NEW_WINDOWS_ASK_FOR_THE_FRONT: bool;
 
     fn install_identity(cx: &mut App);
     fn install_controls(cx: &mut App, mode: ShellMode, coordinator: &Arc<AppCoordinator>);

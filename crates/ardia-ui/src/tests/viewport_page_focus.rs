@@ -6,7 +6,8 @@ use gpui::{
 };
 
 use super::support::{
-    Browser, advance_frames as frames, outlast_page_focus_wait, page_holds_focus, retry_frames,
+    Browser, advance_frames as frames, handle_of, outlast_page_focus_wait, page_holds_focus,
+    retry_frames,
 };
 use crate::chrome_slots::{self, Composition, Contribution, DockPanel, SlotId, view_contribution};
 use crate::window::viewports::tab_viewport;
@@ -260,11 +261,10 @@ fn replacing_the_root_under_the_focused_page_hands_focus_to_the_next_page_shown(
 
 #[gpui::test]
 fn the_app_hears_of_a_page_a_plugin_shows_beside_the_active_one(cx: &mut TestAppContext) {
-    let (browser, first, second, _shown, _slot) = focused_side_page(cx);
+    let (browser, _first, _second, _shown, _slot) = focused_side_page(cx);
     browser.redraw(cx);
     cx.simulate_display_frame(browser.handle.into());
     cx.run_until_parked();
-    let mut both = vec![first, second];
-    both.sort_unstable();
+    let both = vec![handle_of(0x1000).token(), handle_of(0x2000).token()];
     assert_eq!(browser.host.take_pages_on_screen().last(), Some(&both));
 }

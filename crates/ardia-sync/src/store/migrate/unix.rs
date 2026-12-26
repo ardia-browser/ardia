@@ -1,6 +1,6 @@
 use std::ffi::CString;
 use std::io;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::path::Path;
 
 fn c_name(name: &str) -> io::Result<CString> {
@@ -28,32 +28,12 @@ pub fn open_child(dir: RawFd, name: &str) -> io::Result<OwnedFd> {
     adopt(unsafe { libc::openat(dir, name.as_ptr(), DIR_FLAGS) })
 }
 
-pub fn names(dir: RawFd) -> io::Result<Vec<String>> {
-    let copy = ardia_fs::posix::listing_copy(dir);
-    if copy < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    let listing = unsafe { libc::fdopendir(copy) };
-    if listing.is_null() {
-        unsafe { libc::close(copy) };
-        return Err(io::Error::last_os_error());
-    }
-    let mut names = Vec::new();
-    loop {
-        let entry = unsafe { libc::readdir(listing) };
-        if entry.is_null() {
-            break;
-        }
-        let name = unsafe { std::ffi::CStr::from_ptr((*entry).d_name.as_ptr()) };
-        if let Ok(name) = name.to_str()
-            && name != "."
-            && name != ".."
-        {
-            names.push(name.to_owned());
-        }
-    }
-    unsafe { libc::closedir(listing) };
-    Ok(names)
+pub fn names(dir: impl AsFd) -> io::Result<Vec<String>> {
+    let names = ardia_fs::atomic::read_dir_names(dir)?;
+    Ok(names
+        .into_iter()
+        .filter_map(|name| name.into_string().ok())
+        .collect())
 }
 
 pub fn stat(dir: RawFd, name: &str) -> Option<libc::stat> {

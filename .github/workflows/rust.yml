@@ -21,6 +21,7 @@ on:
       - "scripts/lib/cargo-path.sh"
       - "scripts/linux/update-helper-test.sh"
       - "scripts/linux/package.py"
+      - "scripts/linux/interruptible.py"
       - "scripts/linux/linux_formats.py"
       - "scripts/linux/linux_formats_test.py"
       - "scripts/linux/runtime_files.py"

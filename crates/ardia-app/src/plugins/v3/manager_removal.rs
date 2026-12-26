@@ -109,6 +109,7 @@ impl Manager {
             "ardia-plugin-secrets",
             crate::counted::token(),
             move || {
+                clearing.wait_for_earlier_calls();
                 let problems: Vec<String> = kept
                     .iter()
                     .filter_map(|kept| secrets.clear(kept).err())

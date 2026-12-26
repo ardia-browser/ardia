@@ -1358,7 +1358,7 @@ fn discard_unread_kept(_: &dyn Durable, data_dir: &Path) -> io::Result<()> {
         Err(problem) if problem.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(problem) => return Err(problem),
     };
-    for name in kept_at::names(root.as_raw_fd())? {
+    for name in kept_at::names(&root)? {
         if !is_legacy_copy(&name) {
             continue;
         }
@@ -1375,7 +1375,7 @@ fn discard_unread_kept(_: &dyn Durable, data_dir: &Path) -> io::Result<()> {
             Err(problem) => return Err(problem),
         };
         let at = copy.as_raw_fd();
-        let names = kept_at::names(at)?;
+        let names = kept_at::names(&copy)?;
         let folded =
             kept_at::read_small(at, FOLDED, MAX_FOLDED).and_then(|bytes| parse_folded(&bytes));
         let unread = unread_in_copy(&names, folded.as_ref(), &|part| {

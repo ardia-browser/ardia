@@ -977,13 +977,13 @@ export function encodePng({ width, height, pixels }) {
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), pngChunk("IHDR", header), pngChunk("IDAT", deflateSync(raw)), pngChunk("IEND", Buffer.alloc(0))]);
 }
 
-function colourBox({ width, height, pixels }, [r, g, b], tolerance = 8) {
+function colourBox({ width, height, pixels }, [r, g, b], tolerance = 8, from = 0) {
   let count = 0;
   let left = width;
   let top = height;
   let right = -1;
   let bottom = -1;
-  for (let y = 0; y < height; y += 1) {
+  for (let y = from; y < height; y += 1) {
     for (let x = 0; x < width; x += 1) {
       const at = (y * width + x) * 3;
       if (Math.abs(pixels[at] - r) > tolerance || Math.abs(pixels[at + 1] - g) > tolerance || Math.abs(pixels[at + 2] - b) > tolerance) continue;
@@ -997,11 +997,21 @@ function colourBox({ width, height, pixels }, [r, g, b], tolerance = 8) {
   return count ? { count, x: left, y: top, width: right - left + 1, height: bottom - top + 1 } : { count: 0 };
 }
 
+const TOOLBAR_AT_MOST = 64;
+
+function pageBelowToolbar(image, field, scale) {
+  const painted = colourBox(image, PAGE_COLOR);
+  if (!painted.count || !field.count) return painted;
+  const top = field.y - Math.round(FIELD_BOX.y * scale);
+  const toolbar = top - painted.y;
+  return toolbar > 2 && toolbar <= TOOLBAR_AT_MOST * scale ? colourBox(image, PAGE_COLOR, 8, top) : painted;
+}
+
 export function findPage(image, viewport) {
   const scale = viewport.scale > 0 ? viewport.scale : 1;
   const want = { width: Math.round(viewport.width * scale), height: Math.round(viewport.height * scale) };
-  const page = colourBox(image, PAGE_COLOR);
   const field = colourBox(image, FIELD_COLOR);
+  const page = pageBelowToolbar(image, field, scale);
   const fail = (why) => ({ ok: false, why, page, field });
   if (!page.count) return fail(`the ${image.width}x${image.height} output shows none of the page's colour, so the page frame is blank`);
   const close = (a, b) => Math.abs(a - b) <= 2;

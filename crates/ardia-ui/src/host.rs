@@ -269,6 +269,9 @@ pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static 
     fn page_views_never_attach(&self) -> bool {
         false
     }
+    fn page_holes_closed(&self, _window: &WindowId) -> bool {
+        true
+    }
     fn set_mounted_viewports(&self, _window: WindowId, _tabs: Vec<TabId>) {}
     fn set_chrome_recoverable(&self, _window: WindowId, _recoverable: bool) {}
     fn page_slots(
@@ -999,7 +1002,7 @@ pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static 
 
     fn finish_tab_switch(&self, _window_id: &WindowId, _tab_id: &TabId, _ticket: u64) {}
 
-    fn pages_on_screen(&self, _window_id: &WindowId, _tabs: Vec<TabId>) {}
+    fn pages_on_screen(&self, _window_id: &WindowId, _pages: Vec<ardia_engine::ViewToken>) {}
 
     fn capture_shown(&self, _window_id: &WindowId) -> Option<crate::window::capture::CaptureShown> {
         None

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ardia_engine::{BrowserEngine, EngineTabId};
+use ardia_engine::{BrowserEngine, EngineTabId, ViewToken};
 use ardia_state::{TabId, WindowId};
 
 use crate::coordinator::AppCoordinator;
@@ -18,34 +18,36 @@ pub(crate) enum LeavingPage {
 struct Leaving {
     id: u64,
     tab: TabId,
+    view: ViewToken,
     page: LeavingPage,
     until: Instant,
 }
 
 #[derive(Default)]
 pub(crate) struct LeavingPages {
-    on_screen: HashMap<WindowId, Vec<TabId>>,
+    on_screen: HashMap<WindowId, Vec<ViewToken>>,
     leaving: Vec<Leaving>,
     last: u64,
 }
 
 impl LeavingPages {
-    fn on_screen(&self, tab: &TabId) -> bool {
-        self.on_screen.values().any(|shown| shown.contains(tab))
+    fn on_screen(&self, view: ViewToken) -> bool {
+        self.on_screen.values().any(|shown| shown.contains(&view))
     }
 
-    fn keep(&mut self, tab: &TabId, page: LeavingPage, until: Instant) -> u64 {
+    fn keep(&mut self, tab: &TabId, view: ViewToken, page: LeavingPage, until: Instant) -> u64 {
         self.last += 1;
         self.leaving.push(Leaving {
             id: self.last,
             tab: tab.clone(),
+            view,
             page,
             until,
         });
         self.last
     }
 
-    fn show(&mut self, window: &WindowId, shown: Vec<TabId>) -> Vec<Leaving> {
+    fn show(&mut self, window: &WindowId, shown: Vec<ViewToken>) -> Vec<Leaving> {
         if shown.is_empty() {
             self.on_screen.remove(window);
         } else {
@@ -54,7 +56,7 @@ impl LeavingPages {
         let on_screen = &self.on_screen;
         self.leaving
             .extract_if(.., |left| {
-                !on_screen.values().any(|shown| shown.contains(&left.tab))
+                !on_screen.values().any(|shown| shown.contains(&left.view))
             })
             .collect()
     }
@@ -71,19 +73,19 @@ impl LeavingPages {
 }
 
 impl AppCoordinator {
-    fn waits_to_leave(&self, tab: &TabId) -> bool {
+    fn waits_to_leave(&self, tab: &TabId, view: ViewToken) -> bool {
         if self.is_shutting_down() {
             return false;
         }
         let listed = self.store().snapshot().tab(tab.as_str()).is_some();
         let bridge = self.bridge.lock();
         let closing = bridge.tab_runtime.get(tab).is_some_and(|r| r.closing);
-        (!listed || closing) && bridge.leaving_pages.on_screen(tab)
+        (!listed || closing) && bridge.leaving_pages.on_screen(view)
     }
 
-    fn keep_until_off_screen(&self, tab: &TabId, page: LeavingPage) {
+    fn keep_until_off_screen(&self, tab: &TabId, view: ViewToken, page: LeavingPage) {
         let until = self.clock_now() + LEAVING_GIVE_UP;
-        let id = self.bridge.lock().leaving_pages.keep(tab, page, until);
+        let id = (self.bridge.lock().leaving_pages).keep(tab, view, page, until);
         ardia_telemetry::counts::count("closed_pages_kept_until_off_screen");
         self.give_up_in(id, LEAVING_GIVE_UP);
     }
@@ -91,22 +93,24 @@ impl AppCoordinator {
     pub(crate) fn leave_chromium_page(
         &self,
         tab: &TabId,
+        view: Option<ViewToken>,
         page: EngineTabId,
         confirmed: bool,
         engine: &Arc<dyn BrowserEngine>,
     ) {
-        if self.waits_to_leave(tab) {
-            self.keep_until_off_screen(tab, LeavingPage::Chromium { page, confirmed });
+        if let Some(view) = view.filter(|view| self.waits_to_leave(tab, *view)) {
+            self.keep_until_off_screen(tab, view, LeavingPage::Chromium { page, confirmed });
         } else {
             self.close_left_page(tab, page, confirmed, engine);
         }
     }
 
     pub(crate) fn leave_webkit_page(&self, tab: &TabId) {
-        if self.waits_to_leave(tab)
+        if let Some(view) = crate::webkit::page::view(tab).map(|view| view.token())
+            && self.waits_to_leave(tab, view)
             && let Some(left) = crate::webkit::page::leave(tab)
         {
-            self.keep_until_off_screen(tab, LeavingPage::Webkit(left));
+            self.keep_until_off_screen(tab, view, LeavingPage::Webkit(left));
         } else {
             crate::webkit::page::close(tab);
         }
@@ -138,7 +142,7 @@ impl AppCoordinator {
         }
     }
 
-    pub(crate) fn note_pages_on_screen(&self, window: &WindowId, shown: Vec<TabId>) {
+    pub(crate) fn note_pages_on_screen(&self, window: &WindowId, shown: Vec<ViewToken>) {
         let gone = self.bridge.lock().leaving_pages.show(window, shown);
         for left in gone {
             self.close_leaving_page(left);
@@ -156,7 +160,7 @@ impl AppCoordinator {
         }
     }
 
-    pub(crate) fn close_left_page(
+    fn close_left_page(
         &self,
         tab: &TabId,
         page: EngineTabId,
@@ -199,16 +203,29 @@ mod tests {
             world.app.set_clock(move || start);
             let window = world.app.store().snapshot().window_order[0].clone();
             let page = world.engine_tab(&world.front);
-            world
-                .app
-                .pages_on_screen(&window, vec![world.front.clone()]);
-            world.pump();
-            Closing {
+            let closing = Closing {
                 world,
                 window,
                 page,
                 start,
-            }
+            };
+            closing.show(&[closing.view(&closing.world.front)]);
+            closing
+        }
+
+        fn view(&self, tab: &TabId) -> ViewToken {
+            let page = self.world.engine_tab(tab);
+            let view = self.world.engine.native_view_handle(page);
+            let view = view.expect("a page has its view");
+            let token = view.handle().token();
+            self.world.app.keep_page_view(page, view);
+            token
+        }
+
+        fn show(&self, views: &[ViewToken]) {
+            let app = &self.world.app;
+            app.pages_on_screen(&self.window, views.to_vec());
+            self.world.pump();
         }
 
         fn close(&self, tab: &TabId) {
@@ -241,12 +258,7 @@ mod tests {
         let closing = Closing::new();
         closing.close(&closing.world.front);
         assert!(closing.lives(), "the window still shows the closed page");
-        let next = closing.world.hidden[0].clone();
-        closing
-            .world
-            .app
-            .pages_on_screen(&closing.window, vec![next]);
-        closing.world.pump();
+        closing.show(&[closing.view(&closing.world.hidden[0])]);
         assert!(!closing.lives());
         assert!(
             closing
@@ -258,6 +270,35 @@ mod tests {
                 .leaving
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn a_tab_undo_clear_brings_back_lets_its_old_page_go_with_the_first_frame_of_the_new_one() {
+        let mut closing = Closing::new();
+        let tab = closing.world.hidden[0].clone();
+        closing.page = closing.world.engine_tab(&tab);
+        let old = closing.view(&tab);
+        closing.show(&[old]);
+        let act = |action: Action| {
+            let done = closing.world.app.dispatch_action(action);
+            done.expect("the window takes it");
+            closing.world.pump();
+        };
+        let window = closing.window.clone();
+        act(Action::ClearUnpinned {
+            window: window.clone(),
+        });
+        assert!(closing.world.app.engine_tab(&tab).is_none());
+        assert!(closing.lives(), "the window still shows the cleared page");
+        act(Action::UndoClear { window });
+        act(Action::ActivateTab { tab: tab.clone() });
+        assert_ne!(closing.world.engine_tab(&tab), closing.page);
+        let new = closing.view(&tab);
+        closing.show(&[old, new]);
+        assert!(closing.lives(), "either page can be on screen");
+        closing.show(&[new]);
+        assert!(!closing.lives(), "the same tab shows its new page now");
+        assert!(closing.world.app.engine_tab(&tab).is_some());
     }
 
     #[test]
@@ -276,11 +317,7 @@ mod tests {
             .app
             .retire_engine_tab(&closing.world.front, closing.page, &engine);
         assert!(closing.lives(), "its tab is still in the window");
-        closing
-            .world
-            .app
-            .pages_on_screen(&closing.window, Vec::new());
-        closing.world.pump();
+        closing.show(&[]);
         assert!(!closing.lives());
     }
 
@@ -357,8 +394,17 @@ mod tests {
     enum Step {
         Show(usize, Option<usize>),
         Close(usize),
+        Reopen(usize),
         Wait,
         GiveUp(u64),
+    }
+
+    fn free_address(open: &[Option<u64>], book: &LeavingPages) -> u64 {
+        let taken = |at: &u64| {
+            let left = book.leaving.iter().any(|left| left.view.get() == *at);
+            left || open.contains(&Some(*at))
+        };
+        (1..).find(|at| !taken(at)).expect("an address is free")
     }
 
     #[test]
@@ -367,15 +413,18 @@ mod tests {
         let steps: Vec<Step> = (0..2)
             .flat_map(|window| [None, Some(0), Some(1)].map(|tab| Step::Show(window, tab)))
             .chain([0, 1].map(Step::Close))
+            .chain([0, 1].map(Step::Reopen))
             .chain([Step::Wait])
             .chain([1, 2].map(Step::GiveUp))
             .collect();
         let tab = |index: usize| TabId::new(format!("t{index}"));
         let window = |index: usize| WindowId::new(format!("w{index}"));
+        let view = |at: u64| ViewToken::from_raw(at).expect("addresses count from one");
         let start = Instant::now();
         for number in 0..steps.len().pow(LENGTH) {
             let mut book = LeavingPages::default();
-            let mut screens = [None, None];
+            let mut open = [Some(1), Some(2)];
+            let mut screens: [Option<u64>; 2] = [None, None];
             let mut now = start;
             let mut rest = number;
             let mut path = Vec::new();
@@ -385,18 +434,26 @@ mod tests {
                 path.push(step);
                 match step {
                     Step::Show(at, shown) => {
-                        screens[at] = shown;
-                        for left in book.show(&window(at), shown.map(tab).into_iter().collect()) {
-                            let shown = screens.iter().flatten().any(|on| tab(*on) == left.tab);
-                            assert!(!shown, "{path:?}");
+                        screens[at] = shown.and_then(|index| open[index]);
+                        let shown = screens[at].map(view).into_iter().collect();
+                        for left in book.show(&window(at), shown) {
+                            assert!(!screens.contains(&Some(left.view.get())), "{path:?}");
                         }
                     }
                     Step::Close(index) => {
-                        let shown = screens.contains(&Some(index));
-                        assert_eq!(book.on_screen(&tab(index)), shown, "{path:?}");
+                        let Some(at) = open[index].take() else {
+                            continue;
+                        };
+                        let shown = screens.contains(&Some(at));
+                        assert_eq!(book.on_screen(view(at)), shown, "{path:?}");
                         if shown {
                             let until = now + LEAVING_GIVE_UP;
-                            book.keep(&tab(index), LeavingPage::Webkit(0), until);
+                            book.keep(&tab(index), view(at), LeavingPage::Webkit(0), until);
+                        }
+                    }
+                    Step::Reopen(index) => {
+                        if open[index].is_none() {
+                            open[index] = Some(free_address(&open, &book));
                         }
                     }
                     Step::Wait => now += LEAVING_GIVE_UP,
@@ -408,8 +465,9 @@ mod tests {
                     }
                 }
                 for left in &book.leaving {
-                    let shown = screens.iter().flatten().any(|on| tab(*on) == left.tab);
-                    assert!(shown, "{path:?}");
+                    let at = Some(left.view.get());
+                    assert!(screens.contains(&at), "{path:?}");
+                    assert!(!open.contains(&at), "an open page never leaves: {path:?}");
                 }
             }
             now += LEAVING_GIVE_UP;

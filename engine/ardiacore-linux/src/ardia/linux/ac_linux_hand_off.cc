@@ -437,9 +437,17 @@ std::string WaitProblem(Ready ready, std::string_view waiting) {
   return std::string("it couldn't wait for the control socket (") + strerror(errno) + ")";
 }
 
-bool SendAll(int fd, std::string_view data, Pacer& pacer, int64_t deadline, std::string* problem) {
+bool SendAll(int fd, std::string_view data, Pacer& pacer, int64_t deadline, std::string* problem, size_t* written = nullptr) {
   size_t sent = 0;
+  const auto finish = [&](bool ok) {
+    if (written) *written = sent;
+    return ok;
+  };
   while (sent < data.size()) {
+    if (deadline - pacer.Now() <= 0) {
+      *problem = WaitProblem(Ready::kTimedOut, "it didn't take the links");
+      return finish(false);
+    }
     const ssize_t count = send(fd, data.data() + sent, data.size() - sent, MSG_NOSIGNAL | MSG_DONTWAIT);
     if (count > 0) {
       sent += static_cast<size_t>(count);
@@ -450,14 +458,14 @@ bool SendAll(int fd, std::string_view data, Pacer& pacer, int64_t deadline, std:
       const Ready ready = WaitFor(pacer, fd, POLLOUT, deadline);
       if (ready != Ready::kYes) {
         *problem = WaitProblem(ready, "it didn't take the links");
-        return false;
+        return finish(false);
       }
       continue;
     }
     *problem = "it hung up before it answered";
-    return false;
+    return finish(false);
   }
-  return true;
+  return finish(true);
 }
 
 std::optional<std::string> ReadLine(int fd, std::string& buffer, Pacer& pacer, int64_t deadline, std::string* problem) {
@@ -657,7 +665,12 @@ std::optional<std::string> FirstRequest(const Launch& launch) {
 
 bool AskFirst(Graced& graced, Descriptor socket, const std::string& request, Pacer& pacer, int64_t end) {
   std::string why;
-  if (!SendAll(socket.get(), request, pacer, end, &why)) {
+  size_t sent = 0;
+  if (!SendAll(socket.get(), request, pacer, end, &why, &sent)) {
+    if (sent == 0 && pacer.Now() >= end) {
+      graced.live = std::move(socket);
+      return false;
+    }
     graced.unanswered = pacer.Now() < end ? why : "it didn't take the links within " + Seconds(kGraceMilliseconds);
     return false;
   }

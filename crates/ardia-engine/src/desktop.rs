@@ -3162,6 +3162,10 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
         self.answer_tab_prompt(tab, &command, Some(shown))
     }
 
+    fn close_agreed(&self, tab: EngineTabId, _: i32) -> EngineResult<()> {
+        self.close_now(tab)
+    }
+
     fn tab_command(&self, tab: EngineTabId, command: TabCommand) -> EngineResult<()> {
         command.validate()?;
         self.on_owner()?;

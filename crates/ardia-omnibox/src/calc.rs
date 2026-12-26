@@ -1,3 +1,7 @@
+mod format;
+
+pub use format::format_number;
+use format::format_result;
 use std::f64::consts::{E, PI, TAU};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -157,11 +161,13 @@ fn tokenize(source: &str) -> Option<Vec<Token>> {
 }
 
 const MAX_DEPTH: usize = 64;
+const INTEGER_LIMIT: f64 = 9_007_199_254_740_992.0;
 
 struct Parser {
     tokens: Vec<Token>,
     at: usize,
     depth: usize,
+    integers: bool,
 }
 
 impl Parser {
@@ -186,9 +192,13 @@ impl Parser {
         }
     }
 
-    fn parse(mut self) -> Option<f64> {
+    fn record_integer(&mut self, value: f64) {
+        self.integers &= value.fract() == 0.0 && value.abs() <= INTEGER_LIMIT;
+    }
+
+    fn parse(mut self) -> Option<(f64, bool)> {
         let value = self.expr()?;
-        (self.at == self.tokens.len()).then_some(value)
+        (self.at == self.tokens.len() && value.is_finite()).then_some((value, self.integers))
     }
 
     fn expr(&mut self) -> Option<f64> {
@@ -198,6 +208,7 @@ impl Parser {
             self.at += 1;
             let rhs = self.term()?;
             value = if plus { value + rhs } else { value - rhs };
+            self.integers &= value.abs() < INTEGER_LIMIT;
         }
         Some(value)
     }
@@ -230,6 +241,7 @@ impl Parser {
             } else {
                 return Some(value);
             }
+            self.record_integer(value);
         }
     }
 
@@ -259,7 +271,9 @@ impl Parser {
         let base = self.postfix()?;
         if self.is_op("^", 0) {
             self.at += 1;
-            return Some(base.powf(self.unary()?));
+            let value = base.powf(self.unary()?);
+            self.record_integer(value);
+            return Some(value);
         }
         Some(base)
     }
@@ -267,6 +281,7 @@ impl Parser {
     fn postfix(&mut self) -> Option<f64> {
         let mut value = self.primary()?;
         loop {
+            self.record_integer(value);
             if self.is_op("!", 0) {
                 self.at += 1;
                 value = factorial(value);
@@ -353,58 +368,22 @@ fn calls_function(expression: &str) -> bool {
 }
 
 pub fn evaluate(expression: &str) -> Option<f64> {
+    evaluate_with_precision(expression).map(|(value, _)| value)
+}
+
+fn evaluate_with_precision(expression: &str) -> Option<(f64, bool)> {
     let source = if calls_function(expression) {
         expression.to_owned()
     } else {
         without_thousands(expression)
     };
-    let tokens = tokenize(&source)?;
-    if tokens.is_empty() {
-        return None;
-    }
     Parser {
-        tokens,
+        tokens: tokenize(&source)?,
         at: 0,
         depth: 0,
+        integers: true,
     }
     .parse()
-    .filter(|v| v.is_finite())
-}
-
-fn js_string(v: f64) -> String {
-    let abs = v.abs();
-    if abs != 0.0 && (abs >= 1e21 || abs < 1e-6) {
-        exponential(v)
-    } else {
-        format!("{v}")
-    }
-}
-
-fn exponential(v: f64) -> String {
-    let text = format!("{v:e}");
-    match text.split_once('e') {
-        Some((mantissa, exp)) if !exp.starts_with('-') => format!("{mantissa}e+{exp}"),
-        _ => text,
-    }
-}
-
-pub fn format_number(value: f64, digits: usize) -> String {
-    if value == 0.0 {
-        return "0".to_owned();
-    }
-    let rounded = if digits >= 17 {
-        value
-    } else {
-        format!("{:.*e}", digits.saturating_sub(1), value)
-            .parse()
-            .unwrap_or(value)
-    };
-    let abs = rounded.abs();
-    if abs >= 1e21 || abs < 1e-9 {
-        exponential(rounded)
-    } else {
-        js_string(rounded)
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -586,7 +565,7 @@ fn from_celsius(scale: char, v: f64) -> f64 {
     }
 }
 
-fn convert(input: &str) -> Option<(f64, String)> {
+fn convert(input: &str) -> Option<(f64, String, bool)> {
     let mut rest = input;
     for word in input.split_whitespace() {
         let before = rest.trim_start();
@@ -605,7 +584,7 @@ fn convert(input: &str) -> Option<(f64, String)> {
         let Some((amount, (_, from_unit, from_scale))) = unit_suffix(left) else {
             continue;
         };
-        let value = evaluate(amount)?;
+        let (value, integers) = evaluate_with_precision(amount)?;
         return match (from_scale, to_scale, from_unit, to_unit) {
             (Some(from), Some(to), _, _) => {
                 let label = if *to == 'K' {
@@ -613,10 +592,15 @@ fn convert(input: &str) -> Option<(f64, String)> {
                 } else {
                     format!("°{to}")
                 };
-                Some((from_celsius(*to, to_celsius(*from, value)), label))
+                Some((from_celsius(*to, to_celsius(*from, value)), label, false))
             }
             (_, _, Some(a), Some(b)) if a.dim == b.dim => {
-                Some((value * a.factor / b.factor, b.label.to_owned()))
+                let scaled = value * a.factor;
+                let whole = integers
+                    && a.factor.fract() == 0.0
+                    && b.factor.fract() == 0.0
+                    && scaled.abs() <= INTEGER_LIMIT;
+                Some((scaled / b.factor, b.label.to_owned(), whole))
             }
             _ => None,
         };
@@ -692,11 +676,11 @@ pub fn calculate(raw: &str) -> Option<Calculation> {
     if !mentions_number || looks_like_date_or_version(expression) {
         return None;
     }
-    if let Some((value, unit)) = convert(expression) {
+    if let Some((value, unit, integers)) = convert(expression) {
         return Some(Calculation {
             expression: expression.to_owned(),
             value,
-            display: format!("{} {unit}", format_number(value, 9)),
+            display: format!("{} {unit}", format_result(value, 9, integers)),
         });
     }
     let has_function = FUNCTIONS.iter().any(|f| {
@@ -715,11 +699,11 @@ pub fn calculate(raw: &str) -> Option<Calculation> {
     if !has_operator(expression) && !has_function {
         return None;
     }
-    let value = evaluate(expression)?;
+    let (value, integers) = evaluate_with_precision(expression)?;
     Some(Calculation {
         expression: expression.to_owned(),
         value,
-        display: format_number(value, 12),
+        display: format_result(value, 12, integers),
     })
 }
 
@@ -838,5 +822,52 @@ mod tests {
         assert_eq!(format_number(2.5e-7, 12), "2.5e-7");
         assert_eq!(format_number(123_456_789.0, 12), "123456789");
         assert_eq!(format_number(-0.000_001, 12), "-0.000001");
+        assert_eq!(format_number(5e-324, 12), "5e-324");
+    }
+
+    #[test]
+    fn large_results_keep_their_integer_digits() {
+        for (text, expected) in [
+            ("1234567 * 7654321", "9449772114007"),
+            ("2^40", "1099511627776"),
+            ("-(2^40)", "-1099511627776"),
+            ("999,999,999,999 * 9", "8999999999991"),
+            ("16!", "20922789888000"),
+            ("2^53 - 1", "9007199254740991"),
+            ("-(2^53) + 1", "-9007199254740991"),
+            ("10^15 / 3", "333333333333333"),
+            ("1234567890123.75 + 0", "1234567890123.75"),
+            ("9007199254740991 / 1", "9007199254740991"),
+            ("1 GiB to bytes", "1073741824 bytes"),
+            ("1 TiB to bytes", "1099511627776 bytes"),
+            ("8191 TiB to bytes", "9006099743113216 bytes"),
+            ("12345678901 cm to mm", "123456789010 mm"),
+            ("30 years to s", "946708560 s"),
+            ("400 years to s", "12622780800 s"),
+        ] {
+            assert_eq!(shown(text).as_deref(), Some(expected), "{text}");
+        }
+    }
+
+    #[test]
+    fn inexact_and_unsafe_results_keep_their_rounding() {
+        for (text, expected) in [
+            ("0.1 + 0.2", "0.3"),
+            ("1.1 * 1.1", "1.21"),
+            ("100000 / 7", "14285.7142857"),
+            ("1e13 * 1.1", "11000000000000"),
+            ("0.1 * 7 * 10^16", "7000000000000000"),
+            ("1 / 10 * 7 * 10^16", "7000000000000000"),
+            ("2^53", "9007199254740000"),
+            ("2^53 + 1 - 1", "9007199254740000"),
+            ("9007199254740991 * 3^(0 - 1)", "3002399751580000"),
+            ("2^(0 - 1)", "0.5"),
+            ("2^100", "1.26765060023e+30"),
+            ("3 ft to in", "36 in"),
+            ("5 km to mi", "3.10685596 mi"),
+            ("500000000000001 ft to in", "6000000000000000 in"),
+        ] {
+            assert_eq!(shown(text).as_deref(), Some(expected), "{text}");
+        }
     }
 }

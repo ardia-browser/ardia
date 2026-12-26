@@ -772,6 +772,7 @@ fn on_a_call(browser: &Browser, tab: &ardia_state::TabId) {
 
 #[gpui::test]
 fn a_call_card_trades_pause_and_skips_for_the_tabs_mute(cx: &mut TestAppContext) {
+    crate::sidebar::motion_clock::step_by_hand();
     let sharing = super::page_chrome_counts::sharing_on("call-card");
     let browser = Browser::open(cx);
     let first = browser.active();
@@ -794,12 +795,20 @@ fn a_call_card_trades_pause_and_skips_for_the_tabs_mute(cx: &mut TestAppContext)
             "a call has no {gone} button"
         );
     }
-    browser.click(cx, leak(format!("{key}:call-mute")));
+    let card = browser.bounds(cx, "sidebar-player").expect("the card");
+    let mut visual = gpui::VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_mouse_move(card.center(), None, gpui::Modifiers::none());
+    visual.run_until_parked();
+    for _ in 0..4 {
+        crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(200));
+        browser.redraw(cx);
+    }
+    browser.click(cx, leak(format!("{key}:mute")));
     let state = browser.state();
     let tab = state.tab(meet.as_str()).expect("the call's tab");
     assert!(
         ardia_state::mute::silenced(&state, tab),
-        "the call card's button mutes the tab"
+        "the open call card's speaker mutes the tab"
     );
     assert!(
         !browser
@@ -811,6 +820,7 @@ fn a_call_card_trades_pause_and_skips_for_the_tabs_mute(cx: &mut TestAppContext)
     );
     let taken = super::page_chrome_counts::taken(&sharing);
     assert_eq!(taken("media_card_call_mutes"), 1);
+    crate::sidebar::motion_clock::run_freely();
 }
 
 #[gpui::test]

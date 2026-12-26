@@ -187,6 +187,7 @@ pub enum HostCommand {
     EnterPip(TabId),
     ToggleMediaPip(TabId),
     Media(TabId, crate::media::session::MediaAction),
+    Call(TabId, crate::media::call::CallControl),
     DismissPlayer(TabId),
     ShareTab(TabId),
     CopyScreenshot(TabId),
@@ -643,9 +644,7 @@ pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static 
         false
     }
 
-    fn reveal_toolbar(&self, tab_id: &TabId) {
-        let _ = tab_id;
-    }
+    fn reveal_toolbar(&self, _tab_id: &TabId) {}
 
     fn media_access(&self, tab_id: &TabId) -> crate::host_data::MediaCapture {
         let _ = tab_id;

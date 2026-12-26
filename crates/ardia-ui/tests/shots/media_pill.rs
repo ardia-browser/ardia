@@ -235,3 +235,100 @@ pub(super) fn film_the_media_players_volume_pill_pip_and_artwork_corners() {
         }
     }
 }
+
+pub(super) fn shoot_the_hover_player_of_a_pinned_call() {
+    use ardia_ui::host_data::MediaCapture;
+    use ardia_ui::media::call::CallControl;
+    for mode in ["light", "dark"] {
+        for muted in [false, true] {
+            let mut call = None;
+            let shot = Shot::open(|host, window| {
+                host.dispatch(Action::UpdateSettings {
+                    patch: SettingsPatch::new().set("appearance", mode),
+                    from_sync: false,
+                });
+                let first = host
+                    .store()
+                    .snapshot()
+                    .active_tab(window.as_str())
+                    .map(|t| t.id.clone())
+                    .expect("the first tab");
+                let tab = host
+                    .store()
+                    .dispatch(Action::NewTab {
+                        window: window.clone(),
+                        tab: NewTab {
+                            url: Some("https://meet.example/abc-defg-hij".into()),
+                            ..NewTab::default()
+                        },
+                    })
+                    .expect("a new tab")
+                    .tab
+                    .expect("its id");
+                host.set_media_access(
+                    &tab,
+                    MediaCapture {
+                        microphone: true,
+                        camera: true,
+                        screen: false,
+                    },
+                );
+                let report = ardia_ui::media::session::NowPlaying::sanitized(&serde_json::json!({
+                    "title": "Weekly Standup",
+                    "playbackState": "none",
+                    "actions": ["hangup"],
+                    "canHangUp": true,
+                    "controllable": false,
+                }));
+                host.set_now_playing(&tab, report, ardia_ui::media::mini_player::now_ms());
+                if muted {
+                    host.send(ardia_ui::HostCommand::Call(
+                        tab.clone(),
+                        CallControl::Microphone,
+                    ));
+                }
+                host.dispatch(Action::SetPin {
+                    tab: tab.clone(),
+                    pin: Some(ardia_state::model::TabPin::TILE),
+                });
+                host.dispatch(Action::ActivateTab { tab: first });
+                call = Some(tab);
+            });
+            let call = call.expect("the call tab");
+            let state = if muted { "muted" } else { "live" };
+            let mut film = MediaFilm {
+                shot,
+                name: format!("hover-call-player-{mode}-{state}"),
+                frame: 0,
+            };
+            film.tick(12);
+            let tile = film
+                .find(&format!("tile:{}", call.as_str()))
+                .expect("the pinned tile");
+            let start = gpui::point(tile.center().x + gpui::px(260.0), tile.center().y);
+            film.glide(start, tile.center(), 12, false);
+            let mut waited = 0;
+            let player = loop {
+                film.glide(
+                    tile.center(),
+                    tile.center() + gpui::point(gpui::px(1.0), gpui::px(0.0)),
+                    1,
+                    false,
+                );
+                waited += 1;
+                if let Some(player) = film.find("mini-player") {
+                    break player;
+                }
+                assert!(waited < 240, "the hover player shows");
+            };
+            let inside = player.origin + gpui::point(gpui::px(200.0), gpui::px(6.0));
+            film.glide(tile.center(), inside, 14, false);
+            film.tick(30);
+            save_around(
+                &mut film.shot,
+                &format!("hover-call-player-{mode}-{state}"),
+                &["mini-player"],
+            );
+        }
+    }
+}

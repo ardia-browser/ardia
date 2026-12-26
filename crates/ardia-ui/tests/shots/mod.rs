@@ -525,9 +525,14 @@ pub fn main() {
             sidebar::shoot_the_sidebar_field_revealing_a_path,
         ),
         ("sidebar-media-card", sidebar::shoot_the_sidebar_media_card),
+        ("sidebar-call-card", sidebar::shoot_the_sidebar_call_card),
         (
             "media-pill",
             media_pill::film_the_media_players_volume_pill_pip_and_artwork_corners,
+        ),
+        (
+            "hover-call-player",
+            media_pill::shoot_the_hover_player_of_a_pinned_call,
         ),
         ("bulk-sleep-menus", tab_status::shoot_bulk_sleep_tab_menus),
         (

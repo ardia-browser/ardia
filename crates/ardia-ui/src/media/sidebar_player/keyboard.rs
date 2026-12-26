@@ -131,7 +131,7 @@ impl RenderOnce for KeyboardButton {
     }
 }
 
-pub(super) fn keyboard_button(
+pub(crate) fn keyboard_button(
     c: &Chrome,
     id: gpui::ElementId,
     button: IconButton,

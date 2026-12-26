@@ -262,6 +262,16 @@
       ]
     },
     {
+      "id": "chromium-page-message:callTracks",
+      "source": "frame",
+      "guard": "Only an unsigned ask number is read, and only to be sent back to the same frame with its answer. The message adds the sending frame's engine-given id to that tab's list of frames holding microphone or camera tracks, once per frame. Each frame that joins has the engine check four listed ones in turn, and those that are gone leave the list. The frame is sent Ardia's own mute state as two booleans (CallMute::wire), and its script keeps a new capture silent until the answer to its own ask arrives, so a page can learn whether the user muted it but never change it. The page script takes the call command's microphone and camera only as true booleans",
+      "checks": [
+        "crates/ardia-ui/src/media/call.rs#a_tab_lists_every_call_frame_once_until_it_is_gone",
+        "crates/ardia-engine/tests/page_script.test.mjs#a stopped track is let go and a hostile call command mutes nothing"
+      ],
+      "detected": false
+    },
+    {
       "id": "chromium-page-message:pipCaptions",
       "source": "frame",
       "guard": "macOS consumes captions locally for the active video PiP session from the main or a known live media frame. JSON is capped at 8192 UTF-16 units and plain text at 1024. A displayed cue stays bound to its sender until cleared.",

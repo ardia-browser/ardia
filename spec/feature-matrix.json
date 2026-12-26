@@ -58,6 +58,18 @@
       "iphone": "shared",
       "android": "shared"
     },
+    "call-mute": {
+      "title": "Mute a call's microphone and camera, and leave the call, from the media card",
+      "core": "ardia-ui",
+      "macos": "implemented",
+      "windows": "tracked:#13138",
+      "linux": "tracked:#13138",
+      "iphone": "desktop-only:desktop-sidebar-and-desktop-tabs",
+      "android": "desktop-only:desktop-sidebar-and-desktop-tabs",
+      "needs": [
+        "op:tab.callFrame"
+      ]
+    },
     "cloud-sync": {
       "title": "Encrypted E2E sync (Spaces, Tabs, History, Bookmarks, Logins)",
       "core": "ardia-sync-merge, ardia-sync-protocol",

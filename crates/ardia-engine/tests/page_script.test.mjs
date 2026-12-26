@@ -11,7 +11,7 @@ const defaultScriptPath = new NativeURL("../src/page_script.js", import.meta.url
 
 const LATE_SECURE_OBJECTS = ["MediaKeySystemAccess", "MediaKeys", "MediaKeySession", "MediaKeyStatusMap", "Notification", "ServiceWorkerRegistration"];
 
-function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultScriptPath, top = true, idle = false, hidden = false, viewport = { width: 1280, height: 800 }, overrides = {} } = {}) {
+function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultScriptPath, top = true, idle = false, hidden = false, viewport = { width: 1280, height: 800 }, overrides = {}, onMessage = () => {} } = {}) {
   const source = readFileSync(scriptPath, "utf8");
   const messages = [];
   const frames = [];
@@ -632,6 +632,7 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
   const installer = vm.runInContext(source, context);
   const receive = installer((kind, json) => {
     messages.push({ kind, data: JSON.parse(json) });
+    onMessage(kind, messages.at(-1).data);
   });
   for (const name of lateNames) delete sandbox[name];
   Object.assign(sandbox, { MediaKeySystemAccess, MediaKeys, MediaKeySession, MediaKeyStatusMap });
@@ -3712,6 +3713,389 @@ test("a click's live activation still asks for the screen", () => {
   mediaDevices.getDisplayMedia({ video: true });
   assert.equal(asks().length, 1);
   assert.equal(asks()[0].clicked, true);
+});
+
+const captureSources = new WeakMap();
+const captureSourceOf = (track) => captureSources.get(track);
+
+const callPage = ({ session = null, weakRef = WeakRef, tabMute = { microphone: false, camera: false } } = {}) => {
+  class MediaStreamTrack {
+    #kind;
+    #enabled = true;
+    #state = "live";
+    constructor(kind) {
+      this.#kind = kind;
+    }
+    get kind() {
+      return this.#kind;
+    }
+    get enabled() {
+      return this.#enabled;
+    }
+    set enabled(value) {
+      this.#enabled = !!value;
+    }
+    get readyState() {
+      return this.#state;
+    }
+    stop() {
+      this.#state = "ended";
+    }
+    clone() {
+      const copy = new MediaStreamTrack(this.#kind);
+      copy.#enabled = this.#enabled;
+      return copy;
+    }
+  }
+  const sending = Object.getOwnPropertyDescriptor(MediaStreamTrack.prototype, "enabled").get;
+  const engineClone = MediaStreamTrack.prototype.clone;
+  class MediaStream {
+    #tracks;
+    constructor(tracks = []) {
+      this.#tracks = [...tracks];
+    }
+    getTracks() {
+      return [...this.#tracks];
+    }
+    getAudioTracks() {
+      return this.#tracks.filter((track) => track.kind === "audio");
+    }
+    getVideoTracks() {
+      return this.#tracks.filter((track) => track.kind === "video");
+    }
+    clone() {
+      return new MediaStream(this.#tracks.map((track) => engineClone.call(track)));
+    }
+  }
+  const captured = (kind, asked) => {
+    if (!asked) return [];
+    const track = new MediaStreamTrack(kind);
+    captureSources.set(track, asked.mandatory?.chromeMediaSource);
+    return [track];
+  };
+  const capture = (constraints) => new MediaStream([...captured("audio", constraints.audio), ...captured("video", constraints.video)]);
+  class MediaDevices {
+    getUserMedia(constraints) {
+      return Promise.resolve(capture(constraints));
+    }
+  }
+  class CallNavigator {
+    constructor() {
+      this.mediaDevices = new MediaDevices();
+      this.mediaSession = session;
+    }
+    get userActivation() {
+      return { isActive: true, hasBeenActive: true };
+    }
+    webkitGetUserMedia(constraints, done) {
+      done(capture(constraints));
+    }
+  }
+  const answerWithMute = (kind, data) => {
+    if (kind === "callTracks" && tabMute) env.receive("call", JSON.stringify({ ...tabMute, ask: data.ask }));
+  };
+  const env = loadPageScript({ overrides: { MediaStream, MediaStreamTrack, WeakRef: weakRef, navigator: new CallNavigator() }, onMessage: answerWithMute });
+  return { env, sending: (track) => sending.call(track), MediaStreamTrack, devices: env.sandbox.navigator.mediaDevices };
+};
+
+const answerCall = (env, mute, { ask } = env.messages.findLast((m) => m.kind === "callTracks").data) => env.receive("call", JSON.stringify({ ...mute, ask }));
+const callTrackReports = (env) => env.messages.filter((m) => m.kind === "callTracks").length;
+
+test("muting the microphone from the call card silences the page's mic track while the page still sees it on", async () => {
+  const { env, sending, devices } = callPage();
+  const stream = await devices.getUserMedia({ audio: true, video: true });
+  const [mic, camera] = stream.getTracks();
+  assert.equal(callTrackReports(env), 1, "the frame tells the host it holds call tracks");
+  assert.ok(sending(mic) && sending(camera), "nothing is silenced before the card asks");
+
+  env.receive("call", JSON.stringify({ microphone: true, camera: false }));
+  assert.equal(sending(mic), false, "the mic track sends silence");
+  assert.equal(mic.enabled, true, "the page still sees its mic on, so the call never shows it muted");
+  assert.equal(sending(camera), true, "the camera keeps sending");
+
+  env.receive("call", JSON.stringify({ microphone: true, camera: true }));
+  assert.equal(sending(camera), false, "the camera track sends black frames");
+  assert.equal(camera.enabled, true);
+
+  env.receive("call", JSON.stringify({ microphone: false, camera: false }));
+  assert.ok(sending(mic) && sending(camera), "unmuting puts both back");
+});
+
+test("the page's own mute and Ardia's mute stack, and neither undoes the other", async () => {
+  const { env, sending, devices } = callPage();
+  const [mic] = (await devices.getUserMedia({ audio: true })).getTracks();
+  env.receive("call", JSON.stringify({ microphone: true }));
+  mic.enabled = false;
+  assert.equal(mic.enabled, false, "the page reads back what it set");
+  env.receive("call", JSON.stringify({ microphone: false }));
+  assert.equal(sending(mic), false, "Ardia's unmute keeps the page's own mute");
+  mic.enabled = true;
+  assert.equal(sending(mic), true);
+  env.receive("call", JSON.stringify({ microphone: true }));
+  mic.enabled = true;
+  assert.equal(sending(mic), false, "the page turning its mic on can't undo Ardia's mute");
+  assert.equal(mic.enabled, true);
+});
+
+test("tracks a page gets or clones after a mute start muted, and a remote or screen track is never touched", async () => {
+  const { env, sending, devices, MediaStreamTrack } = callPage();
+  const first = await devices.getUserMedia({ audio: true });
+  env.receive("call", JSON.stringify({ microphone: true, camera: true }));
+  const [again] = (await devices.getUserMedia({ audio: true })).getTracks();
+  assert.equal(sending(again), false, "a mic the page reopens (a device switch) stays muted");
+  const [legacy] = await new Promise((resolve) => env.sandbox.navigator.webkitGetUserMedia({ video: true }, (stream) => resolve(stream.getTracks())));
+  assert.equal(sending(legacy), false, "the prefixed callback API is covered too");
+  const copy = again.clone();
+  const [streamCopy] = first.clone().getTracks();
+  assert.equal(sending(copy), false, "a cloned track is muted with its source");
+  assert.equal(sending(streamCopy), false, "a cloned stream's tracks are muted with their sources");
+  assert.equal(copy.enabled, true);
+  env.receive("call", JSON.stringify({ microphone: false, camera: false }));
+  assert.ok(sending(again) && sending(legacy) && sending(copy) && sending(streamCopy));
+
+  env.receive("call", JSON.stringify({ microphone: true, camera: true }));
+  const remote = new MediaStreamTrack("audio");
+  assert.equal(sending(remote), true, "a remote participant's track is not the user's mic");
+  remote.enabled = false;
+  assert.equal(sending(remote), false, "a track Ardia didn't capture keeps its own enabled");
+  const [screen] = (await devices.getUserMedia({ video: { mandatory: { chromeMediaSource: "desktop" } } })).getTracks();
+  assert.equal(sending(screen), true, "a screen capture is not the camera");
+  assert.equal(callTrackReports(env), 1, "the frame reports once, however many tracks it opens");
+});
+
+const settledWithin = async (promise) => {
+  let settled = false;
+  promise.then(() => (settled = true));
+  await new Promise((resolve) => setImmediate(resolve));
+  return settled;
+};
+
+test("a frame that opens its first mic after the tab was muted gets the capture only once it knows the mute", async () => {
+  const muted = { microphone: true, camera: false };
+  const call = callPage();
+  await call.devices.getUserMedia({ audio: true });
+  call.env.receive("call", JSON.stringify(muted));
+
+  const late = callPage({ tabMute: null });
+  const opening = late.devices.getUserMedia({ audio: true });
+  assert.equal(await settledWithin(opening), false, "the page has no live mic while Ardia's answer is on its way");
+  assert.equal(callTrackReports(late.env), 1);
+  const second = late.devices.getUserMedia({ audio: true, video: true });
+  assert.equal(await settledWithin(second), false, "a second capture waits for the same answer");
+  answerCall(late.env, muted);
+  const [mic] = (await opening).getTracks();
+  const [again, camera] = (await second).getTracks();
+  assert.equal(late.sending(mic), false, "the mic was never heard");
+  assert.equal(late.sending(again), false);
+  assert.equal(late.sending(camera), true, "the camera isn't muted");
+  assert.equal(mic.enabled, true);
+
+  const legacy = callPage({ tabMute: null });
+  let given = null;
+  legacy.env.sandbox.navigator.webkitGetUserMedia({ audio: true }, (stream) => (given = stream));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(given, null, "the prefixed callback waits too");
+  answerCall(legacy.env, muted);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(legacy.sending(given.getTracks()[0]), false);
+});
+
+test("a capture Ardia is slow to answer reaches the page silent, and the frame asks until it hears", async () => {
+  const { env, sending, devices } = callPage({ tabMute: null });
+  const opening = devices.getUserMedia({ audio: true });
+  assert.equal(await settledWithin(opening), false);
+  env.runDueTimers(1000);
+  const [mic] = (await opening).getTracks();
+  assert.equal(sending(mic), false, "nobody hears a mic whose mute isn't known yet");
+  assert.equal(mic.enabled, true, "the page can carry on with its call");
+  assert.equal(callTrackReports(env), 2, "a lost answer is asked for again");
+  const [again] = (await devices.getUserMedia({ audio: true })).getTracks();
+  assert.equal(sending(again), false, "a later capture is just as quiet");
+  answerCall(env, { microphone: true });
+  assert.ok(!sending(mic) && !sending(again));
+  env.receive("call", JSON.stringify({ microphone: false }));
+  assert.ok(sending(mic) && sending(again), "the answer lets both be heard");
+  env.runDueTimers(1000);
+  assert.equal(callTrackReports(env), 2, "an answered frame stops asking");
+});
+
+test("a new capture waits for the answer to its own ask, never a late one to the last capture's", async () => {
+  const { env, sending, devices } = callPage({ tabMute: null });
+  const lastAsk = () => env.messages.findLast((m) => m.kind === "callTracks").data;
+  const live = { microphone: false };
+  const first = devices.getUserMedia({ audio: true });
+  assert.equal(await settledWithin(first), false);
+  const firstAsk = lastAsk();
+  answerCall(env, live);
+  const [mic] = (await first).getTracks();
+  assert.equal(sending(mic), true);
+  mic.stop();
+
+  const second = devices.getUserMedia({ audio: true });
+  assert.equal(await settledWithin(second), false);
+  const secondAsk = lastAsk();
+  assert.notEqual(secondAsk.ask, firstAsk.ask);
+  answerCall(env, live, firstAsk);
+  env.receive("call", JSON.stringify(live));
+  assert.equal(await settledWithin(second), false, "a second reply to the first ask, or a mute sent to every frame, isn't its answer");
+  env.runDueTimers(1000);
+  const [again] = (await second).getTracks();
+  assert.equal(sending(again), false);
+  again.stop();
+
+  const third = devices.getUserMedia({ audio: true });
+  assert.equal(await settledWithin(third), false, "a capture asks for itself even while an earlier ask is out");
+  answerCall(env, live, secondAsk);
+  assert.equal(await settledWithin(third), false);
+  answerCall(env, live);
+  assert.equal(sending((await third).getTracks()[0]), true);
+});
+
+test("a frame stops asking for the mute once it holds nothing", async () => {
+  const { env, devices } = callPage({ tabMute: null });
+  const opening = devices.getUserMedia({ audio: true });
+  await settledWithin(opening);
+  env.runDueTimers(1000);
+  assert.equal(callTrackReports(env), 2);
+  (await opening).getTracks()[0].stop();
+  env.runDueTimers(1000);
+  env.runDueTimers(1000);
+  assert.equal(callTrackReports(env), 2);
+});
+
+test("a page that answers differently each time its constraints are read still can't slip a mic past the mute", async () => {
+  const flips = (...values) => () => (values.length > 1 ? values.shift() : values[0]);
+  const { env, sending, devices } = callPage();
+  await devices.getUserMedia({ audio: true });
+  env.receive("call", JSON.stringify({ microphone: true, camera: true }));
+  const audioFlips = flips(false, true);
+  const source = flips("desktop", undefined);
+  const mandatory = flips(undefined, { chromeMediaSource: "desktop" }, undefined);
+  const asks = [
+    { get audio() { return audioFlips(); }, video: true },
+    { audio: { mandatory: { get chromeMediaSource() { return source(); } } }, video: true },
+    { audio: { get mandatory() { return mandatory(); } } },
+    { audio: { chromeMediaSource: "desktop" } },
+    { audio: { mandatory: { chromeMediaSource: "made-up" } } },
+    { audio: { mandatory: { chromeMediaSource: { toString: flips("desktop", "device") } } } },
+  ];
+  for (const [n, asked] of asks.entries()) {
+    const stream = await devices.getUserMedia(asked);
+    for (const track of stream.getTracks())
+      if (captureSourceOf(track) !== "desktop") assert.equal(sending(track), false, `ask ${n}: ${track.kind} from a device`);
+  }
+});
+
+test("a constraint that throws rejects the request with the page's own error and opens nothing", async () => {
+  const { env, devices } = callPage();
+  const problem = new Error("no");
+  const throwsOnce = () => {
+    let thrown = false;
+    return () => {
+      if (thrown) return true;
+      thrown = true;
+      throw problem;
+    };
+  };
+  const audio = throwsOnce();
+  await assert.rejects(devices.getUserMedia({ get audio() { return audio(); } }), (error) => error === problem);
+  const mandatory = throwsOnce();
+  await assert.rejects(devices.getUserMedia({ audio: { get mandatory() { return mandatory(); } } }), (error) => error === problem);
+  const legacy = throwsOnce();
+  assert.throws(() => env.sandbox.navigator.webkitGetUserMedia({ get audio() { return legacy(); } }, () => {}), (error) => error === problem);
+  assert.equal(callTrackReports(env), 0);
+});
+
+test("a stopped track is let go and a hostile call command mutes nothing", async () => {
+  const { env, sending, devices } = callPage();
+  const [mic] = (await devices.getUserMedia({ audio: true })).getTracks();
+  for (const hostile of [{ microphone: "true" }, { microphone: 1 }, { camera: {} }, null, [], "mute"]) {
+    env.receive("call", JSON.stringify(hostile));
+    assert.equal(sending(mic), true, JSON.stringify(hostile));
+  }
+  mic.stop();
+  env.receive("call", JSON.stringify({ microphone: true }));
+  assert.equal(sending(mic), true, "an ended track is let go, not silenced");
+});
+
+test("a track the page drops is held only weakly, so the camera light can go out", async () => {
+  const held = [];
+  class Collectable {
+    #target;
+    constructor(target) {
+      this.#target = target;
+      held.push(this);
+    }
+    deref() {
+      return this.#target;
+    }
+    collect() {
+      this.#target = undefined;
+    }
+  }
+  const { env, devices } = callPage({ weakRef: Collectable });
+  await devices.getUserMedia({ video: true });
+  assert.equal(held.length, 1, "the camera track is tracked through a weak reference");
+  held[0].collect();
+  env.receive("call", JSON.stringify({ camera: false }));
+  await devices.getUserMedia({ video: true });
+  assert.equal(callTrackReports(env), 2, "once the page's tracks are gone, the next call reports its frame again");
+});
+
+test("a second call in the same document starts unmuted and reports its frame again", async () => {
+  const { env, sending, devices } = callPage();
+  const [first] = (await devices.getUserMedia({ audio: true })).getTracks();
+  env.receive("call", JSON.stringify({ microphone: true }));
+  first.stop();
+  env.receive("call", JSON.stringify({ microphone: false, camera: false }));
+  const [second] = (await devices.getUserMedia({ audio: true })).getTracks();
+  assert.equal(sending(second), true, "the host's reset after the first call ended leaves the next mic live");
+  assert.equal(callTrackReports(env), 2, "the frame says again that it holds call tracks");
+});
+
+test("a frame that never captures sends no call report", () => {
+  const { env } = callPage();
+  env.receive("call", JSON.stringify({ microphone: true }));
+  assert.equal(callTrackReports(env), 0);
+});
+
+test("the card's hang up runs the page's Media Session hangup handler", () => {
+  class MediaSession {
+    setActionHandler() {}
+    setPositionState() {}
+  }
+  const session = new MediaSession();
+  const { env } = callPage({ session });
+  const asked = [];
+  session.setActionHandler("hangup", (details) => asked.push(details.action));
+  env.flushTimers();
+  env.receive("media", JSON.stringify({ action: "hangup" }));
+  assert.deepEqual(asked, ["hangup"]);
+});
+
+test("a call page with only Media Session call handlers, no media and no metadata, still reports hang up", () => {
+  class MediaSession {
+    playbackState = "none";
+    setActionHandler() {}
+    setPositionState() {}
+  }
+  const session = new MediaSession();
+  const { env } = callPage({ session });
+  env.sandbox.document.title = "";
+  env.flushTimers();
+  assert.equal(nowPlayingReports(env).length, 0, "a page with nothing playing and no call actions stays quiet");
+  session.setActionHandler("hangup", () => {});
+  env.flushTimers();
+  const report = nowPlayingReports(env).at(-1);
+  assert.ok(report, "the call's actions reach the host");
+  assert.deepEqual(report.actions, ["hangup"]);
+  assert.equal(report.canHangUp, true, "this script runs the page's handler, so the host may offer Leave Call");
+  assert.equal(report.title, "", "a call with no title still reports, so Leave Call shows");
+  assert.equal(report.playbackState, "none");
+  assert.equal(report.controllable, false);
+  session.setActionHandler("hangup", null);
+  env.flushTimers();
+  assert.equal(env.messages.filter((m) => m.kind === "nowPlaying").at(-1).data, null, "dropping the handler clears the report");
 });
 
 test("the Linux password eye keeps the document input listener off on plain text fields and tracks type flips", async () => {

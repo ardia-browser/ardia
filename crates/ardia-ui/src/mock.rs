@@ -32,6 +32,7 @@ use crate::pages::reader::ReaderStatus;
 use crate::window::lost_screen::{Sighting, WindowSight};
 
 mod find;
+mod media;
 mod new_tab;
 mod plugins;
 mod profiles;
@@ -247,6 +248,7 @@ pub enum HostCall {
         action: crate::media::session::MediaAction,
     },
     DismissPlayer(TabId),
+    Call(TabId, crate::media::call::CallControl),
     ChooseSidebarPlayer(TabId),
     AnswerDisplay {
         tab: TabId,
@@ -794,34 +796,6 @@ impl MockUiHost {
 
     pub fn clear_share_bar(&self, tab: &TabId) {
         self.shares.lock().remove(tab);
-        self.signal.emit(crate::host_data::HostTopics::PAGE);
-    }
-
-    pub fn set_media_access(&self, tab: &TabId, access: crate::host_data::MediaCapture) {
-        self.recorded
-            .lock()
-            .media_access
-            .insert(tab.clone(), access);
-        self.signal.emit(crate::host_data::HostTopics::PAGE);
-    }
-
-    pub fn set_media_pip_open(&self, tab: &TabId, open: bool) {
-        if open {
-            self.recorded.lock().media_pips.insert(tab.clone());
-        } else {
-            self.recorded.lock().media_pips.remove(tab);
-        }
-        self.signal.emit(crate::host_data::HostTopics::PAGE);
-    }
-
-    pub fn set_now_playing(
-        &self,
-        tab: &TabId,
-        report: Option<crate::media::session::NowPlaying>,
-        now_ms: f64,
-    ) {
-        let state = self.store.snapshot();
-        self.media.lock().apply(&state, tab, report, now_ms);
         self.signal.emit(crate::host_data::HostTopics::PAGE);
     }
 
@@ -1645,7 +1619,7 @@ impl UiHost for MockUiHost {
     }
 
     fn media_session(&self, tab_id: &TabId) -> Option<crate::media::session::Session> {
-        self.media.lock().session(tab_id).cloned()
+        self.media.lock().call_session(tab_id, true)
     }
 
     fn display_request(&self, tab_id: &TabId) -> Option<crate::media::share::DisplayRequest> {
@@ -1859,6 +1833,7 @@ impl UiHost for MockUiHost {
                     .action(&tab, action, crate::media::mini_player::now_ms());
                 self.record(HostCall::MediaAction { tab, action });
             }
+            HostCommand::Call(tab, control) => self.call_control(tab, control),
             HostCommand::DismissPlayer(tab) => {
                 self.media.lock().dismiss(&tab);
                 self.record(HostCall::DismissPlayer(tab));

@@ -16,6 +16,8 @@ use gpui::{
 use crate::host::{HostCommand, UiHost};
 use crate::icon_picker::symbols::{SymbolWeight, symbol};
 use crate::look::Palette;
+use crate::media::call_card::{call_status_line, call_subtitle};
+use crate::media::call_controls::call_row;
 use crate::media::marquee::marquee;
 use crate::media::session::{MediaAction, Session, format_time, transport_icons};
 use crate::media::volume::{PillLook, VolumePill, pill_openness, prune_pills};
@@ -623,10 +625,14 @@ pub fn mini_player(
         return None;
     };
     let playing = session.now.is_playing();
-    let text_width = WIDTH - TEXT_X - CONTROLS_WIDTH - 8.0 - INSET;
     let controls_x = WIDTH - INSET - CONTROLS_WIDTH;
     let tracks = session.now.has_track_controls();
-    let call = session.now.is_call(c.host.media_access(&tab.id));
+    let call = session.is_call(c.host.media_access(&tab.id));
+    let text_width = if call {
+        WIDTH - TEXT_X - INSET
+    } else {
+        WIDTH - TEXT_X - CONTROLS_WIDTH - 8.0 - INSET
+    };
     if call {
         crate::media::volume::release(&key);
     }
@@ -708,65 +714,49 @@ pub fn mini_player(
                     .top(px(30.0))
                     .w(px(text_width))
                     .flex()
-                    .child(
-                        marquee(&key, &reset, -1, "artist", artist)
-                            .size(11.0, 14.0)
-                            .color(c.p.text_secondary),
-                    ),
-            )
-            .map(|this| {
-                if call {
-                    let host = Arc::clone(c.host);
-                    let call_tab = tab.clone();
-                    this.child(transport(
-                        c,
-                        format!("{key}:call-mute"),
-                        controls_x + 32.0,
-                        24.0,
-                        if muted(c, tab) {
-                            "speaker.slash.fill"
+                    .map(|this| {
+                        if call {
+                            this.child(call_subtitle(tab, &session, 14.0, c.p.text_secondary))
                         } else {
-                            "speaker.wave.2.fill"
-                        },
-                        17.0,
-                        mute_title(c, tab),
-                        move |_, _| {
-                            ardia_telemetry::counts::count("media_card_call_mutes");
-                            toggle_mute(&host, &call_tab)
-                        },
-                    ))
-                } else {
-                    this.child(transport(
-                        c,
-                        format!("{key}:back"),
-                        controls_x,
-                        16.0,
-                        icons.back,
-                        side_size,
-                        icons.back_tip,
-                        act(MediaAction::Back),
-                    ))
-                    .child(transport(
-                        c,
-                        format!("{key}:play"),
-                        controls_x + 32.0,
-                        24.0,
-                        if playing { "pause.fill" } else { "play.fill" },
-                        24.0,
-                        if playing { "Pause" } else { "Play" },
-                        act(MediaAction::Toggle),
-                    ))
-                    .child(transport(
-                        c,
-                        format!("{key}:ahead"),
-                        controls_x + 72.0,
-                        16.0,
-                        icons.ahead,
-                        side_size,
-                        icons.ahead_tip,
-                        act(MediaAction::Ahead),
-                    ))
-                }
+                            this.child(
+                                marquee(&key, &reset, -1, "artist", artist)
+                                    .size(11.0, 14.0)
+                                    .color(c.p.text_secondary),
+                            )
+                        }
+                    }),
+            )
+            .when(!call, |this| {
+                this.child(transport(
+                    c,
+                    format!("{key}:back"),
+                    controls_x,
+                    16.0,
+                    icons.back,
+                    side_size,
+                    icons.back_tip,
+                    act(MediaAction::Back),
+                ))
+                .child(transport(
+                    c,
+                    format!("{key}:play"),
+                    controls_x + 32.0,
+                    24.0,
+                    if playing { "pause.fill" } else { "play.fill" },
+                    24.0,
+                    if playing { "Pause" } else { "Play" },
+                    act(MediaAction::Toggle),
+                ))
+                .child(transport(
+                    c,
+                    format!("{key}:ahead"),
+                    controls_x + 72.0,
+                    16.0,
+                    icons.ahead,
+                    side_size,
+                    icons.ahead_tip,
+                    act(MediaAction::Ahead),
+                ))
             })
             .child(
                 div()
@@ -788,16 +778,26 @@ pub fn mini_player(
                             .min_w_0()
                             .h(px(18.0))
                             .flex()
+                            .items_center()
                             .opacity(1.0 - open)
-                            .child(time_bar(
-                                c.host,
-                                format!("{key}:seek"),
-                                &tab.id,
-                                &session,
-                                c.p,
-                                false,
-                            )),
+                            .map(|this| {
+                                if call {
+                                    this.children(call_status_line(c, tab, c.p.text_secondary))
+                                } else {
+                                    this.child(time_bar(
+                                        c.host,
+                                        format!("{key}:seek"),
+                                        &tab.id,
+                                        &session,
+                                        c.p,
+                                        false,
+                                    ))
+                                }
+                            }),
                     )
+                    .when(call, |this| {
+                        this.child(call_row(c, &key, tab, &session.now, true))
+                    })
                     .when(video, |this| this.child(pip_button(c, &key, &tab.id)))
                     .when(!call, |this| {
                         this.child(

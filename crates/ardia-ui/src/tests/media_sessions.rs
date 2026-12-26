@@ -382,7 +382,7 @@ fn ring_on(browser: &Browser, cx: &mut TestAppContext, selector: &'static str) -
         && width(ring) > width(target)
 }
 
-fn tab_to(browser: &Browser, cx: &mut TestAppContext, selector: &'static str) -> bool {
+pub(super) fn tab_to(browser: &Browser, cx: &mut TestAppContext, selector: &'static str) -> bool {
     for _ in 0..200 {
         tab_once(browser, cx);
         if ring_on(browser, cx, selector) {
@@ -465,7 +465,7 @@ fn leave_the_player(browser: &Browser, cx: &mut TestAppContext) {
     wait_past_collapse(browser, cx);
 }
 
-fn wait_past_collapse(browser: &Browser, cx: &mut TestAppContext) {
+pub(super) fn wait_past_collapse(browser: &Browser, cx: &mut TestAppContext) {
     for _ in 0..4 {
         crate::sidebar::motion_clock::advance(Duration::from_millis(200));
         browser.redraw(cx);
@@ -1628,7 +1628,7 @@ fn pip_calls(browser: &Browser, tab: &TabId) -> usize {
         .count()
 }
 
-fn set_sidebar_width(browser: &Browser, cx: &mut TestAppContext, width: f32) {
+pub(super) fn set_sidebar_width(browser: &Browser, cx: &mut TestAppContext, width: f32) {
     browser.patch(
         cx,
         ardia_state::settings::SettingsPatch::new().set("sidebarWidth", width),

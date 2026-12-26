@@ -4,7 +4,6 @@ use ardia_state::model::PageKind;
 use ardia_state::tabs::Tab;
 use ardia_state::{BrowserState, ProfileId, TabId, WindowId};
 
-use crate::host_data::MediaCapture;
 use serde_json::Value;
 
 use super::skip::Skips;
@@ -40,6 +39,7 @@ pub struct NowPlaying {
     pub controllable: bool,
     pub looping: bool,
     pub volume: Option<f64>,
+    pub hang_up: Option<MediaCommand>,
     pub skips: Skips,
 }
 
@@ -53,6 +53,10 @@ fn clipped(value: Option<&Value>, max: usize) -> Option<String> {
 
 fn finite(value: Option<&Value>) -> Option<f64> {
     value?.as_f64().filter(|n| n.is_finite())
+}
+
+fn flag(value: Option<&Value>) -> bool {
+    value.and_then(Value::as_bool).unwrap_or(false)
 }
 
 pub fn volume_level(value: f64) -> Option<f64> {
@@ -91,17 +95,12 @@ impl NowPlaying {
             duration,
             rate: finite(fields.get("playbackRate")).unwrap_or(1.0),
             timestamp: finite(fields.get("timestamp")).unwrap_or(0.0),
-            has_video: fields
-                .get("hasVideo")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
+            has_video: flag(fields.get("hasVideo")),
             actions,
-            controllable: fields
-                .get("controllable")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-            looping: fields.get("loop").and_then(Value::as_bool).unwrap_or(false),
+            controllable: flag(fields.get("controllable")),
+            looping: flag(fields.get("loop")),
             volume: finite(fields.get("volume")).and_then(volume_level),
+            hang_up: flag(fields.get("canHangUp")).then_some(MediaCommand::HangUp),
         })
     }
 
@@ -123,15 +122,6 @@ impl NowPlaying {
         self.duration.is_none()
     }
 
-    fn has_action(&self, action: &str) -> bool {
-        self.actions.iter().any(|a| a == action)
-    }
-
-    pub fn is_call(&self, capture: MediaCapture) -> bool {
-        CALL_ACTIONS.iter().any(|action| self.has_action(action))
-            || (self.is_live() && (capture.camera || capture.microphone))
-    }
-
     pub fn position_at(&self, now_ms: f64) -> f64 {
         let elapsed = if self.is_playing() {
             (now_ms - self.timestamp) / 1000.0 * if self.rate == 0.0 { 1.0 } else { self.rate }
@@ -151,8 +141,6 @@ impl NowPlaying {
         }
     }
 }
-
-const CALL_ACTIONS: [&str; 3] = ["togglemicrophone", "togglecamera", "hangup"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TransportIcons {
@@ -270,6 +258,7 @@ impl FrameReports {
 pub struct Session {
     pub now: NowPlaying,
     pub played_at: f64,
+    pub call: Option<crate::media::call::CallMute>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -282,6 +271,7 @@ pub enum MediaCommand {
     SeekBy(f64),
     SeekTo(f64),
     SetVolume(f64),
+    HangUp,
 }
 
 impl MediaCommand {
@@ -295,6 +285,7 @@ impl MediaCommand {
             MediaCommand::SeekBy(seconds) => ("seekBy", seconds),
             MediaCommand::SeekTo(seconds) => ("seekTo", seconds),
             MediaCommand::SetVolume(level) => ("volume", level),
+            MediaCommand::HangUp => ("hangup", 0.0),
         }
     }
 
@@ -413,6 +404,7 @@ pub struct MediaBook {
     hidden_before: HashSet<TabId>,
     shared_players: HashMap<WindowId, Option<TabId>>,
     own_players: HashMap<(WindowId, ProfileId), TabId>,
+    pub calls: crate::media::call::CallBook,
 }
 
 fn active_of(
@@ -492,6 +484,7 @@ impl MediaBook {
         self.left_paused.remove(tab);
         self.pip_open.remove(tab);
         self.hidden_before.remove(tab);
+        self.calls.forget(tab);
         self.own_players.retain(|_, picked| picked != tab);
         self.shared_players
             .retain(|_, picked| picked.as_ref() != Some(tab));
@@ -505,7 +498,7 @@ impl MediaBook {
     pub fn has_player(&self, tab: &TabId) -> bool {
         self.sessions.get(tab).is_some_and(|s| {
             s.now.controllable
-                && !self.dismissed.contains(tab)
+                && (!self.dismissed.contains(tab) || self.calls.holds_mute(tab))
                 && s.played_at > 0.0
                 && s.now.playback != Playback::None
         })
@@ -513,10 +506,12 @@ impl MediaBook {
 
     pub fn shows_mini_player(&self, state: &BrowserState, tab: &TabId) -> bool {
         pinned_with_media_controls(state, tab)
-            && self
-                .sessions
-                .get(tab)
-                .is_some_and(|s| mini_player_candidate(s) && s.played_at > 0.0)
+            && self.sessions.get(tab).is_some_and(|s| {
+                s.played_at > 0.0
+                    && (mini_player_candidate(s)
+                        || (s.now.controllable && s.now.is_call(self.calls.capture(tab)))
+                        || self.calls.holds_mute(tab))
+            })
     }
 
     pub fn hover_player_waits_for_playback(&self, state: &BrowserState, tab: &TabId) -> bool {
@@ -549,6 +544,7 @@ impl MediaBook {
         let next = Session {
             now: report,
             played_at,
+            call: None,
         };
         let changed = before != Some(&next);
         self.sessions.insert(tab.clone(), next);
@@ -640,7 +636,7 @@ impl MediaBook {
     ) -> Vec<TabId> {
         self.hidden_player_tabs(state, window, profile)
             .into_iter()
-            .filter(|id| !self.left_paused.contains(id))
+            .filter(|id| !self.left_paused.contains(id) || self.calls.holds_mute(id))
             .collect()
     }
 
@@ -820,6 +816,7 @@ impl MediaBook {
         self.left_paused.retain(|id| !gone(id));
         self.pip_open.retain(|id| !gone(id));
         self.hidden_before.retain(|id| !gone(id));
+        self.calls.retain(|id| !gone(id));
         before
             != self.sessions.len()
                 + self.dismissed.len()
@@ -831,6 +828,7 @@ impl MediaBook {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::host_data::MediaCapture;
     use serde_json::json;
 
     fn report(state: &str, controllable: bool) -> NowPlaying {
@@ -1166,6 +1164,7 @@ mod tests {
                     ..NowPlaying::default()
                 },
                 played_at: 1.0,
+                call: None,
             },
         );
         assert_eq!(
@@ -1193,6 +1192,7 @@ mod tests {
                 ..NowPlaying::default()
             },
             played_at: 1.0,
+            call: None,
         };
         assert_eq!(
             resume_commands(Some(&before), None, 0.0),

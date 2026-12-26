@@ -1,4 +1,5 @@
 mod autoplay;
+mod call;
 mod pip;
 
 use std::collections::{HashMap, HashSet};
@@ -190,6 +191,8 @@ impl AppCoordinator {
                 };
                 if let Some(tab) = tab {
                     self.media_page_message(&tab, message);
+                } else {
+                    self.answer_unlisted_call_frame(event);
                 }
             }
             EngineEvent::RendererGone { tab, .. } => {
@@ -276,6 +279,7 @@ impl AppCoordinator {
                     ardia_telemetry::counts::add("autoplay_plays_blocked", count);
                 }
             }
+            "callTracks" => self.note_call_frame(tab, message),
             "hello" => {
                 let discarded = self
                     .store
@@ -435,7 +439,7 @@ impl AppCoordinator {
             if resume.is_some() {
                 media.waking.remove(tab);
             }
-            (media.book.apply(&state, tab, report, now), resume)
+            (media.book.apply_call(&state, tab, report, now), resume)
         };
         for command in resume.unwrap_or_default() {
             self.send_media_command(tab, command);
@@ -586,10 +590,6 @@ impl AppCoordinator {
 
     fn media_after(&self, delay: Duration, job: impl FnOnce(&AppCoordinator) + Send + 'static) {
         self.later_under("ardia-media-timer", crate::counted::token(), delay, job);
-    }
-
-    pub(crate) fn media_session_of(&self, tab: &TabId) -> Option<Session> {
-        self.bridge.lock().media.book.session(tab).cloned()
     }
 
     pub(crate) fn dismiss_media_player(&self, tab: &TabId) {

@@ -761,22 +761,9 @@ pub fn sync(state: &BrowserState, cx: &mut App) -> bool {
     true
 }
 
-pub fn reserved_command_for(
-    keystroke: &gpui::Keystroke,
-    contexts: &[gpui::KeyContext],
-    cx: &App,
-) -> Option<SharedString> {
-    let (bindings, _) = cx
-        .key_bindings()
-        .borrow()
-        .bindings_for_input(std::slice::from_ref(keystroke), contexts);
-    bindings
-        .first()?
-        .action()
-        .as_any()
-        .downcast_ref::<RunReservedCommand>()
-        .map(|run| run.id.clone())
-}
+mod resolved;
+pub(crate) use resolved::is_switcher_shortcut;
+pub use resolved::reserved_command_for;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PageKeyReach {

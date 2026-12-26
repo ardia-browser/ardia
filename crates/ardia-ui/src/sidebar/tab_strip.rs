@@ -4319,7 +4319,7 @@ pub fn tab_strip(c: &Chrome, rect: Rect) -> AnyElement {
         crate::sidebar::update_button::Fit::Label
     };
     let update = crate::sidebar::update_button::update_button(c, fit);
-    let controls = 96.0
+    let controls = insets::profile_controls_room(crate::sidebar::header::indicator_wanted(c))
         + downloads * (CONTROLS_GAP + crate::sidebar::header::DOWNLOADS_SIZE)
         + if update.is_some() {
             CONTROLS_GAP + crate::sidebar::update_button::width(c, fit)

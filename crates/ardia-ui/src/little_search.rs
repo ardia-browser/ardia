@@ -92,7 +92,7 @@ pub fn opened_url(outcome: &Outcome) -> Option<&str> {
 }
 
 fn options(background: bool, cx: &mut App) -> WindowOptions {
-    let size = window_size(crate::scale::current());
+    let [width, height] = window_size(crate::scale::current());
     let display = OpeningDisplay::choose(false, cx);
     let primary = cx.primary_display();
     let frame = display
@@ -107,6 +107,7 @@ fn options(background: bool, cx: &mut App) -> WindowOptions {
             ]
         })
         .unwrap_or([0.0, 0.0, 1512.0, 949.0]);
+    let size = [width, height.min(frame[3])];
     let [x, y] = placed_origin(frame, size);
     let mut options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(gpui::Bounds {
@@ -539,8 +540,12 @@ impl Render for LittleSearchView {
             .collect();
         let list = (!rows.is_empty()).then(|| {
             div()
+                .id("little-search-list")
                 .flex()
                 .flex_col()
+                .min_h_0()
+                .overflow_y_scroll()
+                .track_scroll(&self.panel.scroll)
                 .py(px(LIST_PADDING))
                 .border_t_1()
                 .border_color(p.divider)
@@ -579,11 +584,13 @@ impl Render for LittleSearchView {
             .child(
                 p.command_panel("little-search-card", ardia_theme::tokens::radius::panel())
                     .w(px(BAR_WIDTH))
+                    .max_h_full()
                     .flex()
                     .flex_col()
                     .overflow_hidden()
                     .child(
                         div()
+                            .flex_none()
                             .h(px(FIELD_HEIGHT))
                             .mx(px(LIST_PADDING))
                             .px(px(suggestion::ROW_PAD_X))

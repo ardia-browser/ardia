@@ -1,8 +1,13 @@
 use std::cell::Cell;
 use std::sync::Arc;
 
+use ardia_state::Action;
+use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::WindowKind;
-use gpui::{AnyWindowHandle, Bounds, DisplayId, Pixels, TestAppContext, WindowId, point, px, size};
+use gpui::{
+    AnyWindowHandle, Bounds, DisplayId, Pixels, TestAppContext, VisualTestContext, WindowId, point,
+    px, size,
+};
 
 use super::support::{AnyWindow, Browser};
 use crate::keybindings::page_keyboard::set_page_keyboard_owner;
@@ -64,6 +69,47 @@ fn the_search_bar_stays_whole_on_a_short_display_and_keeps_its_place_on_a_tall_o
     assert_eq!(top(600.), 0.);
     let tall = 1080. * FROM_TOP - SHADOW_ROOM;
     assert!((top(1080.) - tall).abs() < 0.01);
+}
+
+#[gpui::test]
+fn every_suggestion_can_be_reached_on_a_display_lower_than_the_search_bar(cx: &mut TestAppContext) {
+    let browser = Browser::open_with(cx, |host| {
+        host.dispatch(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("interfaceScale", serde_json::json!(1.5)),
+            from_sync: false,
+        });
+    });
+    for index in 0..10 {
+        browser.new_tab(cx, &format!("https://sample-{index}.example/"));
+    }
+    let low = Bounds::new(point(px(1920.), px(0.)), size(px(1280.), px(600.)));
+    let second = DisplayId::new(2);
+    cx.simulate_display_beside(second, low);
+    cx.simulate_pointer_position(second, low.center());
+    browser.visual(cx).deactivate_window();
+    let search = cx
+        .update(|cx| crate::little_search::open(browser.host.clone(), true, cx))
+        .expect("the search bar opens");
+    let (display, bounds) = place(search, cx);
+    assert_eq!(display, Some(second));
+    assert_eq!((bounds.top(), bounds.bottom()), (low.top(), low.bottom()));
+
+    let mut search = VisualTestContext::from_window(search, cx);
+    search.simulate_input("sample");
+    search.run_until_parked();
+    let end = bounds.size.height - crate::scale::px(SHADOW_ROOM);
+    let row = |search: &mut VisualTestContext, selector: &'static str| {
+        search.debug_bounds(selector).expect("a suggestion")
+    };
+    assert!(row(&mut search, "little-search-row-7").bottom() > end);
+    for _ in 0..7 {
+        search.simulate_keystrokes("down");
+        search.run_until_parked();
+    }
+    assert!(row(&mut search, "little-search-row-7").bottom() <= end);
+    let field = row(&mut search, "little-search-input");
+    assert!(field.top() >= crate::scale::px(SHADOW_ROOM));
+    assert!(row(&mut search, "little-search-row-0").top() < field.bottom());
 }
 
 #[gpui::test]

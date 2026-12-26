@@ -59,15 +59,6 @@ impl Teardown {
         true
     }
 
-    pub fn revoke(&self) {
-        self.closed.store(true, Ordering::Release);
-    }
-
-    #[cfg(test)]
-    pub fn hold_closing(&self) -> impl Sized + '_ {
-        self.closers.lock()
-    }
-
     pub fn close(&self) -> usize {
         let closers = {
             let mut closers = self.closers.lock();

@@ -2,8 +2,13 @@ use std::sync::Arc;
 #[cfg(test)]
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use parking_lot::MutexGuard;
 
 use super::Manager;
+
+const LOOK_FOR_A_QUIT: Duration = Duration::from_millis(50);
 
 #[derive(Default)]
 pub(super) struct Work {
@@ -54,6 +59,15 @@ impl Manager {
     pub(in super::super) fn begin_reading(&self) -> Reading {
         self.work.reads.begin()
     }
+
+    pub(super) fn turn_unless_closing(&self) -> Option<MutexGuard<'_, ()>> {
+        while !self.closing() {
+            if let Some(turn) = self.lifecycle.try_lock_for(LOOK_FOR_A_QUIT) {
+                return Some(turn);
+            }
+        }
+        None
+    }
 }
 
 #[cfg(test)]
@@ -74,9 +88,5 @@ impl Manager {
 
     pub(in super::super) fn watch_with(&self, watcher: Arc<crate::folder_watch::FolderWatcher>) {
         *self.folder_watch.lock() = Some(watcher);
-    }
-
-    pub(in super::super) fn take_a_lifecycle_turn(&self) {
-        drop(self.lifecycle.lock());
     }
 }

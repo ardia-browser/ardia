@@ -123,10 +123,9 @@ impl Manager {
     }
 
     pub fn rediscover(self: &Arc<Self>) {
-        let _serial = self.lifecycle.lock();
-        if self.closing() {
+        let Some(_serial) = self.turn_unless_closing() else {
             return;
-        }
+        };
         let broken: Vec<String> = self
             .plugins
             .lock()
@@ -206,10 +205,6 @@ impl Manager {
             .values_mut()
             .filter_map(|entry| entry.running.take())
             .collect();
-        for running in &all {
-            running.ctx.teardown.revoke();
-        }
-        drop(serial);
         let count = all.len();
         for Running { ctx, runtime, .. } in all {
             let ui = Arc::clone(&self.ui);
@@ -237,6 +232,7 @@ impl Manager {
                 break;
             }
         }
+        drop(serial);
         self.pillar_shared.stop();
         if count > 0 {
             telemetry::note_many(Event::ShutDown, count as u64);

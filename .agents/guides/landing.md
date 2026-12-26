@@ -188,6 +188,8 @@ request activity, so during a quiet stretch with no PR events the board can stil
   and it also reads the workflow's own run history first, in case that write failed.
 - **The PR board.** It writes `board.json` to the `pr-board` branch: each PR updated in the last 3 days, with its
   head, Land gate verdict and reasons, open threads, conflicts, auto-merge and stalled reasons.
+  A PR that isn't queued and hasn't changed keeps its entry without being read again, and a low GraphQL budget leaves
+  the whole board, `generatedAt` included, as it was (`.agents/guides/ci-api-budget.md`).
   `scripts/agent/land --board` lists what's stuck. Run the workflow with `dry_run` to see what it would do.
 
 ## API budget

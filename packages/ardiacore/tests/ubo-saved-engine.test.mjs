@@ -6,7 +6,7 @@ import vm from "node:vm";
 import { OfflineError, patchedUblock } from "../../../scripts/lib/ublock-pinned.mjs";
 
 const UBO_SCRIPT = new URL("../../../crates/ardia-app/resources/ubo.sh", import.meta.url);
-const KEYS = ["Main", "ExtFilteringEngine", "NetFilteringEngine"].map((part) => `selfie/staticArdia2${part}`);
+const KEYS = ["Main", "ExtFilteringEngine", "NetFilteringEngine"].map((part) => `cache/selfie/staticArdia3${part}`);
 const CHOSEN = ["user-filters", "easylist", "https://lists.example.com/own.txt"];
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
@@ -166,7 +166,7 @@ function start(source, { disk = {}, chosen = CHOSEN, arrives = {}, catalogueMs =
         disk[key] = plain(value);
       },
       fromCache: async (key) => (disk[key] === undefined ? "" : vm.runInContext(`(${JSON.stringify(disk[key])})`, context)),
-      remove: (pattern) => {
+      remove: async (pattern) => {
         for (const key of Object.keys(disk)) if (pattern.test(key)) delete disk[key];
       },
     },
@@ -174,7 +174,16 @@ function start(source, { disk = {}, chosen = CHOSEN, arrives = {}, catalogueMs =
     staticExtFilteringEngine: extended,
     redirectEngine: { freeze() {}, invalidateResourcesSelfie() {} },
     staticFilteringReverseLookup: { resetLists() {} },
-    cacheStorage: { set() {} },
+    cacheStorage: {
+      set() {},
+      saveSnapshot: async (parts) => {
+        KEYS.forEach((key, i) => (disk[key] = plain(parts[i])));
+        return true;
+      },
+      loadSnapshot: async () => (KEYS.every((key) => key in disk) ? KEYS.map((key) => vm.runInContext(`(${JSON.stringify(disk[key])})`, context)) : []),
+      invalidateSnapshot: async () => KEYS.forEach((key) => delete disk[key]),
+      removeOldSnapshots: async () => true,
+    },
     logger: { writeOne() {} },
     ubolog() {},
     broadcast() {},

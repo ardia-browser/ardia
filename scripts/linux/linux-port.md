@@ -2055,12 +2055,12 @@ longer reached from the GPUI app.
   first pages wait only for the saved engine to load; without a seed uBlock Origin compiles its lists, about 12 s on
   a loaded Xvfb box, and the first page waits for it.
 - **Seeded blocker.** `ubo.sh` patches `js/start.js` to copy `ardia-seed/storage.json` into an empty profile before
-  uBlock Origin starts, when the seed is from the same build, was compiled in the same uBlock Origin environment
+  uBlock Origin starts, its three engine parts into IndexedDB and the rest into `chrome.storage.local`, when the seed is from the same build, was compiled in the same uBlock Origin environment
   (`vAPI.webextFlavor.env`, so no filter the runtime would compile is missing) and the profile's languages select no
   list the seed lacks; any other profile compiles its own lists. `scripts/ubo/seed.mjs` makes the seed: it runs the
   packaged engine headless and offline with a copy of the blocker and a non-headless user agent (a `HeadlessChrome`
-  agent drops `chromium` from the environment), waits until all three engine parts are saved and listed in the asset
-  cache registry (uBlock Origin ignores a cached entry the registry doesn't list), and keeps only what a new profile
+  agent drops `chromium` from the environment), waits until the three engine parts are saved together in IndexedDB
+  and every other cached entry is in the asset cache registry (uBlock Origin ignores one the registry doesn't list), and keeps only what a new profile
   can't rebuild. CI's Linux X11 package job seeds the prepared blocker (`.github/actions/ubo-seed`) and caches it
   under the `ubo.sh` and `seed.mjs` hash for every Linux and Windows packaging job; `package.py` and
   `assemble-gpui.ps1` seed the staged copy themselves on a cache miss (`--if-unseeded` skips a valid seed), and

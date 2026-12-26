@@ -71,6 +71,7 @@ import {
   windowsPipes,
   wrongPlatformCopy,
 } from "./verify-packaged-features.mjs";
+import { silentDevtools } from "./lib/fake-devtools.mjs";
 import { devtools as cdpSession, uboReady } from "./lib/instance.mjs";
 
 const MAC_SYNC_COPY = [
@@ -731,75 +732,6 @@ test("a missing uBlock Origin is the known symptom only when DevTools answered",
   const notReady = judgeUboMissing({ ok: true, browser: "Chrome/140" }, [UBO_TARGET], "uBlock Origin wasn't ready within 90 s");
   assert.deepEqual([notReady.ok, notReady.symptom], [false, null], "a loaded uBlock Origin that never readies isn't #7376");
 });
-
-function frame(text) {
-  const body = Buffer.from(text);
-  const head = body.length < 126 ? Buffer.from([0x81, body.length]) : Buffer.from([0x81, 126, body.length >> 8, body.length & 255]);
-  return Buffer.concat([head, body]);
-}
-
-function readFrames(buffer) {
-  const messages = [];
-  let at = 0;
-  while (buffer.length - at >= 6) {
-    let length = buffer[at + 1] & 127;
-    let offset = at + 2;
-    if (length === 126) {
-      length = buffer.readUInt16BE(offset);
-      offset += 2;
-    }
-    if (buffer.length < offset + 4 + length) break;
-    const mask = buffer.subarray(offset, offset + 4);
-    const payload = Buffer.from(buffer.subarray(offset + 4, offset + 4 + length).map((byte, index) => byte ^ mask[index % 4]));
-    if ((buffer[at] & 15) === 1) messages.push(payload.toString());
-    at = offset + 4 + length;
-  }
-  return { messages, rest: buffer.subarray(at) };
-}
-
-async function silentDevtools({ targets = [{ id: "t1", type: "page", url: "about:blank" }], answers = {}, crashOn = null } = {}) {
-  const seen = [];
-  const sockets = new Set();
-  const server = http.createServer((req, res) => {
-    const { port } = server.address();
-    const body = req.url === "/json/version"
-      ? { Browser: "Mock/1", webSocketDebuggerUrl: `ws://127.0.0.1:${port}/browser` }
-      : targets.map((target) => ({ ...target, webSocketDebuggerUrl: `ws://127.0.0.1:${port}/${target.id}` }));
-    res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify(body));
-  });
-  server.on("upgrade", (req, socket) => {
-    sockets.add(socket);
-    socket.on("error", () => {});
-    const accept = createHash("sha1").update(`${req.headers["sec-websocket-key"]}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
-    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
-    let pending = Buffer.alloc(0);
-    socket.on("data", (chunk) => {
-      const { messages, rest } = readFrames(Buffer.concat([pending, chunk]));
-      pending = rest;
-      for (const text of messages) {
-        const { id, method, params } = JSON.parse(text);
-        seen.push(method);
-        if (method === crashOn) {
-          crashOn = null;
-          socket.end(frame(JSON.stringify({ method: "Inspector.targetCrashed" })));
-          continue;
-        }
-        const results = { "Target.createTarget": { targetId: "t1" }, "Target.closeTarget": { success: true }, "Page.enable": {}, "Inspector.enable": {}, "Page.navigate": { frameId: "f1" }, ...answers };
-        if (method in results) socket.write(frame(JSON.stringify({ id, result: typeof results[method] === "function" ? results[method](seen, params) : results[method] })));
-      }
-    });
-  });
-  await new Promise((done) => server.listen(0, "127.0.0.1", done));
-  return {
-    port: server.address().port,
-    seen,
-    close: () => {
-      for (const socket of sockets) socket.destroy();
-      return new Promise((done) => server.close(done));
-    },
-  };
-}
 
 function element(localName, children = [], shadow = null, { hidden = false, id = "" } = {}) {
   const node = { nodeType: 1, localName, id, nodeName: localName.toUpperCase(), childNodes: children, shadowRoot: shadow, hidden, hasAttribute: (name) => name === "hidden" && hidden };

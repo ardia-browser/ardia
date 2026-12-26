@@ -356,7 +356,7 @@ usage hasn't been counted yet, instead of first reading and re-serializing every
 still made, from the store as it is then, when something needs it (`getBytesInUse`, a quota-checked write). When
 such an op finds a corrupt value and deletes it (`VALUE_RESTORE_DELETE_SUCCESS`), it runs once more, as the scan's
 deletion used to let it succeed. uBlock
-Origin keeps ~30 MB in `chrome.storage.local`, and its first write of a session (its request counts, ~4 minutes after
+Origin kept ~30 MB in `chrome.storage.local` until `UBO_PATCH` 54 moved its compiled engine to IndexedDB (a copy goes to `chrome.storage.local` only while IndexedDB can't store it), and its first write of a session (its request counts, ~4 minutes after
 launch) cost ~180 ms on a performance core.
 
 Two hooks take uBlock Origin's content scripts off a restored page's request (set by `ACMainDelegate`):

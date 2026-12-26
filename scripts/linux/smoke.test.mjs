@@ -101,14 +101,14 @@ test("the packaged uBlock Origin saves its engine soon after a launch and waits 
 
 test("the packaged uBlock Origin carries a seed that its start sequence loads", () => {
   const start = "µb.isReadyPromise = (async function start() {\n    try {\n        await ardiaSeedFromPackage();\n";
-  const keys = ["Main", "NetFilteringEngine", "ExtFilteringEngine"].map((component) => `cache/selfie/staticArdia2${component}`);
-  const storageSource = keys.map((key) => `io.toCache('${key.slice("cache/".length)}', {});`).join("\n");
+  const keys = ["Main", "ExtFilteringEngine", "NetFilteringEngine"].map((component) => `cache/selfie/staticArdia3${component}`);
+  const cacheSource = keys.map((key) => `'${key}',`).join("\n");
   const base = { version: "1.76.4.29", selectedFilterLists: ["user-filters", "easylist"] };
   const seed = JSON.stringify({ storage: { ...base, ...Object.fromEntries(keys.map((key) => [key, "saved"])) } });
-  assert.deepEqual(uboSeedProblems(seed, start, storageSource), []);
-  assert.deepEqual(uboSeedProblems(null, start, storageSource), ["no readable ardia-seed/storage.json"]);
-  assert.deepEqual(uboSeedProblems(seed, "µb.isReadyPromise = (async function start() {", storageSource), ["js/start.js doesn't load the seed"]);
-  assert.deepEqual(uboSeedProblems(JSON.stringify({ storage: base }), start, storageSource), keys.map((key) => `the seed has no ${key}`));
+  assert.deepEqual(uboSeedProblems(seed, start, cacheSource), []);
+  assert.deepEqual(uboSeedProblems(null, start, cacheSource), ["no readable ardia-seed/storage.json"]);
+  assert.deepEqual(uboSeedProblems(seed, "µb.isReadyPromise = (async function start() {", cacheSource), ["js/start.js doesn't load the seed"]);
+  assert.deepEqual(uboSeedProblems(JSON.stringify({ storage: base }), start, cacheSource), keys.map((key) => `the seed has no ${key}`));
 });
 
 test("the gate takes a tarball, a .deb, an .rpm or an AppImage and refuses anything else", () => {

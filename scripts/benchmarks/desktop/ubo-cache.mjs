@@ -7,6 +7,8 @@ export const UBO_IDS = [UBO_ID, LEGACY_UBO_ID];
 export const UBO_ORIGINS = new Set(UBO_IDS.map((id) => `chrome-extension://${id}`));
 export const UBO_ENGINE_KEY_SETS = ["", "Ardia2"].map((infix) => ["Main", "NetFilteringEngine", "ExtFilteringEngine"].map((engine) => `cache/selfie/static${infix}${engine}`));
 export const UBO_ENGINE_KEYS = UBO_ENGINE_KEY_SETS[0];
+export const UBO_SNAPSHOT_KEYS = ["Main", "ExtFilteringEngine", "NetFilteringEngine"].map((engine) => `cache/selfie/staticArdia3${engine}`);
+export const UBO_SNAPSHOT_POINTER = "ardiaSnapshotGeneration";
 
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
@@ -47,23 +49,34 @@ export const uboSettled = (dataDir) => uboLogBytes(dataDir) < UBO_LOG_FLUSHED_BY
 
 const UBO_IDB_NAME = "uBlock0CacheStorage";
 
-export const engineSaved = ({ local = [], indexedDB = [] } = {}) =>
-  UBO_ENGINE_KEY_SETS.some((keys) => keys.every((key) => local.includes(key) && indexedDB.includes(key)));
+export const snapshotPublished = ({ pointer } = {}) => typeof pointer === "string";
+
+export const snapshotSaved = ({ local = [], indexedDB = [], pointer, generations = [] } = {}) =>
+  snapshotPublished({ pointer }) && generations.length === UBO_SNAPSHOT_KEYS.length && generations.every((generation) => generation === pointer) && local.length + indexedDB.length === 0;
+
+export const engineSaved = (stored = {}) => {
+  if (snapshotPublished(stored)) return snapshotSaved(stored);
+  const { local = [], indexedDB = [] } = stored;
+  return UBO_ENGINE_KEY_SETS.some((keys) => keys.every((key) => local.includes(key) && indexedDB.includes(key)));
+};
 
 export const STORED_KEYS = `(async () => {
-  const wanted = ${JSON.stringify(UBO_ENGINE_KEY_SETS.flat())};
+  const older = ${JSON.stringify(UBO_ENGINE_KEY_SETS.flat())};
+  const wanted = [...older, ...${JSON.stringify(UBO_SNAPSHOT_KEYS)}];
   const area = chrome.storage.local;
   const local = typeof area.getKeys === "function"
     ? (await area.getKeys()).filter((key) => wanted.includes(key))
     : Object.keys(await area.get(wanted));
+  const pointer = (await area.get(${JSON.stringify(UBO_SNAPSHOT_POINTER)}))[${JSON.stringify(UBO_SNAPSHOT_POINTER)}];
   const names = (await indexedDB.databases()).map((d) => d.name);
   if (!names.includes(${JSON.stringify(UBO_IDB_NAME)})) return { local, indexedDB: [] };
   const db = await new Promise((ok, fail) => { const r = indexedDB.open(${JSON.stringify(UBO_IDB_NAME)}); r.onsuccess = () => ok(r.result); r.onerror = () => fail(r.error); });
   try {
     if (!db.objectStoreNames.contains(${JSON.stringify(UBO_IDB_NAME)})) return { local, indexedDB: [] };
     const store = db.transaction(${JSON.stringify(UBO_IDB_NAME)}, "readonly").objectStore(${JSON.stringify(UBO_IDB_NAME)});
-    const found = await Promise.all(wanted.map((key) => new Promise((ok) => { const q = store.getKey(key); q.onsuccess = () => ok(q.result === undefined ? null : key); q.onerror = () => ok(null); })));
-    return { local, indexedDB: found.filter(Boolean) };
+    const found = await Promise.all(older.map((key) => new Promise((ok) => { const q = store.getKey(key); q.onsuccess = () => ok(q.result === undefined ? null : key); q.onerror = () => ok(null); })));
+    const generations = await Promise.all(${JSON.stringify(UBO_SNAPSHOT_KEYS)}.map((key) => new Promise((ok) => { const q = store.get(key); q.onsuccess = () => ok(q.result?.value?.generation ?? null); q.onerror = () => ok(null); })));
+    return { local, indexedDB: found.filter(Boolean), pointer, generations };
   } finally {
     db.close();
   }
@@ -100,22 +113,26 @@ async function storedKeys(port) {
 export async function waitForUboEngine({ port, dataDir, deadlineMs = 120_000, quietMs = 10_000, pollMs = 500, log = () => {} }) {
   const start = Date.now();
   const end = start + deadlineMs;
-  let saved = false;
   let stored = null;
-  while (!saved && Date.now() < end) {
-    stored = (await storedKeys(port)) ?? stored;
-    saved = engineSaved(stored ?? undefined);
-    if (!saved) await sleep(pollMs);
-  }
-  if (!saved) throw new Error(`uBlock Origin didn't save its compiled engine to both of its stores within ${deadlineMs / 1000} s (${JSON.stringify(stored)}); the template would start every run on a cold or fallback uBO cache`);
-  let signature = uboSignature(dataDir);
-  let still = Date.now();
-  while (Date.now() - still < quietMs || !uboSettled(dataDir)) {
-    if (Date.now() > end) throw new Error(`uBlock Origin's storage didn't settle within ${deadlineMs / 1000} s (log ${(uboLogBytes(dataDir) / 1048576).toFixed(1)} MB)`);
-    await sleep(pollMs);
-    const now = uboSignature(dataDir);
-    if (now !== signature) (signature = now), (still = Date.now());
-  }
+  const saved = async () => {
+    const now = await storedKeys(port);
+    stored = now ?? stored;
+    return engineSaved(now ?? undefined);
+  };
+  do {
+    while (!(await saved())) {
+      if (Date.now() > end) throw new Error(`uBlock Origin didn't save its compiled engine within ${deadlineMs / 1000} s (${JSON.stringify(stored)}); the template would start every run on a cold or fallback uBO cache`);
+      await sleep(pollMs);
+    }
+    let signature = uboSignature(dataDir);
+    let still = Date.now();
+    while (Date.now() - still < quietMs || !uboSettled(dataDir)) {
+      if (Date.now() > end) throw new Error(`uBlock Origin's storage didn't settle within ${deadlineMs / 1000} s (log ${(uboLogBytes(dataDir) / 1048576).toFixed(1)} MB)`);
+      await sleep(pollMs);
+      const now = uboSignature(dataDir);
+      if (now !== signature) (signature = now), (still = Date.now());
+    }
+  } while (!(await saved()));
   const secs = (Date.now() - start) / 1000;
   log(`uBO saved its compiled engine and its storage is settled (${Math.round(storeBytes(uboStoreDir(dataDir)) / 1048576)} MB store, ${Math.round(storeBytes(uboBlobDir(dataDir), true) / 1048576)} MB blobs, ${secs.toFixed(1)} s)`);
   return { secs, selfies: stored };

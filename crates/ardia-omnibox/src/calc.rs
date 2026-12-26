@@ -490,15 +490,16 @@ const UNITS: &[(&str, &str, f64, &[&str])] = &[
 
 type UnitName = (String, Option<Unit>, Option<char>);
 
-const TEMPERATURES: [(&str, char); 8] = [
+const TEMPERATURES: [(&str, char); 6] = [
     ("c", 'C'),
-    ("°c", 'C'),
     ("celsius", 'C'),
     ("f", 'F'),
-    ("°f", 'F'),
     ("fahrenheit", 'F'),
     ("k", 'K'),
     ("kelvin", 'K'),
+];
+const DEGREE_PREFIXES: [&str; 9] = [
+    "", "°", "° ", "deg", "deg ", "degree", "degree ", "degrees", "degrees ",
 ];
 const CONNECTORS: [&str; 7] = ["to", "in", "into", "as", "=", "->", "→"];
 
@@ -523,7 +524,9 @@ fn unit_names() -> &'static [UnitName] {
             }
         }
         for (name, scale) in TEMPERATURES {
-            names.push((name.to_owned(), None, Some(scale)));
+            for prefix in DEGREE_PREFIXES {
+                names.push((format!("{prefix}{name}"), None, Some(scale)));
+            }
         }
         names.sort_by_key(|(name, _, _)| std::cmp::Reverse(name.chars().count()));
         names
@@ -692,7 +695,7 @@ pub fn calculate(raw: &str) -> Option<Calculation> {
     if !mentions_number || looks_like_date_or_version(expression) {
         return None;
     }
-    if let Some((value, unit)) = convert(expression) {
+    if let Some((value, unit)) = convert(&collapse(expression)) {
         return Some(Calculation {
             expression: expression.to_owned(),
             value,
@@ -803,6 +806,44 @@ mod tests {
         assert_eq!(shown("1.e2 m in km"), Some("0.1 km".into()));
         assert_eq!(shown("90 min as h"), Some("1.5 h".into()));
         assert_eq!(shown("5 kg to km"), None);
+    }
+
+    #[test]
+    fn degree_words_before_a_temperature_scale_are_part_of_the_unit() {
+        for (text, expected) in [
+            ("100 f to c", "37.7777778 °C"),
+            ("100 °F to °C", "37.7777778 °C"),
+            ("100 degrees f to c", "37.7777778 °C"),
+            ("100 degrees fahrenheit to celsius", "37.7777778 °C"),
+            ("98.6 degrees F in C", "37 °C"),
+            ("20 degrees celsius to fahrenheit", "68 °F"),
+            ("-40 degrees f to c", "-40 °C"),
+            ("300 degrees kelvin to c", "26.85 °C"),
+            ("100 degree f to c", "37.7777778 °C"),
+            ("100 deg f to c", "37.7777778 °C"),
+            ("100 ° F to °C", "37.7777778 °C"),
+            ("100 degF to degC", "37.7777778 °C"),
+            ("100 degreesf to c", "37.7777778 °C"),
+            ("100° f to c", "37.7777778 °C"),
+            ("100 f to degrees c", "37.7777778 °C"),
+            ("100  degrees   f to degrees  c", "37.7777778 °C"),
+        ] {
+            assert_eq!(shown(text).as_deref(), Some(expected), "{text}");
+        }
+    }
+
+    #[test]
+    fn degree_words_without_a_temperature_scale_stay_angles() {
+        for (text, expected) in [
+            ("sin(90 degrees)", "1"),
+            ("sin(90 deg)", "1"),
+            ("sin(90°)", "1"),
+            ("180°", "3.14159265359"),
+            ("2*90 degrees", "3.14159265359"),
+        ] {
+            assert_eq!(shown(text).as_deref(), Some(expected), "{text}");
+        }
+        assert_eq!(shown("100 degrees to c"), None);
     }
 
     #[test]

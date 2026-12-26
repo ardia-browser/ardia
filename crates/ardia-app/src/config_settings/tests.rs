@@ -185,7 +185,7 @@ fn a_profile_shortcut_is_kept_unless_it_is_the_default_among_shown_profiles() {
     }
     state.profile_order = std::sync::Arc::new(vec![hidden, shown]);
     let sources = state.shortcut_sources(Platform::current());
-    let modifier = if cfg!(target_os = "macos") {
+    let modifier = if Platform::current().is_mac() {
         "ctrl"
     } else {
         "alt"

@@ -383,8 +383,11 @@ until (flock($fh, LOCK_EX | LOCK_NB)) {
 open(my $r, ">", $ready) or die;
 close $r;
 until (parent_gone(undef)) {}
+close $fh;
 unlink $ready;
 `;
+
+const RELEASE_TIMEOUT_MS = 2_000;
 
 export class LockUnavailableError extends Error {}
 
@@ -404,6 +407,9 @@ export function withKernelLock(lockFile, action, { waitSeconds = 300 } = {}) {
     }
     return action();
   } finally {
+    holder.stdin.destroy();
+    const releaseBy = Date.now() + RELEASE_TIMEOUT_MS;
+    while (fs.existsSync(ready) && Date.now() < releaseBy) Atomics.wait(sleeper, 0, 0, 1);
     holder.kill("SIGKILL");
     fs.rmSync(ready, { force: true });
     fs.rmSync(`${ready}.timeout`, { force: true });

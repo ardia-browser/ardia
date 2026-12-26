@@ -3,7 +3,7 @@ use crate::model::Millis;
 use crate::omnibox::suggest::PageRow;
 use rows::Rows;
 pub(crate) use rows::key as page_key;
-pub use rows::same_entry;
+pub use rows::{SharedEntry, same_entry};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
@@ -274,6 +274,26 @@ impl History {
 
     pub fn entries(&self) -> impl Iterator<Item = &HistoryEntry> {
         self.entries.values()
+    }
+
+    pub fn slots(&self) -> usize {
+        self.entries.slots()
+    }
+
+    pub fn slot_of(&self, url: &str) -> Option<usize> {
+        self.entries.slot_of(url)
+    }
+
+    pub fn entry_at(&self, slot: usize) -> Option<&HistoryEntry> {
+        self.entries.entry_at(slot)
+    }
+
+    pub fn share(&self, slot: usize) -> Option<SharedEntry> {
+        self.entries.share(slot)
+    }
+
+    pub fn entries_with_slots(&self) -> impl Iterator<Item = (usize, &HistoryEntry)> {
+        self.entries.entries_with_slots()
     }
 
     pub fn rows(&self) -> impl Iterator<Item = PageRow<'_>> {

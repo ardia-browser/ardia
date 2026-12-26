@@ -578,10 +578,7 @@ fn restore_layout(
     }))
 }
 
-pub fn tabs_module_with_watch(ctx: &Arc<PluginCtx>, watch: bool) -> HostModule {
-    if watch {
-        watch_tabs(ctx);
-    }
+pub fn tabs_module(ctx: &Arc<PluginCtx>) -> HostModule {
     let save_ctx = Arc::clone(ctx);
     let type_ctx = Arc::clone(ctx);
     let active_ctx = Arc::clone(ctx);
@@ -593,6 +590,7 @@ pub fn tabs_module_with_watch(ctx: &Arc<PluginCtx>, watch: bool) -> HostModule {
     let restore_ctx = Arc::clone(ctx);
     let layout_ctx = Arc::clone(ctx);
     HostModule::new(TABS)
+        .on_first_load(super::when_loaded(ctx, watch_tabs))
         .doc("The active tab, full tab layout metadata, and live tab events.")
         .sync_fn(
             "active",

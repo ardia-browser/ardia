@@ -31,7 +31,7 @@ use gpui::{
 use self::drag_aim::{clear_covered_spot, track_bar};
 pub use self::fit::bar_height;
 use self::fit::{Spot, ZoneItem};
-use crate::content::toolbar::{ToolbarInk, ink};
+use crate::content::toolbar::{ToolbarInk, ink, top_band};
 use crate::host::{HostCommand, NativeMenuItem, UiHost, UtilityWindowKind};
 use crate::look::Palette;
 use crate::msg::{Emit, Msg};
@@ -1328,8 +1328,9 @@ impl RenderOnce for BarView {
             .relative()
             .w_full()
             .h(px(fit::HEIGHT))
-            .rounded_t(px(self.top_radius))
-            .when_some(ink.fill, |this, fill| this.bg(fill))
+            .when_some(ink.fill, |this, fill| {
+                top_band(this, fit::HEIGHT, self.top_radius, fill)
+            })
             .flex()
             .items_center()
             .px(px(fit::PADDING))

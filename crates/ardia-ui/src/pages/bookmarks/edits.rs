@@ -32,11 +32,15 @@ pub fn folder_links(tree: &BookmarkTree, folder: &str) -> Vec<(String, String)> 
 }
 
 pub fn folder_has_links(tree: &BookmarkTree, folder: &str) -> bool {
+    folder_has_link(tree, folder, |_| true)
+}
+
+pub fn folder_has_link(tree: &BookmarkTree, folder: &str, wanted: fn(&str) -> bool) -> bool {
     let mut stack: Vec<(&BookmarkId, usize)> =
         tree.children(folder).iter().map(|c| (c, 0)).collect();
     while let Some((id, depth)) = stack.pop() {
         match tree.get(id.as_str()) {
-            Some(BookmarkNode::Url { .. }) => return true,
+            Some(BookmarkNode::Url { url, .. }) if wanted(url) => return true,
             Some(BookmarkNode::Folder { children, .. }) if depth < MAX_BOOKMARK_DEPTH => {
                 stack.extend(children.iter().map(|c| (c, depth + 1)));
             }

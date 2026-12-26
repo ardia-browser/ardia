@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 mod app_route;
 
 pub use app_route::{AppRoute, app_url_route};
@@ -1011,6 +1012,14 @@ pub(crate) fn address_key(u: &str) -> String {
 
 pub fn same_address(a: &str, b: &str) -> bool {
     address_key(a) == address_key(b)
+}
+
+pub fn page_form(url: &str) -> (bool, Cow<'_, str>) {
+    let page = url.split_once('#').map_or(url, |(page, _)| page);
+    match app_url_for_display(page) {
+        Some(app) => (true, Cow::Owned(app)),
+        None => (false, Cow::Borrowed(page)),
+    }
 }
 
 pub fn same_page(a: &str, b: &str) -> bool {

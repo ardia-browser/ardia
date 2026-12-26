@@ -462,20 +462,22 @@ impl Manager {
             return false;
         };
         let hash = manifest.capability_hash();
-        let on_disk = self
-            .folder(id)
-            .and_then(|dir| discovery::load(&dir, id))
-            .and_then(Result::ok);
-        let current = reviewed.is_none_or(|seen| seen == hash)
-            && on_disk.is_some_and(|found| found.capability_hash() == hash);
-        if !current {
+        let folder = self.folder(id);
+        let (saved, landed) = self.write_book_at(|book| {
+            let on_disk = folder
+                .and_then(|dir| discovery::load(&dir, id))
+                .and_then(Result::ok);
+            let current = reviewed.is_none_or(|seen| seen == hash)
+                && on_disk.is_some_and(|found| found.capability_hash() == hash);
+            current.then(|| book.turn_on_with_access(&manifest))
+        });
+        let Some(saved) = saved else {
             log::warn!(target: "ardia_app::plugins::v3", "{id} didn't turn on: {STALE_REVIEW}");
             self.env.toast("Plugin access wasn't saved", STALE_REVIEW);
             self.env.changed();
             self.refresh_in_background();
             return false;
-        }
-        let (saved, landed) = self.write_book_at(|book| book.turn_on_with_access(&manifest));
+        };
         match &saved {
             Err(problem) => self.report(id, problem, landed),
             Ok(true) => telemetry::note(Event::GrantChanged),

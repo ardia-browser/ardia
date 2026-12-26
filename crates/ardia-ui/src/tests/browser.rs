@@ -31,6 +31,7 @@ use crate::popovers::toast::{
 use crate::popovers::toast_motion::LEAVE_MS;
 use crate::sidebar::motion_clock;
 use crate::window::browser_window::BrowserWindowView;
+use crate::window::close_question::CloseQuestion;
 use crate::window::native_views::{NativeViews, set_held_elsewhere};
 
 const START_URL: &str = "https://example.com/docs/start";
@@ -1634,9 +1635,10 @@ fn native_page_views_mount_receive_clicks_and_focus_panes(cx: &mut TestAppContex
     let b = H::open(cx);
     let left = b.active();
     b.set_native(cx, &left, ptr::<u8>(), None);
+    let radius = b.read(cx, |v, _| v.chrome_layout().unwrap().page_corner_radius());
     let want = Corners {
-        bottom_right: px(7.),
-        bottom_left: px(7.),
+        bottom_right: px(radius),
+        bottom_left: px(radius),
         ..Default::default()
     };
     let got = b.read(cx, |v, cx| v.natives.corners(&left, cx));
@@ -1700,8 +1702,25 @@ fn the_native_page_corner_nests_in_the_window_corner_at_every_page_frame(cx: &mu
         assert_eq!(inset, f32::from(page_frame), "{case}");
         assert_eq!(laid, radius, "{case}");
         assert_eq!(laid_edge, edge, "{case}");
-        let bottom = (corners.bottom_left, corners.bottom_right);
-        assert_eq!(bottom, (px(radius), px(radius)), "{case}");
+        let drawn = f32::from(corners.bottom_right);
+        assert_eq!(corners.bottom_left, corners.bottom_right, "{case}");
+        if gpui::BorderStyle::CONTINUOUS_EXTENT > 1.0 && radius > 0.0 && edge > 0.0 {
+            assert!(drawn > radius && drawn - radius < 0.5, "{case}");
+        } else {
+            assert_eq!(drawn, radius, "{case}");
+        }
+        let card = b.rect(cx, "content-card");
+        b.update(cx, |_, window, _| {
+            let scale = window.scale_factor();
+            let reach = drawn * gpui::BorderStyle::CONTINUOUS_EXTENT * scale;
+            assert!(
+                window.painted_quads().iter().any(|quad| {
+                    quad.bounds == card.scale(scale)
+                        && (quad.corner_radii.top_right.0 - reach).abs() < 0.01
+                }),
+                "{case} card should follow the window curve"
+            );
+        });
     }
 }
 
@@ -1951,9 +1970,36 @@ fn closing_with_a_download_in_flight_asks_first(cx: &mut TestAppContext) {
     assert!(!visual.simulate_close(), "red button waits");
     visual.run_until_parked();
     let close = HostCall::CloseWindow(b.window.clone());
-    assert!(!b.has_call(&close) && b.view(cx, |v| v.confirm_close));
+    assert!(!b.has_call(&close) && b.view(cx, |v| v.confirm_close.is_some()));
     b.send(cx, Msg::ConfirmClose(true));
     assert!(b.has_call(&close));
+}
+
+#[gpui::test]
+fn the_download_question_is_the_windows_only_close_question(cx: &mut TestAppContext) {
+    let b = H::open(cx);
+    b.add_download(cx, "d-2", "big.iso", "", "");
+    let close = HostCall::CloseWindow(b.window.clone());
+    let mut visual = b.visual(cx);
+    let command = CloseQuestion::begin(Some(b.window.clone())).expect("no question yet");
+    assert!(!visual.simulate_close());
+    visual.run_until_parked();
+    assert!(!b.has_call(&close) && b.view(cx, |v| v.confirm_close.is_none()));
+    drop(command);
+
+    let leaves: [fn(&H, &mut TestAppContext); 3] = [
+        |b, cx| b.send(cx, Msg::ConfirmClose(false)),
+        |b, cx| b.visual(cx).simulate_keystrokes("escape"),
+        |b, cx| b.send(cx, Msg::ConfirmClose(true)),
+    ];
+    for (turn, leave) in leaves.into_iter().enumerate() {
+        assert!(!visual.simulate_close());
+        visual.run_until_parked();
+        assert!(CloseQuestion::is_open(&b.window), "turn {turn}");
+        leave(&b, cx);
+        assert!(!CloseQuestion::is_open(&b.window), "turn {turn}");
+        assert_eq!(b.has_call(&close), turn == 2);
+    }
 }
 
 #[gpui::test]

@@ -90,6 +90,7 @@ pub(crate) struct DirectXRenderPipelines {
     pub(crate) shadow_pipeline: PipelineState<Shadow>,
     pub(crate) quad_pipeline: PipelineState<Quad>,
     pub(crate) opaque_quad_pipeline: OpaqueQuadPipeline,
+    pub(crate) frame_blur: PipelineState<Quad>,
     pub(crate) path_tile_pipeline: PipelineState<PathTile>,
     pub(crate) path_curves: StructuredBuffer<PathCurve>,
     pub(crate) path_paints: StructuredBuffer<PathPaint>,
@@ -770,7 +771,7 @@ impl DirectXRenderer {
                 .batch_params_buffer
                 .as_ref()
                 .context("batch params buffer missing")?,
-            quad_count as u32,
+            0..quad_count as u32,
         )
     }
 
@@ -1348,11 +1349,19 @@ impl DirectXRenderPipelines {
             create_erase_blend_state(device)?,
         )?;
         let opaque_quad_pipeline = OpaqueQuadPipeline::new(device)?;
+        let frame_blur = PipelineState::new(
+            device,
+            "frame_blur_pipeline",
+            ShaderModule::FrameBlur,
+            1,
+            create_blend_state(device)?,
+        )?;
 
         Ok(Self {
             shadow_pipeline,
             quad_pipeline,
             opaque_quad_pipeline,
+            frame_blur,
             path_tile_pipeline,
             path_curves,
             path_paints,
@@ -1930,15 +1939,16 @@ impl OpaqueQuadPipeline {
         device_context: &ID3D11DeviceContext,
         quad_pipeline: &PipelineState<Quad>,
         batch_params_buffer: &ID3D11Buffer,
-        quad_count: u32,
+        quads: Range<u32>,
     ) -> Result<()> {
-        if quad_count == 0 {
+        if quads.is_empty() {
             return Ok(());
         }
-        quad_pipeline.ensure_range(0, quad_count)?;
+        let quad_count = quads.len() as u32;
+        quad_pipeline.ensure_range(quads.start, quad_count)?;
         // Drawing front to back lets the depth test skip pixels that a later
         // quad already covers.
-        update_batch_start(device_context, batch_params_buffer, quad_count - 1)?;
+        update_batch_start(device_context, batch_params_buffer, quads.end - 1)?;
         set_pipeline_state(
             device_context,
             slice::from_ref(&quad_pipeline.instances.view),
@@ -2446,6 +2456,7 @@ pub(crate) mod shader_resources {
         SubpixelSprite,
         PolychromeSprite,
         NativeView,
+        FrameBlur,
     }
 
     #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -2522,6 +2533,10 @@ pub(crate) mod shader_resources {
                 ShaderModule::NativeView => match target {
                     ShaderTarget::Vertex => NATIVE_VIEW_VERTEX_BYTES,
                     ShaderTarget::Fragment => NATIVE_VIEW_FRAGMENT_BYTES,
+                },
+                ShaderModule::FrameBlur => match target {
+                    ShaderTarget::Vertex => FRAME_BLUR_VERTEX_BYTES,
+                    ShaderTarget::Fragment => FRAME_BLUR_FRAGMENT_BYTES,
                 },
             };
             Self { inner: bytes }
@@ -2605,6 +2620,7 @@ pub(crate) mod shader_resources {
                 ShaderModule::SubpixelSprite => "subpixel_sprite",
                 ShaderModule::PolychromeSprite => "polychrome_sprite",
                 ShaderModule::NativeView => "native_view",
+                ShaderModule::FrameBlur => "frame_blur",
             }
         }
     }

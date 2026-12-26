@@ -260,6 +260,12 @@ paired real-account check.
 
 Each scope holds a replica: `key → { h: HLC, v: value | null, o: [device, seq] }`.
 
+A computer keeps its replicas in one saved state (`sync/g<n>/snapshot.nns` and the steps after it). Ardia neither saves nor
+loads more than 256 MiB of it. 0.2.50-nightly.2 to nightly.4 could save more, and such a state pauses sync. Turning sync on, by
+folder or by recovery phrase, then starts with a fresh state (#16622). The old one stays until the new setup is saved and is
+removed at the next start. A state that is too big isn't looked into, so this also covers one a newer Ardia saved. Every other
+problem, such as a damaged state or a newer one of normal size, still pauses sync and replaces nothing.
+
 - **Last writer wins per record** by hybrid logical clock. The HLC is
   `wall(ms, base 36, 9 digits).counter(4).device`, fixed width, so string comparison is clock
   comparison and the device id breaks ties. If an entire stamp repeats, a deletion wins over
@@ -387,13 +393,16 @@ Each scope holds a replica: `key → { h: HLC, v: value | null, o: [device, seq]
   history records older than 90 days.
 - **What it removes.** Then it removes, once they're an hour old, the files the snapshot covers:
   logs `(d, s)` with `s ≤ vv[d]`, and snapshots whose `vv` it dominates. A cycle that writes no snapshot
-  removes the logs this device's newest snapshot covers once they're an hour old, so covered logs don't wait
-  for the next snapshot. It never removes a snapshot: only a cycle that has just written a replacement does,
-  since two Macs' snapshots with equal vectors dominate each other and pruning each other's without a
-  replacement would empty the folder for a Mac joining later (tested: concurrent compaction, then concurrent
-  idle cycles an hour later, then a new Mac joins and gets every record).
+  removes what any snapshot in the folder covers, whichever device wrote it: logs, and snapshots that cover
+  strictly less. Of two snapshots with equal vectors it removes neither, since two devices removing each other's
+  would empty the folder for a device joining later. `tests/prune_interleavings.rs` tries every order of writes,
+  reads, snapshots, clean-ups and crashes for two and three devices.
+- **iCloud Drive on Windows waits a day.** A file that Windows deletes in iCloud Drive lands in the Trash of
+  every Mac; one that Ardia deletes on a Mac doesn't (#17114). So on Windows, files in iCloud Drive stay for a
+  day instead of an hour, and a Mac in the same folder removes them first. If none runs Ardia for a day, Windows
+  removes them and they do land in the Trash.
 - **Why that's safe.** A snapshot is self-contained, so any device can start from it, and
-  concurrent compactions only remove files covered by their own snapshot.
+  concurrent clean-ups only remove files that a snapshot left in the folder covers.
 - **Missing logs keep tombstones.** While a replica is missing a log that a later one from the
   same device skipped past (its version vector has a gap), compaction keeps tombstones up to
   90 days instead of 45, since that log could hold an older write that would otherwise come

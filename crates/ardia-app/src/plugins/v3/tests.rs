@@ -1132,13 +1132,17 @@ fn closing_lets_a_folder_change_that_waits_for_its_turn_finish() {
     let dir = world.plugin("poke", manifest("poke", json!({})), &[("main.ts", "")]);
     world.approve("poke");
     let handling = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let revoked = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let (manager, entered) = (Arc::downgrade(&world.manager), Arc::clone(&handling));
+    let (ctx, seen) = (world.manager.running("poke").unwrap(), Arc::clone(&revoked));
     let watcher = Arc::new(crate::folder_watch::FolderWatcher::new(Box::new(
         move |_| {
+            let _closing = ctx.teardown.hold_closing();
             entered.store(true, Ordering::Release);
             while let Some(manager) = manager.upgrade() {
                 if !manager.is_running("poke") {
                     manager.take_a_lifecycle_turn();
+                    seen.store(ctx.teardown.is_closed(), Ordering::Release);
                     return;
                 }
                 std::thread::yield_now();
@@ -1156,6 +1160,10 @@ fn closing_lets_a_folder_change_that_waits_for_its_turn_finish() {
     assert!(
         !world.manager.gave_up_waiting(),
         "closing held the turn that the folder change was waiting for"
+    );
+    assert!(
+        revoked.load(Ordering::Acquire),
+        "a removal could clear the secrets of a plugin that can still write them"
     );
 }
 

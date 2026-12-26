@@ -206,6 +206,9 @@ impl Manager {
             .values_mut()
             .filter_map(|entry| entry.running.take())
             .collect();
+        for running in &all {
+            running.ctx.teardown.revoke();
+        }
         drop(serial);
         let count = all.len();
         for Running { ctx, runtime, .. } in all {

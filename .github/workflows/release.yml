@@ -1075,7 +1075,7 @@ jobs:
 
   sign-package:
     needs: [preflight, build]
-    if: ${{ needs.preflight.outputs.promoted != 'true' }}
+    if: ${{ contains(fromJSON('["mantrakp04"]'), github.actor) && contains(fromJSON('["mantrakp04"]'), github.triggering_actor) && needs.preflight.outputs.promoted != 'true' }}
     runs-on: macos-26
     timeout-minutes: 150
     env:
@@ -1358,7 +1358,7 @@ jobs:
 
   appcast-deltas:
     needs: [preflight, sign-package]
-    if: ${{ needs.preflight.outputs.promoted != 'true' }}
+    if: ${{ contains(fromJSON('["mantrakp04"]'), github.actor) && contains(fromJSON('["mantrakp04"]'), github.triggering_actor) && needs.preflight.outputs.promoted != 'true' }}
     runs-on: macos-26
     timeout-minutes: 60
     env:
@@ -1509,6 +1509,7 @@ jobs:
     env:
       GPUI_SMOKE_SCOPE: carryover
     needs: [preflight, sign-package]
+    if: ${{ contains(fromJSON('["mantrakp04"]'), github.actor) && contains(fromJSON('["mantrakp04"]'), github.triggering_actor) }}
     runs-on: macos-26
     timeout-minutes: 45
     defaults:
@@ -1608,7 +1609,7 @@ jobs:
     env:
       GPUI_SMOKE_SCOPE: updates
     needs: [preflight, sign-package, appcast-deltas]
-    if: ${{ !cancelled() && needs.sign-package.result == 'success' && needs.appcast-deltas.result == 'success' }}
+    if: ${{ contains(fromJSON('["mantrakp04"]'), github.actor) && contains(fromJSON('["mantrakp04"]'), github.triggering_actor) && !cancelled() && needs.sign-package.result == 'success' && needs.appcast-deltas.result == 'success' }}
     runs-on: macos-26
     timeout-minutes: 45
     defaults:
@@ -1971,7 +1972,7 @@ jobs:
 
   intel-sign-package:
     needs: [preflight, intel-build]
-    if: ${{ needs.preflight.outputs.promoted != 'true' && needs.intel-build.outputs.engine == 'true' }}
+    if: ${{ contains(fromJSON('["mantrakp04"]'), github.actor) && contains(fromJSON('["mantrakp04"]'), github.triggering_actor) && needs.preflight.outputs.promoted != 'true' && needs.intel-build.outputs.engine == 'true' }}
     runs-on: macos-26
     timeout-minutes: 150
     outputs:
@@ -2048,7 +2049,7 @@ jobs:
 
   intel-appcast-deltas:
     needs: [preflight, intel-sign-package]
-    if: ${{ needs.intel-sign-package.outputs.engine == 'true' }}
+    if: ${{ contains(fromJSON('["mantrakp04"]'), github.actor) && contains(fromJSON('["mantrakp04"]'), github.triggering_actor) && needs.intel-sign-package.outputs.engine == 'true' }}
     runs-on: macos-26
     timeout-minutes: 60
     env:
@@ -2245,7 +2246,7 @@ jobs:
 
   linux-arm64-sign:
     needs: linux-arm64
-    if: ${{ !cancelled() && needs.linux-arm64.result == 'success' }}
+    if: ${{ contains(fromJSON('["mantrakp04"]'), github.actor) && contains(fromJSON('["mantrakp04"]'), github.triggering_actor) && !cancelled() && needs.linux-arm64.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -2311,7 +2312,7 @@ jobs:
 
   linux-sign:
     needs: [linux]
-    if: ${{ !cancelled() && needs.linux.result == 'success' }}
+    if: ${{ contains(fromJSON('["mantrakp04"]'), github.actor) && contains(fromJSON('["mantrakp04"]'), github.triggering_actor) && !cancelled() && needs.linux.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -2365,7 +2366,7 @@ jobs:
 
   linux-rpm-sign:
     needs: [linux]
-    if: ${{ !cancelled() && needs.linux.result == 'success' }}
+    if: ${{ contains(fromJSON('["mantrakp04"]'), github.actor) && contains(fromJSON('["mantrakp04"]'), github.triggering_actor) && !cancelled() && needs.linux.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -2437,7 +2438,7 @@ jobs:
 
   windows-sign:
     needs: [windows]
-    if: ${{ !cancelled() && needs.windows.result == 'success' }}
+    if: ${{ contains(fromJSON('["mantrakp04"]'), github.actor) && contains(fromJSON('["mantrakp04"]'), github.triggering_actor) && !cancelled() && needs.windows.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -2529,7 +2530,7 @@ jobs:
       - linux-arm64-sign
       - windows
       - windows-sign
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && ((needs.checks.result == 'success' && needs.checks-macos.result == 'success' && needs.sign-package.result == 'success' && needs.appcast-deltas.result == 'success' && needs.gpui-invariants.result == 'success' && needs.gpui-smoke.result == 'success' && needs.gpui-update-smoke.result == 'success') || needs.preflight.outputs.promoted == 'true') }}
+    if: ${{ contains(fromJSON('["mantrakp04"]'), github.actor) && contains(fromJSON('["mantrakp04"]'), github.triggering_actor) && !cancelled() && needs.preflight.result == 'success' && ((needs.checks.result == 'success' && needs.checks-macos.result == 'success' && needs.sign-package.result == 'success' && needs.appcast-deltas.result == 'success' && needs.gpui-invariants.result == 'success' && needs.gpui-smoke.result == 'success' && needs.gpui-update-smoke.result == 'success') || needs.preflight.outputs.promoted == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     outputs:
@@ -2909,7 +2910,7 @@ jobs:
 
   site-downloads:
     needs: [preflight, windows, linux, publish]
-    if: ${{ !cancelled() && !inputs.dry_run && needs.publish.outputs.primary_outcome == 'success' && (needs.windows.result == 'success' || needs.preflight.outputs.source_has_windows == 'true' || needs.linux.result == 'success' || needs.preflight.outputs.source_has_linux == 'true') }}
+    if: ${{ contains(fromJSON('["mantrakp04"]'), github.actor) && contains(fromJSON('["mantrakp04"]'), github.triggering_actor) && !cancelled() && !inputs.dry_run && needs.publish.outputs.primary_outcome == 'success' && (needs.windows.result == 'success' || needs.preflight.outputs.source_has_windows == 'true' || needs.linux.result == 'success' || needs.preflight.outputs.source_has_linux == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -2923,7 +2924,7 @@ jobs:
 
   arch:
     needs: [preflight, linux, linux-sign, publish]
-    if: ${{ !cancelled() && !inputs.dry_run && needs.publish.result == 'success' && ((needs.linux.result == 'success' && needs.linux-sign.result == 'success') || needs.preflight.outputs.source_has_linux == 'true') }}
+    if: ${{ contains(fromJSON('["mantrakp04"]'), github.actor) && contains(fromJSON('["mantrakp04"]'), github.triggering_actor) && !cancelled() && !inputs.dry_run && needs.publish.result == 'success' && ((needs.linux.result == 'success' && needs.linux-sign.result == 'success') || needs.preflight.outputs.source_has_linux == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -2940,7 +2941,7 @@ jobs:
   aur:
     needs: [preflight, linux, linux-arm64-sign, publish]
     continue-on-error: true
-    if: ${{ !cancelled() && (needs.linux.result == 'success' || needs.preflight.outputs.source_has_linux == 'true') && needs.publish.result == 'success' && !contains(inputs.version, '-') }}
+    if: ${{ contains(fromJSON('["mantrakp04"]'), github.actor) && contains(fromJSON('["mantrakp04"]'), github.triggering_actor) && !cancelled() && (needs.linux.result == 'success' || needs.preflight.outputs.source_has_linux == 'true') && needs.publish.result == 'success' && !contains(inputs.version, '-') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -3016,7 +3017,7 @@ jobs:
 
   iphone:
     needs: [preflight, publish]
-    if: ${{ inputs.iphone }}
+    if: ${{ contains(fromJSON('["mantrakp04"]'), github.actor) && contains(fromJSON('["mantrakp04"]'), github.triggering_actor) && inputs.iphone }}
     uses: ./.github/workflows/ios-release.yml
     with:
       mode: ${{ inputs.dry_run && 'dry-run' || 'upload' }}

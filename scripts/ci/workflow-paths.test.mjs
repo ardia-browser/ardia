@@ -5618,7 +5618,8 @@ test("ios-release exports the signed IPA on 6-vCPU Blacksmith, uploads on free m
 
   assert.equal(upload["runs-on"], "macos-26");
   assert.equal(upload.needs, "release");
-  assert.equal(upload.if, "${{ !cancelled() && inputs.mode == 'upload' && needs.release.result == 'success' }}");
+  const releaserGate = release.if.split(" && ").slice(0, 2).join(" && ");
+  assert.equal(upload.if, `${releaserGate} && !cancelled() && inputs.mode == 'upload' && needs.release.result == 'success' }}`);
   assert.equal(upload.env, undefined);
   const download = upload.steps.find((step) => step.uses?.startsWith("actions/download-artifact@"));
   assert.equal(download.with.name, "ios-release-ipa");
@@ -5628,7 +5629,7 @@ test("ios-release exports the signed IPA on 6-vCPU Blacksmith, uploads on free m
   assert.match(send.run, /xcrun altool --upload-app/);
 
   assert.deepEqual(waitUpload.needs, ["release", "upload"]);
-  assert.equal(waitUpload.if, "${{ !cancelled() && inputs.mode == 'upload' && needs.release.result == 'success' && needs.upload.result == 'success' }}");
+  assert.equal(waitUpload.if, `${releaserGate} && !cancelled() && inputs.mode == 'upload' && needs.release.result == 'success' && needs.upload.result == 'success' }}`);
 
   const dir = mkdtempSync(join(tmpdir(), "ios-upload-step-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -6641,7 +6642,7 @@ test("a change to any workflow runs the GPUI planner tests", () => {
   assert.equal(result.status, 0, result.stderr);
 });
 
-test("every release workflow gates every entry job to its allowlist file", () => {
+test("every release workflow gates every entry, secret and write job to its allowlist file", () => {
   const readLogins = (file) =>
     repoFile(file)
       .split(/\r?\n/)
@@ -6660,20 +6661,31 @@ test("every release workflow gates every entry job to its allowlist file", () =>
     ["android-release.yml", ".github/MOBILE_RELEASERS.td", mobileReleasers],
     ["mobile-release.yml", ".github/MOBILE_RELEASERS.td", mobileReleasers],
   ];
+  const secret = /secrets\s*(?:\.\s*(?!GITHUB_TOKEN\b)[\w*]|\[\s*(?!'GITHUB_TOKEN'\s*\])|\))/i;
+  const isGated = (condition, gate) => {
+    const body = String(condition ?? "").replace(/^\$\{\{\s*([^]*?)\s*\}\}$/, "$1");
+    if (/\$\{\{|\}\}/.test(body) || (body !== gate && !body.startsWith(`${gate} && `))) return false;
+    let rest = body.replace(/'[^']*'/g, "''");
+    while (/\([^()]*\)/.test(rest)) rest = rest.replace(/\([^()]*\)/g, "");
+    return !rest.includes("||");
+  };
+  const dependents = new Set();
+  const ungated = [];
   for (const [name, listFile, expected] of gates) {
+    const gate = ["github.actor", "github.triggering_actor"].map((field) => `contains(fromJSON('${JSON.stringify(expected)}'), ${field})`).join(" && ");
     const doc = YAML.parse(workflow(name), { merge: true });
     const jobs = Object.entries(doc.jobs ?? {});
     assert.ok(jobs.length > 0, `${name} has no jobs`);
     for (const [jobId, job] of jobs) {
-      if (job.needs) continue;
-      const cond = String(job.if ?? "");
-      for (const field of ["github.actor", "github.triggering_actor"]) {
-        const match = new RegExp(`contains\\(fromJSON\\('(\\[[^']*\\])'\\),\\s*${field.replace(".", "\\.")}\\)`).exec(cond);
-        assert.ok(match, `${name} entry job ${jobId} must gate ${field} to ${listFile}`);
-        assert.deepEqual(JSON.parse(match[1]).sort(), [...expected].sort(), `${name} ${jobId} ${field} list must match ${listFile}`);
-      }
+      const entry = [job.needs ?? []].flat().length === 0;
+      const writes = JSON.stringify(job.permissions ?? doc.permissions ?? "write-all").includes("write");
+      if (!entry && !writes && !("secrets" in job) && !secret.test(JSON.stringify([doc.env, job]))) continue;
+      if (!entry) dependents.add(`${name} ${jobId}`);
+      if (!isGated(job.if, gate)) ungated.push(`${name} ${jobId} (${listFile})`);
     }
   }
+  assert.deepEqual(ungated, [], `these jobs must start their if with their allowlist's gate, with no top-level || after it: ${ungated.join(", ")}`);
+  for (const id of ["release.yml sign-package", "release.yml arch", "release.yml iphone", "ios-release.yml upload"]) assert.ok(dependents.has(id), `${id} must count as a secret or write job`);
 });
 
 test("BoringSSL installs pinned bindgen-cli via install-action and stages it for caching without cargo install", (t) => {

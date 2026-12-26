@@ -33,3 +33,17 @@ pub(super) fn is_needed(state: &BrowserState, action: &Action, warning: &Warning
         _ => settings.warn_before_moving_tabs_to_profile,
     }
 }
+
+pub(super) fn over_downloads(question: Warning, running: usize) -> Warning {
+    Warning {
+        title: ardia_ui::popovers::prompts::downloads_running(running).into(),
+        message: if question.closing.is_empty() {
+            "Close this window anyway?".to_owned()
+        } else {
+            question.message
+        },
+        confirm: "Close Window".to_owned(),
+        suppression: "",
+        ..question
+    }
+}

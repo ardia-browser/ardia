@@ -162,6 +162,19 @@ mod tests {
             });
         }
 
+        fn download(&self, state: &str) {
+            let row = serde_json::from_value(json!({
+                "id": "d1",
+                "url": "https://files.example/big.zip",
+                "filename": "big.zip",
+                "state": state,
+            }))
+            .expect("row");
+            self.app.dispatch_quietly(Action::UpsertDownload {
+                download: Box::new(row),
+            });
+        }
+
         fn caller(&self) -> impl Sized + use<> {
             self.app.dispatch_quietly(Action::UpdateSettings {
                 patch: SettingsPatch::new().set("cliControl", true),
@@ -207,7 +220,7 @@ mod tests {
             let reply = self.close(connection);
             let asked = self.shown().expect("a question for the shell");
             assert_eq!(asked.window.as_ref(), Some(&self.window));
-            assert_eq!(asked.confirm, "Close All Tabs");
+            assert!(asked.confirm.starts_with("Close "));
             (asked.id, reply)
         }
 
@@ -282,6 +295,58 @@ mod tests {
         assert!(rig.is_open());
         app.answer_confirm(again.id, true);
         assert_eq!(rig.answer(reply), Ok(json!({ "ok": true })));
+        assert!(!rig.is_open());
+    }
+
+    #[test]
+    fn a_running_download_is_asked_about_whatever_else_would_ask() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        for (warn, lone) in [(false, false), (true, false), (false, true), (true, true)] {
+            let rig = Rig::new();
+            let app = &rig.app;
+            rig.warn(warn);
+            rig.download("downloading");
+            if lone {
+                let state = app.store().snapshot();
+                for window in state.windows.keys().filter(|id| **id != rig.window) {
+                    app.dispatch_quietly(Action::CloseWindow {
+                        window: window.clone(),
+                    });
+                }
+            }
+
+            let (id, reply) = rig.ask(0);
+            app.answer_confirm(id, false);
+            let message = rig.answer(reply).expect_err("Cancel keeps it");
+            assert!(message.contains("was canceled"), "{message}");
+
+            let (_, reply) = rig.ask(NOBODY);
+            let message = rig.answer(reply).expect_err("its caller left");
+            assert!(message.contains("took the question away"), "{message}");
+
+            rig.app.take_effects();
+            let reply = rig.close(0);
+            let asked = rig.shown().expect("a question");
+            assert_eq!(asked.title, "A download is still in progress");
+            assert!(asked.message.contains("2 tabs"), "{}", asked.message);
+            assert!(rig.is_open());
+            app.answer_confirm(asked.id, true);
+            assert_eq!(rig.answer(reply), Ok(json!({ "ok": true })));
+            assert!(!rig.is_open());
+        }
+
+        let rig = Rig::new();
+        rig.warn(false);
+        rig.download("downloading");
+        rig.download("finished");
+        assert_eq!(rig.answer(rig.close(0)), Ok(json!({ "ok": true })));
+
+        let rig = Rig::new();
+        rig.warn(false);
+        rig.download("downloading");
+        rig.by_hand();
+        assert!(rig.shown().is_none());
+        rig.app.pump();
         assert!(!rig.is_open());
     }
 

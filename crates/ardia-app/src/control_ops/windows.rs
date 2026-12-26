@@ -363,7 +363,7 @@ fn ask_and_close(
         return finish(Err(ControlError::new("failed", "Ardia is shutting down.")));
     }
     let action = Action::CloseWindow { window: w.clone() };
-    let (asking, warning) = match c.begin_warning(&action, agreed) {
+    let (asking, warning) = match c.begin_warning(&action, agreed, true) {
         Ok(Some(begun)) => begun,
         Ok(None) => {
             if serving.still().is_err() {

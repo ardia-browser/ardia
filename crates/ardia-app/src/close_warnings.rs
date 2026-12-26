@@ -433,11 +433,21 @@ fn question_before(
     ids: &IdGen,
     action: &Action,
     agreed: Option<&[TabId]>,
+    by_command: bool,
 ) -> Option<Warning> {
     let (next, _) = state
         .reduce(action.clone(), ardia_state::store::now_ms(), ids)
         .ok()?;
+    let running = state
+        .downloads
+        .items()
+        .iter()
+        .filter(|d| d.is_active())
+        .count();
     match agreed {
+        None if by_command && running > 0 => {
+            question_for(state, &next, action).map(|asked| needed::over_downloads(asked, running))
+        }
         None => warning_for(state, &next, action),
         Some(named) => question_for(state, &next, action)
             .filter(|fresh| membership::has_unnamed(named, &fresh.closing)),
@@ -515,6 +525,7 @@ impl AppCoordinator {
         &self,
         action: &Action,
         agreed: Option<&[TabId]>,
+        by_command: bool,
     ) -> Result<Option<(Asking, Warning)>, AlreadyAsking> {
         if (agreed.is_none() && warnings_paused()) || !may_warn(action) {
             return Ok(None);
@@ -522,7 +533,8 @@ impl AppCoordinator {
         if matches!(action, Action::CloseWindow { window } if has_open_warning(window)) {
             return Err(AlreadyAsking);
         }
-        question_before(&self.store().snapshot(), self.store().ids(), action, agreed)
+        let state = self.store().snapshot();
+        question_before(&state, self.store().ids(), action, agreed, by_command)
             .map(|warning| Ok((Asking::begin(&warning).ok_or(AlreadyAsking)?, warning)))
             .transpose()
     }
@@ -535,7 +547,7 @@ impl AppCoordinator {
         if crate::sync_engine::pin_choices::writing_from_sync() || self.is_shutting_down() {
             return false;
         }
-        let (asking, warning) = match self.begin_warning(action, agreed) {
+        let (asking, warning) = match self.begin_warning(action, agreed, false) {
             Ok(Some(begun)) => begun,
             Ok(None) => return false,
             Err(AlreadyAsking) => {
@@ -699,7 +711,7 @@ mod tests {
         }
 
         fn asks_again(&self, action: &Action, named: &[TabId]) -> bool {
-            question_before(&self.state, &self.ids, action, Some(named)).is_some()
+            question_before(&self.state, &self.ids, action, Some(named), false).is_some()
         }
 
         fn set(&mut self, key: &str, on: bool) {

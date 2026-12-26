@@ -159,6 +159,72 @@
     queued = true;
     setTimeout(report, 100);
   };
+  const PLAY_REQUEST_LIFESPAN_MS = 5000;
+  const playRequests = (left) => {
+    const addressOf = (url) => url.split("#")[0];
+    const pathOf = (url) => url.split("?")[0];
+    const told = window.navigation?.addEventListener ? window.navigation : null;
+    let address = addressOf(location.href);
+    let asked = false;
+    let pressedAt = -Infinity;
+    let opensLink = false;
+    const moved = (replaced) => {
+      const from = address;
+      address = addressOf(location.href);
+      if (address === from || (replaced && pathOf(address) === pathOf(from))) return;
+      const recent = Date.now() - PLAY_REQUEST_LIFESPAN_MS;
+      if (pressedAt > recent && !opensLink) return;
+      asked = false;
+      left(Math.max(pressedAt, recent));
+    };
+    const look = () => {
+      if (!told) moved(true);
+    };
+    const ask = (link) => {
+      look();
+      asked = true;
+      pressedAt = Date.now();
+      opensLink = link;
+    };
+    const leadsAway = (e) => {
+      if (e.type === "keydown" && e.key !== "Enter") return false;
+      const link = e.composedPath().find((el) => el instanceof HTMLAnchorElement && el.href);
+      return !!link && /^https?:/.test(link.href) && addressOf(link.href) !== addressOf(location.href);
+    };
+    const press = (e) => {
+      if (e.isTrusted && !(e.type === "keydown" && (e.key === "Escape" || e.metaKey))) ask(leadsAway(e));
+    };
+    for (const type of ["pointerdown", "keydown"]) addEventListener(type, press, true);
+    if (told) told.addEventListener("currententrychange", (e) => moved(e.navigationType === "replace"));
+    else {
+      document.addEventListener("ardia:address-pushing", look, true);
+      document.addEventListener("ardia:address-pushed", () => moved(false), true);
+      addEventListener("popstate", () => moved(false));
+    }
+    return {
+      ask: () => ask(false),
+      look,
+      asked: () => {
+        look();
+        return asked;
+      },
+    };
+  };
+  let playRequest = null;
+  const startedAt = new Map();
+  const allowedToPlay = new WeakMap();
+  const holdUnasked = (e) => {
+    const m = e.target;
+    if (!playRequest || !e.isTrusted) return;
+    playRequest.look();
+    if (e.type === "pause" || e.type === "ended" || e.type === "emptied") startedAt.delete(m);
+    if (e.type === "ended" || e.type === "emptied") allowedToPlay.delete(m);
+    if (e.type !== "play") return;
+    const resumed = m.currentSrc && allowedToPlay.get(m) === m.currentSrc;
+    if (!playRequest.asked() && !resumed) return m.pause();
+    startedAt.set(m, Date.now());
+    if (m.currentSrc) allowedToPlay.set(m, m.currentSrc);
+  };
   const listen = (m) => {
     if (listened.has(m)) return;
     listened.add(m);
@@ -176,6 +242,7 @@
   const onMedia = (e) => {
     const m = e.target;
     if (!(m instanceof HTMLMediaElement)) return;
+    holdUnasked(e);
     if (e.type === "durationchange") return schedule();
     if (!m.isConnected) track(m);
     lastMedia = m;
@@ -785,6 +852,16 @@
     fieldProviderHint(state) {
       fieldProviders.hint(state);
     },
+    blockAutoplay() {
+      if (!isTop || playRequest) return;
+      playRequest = playRequests((since) => {
+        for (const [m, at] of startedAt) {
+          if (at < since) continue;
+          allowedToPlay.delete(m);
+          if (playing(m)) m.pause();
+        }
+      });
+    },
     mute(on) {
       muted = !!on;
       for (const m of allMedia()) {
@@ -802,6 +879,7 @@
         pageActions.includes(name) &&
         !document.dispatchEvent(new CustomEvent("ardia:media-action", { cancelable: true, detail: JSON.stringify({ action: name, ...details }) }));
       const isPlaying = sessionState() === "playing" || (!!m && playing(m));
+      if (playRequest && (action === "play" || action === "toggle" || action === "next" || action === "previous")) playRequest.ask();
       if (action === "play") call("play") || (m && m.play());
       else if (action === "pause") call("pause") || (m && m.pause());
       else if (action === "stop") call("stop") || (m && m.pause());

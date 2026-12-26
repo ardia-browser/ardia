@@ -650,6 +650,7 @@ pub const LANGUAGES: Options = &[
     ("system", "System default"),
     ("en", "English"),
     ("zh-Hans", "简体中文"),
+    ("tr", "Türkçe"),
 ];
 const SUGGEST: Options = &[
     ("searchSuggestions", "Searches"),
@@ -663,7 +664,7 @@ pub const ROWS: &[Row] = &[
         .when(When::NotDefaultBrowser, ""),
     row("general.language", General, "Language", "Language", Popup("language", LANGUAGES))
         .says("Used for Ardia's menus, settings and sidebar.")
-        .keys("language locale interface translate translation chinese simplified english system 语言 中文 简体 英文"),
+        .keys("language locale interface translate translation chinese simplified english system 语言 中文 简体 英文 turkish türkçe turkce dil"),
     row("general.openAtLogin", General, "Startup and quitting", "Open Ardia at login", Control::Custom(C::OpenAtLogin))
         .keys("startup launch login items boot")
         .when(When::LoginItems, ""),
@@ -1306,10 +1307,30 @@ pub fn find(id: &str) -> Option<&'static Row> {
     ROWS.iter().find(|row| row.id == id)
 }
 
+fn fold_search(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\u{0130}' | '\u{0131}' => out.push('i'),
+            '\u{0307}' => {}
+            other => out.extend(other.to_lowercase()),
+        }
+    }
+    out
+}
+
+fn folded_char_len(c: char) -> usize {
+    match c {
+        '\u{0130}' | '\u{0131}' => 'i'.len_utf8(),
+        '\u{0307}' => 0,
+        other => other.to_lowercase().map(char::len_utf8).sum(),
+    }
+}
+
 fn words(text: &str) -> impl Iterator<Item = String> + '_ {
-    text.split(|c: char| !(c.is_alphanumeric() || "⌘⌥⇧⌃".contains(c)))
+    text.split(|c: char| !(c.is_alphanumeric() || c == '\u{0307}' || "⌘⌥⇧⌃".contains(c)))
+        .map(fold_search)
         .filter(|word| !word.is_empty())
-        .map(str::to_lowercase)
 }
 
 fn finds(candidate: &str, word: &str) -> bool {
@@ -1360,7 +1381,7 @@ pub fn match_ranges(text: &str, query: &str) -> Vec<std::ops::Range<usize>> {
     let mut out = Vec::new();
     let mut start = None;
     let push = |begin: usize, end: usize, out: &mut Vec<std::ops::Range<usize>>| {
-        let word = text[begin..end].to_lowercase();
+        let word = fold_search(&text[begin..end]);
         if let Some(found) = wanted
             .iter()
             .filter(|w| word.starts_with(w.as_str()))
@@ -1370,17 +1391,17 @@ pub fn match_ranges(text: &str, query: &str) -> Vec<std::ops::Range<usize>> {
             let mut cut = begin;
             let mut seen = 0;
             for (offset, c) in text[begin..end].char_indices() {
-                if seen >= found {
+                if seen >= found && folded_char_len(c) > 0 {
                     break;
                 }
-                seen += c.to_lowercase().map(char::len_utf8).sum::<usize>();
+                seen += folded_char_len(c);
                 cut = begin + offset + c.len_utf8();
             }
             out.push(begin..cut);
         }
     };
     for (at, c) in text.char_indices() {
-        let word_char = c.is_alphanumeric() || "⌘⌥⇧⌃".contains(c);
+        let word_char = c.is_alphanumeric() || c == '\u{0307}' || "⌘⌥⇧⌃".contains(c);
         match (word_char, start) {
             (true, None) => start = Some(at),
             (false, Some(begin)) => {
@@ -1466,12 +1487,16 @@ fn row_words_in(locale: crate::i18n::Locale) -> Vec<RowWords> {
 fn row_words() -> &'static [RowWords] {
     static ENGLISH: std::sync::OnceLock<Vec<RowWords>> = std::sync::OnceLock::new();
     static CHINESE: std::sync::OnceLock<Vec<RowWords>> = std::sync::OnceLock::new();
+    static TURKISH: std::sync::OnceLock<Vec<RowWords>> = std::sync::OnceLock::new();
     match crate::i18n::active() {
         crate::i18n::Locale::English => {
             ENGLISH.get_or_init(|| row_words_in(crate::i18n::Locale::English))
         }
         crate::i18n::Locale::SimplifiedChinese => {
             CHINESE.get_or_init(|| row_words_in(crate::i18n::Locale::SimplifiedChinese))
+        }
+        crate::i18n::Locale::Turkish => {
+            TURKISH.get_or_init(|| row_words_in(crate::i18n::Locale::Turkish))
         }
     }
 }
@@ -2279,9 +2304,10 @@ mod tests {
         );
     }
 
-    const SHOWN_AS_IS: [&str; 8] = [
+    const SHOWN_AS_IS: [&str; 9] = [
         "English",
         "简体中文",
+        "Türkçe",
         "AI",
         "Bitbucket",
         "Confluence",
@@ -2312,8 +2338,7 @@ mod tests {
         copy
     }
 
-    #[test]
-    fn every_settings_row_reads_in_simplified_chinese() {
+    fn assert_every_settings_row_reads_in(locale: crate::i18n::Locale) {
         let mut missing: Vec<String> = Pane::ALL
             .iter()
             .map(|pane| pane.title())
@@ -2330,17 +2355,26 @@ mod tests {
                 .flat_map(|(_, title, caption)| [*title, *caption])
                 .filter(|text| !text.is_empty()),
             )
-            .filter(|text| {
-                crate::i18n::lookup(crate::i18n::Locale::SimplifiedChinese, text).is_none()
-            })
+            .filter(|text| crate::i18n::lookup(locale, text).is_none())
             .map(str::to_owned)
             .collect();
         missing.sort();
         missing.dedup();
         assert!(
             missing.is_empty(),
-            "untranslated settings copy: {missing:#?}"
+            "untranslated settings copy ({}): {missing:#?}",
+            locale.tag()
         );
+    }
+
+    #[test]
+    fn every_settings_row_reads_in_simplified_chinese() {
+        assert_every_settings_row_reads_in(crate::i18n::Locale::SimplifiedChinese);
+    }
+
+    #[test]
+    fn every_settings_row_reads_in_turkish() {
+        assert_every_settings_row_reads_in(crate::i18n::Locale::Turkish);
     }
 
     #[test]
@@ -2408,6 +2442,48 @@ mod tests {
     }
 
     #[test]
+    fn turkish_queries_find_settings_and_keep_english_search() {
+        let settings = Settings::default();
+        let system = mac_system();
+        crate::i18n::with_locale(crate::i18n::Locale::Turkish, || {
+            let ids = |query: &str| -> Vec<&'static str> {
+                search_in(query, &settings, &system)
+                    .iter()
+                    .map(|row| row.id)
+                    .collect()
+            };
+            assert_eq!(ids("dil").first(), Some(&"general.language"));
+            assert!(
+                ids("indir").contains(&"general.downloadsFolder"),
+                "{:?}",
+                ids("indir")
+            );
+            assert!(
+                ids("İndir").contains(&"general.downloadsFolder"),
+                "{:?}",
+                ids("İndir")
+            );
+            assert!(ids("tarayıcı").contains(&"general.defaultBrowser"));
+            assert!(ids("TARAYICI").contains(&"general.defaultBrowser"));
+            assert!(ids("KISAYOL").contains(&"shortcuts.menuCommands"));
+            assert!(ids("kisayol").contains(&"shortcuts.menuCommands"));
+            assert!(ids("downloads").contains(&"general.downloadsFolder"));
+            assert!(ids("language").contains(&"general.language"));
+            let title = shown_keys(row("general.downloadsFolder").title);
+            let ranges = match_ranges(&title, "indir");
+            assert!(!ranges.is_empty(), "{title}");
+            assert_eq!(&title[ranges[0].clone()], "İndir");
+            let k_ranges = match_ranges("Kısayollar", "KISAYOL");
+            assert!(!k_ranges.is_empty());
+            assert_eq!(&"Kısayollar"[k_ranges[0].clone()], "Kısayol");
+            let nfd = "I\u{0307}ndir";
+            let nfd_ranges = match_ranges(nfd, "i");
+            assert!(!nfd_ranges.is_empty());
+            assert_eq!(&nfd[nfd_ranges[0].clone()], "I\u{0307}");
+        });
+    }
+
+    #[test]
     fn english_search_ignores_chinese_translations() {
         let settings = Settings::default();
         let system = mac_system();
@@ -2425,5 +2501,6 @@ mod tests {
         assert!(english.contains(&"general.downloadsFolder"));
         assert_eq!(english, chinese);
         assert!(search_in("下载", &settings, &system).is_empty());
+        assert!(search_in("indirilenler", &settings, &system).is_empty());
     }
 }

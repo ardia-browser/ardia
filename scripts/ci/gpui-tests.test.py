@@ -8060,14 +8060,23 @@ unused = { path = "unused", optional = true }
                 process.communicate()
 
     def test_a_timeout_raised_by_a_lane_is_its_failure_and_not_a_reason_to_keep_waiting(self):
+        polled = threading.Event()
+        wait = gpui.concurrent.futures.wait
+
+        def poll(futures, timeout):
+            done = wait(futures, timeout=timeout)
+            polled.set()
+            return done
+
         def late():
-            time.sleep(gpui.SIGNAL_CHECK_SECONDS * 2)
+            self.assertTrue(polled.wait(20))
             raise TimeoutError("the lane timed out")
 
         def beside():
             raise TimeoutError("the job beside it timed out")
 
-        with self.assertRaisesRegex(ValueError, "^the lane timed out\nthe job beside it timed out$"):
+        with patch.object(gpui.concurrent.futures, "wait", poll), \
+                self.assertRaisesRegex(ValueError, "^the lane timed out\nthe job beside it timed out$"):
             gpui.run_lanes([[late]], beside=beside)
 
     def test_interrupt_stops_active_libtest_processes_and_clears_queue(self):

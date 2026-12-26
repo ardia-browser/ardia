@@ -881,7 +881,8 @@ def process_running(pid):
 
 def wait_for_exit(process):
     while process.poll() is None:
-        time.sleep(0.05)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            process.wait(timeout=0.2)
 
 
 def stop_flatpak_builder(builder, timeout=10):

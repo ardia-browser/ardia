@@ -86,6 +86,7 @@ impl BrowserWindowView {
     ) -> bool {
         !self.hero_typed_since_popup_opened(view, window, cx)
             && !self.menu_or_prompt_holds_keys(cx)
+            && self.host.extension_install(&self.window_id).is_none()
             && (replaced.is_some_and(|replaced| replaced.is_focused(window))
                 || self.popup_keys.panel.holds_focus(window)
                 || self.chrome_free_for_page(window, cx))
@@ -133,13 +134,18 @@ impl BrowserWindowView {
         window.on_next_frame(move |window, _| {
             window.on_next_frame(move |window, cx| {
                 let prompt_holds_keys = browser
-                    .read_with(cx, |browser, _| browser.menu_or_prompt_holds_keys(cx))
+                    .read_with(cx, |browser, _| {
+                        browser.menu_or_prompt_holds_keys(cx)
+                            || browser.host.extension_install(&browser.window_id).is_some()
+                    })
                     .unwrap_or(true);
                 if !still_shown(host.as_ref(), &owner, view) {
                     ardia_telemetry::counts::count("extension_view_focus_dropped_for_replaced");
                 } else if !window.is_window_active() {
                     ardia_telemetry::counts::count("extension_view_focus_dropped_inactive");
                 } else if keys.is_focused(window) && !prompt_holds_keys {
+                    #[cfg(target_os = "windows")]
+                    window.restore_visible_native_input(&keys, cx);
                     host.extension_command(ExtensionCommand::FocusExtensionView(
                         owner,
                         view.token(),

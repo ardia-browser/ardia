@@ -647,6 +647,21 @@ impl Window {
         self.platform_window.set_focused_native_view(focused);
     }
 
+    /// Reapply focus to an already selected native view after its child window
+    /// has been placed. SetFocus before the first frame can target a hidden HWND.
+    #[cfg(target_os = "windows")]
+    pub fn restore_visible_native_input(&mut self, handle: &FocusHandle, cx: &App) {
+        if self.is_window_active()
+            && handle.is_focused(self)
+            && self
+                .focus
+                .and_then(|f| self.native_view_for_focus(f))
+                .is_some()
+        {
+            self.sync_native_view_focus(cx);
+        }
+    }
+
     /// Ends an unfinished composition in the window's own content when keyboard
     /// input is about to move to a native view.
     ///

@@ -298,6 +298,31 @@ pub struct Placement {
     pub caption_row: bool,
 }
 
+fn windows_captions_right() -> bool {
+    #[cfg(test)]
+    if let Some(value) = WINDOWS_CAPTIONS_RIGHT_FOR_TESTS.with(Cell::get) {
+        return value;
+    }
+    static RIGHT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *RIGHT.get_or_init(|| std::env::var("ARDIA_WINDOWS_CAPTIONS_RIGHT").as_deref() == Ok("1"))
+}
+
+#[cfg(test)]
+thread_local! {
+    static WINDOWS_CAPTIONS_RIGHT_FOR_TESTS: Cell<Option<bool>> = const { Cell::new(None) };
+}
+
+#[cfg(all(test, target_os = "windows"))]
+pub(crate) fn right_captions_for_test() -> impl Drop {
+    struct Restore(Option<bool>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            WINDOWS_CAPTIONS_RIGHT_FOR_TESTS.with(|flag| flag.set(self.0));
+        }
+    }
+    Restore(WINDOWS_CAPTIONS_RIGHT_FOR_TESTS.with(|flag| flag.replace(Some(true))))
+}
+
 pub fn placement(platform: Platform, spot: Spot, maximized: bool, frame: WindowFrame) -> Placement {
     let sides = sides(platform, maximized, frame);
     match platform {
@@ -308,6 +333,12 @@ pub fn placement(platform: Platform, spot: Spot, maximized: bool, frame: WindowF
             row.extend(shown.iter().copied());
             if spot.bare() {
                 Placement {
+                    corner: shown,
+                    ..Placement::default()
+                }
+            } else if spot.sidebar() && windows_captions_right() {
+                Placement {
+                    spot: vec![Control::Menu],
                     corner: shown,
                     ..Placement::default()
                 }
@@ -427,10 +458,10 @@ pub fn caption_row(platform: Platform, spot: Spot, frame: WindowFrame) -> bool {
 }
 
 pub fn wants_corner(platform: Platform, spot: Spot, frame: WindowFrame) -> bool {
-    if platform == Platform::Linux {
-        !placement(platform, spot, false, frame).corner.is_empty()
-    } else {
-        spot.bare()
+    match platform {
+        Platform::Linux => !placement(platform, spot, false, frame).corner.is_empty(),
+        Platform::Windows => spot.bare() || (spot.sidebar() && windows_captions_right()),
+        Platform::Mac => spot.bare(),
     }
 }
 
@@ -776,6 +807,46 @@ pub fn inked_caption_button(
     } else {
         button.child(glyph(ink.icon)).into_any_element()
     }
+}
+
+/// Little Ardia reserves this strip at the trailing edge only when the Windows
+/// right-caption preference is in effect. All other platforms retain their placement.
+pub(crate) fn little_caption_room(platform: Platform, frame: WindowFrame) -> f32 {
+    if platform != Platform::Windows || !windows_captions_right() || frame.full_screen {
+        return 0.;
+    }
+    corner_room(captions(platform, false, frame).len())
+}
+
+pub(crate) fn little_captions(
+    width: f32,
+    p: &Palette,
+    platform: Platform,
+    maximized: bool,
+    frame: WindowFrame,
+    close: CloseWith,
+) -> Vec<AnyElement> {
+    let first = ardia_theme::layout::lights::LITTLE_ARDIA_CENTER;
+    if little_caption_room(platform, frame) == 0. {
+        return caption_buttons(first, p, platform, maximized, frame, close);
+    }
+    let buttons = captions(platform, maximized, frame);
+    let m = corner_metrics();
+    let first_x =
+        width - CORNER_INSET - m.button / 2. - buttons.len().saturating_sub(1) as f32 * m.pitch;
+    buttons
+        .into_iter()
+        .enumerate()
+        .map(|(i, button)| {
+            inked_caption_button(
+                button,
+                [first_x + i as f32 * m.pitch, first[1]],
+                CaptionInk::of_palette(p),
+                m,
+                std::rc::Rc::clone(&close),
+            )
+        })
+        .collect()
 }
 
 pub fn caption_buttons(
@@ -1672,7 +1743,7 @@ mod tests {
         );
         assert_placed(case, Spot::Bare, [&[], &[], &[]]);
         for spot in EVERY_SPOT {
-            assert!(!placed(spot).header_menu, "{spot:?}: the … is drawn");
+            assert!(!placed(spot).header_menu, "{spot:?}: the Ã¢â‚¬Â¦ is drawn");
         }
         assert_eq!(
             strip_peek_controls(Platform::Linux, false, WindowFrame::OWN, true),
@@ -2219,6 +2290,40 @@ mod tests {
             has_sidebar,
             ..input_of(kind)
         })
+    }
+
+    #[test]
+    fn windows_right_corner_keeps_the_menu_and_left_sidebar_in_place() {
+        use Control::*;
+        use ardia_state::model::EffectiveLayout;
+        let _windows = Pinned::on(Platform::Windows);
+        WINDOWS_CAPTIONS_RIGHT_FOR_TESTS.with(|flag| {
+            flag.set(Some(true));
+            for kind in [EffectiveLayout::Sidebar, EffectiveLayout::ArcSidebar] {
+                let baseline = {
+                    flag.set(Some(false));
+                    hidden_layout(kind, 1.0, 0.0, true)
+                };
+                flag.set(Some(true));
+                let layout = hidden_layout(kind, 1.0, 0.0, true);
+                assert_eq!(layout.controls, baseline.controls);
+                assert_eq!(layout.card, baseline.card);
+                let spot = Spot::of(&layout);
+                let maximized = placement(Platform::Windows, spot, true, WindowFrame::OWN);
+                assert_eq!(maximized.spot, vec![Menu]);
+                assert_eq!(maximized.corner, vec![Minimize, Restore, Close]);
+                assert!(
+                    corner_left(&layout, Platform::Windows).unwrap()
+                        > layout.card.x + layout.card.w / 2.0
+                );
+                assert!(
+                    placement(Platform::Windows, spot, false, WindowFrame::own(true))
+                        .corner
+                        .is_empty()
+                );
+            }
+            flag.set(None);
+        });
     }
 
     #[test]

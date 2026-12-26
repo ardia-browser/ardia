@@ -670,6 +670,38 @@ mod tests {
     }
 
     #[test]
+    fn no_silent_page_ends_once_an_agreed_one_opened_another_page() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let already = crate::coordinator::leaving::ended().len();
+        let rig = Rig::new();
+        let (pages, reply) = rig.silent_pages(2, 0);
+        let (silent, agreed) = (pages[0], pages[1]);
+        let session = rig.engine.tab_info(silent).expect("a page").tab_id;
+        let (engine, opened) = (rig.engine.clone(), std::sync::Once::new());
+        rig.engine
+            .set_service_handler("ac_tasks_list", move |_, _| {
+                opened.call_once(|| {
+                    let url = "https://three.example/";
+                    engine.load_url(agreed, url, true).expect("a new page");
+                    let asks = engine.set_asks_before_leaving(agreed, true);
+                    asks.expect("it asks, too");
+                });
+                let task = json!({ "type": "renderer", "pid": PROCESS, "tabIds": [session] });
+                Ok(json!({ "tasks": [task] }))
+            });
+        rig.answer_time_passes();
+        assert!(rig.engine.answer_leave_prompt(agreed, true));
+        rig.settle();
+        assert_eq!(crate::coordinator::leaving::ended().len(), already);
+        assert!(rig.engine.leave_prompts().contains(&agreed), "asked again");
+        assert!(rig.engine.answer_leave_prompt(agreed, false));
+        rig.answer(reply).expect_err("the new page stays");
+        assert!(rig.is_open());
+        assert!(rig.engine.tab_info(silent).is_ok());
+        assert_eq!(crate::coordinator::leaving::ended().len(), already);
+    }
+
+    #[test]
     fn a_silent_page_lives_when_its_caller_leaves() {
         let _scope = crate::control_scope::ControlScope::isolated();
         let already = crate::coordinator::leaving::ended().len();

@@ -42,8 +42,14 @@ pub(super) struct Leaving {
 impl Leaving {
     fn forget_left_documents(&mut self, engine: &Arc<dyn BrowserEngine>) {
         for asked in [&mut self.agreed, &mut self.silent] {
-            asked.retain(|asked| document_of(engine, asked.page) == Some(asked.document));
+            asked.retain(|asked| asked.still_there(engine));
         }
+    }
+}
+
+impl Asked {
+    fn still_there(&self, engine: &Arc<dyn BrowserEngine>) -> bool {
+        document_of(engine, self.page) == Some(self.document)
     }
 }
 
@@ -79,10 +85,14 @@ pub(super) fn leave_and_close(
         let stayed = match next {
             Next::Ask(tab, page) => asked_to_leave(&me, tab, page, &left, &mut leaving).await,
             Next::End(pages) => {
+                let asked = [leaving.agreed.as_slice(), &leaving.silent].concat();
                 let closes = |c: &AppCoordinator| {
                     let action = Action::CloseWindow { window: w.clone() };
                     let sure = matches!(c.begin_warning(&action, warned.as_ref(), true), Ok(None));
-                    if sure && serving.serving() {
+                    let same_pages = c
+                        .engine()
+                        .is_some_and(|engine| asked.iter().all(|asked| asked.still_there(&engine)));
+                    if sure && same_pages && serving.serving() {
                         tabs_of(c, &w)
                     } else {
                         Vec::new()

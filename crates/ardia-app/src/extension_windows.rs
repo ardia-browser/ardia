@@ -244,10 +244,10 @@ impl AppCoordinator {
         }
         let focused = self.extension_focused_window(state);
         let platform_focused = self.platform_focus_window();
-        let sizes: HashMap<WindowId, (i32, i32)> = state
-            .window_order
-            .iter()
-            .filter_map(|id| Some((id.clone(), self.extension_window_size(id)?)))
+        let attached = self.bridge.lock().windows.lefts();
+        let sizes: HashMap<WindowId, (i32, i32)> = attached
+            .into_iter()
+            .filter_map(|id| self.extension_window_size(&id).map(|size| (id, size)))
             .collect();
         let mut orphaned: Vec<String> = Vec::new();
         let mut changed: Vec<(WindowId, ExtensionWindow, Vec<String>)> = {

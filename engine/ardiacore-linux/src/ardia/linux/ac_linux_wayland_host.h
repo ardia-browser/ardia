@@ -51,7 +51,8 @@ bool PlaceWaylandPage(BrowserWindowInterface* browser,
                       uint64_t parent,
                       const gfx::Rect& frame,
                       const gfx::Rect& clip_in_frame,
-                      uint64_t seq);
+                      uint64_t seq,
+                      bool shown_now);
 bool WaylandPageAttachedTo(BrowserWindowInterface* browser, uint64_t parent);
 void* WaylandSurfaceOfNative(gfx::NativeWindow native);
 void SetWaylandDialogParent(gfx::NativeWindow dialog, void* parent_toplevel);
@@ -59,7 +60,8 @@ bool PlaceWaylandNative(gfx::NativeWindow native,
                         uint64_t parent,
                         const gfx::Rect& frame,
                         const gfx::Rect& clip_in_frame,
-                        uint64_t seq);
+                        uint64_t seq,
+                        bool shown_now);
 void SetWaylandNativeKeyboard(gfx::NativeWindow native, bool wanted);
 void DetachWaylandNative(gfx::NativeWindow native);
 void HideWaylandPage(BrowserWindowInterface* browser, bool detach);

@@ -202,7 +202,7 @@
  #include "ui/ozone/platform/wayland/host/wayland_surface.h"
  #include "ui/ozone/platform/wayland/host/wayland_toplevel_window.h"
  #include "ui/ozone/platform/wayland/host/wayland_window_manager.h"
-@@ -564,6 +568,29 @@
+@@ -590,6 +594,29 @@
        connection ? &WaylandHostedWindow::RunAfterAppDispatch : nullptr;
  }
  

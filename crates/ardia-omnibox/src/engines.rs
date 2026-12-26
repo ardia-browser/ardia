@@ -60,7 +60,7 @@ type EngineSpec = (
     Option<&'static str>,
 );
 
-const BUILT_IN: [EngineSpec; 13] = [
+const BUILT_IN: [EngineSpec; 14] = [
     (
         "google",
         "Google",
@@ -130,6 +130,13 @@ const BUILT_IN: [EngineSpec; 13] = [
         "startpage.com",
         "https://www.startpage.com/do/search?q=%s",
         Some("https://www.startpage.com/osuggestions?q=%s"),
+    ),
+    (
+        "qwant",
+        "Qwant",
+        "qwant.com",
+        "https://www.qwant.com/?q=%s",
+        None,
     ),
     (
         "yahoo",
@@ -492,7 +499,7 @@ mod tests {
             brand_color: None,
         }];
         let engines = all_engines(&[custom, broken].concat(), &[], "");
-        assert_eq!(engines.len(), 14);
+        assert_eq!(engines.len(), 15);
         assert_eq!(engine_by_id(&engines, "e1").name, "Docs");
         assert_eq!(
             engine_by_id(&engines, "e1").brand_color.as_deref(),

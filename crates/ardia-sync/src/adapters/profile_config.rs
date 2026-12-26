@@ -217,11 +217,7 @@ impl Adapter for ProfileConfig {
                 && host
                     .dispatch_started_by_sync(Action::UpdateProfile {
                         profile: id,
-                        patch: ardia_state::ProfilePatch {
-                            share_top_apps: Some(mode == "profile"),
-                            global_top_apps: Some(mode == "all"),
-                            ..Default::default()
-                        },
+                        patch: ardia_state::ProfilePatch::top_apps(mode),
                     })
                     .is_err()
             {

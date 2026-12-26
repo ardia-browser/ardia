@@ -59,25 +59,17 @@ impl Tx<'_> {
             .filter(|t| t.profile_id == *id && t.container_id.is_some())
             .map(|t| t.id.clone())
             .collect();
-        for tab in moved {
-            if let Some(t) = self.tab_mut(&tab) {
-                t.container_id = None;
-            }
-        }
+        self.assign_containers(moved, None);
     }
 
-    fn publish_containers(&mut self, profile: &ProfileId) {
-        self.note_containers(profile);
-        if !self.s.settings.spaces_enabled {
-            return;
-        }
-        let containers = self.s.profiles[profile].containers.clone();
-        for sibling in crate::profile_circles::sharing_profiles(self.s, profile) {
-            self.container_profile_mut(&sibling)
-                .unwrap()
-                .containers
-                .clone_from(&containers);
-            self.note_containers(&sibling);
+    fn assign_containers(&mut self, tabs: Vec<TabId>, container: Option<ContainerId>) {
+        for id in tabs {
+            if let Some(tab) = self.tab_mut(&id)
+                && tab.container_id != container
+            {
+                tab.container_id = container.clone();
+                tab.live.new_tab_home = None;
+            }
         }
     }
 
@@ -109,12 +101,7 @@ impl Tx<'_> {
                 })
             })
             .collect();
-        for id in &stray {
-            if let Some(tab) = self.tab_mut(id) {
-                tab.container_id = None;
-                tab.live.new_tab_home = None;
-            }
-        }
+        self.assign_containers(stray, None);
     }
 
     fn container_profile_mut(&mut self, profile: &ProfileId) -> Result<&mut Profile, ActionError> {
@@ -129,46 +116,54 @@ impl Tx<'_> {
         push_unique(&mut self.out.changes.profiles, profile);
     }
 
-    pub(super) fn create_container(
-        &mut self,
+    fn container_profiles(
+        &self,
         profile: &ProfileId,
-        name: &str,
-        color: ColorChoice,
-        icon: Option<String>,
-    ) -> Result<(), ActionError> {
-        let name = container_name(name)?;
-        let id = self.ids.container();
-        self.container_profile_mut(profile)?
-            .containers
-            .push(Container {
-                id,
-                name,
-                color,
-                icon: container_icon(icon),
-            });
-        self.publish_containers(profile);
-        Ok(())
+        existing: Option<&ContainerId>,
+    ) -> Result<Vec<ProfileId>, ActionError> {
+        let owner = self
+            .s
+            .profiles
+            .get(profile)
+            .ok_or_else(|| ActionError::NoProfile(profile.to_string()))?;
+        if existing.is_none() && !self.s.settings.spaces_enabled {
+            return Ok(vec![profile.clone()]);
+        }
+        let mut members = crate::profile_circles::shared_with(self.s, profile);
+        if let Some(id) = existing {
+            if owner.container(id).is_none() {
+                return Err(ActionError::NoContainer(id.to_string()));
+            }
+            members.retain(|p| self.s.profiles[p].container(id).is_some());
+        }
+        Ok(members)
     }
 
-    pub(super) fn update_container(
+    pub(super) fn save_container(
         &mut self,
         profile: &ProfileId,
-        container: &ContainerId,
+        existing: Option<ContainerId>,
         name: &str,
         color: ColorChoice,
         icon: Option<String>,
     ) -> Result<(), ActionError> {
         let name = container_name(name)?;
-        let target = self
-            .container_profile_mut(profile)?
-            .containers
-            .iter_mut()
-            .find(|c| c.id == *container)
-            .ok_or_else(|| ActionError::NoContainer(container.to_string()))?;
-        target.name = name;
-        target.color = color;
-        target.icon = container_icon(icon);
-        self.publish_containers(profile);
+        let members = self.container_profiles(profile, existing.as_ref())?;
+        let value = Container {
+            id: existing.unwrap_or_else(|| self.ids.container()),
+            name,
+            color,
+            icon: container_icon(icon),
+        };
+        for member in members {
+            let list = &mut self.container_profile_mut(&member)?.containers;
+            if let Some(old) = list.iter_mut().find(|c| c.id == value.id) {
+                old.clone_from(&value);
+            } else {
+                list.push(value.clone());
+            }
+            self.note_containers(&member);
+        }
         Ok(())
     }
 
@@ -177,16 +172,18 @@ impl Tx<'_> {
         profile: &ProfileId,
         container: &ContainerId,
     ) -> Result<(), ActionError> {
-        let note = self.s.container_to_delete(profile, container);
-        let owner = self.container_profile_mut(profile)?;
-        let note = note.ok_or_else(|| ActionError::NoContainer(container.to_string()))?;
-        owner.containers.retain(|c| c.id != *container);
+        let affected = self.container_profiles(profile, Some(container))?;
+        let note = self
+            .s
+            .container_to_delete(profile, container)
+            .ok_or_else(|| ActionError::NoContainer(container.to_string()))?;
+        for member in &affected {
+            self.container_profile_mut(member)?
+                .containers
+                .retain(|c| c.id != *container);
+            self.note_containers(member);
+        }
         self.s.note_deletion(note);
-        let affected = if self.s.settings.spaces_enabled {
-            crate::profile_circles::shared_with(self.s, profile)
-        } else {
-            vec![profile.clone()]
-        };
         let stranded: Vec<TabId> = self
             .s
             .tabs
@@ -196,12 +193,7 @@ impl Tx<'_> {
             })
             .map(|t| t.id.clone())
             .collect();
-        for id in &stranded {
-            if let Some(tab) = self.tab_mut(id) {
-                tab.container_id = None;
-                tab.live.new_tab_home = None;
-            }
-        }
+        self.assign_containers(stranded, None);
         let left_in = |snapshot: &TabSnapshot| {
             affected.contains(&snapshot.profile_id)
                 && snapshot.container_id.as_ref() == Some(container)
@@ -229,7 +221,6 @@ impl Tx<'_> {
             }
             self.out.changes.note(Topics::PINS, false);
         }
-        self.publish_containers(profile);
         Ok(())
     }
 
@@ -306,14 +297,7 @@ impl Tx<'_> {
             .filter(|t| t.profile_id == current.profile_id && t.pin_key() == current.pin_key())
             .map(|t| t.id.clone())
             .collect();
-        for copy in &copies {
-            if let Some(t) = self.tab_mut(copy)
-                && t.container_id != container
-            {
-                t.container_id = container.clone();
-                t.live.new_tab_home = None;
-            }
-        }
+        self.assign_containers(copies, container);
         Ok(())
     }
 }

@@ -385,8 +385,11 @@ fn containers_follow_the_identity_and_a_move_leaves_the_source_intact() {
         })
         .tab
         .unwrap();
+    w.act(ardia_state::new_tab_home::NewTabHome::opening(tab.clone()));
+    assert!(w.state.tabs[&tab].live.new_tab_home.is_some());
     share(&mut w, &side, &other);
     assert!(w.state.tabs[&tab].container_id.is_none());
+    assert!(w.state.tabs[&tab].live.new_tab_home.is_none());
     assert_eq!(
         w.state.profiles[&side].containers,
         w.state.profiles[&other].containers
@@ -413,22 +416,30 @@ fn enabling_spaces_keeps_both_work_partitions_even_without_tabs() {
 
 #[test]
 fn deleting_a_shared_container_queues_only_its_partition_once() {
-    let mut w = World::new();
-    let home = w.default_profile();
-    let side = w.create_profile("Side");
-    w.set_setting("spacesEnabled", true);
-    share(&mut w, &side, &home);
-    let work = first_container(&w, &home, "Work");
-    w.act(Action::DeleteContainer {
-        profile: side.clone(),
-        container: work.clone(),
-    });
-    for id in [&home, &side] {
-        assert!(w.state.profiles[id].container(&work).is_none());
+    for enabled in [true, false] {
+        let mut w = World::new();
+        let home = w.default_profile();
+        let side = w.create_profile("Side");
+        w.set_setting("spacesEnabled", true);
+        share(&mut w, &side, &home);
+        let work = first_container(&w, &home, "Work");
+        w.set_setting("spacesEnabled", enabled);
+        let window = w.open();
+        let tab = w.active(&window);
+        assign(&mut w, &tab, &work);
+        w.act(Action::DeleteContainer {
+            profile: side.clone(),
+            container: work.clone(),
+        });
+        assert!(w.state.tabs[&tab].container_id.is_none());
+        w.set_setting("spacesEnabled", true);
+        for id in [&home, &side] {
+            assert!(w.state.profiles[id].container(&work).is_none());
+        }
+        let notes = &w.state.persisted.data_to_delete;
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].data, w.state.engine_profile(&home));
+        assert_eq!(notes[0].containers, [work]);
+        assert!(!notes[0].whole_folder);
     }
-    let notes = &w.state.persisted.data_to_delete;
-    assert_eq!(notes.len(), 1);
-    assert_eq!(notes[0].data, w.state.engine_profile(&home));
-    assert_eq!(notes[0].containers, [work]);
-    assert!(!notes[0].whole_folder);
 }

@@ -876,14 +876,14 @@ impl<'a> Tx<'a> {
                 name,
                 color,
                 icon,
-            } => self.create_container(&profile, &name, color, icon),
+            } => self.save_container(&profile, None, &name, color, icon),
             Action::UpdateContainer {
                 profile,
                 container,
                 name,
                 color,
                 icon,
-            } => self.update_container(&profile, &container, &name, color, icon),
+            } => self.save_container(&profile, Some(container), &name, color, icon),
             Action::DeleteContainer { profile, container } => {
                 self.delete_container(&profile, &container)
             }
@@ -1063,7 +1063,7 @@ impl BrowserState {
         let empty = BrowserState::default();
         let ids = IdGen::with_launch(format!("{}s", crate::ids::to_base36(now.max(0) as u64)));
         let mut tx = Tx::new(&mut self, now, &ids);
-        tx.prepare_spaces();
+        tx.prepare_spaces(true);
         tx.restore_window_pins();
         tx.window_restore = Some(WindowRestore::Session);
         tx.settle_pins(&empty, &HashSet::new());

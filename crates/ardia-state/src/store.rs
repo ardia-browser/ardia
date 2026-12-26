@@ -151,7 +151,6 @@ struct Shared {
 }
 
 pub struct BrowserStore {
-    profile_dir: Option<DataDir>,
     shared: Arc<Shared>,
     persister: Option<BackgroundThread>,
     clock: Box<dyn Fn() -> Millis + Send + Sync>,
@@ -208,9 +207,9 @@ pub fn load_state(
                         .collect()
                 })
                 .ok();
-            let loaded = session::load(dir, options, now, |mut data| {
-                crate::persistence::profile_config::restore(dir, &mut data);
-                BrowserState::hydrate(data, now)
+            let profiles = crate::persistence::profile_config::load(dir);
+            let loaded = session::load(dir, options, now, |data| {
+                BrowserState::hydrate_with_profiles(data, now, profiles.clone())
             });
             let downloads = match downloads {
                 Some(handle) => handle
@@ -287,7 +286,6 @@ impl BrowserStore {
         clock: impl Fn() -> Millis + Send + Sync + 'static,
     ) -> Self {
         BrowserStore {
-            profile_dir: None,
             shared: Self::with_shared(state, ids, false, None),
             persister: None,
             clock: Box::new(clock),
@@ -312,7 +310,6 @@ impl BrowserStore {
         })?;
         Ok((
             BrowserStore {
-                profile_dir: Some(dir),
                 shared,
                 persister: Some(persister),
                 clock: Box::new(now_ms),
@@ -450,14 +447,7 @@ impl BrowserStore {
             if !commits(&state) {
                 return Ok(None);
             }
-            let (mut next, mut outcome) = reduce(&state, &self.shared.ids)?;
-            if !state.settings.spaces_enabled
-                && next.settings.spaces_enabled
-                && let Some(dir) = &self.profile_dir
-            {
-                crate::persistence::profile_config::enable(dir, &mut next);
-                outcome.changes.topics = outcome.changes.topics | Topics::PROFILES;
-            }
+            let (next, outcome) = reduce(&state, &self.shared.ids)?;
             if outcome.changes.is_empty() {
                 return Ok(Some(outcome));
             }

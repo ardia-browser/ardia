@@ -14,13 +14,13 @@ use std::collections::HashSet;
 pub enum Pane {
     General,
     Profiles,
-    Spaces,
     Tabs,
     Appearance,
     Automations,
     Plugins,
     Shortcuts,
     Advanced,
+    Spaces,
 }
 
 const SECTION_ALIASES: [(&str, Pane); 19] = [
@@ -92,7 +92,8 @@ impl Pane {
         match self {
             Pane::General => include_bytes!("../../assets/settings/general.svg"),
             Pane::Profiles => include_bytes!("../../assets/settings/profiles.svg"),
-            Pane::Spaces | Pane::Tabs => include_bytes!("../../assets/settings/tabs.svg"),
+            Pane::Spaces => include_bytes!("../../assets/settings/spaces.svg"),
+            Pane::Tabs => include_bytes!("../../assets/settings/tabs.svg"),
             Pane::Appearance => include_bytes!("../../assets/settings/appearance.svg"),
             Pane::Automations => include_bytes!("../../assets/settings/automations.svg"),
             Pane::Plugins => include_bytes!("../../assets/settings/plugins.svg"),
@@ -1574,6 +1575,10 @@ mod tests {
     fn spaces_split_the_switcher_from_browsing_identities_only_when_enabled() {
         let mut settings = Settings::default();
         assert_eq!(Pane::visible(false).collect::<Vec<_>>(), Pane::ALL);
+        for (index, pane) in Pane::ALL.into_iter().chain([Pane::Spaces]).enumerate() {
+            assert_eq!(pane as usize, index);
+        }
+        assert_ne!(Pane::Spaces.tile_svg(), Pane::Tabs.tile_svg());
         assert!(!row("profiles.identities").shown(&settings));
         assert!(!row("profiles.containers").shown(&settings));
         settings.containers_enabled = true;

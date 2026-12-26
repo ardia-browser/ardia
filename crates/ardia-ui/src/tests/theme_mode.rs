@@ -558,10 +558,7 @@ fn settings_opened_from_incognito_light_stays_light_and_confirms_without_main_wi
         .expect("settings view");
     let mut visual = VisualTestContext::from_window(handle.into(), cx);
     visual.set_composites_visual_effects(true);
-    let appearance_pane = crate::settings::rows::Pane::ALL
-        .iter()
-        .position(|pane| *pane == crate::settings::rows::Pane::Appearance)
-        .expect("appearance pane");
+    let appearance_pane = crate::settings::rows::Pane::Appearance;
     handle.with_view(cx, |view, window, cx| {
         view.handle(crate::msg::Msg::SettingsPane(appearance_pane), window, cx);
         view.handle(

@@ -1624,14 +1624,11 @@ impl SettingsWindowView {
             return;
         };
         match msg {
-            Msg::SettingsPane(index) => {
+            Msg::SettingsPane(pane) => {
                 self.stop_recording(cx);
-                if let Some(pane) = Pane::visible(self.state.settings.spaces_enabled)
-                    .find(|pane| pane.index() == index)
-                {
+                if pane != Pane::Spaces || self.state.settings.spaces_enabled {
                     self.go_to(pane, cx);
                 }
-                cx.notify();
             }
             Msg::OpenSettingsUrl { url, profile } => self.open_url(url, profile, cx),
             Msg::Recording(id) => self.record(id, window, cx),
@@ -2270,7 +2267,7 @@ impl SettingsWindowView {
             .text_size(px(type_size::body()))
             .text_color(p.text)
             .children(panes.map(|pane| {
-                let index = pane.index();
+                let index = pane as usize;
                 let selected = pane == self.pane;
                 div()
                     .debug_selector(move || format!("settings-pane:{}", pane.title()))
@@ -2285,7 +2282,7 @@ impl SettingsWindowView {
                             .label(pane.label())
                             .height(PANE_ROW_HEIGHT)
                             .selected(selected)
-                            .on_press_in(self.emit.on(Msg::SettingsPane(index)))
+                            .on_press_in(self.emit.on(Msg::SettingsPane(pane)))
                             .child(match &tiles[index] {
                                 Some(tile) => gpui::img(Arc::clone(tile))
                                     .flex_none()

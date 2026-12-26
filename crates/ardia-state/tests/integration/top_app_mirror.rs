@@ -747,36 +747,22 @@ fn global_shortcuts_copy_tiles_but_never_share_live_pages_between_identities() {
         profile: work.clone(),
     });
     w.set_setting("spacesEnabled", true);
-    for id in [&home, &work] {
-        w.act(Action::UpdateProfile {
-            profile: id.clone(),
-            patch: ardia_state::ProfilePatch {
-                global_top_apps: Some(true),
-                ..Default::default()
-            },
-        });
-    }
-    pin_tile(&mut w, &a, "https://mail.example/");
-    assert_eq!(
-        profile_tiles(&w.state, &b, &work),
-        ["https://mail.example/"]
-    );
+    let mode = |profile, mode| Action::UpdateProfile {
+        profile,
+        patch: ardia_state::ProfilePatch::top_apps(mode),
+    };
+    w.act(mode(home.clone(), "all"));
+    w.act(mode(work.clone(), "all"));
+    let mail = "https://mail.example/";
+    pin_tile(&mut w, &a, mail);
+    assert_eq!(profile_tiles(&w.state, &b, &work), [mail]);
     assert_ne!(w.state.engine_profile(&home), w.state.engine_profile(&work));
     assert!(!ardia_state::pin_share::top_apps_shared(
         &w.state, &home, &work
     ));
-    w.act(Action::UpdateProfile {
-        profile: work.clone(),
-        patch: ardia_state::ProfilePatch {
-            global_top_apps: Some(false),
-            ..Default::default()
-        },
-    });
+    w.act(mode(work.clone(), "none"));
     pin_tile(&mut w, &a, "https://second.example/");
-    assert_eq!(
-        profile_tiles(&w.state, &b, &work),
-        ["https://mail.example/"]
-    );
+    assert_eq!(profile_tiles(&w.state, &b, &work), [mail]);
     check_invariants(&w.state);
 }
 

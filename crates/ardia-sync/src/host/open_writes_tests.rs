@@ -124,32 +124,18 @@ fn a_write_without_an_answer_stays_open_until_the_engine_answers_or_drops_it() {
     let host = SyncHost::new(engine.store.clone(), Some(engine.as_main()), quitting);
     let (here, other) = (ProfileId::default_profile(), ProfileId::new("other"));
     let open = |profile: &ProfileId| KINDS.map(|kind| host.owed_a_write(profile, kind));
-    let call = |name: &str| host.engine_call(&here, String::new(), name, json!({}), Duration::ZERO);
-    let secret =
-        |name: &str| host.engine_call_secret(&here, String::new(), name, json!({}), Duration::ZERO);
-
-    assert!(
-        host.engine_call(
-            &here,
-            other.to_string(),
-            "ac_history_add",
-            json!({}),
-            Duration::ZERO
-        )
-        .is_none()
-    );
-    assert!(
-        host.engine_call_secret(
-            &here,
-            other.to_string(),
-            "ac_passwords_replace",
-            json!({}),
-            Duration::ZERO
-        )
-        .is_none()
-    );
+    let send = |profile: &ProfileId, expected: String, name: &str| {
+        host.engine_call(profile, expected, name, json!({}), Duration::ZERO)
+    };
+    let send_secret = |expected: String, name: &str| {
+        host.engine_call_secret(&here, expected, name, json!({}), Duration::ZERO)
+    };
+    assert!(send(&here, other.to_string(), "ac_history_add").is_none());
+    assert!(send_secret(other.to_string(), "ac_passwords_replace").is_none());
     assert!(engine.calls.lock().is_empty());
     assert_eq!(open(&here), [false; 3]);
+    let call = |name: &str| send(&here, String::new(), name);
+    let secret = |name: &str| send_secret(String::new(), name);
     assert!(call("ac_history_add").is_some());
     engine.starts.store(false, Ordering::Release);
     assert!(call("ac_history_add").is_none());
@@ -184,13 +170,7 @@ fn a_write_without_an_answer_stays_open_until_the_engine_answers_or_drops_it() {
     assert!(call("ac_extensions_sync_state").is_none());
     assert_eq!(engine.called("ac_extensions_sync_state"), 1, "a read");
     engine.owed.lock().pop();
-    let elsewhere = host.engine_call(
-        &other,
-        other.to_string(),
-        "ac_history_add",
-        json!({}),
-        Duration::ZERO,
-    );
+    let elsewhere = send(&other, other.to_string(), "ac_history_add");
     assert!(elsewhere.is_none());
     assert_eq!(engine.called("ac_history_add"), 1, "another profile");
     assert_eq!(open(&other), [true, false, false]);
@@ -281,13 +261,10 @@ fn history_waits_while_an_earlier_write_has_no_answer() {
     let start = ardia_state::store::now_ms() - 86_400_000;
 
     b_engine.stuck.store(true, Ordering::Release);
-    let late = b.host().engine_call(
-        &default,
-        String::new(),
-        "ac_history_add",
-        json!({}),
-        Duration::ZERO,
-    );
+    let name = "ac_history_add";
+    let late = b
+        .host()
+        .engine_call(&default, String::new(), name, json!({}), Duration::ZERO);
     assert!(late.is_none());
     b_engine.stuck.store(false, Ordering::Release);
     for round in 1..=3 {

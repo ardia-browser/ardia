@@ -5156,32 +5156,6 @@ mod little_frame_tests {
     }
 
     #[test]
-    fn clearing_profile_data_loads_an_unopened_profile() {
-        let _scope = crate::control_scope::ControlScope::isolated();
-        let (app, engine) = coordinator_with_mock();
-        let side = create_profile(&app, "Side");
-        assert!(app.engine_profile(&side).is_none());
-        let reply = app.clear_browsing_data_for(
-            side.clone(),
-            ardia_ui::ClearBrowsingData {
-                history: true,
-                site_data: true,
-                since: None,
-                started_at: 0,
-            },
-        );
-        pump_settled(&app);
-        assert_eq!(futures::executor::block_on(reply), Ok(true));
-        let loaded = app.engine_profile(&side).unwrap();
-        assert!(
-            engine
-                .calls()
-                .iter()
-                .any(|call| matches!(call, MockCall::ClearBrowsingData(id, _) if *id == loaded))
-        );
-    }
-
-    #[test]
     fn clearing_profile_data_asks_the_engine_once_for_the_profile_itself() {
         let _scope = crate::control_scope::ControlScope::isolated();
         let (app, engine) = coordinator_with_mock();
@@ -5200,25 +5174,30 @@ mod little_frame_tests {
             engine_profile_of_tab(&app, &engine, &tab),
             Some(home_engine)
         );
-        let request = ardia_ui::ClearBrowsingData {
-            history: false,
-            site_data: true,
-            since: None,
-            started_at: 0,
-        };
-        let answer = app.clear_browsing_data_for(home, request);
-        pump_settled(&app);
-        assert_eq!(futures::executor::block_on(answer), Ok(true));
-        let cleared: Vec<EngineProfileId> = engine
-            .calls()
-            .into_iter()
-            .filter_map(|call| match call {
-                MockCall::ClearBrowsingData(profile, _) => Some(profile),
-                _ => None,
-            })
-            .collect();
-        assert!(cleared.contains(&home_engine));
-        assert_eq!(cleared, vec![home_engine]);
+        let side = create_profile(&app, "Side");
+        assert!(app.engine_profile(&side).is_none());
+        for (profile, history) in [(&home, false), (&side, true)] {
+            let request = ardia_ui::ClearBrowsingData {
+                history,
+                site_data: true,
+                since: None,
+                started_at: 0,
+            };
+            let answer = app.clear_browsing_data_for(profile.clone(), request);
+            pump_settled(&app);
+            assert_eq!(futures::executor::block_on(answer), Ok(true));
+            let cleared: Vec<EngineProfileId> = engine
+                .take_calls()
+                .into_iter()
+                .filter_map(|call| match call {
+                    MockCall::ClearBrowsingData(profile, _) => Some(profile),
+                    _ => None,
+                })
+                .collect();
+            let loaded = app.engine_profile(profile).unwrap();
+            assert_eq!(loaded == home_engine, profile == &home);
+            assert_eq!(cleared, [loaded]);
+        }
     }
 }
 

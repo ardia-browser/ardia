@@ -1072,7 +1072,7 @@ pub fn plugin_page(view: &SettingsWindowView, name: &str) -> AnyElement {
                     .description(line)
                     .child(
                         PushButton::new("plugin-manager-profiles-button", "Profiles…", &p)
-                            .on_click(view.emit.click(Msg::SettingsPane(Pane::Profiles.index()))),
+                            .on_click(view.emit.click(Msg::SettingsPane(Pane::Profiles))),
                     ),
             )],
         ));

@@ -5,7 +5,8 @@ impl Pane {
         match self {
             Pane::General => Icon::Gear,
             Pane::Profiles => Icon::PersonPair,
-            Pane::Spaces | Pane::Tabs => Icon::Tabs,
+            Pane::Spaces => Icon::Layers,
+            Pane::Tabs => Icon::Tabs,
             Pane::Appearance => Icon::HalfCircle,
             Pane::Automations => Icon::Wand,
             Pane::Plugins => Icon::Puzzle,
@@ -14,24 +15,15 @@ impl Pane {
         }
     }
 
-    pub fn index(self) -> usize {
-        Self::ALL
-            .iter()
-            .position(|p| *p == self)
-            .unwrap_or(Self::ALL.len())
-    }
-
     pub fn workspace(spaces: bool) -> Self {
         if spaces { Self::Spaces } else { Self::Profiles }
     }
 
     pub fn visible(spaces: bool) -> impl Iterator<Item = Pane> {
-        Self::ALL.into_iter().flat_map(move |pane| {
-            (spaces && pane == Self::Profiles)
-                .then_some(Self::Spaces)
-                .into_iter()
-                .chain(std::iter::once(pane))
-        })
+        let [general, rest @ ..] = Self::ALL;
+        std::iter::once(general)
+            .chain(spaces.then_some(Self::Spaces))
+            .chain(rest)
     }
 }
 

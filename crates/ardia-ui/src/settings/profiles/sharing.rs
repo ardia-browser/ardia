@@ -35,7 +35,7 @@ pub fn space_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
         return Vec::new();
     };
     let state = &view.state;
-    let owner = profile_circles::data_of(state, &id).unwrap();
+    let owner = state.profiles[&id].data_key();
     let mut items = crate::profiles::data_groups(state)
         .into_iter()
         .map(|group| {
@@ -57,47 +57,43 @@ pub fn space_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
     let select = panes::popup(
         view,
         "space-profile",
-        profile_circles::local_name(state, &owner),
+        profile_circles::local_name(state, owner),
         140.,
         false,
         items,
     );
-    let found = &state.profiles[&id];
-    let mode = if found.global_top_apps() {
-        "All"
-    } else if found.share_top_apps {
-        "Profile"
-    } else {
-        "None"
-    };
-    let choices = ["None", "Profile", "All"]
+    let mode = state.profiles[&id].top_apps_mode();
+    let options = [("none", "None"), ("profile", "Profile"), ("all", "All")];
+    let choices = options
         .into_iter()
-        .map(|label| {
+        .map(|(key, label)| {
             choice(
                 t(label).to_string(),
-                label == mode,
+                key == mode,
                 Msg::Store(Action::UpdateProfile {
                     profile: id.clone(),
-                    patch: ardia_state::ProfilePatch {
-                        share_top_apps: Some(label == "Profile"),
-                        global_top_apps: Some(label == "All"),
-                        ..Default::default()
-                    },
+                    patch: ardia_state::ProfilePatch::top_apps(key),
                 }),
             )
         })
         .collect();
-    let sharing = panes::popup(view, "space-sharing", mode, 140., false, choices);
     let switching = if profile_circles::sharing_profiles(state, &id).is_empty() {
         "Switching reloads tabs and leaves an empty Space in the old profile."
     } else {
         "Switching reloads tabs using the new profile’s sign-ins."
     };
-    let detail = match mode {
-        "Profile" => "Shares shortcuts with other participating Spaces in this profile.",
-        "All" => "Shares shortcuts across all Spaces that choose All. Sign-ins stay separate.",
-        _ => "Only this Space uses these Top Apps.",
+    let (label, detail) = match mode {
+        "profile" => (
+            "Profile",
+            "Shares shortcuts with other participating Spaces in this profile.",
+        ),
+        "all" => (
+            "All",
+            "Shares shortcuts across all Spaces that choose All. Sign-ins stay separate.",
+        ),
+        _ => ("None", "Only this Space uses these Top Apps."),
     };
+    let sharing = panes::popup(view, "space-sharing", t(label), 140., false, choices);
     vec![
         row(
             view,
@@ -121,7 +117,7 @@ pub fn identity_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
         return Vec::new();
     };
     let state = &view.state;
-    let owner = profile_circles::data_of(state, &id).unwrap();
+    let owner = state.profiles[&id].data_key();
     let names = profile_circles::shared_with(state, &id)
         .iter()
         .map(|key| state.profiles[key].name.clone())
@@ -129,7 +125,7 @@ pub fn identity_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
     let icon = state
         .settings
         .local_profile_icons
-        .get(&owner)
+        .get(owner)
         .map(String::as_str);
     let items = std::iter::once(None)
         .chain(
@@ -140,9 +136,9 @@ pub fn identity_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
         .map(|candidate| {
             let mut icons = state.settings.local_profile_icons.clone();
             if let Some(symbol) = &candidate {
-                icons.insert(owner.clone(), symbol.clone());
+                icons.insert(owner.to_owned(), symbol.clone());
             } else {
-                icons.shift_remove(&owner);
+                icons.shift_remove(owner);
             }
             choice(
                 icon_title(candidate.as_deref()),
@@ -211,48 +207,46 @@ pub fn description(view: &SettingsWindowView, id: &str) -> Option<String> {
     let state = &view.state;
     let profile = selected_profile(view)?;
     let sharing = profile_circles::shared_with(state, &profile).len() > 1;
-    match id {
-        "profiles.icon" => state
-            .profile(profile.as_str())?
-            .icon
-            .as_deref()
-            .map(|icon| icon_title(Some(icon))),
-        "profiles.syncThisProfile" if sharing => Some(
+    let spaces = state.settings.spaces_enabled;
+    let only = state.profile_order.len() <= 1;
+    let text = match id {
+        "profiles.icon" => {
+            return state.profiles[&profile]
+                .icon
+                .as_deref()
+                .map(|icon| icon_title(Some(icon)));
+        }
+        "profiles.syncThisProfile" if sharing => {
             "Its tabs sync here; the data it shares syncs with the profile that owns it."
-                .to_owned(),
-        ),
-        "profiles.clearBrowsingData" => Some(if sharing && !state.settings.spaces_enabled {
+        }
+        "profiles.clearBrowsingData" if sharing && !spaces => {
             "History, cookies, site data and cached files, for every profile that shares them."
-                .to_owned()
-        } else {
-            "History, cookies, site data and cached files for this profile.".to_owned()
-        }),
-        "profiles.deleteProfile" if state.settings.spaces_enabled => Some(
-            if state.profile_order.len() <= 1 {
-                "You can't delete your only Space."
-            } else if profile_circles::owns_shared_data(state, &profile) {
-                "Other Spaces depend on this Space for their browsing data. Remove them first."
-            } else if sharing {
-                "Removes this Space and its tabs. Your profile stays."
-            } else {
-                "This is the last Space in this profile. To remove both, go to Profiles."
-            }
-            .to_owned(),
-        ),
-        "profiles.deleteProfile" => Some(if state.profile_order.len() <= 1 {
-            "You can't delete your only profile.".to_owned()
-        } else if sharing {
-            "Removes its tabs. The data it shares stays.".to_owned()
-        } else {
-            "Removes its tabs, history, bookmarks and site data.".to_owned()
-        }),
-        "profiles.shareTopApps" => Some(
-            if profile_circles::data_sharing_profile_ids(state).is_empty() {
-                "For profiles that share data with another. None do yet.".to_owned()
-            } else {
-                "For profiles that share data: the same Top Apps, one live page each.".to_owned()
-            },
-        ),
-        _ => None,
-    }
+        }
+        "profiles.clearBrowsingData" => {
+            "History, cookies, site data and cached files for this profile."
+        }
+        "profiles.deleteProfile" if spaces && only => "You can't delete your only Space.",
+        "profiles.deleteProfile"
+            if spaces && profile_circles::owns_shared_data(state, &profile) =>
+        {
+            "Other Spaces depend on this Space for their browsing data. Remove them first."
+        }
+        "profiles.deleteProfile" if spaces && sharing => {
+            "Removes this Space and its tabs. Your profile stays."
+        }
+        "profiles.deleteProfile" if spaces => {
+            "This is the last Space in this profile. To remove both, go to Profiles."
+        }
+        "profiles.deleteProfile" if only => "You can't delete your only profile.",
+        "profiles.deleteProfile" if sharing => "Removes its tabs. The data it shares stays.",
+        "profiles.deleteProfile" => "Removes its tabs, history, bookmarks and site data.",
+        "profiles.shareTopApps" if profile_circles::data_sharing_profile_ids(state).is_empty() => {
+            "For profiles that share data with another. None do yet."
+        }
+        "profiles.shareTopApps" => {
+            "For profiles that share data: the same Top Apps, one live page each."
+        }
+        _ => return None,
+    };
+    Some(text.to_owned())
 }

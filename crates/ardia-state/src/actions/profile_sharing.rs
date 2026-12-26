@@ -20,8 +20,12 @@ impl Tx<'_> {
         }
     }
 
-    pub(super) fn prepare_spaces(&mut self) {
+    pub(super) fn prepare_spaces(&mut self, at_launch: bool) {
         if self.s.settings.spaces_enabled {
+            if let Some(config) = self.s.paused_spaces.take() {
+                config.restore(self.s, at_launch);
+                self.out.changes.note(Topics::PROFILES, false);
+            }
             self.join_container_lists();
             self.prune_profile_config();
         }

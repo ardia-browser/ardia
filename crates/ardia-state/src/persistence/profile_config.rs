@@ -1,11 +1,7 @@
 use super::{DataDir, Limits, PersistError, session::SessionData, written::Written};
-use crate::{
-    BrowserState, ProfileId, profile_circles,
-    profiles::{Container, Profile},
-    settings::Settings,
-};
+use crate::{BrowserState, ProfileId, profiles::Container};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 pub(crate) const FILE: &str = "profiles.json";
@@ -17,13 +13,13 @@ enum Stored {
     Current(Config),
 }
 
-#[derive(Serialize, Deserialize)]
-struct Config {
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct Config {
     version: u32,
     profiles: BTreeMap<String, Group>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 struct Group {
     parent: ProfileId,
     spaces: Vec<ProfileId>,
@@ -49,21 +45,11 @@ pub(super) fn infer_containers(data: &mut SessionData, missing: bool) {
             .any(|park| park.tabs.iter().any(|t| t.snapshot.container_id.is_some()));
 }
 
-pub(crate) fn restore(dir: &DataDir, data: &mut SessionData) {
-    if data.settings.spaces_enabled {
-        restore_profiles(dir, &mut data.settings, data.profiles.values_mut(), true);
+pub(crate) fn load(dir: &DataDir) -> Option<Arc<Config>> {
+    match read(dir) {
+        Ok(Stored::Current(config)) => Some(Arc::new(config)),
+        _ => None,
     }
-}
-
-pub(crate) fn enable(dir: &DataDir, state: &mut BrowserState) {
-    restore_profiles(
-        dir,
-        Arc::make_mut(&mut state.settings),
-        Arc::make_mut(&mut state.profiles)
-            .values_mut()
-            .map(Arc::make_mut),
-        false,
-    );
 }
 
 fn read(dir: &DataDir) -> Result<Stored, PersistError> {
@@ -91,54 +77,78 @@ fn read(dir: &DataDir) -> Result<Stored, PersistError> {
     Ok(Stored::Current(config))
 }
 
-fn restore_profiles<'a>(
-    dir: &DataDir,
-    settings: &mut Settings,
-    profiles: impl Iterator<Item = &'a mut Profile>,
-    recover_containers: bool,
-) {
-    let Ok(Stored::Current(config)) = read(dir) else {
-        return;
-    };
-    let mut spaces: HashMap<_, _> = profiles.map(|p| (p.id.clone(), p)).collect();
-    for (key, group) in config.profiles {
-        let id = ProfileId::new(&key);
-        if id.is_incognito()
-            || !spaces.contains_key(&id)
-                && !spaces.values().any(|p| p.data_id.as_deref() == Some(&key))
-        {
-            continue;
-        }
-        let mut present = false;
-        for member in group.spaces {
-            let Some(p) = spaces.get_mut(&member) else {
-                continue;
-            };
-            present = true;
-            p.data_id = (member != id).then(|| key.clone());
-            if recover_containers
-                && let Some(saved) = &group.containers
-                && p.containers != *saved
+impl Config {
+    pub(crate) fn restore(&self, state: &mut BrowserState, at_launch: bool) {
+        let spaces = Arc::make_mut(&mut state.profiles);
+        let settings = Arc::make_mut(&mut state.settings);
+        for (key, group) in &self.profiles {
+            let id = ProfileId::new(key);
+            if id.is_incognito()
+                || !spaces.contains_key(&id)
+                    && !spaces.values().any(|p| p.data_id.as_deref() == Some(key))
             {
-                p.containers = crate::profiles::merge_containers(p.containers.iter().chain(saved));
+                continue;
             }
-            if let Some(mode) = group.top_apps.get(member.as_str()) {
-                p.share_top_apps = mode == "profile";
-                p.set_global_top_apps(mode == "all");
+            let mut present = false;
+            for member in &group.spaces {
+                let Some(p) = spaces.get_mut(member).map(Arc::make_mut) else {
+                    continue;
+                };
+                present = true;
+                p.data_id = (*member != id).then(|| key.clone());
+                if at_launch
+                    && let Some(saved) = &group.containers
+                    && p.containers != *saved
+                {
+                    p.containers =
+                        crate::profiles::merge_containers(p.containers.iter().chain(saved));
+                }
+                if let Some(mode) = group.top_apps.get(member.as_str()) {
+                    p.share_top_apps = mode == "profile";
+                    p.set_global_top_apps(mode == "all");
+                }
             }
-        }
-        if present {
-            for (map, value) in [
-                (&mut settings.local_profile_names, group.name),
-                (&mut settings.local_profile_icons, group.icon),
-            ] {
-                if let Some(value) = value.filter(|v| !v.trim().is_empty()) {
-                    map.insert(key.clone(), value);
-                } else {
-                    map.shift_remove(&key);
+            if present {
+                for (map, value) in [
+                    (&mut settings.local_profile_names, group.name.as_ref()),
+                    (&mut settings.local_profile_icons, group.icon.as_ref()),
+                ] {
+                    if let Some(value) = value.filter(|v| !v.trim().is_empty()) {
+                        map.insert(key.clone(), value.clone());
+                    } else {
+                        map.shift_remove(key);
+                    }
                 }
             }
         }
+    }
+}
+
+pub(crate) fn capture(state: &BrowserState) -> Config {
+    let mut profiles = BTreeMap::new();
+    for id in state.profile_order.iter() {
+        let Some(profile) = state.profiles.get(id) else {
+            continue;
+        };
+        let key = profile.data_key();
+        let group = profiles.entry(key.to_owned()).or_insert_with(|| Group {
+            parent: id.clone(),
+            spaces: Vec::new(),
+            name: state.settings.local_profile_names.get(key).cloned(),
+            icon: state.settings.local_profile_icons.get(key).cloned(),
+            containers: Some(profile.containers.clone()),
+            top_apps: BTreeMap::new(),
+        });
+        let mode = profile.top_apps_mode();
+        group.top_apps.insert(id.to_string(), mode.to_owned());
+        if id.as_str() == key {
+            group.parent = id.clone();
+        }
+        group.spaces.push(id.clone());
+    }
+    Config {
+        version: 1,
+        profiles,
     }
 }
 
@@ -148,32 +158,7 @@ pub(crate) fn save(
     written: &mut Written,
     now: crate::model::Millis,
 ) -> Result<(), PersistError> {
-    let mut profiles = BTreeMap::new();
-    for id in state.profile_order.iter() {
-        let Some(key) = profile_circles::data_of(state, id) else {
-            continue;
-        };
-        let group = profiles.entry(key.clone()).or_insert_with(|| Group {
-            parent: id.clone(),
-            spaces: Vec::new(),
-            name: state.settings.local_profile_names.get(&key).cloned(),
-            icon: state.settings.local_profile_icons.get(&key).cloned(),
-            containers: Some(state.profiles[id].containers.clone()),
-            top_apps: BTreeMap::new(),
-        });
-        let profile = &state.profiles[id];
-        let mode = profile.top_apps_mode();
-        group.top_apps.insert(id.to_string(), mode.to_owned());
-        if id.as_str() == key {
-            group.parent = id.clone();
-        }
-        group.spaces.push(id.clone());
-    }
-    let bytes = serde_json::to_vec(&Config {
-        version: 1,
-        profiles,
-    })
-    .map_err(std::io::Error::other)?;
+    let bytes = serde_json::to_vec(&capture(state)).map_err(std::io::Error::other)?;
     if !written.holds(&bytes) {
         match read(dir)? {
             Stored::Newer => return Ok(()),

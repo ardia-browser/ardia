@@ -372,10 +372,15 @@ impl Tx<'_> {
                 ));
             }
             let (was_zoom, page_zoom) = (self.s.settings.page_zoom(), settings.page_zoom());
-            let enabling = settings.spaces_enabled && !self.s.settings.spaces_enabled;
+            let toggled = settings.spaces_enabled != self.s.settings.spaces_enabled;
+            if toggled && !settings.spaces_enabled {
+                self.s.paused_spaces = Some(Arc::new(crate::persistence::profile_config::capture(
+                    self.s,
+                )));
+            }
             self.s.settings = Arc::new(settings);
-            if enabling {
-                self.prepare_spaces();
+            if toggled {
+                self.prepare_spaces(false);
             }
             self.s.settings_meta = Arc::new(meta);
             self.out.changes.note(Topics::SETTINGS, false);

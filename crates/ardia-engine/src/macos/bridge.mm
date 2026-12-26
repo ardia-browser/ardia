@@ -2090,12 +2090,14 @@ NSMutableSet<ABPopupWindow *> *PopupWindows() {
 }
 
 @interface ABPopupOriginStrip : NSView
+@property(nonatomic, copy) void (^openAsTab)(void);
 - (void)showURL:(NSString *)url security:(NSString *)level;
 @end
 
 @implementation ABPopupOriginStrip {
   NSImageView *_glyph;
   NSTextField *_origin;
+  NSButton *_tabButton;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -2107,8 +2109,16 @@ NSMutableSet<ABPopupWindow *> *PopupWindows() {
   _origin.font = [NSFont systemFontOfSize:12];
   _origin.textColor = NSColor.labelColor;
   _origin.lineBreakMode = NSLineBreakByTruncatingHead;
+  _tabButton = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"arrow.up.right.square" accessibilityDescription:@"Open as Tab"]
+                                  target:self
+                                  action:@selector(openAsTabClicked)];
+  _tabButton.bordered = NO;
+  _tabButton.toolTip = @"Open as Tab";
+  _tabButton.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:11 weight:NSFontWeightMedium];
+  _tabButton.contentTintColor = NSColor.secondaryLabelColor;
   [self addSubview:_glyph];
   [self addSubview:_origin];
+  [self addSubview:_tabButton];
   self.needsLayout = YES;
   return self;
 }
@@ -2136,10 +2146,18 @@ NSMutableSet<ABPopupWindow *> *PopupWindows() {
     _glyph.frame = glyphTarget;
   }
   const CGFloat left = inset + glyph + gap;
-  NSRect originTarget = NSMakeRect(left, floor((size.height - text) / 2), MAX(size.width - left - inset, 0), text);
+  NSRect tabButtonTarget = NSMakeRect(MAX(size.width - inset - glyph, left), floor((size.height - glyph) / 2), glyph, glyph);
+  if (!NSEqualRects(_tabButton.frame, tabButtonTarget)) {
+    _tabButton.frame = tabButtonTarget;
+  }
+  NSRect originTarget = NSMakeRect(left, floor((size.height - text) / 2), MAX(NSMinX(tabButtonTarget) - gap - left, 0), text);
   if (!NSEqualRects(_origin.frame, originTarget)) {
     _origin.frame = originTarget;
   }
+}
+
+- (void)openAsTabClicked {
+  if (self.openAsTab) self.openAsTab();
 }
 
 - (void)drawRect:(NSRect)dirtyRect {
@@ -2185,6 +2203,7 @@ NSMutableSet<ABPopupWindow *> *PopupWindows() {
   BOOL _adopting;
   BOOL _showInactive;
   BOOL _shown;
+  BOOL _movedToHome;
 }
 
 + (BOOL)openTab:(ArdiaCoreTab *)tab home:(ArdiaCoreWindow *)home opener:(ArdiaCoreTab *)opener {
@@ -2403,6 +2422,10 @@ NSMutableSet<ABPopupWindow *> *PopupWindows() {
   [host addSubview:page];
   _strip = [[ABPopupOriginStrip alloc] initWithFrame:NSMakeRect(0, flipped ? 0 : pageHeight, NSWidth(bounds), kPopupOriginStripHeight)];
   _strip.autoresizingMask = NSViewWidthSizable | (flipped ? NSViewMaxYMargin : NSViewMinYMargin);
+  __weak ABPopupWindow *weakSelf = self;
+  _strip.openAsTab = ^{
+    [weakSelf openAsTab];
+  };
   [host addSubview:_strip positioned:NSWindowAbove relativeTo:page];
   [self updateTitle];
   [self updateOrigin];
@@ -2426,6 +2449,18 @@ NSMutableSet<ABPopupWindow *> *PopupWindows() {
   for (NSDictionary *request in early) [self askExternalApp:request];
 }
 
+- (void)openAsTab {
+  ArdiaCoreWindow *home = _home;
+  ArdiaCoreTab *tab = _tab;
+  if (!home || !tab || tab.closed) return;
+  _movedToHome = YES;
+  if ([home adoptTab:tab] != ArdiaCoreAdoptionAdopted) {
+    _movedToHome = NO;
+    return;
+  }
+  [WindowDelegate() window:home didInsertTab:tab opener:_opener disposition:@"popup_as_tab"];
+}
+
 - (void)updateTitle {
   NSString *url = _tab.url ?: @"", *title = _tab.title;
   _coreWindow.window.title = title.length && ![title isEqualToString:url] ? title : PopupOriginText(url);
@@ -2442,7 +2477,7 @@ NSMutableSet<ABPopupWindow *> *PopupWindows() {
   _closeObserver = nil;
   __weak NSWindow *parent = _home.window;
   __weak ArdiaCoreTab *opener = _opener;
-  if (_shown) {
+  if (_shown && !_movedToHome) {
     dispatch_async(dispatch_get_main_queue(), ^{
       ArdiaCoreTab *back = opener;
       NSWindow *home = parent;

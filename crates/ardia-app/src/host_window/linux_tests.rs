@@ -83,16 +83,20 @@ fn linux_a_resize_reaches_extensions_once_per_interval(cx: &mut gpui::TestAppCon
             .collect()
     };
     let since = engine.calls().len();
-    for (width, height) in [(1200., 700.), (1300.4, 750.), (1503.6, 816.)] {
+    let drain = || while cx.executor().tick() {};
+    let resize = |width: f32, height: f32, then_wait: u64| {
         cx.simulate_window_resize(handle, gpui::size(gpui::px(width), gpui::px(height)));
-    }
-    assert_eq!(sizes(since), Vec::new());
-    let interval = std::time::Duration::from_millis(100);
-    cx.executor().advance_clock(interval);
-    cx.run_until_parked();
-    assert_eq!(sizes(since), vec![Some((1504, 816))]);
-    cx.simulate_window_resize(handle, gpui::size(gpui::px(800.), gpui::px(600.)));
-    cx.executor().advance_clock(interval);
-    cx.run_until_parked();
-    assert_eq!(sizes(since), vec![Some((1504, 816)), Some((800, 600))]);
+        drain();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(then_wait));
+        drain();
+        sizes(since)
+    };
+    assert_eq!(resize(1200., 700., 30), Vec::new());
+    assert_eq!(resize(1300.4, 750., 69), Vec::new());
+    let first = vec![Some((1504, 816))];
+    assert_eq!(resize(1503.6, 816., 1), first);
+    assert_eq!(resize(800., 600., 99), first);
+    let both = vec![Some((1504, 816)), Some((801, 600))];
+    assert_eq!(resize(801., 600., 1), both);
 }

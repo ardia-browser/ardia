@@ -289,14 +289,15 @@ test("Tier 3 low-catch workflows gate routine PRs to land/full-ci while keeping 
 
   const fixturesDoc = YAML.parse(workflow("linux-engine-fixtures.yml"));
   assert.ok(fixturesDoc.on.pull_request.types.includes("labeled"));
-  const shardsRun = fixturesDoc.jobs.scope.steps.find((step) => step.id === "shards").run;
-  const runShards = (env) => {
-    const out = join(dir, `shards-${Math.random()}`);
+  const runStep = (script, env) => {
+    const out = join(dir, `output-${Math.random()}`);
     writeFileSync(out, "");
-    const res = spawnSync("bash", ["-c", shardsRun], { encoding: "utf8", env: { ...process.env, GITHUB_OUTPUT: out, ...env } });
+    const res = spawnSync("bash", ["-c", script], { encoding: "utf8", env: { ...process.env, GITHUB_RUN_ATTEMPT: "1", GITHUB_OUTPUT: out, ...env } });
     assert.equal(res.status, 0, res.stderr);
     return readFileSync(out, "utf8").trim();
   };
+  const shardsRun = fixturesDoc.jobs.scope.steps.find((step) => step.id === "shards").run;
+  const runShards = (env) => runStep(shardsRun, env);
   assert.equal(runShards({ GITHUB_EVENT_NAME: "pull_request", ONLY: "", LABELS: '["bug"]' }), "shards=[]");
   assert.equal(runShards({ GITHUB_EVENT_NAME: "pull_request", ONLY: "", LABELS: '["land"]' }), "shards=[1,2,3,4,5]");
   assert.equal(runShards({ GITHUB_EVENT_NAME: "pull_request", ONLY: "", LABELS: '["full-ci"]' }), "shards=[1,2,3,4,5]");
@@ -305,16 +306,45 @@ test("Tier 3 low-catch workflows gate routine PRs to land/full-ci while keeping 
   const kaniDoc = YAML.parse(workflow("kani.yml"));
   assert.ok(kaniDoc.on.pull_request.types.includes("labeled"));
   const kaniPlan = kaniDoc.jobs.plan.steps.find((step) => step.id === "plan").run;
-  assert.match(kaniPlan, /--pr-blocking/);
+  const kaniArgs = (event, labels, base) => runStep(`node() { echo "$*"; }\n${kaniPlan}`, { GITHUB_EVENT_NAME: event, LABELS: JSON.stringify(labels), BASE: base });
+  for (const [event, labels, base, flag] of [
+    ["pull_request", [], "--base HEAD^1", " --pr-blocking"],
+    ["pull_request", ["bug"], "--base HEAD^1", " --pr-blocking"],
+    ["pull_request", ["bug", "land"], "--base HEAD^1", ""],
+    ["pull_request", ["full-ci"], "--base HEAD^1", ""],
+    ["schedule", null, "--all", ""],
+    ["workflow_dispatch", null, "--all", ""],
+  ]) {
+    assert.equal(kaniArgs(event, labels, base), `jobs=scripts/ci/kani.mjs plan ${base}${flag}`, `${event} ${JSON.stringify(labels)}`);
+  }
 
   const perfDoc = YAML.parse(workflow("perf-gate.yml"));
   assert.deepEqual(Object.keys(perfDoc.on), ["workflow_dispatch"]);
 
   const rustDoc = YAML.parse(workflow("rust.yml"));
   assert.ok(rustDoc.on.pull_request.types.includes("labeled"));
-  assert.match(rustDoc.jobs.changes.outputs.core_boringssl, /crypto_or_boringssl/);
-  assert.match(rustDoc.jobs.changes.outputs.core_macos, /apple_ffi/);
-  assert.match(rustDoc.jobs["core-linux-boringssl"].if, /needs\.changes\.outputs\.core_boringssl == 'true'/);
+  const rustLabels = rustDoc.jobs.changes.steps.find((step) => step.id === "labels").run;
+  for (const [event, labels, land] of [["pull_request", ["bug"], false], ["pull_request", ["land"], true], ["pull_request", ["full-ci"], true], ["push", null, true]]) {
+    assert.equal(runStep(rustLabels, { GITHUB_EVENT_NAME: event, LABELS: JSON.stringify(labels) }), `land=${land}`);
+  }
+  const evaluate = (expression, context) => new Function(...Object.keys(context), `return ${expression.replace(/^\$\{\{|\}\}$/g, "")}`)(...Object.values(context));
+  for (const [job, output, scope, direct] of [
+    ["core-linux-boringssl", "core_boringssl", "core_linux", "crypto_or_boringssl"],
+    ["core-macos", "core_macos", "core_macos", "apple_ffi"],
+  ]) {
+    const planned = (land, outcome, scoped, touched) => evaluate(rustDoc.jobs.changes.outputs[output], {
+      steps: { labels: { outputs: { land: String(land) } }, filter: { outcome, outputs: { [scope]: String(scoped), [direct]: String(touched) } } },
+    });
+    assert.equal(planned(false, "success", true, false), false, `${output} skips a routine PR`);
+    assert.equal(planned(true, "success", true, false), true, `${output} runs with land or full-ci`);
+    assert.equal(planned(false, "success", true, true), true, `${output} runs on a direct edit`);
+    assert.equal(planned(true, "success", false, false), false, `${output} skips an unrelated change even with land`);
+    assert.equal(planned(false, "failure", false, false), true, `${output} runs when the filter can't tell`);
+    const starts = (value, result = "success") => evaluate(rustDoc.jobs[job].if, { cancelled: () => false, needs: { changes: { result, outputs: { [output]: value } } } });
+    assert.equal(starts("true"), true, `${job} runs when ${output} is true`);
+    assert.equal(starts("false"), false, `${job} skips when ${output} is false`);
+    assert.equal(starts("true", "failure"), false, `${job} skips when changes failed`);
+  }
 
   const gate = createRequire(import.meta.url)("../../.github/land/gate.cjs");
   for (const file of ["linux-engine-fixtures.yml", "kani.yml", "rust.yml"]) {

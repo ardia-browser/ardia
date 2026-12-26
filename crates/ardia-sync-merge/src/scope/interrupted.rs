@@ -6,7 +6,8 @@ pub(super) type Replaced = HashMap<String, Option<SyncRecord>>;
 const MOST_INTERRUPTIONS: u32 = 3;
 
 pub(super) struct Lost {
-    since: Millis,
+    checked: Millis,
+    waited: Millis,
     place: Place,
 }
 
@@ -110,7 +111,11 @@ pub(super) fn merge_or_undo(
         before.put_back(state);
         state.runtime.interruptions += 1;
         for (id, place) in backlog {
-            let lost = Lost { since: now, place };
+            let lost = Lost {
+                checked: now,
+                waited: 0,
+                place,
+            };
             state.runtime.lost.entry(id).or_insert(lost);
         }
     } else {
@@ -144,9 +149,10 @@ impl ScopeState {
         }
         let read: HashSet<&String> = read.iter().collect();
         lost.retain(|id, file| {
-            file.since = file.since.min(now);
+            file.waited += now.saturating_sub(file.checked).max(0);
+            file.checked = now;
             let found = read.contains(id) || file.place.is_merged(self);
-            !found && now.saturating_sub(file.since) <= give_up
+            !found && file.waited <= give_up
         });
         self.runtime.lost = lost;
     }

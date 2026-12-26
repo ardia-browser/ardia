@@ -5703,7 +5703,7 @@ test("Windows launcher transactions never require ktmw32.dll at app startup", ()
   const direct = /\b(?:Create|Commit|Rollback)Transaction\s*\(/;
   assert.deepEqual(rust(app).filter((path) => direct.test(maskLiterals(production(read(path))))), [],
     "resolve optional transaction functions at runtime so the Windows app has no static KTM import");
-  const source = production(read(`${app}/plugins/programs/os/platform/windows.rs`));
+  const source = production(read(`${app}/plugins/os_fs/windows/in_place.rs`));
   assert.match(source, /load_with_flags\(\s*"ktmw32\.dll"\s*,\s*LOAD_LIBRARY_SEARCH_SYSTEM32\s*,?\s*\)/);
 });
 
@@ -5712,8 +5712,10 @@ test("a Windows launcher update checks and writes the same file inside one trans
   const publish = rustFns(code).filter(({ name }) => name === "replace_launcher");
   assert.ok(publish.some(({ body }) => /\breplace_checked\s*\(/.test(body)));
   const checked = functionBody(code, "replace_checked");
-  assert.match(checked, /CreateFileTransactedW\b[\s\S]*file\.read_exact\b[\s\S]*file\.write_all\b[\s\S]*commit_transaction\s*\(/);
-  assert.doesNotMatch(checked, /\b(?:write_atomic(?:_if)?|rename(?:_entry)?|replace)\s*\(/);
+  assert.match(checked, /file\.read_exact\b[\s\S]*\brewrite\s*\([^)]*\bis_expected\b/);
+  const rewrite = functionBody(maskLiterals(production(read(`${app}/plugins/os_fs/windows/in_place.rs`))), "rewrite");
+  assert.match(rewrite, /CreateFileTransactedW\b[\s\S]*is_expected\(&mut file\)[\s\S]*file\.write_all\b[\s\S]*functions\.commit\)\s*\(/);
+  for (const body of [checked, rewrite]) assert.doesNotMatch(body, /\b(?:write_atomic(?:_if)?|rename(?:_entry)?|replace)\s*\(/);
 });
 
 test("Unix pointer creation is exclusive and rollback verifies the displaced link before cleanup", () => {

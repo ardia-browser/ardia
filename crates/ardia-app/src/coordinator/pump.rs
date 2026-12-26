@@ -16,7 +16,15 @@ pub struct PumpReport {
     pub jobs: usize,
     pub rounds: usize,
     pub refresh: Vec<WindowId>,
+    pub page: Vec<WindowId>,
     pub repaint: Vec<WindowId>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Touch {
+    Store,
+    Page,
+    Repaint,
 }
 
 fn service_is_metadata(topic: ardia_engine::ServiceTopic) -> bool {
@@ -190,7 +198,19 @@ impl AppCoordinator {
     }
 
     pub(crate) fn touch(&self, window: WindowId) {
-        self.touched.lock().insert(window, true);
+        self.touch_at_least(window, Touch::Repaint);
+    }
+
+    pub(crate) fn touch_page(&self, window: WindowId) {
+        self.touch_at_least(window, Touch::Page);
+    }
+
+    fn touch_at_least(&self, window: WindowId, touch: Touch) {
+        self.touched
+            .lock()
+            .entry(window)
+            .and_modify(|noted| *noted = touch.max(*noted))
+            .or_insert(touch);
     }
 
     pub(crate) fn note_store_update(&self, update: &Update) {
@@ -220,7 +240,7 @@ impl AppCoordinator {
                 .filter_map(|tab| update.state.tab(tab.as_str()))
                 .map(|tab| &tab.window_id);
             for window in update.changes.windows.iter().chain(tab_windows) {
-                touched.entry(window.clone()).or_insert(false);
+                touched.entry(window.clone()).or_insert(Touch::Store);
             }
         }
         let structural = update.changes.topics.intersects(
@@ -407,11 +427,15 @@ impl AppCoordinator {
             self.wake();
         }
         let touched = std::mem::take(&mut *self.touched.lock());
-        report.repaint = touched
-            .iter()
-            .filter(|(_, repaint)| **repaint)
-            .map(|(window, _)| window.clone())
-            .collect();
+        let touched_by = |wanted: Touch| {
+            touched
+                .iter()
+                .filter(|(_, touch)| **touch == wanted)
+                .map(|(window, _)| window.clone())
+                .collect()
+        };
+        report.page = touched_by(Touch::Page);
+        report.repaint = touched_by(Touch::Repaint);
         report.refresh = touched.into_keys().collect();
         report
     }
@@ -445,6 +469,31 @@ mod tests {
         let report = world.app.pump();
         assert_eq!(report.refresh, vec![window.clone()]);
         assert_eq!(report.repaint, vec![window]);
+    }
+
+    #[test]
+    fn a_page_touch_never_lowers_a_repaint_its_window_already_owes() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let world = World::new(1);
+        let window = world.app.store().snapshot().window_order[0].clone();
+        world.app.pump();
+        world.app.touch_page(window.clone());
+        let report = world.app.pump();
+        assert_eq!(report.refresh, vec![window.clone()]);
+        assert_eq!(report.page, vec![window.clone()]);
+        assert!(report.repaint.is_empty());
+        for page_first in [false, true] {
+            if page_first {
+                world.app.touch_page(window.clone());
+                world.app.touch(window.clone());
+            } else {
+                world.app.touch(window.clone());
+                world.app.touch_page(window.clone());
+            }
+            let report = world.app.pump();
+            assert_eq!(report.repaint, vec![window.clone()]);
+            assert!(report.page.is_empty());
+        }
     }
 
     #[test]

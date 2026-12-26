@@ -235,6 +235,7 @@ pub(crate) struct NativeViewState {
     window: AnyWindowHandle,
     focus_handle: FocusHandle,
     background: Cell<Hsla>,
+    painted_background: Cell<Option<Hsla>>,
     scales_by_layer: Cell<bool>,
     round_visible_clip: Cell<bool>,
     resting_offset: Cell<Point<ScaledPixels>>,
@@ -303,6 +304,7 @@ impl NativeView {
             window: window.handle,
             focus_handle: cx.focus_handle(),
             background: Cell::new(Hsla::transparent_black()),
+            painted_background: Cell::new(None),
             scales_by_layer: Cell::new(false),
             round_visible_clip: Cell::new(false),
             resting_offset: Cell::new(Point::default()),
@@ -342,9 +344,18 @@ impl NativeView {
             return;
         }
         // The color is part of what the element paints.
-        let window = self.0.window;
+        let state = Rc::downgrade(&self.0);
         cx.defer(move |cx| {
-            window.update(cx, |_, window, _| window.refresh()).ok();
+            let Some(state) = state.upgrade() else {
+                return;
+            };
+            if state.painted_background.get() == Some(state.background.get()) {
+                return;
+            }
+            state
+                .window
+                .update(cx, |_, window, _| window.refresh())
+                .ok();
         });
     }
 
@@ -577,13 +588,15 @@ impl Element for NativeViewElement {
             self.0.0.hole_radii.get()
         };
         let hole_corner_radii = radii.map(|radius| ScaledPixels((radius.0 * hole_scale).max(0.)));
+        let background = self.0.0.background.get();
+        self.0.0.painted_background.set(Some(background));
         window.next_frame.scene.insert_primitive(PaintNativeView {
             order: 0,
             id,
             hitbox_id: hitbox.id,
             bounds,
             content_mask,
-            background: self.0.0.background.get(),
+            background,
             scales_by_layer: self.0.0.scales_by_layer.get(),
             layout_size,
             scale,
@@ -1822,6 +1835,48 @@ mod tests {
                     .map(|native_view| native_view.background)
                     .collect::<Vec<_>>();
                 assert_eq!(backgrounds, [Hsla::from(rgb(0x00ff00))]);
+            })
+            .unwrap();
+    }
+
+    struct Tinted {
+        native_view: NativeView,
+        color: Hsla,
+        renders: usize,
+    }
+
+    impl Render for Tinted {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            self.renders += 1;
+            self.native_view.set_background(self.color, cx);
+            div().size_full().child(self.native_view.clone())
+        }
+    }
+
+    #[gpui::test]
+    fn a_background_set_while_drawing_is_painted_by_that_frame_alone(cx: &mut TestAppContext) {
+        let window = cx.add_window(|window, cx| Tinted {
+            native_view: new_native_view(window, cx),
+            color: rgb(0xff0000).into(),
+            renders: 0,
+        });
+        cx.run_until_parked();
+        let green = Hsla::from(rgb(0x00ff00));
+        let before = window
+            .update(cx, |view, _, cx| {
+                view.color = green;
+                cx.notify();
+                view.renders
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window
+            .update(cx, |view, window, _| {
+                assert_eq!(
+                    window.rendered_frame.scene.native_views[0].background,
+                    green
+                );
+                assert_eq!(view.renders, before + 1, "one frame shows the new color");
             })
             .unwrap();
     }

@@ -169,7 +169,7 @@ pub struct AppCoordinator {
     jobs: Mutex<VecDeque<Job>>,
     pub(crate) feed: Arc<EngineFeed>,
     waker: Mutex<Option<Waker>>,
-    touched: Mutex<HashMap<WindowId, bool>>,
+    touched: Mutex<HashMap<WindowId, pump::Touch>>,
     spare_renderer_due: Mutex<Option<EngineProfileId>>,
     pub(crate) launch_spare_after_present: Mutex<Option<WindowId>>,
     dirty: AtomicBool,

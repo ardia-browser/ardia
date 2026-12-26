@@ -1010,7 +1010,7 @@ impl AppCoordinator {
             }) {
                 Some(Ok(())) => {
                     if !was_visible {
-                        self.touch(window.clone());
+                        self.touch_page(window.clone());
                     }
                 }
                 Some(Err(problem)) if problem.is_gone() => {
@@ -5600,6 +5600,31 @@ mod tests {
 
         fn fail_next_show(&self, msg: &str) {
             self.transport.fail_shows.lock().push_back(msg.into());
+        }
+    }
+
+    #[test]
+    fn a_page_placed_in_its_slot_redraws_the_page_and_not_the_whole_window() {
+        for backend in [EngineBackend::Linux, EngineBackend::Windows] {
+            let _scope = ControlScope::isolated();
+            let h = SlotApp::build(backend, false);
+            h.pump_all();
+            h.app
+                .page_slots(h.window.clone(), vec![(h.tab.clone(), h.frame)], Vec::new());
+            let mut page = false;
+            for _ in 0..8 {
+                let report = h.app.pump();
+                assert!(
+                    report.repaint.is_empty(),
+                    "{backend:?}: placing a page drops no cached row"
+                );
+                page |= report.page.contains(&h.window);
+                if report.rounds == 0 {
+                    break;
+                }
+            }
+            assert_eq!(h.show_calls().len(), 1, "{backend:?}: the page is placed");
+            assert!(page, "{backend:?}: the window redraws its page");
         }
     }
 

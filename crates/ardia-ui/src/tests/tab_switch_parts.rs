@@ -81,6 +81,30 @@ fn switching_tabs_rebuilds_only_the_rows_whose_selection_changed(cx: &mut TestAp
 }
 
 #[gpui::test]
+fn a_changed_page_redraws_the_card_and_address_field_and_keeps_every_row(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let tabs = titled_tabs(&browser, cx, 20);
+    browser.activate_tab(cx, &tabs[2]);
+    browser.redraw(cx);
+    browser.settle_rows(cx);
+    let panes =
+        |cx: &mut TestAppContext| browser.update(cx, |view, _, cx| view.pane_render_counts(cx));
+    let (rows, drawn) = (rows_built(), panes(cx));
+    browser.update(cx, |view, _, cx| view.redraw_page(cx));
+    cx.run_until_parked();
+    let redrawn = panes(cx);
+    assert!(
+        redrawn[1].0 > drawn[1].0,
+        "the card draws the page it now shows"
+    );
+    assert!(
+        redrawn[0].0 > drawn[0].0,
+        "the sidebar draws the address field it can hold"
+    );
+    assert_eq!(rows_built(), rows, "no tab row changed, so none is rebuilt");
+}
+
+#[gpui::test]
 fn a_new_window_draws_its_panes_once(cx: &mut TestAppContext) {
     cx.update(bind_global_keybindings);
     let host = MockUiHost::fresh();

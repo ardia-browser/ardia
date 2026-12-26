@@ -32,7 +32,7 @@ struct Asked {
     document: i32,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Leaving {
     agreed: Vec<Asked>,
     silent: Vec<Asked>,
@@ -42,14 +42,8 @@ pub(super) struct Leaving {
 impl Leaving {
     fn forget_left_documents(&mut self, engine: &Arc<dyn BrowserEngine>) {
         for asked in [&mut self.agreed, &mut self.silent] {
-            asked.retain(|asked| asked.still_there(engine));
+            asked.retain(|asked| document_of(engine, asked.page) == Some(asked.document));
         }
-    }
-}
-
-impl Asked {
-    fn still_there(&self, engine: &Arc<dyn BrowserEngine>) -> bool {
-        document_of(engine, self.page) == Some(self.document)
     }
 }
 
@@ -72,10 +66,7 @@ pub(super) fn leave_and_close(
     if serving.still().is_err() {
         return finish(Err(nobody_waits(&w, false)));
     }
-    if let Some(engine) = c.engine() {
-        leaving.forget_left_documents(&engine);
-    }
-    let next = asks_next(c, &w, &leaving);
+    let next = next_step(c, &w, &mut leaving);
     if matches!(next, Next::Close) {
         return close_pages_then_window(c, w, serving, warned, leaving, finish);
     }
@@ -85,14 +76,14 @@ pub(super) fn leave_and_close(
         let stayed = match next {
             Next::Ask(tab, page) => asked_to_leave(&me, tab, page, &left, &mut leaving).await,
             Next::End(pages) => {
-                let asked = [leaving.agreed.as_slice(), &leaving.silent].concat();
+                let asked = leaving.clone();
                 let closes = |c: &AppCoordinator| {
                     let action = Action::CloseWindow { window: w.clone() };
-                    let sure = matches!(c.begin_warning(&action, warned.as_ref(), true), Ok(None));
-                    let same_pages = c
-                        .engine()
-                        .is_some_and(|engine| asked.iter().all(|asked| asked.still_there(&engine)));
-                    if sure && same_pages && serving.serving() {
+                    let unwarned = c.begin_warning(&action, warned.as_ref(), true);
+                    let still_ends = serving.serving()
+                        && matches!(unwarned, Ok(None))
+                        && matches!(next_step(c, &w, &mut asked.clone()), Next::End(_));
+                    if still_ends {
                         tabs_of(c, &w)
                     } else {
                         Vec::new()
@@ -310,10 +301,11 @@ fn tabs_of(c: &AppCoordinator, window: &WindowId) -> Vec<TabId> {
         .unwrap_or_default()
 }
 
-fn asks_next(c: &AppCoordinator, window: &WindowId, leaving: &Leaving) -> Next {
+fn next_step(c: &AppCoordinator, window: &WindowId, leaving: &mut Leaving) -> Next {
     let Some(engine) = c.engine().filter(|engine| engine.is_started()) else {
         return Next::Close;
     };
+    leaving.forget_left_documents(&engine);
     let tabs = tabs_of(c, window);
     let pages: Vec<_> = {
         let bridge = c.bridge.lock();

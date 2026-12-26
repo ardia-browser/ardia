@@ -702,6 +702,34 @@ mod tests {
     }
 
     #[test]
+    fn no_silent_page_ends_once_a_quiet_page_starts_to_ask() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let already = crate::coordinator::leaving::ended().len();
+        let rig = Rig::new();
+        let quiet = rig.pages_that_ask(2)[1].1;
+        let asks = rig.engine.set_asks_before_leaving(quiet, false);
+        asks.expect("it asks nothing yet");
+        let (silent, reply) = rig.silent_page(0);
+        let session = rig.engine.tab_info(silent).expect("a page").tab_id;
+        let engine = rig.engine.clone();
+        rig.engine
+            .set_service_handler("ac_tasks_list", move |_, _| {
+                let asks = engine.set_asks_before_leaving(quiet, true);
+                asks.expect("now it asks");
+                let task = json!({ "type": "renderer", "pid": PROCESS, "tabIds": [session] });
+                Ok(json!({ "tasks": [task] }))
+            });
+        rig.answer_time_passes();
+        assert_eq!(crate::coordinator::leaving::ended().len(), already);
+        assert!(rig.engine.leave_prompts().contains(&quiet), "it is asked");
+        assert!(rig.engine.answer_leave_prompt(quiet, false));
+        rig.answer(reply).expect_err("the page stays");
+        assert!(rig.is_open());
+        assert!(rig.engine.tab_info(silent).is_ok());
+        assert_eq!(crate::coordinator::leaving::ended().len(), already);
+    }
+
+    #[test]
     fn a_silent_page_lives_when_its_caller_leaves() {
         let _scope = crate::control_scope::ControlScope::isolated();
         let already = crate::coordinator::leaving::ended().len();

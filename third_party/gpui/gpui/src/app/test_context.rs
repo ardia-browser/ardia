@@ -719,6 +719,11 @@ impl TestAppContext {
     }
 
     #[allow(missing_docs)]
+    pub fn leaves_keys_to_pointer(&self, window: AnyWindowHandle) -> bool {
+        self.test_window(window).leaves_keys_to_pointer()
+    }
+
+    #[allow(missing_docs)]
     pub fn set_frame_on_screen(&self, window: AnyWindowHandle, shown: Option<bool>) {
         self.test_window(window).set_frame_on_screen(shown);
     }

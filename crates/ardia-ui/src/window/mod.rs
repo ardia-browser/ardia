@@ -58,8 +58,9 @@ use std::collections::HashMap;
 
 use ardia_state::WindowId;
 use ardia_state::model::Frame;
+use ardia_state::settings::Settings;
 use gpui::{
-    App, Bounds, ExternalWindowHandle, Global, Pixels, Point, Size, TitlebarOptions,
+    App, Bounds, ExternalWindowHandle, Global, Pixels, Point, Size, TitlebarOptions, Window,
     WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowOptions, point, px, size,
 };
 
@@ -219,6 +220,70 @@ pub const fn chrome_background() -> WindowBackgroundAppearance {
     crate::platform::chrome_background_for(ardia_state::platform::Platform::current())
 }
 
+pub const fn transparent_window_supported() -> bool {
+    crate::platform::transparent_window_supported()
+}
+
+fn niri_desktop(niri_socket: Option<&std::ffi::OsStr>, desktops: Option<&str>) -> bool {
+    niri_socket.is_some()
+        || desktops.is_some_and(|desktop| {
+            desktop
+                .split(':')
+                .any(|name| name.eq_ignore_ascii_case("niri"))
+        })
+}
+
+#[cfg(test)]
+thread_local! {
+    static BORDER_BACKGROUND_FOR_TESTS: std::cell::Cell<Option<bool>> =
+        const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+pub fn paint_border_background_as(value: Option<bool>) {
+    BORDER_BACKGROUND_FOR_TESTS.with(|cell| cell.set(value));
+}
+
+pub fn compositor_paints_border_background() -> bool {
+    #[cfg(test)]
+    if let Some(value) = BORDER_BACKGROUND_FOR_TESTS.with(std::cell::Cell::get) {
+        return value;
+    }
+    if !transparent_window_supported() {
+        return false;
+    }
+    let socket = std::env::var_os("NIRI_SOCKET");
+    let desktops = std::env::var("XDG_CURRENT_DESKTOP").ok();
+    niri_desktop(socket.as_deref(), desktops.as_deref())
+}
+
+pub const fn chrome_background_for(transparent_window: bool) -> WindowBackgroundAppearance {
+    crate::platform::transparent_chrome_background(transparent_window)
+}
+
+pub fn transparent_window_transparency(settings: &Settings) -> Option<f32> {
+    (transparent_window_supported() && settings.transparent_window).then(|| {
+        if settings.window_transparency.is_finite() {
+            settings.window_transparency.clamp(0.0, 1.0) as f32
+        } else {
+            0.0
+        }
+    })
+}
+
+pub fn transparent_window_enabled(settings: &Settings) -> bool {
+    transparent_window_transparency(settings).is_some()
+}
+
+pub fn apply_chrome_background(window: &Window, transparent_window: bool) {
+    if transparent_window_supported() {
+        let wanted = chrome_background_for(transparent_window);
+        if window.background_appearance() != wanted {
+            window.set_background_appearance(wanted);
+        }
+    }
+}
+
 pub const fn floating_kind() -> gpui::WindowKind {
     floating_kind_on(ardia_state::shortcuts::Platform::current())
 }
@@ -288,6 +353,15 @@ pub fn window_options(spec: WindowSpec) -> WindowOptions {
         host_window: spec.host_window,
         ..WindowOptions::default()
     }
+}
+
+pub fn window_options_for_transparent_chrome(
+    spec: WindowSpec,
+    transparent_window: bool,
+) -> WindowOptions {
+    let mut options = window_options(spec);
+    options.window_background = chrome_background_for(transparent_window);
+    options
 }
 
 #[cfg(test)]
@@ -375,6 +449,31 @@ mod tests {
             "Wayland has no protocol to keep a window above other apps"
         );
         assert!(offers_keep_on_top_button_on(Mac, false));
+    }
+
+    #[test]
+    fn transparent_chrome_is_alpha_capable_only_on_linux() {
+        use crate::platform::{Platform, chrome_background_for_transparent};
+        assert_eq!(
+            chrome_background_for_transparent(Platform::Linux, true),
+            WindowBackgroundAppearance::Blurred
+        );
+        assert_eq!(
+            chrome_background_for_transparent(Platform::Linux, false),
+            WindowBackgroundAppearance::Opaque
+        );
+        assert_eq!(
+            chrome_background_for_transparent(Platform::Mac, true),
+            WindowBackgroundAppearance::LiquidGlass
+        );
+        assert_eq!(
+            chrome_background_for_transparent(Platform::Windows, true),
+            WindowBackgroundAppearance::Opaque
+        );
+        assert_eq!(
+            chrome_background_for_transparent(Platform::Windows, false),
+            WindowBackgroundAppearance::Opaque
+        );
     }
 
     #[test]
@@ -475,5 +574,17 @@ mod tests {
         assert!(hidden_instance(Some("1")));
         assert!(!hidden_instance(Some("0")));
         assert!(!hidden_instance(None));
+    }
+
+    #[test]
+    fn niri_border_backgrounds_are_detected_from_its_socket_or_desktop_name() {
+        assert!(niri_desktop(
+            Some(std::ffi::OsStr::new("/run/user/1000/niri.sock")),
+            None
+        ));
+        assert!(niri_desktop(None, Some("niri")));
+        assert!(niri_desktop(None, Some("wlroots:Niri")));
+        assert!(!niri_desktop(None, Some("KDE")));
+        assert!(!niri_desktop(None, None));
     }
 }

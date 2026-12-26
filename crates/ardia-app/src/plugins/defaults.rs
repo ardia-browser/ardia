@@ -83,6 +83,8 @@ pub const CONFIG_SETTING_KEYS: &[&str] = &[
     "selectedTopApp",
     "elementOutlines",
     "interfaceStyle",
+    "transparentWindow",
+    "windowTransparency",
     "windowButtons",
     "glassTintWithTheme",
     "glassTintAmount",

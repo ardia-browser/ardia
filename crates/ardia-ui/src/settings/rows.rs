@@ -438,6 +438,11 @@ pub const CONTROL_PILL_LINE: &str =
     "While a program controls Ardia, a pill at the bottom of the page shows its icon and Stop.";
 const NEEDS_SIDEBAR: &str = "Use vertical tabs to change this";
 const NEEDS_CALENDAR: &str = "Allow calendar access to use this";
+const TRANSPARENT_WINDOW: When = if crate::platform::transparent_window_supported() {
+    When::Always
+} else {
+    When::Unavailable
+};
 const NEEDS_AUTOMATIC: &str = "Set Engine to Automatic in General to use this";
 const NEEDS_WEBKIT: &str = "Set Engine to Automatic or WebKit in General to use this";
 
@@ -987,6 +992,14 @@ pub const ROWS: &[Row] = &[
         .says("How much the profile color tints the glass.")
         .keys("liquid glass tint strength intensity colour color glossy tint amount profile colour theme tint glass with the profile colour")
         .when(When::Glass, "Choose the Glass style to use this"),
+    row("appearance.transparentWindow", Appearance, "Look", "Transparent window", Toggle("transparentWindow"))
+        .explains("Lets the desktop show through the window chrome, following the theme's translucency. Web pages stay opaque.")
+        .keys("transparent window transparency translucent opacity see-through wallpaper desktop compositor blur linux wayland")
+        .when(TRANSPARENT_WINDOW, ""),
+    row("appearance.windowTransparency", Appearance, "Look", "Window transparency", Control::Custom(C::WindowTransparency))
+        .says("How much more the desktop shows through the window. 0% follows the theme's own translucency.")
+        .keys("transparent window transparency opacity see-through wallpaper desktop compositor blur slider percent linux wayland")
+        .when(TRANSPARENT_WINDOW, ""),
     row("appearance.elementOutlines", Appearance, "Look", "Outlines around tiles and fields", Toggle("elementOutlines"))
         .says("Off is flatter, like Arc.")
         .keys("outline outlines border borders edge stroke ring flat arc pinned tiles top apps address field clean"),

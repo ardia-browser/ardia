@@ -241,7 +241,7 @@ impl Palette {
             toolbar_hover: c(roles.toolbar_hover),
             toolbar_pressed: c(roles.toolbar_pressed),
             url_pill: c(roles.url_pill),
-            card: c(treatment.content_fill),
+            card: c(roles.card),
             card_edge: c(roles.card_edge),
             divider: c(theme.pinned_divider),
             hairline: c(themed(|r| r.divider, dia.primary_1200)),
@@ -385,6 +385,8 @@ pub struct Look {
     pub dark: bool,
     pub glass: bool,
     pub glass_tint: f32,
+    pub window_transparency: Option<f32>,
+    pub content_fill: Hsla,
     pub text_size: SidebarTextSize,
     pub high_contrast: bool,
     ink: Option<Rc<Look>>,
@@ -422,7 +424,11 @@ fn shown_profile(state: &BrowserState, window: &str) -> Option<Arc<Profile>> {
 
 impl Look {
     pub fn page_background(&self) -> Hsla {
-        hsla(self.treatment.page_background())
+        if self.window_translucent() {
+            self.content_fill
+        } else {
+            hsla(self.treatment.page_background())
+        }
     }
 
     #[cfg(any(debug_assertions, test, feature = "preview"))]
@@ -527,6 +533,19 @@ impl Look {
             }
         });
         let mut p = Palette::new(&theme, &treatment, name);
+        let window_transparency = crate::window::transparent_window_transparency(&state.settings);
+        let content_fill = if window_transparency.is_some() {
+            hsla(theme.window_tint[0]).blend(hsla(theme.roles.card))
+        } else {
+            p.card
+        };
+        if let Some(transparency) = window_transparency {
+            let opacity = (1.0 - transparency).clamp(0.0, 1.0);
+            p.card = Hsla {
+                a: p.card.a * opacity,
+                ..p.card
+            };
+        }
         if !state.settings.element_outlines {
             p.pinned_resting_stroke = gpui::transparent_black();
         }
@@ -543,6 +562,8 @@ impl Look {
             p,
             dark,
             glass,
+            window_transparency,
+            content_fill,
             text_size: state.settings.sidebar_text_size,
             ink: None,
             surface: None,
@@ -589,8 +610,19 @@ impl Look {
             && self.ink.as_ref().map(|ink| &ink.p) == other.ink.as_ref().map(|ink| &ink.p)
             && self.glass == other.glass
             && self.glass_tint == other.glass_tint
+            && self.window_transparency == other.window_transparency
+            && self.content_fill == other.content_fill
             && self.text_size == other.text_size
             && self.high_contrast == other.high_contrast
+    }
+
+    pub fn window_translucent(&self) -> bool {
+        self.window_transparency.is_some()
+    }
+
+    pub fn window_alpha(&self) -> Option<f32> {
+        self.window_transparency
+            .map(|transparency| (1.0 - transparency).clamp(0.0, 1.0))
     }
 
     pub fn backdrop(&self, active: bool) -> BackdropLayerSpec {
@@ -940,11 +972,43 @@ mod tests {
     }
 
     #[test]
-    fn the_card_is_the_window_content_fill() {
+    fn the_card_follows_the_theme_card_role() {
+        let parsed = ardia_theme::theme_file::parse_theme_file(
+            "catppuccin.json",
+            r##"{"dark":{"card":"#1E1E2ED7"},"light":{"card":"#EFF1F5D7"}}"##,
+        );
+        let _base = ardia_theme::theme_file::base_theme_here(parsed.roles);
         let state = state();
         let look = Look::new(&state, "missing", WindowAppearance::Dark);
+        assert_eq!(look.p.card, hsla(look.theme.roles.card));
         assert_eq!(look.p.card, hsla(look.treatment.content_fill));
-        assert!((look.p.card.a - 0.5).abs() < 0.01);
+        assert!((look.p.card.a - 0xD7 as f32 / 255.0).abs() < 0.01);
+        assert!((look.p.card.a - 0.843).abs() < 0.01);
+        let light = Look::new(&state, "missing", WindowAppearance::Light);
+        assert_eq!(light.p.card, hsla(light.theme.roles.card));
+        assert!((light.p.card.a - 0xD7 as f32 / 255.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn window_transparency_scales_the_chrome_and_follows_the_setting() {
+        let mut state = state();
+        let settings = Arc::make_mut(&mut state.settings);
+        settings.transparent_window = true;
+        settings.window_transparency = 0.25;
+        let look = Look::new(&state, "missing", WindowAppearance::Dark);
+        if crate::window::transparent_window_supported() {
+            assert_eq!(look.window_transparency, Some(0.25));
+            assert!(look.window_translucent());
+            assert!((look.window_alpha().unwrap() - 0.75).abs() < 1e-6);
+            assert!((look.p.card.a - 0.5 * 0.75).abs() < 0.01);
+            assert!((look.content_fill.a - 1.0).abs() < 1e-6);
+            assert_eq!(look.content_fill, look.content_fill.opacity(1.0));
+        } else {
+            assert_eq!(look.window_transparency, None);
+            assert!(!look.window_translucent());
+            assert!((look.p.card.a - 0.5).abs() < 0.01);
+            assert_eq!(look.content_fill, look.p.card);
+        }
     }
 
     #[test]

@@ -448,6 +448,8 @@ settings! {
     selected_top_app: "selectedTopApp" => SelectedTopApp = SelectedTopApp::Ring, any, true;
     element_outlines: "elementOutlines" => bool = true, any, true;
     interface_style: "interfaceStyle" => InterfaceStyle = InterfaceStyle::Glass, any, true;
+    transparent_window: "transparentWindow" => bool = false, any, true;
+    window_transparency: "windowTransparency" => f64 = 0.0, fraction, true;
     window_buttons: "windowButtons" => WindowButtons = WindowButtons::Native, any, false;
     glass_tint_with_theme: "glassTintWithTheme" => bool = false, any, true;
     glass_tint_amount: "glassTintAmount" => f64 = 0.8, fraction, true;

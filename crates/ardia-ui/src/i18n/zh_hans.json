@@ -2531,5 +2531,9 @@
  "Windows couldn't check this update, so it blocked it (error {code}). Your current version still works. Check your connection and update again later.": "Windows 无法检查此更新，因此将其阻止（错误 {code}）。当前版本仍可使用。请检查网络连接，稍后再更新。",
  "Windows blocked this update because of its reputation (error {code}). Your current version still works. The details are in Windows Security > Protection history.": "Windows 因信誉问题阻止了此更新（错误 {code}）。当前版本仍可使用。详情请见“Windows 安全中心 > 保护历史记录”。",
  "Ardia couldn't unpack this update, so nothing was changed. Your current version still works. Free some disk space, then update again.": "Ardia 无法解压此更新，因此未做任何更改。当前版本仍可使用。请释放一些磁盘空间，然后重新更新。",
- "A policy on this PC blocked this update (error {code}). Your current version still works. On a work or school PC, ask your administrator.": "此电脑上的策略阻止了此更新（错误 {code}）。当前版本仍可使用。如果是工作或学校电脑，请联系管理员。"
+ "A policy on this PC blocked this update (error {code}). Your current version still works. On a work or school PC, ask your administrator.": "此电脑上的策略阻止了此更新（错误 {code}）。当前版本仍可使用。如果是工作或学校电脑，请联系管理员。",
+ "Transparent window": "透明窗口",
+ "Lets the desktop show through the window chrome, following the theme's translucency. Web pages stay opaque.": "让桌面透过窗口外观显示，透明度跟随主题的半透明设置。网页内容保持不透明。",
+ "Window transparency": "窗口透明度",
+ "How much more the desktop shows through the window. 0% follows the theme's own translucency.": "让桌面更多地透过窗口显示。0% 时跟随主题自身的半透明设置。"
 }

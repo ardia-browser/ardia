@@ -1909,6 +1909,102 @@ fn glass_tint(view: &SettingsWindowView, row: &Row) -> AnyElement {
     )
 }
 
+pub(crate) fn format_transparency_percent(value: f64) -> String {
+    let percent = if value.is_finite() {
+        value.clamp(0.0, 1.0) * 100.0
+    } else {
+        0.0
+    };
+    let rounded = (percent * 10.0).round() / 10.0;
+    if (rounded - rounded.round()).abs() < 0.001 {
+        format!("{rounded:.0}%")
+    } else {
+        format!("{rounded:.1}%")
+    }
+}
+
+pub(crate) fn parse_transparency_percent(text: &str) -> Option<f64> {
+    let trimmed = text.trim().trim_end_matches('%').trim();
+    let value: f64 = trimmed.parse().ok()?;
+    if !value.is_finite() || !(0.0..=100.0).contains(&value) {
+        return None;
+    }
+    Some(((value / 100.0) * 10_000.0).round() / 10_000.0)
+}
+
+fn window_transparency(view: &SettingsWindowView) -> AnyElement {
+    let p = view.look.p;
+    let emit = view.emit.clone();
+    let value = view.state.settings.window_transparency.clamp(0.0, 1.0) as f32;
+    let label = format_transparency_percent(view.state.settings.window_transparency);
+    let focused = view.window_transparency_focused;
+    let group = SharedString::new_static("window-transparency-field");
+    let field = div()
+        .id("window-transparency-field")
+        .debug_selector(|| "input:windowTransparency".into())
+        .h(px(24.))
+        .px(px(6.))
+        .rounded(px(crate::primitives::tokens::radius::control()))
+        .border(px(crate::primitives::tokens::THICK_HAIRLINE))
+        .border_color(if focused {
+            p.field_border
+        } else {
+            gpui::transparent_black()
+        })
+        .bg(if focused {
+            p.field
+        } else {
+            gpui::transparent_black()
+        })
+        .when(!focused, |this| {
+            this.group_hover(group.clone(), move |style| {
+                style.bg(p.field).border_color(p.field_border)
+            })
+        })
+        .flex()
+        .items_center()
+        .child(
+            div()
+                .w(px(46.))
+                .child(view.window_transparency_input.clone()),
+        );
+    div()
+        .debug_selector(|| "window-transparency-control".into())
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .child(
+            div()
+                .debug_selector(|| "slider:windowTransparency".into())
+                .w(px(160.))
+                .px(px(7.))
+                .child(
+                    Slider::new("slider:windowTransparency", value, &p)
+                        .steps(100)
+                        .keyboard(crate::i18n::t("Window transparency"), label)
+                        .on_change(move |fraction, window, cx| {
+                            emit.send(
+                                patch(SettingsPatch::new().set(
+                                    "windowTransparency",
+                                    f64::from(fraction).clamp(0.0, 1.0),
+                                )),
+                                window,
+                                cx,
+                            )
+                        }),
+                ),
+        )
+        .child(
+            div()
+                .id("window-transparency-group")
+                .group(group)
+                .flex()
+                .items_center()
+                .child(field),
+        )
+        .into_any_element()
+}
+
 fn tab_corners(view: &SettingsWindowView, row: &Row) -> AnyElement {
     use ardia_state::settings::TAB_CORNERS_MAX;
     let in_force = f64::from(crate::sidebar::row_look::chrome_radius());
@@ -2928,6 +3024,7 @@ fn custom_control(view: &SettingsWindowView, row: &'static Row, which: Custom) -
             .into_any_element()
         }
         Custom::GlassTint => glass_tint(view, row),
+        Custom::WindowTransparency => window_transparency(view),
         Custom::HighContrast => {
             let on = settings.high_contrast_text(crate::look::system_increase_contrast());
             toggle(view, "sidebarTextContrast", on, |on| {
@@ -4359,6 +4456,23 @@ mod tests {
             );
         });
         assert!(mouse_title(&["t".to_owned()], platform).is_none());
+    }
+
+    #[test]
+    fn transparency_percentages_parse_and_format_round_trip() {
+        assert_eq!(format_transparency_percent(0.0), "0%");
+        assert_eq!(format_transparency_percent(0.42), "42%");
+        assert_eq!(format_transparency_percent(0.425), "42.5%");
+        assert_eq!(format_transparency_percent(1.0), "100%");
+        assert_eq!(parse_transparency_percent("42"), Some(0.42));
+        assert_eq!(parse_transparency_percent("42%"), Some(0.42));
+        assert_eq!(parse_transparency_percent(" 12.5 % "), Some(0.125));
+        assert_eq!(parse_transparency_percent("0"), Some(0.0));
+        assert_eq!(parse_transparency_percent("100"), Some(1.0));
+        assert_eq!(parse_transparency_percent("-1"), None);
+        assert_eq!(parse_transparency_percent("101"), None);
+        assert_eq!(parse_transparency_percent(""), None);
+        assert_eq!(parse_transparency_percent("nope"), None);
     }
 
     #[test]

@@ -2345,6 +2345,81 @@ fn onboarding_imports_watch_only_their_own_run_and_keep_completed_results(cx: &m
     assert_eq!(shown, Some((8, "Safari".to_owned(), true)));
 }
 
+#[gpui::test]
+fn appearance_transparent_window_toggle_slider_and_manual_field(cx: &mut TestAppContext) {
+    if !crate::window::transparent_window_supported() {
+        return;
+    }
+    let mut s = Win::settings_on(cx, "settings-pane:Appearance");
+    s.update(|_, window, _| window.activate_window());
+    s.reveal("appearance.transparentWindow");
+    assert!(s.has("toggle:transparentWindow"));
+    assert!(s.has("slider:windowTransparency"));
+    assert!(s.has("input:windowTransparency"));
+    let field_painted = |s: &mut Win<'_, SettingsWindowView>| {
+        let input = s.bounds("input:windowTransparency").expect("manual field");
+        let field = s.read(|v| v.look.p.field);
+        s.update(|_, window, _| {
+            let scale = window.scale_factor();
+            let target = input.scale(scale);
+            let scene = window.rendered_scene().flatten_groups();
+            scene.quads.iter().any(|quad| {
+                quad.background
+                    .as_solid()
+                    .is_some_and(|color| color == field)
+                    && quad.bounds.intersect(&target).size.width.0 > target.size.width.0 * 0.5
+                    && quad.bounds.intersect(&target).size.height.0 > target.size.height.0 * 0.5
+            })
+        })
+    };
+    assert!(
+        !field_painted(&mut s),
+        "the manual field looks like plain text at rest"
+    );
+    let input = s.bounds("input:windowTransparency").expect("manual field");
+    let mut visual = VisualTestContext::from_window(s.handle.into(), s.cx);
+    visual.simulate_mouse_move(input.center(), None, gpui::Modifiers::none());
+    visual.run_until_parked();
+    assert!(
+        field_painted(&mut s),
+        "hovering the manual field shows its box"
+    );
+    visual.simulate_mouse_move(point(px(1.), px(1.)), None, gpui::Modifiers::none());
+    visual.run_until_parked();
+    assert!(
+        !field_painted(&mut s),
+        "leaving the manual field hides its box again"
+    );
+
+    s.click("toggle:transparentWindow");
+    assert!(s.cfg().transparent_window);
+    let slider = s.bounds("slider:windowTransparency").expect("slider");
+    s.click_at(slider.center());
+    assert!(
+        (s.cfg().window_transparency - 0.5).abs() < 0.02,
+        "slider center sets about half transparency: {}",
+        s.cfg().window_transparency
+    );
+
+    s.click("input:windowTransparency");
+    assert!(s.read(|v| v.window_transparency_focused));
+    assert!(s.update(|v, window, cx| { v.window_transparency_input.read(cx).is_focused(window) }));
+    assert!(
+        field_painted(&mut s),
+        "the focused manual field shows its box"
+    );
+    s.keys("cmd-a");
+    s.typed("42");
+    s.keys("enter");
+    assert!(
+        (s.cfg().window_transparency - 0.42).abs() < 1e-6,
+        "typing a percentage updates the setting: {}",
+        s.cfg().window_transparency
+    );
+    let typed = s.read_cx(|v, cx| v.window_transparency_input.read(cx).text().to_owned());
+    assert_eq!(typed, "42%");
+}
+
 fn opened_kind<V: 'static>(w: &mut Win<'_, V>) -> gpui::WindowKind {
     VisualTestContext::from_window(w.handle.into(), w.cx).window_kind()
 }

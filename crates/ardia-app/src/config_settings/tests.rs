@@ -58,6 +58,33 @@ fn each_setting_is_checked_with_the_old_apps_words() {
 }
 
 #[test]
+fn transparent_window_settings_are_checked_and_read() {
+    let invalid = read_doc(json!({ "settings": {
+        "transparentWindow": "yes",
+        "windowTransparency": 1.5
+    }}));
+    assert_eq!(
+        invalid.problems,
+        vec![
+            "config.json: transparentWindow must be true or false".to_owned(),
+            "config.json: windowTransparency must be a number from 0 to 1".to_owned(),
+        ]
+    );
+    let valid = read_doc(json!({ "settings": {
+        "transparentWindow": true,
+        "windowTransparency": 0.4
+    }}));
+    assert!(valid.problems.is_empty(), "{:?}", valid.problems);
+    assert_eq!(
+        valid.values,
+        vec![
+            ("transparentWindow".into(), json!(true)),
+            ("windowTransparency".into(), json!(0.4)),
+        ]
+    );
+}
+
+#[test]
 fn the_link_keys_stay_apart_shortcuts_parse_and_launch_actions_must_run() {
     let read = read_doc(json!({ "settings": {
         "peekModifier": "alt",

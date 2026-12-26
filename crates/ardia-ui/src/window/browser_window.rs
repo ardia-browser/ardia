@@ -574,11 +574,13 @@ impl BrowserWindowView {
                 .update(cx, |view, cx| view.request_close(window, cx))
                 .is_err()
         });
+        let accepted_decorations = crate::window::client_frame::wanted_decorations_for(
+            state.settings.window_buttons,
+            crate::window::transparent_window_enabled(&state.settings),
+        );
         let mut view = BrowserWindowView {
             host,
-            asked_decorations: crate::window::client_frame::wanted_decorations(
-                state.settings.window_buttons,
-            ),
+            asked_decorations: accepted_decorations,
             window_id,
             state: Arc::clone(&state),
             look,
@@ -1126,6 +1128,7 @@ impl BrowserWindowView {
         crate::scale::sync(&self.state, cx);
         crate::window::client_frame::follow_decorations(
             self.state.settings.window_buttons,
+            crate::window::transparent_window_enabled(&self.state.settings),
             &mut self.asked_decorations,
             window,
         );
@@ -4592,7 +4595,7 @@ impl BrowserWindowView {
             me,
             browser.tab_ids.iter().cloned(),
             stock.keys().cloned().collect(),
-            self.look.p.card,
+            self.look.content_fill,
             private,
         );
         let released_focus =
@@ -5127,6 +5130,11 @@ impl BrowserWindowView {
                 .id("page")
                 .debug_selector(|| "page".into())
                 .place_at(page)
+                .rounded_t(px(corners.top))
+                .rounded_b(px(corners.bottom))
+                .when(chrome.look.window_translucent(), |this| {
+                    this.bg(chrome.look.content_fill)
+                })
                 .child(stock(full, local, local))
                 .into_any_element();
         }
@@ -5164,6 +5172,11 @@ impl BrowserWindowView {
                 .id("page")
                 .debug_selector(|| "page".into())
                 .place_at(page)
+                .rounded_t(px(corners.top))
+                .rounded_b(px(corners.bottom))
+                .when(chrome.look.window_translucent(), |this| {
+                    this.bg(chrome.look.content_fill)
+                })
                 .when_some(
                     self.new_tab_linger
                         .over(Some(&active.id))
@@ -5350,6 +5363,9 @@ impl BrowserWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        self.backdrop
+            .set_window_transparency(self.look.window_transparency);
+        crate::window::apply_chrome_background(window, self.look.window_translucent());
         let now = crate::sidebar::motion_clock::now();
         crate::sidebar::motion_clock::note_still(cx.reduce_motion());
         crate::primitives::retired_images::drain_retired(cx);
@@ -5648,6 +5664,7 @@ impl BrowserWindowView {
             self.popup_natives
                 .attach(&slot, false, handle, background, window, cx)
                 .map(|view| {
+                    view.set_background(background, cx);
                     view.set_round_visible_clip(true);
                     self.popup_natives.round(
                         &slot,

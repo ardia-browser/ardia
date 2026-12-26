@@ -47,6 +47,7 @@ pub enum Custom {
     CaptionOpacity,
     CaptionLines,
     GlassTint,
+    WindowTransparency,
     HighContrast,
     AfterClosing,
     TabStripMode,

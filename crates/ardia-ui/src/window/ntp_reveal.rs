@@ -11,7 +11,7 @@ pub const HOLD_TIMEOUT: Duration = Duration::from_millis(650);
 const READY_PROGRESS: f32 = 0.5;
 
 pub fn page_attach_background(loading: bool, look: &crate::look::Look) -> gpui::Hsla {
-    if loading {
+    if loading && !look.window_translucent() {
         look.p.card
     } else {
         look.page_background()

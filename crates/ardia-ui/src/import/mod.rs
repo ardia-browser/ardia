@@ -1777,6 +1777,9 @@ fn footer_button(
 impl Render for ImportWindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.backdrop
+            .set_window_transparency(self.look.window_transparency);
+        crate::window::apply_chrome_background(window, self.look.window_translucent());
+        self.backdrop
             .place_lights(traffic_light_origin(lights::SETTINGS_CENTER), window);
         self.backdrop.apply(window, motion_clock::now());
         let p = self.look.p;
@@ -1934,6 +1937,11 @@ impl Render for ImportWindowView {
                 steps::unlock_body(self, &id, &service, &name, many, error.as_deref())
             }
         };
+        let background = if self.look.window_translucent() {
+            self.look.content_fill
+        } else {
+            canvas
+        };
         div()
             .id("import-window")
             .children(self.backdrop.fallback(window))
@@ -1948,12 +1956,12 @@ impl Render for ImportWindowView {
             .on_action(cx.listener(Self::on_run_command))
             .on_action(cx.listener(Self::on_reserved))
             .on_action(cx.listener(Self::on_dismiss))
-            .bg(canvas)
+            .bg(background)
             .child(crate::primitives::sheets::window_scroll_body(
                 "import-body",
                 PAD_X,
                 &self.scroll,
-                canvas,
+                background,
                 self.look.high_contrast,
                 body,
             ))

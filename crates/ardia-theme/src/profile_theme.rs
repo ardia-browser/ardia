@@ -1364,10 +1364,12 @@ impl Theme {
     }
 
     pub fn treatment(&self) -> WindowTreatment {
-        match &self.backdrop.custom {
+        let mut treatment = match &self.backdrop.custom {
             Some(custom) => WindowTreatment::custom(custom.clone(), self.roles.dark),
             None => WindowTreatment::preset(&self.backdrop.tint, self.roles.dark),
-        }
+        };
+        treatment.content_fill = self.roles.card;
+        treatment
     }
 
     pub fn tinted(&self) -> Theme {

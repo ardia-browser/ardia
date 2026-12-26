@@ -24,6 +24,7 @@ pub struct BackdropDriver {
     gradients: BackdropGradients,
     gradients_shown: Option<BackdropGradients>,
     gradient_override: Option<BackdropGradients>,
+    window_transparency: Option<f32>,
     raster: Option<(FallbackRaster, Arc<RenderImage>)>,
     retired_swipe_rasters: Vec<Arc<RenderImage>>,
     grain: Option<(GrainKey, Arc<RenderImage>)>,
@@ -421,6 +422,17 @@ impl BackdropDriver {
         self.gradients_shown
     }
 
+    pub fn set_window_transparency(&mut self, transparency: Option<f32>) {
+        let transparency = transparency.map(|value| {
+            if value.is_finite() {
+                value.clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        });
+        self.window_transparency = transparency;
+    }
+
     pub fn fit(&mut self, look: &crate::look::Look, window: &Window) {
         let viewport = window.viewport_size();
         let size = [f32::from(viewport.width), f32::from(viewport.height)];
@@ -516,6 +528,7 @@ impl BackdropDriver {
             spec: self.shown.or(self.target)?,
             gradients: self.gradients_shown.unwrap_or(self.gradients),
             active: crate::window::looks_active(window),
+            transparency: self.window_transparency,
         })
     }
 
@@ -769,6 +782,7 @@ mod gradient_tests {
                 spec: look.0,
                 gradients: look.1,
                 active: true,
+                transparency: None,
             }
             .color_at(at, WINDOW),
         )

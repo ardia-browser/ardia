@@ -231,6 +231,9 @@ pub struct SettingsWindowView {
     pub(crate) new_tab_url: Entity<TextInput>,
     pub(crate) new_tab_typed: String,
     new_tab_saved: Option<String>,
+    pub(crate) window_transparency_input: Entity<TextInput>,
+    pub(crate) window_transparency_focused: bool,
+    window_transparency_shown: String,
     pub(crate) profile_name: Entity<TextInput>,
     pub(crate) sheet_amount: Entity<TextInput>,
     pub(crate) site_input: Entity<TextInput>,
@@ -297,7 +300,20 @@ impl SettingsWindowView {
                 .tab_to_next()
                 .labelled("Site")
         });
+        let window_transparency_shown =
+            panes::format_transparency_percent(state.settings.window_transparency);
+        let window_transparency_input = {
+            let shown = window_transparency_shown.clone();
+            cx.new(move |cx| {
+                let mut input = TextInput::new("0%", cx)
+                    .tab_to_next()
+                    .labelled("Window transparency");
+                input.set_text(shown, false, cx);
+                input
+            })
+        };
         let style = Self::input_style(&look);
+        let transparency_style = Self::transparency_input_style(&look);
         search.update(cx, |input, cx| input.set_style(style, cx));
         shortcut_search.update(cx, |input, cx| input.set_style(style, cx));
         profile_name.update(cx, |input, cx| input.set_style(style, cx));
@@ -306,6 +322,7 @@ impl SettingsWindowView {
         rename_input.update(cx, |input, cx| input.set_style(style, cx));
         container_name.update(cx, |input, cx| input.set_style(style, cx));
         site_input.update(cx, |input, cx| input.set_style(style, cx));
+        window_transparency_input.update(cx, |input, cx| input.set_style(transparency_style, cx));
         let automations = automations::Automations::new(style, window, cx);
         let extras = extras::Extras::new(style, window, cx);
         let people = cx.new(|_| {
@@ -316,10 +333,18 @@ impl SettingsWindowView {
         });
         let profile_name_focus = profile_name.read(cx).focus_handle(cx);
         let new_tab_focus = new_tab_url.read(cx).focus_handle(cx);
+        let window_transparency_focus = window_transparency_input.read(cx).focus_handle(cx);
         let subscriptions = vec![
             cx.observe_global::<keybindings::ActiveShiftLayer>(|this, cx| {
                 this.shift_layer = keybindings::shift_layer(cx);
                 cx.notify();
+            }),
+            cx.on_focus(&window_transparency_focus, window, |this, _, cx| {
+                this.window_transparency_focused = true;
+                cx.notify();
+            }),
+            cx.on_blur(&window_transparency_focus, window, |this, _, cx| {
+                this.commit_window_transparency(cx)
             }),
             cx.on_blur(&profile_name_focus, window, |this, _, cx| {
                 this.commit_profile_name(cx)
@@ -337,6 +362,11 @@ impl SettingsWindowView {
             cx.subscribe_in(&profile_name, window, Self::on_profile_name),
             cx.subscribe_in(&sheet_amount, window, Self::on_sheet_amount),
             cx.subscribe_in(&new_tab_url, window, Self::on_new_tab_url),
+            cx.subscribe_in(
+                &window_transparency_input,
+                window,
+                Self::on_window_transparency,
+            ),
             cx.subscribe_in(&rename_input, window, Self::on_rename_input),
             cx.subscribe_in(&container_name, window, Self::on_container_name),
             cx.subscribe_in(&site_input, window, Self::on_site_input),
@@ -408,11 +438,13 @@ impl SettingsWindowView {
         host.sync_command(crate::host::SyncCommand::Refresh);
         let sync_status = host.sync_status();
         let last_blocker = host.content_blocker();
+        let accepted_decorations = crate::window::client_frame::wanted_decorations_for(
+            state.settings.window_buttons,
+            crate::window::transparent_window_enabled(&state.settings),
+        );
         let mut view = SettingsWindowView {
             emit: Emit::new(cx.weak_entity(), Self::handle),
-            asked_decorations: crate::window::client_frame::wanted_decorations(
-                state.settings.window_buttons,
-            ),
+            asked_decorations: accepted_decorations,
             host,
             state,
             look,
@@ -459,6 +491,9 @@ impl SettingsWindowView {
             new_tab_url,
             new_tab_typed: String::new(),
             new_tab_saved: None,
+            window_transparency_input,
+            window_transparency_focused: false,
+            window_transparency_shown,
             profile_name,
             sheet_amount,
             site_input,
@@ -901,9 +936,18 @@ impl SettingsWindowView {
         InputStyle::themed(look, ardia_theme::FieldSurface::Field)
     }
 
+    fn transparency_input_style(look: &Look) -> InputStyle {
+        InputStyle {
+            font_size: crate::primitives::tokens::type_size::small(),
+            text: look.p.text_secondary,
+            ..crate::primitives::text_input::text_field_style(look)
+        }
+    }
+
     fn sync_input_styles(&self, cx: &mut Context<Self>) {
         let style = Self::input_style(&self.look);
         let field_style = crate::primitives::text_input::text_field_style(&self.look);
+        let transparency_style = Self::transparency_input_style(&self.look);
         self.search
             .update(cx, |input, cx| input.set_style(style, cx));
         self.shortcut_search
@@ -914,6 +958,8 @@ impl SettingsWindowView {
             .update(cx, |input, cx| input.set_style(style, cx));
         self.new_tab_url
             .update(cx, |input, cx| input.set_style(style, cx));
+        self.window_transparency_input
+            .update(cx, |input, cx| input.set_style(transparency_style, cx));
         self.rename_input
             .update(cx, |input, cx| input.set_style(style, cx));
         self.container_name
@@ -1078,6 +1124,7 @@ impl SettingsWindowView {
         crate::scale::sync(&self.state, cx);
         crate::window::client_frame::follow_decorations(
             self.state.settings.window_buttons,
+            crate::window::transparent_window_enabled(&self.state.settings),
             &mut self.asked_decorations,
             window,
         );
@@ -1478,6 +1525,82 @@ impl SettingsWindowView {
         self.new_tab_typed = saved.clone();
         self.new_tab_url
             .update(cx, |input, cx| input.set_text(saved, false, cx));
+    }
+
+    fn sync_window_transparency_input(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let shown = panes::format_transparency_percent(self.state.settings.window_transparency);
+        if self.window_transparency_shown == shown {
+            return;
+        }
+        self.window_transparency_shown = shown.clone();
+        if !self.window_transparency_input.read(cx).is_focused(window) {
+            self.window_transparency_input
+                .update(cx, |input, cx| input.set_text(shown, false, cx));
+        }
+    }
+
+    fn set_window_transparency_value(&mut self, value: f64) {
+        let value = ((value.clamp(0.0, 1.0)) * 10_000.0).round() / 10_000.0;
+        if (value - self.state.settings.window_transparency).abs() <= 1e-9 {
+            return;
+        }
+        self.host.dispatch(Action::UpdateSettings {
+            patch: ardia_state::settings::SettingsPatch::new().set("windowTransparency", value),
+            from_sync: false,
+        });
+    }
+
+    fn commit_window_transparency(&mut self, cx: &mut Context<Self>) {
+        let typed = self.window_transparency_input.read(cx).text().to_owned();
+        let value = panes::parse_transparency_percent(&typed)
+            .unwrap_or(self.state.settings.window_transparency);
+        self.set_window_transparency_value(value);
+        let shown = panes::format_transparency_percent(value);
+        self.window_transparency_shown = shown.clone();
+        self.window_transparency_input
+            .update(cx, |input, cx| input.set_text(shown, false, cx));
+        self.window_transparency_focused = false;
+        cx.notify();
+    }
+
+    fn reset_window_transparency_input(&mut self, cx: &mut Context<Self>) {
+        let shown = panes::format_transparency_percent(self.state.settings.window_transparency);
+        self.window_transparency_shown = shown.clone();
+        self.window_transparency_input
+            .update(cx, |input, cx| input.set_text(shown, false, cx));
+        self.window_transparency_focused = false;
+        cx.notify();
+    }
+
+    fn on_window_transparency(
+        &mut self,
+        input: &Entity<TextInput>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            InputEvent::Changed { .. } => {
+                if let Some(value) =
+                    panes::parse_transparency_percent(&input.read(cx).text().to_owned())
+                {
+                    self.set_window_transparency_value(value);
+                }
+                cx.notify();
+            }
+            InputEvent::Submit(_) => {
+                self.commit_window_transparency(cx);
+                window.focus(&self.focus, cx);
+            }
+            InputEvent::Cancel => {
+                if self.dismiss_overlays_if_open(window, cx) {
+                    return;
+                }
+                self.reset_window_transparency_input(cx);
+                window.focus(&self.focus, cx);
+            }
+            _ => {}
+        }
     }
 
     fn on_sheet_amount(
@@ -2694,13 +2817,22 @@ impl SettingsWindowView {
                 });
             });
         }
+        self.backdrop
+            .set_window_transparency(self.look.window_transparency);
+        crate::window::apply_chrome_background(window, self.look.window_translucent());
         let p = self.look.p;
         self.sync_profile_name(cx);
         self.sync_new_tab_url(cx);
+        self.sync_window_transparency_input(window, cx);
         self.sub.memo.frame = Default::default();
         self.note_blocker_outage();
         self.menu_viewport = window.viewport_size();
         extras::pairing_probe::ensure_pairing_probe(self, cx);
+        let card_fill = if self.look.window_translucent() {
+            self.look.content_fill
+        } else {
+            p.canvas()
+        };
         div()
             .id("settings-window")
             .children(self.backdrop.fallback(window))
@@ -2749,7 +2881,7 @@ impl SettingsWindowView {
                     .h_full()
                     .flex()
                     .flex_col()
-                    .bg(p.canvas())
+                    .bg(card_fill)
                     .relative()
                     .child(self.rebuilt_pane(cx))
                     .child(self.toolbar()),

@@ -302,6 +302,53 @@ impl Tx<'_> {
         Ok(())
     }
 
+    pub(super) fn upsert_boost(
+        &mut self,
+        profile: ProfileId,
+        origin: String,
+        mut boost: crate::boosts::SiteBoost,
+    ) -> Result<(), ActionError> {
+        if profile.is_incognito() {
+            return Ok(());
+        }
+        boost.updated_at = self.now;
+        let engine = self.s.engine_profile(&profile);
+        let mut next = (*self.s.boosts).clone();
+        if next.upsert(&engine, &origin, boost) {
+            self.s.boosts = Arc::new(next);
+            self.out.changes.note(Topics::BOOSTS, false);
+        }
+        Ok(())
+    }
+
+    pub(super) fn remove_boost(
+        &mut self,
+        profile: ProfileId,
+        origin: String,
+    ) -> Result<(), ActionError> {
+        if profile.is_incognito() {
+            return Ok(());
+        }
+        let engine = self.s.engine_profile(&profile);
+        let mut next = (*self.s.boosts).clone();
+        if next.remove(&engine, &origin) {
+            self.s.boosts = Arc::new(next);
+            self.out.changes.note(Topics::BOOSTS, false);
+        }
+        Ok(())
+    }
+
+    pub(super) fn forget_profile_library(&mut self, engine: &str) {
+        if self.s.typed_redirects.profiles().any(|(e, _)| e == engine) {
+            Arc::make_mut(&mut self.s.typed_redirects).forget(engine);
+            self.out.changes.note(Topics::TYPED_REDIRECTS, false);
+        }
+        if self.s.boosts.of(engine).is_some() {
+            Arc::make_mut(&mut self.s.boosts).forget(engine);
+            self.out.changes.note(Topics::BOOSTS, false);
+        }
+    }
+
     pub(super) fn replace_history(
         &mut self,
         profile: ProfileId,

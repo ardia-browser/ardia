@@ -1007,6 +1007,12 @@ impl<'a> Tx<'a> {
                 index,
             } => self.move_bookmark(profile, id, parent, index),
             Action::SetAirTraffic { config } => self.set_air_traffic(config),
+            Action::UpsertBoost {
+                profile,
+                origin,
+                boost,
+            } => self.upsert_boost(profile, origin, boost),
+            Action::RemoveBoost { profile, origin } => self.remove_boost(profile, origin),
             Action::RenameBookmark { profile, id, title } => {
                 self.rename_bookmark(profile, id, title)
             }

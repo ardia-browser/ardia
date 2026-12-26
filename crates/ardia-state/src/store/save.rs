@@ -21,18 +21,18 @@ pub(super) fn save_dirty(
     let mut pin_backup = PinBackupOutcome::None;
     let mut pin_backup_failed = false;
     let mut session_saved = None;
-    let mut note = |ok: Result<(), String>, flag: &mut bool| {
+    let mut note = |ok: Result<(), String>, flag: Dirty| {
         if let Err(e) = ok {
-            *flag = true;
+            failed.set(flag);
             errors.push(e);
         }
     };
-    if dirty.session {
+    if dirty.has(Dirty::SESSION) {
         note(
             files
                 .note_profiles(&state.profiles, false)
                 .map_err(|e| format!("unlisted profiles: {e}")),
-            &mut failed.session,
+            Dirty::SESSION,
         );
         let unchanged = revision.is_some() && pin_guard.saved_revision == revision;
         let prepared = if unchanged {
@@ -59,7 +59,7 @@ pub(super) fn save_dirty(
                             files
                                 .note_profiles(&state.profiles, true)
                                 .map_err(|e| format!("unlisted profiles: {e}")),
-                            &mut failed.session,
+                            Dirty::SESSION,
                         );
                         #[cfg(test)]
                         fence_tests::pause_before_daily_backup(dir.root());
@@ -67,19 +67,19 @@ pub(super) fn save_dirty(
                             files
                                 .write_daily_backup(&json, now)
                                 .map_err(|e| format!("session backup: {e}")),
-                            &mut failed.session,
+                            Dirty::SESSION,
                         );
                     }
-                    Err(e) => note(Err(format!("session: {e}")), &mut failed.session),
+                    Err(e) => note(Err(format!("session: {e}")), Dirty::SESSION),
                 }
             }
             Err(e) => {
                 pin_backup_failed = true;
-                note(Err(format!("pin backup: {e}")), &mut failed.session);
+                note(Err(format!("pin backup: {e}")), Dirty::SESSION);
             }
         }
     }
-    if dirty.downloads {
+    if dirty.has(Dirty::DOWNLOADS) {
         let kept = if files.downloads_aside {
             dir.keep_aside(documents::DOWNLOADS, now)
                 .map(|_| files.downloads_aside = false)
@@ -90,32 +90,40 @@ pub(super) fn save_dirty(
             kept.and_then(|_| documents::save_downloads(dir, &state.downloads))
                 .map(|written| downloads_written = written)
                 .map_err(|e| format!("downloads: {e}")),
-            &mut failed.downloads,
+            Dirty::DOWNLOADS,
         );
     }
-    if dirty.bookmarks {
+    if dirty.has(Dirty::BOOKMARKS) {
         note(
             documents::save_bookmarks(dir, state.bookmarks.iter().map(|(k, t)| (k, &**t)))
                 .map(|_| ())
                 .map_err(|e| format!("bookmarks: {e}")),
-            &mut failed.bookmarks,
+            Dirty::BOOKMARKS,
         );
     }
-    if dirty.air_traffic {
+    if dirty.has(Dirty::AIR_TRAFFIC) {
         note(
             documents::save_air_traffic(dir, &state.air_traffic)
                 .map(|_| ())
                 .map_err(|e| format!("air traffic: {e}")),
-            &mut failed.air_traffic,
+            Dirty::AIR_TRAFFIC,
         );
     }
-    if dirty.typed_redirects {
+    if dirty.has(Dirty::TYPED_REDIRECTS) {
         note(
             documents::save_typed_redirects(dir, &state.typed_redirects)
                 .map(|_| ())
                 .map_err(|e| format!("typed redirects: {e}")),
-            &mut failed.typed_redirects,
+            Dirty::TYPED_REDIRECTS,
         );
+    }
+    if dirty.has(Dirty::BOOSTS) {
+        let outcome = match crate::boosts::save_boosts(dir, &state.boosts) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err("boosts: newer file version on disk".into()),
+            Err(e) => Err(format!("boosts: {e}")),
+        };
+        note(outcome, Dirty::BOOSTS);
     }
     let error = (!errors.is_empty()).then(|| errors.join("; "));
     SaveOutcome {

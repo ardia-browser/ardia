@@ -37,6 +37,17 @@
   },
   "rows": [
     {
+      "id": "boosts:origin-and-selector-sanitization",
+      "source": "main-world",
+      "guard": "Per-site Boosts accept only canonical http:// and https:// web origins without credentials, rejecting ardia://, chrome://, chrome-extension://, about:, devtools://, file://, javascript:, and data: URLs. Zapped selectors reject CSS rule breakouts ({, }, ;, <, >, comments, control chars) and cap lengths and counts; code strings strip NUL bytes and cap size; incognito profiles never persist Boosts.",
+      "checks": [
+        "crates/ardia-state/src/boosts/tests.rs#canonical_origin_accepts_only_http_and_https_web_origins",
+        "crates/ardia-state/src/boosts/tests.rs#selector_and_code_sanitization_reject_breakouts_and_cap_sizes",
+        "crates/ardia-state/src/boosts/tests.rs#boost_store_rejects_malformed_document_entries_without_panicking"
+      ],
+      "detected": false
+    },
+    {
       "id": "socket:doctor-hello",
       "source": "socket",
       "guard": "Doctor sends only hello when cliControl is enabled. It accepts a framed reply of up to 4096 bytes and emits a fixed status. No peer metadata, error messages or paths enter the local snapshot.",

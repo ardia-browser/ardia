@@ -36,8 +36,9 @@ def refusal(remote, ref, sha):
     unset = f"git branch --unset-upstream{'' if pushed == 'HEAD' else f' {target}'} && " if tracked else ""
     return (
         f"Blocked: this push would update {remote}'s main from {described_source(ref, sha)}, not from a local main branch. "
-        "A branch made from origin/main tracks it, so a bare `git push` (with push.default=upstream) or `HEAD:main` lands "
-        f"on main without a PR. Push the branch under its own name: `{unset}git push -u origin {pushed}:{target}`, then "
+        "A branch made from origin/main tracks it, so with push.default=upstream a bare `git push` or "
+        "`git push origin <branch>` lands on main without a PR, and `HEAD:main` always does. "
+        f"Push the branch under its own name: `{unset}git push -u origin {pushed}:{target}`, then "
         "open a PR (scripts/agent/worktree-setup makes new branches in a worktree push that way). Only the owner can push "
         f"another branch to main, by starting the session with {OWNER_OVERRIDE}=1."
     )

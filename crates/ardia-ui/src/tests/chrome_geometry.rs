@@ -40,6 +40,7 @@ fn base(layout: EffectiveLayout, (width, height): (f32, f32), inset: f32) -> Lay
         address: crate::window::layout::AddressChrome::Field,
         window_radius: WINDOW_CORNER_RADIUS,
         window_edge_radius: WINDOW_CORNER_RADIUS,
+        page_clears_peek: false,
     }
 }
 

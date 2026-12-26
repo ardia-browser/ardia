@@ -528,13 +528,13 @@ impl BrowserWindowView {
                 return;
             };
             let _ = view.update_in(cx, |view, window, cx| {
-                view.open_find_on(tab, FindMsg::OpenWith(query), window, cx);
+                view.find_the_selection(tab, query, window, cx);
             });
         })
         .detach();
     }
 
-    fn open_find_on(
+    pub(super) fn open_find_on(
         &mut self,
         tab: TabId,
         find: FindMsg,
@@ -593,7 +593,7 @@ impl BrowserWindowView {
         self.run_command_with_modifiers(id, None, window, cx);
     }
 
-    pub(crate) fn run_command_with_modifiers(
+    pub(super) fn carry_out_command(
         &mut self,
         id: &str,
         shortcut_modifiers: Option<ardia_state::shortcuts::Modifiers>,

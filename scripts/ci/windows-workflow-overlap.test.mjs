@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -64,11 +64,11 @@ test("Windows packaging overlaps dependency-check with make-installer and releas
 test("every Windows installer check runs once per CPU, and a release runs them on the installer it ships", () => {
   const { jobs } = workflow();
   const script = readFileSync(join(REPO, "scripts/windows/installer-check.ps1"), "utf8");
-  const parts = ["1", "2", "3", "4", "5", "6"];
-  assert.match(script, /\[ValidateSet\("all", "1", "2", "3", "4", "5", "6"\)\]\[string\[\]\]\$Shard = "all"/);
+  const parts = ["1", "2", "3", "4", "5", "6", "7"];
+  assert.match(script, /\[ValidateSet\("all", "1", "2", "3", "4", "5", "6", "7"\)\]\[string\[\]\]\$Shard = "all"/);
   assert.match(script, /function Test-InShard\(\[string\]\$part\) \{ return \$Shard -contains "all" -or \$Shard -contains \$part \}/);
   const cases = script.split("\n").filter((line) => /@\{.*Who = "/.test(line));
-  assert.deepEqual(cases.map((line) => line.match(/@\{ Shard = "([1-4])"; Who = "/)?.[1]), ["2", "1", "3", "4"]);
+  assert.deepEqual(cases.map((line) => line.match(/@\{ Shard = "([2-7])"; Who = "/)?.[1]), ["2", "7", "3", "4"]);
   assert.match(script, /if \(-not \$cases\[-1\]\.Installs\) \{ Invoke-Quietly \$installer "the install after the update checks" \}/);
   assert.match(script, /if \(Test-InShard "6"\) \{ & \(Join-Path \$PSScriptRoot "installer\\blocked\.test\.ps1"\) \}/);
   assert.match(script, /\$cases = @\(\$cases \| Where-Object \{ Test-InShard \$_\.Shard \}\)/);
@@ -86,13 +86,13 @@ test("every Windows installer check runs once per CPU, and a release runs them o
     assert.equal(second.if, "${{ !cancelled() && steps.installer.outcome == 'success' }}");
     assert.match(first.run, /installer-check\.ps1 .* -Shard 1 \}$/m);
     assert.equal(second.env.CHECK_SHARD, "${{ matrix.shard }}");
-    assert.match(second.run, /installer-check\.ps1 .* -Shard \$env:CHECK_SHARD$/);
+    assert.match(second.run, /installer-check\.ps1 .* -WaitLimitMs \$env:WAIT_LIMIT_MS -Shard \$env:CHECK_SHARD$/);
     assert.equal(update.strategy["fail-fast"], false);
     const packaging = jobs[`gpui-${cpu}`].steps;
     const blocked = packaging.findIndex((step) => step.run === "scripts/windows/installer/blocked.test.ps1");
     assert.equal(packaging[blocked].if, "env.FULL == 'true' && inputs.version == ''");
     assert.ok(packaging.findIndex((step) => step.id === "prep") < blocked && blocked < packaging.findIndex((step) => step.env?.BINS));
-    assert.deepEqual(["1", ...update.strategy.matrix.shard, "6"], parts);
+    assert.deepEqual(["1", ...update.strategy.matrix.shard, "6"].sort(), parts);
     const app = (id) => jobs[id].steps.find((step) => step.id === "assemble").run;
     assert.equal(app(`gpui-${cpu}-update`), app(`gpui-${cpu}`));
     assert.match(update.steps.find((step) => step.id === "installer").run, /make-installer\.ps1 .* -FastCompression$/);
@@ -199,4 +199,84 @@ test("Arm64 test runners repeat the Defender exclusions before they install anyt
     assert.ok(retry < steps.findIndex((step) => step.env?.BINS), "the runner is idle while it waits for the build");
     assert.deepEqual([steps[retry]["continue-on-error"], steps[retry]["timeout-minutes"], steps[retry].shell], [true, 1, "powershell"]);
   }
+});
+
+test("only the Arm64 checks shorten the installer's wait, so pull requests on x64 and every release wait the 30 s that ship", () => {
+  const { jobs } = workflow();
+  assert.equal(jobs["gpui-x64-update"].env.WAIT_LIMIT_MS, "30000");
+  assert.equal(jobs["gpui-arm64-update"].env.WAIT_LIMIT_MS, "3000");
+  for (const id of ["gpui-x64", "gpui-arm64", "gpui-x64-installer", "gpui-arm64-installer"]) assert.doesNotMatch(JSON.stringify(jobs[id]), /WaitLimitMs|WAIT_LIMIT_MS/, id);
+  const check = readFileSync(join(REPO, "scripts/windows/installer-check.ps1"), "utf8");
+  assert.match(check, /\[ValidateRange\(1000, 30000\)\]\[int\]\$WaitLimitMs = 30000/);
+  assert.match(check, /if \(\$WaitLimitMs -ne 30000\) \{ \$arguments \+= "\/waitlimit=\$WaitLimitMs" \}/);
+  assert.match(check, /if \(-not \$case\.Installs -and \$update\.Took -lt \$WaitLimitMs\) \{ throw /);
+  const setup = readFileSync(join(REPO, "scripts/windows/installer/Ardia.iss"), "utf8");
+  assert.match(setup, /StrToIntDef\(ExpandConstant\('\{param:waitlimit\|30000\}'\), 30000\);\s+if \(Result < 0\) or \(Result > 30000\) then Result := 30000;/);
+  assert.match(setup, /while RelaunchAsked and AppBlocksUpdate and \(Waited < WaitLimit\) do/);
+  assert.doesNotMatch(readFileSync(join(REPO, "crates/ardia-app/src/windows_updates/at_quit.rs"), "utf8"), /waitlimit/i);
+});
+
+test("main shares its Arm64 Cargo cache after everyone else's files, and only a full cache miss restores it", () => {
+  const { jobs } = workflow();
+  const { permissions, steps } = jobs["gpui-arm64-build"];
+  assert.equal(permissions.actions, "read");
+  const at = (match) => steps.findIndex(match);
+  const copy = at((step) => step.id === "cache-copy");
+  const saved = at((step) => step.uses === "./.github/actions/rust-cache-save");
+  assert.ok(at((step) => step.with?.name === "windows-arm64-bins") < saved && saved < copy);
+  assert.match(steps[copy].if, /steps\.env\.outputs\.save == 'true' && inputs\.version == '' && github\.ref == 'refs\/heads\/main' && \(github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch'\)/);
+  const upload = steps[copy + 1];
+  assert.equal(upload.if, "steps.cache-copy.outcome == 'success'");
+  for (const step of [steps[copy], upload]) assert.equal(step["continue-on-error"], true);
+  assert.deepEqual([upload.with.archive, upload.with["retention-days"]], [false, 3]);
+  assert.equal(upload.with.path, "${{ runner.temp }}/" + steps[copy].env.COPY);
+  const rust = steps.find((step) => step.id === "env").with;
+  assert.equal(rust.fallback_artifact, "${{ inputs.version == '' && format('" + steps[copy].env.COPY.replace(/\$\{\{ (.*) \}\}(.*)/, "{0}$2', $1") + ") || '' }}");
+  const action = YAML.parse(readFileSync(join(REPO, ".github/actions/rust-env/action.yml"), "utf8")).runs.steps;
+  const fetch = action.findIndex((step) => step.run?.includes('windows-cache.sh" fetch'));
+  for (const id of ["main-cache", "cache"]) {
+    assert.ok(action.findIndex((step) => step.id === id) < fetch);
+    assert.ok(action[fetch].if.includes(`steps.${id}.outputs.cache-matched-key == ''`), id);
+  }
+  assert.match(action[fetch + 1].run, /windows-cache\.sh" unpack$/);
+  assert.ok(fetch < action.findIndex((step) => step.name === "Rust toolchain"), "the copy arrives while Rust installs");
+});
+
+test("a missing Cargo cache comes from main's newest copy, never a fork's or a branch's, and a broken one leaves nothing", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "cargo-copy-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const bin = join(dir, "bin");
+  for (const path of ["bin", "System32", "payload/target", "ws"]) mkdirSync(join(dir, path), { recursive: true });
+  writeFileSync(join(dir, "payload/target/marker"), "main");
+  const sh = (name, body) => writeFileSync(join(bin, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
+  const tar = spawnSync("bash", ["--norc", "-c", "command -v tar"], { encoding: "utf8" }).stdout.trim();
+  symlinkSync(tar, join(dir, "System32/tar.exe"));
+  assert.equal(spawnSync(tar, ["-cf", join(dir, "copy.tar"), "-C", join(dir, "payload"), "target"]).status, 0);
+  sh("cygpath", 'echo "$SYSTEMROOT"');
+  sh("gh", 'echo "$2" >> "$LOG"; jq -r "$4" "$LIST"');
+  sh("curl", 'echo "${@: -1}" >> "$LOG"; cat "$BODY"');
+  const copy = (id, hour, from = {}, more = {}) => ({ id, expired: false, created_at: `2026-12-26T${hour}:00:00Z`, workflow_run: { head_branch: "main", repository_id: 1, head_repository_id: 1, ...from }, ...more });
+  const fetch = (artifacts, body = "copy.tar") => {
+    const log = join(dir, "log");
+    const ws = join(dir, "ws");
+    rmSync(log, { force: true });
+    rmSync(join(ws, ".cargo-cache-restore"), { recursive: true, force: true });
+    writeFileSync(join(dir, "list.json"), JSON.stringify({ artifacts }));
+    const run = spawnSync("bash", ["--norc", join(REPO, ".github/actions/rust-env/windows-cache.sh"), "fetch"], {
+      cwd: ws, encoding: "utf8",
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, SYSTEMROOT: dir, RUNNER_TEMP: dir, GITHUB_WORKSPACE: ws, GITHUB_REPOSITORY: "o/r", GITHUB_API_URL: "https://api.test", GH_TOKEN: "t", ARTIFACT: "copy.tar.zst", LOG: log, LIST: join(dir, "list.json"), BODY: join(dir, body) },
+    });
+    return { status: run.status, asked: readFileSync(log, "utf8").trim().split("\n"), left: readdirSync(join(ws, ".cargo-cache-restore")), out: run.stdout + run.stderr };
+  };
+  const good = fetch([copy(4, "09"), copy(5, "11"), copy(6, "12", { head_repository_id: 2 }), copy(7, "13", { head_branch: "topic" }), copy(8, "14", {}, { expired: true })]);
+  assert.equal(good.status, 0, good.out);
+  assert.deepEqual(good.asked, ["repos/o/r/actions/artifacts?name=copy.tar.zst&per_page=30", "https://api.test/repos/o/r/actions/artifacts/5/zip"]);
+  assert.deepEqual(good.left, ["ready"]);
+  assert.ok(existsSync(join(dir, "ws/.cargo-cache-restore/ready/target/marker")));
+  const none = fetch([copy(6, "12", { head_repository_id: 2 })]);
+  assert.deepEqual([none.status, none.asked.length, none.left], [0, 1, []], none.out);
+  writeFileSync(join(dir, "broken"), "<html>gateway timeout</html>");
+  const broken = fetch([copy(5, "11")], "broken");
+  assert.notEqual(broken.status, 0);
+  assert.deepEqual(broken.left, []);
 });

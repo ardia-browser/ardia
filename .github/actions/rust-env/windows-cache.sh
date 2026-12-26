@@ -13,6 +13,25 @@ windows_tar() {
   fi
 }
 
+if [[ $1 == fetch ]]; then
+  base="$GITHUB_WORKSPACE/.cargo-cache-restore"
+  mkdir -p "$base"
+  stage=$(mktemp -d "$base/stage.XXXXXXXX")
+  trap 'rm -rf "$stage"' EXIT
+  copies="repos/$GITHUB_REPOSITORY/actions/artifacts"
+  copy=$(gh api "$copies?name=$ARTIFACT&per_page=30" --jq '[.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == "main" and .workflow_run.head_repository_id == .workflow_run.repository_id)] | max_by(.created_at) | .id // empty' | tr -d '\r')
+  if [[ -z $copy ]]; then
+    echo "Cargo cache copy: main has no $ARTIFACT"
+    exit 0
+  fi
+  curl -fsSL --connect-timeout 10 --max-time 120 -H "Authorization: Bearer $GH_TOKEN" "${GITHUB_API_URL:-https://api.github.com}/$copies/$copy/zip" | "$native_tar" -xf - -C "$stage"
+  test -d "$stage/target"
+  rm -rf "$base/ready"
+  mv "$stage" "$base/ready"
+  echo "Cargo cache copy: restored main's $ARTIFACT, artifact $copy, in $SECONDS s"
+  exit 0
+fi
+
 if [[ $1 == unpack && -f $archive.zst ]]; then
   archive+=.zst
 fi

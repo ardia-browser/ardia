@@ -3717,7 +3717,9 @@ function windowsCacheScripts(steps) {
   const pack = save.runs.steps.find((step) => step.name === "Pack Windows Cargo cache");
   assert.equal(unpack.if, "runner.os == 'Windows' && inputs.restore_cargo_cache == 'true'");
   assert.equal(pack.if, "runner.os == 'Windows' && inputs.save == 'true'");
-  assert.equal(restore.runs.steps[restore.runs.steps.indexOf(unpack) - 1].id, "cache");
+  const [cached, copied] = restore.runs.steps.slice(restore.runs.steps.indexOf(unpack) - 2);
+  assert.equal(cached.id, "cache");
+  assert.equal(copied.name, "Restore main's copy of a missing Windows Cargo cache");
   const prep = save.runs.steps[save.runs.steps.indexOf(pack) - 1];
   assert.equal(prep.name, "Prune transient Cargo artifacts");
   assert.match(prep.run, /gpui-cache-times\.py record/);
@@ -4210,7 +4212,9 @@ test("Windows builds use their Cargo profile for both cache selection and prunin
     const save = steps.findIndex((step) => step.uses === "./.github/actions/rust-cache-save");
     assert.equal(steps[save].with.cache_path, "~/.cargo/registry/index\n~/.cargo/git/db\ntarget\n");
     assert.equal(steps.find((step) => step.id === "env").with.cache_path, steps[save].with.cache_path);
-    assert.doesNotMatch(JSON.stringify(steps.slice(save + 1)), /(?<!core-rs\/)\btarget\b/);
+    const copies = steps.filter((step) => step.id === "cache-copy");
+    assert.deepEqual(copies.map((step) => step.run), cpu === "arm64" ? ['mv target/cargo-cache.tar.zst "$RUNNER_TEMP/$COPY"'] : []);
+    assert.doesNotMatch(JSON.stringify(steps.slice(save + 1).filter((step) => !copies.includes(step))), /(?<!core-rs\/)\btarget\b/);
     assert.equal(steps[save].env.ZSTD_CLEVEL, "1");
     const cratesRestore = steps.find((step) => step.id === "crates-cache");
     assert.match(cratesRestore.uses, /^actions\/cache\/restore@/);

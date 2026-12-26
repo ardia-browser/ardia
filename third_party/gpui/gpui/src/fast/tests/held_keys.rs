@@ -189,7 +189,7 @@ fn every_order_of_steps_drops_only_what_outlived_its_window(
     system: System,
     cx: &mut TestAppContext,
 ) {
-    const LENGTH: u32 = 6;
+    const LENGTH: u32 = 7;
     let mut tried = 0;
     for pages in 0..8u32 {
         let pages = [0, 1, 2].map(|at| (pages >> at) & 1 == 1);
@@ -197,8 +197,9 @@ fn every_order_of_steps_drops_only_what_outlived_its_window(
             let steps: Vec<Step> = (0..LENGTH)
                 .map(|at| STEPS[plan / STEPS.len().pow(at) % STEPS.len()])
                 .collect();
+            let begins = matches!(steps[0], Step::Press | Step::PlainPress);
             let tells = matches!(steps.last(), Some(Step::Press | Step::Repeat));
-            if !tells || !can_happen(&steps, &pages) {
+            if !begins || !tells || !can_happen(&steps, &pages) {
                 continue;
             }
             tried += 1;

@@ -213,11 +213,11 @@ impl HeldKeys {
         let continues = known.is_some_and(|key| hold.continues(key.closing_that_ends_it));
         let held = match press {
             Press::New => false,
-            Press::Repeat => !closed || continues,
+            Press::Repeat => continues,
             Press::InPage { .. } if closed => hold.survived_a_closing() && continues,
-            Press::InPage { marked_repeat } => marked_repeat,
+            Press::InPage { marked_repeat } => marked_repeat && continues,
         };
-        if held && known.is_some() {
+        if held {
             return closed;
         }
         self.0.retain(|key| !is_this(key));

@@ -1,11 +1,26 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use ardia_state::actions::{Action, NewTab};
+use ardia_state::closed::ParkedPins;
 use ardia_state::model::TabPin;
 use ardia_state::sync_engine::scope::{ExtractContext, ScopeState};
 use ardia_state::{BrowserState, ProfileId};
 
 use super::tests::{Mac, mac, open_win, pstr, tmp};
+
+fn park_tile(m: &Mac, url: &str) {
+    let parked: ParkedPins = serde_json::from_value(serde_json::json!({
+        "tabs": [{"id": "parked-pin", "profileId": "default", "url": url, "pinnedUrl": url, "pin": {"as": "tile"}}],
+        "groups": []
+    }))
+    .unwrap();
+    let mut s = (*m.store.snapshot()).clone();
+    Arc::make_mut(&mut s.persisted)
+        .parked_pins
+        .insert(profile(), parked);
+    m.store.replace(s);
+}
 
 const TILES: [&str; 2] = ["https://mail.example/", "https://chat.example/channels/@me"];
 const GROUP: &str = "Work";
@@ -400,6 +415,102 @@ fn a_claimed_pin_takes_the_row_the_other_computer_put_it_in() {
             .collect();
         assert_eq!(pins, [Some(TabPin::Row)], "{}", m.name);
     }
+}
+
+#[test]
+fn a_parked_pin_takes_the_row_the_other_computer_put_it_in() {
+    let url = "https://parked-row.example/";
+    let (a, b, _folder) = joined(
+        |a| {
+            pin_as(a, url, TabPin::Row);
+        },
+        |b| {
+            open_win(&b.store, &profile(), None);
+            park_tile(b, url);
+        },
+    );
+    for m in [&a, &b] {
+        let s = m.store.snapshot();
+        let mut pins: Vec<Option<TabPin>> = s
+            .tabs
+            .values()
+            .filter(|t| t.url == url && t.pin.is_some())
+            .map(|t| t.pin.clone())
+            .collect();
+        for p in s
+            .persisted
+            .parked_pins
+            .get(&profile())
+            .into_iter()
+            .flat_map(|p| &p.tabs)
+        {
+            if p.snapshot.pinned_url.as_deref() == Some(url) || p.snapshot.url == url {
+                pins.push(p.snapshot.pin.clone());
+            }
+        }
+        assert_eq!(pins, [Some(TabPin::Row)], "{}", m.name);
+    }
+}
+
+#[test]
+fn a_parked_pin_takes_the_tile_folder_the_other_computer_put_it_in() {
+    let (onto, member) = ("https://folder.example/", "https://folder-member.example/");
+    let (_a, b, _folder) = joined(
+        |a| {
+            let host = pin_as(a, onto, TabPin::TILE);
+            let tab = pin_as(a, member, TabPin::TILE);
+            let act = Action::AddToTileFolder {
+                tabs: vec![tab],
+                onto: host,
+                before: None,
+            };
+            a.store.dispatch(act).unwrap();
+        },
+        |b| {
+            open_win(&b.store, &profile(), None);
+            park_tile(b, onto);
+        },
+    );
+    let folder_on = |m: &Mac| -> Vec<Option<String>> {
+        let s = m.store.snapshot();
+        let mut keys: Vec<Option<String>> = s
+            .tabs
+            .values()
+            .filter(|t| t.pin.is_some())
+            .filter(|t| t.url == onto || t.pinned_url.as_deref() == Some(onto))
+            .map(|t| {
+                t.pin
+                    .as_ref()
+                    .and_then(TabPin::folder)
+                    .map(|f| f.id.clone())
+            })
+            .collect();
+        for p in s
+            .persisted
+            .parked_pins
+            .get(&profile())
+            .into_iter()
+            .flat_map(|p| &p.tabs)
+        {
+            if p.snapshot.pinned_url.as_deref() == Some(onto) || p.snapshot.url == onto {
+                keys.push(
+                    p.snapshot
+                        .pin
+                        .as_ref()
+                        .and_then(TabPin::folder)
+                        .map(|f| f.id.clone()),
+                );
+            }
+        }
+        keys
+    };
+    let folders = folder_on(&b);
+    assert_eq!(folders.len(), 1, "{}: {folders:?}", b.name);
+    assert!(
+        folders[0].is_some(),
+        "{}: the parked pin did not take the folder: {folders:?}",
+        b.name
+    );
 }
 
 #[test]

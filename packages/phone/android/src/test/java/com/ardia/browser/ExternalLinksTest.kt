@@ -25,6 +25,15 @@ class ExternalLinksTest {
     }
 
     @Test
+    fun aSiteIncludesItsSubdomains() {
+        assertTrue(ExternalLinks.isSameSite("https://www.youtube.com/watch?v=1", "m.youtube.com"))
+        assertTrue(ExternalLinks.isSameSite("https://news.bbc.co.uk/1", "bbc.co.uk"))
+        assertFalse(ExternalLinks.isSameSite("https://maps.co.uk/", "shop.co.uk"))
+        assertFalse(ExternalLinks.isSameSite("https://b.github.io/", "a.github.io"))
+        assertFalse(ExternalLinks.isSameSite("https://www.youtube.com/", null))
+    }
+
+    @Test
     fun iPhoneKeepsTheSameFiles() {
         fun endings(path: String, start: String): Set<String> {
             val source = File(checkNotNull(System.getProperty("ardia.phonePackage"))).resolve(path).readText()

@@ -1,5 +1,6 @@
 package com.ardia.browser
 
+import com.ardia.blocking.PublicSuffixes
 import java.net.URLDecoder
 
 enum class ExternalApp {
@@ -48,6 +49,11 @@ object ExternalLinks {
             "intent" -> routeIntent(url, isMainFrame)
             else -> if (isMainFrame) LinkRoute.External(ExternalApp.Other) else LinkRoute.Blocked
         }
+    }
+
+    fun isSameSite(url: String, currentHost: String?): Boolean {
+        val target = BrowserUrl.host(url) ?: return false
+        return currentHost != null && PublicSuffixes.shared.registrableDomain(target) == PublicSuffixes.shared.registrableDomain(currentHost)
     }
 
     fun triesAppFirst(url: String, currentHost: String?): Boolean {

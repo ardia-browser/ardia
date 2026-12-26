@@ -74,6 +74,14 @@ class WebViewPageAppLinksTest {
     }
 
     @Test
+    fun aNewTabWithinTheSameSiteStaysInArdia() {
+        assertTrue(newWindow("https://video.news.example/1"))
+        assertNull(opened())
+        assertTrue(tapped("https://video.news.example/1"))
+        assertEquals("an ordinary tap is as before", "https://video.news.example/1", opened())
+    }
+
+    @Test
     fun aFileStaysInArdiaInEitherKindOfTab() {
         assertFalse(tapped(FILE))
         assertTrue(newWindow(FILE))

@@ -1432,6 +1432,8 @@ internal class WebViewPage(
         }
     }
 
+    internal fun newTabOpensInApp(url: String): Boolean = !ExternalLinks.isSameSite(url, mutableState.value.host) && opensInApp(url)
+
     internal fun opensInApp(url: String): Boolean {
         if (!ExternalLinks.triesAppFirst(url, mutableState.value.host) || !engine.sitePreferences.opensLinksInApps(BrowserUrl.host(url), isPrivate)) return false
         return ExternalLauncher.tappedLinkIntent(engine.appContext, url)?.let(::launch) ?: false

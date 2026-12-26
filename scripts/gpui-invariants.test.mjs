@@ -2661,6 +2661,50 @@ test("the argument check sees names in objects, later assignments and engine hel
 const faviconLinks = "engine/ardiacore-desktop/src/ardia/desktop/renderer/favicon_links.js";
 const webkitPage = "crates/ardia-webkit/src/page/mod.rs";
 
+test("WebKit passkey autofill cannot occupy the macOS authorization slot before explicit sign-in", async () => {
+  const configuration = read(`${webkit}/page/macos/configuration.rs`);
+  assert.match(configuration, /if crate::passkeys::entitled\(\) \{\s*include_str!\("\.\.\/\.\.\/\.\.\/assets\/webkit\/passkeys\.js"\)\s*\} else \{\s*HIDE_PASSKEYS\s*\}/);
+  assert.match(configuration, /NSString::from_str\(passkey_source\),\s*WKUserScriptInjectionTime::AtDocumentStart,\s*false,\s*&WKContentWorld::pageWorld\(mtm\),\s*\);\s*controller.addUserScript\(&passkeys\);/);
+  const script = read("crates/ardia-webkit/assets/webkit/passkeys.js");
+  for (const modern of [true, false]) {
+    const calls = [];
+    class CredentialsContainer {
+      async get(options) { calls.push([this, options]); return "signed"; }
+      async create() { return "created"; }
+    }
+    class PublicKeyCredential {
+      static async isConditionalMediationAvailable() { return true; }
+    }
+    if (modern) {
+      PublicKeyCredential.getClientCapabilities = async function () {
+        assert.equal(this, PublicKeyCredential);
+        return Object.freeze({ conditionalGet: true, conditionalCreate: true });
+      };
+    }
+    const credentials = new CredentialsContainer();
+    const context = { CredentialsContainer, PublicKeyCredential, DOMException };
+    runInNewContext(script, context);
+    assert.equal(await PublicKeyCredential.isConditionalMediationAvailable(), false);
+    if (modern) {
+      assert.deepEqual({ ...await PublicKeyCredential.getClientCapabilities() }, {
+        conditionalGet: false, conditionalCreate: true,
+      });
+    } else {
+      assert.equal(PublicKeyCredential.getClientCapabilities, undefined);
+    }
+    await assert.rejects(credentials.get({ mediation: "conditional", publicKey: {} }), { name: "NotSupportedError" });
+    assert.equal(calls.length, 0);
+    for (const options of [{ publicKey: {} }, { publicKey: {}, mediation: "required" }, { password: true, mediation: "conditional" }]) {
+      assert.equal(await credentials.get(options), "signed");
+      const [receiver, forwarded] = calls.shift();
+      assert.equal(receiver, credentials);
+      assert.equal(forwarded, options);
+    }
+    assert.equal(await credentials.create({ publicKey: {} }), "created");
+  }
+  runInNewContext(script, {});
+});
+
 function webkitFallbackPage(href) {
   const reports = [];
   const listeners = {};

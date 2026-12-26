@@ -139,16 +139,19 @@ pub(super) fn configuration(
             &world,
         );
         controller.addUserScript(&page);
+        let passkey_source = if crate::passkeys::entitled() {
+            include_str!("../../../assets/webkit/passkeys.js")
+        } else {
+            HIDE_PASSKEYS
+        };
         let passkeys = WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
             WKUserScript::alloc(mtm),
-            &NSString::from_str(HIDE_PASSKEYS),
+            &NSString::from_str(passkey_source),
             WKUserScriptInjectionTime::AtDocumentStart,
             false,
             &WKContentWorld::pageWorld(mtm),
         );
-        if !crate::passkeys::entitled() {
-            controller.addUserScript(&passkeys);
-        }
+        controller.addUserScript(&passkeys);
         controller.addScriptMessageHandler_contentWorld_name(
             ProtocolObject::from_ref(&*bridge(mtm)),
             &world,

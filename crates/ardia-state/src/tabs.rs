@@ -70,6 +70,13 @@ pub enum SitePrompt {
     },
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SplitHalf {
+    #[default]
+    Kept,
+    Placeholder,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TabLive {
     pub new_tab_home: Option<crate::new_tab_home::NewTabHome>,
@@ -95,6 +102,7 @@ pub struct TabLive {
     pub discarded: bool,
     pub opened_by_page: bool,
     pub opening_started_at: Option<Millis>,
+    pub split_half: SplitHalf,
 }
 
 mod compare;

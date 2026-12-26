@@ -123,6 +123,7 @@ pub struct PluginCtx {
     pub audit: Arc<super::inspector::AccessAudit>,
     pub journal: Arc<super::event_journal::EventJournal>,
     pub stores: Arc<storage::ScopedStores>,
+    pub clearing: Arc<crate::plugins::secrets::Clearing>,
     emitters: Mutex<HashMap<(String, String), HostEmitter>>,
     runtime: Mutex<Option<ShellRuntime>>,
     io_threads: Arc<AtomicUsize>,
@@ -142,6 +143,7 @@ pub struct CtxParts {
     pub cdp_routes: Arc<cdp::Routes>,
     pub journal: Arc<super::event_journal::EventJournal>,
     pub profile_gate: Arc<storage::ProfileStoreGate>,
+    pub clearing: Arc<crate::plugins::secrets::Clearing>,
 }
 
 impl PluginCtx {
@@ -172,6 +174,7 @@ impl PluginCtx {
             audit: Arc::default(),
             journal: parts.journal,
             stores,
+            clearing: parts.clearing,
             emitters: Mutex::new(HashMap::new()),
             runtime: Mutex::new(None),
             io_threads: Arc::new(AtomicUsize::new(0)),
@@ -201,6 +204,7 @@ impl PluginCtx {
             audit: Arc::clone(&self.audit),
             journal: Arc::clone(&self.journal),
             stores: Arc::clone(&self.stores),
+            clearing: Arc::clone(&self.clearing),
             emitters: Mutex::new(HashMap::new()),
             runtime: Mutex::new(None),
             io_threads: Arc::new(AtomicUsize::new(0)),

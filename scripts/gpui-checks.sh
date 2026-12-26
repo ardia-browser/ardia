@@ -23,6 +23,8 @@
 # Outside CI, on a Mac whose `xcrun -sdk macosx metal` fails (Command Line Tools only, or no Metal Toolchain), check,
 # clippy, test, attached and dialogs pass `--features <dep>/runtime_shaders` for the selected crates that build GPUI's
 # Metal shaders, so they compile at run time instead. GPUI_CHECKS_RUNTIME_SHADERS=1 or 0 forces it on or off.
+# On a Mac outside CI, clippy and test also select ardia-test-features, so every --touched and --crates run resolves the
+# same features as the workspace and reuses its build instead of compiling gpui and Ardia's crates once per selection.
 # CARGO_TARGET_DIR is honoured; bundle writes Ardia.app to $GPUI_CHECKS_OUT (default: a temporary folder).
 set -euo pipefail
 case "${1:-}" in -h | --help) awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"; exit 0 ;; esac
@@ -207,6 +209,11 @@ fi
 if [ "$scope" = none ]; then scope=""; fi
 if [ "$scope" = all ]; then tested=("${all_crates[@]}"); else read -r -a tested <<<"$scope" || true; fi
 
+shared_features=()
+if [ "$(uname -s)" = Darwin ] && [ -z "${CI:-}" ] && [ ${#tested[@]} -gt 0 ] && [[ " ${tested[*]} " != *" ardia-test-features "* ]]; then
+  shared_features=(-p ardia-test-features)
+fi
+
 for step in check clippy test attached dialogs; do
   if has_step "$step"; then runtime_shaders_needed || true; break; fi
 done
@@ -231,7 +238,7 @@ for step in "${steps[@]}"; do
         echo "no touched crates to lint"
       else
         set_shader_flags "${tested[@]}"
-        cargo clippy --locked --no-deps $(package_flags "${tested[@]}") ${shader_flags[@]+"${shader_flags[@]}"} --all-targets -- -D warnings
+        cargo clippy --locked --no-deps $(package_flags "${tested[@]}") ${shared_features[@]+"${shared_features[@]}"} ${shader_flags[@]+"${shader_flags[@]}"} --all-targets -- -D warnings
       fi
       ;;
     test)
@@ -239,7 +246,7 @@ for step in "${steps[@]}"; do
         echo "no touched crates to test"
       else
         set_shader_flags "${tested[@]}"
-        read -r -a flags <<<"$(package_flags "${tested[@]}" | tr '\n' ' ') ${shader_flags[*]-}"
+        read -r -a flags <<<"$(package_flags "${tested[@]}" | tr '\n' ' ') ${shared_features[*]-} ${shader_flags[*]-}"
         pictures=()
         if [ -n "${CI:-}" ] && [ -z "${ARDIA_GOLDENS:-}${ARDIA_SHOTS:-}" ] && [[ " ${tested[*]} " == *" ardia-ui "* ]]; then
           case "$(uname -s)" in
@@ -337,8 +344,9 @@ print(*runpy.run_path("scripts/ci/gpui-tests.py")["MACOS_APP_CASES"])
 PY
           { read -r dispatcher; read -r targets; read -ra cases; } <"$logs/targets"
           for name in "${cases[@]}"; do harnesses+=("macos_harnesses $name"); done
-        elif cargo metadata --locked --no-deps --format-version 1 | python3 -I -c 'import json, sys; tested = set(sys.argv[1:]); sys.exit(0 if any("test" in target["kind"] for package in json.load(sys.stdin)["packages"] if package["name"] in tested for target in package["targets"]) else 1)' "${tested[@]}"; then
+        elif named="$(cargo metadata --locked --no-deps --format-version 1 | python3 -I -c 'import json, sys; tested = set(sys.argv[1:]); print(*(f"--test {name}" for name in sorted({target["name"] for package in json.load(sys.stdin)["packages"] if package["name"] in tested for target in package["targets"] if "test" in target["kind"]})))' "${tested[@]}")" && [ -n "$named" ]; then
           targets="--bins --test *"
+          [ ${#shared_features[@]} -eq 0 ] || targets="--bins $named"
         fi
         run_group rest "--lib -- --skip race_lab::" "$targets" ${harnesses[@]+"${harnesses[@]}"} "--doc" &
         wait

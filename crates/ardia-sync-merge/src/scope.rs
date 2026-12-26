@@ -1109,7 +1109,8 @@ struct Found {
 #[derive(Clone, Copy)]
 struct Moment<'a> {
     now: Millis,
-    launch: &'a str,
+    launch: super::apply_batches::Launch<'a>,
+    monotonic: fn() -> f64,
     give_up: Millis,
 }
 
@@ -1117,6 +1118,7 @@ fn changes_of(state: &mut ScopeState, adapter: &mut dyn Adapter, at: Moment) -> 
     let Moment {
         now,
         launch,
+        monotonic,
         give_up: damaged_give_up,
     } = at;
     if adapter.adopt_remote_on_join() && !state.joined {
@@ -1134,7 +1136,9 @@ fn changes_of(state: &mut ScopeState, adapter: &mut dyn Adapter, at: Moment) -> 
     let source = adapter.extracts_only_from();
     if let Some(source) = source {
         let writes = state.base_writes_under(&prefix);
-        if state.runtime.extracted.get(&prefix) == Some(&(source, writes, state.joined)) {
+        if state.runtime.extracted.get(&prefix) == Some(&(source, writes, state.joined))
+            && !super::apply_batches::refused::look_due(state, &prefix, launch)
+        {
             return Some(Found {
                 changes: Vec::new(),
                 settle: None,
@@ -1160,12 +1164,17 @@ fn changes_of(state: &mut ScopeState, adapter: &mut dyn Adapter, at: Moment) -> 
             &mut again,
             uses_base,
             saves_whole,
-            launch,
+            launch.id,
         )?
     } else {
         first
     };
-    let unsettled = super::apply_batches::failed_targets(state, &prefix, launch);
+    let look = super::apply_batches::refused::Look {
+        launch,
+        ended: monotonic(),
+    };
+    super::apply_batches::refused::forget_refused(state, &prefix, &extraction, look);
+    let unsettled = super::apply_batches::failed_targets(state, &prefix, launch.id);
     let Extraction {
         values,
         ignore,
@@ -1932,20 +1941,19 @@ fn sync_cycle(args: SyncScopeArgs) -> Result<CycleResult, TransportError> {
         mut options,
     } = args;
     let launch = options.launch.clone();
-    super::apply_batches::start_applying(
-        state,
-        now(),
-        super::apply_batches::Launch {
-            id: &launch,
-            monotonic: (options.monotonic)(),
-            native_save_ms: options.native_save_ms,
-        },
-    );
+    let started = super::apply_batches::Launch {
+        id: &launch,
+        monotonic: (options.monotonic)(),
+        native_save_ms: options.native_save_ms,
+    };
+    super::apply_batches::start_applying(state, now(), started);
     super::apply_batches::settle_owed_retirements(state, &mut options);
     let give_up = options.damaged_give_up;
+    let monotonic = options.monotonic;
     let moment = |now: Millis| Moment {
         now,
-        launch: &launch,
+        launch: started,
+        monotonic,
         give_up,
     };
     let session_prefixes: Vec<String> = adapters
@@ -2099,6 +2107,7 @@ fn sync_cycle(args: SyncScopeArgs) -> Result<CycleResult, TransportError> {
             &deferred,
             done_at,
         );
+        super::apply_batches::refused::retried(state, &ahead.held);
         super::apply_batches::finish_held(state, &ahead.held, applied, &keys, &deferred, done_at);
         if applied && deferred.is_empty() && !held {
             note_rebased(state, adapter.as_ref());
@@ -2221,6 +2230,7 @@ mod rest_value_tests {
             k: IndexMap::from([("t:1".into(), (None, Some("1".into())))]),
             settled: HashSet::new(),
             superseded: HashSet::new(),
+            elsewhere: Default::default(),
         }]);
         state.snapshot_at = 800;
         state.pending = 2;

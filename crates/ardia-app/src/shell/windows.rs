@@ -1,6 +1,6 @@
 use crate::shell::{
-    AnyWindowHandle, App, AppCoordinator, Arc, DownloadsQuestion, Shell, ShellBackend, ShellMode,
-    UtilityWindowKind, WINDOWS_APP_ID, WINDOWS_APP_NAME, Window, WindowId, WindowKind,
+    AnyWindowHandle, App, AppCoordinator, Arc, Shell, ShellBackend, ShellMode, UtilityWindowKind,
+    WINDOWS_APP_ID, WINDOWS_APP_NAME, Window, WindowId, WindowKind,
 };
 
 impl ShellBackend for Shell {
@@ -9,14 +9,6 @@ impl ShellBackend for Shell {
 
     fn install_identity(cx: &mut App) {
         cx.set_app_identity(WINDOWS_APP_ID, WINDOWS_APP_NAME);
-    }
-
-    fn show_downloads(
-        question: &DownloadsQuestion,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> futures::channel::oneshot::Receiver<usize> {
-        question.prompt(window, cx)
     }
 
     fn utility_placement(_: UtilityWindowKind) -> Option<ardia_ui::UtilityPlacement> {

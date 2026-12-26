@@ -17,6 +17,8 @@ pub(super) struct SettingEdits {
     without_thread: bool,
     pub(super) looping: bool,
     pub(super) saved: u64,
+    #[cfg(test)]
+    pub(super) once_awaited: Option<super::TestHook>,
 }
 
 const SETTING_EDITS_WAIT: Duration = Duration::from_secs(10);
@@ -144,6 +146,12 @@ impl SyncEngine {
         let deadline = Instant::now() + SETTING_EDITS_WAIT;
         let mut edits = self.setting_edits.lock();
         while edits.draining {
+            #[cfg(test)]
+            edits
+                .once_awaited
+                .take()
+                .into_iter()
+                .for_each(|tell| tell());
             if self
                 .setting_edits_settled
                 .wait_until(&mut edits, deadline)

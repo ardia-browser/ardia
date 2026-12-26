@@ -809,9 +809,7 @@ fn compile(rulesets: Vec<String>, wanted: String) {
 }
 
 fn compile_again(rulesets: Vec<String>, wanted: String) {
-    if with(|b| b.compile_guard.compiling(&wanted)) {
-        compile_finished(&wanted);
-    }
+    app_compile_ended(&wanted);
     let ended = with(|b| {
         b.helper_ends = compile_guard::next_attempt(b.helper_ends.as_ref(), &wanted);
         b.helper_ends.as_ref().map(|ends| ends.attempts)
@@ -830,11 +828,18 @@ fn compile_again(rulesets: Vec<String>, wanted: String) {
 }
 
 fn compile_finished(wanted: &str) {
-    let base = with(|b| {
-        b.compile_guard.finished(wanted);
-        b.base.clone()
-    });
-    if let Some(base) = base {
+    with(|b| b.compile_guard.finished(wanted));
+    clear_marker(wanted);
+}
+
+fn app_compile_ended(wanted: &str) {
+    if with(|b| b.compile_guard.ended(wanted)) {
+        clear_marker(wanted);
+    }
+}
+
+fn clear_marker(wanted: &str) {
+    if let Some(base) = with(|b| b.base.clone()) {
         compile_guard::clear(&base, wanted);
     }
 }

@@ -59,6 +59,14 @@ impl Guard {
         self.compiling.as_deref() == Some(key)
     }
 
+    pub fn ended(&mut self, key: &str) -> bool {
+        let compiled = self.compiling(key);
+        if compiled {
+            self.finished(key);
+        }
+        compiled
+    }
+
     pub fn finished(&mut self, key: &str) {
         self.compiling.take_if(|compiling| compiling == key);
         self.earlier.take_if(|earlier| earlier.key == key);
@@ -143,8 +151,8 @@ mod tests {
     #[derive(Clone, Copy, Debug)]
     enum Step {
         AppCompiles(usize),
-        Finishes(usize),
-        HelperEnds(usize),
+        RulesLoad(usize),
+        RefusedOrHelperEnds(usize),
         QuitsOrCrashes,
     }
 
@@ -160,9 +168,8 @@ mod tests {
             format!("{:?} {:?} {:?}", self.guard, self.disk, self.unfinished)
         }
 
-        fn finish(&mut self, key: usize) {
+        fn forget(&mut self, key: usize) {
             let name = ["a", "b"][key];
-            self.guard.finished(name);
             self.disk.take_if(|marker| marker.key == name);
             self.unfinished[key] = 0;
         }
@@ -188,10 +195,18 @@ mod tests {
                         }
                     }
                 }
-                Step::Finishes(key) => self.finish(key),
-                Step::HelperEnds(key) => {
-                    if self.guard.compiling(["a", "b"][key]) {
-                        self.finish(key);
+                Step::RulesLoad(key) => {
+                    self.guard.finished(["a", "b"][key]);
+                    self.forget(key);
+                }
+                Step::RefusedOrHelperEnds(key) => {
+                    let name = ["a", "b"][key];
+                    let (compiled, before) = (self.guard.compiling(name), self.name());
+                    assert_eq!(self.guard.ended(name), compiled);
+                    if compiled {
+                        self.forget(key);
+                    } else {
+                        assert_eq!(self.name(), before);
                     }
                 }
                 Step::QuitsOrCrashes => self.guard = Guard::new(self.disk.clone()),
@@ -205,10 +220,10 @@ mod tests {
         let steps = [
             Step::AppCompiles(0),
             Step::AppCompiles(1),
-            Step::Finishes(0),
-            Step::Finishes(1),
-            Step::HelperEnds(0),
-            Step::HelperEnds(1),
+            Step::RulesLoad(0),
+            Step::RulesLoad(1),
+            Step::RefusedOrHelperEnds(0),
+            Step::RefusedOrHelperEnds(1),
             Step::QuitsOrCrashes,
         ];
         let first = Seen {

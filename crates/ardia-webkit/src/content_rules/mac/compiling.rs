@@ -11,8 +11,9 @@ use super::helper::{Helper, Outcome};
 use super::submission::{self, Gather};
 use super::{
     Instant, MainThreadMarker, NSError, NSString, NSURL, Rc, RcBlock, RefCell, Retained, SendBox,
-    WKContentRuleList, WKContentRuleListStore, compile_again, compile_finished, finish_loading,
-    identifiers, isolate_uncompiled, on_main, remove_stale, store, user_filters, with,
+    WKContentRuleList, WKContentRuleListStore, app_compile_ended, compile_again, compile_finished,
+    finish_loading, identifiers, isolate_uncompiled, on_main, remove_stale, store, user_filters,
+    with,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,13 +62,12 @@ fn compile_here(store: &WKContentRuleListStore, name: &str, json: &str, answer: 
 
 fn compile_in_the_app(
     store: Retained<WKContentRuleListStore>,
-    key: Option<String>,
+    key: String,
     name: String,
     json: String,
     answer: Answer,
 ) {
-    let start = key.map_or(Start::Marked, |key| with(|b| b.compile_guard.start(&key)));
-    let marker = match start {
+    let marker = match with(|b| b.compile_guard.start(&key)) {
         Start::GiveUp => return answer(Err(Failure::GaveUp)),
         Start::Mark(marker) => Some(marker),
         Start::Marked => None,
@@ -90,7 +90,7 @@ fn compile_in_the_app(
 
 fn look_up_stored(
     store: Retained<WKContentRuleListStore>,
-    key: Option<String>,
+    key: String,
     name: String,
     json: String,
     answer: Answer,
@@ -151,12 +151,12 @@ pub(super) fn compiler_in(
 
 pub(super) struct Compiler {
     store: Retained<WKContentRuleListStore>,
-    key: Option<String>,
+    key: String,
     helper: Option<Helper>,
 }
 
 impl Compiler {
-    pub(super) fn new(store: Retained<WKContentRuleListStore>, key: Option<String>) -> Self {
+    pub(super) fn new(store: Retained<WKContentRuleListStore>, key: String) -> Self {
         let folder = with(|b| b.base.as_ref().map(|base| base.join("Store")));
         Self {
             store,
@@ -203,11 +203,9 @@ pub(super) fn compile_lists(
 ) {
     let user = Rc::new(user);
     let Some(store) = store() else {
-        compile_finished(&wanted);
         return;
     };
     if encoded.is_empty() {
-        compile_finished(&wanted);
         with(|b| b.last_error = Some(format!("no rules for {}", rulesets.join(","))));
         finish_loading(wanted, None);
         return;
@@ -215,7 +213,7 @@ pub(super) fn compile_lists(
     let total = encoded.len();
     let names = Rc::new(identifiers(&wanted, total));
     let gather = Gather::new(total);
-    let compiler = Rc::new(Compiler::new(store, Some(wanted.clone())));
+    let compiler = Rc::new(Compiler::new(store, wanted.clone()));
     let submit = move |index: usize, json: String, finished: submission::Submission| {
         let gather = gather.clone();
         let wanted = wanted.clone();
@@ -250,7 +248,6 @@ pub(super) fn compile_lists(
                 finish_loading(wanted, None);
                 return;
             }
-            compile_finished(&wanted);
             let ms = started.elapsed().as_secs_f64() * 1000.0;
             with(|b| b.last_compile_ms = ms);
             let (failure, lists) = {
@@ -265,10 +262,12 @@ pub(super) fn compile_lists(
                     isolate_uncompiled(user.to_vec(), failure, wanted.clone());
                     return;
                 }
+                app_compile_ended(&wanted);
                 with(|b| b.last_error = Some(failure));
                 finish_loading(wanted, None);
                 return;
             }
+            compile_finished(&wanted);
             log::info!(
                 "[blocker] WebKit rules for {} compiled in {ms:.0} ms",
                 rulesets.join(",")

@@ -1095,6 +1095,7 @@ mod tests {
                 )]),
                 settled: HashSet::new(),
                 superseded: HashSet::new(),
+                elsewhere: Default::default(),
             }]),
             ..ScopeState::default()
         };

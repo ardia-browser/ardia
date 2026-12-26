@@ -9,6 +9,7 @@ use list_folders::ListTabs;
 
 mod dedupe;
 mod list_folders;
+mod own_pages;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Leaving {
@@ -733,6 +734,7 @@ impl Tx<'_> {
             return;
         }
         let groups_by_profile = by_profile(self.s);
+        self.give_each_page_its_own_key(prev, &groups_by_profile);
         let deduplicated = self.dedupe_lists(prev, &groups_by_profile);
         for (profile, ids) in &groups_by_profile {
             if ids.len() < 2 {
@@ -861,18 +863,14 @@ impl Tx<'_> {
         let at = |t: &Tab| rank.get(&t.window_id).copied().unwrap_or(usize::MAX);
         let mut gone: Vec<TabId> = Vec::new();
         let mut cleared: Vec<TabId> = Vec::new();
-        for family in families.values() {
-            let keeper = family
-                .iter()
-                .find(|t| t.page.has_page())
-                .or_else(|| family.iter().min_by_key(|t| at(t)))
-                .map(|t| t.id.clone());
-            for t in family {
-                if Some(&t.id) != keeper.as_ref() {
-                    gone.push(t.id.clone());
-                } else if t.pin_key.is_some() || matches!(t.page.kind, PageKind::Frozen { .. }) {
-                    cleared.push(t.id.clone());
-                }
+        for page in families
+            .into_values()
+            .flat_map(|family| own_pages::pages_of(family, at, |_| false))
+        {
+            gone.extend(page.copies.iter().map(|t| t.id.clone()));
+            let kept = page.shown;
+            if kept.pin_key.is_some() || matches!(kept.page.kind, PageKind::Frozen { .. }) {
+                cleared.push(kept.id.clone());
             }
         }
         for id in &cleared {

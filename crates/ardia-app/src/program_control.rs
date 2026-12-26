@@ -782,6 +782,15 @@ impl AppCoordinator {
         });
     }
 
+    pub(crate) fn turn_on_program_control_with(&self, plugin: &str) {
+        self.set_control_by_user(true);
+        if self.is_control_plugin(plugin) {
+            self.sync_control_server();
+        } else {
+            self.stop_program_control_now();
+        }
+    }
+
     pub(crate) fn stop_program_control_now(&self) {
         self.set_control_by_user(false);
         self.sync_control_server();
@@ -1163,11 +1172,32 @@ mod tests {
             "a later Stop supersedes the install"
         );
 
+        app.set_control_by_user(true);
+        pump(&app);
         let identity = host.plugin_removal_identity(CONTROL_PLUGIN).unwrap();
+        let removing = manager.remove_in_background(CONTROL_PLUGIN, &identity);
+        assert!(futures::executor::block_on(removing).unwrap().removed);
         assert!(
-            host.remove_confirmed_plugin(CONTROL_PLUGIN, &identity)
-                .removed
+            !app.program_control_on(),
+            "control is off before anyone hears of the removal"
         );
+        pump(&app);
+        app.turn_on_program_control_with(CONTROL_PLUGIN);
+        assert!(
+            !app.program_control_on(),
+            "a switch flipped just before the removal can't leave control on"
+        );
+        pump(&app);
+        let remove = |identity| {
+            let mut removing = host.remove_confirmed_plugin(CONTROL_PLUGIN, identity);
+            loop {
+                pump(&app);
+                if let Some(removal) = removing.try_recv().unwrap() {
+                    break removal.removed;
+                }
+                std::thread::yield_now();
+            }
+        };
         assert!(!app.is_control_plugin(CONTROL_PLUGIN));
         let request = app.control_install_request().unwrap();
         manager
@@ -1183,6 +1213,16 @@ mod tests {
         pump(&app);
         assert!(app.program_control_on());
         assert!(UnixStream::connect(&socket).is_ok());
+
+        let outdated = ardia_ui::plugins::model::RemovalIdentity {
+            folder_id: "changed since".into(),
+            ..identity
+        };
+        assert!(!remove(&outdated));
+        assert!(
+            app.program_control_on(),
+            "a removal that didn't happen turns nothing off"
+        );
 
         app.stop_program_control_now();
         pump(&app);

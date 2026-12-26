@@ -368,7 +368,7 @@ test("Mac scripts find the app's topmost process, not a child that forked withou
     rmSync(dir, { recursive: true, force: true });
   });
   mkdirSync(dirname(executable), { recursive: true });
-  writeFileSync(executable, 'for _ in {1..64}; do read -r -t 60 _ <>"$HOLD" & done\necho $$ $(jobs -p) >"$STARTED"\nread -r -t 60 _ <>"$HOLD"\n');
+  writeFileSync(executable, '{\nfor _ in {1..64}; do read -r -t 60 _ <>"$HOLD" & done\necho $$ $(jobs -p) >"$STARTED"\nread -r -t 60 _ <>"$HOLD"\n}\n');
   writeFileSync(join(dir, "open"), '#!/usr/bin/env bash\nmkfifo "$HOLD"\n(exec -a "$EXECUTABLE" bash <"$EXECUTABLE" >/dev/null 2>&1) &\nfor _ in {1..400}; do [ -s "$STARTED" ] && exit; sleep 0.05; done\nexit 1\n', { mode: 0o755 });
   const env = { ...process.env, PATH: `${dir}:${process.env.PATH}`, HOLD: join(dir, "hold"), STARTED: started, EXECUTABLE: executable };
   const run = (command, ...args) => {
@@ -380,6 +380,7 @@ test("Mac scripts find the app's topmost process, not a child that forked withou
   assert.equal(find(), "");
   const launched = run("python3", "-B", "-c", "import sys; sys.path.insert(0, sys.argv[1]); import live; print(live.launch(sys.argv[2], {}))", join(repo, "scripts/agent/config_matrix"), app);
   assert.equal(pids().length, 65);
+  assert.deepEqual(pids().filter((pid) => !isAlive(pid)), [], "the stand-in app and its children are still running");
   assert.equal(Number(launched), pids()[0]);
   assert.equal(Number(find()), pids()[0]);
 });

@@ -46,9 +46,10 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
   class EventTarget {
     addEventListener(type, fn, options) {
       const capture = typeof options === "boolean" ? options : !!(options && options.capture);
+      const once = !!(options && typeof options === "object" && options.once);
       const list = bucketFor(this);
       if (!list.some((entry) => entry.type === type && entry.fn === fn && entry.capture === capture)) {
-        list.push({ type, fn, capture });
+        list.push({ type, fn, capture, once });
       }
     }
     removeEventListener(type, fn, options) {
@@ -63,6 +64,7 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
       const list = [...(listeners.get(key) ?? [])];
       for (const entry of list) {
         if (entry.type !== event.type) continue;
+        if (entry.once) this.removeEventListener(entry.type, entry.fn, entry.capture);
         entry.fn.call(key, event);
         if (event._stopped) break;
       }
@@ -314,6 +316,9 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
   }
 
   class HTMLElement extends Element {
+    querySelectorAll() {
+      return [];
+    }
     constructor(init = {}) {
       super(init);
       this._contentEditable = !!init.isContentEditable;
@@ -512,7 +517,7 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
       this.#cb = cb;
     }
     observe(target, options) {
-      observed.push({ target, options });
+      observed.push({ target, options, deliver: (record) => this.#cb([{ type: "childList", target, addedNodes: [], removedNodes: [], ...record }], this) });
       if (options?.attributes && typeof this.#cb === "function") {
         const entry = {
           target,
@@ -1718,7 +1723,8 @@ test("the top frame reports its theme right after its first paint and watches th
     [{ color: "#FFFFFF", source: "background" }],
   );
   assert.ok(env.layoutReads() > 0);
-  assert.equal(env.observed.some((o) => o.target === env.document.head), false, "theme-color is not watched");
+  const head = env.observed.find((o) => o.target === env.document.head);
+  assert.equal(head.options.attributeFilter.includes("content"), false, "theme-color is not watched");
   assert.ok(env.observed.some((o) => o.target === env.document.body && o.options.attributes));
   assert.ok(env.listenerTypes(env.document).includes("selectionchange"));
 });
@@ -2057,6 +2063,120 @@ test("a translucent fixed header keeps sampling at most every 100 ms while scrol
   page.gesture(1, -2480);
   assert.equal(page.framesAsked, 2, "returning to the top promotes the pending delayed sample instead of waiting 100 ms");
   assert.equal(page.reads.hits, 8);
+});
+
+function styledPage({ children = () => [] } = {}) {
+  const env = loadPageScript({ idle: true });
+  env.document.documentElement.children = children(env);
+  env.document.body.children = [];
+  env.paintFirstFrame();
+  env.flushTimers();
+  env.runIdle();
+  env.runFrames();
+  const element = (localName, target = env.document.head) => Object.assign(new env.sandbox.HTMLElement({ localName }), { parentNode: target });
+  const changed = (target, record) => {
+    const { type = "childList", target: at = target, attributeName } = record;
+    const heard = env.observed.filter(
+      ({ target: watched, options }) => watched === target && options[type] && (at === target || options.subtree) && (type !== "attributes" || (options.attributeFilter?.includes(attributeName) ?? true)),
+    );
+    assert.ok(heard.length, `an observer asked for ${type} changes ${at === target ? "of" : "below"} ${target.localName}`);
+    heard.at(-1).deliver(record);
+  };
+  const settle = () => {
+    env.flushTimers();
+    env.runIdle();
+    env.runFrames();
+    return env.messages.filter((m) => m.kind === "theme").at(-1).data.color;
+  };
+  return { env, element, changed, settle, root: env.document.documentElement, head: env.document.head };
+}
+
+test("a stylesheet added, edited or removed after the page settled gives the toolbar its new color, as Stylus does", () => {
+  const { env, element, changed, settle, root, head } = styledPage();
+  const text = (style) => ({ nodeType: 3, parentNode: style });
+  const inHead = element("style");
+  const stylus = element("style", root);
+  const inBody = element("style", env.document.body);
+  const steps = {
+    "a style in the head": () => changed(head, { addedNodes: [inHead] }),
+    "its text replaced": () => changed(head, { target: inHead, addedNodes: [text(inHead)] }),
+    "its text edited": () => changed(head, { type: "characterData", target: text(inHead) }),
+    "its media changed": () => changed(head, { type: "attributes", target: inHead, attributeName: "media" }),
+    "it removed": () => changed(head, { removedNodes: [inHead] }),
+    "a style after the body": () => changed(root, { addedNodes: [stylus] }),
+    "that one edited": () => changed(stylus, { addedNodes: [text(stylus)] }),
+    "that one removed": () => changed(root, { removedNodes: [stylus] }),
+    "a style in the body": () => changed(env.document.body, { addedNodes: [inBody] }),
+    "the one in the body edited": () => changed(inBody, { addedNodes: [text(inBody)] }),
+    "the one in the body removed": () => changed(env.document.body, { removedNodes: [inBody] }),
+  };
+  Object.entries(steps).forEach(([what, step], index) => {
+    env.setPageColor(`rgb(${index + 1}, 0, 0)`);
+    step();
+    assert.equal(settle(), `#${(index + 1).toString(16).padStart(2, "0").toUpperCase()}0000`, what);
+  });
+});
+
+test("a style that sat behind the body before the page was read is watched, too", () => {
+  let early = null;
+  const { env, changed, settle } = styledPage({ children: (env) => [(early = new env.sandbox.HTMLElement({ localName: "style" }))] });
+  env.setPageColor("rgb(16, 56, 32)");
+  changed(early, { addedNodes: [{ nodeType: 3, parentNode: early }] });
+  assert.equal(settle(), "#103820");
+});
+
+test("a linked stylesheet counts once it has loaded, also after its address changes", () => {
+  const { env, element, changed, settle, head } = styledPage();
+  const link = element("link");
+  changed(head, { addedNodes: [link] });
+  assert.equal(settle(), "#FFFFFF");
+  env.setPageColor("rgb(16, 56, 32)");
+  link.dispatchEvent(new env.sandbox.Event("load"));
+  assert.equal(settle(), "#103820");
+  changed(head, { type: "attributes", target: link, attributeName: "href" });
+  settle();
+  env.setPageColor("rgb(1, 2, 3)");
+  link.dispatchEvent(new env.sandbox.Event("load"));
+  assert.equal(settle(), "#010203");
+});
+
+test("a head that replaces the first one is watched, too, with the stylesheets still loading in it", () => {
+  const { env, element, changed, settle, root } = styledPage();
+  const head = element("head", root);
+  const link = element("link", head);
+  head.querySelectorAll = () => [link];
+  changed(root, { addedNodes: [head] });
+  settle();
+  env.setPageColor("rgb(1, 2, 3)");
+  link.dispatchEvent(new env.sandbox.Event("load"));
+  assert.equal(settle(), "#010203");
+  env.setPageColor("rgb(16, 56, 32)");
+  changed(head, { addedNodes: [element("style", head)] });
+  assert.equal(settle(), "#103820");
+});
+
+test("a page is read again when its window or tab is shown, since an extension's own stylesheet leaves no trace in it", () => {
+  const { env, settle } = styledPage();
+  env.setPageColor("rgb(16, 56, 32)");
+  env.sandbox.dispatchEvent(new env.sandbox.Event("focus"));
+  assert.equal(settle(), "#103820");
+  env.setPageColor("rgb(1, 2, 3)");
+  env.document.dispatchEvent(new env.sandbox.Event("visibilitychange"));
+  assert.equal(settle(), "#010203");
+});
+
+test("a page that keeps writing stylesheets is read once per pause, and other changes in the head read nothing", () => {
+  const { env, element, changed, head } = styledPage();
+  const reads = env.layoutReads();
+  for (let i = 0; i < 50; i++) changed(head, { addedNodes: [element("style")] });
+  assert.deepEqual(env.pendingDelays(), [250]);
+  env.flushTimers();
+  assert.equal(env.idles.length, 1);
+  assert.equal(env.layoutReads(), reads, "nothing is read before the page is idle");
+  env.runIdle();
+  env.runFrames();
+  changed(head, { addedNodes: [element("meta"), element("script"), element("title")] });
+  assert.deepEqual(env.pendingDelays(), []);
 });
 
 function bandPage({ scrollY = 0, page = "rgb(255, 255, 255)" } = {}) {
@@ -3192,7 +3312,7 @@ for (const scriptPath of [defaultScriptPath, linuxScriptPath]) {
         env.sandbox.dispatchEvent(new env.sandbox.Event("focus"));
         env.document.dispatchEvent(new env.sandbox.Event("focusin", { target: env.document.body }));
       }
-      assert.deepEqual(env.pendingDelays(), top ? [0] : []);
+      assert.deepEqual(env.pendingDelays().filter((ms) => ms === 0), top ? [0] : []);
       env.flushTimers();
       env.receive("fieldFocusQuery", JSON.stringify({ query: "check" }));
       assert.deepEqual(env.messages.filter((m) => m.kind === "fieldFocus").map((m) => m.data.query), top ? [undefined, "check"] : []);

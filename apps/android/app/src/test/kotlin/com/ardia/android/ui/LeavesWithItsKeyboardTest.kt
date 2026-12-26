@@ -27,9 +27,12 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import java.io.File
 import java.time.Duration
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -40,6 +43,9 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class, qualifiers = "w400dp-h800dp-xhdpi")
 class LeavesWithItsKeyboardTest {
+    @get:Rule
+    val frames = ComposeFrames()
+
     private enum class Step { SearchOpens, SearchCloses, KeyboardOpens, KeyboardLeaves }
 
     private val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
@@ -182,6 +188,42 @@ class LeavesWithItsKeyboardTest {
             .flatMap { it.readLines() }.filter { "SearchSheet(" in it && "fun SearchSheet(" !in it }.toList()
         assertEquals(1, shown.size)
         assertTrue("Show SearchSheet inside LeavesWithItsKeyboard.", "LeavesWithItsKeyboard(search?.let { OpenSearch(it, incognito) }) {" in shown.single())
+    }
+
+    @Test
+    fun aPullThatIsStillHeldWhenSearchLeavesCannotBringItsKeyboardBack() {
+        val sheet = File("src/main/kotlin/com/ardia/android/ui/SearchSheet.kt").readText()
+        assertTrue("LaunchedEffect(session.serial, leaving) { if (leaving) pull.close() }" in sheet)
+        val asked = mutableListOf<String>()
+        val pull = SearchPull(
+            CoroutineScope(Dispatchers.Unconfined),
+            object : SearchPullHost {
+                override val density = 1f
+                override val height = 800f
+                override val keyboardRoom = 300
+
+                override fun hideKeyboard() {
+                    asked += "hide"
+                }
+
+                override fun showKeyboard() {
+                    asked += "show"
+                }
+
+                override fun dismiss() {
+                    asked += "dismiss"
+                }
+
+                override suspend fun glide(from: Float, to: Float, move: (Float) -> Unit) = move(to)
+
+                override suspend fun keyboardBack(room: Int) = Unit
+            },
+        )
+        pull.drag(20f)
+        pull.close()
+        pull.drag(200f)
+        pull.release(900f)
+        assertEquals(listOf("hide"), asked)
     }
 
     private companion object {

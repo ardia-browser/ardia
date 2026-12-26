@@ -192,6 +192,7 @@ internal fun SearchSheet(browser: Browser, search: OpenSearch, progress: Animata
             progress.animateTo(1f, SearchMorph.openSpec(reduceMotion))
         }
     }
+    LaunchedEffect(session.serial, leaving) { if (leaving) pull.close() }
     BackHandler(enabled = !leaving, onBack = dismiss)
     fun showLocal(query: String, items: List<Suggestion>, completion: String): Boolean {
         if (!address.complete(query, completion)) return false

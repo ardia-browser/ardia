@@ -708,8 +708,15 @@ test("a held key can't act on the window behind the one it closed (#17115)", () 
 test("a held key can't answer the question its first press opened (#17158)", () => {
   const view = read("crates/ardia-ui/src/window/browser_window.rs");
   assert.match(block(view, /(fn request_close\([\s\S]*?\n {4}\}\n)/, "request_close"), /if self\.confirm_close\.is_some\(\) && gpui::key_repeats\(\) \{\s+return;/);
-  for (const path of ["third_party/gpui/gpui/src/fast/held_keys.rs", "crates/ardia-app/src/held_keys/macos.rs", "crates/ardia-app/src/page_keys.rs", "crates/ardia-app/src/shell/effects.rs"]) {
-    assert.match(production(read(path)), /(?<!fn )\bnote_key_(repeats|let_go)\(/, `${path} sees keys the others don't`);
+  const both = ["note_key_repeats", "note_key_let_go"];
+  const reports = {
+    "third_party/gpui/gpui/src/fast/held_keys.rs": both,
+    "crates/ardia-app/src/held_keys/macos.rs": both,
+    "crates/ardia-app/src/page_keys.rs": both,
+    "crates/ardia-app/src/shell/effects.rs": ["note_key_repeats"],
+  };
+  for (const [path, calls] of Object.entries(reports)) {
+    for (const call of calls) assert.match(production(read(path)), new RegExp(`(?<!fn )\\b${call}\\(`), `${path} sees keys the others don't, so it calls ${call}`);
   }
 });
 

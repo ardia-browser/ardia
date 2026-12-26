@@ -2042,6 +2042,17 @@ fn a_close_shortcut_is_a_repeat_until_its_key_or_a_button_says_otherwise(cx: &mu
     press(cx, true);
     press(cx, true);
     assert!(!b.has_call(&close) && b.view(cx, |v| v.confirm_close.is_some()));
+    b.visual(cx).simulate_event(gpui::MouseUpEvent {
+        button: gpui::MouseButton::Left,
+        position: gpui::Point::default(),
+        modifiers: gpui::Modifiers::default(),
+        click_count: 1,
+    });
+    assert!(
+        !gpui::key_repeats(),
+        "a window button closes after its click"
+    );
+    press(cx, true);
     b.visual(cx).simulate_event(gpui::KeyUpEvent {
         keystroke: keystroke.clone(),
     });

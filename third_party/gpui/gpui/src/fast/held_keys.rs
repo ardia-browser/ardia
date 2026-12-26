@@ -175,7 +175,7 @@ pub(crate) fn drop_outlived(
             });
             return None;
         }
-        PlatformInput::MouseDown(_) => {
+        PlatformInput::MouseDown(_) | PlatformInput::MouseUp(_) => {
             note_key_repeats(false);
             return None;
         }

@@ -30,10 +30,13 @@ use x11rb::{
 
 use std::{
     cell::RefCell, ffi::c_void, fmt::Display, num::NonZeroU32, ptr::NonNull, rc::Rc, sync::Arc,
+    time::Duration,
 };
 
 use super::placement::{Mode, Placement};
 use super::{X11Display, XINPUT_ALL_DEVICE_GROUPS, XINPUT_ALL_DEVICES};
+
+const FIRST_FRAME_RETRY: Duration = Duration::from_micros(16_667);
 
 x11rb::atom_manager! {
     pub XcbAtoms: AtomsCookie {
@@ -1428,6 +1431,16 @@ impl X11WindowStatePtr {
             self.request_redraw();
             return;
         }
+        let first_frame_pending = self
+            .state
+            .borrow_mut()
+            .renderer
+            .as_mut()
+            .is_some_and(WgpuRenderer::first_frame_pending);
+        if first_frame_pending {
+            self.frame_demand.request_after(FIRST_FRAME_RETRY);
+            return;
+        }
         let callback = self.callbacks.borrow_mut().request_frame.take();
         if let Some(mut fun) = callback {
             request_frame_options.force_render |=
@@ -1712,6 +1725,9 @@ impl X11Window {
             .native_views
             .shape_window(renderer.viewport_size(), scene.client_corner_radii);
         renderer.set_window_shaped(self.0.native_views.shapes_native_window());
+        if renderer.holds_first_frame(scene) {
+            return false;
+        }
         let drew = renderer.draw(scene);
         self.0.frame_demand.record_draw(drew);
 
@@ -2232,8 +2248,18 @@ impl PlatformWindow for X11Window {
 
     fn draw(&self, scene: &Scene) -> bool {
         let drew = self.draw_scene(scene);
-        self.0.native_views.scene_drawn(scene, self.scale_factor());
+        if !self.awaits_presentation() {
+            self.0.native_views.scene_drawn(scene, self.scale_factor());
+        }
         drew
+    }
+
+    fn awaits_presentation(&self) -> bool {
+        let state = self.0.state.borrow();
+        state
+            .renderer
+            .as_ref()
+            .is_some_and(|renderer| renderer.first_frame_held())
     }
 
     unsafe fn attach_native_view(
@@ -2286,9 +2312,11 @@ impl PlatformWindow for X11Window {
     fn draw_composed(&self, scene: gpui::ComposedScene<'_>) -> bool {
         let full_scene = scene.scene();
         let submitted = crate::fast::composition::x11::draw_composed(self, scene);
-        self.0
-            .native_views
-            .scene_drawn(full_scene, self.scale_factor());
+        if !self.awaits_presentation() {
+            self.0
+                .native_views
+                .scene_drawn(full_scene, self.scale_factor());
+        }
         submitted
     }
 

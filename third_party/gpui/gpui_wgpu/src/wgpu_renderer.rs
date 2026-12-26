@@ -262,7 +262,7 @@ pub(crate) struct WgpuRendererCore {
     is_bgr: bool,
     dual_source_blending: bool,
     transient_attachments: bool,
-    adapter_info: wgpu::AdapterInfo,
+    pub(crate) adapter_info: wgpu::AdapterInfo,
     depth_texture: Option<DepthTexture>,
     pub(crate) target_format: wgpu::TextureFormat,
     max_texture_size: u32,
@@ -305,6 +305,7 @@ pub struct WgpuRenderer {
     observed_error_generation: u64,
     last_surface_error: Option<String>,
     needs_redraw: bool,
+    pub(crate) fast_first_frame: crate::fast::first_frame::FirstFrame,
 }
 
 impl WgpuRenderer {
@@ -570,6 +571,7 @@ impl WgpuRenderer {
             observed_error_generation: 0,
             last_surface_error: None,
             needs_redraw: false,
+            fast_first_frame: crate::fast::first_frame::FirstFrame::default(),
         })
     }
 }
@@ -1114,7 +1116,9 @@ impl WgpuRenderer {
             crate::fast::layers::TileCache::clear(&mut core.fast_frame.layers);
         }
 
-        if let RendererState::Ready { surface, core } = &self.state {
+        if let RendererState::Ready { surface, core } = &self.state
+            && !self.fast_first_frame.is_drawing()
+        {
             surface.configure(&core.resources.device, &self.surface_config);
         }
     }
@@ -1157,7 +1161,9 @@ impl WgpuRenderer {
         crate::fast::layers::TileCache::clear(&mut core.fast_frame.layers);
         core.rebuild_pipelines(format, new_alpha_mode);
 
-        if let RendererState::Ready { surface, core } = &self.state {
+        if let RendererState::Ready { surface, core } = &self.state
+            && !self.fast_first_frame.is_drawing()
+        {
             surface.configure(&core.resources.device, &self.surface_config);
         }
     }

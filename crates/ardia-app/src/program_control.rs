@@ -629,7 +629,6 @@ impl AppCoordinator {
     }
 
     pub(crate) fn program_control_note(&self) -> Option<String> {
-        #[cfg(any(unix, windows))]
         if let Some(problem) = self.control_socket_problem() {
             return Some(problem);
         }

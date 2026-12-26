@@ -7,9 +7,9 @@ use ardia_engine::{ArmedPanel, NativeViewHandle};
 use ardia_state::TabId;
 use block2::RcBlock;
 use objc2::rc::{Retained, Weak};
-use objc2::runtime::{AnyObject, Bool, NSObject, NSObjectProtocol, ProtocolObject, Sel};
+use objc2::runtime::{AnyClass, AnyObject, Bool, NSObject, NSObjectProtocol, ProtocolObject, Sel};
 use objc2::{
-    AllocAnyThread, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class,
+    AllocAnyThread, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, class, define_class,
     msg_send, sel,
 };
 use objc2_app_kit::{
@@ -17,7 +17,8 @@ use objc2_app_kit::{
     NSResponder, NSView,
 };
 use objc2_foundation::{
-    NSDictionary, NSError, NSNumber, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest, NSUUID,
+    NSArray, NSDictionary, NSError, NSNumber, NSPoint, NSRect, NSSize, NSString, NSURL,
+    NSURLRequest, NSUUID,
 };
 use objc2_web_kit::{
     WKAudiovisualMediaTypes, WKContentMode, WKContentWorld, WKFindConfiguration, WKFindResult,
@@ -37,11 +38,11 @@ use super::first_load::{
 use super::stopped_load::StoppedLoad;
 use super::{
     Disposition, Evaluated, FIND_MAX_COUNT, FRAUD_WARNINGS, HIDE_PASSKEYS, PAGE_SCRIPT, PageNote,
-    PageSpec, PageTheme, Pictured, Rgba, application_name, bookmarklet_body, clear_types,
-    count_script, default_zoom, disposition, evaluate_body, hex_color, host_of,
-    is_fullscreen_window_class, is_plain_escape_key, is_web_scheme, normalized_scope, opening_zoom,
-    page_message, popup_blocked, private_base, safari_version, store_identifier,
-    swallows_paused_video_click, takes_bookmarklets, uuid_string,
+    PageSpec, PageTheme, Pictured, Rgba, application_name, asks_whether_a_text_panel_shows,
+    bookmarklet_body, clear_types, count_script, default_zoom, disposition, evaluate_body,
+    hex_color, host_of, is_fullscreen_window_class, is_plain_escape_key, is_web_scheme,
+    normalized_scope, opening_zoom, page_message, popup_blocked, private_base, safari_version,
+    store_identifier, swallows_paused_video_click, takes_bookmarklets, uuid_string,
 };
 use crate::{WebKitEvent, WebKitNavigation, WebKitSink, next_zoom};
 
@@ -68,6 +69,7 @@ mod configuration;
 mod delegate;
 mod fullscreen;
 mod gate;
+mod leaving;
 mod lifecycle;
 mod navigation;
 #[cfg(test)]
@@ -80,6 +82,7 @@ pub use configuration::*;
 use delegate::PageDelegate;
 pub use fullscreen::*;
 use gate::*;
+pub use leaving::*;
 pub use lifecycle::*;
 pub use navigation::*;
 pub use webview::*;
@@ -517,6 +520,8 @@ thread_local! {
     static PAGES: RefCell<HashMap<TabId, Page>> = RefCell::new(HashMap::new());
     static HELD: RefCell<HashMap<String, Page>> = RefCell::new(HashMap::new());
     static RETIRING: RefCell<HashMap<TabId, Page>> = RefCell::new(HashMap::new());
+    static LEFT: RefCell<HashMap<u64, Page>> = RefCell::new(HashMap::new());
+    static NEXT_LEFT: Cell<u64> = const { Cell::new(0) };
     static NEXT_HELD: Cell<u64> = const { Cell::new(0) };
     static CLOSED_HELD: RefCell<std::collections::VecDeque<String>> = const { RefCell::new(std::collections::VecDeque::new()) };
     static STORES: RefCell<HashMap<String, Retained<WKWebsiteDataStore>>> = RefCell::new(HashMap::new());

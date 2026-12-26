@@ -366,6 +366,7 @@ pub fn sharing_patch(
         return patch;
     }
     patch.insert("sharing".into(), json!(on));
+    patch.insert("epoch".into(), Value::Null);
     if on {
         let id = current
             .get("installId")
@@ -374,6 +375,7 @@ pub fn sharing_patch(
             .map_or_else(install_id, str::to_owned);
         patch.insert("installId".into(), json!(id));
         patch.insert("crashCursor".into(), json!(now));
+        patch.insert("crashesSince".into(), json!(now));
         patch.insert("lastVersion".into(), json!(app_version));
         patch.insert("settingsDay".into(), Value::Null);
         patch.insert("sessionOpen".into(), json!(true));
@@ -660,12 +662,15 @@ mod tests {
         let (root, dir) = temp();
         std::fs::write(
             root.join(TELEMETRY_DOC),
-            r#"{"sharing":false,"installId":"abc","crashCursor":1,"version":2}"#,
+            r#"{"sharing":false,"installId":"abc","crashCursor":1,"crashesSince":1,"epoch":"old","version":2}"#,
         )
         .expect("write");
         assert!(set_sharing(&dir, true, 50, "9.9", || "fresh".into()));
         let doc = load_telemetry_doc(&dir);
         assert_eq!(doc.get("installId").and_then(Value::as_str), Some("abc"));
+        assert_eq!(doc.get("crashCursor"), Some(&json!(50)));
+        assert_eq!(doc.get("crashesSince"), Some(&json!(50)));
+        assert_eq!(doc.get("epoch"), Some(&Value::Null), "a new period");
         assert_eq!(
             load_telemetry(&dir),
             TelemetryChoice {

@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const YAML = requirePackage("yaml");
+const { PATIENCE_MS } = require("../quota/quota.cjs");
 const gate = require("./gate.cjs");
 
 const WORKFLOWS = path.resolve(__dirname, "..", "workflows");
@@ -186,7 +187,7 @@ test("a stale greptile-waived label is harmless: it neither blocks nor waives Co
 });
 
 test("Land evaluates every repository shard in the same Checks suite", () => {
-  const shards = [1, 2, 3, 4].map((n) => run("Checks", `repository, vouch and stale tests (${n}/4)`, { suiteId: 1 }));
+  const shards = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => run("Checks", `repository, vouch and stale tests (${n}/10)`, { suiteId: 1 }));
   const contexts = [conventions(), coderabbit(), greptile(), ...shards];
   assert.equal(evalGate({ contexts }).state, "success");
   for (const shard of shards) {
@@ -541,11 +542,16 @@ function graphNode({ number = 1, state = "OPEN", isDraft = false, head = sha(num
   };
 }
 
-function fakeGithub({ pulls = {}, search = {}, queue = [], sweepPages = [], listPages = [[]], pages = {}, issues = {}, issueError = null, pullError = null, filePages = {}, threadPages = {}, threadError = null, prFiles = {}, prFilesError = null, revisions = {} } = {}) {
+function fakeGithub({ pulls = {}, search = {}, queue = [], sweepPages = [], listPages = [[]], pages = {}, issues = {}, issueError = null, pullError = null, filePages = {}, threadPages = {}, threadError = null, prFiles = {}, prFilesError = null, revisions = {}, budget = () => ({ remaining: 5000, resetAt: "2026-12-22T02:00:00Z" }) } = {}) {
   const calls = [];
   const sweepQueue = [...sweepPages];
   const listQueue = [...listPages];
   const knownSweep = new Map();
+  const rows = new Map();
+  const listed = (nodes) => {
+    for (const node of nodes) if (node && node.commits) rows.set(node.number, node);
+    return nodes;
+  };
   for (const page of sweepPages || []) {
     for (const item of (page && page.nodes) || []) if (item && item.number) knownSweep.set(item.number, item);
   }
@@ -568,7 +574,8 @@ function fakeGithub({ pulls = {}, search = {}, queue = [], sweepPages = [], list
       },
     },
   };
-  return {
+  const answer = (query, variables) => fake.answer(query, variables);
+  const fake = {
     calls,
     paginate: async (method, params, mapFn) => {
       const results = [];
@@ -587,7 +594,8 @@ function fakeGithub({ pulls = {}, search = {}, queue = [], sweepPages = [], list
       }
       return results;
     },
-    graphql: async (query, variables) => {
+    graphql: async (query, variables) => ({ rateLimit: budget(), ...(await answer(query, variables)) }),
+    answer: async (query, variables) => {
       calls.push({ kind: "graphql", query, variables });
       if (query.includes("issueOrPullRequest")) {
         if (issueError) throw issueError;
@@ -629,25 +637,30 @@ function fakeGithub({ pulls = {}, search = {}, queue = [], sweepPages = [], list
         const known = value !== undefined ? value : pulls[variables.number] || knownSweep.get(variables.number) || null;
         return { repository: { pullRequest: known ? { headRefOid: known.headRefOid, baseRefOid: known.baseRefOid } : null } };
       }
+      if (/p\d+: pullRequest\(number: \d+\)/.test(query)) {
+        if (pullError) throw pullError;
+        const numbers = [...query.matchAll(/p(\d+): pullRequest\(/g)].map(([, number]) => Number(number));
+        return { repository: Object.fromEntries(numbers.map((number) => [`p${number}`, rows.get(number) || pulls[number] || null])) };
+      }
       if (query.includes("pullRequest(number")) {
         if (pullError) throw pullError;
         if (variables.after && pages[variables.number]) return { repository: { pullRequest: pages[variables.number] } };
         return { repository: { pullRequest: pulls[variables.number] || null } };
       }
       if (query.includes('labels: ["land"]')) {
-        return { repository: { pullRequests: { pageInfo: { hasNextPage: false }, nodes: typeof queue === "function" ? queue() : queue } } };
+        return { repository: { pullRequests: { pageInfo: { hasNextPage: false }, nodes: listed(typeof queue === "function" ? queue() : queue) } } };
       }
       if (query.includes("autoMergeRequest { enabledAt } }")) {
-        const nodes = listQueue.shift() || [];
-        return { repository: { pullRequests: { pageInfo: { hasNextPage: false }, nodes } } };
+        const page = sweepQueue.shift() || { nodes: [] };
+        const nodes = listed([...page.nodes, ...(page.more ? [] : listQueue.shift() || [])]);
+        return { repository: { pullRequests: { pageInfo: { hasNextPage: page.more || false, endCursor: "p" }, nodes } } };
       }
-      const page = sweepQueue.shift();
-      if (!page) throw new Error("unexpected sweep query");
-      return { repository: { pullRequests: { pageInfo: { hasNextPage: page.more || false, endCursor: "p" }, nodes: page.nodes } } };
+      throw new Error("unexpected query");
     },
     hook: { after: () => {} },
     rest,
   };
+  return fake;
 }
 
 const REPO = { owner: "o", repo: "r" };
@@ -1306,7 +1319,7 @@ const VOUCH_MANAGE_INPUTS = { "issue-id": "${{ github.event.issue.number }}", "c
 const VOUCH_MANAGE_ENV = { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" };
 const METADATA_SCRIPTS = {
   "land.yml": {
-    evaluate: [[metadataScript("gate", "land/gate", "run")]],
+    evaluate: [[metadataScript("gate", "land/gate", "runWhenAllowed")]],
     sweep: [[metadataScript("gate", "land/gate", "serve", ", sha: process.env.LAND_SHA, numbers: process.env.LAND_NUMBERS"), LAND_INPUTS]],
     labels: [[metadataScript("gate", "land/gate", "labels")]],
     nudge: [[metadataScript("nudge", "land/nudge", "run", ", boardGeneratedAt: process.env.BOARD_GENERATED_AT"), { BOARD_GENERATED_AT: "${{ steps.board.outputs.generated_at }}" }]],
@@ -1469,7 +1482,7 @@ test("the privilege check catches a head checkout, an unpinned or unknown action
   assert.ok(!isPrivileged({ on: { pull_request: {}, push: {} } }));
   assert.match(privilegeProblems("x.yml", { permissions: "read-all", jobs: {} }).join("\n"), /top-level permissions/);
   const land = YAML.parse(fs.readFileSync(path.join(WORKFLOWS, "land.yml"), "utf8"));
-  for (const [name, entry] of [["evaluate", "gate.run("], ["sweep", "gate.serve("]]) {
+  for (const [name, entry] of [["evaluate", "gate.runWhenAllowed("], ["sweep", "gate.serve("]]) {
     const step = land.jobs[name].steps[1];
     const original = step.with.script;
     for (const replacement of [original.replace("/land/gate.cjs", "/cla/cla.cjs"), original.replace(entry, "gate.sweep(")]) {
@@ -1657,7 +1670,8 @@ test("the gate's PR query and the shepherd's read bodyHTML and changed files wit
   assert.match(gate.VISUAL_FIELDS, /bodyHTML files\(first: 100\) \{ totalCount pageInfo \{ hasNextPage endCursor \} nodes \{ path \} \}/);
   assert.ok(gate.FACT_FIELDS.includes(gate.ISSUE_FIELDS) && gate.FACT_FIELDS.includes(gate.VISUAL_FIELDS));
   const shepherd = fs.readFileSync(path.join(__dirname, "shepherd.cjs"), "utf8");
-  assert.equal((shepherd.match(/gate\.FACT_FIELDS/g) || []).length, 2);
+  assert.ok(gate.pullsQuery([1]).includes(gate.FACT_FIELDS));
+  assert.match(shepherd, /gate\.readBatch\(/);
   assert.ok(!/gate\.resolveIssue\(/.test(shepherd));
 });
 
@@ -2277,6 +2291,432 @@ test("serve() does not cache a truncated UI surface patch across passes and sett
     writes(github).map(({ kind, params }) => [kind, params.conclusion || params.status]),
     [["create", "in_progress"], ["update", "success"]],
   );
+});
+
+function queryCost(query) {
+  const multipliers = [1];
+  let next = 1;
+  let requests = 0;
+  for (const [token, count] of query.slice(query.indexOf("{")).matchAll(/\((?:[^()]*?\b(?:first|last): (\d+))?[^()]*\)|[{}]/g)) {
+    if (token === "{") {
+      multipliers.push(multipliers.at(-1) * next);
+      next = 1;
+    } else if (token === "}") multipliers.pop();
+    else if (count) {
+      requests += multipliers.at(-1);
+      next = Number(count);
+    }
+  }
+  return Math.max(1, Math.round(requests / 100));
+}
+
+const batchReads = (github) => github.calls.filter(({ kind, query }) => kind === "graphql" && /p\d+: pullRequest\(/.test(query)).length;
+const stubWrite = async () => ({ action: "none", status: "completed" });
+
+test("every query the gate sends costs one GraphQL point, and the cost model matches what GitHub charged", () => {
+  const page = (threads) => `query { repository(owner: "o") { pullRequests(first: 20) { nodes { a(first: 100) { x } b(first: 100) { x } c(first: 50) { x } d(first: 100) { nodes { ${threads} } } e(first: 100) { x } commits(last: 1) { nodes { commit { f(first: 100) { x } g(first: 100) { x } } } } } } } }`;
+  assert.equal(queryCost(page("isResolved comments(first: 1) { x }")), 22);
+  assert.equal(queryCost(page("isResolved")), 2);
+  for (const [name, query] of Object.entries(gate.QUERIES)) assert.equal(queryCost(query), 1, name);
+  assert.equal(queryCost(gate.pullsQuery(Array.from({ length: gate.PULL_BATCH }, (_, index) => index + 1))), 1);
+  assert.equal(queryCost(gate.pullsQuery(Array.from({ length: 2 * gate.PULL_BATCH }, (_, index) => index + 1))), 2);
+  assert.ok(!/comments\(/.test(gate.REVIEW_THREAD_FIELDS), "the shepherd reads these fields too");
+  const { BOARD_QUERY, STALLED_QUERY, PAGE } = require("./shepherd.cjs");
+  assert.equal(PAGE, 100);
+  for (const [name, query] of Object.entries({ BOARD_QUERY, STALLED_QUERY })) {
+    assert.equal(queryCost(query), 1, name);
+    assert.ok(query.includes(gate.BUDGET_FIELDS), name);
+  }
+});
+
+test("a queued PR nothing changed on is not read again until ten minutes pass, and any change reads it at once", async () => {
+  const pull = graphNode({ number: 1, contexts: [conventionsNode, coderabbitNode, runningNode, waitingGate()] });
+  const github = fakeGithub({ queue: () => [pull], pulls: { 1: pull } });
+  const judged = new Map();
+  const pass = async (minutes) => {
+    const before = batchReads(github);
+    const result = await gate.sweep(github, REPO, null, { now: minutes * 60_000, autoMerge: false, write: stubWrite, judged });
+    return [batchReads(github) - before, result.waiting];
+  };
+  assert.deepEqual(await pass(0), [1, true]);
+  assert.deepEqual(await pass(1), [0, true]);
+  assert.deepEqual(await pass(9), [0, true]);
+  assert.deepEqual(await pass(10), [1, true]);
+  assert.deepEqual(await pass(11), [0, true]);
+  const changes = [
+    () => { pull.updatedAt = "2026-12-26T00:00:00Z"; },
+    () => { pull.baseRefOid = sha(7); },
+    () => { pull.reviewThreads = { totalCount: 1, nodes: [crThread({ isResolved: true })] }; },
+    () => { pull.commits.nodes[0].commit.checkSuites = { totalCount: 1, nodes: [{ databaseId: 5, status: "COMPLETED", conclusion: "SUCCESS", app: { slug: "github-actions" }, workflowRun: null }] }; },
+  ];
+  for (const field of ["number headRefOid baseRefOid updatedAt", "nodes { updatedAt }", "nodes { isResolved }", "nodes { databaseId status conclusion updatedAt }", "checkRunCountsByState { state count }", "statusContextCountsByState { state count }"]) assert.ok(gate.QUERIES.QUEUE_QUERY.includes(field), field);
+  for (const change of changes) {
+    change();
+    assert.equal((await pass(12))[0], 1, String(change));
+    assert.equal((await pass(12))[0], 0, String(change));
+  }
+});
+
+test("a verdict reached from a partial read is never remembered", async () => {
+  const pull = graphNode({ number: 1, closingTotal: null, contexts: [conventionsNode, coderabbitNode] });
+  const { evaluate, toPull, normalizeContext } = gate;
+  const verdict = evaluate(toPull(pull, [conventionsNode, coderabbitNode].map(normalizeContext), true));
+  assert.equal(verdict.state, "pending");
+  pull.commits.nodes[0].commit.statusCheckRollup.contexts.nodes.push(gateNode("IN_PROGRESS", null, gate.gateTitle(verdict)));
+  const github = fakeGithub({ queue: () => [pull] });
+  const judged = new Map();
+  for (let pass = 1; pass <= 2; pass += 1) {
+    await gate.sweep(github, REPO, null, { autoMerge: false, write: stubWrite, judged });
+    assert.deepEqual([batchReads(github), judged.size], [pass, 0]);
+  }
+});
+
+test("a verdict reached without every comment is read again each pass, since the Codex summary could be among the rest", async () => {
+  for (const [totalCount, reads] of [[50, 1], [51, 2]]) {
+    const pull = graphNode({ number: 1, comments: { totalCount, nodes: Array.from({ length: 50 }, () => ({ author: null, body: "x" })) }, contexts: [conventionsNode, coderabbitNode, greenGate()] });
+    const github = fakeGithub({ queue: () => [pull] });
+    const judged = new Map();
+    for (let pass = 0; pass < 2; pass += 1) await gate.sweep(github, REPO, null, { autoMerge: false, write: stubWrite, judged });
+    assert.equal(batchReads(github), reads, `${totalCount} comments`);
+  }
+});
+
+test("the sweep stops asking as soon as any answer shows the budget under the reserve: between list pages, between lists, and between heads", async () => {
+  const resetAt = "2026-12-22T02:00:00.000Z";
+  const held = (number) => graphNode({ number, labels: ["hold"] });
+  const run = async (answersAboveReserve, options) => {
+    let answers = 0;
+    const github = fakeGithub({ ...options, budget: () => ({ remaining: (answers += 1) > answersAboveReserve ? gate.BUDGET_RESERVE - 1 : gate.BUDGET_RESERVE, resetAt }) });
+    const judged = [];
+    const result = await gate.sweep(github, REPO, null, { write: async (head) => { judged.push(head); } });
+    return { asked: github.calls.length, judged, resumeAt: result.resumeAt, waiting: result.waiting };
+  };
+  const pages = () => ({ queue: [held(1)], sweepPages: [{ more: true, nodes: [held(2)] }, { nodes: [held(3)] }] });
+  const paused = { resumeAt: Date.parse(resetAt), waiting: true };
+  assert.deepEqual(await run(0, pages()), { asked: 1, judged: [], ...paused });
+  assert.deepEqual(await run(1, pages()), { asked: 2, judged: [], ...paused });
+  assert.deepEqual(await run(2, pages()), { asked: 3, judged: [], ...paused });
+  assert.deepEqual(await run(3, pages()), { asked: 4, judged: [], ...paused });
+  assert.deepEqual(await run(4, pages()), { asked: 4, judged: [sha(1), sha(2), sha(3)], resumeAt: undefined, waiting: false });
+  for (const [name, query] of Object.entries({ ...gate.QUERIES, batch: gate.pullsQuery([1]) })) assert.ok(query.includes("rateLimit { remaining resetAt }"), name);
+});
+
+test("a head being judged is finished before the sweep pauses, so a green is still confirmed", async () => {
+  const clock = serveClock();
+  const resetAt = clock.now() + 90 * 60_000;
+  const pulls = { 1: graphNode({ number: 1 }), 2: graphNode({ number: 2 }) };
+  const github = fakeGithub({ queue: Object.values(pulls), pulls, budget: () => ({ remaining: writes(github).length ? gate.BUDGET_RESERVE - 1 : 5000, resetAt: new Date(resetAt).toISOString() }) });
+  await gate.serve({ github, context: { ...finishedElsewhere, eventName: "schedule" }, core: null, ...clock });
+  assert.deepEqual(written(github), ["1:success"]);
+  const heads = github.calls.filter(({ query }) => query && query.includes("associatedPullRequests")).map(({ variables }) => variables.sha);
+  assert.deepEqual(heads, [sha(1), sha(1)]);
+  assert.equal(clock.minutes(), 0);
+});
+
+test("a rate limit is recognized as an HTTP refusal or a GraphQL error, and other failures aren't", () => {
+  const now = 1_000_000;
+  const headers = { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "5000" };
+  const limit = (fields, message = "API rate limit exceeded") => gate.limitResetAt(Object.assign(new Error(message), fields), now);
+  assert.equal(limit({ status: 403, response: { headers } }), 5_000_000);
+  assert.equal(limit({ status: 429, response: { headers } }, "Forbidden"), 5_000_000);
+  assert.equal(limit({ errors: [{ type: "RATE_LIMIT" }], headers }), 5_000_000);
+  assert.equal(limit({ status: 403, response: { headers: { "retry-after": "30", "x-ratelimit-remaining": "9" } } }), now + 30_000);
+  assert.equal(limit({ status: 403, response: { headers: { "x-ratelimit-remaining": "9", "x-ratelimit-reset": "5000" } } }, "You have exceeded a secondary rate limit"), now + gate.PASS_EVERY_MS);
+  assert.equal(limit({ status: 403, response: { headers: { "x-ratelimit-remaining": "9" } } }, "Resource not accessible by integration"), 0);
+  assert.equal(limit({ status: 502, response: { headers: {} } }, "Server Error"), 0);
+  assert.equal(limit({ errors: [{ type: "FORBIDDEN" }], headers }), 0);
+});
+
+test("a rate limit met while a head is written stops the pass and keeps the reset, whichever way GitHub reports it", async () => {
+  const reset = Date.parse("2026-12-22T01:30:00Z");
+  const headers = { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(reset / 1000) };
+  for (const fields of [{ status: 403, response: { headers } }, { errors: [{ type: "RATE_LIMIT" }], headers }]) {
+    const clock = serveClock();
+    const triedAt = [];
+    const pulls = { 1: graphNode({ number: 1, labels: ["hold"] }), 2: graphNode({ number: 2, labels: ["hold"] }) };
+    const github = fakeGithub({ queue: Object.values(pulls), pulls });
+    const create = github.rest.checks.create;
+    github.rest.checks.create = async (params) => {
+      triedAt.push(clock.minutes());
+      if (clock.now() < reset) throw Object.assign(new Error("API rate limit exceeded"), fields);
+      const blocked = "Blocked: On hold: remove the `hold` label to land";
+      pulls[Number(params.head_sha[0])].commits.nodes[0].commit.statusCheckRollup.contexts.nodes.push(gateNode("COMPLETED", "FAILURE", blocked));
+      return create(params);
+    };
+    await gate.serve({ github, context: finishedElsewhere, core: null, ...clock });
+    assert.deepEqual(triedAt, [0, 30, 30]);
+    assert.deepEqual(written(github), ["1:failure", "2:failure"]);
+  }
+});
+
+test("901 review threads are all attributed when a person's open thread restarts the read, and 1,001 still wait", async () => {
+  const mine = { __typename: "User", login: "someone" };
+  for (const [total, state] of [[901, "success"], [1001, "pending"]]) {
+    const pages = {};
+    for (let page = 0, after = "null"; page * 100 < total; page += 1, after += "+") {
+      const nodes = Array.from({ length: Math.min(100, total - page * 100) }, (_, index) => crThread({ isResolved: page + index > 0, author: mine }));
+      pages[after] = [sha(5), nodes, (page + 1) * 100 < total, undefined, total];
+    }
+    const first = { totalCount: total, pageInfo: { hasNextPage: true, endCursor: "t1" }, nodes: pages.null[1].map(({ isResolved }) => ({ isResolved })) };
+    const github = fakeGithub({ pulls: { 5: graphNode({ number: 5, reviewThreads: first }) }, threadPages: { 5: pages } });
+    assert.equal(gate.evaluate(await gate.readPull(github, REPO, 5)).state, state, String(total));
+    assert.equal(github.calls.filter(({ query }) => query.includes("headRefOid reviewThreads(")).length, 10);
+  }
+});
+
+test("a low GraphQL budget pauses the sweep before it reads any PR, and it finishes the same look back after the reset", async () => {
+  const clock = serveClock();
+  const resetAt = clock.now() + 17 * 60_000;
+  const old = graphNode({ number: 2, defaultLabels: ["vouch:trusted"], updatedAt: new Date(clock.now() - 24 * 60 * 60_000).toISOString(), contexts: [conventionsNode, greenGate()] });
+  const readAt = [];
+  const github = fakeGithub({ sweepPages: Array.from({ length: 4 }, () => ({ nodes: [old] })), pulls: { 2: old }, budget: () => ({ remaining: clock.now() < resetAt ? gate.BUDGET_RESERVE - 1 : 5000, resetAt: new Date(resetAt).toISOString() }) });
+  const ask = github.graphql;
+  github.graphql = async (query, variables) => {
+    if (/p\d+: pullRequest\(/.test(query)) readAt.push(clock.minutes());
+    return ask(query, variables);
+  };
+  await gate.serve({ github, context: { ...finishedElsewhere, eventName: "schedule" }, core: null, ...clock });
+  assert.equal(readAt[0], 17);
+  assert.deepEqual(written(github), ["2:failure"]);
+});
+
+test("a full look back that pauses for the budget keeps the three-day cutoff it started with", async () => {
+  const clock = serveClock();
+  const resetAt = clock.now() + 17 * 60_000;
+  const cutoff = clock.now() - gate.SWEEP_DAYS * 24 * 60 * 60_000;
+  const at = (number, minutes) => graphNode({ number, defaultLabels: ["vouch:trusted"], updatedAt: new Date(cutoff + minutes * 60_000).toISOString(), contexts: [conventionsNode, greenGate()] });
+  const edge = at(2, 5);
+  const older = at(3, -5);
+  const github = fakeGithub({ sweepPages: Array.from({ length: 4 }, () => ({ nodes: [edge, older] })), pulls: { 2: edge, 3: older }, budget: () => ({ remaining: clock.now() < resetAt ? gate.BUDGET_RESERVE - 1 : 5000, resetAt: new Date(resetAt).toISOString() }) });
+  await gate.serve({ github, context: { ...finishedElsewhere, eventName: "schedule" }, core: null, ...clock });
+  assert.deepEqual(written(github), ["2:failure"]);
+});
+
+test("a used up GraphQL budget is waited out instead of asked every minute, and a reset past the run's end ends the run", async () => {
+  for (const [resetMinutes, asks] of [[20, 2], [55, 1]]) {
+    const clock = serveClock();
+    const resetAt = clock.now() + resetMinutes * 60_000;
+    let asked = 0;
+    const github = fakeGithub({ queue: () => {
+      asked += 1;
+      if (clock.now() < resetAt) throw Object.assign(new Error("API rate limit already exceeded"), { errors: [{ type: "RATE_LIMIT" }], headers: { "x-ratelimit-reset": String(resetAt / 1000) } });
+      return [];
+    } });
+    const done = gate.serve({ github, context: { ...finishedElsewhere, eventName: "schedule" }, core: null, ...clock });
+    if (asks === 1) await assert.rejects(done, /rate limit/);
+    else await done;
+    assert.equal(asked, asks);
+    assert.deepEqual(writes(github), []);
+  }
+});
+
+const refusedUntil = (resetAt) => Object.assign(new Error("API rate limit already exceeded"), { errors: [{ type: "RATE_LIMIT" }], headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(resetAt / 1000) } });
+const refusing = (github, isRefused) => {
+  const ask = github.graphql;
+  github.graphql = async (query, variables) => {
+    const resetAt = isRefused(query, variables);
+    if (resetAt) throw refusedUntil(resetAt);
+    return ask(query, variables);
+  };
+  return github;
+};
+const quietCore = () => {
+  const lines = [];
+  return { lines, info: (line) => lines.push(line), warning: (line) => lines.push(line) };
+};
+const isHeadLookup = (query) => query.includes("associatedPullRequests");
+const isThreadLookup = (query) => query.includes("headRefOid reviewThreads(first:");
+
+test("evaluate waits for a reset within its patience and then writes the real verdict, and a later reset or another failure is red at once", async () => {
+  const event = { repo: REPO, eventName: "pull_request_target", payload: { pull_request: { number: 5, head: { sha: sha(5) } } } };
+  const threads = { totalCount: 1, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [{ isResolved: false }] };
+  const threadPages = { 5: { null: [sha(5), [crThread({ author: { __typename: "User", login: "someone" } })], false, undefined, 1] } };
+  for (const isLimited of [() => true, isThreadLookup]) {
+    const clock = serveClock();
+    const resetAt = clock.now() + 15 * 60_000;
+    const github = refusing(fakeGithub({ pulls: { 5: graphNode({ number: 5, reviewThreads: threads }) }, threadPages }), (query) => isLimited(query) && clock.now() < resetAt && resetAt);
+    await gate.runWhenAllowed({ github, context: event, core: quietCore(), clock: { ...clock, random: () => 0 } });
+    assert.equal(clock.minutes(), 15);
+    assert.deepEqual(written(github), ["5:in_progress", "5:success"]);
+  }
+  const clock = serveClock();
+  const late = refusing(fakeGithub(), () => clock.now() + 40 * 60_000);
+  await assert.rejects(gate.runWhenAllowed({ github: late, context: event, core: quietCore(), clock }), /used up until 01:40 UTC.*re-run the check/);
+  assert.deepEqual([clock.minutes(), written(late)], [0, ["5:in_progress"]]);
+  const down = fakeGithub({ pullError: new Error("Server Error") });
+  await assert.rejects(gate.runWhenAllowed({ github: down, context: event, core: quietCore(), clock }), /Server Error/);
+  assert.equal(clock.minutes(), 0);
+});
+
+test("evaluate's timeout leaves room for the wait, and every job checks out all the metadata code its script loads", () => {
+  const { jobs } = YAML.parse(fs.readFileSync(path.join(WORKFLOWS, "land.yml"), "utf8"));
+  assert.ok(jobs.evaluate["timeout-minutes"] * 60_000 >= PATIENCE_MS + 5 * 60_000);
+  const root = path.resolve(__dirname, "..", "..");
+  const loaded = (file, seen = new Set()) => {
+    if (seen.has(file)) return seen;
+    seen.add(file);
+    for (const [, target] of fs.readFileSync(path.join(root, file), "utf8").matchAll(/require\("(\.[^"]+)"\)/g)) loaded(path.join(path.dirname(file), target), seen);
+    return seen;
+  };
+  const checked = [];
+  for (const name of fs.readdirSync(WORKFLOWS).filter((file) => file.endsWith(".yml"))) {
+    for (const [id, job] of Object.entries(YAML.parse(fs.readFileSync(path.join(WORKFLOWS, name), "utf8")).jobs || {})) {
+      const sparse = (job.steps || []).map((step) => step.with?.["sparse-checkout"]).find(Boolean);
+      if (!sparse) continue;
+      const paths = sparse.trim().split("\n").map((line) => line.trim().replace(/^\/|\/$/g, ""));
+      for (const step of job.steps) {
+        for (const [, entry] of String(step.with?.script || "").matchAll(/GITHUB_WORKSPACE\}\/(\.github\/[\w/-]+\.cjs)/g)) {
+          checked.push(`${name} ${id}`);
+          for (const file of loaded(entry)) assert.ok(paths.some((kept) => file === kept || file.startsWith(`${kept}/`)), `${name} ${id} loads ${file} without checking it out`);
+        }
+      }
+    }
+  }
+  for (const job of ["land.yml evaluate", "land.yml sweep", "land.yml labels", "pr-shepherd.yml shepherd"]) assert.ok(checked.includes(job), job);
+});
+
+test("a dispatched head that met the limit is judged after the reset and leaves the run green, unless the reset is past the run's end", async () => {
+  const dispatch = { repo: REPO, eventName: "workflow_dispatch", payload: {} };
+  const threads = { totalCount: 1, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [{ isResolved: false }] };
+  const threadPages = { 5: { null: [sha(5), [crThread({ author: { __typename: "User", login: "someone" } })], false, undefined, 1] } };
+  for (const isLimited of [() => true, isHeadLookup, isThreadLookup]) {
+    for (const resetMinutes of [17, 55]) {
+      const clock = serveClock();
+      const resetAt = clock.now() + resetMinutes * 60_000;
+      const github = refusing(fakeGithub({ pulls: { 5: graphNode({ number: 5, reviewThreads: threads }) }, threadPages }), (query) => isLimited(query) && clock.now() < resetAt && resetAt);
+      const done = gate.serve({ github, context: dispatch, core: null, sha: sha(5), numbers: "5", ...clock });
+      if (resetMinutes === 17) await done;
+      else await assert.rejects(done, /rate limit/);
+      assert.deepEqual(written(github), resetMinutes === 17 ? ["5:in_progress", "5:success"] : ["5:in_progress"]);
+      assert.equal(clock.minutes(), resetMinutes === 17 ? 17 : 0);
+    }
+  }
+});
+
+test("a limit met after a complete pass leaves the rest to the next run with a warning, while any other failure stays red", async () => {
+  for (const [refusal, red] of [[(resetAt) => refusedUntil(resetAt), false], [() => new Error("Server Error"), true]]) {
+    const clock = serveClock();
+    const resetAt = clock.now() + 57 * 60_000;
+    const stuck = graphNode({ number: 1, contexts: [conventionsNode, coderabbitNode, runningNode, waitingGate()] });
+    const github = fakeGithub({ queue: () => {
+      if (clock.minutes() >= 40) throw refusal(resetAt);
+      return [stuck];
+    }, pulls: { 1: stuck } });
+    const core = quietCore();
+    const done = gate.serve({ github, context: { ...finishedElsewhere, eventName: "schedule" }, core, ...clock });
+    if (red) await assert.rejects(done, /Server Error/);
+    else await done;
+    assert.equal(clock.minutes(), red ? 50 : 40);
+    assert.equal(core.lines.some((line) => /until 01:57 UTC/.test(line)), !red);
+  }
+});
+
+const refusedOverRest = (resetAt) => Object.assign(new Error("API rate limit exceeded"), { status: 403, response: { headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(resetAt / 1000) } } });
+
+test("a dispatched head is judged again at its own reset, though the sweep still waits for a later one", async () => {
+  const clock = serveClock();
+  const [writesAt, readsAt] = [10, 55].map((minutes) => clock.now() + minutes * 60_000);
+  const github = fakeGithub({ pulls: { 5: graphNode({ number: 5 }) }, budget: () => ({ remaining: gate.BUDGET_RESERVE - 1, resetAt: new Date(readsAt).toISOString() }) });
+  const create = github.rest.checks.create;
+  github.rest.checks.create = async (params) => {
+    if (clock.now() < writesAt) throw refusedOverRest(writesAt);
+    return create(params);
+  };
+  await gate.serve({ github, context: { repo: REPO, eventName: "workflow_dispatch", payload: {} }, core: null, sha: sha(5), numbers: "5", ...clock });
+  assert.deepEqual(written(github), ["5:success"]);
+  assert.equal(clock.minutes(), 10);
+});
+
+test("a server error stays red through a later limit or a paused pass, until a complete pass recovers from it", async () => {
+  for (const [passes, red] of [[["ok", "error", "limit"], true], [["ok", "error", "paused"], true], [["ok", "error", "ok", "limit"], false], [["ok", "limit"], false]]) {
+    const clock = serveClock();
+    const resetAt = clock.now() + 55 * 60_000;
+    const stuck = graphNode({ number: 1, contexts: [conventionsNode, coderabbitNode, runningNode, waitingGate()] });
+    let pass = "";
+    const github = fakeGithub({ queue: () => {
+      pass = passes.shift();
+      if (pass === "error") throw new Error("Server Error");
+      if (pass === "limit") throw refusedUntil(resetAt);
+      return [stuck];
+    }, pulls: { 1: stuck }, budget: () => ({ remaining: pass === "paused" ? gate.BUDGET_RESERVE - 1 : 5000, resetAt: new Date(resetAt).toISOString() }) });
+    const name = passes.join(", ");
+    const done = gate.serve({ github, context: { ...finishedElsewhere, eventName: "schedule" }, core: null, ...clock });
+    if (red) await assert.rejects(done, /Server Error/, name);
+    else await done;
+    assert.deepEqual(passes, [], name);
+  }
+});
+
+test("a limit met before any complete pass stays red through a pass that pauses past the run's end", async () => {
+  const clock = serveClock();
+  const [refusedTo, pausedTo] = [10, 70].map((minutes) => clock.now() + minutes * 60_000);
+  let passes = 0;
+  const github = fakeGithub({ queue: () => {
+    passes += 1;
+    if (clock.now() < refusedTo) throw refusedUntil(refusedTo);
+    return [];
+  }, budget: () => ({ remaining: gate.BUDGET_RESERVE - 1, resetAt: new Date(pausedTo).toISOString() }) });
+  await assert.rejects(gate.serve({ github, context: { ...finishedElsewhere, eventName: "schedule" }, core: null, ...clock }), /rate limit/);
+  assert.deepEqual([passes, clock.minutes()], [2, 10]);
+});
+
+test("evaluate waits when GitHub refuses the UI diff over REST, and any other failure there only leaves it unknown", async () => {
+  const event = { repo: REPO, eventName: "pull_request_target", payload: { pull_request: { number: 5, head: { sha: sha(5) } } } };
+  const pull = graphNode({ number: 5, files: [UI_FILE], bodyHTML: `<p>Closes #12</p><video src="${PRIVATE_VIDEO}"></video>` });
+  const patch = { filename: UI_FILE, patch: "@@ -1 +1 @@\n-    .px(px(8.0))\n+    .px(px(10.0))", changes: 2, additions: 1, deletions: 1 };
+  for (const [problem, minutes, verdicts] of [[refusedOverRest, 15, ["5:in_progress", "5:success"]], [() => Object.assign(new Error("Server Error"), { status: 502 }), 0, ["5:in_progress"]]]) {
+    const clock = serveClock();
+    const resetAt = clock.now() + 15 * 60_000;
+    const github = fakeGithub({ pulls: { 5: pull }, prFiles: { 5: () => {
+      if (clock.now() < resetAt) throw problem(resetAt);
+      return { data: [patch] };
+    } } });
+    await gate.runWhenAllowed({ github, context: event, core: quietCore(), clock: { ...clock, random: () => 0 } });
+    assert.deepEqual([clock.minutes(), written(github)], [minutes, verdicts]);
+  }
+});
+
+test("whichever pull request workflow finishes last, the next pass sees it, with no list of workflows to keep in land.yml", async () => {
+  const names = fs.readdirSync(WORKFLOWS).filter((name) => name.endsWith(".yml") && name !== "land.yml").map((name) => YAML.parse(fs.readFileSync(path.join(WORKFLOWS, name), "utf8"))).filter((doc) => doc.on && (typeof doc.on === "string" ? [doc.on] : Array.isArray(doc.on) ? doc.on : Object.keys(doc.on)).some((event) => event === "pull_request" || event === "pull_request_target")).map((doc) => doc.name);
+  for (const name of ["Linux engine fixtures", "Windows engine inputs"]) assert.ok(names.includes(name), name);
+  for (const name of names.filter((item) => item !== gate.ANCHOR_WORKFLOW)) {
+    const suite = { databaseId: 70, status: "IN_PROGRESS", conclusion: null, app: { slug: "github-actions" }, workflowRun: { databaseId: 700, event: "pull_request", workflow: { name } } };
+    const pull = graphNode({ number: 1, suites: [suite], contexts: [conventionsNode, coderabbitNode, gateNode("IN_PROGRESS", null, `Waiting: Running: ${name} (starting)`)] });
+    const github = fakeGithub({ queue: () => [pull], pulls: { 1: pull } });
+    const judged = new Map();
+    const pass = () => gate.sweep(github, REPO, null, { autoMerge: false, judged, write: (head, numbers) => gate.gateHead(github, REPO, head, numbers, null) });
+    assert.deepEqual([(await pass()).waiting, writes(github).length, judged.size], [true, 0, 1], name);
+    Object.assign(suite, { status: "COMPLETED", conclusion: "SUCCESS" });
+    await pass();
+    assert.deepEqual(writes(github).map(({ params }) => params.conclusion), ["success"], name);
+  }
+});
+
+test("101 to 200 checks are read in one query, and a tail from another head or one with a gap is not trusted", async () => {
+  const checks = Array.from({ length: 150 }, (_, index) => ({ ...failedNode, databaseId: 1000 + index, name: `job ${index}`, conclusion: index === 149 ? "FAILURE" : "SUCCESS" }));
+  const node = (oid, totalCount) => ({ ...graphNode({ number: 1, hasNextPage: true, contexts: checks.slice(0, 100) }), tail: { nodes: [{ commit: { oid, statusCheckRollup: { contexts: { totalCount, nodes: checks.slice(50) } } } }] } });
+  const joined = gate.pullFromSweepNode(node(sha(1), 150));
+  assert.deepEqual(joined.contexts.map(({ id }) => id), checks.map(({ databaseId }) => databaseId));
+  assert.equal(gate.pullFromSweepNode(node(sha(2), 150)), null);
+  assert.equal(gate.pullFromSweepNode(node(sha(1), 201)), null);
+  const github = fakeGithub({ pulls: { 1: node(sha(1), 150) } });
+  assert.equal((await gate.readPullContexts(github, REPO, 1)).contexts.length, 150);
+  assert.equal(github.calls.length, 1);
+});
+
+test("who opened an unresolved thread is asked only once CodeRabbit's check passed, and only CodeRabbit's own block", async () => {
+  const open = { totalCount: 1, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [{ isResolved: false }] };
+  const verdictFor = async (author, contexts, options = {}) => {
+    const github = fakeGithub({ pulls: { 5: graphNode({ number: 5, reviewThreads: open, contexts, ...options.pull }) }, threadPages: { 5: { null: [sha(5), [crThread({ author })], false, undefined, 1] } }, threadError: options.threadError });
+    const verdict = gate.evaluate(await gate.readPull(github, REPO, 5));
+    return [verdict.state, github.calls.filter(({ query }) => query.includes("headRefOid reviewThreads(")).length];
+  };
+  const reviewed = [conventionsNode, coderabbitNode];
+  assert.deepEqual(await verdictFor(CODERABBIT_BOT, reviewed), ["failure", 1]);
+  assert.deepEqual(await verdictFor({ __typename: "User", login: "someone" }, reviewed), ["success", 1]);
+  assert.deepEqual(await verdictFor(CODERABBIT_BOT, reviewed, { threadError: new Error("Server Error") }), ["pending", 1]);
+  assert.deepEqual(await verdictFor(CODERABBIT_BOT, [conventionsNode]), ["pending", 0]);
+  assert.deepEqual(await verdictFor(CODERABBIT_BOT, reviewed, { pull: { labels: [gate.AI_REVIEW_WAIVED] } }), ["success", 0]);
 });
 
 test("a PR with more than 100 review threads paginates remaining pages before deciding CodeRabbit completeness", async () => {

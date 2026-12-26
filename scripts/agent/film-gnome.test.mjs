@@ -46,6 +46,8 @@ test("a scenario that can't run is refused before a runner starts, with its line
     'wait 1\nsetting appearance "dark"': /^line 2: settings come before the first step/,
     "setting appearance dark": /^line 1: setting needs JSON/,
     "wait 100\nwait 100": /keep it under 180 s/,
+    "wait 100\nhold ctrl+w 100": /keep it under 180 s/,
+    "hold ctrl+w": /hold can't take/,
     'setting appearance "dark"': /no steps to film/,
   };
   for (const [scenario, said] of Object.entries(wrong)) assert.match(parse(scenario), said, scenario);
@@ -108,6 +110,20 @@ test("a chord is let go in the opposite order and typing keeps every space", (t)
   const { sent } = gnome(t, [["key", "ctrl+comma"], ["type", "a  b"]], [ARDIA]);
   const keys = [...sent.matchAll(/notify_keyval\(now, (\d+), ([01])\)/g)].map(([, key, down]) => `${key}${down === "1" ? "+" : "-"}`);
   assert.deepEqual(keys, ["65507+", "44+", "44-", "65507-", "97+", "97-", "32+", "32-", "32+", "32-", "98+", "98-"]);
+});
+
+test("a held chord stays down for its time before it is let go", (t) => {
+  const { said, sent } = gnome(t, [["hold", "ctrl+w 0.2"]], [ARDIA]);
+  assert.deepEqual(said, [null]);
+  const keys = [...sent.matchAll(/notify_keyval\(now, (\d+), ([01])\)/g)].map(([, key, down]) => `${key}${down === "1" ? "+" : "-"}`);
+  assert.deepEqual(keys, ["65507+", "119+", "119-", "65507-"]);
+  assert.equal(python(`
+done = []
+desktop = film.Desktop({}, "before", "ardia", pathlib.Path("."))
+desktop.js = lambda body: done.append("down" if ", 1);" in body else "up")
+desktop.wait = lambda seconds: done.append(seconds)
+desktop.hold("w", "2")
+print(done)`), "['down', 2.0, 'up']");
 });
 
 test("a size GNOME ignores while a window is still opening is asked for again", (t) => {
@@ -354,6 +370,6 @@ except film.Problem as problem:
 test("the before side is the newest kept main build at or before the branch's fork", (t) => {
   assert.deepEqual(github(t, [["later", "main", true], ["fork", "main", false], ["old", "main", true], ["change", "change", true]]), [3, 4]);
   assert.deepEqual(github(t, [["later", "main", true], ["old", "main", false], ["change", "change", true]]), [1, 3]);
-  assert.match(github(t, [["later", "main", true], ["change", "change", false]]), /kept for one day.*gh workflow run linux\.yml/);
+  assert.match(github(t, [["later", "main", true], ["change", "change", false]]), /kept for one day.*gh workflow run linux\.yml .* -f cpu=x64 -f build=app /);
   assert.match(github(t, [["fork", "main", false], ["change", "change", true]]), /no recent main build/);
 });

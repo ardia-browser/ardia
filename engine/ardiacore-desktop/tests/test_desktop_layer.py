@@ -17,7 +17,7 @@ CHROMIUM_HEADERS = ('ac_desktop_clipboard.h', 'ac_desktop_crash.h', 'ac_desktop_
                     'ac_desktop_engine_api.h', 'ac_desktop_engine_ops.h', 'ac_desktop_extension_view.h',
                     'ac_desktop_host_core.h', 'ac_desktop_link_to_copy.h',
                     'ac_desktop_pip.h', 'ac_desktop_platform.h', 'ac_desktop_profile_ops.h',
-                    'ac_desktop_sleep_core.h', 'ac_desktop_tab_observer.h',
+                    'ac_desktop_sleep_core.h', 'ac_desktop_swipe_back.h', 'ac_desktop_tab_observer.h',
                     'ac_desktop_tab_calls.h', 'ac_desktop_tab_policy.h',
                     'ac_desktop_window_ops.h')
 FORBIDDEN_INCLUDE = re.compile(r'#include [<"](unistd\.h|fcntl\.h|sys/|windows\.h|dwmapi\.h|gtk|gio/|glib|dbus/|ui/ozone|ui/gtk|'
@@ -26,6 +26,10 @@ FORBIDDEN_INCLUDE = re.compile(r'#include [<"](unistd\.h|fcntl\.h|sys/|windows\.
 
 def layer_files():
     return sorted(path.name for path in DESKTOP.iterdir() if path.is_file())
+
+
+def without_comments(text):
+    return re.sub(r'"(?:\\.|[^"\\\n])*"|//[^\n]*|/\*.*?\*/', lambda found: found[0] if found[0][0] == '"' else ' ', text, flags=re.S)
 
 
 def gn_sources(text):
@@ -1560,6 +1564,89 @@ class RulesetHoldTests(unittest.TestCase):
         self.assertNotIn('InstallDesktopSplitLinks', (WIN / 'host.cc').read_text())
         self.assertIn('case IDC_CONTENT_CONTEXT_OPENLINKSPLITVIEW:', (WIN / 'context_menu.cc').read_text())
 
+    def test_a_back_swipe_without_history_asks_the_app_on_both_hosts(self):
+        patches = REPO / 'engine/patches'
+        self.assertIn('chromium chromium-swipe-back-asks-app.patch linux,win', (patches / 'series').read_text().splitlines())
+        patch = (patches / 'chromium-swipe-back-asks-app.patch').read_text()
+        self.assertIn('+      !ArdiaGoesBack(web_contents_, mode_, false)) {', patch)
+        self.assertIn('+  } else if (ArdiaGoesBack(web_contents_, overscroll_mode, true)) {', patch)
+        app_host = without_comments((LINUX / 'ac_linux_app_host.cc').read_text())
+        start = app_host[app_host.index('bool StartLibrary('):]
+        start = start[:start.index('const int32_t status = CallIntoApp(start_fn')]
+        self.assertIn('ardia::desktop::InstallDesktopSwipeBack(ask);', start)
+        win_host = without_comments((WIN / 'host.cc').read_text())
+        win_start = win_host[win_host.index('void Host::Start() {'):win_host.index('void Host::Stop() {')]
+        self.assertIn('ardia::desktop::InstallDesktopSwipeBack(base::BindRepeating(&AskQuestion));', win_start)
+        self.assertEqual(without_comments('a("//x"); // Install();\n/* Install();\n*/ b;').split(), ['a("//x");', 'b;'])
+
+    @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
+    def test_a_back_swipe_asks_for_a_hosted_tab_and_takes_only_a_plain_yes(self):
+        source = (DESKTOP / 'ac_desktop_swipe_back.cc').read_text()
+        body = source[source.index('extern bool (*g_ardia_swipe_back)'):]
+        fixture = r"""
+#include <cassert>
+#include <functional>
+#include <map>
+#include <optional>
+#include <string>
+#include <utility>
+#include <variant>
+namespace base {
+struct DictValue {
+  std::map<std::string, std::variant<bool, std::string>> values;
+  void Set(const char* key, const char* value) { values[key] = std::string(value); }
+  void Set(const char* key, const std::string& value) { values[key] = value; }
+  void Set(const char* key, bool value) { values[key] = value; }
+};
+template <typename T> struct NoDestructor { T value; T& operator*() { return value; } };
+}
+namespace content { struct WebContents { int id; }; }
+bool (*g_ardia_swipe_back)(content::WebContents* contents, bool go) = nullptr;
+namespace ardia::desktop {
+struct Question : std::function<std::optional<std::string>(const base::DictValue&)> {
+  using function::function;
+  std::optional<std::string> Run(const base::DictValue& question) const { return (*this)(question); }
+};
+using DesktopQuestion = Question;
+void InstallDesktopSwipeBack(DesktopQuestion ask);
+struct DesktopTabObserver {
+  std::string name;
+  const std::string& key() const { return name; }
+  static DesktopTabObserver* FromWebContents(content::WebContents* contents) {
+    static DesktopTabObserver hosted{"t1"}, released{""};
+    return contents->id == 1 ? &hosted : contents->id == 2 ? &released : nullptr;
+  }
+};
+}
+""" + body + r"""
+int main() {
+  assert(!g_ardia_swipe_back);
+  std::optional<std::string> answer = "true";
+  int asked = 0;
+  base::DictValue last;
+  ardia::desktop::InstallDesktopSwipeBack([&](const base::DictValue& question) { ++asked; last = question; return answer; });
+  content::WebContents hosted{1}, released{2}, foreign{3};
+  assert(g_ardia_swipe_back(&hosted, false) && asked == 1);
+  assert(std::get<std::string>(last.values["question"]) == "swipeBack");
+  assert(std::get<std::string>(last.values["tab"]) == "t1" && !std::get<bool>(last.values["go"]));
+  assert(g_ardia_swipe_back(&hosted, true) && std::get<bool>(last.values["go"]));
+  for (const char* no : {"false", "null", "1", ""}) { answer = no; assert(!g_ardia_swipe_back(&hosted, false)); }
+  answer = std::nullopt;
+  assert(!g_ardia_swipe_back(&hosted, true));
+  asked = 0;
+  answer = "true";
+  assert(!g_ardia_swipe_back(&released, true) && !g_ardia_swipe_back(&foreign, true) && !g_ardia_swipe_back(nullptr, true));
+  assert(asked == 0);
+}
+"""
+        compiler = os.environ.get('CXX', 'c++')
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / 'swipe_back.cc'
+            path.write_text(fixture)
+            binary = pathlib.Path(folder) / 'swipe_back'
+            subprocess.run([compiler, '-std=c++20', '-UNDEBUG', str(path), '-o', str(binary)], check=True)
+            subprocess.run([str(binary)], check=True)
+
     def test_both_hosts_install_the_hold_once_through_the_shared_throttle_hook(self):
         assigning = []
         for tree in (REPO / 'engine/ardiacore-linux/src', SOURCE, REPO / 'scripts/windows/engine/src'):
@@ -1663,6 +1750,8 @@ struct NullLog {
 
 int64_t now_ms = 0;
 bool trying_to_quit = true;
+bool shutdown_started = false;
+bool exiting_marked = false;
 int exits_ignoring_unload = 0;
 int blocking_downloads = 0;
 bool dialog_waiting = false;
@@ -1715,6 +1804,7 @@ struct DictValue {
 }
 
 namespace browser_shutdown {
+bool HasShutdownStarted() { return shutdown_started; }
 bool IsTryingToQuit() { return trying_to_quit; }
 }
 std::function<void(bool)> closing_all_browsers;
@@ -1736,6 +1826,7 @@ std::unique_ptr<ScopedKeepAlive>& KeepAlive() {
   return keep_alive;
 }
 void Emit(std::string_view, base::DictValue payload) { emitted.push_back(payload.event); }
+void ClearExiting() { exiting_marked = false; }
 
 namespace ardia::desktop {
 struct CommittedQuitWatch {
@@ -1762,6 +1853,8 @@ void Tick(int ticks) {
     QuitStillGoingWatch().Fire();
   }
 }
+
+IS_QUITTING
 
 int main() {
   WatchQuitCancelled();
@@ -1793,6 +1886,31 @@ int main() {
   Tick(1);
   assert(exits_ignoring_unload == 3);
 
+  for (const bool noticed_by_timer : {false, true}) {
+    for (const int times_asked : {1, 2}) {
+      const size_t told = emitted.size();
+      exiting_marked = true;
+      for (int ask = 0; ask < times_asked; ++ask) WatchQuitCancelled();
+      assert(IsQuitting());
+      trying_to_quit = true;
+      Tick(1);
+      assert(exiting_marked && IsQuitting());
+      trying_to_quit = false;
+      noticed_by_timer ? Tick(1) : closing_all_browsers(false);
+      assert(!exiting_marked && !IsQuitting() && emitted.size() == told + 1);
+      exiting_marked = true;
+      closing_all_browsers(false);
+      assert(exiting_marked && emitted.size() == told + 1);
+    }
+  }
+  trying_to_quit = true;
+  assert(IsQuitting());
+  trying_to_quit = false;
+  shutdown_started = true;
+  assert(IsQuitting());
+  shutdown_started = false;
+  trying_to_quit = true;
+
   dialog_waiting = true;
   WatchQuitCancelled();
   Tick(kTicksToBound * 10);
@@ -1807,7 +1925,7 @@ int main() {
   std::printf("windows quit watch passed\\n");
   return 0;
 }
-'''
+'''.replace('IS_QUITTING', re.search(r'^bool IsQuitting\(\) \{\n.*?^\}$', (WIN / 'main.cc').read_text(), re.S | re.M).group())
 
 
 class CommittedQuitStallTests(unittest.TestCase):
@@ -2246,8 +2364,17 @@ constexpr uint64_t kMaxIconBytesArg = 1ULL << 40;
   std::move(done).Run(ErrorDict("unsupported"));
 }
 
-void PrepareHostedProfile([[maybe_unused]] Profile* profile) {
+struct Browser {};
+struct BrowserWindowInterface {
+  enum class CreationStatus { kOk, kErrorShuttingDown };
+};
+auto g_creation_status = BrowserWindowInterface::CreationStatus::kOk;
+BrowserWindowInterface::CreationStatus GetBrowserWindowCreationStatusForProfile(Profile&) { return g_creation_status; }
+
+Browser* PrepareHostedProfile(Profile* profile) {
 """ + prepare + r"""
+  static Browser browser;
+  return &browser;
 }
 
 }
@@ -2262,7 +2389,10 @@ int main() {
     Profile hosted;
     hosted.off_the_record = private_window;
     hosted.prefs.RegisterBool(prefs::kDownloadBubblePartialViewEnabled, true);
-    PrepareHostedProfile(&hosted);
+    g_creation_status = BrowserWindowInterface::CreationStatus::kErrorShuttingDown;
+    assert(!PrepareHostedProfile(&hosted));
+    g_creation_status = BrowserWindowInterface::CreationStatus::kOk;
+    assert(PrepareHostedProfile(&hosted));
     assert(!BoolPref(&hosted, prefs::kDownloadBubblePartialViewEnabled));
   }
 

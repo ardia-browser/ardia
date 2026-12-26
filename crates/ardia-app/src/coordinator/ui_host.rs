@@ -178,7 +178,12 @@ impl UiHost for AppCoordinator {
     }
 
     fn run_app_command(&self, window: WindowId, command: &str) {
-        let target = Some(window).filter(|w| w.as_str() != ardia_ui::little_search::WINDOW_ID);
+        let target = Some(window).filter(|w| {
+            !matches!(
+                w.as_str(),
+                ardia_ui::little_search::WINDOW_ID | ardia_ui::host::SETTINGS_WINDOW_ID
+            )
+        });
         if let Err(problem) = self.run_command_at(command, None, target, None) {
             log::debug!("{command} didn't run: {problem}");
         }
@@ -1779,7 +1784,13 @@ impl UiHost for AppCoordinator {
         self.note_settings_pane(pane);
     }
 
+    fn pages_on_screen(&self, window_id: &WindowId, tabs: Vec<TabId>) {
+        let window_id = window_id.clone();
+        self.post(move |coordinator| coordinator.note_pages_on_screen(&window_id, tabs));
+    }
+
     fn unregister_gpui_window(&self, window_id: WindowId) {
+        self.pages_on_screen(&window_id, Vec::new());
         crate::popup_host::forget_window(self, &window_id);
         self.end_capture_in(&window_id);
         let removed = self.unregister_gpui_bridge(&window_id);

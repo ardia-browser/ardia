@@ -783,6 +783,7 @@ impl AppCoordinator {
     ) {
         self.note_shown_tab_closing(engine_tab);
         self.drop_tab_held_prompts(engine_tab);
+        let capturing = (self.bridge.lock().tab_runtime.get(tab)).is_some_and(|r| r.capturing());
         self.unbind_tab(tab);
         let confirmed = {
             let mut bridge = self.bridge.lock();
@@ -797,17 +798,11 @@ impl AppCoordinator {
                 false
             }
         };
-        let closed = if confirmed {
-            engine.close_now(engine_tab)
+        if capturing {
+            self.close_left_page(tab, engine_tab, confirmed, engine);
         } else {
-            engine.close(engine_tab)
-        };
-        if let Err(problem) = closed
-            && !problem.is_gone()
-        {
-            log::warn!("{tab}'s old page didn't close: {problem}");
+            self.leave_chromium_page(tab, engine_tab, confirmed, engine);
         }
-        self.schedule_memory_trim();
     }
 
     fn refresh_profile_bindings(&self, state: &BrowserState) {
@@ -5955,6 +5950,36 @@ mod tests {
                 "{backend:?}"
             );
             assert_eq!(front(), h.app.engine_tab(&h.tab), "{backend:?}");
+        }
+    }
+
+    #[test]
+    fn a_queued_page_shortcut_remembers_that_its_key_was_still_held_when_pressed() {
+        use ardia_engine::{KeyEvent, KeyEventKind, Modifiers};
+        let h = SlotApp::build(EngineBackend::Linux, false);
+        let engine_window = h.app.engine_window(&h.window).expect("attached");
+        let press = KeyEvent {
+            kind: KeyEventKind::Down,
+            key_code: 0x57,
+            characters_ignoring_modifiers: "W".to_owned(),
+            modifiers: Modifiers::CONTROL | Modifiers::SHIFT,
+            ..Default::default()
+        };
+        for held in [vec!["w".to_owned()], vec!["x".to_owned()], Vec::new()] {
+            let expected = held.contains(&"w".to_owned());
+            h.app.take_effects();
+            gpui::note_window_closed(held);
+            assert!(h.app.take_linux_page_shortcut(engine_window, &press));
+            gpui::note_keys_still_held(&[]);
+            let effects = h.app.take_effects();
+            assert!(
+                matches!(
+                    effects.as_slice(),
+                    [ShellEffect::RunPageShortcut { command, key_hold, .. }]
+                        if command == "std:closeWindow:" && key_hold.survived_a_closing() == expected
+                ),
+                "{effects:?}"
+            );
         }
     }
 

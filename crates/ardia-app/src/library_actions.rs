@@ -2,9 +2,6 @@ mod browsing_data;
 mod dialogs;
 mod file_icons;
 
-#[cfg(not(any(unix, windows)))]
-#[path = "library_actions/fallback.rs"]
-mod files;
 #[cfg(unix)]
 #[path = "library_actions/unix.rs"]
 mod files;

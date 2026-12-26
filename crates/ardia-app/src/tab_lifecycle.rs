@@ -1962,20 +1962,7 @@ impl AppCoordinator {
             }
         };
         let slept = kept_by.is_none();
-        let from_menu = self.bridge.lock().lifecycle.menu_sleeps.settle(
-            &listed.id,
-            kept_by,
-            ardia_state::store::now_ms(),
-        );
-        if let Some(menu_sleep::MenuSleep { consent, .. }) = from_menu {
-            if let Some(reason) = kept_by {
-                ardia_telemetry::counts::add_for(consent.as_ref(), "menu_sleeps_kept_awake", 1);
-                note_menu_sleep_kept_reason(consent.as_ref(), reason.field());
-            }
-            if past_automatic {
-                ardia_telemetry::counts::add_for(consent.as_ref(), "menu_sleeps_past_automatic", 1);
-            }
-        }
+        self.settle_menu_sleep(&listed.id, kept_by, past_automatic);
         if slept {
             self.suspend_media_for_discard(&listed.id);
         } else {
@@ -4299,6 +4286,22 @@ pub(crate) mod tests {
             .app
             .lifecycle_tick_at(current_for_hub(Some(hub), false), None, t0 + 1_000);
         assert_eq!((world.saver(), world.toasts()), (Some(false), 1));
+    }
+
+    #[test]
+    fn the_first_power_reading_adds_no_pass_to_a_tab_switch() {
+        let world = World::new(1);
+        let hub = world.follow(UNREAD);
+        world.pump();
+        let before = world.app.reconcile_runs();
+        let tab = world.hidden[0].clone();
+        world.app.dispatch_quietly(Action::ActivateTab { tab });
+        world.pump();
+        assert_eq!(world.app.reconcile_runs(), before + 1);
+        hub.refresh_with(|| SAVING);
+        assert_eq!(world.app.queued_jobs(), 1);
+        assert_eq!(world.saver(), Some(true));
+        assert_eq!(world.app.reconcile_runs(), before + 1);
     }
 
     #[test]

@@ -816,6 +816,7 @@ version = "0.3.0"
 dependencies = [
  "ardia-sync-core",
  "indexmap",
+ "libc",
  "parking_lot",
  "serde",
  "serde_json",

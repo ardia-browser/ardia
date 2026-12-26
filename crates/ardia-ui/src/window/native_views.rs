@@ -5,7 +5,8 @@ use std::ptr::NonNull;
 use ardia_engine::NativeViewHandle;
 use ardia_state::TabId;
 use gpui::{
-    App, Corners, FocusHandle, Focusable, Global, Hsla, NativeView, Pixels, Window, WindowId,
+    App, Corners, FocusHandle, Focusable, Global, Hsla, NativeView, NativeViewId, Pixels, Window,
+    WindowId,
 };
 
 use crate::keybindings::RunReservedCommand;
@@ -490,6 +491,23 @@ impl NativeViews {
             .get(pointer)
             .filter(|owned| owned.window == owner)
             .map(|owned| owned.view.clone())
+    }
+
+    pub fn views_where(
+        &self,
+        owner: WindowId,
+        wanted: impl Fn(&TabId) -> bool,
+        cx: &App,
+    ) -> Vec<(NativeViewId, NativeView)> {
+        self.slots
+            .iter()
+            .filter(|((tab, _), _)| wanted(tab))
+            .filter_map(|((tab, _), pointer)| {
+                let page = self.view_of(tab, owner, cx)?;
+                let owned = cx.try_global::<NativeOwners>()?.views.get(pointer)?;
+                (owned.window == owner).then(|| (page.id(), owned.view.clone()))
+            })
+            .collect()
     }
 
     pub fn owner_of(handle: NativeViewHandle, cx: &App) -> Option<WindowId> {

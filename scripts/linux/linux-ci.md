@@ -23,6 +23,8 @@ Packaging jobs with several installs keep the shared package lists instead.
 
 The Release workflow calls Linux separately for x64 and arm64. Full CI runs both CPUs. To check one CPU
 manually, dispatch Linux with `cpu=arm64` or `cpu=x64` (default). Leave the version empty for a smoke build.
+Add `build=app` to stop after `linux-ci-bins-<cpu>`, which is all that filming needs. It skips the script, verify and
+install jobs, so it proves nothing about the packages. A run with a version ignores it.
 Engine CI cross-compiles Linux arm64 on main and records its own SHA-256 in
 `packages/ardiacore/prebuilt-engines-linux-arm64.tsv`. Wait for the row for the release commit's Linux
 engine key. Releases require that exact key for each CPU. After a self-update policy change, wait for
@@ -70,6 +72,7 @@ Linux CI follows the Mac's prebuilt-engine model. Chromium is compiled only on a
 | [`scripts/linux/flatpak-install-test.sh`](flatpak-install-test.sh) | Installs, runs and uninstalls the Flatpak bundle, or CI's exported OSTree repository, in Ubuntu 24.04 and Fedora 43 containers; `--drm` also plays Widevine video in the first |
 | [`scripts/linux/drm-check.mjs`](drm-check.mjs) | Proves a package plays Widevine video: the component updater installs the CDM, and after a restart [`widevine-check.html`](widevine-check.html) plays Shaka's "Angel One" stream |
 | [`scripts/linux/reauth-check.mjs`](reauth-check.mjs) | Proves a package without the polkit policy asks for the login password before it shows the sync recovery phrase ([Reauth check](#reauth-check)) |
+| [`scripts/linux/location-check.mjs`](location-check.mjs) | Proves a site the user allows gets the position GeoClue reports, and a blocked one never reaches GeoClue ([Location check](#location-check)) |
 | [`scripts/linux/keyring-session`](keyring-session) | Runs a command in its own D-Bus session with a login keyring already unlocked by a throwaway password, as a desktop login leaves it. Both the X11 and Wayland smokes and the reauth check launch Ardia through it: in a bare `dbus-run-session`, gnome-keyring asks `gcr-prompter` to create the keyring, which can't open a display and holds Chromium's Secret Service lookup for 9 to 17 s (#12876) |
 | [`scripts/linux/arch/`](arch) | The Arch package `ardia-bin`: PKGBUILD and `.SRCINFO`, `update-pkgbuild.sh` to point them at a release, `publish-aur.sh` to push them to the AUR |
 
@@ -258,7 +261,8 @@ package job red after almost every merge.
   that `engine/engine-key.sh --platform linux --paths` reads from the working tree.
   The weekly AlmaLinux and Fedora RPM caches keep distribution repository metadata alongside the RPMs
   when both fit in 250 MiB. On an exact hit DNF tries the cached tools and dependencies first, then refreshes
-  from mirrors if needed. The signed Ardia repository always refreshes for each test scenario.
+  from mirrors if needed, retrying failed downloads for a bounded time (`scripts/linux/rpm-install-test.sh --help`).
+  The signed Ardia repository always refreshes for each test scenario.
   The Flatpak jobs use `package.py --fast --flatpak-repo` to export `dev.ardia.Ardia//stable` to a local
   `bare-user-only` OSTree repository. This skips archive compression, debug extension generation and the bundle's
   LZMA compression. Releases keep the default export format, including when `release.sh` defers bundling.
@@ -342,6 +346,16 @@ The smoke's debugging port or pipe also keeps the profile loaded, so it can't sh
 ([testing.md](../../.agents/guides/testing.md#test-instances)).
 
 A headless smoke can't cover focus, GPU, keyring or desktop dialogs; the [reauth check](#reauth-check) covers the keyring and the login-password dialog.
+
+## Location check
+
+`node scripts/linux/location-check.mjs --package <tar.xz|.deb|.rpm|.AppImage> --out <dir>` launches the packaged app
+against a system bus of its own with [`fake_geoclue.py`](fake_geoclue.py) on it, allows location for one loopback origin
+and blocks it for another. The allowed page must get the fake position twice, GeoClue must hear the desktop id `ardia`
+and city accuracy followed by exact accuracy, and nothing may reach GeoClue for the blocked page. It needs `dbus-daemon`
+and `python3-gi`. A test that only reads the source missed that the desktop app returned from `StartLinuxHost` before the
+provider was installed (#12417). CI passes `--allow-old-engine` when the package's engine isn't this commit's own; it only
+excuses a provider that was never installed (error 2 twice, GeoClue never asked).
 
 ## Reauth check
 

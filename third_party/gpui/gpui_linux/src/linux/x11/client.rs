@@ -198,6 +198,7 @@ pub struct X11ClientState {
 
     pub(crate) clicks: ClickCount,
     pub(crate) fast_unseen_presses: crate::fast::x11_unseen_presses::UnseenPresses,
+    pub(crate) fast_key_repeats: crate::fast::x11_key_repeats::KeyRepeats,
     pub(crate) pinch_scale: f32,
 
     pub(crate) gpu_context: GpuContext,
@@ -219,6 +220,7 @@ pub struct X11ClientState {
     pub(crate) keyboard_focused_window: Option<xproto::Window>,
     last_active_window: Option<xproto::Window>,
     fast_front_window: crate::fast::x11_unfocused_open::FrontWindow,
+    fast_last_press: crate::fast::x11_opening_press::LastPress,
     floating_windows: HashSet<xproto::Window>,
     lifted_family: HashSet<xproto::Window>,
     family_windows: HashMap<xproto::Window, bool>,
@@ -330,6 +332,11 @@ impl X11ClientStatePtr {
             state.cursor_hidden_window = None;
         }
         state.cursor_styles.remove(&x_window);
+        let state = &mut *state;
+        state
+            .fast_key_repeats
+            .window_closed(&state.xcb_connection, |key| key_names(&state.xkb, key))
+            .log_err();
     }
 
     pub fn update_ime_position(&self, bounds: Bounds<Pixels>) {
@@ -490,7 +497,12 @@ impl X11Connection {
             .context("Failed to get XCB atoms")?;
 
         let root = xcb_connection.setup().roots[0].root;
-        crate::fast::x11_unseen_presses::select(&xcb_connection, root).log_err();
+        crate::fast::x11_unseen_presses::select(
+            &xcb_connection,
+            root,
+            xinput::XIEventMask::default(),
+        )
+        .log_err();
         check_reply(
             || "X11 ChangeWindowAttributes watching the root window's client list failed.",
             xcb_connection.change_window_attributes(
@@ -599,6 +611,7 @@ impl X11Connection {
                 common,
                 clicks: ClickCount::new(Instant::now()),
                 fast_unseen_presses: Default::default(),
+                fast_key_repeats: crate::fast::x11_key_repeats::KeyRepeats::watching(),
                 pinch_scale: 1.0,
                 gpu_context: Rc::new(RefCell::new(None)),
                 compositor_gpu,
@@ -618,6 +631,7 @@ impl X11Connection {
                 keyboard_focused_window: None,
                 last_active_window: None,
                 fast_front_window: Default::default(),
+                fast_last_press: Default::default(),
                 floating_windows: HashSet::default(),
                 lifted_family: HashSet::default(),
                 family_windows: HashMap::default(),
@@ -770,6 +784,7 @@ impl X11Client {
             let mut events = Vec::new();
             let mut windows_to_refresh = HashSet::new();
 
+            self.0.borrow_mut().fast_key_repeats.forget_dispatched();
             let mut last_key_release = None;
 
             // event handlers for new keyboard / remapping refresh the state without using event
@@ -779,6 +794,7 @@ impl X11Client {
             loop {
                 match xcb_connection.poll_for_event() {
                     Ok(Some(event)) => {
+                        self.0.borrow_mut().fast_key_repeats.observe(&event);
                         match event {
                             Event::ButtonPress(press)
                                 if press.response_type == xproto::BUTTON_PRESS_EVENT =>
@@ -874,6 +890,7 @@ impl X11Client {
 
             for event in events.into_iter() {
                 let mut state = self.0.borrow_mut();
+                state.fast_last_press.heard(&event);
                 if !state.has_xim() {
                     drop(state);
                     self.handle_event(event);
@@ -930,13 +947,7 @@ impl X11Client {
                     .get(&x_window)
                     .map(|window| window.window.clone());
                 if let Some(window) = window {
-                    window.refresh(RequestFrameOptions {
-                        require_presentation: true,
-                        force_render: false,
-                        signal_at: PlatformFrameSignal::capture(Instant::now),
-                        signal_source: FrameRequestSource::NativeCallback,
-                        target_presented_at: None,
-                    });
+                    window.present_exposed();
                 }
             }
         }
@@ -1018,6 +1029,30 @@ impl X11Client {
             let id = window.native_views.id_for_view(view)?;
             Some((window, id))
         })
+    }
+
+    fn page_crossed(&self, crossing: &xproto::EnterNotifyEvent, entered: bool) {
+        if crossing.detail == xproto::NotifyDetail::INFERIOR {
+            return;
+        }
+        let windows = self
+            .0
+            .borrow()
+            .windows
+            .values()
+            .map(|window_ref| window_ref.window.clone())
+            .collect::<Vec<_>>();
+        let page = windows.into_iter().find_map(|window| {
+            let id = window.native_views.id_for_container(crossing.event)?;
+            Some((window, id))
+        });
+        if let Some((window, id)) = page {
+            window.handle_input(PlatformInput::NativeViewPointer(
+                gpui::NativeViewPointerEvent {
+                    page: entered.then_some(gpui::HoveredPage::View(id)),
+                },
+            ));
+        }
     }
 
     fn page_click_owner(
@@ -1186,6 +1221,8 @@ impl X11Client {
             window.native_views.pointer_crossed();
         }
         match event {
+            Event::EnterNotify(crossing) => self.page_crossed(&crossing, true),
+            Event::LeaveNotify(crossing) => self.page_crossed(&crossing, false),
             Event::DestroyNotify(event) => {
                 if let Some((window, _)) = self.native_view_owner(event.window) {
                     window.native_views.view_destroyed(event.window);
@@ -1204,6 +1241,7 @@ impl X11Client {
             Event::UnmapNotify(event) => {
                 if let Some(window) = self.get_window(event.window) {
                     crate::fast::x11_window_move::unmapped(&window);
+                    window.native_views.window_mapped(false);
                 }
                 let mut state = self.0.borrow_mut();
                 if let Some(window_ref) = state.windows.get_mut(&event.window) {
@@ -1212,6 +1250,9 @@ impl X11Client {
                 handle_visibility_changed(state, event.window);
             }
             Event::MapNotify(event) => {
+                if let Some(window) = self.get_window(event.window) {
+                    window.native_views.window_mapped(true);
+                }
                 let mut state = self.0.borrow_mut();
                 if let Some(window_ref) = state.windows.get_mut(&event.window) {
                     window_ref.is_mapped = true;
@@ -1421,10 +1462,10 @@ impl X11Client {
             }
             Event::FocusIn(event) if crate::fast::x11_focus::is_inferior(event.detail) => {}
             Event::FocusIn(event) | Event::FocusOut(event)
-                if matches!(
-                    event.mode,
-                    xproto::NotifyMode::GRAB | xproto::NotifyMode::UNGRAB
-                ) && self.0.borrow().is_popup(event.event) => {}
+                if crate::fast::x11_focus::is_only_a_grab(
+                    &event,
+                    self.0.borrow().is_popup(event.event),
+                ) => {}
             Event::FocusOut(event) if crate::fast::x11_focus::is_inferior(event.detail) => {}
             Event::FocusIn(event) => {
                 let Some(window) = self.get_window(event.event) else {
@@ -1586,12 +1627,16 @@ impl X11Client {
                     }
                     keystroke
                 };
+                let repeat = state.fast_key_repeats.repeat(&event);
+                let names = key_names(&state.xkb, event.detail);
                 drop(state);
-                window.handle_input(PlatformInput::KeyDown(gpui::KeyDownEvent {
-                    keystroke,
-                    is_held: false,
-                    prefer_character_input: false,
-                }));
+                gpui::dispatch_native_key(repeat, names, || {
+                    window.handle_input(PlatformInput::KeyDown(gpui::KeyDownEvent {
+                        keystroke,
+                        is_held: false,
+                        prefer_character_input: false,
+                    }))
+                });
             }
             Event::KeyRelease(event) => {
                 let window = self.get_window(event.event)?;
@@ -1698,6 +1743,14 @@ impl X11Client {
                         log::error!("Unknown x11 button: {}", event.detail);
                     }
                 }
+            }
+            Event::XinputRawKeyRelease(event) => {
+                let mut state = self.0.borrow_mut();
+                let state = &mut *state;
+                state
+                    .fast_key_repeats
+                    .raw_released(&event, &state.xcb_connection)
+                    .log_err();
             }
             Event::XinputRawButtonPress(event) => {
                 self.0
@@ -2139,6 +2192,18 @@ impl X11Client {
         .map(|display| Rc::new(display) as Rc<dyn PlatformDisplay>)
     }
 
+    pub(crate) fn pointer_position(&self) -> Option<(gpui::DisplayId, Point<Pixels>)> {
+        let state = self.0.borrow();
+        let xcb = &state.xcb_connection;
+        let root = xcb.setup().roots.get(state.x_root_index)?.root;
+        let pointer = xcb.query_pointer(root).ok()?.reply().log_err()?;
+        let logical = |device: i16| px(f32::from(device) / state.scale_factor);
+        pointer.same_screen.then(|| {
+            let position = point(logical(pointer.root_x), logical(pointer.root_y));
+            (gpui::DisplayId::new(state.x_root_index as u64), position)
+        })
+    }
+
     #[cfg(feature = "screen-capture")]
     pub(crate) fn is_screen_capture_supported(&self) -> bool {
         true
@@ -2233,8 +2298,17 @@ impl X11Client {
         };
 
         let mut front = state.fast_front_window;
-        window.0.state.borrow_mut().fast_unfocused_open =
-            front.opening(x_window, opening, |window| state.is_shown(window));
+        let hears_every_press = state
+            .keyboard_focused_window
+            .and_then(|focused| state.windows.get(&focused))
+            .filter(|focused| !focused.window.native_views.has_views())
+            .map(|focused| focused.window.x_window);
+        {
+            let mut opened = window.0.state.borrow_mut();
+            opened.fast_unfocused_open =
+                front.opening(x_window, opening, |window| state.is_shown(window));
+            opened.fast_opening_press = state.fast_last_press.opening(opening, hears_every_press);
+        }
         state.fast_front_window = front;
         state.windows.insert(x_window, window_ref);
         Ok(Box::new(window))
@@ -2475,14 +2549,14 @@ impl X11ClientState {
                 });
             }
             (true, None) => {
-                let Some(screen_resources) = get_reply(
+                let (crtcs, modes) = get_reply(
                     || "Failed to get screen resources",
                     self.xcb_connection
                         .randr_get_screen_resources_current(x_window),
                 )
-                .log_err() else {
-                    return;
-                };
+                .log_err()
+                .map(|resources| (resources.crtcs, resources.modes))
+                .unwrap_or_default();
 
                 let window_center = self
                     .xcb_connection
@@ -2506,7 +2580,7 @@ impl X11ClientState {
                     });
                 let mut containing_rate = None;
                 let mut fastest_rate = None;
-                for crtc in &screen_resources.crtcs {
+                for crtc in &crtcs {
                     let Some(crtc_info) = self
                         .xcb_connection
                         .randr_get_crtc_info(*crtc, x11rb::CURRENT_TIME)
@@ -2518,11 +2592,7 @@ impl X11ClientState {
                     if crtc_info.mode == 0 || crtc_info.width == 0 || crtc_info.height == 0 {
                         continue;
                     }
-                    let Some(mode_info) = screen_resources
-                        .modes
-                        .iter()
-                        .find(|m| m.id == crtc_info.mode)
-                    else {
+                    let Some(mode_info) = modes.iter().find(|m| m.id == crtc_info.mode) else {
                         continue;
                     };
                     let rate = mode_refresh_rate(mode_info);
@@ -3451,6 +3521,18 @@ fn get_dpi_factor((width_px, height_px): (u32, u32), (width_mm, height_mm): (u64
 #[inline]
 fn valid_scale_factor(scale_factor: f32) -> bool {
     scale_factor.is_sign_positive() && scale_factor.is_normal()
+}
+
+fn key_names(xkb: &xkbc::State, key: xproto::Keycode) -> Vec<String> {
+    if xkb.key_get_one_sym(key.into()).is_modifier_key() {
+        return Vec::new();
+    }
+    [xproto::KeyButMask::default(), xproto::KeyButMask::SHIFT]
+        .map(|held| {
+            let state = xkb_state_for_key_event(xkb, held);
+            keystroke_from_xkb(&state, modifiers_from_state(held), key.into()).key
+        })
+        .into()
 }
 
 #[inline]

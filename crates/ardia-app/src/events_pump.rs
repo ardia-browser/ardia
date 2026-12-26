@@ -583,6 +583,7 @@ impl AppCoordinator {
             return;
         };
         self.person_pressed_page(&tab);
+        self.select_pressed_half(&window, tab);
         self.page_pressed_in(window);
     }
 
@@ -2979,33 +2980,10 @@ impl AppCoordinator {
     }
 
     fn note_page_scroll(&self, tab: EngineTabId, json: &str) {
-        let Some(state_tab) = self.state_tab(tab) else {
-            return;
-        };
-        let down = serde_json::from_str::<serde_json::Value>(json)
-            .ok()
-            .and_then(|value| {
-                value
-                    .get("state")
-                    .and_then(|s| s.as_str())
-                    .map(|s| s == "down")
-            });
-        let Some(down) = down else {
-            return;
-        };
-        let hides = self.store.snapshot().settings.hide_toolbar_while_scrolling;
-        let hidden = down && hides;
-        let was_hidden = std::mem::replace(
-            &mut self.bridge.lock().runtime_mut(&state_tab).scrolled_down,
-            hidden,
-        );
-        if hidden != was_hidden {
-            if hidden {
-                crate::telemetry_events::note_toolbar_hidden(state_tab.as_str());
-            } else {
-                crate::telemetry_events::note_toolbar_shown(state_tab.as_str());
-            }
-            self.signal.emit(ardia_ui::host_data::HostTopics::PAGE);
+        if let Some(state_tab) = self.state_tab(tab)
+            && let Ok(told) = serde_json::from_str(json)
+        {
+            self.note_scroll_direction(&state_tab, &told);
         }
     }
 

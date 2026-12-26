@@ -54,11 +54,14 @@ a Mac, keeps a hold list, or polls GitHub to see whether a PR can go in. The ori
      read it first. The gate ignores the runs it left on older PRs, whatever they say.
    - `Land` has two jobs that write verdicts. `evaluate` runs on each `pull_request_target` event and judges only that
      PR's head. Its concurrency group is per PR, so PRs never wait for each other, and a newer event on a PR replaces
-     the one still running. `sweep` runs on the 15-minute schedule and on `workflow_dispatch` (the PR shepherd
+     the one still running. When GitHub's API limit is used up it waits up to 20 minutes for the reset and judges the
+     head then, holding up no other PR. `sweep` runs on the 15-minute schedule and on `workflow_dispatch` (the PR shepherd
      dispatches it when a PR's verdict drifted or still waits and no sweep is active). It alone notices a check or a
-     Codex review that finished: `gate.serve()` reads every PR labelled `land` and every PR updated since its last pass
-     once a minute while one of them waits, for up to 50 minutes. `Land` does not subscribe to `workflow_run`,
-     `check_run` or `issue_comment`, which avoids a run for every finished check.
+     Codex review that finished: once a minute while a PR waits, for up to 50 minutes, `gate.serve()` lists every PR
+     labelled `land` and every PR updated since its last pass, and reads in full only those whose checks, comments,
+     threads, head or base changed, or that it last read 10 minutes ago. It pauses while the GraphQL budget is low.
+     `Land` does not subscribe to `workflow_run`, `check_run` or `issue_comment`, which avoids a run for every finished
+     check.
      The two jobs can judge one head at once, so after writing a green the gate reads the head again and replaces the
      green if a `hold`, a failure or anything else arrived meanwhile.
      A sweep that gets no answer from GitHub for 2 minutes ends, and the next one starts over. A cancelled
@@ -181,8 +184,13 @@ request activity, so during a quiet stretch with no PR events the board can stil
 - **Cache prunes.** When GitHub's Actions cache passes 7.5 GB it dispatches `caches.yml`, then waits 30 minutes before
   the next dispatch, since a prune stops just under the same 7.5 GB. Past 8.5 GB it dispatches on every run. The time of the
   last dispatch is `state.cachePruneAt` in `board.json`, so the wait costs no API call.
+- **Windows app cache.** When `main` hasn't saved the x64 app cache for 45 minutes it dispatches `windows.yml` with
+  `build=x64-app` (`.agents/guides/ci-runners.md`). Its last dispatch is `state.windowsAppBuildAt` in `board.json`,
+  and it also reads the workflow's own run history first, in case that write failed.
 - **The PR board.** It writes `board.json` to the `pr-board` branch: each PR updated in the last 3 days, with its
   head, Land gate verdict and reasons, open threads, conflicts, auto-merge and stalled reasons.
+  A PR that isn't queued and hasn't changed keeps its entry without being read again, and a low GraphQL budget leaves
+  the whole board, `generatedAt` included, as it was (`.agents/guides/ci-api-budget.md`).
   `scripts/agent/land --board` lists what's stuck. Run the workflow with `dry_run` to see what it would do.
 
 ## API budget

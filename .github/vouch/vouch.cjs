@@ -42,6 +42,7 @@ const FAILED_CHECK_CONCLUSIONS = ["failure", "timed_out", "cancelled", "action_r
 const KNOWN_MERGEABLE = ["MERGEABLE", "CONFLICTING"];
 const MERGEABLE_SETTLE_ATTEMPTS = 3;
 const RULES_PAGE_SIZE = 25;
+const DETAILS_PAGE_SIZE = 100;
 const PULL_RULE_ACTIONS = ["edited", "synchronize", "ready_for_review", "converted_to_draft"];
 const MEDIA_EXTENSIONS = "png|jpe?g|gif|webp|avif|heic|svg|bmp|mp4|mov|webm|m4v|mkv|avi";
 const MEDIA_PATTERNS = [
@@ -62,6 +63,7 @@ const GATED_WORKFLOWS = [
   "bot.yml",
   "mobile-core.yml",
   "arch.yml",
+  "macos-scripts.yml",
   "linux.yml",
   "linux-engine-fixtures.yml",
   "windows.yml",
@@ -710,8 +712,9 @@ fragment ClaimIssue on Issue {
   closedByPullRequestsReferences(first: 20, includeClosedPrs: false) { nodes { number state createdAt author { __typename login } } }
 }`;
 
-const RULE_PULL_FRAGMENT = `
-fragment RulePull on PullRequest {
+const REVIEW_THREAD_FIELDS = "isResolved comments(first: 1) { nodes { author { __typename login } } }";
+
+const RULE_PULL_FIELDS = `
   number
   state
   isDraft
@@ -723,8 +726,6 @@ fragment RulePull on PullRequest {
   authorAssociation
   author { __typename login }
   labels(first: 100) { nodes { name } }
-  closingIssuesReferences(first: 20) { nodes { ...ClaimIssue } }
-  reviewThreads(last: 100) { nodes { isResolved comments(first: 1) { nodes { author { __typename login } } } } }
   commits(last: 1) {
     nodes {
       commit {
@@ -747,18 +748,20 @@ fragment RulePull on PullRequest {
         }
       }
     }
-  }
-}
-${CLAIM_ISSUE_FRAGMENT}`;
+  }`;
 
 const RULE_PULL_QUERY = `
 query VouchRulePull($owner: String!, $repo: String!, $number: Int!) {
   repository(owner: $owner, name: $repo) {
     defaultBranchRef { name }
-    pullRequest(number: $number) { ...RulePull }
+    pullRequest(number: $number) {
+      ${RULE_PULL_FIELDS}
+      closingIssuesReferences(first: 20) { nodes { ...ClaimIssue } }
+      reviewThreads(last: 100) { nodes { ${REVIEW_THREAD_FIELDS} } }
+    }
   }
 }
-${RULE_PULL_FRAGMENT}`;
+${CLAIM_ISSUE_FRAGMENT}`;
 
 const RULE_PULLS_QUERY = `
 query VouchRulePulls($owner: String!, $repo: String!, $first: Int!, $after: String) {
@@ -766,11 +769,24 @@ query VouchRulePulls($owner: String!, $repo: String!, $first: Int!, $after: Stri
     defaultBranchRef { name }
     pullRequests(states: OPEN, first: $first, after: $after, orderBy: { field: CREATED_AT, direction: DESC }) {
       pageInfo { hasNextPage endCursor }
-      nodes { ...RulePull }
+      nodes {
+        ${RULE_PULL_FIELDS}
+        closingIssuesReferences(first: 20) { nodes { id } }
+        reviewThreads(last: 100) { nodes { id isResolved } }
+      }
     }
   }
+}`;
+
+const RULE_DETAILS_QUERY = `
+query VouchRuleDetails($ids: [ID!]!) {
+  nodes(ids: $ids) {
+    id
+    ... on Issue { ...ClaimIssue }
+    ... on PullRequestReviewThread { ${REVIEW_THREAD_FIELDS} }
+  }
 }
-${RULE_PULL_FRAGMENT}`;
+${CLAIM_ISSUE_FRAGMENT}`;
 
 const MERGEABLE_QUERY = `
 query VouchMergeable($owner: String!, $repo: String!, $number: Int!) {
@@ -958,9 +974,40 @@ async function readRulePull(session, number) {
   return pullFacts(repository.pullRequest, defaultBranch);
 }
 
+async function readRuleDetails(session, ids) {
+  const details = new Map();
+  for (let start = 0; start < ids.length; start += DETAILS_PAGE_SIZE) {
+    const page = ids.slice(start, start + DETAILS_PAGE_SIZE);
+    const data = await session.github.graphql(RULE_DETAILS_QUERY, { ids: page }).catch((error) => {
+      ignoreGraphNotFound(error);
+      if (!error.data) throw error;
+      return error.data;
+    });
+    for (const node of data.nodes) if (node) details.set(node.id, node);
+  }
+  return details;
+}
+
+async function withRuleDetails(session, listed) {
+  const ids = new Set();
+  for (const node of listed) {
+    if (!RULED_TIERS.includes(await tierOf(session, actorLogin(node.author), node.authorAssociation))) continue;
+    const unresolved = nodesOf(node.reviewThreads).filter((thread) => !thread.isResolved);
+    for (const { id } of [...nodesOf(node.closingIssuesReferences), ...unresolved]) ids.add(id);
+  }
+  const details = await readRuleDetails(session, [...ids]);
+  const detailed = (connection) => ({ nodes: nodesOf(connection).map(({ id }) => details.get(id)).filter(Boolean) });
+  return listed.map((node) => ({
+    ...node,
+    closingIssuesReferences: detailed(node.closingIssuesReferences),
+    reviewThreads: detailed(node.reviewThreads),
+  }));
+}
+
 async function readNewRulePulls(session) {
   const { github, repo } = session;
   const found = [];
+  const factsOf = async (defaultBranch) => (await withRuleDetails(session, found)).map((node) => pullFacts(node, defaultBranch));
   let after = null;
   for (;;) {
     const data = await github.graphql(RULE_PULLS_QUERY, { owner: repo.owner, repo: repo.repo, first: RULES_PAGE_SIZE, after });
@@ -973,9 +1020,9 @@ async function readNewRulePulls(session) {
         reachedOlder = true;
         continue;
       }
-      found.push(pullFacts(node, defaultBranch));
+      found.push(node);
     }
-    if (reachedOlder || !page.pageInfo.hasNextPage) return found;
+    if (reachedOlder || !page.pageInfo.hasNextPage) return factsOf(defaultBranch);
     after = page.pageInfo.endCursor;
   }
 }
@@ -1628,6 +1675,7 @@ async function gate(args) {
 }
 
 module.exports = {
+  QUERIES: { RULE_PULL_QUERY, RULE_PULLS_QUERY, RULE_DETAILS_QUERY },
   rollupChecks,
   DRAFT_RUN,
   TRUSTED,

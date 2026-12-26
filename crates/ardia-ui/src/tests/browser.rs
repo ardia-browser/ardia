@@ -31,6 +31,7 @@ use crate::popovers::toast::{
 use crate::popovers::toast_motion::LEAVE_MS;
 use crate::sidebar::motion_clock;
 use crate::window::browser_window::BrowserWindowView;
+use crate::window::close_question::CloseQuestion;
 use crate::window::native_views::{NativeViews, set_held_elsewhere};
 
 const START_URL: &str = "https://example.com/docs/start";
@@ -1969,9 +1970,133 @@ fn closing_with_a_download_in_flight_asks_first(cx: &mut TestAppContext) {
     assert!(!visual.simulate_close(), "red button waits");
     visual.run_until_parked();
     let close = HostCall::CloseWindow(b.window.clone());
-    assert!(!b.has_call(&close) && b.view(cx, |v| v.confirm_close));
+    assert!(!b.has_call(&close) && b.view(cx, |v| v.confirm_close.is_some()));
     b.send(cx, Msg::ConfirmClose(true));
     assert!(b.has_call(&close));
+}
+
+#[gpui::test]
+fn the_download_question_is_the_windows_only_close_question(cx: &mut TestAppContext) {
+    let b = H::open(cx);
+    b.add_download(cx, "d-2", "big.iso", "", "");
+    let close = HostCall::CloseWindow(b.window.clone());
+    let mut visual = b.visual(cx);
+    let command = CloseQuestion::begin(Some(b.window.clone())).expect("no question yet");
+    assert!(!visual.simulate_close());
+    visual.run_until_parked();
+    assert!(!b.has_call(&close) && b.view(cx, |v| v.confirm_close.is_none()));
+    drop(command);
+
+    let leaves: [fn(&H, &mut TestAppContext); 3] = [
+        |b, cx| b.send(cx, Msg::ConfirmClose(false)),
+        |b, cx| b.visual(cx).simulate_keystrokes("escape"),
+        |b, cx| b.send(cx, Msg::ConfirmClose(true)),
+    ];
+    for (turn, leave) in leaves.into_iter().enumerate() {
+        assert!(!visual.simulate_close());
+        visual.run_until_parked();
+        assert!(CloseQuestion::is_open(&b.window), "turn {turn}");
+        leave(&b, cx);
+        assert!(!CloseQuestion::is_open(&b.window), "turn {turn}");
+        assert_eq!(b.has_call(&close), turn == 2);
+    }
+}
+
+#[gpui::test]
+fn a_held_close_key_never_answers_the_download_question(cx: &mut TestAppContext) {
+    let b = H::open(cx);
+    b.add_download(cx, "d-2", "big.iso", "", "");
+    let close = HostCall::CloseWindow(b.window.clone());
+    b.run(cx, ardia_state::commands::Command::CloseWindow.id());
+    assert!(b.view(cx, |v| v.confirm_close.is_some()));
+    gpui::note_key_repeats(true);
+    for _ in 0..5 {
+        b.run(cx, ardia_state::commands::Command::CloseWindow.id());
+        assert!(!b.visual(cx).simulate_close(), "Alt+F4 repeats, too");
+    }
+    assert!(!b.has_call(&close) && b.view(cx, |v| v.confirm_close.is_some()));
+    gpui::note_key_repeats(false);
+    b.run(cx, ardia_state::commands::Command::CloseWindow.id());
+    assert!(b.has_call(&close), "a second press still closes");
+}
+
+#[gpui::test]
+fn a_close_shortcut_is_a_repeat_until_its_key_or_a_button_says_otherwise(cx: &mut TestAppContext) {
+    if cx.read(crate::platform::current).is_mac() {
+        return;
+    }
+    let b = H::open(cx);
+    b.add_download(cx, "d-2", "big.iso", "", "");
+    let close = HostCall::CloseWindow(b.window.clone());
+    let keystroke = gpui::Keystroke::parse("ctrl-shift-w").expect("the close shortcut");
+    let press = |cx: &mut TestAppContext, is_held| {
+        let mut visual = b.visual(cx);
+        visual.simulate_event(gpui::KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held,
+            prefer_character_input: false,
+        });
+        visual.run_until_parked();
+    };
+    press(cx, false);
+    press(cx, true);
+    press(cx, true);
+    assert!(!b.has_call(&close) && b.view(cx, |v| v.confirm_close.is_some()));
+    b.visual(cx).simulate_event(gpui::MouseUpEvent {
+        button: gpui::MouseButton::Left,
+        position: gpui::Point::default(),
+        modifiers: gpui::Modifiers::default(),
+        click_count: 1,
+    });
+    assert!(
+        !gpui::key_repeats(),
+        "a window button closes after its click"
+    );
+    press(cx, true);
+    b.visual(cx).simulate_event(gpui::KeyUpEvent {
+        keystroke: keystroke.clone(),
+    });
+    press(cx, false);
+    assert!(b.has_call(&close));
+}
+
+#[gpui::test]
+fn only_a_second_press_answers_the_download_question_in_every_order_of_key_events(
+    cx: &mut TestAppContext,
+) {
+    if cx.read(crate::platform::current).is_mac() {
+        return;
+    }
+    const EVENTS: usize = 6;
+    for plan in 0..1usize << EVENTS {
+        let b = H::open(cx);
+        b.add_download(cx, "d-2", "big.iso", "", "");
+        let close = HostCall::CloseWindow(b.window.clone());
+        let keystroke = gpui::Keystroke::parse("ctrl-shift-w").expect("the close shortcut");
+        let (mut down, mut presses) = (false, 0);
+        for at in 0..EVENTS {
+            let lets_go = down && (plan >> at) & 1 == 1;
+            let mut visual = b.visual(cx);
+            if lets_go {
+                visual.simulate_event(gpui::KeyUpEvent {
+                    keystroke: keystroke.clone(),
+                });
+            } else {
+                presses += usize::from(!down);
+                visual.simulate_event(gpui::KeyDownEvent {
+                    keystroke: keystroke.clone(),
+                    is_held: down,
+                    prefer_character_input: false,
+                });
+            }
+            down = !lets_go;
+            visual.run_until_parked();
+            assert_eq!(b.has_call(&close), presses > 1, "plan {plan:b}, event {at}");
+            if presses > 1 {
+                break;
+            }
+        }
+    }
 }
 
 #[gpui::test]

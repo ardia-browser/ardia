@@ -521,6 +521,19 @@ impl TestAppContext {
     }
 
     #[allow(missing_docs)]
+    pub fn simulate_display_beside(&self, display_id: DisplayId, bounds: Bounds<Pixels>) {
+        self.test_platform
+            .simulate_display_beside(display_id, bounds);
+    }
+
+    #[allow(missing_docs)]
+    pub fn simulate_pointer_position(&self, display: DisplayId, position: Point<Pixels>) {
+        self.test_platform
+            .pointer_position
+            .set(Some((display, position)));
+    }
+
+    #[allow(missing_docs)]
     pub fn app_activations(&self) -> Vec<bool> {
         self.test_platform.activations.borrow().clone()
     }

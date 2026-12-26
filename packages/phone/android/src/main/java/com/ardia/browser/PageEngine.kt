@@ -24,7 +24,7 @@ data class PageSetup(
     }
 }
 
-interface Page : AutoCloseable {
+interface Page : PageNavigation, AutoCloseable {
     val id: String
     val isPrivate: Boolean
     val state: StateFlow<PageState>
@@ -34,16 +34,6 @@ interface Page : AutoCloseable {
     val fullscreen: StateFlow<FullscreenVideo?>
     val events: SharedFlow<PageEvent>
     val scrollRevision: StateFlow<Long> get() = NO_SCROLL_REVISION
-
-    fun load(url: String)
-
-    fun reload()
-
-    fun stop()
-
-    fun goBack(): Boolean
-
-    fun goForward(): Boolean
 
     fun visitDespiteCertificate(token: String): Boolean = false
 

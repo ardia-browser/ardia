@@ -7,6 +7,7 @@
 #include "ardia/core/ac_hooks.h"
 #include "ardia/desktop/ac_desktop_extension_view_policy.h"
 #include "ardia/desktop/ac_desktop_tab_observer.h"
+#include "base/callback_list.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/no_destructor.h"
@@ -39,9 +40,25 @@ ExtensionPopupRequests<ShowPopupCallback>& Requests() {
   return *requests;
 }
 
+void EndExtensionPopup(int request);
+
 class PopupWait : public BrowserCollectionObserver {
  public:
-  explicit PopupWait(int request) : request_(request) {
+  PopupWait(int request, tabs::TabInterface* tab)
+      : request_(request),
+        tab_inserted_(tab->RegisterDidInsert(
+            base::BindRepeating([](tabs::TabInterface* inserted) {
+              EndExtensionPopupOfMovedTab(
+                  inserted->GetBrowserWindowInterface());
+            }))),
+        tab_deleted_(tab->RegisterWillDetach(base::BindRepeating(
+            [](int ended, tabs::TabInterface*,
+               tabs::TabInterface::DetachReason reason) {
+              if (reason == tabs::TabInterface::DetachReason::kDelete) {
+                EndExtensionPopup(ended);
+              }
+            },
+            request))) {
     observation_.Observe(GlobalBrowserCollection::GetInstance());
     timeout_.Start(FROM_HERE, kPopupWait,
                    base::BindOnce(&AnswerExtensionPopup, request, nullptr));
@@ -57,6 +74,8 @@ class PopupWait : public BrowserCollectionObserver {
 
  private:
   const int request_;
+  base::CallbackListSubscription tab_inserted_;
+  base::CallbackListSubscription tab_deleted_;
   base::OneShotTimer timeout_;
   base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver>
       observation_{this};
@@ -65,6 +84,14 @@ class PopupWait : public BrowserCollectionObserver {
 std::unique_ptr<PopupWait>& Wait() {
   static base::NoDestructor<std::unique_ptr<PopupWait>> wait;
   return *wait;
+}
+
+void EndExtensionPopup(int request) {
+  base::OnceClosure close = std::move(Wait()->close_popup);
+  AnswerExtensionPopup(request, nullptr);
+  if (close) {
+    std::move(close).Run();
+  }
 }
 
 std::optional<bool> OpenActionPopup(BrowserWindowInterface& browser,
@@ -83,7 +110,7 @@ std::optional<bool> OpenActionPopup(BrowserWindowInterface& browser,
   if (!request) {
     return std::nullopt;
   }
-  Wait() = std::make_unique<PopupWait>(*request);
+  Wait() = std::make_unique<PopupWait>(*request, tab);
   Emitter().Run(base::DictValue()
                     .Set("event", "extensionActionPopup")
                     .Set("key", key)
@@ -137,11 +164,7 @@ void EndExtensionPopupOfMovedTab(BrowserWindowInterface* browser) {
     const int moved =
         page ? Requests().Move(page->key(), browser, g_window_of(browser)) : 0;
     if (moved != 0) {
-      base::OnceClosure close = std::move(Wait()->close_popup);
-      AnswerExtensionPopup(moved, nullptr);
-      if (close) {
-        std::move(close).Run();
-      }
+      EndExtensionPopup(moved);
       return;
     }
   }

@@ -603,6 +603,7 @@ fn incognito_popup_reorder_and_side_panel_extensions() {
             .any(|call| matches!(call, MockCall::Tab(_, TabCommand::CloseNow)));
         assert_eq!(closed, replaces, "request {request}");
     }
+    h.engine.take_calls();
     h.app
         .extension_command(ardia_ui::host::ExtensionCommand::ExecuteAction {
             tab: tab.clone(),

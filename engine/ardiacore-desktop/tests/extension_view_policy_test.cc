@@ -184,6 +184,19 @@ void TestAPageOutsideArdiaLeavesTheWaitingCallAlone() {
   assert(calls.requests.IsWaiting(request, &browser, 1, "alpha"));
 }
 
+void TestATabPutIntoAWindowTheHostDoesNotKnowEndsTheCall() {
+  PopupCalls calls;
+  int browser;
+  int popup_browser;
+  const int request = calls.Call("tab", &browser);
+  calls.Move("tab", &browser, 1);
+  assert(calls.requests.IsWaiting(request, &browser, 1, "alpha"));
+  calls.Move("tab", &popup_browser, 0);
+  assert(calls.requests.current() == 0);
+  calls.Finish(request, true);
+  assert((calls.answers == Answers{{false}}));
+}
+
 void TestAnOpenViewIsAnsweredOnce() {
   for (bool loads_first : {true, false}) {
     PopupCalls calls;
@@ -264,6 +277,7 @@ int main() {
   TestAPageOutsideArdiaLeavesTheWaitingCallAlone();
   TestAPageThatMovedToAnotherWindowCannotAnswer();
   TestAnOpenPopupEndsWhenItsTabMovesToAnotherWindow();
+  TestATabPutIntoAWindowTheHostDoesNotKnowEndsTheCall();
   TestAnOpenViewIsAnsweredOnce();
   TestTheFirstSizeIsAlwaysReported();
   TestAnUnchangedSizeAndScaleStaysQuiet();

@@ -190,7 +190,6 @@ class DesktopHostParityTests(unittest.TestCase):
                 self.assertIn('args.FindInt("request").value_or(0)', source)
                 self.assertIn('options.popup_request = popup_request;', source)
                 moved = 'ardia::desktop::EndExtensionPopupOfMovedTab('
-                self.assertRegex(source, r'kInserted\) \{\s*' + re.escape(moved))
                 for start in (r'DetachWindow\((?:uint64_t|HWND) \w+\) \{', r'base::DictValue (?:Host::)?ShowTab\('):
                     placed = body(source, start)
                     self.assertGreater(placed.index(moved), placed.index('hosted.parent = '))
@@ -201,8 +200,16 @@ class DesktopHostParityTests(unittest.TestCase):
         requests = (DESKTOP / 'ac_desktop_extension_requests.cc').read_text()
         self.assertRegex(body(requests, r'void EndExtensionPopupOfMovedTab\('),
                          r'Requests\(\)\.Move\(page->key\(\), browser, g_window_of\(browser\)\)[^}]*'
-                         r'close = std::move\(Wait\(\)->close_popup\);\s*AnswerExtensionPopup\(moved, nullptr\);\s*'
+                         r'EndExtensionPopup\(moved\);')
+        self.assertRegex(body(requests, r'void EndExtensionPopup\(int request\) \{'),
+                         r'close = std::move\(Wait\(\)->close_popup\);\s*AnswerExtensionPopup\(request, nullptr\);\s*'
                          r'if \(close\) \{\s*std::move\(close\)\.Run\(\);')
+        wait = body(requests, r'class PopupWait ')
+        self.assertRegex(wait, r'tab_inserted_\(tab->RegisterDidInsert\([^}]*EndExtensionPopupOfMovedTab\(\s*'
+                               r'inserted->GetBrowserWindowInterface\(\)\);')
+        self.assertRegex(wait, r'tab_deleted_\(tab->RegisterWillDetach\([^}]*DetachReason::kDelete\) \{\s*'
+                               r'EndExtensionPopup\(ended\);')
+        self.assertIn('std::make_unique<PopupWait>(*request, tab)', body(requests, r'OpenActionPopup\('))
         self.assertIn('g_window_of(&browser)', body(requests, r'OpenActionPopup\('))
         self.assertIn('g_window_of(browser)', body(requests, r'bool IsExtensionPopupWaiting\('))
         view = (DESKTOP / 'ac_desktop_extension_view.cc').read_text()

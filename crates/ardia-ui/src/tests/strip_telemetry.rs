@@ -4,7 +4,7 @@ use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, TabId};
 use gpui::{Modifiers, TestAppContext, point, px};
 
-use super::support::{Browser, tab_selector as selector};
+use super::support::{Browser, SteppedClock, tab_selector as selector};
 use crate::UiHost;
 use crate::msg::{MenuTarget, Msg};
 
@@ -105,13 +105,14 @@ fn a_growing_classic_strip_counts_its_layouts_and_its_most_tabs(cx: &mut TestApp
 
 #[gpui::test]
 fn a_strip_pick_after_a_wheel_scroll_counts_as_a_pick_after_scroll(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let sharing = crate::tests::sharing::on("strip-telemetry-scroll");
     let browser = classic_strip(cx);
     let mut tabs = vec![browser.active()];
     for i in 0..60 {
         tabs.push(background_tab(&browser, cx, i));
     }
-    browser.redraw(cx);
+    browser.settle_strip(cx);
     let shown = |browser: &Browser, cx: &mut TestAppContext| {
         let strip = browser.drawn(cx, "tab-strip");
         let (from, to) = (strip.left() + px(120.), strip.right() - px(240.));
@@ -138,7 +139,7 @@ fn a_strip_pick_after_a_wheel_scroll_counts_as_a_pick_after_scroll(cx: &mut Test
         "{counts:?}"
     );
     assert_eq!(field(&counts, "tab_strip_scrolls"), 0, "{counts:?}");
-    browser.redraw(cx);
+    browser.settle_strip(cx);
     let (_, chip) = shown(&browser, cx);
     let mut visual = browser.visual(cx);
     visual.simulate_event(gpui::ScrollEvent {
@@ -147,7 +148,7 @@ fn a_strip_pick_after_a_wheel_scroll_counts_as_a_pick_after_scroll(cx: &mut Test
         ..gpui::ScrollEvent::default()
     });
     visual.run_until_parked();
-    browser.redraw(cx);
+    browser.settle_strip(cx);
     let (second, chip) = shown(&browser, cx);
     let mut visual = browser.visual(cx);
     visual.simulate_click(chip.center(), Modifiers::none());

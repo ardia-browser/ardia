@@ -2185,6 +2185,9 @@ Linux reads calendars from Evolution Data Server, which GNOME Online Accounts, G
   - The app's host (`ac_linux_app_host.cc`) asks the app first (`preHandleKey`), then the shown page's extensions
     (`ExtensionShortcutPressed`), and sends `extensionActionShortcut` for an extension's action. The rest of this list
     also describes the web interface's host.
+  - `window.op` `extensionShortcut` offers a key pressed in the app's own window to the shown page's extensions. It takes
+    the XKB key code, and `ac_linux_pressed_key.cc` turns it into Chromium's key as for a key pressed in a page. The app
+    doesn't send it yet (#16683).
   - Each browser window keeps a `LinuxExtensionKeybindings` registry (`ac_linux_extension_keybindings.cc`), and
     `chromium-linux-extension-keybindings.patch` stops Chromium's own registry from registering accelerators.
   - Ardia's shortcut table is checked first. A key Ardia binds never reaches an extension, even in text fields.

@@ -33,7 +33,8 @@ pub use bridge_event::LinkActivation;
 pub use capture::{CaptureArea, CaptureFrame, CapturedImage};
 pub use clipboard::ClipboardText;
 pub use commands::{
-    EngineQuery, GlobalCommand, ProfileCommand, TabAction, TabCommand, WindowCommand,
+    EngineQuery, GlobalCommand, KEPT_ALREADY_ASLEEP, KEPT_SLEPT_PAST_SOFT_KEEPS, PressedKey,
+    ProfileCommand, TabAction, TabCommand, WindowCommand,
 };
 pub use error::{EngineError, EngineResult};
 pub use events::{
@@ -49,9 +50,6 @@ pub use policy::{
 pub use reply::{Reply, Responder};
 pub use services::{DownloadCommand, SecretValue, ServiceName, Services};
 pub use types::*;
-
-pub const KEPT_ALREADY_ASLEEP: i32 = -1;
-pub const KEPT_SLEPT_PAST_SOFT_KEEPS: i32 = 200;
 
 pub const fn engine_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
@@ -238,6 +236,7 @@ pub trait BrowserEngine: ClipboardText {
         extension_ids: &[String],
     ) -> EngineResult<ExtensionActionStates>;
     fn side_panel_url(&self, tab: EngineTabId, extension_id: &str) -> EngineResult<Option<String>>;
+    fn run_extension_shortcut(&self, tab: EngineTabId, key: PressedKey) -> EngineResult<bool>;
     fn page_window_drag_document_current(&self, _tab: EngineTabId, _press: f64) -> bool {
         false
     }

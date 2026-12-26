@@ -66,11 +66,12 @@ static void DrainMainQueue() {
 
 @interface ACMainWindowStandIn : NSWindow
 @property(nonatomic) BOOL fullScreenElsewhere;
+@property(nonatomic) BOOL fullScreenHere;
 @end
 
 @implementation ACMainWindowStandIn
 - (NSWindowStyleMask)styleMask {
-  return self.fullScreenElsewhere ? super.styleMask | NSWindowStyleMaskFullScreen : super.styleMask;
+  return (self.fullScreenElsewhere || self.fullScreenHere) ? super.styleMask | NSWindowStyleMaskFullScreen : super.styleMask;
 }
 - (BOOL)isOnActiveSpace {
   return !self.fullScreenElsewhere;
@@ -151,6 +152,31 @@ static void CheckLittleLinkWindow() {
   };
   NSWindow *ordinary = popout();
   Expect(![ordinary _isNonactivatingPanel], "unrelated app windows retain their normal behavior");
+  ardia_host::ChromeAppWindowFrom(main);
+  NSWindow *elsewhere = popout();
+  Expect(elsewhere.collectionBehavior & NSWindowCollectionBehaviorFullScreenPrimary, "an inactive Space does not claim the popup");
+  [elsewhere close];
+  main.fullScreenElsewhere = NO;
+  main.fullScreenHere = YES;
+  ardia_host::ChromeAppWindowFrom(main);
+  NSWindow *prompt = popout();
+  Expect((prompt.collectionBehavior & NSWindowCollectionBehaviorFullScreenAuxiliary) &&
+             !(prompt.collectionBehavior & (NSWindowCollectionBehaviorFullScreenPrimary | NSWindowCollectionBehaviorCanJoinAllSpaces |
+                                             NSWindowCollectionBehaviorMoveToActiveSpace)),
+         "an extension prompt joins the main browser's full-screen Space only");
+  Expect(![prompt _isNonactivatingPanel] && prompt.level == NSNormalWindowLevel && !ardia_pip::PreventsActivation(prompt),
+         "the prompt keeps normal activation and stacking");
+  NSWindow *unrelated = popout();
+  Expect(unrelated.collectionBehavior & NSWindowCollectionBehaviorFullScreenPrimary, "only the requested prompt joins full screen");
+  DrainMainQueue();
+  main.fullScreenHere = NO;
+  ardia_host::ChromeAppWindowFrom(main);
+  NSWindow *windowed = popout();
+  Expect(windowed.collectionBehavior & NSWindowCollectionBehaviorFullScreenPrimary, "a windowed browser keeps the ordinary popup behavior");
+  [windowed close];
+  [unrelated close];
+  [prompt close];
+  main.fullScreenElsewhere = YES;
   ardia_host::ChromeAppWindowFrom(preview);
   NSWindow *unlock = popout();
   Expect([unlock _isNonactivatingPanel] && (unlock.collectionBehavior & NSWindowCollectionBehaviorFullScreenAuxiliary) &&

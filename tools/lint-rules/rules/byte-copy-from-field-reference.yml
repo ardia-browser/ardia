@@ -1,0 +1,23 @@
+id: byte-copy-from-field-reference
+language: rust
+severity: error
+message: "this copies bytes starting from a reference to one field, which may only be read as far as that field goes, whatever follows it in memory"
+note: "Start from the whole struct: ptr::from_ref(value).cast::<u8>().add(offset_of!(Type, field)). To copy only the field, write its value instead."
+files:
+  - third_party/gpui/**
+  - crates/**
+  - packages/**
+rule:
+  kind: call_expression
+  all:
+    - has:
+        field: function
+        regex: '(^|::)copy(_nonoverlapping)?$'
+    - has:
+        field: arguments
+        has:
+          any:
+            - pattern: $P::from_ref(&$S.$F).cast::<u8>()
+            - pattern: from_ref(&$S.$F).cast::<u8>()
+            - pattern: (&raw const $S.$F).cast::<u8>()
+            - pattern: (&$S.$F as *const $T).cast::<u8>()

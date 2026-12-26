@@ -1,0 +1,33 @@
+id: byte-copy-from-field-reference
+valid:
+  - |
+    fn pack(quad: &Quad, dst: *mut u8) {
+        unsafe {
+            ptr::copy_nonoverlapping(
+                ptr::from_ref(quad).cast::<u8>().add(offset_of!(Quad, bounds)),
+                dst,
+                32,
+            )
+        };
+    }
+  - |
+    fn pack(color: &[f32; 4], dst: *mut u8) {
+        unsafe { ptr::copy_nonoverlapping(ptr::from_ref(color).cast::<u8>(), dst, 16) };
+    }
+  - |
+    fn kind(quad: &Quad) -> u32 {
+        unsafe { ptr::from_ref(&quad.background).cast::<u32>().read() }
+    }
+invalid:
+  - |
+    fn pack(quad: &Quad, dst: *mut u8) {
+        unsafe { ptr::copy_nonoverlapping(ptr::from_ref(&quad.bounds).cast::<u8>(), dst, 32) };
+    }
+  - |
+    fn pack(quad: &Quad, dst: *mut u8) {
+        unsafe { std::ptr::copy(std::ptr::from_ref(&quad.bounds).cast::<u8>(), dst, 32) };
+    }
+  - |
+    fn pack(quad: &Quad, dst: *mut u8) {
+        unsafe { copy_nonoverlapping((&quad.bounds as *const Bounds).cast::<u8>(), dst, 32) };
+    }

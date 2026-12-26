@@ -1,3 +1,5 @@
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
+
 val repository = rootDir.resolve("../..").canonicalFile
 val phonePackage = repository.resolve("packages/phone")
 val syncFixtures = repository.resolve("packages/sync/tests/fixtures")
@@ -13,6 +15,7 @@ dependencies {
 tasks.withType<Test>().configureEach {
     dependsOn(stageRobolectricImages)
     maxHeapSize = "2g"
+    testLogging.exceptionFormat = TestExceptionFormat.FULL
     maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceAtLeast(1)
     systemProperty("robolectric.offline", "true")
     systemProperty("ardia.phonePackage", phonePackage.path)
@@ -23,6 +26,7 @@ tasks.withType<Test>().configureEach {
         phonePackage.resolve("ios/ArdiaKit/Sources/ArdiaBrowser/Blocking/Scriptlets"),
         phonePackage.resolve("ios/ArdiaKit/Sources/ArdiaShared/Scripts/PageMedia"),
         repository.resolve("apps/iphone/ArdiaRuntime/Sources/ArdiaRuntime/NightShade.swift"),
+        repository.resolve("apps/iphone/ArdiaUI/Sources/ArdiaSearch/Model/SearchOutcome.swift"),
         repository.resolve("apps/iphone/ArdiaUI/Sources/ArdiaWeb/Summary/ReadableContent.swift"),
         phonePackage.resolve("android/src/main"),
         repository.resolve("packages/sync/src/companion"),

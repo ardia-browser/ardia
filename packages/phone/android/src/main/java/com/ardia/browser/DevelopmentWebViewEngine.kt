@@ -13,7 +13,6 @@ import android.os.SystemClock
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.WebView
-import android.webkit.WebViewDatabase
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -21,9 +20,7 @@ import androidx.webkit.WebViewStartUpConfig
 import androidx.webkit.WebViewStartUpResult
 import androidx.webkit.WebStorageCompat
 import java.util.concurrent.Executors
-import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 
 class DevelopmentWebViewEngine(
@@ -38,7 +35,7 @@ class DevelopmentWebViewEngine(
     internal val mainHandler = Handler(Looper.getMainLooper())
     internal val scripts = PageScriptSources(appContext.assets)
     private val mediaKeeper = PageMediaKeeper()
-    internal val roster = LivePageRoster<WebViewPage>(liveLimit) { mediaKeeper.kept(SystemClock.uptimeMillis()) }
+    internal val roster = LivePageRoster<WebViewPage>(liveLimit) { mediaKeeper.kept(SystemClock.uptimeMillis()).alsoKeeping(shownPage.visible() + inUse.ids) }
     var onPageMedia: ((Map<String, Any?>) -> Unit)? = null
     private var hostActivity: Context? = null
     private var pageContext: PageThemeContext? = null
@@ -133,7 +130,7 @@ class DevelopmentWebViewEngine(
 
     override val livePageIds: List<String> get() = roster.liveIds
 
-    private val shownPage = ShownPage()
+    val shownPage = ShownPage()
     private val audio: AudioManager? = appContext.getSystemService(AudioManager::class.java)
     private val soundIsPlaying: Boolean get() = audio?.activePlaybackConfigurations?.isNotEmpty() == true
     private val sound: PageSoundWatch = PageSoundWatch(mainHandler, { roster.allPages }, { soundIsPlaying }, { PageMediaSessionHub.serviceState().foreground }) {
@@ -161,40 +158,43 @@ class DevelopmentWebViewEngine(
     fun isShown(id: String): Boolean = shownPage.isShown(id)
 
     fun show(id: String?) {
-        shownPage.show(id)?.let(::recoverIfWaiting)
+        shownPage.show(id)?.let(roster::activate)
     }
 
     fun enterFront() {
-        shownPage.enterFront()?.let(::recoverIfWaiting)
+        shownPage.enterFront()?.let(roster::activate)
     }
 
     fun leaveFront() {
         shownPage.leaveFront()
     }
 
+    internal var isHostInFront: Boolean = true
+        private set
+
     fun hostStarted() {
+        isHostInFront = true
         webViewLifecycle.enterFront()
         sound.cameBack()
         mediaAway.cameBack()
         sound.soundChanged()
+        roster.allPages.forEach { it.hostStartedForFullscreenScroll() }
     }
 
     fun hostStopped() {
+        isHostInFront = false
         spare.discard()
         mediaAway.left()
         holdPlayingVideo(SystemClock.uptimeMillis())
         webViewLifecycle.leaveFront()
         sound.left()
         if (!mediaKeepsPlaying()) sound.pause()
+        roster.allPages.forEach { it.hostStoppedForFullscreenScroll() }
     }
 
     internal fun soundChanged() = sound.soundChanged()
 
     private val sessionCommands = PageMediaSessionCommands(roster::page)
-
-    private fun recoverIfWaiting(id: String) {
-        if (roster.page(id)?.revivesWhenShown == true) roster.activate(id)
-    }
 
     init {
         WebViewTimerHolds.changed = { mainHandler.post { webViewLifecycle.holdsChanged() } }
@@ -280,7 +280,8 @@ class DevelopmentWebViewEngine(
 
     internal val mediaSettings = PageMediaSettingsStore(appContext)
     internal fun mediaKeepsPlaying(): Boolean = mediaSettings.current.keepsPlaying
-    internal fun mediaDocumentStarted(pageId: String) = mediaAway.forgot(pageId)
+    val inUse = PagesInUse { sound.soundingPages() }
+    internal fun mediaDocumentStarted(pageId: String) = mediaAway.forgot(pageId).also { inUse.captureEnded(pageId) }
 
     private val mediaAwayCheck: Runnable = Runnable { mediaAway.fire() }
 
@@ -408,8 +409,12 @@ class DevelopmentWebViewEngine(
         }.onFailure { executor.shutdown() }
     }
 
-    override suspend fun clearWebsiteData(kinds: Set<WebsiteDataKind>) = withContext(Dispatchers.Main) {
+    override val confirmsWebsiteDataDeletion: Boolean
+        get() = SiteStorage.confirmsDeletion
+
+    override suspend fun clearWebsiteData(kinds: Set<WebsiteDataKind>, stillWanted: () -> Boolean): Boolean = withContext(Dispatchers.Main) {
         prepareProfiles()
+        if (!stillWanted()) return@withContext false
         if (WebsiteDataKind.Cache in kinds) {
             val live = roster.liveIds.mapNotNull { roster.page(it) }.firstOrNull { !it.isPrivate }?.webViewOrNull
             val webView = live ?: WebView(appContext)
@@ -417,16 +422,10 @@ class DevelopmentWebViewEngine(
             if (live == null) webView.destroy()
         }
         if (WebsiteDataKind.CookiesAndSiteData in kinds) {
-            suspendCancellableCoroutine { continuation ->
-                CookieManager.getInstance().removeAllCookies { continuation.resume(Unit) }
-            }
-            CookieManager.getInstance().flush()
-            SiteStorage.delete(withCache = WebsiteDataKind.Cache in kinds)
-            GeolocationPermissions.getInstance().clearAll()
-            @Suppress("DEPRECATION")
-            WebViewDatabase.getInstance(appContext).clearHttpAuthUsernamePassword()
+            if (!SiteStorage.forget(appContext, withCache = WebsiteDataKind.Cache in kinds, stillWanted)) return@withContext false
             grantedPermissions.clear()
         }
+        true
     }
 
     fun prepareNewWebView() { prepareProfiles(); spare.prepare() }

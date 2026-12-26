@@ -21,7 +21,10 @@ mod process_cpu;
 mod process_work;
 mod suggest;
 
-pub use crashes::{crash_context, crash_owner, plist_string, report_native_crashes};
+pub use crashes::{
+    crash_context, crash_database, crash_owner, note_still_running, note_this_run,
+    note_when_dumps_can_be_trusted, plist_string, report_native_crashes,
+};
 pub(crate) use engine::note_engine_counts;
 pub use engine::{gone_reason, hang_bucket, page_process_gone_props};
 pub use launch::{
@@ -155,7 +158,7 @@ pub fn mark_first_window() {
         *shown.lock() = true;
         opened.notify_all();
     }
-    if first && let Some(state) = coordinator().map(|c| c.store().snapshot()) {
+    if first && let Some(state) = coordinator().map(|c| c.shown_state()) {
         crate::launch_journey::note_launch_keys(&state);
     }
     if first && let Some(client) = ardia_telemetry::client() {
@@ -204,23 +207,15 @@ pub fn thermal_label(state: isize) -> Option<&'static str> {
 pub const FREEZE_CONTEXT_LOCK_WAIT: Duration = Duration::from_millis(50);
 
 fn coordinator_context(coordinator: &AppCoordinator, fields: &mut Map<String, Value>) {
-    if let Some(state) = coordinator
-        .store()
-        .try_snapshot_for(FREEZE_CONTEXT_LOCK_WAIT)
-    {
-        fields.insert("tabs_floor".into(), json!(tabs_floor(state.tabs.len())));
-        fields.insert("windows".into(), json!(state.windows.len()));
-        fields.insert(
-            "layout".into(),
-            json!(
-                if state.settings.tab_layout == ardia_state::model::TabLayout::Top {
-                    "top"
-                } else {
-                    "sidebar"
-                }
-            ),
-        );
-    }
+    let state = coordinator.store().snapshot();
+    let layout = if state.settings.tab_layout == ardia_state::model::TabLayout::Top {
+        "top"
+    } else {
+        "sidebar"
+    };
+    fields.insert("tabs_floor".into(), json!(tabs_floor(state.tabs.len())));
+    fields.insert("windows".into(), json!(state.windows.len()));
+    fields.insert("layout".into(), json!(layout));
     if let Some(sync_on) = coordinator
         .bridge
         .try_lock_for(FREEZE_CONTEXT_LOCK_WAIT)
@@ -231,15 +226,17 @@ fn coordinator_context(coordinator: &AppCoordinator, fields: &mut Map<String, Va
 }
 
 pub fn freeze_context(fields: &mut Map<String, Value>) {
+    if fields.contains_key("$app_version") {
+        return;
+    }
     if let Some(coordinator) = coordinator() {
         coordinator_context(&coordinator, fields);
     }
     fields.insert("memory_pressure".into(), json!(memory_pressure()));
     fields.insert("thermal".into(), json!(platform::thermal_state()));
-    fields.insert(
-        "on_battery".into(),
-        json!(crate::system_state::read().on_battery),
-    );
+    if let Some(on_battery) = crate::system_state::current_for(false).on_battery_if_read() {
+        fields.insert("on_battery".into(), json!(on_battery));
+    }
     fields
         .entry("signature")
         .or_insert_with(|| json!("none_main"));
@@ -481,6 +478,7 @@ fn send_top_apps_at_launch(coordinator: &AppCoordinator) {
 }
 
 pub fn session_ending() {
+    note_still_running();
     if MARKS.lock().first_window.is_some() {
         try_send_launch(crate::counted::token().as_ref(), false);
     }
@@ -506,6 +504,7 @@ pub fn start(coordinator: &Arc<AppCoordinator>, unclean: bool) {
     let Some(client) = ardia_telemetry::client() else {
         return;
     };
+    note_when_dumps_can_be_trusted();
     let first_crash_read = Duration::from_millis(if unclean { 1_000 } else { 5_000 });
     client.every(first_crash_read, None, report_native_crashes);
     client.every(

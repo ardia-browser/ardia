@@ -21,6 +21,7 @@ use super::adapters::DeviceDetails;
 use super::keys::{FileKeyStore, KeyStore};
 use super::store::{Durable, RealFs};
 use super::vault::{PlainFolders, Ubiquity, Vault};
+use super::vault_parallel::NextStep;
 use super::{SYNC_FOLDERS_UNSUPPORTED, SyncEngine, SyncPlatformPolicy, TurnOnError};
 
 pub(super) struct Mac {
@@ -763,14 +764,18 @@ fn cycle_consent_and_queued_setting_ordering() {
         m.cycles(1);
         (f, m)
     };
-    let run_held = |a: &Mac, force: bool, wait_ms: u64, mid: &dyn Fn()| {
+    let run_held = |a: &Mac, force: bool, mid: &dyn Fn()| {
         let (entered, release, enter) = gate();
         a.engine.hooks.lock().setting_edit_held = Some(Arc::new(enter));
         a.engine.queue_type_synced("history", false);
         entered.recv_timeout(Duration::from_secs(10)).unwrap();
+        let (waits, waiting) = std::sync::mpsc::sync_channel(1);
+        a.engine.setting_edits.lock().once_awaited = Some(Arc::new(move || {
+            let _ = waits.send(());
+        }));
         let e = a.engine.clone();
         let running = thread::spawn(move || e.run_cycle_now(false, force));
-        thread::sleep(Duration::from_millis(wait_ms));
+        waiting.recv_timeout(Duration::from_secs(10)).unwrap();
         mid();
         release.send(()).unwrap();
         running.join().unwrap();
@@ -780,7 +785,7 @@ fn cycle_consent_and_queued_setting_ordering() {
         let started = ardia_telemetry::test_client::start_shared(false);
         let (folder, a) = make_on("Late consent");
         fs::rename(chain_of(&a, folder.path()), folder.path().join("aside")).unwrap();
-        run_held(&a, false, 200, &|| {
+        run_held(&a, false, &|| {
             let c = &started.client;
             c.set_sharing(true, ardia_telemetry::SharingSource::Settings, None);
         });
@@ -793,7 +798,7 @@ fn cycle_consent_and_queued_setting_ordering() {
     a.engine.hooks.lock().cycle_began = Some(Arc::new(move |doc| {
         s.lock().push(doc.types.get("history").copied())
     }));
-    run_held(&a, true, 300, &|| {});
+    run_held(&a, true, &|| {});
     a.engine.hooks.lock().cycle_began = None;
     assert_eq!(*seen.lock(), vec![Some(false)]);
 }
@@ -810,28 +815,27 @@ fn retirement_survives_quit_and_scheduled_cycle() {
     assert_eq!(a.devs(), 2);
     let (entered, release, enter) = gate();
     let once = AtomicBool::new(false);
-    b.engine.hooks.lock().cycle_began = Some(Arc::new(move |_| {
+    *b.engine.folder_patience.before_access.lock() = Some(Arc::new(move || {
         if !once.swap(true, Ordering::SeqCst) {
             enter();
         }
     }));
-    let spawn = |f: fn(&SyncEngine)| {
-        let e = b.engine.clone();
-        thread::spawn(move || f(&e))
-    };
-    let running = spawn(|e| e.run_cycle_now(false, false));
+    const GIVE_UP: Duration = Duration::from_secs(60);
+    b.engine.folder_patience.wait_at_quit(GIVE_UP);
+    let e = b.engine.clone();
+    let running = thread::spawn(move || e.run_cycle_now(false, false));
     entered.recv_timeout(Duration::from_secs(10)).unwrap();
-    let stopping = spawn(|e| e.stop(false));
-    thread::sleep(Duration::from_millis(150));
-    let quitting = spawn(|e| {
-        e.shutdown();
-    });
-    thread::sleep(Duration::from_millis(300));
+    let e = b.engine.clone();
+    let stopping = thread::spawn(move || e.stop_checked(false));
+    wait_until(|| b.engine.stopping(), "sync starts turning off");
+    let e = b.engine.clone();
+    let quitting = thread::spawn(move || e.shutdown_by(Instant::now() + GIVE_UP));
+    wait_until(|| b.engine.schedule.lock().stop, "the quit starts");
     release.send(()).unwrap();
-    for h in [running, stopping, quitting] {
-        h.join().unwrap();
-    }
-    b.engine.hooks.lock().cycle_began = None;
+    running.join().unwrap();
+    stopping.join().unwrap().unwrap();
+    let quit = quitting.join().unwrap();
+    assert!(quit.finished && quit.succeeded, "{quit:?}");
     assert_retired(&a, &b);
 
     let (_f2, a, b) = paired();
@@ -998,7 +1002,7 @@ fn a_sent_tab_or_a_recent_device_tab_opens_only_an_http_or_https_page() {
         ("https://example.com/shown", (true, 1)),
         ("file:///etc/hosts", (false, 0)),
     ] {
-        assert!(listed.iter().any(|t| t.url == url), "{url}: {listed:?}");
+        assert_eq!(listed.iter().any(|t| t.url == url), expected.0, "{url}");
         assert_eq!(b.open_remote(win.clone(), &a_id, url), expected);
     }
 }
@@ -1453,25 +1457,28 @@ fn folder_change_merges_into_longer_deadlines_and_parallel_decrypt_keeps_sorted_
         s.running = true;
         s.due = Some(now + Duration::from_secs(30));
     }
-    machine.engine.note_folder_changed();
+    let reported = [pstr(&folder.path().join("arrived.nns"))];
+    machine.engine.note_folder_changed_paths(&reported);
+    let far_due = now + Duration::from_secs(30);
     {
         let mut s = machine.engine.schedule.lock();
-        assert_eq!(s.next_wake, super::NextWake::WatchDebounce);
         s.finish_run(true, now, true);
-        assert_eq!(
-            s.due,
-            Some(now + Duration::from_millis(super::FOLDER_WATCH_DEBOUNCE_MS))
+        let soon = now + Duration::from_millis(super::FOLDER_WATCH_DEBOUNCE_MS);
+        assert!(matches!(s.next_step(now), NextStep::Wait(Some(due)) if due == soon));
+        assert!(
+            matches!(s.next_step(soon), NextStep::LookAtFolder(changed) if changed.paths.contains(&reported[0]))
         );
+        assert!(matches!(s.next_step(soon), NextStep::Wait(Some(due)) if due == far_due));
     }
-    let far_due = Instant::now() + Duration::from_secs(30);
-    machine.engine.schedule.lock().due = Some(far_due);
-    machine
-        .engine
-        .exclusively(false, || machine.engine.note_folder_changed());
-    let after = machine.engine.schedule.lock();
-    assert_eq!(after.next_wake, super::NextWake::None);
-    assert!(after.due.is_some_and(|due| due < far_due));
-    drop(after);
+    machine.engine.exclusively(false, || {
+        machine.engine.note_folder_changed_paths(&reported)
+    });
+    {
+        let mut s = machine.engine.schedule.lock();
+        assert!(matches!(s.next_step(now), NextStep::Wait(Some(due)) if due < far_due));
+        s.forget_wakes();
+        assert!(matches!(s.next_step(far_due), NextStep::Wait(None)));
+    }
 
     let vault_dir = tmp();
     let (_, vault) = vault_at(vault_dir.path(), 42);

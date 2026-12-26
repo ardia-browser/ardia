@@ -1,4 +1,5 @@
 use ardia_state::TabId;
+use ardia_state::commands::Command;
 use ardia_state::tabs::Tab;
 
 use crate::msg::Msg;
@@ -166,7 +167,7 @@ pub fn site_menu(c: &Chrome, menu: &SiteMenu) -> Option<Vec<MenuEntry>> {
         SiteMenu::AddExtension => Some(add_extension_menu()),
         SiteMenu::Engine(tab) => {
             let tab = c.state.tab(tab.as_str())?;
-            Some(engine_menu(c, tab))
+            Some(engine_menu(c.state, tab))
         }
         SiteMenu::Translate(tab) => {
             let tab = c.state.tab(tab.as_str())?;
@@ -249,7 +250,7 @@ pub fn more_menu(c: &Chrome, tab: &Tab) -> Vec<MenuEntry> {
         )
         .symbol("plus.magnifyingglass"),
     ];
-    if origin.is_some() && !cast_tile {
+    if origin.is_some() && !cast_tile && Command::Cast.refusal().is_none() {
         page.push(with(
             MenuItem::new("site-cast-row", "Cast…").symbol("tv.and.mediabox"),
             close_then(vec![Msg::Cast(crate::host::CastCommand::Show(
@@ -487,9 +488,9 @@ impl EngineChoice {
     }
 }
 
-pub fn engine_menu(c: &Chrome, tab: &Tab) -> Vec<MenuEntry> {
+pub fn engine_menu(state: &ardia_state::BrowserState, tab: &Tab) -> Vec<MenuEntry> {
     use ardia_state::model::PageEngine;
-    let choice = EngineChoice::of(c.state, tab);
+    let choice = EngineChoice::of(state, tab);
     let mut entries = Vec::new();
     if !choice.private {
         entries.push(
@@ -514,22 +515,6 @@ pub fn engine_menu(c: &Chrome, tab: &Tab) -> Vec<MenuEntry> {
         );
     }
     entries
-}
-
-pub fn engine_titles(state: &ardia_state::BrowserState, tab: &Tab) -> Vec<(String, bool)> {
-    use ardia_state::model::PageEngine;
-    let choice = EngineChoice::of(state, tab);
-    let mut titles = Vec::new();
-    if !choice.private {
-        titles.push((choice.recommended_title(), choice.rule.is_none()));
-    }
-    for engine in [PageEngine::Chromium, PageEngine::Webkit] {
-        titles.push((
-            ardia_state::engines::engine_name(engine).to_owned(),
-            choice.checked(engine),
-        ));
-    }
-    titles
 }
 
 #[cfg(test)]

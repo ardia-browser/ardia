@@ -8,10 +8,13 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 
 import { fileURLToPath } from "node:url";
 import { deflateSync } from "node:zlib";
 import { INJECTION_ENTITLEMENTS, markAppCopyForgotten, prepareApp } from "../lib/app-copy.mjs";
+import { waitForStart } from "../lib/control-start.mjs";
+import { testCopyArgs } from "../lib/launchEnv.mjs";
 import { installedCopy } from "../lib/launchservices.mjs";
 import { appStatus, resolveSha } from "./warm-main-lib.mjs";
 
 import { isLinuxPackage, linuxDeps } from "./film-flow-linux.mjs";
+import { isWindowsPackage, windowsDeps } from "./film-flow-windows.mjs";
 
 export const DEFAULT_FPS = 60;
 export const HIGH_FPS = 120;
@@ -19,14 +22,21 @@ export const CONTROL_PROTOCOL = 4;
 export const SOCKET_NAME = "ArdiaControl.sock";
 export const MAX_DATA_DIR_BYTES = 82;
 export const DEFAULT_FRAME = [80, 80, 1280, 800];
+export const SIDE_BY_SIDE_FRAMES = [[80, 80, 636, 800], [724, 80, 636, 800]];
 export const MODES = ["dark", "light", "both"];
 export const LAUNCHSERVICES_HELPER = fileURLToPath(new URL("../lib/launchservices.sh", import.meta.url));
 
 const filmPlatform = () => process.env.ARDIA_FILM_PLATFORM || process.platform;
+const PLATFORMS = Object.freeze({
+  darwin: { takes: "a .app bundle path", isPackage: (path) => path.endsWith(".app"), deps: () => ({}) },
+  linux: { takes: "a Linux package, as .tar.xz or its extracted folder", isPackage: isLinuxPackage, deps: linuxDeps, filmsTheWholeScreen: true },
+  win32: { takes: "a Windows package, as its -setup.exe or the installed folder's copy", isPackage: isWindowsPackage, deps: windowsDeps },
+});
+const platformOf = (name) => PLATFORMS[name] ?? PLATFORMS.darwin;
 const DECIDED_TELEMETRY = Object.freeze({ sharing: false, installId: null, decidedAt: 1, askDoneAt: 1 });
 const UNDECIDED_TELEMETRY = Object.freeze({ sharing: false, installId: null });
 
-const INSTALLED_ROOTS = [/^\/applications(\/|$)/i, /^\/system(\/|$)/i, /^\/(opt|usr)\/(lib|share)?\/?ardia/i];
+const INSTALLED_ROOTS = [/^\/applications(\/|$)/i, /^\/system(\/|$)/i, /^\/(opt|usr)\/(lib|share)?\/?ardia/i, /\\appdata\\local\\programs\\ardia(\\|$)/i];
 
 const swipeAt = { x: 700, y: 420 };
 const swipeStep = (phase, dx) => ({ type: "scroll", native: true, ...swipeAt, dx, phase });
@@ -60,6 +70,7 @@ const scrollTabList = (label) => [
   { type: "rpc", method: "input", params: { actions: [listStep("ended", 0)] }, label: `${label}-lift` },
 ];
 
+const whatsSentAt = filmPlatform() === "win32" ? { x: 260, y: 730 } : { x: 279, y: 723 };
 const inSettings = (actions) => ({ window: "settings", actions });
 const lastRowAt = { x: 100, y: 133 };
 const lastRowCloseAt = { x: 168, y: 133 };
@@ -265,6 +276,39 @@ export const SCENARIOS = Object.freeze({
       { label: "revealed", atSec: 1.9 },
     ],
   },
+  "tab-hover-card-glass": {
+    name: "tab-hover-card-glass",
+    description: "Hover a sidebar tab over a white page with Liquid Glass on and a gray light-mode theme whose adaptive sidebar text is light, holding the hover card open",
+    route: "https://example.com/",
+    fps: DEFAULT_FPS,
+    window: "main",
+    seed: {
+      sidebarOpen: true,
+      settings: { tabLayout: "sidebar", interfaceStyle: "glass", adaptTextToColor: true, spacesFollowAppearance: false },
+      profileTheme: {
+        mode: "light",
+        stops: [
+          { color: { r: 0.38, g: 0.4, b: 0.42 }, x: 0.2, y: 0.2 },
+          { color: { r: 0.38, g: 0.4, b: 0.42 }, x: 0.8, y: 0.8 },
+        ],
+        intensity: 1,
+        translucency: 0,
+      },
+      env: {},
+    },
+    actions: [
+      { type: "rpc", method: "input", params: { actions: [{ type: "move", x: 700, y: 400 }] }, label: "rest-pointer" },
+      { type: "wait", ms: 1500, label: "settle-page" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "move", x: 90, y: 78 }, { type: "move", x: 100, y: 78 }] }, label: "hover-tab" },
+      { type: "wait", ms: 2500, label: "hold-card", capture: "card" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "move", x: 700, y: 400 }] }, label: "leave-tab" },
+      { type: "wait", ms: 900, label: "settle-final" },
+    ],
+    keyframes: [
+      { label: "before-hover", atSec: 1.2 },
+      { label: "card", atSec: 3.4 },
+    ],
+  },
   "sidebar-outer-edge": {
     name: "sidebar-outer-edge",
     description: "Reveal the hidden sidebar, let the pointer leave past its outer window edge, come back, then leave and enter the page (both builds need the input method's leave action, so a before build predating it must be this branch with the sidebar change reverted)",
@@ -331,9 +375,9 @@ export const SCENARIOS = Object.freeze({
     },
     actions: [
       { type: "wait", ms: 1500, label: "settle-new-tab" },
-      { type: "rpc", method: "input", params: { actions: [{ type: "move", x: 279, y: 723 }, { type: "down", x: 279, y: 723 }] }, label: "press-whats-sent" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "move", ...whatsSentAt }, { type: "down", ...whatsSentAt }] }, label: "press-whats-sent" },
       { type: "wait", ms: 90, label: "hold-whats-sent" },
-      { type: "rpc", method: "input", params: { actions: [{ type: "up", x: 279, y: 723 }] }, label: "release-whats-sent" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "up", ...whatsSentAt }] }, label: "release-whats-sent" },
       { type: "wait", ms: 4000, label: "settle-settings" },
     ],
     keyframes: [
@@ -732,7 +776,7 @@ export const SCENARIOS = Object.freeze({
     },
     actions: [
       { type: "wait", ms: 1200, label: "settle-start" },
-      ...Array.from({ length: 16 }, (_, n) => ({
+      ...Array.from({ length: 40 }, (_, n) => ({
         type: "rpc",
         method: "new_tab",
         params: { url: "ardia://newtab", background: true },
@@ -776,6 +820,31 @@ export const SCENARIOS = Object.freeze({
       { label: "waiting", atSec: 2.5 },
       { label: "streaming", atSec: 6.5 },
       { label: "loaded", atSec: 11.0 },
+    ],
+  },
+  "page-loading-bursts": {
+    name: "page-loading-bursts",
+    description: "Open a page whose stylesheets all start at once and then arrive in uneven bursts with quiet gaps between them (Chromium leaves images out of its load progress), so the address-field load fill gets progress reports the way a busy site sends them",
+    route: "ardia://newtab",
+    fixture: "bursty-page",
+    fps: DEFAULT_FPS,
+    window: "main",
+    seed: {
+      sidebarOpen: true,
+      settings: { tabLayout: "sidebar", addressBar: "toolbar" },
+      env: {},
+    },
+    actions: [
+      { type: "wait", ms: 1500, label: "settle-start" },
+      { type: "rpc", method: "new_tab", params: { url: "$fixture.url", background: false }, label: "open-bursty-page" },
+      { type: "wait", ms: 1200, label: "first-bursts", capture: "early" },
+      { type: "wait", ms: 2300, label: "later-bursts", capture: "late" },
+      { type: "wait", ms: 2500, label: "settle-loaded", capture: "loaded" },
+    ],
+    keyframes: [
+      { label: "early", atSec: 2.4 },
+      { label: "late", atSec: 4.4 },
+      { label: "loaded", atSec: 6.8 },
     ],
   },
   "tab-clone": {
@@ -884,6 +953,29 @@ export const SCENARIOS = Object.freeze({
       { label: "after-return", atSec: 6.8 },
     ],
   },
+  "close-second-window": {
+    name: "close-second-window",
+    description: "Start with two windows side by side and close the right one: it goes, and the left one stays as it is (Linux only)",
+    route: "https://example.com/",
+    fps: DEFAULT_FPS,
+    window: "main",
+    seed: {
+      sidebarOpen: true,
+      sideBySide: true,
+      settings: { tabLayout: "sidebar", addressBar: "toolbar" },
+      env: {},
+    },
+    actions: [
+      { type: "wait", ms: 1500, label: "settle-start" },
+      { type: "rpc", method: "windows.close", params: { window: "w2" }, label: "close-right-window" },
+      { type: "wait", ms: 1000, label: "settle-closed" },
+      { type: "wait", ms: 1500, label: "hold-closed", capture: "one-window" },
+    ],
+    keyframes: [
+      { label: "two-windows", atSec: 1.0 },
+      { label: "one-window", atSec: 3.6 },
+    ],
+  },
   "settings-rule-drag": {
     name: "settings-rule-drag",
     description: "Seed three link-routing rules, open Settings > Automations and drag the first rule below the others, holding mid-drag so the dragged rule's chip and its shadow show",
@@ -926,15 +1018,41 @@ export const SCENARIOS = Object.freeze({
 
 export const SLOW_PAGE = Object.freeze({ headerDelayMs: 1500, chunks: 30, chunkMs: 200 });
 
-export function serveSlowPage({ headerDelayMs, chunks, chunkMs } = SLOW_PAGE) {
+function delays(schedule) {
   const timers = new Set();
   const later = (ms, run) => {
-    const timer = setTimeout(() => {
+    const timer = schedule(() => {
       timers.delete(timer);
       run();
     }, ms);
     timers.add(timer);
   };
+  const cancel = () => {
+    for (const timer of timers) clearTimeout(timer);
+    timers.clear();
+  };
+  return { later, cancel };
+}
+
+function listenLocally(server, cancel) {
+  return new Promise((done, fail) => {
+    server.once("error", fail);
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      done({
+        url: `http://127.0.0.1:${port}/`,
+        close: () => {
+          cancel();
+          server.closeAllConnections();
+          server.close();
+        },
+      });
+    });
+  });
+}
+
+export function serveSlowPage({ headerDelayMs, chunks, chunkMs, schedule = setTimeout } = SLOW_PAGE) {
+  const { later, cancel } = delays(schedule);
   const server = createServer((_request, response) => {
     later(headerDelayMs, () => {
       response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
@@ -947,24 +1065,45 @@ export function serveSlowPage({ headerDelayMs, chunks, chunkMs } = SLOW_PAGE) {
       stream(chunks);
     });
   });
-  return new Promise((done, fail) => {
-    server.once("error", fail);
-    server.listen(0, "127.0.0.1", () => {
-      const { port } = server.address();
-      done({
-        url: `http://127.0.0.1:${port}/`,
-        close: () => {
-          for (const timer of timers) clearTimeout(timer);
-          timers.clear();
-          server.closeAllConnections();
-          server.close();
-        },
-      });
-    });
-  });
+  return listenLocally(server, cancel);
 }
 
-const FIXTURES = Object.freeze({ "slow-page": serveSlowPage });
+export const BURSTY_PAGE = Object.freeze([300, 360, 440, 520, 640, 700, 1500, 1580, 1640, 1760, 2500, 2560, 2640, 2700, 2820, 3400, 3460, 3540]);
+
+const BURSTY_SHEETS = 6;
+
+export function serveBurstyPage({ arrivals = BURSTY_PAGE, now = Date.now, schedule = setTimeout } = {}) {
+  const { later, cancel } = delays(schedule);
+  const piece = 40_000;
+  const [head, tail] = ["/*", "*/"];
+  const shares = Array.from({ length: BURSTY_SHEETS }, (_, sheet) => arrivals.filter((_, n) => n % BURSTY_SHEETS === sheet));
+  let opened = now();
+  const server = createServer((request, response) => {
+    const sheet = request.url.match(/^\/sheet-(\d+)\.css$/);
+    const share = sheet && shares[Number(sheet[1])];
+    if (request.url === "/") {
+      opened = now();
+      const sheets = shares.map((_, n) => `<link rel="stylesheet" href="/sheet-${n}.css">`).join("");
+      response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+      return response.end(`<!doctype html><title>Bursty page</title>${sheets}<body style="font:16px system-ui;margin:32px"><h1>Bursty page</h1></body>`);
+    }
+    if (!share) return response.writeHead(404).end();
+    response.writeHead(200, {
+      "Content-Type": "text/css",
+      "Content-Length": head.length + share.length * piece + tail.length,
+      "Cache-Control": "no-store",
+    });
+    response.write(head);
+    if (!share.length) return response.end(tail);
+    share.forEach((arrival, n) => later(Math.max(0, opened + arrival - now()), () => {
+      response.write("x".repeat(piece));
+      if (n === share.length - 1) response.end(tail);
+    }));
+  });
+  return listenLocally(server, cancel);
+}
+
+const FIXTURES = Object.freeze({ "slow-page": serveSlowPage, "bursty-page": serveBurstyPage });
 
 export class UsageError extends Error {
   constructor(message) {
@@ -1005,6 +1144,12 @@ export function getScenario(name) {
   return SCENARIOS[name];
 }
 
+export function checkScenarioFits(scenario, platform = filmPlatform()) {
+  if (scenario.seed?.sideBySide && !platformOf(platform).filmsTheWholeScreen) {
+    throw new UsageError(`scenario "${scenario.name}" shows two windows side by side, which only the Linux recorder films: the others film one window`);
+  }
+}
+
 export function realizePath(targetPath) {
   const absolute = resolve(targetPath);
   const missing = [];
@@ -1037,8 +1182,8 @@ export function checkAppPath(appPath, { real = realizePath, home = homedir(), re
       throw new UsageError(`refusing installed app bundle: ${appPath}`);
     }
   }
-  if (platform === "linux" ? !isLinuxPackage(resolved) : !resolved.endsWith(".app")) {
-    throw new UsageError(`expected ${platform === "linux" ? "a Linux package, as .tar.xz or its extracted folder" : "a .app bundle path"}, got ${appPath}`);
+  if (!platformOf(platform).isPackage(resolved)) {
+    throw new UsageError(`expected ${platformOf(platform).takes}, got ${appPath}`);
   }
   if (requireExists && !existsSync(resolved)) {
     throw new Error(`app bundle does not exist: ${resolved}`);
@@ -1160,10 +1305,6 @@ export function pickScratchSpec({ scratchRoot, home = homedir(), runId }) {
     }
   }
   throw new Error(`cannot allocate a private scratch directory <= ${MAX_DATA_DIR_BYTES} bytes under ${realHome}`);
-}
-
-export function pickScratchBase({ scratchRoot, home = homedir(), runId }) {
-  return pickScratchSpec({ scratchRoot, home, runId }).runScratch;
 }
 
 export function assertOutputsOutsideDir(outputPaths, containerDir, label = "scratch run directory") {
@@ -1319,17 +1460,19 @@ export function buildLaunchEnv({ dataDir, frameTapDir, extraEnv = {} }) {
   };
 }
 
+const openWith = (args) => (args.length ? ["--args", ...args] : []);
+
 export function buildOpenArgs({ appCopy, env, logPath }) {
   const restEnv = Object.entries(env)
     .filter(([key, value]) => key !== "ARDIA_BACKGROUND" && value !== undefined && value !== null)
     .flatMap(([key, value]) => ["--env", `${key}=${value}`]);
-  return ["-g", "-n", "--env", "ARDIA_BACKGROUND=1", ...restEnv, "--stdout", logPath, "--stderr", logPath, appCopy];
+  return ["-g", "-n", "--env", "ARDIA_BACKGROUND=1", ...restEnv, "--stdout", logPath, "--stderr", logPath, appCopy, ...openWith(testCopyArgs([], { env }))];
 }
 
 export function buildSessionSeed({ scenario, mode }) {
   const now = 1;
-  const tabId = "tab-ff-1";
-  const windowId = "w1";
+  const frames = scenario.seed?.sideBySide ? SIDE_BY_SIDE_FRAMES : [DEFAULT_FRAME];
+  const seeded = frames.map((frame, at) => ({ frame, tabId: `tab-ff-${at + 1}`, windowId: `w${at + 1}` }));
   return {
     version: 2,
     profiles: {
@@ -1343,39 +1486,35 @@ export function buildSessionSeed({ scenario, mode }) {
       },
     },
     profileOrder: ["default"],
-    windows: [
-      {
-        id: windowId,
-        profileId: "default",
-        incognito: false,
-        sidebarOpen: scenario.seed?.sidebarOpen ?? true,
-        frame: [...DEFAULT_FRAME],
-        createdAt: now,
-        tabIds: [tabId],
-        activeTabIds: { default: tabId },
-      },
-    ],
-    windowOrder: [windowId],
-    focusedWindowId: windowId,
-    tabs: [
-      {
-        id: tabId,
-        windowId,
-        profileId: "default",
-        url: scenario.route.startsWith("ardia://settings") ? "" : scenario.route,
-        title: "New Tab",
-        favicon: null,
-        pinned: false,
-        muted: false,
-        zoom: 1,
-        customTitle: null,
-        customIcon: null,
-        pinnedUrl: null,
-        openerId: null,
-        createdAt: now,
-        lastActiveAt: now,
-      },
-    ],
+    windows: seeded.map(({ frame, tabId, windowId }) => ({
+      id: windowId,
+      profileId: "default",
+      incognito: false,
+      sidebarOpen: scenario.seed?.sidebarOpen ?? true,
+      frame: [...frame],
+      createdAt: now,
+      tabIds: [tabId],
+      activeTabIds: { default: tabId },
+    })),
+    windowOrder: seeded.map(({ windowId }) => windowId),
+    focusedWindowId: seeded[0].windowId,
+    tabs: seeded.map(({ tabId, windowId }) => ({
+      id: tabId,
+      windowId,
+      profileId: "default",
+      url: scenario.route.startsWith("ardia://settings") ? "" : scenario.route,
+      title: "New Tab",
+      favicon: null,
+      pinned: false,
+      muted: false,
+      zoom: 1,
+      customTitle: null,
+      customIcon: null,
+      pinnedUrl: null,
+      openerId: null,
+      createdAt: now,
+      lastActiveAt: now,
+    })),
     groups: [],
     splits: [],
     closedTabs: [],
@@ -1518,6 +1657,7 @@ function collectPlanOutputPaths(plan) {
 
 export function buildPlan(options, { runId = randomBytes(3).toString("hex"), home = homedir(), helperPath = LAUNCHSERVICES_HELPER } = {}) {
   const scenario = getScenario(options.scenario);
+  checkScenarioFits(scenario);
   const modes = resolveModes(options.mode);
   const realHome = realizePath(home);
   const { scratchParent, scratchPrefix, runScratch } = pickScratchSpec({ scratchRoot: options.scratchRoot, home: realHome, runId });
@@ -1871,7 +2011,7 @@ export function connectControlSocket(socketPath) {
         const waiter = pending.get(msg.id);
         if (!waiter) continue;
         pending.delete(msg.id);
-        if (msg.error) waiter.reject(new Error(`${msg.error.code ?? "rpc_error"}: ${msg.error.message ?? JSON.stringify(msg.error)}`));
+        if (msg.error) waiter.reject(Object.assign(new Error(`${msg.error.code ?? "rpc_error"}: ${msg.error.message ?? JSON.stringify(msg.error)}`), { code: msg.error.code }));
         else waiter.resolve(msg.result);
       }
     });
@@ -1926,19 +2066,10 @@ export function defaultDeps() {
       return start();
     },
     prepareAppCopy: (sourceApp, copyDir) => prepareApp(sourceApp, copyDir, { adhoc: true, entitlements: INJECTION_ENTITLEMENTS }),
-    launchApp: ({ appCopy, env, logPath }) => {
-      const restEnv = Object.entries(env)
-        .filter(([key, value]) => key !== "ARDIA_BACKGROUND" && value !== undefined && value !== null)
-        .flatMap(([key, value]) => ["--env", `${key}=${value}`]);
-      return new Promise((done, fail) => {
-        execFile(
-          "open",
-          ["-g", "-n", "--env", "ARDIA_BACKGROUND=1", ...restEnv, "--stdout", logPath, "--stderr", logPath, appCopy],
-          { timeout: 30_000 },
-          (error) => (error ? fail(error) : done()),
-        );
-      });
-    },
+    launchApp: ({ appCopy, env, logPath }) =>
+      new Promise((done, fail) => {
+        execFile("open", buildOpenArgs({ appCopy, env, logPath }), { timeout: 30_000 }, (error) => (error ? fail(error) : done()));
+      }),
     connectSocket: connectControlSocket,
     listPids: (appCopy) => appPids(executableOf(appCopy)),
     killPid: (pid, signal) => {
@@ -1976,7 +2107,7 @@ export function defaultDeps() {
     statMtimeMs: (path) => statSync(path).mtimeMs,
     mkdir: (path, opts) => mkdirSync(path, opts),
     mkdtemp: (prefix) => realpathSync(mkdtempSync(prefix)),
-    removeDir: (path) => rmSync(path, { recursive: true, force: true }),
+    removeDir: (path) => rmSync(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }),
     pathExists: (path) => {
       try {
         lstatSync(path);
@@ -2006,11 +2137,13 @@ export function defaultDeps() {
     assertMotionCoverage,
     inspectFootage,
     asPressed: (params) => params,
+    realInput: () => null,
+    appVersion: (appCopy) => bundleShortVersion(readFileSync(join(appCopy, "Contents", "Info.plist"), "utf8")),
     waitUntilDrawn: async () => {},
     stopFilming: async () => {},
     finishRecording: async () => {},
     keepRejected: (videoPath, keptPath) => copyFileSync(videoPath, keptPath),
-    ...(filmPlatform() === "linux" ? linuxDeps() : {}),
+    ...platformOf(filmPlatform()).deps(),
   };
 }
 
@@ -2077,18 +2210,18 @@ export function bundleShortVersion(infoPlist) {
 }
 
 function seedSeenReleaseNotes(side, copy, deps) {
-  if (filmPlatform() === "linux") throw new Error("this scenario marks release notes as seen, which needs a Mac build");
-  const version = bundleShortVersion(deps.readFile(join(copy, "Contents", "Info.plist")));
-  if (!version) throw new Error(`${copy} has no CFBundleShortVersionString to mark its release notes seen`);
+  const version = deps.appVersion(copy);
+  if (!version) throw new Error(`${copy} names no version to mark its release notes seen`);
   deps.writeFile(join(side.dataDir, "release-notes.json"), JSON.stringify({ version: 1, lastVersion: version, versionSource: "app" }));
 }
 
 async function waitForSocket(socketPath, deadlineMs, deps) {
   let lastError = "socket did not appear";
   while (deps.now() < deadlineMs) {
-    if (deps.pathExists(socketPath)) {
+    const found = deps.findSocket ? deps.findSocket(socketPath) : deps.pathExists(socketPath) && socketPath;
+    if (found) {
       try {
-        return await deps.connectSocket(socketPath);
+        return await deps.connectSocket(found);
       } catch (error) {
         lastError = error.message;
       }
@@ -2154,21 +2287,19 @@ async function runSide({ side, actions, syncAnchor, windowKind, timeoutSeconds, 
   try {
     if (fixture) served = await deps.startFixture(fixture);
     const launchMs = deps.now();
-    await deps.launchApp({ appCopy: copy, env: side.env, logPath: side.logPath });
+    await deps.launchApp({ appCopy: copy, env: side.env, logPath: side.logPath, side, actions, windowKind });
     const deadline = deps.now() + timeoutSeconds * 1000;
     client = await waitForSocket(side.socketPath, deadline, deps);
-    const hello = await client.request(seq++, "hello", { protocol: CONTROL_PROTOCOL });
-    if (hello?.app && hello.app !== "Ardia") throw new Error(`unexpected app "${hello.app}" on ${side.socketPath}`);
-    let started = false;
-    while (deps.now() < deadline) {
-      const status = await client.request(seq++, "status", {});
-      if (status?.started && Number(status.windows) >= 1) {
-        started = true;
-        break;
-      }
-      await deps.waitMs(150);
-    }
-    if (!started) throw new Error(`Ardia did not report a started window on ${side.socketPath}`);
+    await waitForStart({
+      protocol: CONTROL_PROTOCOL,
+      request: (method, params) => client.request(seq++, method, params),
+      now: deps.now,
+      wait: deps.waitMs,
+      everyMs: 150,
+      deadline,
+    }).catch((error) => {
+      throw new Error(`${error.message} on ${side.socketPath}`);
+    });
     launchedPids = deps.listPids(copy).filter((pid) => !beforePids.has(pid));
     await deps.waitUntilDrawn(side.frameTapDir, deadline);
     const saved = served ? { fixture: { url: served.url } } : {};
@@ -2187,7 +2318,8 @@ async function runSide({ side, actions, syncAnchor, windowKind, timeoutSeconds, 
         if (checkMotion && action.motionMs) {
           motions.push({ label: action.label, startMs: deps.now(), durationMs: action.motionMs });
         }
-        const result = await requestOrSkipClosedWindow(client, () => seq++, actionForSide(action, side.side), params, saved);
+        const real = deps.realInput(side.frameTapDir, action.method, params);
+        const result = await (real ?? requestOrSkipClosedWindow(client, () => seq++, actionForSide(action, side.side), params, saved));
         if (action.saveAs) saved[action.saveAs] = result;
       }
     }
@@ -2198,7 +2330,7 @@ async function runSide({ side, actions, syncAnchor, windowKind, timeoutSeconds, 
     client = null;
     await waitForExit(launchedPids, 15_000, deps);
     launchedPids = [];
-    const videoPath = deps.pickTapVideo(side.frameTapDir, windowKind);
+    const videoPath = await deps.pickTapVideo(side.frameTapDir, windowKind);
     const intervals = motions.length
       ? motionIntervals(deps.readFile(videoPath.replace(/\.mp4$/, ".frames.txt")), motions, syncAnchor.leadInSec, finishedMs)
       : [];

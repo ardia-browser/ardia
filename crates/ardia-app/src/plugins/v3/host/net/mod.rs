@@ -1,6 +1,8 @@
 mod dial;
 pub(super) mod document;
 mod fetch;
+#[cfg(test)]
+mod redirect_tests;
 pub(crate) mod stream;
 mod websocket;
 
@@ -20,7 +22,6 @@ use serde_json::Value;
 use super::{PluginCtx, STOPPED, number_arg, options_arg, text_arg};
 use fetch::{fetch_init, run_fetch};
 use stream::open_stream;
-pub use stream::unix_socket_refusal;
 use websocket::open_socket;
 
 pub const MODULE: &str = "ardia/net";
@@ -222,6 +223,13 @@ fn header_list(value: Option<&Value>) -> Result<Vec<(String, String)>, String> {
             "headers must be an object of at most {MAX_HEADERS}"
         )),
     }
+}
+
+fn client_builder(timeout: Duration) -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
+        .use_rustls_tls()
+        .timeout(timeout)
+        .redirect_policy(crate::net::redirects::policy())
 }
 
 fn checked_url(raw: &str, schemes: &[&str]) -> Result<url::Url, String> {

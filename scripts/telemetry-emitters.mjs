@@ -24,7 +24,7 @@ function gpui(profile, report) {
   const names = profile("names");
   const variants = (type) => strings(required(names, new RegExp(`named!\\(${type} \\{([^}]+)`)));
   const cadence = profile("record/cadence");
-  const activity = captures(required(cadence, /impl FrameActivity \{([\s\S]*?)\n\}/), /Self::\w+ => "(\w+)"/g);
+  const activity = captures(required(profile("record/cadence/activity"), /impl FrameActivity \{([\s\S]*?)\n\}/), /Self::\w+ => "(\w+)"/g);
   const fps = captures(required(cadence, /for \(name, value\) in \[([\s\S]*?)\] \{/), /\(\s*"(\w+)"/g);
   const suffixes = captures(body(report, "put_stats"), /format!\("\{prefix\}([^"]+)"/g);
   const [frame, input] = captures(perf, /let prefix = format!\("([^"]+)"/g);
@@ -97,7 +97,7 @@ export function emittedKeys(read) {
   for (const key of phoneLaunch) {
     if (!launchFields.includes(key)) throw new Error(`Unexpected Android perf_launch.${key}`);
   }
-  for (const entry of [body(native, "report_new"), body(crash, "capture_exception")]) {
+  for (const entry of [body(telemetry("native_crash/sending"), "send"), body(crash, "capture_exception")]) {
     required(entry, /client.capture\(\s*"(\$exception)"/);
   }
   return {

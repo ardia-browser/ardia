@@ -1,6 +1,7 @@
 mod extensions;
 pub(crate) mod keyboard;
 mod menus;
+mod site_icons;
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
@@ -28,9 +29,13 @@ use crate::host_data::{
     SyncStatus,
 };
 use crate::pages::reader::ReaderStatus;
+use crate::window::lost_screen::{Sighting, WindowSight};
 
 mod find;
 mod new_tab;
+mod plugins;
+mod profiles;
+mod window_sight;
 
 pub const ZOOM_LEVELS: [f64; 17] = [
     0.25,
@@ -107,10 +112,6 @@ pub enum HostCall {
         hard: bool,
     },
     Stop(TabId),
-    Mute {
-        tab: TabId,
-        muted: bool,
-    },
     Zoom {
         tab: TabId,
         factor: f64,
@@ -307,7 +308,7 @@ pub enum HostCall {
     },
 }
 
-type PopupRecord = (String, String, usize, (f32, f32), Option<f32>, bool);
+use extensions::PopupRecord;
 type SidePanelRecord = (String, String, Option<Arc<Image>>, usize, u64);
 
 pub struct HookAsk {
@@ -332,6 +333,8 @@ pub struct Staged {
     pub official_installing: Vec<String>,
     pub open_at_login: Option<crate::host::LoginItemState>,
     pub app_icons: Vec<crate::host::AppIconChoice>,
+    #[cfg(test)]
+    pub current_app_icon: Option<String>,
     pub app_icon_note: Option<&'static str>,
     pub file_icons: HashMap<String, Arc<gpui::Image>>,
     pub calendar: Option<Arc<crate::live::CalendarView>>,
@@ -347,6 +350,8 @@ struct Recorded {
     tracks_page_slots: bool,
     page_views_never_attach: bool,
     window_corner: Option<crate::host::WindowCorner>,
+    window_sight: Sighting,
+    window_sights_asked: usize,
     editing_pages: HashMap<TabId, Option<bool>>,
     page_slots: Vec<(TabId, ardia_engine::Rect)>,
     page_holes: Vec<(TabId, ardia_engine::PageHole)>,
@@ -381,6 +386,7 @@ struct Recorded {
     access_disclosures: Vec<crate::plugins::disclosure::AccessDisclosure>,
     plugin_programs: Vec<crate::plugins::model::PluginPrograms>,
     official_failure: Option<String>,
+    plugin_removal: Option<plugins::HeldRemoval>,
     site_pages: HashMap<TabId, crate::site::SitePage>,
     site_panels: HashMap<TabId, crate::site::SitePanel>,
     selections: HashMap<TabId, crate::site::model::PageSelection>,
@@ -410,6 +416,8 @@ struct Recorded {
     extension_new_tab_page: Option<String>,
     extension_new_tab_tabs: HashMap<TabId, String>,
     popups: HashMap<WindowId, PopupRecord>,
+    last_popup_limit: Option<u32>,
+    last_extension_anchor: Option<crate::window::layout::Rect>,
     side_panels: HashMap<WindowId, SidePanelRecord>,
     casts: HashMap<TabId, CastPanel>,
     import: Option<ImportProgress>,
@@ -419,6 +427,7 @@ struct Recorded {
     favicons: HashMap<String, Arc<gpui::RenderImage>>,
     artworks: HashMap<String, Arc<Image>>,
     page_favicons: HashMap<String, Arc<gpui::RenderImage>>,
+    page_favicon_addresses: HashMap<String, String>,
     inkers: HashMap<String, crate::primitives::favicon::FaviconInker>,
     backdrop: Option<Arc<gpui::RenderImage>>,
     retired_backdrops: Vec<Arc<gpui::RenderImage>>,
@@ -436,6 +445,8 @@ struct Recorded {
     settings_revisions: HashMap<crate::settings::data::SettingsQuery, u64>,
     settings_revision: u64,
     settings_replies: Vec<(String, Result<serde_json::Value, String>)>,
+    settings_held:
+        Option<Vec<futures::channel::oneshot::Sender<Result<serde_json::Value, String>>>>,
     profile_flags: HashMap<ProfileId, crate::host::ProfileFlags>,
     menus: menus::Menus,
     popover_events:
@@ -654,6 +665,16 @@ impl MockUiHost {
             .push((variant.to_owned(), Err(problem.to_owned())));
     }
 
+    pub fn hold_settings(&self) {
+        self.recorded.lock().settings_held = Some(Vec::new());
+    }
+
+    pub fn answer_held_settings(&self, at: usize, answer: Result<serde_json::Value, String>) {
+        if let Some(held) = &mut self.recorded.lock().settings_held {
+            let _ = held.remove(at).send(answer);
+        }
+    }
+
     pub fn settings_calls(&self) -> Vec<crate::settings::data::SettingsCall> {
         self.recorded
             .lock()
@@ -815,42 +836,6 @@ impl MockUiHost {
 
     fn staged(&self) -> Staged {
         self.recorded.lock().staged.clone()
-    }
-
-    pub fn set_plugin_details(&self, details: Vec<crate::host::PluginDetail>) {
-        self.recorded.lock().plugin_details = details;
-    }
-
-    pub fn set_plugin_programs(&self, programs: Vec<crate::plugins::model::PluginPrograms>) {
-        self.recorded.lock().plugin_programs = programs;
-    }
-
-    pub fn set_access_disclosures(
-        &self,
-        disclosures: Vec<crate::plugins::disclosure::AccessDisclosure>,
-    ) {
-        self.recorded.lock().access_disclosures = disclosures;
-    }
-
-    pub fn set_official_plugins(
-        &self,
-        plugins: Option<Vec<crate::host::OfficialPlugin>>,
-        failure: Option<String>,
-    ) {
-        {
-            let mut recorded = self.recorded.lock();
-            recorded.official_plugins = plugins;
-            recorded.official_failure = failure;
-        }
-        self.signal.emit(crate::host_data::HostTopics::PLUGINS);
-    }
-
-    pub fn official_plugins_calls(&self) -> usize {
-        self.recorded.lock().official_plugins_calls
-    }
-
-    pub fn reset_official_plugins_calls(&self) {
-        self.recorded.lock().official_plugins_calls = 0;
     }
 
     pub fn fresh() -> Arc<Self> {
@@ -1395,6 +1380,11 @@ impl UiHost for MockUiHost {
         self.staged().app_icons
     }
 
+    #[cfg(test)]
+    fn current_app_icon(&self) -> Option<String> {
+        self.staged().current_app_icon
+    }
+
     fn app_icon_note(&self) -> Option<&'static str> {
         self.staged().app_icon_note
     }
@@ -1412,12 +1402,8 @@ impl UiHost for MockUiHost {
         _window_id: &WindowId,
         tab_id: &TabId,
     ) -> Option<Arc<gpui::Image>> {
-        self.recorded
-            .lock()
-            .staged
-            .frozen_tab_pictures
-            .get(tab_id)
-            .cloned()
+        let recorded = self.recorded.lock();
+        recorded.staged.frozen_tab_pictures.get(tab_id).cloned()
     }
 
     fn tab_picture(&self, tab_id: &TabId) -> Option<Arc<gpui::RenderImage>> {
@@ -1551,16 +1537,7 @@ impl UiHost for MockUiHost {
     }
 
     fn plugin_rows(&self) -> Vec<crate::host::PluginRow> {
-        self.recorded
-            .lock()
-            .plugin_details
-            .iter()
-            .map(|detail| crate::host::PluginRow {
-                name: detail.name.clone(),
-                active: detail.active,
-                problems: detail.problems.clone(),
-            })
-            .collect()
+        self.rows_of_plugin_details()
     }
 
     fn plugin_detail(&self, name: &str) -> Option<crate::host::PluginDetail> {
@@ -1570,6 +1547,14 @@ impl UiHost for MockUiHost {
             .iter()
             .find(|detail| detail.name == name)
             .cloned()
+    }
+
+    fn plugin_removal_identity(&self, name: &str) -> Option<plugins::Identity> {
+        self.held_removal_identity(name)
+    }
+
+    fn remove_confirmed_plugin(&self, _: &str, _: &plugins::Identity) -> plugins::HeldRemoval {
+        self.take_held_removal()
     }
 
     fn plugin_command(&self, name: &str, command: crate::host::PluginCommand) {
@@ -1741,6 +1726,18 @@ impl UiHost for MockUiHost {
         self.media.lock().shows_mini_player(&state, tab_id)
     }
 
+    fn can_exit_page_full_screen(&self, window: &gpui::Window) -> bool {
+        self.window_sight(window).sight == WindowSight::Shown
+    }
+
+    fn window_sight(&self, _window: &gpui::Window) -> Sighting {
+        self.look_at_window()
+    }
+
+    fn space_switches(&self) -> u64 {
+        self.recorded.lock().window_sight.space_switches
+    }
+
     fn window_corner(&self, _window: &gpui::Window) -> Option<crate::host::WindowCorner> {
         self.recorded.lock().window_corner
     }
@@ -1814,13 +1811,6 @@ impl UiHost for MockUiHost {
             HostCommand::StopLoading(tab) => self.record(HostCall::Stop(tab)),
             HostCommand::RecoverCrashedPage(tab) => {
                 self.record(HostCall::Reload { tab, hard: false })
-            }
-            HostCommand::SetMuted(tab, muted) => {
-                self.record(HostCall::Mute {
-                    tab: tab.clone(),
-                    muted,
-                });
-                self.act(Action::SetMuted { tab, muted });
             }
             HostCommand::SetZoom(tab, factor) => {
                 self.record(HostCall::Zoom {
@@ -2071,7 +2061,12 @@ impl UiHost for MockUiHost {
     fn extension_command(&self, command: crate::host::ExtensionCommand) {
         use crate::host::ExtensionCommand;
         match command {
-            ExtensionCommand::ExecuteAction { tab, extension_id } => {
+            ExtensionCommand::ExecuteAction {
+                tab,
+                extension_id,
+                anchor,
+            } => {
+                self.recorded.lock().last_extension_anchor = anchor;
                 self.record(HostCall::Extension {
                     tab,
                     extension: extension_id,
@@ -2115,6 +2110,9 @@ impl UiHost for MockUiHost {
                     self.signal.emit(HostTopics::EXTENSIONS);
                 }
             }
+            ExtensionCommand::LimitPopupHeight { height, .. } => {
+                self.recorded.lock().last_popup_limit = Some(height);
+            }
             ExtensionCommand::FocusExtensionView(on, view) => {
                 self.record(HostCall::FocusExtensionView(on, view))
             }
@@ -2122,15 +2120,7 @@ impl UiHost for MockUiHost {
                 window,
                 extension_id,
             } => {
-                self.record(HostCall::RemoveExtension {
-                    window,
-                    extension: extension_id.clone(),
-                });
-                self.recorded
-                    .lock()
-                    .extensions
-                    .retain(|item| item.id != extension_id);
-                self.signal.emit(HostTopics::EXTENSIONS);
+                self.remove_extension(window, extension_id);
             }
             ExtensionCommand::InstallCrx { window, path } => {
                 self.record(HostCall::InstallCrx { window, path });
@@ -2300,16 +2290,7 @@ impl UiHost for MockUiHost {
     }
 
     fn extension_popup(&self, window_id: &WindowId) -> Option<ExtensionPopupView> {
-        let (extension_id, name, view, size, content_scale, sized) =
-            self.recorded.lock().popups.get(window_id).cloned()?;
-        Some(ExtensionPopupView {
-            extension_id,
-            name,
-            view: (view != 0).then_some(NativeViewHandle(view as *mut c_void)),
-            size,
-            content_scale,
-            sized,
-        })
+        self.extension_popup_view(window_id)
     }
 
     fn side_panel(&self, window_id: &WindowId) -> Option<crate::host_data::SidePanelView> {
@@ -2599,8 +2580,16 @@ impl UiHost for MockUiHost {
             at.map(|at| recorded.settings_replies.remove(at).1)
         };
         let (answer, receiver) = futures::channel::oneshot::channel();
+        if let Some(held) = &mut self.recorded.lock().settings_held {
+            held.push(answer);
+            return receiver;
+        }
         let _ = answer.send(reply.unwrap_or_else(|| Ok(serde_json::json!({}))));
         receiver
+    }
+
+    fn data_deleted_with(&self, profile: &ProfileId) -> crate::settings::DeletedReply {
+        self.deleted_by_key(profile)
     }
 
     fn confirm_attached(
@@ -2702,9 +2691,9 @@ impl UiHost for MockUiHost {
         items: Vec<NativeMenuItem>,
         _bounds: gpui::Bounds<gpui::Pixels>,
     ) -> Option<futures::channel::oneshot::Receiver<Option<String>>> {
-        #[cfg(all(feature = "preview", target_os = "macos"))]
+        #[cfg(feature = "preview")]
         if self.recorded.lock().menus.preview_popups {
-            return Some(menus::show_popup(items, _bounds));
+            return menus::show_popup(items, _bounds);
         }
         self.show_menu(items)
     }
@@ -2999,7 +2988,10 @@ mod tests {
             .read(|s| s.active_tab(window.as_str()).map(|t| t.id.clone()))
             .expect("a tab");
         host.send(HostCommand::ZoomStep(tab.clone(), 1));
-        host.send(HostCommand::SetMuted(tab.clone(), true));
+        host.act(Action::SetMuted {
+            tab: tab.clone(),
+            muted: true,
+        });
         host.send(HostCommand::FindInPage {
             tab: tab.clone(),
             query: "ardia".into(),
@@ -3011,7 +3003,7 @@ mod tests {
             (shown.zoom, shown.muted, shown.live.find.count),
             (1.1, true, Some(3))
         );
-        assert_eq!(host.calls().len(), 3);
+        assert_eq!(host.calls().len(), 2);
         host.request_window_close(window.clone());
         assert!(host.store().snapshot().window(window.as_str()).is_none());
     }

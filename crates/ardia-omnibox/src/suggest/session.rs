@@ -81,6 +81,7 @@ pub(super) struct Tabs {
     duplicates: HashMap<Arc<str>, Vec<TabId>>,
     addresses: HashMap<String, TabId>,
     pub(super) listed: HashMap<usize, TabId>,
+    listed_bits: Vec<u64>,
     pub(super) renamed: HashSet<Arc<str>>,
     extra: Vec<Candidate>,
     filters: Option<Planes>,
@@ -131,6 +132,12 @@ impl Tabs {
             if let Some(at) = listed
                 && named.is_none()
             {
+                if out.listed_bits.len() <= at / 64 {
+                    out.listed_bits.resize(at / 64 + 1, 0);
+                }
+                if let Some(word) = out.listed_bits.get_mut(at / 64) {
+                    *word |= 1 << (at % 64);
+                }
                 out.listed.insert(at, tab.id.clone());
                 continue;
             }
@@ -165,9 +172,12 @@ impl Tabs {
     }
 
     pub(super) fn open_at(&self, url: &str, literal: bool) -> Option<Suggestion> {
-        let opened = with_root_slash(url);
+        let (url, id) = with_host_case(url, |url| {
+            self.preferred.get(page_key(&with_root_slash(url)).as_str())
+        })?;
+        let opened = with_root_slash(&url);
         let key = page_key(&opened);
-        let keyed = self.rows.get(self.preferred.get(key.as_str())?)?;
+        let keyed = self.rows.get(id)?;
         let fragment = plain_fragment(&opened);
         let document = |url: &str| with_root_slash(url.split('#').next().unwrap_or(url));
         let same = |t: &&Open| {
@@ -185,6 +195,16 @@ impl Tabs {
             })
             .or_else(|| (fragment.is_empty() && !literal).then_some(keyed))?;
         Some(shown.page(opened, &shown.row.title))
+    }
+
+    pub(super) fn is_listed(&self, at: usize) -> bool {
+        self.listed_bits
+            .get(at / 64)
+            .is_some_and(|word| word & (1 << (at % 64)) != 0)
+    }
+
+    pub(super) fn on_one_page(&self, key: &str) -> bool {
+        self.duplicates.contains_key(key)
     }
 
     pub(super) fn guessed(&self, guess: &str) -> Option<Suggestion> {
@@ -283,6 +303,10 @@ pub(super) fn extends(prefix: &[u8], query: &[u8]) -> bool {
 }
 
 impl Queries {
+    pub(super) fn holds(&self, q: &str) -> bool {
+        self.entries.iter().any(|(key, _)| key == q)
+    }
+
     fn lookup(&mut self, q: &str, one_word: bool) -> Option<(bool, Scores)> {
         let (at, (key, _)) = self
             .entries
@@ -300,11 +324,16 @@ pub(super) fn scores<'a>(
     parsed: &'a Query,
     q: &str,
     filter: &'a QueryFilter,
+    skip: &'a impl Fn(usize, f64) -> bool,
     cache: Option<&mut Queries>,
 ) -> Box<dyn Iterator<Item = (Hit, f64)> + 'a> {
     let saved = index
         .ranges()
-        .flat_map(move |range| index.filters.scores(filter, parsed, &index.pages, range))
+        .flat_map(move |range| {
+            index
+                .filters
+                .scores(filter, parsed, &index.pages, range, skip)
+        })
         .map(|(at, score)| (Hit::Listed(at), score));
     let extra = || {
         tabs.extra
@@ -313,10 +342,11 @@ pub(super) fn scores<'a>(
             .map(|(at, c)| (at, parsed.score(c)))
             .filter(|(_, m)| *m > 0.0)
     };
-    let indexed = tabs
-        .filters
-        .iter()
-        .flat_map(move |planes| planes.scores(filter, parsed, &tabs.extra, 0..tabs.extra.len()));
+    let indexed = tabs.filters.iter().flat_map(move |planes| {
+        planes.scores(filter, parsed, &tabs.extra, 0..tabs.extra.len(), &|_, _| {
+            false
+        })
+    });
     let extra = indexed
         .chain(tabs.filters.is_none().then(extra).into_iter().flatten())
         .map(|(at, m)| (Hit::Extra(at), m));

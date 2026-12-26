@@ -158,7 +158,7 @@ impl BrowserWindowView {
         }
         let submitted = self.submit_began(matches!(event, InputEvent::Submit(_)), window, cx);
         let outcome = match event {
-            InputEvent::Changed { deleting } => {
+            InputEvent::Changed { edit } => {
                 self.note_chrome_edit_for_popup();
                 self.panel.extensions =
                     crate::omnibox::extension_candidates(&self.host.extensions(&self.window_id));
@@ -175,7 +175,7 @@ impl BrowserWindowView {
                     );
                 }
                 self.panel
-                    .refresh(&state, &self.window_id, *deleting, Self::now(), cx);
+                    .refresh(&state, &self.window_id, *edit, Self::now(), cx);
                 self.track_suggestions();
                 self.request_remote(window, cx);
                 self.request_providers(window, cx);
@@ -325,28 +325,20 @@ impl BrowserWindowView {
 
     fn request_remote(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = std::sync::Arc::clone(&self.state);
-        let Some(ask) = self.panel.begin_remote(&state, &self.window_id) else {
-            return;
-        };
-        let reply = self
-            .host
-            .search_suggestions(ask.profile.clone(), ask.request.clone());
-        cx.spawn_in(window, async move |view, cx| {
-            let body = reply.await.ok().flatten();
-            let _ = view.update_in(cx, |this, _, cx| {
+        crate::omnibox::provider_queries::query_engine(
+            &self.host,
+            &state,
+            &self.window_id,
+            &mut self.panel,
+            window,
+            cx,
+            |this: &mut Self, ask, body, cx| {
                 let state = std::sync::Arc::clone(&this.state);
-                this.panel.take_remote(
-                    &ask,
-                    body.as_deref(),
-                    &state,
-                    &this.window_id,
-                    Self::now(),
-                    cx,
-                );
+                this.panel
+                    .take_remote(ask, body, &state, &this.window_id, Self::now(), cx);
                 cx.notify();
-            });
-        })
-        .detach();
+            },
+        );
     }
 
     fn request_providers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -410,6 +402,7 @@ impl BrowserWindowView {
                                 crate::host::ExtensionCommand::ExecuteAction {
                                     tab: tab.id.clone(),
                                     extension_id: id,
+                                    anchor: None,
                                 },
                             );
                         }
@@ -477,8 +470,13 @@ impl BrowserWindowView {
                 }
             }
             Disposition::NewTab => {
+                let destination = match self.panel.new_tab {
+                    Some(NewTabTarget::Group(_)) => Destination::NewTab,
+                    None if !self.panel.is_hero() => Destination::NewTab,
+                    _ => Destination::NewTabCommand,
+                };
                 self.dismiss_bar(window, cx);
-                let _ = self.open_typed(url, Destination::NewTab, window, cx);
+                let _ = self.open_typed(url, destination, window, cx);
             }
             Disposition::NewWindow => {
                 self.dismiss_bar(window, cx);
@@ -576,7 +574,7 @@ impl BrowserWindowView {
         let target = match &destination {
             Destination::Active => self.active_tab().map(|t| t.id.clone()),
             Destination::Into(tab) => self.state.tab(tab.as_str()).map(|t| t.id.clone()),
-            Destination::NewTab | Destination::Group(_) => None,
+            Destination::NewTab | Destination::NewTabCommand | Destination::Group(_) => None,
         };
         if let Some(tab) = &target {
             self.host.note_typed_navigation(tab, &url);

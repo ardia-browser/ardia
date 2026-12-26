@@ -124,7 +124,7 @@ fn the_directory_reads_writes_and_refuses_like_the_swift_one() {
         },
     );
     save_folders(parent.path(), &folders, None).unwrap();
-    assert_eq!(load_folders(parent.path()), folders);
+    assert_eq!(load_folders(parent.path()).unwrap(), folders);
     assert_eq!(file_url_of("/a b/c").as_deref(), Some("file:///a%20b/c/"));
     assert_eq!(
         status_text(&SharedFolderState::Waiting(2), "/x"),
@@ -177,4 +177,34 @@ fn folder_urls_are_well_formed_for_posix_drive_and_unc_paths() {
         assert_eq!(file_url_of(path).as_deref(), Some(url), "{path:?}");
     }
     assert_eq!(file_url_of("relative/dir"), None);
+}
+
+#[test]
+fn a_bare_icloud_file_is_ignored_without_stopping_folder_scans() {
+    let parent = tempfile::tempdir().unwrap();
+    let made = create(&parent.path().to_string_lossy(), None, "Shared").unwrap();
+    let ops = vec![FolderOp::Write {
+        path: "Docs.webloc".into(),
+        text: sf::webloc_text("https://docs.example/", Some("id1")),
+        create: true,
+        expect: None,
+    }];
+    assert!(
+        apply(&made.path, Some(made.identity), &ops, &PlainFolders)
+            .unwrap()
+            .is_empty()
+    );
+    std::fs::write(Path::new(&made.path).join(".icloud"), b"").unwrap();
+    std::fs::write(Path::new(&made.path).join(".Later.webloc.icloud"), b"").unwrap();
+    let Listing::Found(level) = read(&made.path, Some(made.identity), &PlainFolders) else {
+        panic!("listing")
+    };
+    assert!(level.entries.iter().any(|e| matches!(
+        e,
+        RemoteEntry::Link { file, url, .. } if file == "Docs.webloc" && url == "https://docs.example/"
+    )));
+    assert!(level.entries.iter().any(|e| matches!(
+        e,
+        RemoteEntry::Held { file, waiting: true } if file == "Later.webloc"
+    )));
 }

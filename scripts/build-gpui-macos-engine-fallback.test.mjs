@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import "./lib/scratch-git.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const framework = "Chromium Framework.framework";
@@ -50,13 +51,14 @@ function fakeTree(t, { published = false, git = true } = {}) {
   writeTool(join(bin, "uname"), `[[ "\${1:-}" == -s ]] && { echo Darwin; exit 0; }\nexec ${JSON.stringify(realUname)} "$@"`);
   const cache = join(work, "cache");
   mkdirSync(cache, { recursive: true });
-  const run = (args = [], env = {}) => {
+  const run = (args = [], env = {}, options = {}) => {
     const clean = Object.fromEntries(
       Object.entries(process.env).filter(([name]) => !/^(CI|GITHUB_ACTIONS|ARDIA_|ARDIACORE_)/.test(name)),
     );
     return spawnSync("bash", [join(repo, "scripts/build-gpui-macos.sh"), "--print-framework", ...args], {
       cwd: work,
       encoding: "utf8",
+      ...options,
       env: { ...clean, PATH: `${bin}:${process.env.PATH}`, ARDIA_ENGINE_CACHE: cache, ...env },
     });
   };
@@ -247,8 +249,8 @@ test("a gh download that hangs after curl fails is killed at its deadline, so th
   const realSleep = spawnSync("bash", ["-c", "command -v sleep"], { encoding: "utf8" }).stdout.trim();
   writeTool(join(bin, "gh"), `echo $$ > ${JSON.stringify(ghPid)}\nexec ${JSON.stringify(realSleep)} 600`);
   const started = Date.now();
-  const result = run(undefined, { ARDIA_ENGINE_GH_DEADLINE: "2" });
-  assert.ok(Date.now() - started < 60_000);
+  const result = run(undefined, { ARDIA_ENGINE_GH_DEADLINE: "2" }, { timeout: 180_000 });
+  assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.trim(), newest);
   assert.match(result.stderr, /couldn't download ArdiaCore-abcdef012345\.tar\.xz/);

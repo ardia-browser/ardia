@@ -32,13 +32,13 @@ use crate::primitives::a11y::{Accessible, Role};
 use crate::primitives::controls::{
     ButtonKind, Checkbox, IconButton, MenuRow, PUSH_HEIGHT, PopUp, PushButton, popover, separator,
 };
-use crate::primitives::favicon::{Favicon, favicon_of, render_favicon, resolve_favicon};
+use crate::primitives::favicon::{render_favicon, resolve_history_favicon};
 use crate::primitives::icons::Icon;
 use crate::primitives::list::{self, ListRowState, Row, group};
 use crate::primitives::sheets::{dialog_actions, dialog_title};
 use crate::primitives::text_input::{InputEvent, InputStyle, TextInput};
 use crate::primitives::tokens::{SheetSize, space};
-use crate::primitives::virtual_list::{self, Align, VirtualItem, virtual_list};
+use crate::primitives::virtual_list::{self, VirtualItem, virtual_list};
 use crate::window::chrome::Chrome;
 
 type OptionToggle = Box<dyn Fn(bool, &mut App)>;
@@ -314,7 +314,7 @@ impl HistoryUi {
 
     fn reveal_cursor(&self) {
         if let Some(key) = self.cursor_key() {
-            virtual_list::scroll_to(&self.list_key, &key, Align::Nearest);
+            virtual_list::scroll_to(&self.list_key, &key);
         }
     }
 
@@ -796,14 +796,13 @@ fn history_row(ctx: &Ctx, layout: &HistoryLayout, at: usize, view: &RowView) -> 
     let hover = ctx.clone();
     let hover_url = row.url.clone();
     let label = host_label(&row.url);
-    let shown = match ctx.host.page_favicon(&ctx.profile, &row.url) {
-        Some(image) => Favicon::Image(image),
-        None => resolve_favicon(
-            favicon_of(&row.url, row.favicon.as_deref(), None, &label),
-            ctx.host.as_ref(),
-            &ctx.profile,
-        ),
-    };
+    let shown = resolve_history_favicon(
+        &row.url,
+        row.favicon.as_deref(),
+        &label,
+        ctx.host.as_ref(),
+        &ctx.profile,
+    );
     let state = ListRowState {
         selected,
         hovered: highlighted || hovered,
@@ -1251,7 +1250,7 @@ fn row_menu(ctx: &Ctx, menu: RowMenu) -> AnyElement {
                         ),
                 ),
         )
-        .with_priority(3)
+        .with_priority(crate::window::overlay_layers::MODAL_PRIORITY)
     });
     let dismiss = ctx.clone();
     div()
@@ -1280,7 +1279,7 @@ fn row_menu(ctx: &Ctx, menu: RowMenu) -> AnyElement {
                             .children(rows),
                     ),
             )
-            .with_priority(2),
+            .with_priority(crate::window::overlay_layers::POPOVER_PRIORITY),
         )
         .children(submenu)
         .into_any_element()
@@ -1416,11 +1415,11 @@ fn clear_dialog(
             .mt(px(space::XL)),
         )
         .when(dialog.error, |this| {
-            this.child(
-                crate::primitives::sheets::sheet_note(p.destructive).child(crate::i18n::t(
-                    "Some browsing data could not be cleared. Please try again.",
-                )),
-            )
+            this.child(crate::primitives::sheets::sheet_message(
+                p.destructive,
+                "clear-data-error",
+                crate::i18n::t("Some browsing data could not be cleared. Please try again."),
+            ))
         })
         .child(
             dialog_actions(None, None, Vec::<AnyElement>::new(), &p)

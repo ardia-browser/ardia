@@ -101,6 +101,7 @@ pub struct ControlWrites {
     queue: VecDeque<Queued>,
     latest_request: u64,
     slow_start_retries: u8,
+    restore: restore::Restore,
 }
 
 impl ControlWrites {
@@ -109,6 +110,7 @@ impl ControlWrites {
             return false;
         }
         let first = self.applied_on.replace(on).is_none();
+        self.restore.committed(on, first);
         self.slow_start_retries = 0;
         self.latest_request += 1;
         self.queue.push_back(Queued {
@@ -380,13 +382,6 @@ impl ProgramControlBook {
         self.writes.lock().latest_request
     }
 
-    pub fn begin_request(&mut self) -> u64 {
-        let mut writes = self.writes.lock();
-        writes.latest_request += 1;
-        self.in_flight += 1;
-        writes.latest_request
-    }
-
     pub fn want(&mut self, on: bool, consent: Option<Consent>) -> bool {
         self.writes.lock().committed(on, consent)
     }
@@ -583,34 +578,6 @@ impl AppCoordinator {
         }
     }
 
-    pub(crate) fn restore_migrated_control(&self) -> Result<(), String> {
-        self.restore_control(None)
-    }
-
-    fn restore_control(&self, request: Option<u64>) -> Result<(), String> {
-        if !self.program_control_on() {
-            let writes = self.bridge.lock().program_control.writes();
-            self.store()
-                .dispatch_if(
-                    ardia_state::Action::InferSettings {
-                        patch: ardia_state::settings::SettingsPatch::new().set(CONTROL_KEY, true),
-                    },
-                    |state| {
-                        !state.settings.cli_control
-                            && !state.settings_meta.chosen_here(CONTROL_KEY)
-                            && request.is_none_or(|id| writes.lock().latest_request == id)
-                    },
-                )
-                .map_err(|problem| problem.to_string())?;
-        }
-        if self.program_control_on() {
-            self.sync_control_server();
-        } else {
-            log::info!("Command Line: control is off. Turn on Command Line in Settings › Plugins.");
-        }
-        Ok(())
-    }
-
     pub(crate) fn watch_control_writes(&self) {
         let writes = self.bridge.lock().program_control.writes();
         self.store().on_commit(move |state| {
@@ -748,7 +715,6 @@ impl AppCoordinator {
         if on && let Some(me) = self.weak().upgrade() {
             let _ = me.ensure_control_socket();
         }
-        self.sync_remote_control_host();
         if !self.on_main_thread() {
             self.post(|coordinator| coordinator.sync_control_server());
             return;
@@ -763,6 +729,7 @@ impl AppCoordinator {
             };
             self.send_control(&engine, send);
         }
+        self.ask_before_restoring(&engine);
     }
 
     pub(crate) fn send_control(
@@ -815,14 +782,26 @@ impl AppCoordinator {
         });
     }
 
+    pub(crate) fn turn_on_program_control_with(&self, plugin: &str) {
+        self.set_control_by_user(true);
+        if self.is_control_plugin(plugin) {
+            self.sync_control_server();
+        } else {
+            self.stop_program_control_now();
+        }
+    }
+
     pub(crate) fn stop_program_control_now(&self) {
         self.set_control_by_user(false);
         self.sync_control_server();
     }
 }
 
+#[path = "program_control_restore.rs"]
+mod restore;
 #[path = "program_control_stops.rs"]
 mod stops;
+pub(crate) use restore::remote_debugging_on;
 
 #[cfg(test)]
 #[path = "program_control_recovery.rs"]
@@ -1000,8 +979,12 @@ mod tests {
     fn only_the_latest_request_decides_and_a_confirmed_failure_turns_control_off() {
         let policy = "Remote debugging is turned off by your administrator.";
         let mut book = ProgramControlBook::default();
-        let first = book.begin_request();
-        let second = book.begin_request();
+        let mut asks = |on: bool| {
+            assert!(book.want(on, None));
+            book.next_send().expect("a queued send").request
+        };
+        let first = asks(false);
+        let second = asks(true);
         let stale = book.settle(
             first,
             &json!({ "state": "off", "reason": policy, "generation": 1 }),
@@ -1030,7 +1013,8 @@ mod tests {
     #[test]
     fn a_request_the_engine_never_answered_keeps_its_reason() {
         let mut book = ProgramControlBook::default();
-        let request = book.begin_request();
+        assert!(book.want(true, None));
+        let request = book.next_send().expect("a queued send").request;
         let settled = book.settle(
             request,
             &json!({ "state": NO_ANSWER_STATE, "connections": 0, "reason": "the browser engine hasn't started yet" }),
@@ -1188,11 +1172,32 @@ mod tests {
             "a later Stop supersedes the install"
         );
 
+        app.set_control_by_user(true);
+        pump(&app);
         let identity = host.plugin_removal_identity(CONTROL_PLUGIN).unwrap();
+        let removing = manager.remove_in_background(CONTROL_PLUGIN, &identity);
+        assert!(futures::executor::block_on(removing).unwrap().removed);
         assert!(
-            host.remove_confirmed_plugin(CONTROL_PLUGIN, &identity)
-                .removed
+            !app.program_control_on(),
+            "control is off before anyone hears of the removal"
         );
+        pump(&app);
+        app.turn_on_program_control_with(CONTROL_PLUGIN);
+        assert!(
+            !app.program_control_on(),
+            "a switch flipped just before the removal can't leave control on"
+        );
+        pump(&app);
+        let remove = |identity| {
+            let mut removing = host.remove_confirmed_plugin(CONTROL_PLUGIN, identity);
+            loop {
+                pump(&app);
+                if let Some(removal) = removing.try_recv().unwrap() {
+                    break removal.removed;
+                }
+                std::thread::yield_now();
+            }
+        };
         assert!(!app.is_control_plugin(CONTROL_PLUGIN));
         let request = app.control_install_request().unwrap();
         manager
@@ -1208,6 +1213,16 @@ mod tests {
         pump(&app);
         assert!(app.program_control_on());
         assert!(UnixStream::connect(&socket).is_ok());
+
+        let outdated = ardia_ui::plugins::model::RemovalIdentity {
+            folder_id: "changed since".into(),
+            ..identity
+        };
+        assert!(!remove(&outdated));
+        assert!(
+            app.program_control_on(),
+            "a removal that didn't happen turns nothing off"
+        );
 
         app.stop_program_control_now();
         pump(&app);

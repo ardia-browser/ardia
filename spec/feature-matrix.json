@@ -143,8 +143,8 @@
       "title": "Link Peek overlay",
       "core": "platform-native",
       "macos": "implemented",
-      "windows": "tracked:#7281",
-      "linux": "tracked:#7265",
+      "windows": "implemented",
+      "linux": "implemented",
       "iphone": "implemented",
       "android": "implemented"
     },
@@ -194,7 +194,7 @@
       "windows": "tracked:#8567",
       "linux": "tracked:#8567",
       "iphone": "implemented",
-      "android": "tracked:#11988"
+      "android": "tracked:#13902"
     },
     "plugin-host-contract": {
       "title": "Platform-agnostic plugin host capabilities and command contract",
@@ -223,16 +223,24 @@
       "iphone": "shared",
       "android": "shared"
     },
+    "sidebar-library": {
+      "title": "Library page past the first Space",
+      "core": "platform-native",
+      "macos": "implemented",
+      "windows": "implemented",
+      "linux": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-desktop-tabs",
+      "android": "desktop-only:desktop-sidebar-and-desktop-tabs"
+    },
     "spaces": {
       "title": "Spaces / Profiles",
       "core": "ardia-sync-merge, ardia-mobile-store",
       "macos": "shared",
-      "windows": "tracked:#7540",
-      "linux": "tracked:#6645",
+      "windows": "tracked:#13142",
+      "linux": "tracked:#13142",
       "iphone": "shared",
       "android": "shared",
       "needs": [
-        "op:profile.delete",
         "op:profile.unloadIdleProfile"
       ]
     },
@@ -360,7 +368,7 @@
       "windows": "tracked:#8567",
       "linux": "tracked:#8567",
       "iphone": "implemented",
-      "android": "tracked:#11988",
+      "android": "tracked:#13902",
       "mobileKey": "media.autoPictureInPicture"
     },
     "balancedTopApps": {
@@ -447,13 +455,6 @@
       "iphone": "desktop-only:desktop-windowing",
       "android": "desktop-only:desktop-windowing"
     },
-    "cliRemoteControl": {
-      "macos": "implemented",
-      "windows": "implemented",
-      "linux": "implemented",
-      "iphone": "desktop-only:desktop-cli-and-automation",
-      "android": "desktop-only:desktop-cli-and-automation"
-    },
     "closedTopAppTiles": {
       "macos": "implemented",
       "windows": "implemented",
@@ -501,8 +502,9 @@
       "macos": "implemented",
       "windows": "implemented",
       "linux": "implemented",
-      "iphone": "tracked:#12925",
-      "android": "tracked:#12925"
+      "iphone": "shared",
+      "android": "shared",
+      "mobileKey": "browsing.switchToOpenTab"
     },
     "commandScrollZoom": {
       "macos": "implemented",
@@ -523,7 +525,7 @@
     },
     "containerIndicator": {
       "macos": "implemented",
-      "windows": "tracked:#9792",
+      "windows": "implemented",
       "linux": "implemented",
       "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
       "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
@@ -709,7 +711,7 @@
       "macos": "implemented",
       "windows": "not-applicable:liquid-glass-is-an-apple-material",
       "linux": "not-applicable:liquid-glass-is-an-apple-material",
-      "iphone": "implemented",
+      "iphone": "desktop-only:iphone-bars-are-always-liquid-glass",
       "android": "implemented",
       "mobileKey": "settings.interfaceStyle"
     },
@@ -737,7 +739,7 @@
     "littleArdiaOpensNewTabLinks": {
       "macos": "implemented",
       "windows": "implemented",
-      "linux": "tracked:#7265",
+      "linux": "tracked:#15572",
       "iphone": "desktop-only:desktop-little-ardia",
       "android": "desktop-only:desktop-little-ardia"
     },
@@ -749,6 +751,13 @@
       "android": "desktop-only:desktop-little-ardia"
     },
     "littleArdiaSize": {
+      "macos": "implemented",
+      "windows": "implemented",
+      "linux": "implemented",
+      "iphone": "desktop-only:desktop-little-ardia",
+      "android": "desktop-only:desktop-little-ardia"
+    },
+    "littleArdiaStaysOnTop": {
       "macos": "implemented",
       "windows": "implemented",
       "linux": "implemented",
@@ -859,7 +868,7 @@
     "newTabLinksOpenIn": {
       "macos": "implemented",
       "windows": "implemented",
-      "linux": "tracked:#7265",
+      "linux": "tracked:#15572",
       "iphone": "desktop-only:desktop-session-and-resource-policy",
       "android": "desktop-only:desktop-session-and-resource-policy"
     },
@@ -974,8 +983,8 @@
     },
     "peekLinksToOtherSites": {
       "macos": "implemented",
-      "windows": "tracked:#7281",
-      "linux": "tracked:#7265",
+      "windows": "implemented",
+      "linux": "tracked:#15572",
       "iphone": "implemented",
       "android": "implemented",
       "mobileBasis": "built-in-link-peek"
@@ -983,7 +992,7 @@
     "peekModifier": {
       "macos": "implemented",
       "windows": "implemented",
-      "linux": "tracked:#7265",
+      "linux": "implemented",
       "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
       "android": "desktop-only:desktop-pointer-and-keyboard-ux"
     },
@@ -1048,8 +1057,8 @@
       "macos": "implemented",
       "windows": "tracked:#8567",
       "linux": "implemented",
-      "iphone": "tracked:#11988",
-      "android": "tracked:#11988",
+      "iphone": "desktop-only:phones-pause-a-closed-picture-in-picture",
+      "android": "desktop-only:phones-pause-a-closed-picture-in-picture",
       "needs": [
         "op:engine.setPictureInPictureClosePausesVideo"
       ]
@@ -1315,7 +1324,7 @@
     "splitLinkModifier": {
       "macos": "implemented",
       "windows": "implemented",
-      "linux": "tracked:#7265",
+      "linux": "implemented",
       "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
       "android": "desktop-only:desktop-pointer-and-keyboard-ux"
     },
@@ -1689,9 +1698,8 @@
       "macos": "shared",
       "windows": "shared",
       "linux": "shared",
-      "iphone": "shared",
-      "android": "shared",
-      "mobileBasis": "mobile-store-tab-groups"
+      "iphone": "tracked:#11987",
+      "android": "tracked:#11987"
     },
     "copyDiagnostics": {
       "macos": "implemented",
@@ -1701,9 +1709,9 @@
       "android": "tracked:#11987"
     },
     "copyLastFreeze": {
-      "macos": "tracked:#13140",
-      "windows": "tracked:#13140",
-      "linux": "tracked:#13140",
+      "macos": "implemented",
+      "windows": "implemented",
+      "linux": "implemented",
       "iphone": "desktop-only:desktop-specific-command",
       "android": "desktop-only:desktop-specific-command"
     },
@@ -1718,8 +1726,8 @@
       "macos": "implemented",
       "windows": "implemented",
       "linux": "implemented",
-      "iphone": "tracked:#11987",
-      "android": "tracked:#11987"
+      "iphone": "implemented",
+      "android": "implemented"
     },
     "devTools": {
       "macos": "implemented",
@@ -1740,9 +1748,8 @@
       "macos": "shared",
       "windows": "shared",
       "linux": "shared",
-      "iphone": "shared",
-      "android": "shared",
-      "mobileAction": "Open"
+      "iphone": "tracked:#11987",
+      "android": "tracked:#11987"
     },
     "emailPageLocation": {
       "macos": "implemented",
@@ -1811,8 +1818,8 @@
       "macos": "implemented",
       "windows": "implemented",
       "linux": "implemented",
-      "iphone": "implemented",
-      "android": "implemented"
+      "iphone": "tracked:#11987",
+      "android": "tracked:#11987"
     },
     "forward": {
       "macos": "implemented",
@@ -1997,9 +2004,8 @@
       "macos": "shared",
       "windows": "shared",
       "linux": "shared",
-      "iphone": "shared",
-      "android": "shared",
-      "mobileBasis": "mobile-store-tab-groups"
+      "iphone": "tracked:#11987",
+      "android": "tracked:#11987"
     },
     "newWindow": {
       "macos": "implemented",
@@ -2048,7 +2054,7 @@
       "macos": "implemented",
       "windows": "implemented",
       "linux": "implemented",
-      "iphone": "tracked:#8377",
+      "iphone": "implemented",
       "android": "implemented"
     },
     "openPeekAsTab": {
@@ -2119,7 +2125,7 @@
       "windows": "implemented",
       "linux": "implemented",
       "iphone": "implemented",
-      "android": "tracked:#11988"
+      "android": "implemented"
     },
     "printWithSystemDialog": {
       "macos": "implemented",
@@ -2168,8 +2174,8 @@
       "macos": "implemented",
       "windows": "implemented",
       "linux": "implemented",
-      "iphone": "implemented",
-      "android": "implemented"
+      "iphone": "tracked:#11987",
+      "android": "tracked:#11987"
     },
     "restoreArcFolders": {
       "macos": "implemented",
@@ -2254,7 +2260,7 @@
     "share": {
       "macos": "implemented",
       "windows": "implemented",
-      "linux": "implemented",
+      "linux": "not-applicable:no-share-dialog-every-linux-desktop-supports",
       "iphone": "implemented",
       "android": "implemented"
     },
@@ -2560,6 +2566,13 @@
       "iphone": "implemented",
       "android": "implemented"
     },
+    "toggleSidePanel": {
+      "macos": "implemented",
+      "windows": "implemented",
+      "linux": "implemented",
+      "iphone": "desktop-only:desktop-extensions-and-plugins",
+      "android": "desktop-only:desktop-extensions-and-plugins"
+    },
     "toggleSidebar": {
       "macos": "implemented",
       "windows": "implemented",
@@ -2603,14 +2616,11 @@
       "android": "desktop-only:desktop-specific-command"
     },
     "videoTour": {
-      "macos": "implemented",
-      "windows": "tracked:#13140",
-      "linux": "tracked:#13140",
+      "macos": "tracked:#13182",
+      "windows": "tracked:#13182",
+      "linux": "tracked:#13182",
       "iphone": "desktop-only:desktop-specific-command",
-      "android": "desktop-only:desktop-specific-command",
-      "needs": [
-        "stub:ardia-app.app_commands#info_string"
-      ]
+      "android": "desktop-only:desktop-specific-command"
     },
     "viewSource": {
       "macos": "implemented",

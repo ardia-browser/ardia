@@ -357,6 +357,53 @@ fn a_freeze_keeps_the_signature_its_stack_gave_and_names_none_without_one() {
     let mut unsampled = Map::new();
     freeze_context(&mut unsampled);
     assert_eq!(unsampled["signature"], "none_main");
+    let from_an_earlier_run = Map::from_iter([("$app_version".to_owned(), json!("0.0.1"))]);
+    let mut fields = from_an_earlier_run.clone();
+    freeze_context(&mut fields);
+    assert_eq!(
+        fields, from_an_earlier_run,
+        "this run's state isn't that run's"
+    );
+}
+
+#[test]
+fn a_freeze_says_nothing_about_a_battery_nobody_has_read_yet() {
+    use crate::system_state::SystemState;
+    for on_battery in [false, true] {
+        for power_unread in [false, true] {
+            let system = SystemState {
+                on_battery,
+                power_unread,
+                ..SystemState::default()
+            };
+            let said = (!power_unread).then_some(on_battery);
+            assert_eq!(system.on_battery_if_read(), said);
+        }
+    }
+}
+
+#[test]
+fn crashes_are_read_from_this_profile_alone_on_every_desktop_os() {
+    use ardia_platform::OsKind;
+    let dir = tempfile::tempdir().expect("dir");
+    let everyday = dir.path().join("everyday");
+    let scratch = dir.path().join("scratch");
+    let linux = scratch.join("Ardia Crash Reports");
+    let inherited = everyday.join("Ardia Crash Reports");
+    for (os, dump_location, folder) in [
+        (OsKind::Mac, None, None),
+        (OsKind::Linux, None, None),
+        (OsKind::Linux, Some(&inherited), None),
+        (OsKind::Linux, Some(&linux), Some(linux.clone())),
+        (OsKind::Windows, None, Some(scratch.join("Crashpad"))),
+        (OsKind::Windows, Some(&inherited), None),
+    ] {
+        assert_eq!(
+            crash_database(os, &scratch, dump_location.map(std::path::PathBuf::as_path)),
+            folder,
+            "{os:?} {dump_location:?}"
+        );
+    }
 }
 
 #[test]

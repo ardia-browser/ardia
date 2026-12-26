@@ -25,7 +25,7 @@ impl PageDelegate {
             block_popup(self, _web, url, chosen == Disposition::Background);
             return None;
         }
-        self.spawn_popup(configuration, url, chosen)
+        self.spawn_popup(configuration, url, chosen, click_of(action, chosen))
     }
 
     fn spawn_popup(
@@ -33,6 +33,7 @@ impl PageDelegate {
         configuration: &WKWebViewConfiguration,
         url: String,
         chosen: Disposition,
+        click: Option<u8>,
     ) -> Option<Retained<WKWebView>> {
         let mtm = MainThreadMarker::new()?;
         let profile = self.ivars().profile.borrow().clone();
@@ -41,6 +42,7 @@ impl PageDelegate {
             held,
             url,
             background: chosen == Disposition::Background,
+            click,
         });
         Some(web)
     }
@@ -73,7 +75,8 @@ impl PageDelegate {
             .map(|s| s.to_string())
             .unwrap_or_default();
         if !popup_blocked(chosen, user_initiated(action)) {
-            return reply.give(self.spawn_popup(configuration, url, chosen));
+            let click = click_of(action, chosen);
+            return reply.give(self.spawn_popup(configuration, url, chosen, click));
         }
         let Some(origin) = popup_origin(web) else {
             block_popup(self, web, url, chosen == Disposition::Background);
@@ -81,7 +84,7 @@ impl PageDelegate {
         };
         let Some(coordinator) = crate::host::coordinator() else {
             if popups_allowed(self, web) {
-                return reply.give(self.spawn_popup(configuration, url, chosen));
+                return reply.give(self.spawn_popup(configuration, url, chosen, None));
             }
             block_popup(self, web, url, chosen == Disposition::Background);
             return reply.give(None);
@@ -148,7 +151,7 @@ fn finish_popup_decision(id: u64, profile: &str, origin: &str) {
     {
         decision
             .delegate
-            .spawn_popup(&decision.configuration, decision.url, decision.chosen)
+            .spawn_popup(&decision.configuration, decision.url, decision.chosen, None)
     } else {
         block_popup(
             &decision.delegate,
@@ -168,6 +171,16 @@ pub(super) fn decide_navigation(
     preferences: &WKWebpagePreferences,
     handler: &block2::DynBlock<dyn Fn(WKNavigationActionPolicy, NonNull<WKWebpagePreferences>)>,
 ) {
+    if refuse_stopped_load(delegate, action) {
+        if let Some(url) = main_frame_url(action) {
+            sent_by_browser(delegate, &url);
+        }
+        handler.call((WKNavigationActionPolicy::Cancel, NonNull::from(preferences)));
+        if still_loading(web) {
+            stop_load(delegate, web);
+        }
+        return;
+    }
     let bound = delegate.ivars().tab.borrow().is_some();
     if let Some(url) = main_frame_url(action)
         && parks_until_adopted(&url, bound)
@@ -381,6 +394,42 @@ pub(super) fn background() -> bool {
     std::env::var("ARDIA_BACKGROUND").is_ok_and(|v| !v.is_empty() && v != "0")
 }
 
+pub(super) fn held_keys(action: &WKNavigationAction) -> u8 {
+    let flags = unsafe { action.modifierFlags() };
+    [
+        NSEventModifierFlags::Shift,
+        NSEventModifierFlags::Option,
+        NSEventModifierFlags::Command,
+        NSEventModifierFlags::Control,
+    ]
+    .iter()
+    .enumerate()
+    .fold(0, |keys, (bit, flag)| {
+        keys | (u8::from(flags.contains(*flag)) << bit)
+    })
+}
+
+fn click_of(action: &WKNavigationAction, chosen: Disposition) -> Option<u8> {
+    if chosen == Disposition::Popup || !user_initiated(action) {
+        return None;
+    }
+    crate::host::coordinator()?.new_tab_click(held_keys(action))
+}
+
+pub(super) fn opens_beside(
+    delegate: &PageDelegate,
+    action: &WKNavigationAction,
+    url: &str,
+) -> bool {
+    let Some(tab) = delegate.ivars().tab.borrow().clone() else {
+        return false;
+    };
+    let main_frame = unsafe { action.sourceFrame() }.is_some_and(|f| unsafe { f.isMainFrame() });
+    user_initiated(action)
+        && crate::host::coordinator()
+            .is_some_and(|app| app.open_link_beside(&tab, url, held_keys(action), main_frame))
+}
+
 pub(super) fn user_initiated(action: &WKNavigationAction) -> bool {
     let spi: bool = unsafe { msg_send![action, respondsToSelector: sel!(_isUserInitiated)] };
     if spi {
@@ -390,14 +439,43 @@ pub(super) fn user_initiated(action: &WKNavigationAction) -> bool {
     }
 }
 
-pub fn current_url(web: &WKWebView) -> String {
-    unsafe {
-        web.URL()
-            .or_else(|| web.backForwardList().currentItem().map(|item| item.URL()))
-            .and_then(|u| u.absoluteString())
-            .map(|s| s.to_string())
-            .unwrap_or_default()
+fn load_dropped(web: &WKWebView) -> bool {
+    unsafe { web.navigationDelegate() }
+        .and_then(|delegate| delegate.downcast::<PageDelegate>().ok())
+        .is_some_and(|delegate| delegate.ivars().stopped_load.get().dropped())
+}
+
+pub fn still_loading(web: &WKWebView) -> bool {
+    !load_dropped(web) && unsafe { web.isLoading() }
+}
+
+fn listed_address(web: &WKWebView) -> Option<Retained<NSURL>> {
+    unsafe { web.backForwardList().currentItem().map(|item| item.URL()) }
+}
+
+fn committed_address(web: &WKWebView) -> Option<Retained<NSURL>> {
+    if !load_dropped(web) {
+        return listed_address(web);
     }
+    if !responds(web, sel!(_committedURL)) {
+        return None;
+    }
+    unsafe { msg_send![web, _committedURL] }
+}
+
+pub fn shown_address(web: &WKWebView) -> Option<Retained<NSURL>> {
+    if load_dropped(web) {
+        return committed_address(web).or_else(|| listed_address(web));
+    }
+    unsafe { web.URL() }
+}
+
+pub fn current_url(web: &WKWebView) -> String {
+    shown_address(web)
+        .or_else(|| listed_address(web))
+        .and_then(|u| u.absoluteString())
+        .map(|s| s.to_string())
+        .unwrap_or_default()
 }
 
 fn theme_hex(web: &WKWebView) -> Option<String> {
@@ -415,13 +493,10 @@ fn theme_hex(web: &WKWebView) -> Option<String> {
 }
 
 pub(super) fn committed_url(web: &WKWebView) -> String {
-    unsafe {
-        web.backForwardList()
-            .currentItem()
-            .and_then(|item| item.URL().absoluteString())
-            .map(|url| url.to_string())
-            .unwrap_or_default()
-    }
+    committed_address(web)
+        .and_then(|url| url.absoluteString())
+        .map(|url| url.to_string())
+        .unwrap_or_default()
 }
 
 pub(super) fn snapshot(web: &WKWebView) -> WebKitNavigation {
@@ -432,7 +507,7 @@ pub(super) fn snapshot(web: &WKWebView) -> WebKitNavigation {
             title: web.title().map(|t| t.to_string()).unwrap_or_default(),
             can_go_back: web.canGoBack(),
             can_go_forward: web.canGoForward(),
-            loading: web.isLoading(),
+            loading: still_loading(web),
             theme_color: theme_hex(web),
         }
     }

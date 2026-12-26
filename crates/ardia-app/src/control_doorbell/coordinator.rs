@@ -5,6 +5,7 @@ use ardia_ui::settings::data::SettingsQuery;
 
 use super::*;
 use crate::coordinator::ShellEffect;
+use crate::folder_watch::start_later::{Start, try_until_settled};
 
 impl AppCoordinator {
     pub fn control_gate(&self) -> Arc<ControlGate> {
@@ -114,8 +115,6 @@ impl AppCoordinator {
         for step in steps {
             match step {
                 PromptStep::Show(question) => {
-                    let _counting = question.asked_under.enter();
-                    ardia_telemetry::counts::count("cli_socket_doorbells_shown");
                     let window = crate::ipc::control_window(&self.store().snapshot());
                     self.effect(ShellEffect::AskControlPeer { question, window });
                 }
@@ -126,23 +125,44 @@ impl AppCoordinator {
     }
 
     fn settle_control_ask_off_main(&self, ask: u64, outcome: Outcome) {
+        if self.settle_on_a_thread(ask, outcome) {
+            return;
+        }
+        let me = self.weak();
+        let saves = matches!(outcome, Outcome::HalfHour | Outcome::Always);
+        let later = saves
+            && try_until_settled("control answer", move || {
+                me.upgrade()
+                    .map_or(Start::Settled, |me| me.settle_again(ask, outcome))
+            });
+        if !later {
+            self.settle_with(ask, outcome, |_| None, |_| {});
+        }
+    }
+
+    pub(super) fn settle_again(&self, ask: u64, outcome: Outcome) -> Start {
+        let gate = self.control_gate();
+        let open = gate.state.lock().doorbell.open_asks().contains(&ask);
+        if open && !self.settle_on_a_thread(ask, outcome) {
+            Start::Refused
+        } else {
+            Start::Settled
+        }
+    }
+
+    fn settle_on_a_thread(&self, ask: u64, outcome: Outcome) -> bool {
+        #[cfg(test)]
+        if self.control_gate().refuses_threads.load(Ordering::Acquire) {
+            return false;
+        }
         let me = self.weak();
         let consent = ardia_telemetry::counts::consent_in_scope();
-        let answered_under = consent.clone();
-        let spawned = std::thread::Builder::new()
-            .name("ardia-control-answer".into())
-            .spawn(move || {
-                if let Some(coordinator) = me.upgrade() {
-                    ardia_telemetry::counts::counting_under(answered_under, || {
-                        coordinator.settle_control_ask(ask, outcome)
-                    });
-                }
-            });
-        if spawned.is_err() {
-            ardia_telemetry::counts::counting_under(consent, || {
-                self.settle_control_ask(ask, outcome)
-            });
-        }
+        crate::counted::thread_under("ardia-control-answer", consent, move || {
+            if let Some(coordinator) = me.upgrade() {
+                coordinator.settle_control_ask(ask, outcome);
+            }
+        })
+        .is_ok()
     }
 
     fn settle_control_ask(&self, ask: u64, outcome: Outcome) {
@@ -395,20 +415,11 @@ impl AppCoordinator {
         });
     }
 
-    pub(crate) fn admit_remote_control_connection(&self, connection: u64) {
-        let gate = self.control_gate();
-        gate.served_programs.store(true, Ordering::Release);
-        gate.state
-            .lock()
-            .live
-            .insert(connection, LiveConnection::remote(Grant::default()));
-    }
-
     pub(crate) fn control_connection_live(&self, connection: u64) -> bool {
         connection == 0
             || self
                 .with_live_connection(connection, |live| {
-                    if live.peer.as_ref().is_some_and(|peer| peer.hung_up()) {
+                    if live.peer.hung_up() {
                         ardia_telemetry::counts::count("cli_socket_left_while_served");
                         live.retire();
                         return None;
@@ -436,7 +447,6 @@ impl AppCoordinator {
     }
 
     pub(crate) fn retire_control_programs(&self) {
-        self.stop_remote_control_host();
         self.clear_file_arms();
         self.end_all_handoffs();
         let gate = self.control_gate();
@@ -459,7 +469,7 @@ impl AppCoordinator {
                     state
                         .live
                         .extract_if(|_, live| !live.grant.instance)
-                        .filter_map(|(_, live)| live.peer),
+                        .map(|(_, live)| live.peer),
                 );
             }
             (state.doorbell.stop(), connections)

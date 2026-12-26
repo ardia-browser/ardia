@@ -1,4 +1,5 @@
 use super::*;
+use crate::closed::Removed;
 use crate::ids::DownloadId;
 
 impl Tx<'_> {
@@ -43,9 +44,22 @@ impl Tx<'_> {
 
     pub(super) fn note_engine_downloads_listed(
         &mut self,
-        profile: &str,
-        through: f64,
+        listing: crate::downloads::EngineListing,
     ) -> Result<(), ActionError> {
+        let crate::downloads::EngineListing {
+            profile,
+            through,
+            heard,
+        } = listing;
+        let profile = profile.as_str();
+        if heard.iter().any(|id| self.s.downloads.restored_unheard(id)) {
+            let list = Arc::make_mut(&mut self.s.downloads);
+            heard.iter().for_each(|id| list.heard(id));
+            self.out.changes.in_memory = true;
+        }
+        let Some(through) = through else {
+            return Ok(());
+        };
         if self.s.downloads.moves_engine_mark(profile, through) {
             Arc::make_mut(&mut self.s.downloads).note_engine_listed(profile, through);
             self.out.changes.note(Topics::DOWNLOADS, false);
@@ -95,19 +109,29 @@ impl Tx<'_> {
             })
             .map(|d| d.id.clone())
             .collect();
+        self.remove_inactive_downloads(|d| shown.contains(&d.id));
+        Ok(())
+    }
+
+    pub(super) fn remove_downloads(&mut self, ids: Vec<DownloadId>) -> Result<(), ActionError> {
+        let ids: HashSet<DownloadId> = ids.into_iter().collect();
+        self.remove_inactive_downloads(|d| !d.is_private() && ids.contains(&d.id));
+        Ok(())
+    }
+
+    fn remove_inactive_downloads(&mut self, chosen: impl Fn(&Download) -> bool) {
         let cleared: Vec<Download> = self
             .s
             .downloads
             .items()
             .iter()
-            .filter(|d| !d.is_active() && shown.contains(&d.id))
+            .filter(|d| !d.is_active() && chosen(d))
             .cloned()
             .collect();
         if !cleared.is_empty() {
-            Arc::make_mut(&mut self.s.downloads).clear_inactive_where(|d| shown.contains(&d.id));
+            Arc::make_mut(&mut self.s.downloads).clear_inactive_where(chosen);
         }
         self.note_removed_downloads(cleared);
-        Ok(())
     }
 
     pub(super) fn end_private_downloads(&mut self, profile: &ProfileId) {
@@ -187,6 +211,7 @@ impl Tx<'_> {
         profile: ProfileId,
         url: String,
     ) -> Result<(), ActionError> {
+        self.forget_closed(&profile, Removed::Pages(std::slice::from_ref(&url)));
         self.history_mut(&profile).remove(&url);
         super::changes::push_unique(&mut self.out.changes.history_deleted_profiles, &profile);
         self.edit_typed_redirects(&profile, |list, engine| {
@@ -195,7 +220,22 @@ impl Tx<'_> {
         Ok(())
     }
 
-    pub(super) fn remove_history_pages(
+    pub(super) fn forget_closed(&mut self, profile: &ProfileId, removed: Removed<'_>) {
+        if crate::closed::forget_removed_pages(self.s, profile, removed, &|_| true) {
+            self.out.changes.note(Topics::CLOSED, false);
+        }
+    }
+
+    pub(super) fn remove_pages(
+        &mut self,
+        profile: ProfileId,
+        urls: Vec<String>,
+    ) -> Result<(), ActionError> {
+        self.forget_closed(&profile, Removed::Pages(&urls));
+        self.drop_pages(profile, urls)
+    }
+
+    pub(super) fn drop_pages(
         &mut self,
         profile: ProfileId,
         urls: Vec<String>,
@@ -254,6 +294,12 @@ impl Tx<'_> {
         since: Option<Millis>,
         until: Millis,
     ) -> Result<(), ActionError> {
+        let removed = Removed::Visited {
+            since,
+            until,
+            before: None,
+        };
+        self.forget_closed(&profile, removed);
         self.history_mut(&profile)
             .remove_between(since.unwrap_or(Millis::MIN), until.saturating_add(1));
         super::changes::push_unique(&mut self.out.changes.history_deleted_profiles, &profile);

@@ -6,6 +6,20 @@ use ardia_state::sync_engine::{TransportError, sync_core::vault};
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::Path;
 
+#[derive(PartialEq, Eq)]
+pub(crate) struct Held {
+    file: u64,
+    here: bool,
+}
+
+pub(crate) fn held(_path: &Path, found: &std::fs::Metadata) -> Held {
+    use std::os::unix::fs::MetadataExt;
+    Held {
+        file: found.ino(),
+        here: found.blocks() > 0,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Identity {
     device: i64,

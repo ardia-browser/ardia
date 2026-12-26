@@ -8,11 +8,10 @@ use std::time::{Duration, Instant, SystemTime};
 use ardia_engine::recent::Recent;
 use ardia_theme::{IconPixels, IconTheme, classify_icon};
 use ardia_ui::primitives::favicon::{favicon_from_rgba, render_image_from_rgba};
-use futures::channel::oneshot;
 use gpui::{ImageFormat, RenderImage};
 
 mod cleanup;
-pub use cleanup::{clear_disk, prune_disk};
+pub use cleanup::prune_disk;
 
 pub const MAX_ICON_BYTES: usize = 512 * 1024;
 pub const MAX_ICON_SIDE: u32 = 1024;
@@ -68,20 +67,6 @@ pub fn decode(bytes: &[u8]) -> Option<DecodedIcon> {
         width: width as usize,
         height: height as usize,
         rgba: image.into_raw(),
-    })
-}
-
-pub fn decode_rgba(width: usize, height: usize, rgba: &[u8]) -> Option<DecodedIcon> {
-    let wanted = width.checked_mul(height)?.checked_mul(4)?;
-    let fits = width > 0
-        && height > 0
-        && width <= MAX_ICON_SIDE as usize
-        && height <= MAX_ICON_SIDE as usize
-        && rgba.len() == wanted;
-    fits.then(|| DecodedIcon {
-        width,
-        height,
-        rgba: rgba.to_vec(),
     })
 }
 
@@ -568,7 +553,7 @@ pub fn run_disk_job(dir: &Path, job: DiskJob) -> DiskResult {
 enum DiskMessage {
     Job(DiskJob),
     Prune,
-    Clear(oneshot::Sender<bool>),
+    Clear(cleanup::DiskClear),
 }
 
 type DiskQueueSender = mpsc::SyncSender<crate::counted::Counted<DiskMessage>>;
@@ -673,7 +658,8 @@ impl DiskCache {
             .spawn(move || {
                 ardia_platform::scheduling::ThreadRole::Utility.apply();
                 let mut stores = 0u32;
-                for message in inbox {
+                let held = std::cell::Cell::new(None);
+                for message in std::iter::from_fn(|| held.take().or_else(|| inbox.recv().ok())) {
                     message.run(|message| match message {
                         DiskMessage::Job(job) => {
                             let stored = matches!(job, DiskJob::Store { .. });
@@ -691,12 +677,8 @@ impl DiskCache {
                                 prune_disk(&dir, DISK_ICON_BUDGET, SystemTime::now());
                             }
                         }
-                        DiskMessage::Clear(answer) => {
-                            let cleared = clear_disk(&dir);
-                            if let Err(problem) = &cleared {
-                                log::warn!("stored favicons weren't all deleted: {problem}");
-                            }
-                            let _ = answer.send(cleared.is_ok());
+                        DiskMessage::Clear(first) => {
+                            held.set(cleanup::run_clears(&dir, first, &inbox));
                         }
                     });
                 }
@@ -731,15 +713,6 @@ impl DiskCache {
             .try_send(crate::counted::Counted::new(DiskMessage::Job(job)))
             .is_ok()
     }
-
-    pub(crate) fn clear(&self) -> oneshot::Receiver<bool> {
-        let (answer, cleared) = oneshot::channel();
-        let message = crate::counted::Counted::new(DiskMessage::Clear(answer));
-        if self.jobs.try_send(message).is_err() {
-            log::warn!("stored favicons weren't deleted: the disk worker took no more work");
-        }
-        cleared
-    }
 }
 
 pub fn theme_for_bytes(bytes: &[u8]) -> IconTheme {
@@ -747,10 +720,6 @@ pub fn theme_for_bytes(bytes: &[u8]) -> IconTheme {
         return svg_theme(bytes).unwrap_or(IconTheme::Default);
     }
     decode(bytes).map_or(IconTheme::Default, |icon| icon.theme())
-}
-
-pub fn theme_for_data_url(url: &str) -> IconTheme {
-    data_url_bytes(url).map_or(IconTheme::Default, |bytes| theme_for_bytes(&bytes))
 }
 
 #[derive(Default)]
@@ -798,6 +767,7 @@ impl DataIconThemes {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use super::cleanup::clear_disk;
     use super::*;
     use base64::Engine as _;
     use image::{ImageFormat, Rgba, RgbaImage};
@@ -856,18 +826,16 @@ pub(crate) mod tests {
     #[test]
     fn data_icon_themes_are_remembered_by_url_and_stay_bounded() {
         let mut themes = DataIconThemes::default();
-        let red = data_url(&png(16, 16, |_, _| [220, 20, 20, 255]));
+        let red_png = png(16, 16, |_, _| [220, 20, 20, 255]);
+        let red = data_url(&red_png);
         let key = DataIconThemes::key(&red);
         assert_eq!(key, DataIconThemes::key(&red));
         assert_eq!(themes.get(key), None);
-        let theme = theme_for_data_url(&red);
+        let theme = theme_for_bytes(&red_png);
         assert!(matches!(theme, IconTheme::Template { .. }));
         themes.remember(key, theme);
         assert_eq!(themes.get(key), Some(theme));
-        assert_eq!(
-            theme_for_data_url("data:image/png;base64,@@@"),
-            IconTheme::Default
-        );
+        assert_eq!(data_url_bytes("data:image/png;base64,@@@"), None);
         for n in 0..MAX_DATA_ICON_THEMES * 3 {
             themes.remember(
                 DataIconThemes::key(&format!("data:{n}")),
@@ -918,10 +886,6 @@ pub(crate) mod tests {
             decode(bmp.get_ref()).map(|icon| (icon.width, icon.height)),
             Some((16, 16))
         );
-        let raw = decode_rgba(2, 1, &[1, 2, 3, 255, 4, 5, 6, 255]).unwrap();
-        assert_eq!(raw.width, 2);
-        assert!(decode_rgba(2, 2, &[0; 4]).is_none());
-        assert!(decode_rgba(0, 0, &[]).is_none());
     }
 
     #[test]
@@ -1290,7 +1254,10 @@ pub(crate) mod tests {
     fn clearing_the_disk_cache_deletes_only_its_own_files() {
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path().join("Favicons");
-        assert!(clear_disk(&folder).is_ok(), "a missing folder is clear");
+        assert!(
+            clear_disk(&folder, &HashSet::new()).is_ok(),
+            "a missing folder is clear"
+        );
         let icon = disk_name("https://seen.example/i.png");
         write_cached(&folder, "https://seen.example/i.png", b"icon").unwrap();
         let partial = format!("{}.partial", disk_name("https://half.example/i.png"));
@@ -1301,7 +1268,7 @@ pub(crate) mod tests {
         }
         let nested = folder.join(disk_name("https://folder.example/i.png"));
         std::fs::create_dir(&nested).unwrap();
-        clear_disk(&folder).unwrap();
+        clear_disk(&folder, &HashSet::new()).unwrap();
         assert!(!folder.join(icon).exists() && !folder.join(partial).exists());
         assert!(strays.iter().all(|stray| folder.join(stray).exists()));
         assert!(nested.is_dir());
@@ -1319,12 +1286,12 @@ pub(crate) mod tests {
         std::fs::create_dir(&folder).unwrap();
         let link = folder.join(disk_name(url));
         symlink(&target, &link).unwrap();
-        clear_disk(&folder).unwrap();
+        clear_disk(&folder, &HashSet::new()).unwrap();
         assert!(target.exists() && std::fs::symlink_metadata(&link).is_ok());
 
         let linked_folder = dir.path().join("linked");
         symlink(&elsewhere, &linked_folder).unwrap();
-        assert!(clear_disk(&linked_folder).is_err());
+        assert!(clear_disk(&linked_folder, &HashSet::new()).is_err());
         assert!(target.exists(), "a linked folder is refused, not emptied");
     }
 
@@ -1510,20 +1477,15 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn svg_data_urls_classify_from_their_raster() {
+    fn svgs_classify_from_their_raster() {
         let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="16" height="32" fill="#ff0000"/><rect x="16" width="16" height="32" fill="#0000ff"/></svg>"##;
-        let url = format!(
-            "data:image/svg+xml;base64,{}",
-            base64::engine::general_purpose::STANDARD.encode(svg.as_bytes())
-        );
-        assert!(matches!(theme_for_data_url(&url), IconTheme::Blur { .. }));
-        let flat = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" fill="#dc1414"/></svg>"##;
-        let flat_url = format!(
-            "data:image/svg+xml;base64,{}",
-            base64::engine::general_purpose::STANDARD.encode(flat.as_bytes())
-        );
         assert!(matches!(
-            theme_for_data_url(&flat_url),
+            theme_for_bytes(svg.as_bytes()),
+            IconTheme::Blur { .. }
+        ));
+        let flat = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" fill="#dc1414"/></svg>"##;
+        assert!(matches!(
+            theme_for_bytes(flat.as_bytes()),
             IconTheme::Template { .. }
         ));
     }

@@ -9,6 +9,8 @@ const XHTML_NS = "http://www.w3.org/1999/xhtml";
 const XLINK_NS = "http://www.w3.org/1999/xlink";
 const defaultScriptPath = new NativeURL("../src/page_script.js", import.meta.url);
 
+const LATE_SECURE_OBJECTS = ["MediaKeySystemAccess", "MediaKeys", "MediaKeySession", "MediaKeyStatusMap", "Notification", "ServiceWorkerRegistration"];
+
 function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultScriptPath, top = true, idle = false, hidden = false, viewport = { width: 1280, height: 800 }, overrides = {} } = {}) {
   const source = readFileSync(scriptPath, "utf8");
   const messages = [];
@@ -25,6 +27,7 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
   const openCalls = [];
   let drmReject = null;
   let keysReject = null;
+  let keysAnswer = null;
   let pageMedia = [];
   let pageHosts = [];
 
@@ -43,9 +46,10 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
   class EventTarget {
     addEventListener(type, fn, options) {
       const capture = typeof options === "boolean" ? options : !!(options && options.capture);
+      const once = !!(options && typeof options === "object" && options.once);
       const list = bucketFor(this);
       if (!list.some((entry) => entry.type === type && entry.fn === fn && entry.capture === capture)) {
-        list.push({ type, fn, capture });
+        list.push({ type, fn, capture, once });
       }
     }
     removeEventListener(type, fn, options) {
@@ -60,6 +64,7 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
       const list = [...(listeners.get(key) ?? [])];
       for (const entry of list) {
         if (entry.type !== event.type) continue;
+        if (entry.once) this.removeEventListener(entry.type, entry.fn, entry.capture);
         entry.fn.call(key, event);
         if (event._stopped) break;
       }
@@ -182,6 +187,35 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
     }
   }
 
+  class ToggleEvent extends Event {
+    constructor(type, init = {}) {
+      super(type, init);
+      this._newState = init.newState ?? "closed";
+      this._oldState = init.oldState ?? "closed";
+    }
+    get newState() {
+      return this._newState;
+    }
+    get oldState() {
+      return this._oldState;
+    }
+  }
+
+  class CSSStyleDeclaration {
+    constructor() {
+      this._props = new Map();
+    }
+    setProperty(name, value, priority = "") {
+      this._props.set(String(name), { value: String(value), priority: String(priority) });
+    }
+    getPropertyValue(name) {
+      return this._props.get(String(name))?.value ?? "";
+    }
+    getPropertyPriority(name) {
+      return this._props.get(String(name))?.priority ?? "";
+    }
+  }
+
   class DataTransfer {
     constructor(dropEffect = "none") {
       this._dropEffect = dropEffect;
@@ -202,12 +236,27 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
   }
 
   class Node extends EventTarget {
-    constructor({ nodeType = 1, baseURI = "https://site.example/dir/page", parentElement = null } = {}) {
+    constructor({ nodeType = 1, baseURI = "https://site.example/dir/page", parentElement = null, children = [] } = {}) {
       super();
       this._nodeType = nodeType;
       this._baseURI = baseURI;
       this._parentElement = parentElement;
       this._connected = true;
+      this._children = [];
+      for (const child of children) this.appendChild(child);
+    }
+    appendChild(child) {
+      const prev = this._children[this._children.length - 1] ?? null;
+      if (prev) prev._nextSibling = child;
+      child._nextSibling = null;
+      this._children.push(child);
+      return child;
+    }
+    get firstChild() {
+      return this._children[0] ?? null;
+    }
+    get nextSibling() {
+      return this._nextSibling ?? null;
     }
     get nodeType() {
       return this._nodeType;
@@ -224,12 +273,16 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
   }
 
   class Element extends Node {
-    constructor({ localName, namespaceURI = XHTML_NS, baseURI, attrs = {}, nsAttrs = {}, parentElement = null } = {}) {
+    constructor({ localName, namespaceURI = XHTML_NS, baseURI, attrs = {}, nsAttrs = {}, parentElement = null, shadowRoot = null } = {}) {
       super({ nodeType: 1, baseURI, parentElement });
       this._localName = localName;
       this._namespaceURI = namespaceURI;
       this._attrs = new Map(Object.entries(attrs));
       this._nsAttrs = new Map(Object.entries(nsAttrs));
+      this._shadowRoot = shadowRoot;
+    }
+    get shadowRoot() {
+      return this._shadowRoot;
     }
     get localName() {
       return this._localName;
@@ -263,9 +316,16 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
   }
 
   class HTMLElement extends Element {
+    querySelectorAll() {
+      return [];
+    }
     constructor(init = {}) {
       super(init);
       this._contentEditable = !!init.isContentEditable;
+      this._inlineStyle = new CSSStyleDeclaration();
+    }
+    get style() {
+      return this._inlineStyle;
     }
     get isContentEditable() {
       return this._contentEditable;
@@ -399,6 +459,7 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
       return this._keySystem;
     }
     createMediaKeys() {
+      if (keysAnswer) return keysAnswer;
       if (keysReject) return Promise.reject(keysReject);
       return Promise.resolve(new MediaKeys());
     }
@@ -456,7 +517,7 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
       this.#cb = cb;
     }
     observe(target, options) {
-      observed.push({ target, options });
+      observed.push({ target, options, deliver: (record) => this.#cb([{ type: "childList", target, addedNodes: [], removedNodes: [], ...record }], this) });
       if (options?.attributes && typeof this.#cb === "function") {
         const entry = {
           target,
@@ -503,6 +564,8 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
     MouseEvent,
     WheelEvent,
     PageTransitionEvent,
+    ToggleEvent,
+    CSSStyleDeclaration,
     DataTransfer,
     DragEvent,
     Node,
@@ -517,10 +580,6 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
     UIEvent,
     Navigator,
     DOMException,
-    MediaKeySystemAccess,
-    MediaKeys,
-    MediaKeySession,
-    MediaKeyStatusMap,
     URL: PageURL,
     MutationObserver,
     isSecureContext: false,
@@ -564,12 +623,18 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
   sandbox.parent = sandbox.top;
   sandbox.self = sandbox;
 
+  const readTooEarly = new Set();
+  const lateNames = LATE_SECURE_OBJECTS.filter((name) => !(name in sandbox));
+  for (const name of lateNames) Object.defineProperty(sandbox, name, { get: () => void readTooEarly.add(name), configurable: true });
+
   const context = vm.createContext(sandbox);
   contextGlobal = vm.runInContext("globalThis", context);
   const installer = vm.runInContext(source, context);
   const receive = installer((kind, json) => {
     messages.push({ kind, data: JSON.parse(json) });
   });
+  for (const name of lateNames) delete sandbox[name];
+  Object.assign(sandbox, { MediaKeySystemAccess, MediaKeys, MediaKeySession, MediaKeyStatusMap });
 
   const runFrames = () => {
     for (const fn of frames.splice(0)) fn(nowMs);
@@ -636,6 +701,7 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
     frames,
     observed,
     pendingDelays,
+    readTooEarly,
     listenerTypes,
     dispatchAlong,
     layoutReads: () => layoutReads,
@@ -651,6 +717,9 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
     },
     setKeysReject: (error) => {
       keysReject = error;
+    },
+    setKeysAnswer: (answer) => {
+      keysAnswer = answer;
     },
     setPageMedia: (media) => {
       pageMedia = media;
@@ -1087,6 +1156,141 @@ test("a shadow-root video playing cancels the offer a click armed in a subframe"
   assert.deepEqual(drmReports(env), []);
 });
 
+test("asking for Widevine without creating keys stays quiet, clicked or not", async () => {
+  for (const clicked of [true, false]) {
+    const env = loadPageScript();
+    env.setPageMedia([shownVideo(env)]);
+    env.setUserActive(clicked);
+    await env.navigator.requestMediaKeySystemAccess("com.widevine.alpha", [{}]);
+    env.flushTimers();
+    assert.deepEqual(drmReports(env), [], `clicked: ${clicked}`);
+  }
+});
+
+test("keys that are created stay quiet", async () => {
+  const env = loadPageScript();
+  env.setPageMedia([shownVideo(env)]);
+  const access = await env.navigator.requestMediaKeySystemAccess("com.widevine.alpha", [{}]);
+  assert.ok(await access.createMediaKeys());
+  env.flushTimers();
+  assert.deepEqual(drmReports(env), []);
+});
+
+test("keys refused after a click stay quiet on a page without a video and in a hidden frame", async () => {
+  const videoless = loadPageScript();
+  await refuseKeys(videoless, "com.widevine.alpha", 1, { clicked: true });
+  videoless.flushTimers();
+  assert.deepEqual(drmReports(videoless), []);
+
+  const hidden = loadPageScript({ top: false, viewport: { width: 0, height: 0 } });
+  hidden.setPageMedia([shownVideo(hidden)]);
+  await refuseKeys(hidden, "com.widevine.alpha", 1, { clicked: true });
+  hidden.flushTimers();
+  assert.deepEqual(drmReports(hidden), []);
+});
+
+const pressPlay = (env, video, fields = {}) => {
+  Object.assign(video, { _paused: false, ended: false, ...fields });
+  env.dispatchAlong([env.sandbox, env.document, video], mediaEvent("play", video));
+};
+
+test("a stalled video offers after refused keys, but not in a hidden frame", async () => {
+  for (const [viewport, wanted] of [[{ width: 640, height: 360 }, 1], [{ width: 0, height: 0 }, 0]]) {
+    const env = loadPageScript({ top: false, viewport });
+    const video = shownVideo(env);
+    env.setPageMedia([video]);
+    await refuseWidevineKeys(env);
+    pressPlay(env, video);
+    env.flushTimers();
+    assert.equal(drmReports(env).length, wanted, `${viewport.width} px wide`);
+  }
+});
+
+test("an ordinary file that loads slowly after refused keys stays quiet, a stream that needs them offers", async () => {
+  for (const [currentSrc, wanted] of [["https://site.example/clip.mp4", 0], ["blob:https://site.example/1", 1]]) {
+    const env = loadPageScript();
+    const video = shownVideo(env);
+    env.setPageMedia([video]);
+    await refuseWidevineKeys(env);
+    pressPlay(env, video, { networkState: 2, currentSrc });
+    env.flushTimers();
+    assert.equal(drmReports(env).length, wanted, currentSrc);
+  }
+});
+
+test("an ordinary file that loads slowly inside an open shadow root stays quiet too", async () => {
+  for (const [currentSrc, wanted] of [["https://site.example/clip.mp4", 0], ["blob:https://site.example/1", 1]]) {
+    const env = loadPageScript();
+    const video = Object.assign(shownVideo(env), { networkState: 2, currentSrc });
+    env.setPageHosts([shadowHostOf([video])]);
+    await refuseWidevineKeys(env);
+    env.flushTimers();
+    assert.equal(drmReports(env).length, wanted, currentSrc);
+  }
+});
+
+test("a page reports refused keys once", async () => {
+  const env = loadPageScript();
+  env.setPageMedia([shownVideo(env)]);
+  await refuseWidevineKeys(env);
+  env.flushTimers();
+  await refuseKeys(env, "com.widevine.alpha", 2, { clicked: true });
+  env.flushTimers();
+  assert.equal(drmReports(env).length, 1);
+});
+
+const keyMethods = (env) => [
+  Object.getOwnPropertyDescriptor(env.sandbox.MediaKeySystemAccess.prototype, "createMediaKeys"),
+  Object.getOwnPropertyDescriptor(env.sandbox.MediaKeys.prototype, "createSession"),
+  Object.getOwnPropertyDescriptor(env.sandbox.MediaKeySession.prototype, "update"),
+];
+
+test("a page that never asks for protected playback keeps the browser's own key methods", async () => {
+  const env = loadPageScript();
+  const before = keyMethods(env);
+  env.flushTimers();
+  await env.navigator.requestMediaKeySystemAccess("org.w3.clearkey", [{}]);
+  assert.deepEqual(keyMethods(env), before);
+});
+
+test("a page that replaces the object functions doesn't see or stop the watching of refused keys", async () => {
+  const env = loadPageScript();
+  env.setPageMedia([shownVideo(env)]);
+  vm.runInContext(
+    `globalThis.seen = []; for (const name of ["defineProperty", "getOwnPropertyDescriptor", "getPrototypeOf"]) Object[name] = () => { seen.push(name); throw new Error(name); };`,
+    env.context,
+  );
+  await refuseWidevineKeys(env);
+  env.flushTimers();
+  assert.equal(env.sandbox.seen.length, 0);
+  assert.equal(drmReports(env).length, 1);
+});
+
+test("the watched key methods look and answer like the browser's own", async () => {
+  const env = loadPageScript();
+  const before = keyMethods(env);
+  const error = new Error("CDM Factory creation failed.");
+  const asked = env.navigator.requestMediaKeySystemAccess("com.widevine.alpha", [{}]);
+  const watchedByThen = asked.then(() => keyMethods(env)[0].value !== before[0].value);
+  const access = await asked;
+  assert.equal(await watchedByThen, true);
+  keyMethods(env).forEach(({ value, ...flags }, i) => {
+    const { value: native, ...nativeFlags } = before[i];
+    assert.deepEqual(flags, nativeFlags);
+    assert.equal(value.name, native.name);
+    assert.equal(value.length, native.length);
+    assert.match(Function.prototype.toString.call(value), /\[native code\]/);
+  });
+  const answer = Promise.reject(error);
+  env.setKeysAnswer(answer);
+  assert.equal(access.createMediaKeys(), answer);
+  await assert.rejects(answer, error);
+});
+
+test("the script reads no object at start that a secure page only gets later, except ones it asks for again", () => {
+  assert.deepEqual([...loadPageScript().readTooEarly], ["Notification"]);
+});
+
 test("a Widevine probe refused without a click stays quiet", async () => {
   const env = loadPageScript();
   env.setUserActive(false);
@@ -1519,7 +1723,8 @@ test("the top frame reports its theme right after its first paint and watches th
     [{ color: "#FFFFFF", source: "background" }],
   );
   assert.ok(env.layoutReads() > 0);
-  assert.equal(env.observed.some((o) => o.target === env.document.head), false, "theme-color is not watched");
+  const head = env.observed.find((o) => o.target === env.document.head);
+  assert.equal(head.options.attributeFilter.includes("content"), false, "theme-color is not watched");
   assert.ok(env.observed.some((o) => o.target === env.document.body && o.options.attributes));
   assert.ok(env.listenerTypes(env.document).includes("selectionchange"));
 });
@@ -1656,7 +1861,8 @@ function scrollingPage(scriptPath) {
   reads.hits = 0;
   reads.xs = [];
   const scrollStates = () => env.messages.filter((m) => m.kind === "scroll").map((m) => m.data.state);
-  const page = { env, reads, gesture, settle, scrollStates, framesAsked: 0 };
+  const moveTo = (top) => void (y = top);
+  const page = { env, reads, gesture, settle, scrollStates, moveTo, framesAsked: 0 };
   return page;
 }
 
@@ -1721,6 +1927,95 @@ test("a page back from the cache or out of a prerender asks for the scroll direc
   assert.deepEqual(page.scrollStates(), ["down"]);
 });
 
+const openedPage = ({ type, top = 0, readyState = "complete" }) => {
+  const page = scrollingPage();
+  page.env.sandbox.performance.getEntriesByType = (kind) => (kind === "navigation" ? [{ type }] : []);
+  page.env.document.readyState = readyState;
+  page.moveTo(top);
+  return page;
+};
+
+test("a newly opened page says it starts at the top, once, even when its address points further down", () => {
+  for (const top of [0, 900]) {
+    const page = openedPage({ type: "navigate", top, readyState: "loading" });
+    assert.deepEqual(page.scrollStates(), [], "nothing is said while the setting is off");
+    page.env.receive("scrollDirection", "true");
+    assert.deepEqual(page.scrollStates(), ["top"]);
+    page.env.receive("scrollDirection", "false");
+    page.env.receive("scrollDirection", "true");
+    assert.deepEqual(page.scrollStates(), ["top"]);
+    page.gesture(10, 40);
+    assert.deepEqual(page.scrollStates(), ["top", "down"]);
+  }
+});
+
+test("a reloaded page or one gone back to says it is at the top only when it is, once its place is restored", () => {
+  for (const type of ["reload", "back_forward"]) {
+    for (const [top, said] of [[0, ["top"]], [900, []]]) {
+      const page = openedPage({ type, readyState: "loading" });
+      page.env.receive("scrollDirection", "true");
+      page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("load", { isTrusted: false }));
+      page.settle(100);
+      assert.deepEqual(page.scrollStates(), [], "a page's own load event is ignored");
+      page.moveTo(top);
+      page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("load"));
+      page.settle(100);
+      assert.deepEqual(page.scrollStates(), said, `${type} at ${top}`);
+    }
+  }
+});
+
+test("a page back from the cache says it is at the top only when it is, whether or not it was listening", () => {
+  for (const listening of [true, false]) {
+    for (const [top, said] of [[0, ["top"]], [900, []]]) {
+      const page = openedPage({ type: "navigate" });
+      if (listening) page.env.receive("scrollDirection", "true");
+      const before = page.scrollStates().length;
+      page.moveTo(top);
+      page.env.sandbox.dispatchEvent(new page.env.sandbox.PageTransitionEvent("pageshow", { persisted: true }));
+      page.env.receive("scrollDirection", "true");
+      assert.deepEqual(page.scrollStates().slice(before), said, `listening ${listening} at ${top}`);
+    }
+  }
+});
+
+test("a page back from the cache whose content scrolls in its own area counts as scrolled down", () => {
+  for (const known of [true, false]) {
+    for (const [top, said] of [[900, []], [0, ["top"]]]) {
+      const page = openedPage({ type: "navigate" });
+      const { HTMLElement, WheelEvent, Event, PageTransitionEvent } = page.env.sandbox;
+      const area = new HTMLElement({ localName: "main" });
+      Object.assign(area, { scrollTop: 0, scrollHeight: 9000, clientHeight: 700, clientWidth: 1000 });
+      const inside = new HTMLElement({ localName: "p", parentElement: area });
+      page.env.document.elementFromPoint = () => (known ? null : inside);
+      if (known) {
+        page.env.receive("scrollDirection", "true");
+        page.env.sandbox.dispatchEvent(new WheelEvent("wheel", { deltaY: 40 }));
+        area.scrollTop = 40;
+        page.env.sandbox.dispatchEvent(new Event("scroll", { target: area }));
+        page.settle(400);
+      }
+      area.scrollTop = top;
+      const before = page.scrollStates().length;
+      page.env.sandbox.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+      page.env.receive("scrollDirection", "true");
+      assert.deepEqual(page.scrollStates().slice(before), said, `scroller known ${known}, at ${top}`);
+    }
+  }
+});
+
+test("a jump inside the page or an address change without a load says nothing about the toolbar", () => {
+  const page = openedPage({ type: "navigate" });
+  page.env.receive("scrollDirection", "true");
+  page.gesture(10, 40);
+  assert.deepEqual(page.scrollStates(), ["top", "down"]);
+  page.settle(2000);
+  page.moveTo(1500);
+  for (const type of ["hashchange", "popstate", "scroll"]) page.env.sandbox.dispatchEvent(new page.env.sandbox.Event(type));
+  page.settle(400);
+  assert.deepEqual(page.scrollStates(), ["top", "down"]);
+});
+
 test("the toolbar tint is sampled at once when the page returns to the top and never mid-page without a translucent header", () => {
   const page = scrollingPage();
   page.gesture(60, 40);
@@ -1768,6 +2063,120 @@ test("a translucent fixed header keeps sampling at most every 100 ms while scrol
   page.gesture(1, -2480);
   assert.equal(page.framesAsked, 2, "returning to the top promotes the pending delayed sample instead of waiting 100 ms");
   assert.equal(page.reads.hits, 8);
+});
+
+function styledPage({ children = () => [] } = {}) {
+  const env = loadPageScript({ idle: true });
+  env.document.documentElement.children = children(env);
+  env.document.body.children = [];
+  env.paintFirstFrame();
+  env.flushTimers();
+  env.runIdle();
+  env.runFrames();
+  const element = (localName, target = env.document.head) => Object.assign(new env.sandbox.HTMLElement({ localName }), { parentNode: target });
+  const changed = (target, record) => {
+    const { type = "childList", target: at = target, attributeName } = record;
+    const heard = env.observed.filter(
+      ({ target: watched, options }) => watched === target && options[type] && (at === target || options.subtree) && (type !== "attributes" || (options.attributeFilter?.includes(attributeName) ?? true)),
+    );
+    assert.ok(heard.length, `an observer asked for ${type} changes ${at === target ? "of" : "below"} ${target.localName}`);
+    heard.at(-1).deliver(record);
+  };
+  const settle = () => {
+    env.flushTimers();
+    env.runIdle();
+    env.runFrames();
+    return env.messages.filter((m) => m.kind === "theme").at(-1).data.color;
+  };
+  return { env, element, changed, settle, root: env.document.documentElement, head: env.document.head };
+}
+
+test("a stylesheet added, edited or removed after the page settled gives the toolbar its new color, as Stylus does", () => {
+  const { env, element, changed, settle, root, head } = styledPage();
+  const text = (style) => ({ nodeType: 3, parentNode: style });
+  const inHead = element("style");
+  const stylus = element("style", root);
+  const inBody = element("style", env.document.body);
+  const steps = {
+    "a style in the head": () => changed(head, { addedNodes: [inHead] }),
+    "its text replaced": () => changed(head, { target: inHead, addedNodes: [text(inHead)] }),
+    "its text edited": () => changed(head, { type: "characterData", target: text(inHead) }),
+    "its media changed": () => changed(head, { type: "attributes", target: inHead, attributeName: "media" }),
+    "it removed": () => changed(head, { removedNodes: [inHead] }),
+    "a style after the body": () => changed(root, { addedNodes: [stylus] }),
+    "that one edited": () => changed(stylus, { addedNodes: [text(stylus)] }),
+    "that one removed": () => changed(root, { removedNodes: [stylus] }),
+    "a style in the body": () => changed(env.document.body, { addedNodes: [inBody] }),
+    "the one in the body edited": () => changed(inBody, { addedNodes: [text(inBody)] }),
+    "the one in the body removed": () => changed(env.document.body, { removedNodes: [inBody] }),
+  };
+  Object.entries(steps).forEach(([what, step], index) => {
+    env.setPageColor(`rgb(${index + 1}, 0, 0)`);
+    step();
+    assert.equal(settle(), `#${(index + 1).toString(16).padStart(2, "0").toUpperCase()}0000`, what);
+  });
+});
+
+test("a style that sat behind the body before the page was read is watched, too", () => {
+  let early = null;
+  const { env, changed, settle } = styledPage({ children: (env) => [(early = new env.sandbox.HTMLElement({ localName: "style" }))] });
+  env.setPageColor("rgb(16, 56, 32)");
+  changed(early, { addedNodes: [{ nodeType: 3, parentNode: early }] });
+  assert.equal(settle(), "#103820");
+});
+
+test("a linked stylesheet counts once it has loaded, also after its address changes", () => {
+  const { env, element, changed, settle, head } = styledPage();
+  const link = element("link");
+  changed(head, { addedNodes: [link] });
+  assert.equal(settle(), "#FFFFFF");
+  env.setPageColor("rgb(16, 56, 32)");
+  link.dispatchEvent(new env.sandbox.Event("load"));
+  assert.equal(settle(), "#103820");
+  changed(head, { type: "attributes", target: link, attributeName: "href" });
+  settle();
+  env.setPageColor("rgb(1, 2, 3)");
+  link.dispatchEvent(new env.sandbox.Event("load"));
+  assert.equal(settle(), "#010203");
+});
+
+test("a head that replaces the first one is watched, too, with the stylesheets still loading in it", () => {
+  const { env, element, changed, settle, root } = styledPage();
+  const head = element("head", root);
+  const link = element("link", head);
+  head.querySelectorAll = () => [link];
+  changed(root, { addedNodes: [head] });
+  settle();
+  env.setPageColor("rgb(1, 2, 3)");
+  link.dispatchEvent(new env.sandbox.Event("load"));
+  assert.equal(settle(), "#010203");
+  env.setPageColor("rgb(16, 56, 32)");
+  changed(head, { addedNodes: [element("style", head)] });
+  assert.equal(settle(), "#103820");
+});
+
+test("a page is read again when its window or tab is shown, since an extension's own stylesheet leaves no trace in it", () => {
+  const { env, settle } = styledPage();
+  env.setPageColor("rgb(16, 56, 32)");
+  env.sandbox.dispatchEvent(new env.sandbox.Event("focus"));
+  assert.equal(settle(), "#103820");
+  env.setPageColor("rgb(1, 2, 3)");
+  env.document.dispatchEvent(new env.sandbox.Event("visibilitychange"));
+  assert.equal(settle(), "#010203");
+});
+
+test("a page that keeps writing stylesheets is read once per pause, and other changes in the head read nothing", () => {
+  const { env, element, changed, head } = styledPage();
+  const reads = env.layoutReads();
+  for (let i = 0; i < 50; i++) changed(head, { addedNodes: [element("style")] });
+  assert.deepEqual(env.pendingDelays(), [250]);
+  env.flushTimers();
+  assert.equal(env.idles.length, 1);
+  assert.equal(env.layoutReads(), reads, "nothing is read before the page is idle");
+  env.runIdle();
+  env.runFrames();
+  changed(head, { addedNodes: [element("meta"), element("script"), element("title")] });
+  assert.deepEqual(env.pendingDelays(), []);
 });
 
 function bandPage({ scrollY = 0, page = "rgb(255, 255, 255)" } = {}) {
@@ -2903,7 +3312,7 @@ for (const scriptPath of [defaultScriptPath, linuxScriptPath]) {
         env.sandbox.dispatchEvent(new env.sandbox.Event("focus"));
         env.document.dispatchEvent(new env.sandbox.Event("focusin", { target: env.document.body }));
       }
-      assert.deepEqual(env.pendingDelays(), top ? [0] : []);
+      assert.deepEqual(env.pendingDelays().filter((ms) => ms === 0), top ? [0] : []);
       env.flushTimers();
       env.receive("fieldFocusQuery", JSON.stringify({ query: "check" }));
       assert.deepEqual(env.messages.filter((m) => m.kind === "fieldFocus").map((m) => m.data.query), top ? [undefined, "check"] : []);
@@ -3006,6 +3415,7 @@ test("a page clicked before still reaches Ardia's picker after its click's activ
   const { env, mediaDevices, asks } = displayMediaPage({ active: false, everActive: true });
   const share = mediaDevices.getDisplayMedia({ video: true });
   assert.equal(asks().length, 1, "the request goes to the engine, which checks the gesture in this or a related window");
+  assert.equal(asks()[0].clicked, false, "a lapsed click can't bring the tab forward");
   env.receive("displayMedia", JSON.stringify({ id: asks()[0].id, sourceId: null, audio: false }));
   await assert.rejects(share, (error) => error.name === "NotAllowedError");
 });
@@ -3020,6 +3430,7 @@ test("a click's live activation still asks for the screen", () => {
   const { mediaDevices, asks } = displayMediaPage({ active: true, everActive: true });
   mediaDevices.getDisplayMedia({ video: true });
   assert.equal(asks().length, 1);
+  assert.equal(asks()[0].clicked, true);
 });
 
 test("the Linux password eye keeps the document input listener off on plain text fields and tracks type flips", async () => {
@@ -3105,4 +3516,107 @@ test("a scripted click cancels a pending Linux site peek at window capture ahead
   const { click, peeks } = linuxSitePeekClick({ scripted: true });
   assert.equal(click.defaultPrevented, false);
   assert.deepEqual(peeks, []);
+});
+
+test("iCloud Passwords manual popovers disable page CSS transitions and animations before opening", () => {
+  const env = loadPageScript({ top: true });
+  const { Node, HTMLElement, ToggleEvent } = env.sandbox;
+  for (const id of ["pejdijmoenmkgeppbflobdenhhabjlaj", "mfbcdcnpokpoajjciilocoachedjkima"]) {
+    const iframe = new HTMLElement({
+      localName: "iframe",
+      attrs: { src: `chrome-extension://${id}/completion_list.html?username=&isDark=true` },
+    });
+    const shadowRoot = new Node({ nodeType: 11, children: [iframe] });
+    const host = new HTMLElement({
+      localName: "div",
+      attrs: { popover: "manual" },
+      shadowRoot,
+    });
+    const event = new ToggleEvent("beforetoggle", { target: host, newState: "open", isTrusted: true });
+    env.dispatchAlong([env.sandbox, env.document, host], event);
+    assert.equal(host.style.getPropertyValue("transition"), "none");
+    assert.equal(host.style.getPropertyPriority("transition"), "important");
+    assert.equal(host.style.getPropertyValue("animation"), "none");
+    assert.equal(host.style.getPropertyPriority("animation"), "important");
+  }
+});
+
+test("site popovers, spoofed iframes, closed toggles, and synthetic beforetoggle events stay untouched", () => {
+  const env = loadPageScript({ top: true });
+  const { Node, Element, HTMLElement, ToggleEvent } = env.sandbox;
+  const makeHost = ({ localName = "div", namespaceURI = XHTML_NS, popover = "manual", src = null, withShadow = true, extraLeading = 0 } = {}) => {
+    const children = [];
+    for (let i = 0; i < extraLeading; i++) children.push(new Node({ nodeType: 3 }));
+    if (src !== null) children.push(new HTMLElement({ localName: "iframe", attrs: { src } }));
+    const shadowRoot = withShadow ? new Node({ nodeType: 11, children }) : null;
+    const attrs = popover === null ? {} : { popover };
+    return namespaceURI === XHTML_NS
+      ? new HTMLElement({ localName, namespaceURI, attrs, shadowRoot })
+      : new Element({ localName, namespaceURI, attrs, shadowRoot });
+  };
+  const icloudSrc = "chrome-extension://pejdijmoenmkgeppbflobdenhhabjlaj/completion_list.html?isDark=true";
+  const cases = [
+    [makeHost({ withShadow: false }), { newState: "open", isTrusted: true }],
+    [makeHost({ src: "https://evil.example/chrome-extension://pejdijmoenmkgeppbflobdenhhabjlaj/completion_list.html" }), { newState: "open", isTrusted: true }],
+    [makeHost({ src: "chrome-extension://pejdijmoenmkgeppbflobdenhhabjlaj/page_popup.html" }), { newState: "open", isTrusted: true }],
+    [makeHost({ src: "chrome-extension://pejdijmoenmkgeppbflobdenhhabjlaj/completion_list.html.evil" }), { newState: "open", isTrusted: true }],
+    [makeHost({ src: "chrome-extension://otherextensionid0000000000000000/completion_list.html" }), { newState: "open", isTrusted: true }],
+    [makeHost({ popover: "auto", src: icloudSrc }), { newState: "open", isTrusted: true }],
+    [makeHost({ popover: null, src: icloudSrc }), { newState: "open", isTrusted: true }],
+    [makeHost({ localName: "section", src: icloudSrc }), { newState: "open", isTrusted: true }],
+    [makeHost({ namespaceURI: SVG_NS, src: icloudSrc }), { newState: "open", isTrusted: true }],
+    [makeHost({ src: icloudSrc }), { newState: "closed", isTrusted: true }],
+    [makeHost({ src: icloudSrc }), { newState: "open", isTrusted: false }],
+    [makeHost({ src: icloudSrc, extraLeading: 8 }), { newState: "open", isTrusted: true }],
+  ];
+  for (const [host, init] of cases) {
+    const event = new ToggleEvent("beforetoggle", { target: host, ...init });
+    env.dispatchAlong([env.sandbox, env.document, host], event);
+    if (host.style) {
+      assert.equal(host.style.getPropertyValue("transition"), "");
+      assert.equal(host.style.getPropertyValue("animation"), "");
+    }
+  }
+  const subframe = loadPageScript({ top: false });
+  assert.equal(subframe.listenerTypes(subframe.sandbox).includes("beforetoggle"), false);
+});
+
+test("iCloud Passwords popover transition guard survives hostile page prototype overrides", () => {
+  const env = loadPageScript({ top: true });
+  const { Node, HTMLElement, ToggleEvent } = env.sandbox;
+  vm.runInContext(
+    `
+    Element.prototype.getAttribute = () => "tampered";
+    Object.defineProperty(Element.prototype, "localName", { get: () => "span" });
+    Object.defineProperty(Element.prototype, "namespaceURI", { get: () => "urn:tampered" });
+    Object.defineProperty(Element.prototype, "shadowRoot", { get: () => null });
+    Object.defineProperty(Node.prototype, "nodeType", { get: () => 3 });
+    Object.defineProperty(Node.prototype, "firstChild", { get: () => null });
+    Object.defineProperty(Node.prototype, "nextSibling", { get: () => null });
+    Object.defineProperty(HTMLElement.prototype, "style", { get: () => null });
+    CSSStyleDeclaration.prototype.setProperty = () => { throw new Error("tampered"); };
+    Object.defineProperty(ToggleEvent.prototype, "newState", { get: () => "closed" });
+    Object.defineProperty(Event.prototype, "target", { get: () => null });
+    RegExp.prototype.exec = () => null;
+    RegExp.prototype.test = () => false;
+    `,
+    env.context,
+  );
+  const iframe = new HTMLElement({
+    localName: "iframe",
+    attrs: { src: "chrome-extension://pejdijmoenmkgeppbflobdenhhabjlaj/completion_list.html#anchor" },
+  });
+  const textNode = new Node({ nodeType: 3 });
+  const shadowRoot = new Node({ nodeType: 11, children: [textNode, iframe] });
+  const host = new HTMLElement({
+    localName: "div",
+    attrs: { popover: "MANUAL" },
+    shadowRoot,
+  });
+  const event = new ToggleEvent("beforetoggle", { target: host, newState: "open", isTrusted: true });
+  env.dispatchAlong([env.sandbox, env.document, host], event);
+  assert.equal(host._inlineStyle.getPropertyValue("transition"), "none");
+  assert.equal(host._inlineStyle.getPropertyPriority("transition"), "important");
+  assert.equal(host._inlineStyle.getPropertyValue("animation"), "none");
+  assert.equal(host._inlineStyle.getPropertyPriority("animation"), "important");
 });

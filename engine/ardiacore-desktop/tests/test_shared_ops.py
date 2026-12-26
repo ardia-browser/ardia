@@ -1076,6 +1076,7 @@ class Image {
     'chrome/common/chrome_isolated_world_ids.h': '#pragma once\n#define ISOLATED_WORLD_ID_CHROME_INTERNAL 1\n',
     'chrome/browser/ardia/ac_sensitive_args.h': '#pragma once\n#include <string>\nnamespace ardia { struct Secret { std::string v; const std::string& value() const { return v; } }; }\n',
     'chrome/browser/ardia/ac_engine.h': '#ifndef AC_ENGINE_H_\n#define AC_ENGINE_H_\n#endif\n',
+    'chrome/browser/ardia/ac_profile_deletion.h': '#pragma once\n#include "base/files/file_path.h"\nnamespace ardia { inline bool g_deleting = false; inline bool IsProfileDeletionPending(const base::FilePath&) { return g_deleting; } }\n',
     'chrome/browser/ardia/ac_container_partitions.h': r'''
 #ifndef AC_CONTAINER_PARTITIONS_H_
 #define AC_CONTAINER_PARTITIONS_H_
@@ -1093,7 +1094,7 @@ inline scoped_refptr<content::SiteInstance> ContainerSiteInstance(Profile*, cons
   g_last_container_requested = container;
   return g_container_site_available ? scoped_refptr<content::SiteInstance>(std::make_shared<content::SiteInstance>(container)) : nullptr;
 }
-inline bool IsInRequestedPartition(Profile*, const std::string& container, content::WebContents*) {
+inline bool ClaimPageForContainer(Profile*, const std::string& container, content::WebContents*) {
   g_last_container_requested = container;
   return g_in_requested_partition;
 }
@@ -2195,7 +2196,7 @@ inline std::optional<int> OptionalIntArg(const base::DictValue& args, std::strin
 #include "base/values.h"
 namespace content { class WebContents; }
 namespace ardia::desktop {
-inline base::ListValue SleepDesktopTabIfHidden(content::WebContents*, double, std::vector<int>, bool) { return {}; }
+inline base::ListValue SleepDesktopTabIfHidden(content::WebContents*, double, std::vector<int>) { return {}; }
 inline base::ListValue SleepDesktopTabIfUnused(content::WebContents*, double, std::vector<int>) { return {}; }
 }
 #endif
@@ -2348,6 +2349,7 @@ TEST_MAIN = r'''
 #include "ardia/desktop/ac_desktop_tab_calls.h"
 #include "ardia/desktop/ac_desktop_tab_observer.h"
 #include "ardia/desktop/ac_desktop_window_ops.h"
+#include "chrome/browser/ardia/ac_profile_deletion.h"
 #include "base/base64.h"
 #include "base/functional/bind.h"
 #include "base/pickle.h"
@@ -2459,6 +2461,10 @@ void TestWindowOps() {
     assert(res && res->is_dict() && res->GetDict().FindInt("id") == 505);
     auto missing = DispatchDesktopWindowOp("chromeWindowId", args, 99, hooks);
     assert(missing && missing->is_dict() && missing->GetDict().FindInt("id") == -1);
+    ardia::g_deleting = true;
+    auto deleting = DispatchDesktopWindowOp("chromeWindowId", args, 10, hooks);
+    assert(deleting && deleting->GetDict().FindInt("id") == -1);
+    ardia::g_deleting = false;
   }
 
   {
@@ -3384,6 +3390,23 @@ int main() {
 
 
 OBSERVER_EXTRA_STUBS = {
+    'components/javascript_dialogs/app_modal_dialog_controller.h': r'''
+#pragma once
+#include <cassert>
+namespace content { class WebContents; }
+namespace javascript_dialogs {
+struct AppModalDialogController {
+  content::WebContents* contents;
+  content::WebContents* web_contents() const { return contents; }
+};
+struct AppModalDialogObserver {
+  static inline AppModalDialogObserver* installed = nullptr;
+  AppModalDialogObserver() { assert(!installed); installed = this; }
+  virtual ~AppModalDialogObserver() = default;
+  virtual void Notify(AppModalDialogController* dialog) = 0;
+};
+}
+''',
     'ardia/core/ac_host_visibility.h': r'''
 #ifndef ARDIA_CORE_AC_HOST_VISIBILITY_H_
 #define ARDIA_CORE_AC_HOST_VISIBILITY_H_
@@ -3941,6 +3964,7 @@ OBSERVER_TEST_MAIN = r'''
 #include "base/time/time.h"
 #include "base/task/single_thread_task_runner.h"
 #include "chrome/browser/devtools/devtools_window.h"
+#include "components/javascript_dialogs/app_modal_dialog_controller.h"
 #include "content/public/browser/media_session.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/web_contents.h"
@@ -4027,6 +4051,28 @@ void TestDesktopDevToolsLifetime() {
   b.reset();
   expect("b", false);
   DevToolsWindow::windows.clear();
+}
+
+void TestPageQuestionsNameTheirTab() {
+  std::vector<std::string> asked;
+  DesktopTabObserverDelegate delegate;
+  delegate.send = base::BindRepeating([&](std::string_view topic, base::DictValue payload) {
+    assert(topic == "tab" && *payload.FindString("name") == "questionShown");
+    asked.push_back(*payload.FindString("key"));
+  });
+  content::WebContents first(nullptr, 1), second(nullptr, 2), unwatched(nullptr, 3);
+  auto* observer = DesktopTabObserver::Attach(&first, "first", delegate);
+  DesktopTabObserver::Attach(&second, "second", delegate);
+  auto show = [](content::WebContents* contents) {
+    javascript_dialogs::AppModalDialogController dialog{contents};
+    javascript_dialogs::AppModalDialogObserver::installed->Notify(&dialog);
+  };
+  show(&second);
+  show(&first);
+  assert((asked == std::vector<std::string>{"second", "first"}));
+  observer->ReleaseKey();
+  for (auto* silent : {&first, &unwatched, static_cast<content::WebContents*>(nullptr)}) show(silent);
+  assert(asked.size() == 2);
 }
 
 void TestDesktopTabObserverMediaSession() {
@@ -4400,6 +4446,7 @@ void TestCloseAfterUnloadHandlersRunsClosePageAndEnforcesDeadline() {
 
 int main() {
   TestDesktopDevToolsLifetime();
+  TestPageQuestionsNameTheirTab();
   TestDesktopTabObserverMediaSession();
   TestFaviconUpdatesIncludeClears();
   TestSubframeLoadsSendNoNavigation();

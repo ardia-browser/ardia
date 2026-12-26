@@ -1,5 +1,6 @@
 use super::{CommandPanel, HostsCache, IndexCache, IndexKey, IndexedState};
 use super::{OpenTabRow, PanelKey};
+use crate::primitives::text_input::Edit;
 use ardia_profile::expect::{self, Kind};
 use ardia_profile::gate::{Gate, Held, hold};
 use ardia_state::history::History;
@@ -52,6 +53,28 @@ impl Drop for SubmitWait {
 
 const BACKGROUND_ROWS: usize = 256;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Build {
+    #[default]
+    NotStarted,
+    Warming,
+    AwaitedByKeys,
+}
+
+impl Build {
+    fn start(&mut self, awaited: bool) -> Option<gpui::Priority> {
+        let (wanted, priority) = if awaited {
+            (Build::AwaitedByKeys, gpui::Priority::High)
+        } else {
+            (Build::Warming, gpui::Priority::Low)
+        };
+        (*self < wanted).then(|| {
+            *self = wanted;
+            priority
+        })
+    }
+}
+
 pub(super) fn tab_rows<'a>(
     state: &'a BrowserState,
     profile: &'a ardia_state::ProfileId,
@@ -95,6 +118,40 @@ impl IndexCache {
             return false;
         }
         self.key.history = Some(Arc::clone(current));
+        true
+    }
+
+    fn refresh_redirects(
+        &mut self,
+        data_store: &str,
+        current: Option<&Arc<ardia_state::omnibox::typed_redirects::TypedRedirects>>,
+    ) -> bool {
+        if self.key.same_redirects(current) {
+            return true;
+        }
+        let Some(data) = Arc::get_mut(&mut self.data).and_then(OnceLock::get_mut) else {
+            return false;
+        };
+        let Some(index) = Arc::get_mut(&mut data.index) else {
+            return false;
+        };
+        let old_rows: Vec<_> = self
+            .key
+            .redirects
+            .as_deref()
+            .map_or(&[][..], |r| r.of(data_store))
+            .iter()
+            .map(|r| r.row())
+            .collect();
+        let new_rows: Vec<_> = current
+            .map_or(&[][..], |r| r.of(data_store))
+            .iter()
+            .map(|r| r.row())
+            .collect();
+        if index.refresh_redirect_rows(&old_rows, &new_rows).is_none() {
+            return false;
+        }
+        self.key.redirects = current.cloned();
         true
     }
 }
@@ -173,7 +230,7 @@ impl CommandPanel {
         &mut self,
         state: &BrowserState,
         window: &WindowId,
-    ) -> (&IndexCache, Option<IndexCache>) {
+    ) -> (&mut IndexCache, Option<IndexCache>) {
         let profile = Self::profile_of(state, window);
         let data_store = state.engine_profile(&profile);
         let history = state.suggestion_history(&profile);
@@ -181,23 +238,29 @@ impl CommandPanel {
         let redirects =
             (!state.suggestion_redirects(&profile).is_empty()).then_some(&state.typed_redirects);
         let stale = self.index.take_if(|cached| {
-            let same_inputs = cached
-                .key
-                .same_inputs(&profile, &data_store, bookmarks, redirects);
-            if same_inputs
-                && cached.key.history.as_ref().map(Arc::as_ptr) == history.map(Arc::as_ptr)
-            {
+            let same_base = cached.key.same_base(&profile, &data_store, bookmarks);
+            let same_history =
+                cached.key.history.as_ref().map(Arc::as_ptr) == history.map(Arc::as_ptr);
+            let same_redirects = cached.key.same_redirects(redirects);
+            if same_base && same_history && same_redirects {
                 return false;
             }
             if cached.key.profile != profile || cached.key.data_store != data_store {
                 self.pending_index = None;
             }
             self.session.invalidate();
-            !same_inputs || !history.is_some_and(|current| cached.refresh_history(current))
+            if !same_base {
+                return true;
+            }
+            let history_ok =
+                same_history || history.is_some_and(|current| cached.refresh_history(current));
+            let redirects_ok = history_ok && cached.refresh_redirects(&data_store, redirects);
+            !redirects_ok
         });
         let cache = self.index.get_or_insert_with(|| IndexCache {
             key: IndexKey::of(profile, data_store, history, bookmarks, redirects),
             data: Arc::default(),
+            build: Build::default(),
         });
         (cache, stale)
     }
@@ -261,13 +324,10 @@ impl CommandPanel {
         if let Some(data) = cache.data.get() {
             return Some(data.clone());
         }
-        if Arc::strong_count(&cache.data) > 1 {
-            return None;
-        }
         let profile = cache.key.profile.clone();
         let rows = cache.key.history.as_ref().map_or(0, |h| h.len())
             + state.suggestion_bookmarks(&profile).map_or(0, |b| b.len());
-        if small_now && rows < BACKGROUND_ROWS {
+        if small_now && rows < BACKGROUND_ROWS && cache.build == Build::NotStarted {
             return Some(
                 cache
                     .data
@@ -275,15 +335,13 @@ impl CommandPanel {
                     .clone(),
             );
         }
-        if let Some(data) = cache.data.get() {
-            return Some(data.clone());
-        }
+        let priority = cache.build.start(small_now)?;
         let data = Arc::clone(&cache.data);
         let source = state.clone();
         let build = cx
             .background_executor()
-            .spawn_with_priority(gpui::Priority::Low, async move {
-                if Arc::strong_count(&data) > 1 {
+            .spawn_with_priority(priority, async move {
+                if Arc::strong_count(&data) > 1 && data.get().is_none() {
                     let _ = data.set(IndexedState::build(&source, &profile));
                 }
             });
@@ -356,7 +414,11 @@ impl CommandPanel {
         let selection = pending.selection;
         let now = ardia_state::store::now_ms();
         if pending.keyword.is_some() {
-            self.refresh(state, window, self.prevent_inline, now, cx);
+            let edit = Edit {
+                deleting: self.prevent_inline,
+                inserted: 0,
+            };
+            self.refresh(state, window, edit, now, cx);
         } else {
             let _span = ardia_profile::span(ardia_profile::Span::OmniboxQuery);
             self.pending_index = None;
@@ -382,6 +444,30 @@ fn origin_holds(origin: &super::CommandTOrigin, state: &BrowserState, window: &W
         && state.tab(origin.opened.as_str()).is_some_and(|opened| {
             opened.url.is_empty() || ardia_state::tabs::is_new_tab_url(&opened.url)
         })
+}
+
+#[cfg(test)]
+mod build_tests {
+    use super::*;
+
+    #[test]
+    fn a_build_keys_wait_for_never_stays_at_low_priority() {
+        for code in 0..32u32 {
+            let mut build = Build::default();
+            let (mut warmed, mut awaited) = (false, false);
+            for awaits in (0..5).map(|bit| code & (1 << bit) != 0) {
+                let started = build.start(awaits);
+                let expected = match awaits {
+                    true if !awaited => Some(gpui::Priority::High),
+                    false if !awaited && !warmed => Some(gpui::Priority::Low),
+                    _ => None,
+                };
+                assert_eq!(started, expected, "{code:05b}");
+                awaited |= awaits;
+                warmed |= !awaits;
+            }
+        }
+    }
 }
 
 #[cfg(test)]

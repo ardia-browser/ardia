@@ -45,7 +45,6 @@ OWNER_CONFIGS = [
     {"layout": "sidebar", "sidebar": "docked", "minimalism": "off", "theme": "dark", "page": "site", "address": "sidebar"},
 ]
 COLORS = ["#e8553f", "#f2b632", "#3fae5a", "#2f7de1", "#8f4fd6", "#e0e0e0", "#333333", "#1aa3a3"]
-CHIP_ROW = {"inset": 14, "height": 32, "below": 14, "add": 181, "go": 99, "mic": 32, "mic_gap": 8}
 CHIP_TOLERANCE = {"tint": 6.0, "rim": (0.6, 1.6), "band": 10.0}
 FRAME_BUDGET_MS = 1000 / 120
 FOLD_MS = 150
@@ -225,19 +224,25 @@ def main_window(pid, deadline=25):
     return None
 
 
+def running(exe):
+    table = subprocess.run(["ps", "-axww", "-o", "pid=,ppid=,command="], capture_output=True, text=True, errors="surrogateescape", check=True).stdout
+    rows = [line.split(None, 2) for line in table.split("\n")]
+    return {int(row[0]): int(row[1]) for row in rows if len(row) == 3 and row[2].strip() == exe}
+
+
 def launch(app, env):
     app = os.path.realpath(app)
     exe_dir = os.path.join(app, "Contents", "MacOS")
     exe = os.path.join(exe_dir, os.listdir(exe_dir)[0])
-    before = set(subprocess.run(["pgrep", "-f", exe], capture_output=True, text=True).stdout.split())
+    before = running(exe)
     args = ["open", "-g", "-n"]
     for key, value in env.items():
         args += ["--env", f"{key}={value}"]
     subprocess.run(args + [app], check=True)
     end = time.time() + 30
     while time.time() < end:
-        now = set(subprocess.run(["pgrep", "-f", exe], capture_output=True, text=True).stdout.split()) - before
-        mains = [int(p) for p in now if subprocess.run(["ps", "-o", "command=", "-p", p], capture_output=True, text=True).stdout.strip() == exe]
+        now = running(exe)
+        mains = [pid for pid, parent in now.items() if parent not in now and pid not in before]
         if mains:
             return mains[0]
         time.sleep(0.5)

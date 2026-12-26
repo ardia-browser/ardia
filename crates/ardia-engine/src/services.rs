@@ -372,7 +372,7 @@ impl<E: BrowserEngine + ?Sized> Passwords<'_, E> {
         password: Zeroizing<String>,
     ) -> Reply<SecretValue> {
         let mut args =
-            json!({ "origin": origin, "username": username, "password": password.as_str() });
+            json!({ "origin": origin, "username": username, "newPassword": password.as_str() });
         if let Some(new_username) = new_username {
             args["newUsername"] = json!(new_username);
         }
@@ -530,10 +530,6 @@ impl<E: BrowserEngine + ?Sized> Sites<'_, E> {
     pub fn reset(&self, origin: &str) -> Reply<Value> {
         self.0
             .call("ac_site_settings_reset", json!({ "origin": origin }))
-    }
-
-    pub fn clear_data(&self, origin: &str) -> Reply<Value> {
-        self.clear_data_in(origin, false, false)
     }
 
     pub fn clear_data_in(

@@ -37,6 +37,7 @@ pub use storage::*;
 
 pub const DOC: &str = "shared-folders.json";
 pub const DOC_VERSION: u64 = 1;
+const MAX_DOC_BYTES: u64 = 64 << 20;
 const LOCAL_SETTLE: Duration = Duration::from_millis(300);
 const REMOTE_SETTLE: Duration = Duration::from_millis(150);
 const POLL: Duration = Duration::from_secs(60);
@@ -219,10 +220,17 @@ fn level(
                 }
                 continue;
             }
-            if !name.ends_with(PLACEHOLDER) || kind != Kind::File {
+            let Some(real) = (kind == Kind::File)
+                .then(|| {
+                    name.strip_prefix('.')
+                        .and_then(|rest| rest.strip_suffix(PLACEHOLDER))
+                })
+                .flatten()
+                .filter(|real| !real.is_empty())
+                .map(str::to_owned)
+            else {
                 continue;
-            }
-            let real = name[1..name.len() - PLACEHOLDER.len()].to_owned();
+            };
             ubiquity.start_download(&dir.path.join(&real));
             if real == sf::MANIFEST {
                 manifest_pending = true;

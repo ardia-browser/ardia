@@ -48,8 +48,12 @@ pub(super) struct Rows {
     len: usize,
 }
 
-fn key(url: &str) -> (&str, &str) {
+pub(crate) fn key(url: &str) -> (&str, &str) {
     (document_key(url), route_of(url))
+}
+
+pub fn same_entry(a: &str, b: &str) -> bool {
+    key(a) == key(b)
 }
 
 fn key_at(blocks: &[Block], at: usize) -> (&str, &str) {
@@ -87,6 +91,27 @@ impl Rows {
 
     pub fn len(&self) -> usize {
         self.len
+    }
+
+    pub fn slots(&self) -> usize {
+        self.slots
+    }
+
+    pub fn slot_of(&self, url: &str) -> Option<usize> {
+        self.position(url)
+    }
+
+    pub fn entry_at(&self, slot: usize) -> Option<&HistoryEntry> {
+        self.blocks.get(slot / BLOCK)?.get(slot % BLOCK)?.as_ref()
+    }
+
+    pub fn entries_with_slots(&self) -> impl Iterator<Item = (usize, &HistoryEntry)> {
+        self.blocks.iter().enumerate().flat_map(|(b, block)| {
+            block
+                .iter()
+                .enumerate()
+                .filter_map(move |(i, row)| row.as_ref().map(|e| (b * BLOCK + i, e)))
+        })
     }
 
     pub fn values(&self) -> impl Iterator<Item = &HistoryEntry> {

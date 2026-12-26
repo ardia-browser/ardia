@@ -131,7 +131,7 @@ pub enum SettingsCall {
     StopWatch,
     ViewMyData,
     RevokeApproval(String),
-    AddExtensionFromLink(ProfileId),
+    AddExtensionFromLink(ProfileId, String),
     ChooseUnpackedExtension(ProfileId),
     InstallUnpackedExtension {
         profile: ProfileId,
@@ -159,7 +159,7 @@ impl SettingsCall {
             | SettingsCall::ImportPasswords(p)
             | SettingsCall::ExportPasswords(p)
             | SettingsCall::ExportBookmarks(p)
-            | SettingsCall::AddExtensionFromLink(p)
+            | SettingsCall::AddExtensionFromLink(p, _)
             | SettingsCall::ChooseUnpackedExtension(p)
             | SettingsCall::ReadUserFilters(p) => p,
             SettingsCall::RevealPassword { profile, .. }
@@ -234,7 +234,7 @@ impl SettingsCall {
             | SettingsCall::CardNumber { .. }
             | SettingsCall::ClearSiteData { .. }
             | SettingsCall::ExportBookmarks(_)
-            | SettingsCall::AddExtensionFromLink(_)
+            | SettingsCall::AddExtensionFromLink(..)
             | SettingsCall::ChooseUnpackedExtension(_)
             | SettingsCall::ReadUserFilters(_)
             | SettingsCall::ResetAnonymousId
@@ -783,14 +783,6 @@ pub fn host_label(origin: &str) -> String {
     host.strip_prefix("www.").unwrap_or(host).to_owned()
 }
 
-pub fn matches_query(query: &str, fields: &[&str]) -> bool {
-    let query = query.trim().to_lowercase();
-    query.is_empty()
-        || fields
-            .iter()
-            .any(|field| field.to_lowercase().contains(&query))
-}
-
 pub fn plural(count: usize, word: &str) -> String {
     format!("{count} {word}{}", if count == 1 { "" } else { "s" })
 }
@@ -1314,7 +1306,6 @@ mod tests {
                 .as_deref(),
             Some("Saved “Bookmarks.html” to “Documents”.")
         );
-        assert!(matches_query("gith", &["https://github.com", "me"]));
         assert_eq!(host_label("https://www.github.com/login"), "github.com");
     }
 
@@ -1341,7 +1332,7 @@ mod tests {
         assert!(common.iter().any(|s| s.contains("session")));
         let speed = items("Speed");
         for terms in [
-            &["missed refresh", "FPS", "submitted", "displayed"][..],
+            &["refreshes missed", "FPS", "submitted", "displayed"][..],
             &[
                 "slow frame",
                 "activity",

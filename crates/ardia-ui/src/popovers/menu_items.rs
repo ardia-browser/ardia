@@ -284,21 +284,13 @@ fn can_sleep(state: &BrowserState, window: &BrowserWindow, tab: &Tab) -> bool {
         && !top_app_unloads(state, tab)
 }
 
-pub fn tab_or_selection(
+#[cfg(test)]
+pub(crate) fn tab_or_selection(
     state: &BrowserState,
     window: &BrowserWindow,
     tab: &TabId,
 ) -> Vec<MenuEntry> {
-    tab_or_selection_with(state, window, tab, &[])
-}
-
-pub fn tab_or_selection_with(
-    state: &BrowserState,
-    window: &BrowserWindow,
-    tab: &TabId,
-    targets: &[crate::sync_api::SendTarget],
-) -> Vec<MenuEntry> {
-    tab_or_selection_full(state, window, tab, targets, &TabExtras::default())
+    tab_or_selection_full(state, window, tab, &[], &TabExtras::default())
 }
 
 pub fn tab_or_selection_full(
@@ -521,10 +513,12 @@ fn pin_items(state: &BrowserState, tab: &Tab, f: &Facts) -> Vec<MenuEntry> {
         );
     } else if tab.pin.is_none() {
         if f.split.is_none() {
+            let can_pin = !f.incognito;
             out.push(
                 MenuItem::new("pinRow", "Pin Tab")
                     .icon(Icon::Pin)
-                    .shortcut(hint_when(f.active, state, "togglePinnedRow"))
+                    .enabled(can_pin)
+                    .shortcut(hint_when(f.active && can_pin, state, "togglePinnedRow"))
                     .msg(store(Action::SetPin {
                         tab: tab.id.clone(),
                         pin: Some(TabPin::Row),
@@ -570,21 +564,20 @@ fn split_items(state: &BrowserState, tab: &Tab, f: &Facts) -> Vec<MenuEntry> {
     if f.tile {
         return Vec::new();
     }
-    let open = if f.active {
-        Msg::command("openSplitPane")
-    } else {
-        Msg::Store(Action::ActivateTab {
-            tab: tab.id.clone(),
-        })
-    };
-    let mut item = MenuItem::new("split", "Open in Split View")
-        .icon(Icon::Split)
-        .shortcut(hint_when(f.active, state, "openSplitPane"))
-        .msg(open);
-    if !f.active {
-        item = item.msg(Msg::command("openSplitPane"));
-    }
-    vec![item.entry()]
+    vec![
+        MenuItem::new("split", "Open in Split View")
+            .icon(Icon::Split)
+            .shortcut(hint_when(f.active, state, "openSplitPane"))
+            .msg(if f.active {
+                Msg::command("openSplitPane")
+            } else {
+                store(Action::SplitBeside {
+                    tab: tab.id.clone(),
+                    side: SplitSide::Right,
+                })
+            })
+            .entry(),
+    ]
 }
 
 fn bookmark_folder_items(
@@ -736,6 +729,7 @@ fn move_to(state: &BrowserState, window: &BrowserWindow, tab: &Tab, f: &Facts) -
         vec![
             MenuItem::new("pinRow", pinned_section_title(state, tab))
                 .icon(Icon::Pin)
+                .enabled(!f.incognito)
                 .msg(store(Action::SetPin {
                     tab: tab.id.clone(),
                     pin: Some(TabPin::Row),
@@ -746,6 +740,7 @@ fn move_to(state: &BrowserState, window: &BrowserWindow, tab: &Tab, f: &Facts) -
         vec![
             MenuItem::new("pinTile", "Top Apps")
                 .icon(Icon::Grid)
+                .enabled(!f.incognito)
                 .msg(store(Action::SetPin {
                     tab: tab.id.clone(),
                     pin: Some(TabPin::TILE),
@@ -981,19 +976,6 @@ fn close_items(state: &BrowserState, tab: &Tab, f: &Facts) -> Vec<MenuEntry> {
     ]
 }
 
-pub fn tab_menu(state: &BrowserState, window: &BrowserWindow, tab: &TabId) -> Vec<MenuEntry> {
-    tab_menu_with(state, window, tab, &[])
-}
-
-pub fn tab_menu_with(
-    state: &BrowserState,
-    window: &BrowserWindow,
-    tab: &TabId,
-    targets: &[crate::sync_api::SendTarget],
-) -> Vec<MenuEntry> {
-    tab_menu_full(state, window, tab, targets, &TabExtras::default())
-}
-
 pub fn tab_menu_full(
     state: &BrowserState,
     window: &BrowserWindow,
@@ -1124,13 +1106,17 @@ pub fn multi_tab_menu(
     let mut placing = Vec::new();
     if !all_tiles {
         placing.push(with_msgs(
-            MenuItem::new("pinTiles", "Top Apps").icon(Icon::Grid),
+            MenuItem::new("pinTiles", "Top Apps")
+                .icon(Icon::Grid)
+                .enabled(!incognito),
             pin_all(Some(TabPin::TILE)),
         ));
     }
     if all_pinned && !all_rows {
         placing.push(with_msgs(
-            MenuItem::new("pinRows", pinned_section_title(state, tabs[0])).icon(Icon::Pin),
+            MenuItem::new("pinRows", pinned_section_title(state, tabs[0]))
+                .icon(Icon::Pin)
+                .enabled(!incognito),
             pin_all(Some(TabPin::Row)),
         ));
     }
@@ -1218,7 +1204,9 @@ pub fn multi_tab_menu(
                 )
             } else {
                 with_msgs(
-                    MenuItem::new("pinRows", format!("Pin {n} Tabs")).icon(Icon::Pin),
+                    MenuItem::new("pinRows", format!("Pin {n} Tabs"))
+                        .icon(Icon::Pin)
+                        .enabled(!incognito),
                     pin_all(Some(TabPin::Row)),
                 )
             },
@@ -1433,7 +1421,8 @@ pub fn shared_folder_items(group: &GroupId, shared: &SharedFolderMenu) -> Vec<Me
     }
 }
 
-pub fn group_menu(
+#[cfg(test)]
+pub(crate) fn group_menu(
     state: &BrowserState,
     window: &BrowserWindow,
     group: &GroupId,
@@ -1466,6 +1455,7 @@ pub fn group_menu_with(
         placing.push(
             MenuItem::new("pin", if g.pinned { "Unpin Group" } else { "Pin Group" })
                 .icon(if g.pinned { Icon::PinSlash } else { Icon::Pin })
+                .enabled(g.pinned || !g.profile_id.is_incognito())
                 .msg(store(Action::UpdateGroup {
                     group: group.clone(),
                     patch: GroupPatch {
@@ -1817,7 +1807,8 @@ pub fn browser_layout_items(state: &BrowserState, window: &BrowserWindow) -> Vec
     ])
 }
 
-pub fn sidebar_menu(state: &BrowserState, window: &BrowserWindow) -> Vec<MenuEntry> {
+#[cfg(test)]
+pub(crate) fn sidebar_menu(state: &BrowserState, window: &BrowserWindow) -> Vec<MenuEntry> {
     sidebar_menu_with(state, window, false)
 }
 

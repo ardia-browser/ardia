@@ -39,19 +39,6 @@ pub(crate) trait WireTransport {
     ) -> EngineResult<R> {
         typed(self.wire_sync(target, request)?, op, Self::DESKTOP_WIRE)
     }
-
-    fn wire_async_field<R: DeserializeOwned + Send + 'static>(
-        &self,
-        target: WireTarget,
-        op: &'static str,
-        key: &'static str,
-        request: Value,
-    ) -> Reply<R> {
-        let desktop = Self::DESKTOP_WIRE;
-        self.wire_async(target, request, move |answer| {
-            field(&answer, key, op, desktop)
-        })
-    }
 }
 
 pub(crate) fn typed<T: DeserializeOwned>(
@@ -128,14 +115,6 @@ pub(crate) fn decode_cover(answer: &Value, desktop: bool) -> EngineResult<Option
     Ok((covered && cover > 0).then_some(cover))
 }
 
-pub(crate) fn decode_chrome_window_id(answer: Value, desktop: bool) -> EngineResult<i32> {
-    if desktop {
-        field(&answer, "id", "chromeWindowId", true)
-    } else {
-        typed(answer, "chromeWindowId", false)
-    }
-}
-
 pub(crate) fn decode_chrome_command(answer: Value, desktop: bool) -> EngineResult<bool> {
     if desktop {
         answer
@@ -206,23 +185,12 @@ macro_rules! delegate_wire_engine_methods {
         }
 
         fn begin_tracing(&self) -> Reply<bool> {
-            use crate::wire_engine::{WireTarget::Engine, WireTransport};
-            self.wire_async_field(Engine, "beginTracing", "started", serde_json::json!({ "op": "beginTracing" }))
+            self.call_service("ac_tracing_begin", "", "{}").field("started")
         }
 
         fn end_tracing(&self, keep: bool) -> Reply<Option<String>> {
-            use crate::wire_engine::{WireTarget::Engine, WireTransport};
-            self.wire_async_field(
-                Engine,
-                "endTracing",
-                "path",
-                serde_json::json!({ "op": "endTracing", "keep": keep }),
-            )
-        }
-
-        fn delete_profile(&self, profile: EngineProfileId) -> Reply<bool> {
-            use crate::wire_engine::{WireTarget::Profile, WireTransport};
-            self.wire_async_field(Profile(profile), "delete", "deleted", serde_json::json!({ "op": "delete" }))
+            self.call_service("ac_tracing_end", "", &serde_json::json!({ "keep": keep }).to_string())
+                .field("path")
         }
 
         fn clear_browsing_data(
@@ -290,16 +258,6 @@ macro_rules! delegate_wire_engine_methods {
                 "unloadIdleProfile",
                 serde_json::json!({ "op": "unloadIdleProfile" }),
             )
-        }
-
-        fn chrome_window_id(&self, window: EngineWindowId, profile: EngineProfileId) -> EngineResult<i32> {
-            use crate::wire_engine::{WireTransport, decode_chrome_window_id};
-            let answer = self.wire_window_profile_sync(
-                window,
-                profile,
-                serde_json::json!({ "op": "chromeWindowId", "profile": profile }),
-            )?;
-            decode_chrome_window_id(answer, <Self as WireTransport>::DESKTOP_WIRE)
         }
 
         fn execute_chrome_command(

@@ -90,6 +90,7 @@ pub struct WindowsWindowState {
     pub(crate) draw_coordinator: Rc<DrawCoordinator>,
     fullscreen: Cell<Option<StyleAndBounds>>,
     initial_placement: Cell<Option<WindowOpenStatus>>,
+    pub(crate) fast_unfocused_open: crate::fast::unfocused_open::UnfocusedOpen,
     hwnd: HWND,
     pub(crate) a11y: RefCell<Option<A11yState>>,
     pub(crate) window_icon: crate::window_icon::WindowIcon,
@@ -201,6 +202,7 @@ impl WindowsWindowState {
             display: Cell::new(display),
             fullscreen: Cell::new(fullscreen),
             initial_placement: Cell::new(initial_placement),
+            fast_unfocused_open: Default::default(),
             hwnd,
             invalidate_devices,
             draw_coordinator,
@@ -609,6 +611,10 @@ impl WindowsWindow {
             let mut placement = placement;
             if !params.focus {
                 placement.showCmd = SW_SHOWNOACTIVATE.0 as u32;
+                this.state
+                    .fast_unfocused_open
+                    .begin(hwnd, params.kind == WindowKind::Normal)
+                    .log_err();
             }
             unsafe { SetWindowPlacement(hwnd, &placement)? };
         } else {
@@ -643,6 +649,7 @@ impl rwh::HasDisplayHandle for WindowsWindow {
 
 impl Drop for WindowsWindow {
     fn drop(&mut self) {
+        crate::fast::teardown::on_drop(&self.0.state.fast_teardown);
         crate::fast::teardown::clear_bounds_callbacks(&self.0.state.callbacks);
         self.0.dialog_owner.close();
         self.0.native_views.detach_all(self.0.hwnd);
@@ -1051,6 +1058,20 @@ impl PlatformWindow for WindowsWindow {
     fn zoom(&self) {
         unsafe {
             if IsWindowVisible(self.0.hwnd).as_bool() {
+                if self.state.fast_unfocused_open.takes_first_zoom()
+                    && !self.state.is_maximized()
+                    && !IsIconic(self.0.hwnd).as_bool()
+                {
+                    let hwnd = self.0.hwnd;
+                    self.0
+                        .executor
+                        .spawn(async move {
+                            crate::fast::unfocused_open::maximize_without_activating(hwnd)
+                                .log_err();
+                        })
+                        .detach();
+                    return;
+                }
                 ShowWindowAsync(self.0.hwnd, zoom_show_command(self.state.is_maximized()))
                     .ok()
                     .log_err();
@@ -1213,7 +1234,7 @@ impl PlatformWindow for WindowsWindow {
                 }
                 presented.is_some_and(|presented| presented.presented)
             }
-            Some(None) => true,
+            Some(None) => false,
             None => {
                 self.state.force_render_pending.set(true);
                 false
@@ -1258,15 +1279,15 @@ impl PlatformWindow for WindowsWindow {
         self.native_views.set_key_down_before_callback(callback);
     }
 
-    fn draw_composed(&self, scene: ComposedScene<'_>) {
+    fn draw_composed(&self, scene: ComposedScene<'_>) -> bool {
         if !crate::fast::composition::composes(self) {
-            PlatformWindow::draw(self, scene.scene());
-            return;
+            return PlatformWindow::draw(self, scene.scene());
         }
         let full_scene = scene.scene();
-        crate::fast::composition::draw_composed(self, scene);
+        let submitted = crate::fast::composition::draw_composed(self, scene);
         self.native_views.scene_drawn(full_scene);
         crate::fast::frame_schedule::schedule_frame(self);
+        submitted
     }
 
     fn enable_window_composition(&self) -> anyhow::Result<()> {
@@ -1302,6 +1323,10 @@ impl PlatformWindow for WindowsWindow {
             ((height as f32 * scale).floor() as u32).max(1),
             image::imageops::FilterType::Triangle,
         ))
+    }
+
+    fn blurs_painted_frame(&self) -> bool {
+        true
     }
 
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {

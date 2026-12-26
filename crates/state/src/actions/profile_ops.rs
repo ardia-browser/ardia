@@ -40,16 +40,21 @@ impl Tx<'_> {
         Ok(id)
     }
 
+    pub(super) fn profile_mut(&mut self, id: &ProfileId) -> Result<&mut Profile, ActionError> {
+        let profile = Arc::make_mut(&mut self.s.profiles)
+            .get_mut(id)
+            .ok_or_else(|| ActionError::NoProfile(id.to_string()))?;
+        self.out.changes.note(Topics::PROFILES, false);
+        push_unique(&mut self.out.changes.profiles, id);
+        Ok(Arc::make_mut(profile))
+    }
+
     pub(super) fn update_profile(
         &mut self,
         id: &ProfileId,
         patch: ProfilePatch,
     ) -> Result<(), ActionError> {
-        let profiles = Arc::make_mut(&mut self.s.profiles);
-        let profile = profiles
-            .get_mut(id)
-            .map(Arc::make_mut)
-            .ok_or_else(|| ActionError::NoProfile(id.to_string()))?;
+        let profile = self.profile_mut(id)?;
         if let Some(name) = patch
             .name
             .map(|n| n.trim().to_owned())
@@ -110,8 +115,6 @@ impl Tx<'_> {
         if let Some(manager) = patch.password_manager {
             profile.password_manager = manager;
         }
-        self.out.changes.note(Topics::PROFILES, false);
-        push_unique(&mut self.out.changes.profiles, id);
         Ok(())
     }
 

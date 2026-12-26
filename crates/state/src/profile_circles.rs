@@ -1,4 +1,5 @@
-use crate::{BrowserState, ProfileId};
+use crate::{BrowserState, ProfileId, profiles::Profile};
+use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Destination {
@@ -16,33 +17,33 @@ pub struct DataGroup {
     pub profile_ids: Vec<ProfileId>,
 }
 
+fn ordered(state: &BrowserState) -> impl Iterator<Item = &Arc<Profile>> {
+    state
+        .profile_order
+        .iter()
+        .filter_map(|id| state.profiles.get(id))
+}
+
 pub fn data_groups(state: &BrowserState) -> Vec<DataGroup> {
-    let mut groups = indexmap::IndexMap::<&str, Vec<ProfileId>>::new();
-    for id in state.profile_order.iter() {
-        if let Some(p) = state.profiles.get(id) {
-            groups.entry(p.data_key()).or_default().push(id.clone());
-        }
+    let mut groups = indexmap::IndexMap::new();
+    for p in ordered(state) {
+        let owner = p.data_key();
+        let group = groups.entry(owner).or_insert_with(|| DataGroup {
+            data_id: owner.to_owned(),
+            profile_ids: Vec::new(),
+        });
+        group.profile_ids.push(p.id.clone());
     }
-    groups
-        .into_iter()
-        .map(|(key, profile_ids)| DataGroup {
-            data_id: key.to_owned(),
-            profile_ids,
-        })
-        .collect()
+    groups.into_values().collect()
 }
 
 pub fn representative(state: &BrowserState, owner: &str) -> Option<ProfileId> {
-    let original = ProfileId::new(owner);
-    std::iter::once(&original)
-        .chain(state.profile_order.iter())
-        .find(|id| {
-            state
-                .profiles
-                .get(*id)
-                .is_some_and(|p| p.data_key() == owner)
-        })
-        .cloned()
+    state
+        .profiles
+        .get(owner)
+        .filter(|p| p.data_key() == owner)
+        .or_else(|| ordered(state).find(|p| p.data_key() == owner))
+        .map(|p| p.id.clone())
 }
 
 pub fn owns_shared_data(state: &BrowserState, id: &ProfileId) -> bool {
@@ -94,41 +95,29 @@ pub fn shared_with(state: &BrowserState, id: &ProfileId) -> Vec<ProfileId> {
     let Some(profile) = state.profiles.get(id) else {
         return vec![id.clone()];
     };
-    state
-        .profile_order
-        .iter()
-        .filter(|other| {
-            state
-                .profiles
-                .get(*other)
-                .is_some_and(|p| p.data_key() == profile.data_key())
-        })
-        .cloned()
+    ordered(state)
+        .filter(|p| p.data_key() == profile.data_key())
+        .map(|p| p.id.clone())
         .collect()
 }
 
 pub fn data_sharing_profile_ids(state: &BrowserState) -> Vec<ProfileId> {
-    state
-        .profile_order
-        .iter()
-        .filter(|id| !sharing_profiles(state, id).is_empty())
-        .cloned()
+    let mut counts = std::collections::HashMap::new();
+    for p in ordered(state) {
+        *counts.entry(p.data_key()).or_insert(0) += 1;
+    }
+    ordered(state)
+        .filter(|p| counts[p.data_key()] > 1)
+        .map(|p| p.id.clone())
         .collect()
 }
 
 pub fn top_app_siblings(state: &BrowserState, id: &ProfileId) -> Vec<ProfileId> {
-    let shares = |profile: &ProfileId| {
-        state
-            .profiles
-            .get(profile)
-            .is_some_and(|found| found.share_top_apps)
-    };
-    if !shares(id) {
-        return Vec::new();
-    }
-    sharing_profiles(state, id)
-        .into_iter()
-        .filter(|other| shares(other))
+    state
+        .profile_order
+        .iter()
+        .filter(|other| crate::pin_share::top_apps_shared(state, id, other))
+        .cloned()
         .collect()
 }
 
@@ -232,19 +221,19 @@ mod tests {
     fn three_profiles() -> (BrowserState, ProfileId, ProfileId, ProfileId) {
         let mut state = BrowserState::default();
         let ids = ["work", "side", "home"].map(ProfileId::new);
-        let profiles = std::sync::Arc::make_mut(&mut state.profiles);
+        let profiles = Arc::make_mut(&mut state.profiles);
         profiles.clear();
         for (index, id) in ids.iter().enumerate() {
-            let mut profile = crate::profiles::Profile::new(
+            let mut profile = Profile::new(
                 id.clone(),
                 ["Work", "Side", "Home"][index],
                 theme::ProfileColor::Plum,
                 0,
             );
             profile.data_id = (index == 1).then(|| "work".to_owned());
-            profiles.insert(id.clone(), std::sync::Arc::new(profile));
+            profiles.insert(id.clone(), Arc::new(profile));
         }
-        state.profile_order = std::sync::Arc::new(ids.to_vec());
+        state.profile_order = Arc::new(ids.to_vec());
         let [work, side, home] = ids;
         (state, work, side, home)
     }
@@ -267,7 +256,7 @@ mod tests {
         assert!(!can_delete_space(&state, &work));
         assert!(can_delete_space(&state, &side));
         assert!(!can_delete_space(&state, &home));
-        let settings = std::sync::Arc::make_mut(&mut state.settings);
+        let settings = Arc::make_mut(&mut state.settings);
         settings
             .local_profile_names
             .insert("work".into(), "Personal".into());
@@ -282,7 +271,7 @@ mod tests {
     #[test]
     fn moving_the_parent_preserves_its_folder_and_recovers_its_name() {
         let (mut initial, owner, side, home) = three_profiles();
-        let settings = std::sync::Arc::make_mut(&mut initial.settings);
+        let settings = Arc::make_mut(&mut initial.settings);
         settings.spaces_enabled = true;
         settings
             .local_profile_names
@@ -305,7 +294,7 @@ mod tests {
         assert_eq!(saved[owner.as_str()]["parent"], side.as_str());
         assert_eq!(saved[home.as_str()]["parent"], home.as_str());
 
-        let settings = std::sync::Arc::make_mut(&mut initial.settings);
+        let settings = Arc::make_mut(&mut initial.settings);
         settings.spaces_enabled = false;
         settings
             .local_profile_names
@@ -471,7 +460,7 @@ mod tests {
     #[test]
     fn an_enabled_legacy_session_seeds_profiles_without_an_edit() {
         let (mut state, _, _, _) = three_profiles();
-        std::sync::Arc::make_mut(&mut state.settings).spaces_enabled = true;
+        Arc::make_mut(&mut state.settings).spaces_enabled = true;
         let (_root, dir) = session(&state);
         assert!(open(&dir).flush(WAIT));
         assert!(dir.exists(FILE));

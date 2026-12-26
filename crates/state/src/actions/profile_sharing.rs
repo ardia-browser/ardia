@@ -73,18 +73,18 @@ impl Tx<'_> {
         if data_of(self.s, id).as_ref() == Some(&data_id) {
             return Ok(());
         }
-        let profiles = Arc::make_mut(&mut self.s.profiles);
-        let profile = profiles
-            .get_mut(id)
-            .map(Arc::make_mut)
-            .ok_or_else(|| ActionError::NoProfile(id.to_string()))?;
+        let containers = self
+            .s
+            .settings
+            .spaces_enabled
+            .then(|| self.s.profiles[with].containers.clone());
+        let profile = self.profile_mut(id)?;
         profile.data_id = (data_id != id.as_str()).then_some(data_id);
-        if self.s.settings.spaces_enabled {
-            self.adopt_containers(id, with);
+        if let Some(containers) = containers {
+            profile.containers = containers;
+            self.assign_containers(None, |t| &t.profile_id == id);
         }
         self.prune_profile_config();
-        self.out.changes.note(Topics::PROFILES, false);
-        push_unique(&mut self.out.changes.profiles, id);
         Ok(())
     }
 }

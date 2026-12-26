@@ -66,7 +66,8 @@ mod tests {
             .begin(&world.front, &window, consent.clone(), Some(source))
             .unwrap();
         let data = base64::engine::general_purpose::STANDARD.encode(png);
-        let picture = crate::capture::full_page::decoded(&data, wants_bitmap);
+        let turn = wants_bitmap.then(crate::capture::full_page::BitmapTurn::wait);
+        let picture = crate::capture::full_page::decoded(data, turn);
         app.full_page_decoded(&world.front, attempt, consent, picture, (4.0, 3.0));
         let shell = crate::shell::Shell::new(app.clone(), crate::shell::ShellMode::Standalone);
         (window, shell)
@@ -174,6 +175,7 @@ mod tests {
     fn a_capture_too_large_for_a_bitmap_is_still_copied_and_can_be_saved(
         cx: &mut gpui::TestAppContext,
     ) {
+        let _alone = crate::capture::tests::ONE_BITMAP.lock();
         let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
         let mut png = crate::capture::tests::png_of(4, 3);
         crate::capture::tests::change_header(&mut png, 16, &[0, 0, 255, 255, 0, 0, 255, 255]);

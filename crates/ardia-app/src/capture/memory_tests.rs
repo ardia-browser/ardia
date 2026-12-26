@@ -2,9 +2,10 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use ardia_engine::{CapturedImage, Reply};
 use base64::Engine as _;
+use serde_json::json;
 
-use crate::capture::ImageCopy;
-use crate::capture::full_page::{PageBitmap, bitmap_of, decoded};
+use crate::capture::full_page::{BitmapTurn, decoded, picture_text};
+use crate::capture::{ImageCopy, PagePicture};
 
 const CHILD: &str = "ARDIA_TEST_CAPTURE_MEMORY";
 const NAME: &str = "platform::backend::capture_memory_tests::little_memory_costs_a_capture_its_bitmap_and_nothing_else";
@@ -50,69 +51,72 @@ fn copy_with_little_memory() {
     let png = noise(1024, 2048);
     assert!((6 * MB..7 * MB).contains(&png.len()), "{}", png.len());
 
-    let made: Vec<bool> = (4 * MB..9 * MB)
-        .step_by(MB / 16)
-        .map(|room| limited(room, || bitmap_of(&png).is_some()))
-        .collect();
-    assert!(
-        made.is_sorted() && !made[0] && made[made.len() - 1],
-        "{made:?}"
-    );
-
-    let kept: Vec<bool> = (8 * MB..20 * MB)
-        .step_by(MB / 4)
-        .map(|room| {
-            let mut copy = pending(&png, bitmap_of(&png));
-            limited(room, || {
-                let item = copy.take_item().expect("the picture");
-                let both = item.entries.len() == 2;
-                let mut native: Vec<u8> = Vec::new();
-                assert!(!both || native.try_reserve_exact(png.len()).is_ok());
-                both
-            })
-        })
-        .collect();
-    assert!(
-        kept.is_sorted() && !kept[0] && kept[kept.len() - 1],
-        "{kept:?}"
-    );
-
-    let text = base64::engine::general_purpose::STANDARD.encode(&png);
-    for room in (2 * MB..6 * MB).step_by(MB / 2) {
-        let mut first = pending(&png, bitmap_of(&png));
-        assert!(first.bitmap.is_some());
-        let mut second = pending(&png, None);
-        let copied = limited(room, || second.take_item().map(|item| item.entries.len()));
-        assert_eq!(copied, Some(1), "the other bitmap gives way at {room}");
+    let reply = json!({ "data": base64::engine::general_purpose::STANDARD.encode(&png) });
+    let rooms = (2 * MB..24 * MB).step_by(MB / 2);
+    let mut ends = Vec::new();
+    for room in rooms.chain((248 * MB..312 * MB).step_by(4 * MB)) {
         let said = LEFT_OUT.load(Relaxed);
-        assert_eq!(first.take_item().unwrap().entries.len(), 1);
-        assert_eq!(LEFT_OUT.load(Relaxed), said + 1, "the log says why");
-        assert!(limited(room, || second.take_item().is_none()), "{room}");
-
-        let first = pending(&png, bitmap_of(&png));
-        assert!(first.bitmap.is_some());
-        let arrived = limited(room, || decoded(&text, false).is_some());
-        assert!(arrived, "a capture arrives at {room}");
-        assert!(limited(room, || decoded(&text, false).is_none()), "{room}");
+        let reply = reply.clone();
+        let end = limited(room, || capture(reply));
+        let left_out = matches!(end, End::Refused | End::Picture);
+        assert_eq!(
+            LEFT_OUT.load(Relaxed) - said,
+            usize::from(left_out),
+            "{room}"
+        );
+        ends.push(end);
     }
-
-    let mut first = pending(&png, bitmap_of(&png));
-    let mut second = pending(&png, bitmap_of(&png));
-    assert_eq!(first.take_item().unwrap().entries.len(), 1);
-    assert_eq!(second.take_item().unwrap().entries.len(), 2);
+    assert!(ends.is_sorted(), "{ends:?}");
+    ends.dedup();
+    assert_eq!(
+        ends,
+        [End::NoRoom, End::Refused, End::Picture, End::WithBitmap]
+    );
 }
 
-fn pending(png: &[u8], bitmap: Option<PageBitmap>) -> ImageCopy {
-    ImageCopy {
+#[derive(Debug, PartialEq, PartialOrd)]
+enum End {
+    NoRoom,
+    Refused,
+    Picture,
+    WithBitmap,
+}
+
+fn capture(reply: serde_json::Value) -> End {
+    let text = picture_text(reply).expect("the text of the picture");
+    let Some(PagePicture { png, bitmap }) = decoded(text, Some(BitmapTurn::wait())) else {
+        return End::NoRoom;
+    };
+    let copy = ImageCopy {
         image: CapturedImage {
             width: 1024,
             height: 2048,
-            png: png.to_vec(),
+            png,
             copied: false,
         },
         bitmap,
         answer: Reply::channel().0,
-    }
+    };
+    let mut end = End::Refused;
+    copy.write(|item| {
+        let mut native = Vec::new();
+        let written = item.entries.iter().all(|entry| {
+            let gpui::ClipboardEntry::Image(image) = entry else {
+                panic!("only pictures are copied, not {entry:?}");
+            };
+            let mut bytes: Vec<u8> = Vec::new();
+            let fits = bytes.try_reserve_exact(image.bytes.len()).is_ok();
+            native.push(bytes);
+            fits
+        });
+        let both = item.entries.len() == 2;
+        assert!(written || !both, "the bitmap leaves room for every copy");
+        if written {
+            end = if both { End::WithBitmap } else { End::Picture };
+        }
+        written
+    });
+    end
 }
 
 fn noise(width: u32, height: u32) -> Vec<u8> {

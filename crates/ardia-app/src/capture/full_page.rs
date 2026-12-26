@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::collections::TryReserveError;
+use std::sync::Weak;
 use std::time::Duration;
 
 use anyhow::Context as _;
@@ -7,7 +7,7 @@ use ardia_engine::CapturedImage;
 use ardia_state::windows::ToastKind;
 use ardia_state::{Action, TabId, WindowId};
 use base64::Engine as _;
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
 use serde_json::{Value, json};
 
 use super::{PAGES, PageCapture as _, PagePicture};
@@ -20,6 +20,7 @@ const PICTURE_DEADLINE: Duration = Duration::from_secs(20);
 const MOST_PIXELS: f64 = 16_384.0;
 const FEWEST_PER_CSS: f64 = 0.25;
 const MOST_PER_CSS: f64 = 16.0;
+const SPARE_MEMORY: usize = 256 << 20;
 
 pub struct Run {
     pub attempt: u64,
@@ -241,12 +242,7 @@ impl AppCoordinator {
                     if let Some(cover) = cover {
                         let _ = engine.uncover_page(engine_tab, cover, true);
                     }
-                    reply
-                        .ok()
-                        .and_then(|reply| {
-                            reply.get("data").and_then(Value::as_str).map(str::to_owned)
-                        })
-                        .map(|data| (data, points))
+                    reply.ok().and_then(picture_text).map(|data| (data, points))
                 }
                 None => None,
             };
@@ -260,11 +256,11 @@ impl AppCoordinator {
             let weak = me.weak();
             let counted = consent.clone();
             let decoding = tab.clone();
-            let wants_bitmap =
-                PAGES.wants_bitmap(&me) && me.bridge.lock().capture.pages.is_current(&tab, attempt);
+            let wants_bitmap = PAGES.wants_bitmap(&me);
             let started =
                 crate::counted::thread_under("ardia-capture-page", consent.clone(), move || {
-                    let picture = decoded(&data, wants_bitmap);
+                    let picture =
+                        Self::decoded_in_turn(&weak, &decoding, attempt, data, wants_bitmap);
                     if let Some(me) = weak.upgrade() {
                         me.post_under(counted.clone(), move |me| {
                             me.full_page_decoded(&decoding, attempt, counted, picture, points)
@@ -275,6 +271,20 @@ impl AppCoordinator {
                 me.full_page_done(&tab, attempt, consent, None);
             }
         });
+    }
+
+    fn decoded_in_turn(
+        app: &Weak<Self>,
+        tab: &TabId,
+        attempt: u64,
+        data: String,
+        wants_bitmap: bool,
+    ) -> Option<PagePicture> {
+        let turn = wants_bitmap.then(BitmapTurn::wait);
+        let wanted = app
+            .upgrade()
+            .is_some_and(|me| me.bridge.lock().capture.pages.is_current(tab, attempt));
+        wanted.then(|| decoded(data, turn)).flatten()
     }
 
     pub(crate) fn full_page_decoded(
@@ -400,123 +410,94 @@ impl AppCoordinator {
     }
 }
 
-pub(crate) fn decoded(data: &str, wants_bitmap: bool) -> Option<PagePicture> {
-    let size = base64::decoded_len_estimate(data.len());
-    let mut png = room_for_png(size, size)?;
+pub(crate) fn picture_text(mut reply: Value) -> Option<String> {
+    match reply.get_mut("data")?.take() {
+        Value::String(data) => Some(data),
+        _ => None,
+    }
+}
+
+static TURN_TAKEN: Mutex<bool> = Mutex::new(false);
+static TURN_FREED: Condvar = Condvar::new();
+
+#[derive(Debug, PartialEq)]
+pub struct BitmapTurn(());
+
+impl BitmapTurn {
+    pub(crate) fn wait() -> Self {
+        let mut taken = TURN_TAKEN.lock();
+        TURN_FREED.wait_while(&mut taken, |taken| *taken);
+        *taken = true;
+        Self(())
+    }
+}
+
+impl Drop for BitmapTurn {
+    fn drop(&mut self) {
+        *TURN_TAKEN.lock() = false;
+        TURN_FREED.notify_one();
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub struct PageBitmap {
+    pub(super) image: gpui::Image,
+    pub(super) turn: BitmapTurn,
+}
+
+pub(crate) fn decoded(data: String, turn: Option<BitmapTurn>) -> Option<PagePicture> {
+    let mut png = room_for(base64::decoded_len_estimate(data.len())).ok()?;
     base64::engine::general_purpose::STANDARD
-        .decode_vec(data, &mut png)
+        .decode_vec(&data, &mut png)
         .ok()?;
-    let bitmap = wants_bitmap.then(|| bitmap_of(&png)).flatten();
+    drop(data);
+    let bitmap = turn.and_then(|turn| {
+        let bytes = bitmap_file(&png)
+            .inspect_err(|error| log::warn!("the capture is copied without a bitmap: {error}"))
+            .ok()?;
+        let image = gpui::Image::from_bytes(gpui::ImageFormat::Bmp, bytes);
+        Some(PageBitmap { image, turn })
+    });
     Some(PagePicture { png, bitmap })
 }
 
-static BITMAP: Mutex<(u64, Vec<u8>)> = Mutex::new((0, Vec::new()));
-
-#[derive(Debug, PartialEq)]
-pub struct PageBitmap(u64);
-
-impl PageBitmap {
-    fn reserve(size: usize, beside: usize) -> Result<Self, TryReserveError> {
-        let mut held = BITMAP.lock();
-        *held = (held.0 + 1, Vec::new());
-        let _beside = spare_memory(beside)?;
-        held.1.try_reserve_exact(size)?;
-        Ok(Self(held.0))
-    }
-
-    fn with<R>(&self, run: impl FnOnce(&mut Vec<u8>) -> R) -> Option<R> {
-        let mut held = BITMAP.lock();
-        (held.0 == self.0).then(|| run(&mut held.1))
-    }
-
-    pub(super) fn take(self) -> Option<gpui::Image> {
-        Some(gpui::Image {
-            format: gpui::ImageFormat::Bmp,
-            bytes: self.with(std::mem::take)?,
-            id: self.0,
-        })
-    }
-}
-
-impl Drop for PageBitmap {
-    fn drop(&mut self) {
-        self.with(std::mem::take);
-    }
-}
-
-pub(super) fn room_for_png(size: usize, needed: usize) -> Option<Vec<u8>> {
-    if spare_memory(needed).is_err() {
-        let mut held = BITMAP.lock();
-        *held = (held.0 + 1, Vec::new());
-    }
+pub(super) fn room_for(size: usize) -> anyhow::Result<Vec<u8>> {
     let mut room = Vec::new();
     room.try_reserve_exact(size)
-        .inspect_err(|error| log::error!("no memory for the captured picture: {error}"))
-        .ok()?;
-    Some(room)
+        .inspect_err(|error| log::warn!("no memory for a captured picture: {error}"))?;
+    Ok(room)
 }
 
-pub(crate) fn bitmap_of(png: &[u8]) -> Option<PageBitmap> {
-    bitmap_file(png)
-        .inspect_err(|error| log::warn!("the capture is copied without a bitmap: {error}"))
-        .ok()
-}
-
-fn bitmap_file(png: &[u8]) -> anyhow::Result<PageBitmap> {
-    const TAKEN: &str = "another capture needed the memory";
+fn bitmap_file(png: &[u8]) -> anyhow::Result<Vec<u8>> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(png));
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let header = decoder.read_header_info()?;
     anyhow::ensure!(!header.interlaced, "the picture is interlaced");
     let (width, height) = header.size();
     let row = (u64::from(width) * 3).next_multiple_of(4);
-    let size = row.saturating_mul(u64::from(height)).saturating_add(54);
-    let size = u32::try_from(size)?;
+    let size = u32::try_from(row.saturating_mul(height.into()).saturating_add(54))?;
     let (row, whole) = (row as usize, size as usize);
-    let bitmap = PageBitmap::reserve(whole, row * 64)?;
-    for end in (0..whole).step_by(1 << 20).skip(1).chain([whole]) {
-        bitmap.with(|file| file.resize(end, 0)).context(TAKEN)?;
-    }
-    let head = [
-        (2, size),
-        (10, 54),
-        (14, 40),
-        (18, width),
-        (22, height),
-        (26, 1 | 24 << 16),
-        (34, size - 54),
-    ];
-    bitmap
-        .with(|file| {
-            file[..2].copy_from_slice(b"BM");
-            for (at, value) in head {
-                file[at..at + 4].copy_from_slice(&value.to_le_bytes());
-            }
-        })
-        .context(TAKEN)?;
+    let mut file = room_for(whole)?;
+    let copies = room_for(whole + 2 * png.len() + SPARE_MEMORY)?;
+    drop(std::hint::black_box(copies));
+    let bits = 1 | 24 << 16;
+    let head = [size, 0, 54, 40, width, height, bits, 0, size - 54];
+    file.extend_from_slice(b"BM");
+    file.extend(head.iter().flat_map(|value| value.to_le_bytes()));
+    file.resize(whole, 0);
     let mut reader = decoder.read_info()?;
     let samples = reader.output_color_type().0.samples();
-    for start in (54..whole).step_by(row).rev() {
+    for line in file[54..].chunks_exact_mut(row).rev() {
         let pixels = reader.next_row()?.context("the picture ends early")?.data();
-        bitmap
-            .with(|file| {
-                let line = file[start..start + row].as_chunks_mut::<3>().0.iter_mut();
-                for (to, from) in line.zip(pixels.chunks_exact(samples)) {
-                    *to = match from {
-                        [red, green, blue, ..] => [*blue, *green, *red],
-                        _ => [from[0]; 3],
-                    };
-                }
-            })
-            .context(TAKEN)?;
+        let line = line.as_chunks_mut::<3>().0.iter_mut();
+        for (to, from) in line.zip(pixels.chunks_exact(samples)) {
+            *to = match from {
+                [red, green, blue, ..] => [*blue, *green, *red],
+                _ => [from[0]; 3],
+            };
+        }
     }
-    Ok(bitmap)
-}
-
-fn spare_memory(bytes: usize) -> Result<Vec<u8>, TryReserveError> {
-    let mut room = Vec::new();
-    room.try_reserve_exact(bytes.saturating_add(1 << 20))?;
-    Ok(room)
+    Ok(file)
 }
 
 fn capitalized(text: &str) -> String {
@@ -636,9 +617,9 @@ mod tests {
         let text = base64::engine::general_purpose::STANDARD.encode(&png);
 
         let _alone = crate::capture::tests::ONE_BITMAP.lock();
-        let made = decoded(&text, true).expect("a picture");
+        let made = decoded(text.clone(), Some(BitmapTurn::wait())).expect("a picture");
         assert_eq!(made.png, png);
-        let bitmap = made.bitmap.and_then(PageBitmap::take).expect("a bitmap");
+        let bitmap = made.bitmap.expect("a bitmap").image;
         assert_eq!(bitmap.format, gpui::ImageFormat::Bmp);
         let file = bitmap.bytes();
         let long = |at: usize| u32::from_le_bytes(file[at..at + 4].try_into().unwrap());
@@ -654,12 +635,13 @@ mod tests {
             ]
         );
 
-        assert!(decoded(&text, false).expect("a picture").bitmap.is_none());
+        assert!(decoded(text, None).expect("a picture").bitmap.is_none());
         let broken = base64::engine::general_purpose::STANDARD.encode(&png[..40]);
-        let broken = decoded(&broken, true).expect("the bytes are kept");
+        let broken = decoded(broken, Some(BitmapTurn::wait())).expect("the bytes are kept");
         assert_eq!(broken.png, png[..40]);
         assert!(broken.bitmap.is_none());
-        assert!(decoded("not base64!", true).is_none());
+        assert!(decoded("not base64!".to_owned(), Some(BitmapTurn::wait())).is_none());
+        assert!(!*TURN_TAKEN.lock());
     }
 
     fn png_with(color: png::ColorType, depth: png::BitDepth, width: u32, clear: &[u8]) -> Vec<u8> {
@@ -689,7 +671,6 @@ mod tests {
     #[test]
     fn every_kind_of_picture_becomes_the_bitmap_the_image_crate_makes() {
         use png::{BitDepth, ColorType};
-        let _alone = crate::capture::tests::ONE_BITMAP.lock();
         for (color, depth, clear) in [
             (ColorType::Rgb, BitDepth::Eight, &[][..]),
             (ColorType::Rgb, BitDepth::Eight, &[0, 0, 0, 37, 0, 74]),
@@ -706,11 +687,10 @@ mod tests {
                 let mut expected = Vec::new();
                 let encoder = image::codecs::bmp::BmpEncoder::new(&mut expected);
                 picture.write_with_encoder(encoder).unwrap();
-                let bitmap = bitmap_file(&png).unwrap().take().unwrap();
-                let file = bitmap.bytes();
+                let file = bitmap_file(&png).unwrap();
                 assert_eq!(file, expected, "{color:?} {depth:?} {width} wide");
                 let format = image::ImageFormat::Bmp;
-                let read = image::load_from_memory_with_format(file, format).unwrap();
+                let read = image::load_from_memory_with_format(&file, format).unwrap();
                 assert_eq!(read.into_rgb8(), picture);
             }
         }
@@ -721,33 +701,167 @@ mod tests {
         let mut png = crate::capture::tests::png_of(1, 1);
         crate::capture::tests::change_header(&mut png, 28, &[1]);
         assert!(image::load_from_memory(&png).is_ok());
-        assert!(bitmap_of(&png).is_none());
+        assert!(bitmap_file(&png).is_err());
     }
 
     #[test]
-    fn memory_that_runs_out_is_an_error_and_not_the_end_of_the_app() {
-        let _alone = crate::capture::tests::ONE_BITMAP.lock();
-        assert!(PageBitmap::reserve(isize::MAX as usize, 0).is_err());
-        assert!(room_for_png(isize::MAX as usize, 0).is_none());
-        assert_eq!(room_for_png(3, 3), Some(Vec::new()));
+    fn the_text_of_a_picture_is_moved_out_of_the_reply() {
+        let reply = json!({ "data": "a picture" });
+        let sent = reply["data"].as_str().unwrap().as_ptr();
+        let text = picture_text(reply).unwrap();
+        assert_eq!((text.as_str(), text.as_ptr()), ("a picture", sent));
+        assert_eq!(picture_text(json!({ "data": 1 })), None);
+        assert_eq!(picture_text(json!({})), None);
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Step {
+        Start,
+        Cancel,
+        Write,
+        Drop,
+    }
+
+    struct Capture<'a> {
+        app: &'a AppCoordinator,
+        tab: &'a TabId,
+        attempt: u64,
+        png: Vec<u8>,
+        worker: Option<std::thread::JoinHandle<Option<PagePicture>>>,
+        picture: Option<PagePicture>,
+        cancelled: bool,
+        end: Option<Step>,
+    }
+
+    impl<'a> Capture<'a> {
+        fn new(app: &'a AppCoordinator, tab: &'a TabId, width: u32) -> Self {
+            let window = app.store().snapshot().window_order[0].clone();
+            let consent = ardia_telemetry::consent_now();
+            let mut bridge = app.bridge.lock();
+            let begun = bridge.capture.pages.begin(tab, &window, consent, None);
+            Self {
+                app,
+                tab,
+                attempt: begun.expect("the tab isn't captured yet").0,
+                png: crate::capture::tests::png_of(width, 3),
+                worker: None,
+                picture: None,
+                cancelled: false,
+                end: None,
+            }
+        }
+
+        fn step(&mut self, step: Step) {
+            match step {
+                Step::Start => {
+                    let (app, tab, attempt) = (self.app.weak(), self.tab.clone(), self.attempt);
+                    let data = base64::engine::general_purpose::STANDARD.encode(&self.png);
+                    self.worker = Some(std::thread::spawn(move || {
+                        AppCoordinator::decoded_in_turn(&app, &tab, attempt, data, true)
+                    }));
+                }
+                Step::Cancel => {
+                    self.cancelled = true;
+                    self.app.drop_full_page(self.tab);
+                    let consent = ardia_telemetry::consent_now();
+                    let picture = self.picture.take();
+                    let size = (1.0, 1.0);
+                    self.app
+                        .full_page_decoded(self.tab, self.attempt, consent, picture, size);
+                    assert!(self.app.take_effects().is_empty(), "nothing is copied");
+                }
+                Step::Write | Step::Drop => {
+                    self.end = Some(step);
+                    self.finish();
+                }
+            }
+        }
+
+        fn finish(&mut self) {
+            let Some(end) = self.end else { return };
+            let Some(picture) = self.picture.take() else {
+                return;
+            };
+            let mut reply = crate::capture::copy_png_here(self.app, picture, true);
+            let Some(crate::ShellEffect::CopyImage(copy)) = self.app.take_effects().pop() else {
+                panic!("the picture is copied");
+            };
+            if end == Step::Drop {
+                drop(copy);
+                assert!(reply.block().is_err());
+                return;
+            }
+            copy.write(|item| {
+                assert!(*TURN_TAKEN.lock(), "the turn lasts until it is written");
+                let bitmap = bitmap_file(&self.png).unwrap();
+                let whole = [
+                    gpui::Image::from_bytes(gpui::ImageFormat::Png, self.png.clone()),
+                    gpui::Image::from_bytes(gpui::ImageFormat::Bmp, bitmap),
+                ];
+                assert_eq!(item.entries, whole.map(gpui::ClipboardEntry::Image));
+                true
+            });
+            assert!(reply.try_take().unwrap().unwrap().copied);
+        }
+
+        fn arrive(&mut self) {
+            let Some(worker) = self.worker.take() else {
+                return;
+            };
+            self.picture = worker.join().expect("the worker ends");
+            assert_eq!(self.picture.is_none(), self.cancelled);
+            let full = |picture: &PagePicture| picture.bitmap.is_some();
+            assert!(self.picture.as_ref().is_none_or(full));
+            assert_eq!(*TURN_TAKEN.lock(), !self.cancelled);
+            self.finish();
+        }
     }
 
     #[test]
-    fn only_the_newest_bitmap_is_held_and_it_gives_way_to_a_picture() {
+    fn two_captures_take_turns_in_every_order_of_start_cancel_write_and_drop() {
         let _alone = crate::capture::tests::ONE_BITMAP.lock();
-        let older = PageBitmap::reserve(3, 0).unwrap();
-        let newer = PageBitmap::reserve(3, 0).unwrap();
-        assert!(newer.with(|file| file.push(7)).is_some());
-        assert!(older.with(|_| ()).is_none(), "an older one stops");
-        assert_eq!(older.take(), None);
-        assert_eq!(newer.take().unwrap().bytes, [7], "and leaves the newer one");
-
-        let making = PageBitmap::reserve(3, 0).unwrap();
-        assert!(room_for_png(3, isize::MAX as usize).is_some());
-        assert!(making.with(|_| ()).is_none(), "it gives way");
-        assert_eq!(BITMAP.lock().1.capacity(), 0);
-
-        drop(PageBitmap::reserve(3, 0).unwrap());
-        assert_eq!(BITMAP.lock().1.capacity(), 0, "a lost copy frees it");
+        let world = crate::tab_lifecycle::tests::World::new(1);
+        let _ = world.app.take_effects();
+        let scripts = [
+            [Step::Start, Step::Write],
+            [Step::Start, Step::Drop],
+            [Step::Start, Step::Cancel],
+            [Step::Cancel, Step::Start],
+        ];
+        for order in (0..16u8).filter(|order| order.count_ones() == 2) {
+            for (first, second) in scripts
+                .iter()
+                .flat_map(|first| scripts.iter().map(move |second| (first, second)))
+            {
+                let case = format!("{first:?} and {second:?} in the order {order:04b}");
+                let mut captures = [
+                    Capture::new(&world.app, &world.front, 4),
+                    Capture::new(&world.app, &world.hidden[0], 5),
+                ];
+                let mut steps = [first.iter(), second.iter()];
+                for at in 0..4 {
+                    let who = usize::from(order >> at & 1);
+                    captures[who].step(*steps[who].next().expect("two steps each"));
+                    for next in [1 - who, who] {
+                        if captures.iter().all(|capture| capture.picture.is_none()) {
+                            captures[next].arrive();
+                        }
+                    }
+                    let holds = captures.iter().any(|capture| capture.picture.is_some());
+                    assert_eq!(*TURN_TAKEN.lock(), holds, "{case}, step {at}");
+                    let waits = captures
+                        .iter()
+                        .filter_map(|capture| capture.worker.as_ref());
+                    for worker in waits {
+                        assert!(holds && !worker.is_finished(), "{case}, step {at}");
+                    }
+                }
+                assert!(captures.iter().all(|capture| capture.worker.is_none()));
+                assert!(!*TURN_TAKEN.lock(), "{case}");
+                world.app.drop_full_page(&world.front);
+                world.app.drop_full_page(&world.hidden[0]);
+                let _ = world.app.take_effects();
+            }
+        }
     }
 }

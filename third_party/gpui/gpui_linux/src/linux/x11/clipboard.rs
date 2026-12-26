@@ -994,7 +994,7 @@ impl Clipboard {
             selection,
             |format| self.image_format_atom(format),
             self.inner.atoms.UTF8_STRING,
-        );
+        )?;
         self.inner.write(data, selection, wait)
     }
 
@@ -1280,24 +1280,30 @@ fn clipboard_data(
     selection: ClipboardKind,
     image_format_atom: impl Fn(ImageFormat) -> Atom,
     text_format: Atom,
-) -> Vec<ClipboardData> {
+) -> Result<Vec<ClipboardData>> {
     let mut data = Vec::new();
+    let text = item.text();
     if let ClipboardKind::Clipboard = selection
         && let Some(image) = clipboard_image(item)
     {
-        data.push(ClipboardData {
-            bytes: image.bytes.clone(),
-            format: image_format_atom(image.format),
-        });
+        let mut bytes = Vec::new();
+        match bytes.try_reserve_exact(image.bytes.len()) {
+            Err(error) if text.is_none() => return Err(Error::unknown(error.to_string())),
+            Err(error) => log::warn!("Copied the text without its image: {error}"),
+            Ok(()) => {
+                bytes.extend_from_slice(&image.bytes);
+                let format = image_format_atom(image.format);
+                data.push(ClipboardData { bytes, format });
+            }
+        }
     }
-    let text = item.text();
     if text.is_some() || data.is_empty() {
         data.push(ClipboardData {
             bytes: text.unwrap_or_default().into_bytes(),
             format: text_format,
         });
     }
-    data
+    Ok(data)
 }
 
 #[cfg(test)]
@@ -1329,6 +1335,7 @@ mod tests {
             _ => JPEG,
         };
         clipboard_data(item, selection, image_format_atom, UTF8)
+            .unwrap()
             .into_iter()
             .map(|data| (data.format, data.bytes))
             .collect()
@@ -1408,6 +1415,42 @@ mod tests {
         assert_eq!(
             offered(&ClipboardItem::new_image(&png), ClipboardKind::Primary),
             [(UTF8, Vec::new())]
+        );
+    }
+
+    #[test]
+    fn an_image_without_memory_for_its_copy_is_refused_or_left_out() {
+        const CHILD: &str = "GPUI_TEST_X11_CLIPBOARD_MEMORY";
+        if std::env::var_os(CHILD).is_none() {
+            let name = std::thread::current().name().unwrap().to_owned();
+            let ran = Command::new(std::env::current_exe().unwrap())
+                .args([&name, "--exact", "--test-threads=1"])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            let out = String::from_utf8_lossy(&ran.stdout);
+            assert!(ran.status.success(), "{}: {out}", ran.status);
+            assert!(out.contains("1 passed"), "{out}");
+            return;
+        }
+        let png = Image::from_bytes(ImageFormat::Png, vec![1; 256 << 20]);
+        let alone = ClipboardItem::new_image(&png);
+        let mixed = ClipboardItem {
+            entries: vec![png.into(), "hello".to_owned().into()],
+        };
+        let sizes = std::fs::read_to_string("/proc/self/statm").unwrap();
+        let pages: u64 = sizes.split(' ').next().unwrap().parse().unwrap();
+        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as u64;
+        let little = libc::rlimit {
+            rlim_cur: pages * page + (128 << 20),
+            rlim_max: libc::RLIM_INFINITY,
+        };
+        assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_AS, &little) }, 0);
+        let data = |item| clipboard_data(item, ClipboardKind::Clipboard, |_| PNG, UTF8);
+        assert!(data(&alone).is_err());
+        assert_eq!(
+            offered(&mixed, ClipboardKind::Clipboard),
+            [(UTF8, b"hello".to_vec())]
         );
     }
 }

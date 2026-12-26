@@ -97,28 +97,19 @@ impl PartialEq for ImageCopy {
 }
 
 impl ImageCopy {
-    pub(crate) fn take_item(&mut self) -> Option<gpui::ClipboardItem> {
-        let size = self.image.png.len();
-        let mut png = full_page::room_for_png(size, size.saturating_mul(2))?;
-        png.extend_from_slice(&self.image.png);
-        let png = gpui::Image::from_bytes(gpui::ImageFormat::Png, png);
-        let bitmap = self.bitmap.take().and_then(|bitmap| {
-            let bitmap = bitmap.take();
-            if bitmap.is_none() {
-                log::warn!("the capture is copied without a bitmap: its memory was needed");
-            }
-            bitmap
+    pub(crate) fn write(mut self, write: impl FnOnce(gpui::ClipboardItem) -> bool) {
+        let (bitmap, _turn) = self.bitmap.map(|made| (made.image, made.turn)).unzip();
+        let png = full_page::room_for(self.image.png.len());
+        self.image.copied = png.is_ok_and(|mut png| {
+            png.extend_from_slice(&self.image.png);
+            let png = gpui::Image::from_bytes(gpui::ImageFormat::Png, png);
+            write(gpui::ClipboardItem {
+                entries: std::iter::once(png)
+                    .chain(bitmap)
+                    .map(gpui::ClipboardEntry::Image)
+                    .collect(),
+            })
         });
-        Some(gpui::ClipboardItem {
-            entries: std::iter::once(png)
-                .chain(bitmap)
-                .map(gpui::ClipboardEntry::Image)
-                .collect(),
-        })
-    }
-
-    pub(crate) fn answer(mut self, copied: bool) {
-        self.image.copied = copied;
         self.answer.send(Ok(self.image));
     }
 }
@@ -439,7 +430,7 @@ pub(crate) mod tests {
                 panic!("a visible instance copies the capture");
             };
             assert!(effects.is_empty());
-            copy.answer(written);
+            copy.write(|_| written);
             let image = reply.block().expect("answered");
             assert_eq!((image.width, image.height), (4, 3));
             assert_eq!((image.copied, &image.png), (written, &png));

@@ -215,11 +215,7 @@ fn write_metadata(text: &str, metadata: &str) -> Result<()> {
 }
 
 fn write_image(item: &Image, has_png: bool) -> Result<bool> {
-    let bitmap = if item.format == ImageFormat::Bmp {
-        plain_bitmap(item.bytes())
-    } else {
-        None
-    };
+    let bitmap = plain_bitmap(item.bytes());
     let mut written = false;
     let native_format = match item.format {
         ImageFormat::Svg => Some(*CLIPBOARD_SVG_FORMAT),
@@ -510,7 +506,8 @@ mod tests {
 
     pub(super) fn bitmap_file(width: i32, height: i32) -> Vec<u8> {
         let row = (width.unsigned_abs() as usize * 3).next_multiple_of(4);
-        let mut file = vec![7; 54 + row * height.unsigned_abs() as usize];
+        let size = 54 + row * height.unsigned_abs() as usize;
+        let mut file: Vec<u8> = (0..size).map(|at| at as u8).collect();
         file[..54].fill(0);
         file[..2].copy_from_slice(b"BM");
         for (at, value) in [(10, 54), (14, 40), (18, width), (22, height)] {
@@ -651,7 +648,10 @@ mod native_tests {
     #[test]
     #[ignore = "writes the real clipboard, so only CI runs it"]
     fn a_picture_with_a_bitmap_is_offered_as_png_first_and_as_a_bitmap() {
-        use windows::Win32::{Graphics::Gdi::HBITMAP, System::Ole::CF_BITMAP};
+        use windows::Win32::{
+            Graphics::Gdi::{CreateCompatibleDC, DeleteDC, GetPixel, HGDIOBJ, SelectObject},
+            System::Ole::CF_BITMAP,
+        };
 
         let file = super::tests::bitmap_file(3, 2);
         let bitmap = Image::from_bytes(ImageFormat::Bmp, file.clone());
@@ -678,7 +678,24 @@ mod native_tests {
         {
             let _clip = ClipboardGuard::open().expect("nobody else holds the clipboard");
             let old = unsafe { GetClipboardData(CF_BITMAP.0 as u32) }.expect("Windows makes it");
-            assert!(!HBITMAP(old.0).is_invalid());
+            let pixels = unsafe {
+                let canvas = CreateCompatibleDC(None);
+                let before = SelectObject(canvas, HGDIOBJ(old.0));
+                assert!(!before.is_invalid(), "a bitmap to draw from");
+                let pixels: Vec<_> = (0..2)
+                    .flat_map(|y| (0..3).map(move |x| (x, y)))
+                    .map(|(x, y)| GetPixel(canvas, x, y).0.to_le_bytes())
+                    .collect();
+                SelectObject(canvas, before);
+                assert!(DeleteDC(canvas).as_bool());
+                pixels
+            };
+            let rows = [&file[66..75], &file[54..63]].concat();
+            let expected: Vec<_> = rows
+                .chunks_exact(3)
+                .map(|pixel| [pixel[2], pixel[1], pixel[0], 0])
+                .collect();
+            assert_eq!(pixels, expected, "the last row of the file is the top one");
         }
         assert_eq!(read_from_clipboard(), Some(item(&[&png])));
 

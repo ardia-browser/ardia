@@ -57,21 +57,16 @@ rule:
               field: value
               any:
                 - matches: guarded-write
+                - regex: ^copy\.write\(\|item\| cx\.write_to_clipboard\(item\)\)$
                 - kind: block
                   has:
-                    kind: expression_statement
-                    nthChild: { position: 1, reverse: true }
+                    all:
+                      - nthChild: 1
+                      - nthChild: { position: 1, reverse: true }
                     any:
-                      - has:
+                      - matches: guarded-write
+                      - kind: expression_statement
+                        has:
                           matches: guarded-write
-                        any:
-                          - nthChild: 1
-                          - follows:
-                              nthChild: 1
-                              regex: ^let image =
-                      - regex: ^copy\.answer\(item\.is_some_and\(\|item\| cx\.write_to_clipboard\(item\)\)\);$
-                        follows:
-                          nthChild: 1
-                          regex: ^let item = copy\.take_item\(\);$
     - not:
         matches: in-test-code

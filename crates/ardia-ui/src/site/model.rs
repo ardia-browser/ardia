@@ -84,6 +84,7 @@ pub struct VerificationAsk {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DeviceOptionView {
+    pub pick: i32,
     pub name: String,
     pub connected: bool,
     pub paired: bool,

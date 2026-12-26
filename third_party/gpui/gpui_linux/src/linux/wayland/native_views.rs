@@ -920,6 +920,13 @@ impl WaylandNativeViews {
                 attached.sent = Some(placement);
             }
             let shown_now = unsent || !attached.resize.has_committed(attached.placements_sent);
+            if shown_now
+                && !self.synchronized.get()
+                && let Some(subsurface) = &attached.subsurface
+            {
+                subsurface.set_sync();
+                attached.positioned_by_next_parent_commit = true;
+            }
             to_report.push((
                 attached.key,
                 attached.generation,
@@ -1760,6 +1767,7 @@ mod tests {
         tasks: RefCell<Vec<Box<dyn FnOnce()>>>,
         placed: RefCell<Vec<(u64, NativeViewFrame, u64)>>,
         shown_now: RefCell<Vec<bool>>,
+        cuts: RefCell<Option<wl_surface::WlSurface>>,
         gone: RefCell<Vec<u64>>,
     }
 
@@ -1797,6 +1805,9 @@ mod tests {
         ) {
             self.placed.borrow_mut().push((view, placement, seq));
             self.shown_now.borrow_mut().push(shown_now);
+            if shown_now && let Some(page) = &*self.cuts.borrow() {
+                page.commit();
+            }
         }
     }
 
@@ -2570,6 +2581,61 @@ mod tests {
                     .get(&below_window)
                     .is_some_and(|region| !self.regions_with_area.contains(region))
         }
+    }
+
+    #[test]
+    fn a_page_cut_outside_an_interactive_resize_changes_with_the_window() {
+        const PAGE_CUT: (u32, u32) = (0, 6);
+        let host = Rc::new(RecordingHost::default());
+        let mut window = RecordedWindow::with_host(1, Some(host.clone()));
+        let (id, page) = window.pages[0];
+        window.views.place_pages(placed_at(id, 800));
+        window.parent_surface.commit();
+        window.views.after_commit();
+        window.connection.flush().unwrap();
+        let subsurface = requests_sent(&mut window.server)
+            .into_iter()
+            .find(|(object, opcode, args)| {
+                *object == window.subcompositor && *opcode == 1 && args[1] == page
+            })
+            .unwrap()
+            .2[0];
+        let surface = window.views.views.borrow()[0].surface.clone();
+        *host.cuts.borrow_mut() = Some(surface);
+
+        let start = std::time::Instant::now();
+        window.views.hold_pages(placed_at(id, 700), start);
+        window
+            .views
+            .hold_pages(placed_at(id, 700), start + RESIZE_WAIT_CAP);
+        window.views.place_pages(placed_at(id, 700));
+        window.parent_surface.commit();
+        window.views.after_commit();
+        window.connection.flush().unwrap();
+        let order: Vec<(u32, u32)> = requests_sent(&mut window.server)
+            .into_iter()
+            .filter_map(|(object, opcode, _)| {
+                if object == page && opcode == 6 {
+                    Some(PAGE_CUT)
+                } else if object == subsurface && matches!(opcode, 4 | 5)
+                    || object == window.parent && opcode == 6
+                {
+                    Some((object, opcode))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert_eq!(
+            order,
+            [
+                (subsurface, 4),
+                PAGE_CUT,
+                (window.parent, 6),
+                (subsurface, 5)
+            ],
+            "the cut waits for the window's commit, then the page draws on its own again"
+        );
     }
 
     #[test]

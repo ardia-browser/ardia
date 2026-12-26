@@ -83,7 +83,7 @@ impl HeldKeys {
             } if closed => held_since_a_window_closed,
             Press::InPage { marked_repeat, .. } => known.is_some() && marked_repeat,
         };
-        if held {
+        if held && known.is_some() {
             return closed;
         }
         self.0.retain(|key| !is_this(key));
@@ -96,6 +96,11 @@ impl HeldKeys {
         });
         false
     }
+
+    fn let_go(&mut self, name: &String, is_open: impl Fn(WindowId) -> bool) {
+        self.0
+            .retain(|key| !key.names.contains(name) || !is_open(key.pressed_in));
+    }
 }
 
 pub(crate) fn drop_outlived(
@@ -103,8 +108,16 @@ pub(crate) fn drop_outlived(
     event: &PlatformInput,
     cx: &mut App,
 ) -> Option<DispatchEventResult> {
-    let PlatformInput::KeyDown(press) = event else {
-        return None;
+    let press = match event {
+        PlatformInput::KeyDown(press) => press,
+        PlatformInput::KeyUp(release) => {
+            let windows = &cx.windows;
+            cx.held_keys.let_go(&release.keystroke.key, |origin| {
+                windows.contains_key(origin)
+            });
+            return None;
+        }
+        _ => return None,
     };
     let native = NATIVE_PRESS.take().unwrap_or_default();
     let mut names = native.any_shift_names;

@@ -1,7 +1,7 @@
 use crate::{
     AnyWindowHandle, AppContext as _, Context, FocusHandle, InputEvent as _,
-    InteractiveElement as _, IntoElement, KeyDownEvent, Keystroke, ParentElement as _, Render,
-    TestAppContext, Window, dispatch_native_key, div, key_held_since_a_window_closed,
+    InteractiveElement as _, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, ParentElement as _,
+    Render, TestAppContext, Window, dispatch_native_key, div, key_held_since_a_window_closed,
     note_keys_held_since_a_window_closed,
 };
 
@@ -98,6 +98,16 @@ impl X11<'_> {
             }
             Step::LetGo => {
                 self.down_since = None;
+                if !page {
+                    let release = KeyUpEvent {
+                        keystroke: Keystroke::parse("ctrl-shift-w").unwrap(),
+                    };
+                    self.cx
+                        .update_window(front, |_, window, cx| {
+                            window.dispatch_event(release.to_platform_input(), cx);
+                        })
+                        .unwrap();
+                }
                 self.note_held(false);
                 self.chromium_saw_press &= !page;
             }
@@ -307,4 +317,49 @@ fn another_key_pressed_meanwhile_frees_no_held_key(cx: &mut TestAppContext) {
     assert!(page_drops(cx, "w", true) && page_drops(cx, "t", true));
     assert!(!page_drops(cx, "w", false), "a new press");
     assert!(page_drops(cx, "t", true), "says nothing about another key");
+}
+
+#[crate::test]
+fn a_key_let_go_before_its_window_closed_drops_nothing_later(cx: &mut TestAppContext) {
+    for lets_go_first in [true, false] {
+        let [first, second] = [(); 2].map(|()| {
+            let window = cx.add_window(|_, cx| ClosesOnKey(cx.focus_handle()));
+            window
+                .update(cx, |view, window, cx| window.focus(&view.0, cx))
+                .unwrap();
+            AnyWindowHandle::from(window)
+        });
+        let keystroke = || Keystroke::parse("ctrl-shift-w").unwrap();
+        let send = |cx: &mut TestAppContext, window: AnyWindowHandle, down: Option<bool>| {
+            let event = match down {
+                Some(is_held) => KeyDownEvent {
+                    keystroke: keystroke(),
+                    is_held,
+                    prefer_character_input: false,
+                }
+                .to_platform_input(),
+                None => KeyUpEvent {
+                    keystroke: keystroke(),
+                }
+                .to_platform_input(),
+            };
+            cx.update_window(window, |_, window, cx| {
+                window.dispatch_event(event, cx);
+                std::mem::take(&mut window.removed)
+            })
+            .unwrap()
+        };
+        assert!(send(cx, first, Some(false)));
+        if lets_go_first {
+            send(cx, first, None);
+        }
+        cx.update_window(first, |_, window, _| window.remove_window())
+            .unwrap();
+        if !lets_go_first {
+            send(cx, second, None);
+        }
+        assert_eq!(send(cx, second, Some(true)), lets_go_first);
+        cx.update_window(second, |_, window, _| window.remove_window())
+            .unwrap();
+    }
 }

@@ -1722,7 +1722,7 @@ impl X11Client {
                 let state = &mut *state;
                 state
                     .fast_key_repeats
-                    .raw_released(event.detail, &state.xcb_connection)
+                    .raw_released(&event, &state.xcb_connection)
                     .log_err();
             }
             Event::XinputRawButtonPress(event) => {

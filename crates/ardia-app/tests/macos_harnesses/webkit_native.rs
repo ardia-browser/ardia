@@ -3422,12 +3422,14 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
         }
     }
 
-    fn keep_website_data_apart(part: &str) {
+    fn keep_files_apart(part: &str) {
         let folder = std::env::temp_dir()
             .join("ardia-webkit-native-parts")
             .join(part);
         let _ = std::fs::create_dir_all(&folder);
-        unsafe { std::env::set_var("ARDIA_DATA_DIR", folder) };
+        for name in ["ARDIA_DATA_DIR", "TMPDIR"] {
+            unsafe { std::env::set_var(name, &folder) };
+        }
     }
 
     fn run_only(wanted: &str, run: &mut Run, base: &str, server: &Server) -> Result<(), String> {
@@ -3480,7 +3482,7 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
             }
         };
         if let Some(part) = &part {
-            keep_website_data_apart(part);
+            keep_files_apart(part);
         }
         unsafe {
             let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];

@@ -4147,7 +4147,8 @@ class RunnerTest(unittest.TestCase):
             everything,
             r"if part\.is_none\(\) \{\s*for \(_, group\) in GROUP_PARTS\.iter\(\)\.flat_map\(\|\(_, groups\)\| \*groups\) \{\s*group\(",
         )
-        self.assertLess(everything.index("keep_website_data_apart(part)"), everything.index("serve()"))
+        self.assertLess(everything.index("keep_files_apart(part)"), everything.index("serve()"))
+        self.assertIn('for name in ["ARDIA_DATA_DIR", "TMPDIR"] {', source)
 
     def test_macos_clippy_runs_beside_the_test_build_and_finishes_before_any_test(self):
         with contextlib.ExitStack() as stack, contextlib.redirect_stdout(io.StringIO()):

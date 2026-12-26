@@ -63,7 +63,7 @@ pub fn forget_removed_pages(
         Removed::Pages(urls) => urls.iter().map(|url| page_key(url)).collect(),
         Removed::Visited { .. } => HashSet::new(),
     };
-    let gone = |tab: &TabSnapshot, closed_at: Millis| {
+    let gone = |tab: &TabSnapshot, closed_at: Option<Millis>| {
         let named = match removed {
             Removed::Pages(_) => pages.contains(&page_key(&tab.url)),
             Removed::Visited { since: None, .. } => true,
@@ -76,7 +76,11 @@ pub fn forget_removed_pages(
                 .flatten()
                 .find_map(|h| h.get(&tab.url))
                 .map_or_else(
-                    || tab.last_active_at.unwrap_or(closed_at) >= since,
+                    || {
+                        tab.last_active_at
+                            .or(closed_at)
+                            .is_none_or(|shown| (since..=until).contains(&shown))
+                    },
                     |page| (since..=until).contains(&page.last_visit),
                 ),
         };
@@ -90,7 +94,7 @@ pub fn forget_removed_pages(
             .snapshots()
             .chain(parked.flat_map(|park| park.tabs.iter().map(|pin| &pin.snapshot)))
             .chain(undo.flat_map(|undo| undo.entries.iter().map(|c| &c.tab)))
-            .any(|tab| gone(tab, Millis::MAX))
+            .any(|tab| gone(tab, None))
     };
     if !affected {
         return false;
@@ -112,7 +116,7 @@ pub fn forget_removed_pages(
         if w.tabs.is_empty() {
             return Some(w.clone());
         }
-        w.keeping(|tab| !gone(tab, w.closed_at))
+        w.keeping(|tab| !gone(tab, Some(w.closed_at)))
             .filter(|left| {
                 left.tabs.len() == w.tabs.len()
                     || left.tabs.iter().any(|t| !t.snapshot.url.is_empty())
@@ -130,28 +134,28 @@ pub fn forget_removed_pages(
     let mut cleared = (*state.cleared).clone();
     let mut parked = state.persisted.parked_pins.clone();
     let mut pins_moved = false;
-    closed.tabs.retain(|c| !gone(&c.tab, c.closed_at));
+    closed.tabs.retain(|c| !gone(&c.tab, Some(c.closed_at)));
     closed
         .cleaned_tabs
-        .retain(|c| syncs(c) || !gone(&c.tab, c.closed_at));
+        .retain(|c| syncs(c) || !gone(&c.tab, Some(c.closed_at)));
     for cleaned in closed.private_cleaned.values_mut() {
-        cleaned.retain(|c| !gone(&c.tab, c.closed_at));
+        cleaned.retain(|c| !gone(&c.tab, Some(c.closed_at)));
     }
     closed.windows = closed.windows.iter().filter_map(kept_window).collect();
     for groups in [&mut closed.groups, &mut closed.deleted_groups] {
-        let kept = |g: &ClosedGroup| g.keeping(|tab| !gone(tab, g.closed_at));
+        let kept = |g: &ClosedGroup| g.keeping(|tab| !gone(tab, Some(g.closed_at)));
         *groups = groups.iter().filter_map(kept).collect();
     }
-    cleared.retain(|_, undo| !undo.entries.iter().any(|c| gone(&c.tab, c.closed_at)));
+    cleared.retain(|_, undo| !undo.entries.iter().any(|c| gone(&c.tab, Some(c.closed_at))));
     for pin in parked.values_mut().flat_map(|park| &mut park.tabs) {
         let Some(home) = pin.snapshot.pinned_url.clone() else {
             continue;
         };
-        if same_entry(&home, &pin.snapshot.url) || !gone(&pin.snapshot, Millis::MAX) {
+        if same_entry(&home, &pin.snapshot.url) || !gone(&pin.snapshot, None) {
             continue;
         }
         pin.snapshot.url = home;
-        let home_gone = gone(&pin.snapshot, Millis::MAX);
+        let home_gone = gone(&pin.snapshot, None);
         let tab = &mut pin.snapshot;
         let seen = history.and_then(|h| h.get(&tab.url)).filter(|_| !home_gone);
         tab.title = seen.map(|page| page.title.clone()).unwrap_or_default();

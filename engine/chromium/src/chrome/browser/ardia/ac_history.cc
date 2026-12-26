@@ -141,13 +141,23 @@ class Watcher : public ProfileState, public history::HistoryServiceObserver {
   void OnHistoryDeletions(history::HistoryService*,
                           const history::DeletionInfo& info) override {
     if (info.time_range().IsValid() || info.IsAllHistory()) {
-      Add(base::DictValue()
-              .Set("kind", "deleted")
-              .Set("all", true)
-              .Set("urls", base::ListValue()));
+      base::DictValue change = base::DictValue()
+                                   .Set("kind", "deleted")
+                                   .Set("all", true)
+                                   .Set("urls", base::ListValue());
+      if (!info.restrict_urls().has_value()) {
+        change.Set("expired", info.is_from_expiration());
+        const history::DeletionTimeRange& range = info.time_range();
+        change.Set("from", range.begin().is_null() ? 0.0 : Ms(range.begin()));
+        if (!range.end().is_null() && !range.end().is_max()) {
+          change.Set("to", Ms(range.end()));
+        }
+      }
+      Add(std::move(change));
       return;
     }
-    AddRows(info.deleted_rows(), ChangeKind::kDeleted);
+    AddRows(info.deleted_rows(), ChangeKind::kDeleted,
+            info.is_from_expiration());
   }
 
   void HistoryServiceBeingDeleted(history::HistoryService*) override {
@@ -163,7 +173,9 @@ class Watcher : public ProfileState, public history::HistoryServiceObserver {
 
   enum class ChangeKind { kModified, kDeleted };
 
-  void AddRows(const history::URLRows& rows, ChangeKind kind) {
+  void AddRows(const history::URLRows& rows,
+               ChangeKind kind,
+               bool expired = false) {
     auto row = rows.begin();
     while (row != rows.end()) {
       base::ListValue batch;
@@ -180,6 +192,7 @@ class Watcher : public ProfileState, public history::HistoryServiceObserver {
         Add(base::DictValue()
                 .Set("kind", "deleted")
                 .Set("all", false)
+                .Set("expired", expired)
                 .Set("urls", std::move(batch)),
             count);
       } else {

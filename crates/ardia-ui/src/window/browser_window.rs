@@ -5338,7 +5338,7 @@ impl Render for BrowserWindowView {
         crate::sidebar::drag::note_frame();
         let glows = crate::ntp::GlowPass::begin();
         let root = self.render_root(window, cx);
-        self.keyboard.follow(&self.focus, &self.host, window, cx);
+        self.follow_who_takes_keys(window, cx);
         crate::pages::downloads::probe_files_after_draw(cx);
         self.follow_glow(glows.end(), window, cx);
         self.resume_switch_redraw_for_late_glide(window, cx);

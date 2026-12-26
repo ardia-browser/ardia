@@ -98,7 +98,13 @@ class AppExtensionViewTests(unittest.TestCase):
         self.assertLess(finish.index('ParkX11PageWindow('), finish.index('view->ShowInactive()'))
         place = body(self.host, 'base::DictValue PlaceNativePage(')
         self.assertLess(place.index('ExtensionViewWithSurface('), place.index('HostedBrowserWithSurface('))
+        self.assertRegex(finish, r'if \(rounds\) \{\s*params->opacity =\s*views::Widget::InitParams::WindowOpacity::kTranslucent;')
+        self.assertIn('kind == AppExtensionViewKind::kPopup);', finish[finish.index('configure_params'):finish.index('before_widget_close')])
+        self.assertIn('PageCornersArg(args, *placement)', place)
+        corners = top_body(self.view, 'void DesktopExtensionView::SetCornerRadii(')
+        self.assertIn('web_view_->holder()->SetNativeViewCornerRadii(radii);', corners)
         placed = body(self.host, 'base::DictValue PlaceExtensionView(')
+        self.assertLess(placed.index('SetCornerRadii(corners)'), placed.index('hosted.view->ShowInactive()'))
         self.assertLess(placed.index('PlaceWaylandNative('), placed.index('hosted.view->ShowInactive()'))
 
     def test_a_view_closes_with_its_window_and_tells_the_app_when_chrome_closes_it(self):

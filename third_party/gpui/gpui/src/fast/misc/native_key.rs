@@ -1,6 +1,7 @@
 use std::cell::Cell;
 
 use crate::Modifiers;
+
 #[allow(missing_docs)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NativeKey {
@@ -20,11 +21,13 @@ impl Drop for Restore {
         PRESSED.set(self.0);
     }
 }
+
 #[allow(missing_docs)]
 pub fn with_native_key<R>(key: NativeKey, handle: impl FnOnce() -> R) -> R {
     let _restore = Restore(PRESSED.replace(Some(key)));
     handle()
 }
+
 #[allow(missing_docs)]
 pub fn native_key() -> Option<NativeKey> {
     PRESSED.get()

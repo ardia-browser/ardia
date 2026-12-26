@@ -276,6 +276,8 @@ class StartupBackground(unittest.TestCase):
             (webui, 'void RefuseIncompleteMigration'),
         ]:
             self.assertIn('IsBackgroundLaunch()', function(source, signature))
+        for signature in ('void RefuseMissingBundle', 'void RefuseIncompleteMigration'):
+            self.assertRegex(function(webui, signature), r'(?s)MarkStartSettled\(\);.*MessageBoxW')
         self.assertRegex(
             main, r'void PostMainMessageLoopRun\(\) override \{\s*OpenRecoveryNotice\(\)\.reset\(\);')
 

@@ -29,7 +29,7 @@ fn send_start_failure(client: &Client, dir: &DataDir) -> Result<bool, PersistErr
     if !dir.exists(START_FAILURE) {
         return Ok(false);
     }
-    let consent = ardia_telemetry::consent_now();
+    let consent = crate::counted::token();
     let since_epoch = dir
         .path(START_FAILURE)?
         .metadata()?

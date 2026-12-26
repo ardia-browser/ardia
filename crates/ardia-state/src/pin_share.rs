@@ -9,8 +9,10 @@ use crate::windows::{BrowserWindow, WindowKind};
 
 mod leaving_pages;
 mod on_screen;
+mod page_state;
 pub use leaving_pages::leave_shared_pages;
 use on_screen::{on_screen_in_front, pictures_of_pages_elsewhere, shown_in};
+pub use page_state::{is_page_asleep, is_page_unloaded, is_unloaded_pin};
 
 pub fn holder_of_page(tab: Option<&Tab>) -> Option<&TabId> {
     match &tab?.page.kind {
@@ -199,22 +201,6 @@ pub fn live_page_of(s: &BrowserState, id: &TabId) -> TabId {
         .filter(|t| is_frozen(t))
         .and_then(|_| holder_of(s, id))
         .map_or_else(|| id.clone(), |holder| holder.id.clone())
-}
-
-pub fn is_page_unloaded(s: &BrowserState, id: &TabId) -> bool {
-    let Some(t) = s.tabs.get(id) else {
-        return false;
-    };
-    let needs_page = !t.url.is_empty() && !has_page(t) && !is_frozen(t);
-    if !needs_page {
-        return false;
-    }
-    let live = live_pin_keys(&s.tabs).contains(t.pin_key());
-    !live || holder_of(s, id).is_none()
-}
-
-pub fn is_unloaded_pin(s: &BrowserState, id: &TabId) -> bool {
-    is_page_unloaded(s, id) && s.in_pinned_container(id.as_str())
 }
 
 type LivePinKeys = Arc<HashSet<String>>;
@@ -785,6 +771,23 @@ pub(crate) mod tests {
             Some(crate::ContainerId::new("default-work"));
         assert!(holder_of(&s, &copy).is_none());
         assert!(is_page_unloaded(&s, &copy));
+        assert!(is_page_asleep(&s, &s.tabs[&copy]));
+    }
+
+    #[test]
+    fn a_pinned_copy_sleeps_only_while_no_other_copy_holds_its_page() {
+        let mut s = two_windows();
+        let copy = TabId::new("b");
+        assert_eq!(page(&s, "b"), PageKind::Asleep);
+        assert!(!is_page_asleep(&s, &s.tabs[&copy]));
+        assert!(!is_page_asleep(&s, &s.tabs[&TabId::new("a")]));
+        Arc::make_mut(
+            Arc::make_mut(&mut s.tabs)
+                .get_mut(&TabId::new("a"))
+                .unwrap(),
+        )
+        .page = TabPage::ASLEEP;
+        assert!(is_page_asleep(&s, &s.tabs[&copy]));
     }
 
     #[test]

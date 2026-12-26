@@ -286,7 +286,7 @@ pub fn row_marks(state: &BrowserState, tab: &Tab) -> RowMarks {
     marks_for(
         &state.settings,
         ardia_state::pin_share::is_page_unloaded(state, &tab.id),
-        tab.page.is_asleep(),
+        ardia_state::pin_share::is_page_asleep(state, tab),
         closed_top_app(state, tab),
     )
 }

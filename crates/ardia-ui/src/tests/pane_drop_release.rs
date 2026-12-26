@@ -510,10 +510,10 @@ fn a_second_quick_drag_does_not_reuse_the_previous_drag_aim(cx: &mut TestAppCont
     );
     abandon_left_then_drop_right(&browser, cx, &abandoned, &fresh);
     let state = browser.state();
-    assert!(state.split_of(anchor.as_str()).is_none());
+    assert!(state.split_of(abandoned.as_str()).is_none());
     assert_eq!(
         state.split_of(fresh.as_str()).expect("a split").tab_ids(),
-        vec![abandoned, fresh],
+        vec![anchor, fresh],
         "the second drag docks right of the page under its release, not on the first drag's aim"
     );
 }

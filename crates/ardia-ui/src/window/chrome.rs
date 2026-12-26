@@ -381,8 +381,7 @@ impl TabHoverCard {
                 .flatten()
                 .map(pinned_line),
             full_url,
-            sleeping: tab.page.is_asleep()
-                && ardia_state::pin_share::is_page_unloaded(state, &tab.id),
+            sleeping: ardia_state::pin_share::is_page_asleep(state, tab),
             favicon,
             icon_side,
             p: *p,

@@ -437,7 +437,7 @@ fn dias_sidebar_is_only_offered_where_it_can_be_read() {
             source_id: dia.id.clone(),
             source_name: dia.name.clone(),
             profiles: dia.profiles.clone(),
-            kinds: dia.kinds.clone(),
+            kinds: vec!["tabs".to_owned()],
             ..ImportPlan::default()
         };
         let cancel = AtomicBool::new(false);

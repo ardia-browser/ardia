@@ -20,6 +20,18 @@ use crate::omnibox::{CommandPanel, Disposition, Outcome, PanelKey, PanelMsg};
 use crate::primitives::text_input::{InputEvent, SubmitKind};
 use crate::window::browser_window::{BrowserWindowView, Destination};
 
+pub(crate) fn closes_extension_popup<E: gpui::InteractiveElement>(
+    emit: crate::msg::Emit,
+) -> impl FnOnce(E) -> E {
+    move |shell| {
+        shell.capture_any_mouse_down(move |event, window, cx| {
+            if event.button == gpui::MouseButton::Left {
+                emit.send(Msg::CloseExtensionPopup, window, cx);
+            }
+        })
+    }
+}
+
 pub fn hero_shown(state: &BrowserState, window: &str) -> Option<TabId> {
     hero_shown_beside(state, window, |_| false)
 }
@@ -145,8 +157,8 @@ impl BrowserWindowView {
         }
         if matches!(event, InputEvent::Cancel)
             && self.panel.is_hero()
-            && self.panel.is_clean(cx)
-            && self.fresh_tab_returns_to().is_some()
+            && (self.host.extension_popup(&self.window_id).is_some()
+                || (self.panel.is_clean(cx) && self.fresh_tab_returns_to().is_some()))
         {
             self.dismiss_by_key(window, cx);
             return;

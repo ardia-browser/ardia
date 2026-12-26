@@ -2100,20 +2100,22 @@ fn a_page_that_can_still_be_reached_is_not_reported_as_lost() {
     let cases: [(&str, &str, Forget, Vec<Op>); 4] = [
         (
             "moving a pin onto a copy that is at its pinned address",
-            "tab-test-4",
+            "tab-test-2",
             |s| {
                 for tab in Arc::make_mut(&mut s.tabs).values_mut() {
                     Arc::make_mut(tab).pinned_url = Some("https://moved.example/".into());
                 }
             },
             vec![
+                Op::Activate(0),
+                Op::Pin(0, 1),
+                Op::Navigate(0),
+                Op::Commit(0, false),
+                Op::Close(vec![0], false),
                 window(),
-                Op::Pin(103, 1),
-                Op::Activate(169),
-                Op::Navigate(47),
-                Op::Commit(29, false),
-                Op::Close(vec![42], false),
-                Op::Move(91, 13, 0),
+                Op::Commit(27, false),
+                Op::Close(vec![106], false),
+                Op::Move(29, 182, 0),
             ],
         ),
         (

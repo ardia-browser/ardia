@@ -182,6 +182,7 @@ mod sidebar_peek_dock;
 mod sidebar_peek_holds;
 mod sidebar_peek_speed;
 mod sidebar_profile_name;
+mod sidebar_resize_gone;
 mod sidebar_rows;
 mod sidebar_scale;
 mod sidebar_scroll_clip;

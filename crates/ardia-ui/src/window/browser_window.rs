@@ -5376,6 +5376,12 @@ impl BrowserWindowView {
         let menu_bar_shown = self.menu_bar_shown(window, page_full);
         let mut layout = self.compute_layout(window, now, menu_bar_shown);
         layout.collapse_empty_header(self, private);
+        if self.ui.sidebar_drag.is_some() && layout.resize.is_none() {
+            ardia_telemetry::counts::count("sidebar_resize_handle_gone");
+            crate::sidebar::resize::cancel(self.window_id.as_str(), window, cx);
+            self.ui.sidebar_drag = None;
+            cx.notify();
+        }
         let (removed, kept_by_menu_bar) =
             self.remove_in_full_screen(window, page_full, menu_bar_shown);
         if kept_by_menu_bar && self.frame_removed_in_full_screen {

@@ -4,6 +4,25 @@ use crate::types::{EngineProfileId, EngineTabId, EngineWindowId, Rect};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub enum OfferPlace {
+    #[default]
+    Behind,
+    Front,
+    Split,
+}
+
+impl OfferPlace {
+    pub fn told(front: bool, split: bool) -> Self {
+        match (front, split) {
+            (true, _) => OfferPlace::Front,
+            (false, true) => OfferPlace::Split,
+            (false, false) => OfferPlace::Behind,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum OfferClick {
     #[default]
     None,
@@ -26,7 +45,7 @@ impl OfferClick {
 pub struct TabOffer {
     pub id: String,
     pub url: String,
-    pub foreground: bool,
+    pub place: OfferPlace,
     pub profile: String,
     pub profile_id: Option<EngineProfileId>,
     pub opener: Option<EngineTabId>,

@@ -8034,7 +8034,7 @@ mod tests {
         let private_offer = ardia_engine::TabOffer {
             id: "ardiacore:50".into(),
             url: "https://private.test/".into(),
-            foreground: true,
+            place: ardia_engine::OfferPlace::Front,
             profile_id: Some(private_engine_profile),
             window: Some(gone),
             ..Default::default()
@@ -8257,7 +8257,7 @@ mod tests {
         let from = |window: Option<EngineWindowId>| ardia_engine::TabOffer {
             id: "ardiacore:80".into(),
             url: "chrome://newtab/".into(),
-            foreground: true,
+            place: ardia_engine::OfferPlace::Front,
             window,
             ..Default::default()
         };
@@ -8342,7 +8342,7 @@ mod tests {
         let offer = ardia_engine::TabOffer {
             id: "ardiacore:83".into(),
             url: "chrome://newtab/".into(),
-            foreground: true,
+            place: ardia_engine::OfferPlace::Front,
             profile_id: Some(private_engine_profile),
             ..Default::default()
         };
@@ -8520,7 +8520,7 @@ mod tests {
         let offer = ardia_engine::TabOffer {
             id: "ardiacore:84".into(),
             url: "chrome://newtab/".into(),
-            foreground: true,
+            place: ardia_engine::OfferPlace::Front,
             profile_id: Some(work_engine_profile),
             ..Default::default()
         };
@@ -8547,7 +8547,7 @@ mod tests {
         let offer = ardia_engine::TabOffer {
             id: "ardiacore:85".into(),
             url: "chrome://newtab/".into(),
-            foreground: true,
+            place: ardia_engine::OfferPlace::Front,
             ..Default::default()
         };
         assert_eq!(h.app.window_for_new_tab_offer(&offer), Some(closing));

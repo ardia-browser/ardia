@@ -701,6 +701,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
 
     TheLifecycle().BeginStart(std::this_thread::get_id());
     ardia::desktop::InstallDesktopNavigationHold();
+    ardia::desktop::InstallDesktopSplitLinks();
     const ardia::desktop::DesktopQuestion ask =
         base::BindRepeating([](const base::DictValue& question) {
           return TheHost().AskQuestion(question);

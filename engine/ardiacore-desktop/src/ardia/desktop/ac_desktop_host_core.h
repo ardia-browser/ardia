@@ -217,6 +217,8 @@ class DesktopHostCore {
 
 void SkipAutomationTabsInTabRestore();
 
+void InstallDesktopSplitLinks();
+
 }
 
 #endif

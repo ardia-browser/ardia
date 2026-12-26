@@ -206,6 +206,7 @@ chromium chromium-lazy-subframe-input-hook.patch linux,win
 chromium chromium-link-to-copy.patch linux,win
 chromium chromium-swipe-back-asks-app.patch linux,win
 chromium chromium-hosted-omnibox-keyword-provider-only.patch linux,win
+chromium chromium-open-link-in-split.patch linux,win
 chromium chromium-blink-memory-monitor-off.patch
 chromium chromium-selector-token-collector-fast-path.patch
 chromium chromium-html-fastpath-character-references.patch

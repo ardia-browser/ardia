@@ -2088,17 +2088,7 @@ impl SettingsWindowView {
         {
             return;
         }
-        let main = match &profile {
-            Some(target) => state
-                .main_window_for(Some(target))
-                .filter(|id| {
-                    state
-                        .window(id.as_str())
-                        .is_some_and(|w| &w.profile_id == target)
-                })
-                .cloned(),
-            None => state.main_window_for(None).cloned(),
-        };
+        let main = passed_on::matching_main(&state, profile.as_ref());
         match main {
             Some(main) => {
                 self.host.dispatch(Action::NewTab {

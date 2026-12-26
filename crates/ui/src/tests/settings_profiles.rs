@@ -1469,11 +1469,29 @@ fn clear_browsing_data_uses_the_selected_profile_in_spaces_mode(cx: &mut TestApp
     let shown = Browser::show(cx, browser.host.clone(), history.window_id.clone());
     shown.redraw(cx);
     assert!(shown.bounds(cx, "clear-data-dialog").is_some());
+    shown.keys(cx, "escape");
+    assert!(shown.bounds(cx, "clear-data-dialog").is_none());
+    let cleared = || {
+        browser
+            .host
+            .calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                crate::mock::HostCall::ClearBrowsingData { profile, request } => Some((
+                    profile,
+                    request.since.map(|start| request.started_at - start),
+                )),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(cleared().is_empty());
+    super::support::send_settings_command(cx, handle, "clearBrowsingData");
+    shown.redraw(cx);
+    assert_eq!(shown.active(), history.id);
+    assert_eq!(browser.state().tabs.len(), state.tabs.len());
     shown.click(cx, "clear-data-confirm");
-    assert!(browser.host.calls().iter().any(|call| matches!(call,
-        crate::mock::HostCall::ClearBrowsingData { profile, request }
-        if profile == &studio && request.since == Some(request.started_at - 3_600_000)
-    )));
+    assert_eq!(cleared(), [(studio, Some(3_600_000))]);
 }
 
 #[gpui::test]

@@ -3477,7 +3477,6 @@ fn valid_scale_factor(scale_factor: f32) -> bool {
     scale_factor.is_sign_positive() && scale_factor.is_normal()
 }
 
-#[inline]
 fn key_names(xkb: &xkbc::State, key: xproto::Keycode) -> Vec<String> {
     if xkb.key_get_one_sym(key.into()).is_modifier_key() {
         return Vec::new();
@@ -3490,6 +3489,7 @@ fn key_names(xkb: &xkbc::State, key: xproto::Keycode) -> Vec<String> {
         .into()
 }
 
+#[inline]
 fn xkb_state_for_key_event(xkb: &xkbc::State, event_state: xproto::KeyButMask) -> xkbc::State {
     let keymap = xkb.get_keymap();
     let mut key_event_state = xkbc::State::new(&keymap);

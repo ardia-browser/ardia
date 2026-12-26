@@ -1076,6 +1076,7 @@ impl X11NativeViews {
         if self.focused.get() == Some(id) {
             self.focused.set(None);
         }
+        self.keep_keys_from_leaving_with(removed.container);
         self.release(removed);
         self.xcb.flush().log_err();
     }
@@ -1166,14 +1167,31 @@ impl X11NativeViews {
     }
 
     pub(crate) fn view_destroyed(&self, view: xproto::Window) {
-        for attached in self.views.borrow_mut().iter_mut() {
-            if attached.view == view && attached.view_alive {
+        let container = self
+            .views
+            .borrow_mut()
+            .iter_mut()
+            .find(|attached| attached.view == view && attached.view_alive)
+            .map(|attached| {
                 attached.view_alive = false;
                 attached.placement = None;
-                self.xcb.unmap_window(attached.container).log_err();
-            }
+                attached.container
+            });
+        if let Some(container) = container {
+            self.keep_keys_from_leaving_with(container);
+            self.xcb.unmap_window(container).log_err();
+            self.xcb.flush().log_err();
         }
-        self.xcb.flush().log_err();
+    }
+
+    fn keep_keys_from_leaving_with(&self, container: xproto::Window) {
+        if !self.input_focus_ancestors().contains(&container) {
+            return;
+        }
+        let given_back = self.borrows_keys.get() && self.step(Cause::FieldClosed) == Step::GiveBack;
+        if !given_back {
+            self.focus_key_window(x11rb::CURRENT_TIME);
+        }
     }
 
     pub(crate) fn id_for_view(&self, view: xproto::Window) -> Option<NativeViewId> {

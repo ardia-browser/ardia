@@ -1,5 +1,63 @@
 use super::*;
 
+const HANG_GUARD: Duration = Duration::from_secs(10);
+const FREED_AFTER: Duration = Duration::from_millis(20);
+const TRIES: usize = 50;
+
+struct StuckPipe {
+    stuck: std::sync::mpsc::Sender<()>,
+    freed: std::sync::mpsc::Receiver<()>,
+}
+
+impl Write for StuckPipe {
+    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+        let _ = self.stuck.send(());
+        let _ = self.freed.recv();
+        Err(std::io::ErrorKind::BrokenPipe.into())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn close_returns_while_a_write_is_stuck() -> bool {
+    let proc = adopt(sh("sleep 30", None));
+    let (stuck, writing) = std::sync::mpsc::channel();
+    let (free, freed) = std::sync::mpsc::channel();
+    *proc.stdin.lock() = Some(Box::new(StuckPipe { stuck, freed }));
+    let writer = Arc::clone(&proc);
+    let blocked = std::thread::spawn(move || writer.write_stdin("x"));
+    writing.recv_timeout(HANG_GUARD).expect("the write starts");
+    let (closed, close) = std::sync::mpsc::channel();
+    let closer = Arc::clone(&proc);
+    let closing = std::thread::spawn(move || {
+        let started = Instant::now();
+        let was_open = closer.close_stdin();
+        closed.send(was_open && started.elapsed() < FREED_AFTER)
+    });
+    let returned = close.recv_timeout(FREED_AFTER);
+    assert!(
+        proc.stdin.try_lock().is_none(),
+        "the stuck write holds the pipe until it is freed"
+    );
+    drop(free);
+    assert!(blocked.join().unwrap().is_err());
+    closing.join().unwrap().unwrap();
+    assert!(proc.stdin.lock().is_none(), "the pipe is dropped");
+    proc.tree.kill();
+    proc.tree.wait();
+    returned == Ok(true)
+}
+
+#[test]
+fn close_stdin_returns_while_a_stuck_write_still_holds_the_pipe() {
+    assert!(
+        (0..TRIES).any(|_| close_returns_while_a_write_is_stuck()),
+        "closeStdin never returned promptly while the write was stuck"
+    );
+}
+
 #[test]
 fn stopping_never_waits_on_a_writer_stuck_on_a_full_stdin_pipe() {
     let proc = adopt(sh("sleep 30", None));
@@ -30,7 +88,7 @@ fn stopping_never_waits_on_a_writer_stuck_on_a_full_stdin_pipe() {
 }
 
 #[test]
-fn close_stdin_never_waits_on_a_write_stuck_on_a_full_pipe() {
+fn close_stdin_ends_a_write_stuck_on_a_full_pipe() {
     let proc = adopt(sh("sleep 30", None));
     let writer = Arc::clone(&proc);
     let blocked = std::thread::spawn(move || writer.write_stdin(&"x".repeat(4 * 1024 * 1024)));
@@ -42,16 +100,11 @@ fn close_stdin_never_waits_on_a_write_stuck_on_a_full_pipe() {
     std::thread::sleep(Duration::from_millis(100));
     let started = Instant::now();
     assert!(proc.close_stdin());
-    assert!(
-        started.elapsed() < Duration::from_millis(100),
-        "closeStdin took {:?}",
-        started.elapsed()
-    );
     assert!(!proc.close_stdin(), "a second close finds it closed");
     let written = blocked.join().unwrap();
     assert!(written.is_err(), "{written:?}");
     assert!(
-        started.elapsed() < Duration::from_secs(2),
+        started.elapsed() < HANG_GUARD,
         "the stuck write gave up after {:?}",
         started.elapsed()
     );

@@ -2144,35 +2144,52 @@ mod tests {
         assert_eq!(listed, 1, "{:?}", result.items);
     }
 
+    fn best_time_ratio(rounds: usize, subject: impl Fn(), control: impl Fn()) -> f64 {
+        let seconds = |work: &dyn Fn()| {
+            let started = std::time::Instant::now();
+            work();
+            started.elapsed().as_secs_f64()
+        };
+        let (subject, control) = (0..rounds)
+            .map(|_| (seconds(&subject), seconds(&control)))
+            .fold((f64::INFINITY, f64::INFINITY), |best, took| {
+                (best.0.min(took.0), best.1.min(took.1))
+            });
+        subject / control.max(f64::MIN_POSITIVE)
+    }
+
     #[test]
     fn large_histories_under_one_host_stay_fast_with_a_typed_slash() {
         let urls: Vec<String> = (0..20_000)
             .map(|i| format!("https://example.com/team{}/repo{i}/issues", i % 50))
             .collect();
-        let rows: Vec<PageRow<'_>> = urls
-            .iter()
-            .map(|u| PageRow {
-                url: u,
-                title: "Some page title",
-                favicon: None,
-                visits: 3,
-                last_visit: NOW,
-            })
-            .collect();
-        let index = SuggestionIndex::build(rows, Vec::new());
+        let index_of = |urls: &[String]| {
+            SuggestionIndex::build(
+                urls.iter().map(|u| PageRow {
+                    url: u,
+                    title: "Some page title",
+                    favicon: None,
+                    visits: 3,
+                    last_visit: NOW,
+                }),
+                Vec::new(),
+            )
+        };
+        let (large, small) = (index_of(&urls), index_of(&urls[..1_000]));
         let engines = built_in_engines();
-        let started = std::time::Instant::now();
-        let result = build_suggestions(
-            "example.com/team1",
-            &index,
-            &[],
-            &SuggestOptions::new(&engines[0], NOW),
+        let suggest = |index: &SuggestionIndex| {
+            let options = SuggestOptions::new(&engines[0], NOW);
+            let result = build_suggestions("example.com/team1", index, &[], &options);
+            assert!(!result.completion.is_empty());
+        };
+        let ratio = best_time_ratio(
+            5,
+            || suggest(&large),
+            || (0..20).for_each(|_| suggest(&small)),
         );
-        assert!(!result.completion.is_empty());
         assert!(
-            started.elapsed().as_millis() < 500,
-            "{:?}",
-            started.elapsed()
+            ratio < 6.0,
+            "20,000 rows took {ratio:.1}x as long as 20 times 1,000 rows"
         );
     }
 
@@ -3239,18 +3256,27 @@ mod tests {
             .collect();
         let index = SuggestionIndex::build(rows, Vec::new());
         let engines = built_in_engines();
-        let started = std::time::Instant::now();
-        let result = build_suggestions(
-            "site19999",
-            &index,
-            &[],
-            &SuggestOptions::new(&engines[0], NOW),
+        let options = SuggestOptions::new(&engines[0], NOW);
+        let query = Query::new("site19999");
+        let ratio = best_time_ratio(
+            9,
+            || {
+                let result = build_suggestions("site19999", &index, &[], &options);
+                assert!(result.items.len() <= 8);
+            },
+            || {
+                std::hint::black_box(
+                    index
+                        .pages
+                        .iter()
+                        .map(|page| query.score(page))
+                        .sum::<f64>(),
+                );
+            },
         );
-        assert!(result.items.len() <= 8);
         assert!(
-            started.elapsed().as_millis() < 500,
-            "{:?}",
-            started.elapsed()
+            ratio < 0.7,
+            "suggesting took {ratio:.2}x as long as scoring every row once"
         );
     }
 

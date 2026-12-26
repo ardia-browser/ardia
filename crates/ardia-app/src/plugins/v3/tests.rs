@@ -13,13 +13,14 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use super::env::{DevtoolsOp, Done, Guard, V3Env, Watcher};
-use super::host::browser::{TabEvent, TabWatch};
+use super::host::browser::{TabEvent, TabWatch, visible_tabs};
 use super::manager::{Manager, ManagerConfig};
 use super::staging;
 use super::ui::{UiOp, UiSink, UiState};
 
 const WAIT: Duration = Duration::from_secs(30);
 const FAKE_SESSION: i64 = 41;
+const DIFF_OVER_FULL_LISTING: f64 = 2.0;
 
 struct StoreEnv {
     store: Arc<BrowserStore>,
@@ -809,6 +810,53 @@ fn bound_shortcuts_dispatch_from_live_key_input_and_release_with_the_plugin(
 }
 
 #[test]
+fn diffing_one_changed_tab_costs_a_small_multiple_of_listing_the_tabs() {
+    let world = World::new();
+    let first = world.active();
+    for _ in 0..400 {
+        world
+            .host
+            .store()
+            .dispatch(Action::NewTab {
+                window: world.window.clone(),
+                tab: NewTab {
+                    background: true,
+                    ..NewTab::default()
+                },
+            })
+            .unwrap();
+    }
+    let before = world.host.store().snapshot();
+    world.title(&first, "Docs");
+    let after = world.host.store().snapshot();
+    let mut regrouped = (*after).clone();
+    regrouped.groups = Arc::new((*after.groups).clone());
+    for (changed, reuse) in [(after, "reusing"), (Arc::new(regrouped), "rebuilding")] {
+        let mut watch = TabWatch::default();
+        watch.prime(&before, false);
+        let (mut listing, mut diffing) = (Duration::MAX, Duration::MAX);
+        for snapshot in [&changed, &before].into_iter().cycle().take(20) {
+            let started = Instant::now();
+            let listed = visible_tabs(snapshot, false);
+            listing = listing.min(started.elapsed());
+            assert_eq!(listed.len(), 401);
+            let started = Instant::now();
+            let events = watch.changes(snapshot, false);
+            diffing = diffing.min(started.elapsed());
+            assert!(
+                matches!(events.as_slice(), [TabEvent::Updated(tab), TabEvent::Active(_)] if tab.id == first.to_string()),
+                "{events:?}"
+            );
+        }
+        let ratio = diffing.as_secs_f64() / listing.as_secs_f64().max(f64::MIN_POSITIVE);
+        assert!(
+            ratio < DIFF_OVER_FULL_LISTING,
+            "diffing one changed tab while {reuse} the rest took {ratio:.1}x as long as listing every tab"
+        );
+    }
+}
+
+#[test]
 fn the_tab_stream_reports_opens_updates_activation_and_closes() {
     let world = World::new();
     let first = world.active();
@@ -835,12 +883,7 @@ fn the_tab_stream_reports_opens_updates_activation_and_closes() {
         .tab
         .unwrap();
     let snapshot = world.host.store().snapshot();
-    let started = Instant::now();
     let events = watch.changes(&snapshot, false);
-    assert!(
-        started.elapsed() < Duration::from_millis(16),
-        "diffing a commit into tab events fits in a frame"
-    );
     assert!(
         events
             .iter()

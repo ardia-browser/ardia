@@ -108,6 +108,9 @@ pub(crate) fn drop_outlived(
     event: &PlatformInput,
     cx: &mut App,
 ) -> Option<DispatchEventResult> {
+    if cfg!(target_os = "macos") {
+        return None;
+    }
     let press = match event {
         PlatformInput::KeyDown(press) => press,
         PlatformInput::KeyUp(release) => {

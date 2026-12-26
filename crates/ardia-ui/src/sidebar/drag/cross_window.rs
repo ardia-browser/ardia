@@ -2,7 +2,7 @@ use super::*;
 use crate::sidebar::strip_drag::{self, Landing, Release};
 use ardia_state::WindowId;
 
-pub fn track_cross_window<E: InteractiveElement>(root: E, c: &Chrome) -> E {
+pub fn track_cross_window<E: InteractiveElement>(root: E, c: &Chrome, strip_cover: f32) -> E {
     let source = c.window.id.clone();
     let store = c.host.store().clone();
     let emit = c.emit.clone();
@@ -16,8 +16,9 @@ pub fn track_cross_window<E: InteractiveElement>(root: E, c: &Chrome) -> E {
             }
         }
     };
+    let page = carried_tab::PageAbove::of(c, strip_cover);
     root.on_drag_move::<TabDrag>(move |event, win, cx| {
-        note_cross_move(&source, &store, &emit, event, win, cx);
+        note_cross_move(&source, &store, &emit, page, event, win, cx);
     })
     .capture_any_mouse_up(release.clone())
     .on_mouse_up_out(gpui::MouseButton::Left, release)
@@ -27,6 +28,7 @@ fn note_cross_move(
     window: &WindowId,
     store: &Arc<ardia_state::BrowserStore>,
     emit: &Emit,
+    page: Option<carried_tab::PageAbove>,
     event: &DragMoveEvent<TabDrag>,
     win: &mut Window,
     cx: &mut App,
@@ -73,8 +75,12 @@ fn note_cross_move(
         crate::scale::points(b.origin.y + event.event.position.y),
     );
     let tab = event.drag(cx).tab.clone();
+    let was_out = carried_tab::carried_out(window).is_some();
+    carried_tab::note_pointer(page, event.event.position);
     if strip_drag::moved(window, &tab, at) {
         cx.refresh_windows();
+    } else if was_out || carried_tab::carried_out(window).is_some() {
+        win.refresh();
     }
 }
 

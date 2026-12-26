@@ -211,6 +211,58 @@ fn the_page_menu_names_and_searches_with_the_default_engine() {
     );
 }
 
+#[test]
+fn open_link_in_little_ardia_uses_the_clicked_page_and_keeps_private_links_private() {
+    use ardia_state::Action;
+    use ardia_state::windows::WindowKind;
+
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
+    let h = harness();
+    let profile = h.profile();
+    let container = h.state().profiles[&profile].containers[0].id.clone();
+    let source = h
+        .act(Action::OpenInContainer {
+            profile: profile.clone(),
+            container: Some(container.clone()),
+            window: Some(h.window()),
+            url: Some("https://source.example/".into()),
+            new_window: false,
+        })
+        .tab
+        .unwrap();
+    let private = h
+        .act(Action::OpenWindow {
+            kind: WindowKind::Incognito,
+            profile: None,
+            url: Some("https://private.example/".into()),
+            frame: None,
+        })
+        .tab
+        .unwrap();
+    let pick = |tab, url: &str| {
+        h.engine.emit(EngineEvent::ContextMenuCommand {
+            tab,
+            item: "openLinkInLittleArdia".into(),
+            text: url.into(),
+            modifiers: json!({}),
+        });
+        h.pump();
+    };
+    let link = "https://destination.example/path?a=1#section";
+    let before = h.state().tabs.len();
+    pick(h.live(&private), link);
+    pick(h.live(&source), "javascript:alert(1)");
+    assert_eq!(h.state().tabs.len(), before);
+    pick(h.live(&source), link);
+    assert_eq!(h.state().tabs.len(), before + 1);
+    assert_eq!(h.windows(WindowKind::LittleArdia).len(), 1);
+    let opened = h.active(&h.window_of(WindowKind::LittleArdia));
+    assert_eq!(h.tab_profile(&opened), profile);
+    assert_eq!(h.state().tabs[&opened].container_id, Some(container));
+    assert_eq!(h.url(&opened), link);
+    assert_eq!(h.url(&source), "https://source.example/");
+}
+
 #[gpui::test]
 fn page_plugin_actions_are_available_only_in_windows_that_can_show_them(
     cx: &mut gpui::TestAppContext,

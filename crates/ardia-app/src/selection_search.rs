@@ -6,6 +6,7 @@ use ardia_engine::{
 };
 use ardia_state::BrowserState;
 use ardia_state::omnibox::engines::engine_by_id;
+use ardia_state::windows::WindowKind;
 use ardia_ui::UiHost;
 use serde_json::Value;
 
@@ -107,7 +108,7 @@ impl AppCoordinator {
         if let Some(window) = state
             .tab(tab.as_str())
             .and_then(|tab| state.windows.get(&tab.window_id))
-            && window.kind != ardia_state::windows::WindowKind::LittleArdia
+            && window.kind != WindowKind::LittleArdia
             && ardia_ui::chrome_slots::shown_for(
                 ardia_ui::chrome_slots::SlotId::MenusPage,
                 window.id.as_str(),
@@ -123,6 +124,26 @@ impl AppCoordinator {
         items
     }
 
+    pub(crate) fn open_link_in_little_ardia(&self, source: &ardia_state::TabId, url: &str) {
+        let state = self.store().snapshot();
+        let Some(tab) = state.tab(source.as_str()) else {
+            return;
+        };
+        if tab.is_incognito() || ardia_state::engines::site_of(url).is_none() {
+            return;
+        }
+        if let Some(opened) = self.dispatch_quietly(ardia_state::Action::OpenWindow {
+            kind: WindowKind::LittleArdia,
+            profile: Some(tab.profile_id.clone()),
+            url: Some(url.to_owned()),
+            frame: None,
+        }) && let Some(target) = opened.tab
+        {
+            self.give_opener_container(&target, Some(source));
+            self.mark_dirty();
+        }
+    }
+
     pub(crate) fn context_menu_command(
         &self,
         tab: EngineTabId,
@@ -130,6 +151,12 @@ impl AppCoordinator {
         text: &str,
         modifiers: &Value,
     ) {
+        if item == "openLinkInLittleArdia" {
+            if let Some(source) = self.state_tab(tab) {
+                self.open_link_in_little_ardia(&source, text);
+            }
+            return;
+        }
         if item == PLUGIN_MENU {
             if let Some(tab) = self.state_tab(tab) {
                 self.effect(crate::coordinator::ShellEffect::PluginPageMenu(tab));

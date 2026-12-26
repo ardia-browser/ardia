@@ -1,0 +1,55 @@
+--- a/chrome/browser/renderer_context_menu/render_view_context_menu.cc
++++ b/chrome/browser/renderer_context_menu/render_view_context_menu.cc
+@@ -426,8 +426,12 @@
+ using extensions::MenuItem;
+ using extensions::MenuManager;
+
++bool (*g_ardia_open_link_in_little_ardia)(content::WebContents* contents,
++                                          const GURL* link) = nullptr;
++
+ namespace {
+
++constexpr int kOpenLinkInLittleArdia = IDC_CONTENT_CONTEXT_CUSTOM_FIRST + 889;
+ constexpr int kMaxContentCustomCommands = 1000;
+ constexpr int IDC_CONTENT_CONTEXT_CUSTOM_LAST =
+     IDC_CONTENT_CONTEXT_CUSTOM_FIRST + kMaxContentCustomCommands;
+@@ -2053,9 +2057,12 @@
+     if (show_open_in_new_window) {
+       AddItemWithOptionalIcon(IDC_CONTENT_CONTEXT_OPENLINKNEWWINDOW,
+                               IDS_CONTENT_CONTEXT_OPENLINKNEWWINDOW,
+                               features::IsRoundedIconsEnabled()
+                                   ? kOpenInNewIcon
+                                   : kOpenInNewOldIcon);
++      if (IsCommandIdEnabled(kOpenLinkInLittleArdia)) {
++        menu_model_.AddItem(kOpenLinkInLittleArdia, u"Open Link in Little Ardia");
++      }
+     }
+
+ #if !BUILDFLAG(IS_ANDROID)
+@@ -3502,6 +3509,12 @@
+ // Menu delegate functions -----------------------------------------------------
+
+ bool RenderViewContextMenu::IsCommandIdEnabled(int id) const {
++  if (id == kOpenLinkInLittleArdia) {
++    return g_ardia_open_link_in_little_ardia && !GetProfile()->IsOffTheRecord() &&
++           params_.link_url.SchemeIsHTTPOrHTTPS() &&
++           IsCommandIdEnabled(IDC_CONTENT_CONTEXT_OPENLINKNEWWINDOW) &&
++           g_ardia_open_link_in_little_ardia(source_web_contents_, nullptr);
++  }
+ #if BUILDFLAG(IS_CHROMEOS)
+   // Disable context menu in locked fullscreen mode to prevent users from
+   // exiting this mode (the menu is not really disabled as the user can still
+@@ -3942,6 +3955,13 @@
+ }
+
+ void RenderViewContextMenu::ExecuteCommand(int id, int event_flags) {
++  if (id == kOpenLinkInLittleArdia) {
++    if (!command_executed_ && GetRenderFrameHost() && IsCommandIdEnabled(id)) {
++      command_executed_ = true;
++      g_ardia_open_link_in_little_ardia(source_web_contents_, &params_.link_url);
++    }
++    return;
++  }
+   RenderViewContextMenuBase::ExecuteCommand(id, event_flags);
+   if (command_executed_) {
+     return;

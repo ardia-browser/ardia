@@ -25,6 +25,10 @@ impl crate::coordinator::AppCoordinator {
         let tab = listed.id.clone();
         let (url, mode) = match command {
             MenuCommand::Open { url, place } => (url, place),
+            MenuCommand::OpenInLittleArdia(url) => {
+                self.open_link_in_little_ardia(&tab, &url);
+                return;
+            }
             MenuCommand::Search { text, engine, mode } => {
                 let state = self.store().snapshot();
                 let named = if engine.is_empty() {

@@ -65,7 +65,7 @@ impl Builder<'_> {
         self.push(item(title, Act::Command(MenuCommand::Share(share))));
     }
 
-    fn link_items(&mut self) {
+    fn link_items(&mut self, private: bool) {
         let page = self.target.opener_page();
         let page = page.as_deref();
         let link = &self.target.link;
@@ -75,6 +75,15 @@ impl Builder<'_> {
             OpenMode::Background,
             page,
         ));
+        if !private
+            && let Some(url) = link
+            && ardia_state::engines::site_of(url).is_some()
+        {
+            self.push(item(
+                "Open Link in Little Ardia",
+                Act::Command(MenuCommand::OpenInLittleArdia(url.clone())),
+            ));
+        }
         self.push(open("Open Link in Split View", link, OpenMode::Split, page));
         self.push(Entry::Submenu {
             title: "Open Link in",
@@ -295,7 +304,7 @@ impl Builder<'_> {
     }
 }
 
-pub fn build(target: &Target) -> Vec<Entry> {
+pub fn build(target: &Target, private: bool) -> Vec<Entry> {
     let mut b = Builder {
         target,
         native: target.native.clone(),
@@ -305,7 +314,7 @@ pub fn build(target: &Target) -> Vec<Entry> {
         b.editable_items();
     } else {
         if target.link.is_some() {
-            b.link_items();
+            b.link_items(private);
         }
         if target.image.is_some() {
             b.separate();

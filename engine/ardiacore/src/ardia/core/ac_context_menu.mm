@@ -41,6 +41,9 @@
 #include "url/gurl.h"
 #include "ui/base/window_open_disposition.h"
 
+extern bool (*g_ardia_open_link_in_little_ardia)(content::WebContents*,
+                                                 const GURL*);
+
 namespace ardiacore {
 
 namespace {
@@ -53,6 +56,21 @@ constexpr int kOpenLinkInProfileItems = 100;
 
 ArdiaCoreTab* TabOf(content::WebContents* contents) {
   return WindowHost::ForContents(contents) ? TabBridge::GetOrCreate(contents)->tab() : nil;
+}
+
+bool OpenLinkInLittleArdia(content::WebContents* contents, const GURL* link) {
+  ArdiaCoreTab* tab = TabOf(contents);
+  id<ArdiaCoreTabDelegate> delegate = tab.delegate;
+  if (![delegate respondsToSelector:@selector(tab:contextMenuCommand:text:modifiers:)]) {
+    return false;
+  }
+  if (link) {
+    [delegate tab:tab
+        contextMenuCommand:@"openLinkInLittleArdia"
+                      text:base::SysUTF8ToNSString(link->spec())
+                 modifiers:@{}];
+  }
+  return true;
 }
 
 NSArray* DescribeMenu(ui::MenuModel* model) {
@@ -542,6 +560,7 @@ class ACViewDelegate : public ChromeWebContentsViewDelegateViewsMac {
 
 std::unique_ptr<content::WebContentsViewDelegate> CreateViewDelegate(
     content::WebContents* contents) {
+  g_ardia_open_link_in_little_ardia = &OpenLinkInLittleArdia;
   return std::make_unique<ACViewDelegate>(contents);
 }
 

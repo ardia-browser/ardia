@@ -4,7 +4,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use parking_lot::MutexGuard;
+use parking_lot::{Mutex, MutexGuard};
 
 use super::Manager;
 
@@ -14,6 +14,7 @@ const LOOK_FOR_A_QUIT: Duration = Duration::from_millis(50);
 pub(super) struct Work {
     pending: AtomicUsize,
     pub(super) reads: Reads,
+    pub(super) folders: Folders,
     #[cfg(test)]
     pub(super) gave_up_waiting: AtomicBool,
     #[cfg(test)]
@@ -53,9 +54,49 @@ impl Drop for Reading {
     }
 }
 
+#[derive(Default)]
+pub struct Folders {
+    turn: Mutex<()>,
+    #[cfg(test)]
+    waited: AtomicUsize,
+    #[cfg(test)]
+    readers: Mutex<Vec<std::thread::ThreadId>>,
+}
+
+impl Folders {
+    pub fn read<T>(&self, read: impl FnOnce() -> T) -> T {
+        let _turn = self.turn.lock();
+        #[cfg(test)]
+        self.readers.lock().push(std::thread::current().id());
+        read()
+    }
+
+    pub fn replace(&self) -> MutexGuard<'_, ()> {
+        self.turn.try_lock().unwrap_or_else(|| {
+            #[cfg(test)]
+            self.waited.fetch_add(1, Ordering::AcqRel);
+            self.turn.lock()
+        })
+    }
+
+    #[cfg(test)]
+    pub fn waited(&self) -> usize {
+        self.waited.load(Ordering::Acquire)
+    }
+
+    #[cfg(test)]
+    pub fn read_by(&self, thread: std::thread::ThreadId) -> bool {
+        self.readers.lock().contains(&thread)
+    }
+}
+
 impl Manager {
     pub fn settled(&self) -> bool {
         self.work.pending.load(Ordering::Acquire) == 0
+    }
+
+    pub(in super::super) fn folders(&self) -> &Folders {
+        &self.work.folders
     }
 
     pub(in super::super) fn begin_reading(&self) -> Reading {
@@ -103,5 +144,106 @@ impl Manager {
 
     pub(in super::super) fn watch_with(&self, watcher: Arc<crate::folder_watch::FolderWatcher>) {
         *self.folder_watch.lock() = Some(watcher);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::channel;
+    use std::time::Instant;
+
+    use super::*;
+
+    const MOVE: usize = 2;
+
+    fn every_order() -> Vec<Vec<usize>> {
+        let mut orders = vec![Vec::new()];
+        for _ in 0..6 {
+            let longer = |order: &Vec<usize>| {
+                let steps = |who: usize| order.iter().filter(|step| **step == who).count();
+                let next = (0..=MOVE).filter(|who| steps(*who) < 2);
+                next.map(|who| [order.as_slice(), &[who]].concat())
+                    .collect::<Vec<_>>()
+            };
+            orders = orders.iter().flat_map(longer).collect();
+        }
+        orders
+    }
+
+    fn wait_for(what: &str, order: &[usize], done: impl Fn() -> bool) {
+        let started = Instant::now();
+        while !done() {
+            assert!(started.elapsed().as_secs() < 60, "{what}: {order:?}");
+            std::thread::yield_now();
+        }
+    }
+
+    fn run(order: &[usize]) -> bool {
+        let folders = Folders::default();
+        let log = Mutex::new(Vec::new());
+        std::thread::scope(|scope| {
+            let (folders, log) = (&folders, &log);
+            let go: Vec<_> = (0..=MOVE)
+                .map(|who| {
+                    let (go, told) = channel::<()>();
+                    scope.spawn(move || {
+                        let work = || {
+                            log.lock().push((who, "in"));
+                            told.recv().unwrap();
+                            log.lock().push((who, "out"));
+                        };
+                        told.recv().unwrap();
+                        if who == MOVE {
+                            let _turn = folders.replace();
+                            work();
+                        } else {
+                            folders.read(work);
+                        }
+                    });
+                    go
+                })
+                .collect();
+            let (mut holder, mut begun, mut logged) = (None, Vec::new(), 0);
+            let mut told_to_end = Vec::new();
+            for who in order {
+                go[*who].send(()).unwrap();
+                if begun.contains(who) {
+                    told_to_end.push(*who);
+                } else {
+                    begun.push(*who);
+                    if *who == MOVE && holder.is_some() {
+                        wait_for("the move never waited", order, || folders.waited() == 1);
+                    }
+                }
+                loop {
+                    let moves_on = match holder {
+                        Some(inside) => told_to_end.contains(&inside),
+                        None => begun.len() * 2 > logged,
+                    };
+                    if !moves_on {
+                        break;
+                    }
+                    logged += 1;
+                    wait_for("nobody got a turn", order, || log.lock().len() >= logged);
+                    let (inside, step) = log.lock()[logged - 1];
+                    holder = (step == "in").then_some(inside);
+                }
+            }
+        });
+        let log = log.into_inner();
+        assert_eq!(log.len(), 6, "{order:?}");
+        for turn in log.chunks(2) {
+            assert_eq!((turn[0].1, turn[1].1), ("in", "out"), "{order:?}: {log:?}");
+            assert_eq!(turn[0].0, turn[1].0, "two at once, {order:?}: {log:?}");
+        }
+        folders.waited() == 1
+    }
+
+    #[test]
+    fn no_order_of_reads_and_a_move_overlaps_or_leaves_one_waiting() {
+        let orders = every_order();
+        assert_eq!(orders.len(), 90);
+        let waited = orders.iter().filter(|order| run(order)).count();
+        assert!(waited > 0 && waited < orders.len(), "{waited} waited");
     }
 }

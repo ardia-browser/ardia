@@ -33,6 +33,7 @@ impl Manager {
             entry,
             limits: Limits::default(),
             cancel,
+            folders: self.folders(),
         }
     }
 
@@ -137,8 +138,8 @@ impl Manager {
         {
             self.restore_approved_control(&ctx.manifest, true);
         }
+        self.show_placed(name, installed.is_ok());
         drop(serial);
-        self.look_at_officials();
         self.env.changed();
         installed
     }
@@ -378,7 +379,10 @@ impl Manager {
         self.disable_locked(name);
         self.invalidate_intact(name);
         let folder = self.official_root().join(name);
-        if let Err(problem) = std::fs::remove_dir_all(&folder)
+        let turn = self.folders().replace();
+        let removed = std::fs::remove_dir_all(&folder);
+        drop(turn);
+        if let Err(problem) = removed
             && problem.kind() != std::io::ErrorKind::NotFound
         {
             self.recheck_officials();

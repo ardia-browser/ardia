@@ -275,7 +275,7 @@ impl HotReloader {
             let watched = state.watched.get(id)?;
             (watched.dir.clone(), watched.epoch)
         };
-        let fresh = (self.scanner)(dir.as_path());
+        let fresh = self.in_turn(&dir, || (self.scanner)(dir.as_path()));
         if self.stopped() {
             return None;
         }
@@ -294,7 +294,7 @@ impl HotReloader {
     }
 
     fn baseline(&self, id: &str, dir: &Path, epoch: u64) {
-        let seen = shown(dir);
+        let seen = self.in_turn(dir, || shown(dir));
         {
             let mut state = self.state.lock();
             let Some(watched) = state
@@ -307,7 +307,7 @@ impl HotReloader {
             watched.shown = Some(seen);
         }
         self.rewatch();
-        let prints = (self.scanner)(dir);
+        let prints = self.in_turn(dir, || (self.scanner)(dir));
         if let Some(watched) = self
             .state
             .lock()
@@ -316,6 +316,15 @@ impl HotReloader {
             .filter(|watched| watched.epoch == epoch)
         {
             watched.prints = Some(prints);
+        }
+    }
+
+    fn in_turn<T>(&self, dir: &Path, read: impl FnOnce() -> T) -> T {
+        match self.manager.upgrade() {
+            Some(manager) if dir.starts_with(manager.official_root()) => {
+                manager.folders().read(read)
+            }
+            _ => read(),
         }
     }
 
@@ -334,7 +343,10 @@ impl HotReloader {
             paths
         };
         if let Some(watcher) = self.watcher.lock().clone() {
-            watcher.watch(paths);
+            match self.manager.upgrade() {
+                Some(manager) => manager.folders().read(|| watcher.watch(paths)),
+                None => watcher.watch(paths),
+            }
         }
     }
 

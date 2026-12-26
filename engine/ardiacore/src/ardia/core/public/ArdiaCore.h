@@ -334,6 +334,7 @@ ARDIACORE_EXPORT
 @property(readonly) BOOL initialDocumentAccessed;
 @property(readonly) BOOL committedInitial;
 - (void)closeNow;
+- (void)closeNowLeavingDocument:(int)agreedDocument;
 @property(readonly) BOOL asksBeforeLeaving;
 - (void)askBeforeLeaving:(void (^)(BOOL leave))answer;
 @property(nonatomic) BOOL temporary;

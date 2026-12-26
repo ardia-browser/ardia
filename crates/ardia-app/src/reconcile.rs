@@ -795,21 +795,19 @@ impl AppCoordinator {
         let capturing = (self.bridge.lock().tab_runtime.get(tab)).is_some_and(|r| r.capturing());
         let view = self.held_page_view(engine_tab).map(|view| view.token());
         self.unbind_tab(tab);
-        let confirmed = {
+        let leave = {
             let mut bridge = self.bridge.lock();
             bridge.closing_tabs.insert(engine_tab);
             bridge.open_questions.remove(&engine_tab);
-            if bridge.leave_states.get(&engine_tab)
-                == Some(&crate::coordinator::LeaveState::Confirmed)
-            {
+            let leave = bridge.leave_states.get(&engine_tab).copied();
+            let leave = leave.filter(|state| state.may_close());
+            if leave.is_some() {
                 bridge.leave_states.remove(&engine_tab);
-                true
-            } else {
-                false
             }
+            leave
         };
         let view = view.filter(|_| !capturing);
-        self.leave_chromium_page(tab, view, engine_tab, confirmed, engine);
+        self.leave_chromium_page(tab, view, engine_tab, leave, engine);
     }
 
     fn refresh_profile_bindings(&self, state: &BrowserState) {

@@ -1325,6 +1325,11 @@ impl BrowserEngine for MacEngine {
         }
     }
 
+    fn close_agreed(&self, tab: EngineTabId, document: i32) -> EngineResult<()> {
+        let request = json!({ "op": "closeAgreed", "document": document });
+        self.tab_call(tab, &request, false).map(|_| ())
+    }
+
     fn tab_action(&self, tab: EngineTabId, action: TabAction) -> EngineResult<bool> {
         typed(self.tab_call(tab, &action, false)?)
     }

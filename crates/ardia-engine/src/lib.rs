@@ -543,6 +543,8 @@ pub trait BrowserEngine: ClipboardText {
         self.tab_command(tab, TabCommand::CloseNow)
     }
 
+    fn close_agreed(&self, tab: EngineTabId, document: i32) -> EngineResult<()>;
+
     fn find(&self, tab: EngineTabId, text: &str, forward: bool) -> EngineResult<()> {
         self.tab_command(
             tab,

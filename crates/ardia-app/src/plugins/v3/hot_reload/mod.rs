@@ -342,11 +342,14 @@ impl HotReloader {
             state.sent = Some(paths.clone());
             paths
         };
-        if let Some(watcher) = self.watcher.lock().clone() {
-            match self.manager.upgrade() {
-                Some(manager) => manager.folders().read(|| watcher.watch(paths)),
-                None => watcher.watch(paths),
+        let watch = || {
+            if let Some(watcher) = self.watcher.lock().as_ref() {
+                watcher.watch(paths);
             }
+        };
+        match self.manager.upgrade() {
+            Some(manager) => manager.folders().read(watch),
+            None => watch(),
         }
     }
 

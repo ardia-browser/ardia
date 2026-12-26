@@ -200,6 +200,14 @@ pub struct SidePanelEntry {
     pub opened: u64,
 }
 
+impl SidePanelEntry {
+    fn close_on(&mut self, tab: TabId) {
+        self.shown_tabs.remove(&tab);
+        self.pages_before_reopen.remove(&tab);
+        self.closed_tabs.insert(tab);
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct PopupEntry {
     pub extension_id: String,
@@ -1244,27 +1252,39 @@ impl AppCoordinator {
     }
 
     pub(crate) fn side_panel_requested(&self, tab: Option<EngineTabId>, panel: &Value) {
-        let Some(window) = tab
-            .and_then(|tab| self.state_tab(tab))
-            .and_then(|tab| self.window_of(&tab))
-        else {
+        let Some(tab) = tab.and_then(|tab| self.state_tab(tab)) else {
+            return;
+        };
+        let Some(window) = self.window_of(&tab) else {
             return;
         };
         let extension_id = text(panel, "extensionId");
         if extension_id.is_empty() {
             return;
         }
+        let shown = self.shown_tab(&window);
         if flag(panel, "open") {
-            self.open_side_panel(&window, self.shown_tab(&window), &extension_id);
-        } else if self
-            .bridge
-            .lock()
-            .side_panels
-            .get(&window)
-            .is_some_and(|entry| entry.extension_id == extension_id)
-        {
-            self.shut_side_panel(&window);
+            self.open_side_panel(&window, shown, &extension_id);
+            return;
         }
+        let state = self.store.snapshot();
+        let active = state.active_tab(window.as_str()).map(|active| &active.id);
+        let in_background = active != Some(&tab) && shown.is_some_and(|shown| shown != tab);
+        {
+            let mut bridge = self.bridge.lock();
+            let Some(entry) = bridge
+                .side_panels
+                .get_mut(&window)
+                .filter(|entry| entry.extension_id == extension_id)
+            else {
+                return;
+            };
+            if in_background {
+                entry.close_on(tab);
+                return;
+            }
+        }
+        self.shut_side_panel(&window);
     }
 
     fn open_side_panel(&self, window: &WindowId, page: Option<TabId>, extension_id: &str) {
@@ -1319,9 +1339,7 @@ impl AppCoordinator {
                 self.shut_side_panel(window);
                 return;
             };
-            entry.shown_tabs.remove(&tab);
-            entry.pages_before_reopen.remove(&tab);
-            entry.closed_tabs.insert(tab);
+            entry.close_on(tab);
             entry.shown_tabs.iter().any(|id| {
                 state
                     .tab(id.as_str())
@@ -2338,6 +2356,39 @@ mod tests {
             world.engine.live_tabs().contains(&renewed),
             "the front tab still owns the reopened page"
         );
+    }
+
+    #[test]
+    fn an_extension_closing_a_background_tabs_panel_leaves_the_shown_one_open() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let world = crate::tab_lifecycle::tests::World::new(1);
+        let app = &world.app;
+        let window = app.store().snapshot().window_order[0].clone();
+        let (front, back) = (world.front.clone(), world.hidden[0].clone());
+        assert_eq!(app.shown_tab(&window), Some(front.clone()));
+        let close = |tab: &TabId, extension: &str| {
+            let asked = json!({"extensionId": extension, "open": false});
+            app.side_panel_requested(app.engine_tab(tab), &asked);
+        };
+        let hidden = || {
+            let bridge = app.bridge.lock();
+            bridge.side_panels.get(&window).map(|entry| entry.hidden)
+        };
+        app.open_side_panel(&window, Some(back.clone()), "alpha");
+        app.sync_side_panel_on(&window, Some(front.clone()));
+        assert_eq!(hidden(), Some(false));
+
+        close(&back, "alpha");
+        assert_eq!(hidden(), Some(false), "the shown tab keeps its panel");
+        app.sync_side_panel_on(&window, Some(back));
+        assert_eq!(hidden(), Some(true), "the background tab's panel is closed");
+        app.sync_side_panel_on(&window, Some(front.clone()));
+        assert_eq!(hidden(), Some(false));
+
+        close(&front, "beta");
+        assert_eq!(hidden(), Some(false), "another extension closes nothing");
+        close(&front, "alpha");
+        assert_eq!(hidden(), None, "closing it for the shown tab closes it");
     }
 
     fn queued_extension_confirmation(enabled: Option<bool>, retry_succeeds: Option<bool>) {

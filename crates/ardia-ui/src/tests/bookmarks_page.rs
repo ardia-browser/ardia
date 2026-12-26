@@ -267,3 +267,43 @@ fn the_open_folder_is_marked_like_a_selected_row_not_with_the_accent(cx: &mut Te
     assert_eq!(shown, selected);
     assert_ne!(shown, accent);
 }
+
+#[gpui::test]
+fn the_row_last_picked_is_the_one_a_screen_reader_is_on(cx: &mut TestAppContext) {
+    use super::support::a11y_focus;
+    use gpui::accesskit::Role;
+    let browser = Browser::open(cx);
+    seed(&browser);
+    browser.new_tab(cx, "ardia://bookmarks");
+    click(&browser, cx, "bookmark-row:Alpha");
+    let option = |title: &str| (Role::ListBoxOption, title.to_owned());
+    assert_eq!(a11y_focus(&browser, cx), option("Alpha"));
+    browser.click_with(
+        cx,
+        "bookmark-row:Gamma",
+        gpui::Modifiers {
+            shift: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(a11y_focus(&browser, cx), option("Gamma"));
+    click(&browser, cx, "bookmarks-cancel-selection");
+    assert_ne!(a11y_focus(&browser, cx).0, Role::ListBoxOption);
+}
+
+#[gpui::test]
+fn select_all_moves_a_screen_reader_off_a_row_that_was_dragged_away(cx: &mut TestAppContext) {
+    use super::support::a11y_focus;
+    use gpui::accesskit::Role;
+    let browser = Browser::open(cx);
+    seed(&browser);
+    browser.new_tab(cx, "ardia://bookmarks");
+    click(&browser, cx, "bookmark-row:Alpha");
+    let alpha = browser.drawn(cx, "bookmark-row:Alpha");
+    let work = browser.drawn(cx, "bookmark-row:Work");
+    drag(&browser, cx, alpha.center(), work.center());
+    assert_eq!(bar_titles(&browser), ["Beta", "Gamma", "Work"]);
+    browser.keys(cx, "cmd-a");
+    let option = |title: &str| (Role::ListBoxOption, title.to_owned());
+    assert_eq!(a11y_focus(&browser, cx), option("Beta"));
+}

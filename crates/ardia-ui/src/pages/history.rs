@@ -693,6 +693,7 @@ fn history_list(ctx: &Ctx, state: &HistoryUi) -> AnyElement {
     div()
         .id("history-list")
         .debug_selector(|| "history-list".into())
+        .a11y(Role::List, "History")
         .track_focus(&state.list_focus)
         .size_full()
         .overflow_y_scroll()
@@ -911,6 +912,7 @@ fn history_row(ctx: &Ctx, layout: &HistoryLayout, at: usize, view: &RowView) -> 
                                 SharedString::from(title.clone()),
                             )
                             .when(selecting, |link| link.a11y_toggled(selected))
+                            .when(highlighted, |link| link.aria_active_descendant())
                             .debug_selector(move || format!("history-link-{at}"))
                             .flex_1()
                             .min_w_0()

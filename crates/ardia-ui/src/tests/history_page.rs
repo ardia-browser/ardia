@@ -817,3 +817,38 @@ fn unchecking_the_last_row_by_keyboard_hands_focus_to_the_list(cx: &mut TestAppC
     let focused = browser.update(cx, |_, window, cx| window.focused(cx));
     assert_eq!(focused, Some(list), "focus lands on the History list");
 }
+
+#[gpui::test]
+fn the_arrow_key_row_is_the_one_a_screen_reader_is_on(cx: &mut TestAppContext) {
+    use super::support::a11y_focus;
+    let browser = Browser::open(cx);
+    for i in 0..60 {
+        visit(
+            &browser,
+            cx,
+            &format!("https://row{i}.example/"),
+            &format!("Row {i}"),
+        );
+    }
+    open_history(&browser, cx);
+    let list = crate::pages::history::last_list_focus().expect("the History list");
+    browser.update(cx, |_, window, cx| window.focus(&list, cx));
+    assert_eq!(
+        a11y_focus(&browser, cx),
+        (gpui::accesskit::Role::List, "History".to_owned())
+    );
+    browser.keys(cx, "down");
+    let first = a11y_focus(&browser, cx);
+    assert_eq!(first, (gpui::accesskit::Role::Link, "Row 59".to_owned()));
+    for _ in 0..40 {
+        browser.keys(cx, "down");
+    }
+    assert_eq!(a11y_focus(&browser, cx).1, "Row 19");
+    browser.keys(cx, "up");
+    assert_eq!(a11y_focus(&browser, cx).1, "Row 20");
+    browser.keys(cx, "space");
+    assert_eq!(
+        a11y_focus(&browser, cx),
+        (gpui::accesskit::Role::CheckBox, "Row 20".to_owned())
+    );
+}

@@ -28,6 +28,7 @@ use crate::bookmarks_bar::{BarCtx, popup};
 use crate::host::{UiHost, UtilityWindowKind};
 use crate::look::Palette;
 use crate::msg::Emit;
+use crate::primitives::a11y::{Accessible, Role};
 use crate::primitives::controls::{IconButton, PushButton};
 use crate::primitives::cover_probe::CoverProbe;
 use crate::primitives::favicon::render_favicon;
@@ -602,16 +603,7 @@ fn row_data(
         BookmarkNode::Url { url, favicon, .. } => (Some(url.clone()), favicon.clone(), false),
         BookmarkNode::Folder { .. } => (None, None, true),
     };
-    let detail = if searching {
-        let mut path = edits::ancestor_titles(tree, id.as_str());
-        path.reverse();
-        path.join(" › ")
-    } else {
-        match node {
-            BookmarkNode::Url { url, .. } => model::host_label(url),
-            BookmarkNode::Folder { children, .. } => model::plural(children.len(), "item"),
-        }
-    };
+    let detail = model::row_detail(tree, node, id, searching);
     let (line, into) = match drop {
         Some(Drop::At { index, .. }) => (Some(*index), None),
         Some(Drop::Into(id)) => (None, Some(id)),
@@ -1239,6 +1231,7 @@ fn rows_view(ctx: &PageCtx, tree: &BookmarkTree, view: &ListView) -> AnyElement 
     div()
         .id("bookmarks-list")
         .debug_selector(|| "bookmarks-list".into())
+        .a11y(Role::ListBox, "Bookmarks")
         .size_full()
         .track_focus(&state.focus)
         .child(measure_width(&keys.ui))
@@ -1272,6 +1265,7 @@ fn rows_view(ctx: &PageCtx, tree: &BookmarkTree, view: &ListView) -> AnyElement 
                             VirtualItem::new(item_key(&listed[index]), model::ROW)
                         })
                         .small_list_rows(0)
+                        .keep(state.selection.current.as_ref().map(item_key))
                         .render(|index, _| {
                             let row = row_data(
                                 tree,
@@ -1283,7 +1277,10 @@ fn rows_view(ctx: &PageCtx, tree: &BookmarkTree, view: &ListView) -> AnyElement 
                                 view.searching,
                             );
                             match row {
-                                Some(row) => bookmark_row(ctx, &row, listed, width),
+                                Some(row) => {
+                                    let current = state.selection.current.as_ref() == Some(&row.id);
+                                    bookmark_row(ctx, &row, listed, width, current)
+                                }
                                 None => div().flex_none().h(px(model::ROW)).into_any_element(),
                             }
                         }),
@@ -1297,6 +1294,7 @@ fn bookmark_row(
     row: &RowData,
     listed: &Rc<Vec<BookmarkId>>,
     width: f32,
+    current: bool,
 ) -> AnyElement {
     let p = ctx.p;
     let index = row.index;
@@ -1363,6 +1361,7 @@ fn bookmark_row(
     list::ListRow::new(("bookmark-row", row.index), &p)
         .label(row.title.clone())
         .selected(selected)
+        .when(current, |this| this.aria_active_descendant())
         .drop_target(row.highlighted)
         .density(list::ListRowDensity::Option)
         .trailing_icon_layout(model::ROW, space::ML, more_size)

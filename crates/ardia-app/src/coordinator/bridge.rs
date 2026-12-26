@@ -123,6 +123,7 @@ pub(crate) enum PageOrigin {
 pub(crate) struct EngineTabState {
     pub applied: Option<Applied>,
     pub pending_restore: Option<u64>,
+    pub unloaded: bool,
     pub pending_extension: Option<Box<crate::extensions::PendingExtension>>,
     pub devtools_open: bool,
     pub devtools_tool: Option<ardia_ui::DevToolsTool>,

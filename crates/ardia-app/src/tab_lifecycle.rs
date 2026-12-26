@@ -1,6 +1,7 @@
 mod after_launch;
 mod budget;
 mod engine_codes;
+mod extension_tabs;
 mod facts;
 mod memory_pressure;
 mod menu_sleep;
@@ -606,6 +607,8 @@ impl std::fmt::Debug for LifecycleWatch {
 pub struct LifecycleBook {
     booted_at: Option<Instant>,
     after_launch: after_launch::AfterLaunch,
+    lists_restored_tabs: bool,
+    listed_restored_tabs: HashSet<TabId>,
     reload_waits_for_power: Option<Millis>,
     cold_new_tabs: HashSet<TabId>,
     new_tabs_seen: HashMap<TabId, Instant>,
@@ -838,6 +841,7 @@ impl LifecycleBook {
     }
 
     pub(crate) fn forget_tab(&mut self, tab: &TabId) {
+        self.listed_restored_tabs.remove(tab);
         self.slept_at.remove(tab);
         self.reopened_soon.remove(tab);
         self.unused_ask_again_at.remove(tab);
@@ -866,6 +870,7 @@ impl LifecycleBook {
 
     fn forget_missing(&mut self, state: &BrowserState, now: Millis) {
         let listed = |tab: &TabId| state.tab(tab.as_str()).is_some();
+        self.listed_restored_tabs.retain(|tab| listed(tab));
         self.slept_at.retain(|tab, _| listed(tab));
         self.reopened_soon
             .retain(|tab, (at, _)| listed(tab) && now - *at < REOPENED_SOON_KEEP_MS);
@@ -1108,7 +1113,8 @@ impl AppCoordinator {
         self.after_first_windows(AppCoordinator::load_profiles_eagerly);
         let launched_at = ardia_state::store::now_ms();
         delay_then(self.weak(), RECENT_TABS_AFTER, move |app| {
-            app.reload_once_power_is_known(launched_at)
+            app.reload_once_power_is_known(launched_at);
+            app.start_listing_restored_tabs();
         });
         let me = self.weak();
         let spawned = std::thread::Builder::new()
@@ -1995,6 +2001,7 @@ pub(crate) mod tests {
     use ardia_state::model::TabPage;
     use ardia_state::{ProfileId, WindowId};
 
+    mod extension_tabs;
     mod woken_tabs;
 
     fn system(gib: u64) -> SystemState {

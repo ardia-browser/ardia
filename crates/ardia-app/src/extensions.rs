@@ -656,6 +656,7 @@ impl AppCoordinator {
             }
             me.read_new_tab_list(&profile, listed.ok(), profile_dir, request);
             me.password_app_lists_changed();
+            me.mark_dirty();
             me.refresh_snapshots();
             if Self::PRELOAD_MENU_EXTENSIONS {
                 me.wake();

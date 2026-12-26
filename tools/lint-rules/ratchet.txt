@@ -36,7 +36,6 @@ os-split-outside-adapter crates/ardia-app/src/native_ui/shell/freedesktop.rs 1 n
 os-split-outside-adapter crates/ardia-app/src/os_secrets/mod.rs 2 native: DPAPI
 os-split-outside-adapter crates/ardia-app/src/password_app_pairing.rs 1 history: wording per OS; ask ardia_state::platform_copy for the finished text
 os-split-outside-adapter crates/ardia-app/src/path_picker.rs 1 native: the Windows save dialog picks its own first folder
-os-split-outside-adapter crates/ardia-app/src/plugins/after_update/os.rs 2 native: a process group or a Windows job in inline modules; #17273 moves them to adapter files
 os-split-outside-adapter crates/ardia-app/src/plugins/legacy_install.rs 2 native: Unix folder handles and their Windows refusals in inline modules; #17273 moves them to adapter files
 os-split-outside-adapter crates/ardia-app/src/plugins/programs/os.rs 3 native: Unix links and Windows launchers in inline modules; #17273 moves them to adapter files
 os-split-outside-adapter crates/ardia-app/src/plugins/v3/bridge.rs 7 native: wakes a blocked accept through a Unix pipe

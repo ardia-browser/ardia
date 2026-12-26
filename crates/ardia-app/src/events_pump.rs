@@ -1560,12 +1560,12 @@ impl AppCoordinator {
             EngineEvent::NavigationBecameDownload { tab, url } => {
                 self.little_page_became_download(tab, url);
             }
-            EngineEvent::LoadFailed { tab, .. } => self.show_toolbar_over_load_error(tab),
+            EngineEvent::LoadFailed { tab, .. } => self.page_load_failed(tab),
             EngineEvent::DocumentCommitted { tab: page } => {
                 self.page_committed_in_waiting_window(page);
                 self.note_document_committed_for_file_arms();
                 let tab = self.state_tab(page);
-                self.drop_app_link_asks_of_left_document(tab.as_ref(), Some(page));
+                self.drop_prompts_of_left_document(tab.as_ref(), Some(page));
                 if let Some(tab) = tab {
                     self.bridge
                         .lock()

@@ -143,3 +143,7 @@ page-opened-without-blocker-check crates/ardia-app/src/content_blocker/mod.rs::b
 page-opened-without-blocker-check crates/ardia-app/src/live/session.rs::run_on_coordinator a hidden github.com page that only reads the signed-in session; it shows no ads
 fixed-pause-in-sync-test crates/ardia-sync/src/rebase_tests.rs::remote_profile_edit_and_stop_guards gives a stop or edit that ignores the lock time to end early; a slow machine can't fail it
 fixed-pause-in-sync-test crates/ardia-sync/src/crash_tests.rs::stop_races_unconfirmed_flushes_and_stubborn_keys lets a second stop join the first one; if it comes late the disk still fails it, too
+panel-opened-quietly crates/ardia-app/src/download_watch.rs::open_downloads_panel_for opens by itself when a download starts; the open popup may have started it
+panel-opened-quietly crates/ardia-app/src/events_pump.rs::set_tab_popover the device chooser a page asks for opens by itself; closing the popup could interrupt someone using it
+panel-opened-quietly crates/ardia-app/src/menu_bridge.rs::for_ui hands a command to the window, which closes the popup itself if the command opens a panel there
+panel-opened-quietly crates/ardia-app/src/site.rs::popup_was_blocked the blocked pop-ups notice opens by itself; closing the popup could interrupt someone using it

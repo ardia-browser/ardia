@@ -1,7 +1,8 @@
 use crate::{
     AnyWindowHandle, AppContext as _, Context, FocusHandle, InputEvent as _,
     InteractiveElement as _, IntoElement, KeyDownEvent, Keystroke, ParentElement as _, Render,
-    TestAppContext, Window, dispatch_native_key, div, note_keys_held_since_a_window_closed,
+    TestAppContext, Window, dispatch_native_key, div, key_held_since_a_window_closed,
+    note_keys_held_since_a_window_closed,
 };
 
 struct ClosesOnKey(FocusHandle);
@@ -64,7 +65,9 @@ impl X11<'_> {
         if page {
             let marked = std::mem::replace(&mut self.chromium_saw_press, true);
             return !self.cx.update(|cx| {
-                cx.page_key_outlived_its_window(front.window_id(), &["w".to_owned()], marked)
+                let names = ["w".to_owned()];
+                let held = key_held_since_a_window_closed(&names);
+                cx.page_key_outlived_its_window(front.window_id(), &names, marked, held)
             });
         }
         let press = KeyDownEvent {

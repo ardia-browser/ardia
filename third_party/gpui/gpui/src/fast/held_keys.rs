@@ -25,6 +25,11 @@ pub fn note_keys_held_since_a_window_closed(names: Vec<String>) {
     HELD_SINCE_A_WINDOW_CLOSED.set(names);
 }
 
+#[doc(hidden)]
+pub fn key_held_since_a_window_closed(names: &[String]) -> bool {
+    HELD_SINCE_A_WINDOW_CLOSED.with_borrow(|held| names.iter().any(|name| held.contains(name)))
+}
+
 #[derive(Clone, Copy)]
 enum Press {
     New,
@@ -107,6 +112,7 @@ impl App {
         window: WindowId,
         names: &[String],
         marked_repeat: bool,
+        held_since_a_window_closed: bool,
     ) -> bool {
         let windows = &self.windows;
         self.held_key.outlived_its_window(
@@ -114,8 +120,7 @@ impl App {
             names,
             Press::InPage {
                 marked_repeat,
-                held_since_a_window_closed: HELD_SINCE_A_WINDOW_CLOSED
-                    .with_borrow(|held| names.iter().any(|name| held.contains(name))),
+                held_since_a_window_closed,
             },
             |origin| windows.contains_key(origin),
         )

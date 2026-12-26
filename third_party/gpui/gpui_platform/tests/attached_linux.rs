@@ -452,7 +452,9 @@ mod linux_host {
         let page_key_is_dropped = |name: &str| {
             handle.update(|cx| {
                 let window = cx.windows()[0].window_id();
-                cx.page_key_outlived_its_window(window, &[name.to_owned()], false)
+                let names = [name.to_owned()];
+                let held = gpui::key_held_since_a_window_closed(&names);
+                cx.page_key_outlived_its_window(window, &names, false, held)
             })
         };
 

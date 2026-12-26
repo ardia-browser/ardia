@@ -375,6 +375,7 @@ impl Shell {
                 hold,
                 pressed,
                 is_repeat,
+                held_since_a_window_closed,
             } => {
                 let coordinator = self.coordinator.clone();
                 let step = move |step, _: &mut App| coordinator.step_linux_page_hold(hold, step);
@@ -384,6 +385,7 @@ impl Shell {
                             handle.window_id(),
                             &pressed,
                             is_repeat,
+                            held_since_a_window_closed,
                         ) =>
                     {
                         step(crate::linux_page_keys::HoldStep::Finish, cx)

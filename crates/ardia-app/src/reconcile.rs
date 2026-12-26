@@ -5959,6 +5959,36 @@ mod tests {
     }
 
     #[test]
+    fn a_queued_page_shortcut_remembers_that_its_key_was_still_held_when_pressed() {
+        use ardia_engine::{KeyEvent, KeyEventKind, Modifiers};
+        let h = SlotApp::build(EngineBackend::Linux, false);
+        let engine_window = h.app.engine_window(&h.window).expect("attached");
+        let press = KeyEvent {
+            kind: KeyEventKind::Down,
+            key_code: 0x57,
+            characters_ignoring_modifiers: "W".to_owned(),
+            modifiers: Modifiers::CONTROL | Modifiers::SHIFT,
+            ..Default::default()
+        };
+        for held in [vec!["w".to_owned()], vec!["x".to_owned()], Vec::new()] {
+            let expected = held.contains(&"w".to_owned());
+            h.app.take_effects();
+            gpui::note_keys_held_since_a_window_closed(held);
+            assert!(h.app.take_linux_page_shortcut(engine_window, &press));
+            gpui::note_keys_held_since_a_window_closed(Vec::new());
+            let effects = h.app.take_effects();
+            assert!(
+                matches!(
+                    effects.as_slice(),
+                    [ShellEffect::RunPageShortcut { command, held_since_a_window_closed, .. }]
+                        if command == "closeWindow" && *held_since_a_window_closed == expected
+                ),
+                "{effects:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_reserved_shortcut_pressed_in_a_linux_page_runs_ardias_command_in_that_window() {
         use ardia_engine::{KeyEvent, KeyEventKind, Modifiers};
         let press = |key_code: u16, characters: &str, modifiers: Modifiers| KeyEvent {

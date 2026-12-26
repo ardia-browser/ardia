@@ -48,11 +48,13 @@ impl KeyRepeats {
 
     fn pressed(&mut self, press: KeyTime) {
         if self.released.take() == Some(press) {
-            if self.repeats.len() == REMEMBERED {
-                self.repeats.pop_front();
-            }
             self.repeats.push_back(press);
         }
+    }
+
+    pub(crate) fn forget_dispatched(&mut self) {
+        let old = self.repeats.len().saturating_sub(REMEMBERED);
+        self.repeats.drain(..old);
     }
 
     pub(crate) fn is_repeat(&self, press: &KeyPressEvent) -> bool {
@@ -89,7 +91,7 @@ impl KeyRepeats {
 
 #[cfg(test)]
 mod tests {
-    use super::{Event, KeyPressEvent, KeyRepeats};
+    use super::{Event, KeyPressEvent, KeyRepeats, REMEMBERED};
 
     #[test]
     fn a_press_at_the_time_of_its_own_release_is_a_repeat() {
@@ -113,5 +115,25 @@ mod tests {
         assert!(!press(Some((25, 470)), 25, 471), "let go and pressed again");
         assert!(!press(Some((25, 500)), 26, 500), "another key");
         assert!(!press(None, 25, 500));
+    }
+
+    #[test]
+    fn every_repeat_that_waits_in_one_batch_stays_a_repeat() {
+        let key = |time| KeyPressEvent {
+            detail: 25,
+            time,
+            ..Default::default()
+        };
+        let mut repeats = KeyRepeats::default();
+        let waiting = 0..3 * REMEMBERED as u32;
+        repeats.forget_dispatched();
+        for time in waiting.clone() {
+            repeats.observe(&Event::KeyRelease(key(time)));
+            repeats.observe(&Event::KeyPress(key(time)));
+        }
+        assert!(waiting.clone().all(|time| repeats.is_repeat(&key(time))));
+        repeats.forget_dispatched();
+        assert_eq!(repeats.repeats.len(), REMEMBERED);
+        assert!(repeats.is_repeat(&key(waiting.end - 1)));
     }
 }

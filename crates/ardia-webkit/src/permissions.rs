@@ -313,7 +313,7 @@ pub fn drop_tab(tab: &TabId) -> Vec<String> {
 }
 
 pub fn drain_on_exit() {
-    let (displays, asking, pending) = BOOK
+    let (displays, asking, pending, queries) = BOOK
         .try_with(|book| {
             let mut book = book.borrow_mut();
             book.captures.clear();
@@ -321,9 +321,13 @@ pub fn drain_on_exit() {
                 std::mem::take(&mut book.displays),
                 std::mem::take(&mut book.asking),
                 std::mem::take(&mut book.pending),
+                std::mem::take(&mut book.queries),
             )
         })
         .unwrap_or_default();
+    for query in queries.into_values() {
+        query.give(PERMISSION_PROMPT);
+    }
     for displays in displays.into_values() {
         for decide in displays {
             decide(DISPLAY_DENY);
@@ -459,6 +463,21 @@ mod tests {
         assert_eq!(got.take(), Some(PERMISSION_GRANT));
         assert!(ask("notifications").is_none(), "nothing to load");
         assert_eq!(got.get(), Some(PERMISSION_PROMPT));
+    }
+
+    #[test]
+    fn a_permission_query_still_loading_at_exit_is_answered_once() {
+        let (profile, site) = ("query-exit-test", "https://query-exit.example");
+        site_answers::note(profile, site, "camera", Some(true));
+        let got = std::rc::Rc::new(RefCell::new(Vec::new()));
+        let seen = got.clone();
+        let mut loading = None;
+        let reply = move |decision| seen.borrow_mut().push(decision);
+        answer_query(profile, site, "camera", reply, |done| loading = Some(done));
+        drain_on_exit();
+        assert_eq!(*got.borrow(), [PERMISSION_PROMPT]);
+        loading.expect("the saved answers are asked for")();
+        assert_eq!(got.borrow().len(), 1, "a late load answers nobody twice");
     }
 
     #[test]

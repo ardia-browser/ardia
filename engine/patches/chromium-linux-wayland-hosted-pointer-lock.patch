@@ -13,11 +13,7 @@ lock duration), drops the unused constraint once either activates, unlocks only 
 reattaches, or closes, and guards missing seat/pointer handles so touch or mouse-disconnect paths never dereference null.
 --- a/ui/ozone/platform/wayland/host/wayland_hosted_window.cc
 +++ b/ui/ozone/platform/wayland/host/wayland_hosted_window.cc
-@@ -29,10 +29,12 @@
- #include "ui/ozone/platform/wayland/host/wayland_surface.h"
- #include "ui/ozone/platform/wayland/host/wayland_toplevel_window.h"
- #include "ui/ozone/platform/wayland/host/wayland_window_manager.h"
- 
+@@ -34,6 +34,8 @@
  void (*g_ardia_wayland_sync_failed)() = nullptr;
  void (*g_ardia_wayland_hosted_page_focused)(void* page_surface) = nullptr;
  void (*g_ardia_wayland_hosted_page_gone)(void* page_surface) = nullptr;
@@ -26,7 +22,7 @@ reattaches, or closes, and guards missing seat/pointer handles so touch or mouse
  void (*g_ardia_wayland_hosted_page_committed)(void* page_surface,
                                                uint64_t seq) = nullptr;
  bool (*g_ardia_wayland_hosted_key_claimed)(uint32_t time, uint32_t key) =
-@@ -153,6 +155,7 @@ WaylandHostedWindow::WaylandHostedWindow(PlatformWindowDelegate* delegate,
+@@ -154,6 +156,7 @@ WaylandHostedWindow::WaylandHostedWindow(PlatformWindowDelegate* delegate,
      : WaylandWindow(delegate, connection) {}
  
  WaylandHostedWindow::~WaylandHostedWindow() {
@@ -34,15 +30,15 @@ reattaches, or closes, and guards missing seat/pointer handles so touch or mouse
    SetHostedKeyboardFocus(false);
    if (g_ardia_wayland_hosted_page_gone && root_surface()) {
      g_ardia_wayland_hosted_page_gone(root_surface()->surface());
-@@ -202,6 +205,7 @@ void WaylandHostedWindow::AttachToHost(wl_surface* host_surface,
+@@ -203,6 +206,7 @@ void WaylandHostedWindow::AttachToHost(wl_surface* host_surface,
                                         xdg_toplevel* host_toplevel,
-                                        const gfx::Vector2d& offset_in_host_dip) {
+                                        const gfx::Vector2d& offset_in_host) {
    if (host_surface_ != host_surface) {
 +    LockPointer(false);
      SetHostedKeyboardFocus(false);
      HideChildPopups();
    }
-@@ -212,6 +216,7 @@ void WaylandHostedWindow::AttachToHost(wl_surface* host_surface,
+@@ -213,6 +217,7 @@ void WaylandHostedWindow::AttachToHost(wl_surface* host_surface,
  }
  
  void WaylandHostedWindow::DetachFromHost() {
@@ -159,7 +155,7 @@ reattaches, or closes, and guards missing seat/pointer handles so touch or mouse
  namespace ui {
  
  namespace {
-@@ -57,38 +60,88 @@ WaylandZwpPointerConstraints::WaylandZwpPointerConstraints(
+@@ -57,23 +60,63 @@ WaylandZwpPointerConstraints::WaylandZwpPointerConstraints(
  
  WaylandZwpPointerConstraints::~WaylandZwpPointerConstraints() = default;
  
@@ -230,7 +226,7 @@ reattaches, or closes, and guards missing seat/pointer handles so touch or mouse
  }
  
  // static
- void WaylandZwpPointerConstraints::OnLocked(
+@@ -81,7 +124,17 @@ void WaylandZwpPointerConstraints::OnLocked(
      void* data,
      struct zwp_locked_pointer_v1* locked_pointer) {
    auto* self = static_cast<WaylandZwpPointerConstraints*>(data);
@@ -249,13 +245,6 @@ reattaches, or closes, and guards missing seat/pointer handles so touch or mouse
  }
  
  // static
- void WaylandZwpPointerConstraints::OnUnlocked(
-     void* data,
-     struct zwp_locked_pointer_v1* locked_pointer) {
-   auto* self = static_cast<WaylandZwpPointerConstraints*>(data);
-   self->UnlockPointer();
- }
- 
 --- a/ui/ozone/platform/wayland/host/wayland_zwp_pointer_constraints.h
 +++ b/ui/ozone/platform/wayland/host/wayland_zwp_pointer_constraints.h
 @@ -5,9 +5,13 @@

@@ -12,8 +12,7 @@ use objc2::{
 };
 use objc2_app_kit::{
     NSBitmapImageFileType, NSBitmapImageRep, NSControlStateValueOff, NSControlStateValueOn,
-    NSEvent, NSEventModifierFlags, NSImage, NSMenu, NSMenuItem, NSWindow, NSWindowButton,
-    NSWorkspace,
+    NSEventModifierFlags, NSImage, NSMenu, NSMenuItem, NSWindow, NSWindowButton, NSWorkspace,
 };
 use objc2_core_foundation::{CFData, CFRetained};
 use objc2_core_graphics::{
@@ -404,7 +403,7 @@ pub fn popup(
     if let Some(bounds) = bounds {
         gpui_macos::present_popup(&menu, bounds, items.iter().position(|item| item.checked));
     } else {
-        menu.popUpMenuPositioningItem_atLocation_inView(None, NSEvent::mouseLocation(), None);
+        gpui_macos::present_popup_at_mouse(&menu);
     }
     let on_close = CHOSEN.with(Cell::get);
     crate::native_ui::after_menu_actions(

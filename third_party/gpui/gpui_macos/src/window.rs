@@ -6021,6 +6021,7 @@ fn update_window_scale_factor(window_state: &Rc<Mutex<MacWindowState>>, nested: 
 }
 
 extern "C" fn window_did_change_screen(this: &AnyObject, _: Sel, _: *mut AnyObject) {
+    bump_display_generation();
     let window_state = unsafe { get_window_state(this) };
     let mut lock = window_state.as_ref().lock();
     lock.invalidate_screen_cache();

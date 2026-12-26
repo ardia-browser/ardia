@@ -428,6 +428,9 @@ a Windows build needs.
 | `chromium-share-picker-finishes-once.patch` | left out (`mac`) | Mac only | Its only file, `content/app_shim_remote_cocoa/sharing_service_picker.mm`, is the macOS share sheet's delegate and isn't compiled on Windows |
 | `chromium-windowless-page-screen-rects.patch` | applies (`mac,win`) | Mac and shared | Its `render_widget_host_impl.cc` half builds and stays inert until a host hides a page's widget; the `_mac.mm` half isn't compiled on Windows |
 | `chromium-mac-soft-navigation-time-origin.patch` | left out (`mac`) | Mac only | Its only change widens `soft_navigation_heuristics.cc`'s `#if BUILDFLAG(IS_FUCHSIA)` to the Mac (#4318), so on Windows it would only move the engine key |
+| `chromium-mac-mouse-move-cursor-check.patch` | left out (`mac`) | Mac only | Its only file, `content/app_shim_remote_cocoa/render_widget_host_view_cocoa.mm`, is the macOS page view and isn't compiled on Windows |
+| `chromium-mac-text-replacement-without-waiting.patch` | left out (`mac`) | Mac only | Its only file, `content/app_shim_remote_cocoa/render_widget_host_view_cocoa.mm`, is the macOS page view and isn't compiled on Windows |
+| `chromium-mac-correction-bubble-on-its-own-turn.patch` | left out (`mac`) | Mac only | Its only file, `content/app_shim_remote_cocoa/render_widget_host_view_cocoa.mm`, is the macOS page view and isn't compiled on Windows |
 | `chromium-freeze-spares-live-connections.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-memory-saver-pinned-tabs.patch` | applies | OS-neutral | OS-neutral; applies as on the Mac |
 | `chromium-embedder-discard-veto.patch` | applies (`mac,win`) | OS-neutral | `//ardia/win`'s `kept_pages.cc` sets `g_ardia_keeps_page` (`AskBeforeDiscards`), so Memory Saver's timer, urgent discards and the app's `sleepIfHidden` spare a page the app keeps (#3860); Windows sets no Memory Saver hook, so that timer is Chrome's |
@@ -538,6 +541,7 @@ a Windows build needs.
 | `chromium-page-storage-open-retry.patch` | applies | OS-neutral | Shared; the same database holds localStorage on Windows, where a scanner can hold one of its files for a moment (#14633) |
 | `chromium-blank-page-embedded-document.patch` | applies | OS-neutral | Shared; the same check is in the Windows build |
 | `chromium-native-hosts-end-after-quit.patch` | left out (`mac,linux`) | POSIX | Ends leftover native messaging hosts with a shell script. Windows has the same gap and needs another way (#16536) |
+| `chromium-mac-page-menu-without-spelling-wait.patch` | left out (`mac`) | Mac only | Its only files, `chrome/browser/ui/cocoa/renderer_context_menu/render_view_context_menu_mac.{h,mm}`, are the macOS page menu and aren't compiled on Windows |
 
 The plan (`series_win.py`) applies the shared patches marked "applies" in series order, followed by the
 [Windows-only patches](#windows-only-patches) in `series-win`. `test_patch_docs.py` fails when a

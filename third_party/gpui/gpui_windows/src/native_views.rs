@@ -17,7 +17,7 @@ use windows::{
         Foundation::*,
         Graphics::Gdi::*,
         System::Threading::GetCurrentThreadId,
-        UI::{Controls::WM_MOUSELEAVE, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+        UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
     core::*,
 };
@@ -28,7 +28,7 @@ type HitTestCallback = Box<dyn FnMut(Point<Pixels>) -> Option<NativeViewId>>;
 type FocusedCallback = Box<dyn FnMut(NativeViewId)>;
 type KeyDownBeforeCallback = Box<dyn FnMut(KeyDownEvent) -> bool>;
 
-const NATIVE_VIEW_HOST_CLASS_NAME: PCWSTR = w!("Zed::NativeViewHost");
+pub(crate) const NATIVE_VIEW_HOST_CLASS_NAME: PCWSTR = w!("Zed::NativeViewHost");
 
 struct AttachedView {
     id: NativeViewId,
@@ -179,6 +179,7 @@ impl NativeViews {
         {
             self.host_owner.set(Some(root));
         }
+        crate::fast::page_pointer::watch();
         self.views.borrow_mut().push(AttachedView {
             id,
             view,
@@ -632,15 +633,8 @@ pub(crate) fn is_client_mouse_message(msg: u32) -> bool {
 
 impl WindowsWindowInner {
     pub(crate) fn route_native_view_message(&self, msg: &MSG) -> bool {
-        let Some(view) = self.native_views.view_containing(msg.hwnd) else {
+        if self.native_views.view_containing(msg.hwnd).is_none() {
             return false;
-        };
-        match msg.message {
-            WM_MOUSEMOVE => self.pointer_over_view(Some(view)),
-            WM_MOUSELEAVE if self.native_views.under_pointer.get() == Some(view) => {
-                self.pointer_over_view(None)
-            }
-            _ => {}
         }
         match msg.message {
             WM_KEYDOWN | WM_SYSKEYDOWN => {
@@ -688,7 +682,13 @@ impl WindowsWindowInner {
         }
     }
 
-    fn pointer_over_view(&self, view: Option<NativeViewId>) {
+    pub(crate) fn handle_page_pointer(&self, page: WPARAM) -> Option<isize> {
+        let page = HWND(page.0 as *mut c_void);
+        self.pointer_over_view(self.native_views.view_containing(page));
+        Some(0)
+    }
+
+    pub(crate) fn pointer_over_view(&self, view: Option<NativeViewId>) {
         if self.native_views.under_pointer.replace(view) != view {
             self.dispatch_input(PlatformInput::NativeViewPointer(NativeViewPointerEvent {
                 view,

@@ -7600,8 +7600,11 @@ test("Linux and Windows tell the window which page the pointer is over (#17098)"
   assert.match(x11, /Event::EnterNotify\(crossing\) => self\.page_crossed\(&crossing, true\)/);
   assert.match(x11, /Event::LeaveNotify\(crossing\) => self\.page_crossed\(&crossing, false\)/);
   const windows = production(read("third_party/gpui/gpui_windows/src/native_views.rs"));
-  assert.match(windows, /WM_MOUSEMOVE => self\.pointer_over_view\(Some\(view\)\)/);
-  assert.match(windows, /WM_MOUSELEAVE if self\.native_views\.under_pointer\.get\(\) == Some\(view\)/);
+  const route = block(windows, /fn route_native_view_message\([\s\S]*?\{([\s\S]*?)\n    \}/, "route_native_view_message");
+  assert.doesNotMatch(route, /pointer_over_view/, "Windows: the engine keeps its own windows' messages from pre_translate_message, and every page is one, so page hover can't be read there");
+  assert.match(windows, /crate::fast::page_pointer::watch\(\);/, "Windows: a hosted page starts the message hook that sees them");
+  assert.match(production(read("third_party/gpui/gpui_windows/src/fast/page_pointer.rs")), /WM_MOUSEMOVE => moved_over\(message\.hwnd\),\s*WM_MOUSELEAVE => left\(message\.hwnd\),/);
+  assert.match(production(read("third_party/gpui/gpui_windows/src/events.rs")), /fn handle_mouse_move_msg\([\s\S]{0,300}?self\.pointer_over_view\(None\);/, "Windows: a move over the window itself ends the page's hover before the move is dispatched");
   const handle = production(read("crates/ardia-ui/src/content/pane_handle.rs"));
   assert.match(handle, /NativeViewPointerEvent/, "a page there takes the mouse moves itself, so a hover watch that only hears MouseMoveEvent never fires over it");
 });

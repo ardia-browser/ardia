@@ -1185,20 +1185,31 @@ mod windows_host {
                 })
                 .collect::<Vec<_>>()
         };
-        let leave = page_message(page, WM_MOUSELEAVE, 0, [0, 0], hwnd);
-        deliver(&leave);
+        let post = |window: HWND, message: u32, at: [i32; 2]| {
+            unsafe { PostMessageW(Some(window), message, WPARAM(0), client_lparam(at)) }.unwrap()
+        };
+        let at = inside[..2].try_into().unwrap();
+        pump_for(Duration::from_millis(50));
+        post(page, WM_MOUSELEAVE, [0, 0]);
+        pump_for(Duration::from_millis(50));
         crossings();
-        let moved = page_message(page, WM_MOUSEMOVE, 0, inside[..2].try_into().unwrap(), hwnd);
-        deliver(&moved);
-        deliver(&moved);
+        let heard = || {
+            pump_for(Duration::from_millis(50));
+            crossings()
+        };
+        post(page, WM_MOUSEMOVE, at);
+        post(page, WM_MOUSEMOVE, at);
         assert_eq!(
-            crossings(),
+            heard(),
             [Some(page_id)],
             "GPUI hears once that the pointer is over the page"
         );
-        deliver(&leave);
-        deliver(&leave);
-        assert_eq!(crossings(), [None], "and once that it left");
+        post(hwnd, WM_MOUSEMOVE, [5, 5]);
+        post(page, WM_MOUSELEAVE, [0, 0]);
+        assert_eq!(heard(), [None], "and once that it is back on the window");
+        post(page, WM_MOUSEMOVE, at);
+        post(page, WM_MOUSELEAVE, [0, 0]);
+        assert_eq!(heard(), [Some(page_id), None], "or that it left altogether");
         page_messages();
 
         inputs.borrow_mut().clear();

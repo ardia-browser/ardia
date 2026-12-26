@@ -5808,6 +5808,9 @@ test("mobile-core compiles the simulator tests while the simulator boots and bes
       '  sleep 0.05',
       '  printf "end:%s:%s\\n" "$1" "$scheme" >> "$EVENTS"',
       '  if [ "${FAIL:-}" = "$1:$scheme" ]; then echo "failed $scheme"; return 1; fi',
+      '  if [ "$1" = test-without-building ]; then',
+      '    for ((line = 1; line <= 90; line++)); do printf "%s test %s\\n" "$scheme" "$line"; done',
+      '  fi',
       '}',
     ].join("\n");
     const res = spawnSync("bash", ["--norc", "-c", `${stub}\n${simStep.run}`], {
@@ -5842,17 +5845,20 @@ test("mobile-core compiles the simulator tests while the simulator boots and bes
     const tested = full.events.indexOf(`start:test-without-building:${scheme}:j=3:skip=0`);
     assert.ok(full.events.includes(`start:build-for-testing:${scheme}:j=3:skip=0`));
     assert.ok(built >= 0 && built < boot && boot < tested && tested < shutdown, `${scheme}: ${full.events}`);
+    assert.match(full.res.stdout, new RegExp(`${scheme} test 90`));
   }
 
   const swiftOnly = runCase({ RUN_MOBILE_CORE_TESTS: "false" });
   assert.equal(swiftOnly.res.status, 0, swiftOnly.res.stdout + swiftOnly.res.stderr);
   assert.ok(!swiftOnly.events.some((line) => line.includes("ArdiaMobileCore")));
+  assert.doesNotMatch(swiftOnly.res.stdout, /ArdiaMobileCore test/);
   assert.ok(swiftOnly.events.includes("end:test-without-building:ArdiaRuntime") && swiftOnly.events.includes("end:build:Ardia"));
 
   for (const scheme of ["ArdiaMobileCore", "ArdiaRuntime"]) {
     for (const action of ["build-for-testing", "test-without-building"]) {
       const failSim = runCase({ FAIL: `${action}:${scheme}` });
       assert.notEqual(failSim.res.status, 0, `${action} ${scheme}`);
+      assert.match(failSim.res.stdout, new RegExp(`failed ${scheme}`));
       assert.ok(failSim.events.includes("xcrun:simctl shutdown SIM-1"));
       assert.ok(failSim.events.includes("end:build:Ardia"));
     }

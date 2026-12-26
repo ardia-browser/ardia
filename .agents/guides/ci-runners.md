@@ -72,9 +72,9 @@ runners with fewer than 6 cores `gpui-tests.py` builds the test binaries before 
 | `blacksmith-32vcpu-ubuntu-2404` | `engine-ci.yml` `pr-tree` and `main-tree`, `engine-pgo.yml` `build` (Linux and Windows x64 cross-builds need the Chromium sticky disk), `engine-seed-tree.yml` `chunk`, `engine-series-base.yml` `pack-linux` |
 | `blacksmith-16vcpu-ubuntu-2404` | `mobile-core.yml` `android` (with an empty Cargo cache it ended after 450 s on 4 vCPUs, 301 s on 8 and 216 s on 16, #16357), `gpui.yml` `linux` (build-only with sticky disk + `CARGO_INCREMENTAL=1`, fanning shards to `blacksmith-4vcpu-ubuntu-2404`; costs the same as 8 vCPU only while it stays under 60 s), `linux.yml` `gpui-x64` (x64) for releases only (`inputs.version != ''`), `android-release.yml` `release` |
 | `blacksmith-16vcpu-ubuntu-2404-arm` | `linux.yml` `gpui-arm64` whenever it builds the packages (on arm64/engine/packaging `main` pushes, releases, `full-ci`, and `prebuilt-engines-linux-arm64.tsv` changes) |
-| `blacksmith-8vcpu-ubuntu-2404` | `scripts/agent/run --ci` (the default runner) and `--runner ubuntu`, `linux.yml` `gpui-x64` (all unversioned x64 `ci-package` builds with sticky disk, including full CI), `linux.yml` `gpui-verify` (X11 and Wayland smokes, one runner each) and `gpui-install` (one runner per deb, RPM and Flatpak suite), `deploy.yml` `docs` and `dashboard`, `deploy-site.yml` `build` |
+| `blacksmith-8vcpu-ubuntu-2404` | `scripts/agent/run --ci` (the default runner) and `--runner ubuntu`, `linux.yml` `gpui-x64` (all unversioned x64 `ci-package` builds with sticky disk, including full CI), `deploy.yml` `docs` and `dashboard`, `deploy-site.yml` `build` |
 | `blacksmith-8vcpu-ubuntu-2404-arm` | `linux.yml` `gpui-verify-arm64` (X11 and Wayland smokes, one runner each) |
-| `blacksmith-4vcpu-ubuntu-2404` | `gpui.yml` `linux-test` shards, `linux-engine-fixtures.yml` `checks`, `kani.yml` `prove`, `rust.yml`'s Linux test jobs, `mobile-core.yml` `rust` and `android-engine`, `gpui.yml` `lint` and `windows-lint` (sticky disks + `CARGO_INCREMENTAL=1`, finishing well ahead of the GPUI critical path at half the 8-vCPU rate) |
+| `blacksmith-4vcpu-ubuntu-2404` | `linux.yml` `gpui-verify` (X11 and Wayland smokes, one runner each) and `gpui-install` (one runner per deb, RPM and Flatpak suite), which start with the build and wait for it, `gpui.yml` `linux-test` shards, `linux-engine-fixtures.yml` `checks`, `kani.yml` `prove`, `rust.yml`'s Linux test jobs, `mobile-core.yml` `rust` and `android-engine`, `gpui.yml` `lint` and `windows-lint` (sticky disks + `CARGO_INCREMENTAL=1`, finishing well ahead of the GPUI critical path at half the 8-vCPU rate) |
 | `blacksmith-2vcpu-ubuntu-2404` | `engine-ci.yml` `keepalive` (Mon/Thu sticky-disk mount without repo checkout) |
 | `blacksmith-8vcpu-windows-2025` | `scripts/agent/run --runner windows` (the same commands took 17 to 50 minutes on four-core `windows-latest`) |
 | `blacksmith-16vcpu-windows-2025` | `gpui.yml` `windows-build` (compiles the Windows GPUI tests and runs them in place, GUI harnesses included), `windows.yml` `gpui-x64-build` (a run without installers also assembles and smoke tests the app here; full runs and releases do that on free `windows-latest`), and `windows.yml` `gpui-arm64-build` (cross-compiles `aarch64-pc-windows-msvc` before `gpui-arm64` runs native verification on `windows-11-arm`) |
@@ -92,13 +92,24 @@ runners, while `lint` and `windows-lint` run on 4-vCPU Blacksmith runners with s
 (`use_mold` in `rust-env`, which installs it with the dev packages) and keep their caches on Blacksmith instead of
 GitHub's repository cache. `linux.yml` links through `cargo-zigbuild`'s zig, so it keeps lld.
 
-`linux.yml` `gpui-verify`, `gpui-verify-arm64` and `gpui-install` run on 8-vCPU Blacksmith machines (#16255): on GitHub's 4 vCPUs
+`linux.yml` `gpui-verify`, `gpui-verify-arm64` and `gpui-install` run on Blacksmith (#16255): on GitHub's 4 vCPUs
 they took 77–223 seconds after the build and decided the workflow's wall clock. Their `actions/cache` entries live in
 Blacksmith's cache and only `main` saves them, so the first runs after a key change are cold: 245 seconds for a full x64 run,
 with about 60 of them in each display smoke's packages and uBlock Origin seed. The versioned release jobs on GitHub's runners
 don't see those entries. `release-rpm-install` saves none of its own, so it downloads its packages. The x64 build stays on
 8 vCPUs: 16 built the same commit in 82 seconds against 72. `Linux GPUI scripts` stays on `ubuntu-24.04` because it runs
 beside the build and ends before verification does.
+
+`gpui-verify`, `gpui-install` and `gpui-verify-arm64` start with their build instead of after it (#17254, #17374): each sets
+itself up while the app compiles, then waits for the upload. The wait polls the artifact service, as `windows.yml` does, so it
+spends no REST budget, and a failed build uploads a marker that ends it at once. The x64 checks have 4 vCPUs, at half the
+8-vCPU rate, because they are paid for while they wait. On a run that records what the main thread
+waits on, `gpui-verify` does so right after its smoke test, and the login password and location checks run in `gpui-reauth` on
+free `ubuntu-24.04` runners. Don't run them beside the recorder: a busy machine makes threads late, and late threads are part of
+what it lists. The recorder itself took 108 seconds on a free runner, so it stays on Blacksmith. The fast arm64 build also runs the compiler frontend
+on 8 threads (`scripts/linux/rustc-threads.sh`): `ardia-ui` and `ardia-app` compile one after the other and each spent about 55
+seconds there on one thread, so more vCPUs alone didn't help. The wrapper sets `RUSTC_BOOTSTRAP` itself, because exporting it
+recompiles every dependency. Releases and x64 keep the stable single-threaded frontend.
 
 `deploy.yml` builds the docs and dashboard on the runner, in the same pinned Alpine image production uses, and sends
 Hexclave a Dockerfile and one `app.tar` (#16292). Hexclave's own builder has one worker and a slow disk: there the docs' npm installs
@@ -118,15 +129,42 @@ installers smoke tests the x64 app inside `Windows GPUI (x64 build)`, so `Window
 build and test what it changed. A job is skipped only when `identity` clearly answers `false`, and never in a release: without a
 clear answer it runs and fails.
 
-`installer-check.ps1` waits out the installer's own 30-second limit three times, so its checks have four shards: `1` is
-the blocked installers, the installed copy's update settings and the locked legacy file, `2`, `3` and `4` are the
-updates while a file is open. Every run checks the install, its registration and the uninstall. An unversioned full run
-uses two free runners per CPU: `Windows GPUI (x64)` and `(arm64)` run `-Shard 1, 3`, and `Windows GPUI update (x64)` and
-`(arm64)` package the same binaries again and run `-Shard 2, 4`.
+Adding `land` or `full-ci` starts `windows.yml` again, and `scripts/ci/windows-reuse.mjs` skips each job whose newest run on
+the same head passed with the same scope. Every pull request run records that scope as a hash per job in a `Windows job scopes`
+notice on `identity`. The build number isn't part of it, since it changes with every commit on main. A build runs again whenever
+a job that waits for its binaries does, and a job counts as passed only if its build passed in the same run. Runs over 24 hours
+old, from before a base change or without a readable notice don't count, and a failed lookup or "Re-run all jobs" runs
+everything. A job that reads a new `needs.identity.outputs` value needs it in `JOBS` in that script
+(`windows-reuse.test.mjs` checks). `vouch.cjs` tells a fork's fully reused run from one its gate held back by `identity`,
+which succeeds only in the first, so keep that job running.
+
+A manual `windows.yml` run without a version on a branch other than main cancels the one before it on that branch. Start one
+with `build=everything` if you need both the x64 and arm64 apps.
+
+`installer-check.ps1` waits out the installer's own 30-second limit three times, so its checks have seven shards: `1` is
+the installed copy's update settings, `2`, `3` and `4` are the updates something blocks, `5` is the locked legacy file,
+`6` is the blocked installers and `7` is an update while a scanner reads `Ardia.exe`. Every shard but `6` alone checks the
+install, its registration and the uninstall. A shard whose last update was blocked installs once more after it.
+Unversioned Arm64 runs pass the installer `/waitlimit=3000`, so its three waits take 3 seconds. x64 runs and
+every release leave the 30 seconds that ship, and each blocked update fails if setup gives up before its limit (#17246).
+
+An unversioned full run gives each shard its own free runner: `Windows GPUI (x64)` and `(arm64)` run `6` and `1`, and
+the five `Windows GPUI update` jobs per CPU package the same binaries again and run `2` to `5` and `7`. `6` needs no app, so it
+runs while the build compiles. These jobs and `Windows GPUI smoke (x64)` start with the build, not after it: they check
+out, restore the engine and set up their tools, then wait for `windows-<cpu>-bins`. The wait asks the artifact service
+the upload and download actions use, not the REST API, so it costs nothing from the
+[API budget](ci-api-budget.md). A build that fails uploads `windows-<cpu>-build-failed-<attempt>`, which ends a wait
+that has no binaries yet. A build that fails after its upload turns the run red, but tests that already took its
+binaries go on. Binaries older than the run's `identity` job, or than the build's last failure, don't count: re-running
+every job, or a failed build, waits for the new binaries, and re-running only a test job reuses those of a build that
+passed. The build uploads its binaries before it saves its Cargo cache (#17175).
+
+On `windows-11-arm` the Defender exclusions don't finish when they start with the job, not even in 60 seconds. Repeated
+after the engine is ready they take about 30, so those jobs repeat them before they wait for the build.
 
 A release packs each installer once, with full compression, in `Windows GPUI (x64)` and `(arm64)`. Three `Windows GPUI
-installer` jobs per CPU then download that `windows-release-<cpu>` artifact, compare it with its `.sha256` and run shard
-`1`, shard `2` and shards `3,4` on it (#16308). `windows-sign` waits for all six, so nothing unchecked is signed or
+installer` jobs per CPU then download that `windows-release-<cpu>` artifact, compare it with its `.sha256` and run shards
+`1,6,7`, `2,5` and `3,4` on it (#16308). `windows-sign` waits for all six, so nothing unchecked is signed or
 published. `scripts/ci/windows-workflow-overlap.test.mjs` fails when a shard has no job.
 
 `GPUI macOS (native)` runs on 12 vCPU at $0.160/min so every ready pull request stays under 4 minutes (on 6 vCPU it took 246 s median / 295 s max, whereas warm 12-vCPU runs take ~114–140 s plus queue, keeping billed cost roughly neutral per run). The bundle stays on 6 vCPU: in #8593, packaging on 6 vCPU cut median billed units from 108 to 60 and added 0.3 minutes across eight runs per tier.
@@ -154,6 +192,8 @@ execution environment.
   GitHub's runners `pnpm typecheck` and the turbo test tasks run in full.
 - The Android job in `mobile-core.yml` runs Gradle with `--build-cache`. Successful pushes to `main` save dependencies
   and the wrapper once per build file hash, excluding local build outputs. Pull requests restore read-only.
+- Give Xcode's `COMPILATION_CACHE_LIMIT_SIZE` a unit, such as `3G`. A bare number is bytes, so `512` kept clearing the
+  cache while the app and the simulator tests in `mobile-core.yml` were reading it (#17241).
 - `core-rs` keeps its Cargo registry and `target` in the Actions cache, keyed by the toolchain and lockfiles.
 - The GPUI jobs keep their Cargo registry and `target` through `.github/actions/rust-env` and `rust-cache-save`, keyed
   `<prefix>-rust-<toolchain>-{main-<lockfiles hash>-<UTC window or source tree> | pr-<N>-<lockfiles hash>}`.
@@ -210,6 +250,10 @@ execution environment.
   (#16874). The PR shepherd starts `windows.yml` on `main` with `build=x64-app` when neither the last `windows-app-cache-saved`
   artifact, its own last start nor the last manual run of `windows.yml` on `main` is under 45 minutes old. A cron can't do this: GitHub ran `caches.yml`'s 15-minute schedule
   every 4 to 8 hours. Main pushes alone left the cache over an hour old 31% of the time.
+- Blacksmith also drops the Arm64 app cache, within minutes to hours of a save. `main`'s Arm64 builds upload the archive they
+  just packed as the unzipped artifact `windows-arm64-cargo-<toolchain>.tar.zst`, kept 3 days, after their binaries and cache.
+  `rust-env`'s `fallback_artifact` restores the newest one from `main` in 16 parallel parts, only when no cache matched, while Rust installs (#17246).
+  Join the parts into a file before unpacking: piping them through Git Bash's `cat` into Windows `tar` took 135 seconds, a file 17.
 - On a warm macOS or Windows test build, select `ardia-test-features` alongside the requested packages.
   Focused Windows pushes also need it on a lockfile miss so the next full PR can reuse the saved dependency
   features. Keep fresh tests for packages used only for feature unification when pruning a scoped cache.

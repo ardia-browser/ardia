@@ -2100,6 +2100,11 @@ impl App {
         self.platform.primary_display()
     }
 
+    #[allow(missing_docs)]
+    pub fn pointer_position(&self) -> Option<(DisplayId, Point<Pixels>)> {
+        self.platform.pointer_position()
+    }
+
     /// Returns whether `screen_capture_sources` may work.
     pub fn is_screen_capture_supported(&self) -> bool {
         self.platform.is_screen_capture_supported()
@@ -2388,10 +2393,13 @@ impl App {
         self.power_mode = power_mode;
     }
 
-    /// Writes data to the platform clipboard.
-    pub fn write_to_clipboard(&self, item: ClipboardItem) {
+    /// Writes data to the platform clipboard. Returns whether it is there now.
+    pub fn write_to_clipboard(&self, item: ClipboardItem) -> bool {
         match &self.private_clipboard {
-            Some(private) => private.copy(item),
+            Some(private) => {
+                private.copy(item);
+                true
+            }
             None => self.platform.write_to_clipboard(item),
         }
     }

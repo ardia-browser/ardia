@@ -186,14 +186,17 @@ impl Shell {
                 }
             }
             ShellEffect::InstallMenu => self.menus.invalidate(),
-            ShellEffect::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            ShellEffect::Copy(text) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+            }
             ShellEffect::CopyDiagnostics(text) => {
                 let graphics = crate::graphics_report::lines(cx);
                 cx.write_to_clipboard(ClipboardItem::new_string(format!("{text}\n{graphics}")));
             }
-            ShellEffect::CopyImage(png) => cx.write_to_clipboard(ClipboardItem::new_image(
-                &gpui::Image::from_bytes(gpui::ImageFormat::Png, png),
-            )),
+            ShellEffect::CopyImage(png) => {
+                let image = gpui::Image::from_bytes(gpui::ImageFormat::Png, png);
+                cx.write_to_clipboard(ClipboardItem::new_image(&image));
+            }
             ShellEffect::SyntheticInput { window, steps } => {
                 let found = if window.as_str() == crate::synthetic_input::IMPORT_WINDOW {
                     cx.windows().into_iter().find(|handle| {
@@ -375,10 +378,10 @@ impl Shell {
                 hold,
                 pressed,
                 is_repeat,
-                held_since_a_window_closed,
+                key_hold,
             } => {
                 let coordinator = self.coordinator.clone();
-                let repeats = is_repeat || held_since_a_window_closed;
+                let repeats = is_repeat || key_hold.survived_a_closing();
                 let step = move |step, _: &mut App| {
                     let runs = matches!(step, crate::linux_page_keys::HoldStep::Activate { .. });
                     gpui::note_key_repeats(runs && repeats);
@@ -390,7 +393,7 @@ impl Shell {
                             handle.window_id(),
                             &pressed,
                             is_repeat,
-                            held_since_a_window_closed,
+                            key_hold,
                         ) =>
                     {
                         step(crate::linux_page_keys::HoldStep::Finish, cx)

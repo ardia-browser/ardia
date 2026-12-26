@@ -2219,12 +2219,12 @@ impl TextInput {
         {
             Some(selected) => {
                 let selected = selected.to_owned();
-                SmartPasteMemory::remember(
-                    (self.granularity == Step::Word).then(|| selected.clone()),
-                    cx,
-                );
-                cx.write_to_clipboard(ClipboardItem::new_string(selected));
-                true
+                let word = (self.granularity == Step::Word).then(|| selected.clone());
+                let copied = cx.write_to_clipboard(ClipboardItem::new_string(selected));
+                if copied {
+                    SmartPasteMemory::remember(word, cx);
+                }
+                copied
             }
             None => false,
         }
@@ -5345,10 +5345,29 @@ mod tests {
     }
 
     #[gpui::test]
+    fn cut_keeps_the_text_when_the_clipboard_refuses_it(cx: &mut TestAppContext) {
+        let (input, cx) = mac_field(cx, false);
+        cx.simulate_input("hello world");
+        cx.write_to_clipboard(ClipboardItem::new_string("before".to_owned()));
+        let copied = |cx: &VisualTestContext| cx.read_from_clipboard().and_then(|c| c.text());
+
+        cx.simulate_clipboard_refusing_writes(true);
+        cx.simulate_keystrokes("cmd-a cmd-x");
+        assert_eq!(text_of(&input, cx), "hello world");
+        input.read_with(cx, |i, _| assert_eq!(i.selection, 0..11, "still selected"));
+        assert_eq!(copied(cx).as_deref(), Some("before"));
+
+        cx.simulate_clipboard_refusing_writes(false);
+        cx.simulate_keystrokes("cmd-x");
+        assert_eq!(text_of(&input, cx), "");
+        assert_eq!(copied(cx).as_deref(), Some("hello world"));
+    }
+
+    #[gpui::test]
     fn a_secure_field_never_copies_and_holds_secure_input_while_focused(cx: &mut TestAppContext) {
         let services = FakeServices::new(None);
         cx.update(|cx| TextServices::install(services.clone(), cx));
-        let (input, cx) = field(cx, false);
+        let (input, cx) = mac_field(cx, false);
         input.update(cx, |i, cx| i.set_secure(true, cx));
         cx.update(|window, _| window.activate_window());
         cx.simulate_input("hunter2");

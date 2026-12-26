@@ -155,6 +155,7 @@ fn open_placeholder_with_focus(
 
 fn watch_closed_windows(coordinator: Arc<AppCoordinator>, cx: &mut App) {
     cx.on_window_closed(move |cx, closed| {
+        coordinator.wake();
         crate::window_watch::closed(closed);
         crate::mouse_shortcuts::forget_settings_window(closed);
         coordinator.front_window_closed(closed);
@@ -343,6 +344,7 @@ impl Shell {
             host_window: external(host),
             background,
             first_opening: self.coordinator.opens_for_the_first_time(&window),
+            from_link: crate::little_handoff::opened_by_link(&window),
         };
         let ui: Arc<dyn UiHost> = self.coordinator.clone();
         let opening = ardia_profile::window_opening(match kind {
@@ -405,7 +407,10 @@ impl Shell {
             if !background {
                 Self::focus_window(handle, token.as_deref(), cx);
             }
-        } else if host.is_some() {
+        } else if host.is_some()
+            || (Self::NEW_WINDOWS_ASK_FOR_THE_FRONT
+                && crate::window_present::asked_from_another_app(background, opening.as_ref()))
+        {
             self.present(&window, handle, opening.as_ref(), cx);
         }
         self.presented_browser = true;

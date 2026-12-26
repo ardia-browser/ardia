@@ -44,6 +44,9 @@ inputs:
     default: "true"
   times_file:
     default: "target/gpui-source-times.json"
+  fallback_artifact:
+    description: "A packed Windows Cargo cache that main uploads as an unzipped artifact, restored only when no cache matches. Needs actions: read."
+    default: ""
 outputs:
   cache_hit:
     value: ${{ steps.cache.outputs.cache-hit || steps.main-cache.outputs.cache-hit }}
@@ -282,6 +285,13 @@ runs:
           ${{ steps.key.outputs.fallback_base && format('{0}-main-{1}-{2}', steps.key.outputs.fallback_base, inputs.lock_hash, steps.key.outputs.xcode_prefix) || '' }}
           ${{ steps.key.outputs.fallback_base && steps.key.outputs.xcode_prefix && format('{0}-main-{1}-', steps.key.outputs.fallback_base, inputs.lock_hash) || '' }}
           ${{ steps.key.outputs.fallback_base && format('{0}-main-', steps.key.outputs.fallback_base) || '' }}
+    - name: Restore main's copy of a missing Windows Cargo cache
+      if: runner.os == 'Windows' && inputs.restore_cargo_cache == 'true' && inputs.fallback_artifact != '' && steps.main-cache.outputs.cache-matched-key == '' && steps.cache.outputs.cache-matched-key == ''
+      shell: bash
+      env:
+        ARTIFACT: ${{ inputs.fallback_artifact }}
+        GH_TOKEN: ${{ github.token }}
+      run: bash "$GITHUB_ACTION_PATH/windows-cache.sh" fetch || echo "::warning::Could not restore main's copy of the Cargo cache, so this build starts cold"
     - name: Unpack Windows Cargo cache
       if: runner.os == 'Windows' && inputs.restore_cargo_cache == 'true'
       shell: bash

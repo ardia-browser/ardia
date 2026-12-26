@@ -6,18 +6,20 @@ use objc2::runtime::AnyObject;
 use objc2::{class, msg_send};
 use objc2_foundation::NSDate;
 
+use super::compile_guard::{self, Start};
 use super::helper::{Helper, Outcome};
 use super::submission::{self, Gather};
 use super::{
     Instant, MainThreadMarker, NSError, NSString, NSURL, Rc, RcBlock, RefCell, Retained, SendBox,
-    WKContentRuleList, WKContentRuleListStore, compile_again, compile_finished, finish_loading,
-    identifiers, isolate_uncompiled, on_main, remove_stale, store, user_filters, with,
+    WKContentRuleList, WKContentRuleListStore, app_compile_ended, compile_again, finish_loading,
+    identifiers, isolate_uncompiled, on_main, remove_stale, save_marker, store, user_filters, with,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Failure {
     Refused(String),
     Ended,
+    GaveUp,
 }
 
 impl fmt::Display for Failure {
@@ -25,6 +27,7 @@ impl fmt::Display for Failure {
         f.write_str(match self {
             Self::Refused(problem) => problem,
             Self::Ended => "WebKit stopped while it was compiling the content rules",
+            Self::GaveUp => compile_guard::GAVE_UP,
         })
     }
 }
@@ -56,8 +59,32 @@ fn compile_here(store: &WKContentRuleListStore, name: &str, json: &str, answer: 
     };
 }
 
+fn compile_in_the_app(
+    store: Retained<WKContentRuleListStore>,
+    key: String,
+    name: String,
+    json: String,
+    answer: Answer,
+) {
+    match with(|b| b.compile_guard.start(&key)) {
+        Start::GiveUp => answer(Err(Failure::GaveUp)),
+        Start::Marked => compile_here(&store, &name, &json, answer),
+        Start::Mark(marker) => {
+            let held = SendBox((store, answer));
+            save_marker(marker, move || {
+                on_main(move || {
+                    let held = held;
+                    let (store, answer) = held.0;
+                    compile_here(&store, &name, &json, answer);
+                });
+            });
+        }
+    }
+}
+
 fn look_up_stored(
     store: Retained<WKContentRuleListStore>,
+    key: String,
     name: String,
     json: String,
     answer: Answer,
@@ -68,7 +95,7 @@ fn look_up_stored(
         Ok(list) => answer(Ok(list)),
         Err(problem) => {
             log::warn!("[blocker] a compiled WebKit rule list didn't load: {problem}");
-            compile_here(&store, &name, &json, answer);
+            compile_in_the_app(store, key, name, json, answer);
         }
     });
     unsafe {
@@ -118,14 +145,16 @@ pub(super) fn compiler_in(
 
 pub(super) struct Compiler {
     store: Retained<WKContentRuleListStore>,
+    key: String,
     helper: Option<Helper>,
 }
 
 impl Compiler {
-    pub(super) fn new(store: Retained<WKContentRuleListStore>) -> Self {
+    pub(super) fn new(store: Retained<WKContentRuleListStore>, key: String) -> Self {
         let folder = with(|b| b.base.as_ref().map(|base| base.join("Store")));
         Self {
             store,
+            key,
             helper: folder.map(Helper::start),
         }
     }
@@ -138,18 +167,21 @@ impl Compiler {
     ) {
         let answer: Answer = Box::new(answer);
         let Some(helper) = &self.helper else {
-            return compile_here(&self.store, &name, &json, answer);
+            return compile_in_the_app(self.store.clone(), self.key.clone(), name, json, answer);
         };
         let held = SendBox((self.store.clone(), answer));
+        let key = self.key.clone();
         helper.compile(name.clone(), json, move |outcome| {
             on_main(move || {
                 let held = held;
                 let (store, answer) = held.0;
                 match outcome {
-                    Outcome::Stored(json) => look_up_stored(store, name, json, answer),
+                    Outcome::Stored(json) => look_up_stored(store, key, name, json, answer),
                     Outcome::Refused(problem) => answer(Err(Failure::Refused(problem))),
                     Outcome::Ended => answer(Err(Failure::Ended)),
-                    Outcome::Unavailable(json) => compile_here(&store, &name, &json, answer),
+                    Outcome::Unavailable(json) => {
+                        compile_in_the_app(store, key, name, json, answer);
+                    }
                 }
             });
         });
@@ -165,11 +197,9 @@ pub(super) fn compile_lists(
 ) {
     let user = Rc::new(user);
     let Some(store) = store() else {
-        compile_finished(&wanted);
         return;
     };
     if encoded.is_empty() {
-        compile_finished(&wanted);
         with(|b| b.last_error = Some(format!("no rules for {}", rulesets.join(","))));
         finish_loading(wanted, None);
         return;
@@ -177,7 +207,7 @@ pub(super) fn compile_lists(
     let total = encoded.len();
     let names = Rc::new(identifiers(&wanted, total));
     let gather = Gather::new(total);
-    let compiler = Rc::new(Compiler::new(store));
+    let compiler = Rc::new(Compiler::new(store, wanted.clone()));
     let submit = move |index: usize, json: String, finished: submission::Submission| {
         let gather = gather.clone();
         let wanted = wanted.clone();
@@ -204,7 +234,14 @@ pub(super) fn compile_lists(
                 compile_again(rulesets.to_vec(), wanted);
                 return;
             }
-            compile_finished(&wanted);
+            if matches!(gather.borrow().failure, Some(Failure::GaveUp)) {
+                log::warn!(
+                    "[blocker] skipping WebKit rules {wanted}: earlier compiles never finished"
+                );
+                with(|b| b.last_error = Some(Failure::GaveUp.to_string()));
+                finish_loading(wanted, None);
+                return;
+            }
             let ms = started.elapsed().as_secs_f64() * 1000.0;
             with(|b| b.last_compile_ms = ms);
             let (failure, lists) = {
@@ -215,6 +252,7 @@ pub(super) fn compile_lists(
             if let Some(failure) = failure {
                 log::warn!("[blocker] WebKit rules didn't compile: {failure}");
                 let failure = failure.to_string();
+                app_compile_ended(&wanted);
                 if !user.is_empty() {
                     isolate_uncompiled(user.to_vec(), failure, wanted.clone());
                     return;

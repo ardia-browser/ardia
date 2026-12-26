@@ -323,12 +323,20 @@ fn a_manifest_that_fails_its_signature_or_names_another_version_is_refused() {
         feed().appcast_url().to_owned(),
         reply(200, b"<rss><channel></channel></rss>\n"),
     )]);
-    assert_eq!(
-        check(&*empty, &feed(), "0.2.49", UpdateChannel::Stable, None),
-        Ok(Checked::UpToDate {
-            newer_than_latest: false
-        })
-    );
+    let nightlies_only = with_appcast(&[("0.2.51-nightly.4", true)], Vec::new());
+    for nothing_listed in [empty, nightlies_only] {
+        assert_eq!(
+            check(
+                &*nothing_listed,
+                &feed(),
+                "0.2.49",
+                UpdateChannel::Stable,
+                None
+            ),
+            Ok(Checked::OtherFeed),
+            "a feed that lists nothing for the channel never takes back an update"
+        );
+    }
     let missing = serving(Vec::new());
     assert_eq!(
         check(&*missing, &feed(), "0.2.49", UpdateChannel::Stable, None),

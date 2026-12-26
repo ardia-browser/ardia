@@ -362,6 +362,15 @@ function holdReserve(github) {
   if (gate.budgetLow(github)) throw Object.assign(new Error("GitHub's GraphQL budget is under its reserve"), { lowBudget: true });
 }
 
+function holdingReserve(github) {
+  const holding = Object.create(github);
+  holding.graphql = async (query, variables) => {
+    holdReserve(github);
+    return github.graphql(query, variables);
+  };
+  return holding;
+}
+
 async function readNodes(github, repo, numbers, core) {
   const batches = [];
   for (let start = 0; start < numbers.length; start += gate.PULL_BATCH) batches.push(numbers.slice(start, start + gate.PULL_BATCH));
@@ -377,7 +386,6 @@ async function readHeaders(github, repo, now) {
   let branch = null;
   const headers = [];
   for (let page = 0; page < 50; page += 1) {
-    holdReserve(github);
     const data = await github.graphql(BOARD_QUERY, { owner: repo.owner, name: repo.repo, cursor });
     if (page === 0) {
       const repository = data && data.repository;
@@ -392,7 +400,6 @@ async function readHeaders(github, repo, now) {
     if (recent.length < nodes.length || !connection.pageInfo.hasNextPage) break;
     cursor = connection.pageInfo.endCursor;
   }
-  holdReserve(github);
   const flagged = await github.graphql(STALLED_QUERY, { owner: repo.owner, name: repo.repo });
   headers.push(...((flagged && flagged.repository && flagged.repository.pullRequests.nodes) || []).filter(Boolean));
   return { ...branch, headers: [...new Map(headers.map((header) => [header.number, header])).values()] };
@@ -439,7 +446,6 @@ async function siblingsOutsideRead(github, repo, prs, byHead, visualCache, uiSur
   for (let start = 0; start < greenHeads.length; start += SIBLING_BATCH) {
     const batch = greenHeads.slice(start, start + SIBLING_BATCH);
     const fields = batch.map((head, index) => `h${index}: object(oid: "${head}") { ... on Commit { associatedPullRequests(first: 20) { nodes { number state headRefOid } } } }`);
-    holdReserve(github);
     const data = await github.graphql(`query($owner: String!, $name: String!) { ${gate.BUDGET_FIELDS} repository(owner: $owner, name: $name) { ${fields.join(" ")} } }`, { owner: repo.owner, name: repo.repo });
     const repository = data && data.repository;
     batch.forEach((head, index) => {
@@ -474,11 +480,11 @@ async function readLandedBases(github, repo, prs, defaultBranch) {
   const bases = [...new Set(prs.map((pr) => pr.base).filter((base) => base !== defaultBranch))].slice(0, 50);
   if (!bases.length) return new Map();
   const { query, variables } = mergedBasesQuery(bases);
-  holdReserve(github);
   return landedBases(bases, await github.graphql(query, { owner: repo.owner, name: repo.repo, ...variables }), defaultBranch, `${repo.owner}/${repo.repo}`);
 }
 
 async function readBoard(github, repo, now, visualCache, uiSurfaceCache, board, core) {
+  github = holdingReserve(github);
   try {
     const read = await readPrs(github, repo, now, visualCache, uiSurfaceCache, { board, core });
     const byHead = new Map();

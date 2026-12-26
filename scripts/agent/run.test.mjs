@@ -1137,6 +1137,8 @@ function runnerPicker(t) {
     "lab/disk.sh": "curl -fsSLO https://example.invalid/Ardia-1.dmg\n",
     "lab/bundle-wrap.sh": "scripts/gpui-checks.sh --crates ardia-state\n",
     "scripts/ci/xcode-cache-build.sh": "xcodebuild -version\n",
+    "lab/matrix": "#!/usr/bin/env bash\ncargo test\n",
+    "lab/reader": "#!/usr/bin/env python3\nprint('cargo test')\n",
     "lab/portable.sh": 'case "$(uname -s)" in Darwin) echo mac ;; esac\ncargo test -p ardia-state\n',
     "scripts/lint-patterns.sh": "echo brew install ast-grep\n",
     "scripts/ci/signing.test.mjs": "const tool = 'codesign';\n",
@@ -1235,6 +1237,31 @@ test("an explicit --runner always wins over the command, and a run that wasn't s
     }
   }
   assert.equal(pick(["--", "true"], { FAKE_POWER: "Battery Power" }).runner, "macos");
+});
+
+test("a Rust or film command on a Mac without a Rust cache is sent with a warning, and nothing else is warned about", (t) => {
+  const pick = runnerPicker(t);
+  const warning = /run: warning: macos-\d+ has no Rust build cache, so what (\S+) compiles there starts cold.*Use --runner macos unless/;
+  const rust = [
+    ["cargo", "cargo", "test", "-p", "ardia-state"],
+    ["cargo", "bash", "-c", "true && ~/.cargo/bin/cargo build"],
+    ["gpui-checks.sh", "scripts/gpui-checks.sh", "--crates", "ardia-ui", "clippy"],
+    ["build-gpui-macos.sh", "bash", "-c", "scripts/build-gpui-macos.sh --out target/a"],
+    ["film-flow", "scripts/agent/film-flow", "--list"],
+    ["film-macos-app", "scripts/agent/film-macos-app", "after", "--out", "target/after"],
+    ["cargo", "bash", "lab/portable.sh"],
+    ["cargo", "lab/matrix"],
+  ];
+  for (const [named, ...command] of rust) {
+    const sent = pick(["--ci", "--runner", "macos-26", "--", ...command]);
+    assert.equal(sent.runner, "macos-26", "the run still goes where it was asked to");
+    assert.equal(sent.stderr.match(warning)?.[1], named, `${command.join(" ")}: ${sent.stderr}`);
+    assert.doesNotMatch(pick(["--ci", "--runner", "macos", "--", ...command]).stderr, /warning/, command.join(" "));
+  }
+  assert.match(pick(["--ci", "--runner", "macos-15", "--", "cargo", "test"]).stderr, warning);
+  for (const command of [["swift", "test"], ["xcodebuild", "-version"], ["node", "--test", "scripts/ci/signing.test.mjs"], ["cat", "Cargo.toml"], ["node", "--test", "scripts/lib/cargo-path.test.mjs"], ["bash", "lab/ios.sh"], ["lab/reader"]]) {
+    assert.doesNotMatch(pick(["--ci", "--runner", "macos-26", "--", ...command]).stderr, /warning/, command.join(" "));
+  }
 });
 
 test("a pinned --runner macos-26 or macos-15 goes to CI even with a free slot here, and never to --local or another Mac", { skip: !canLock && "needs lockf or flock" }, () => {
@@ -1362,7 +1389,9 @@ test("windows and ubuntu-24.04 skip Blacksmith caches and agent-check never writ
 test("the Agent check workflow sends the artifact of a failed command, but not of one that was cancelled or never ran", () => {
   assert.match(stepWith(/^      - name: Run\n/), /^        id: command$/m);
   assert.match(stepWith(/^      - name: Pack the artifact\n/), /^        id: pack\n        if: \$\{\{ !cancelled\(\) && inputs\.artifact != '' && steps\.command\.outcome != 'skipped' \}\}$/m);
-  assert.match(stepWith(/actions\/upload-artifact@/), /if: \$\{\{ !cancelled\(\) && steps\.pack\.outcome == 'success' \}\}/);
+  assert.match(stepWith(/actions\/upload-artifact@[^]*name: agent-check-/), /if: \$\{\{ !cancelled\(\) && steps\.pack\.outcome == 'success' \}\}/);
+  assert.match(stepWith(/actions\/upload-artifact@[^]*name: \$\{\{ steps\.film\.outputs\.name \}\}/), /if: \$\{\{ !cancelled\(\) && steps\.film\.outputs\.name != '' \}\}/);
+  assert.equal(workflowSteps.filter((step) => /actions\/upload-artifact@/.test(step)).length, 2, "only the command's artifact and a film's before build are uploaded");
   assert.match(workflowText, /^permissions:\n  contents: read\n\njobs:/m);
 });
 

@@ -344,7 +344,7 @@
     {
       "id": "chromium-page-message:scrollDirectionAsk",
       "source": "page",
-      "guard": "Main frame only; a page back from the cache or out of a prerender sends it after a trusted pageshow or prerenderingchange. No payload is read: the app answers that same tab with one boolean, the user's Hide toolbar while scrolling setting, and changes nothing else, so a repeat only gets the same answer again",
+      "guard": "Main frame only; a page back from the cache or out of a prerender sends it after a trusted pageshow or prerenderingchange. No payload is read: the app answers that same tab with one boolean, the user's Hide toolbar while scrolling setting, and changes nothing else, so a repeat only gets the same answer again. The Linux engine drops it, as it does every kind it does not know",
       "checks": [
         "crates/ardia-app/src/events_pump.rs#page_scroll_direction::ASK && message.main_frame",
         "crates/ardia-app/src/page_scroll_direction.rs#fn a_page_back_from_the_cache_or_a_prerender_gets_the_setting_as_it_is_now",
@@ -372,7 +372,7 @@
         "scripts/windows/engine/src/ardia/win/page_theme.h",
         "scripts/windows/engine/tests/page_theme_test.cc",
         "scripts/windows/engine/tests/page_theme_script.test.mjs",
-        "crates/ardia-app/src/events_pump.rs#fn note_page_theme"
+        "crates/ardia-app/src/page_theme.rs#fn note_page_theme"
       ]
     },
     {
@@ -394,7 +394,7 @@
       "id": "page-script-message-count:packages/ardiacore/ios/page_script.js",
       "source": "page",
       "guard": "The copy the Linux engine compiles in. Every send or post call, including those with a kind computed at run time; each literal kind has its own row. The count changes when a send is added, so a new one gets reviewed",
-      "count": 34,
+      "count": 36,
       "checks": [
         "packages/ardiacore/ios/page_script.js"
       ]
@@ -520,7 +520,8 @@
     {
       "id": "page-script-listener:mousemove",
       "source": "page",
-      "guard": "isTrusted checked; hover state only (the Linux copy; the Mac script adds its mousemove listener from a list, counted as computed)"
+      "guard": "isTrusted checked; hover state only. Both copies add it from a list, counted as computed, and only while the toolbar hides on scroll",
+      "detected": false
     },
     {
       "id": "page-script-listener:mouseup",
@@ -562,8 +563,8 @@
       "guard": "Ardia caps site icons at 512 KiB. On Linux and Windows, web_image checks ICO offsets and lengths and applies the directory dimensions and allocation budget before decoding embedded PNGs. Lossy WebP frame dimensions must match the canvas or the bounded animation frame before pixel decoding.",
       "detected": false,
       "checks": [
-        "crates/ardia-ui/src/primitives/web_image.rs#fn embedded_png_must_fit_the_ico_directory_entry",
-        "crates/ardia-ui/src/primitives/web_image.rs#fn lossy_webp_headers_must_fit_their_canvas_and_animation_frame",
+        "crates/ardia-ui/src/primitives/web_image/platform.rs#fn embedded_png_must_fit_the_ico_directory_entry",
+        "crates/ardia-ui/src/primitives/web_image/platform.rs#fn lossy_webp_headers_must_fit_their_canvas_and_animation_frame",
         "crates/ardia-app/src/favicons.rs#fn garbage_svg_and_bombs_fall_back_to_the_default_look"
       ]
     },
@@ -712,7 +713,7 @@
     {
       "id": "page-script-listener:transitionend",
       "source": "page",
-      "guard": "schedules a rate-limited resample of the page's own colour near the top edge; sends only the theme message"
+      "guard": "property name checked against a fixed set; schedules a rate-limited resample of the page's own colour near the top edge; sends only the theme message"
     },
     {
       "id": "page-script-listener:visibilitychange",
@@ -722,9 +723,9 @@
     {
       "id": "page-script-listener:wheel",
       "source": "page",
-      "guard": "The Linux page script accepts only trusted wheel events for scroll direction. Command-scroll zoom spends native wheel credits.",
+      "guard": "Both page scripts accept only trusted wheel events for scroll direction. Command-scroll zoom spends native wheel credits.",
       "checks": [
-        "crates/ardia-engine/tests/page_script.test.mjs#Linux ignores synthetic wheel input before a programmatic scroll"
+        "crates/ardia-engine/tests/page_script.test.mjs#synthetic wheel input before a programmatic scroll counts for nothing"
       ]
     },
     {
@@ -740,7 +741,7 @@
       "id": "page-script-listener-count:packages/ardiacore/ios/page_script.js",
       "source": "page",
       "guard": "The copy the Linux engine compiles in. Listener calls excluding aliases supplied through object arguments. Each event type has its own row",
-      "count": 62,
+      "count": 64,
       "checks": [
         "packages/ardiacore/ios/page_script.js"
       ]
@@ -1278,7 +1279,7 @@
     {
       "id": "socket-family:agent-tab-interceptors",
       "source": "socket",
-      "guard": "Agent-owned tabs auto-attach default interceptors via IsCliOwnedTab while ordinary non-private inspectable tabs stay unintercepted until explicitly opted in by tabs.setInterceptors (gated by tab_of in the app and CliTabRefusal in the engine); tabs.getInterceptors reads without attaching hosts on non-owned tabs and tabs.answerDialog only answers queued dialogs on tabs with an active host. Trust boundary for fileChooser.files: an authenticated control-socket caller can upload regular non-symlink files readable by the user, origin-pinned to the armed page (ArmedFileChooserBinding disarms on cross-origin navigation and re-checks before FileSelected), refusing kSave/kUploadFolder and enterprise FILE_ATTACHED scans. Download redirection uses Chromium's native DetermineDownloadTarget hook via AgentDownloadManagerDelegate with net::GenerateFileName and DownloadPathReservationTracker::GetReservedPath(..., UNIQUIFY, containment_directory), keeping Chromium's native quarantine/MotW/history and never touching ~/Downloads. Validation enforces dialog timeoutMs within [100, 120000], caps retained dialog text at 2048 bytes and pending dialogs at 16, validates absolute non-traversing non-symlink files and directories, restricts permissions.allow to non-sensitive temporary-grantable kinds (NON_SENSITIVE_PERMISSIONS, IsNonSensitivePermissionKind) using AcceptThisTime or embargo-free Ignore, caps dialog/download logs at 64 entries, and cancels pending dialogs on timeout, navigation, policy change or teardown",
+      "guard": "Agent-owned tabs auto-attach default interceptors via IsCliOwnedTab while ordinary non-private inspectable tabs stay unintercepted until explicitly opted in by tabs.setInterceptors (gated by tab_of in the app and CliTabRefusal in the engine); tabs.getInterceptors reads without attaching hosts on non-owned tabs and tabs.answerDialog only answers queued dialogs on tabs with an active host. By default an agent-owned tab queues JavaScript dialogs for 30 s while a DevTools client is attached, never shows them on screen, and dismisses them at once when no client is attached or the last one leaves; text answered through DevTools isn't kept in the dialog list. Trust boundary for fileChooser.files: an authenticated control-socket caller can upload regular non-symlink files readable by the user, origin-pinned to the armed page (ArmedFileChooserBinding disarms on cross-origin navigation and re-checks before FileSelected), refusing kSave/kUploadFolder and enterprise FILE_ATTACHED scans. Download redirection uses Chromium's native DetermineDownloadTarget hook via AgentDownloadManagerDelegate with net::GenerateFileName and DownloadPathReservationTracker::GetReservedPath(..., UNIQUIFY, containment_directory), keeping Chromium's native quarantine/MotW/history and never touching ~/Downloads. Validation enforces dialog timeoutMs within [100, 120000], caps retained dialog text at 2048 bytes and pending dialogs at 16, validates absolute non-traversing non-symlink files and directories, restricts permissions.allow to non-sensitive temporary-grantable kinds (NON_SENSITIVE_PERMISSIONS, IsNonSensitivePermissionKind) using AcceptThisTime or embargo-free Ignore, caps dialog/download logs at 64 entries, and cancels pending dialogs on timeout, navigation, policy change or teardown",
       "checks": [
         "crates/ardia-app/src/control_ops/interceptors.rs#validate_interceptor_args",
         "crates/ardia-app/src/control_ops/interceptors.rs#NON_SENSITIVE_PERMISSIONS",
@@ -4142,7 +4143,7 @@
         "crates/ardia-app/src/system_probe/mod.rs#login_item_isolated",
         "crates/ardia-app/src/system_probe/linux_login.rs#linux_autostart_dir",
         "crates/ardia-app/src/system_probe/linux_login.rs#linux_escape_exec",
-        "crates/ardia-app/src/system_probe/linux_login.rs#linux_set_open_at_login_in",
+        "crates/ardia-app/src/system_probe/linux_login/unix.rs#linux_set_open_at_login_in",
         "crates/ardia-app/src/system_probe/windows_login.rs#windows_run_command",
         "crates/ardia-app/src/system_probe/windows_login.rs#windows_run_value_matches"
       ],

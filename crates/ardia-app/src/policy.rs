@@ -171,6 +171,12 @@ impl HostPolicy for AppPolicy {
             .unwrap_or_default()
     }
 
+    fn swipe_back(&self, tab: EngineTabId, go: bool) -> bool {
+        self.coordinator
+            .upgrade()
+            .is_some_and(|coordinator| coordinator.swipe_back(tab, go))
+    }
+
     fn link_to_copy(&self, tab: EngineTabId, link: &str) -> Option<String> {
         let _ = tab;
         crate::webkit::link_menu::page_menu_link_copy(link)
@@ -459,7 +465,7 @@ impl AppCoordinator {
             window,
             command,
             hold,
-            held_since_a_window_closed: gpui::key_held_since_a_window_closed(&pressed),
+            key_hold: gpui::key_hold(&pressed),
             pressed,
             is_repeat: event.is_repeat,
         });

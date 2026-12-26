@@ -398,7 +398,12 @@ impl TestAppContext {
 
     /// Simulates writing to the platform clipboard
     pub fn write_to_clipboard(&self, item: ClipboardItem) {
-        self.test_platform.write_to_clipboard(item)
+        self.test_platform.write_to_clipboard(item);
+    }
+
+    #[allow(missing_docs)]
+    pub fn simulate_clipboard_refusing_writes(&self, refuses: bool) {
+        self.test_platform.clipboard_refuses.set(refuses);
     }
 
     /// Simulates reading from the platform clipboard.
@@ -518,6 +523,19 @@ impl TestAppContext {
     ) {
         self.test_platform
             .simulate_display_added(display_id, refresh_interval);
+    }
+
+    #[allow(missing_docs)]
+    pub fn simulate_display_beside(&self, display_id: DisplayId, bounds: Bounds<Pixels>) {
+        self.test_platform
+            .simulate_display_beside(display_id, bounds);
+    }
+
+    #[allow(missing_docs)]
+    pub fn simulate_pointer_position(&self, display: DisplayId, position: Point<Pixels>) {
+        self.test_platform
+            .pointer_position
+            .set(Some((display, position)));
     }
 
     #[allow(missing_docs)]

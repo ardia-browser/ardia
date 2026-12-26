@@ -33,6 +33,8 @@ pub(crate) struct TestPlatform {
 
     pub(crate) active_window: RefCell<Option<TestWindow>>,
     displays: RefCell<Vec<TestDisplay>>,
+    pub(crate) clipboard_refuses: Cell<bool>,
+    pub(crate) pointer_position: Cell<Option<(crate::DisplayId, crate::Point<crate::Pixels>)>>,
     displays_changed_callback: RefCell<Option<Box<dyn FnMut()>>>,
     pub(crate) active_cursor: Mutex<CursorStyle>,
     current_clipboard_item: Mutex<Option<ClipboardItem>>,
@@ -174,6 +176,18 @@ impl TestPlatform {
     }
 
     #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn simulate_display_beside(
+        &self,
+        display_id: DisplayId,
+        bounds: crate::Bounds<crate::Pixels>,
+    ) {
+        let mut display = TestDisplay::with_id(display_id);
+        display.bounds = bounds;
+        self.displays.borrow_mut().push(display);
+        self.report_displays_changed();
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn simulate_display_removed(&self, display_id: DisplayId) {
         self.displays
             .borrow_mut()
@@ -250,6 +264,8 @@ impl TestPlatform {
             screen_capture_sources: Default::default(),
             active_cursor: Default::default(),
             displays: RefCell::new(vec![TestDisplay::new()]),
+            clipboard_refuses: Cell::new(false),
+            pointer_position: Cell::new(None),
             displays_changed_callback: Default::default(),
             active_window: Default::default(),
             expect_restart: Default::default(),
@@ -568,6 +584,10 @@ impl Platform for TestPlatform {
             .collect()
     }
 
+    fn pointer_position(&self) -> Option<(crate::DisplayId, crate::Point<crate::Pixels>)> {
+        self.pointer_position.get()
+    }
+
     fn primary_display(&self) -> Option<std::rc::Rc<dyn crate::PlatformDisplay>> {
         self.displays
             .borrow()
@@ -618,14 +638,12 @@ impl Platform for TestPlatform {
         if let Some(renderer) = renderer.as_mut() {
             renderer.set_deep_color(params.deep_color)?;
         }
-        let window = TestWindow::new(
-            handle,
-            params,
-            self.weak.clone(),
-            self.primary_display()
-                .unwrap_or_else(|| Rc::new(TestDisplay::new())),
-            renderer,
-        );
+        let wanted = params.display_id;
+        let display = (self.displays().into_iter())
+            .find(|display| Some(display.id()) == wanted)
+            .or_else(|| self.primary_display())
+            .unwrap_or_else(|| Rc::new(TestDisplay::new()));
+        let window = TestWindow::new(handle, params, self.weak.clone(), display, renderer);
         Ok(Box::new(window))
     }
 
@@ -805,8 +823,12 @@ impl Platform for TestPlatform {
         self.current_clipboard_item.lock().clone()
     }
 
-    fn write_to_clipboard(&self, item: ClipboardItem) {
+    fn write_to_clipboard(&self, item: ClipboardItem) -> bool {
+        if self.clipboard_refuses.get() {
+            return false;
+        }
         *self.current_clipboard_item.lock() = Some(item);
+        true
     }
 
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]

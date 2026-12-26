@@ -263,6 +263,7 @@ impl TestPlatform {
             screen_capture_sources: Default::default(),
             active_cursor: Default::default(),
             displays: RefCell::new(vec![TestDisplay::new()]),
+            pointer_position: Cell::new(None),
             displays_changed_callback: Default::default(),
             active_window: Default::default(),
             expect_restart: Default::default(),

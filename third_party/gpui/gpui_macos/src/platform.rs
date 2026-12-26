@@ -837,7 +837,7 @@ impl Platform for MacPlatform {
         Some(Rc::new(MacDisplay::primary()))
     }
 
-    fn pointer_position(&self) -> Option<(DisplayId, Point<Pixels>)> {
+    fn pointer_position(&self) -> Option<(DisplayId, gpui::Point<gpui::Pixels>)> {
         MacDisplay::under_pointer()
     }
 

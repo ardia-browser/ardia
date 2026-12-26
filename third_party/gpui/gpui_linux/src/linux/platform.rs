@@ -1182,7 +1182,7 @@ impl Platform for LinuxPlatform {
         self.connection.borrow().primary_display()
     }
 
-    fn pointer_position(&self) -> Option<(DisplayId, Point<Pixels>)> {
+    fn pointer_position(&self) -> Option<(gpui::DisplayId, gpui::Point<gpui::Pixels>)> {
         self.connection.borrow().pointer_position()
     }
 

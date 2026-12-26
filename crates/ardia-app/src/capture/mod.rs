@@ -1,5 +1,7 @@
 pub(crate) mod full_page;
 mod lookup;
+#[cfg(all(test, target_os = "linux"))]
+mod memory_tests;
 pub(crate) mod save;
 mod sessions;
 mod visible_page;
@@ -98,6 +100,9 @@ impl PartialEq for ImageCopy {
 
 impl ImageCopy {
     pub(crate) fn take_item(&mut self) -> gpui::ClipboardItem {
+        if full_page::spare_memory(self.image.png.len().saturating_mul(2)).is_err() {
+            self.bitmap = None;
+        }
         let png = gpui::Image::from_bytes(gpui::ImageFormat::Png, self.image.png.clone());
         gpui::ClipboardItem {
             entries: std::iter::once(png)

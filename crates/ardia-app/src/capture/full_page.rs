@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::collections::TryReserveError;
 use std::time::Duration;
 
 use anyhow::Context as _;
@@ -406,7 +407,7 @@ pub(crate) fn decoded(data: &str, wants_bitmap: bool) -> Option<PagePicture> {
     Some(PagePicture { png, bitmap })
 }
 
-fn bitmap_of(png: &[u8]) -> Option<gpui::Image> {
+pub(super) fn bitmap_of(png: &[u8]) -> Option<gpui::Image> {
     bitmap_file(png)
         .map(|file| gpui::Image::from_bytes(gpui::ImageFormat::Bmp, file))
         .inspect_err(|error| log::warn!("the capture is copied without a bitmap: {error}"))
@@ -422,7 +423,9 @@ fn bitmap_file(png: &[u8]) -> anyhow::Result<Vec<u8>> {
     let row = (u64::from(width) * 3).next_multiple_of(4);
     let size = row.saturating_mul(u64::from(height)).saturating_add(54);
     let size = u32::try_from(size)?;
+    let for_reading = spare_memory(row as usize * 64)?;
     let mut file = blank(size as usize)?;
+    drop(for_reading);
     file[..2].copy_from_slice(b"BM");
     for (at, value) in [
         (2, size),
@@ -450,7 +453,13 @@ fn bitmap_file(png: &[u8]) -> anyhow::Result<Vec<u8>> {
     Ok(file)
 }
 
-fn blank(size: usize) -> Result<Vec<u8>, std::collections::TryReserveError> {
+pub(super) fn spare_memory(bytes: usize) -> Result<Vec<u8>, TryReserveError> {
+    let mut room = Vec::new();
+    room.try_reserve_exact(bytes.saturating_add(1 << 20))?;
+    Ok(room)
+}
+
+fn blank(size: usize) -> Result<Vec<u8>, TryReserveError> {
     let mut bytes = Vec::new();
     bytes.try_reserve_exact(size)?;
     bytes.resize(size, 0);

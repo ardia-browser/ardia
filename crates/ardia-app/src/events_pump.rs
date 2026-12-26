@@ -490,6 +490,7 @@ impl AppCoordinator {
             self.track_strips(&event);
             self.note_translate_event(&event);
             self.note_blocker_event(&event);
+            self.note_pictured_page_event(&event);
             self.shelve_blocked_link_peek(&event);
             self.note_engine_event(&event);
             self.note_telemetry_event(&event);
@@ -500,6 +501,7 @@ impl AppCoordinator {
             self.note_typed_redirect_event(&event);
             self.note_resize_ack_event(&event);
             crate::pointer_hold::forget_ended(&event);
+            self.note_link_page_event(&event);
             let event = self.keep_stopped_address(event);
             if self.swallowed_by_internal_page(&event) {
                 continue;

@@ -923,7 +923,8 @@ impl AppCoordinator {
                 held,
                 url,
                 background,
-            } => self.adopt_webkit_popup(&listed, &held, url, background),
+                click,
+            } => self.adopt_webkit_popup(&listed, &held, url, background, click),
             WebKitEvent::WindowClose => {
                 let _ = self.dispatch_action(Action::CloseTabs {
                     tabs: vec![tab],
@@ -941,23 +942,6 @@ impl AppCoordinator {
             }
             WebKitEvent::ProtectedMedia { .. } | WebKitEvent::Unsaved(_) => {}
         }
-    }
-
-    fn adopt_webkit_popup(
-        &self,
-        opener: &ardia_state::tabs::Tab,
-        held: &str,
-        url: String,
-        background: bool,
-    ) {
-        self.adopt_held_tab(
-            opener.window_id.clone(),
-            opener.profile_id.clone(),
-            Some(opener.id.clone()),
-            held,
-            url,
-            background,
-        );
     }
 
     pub(crate) fn adopt_held_tab(
@@ -995,8 +979,12 @@ impl AppCoordinator {
         if by_page && !background {
             self.note_link_tab_in_front(&window, &made, "foreground");
         }
+        self.give_held_page(&made, held, &url);
+    }
+
+    pub(super) fn give_held_page(&self, made: &TabId, held: &str, url: &str) {
         let state = self.store().snapshot();
-        match self.webkit_spec(&state, &made) {
+        match self.webkit_spec(&state, made) {
             Some(spec) if !page::held_in_store(held, &spec.profile, spec.private) => {
                 log::info!(
                     "{made} opens fresh: its WebKit popup belongs to another profile's store"
@@ -1017,7 +1005,7 @@ impl AppCoordinator {
                 if page::adopt_held(held, spec).is_none() {
                     log::debug!("{made} couldn't take its WebKit popup");
                 } else {
-                    self.arrived_on_first_page(&made, &url);
+                    self.arrived_on_first_page(made, url);
                 }
             }
             None => page::drop_held(held),

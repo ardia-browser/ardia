@@ -23,7 +23,6 @@ os-split-outside-adapter crates/ardia-app/src/global_hotkey/mod.rs 1 history: pa
 os-split-outside-adapter crates/ardia-app/src/global_hotkey/search.rs 1 history: passes the current OS to a shared shortcut function; one entry point without it is enough
 os-split-outside-adapter crates/ardia-app/src/handoff.rs 1 history: window focus alone decides on Linux and Windows; GPUI knows app activity everywhere
 os-split-outside-adapter crates/ardia-app/src/host_window/mod.rs 1 native: reads a window's geometry from Windows
-os-split-outside-adapter crates/ardia-app/src/idle_profiles/deletion.rs 1 history: passes the current OS to a shared rule that only asks whether it has containers
 os-split-outside-adapter crates/ardia-app/src/idle_profiles/folders.rs 2 history: compares two folders by file id; ardia_fs::beneath reads it
 os-split-outside-adapter crates/ardia-app/src/import/discovery.rs 1 native: other browsers keep their data in other folders per OS
 os-split-outside-adapter crates/ardia-app/src/import/paths.rs 2 native: the home folder and app data variables per OS
@@ -102,7 +101,6 @@ os-split-outside-adapter crates/ardia-ui/src/keybindings.rs 23 history: Command 
 os-split-outside-adapter crates/ardia-ui/src/keybindings/plugins.rs 2 history: Command or Control as the main key; keybindings.rs has it
 os-split-outside-adapter crates/ardia-ui/src/little_ardia/mod.rs 1 history: which commands Little Ardia takes per OS
 os-split-outside-adapter crates/ardia-ui/src/mock/menus.rs 1 native: the preview tool's macOS menus
-os-split-outside-adapter crates/ardia-ui/src/mock/profiles.rs 1 history: the test host repeats the OS question of the real one
 os-split-outside-adapter crates/ardia-ui/src/omnibox/enter_keys.rs 3 history: Command or Control as the main key; keybindings.rs has it
 os-split-outside-adapter crates/ardia-ui/src/omnibox/hero.rs 1 history: Command or Control as the main key; keybindings.rs has it
 os-split-outside-adapter crates/ardia-ui/src/onboarding/preview.rs 1 history: which onboarding picture is shown; a capability in ardia_state::platform fits

@@ -4,7 +4,7 @@ import { globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
-import { chooseShards, fileWeight, globToRegExp, namedPaths, knownIssueNotices, namesFile, partitionFiles, readRootTestGlobs, scopedTestFiles, selectGlobs, shardOnePenalty, skipExpected } from "./select-root-tests.mjs";
+import { chooseShards, CONVENTIONS_OWNED_TESTS, fileWeight, globToRegExp, namedPaths, knownIssueNotices, namesFile, partitionFiles, readRootTestGlobs, scopedTestFiles, selectGlobs, shardOnePenalty, skipExpected } from "./select-root-tests.mjs";
 import { requirePackage } from "../lib/packages.cjs";
 import "../lib/scratch-git.mjs";
 
@@ -482,5 +482,13 @@ test("ordinary crate edits run the fast embed test without the full workflow-pat
   }
   for (const file of ["Cargo.toml", "crates/ardia-ui/Cargo.toml", ".github/workflows/gpui.yml", "scripts/lib/cargo-path.sh", "scripts/linux/build-gpui.sh", "scripts/agent/locked"]) {
     assert.ok(route(file).includes("scripts/ci/workflow-paths.test.mjs"), `${file} runs workflow-paths.test.mjs`);
+  }
+});
+
+test("every root test Checks skips is run unconditionally by Conventions", () => {
+  const conventions = readFileSync(".github/workflows/conventions.yml", "utf8");
+  assert.doesNotMatch(conventions, /^\s*paths:/m);
+  for (const file of CONVENTIONS_OWNED_TESTS) {
+    assert.ok(conventions.includes(file), `${file} is run by conventions.yml`);
   }
 });

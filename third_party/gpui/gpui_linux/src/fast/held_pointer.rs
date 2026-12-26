@@ -57,6 +57,10 @@ impl HeldPointer {
         self == Self::OverPage
     }
 
+    pub(crate) fn ignores_button(self, ends_the_drag: bool) -> bool {
+        self.over_page() && !ends_the_drag
+    }
+
     pub(crate) fn released(&mut self) -> bool {
         std::mem::take(self) == Self::OverPage
     }
@@ -77,6 +81,26 @@ mod tests {
         assert!(!pointer.left(true));
         assert_eq!(pointer.entered(Entered::SameWindow), Enter::KeepDragging);
         assert!(!pointer.released());
+    }
+
+    #[test]
+    fn over_a_page_only_the_dragging_buttons_release_counts() {
+        let mut pointer = HeldPointer::default();
+        for ends_the_drag in [false, true] {
+            assert!(
+                !pointer.ignores_button(ends_the_drag),
+                "the window has the pointer"
+            );
+        }
+        pointer.left(true);
+        pointer.entered(Entered::ItsPage);
+        assert!(
+            pointer.ignores_button(false),
+            "a second button's press or release"
+        );
+        assert!(pointer.over_page(), "and the drag goes on");
+        assert!(!pointer.ignores_button(true));
+        assert!(pointer.released());
     }
 
     #[test]

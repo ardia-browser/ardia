@@ -3822,9 +3822,13 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                 state.dragged_over_page(point(px(surface_x as f32), px(surface_y as f32)));
             }
             wl_pointer::Event::Button {
-                state: WEnum::Value(wl_pointer::ButtonState::Pressed),
+                button,
+                state: WEnum::Value(button_state),
                 ..
-            } if state.held_pointer.over_page() => {}
+            } if state.held_pointer.ignores_button(
+                button_state == wl_pointer::ButtonState::Released
+                    && linux_button_to_gpui(button) == state.button_pressed,
+            ) => {}
             wl_pointer::Event::Motion {
                 surface_x,
                 surface_y,

@@ -709,7 +709,8 @@ bool Host::RunExtensionShortcutFor(const base::DictValue& args, HWND parent) {
                                        window->GetNativeWindow())
                                  : nullptr;
     views::FocusManager* focus = page ? page->GetFocusManager() : nullptr;
-    if (!focus || focus->shortcut_handling_suspended()) {
+    if (!focus || !::IsWindowEnabled(parent) ||
+        focus->shortcut_handling_suspended()) {
       return false;
     }
     return RunExtensionShortcut(focus, accelerator) ||

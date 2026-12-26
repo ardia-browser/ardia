@@ -782,6 +782,15 @@ impl AppCoordinator {
         });
     }
 
+    pub(crate) fn turn_on_program_control_with(&self, plugin: &str) {
+        self.set_control_by_user(true);
+        if self.is_control_plugin(plugin) {
+            self.sync_control_server();
+        } else {
+            self.stop_program_control_now();
+        }
+    }
+
     pub(crate) fn stop_program_control_now(&self) {
         self.set_control_by_user(false);
         self.sync_control_server();
@@ -1171,6 +1180,12 @@ mod tests {
         assert!(
             !app.program_control_on(),
             "control is off before anyone hears of the removal"
+        );
+        pump(&app);
+        app.turn_on_program_control_with(CONTROL_PLUGIN);
+        assert!(
+            !app.program_control_on(),
+            "a switch flipped just before the removal can't leave control on"
         );
         pump(&app);
         let remove = |identity| {

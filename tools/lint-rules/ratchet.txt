@@ -32,7 +32,6 @@ os-split-outside-adapter crates/ardia-app/src/ipc.rs 1 native: claims the first 
 os-split-outside-adapter crates/ardia-app/src/ipc_wire.rs 2 native: only a Unix socket can close one direction
 os-split-outside-adapter crates/ardia-app/src/media/pip.rs 1 history: captions in Picture in Picture are macOS only until #13147
 os-split-outside-adapter crates/ardia-app/src/middle_click_autoscroll.rs 1 native: Chromium already scrolls this way on Windows and Linux
-os-split-outside-adapter crates/ardia-app/src/native_ui/shell/freedesktop.rs 1 native: Unix trash folder calls in an inline module; #17273 moves it to an adapter file
 os-split-outside-adapter crates/ardia-app/src/os_secrets/mod.rs 2 native: DPAPI
 os-split-outside-adapter crates/ardia-app/src/password_app_pairing.rs 1 history: wording per OS; ask ardia_state::platform_copy for the finished text
 os-split-outside-adapter crates/ardia-app/src/path_picker.rs 1 native: the Windows save dialog picks its own first folder

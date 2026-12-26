@@ -14,10 +14,10 @@
 #include "ui/base/ozone_buildflags.h"
 #include "ui/display/display.h"
 #include "ui/gfx/geometry/rect.h"
-#include "ui/gfx/geometry/size_conversions.h"
 #include "ui/gfx/native_ui_types.h"
 #include "ui/linux/linux_ui.h"
 #include "ui/ozone/platform_selection.h"
+#include "ui/ozone/public/ozone_platform.h"
 
 #if BUILDFLAG(SUPPORTS_OZONE_WAYLAND)
 namespace content {
@@ -132,13 +132,19 @@ void* EngineWaylandDisplay() {
 }
 
 gfx::Size WaylandSizeInDip(const gfx::Size& logical_size) {
+  if (!ui::OzonePlatform::GetInstance()
+           ->GetPlatformRuntimeProperties()
+           .supports_per_window_scaling) {
+    return logical_size;
+  }
   const auto* linux_ui = ui::LinuxUi::instance();
   const float text_scale =
       display::Display::HasForceDeviceScaleFactor()
           ? display::Display::GetForcedDeviceScaleFactor()
           : (linux_ui ? linux_ui->display_config().font_scale : 1.0f);
-  return gfx::ScaleToCeiledSize(logical_size,
-                                1.0f / std::clamp(text_scale, 0.5f, 3.0f));
+  return gfx::ScaleToEnclosingRectIgnoringError(
+             gfx::Rect(logical_size), 1.0f / std::clamp(text_scale, 0.5f, 3.0f))
+      .size();
 }
 
 std::optional<WaylandHostWindow> WaylandHostFromSurface(

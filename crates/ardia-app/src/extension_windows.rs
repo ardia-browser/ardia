@@ -20,6 +20,16 @@ struct ExtensionWindow {
     size: Option<(i32, i32)>,
 }
 
+impl ExtensionWindow {
+    fn differs_only_in_size(&self, other: &Self) -> bool {
+        let same_size = Self {
+            size: other.size,
+            ..self.clone()
+        };
+        same_size == *other
+    }
+}
+
 const PENDING_LIFETIME: std::time::Duration = std::time::Duration::from_secs(5);
 
 struct PendingDone {
@@ -334,8 +344,16 @@ impl AppCoordinator {
             );
             match sent {
                 Ok(()) => {
-                    ardia_telemetry::counts::count("extension_windows_synced");
                     let mut bridge = self.bridge.lock();
+                    let only_resized = done.is_empty()
+                        && bridge
+                            .extension_windows
+                            .sent
+                            .get(&window)
+                            .is_some_and(|before| before.differs_only_in_size(&wanted));
+                    if !only_resized {
+                        ardia_telemetry::counts::count("extension_windows_synced");
+                    }
                     if let Some(pending) = bridge.extension_windows.done.get_mut(&window) {
                         pending.retain(|waiting| !done.contains(&waiting.request));
                         if pending.is_empty() {

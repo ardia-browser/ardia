@@ -3621,7 +3621,9 @@ class ExtensionWindowsWiringTests(unittest.TestCase):
         self.assertIn('return gfx::ScaleToEnclosingRect(pixels, 1.0f / scale);', x11)
         wayland = (LINUX / 'ac_linux_wayland_host.cc').read_text()
         wayland = wayland[wayland.index('gfx::Size WaylandSizeInDip('):]
-        self.assertIn('display_config().font_scale', wayland[:wayland.index('\n}\n')])
+        wayland = wayland[:wayland.index('\n}\n')]
+        self.assertIn('.supports_per_window_scaling', wayland)
+        self.assertIn('display_config().font_scale', wayland)
 
     def test_focus_on_a_native_window_is_its_own_state(self):
         refresh = patch_function(self.patch, '+  void Refresh() {')

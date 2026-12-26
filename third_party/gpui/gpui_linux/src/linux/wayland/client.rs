@@ -451,8 +451,7 @@ pub(crate) struct WaylandClientState {
     ime_waiting_for_host_release: bool,
     keyboard_moved_in_batch: bool,
     host: Option<HostDisplay>,
-    pointer_native_view: Option<(Rc<super::WaylandNativeViews>, gpui::NativeViewId)>,
-    pointer_native_location: Option<Point<Pixels>>,
+    page_pointer: Option<super::PagePointer>,
 }
 
 type HostQueue = Rc<RefCell<wayland_client::EventQueue<WaylandClientStatePtr>>>;
@@ -1014,6 +1013,16 @@ impl WaylandClientState {
         }
         if let Some(pointer) = self.wl_pointer.take() {
             pointer.release();
+        }
+    }
+
+    fn dragged_over_page(&mut self, local: Point<Pixels>) {
+        let Some(page) = &mut self.page_pointer else {
+            return;
+        };
+        page.moved(local);
+        if let Some(position) = page.window_position() {
+            self.mouse_location = Some(position);
         }
     }
 
@@ -1640,8 +1649,7 @@ impl WaylandClientStatePtr {
         let client = self.get_client();
         let mut state = client.borrow_mut();
         state.reset_pointer_scroll();
-        state.pointer_native_view = None;
-        state.pointer_native_location = None;
+        state.page_pointer = None;
         state.fast_move_gate.released();
         state.fast_move_press = None;
         let Some(window) = state.mouse_focused_window.take() else {
@@ -1672,7 +1680,7 @@ impl WaylandClientStatePtr {
         }
     }
 
-    fn pointer_entered(&self, surface: &ObjectId) -> Enter {
+    fn pointer_entered(&self, surface: &ObjectId, local: Point<Pixels>) -> Enter {
         let client = self.get_client();
         let step = {
             let mut state = client.borrow_mut();
@@ -1682,14 +1690,14 @@ impl WaylandClientStatePtr {
                     .zip(dragging.as_ref())
                     .is_some_and(|(window, dragging)| window.ptr_eq(dragging))
             };
-            let page = super::native_view_of_surface(surface);
+            let page = super::PagePointer::entered(surface, local);
             let entered = if is_dragging(crate::fast::composition::wayland::get_pointer_window(
                 &mut state, surface,
             )) {
                 Entered::SameWindow
             } else if is_dragging(
                 page.as_ref()
-                    .and_then(|(views, _)| get_window(&mut state, &views.parent_surface())),
+                    .and_then(|page| get_window(&mut state, &page.views.parent_surface())),
             ) {
                 Entered::ItsPage
             } else {
@@ -1697,7 +1705,8 @@ impl WaylandClientStatePtr {
             };
             let step = state.held_pointer.entered(entered);
             if step == Enter::WaitOverPage {
-                state.pointer_native_view = page;
+                state.page_pointer = page;
+                state.dragged_over_page(local);
             }
             step
         };
@@ -1716,9 +1725,9 @@ impl WaylandClientStatePtr {
 
     fn released_over_page(&self) {
         let client = self.get_client();
-        let page = client.borrow_mut().pointer_native_view.take();
+        let page = client.borrow_mut().page_pointer.take();
         self.pointer_left();
-        client.borrow_mut().pointer_native_view = page;
+        client.borrow_mut().page_pointer = page;
     }
 
     pub(crate) fn finish_input_batch(&self) {
@@ -2294,8 +2303,7 @@ impl WaylandConnection {
             ime_waiting_for_host_release: false,
             keyboard_moved_in_batch: false,
             host: None,
-            pointer_native_view: None,
-            pointer_native_location: None,
+            page_pointer: None,
         }));
 
         // From here on, `Drop` removes whatever was registered if a later step fails.
@@ -3727,7 +3735,15 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
     ) {
         let client = this.get_client();
         let entered = match &event {
-            wl_pointer::Event::Enter { surface, .. } => this.pointer_entered(&surface.id()),
+            wl_pointer::Event::Enter {
+                surface,
+                surface_x,
+                surface_y,
+                ..
+            } => this.pointer_entered(
+                &surface.id(),
+                point(px(*surface_x as f32), px(*surface_y as f32)),
+            ),
             _ => Enter::Fresh,
         };
         let mut state = client.borrow_mut();
@@ -3756,11 +3772,10 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                 }
                 let pressed_button = state.button_pressed;
 
-                state.pointer_native_view = super::native_view_of_surface(&surface.id());
-                state.pointer_native_location = state
-                    .pointer_native_view
-                    .is_some()
-                    .then(|| point(px(surface_x as f32), px(surface_y as f32)));
+                state.page_pointer = super::PagePointer::entered(
+                    &surface.id(),
+                    point(px(surface_x as f32), px(surface_y as f32)),
+                );
                 let window = crate::fast::composition::wayland::get_pointer_window(
                     &mut state,
                     &surface.id(),
@@ -3799,7 +3814,13 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                 drop(state);
                 this.pointer_left_surface();
             }
-            wl_pointer::Event::Motion { .. } if state.held_pointer.over_page() => {}
+            wl_pointer::Event::Motion {
+                surface_x,
+                surface_y,
+                ..
+            } if state.held_pointer.over_page() => {
+                state.dragged_over_page(point(px(surface_x as f32), px(surface_y as f32)));
+            }
             wl_pointer::Event::Button {
                 state: WEnum::Value(wl_pointer::ButtonState::Pressed),
                 ..
@@ -3810,9 +3831,8 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                 ..
             } => {
                 if state.mouse_focused_window.is_none() {
-                    if state.pointer_native_view.is_some() {
-                        state.pointer_native_location =
-                            Some(point(px(surface_x as f32), px(surface_y as f32)));
+                    if let Some(page) = &mut state.page_pointer {
+                        page.moved(point(px(surface_x as f32), px(surface_y as f32)));
                     }
                     return;
                 }
@@ -3905,20 +3925,17 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                 }
                 if state.mouse_focused_window.is_none() {
                     if button_state == wl_pointer::ButtonState::Pressed
-                        && let Some((views, id)) = state.pointer_native_view.clone()
+                        && let Some(page) = state.page_pointer.clone()
                     {
-                        let caught = state
-                            .pointer_native_location
-                            .and_then(|local| views.window_position(id, local))
-                            .and_then(|position| {
-                                let window = get_window(&mut state, &views.parent_surface())?;
-                                window
-                                    .catches_page_click(position)
-                                    .then_some((window, position))
-                            });
+                        let caught = page.window_position().and_then(|position| {
+                            let window = get_window(&mut state, &page.views.parent_surface())?;
+                            window
+                                .catches_page_click(position)
+                                .then_some((window, position))
+                        });
                         let modifiers = state.modifiers;
                         drop(state);
-                        views.notify_focused(id);
+                        page.views.notify_focused(page.id);
                         if let Some((window, position)) = caught {
                             window.handle_input(PlatformInput::MouseDown(MouseDownEvent {
                                 button,

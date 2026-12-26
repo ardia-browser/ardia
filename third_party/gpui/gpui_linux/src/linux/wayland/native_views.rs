@@ -147,6 +147,28 @@ pub(crate) fn native_view_of_surface(
     owner_of(surface.as_ptr() as usize)
 }
 
+#[derive(Clone)]
+pub(crate) struct PagePointer {
+    pub(crate) views: Rc<WaylandNativeViews>,
+    pub(crate) id: NativeViewId,
+    local: gpui::Point<gpui::Pixels>,
+}
+
+impl PagePointer {
+    pub(crate) fn entered(surface: &ObjectId, local: gpui::Point<gpui::Pixels>) -> Option<Self> {
+        let (views, id) = native_view_of_surface(surface)?;
+        Some(Self { views, id, local })
+    }
+
+    pub(crate) fn moved(&mut self, local: gpui::Point<gpui::Pixels>) {
+        self.local = local;
+    }
+
+    pub(crate) fn window_position(&self) -> Option<gpui::Point<gpui::Pixels>> {
+        self.views.window_position(self.id, self.local)
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn logical_rect(bounds: Bounds<gpui::ScaledPixels>, scale: f32) -> Option<Bounds<i32>> {
     gpui_wgpu::native_view_logical_rect(bounds, scale)
@@ -2610,6 +2632,30 @@ mod tests {
         assert!(requests_sent(&mut window.server).is_empty());
         assert_eq!(window.views.frame_shown(id), Some(false));
         assert!(host.tasks.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_pointer_over_a_page_keeps_its_latest_place_in_the_window() {
+        let window = RecordedWindow::with_pages(2);
+        let at = |x: f32, y: f32| gpui::point(gpui::px(x), gpui::px(y));
+        assert!(PagePointer::entered(&window.parent_surface.id(), at(5., 6.)).is_none());
+        for (index, (id, page)) in window.pages.iter().enumerate() {
+            let surface = window.views.views.borrow()[index].surface.id();
+            assert_eq!(surface.protocol_id(), *page);
+            let mut pointer = PagePointer::entered(&surface, at(5., 6.)).unwrap();
+            assert_eq!(pointer.id, *id);
+            assert_eq!(
+                pointer.window_position(),
+                None,
+                "a page that isn't placed has no place"
+            );
+            window.views.place_pages(placed_at(*id, 800));
+            let origin = window.views.window_position(*id, at(0., 0.)).unwrap();
+            assert_eq!(pointer.window_position(), Some(origin + at(5., 6.)));
+            pointer.moved(at(90., 70.));
+            let kept = pointer.clone();
+            assert_eq!(kept.window_position(), Some(origin + at(90., 70.)));
+        }
     }
 
     #[test]

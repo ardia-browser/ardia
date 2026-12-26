@@ -1613,3 +1613,20 @@ fn folding_the_parent_carries_over_rows_kept_in_a_folded_descendant() {
     assert_eq!(e.select(e.index_of(&a) + 2), b);
     e.check();
 }
+
+#[test]
+fn tidy_tabs_is_refused_while_its_setting_is_off() {
+    let mut e = Env::new();
+    e.tabs(["https://github.com/a", "https://github.com/b"]);
+    let win = e.win.clone();
+    assert!(ardia_state::tidy::tidy_plan(&e.s(), win.as_str(), None).is_some());
+    let before = e.s().session_json();
+    assert!(
+        e.w.try_act(Action::TidyTabs {
+            window: win,
+            profile: None,
+        })
+        .is_err()
+    );
+    assert_eq!(e.s().session_json(), before);
+}

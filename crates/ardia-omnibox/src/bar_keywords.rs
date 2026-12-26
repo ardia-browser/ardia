@@ -58,7 +58,6 @@ pub const BAR_KEYWORDS: &[(&str, &[&str])] = &[
             "favorites",
         ],
     ),
-    ("cleanUpTabs", &["tidy tabs"]),
     (
         "tidyPins",
         &[

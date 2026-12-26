@@ -58,6 +58,7 @@ class PipLifecycleTests(unittest.TestCase):
         prelude = r'''
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <deque>
 #include <functional>
 #include <memory>
@@ -105,6 +106,12 @@ namespace ui {
 struct Event {};
 enum class EventType { kMousePressed, kKeyPressed, kTouchPressed, kMousewheel, kScroll };
 struct EventObserver { virtual ~EventObserver()=default; virtual void OnEvent(const Event&) {} };
+struct DisplayConfig {float font_scale=1;};
+struct LinuxUi {
+ static inline DisplayConfig config;
+ static LinuxUi* instance(){static LinuxUi ui;return &ui;}
+ const DisplayConfig& display_config()const{return config;}
+};
 }
 namespace base {
 int now=0;
@@ -196,7 +203,13 @@ struct Widget {
 };
 }
 namespace display {
-struct Display {gfx::Rect area;gfx::Rect work_area()const{return area;}};
+struct Display {
+ gfx::Rect area;
+ static inline float forced_scale=0;
+ gfx::Rect work_area()const{return area;}
+ static bool HasForceDeviceScaleFactor(){return forced_scale>0;}
+ static float GetForcedDeviceScaleFactor(){return forced_scale;}
+};
 struct Screen {
  static Screen* Get(){static Screen s;return &s;}
  std::vector<Display> GetAllDisplays(){return {{{0,0,2560,1440}},{{2560,0,1280,720}}};}
@@ -312,6 +325,53 @@ int main(){
  assert((resized({-100,20,288,288},{512,288})==Sent{{0,20,512,288}}));
  assert((resized({2600,40,288,288},{512,288})==Sent{{2600,40,512,288}}));
  assert(resized({20,20,512,288},{512,288}).empty());
+ const auto settled=[](gfx::Size opened,float ui_scale){
+  reset();
+  views::Widget w;
+  const auto configure=[&](Rectangle to){
+   bounds=to;
+   w.SetSize({static_cast<int>(std::ceil(to.width/ui_scale)),static_cast<int>(std::ceil(to.height/ui_scale))});
+  };
+  new HyprlandPlacement(&w,"socket","identity",[&]{
+   w.bounds.s.w=static_cast<int>(std::lround(w.bounds.height()*16/9.0));
+   static_cast<HyprlandPlacement*>(w.property)->Resize();
+  });
+  w.Show(true);
+  configure({20,20,opened.w,opened.h});
+  for(size_t seen=0;seen<20;++seen){
+   tick();
+   if(resizes.size()==seen)break;
+   configure(resizes.back());
+  }
+  return resizes;
+ };
+ const auto with_text_scale=[](float scale,auto check){
+  ui::LinuxUi::config.font_scale=scale;
+  check();
+  ui::LinuxUi::config.font_scale=1;
+ };
+ assert(settled({400,225},1).empty());
+ assert((settled({600,225},1)==Sent{{20,20,400,225}}));
+ with_text_scale(.90625f,[&]{
+  assert((resized({2252,1132,288,288},{565,318})==Sent{{2028,1132,512,288}}));
+  assert((resized({2600,40,288,288},{565,318})==Sent{{2600,40,512,288}}));
+  assert((settled({400,225},.90625f)==Sent{{20,20,401,225}}));
+  assert((settled({600,225},.90625f)==Sent{{20,20,401,225}}));
+ });
+ with_text_scale(1.25f,[&]{
+  assert((resized({2252,1132,288,288},{410,231})==Sent{{2028,1132,512,288}}));
+  assert(settled({400,225},1.25f).empty());
+  assert((settled({404,227},1.25f)==Sent{{20,20,405,227}}));
+ });
+ for(int step=32;step<=192;++step){
+  const float scale=step/64.f;
+  with_text_scale(scale,[&]{
+   for(int height=150;height<=600;height+=29)assert(settled({height*16/9,height},scale).size()<=1);
+  });
+ }
+ display::Display::forced_scale=1.25f;
+ assert((resized({2252,1132,288,288},{410,231})==Sent{{2028,1132,512,288}}));
+ display::Display::forced_scale=0;
  reset();
  assert(aura::Env::GetInstance()->observers.empty());
  assert(base::OneShotTimer::timers.empty());

@@ -1,10 +1,15 @@
-use ardia_state::Action;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use ardia_state::DownloadId;
 use ardia_state::downloads::{Download, DownloadState};
+use ardia_state::{Action, Interest, Topics};
 use gpui::{Modifiers, MouseButton, TestAppContext};
 
 use super::support::{Browser, active_profile as profile};
+use crate::host::UiHost;
 use crate::mock::HostCall;
+use crate::window::close_question::CloseQuestion;
 
 fn visit(browser: &Browser, cx: &mut TestAppContext, url: &str, title: &str) {
     let profile = profile(browser);
@@ -208,13 +213,29 @@ fn hovering_a_download_does_not_paint_a_card_wide_action(cx: &mut TestAppContext
 #[gpui::test]
 fn the_downloads_page_lists_and_clears_downloads(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    browser.upsert_download(cx, finished("d1", "report.pdf"));
+    for id in ["d1", "d2", "d3"] {
+        browser.upsert_download(cx, finished(id, "report.pdf"));
+    }
     browser.new_tab(cx, "ardia://downloads");
     browser.redraw(cx);
     assert!(browser.bounds(cx, "downloads-page").is_some());
     assert!(browser.bounds(cx, "download-card").is_some());
+    let changes = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&changes);
+    let _counting =
+        browser
+            .host
+            .store()
+            .subscribe(Interest::Topics(Topics::DOWNLOADS), move |_| {
+                counted.fetch_add(1, Ordering::Relaxed);
+            });
     browser.click(cx, "downloads-clear-all");
     assert!(browser.state().downloads.items().is_empty());
+    assert_eq!(
+        changes.load(Ordering::Relaxed),
+        1,
+        "the list changes once, however many rows it had"
+    );
     browser.redraw(cx);
     assert!(browser.bounds(cx, "download-card").is_none());
 }
@@ -664,13 +685,13 @@ fn escape_closes_the_close_prompt_before_clearing_checked_rows(cx: &mut TestAppC
     browser.click(cx, "history-check-1");
     browser.click_with(cx, "history-check-2", Modifiers::shift());
     browser.update(cx, |view, _, cx| {
-        view.confirm_close = true;
+        view.confirm_close = CloseQuestion::begin(Some(view.window_id.clone()));
         cx.notify();
     });
     browser.redraw(cx);
     browser.keys(cx, "escape");
     assert!(
-        !browser.view(cx, |view| view.confirm_close),
+        !browser.view(cx, |view| view.confirm_close.is_some()),
         "the first Escape closes the prompt"
     );
     assert!(
@@ -728,13 +749,13 @@ fn escape_in_the_search_field_closes_the_close_prompt_first(cx: &mut TestAppCont
     browser.open_history_by_keyboard(cx);
     browser.redraw(cx);
     browser.update(cx, |view, _, cx| {
-        view.confirm_close = true;
+        view.confirm_close = CloseQuestion::begin(Some(view.window_id.clone()));
         cx.notify();
     });
     browser.redraw(cx);
     browser.keys(cx, "escape");
     assert!(
-        !browser.view(cx, |view| view.confirm_close),
+        !browser.view(cx, |view| view.confirm_close.is_some()),
         "the first Escape closes the prompt"
     );
     assert!(

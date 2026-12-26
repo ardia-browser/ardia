@@ -72,6 +72,7 @@ x11rb::atom_manager! {
         _NET_ACTIVE_WINDOW,
         _NET_WM_SYNC_REQUEST,
         _NET_WM_SYNC_REQUEST_COUNTER,
+        _NET_WM_USER_TIME,
         _NET_WM_BYPASS_COMPOSITOR,
         _NET_WM_MOVERESIZE,
         _NET_WM_WINDOW_TYPE,
@@ -272,7 +273,7 @@ pub struct X11WindowState {
     client: X11ClientStatePtr,
     executor: ForegroundExecutor,
     atoms: XcbAtoms,
-    x_root_window: xproto::Window,
+    pub(crate) x_root_window: xproto::Window,
     x_screen_index: usize,
     visual_id: u32,
     pub(crate) counter_id: sync::Counter,
@@ -287,6 +288,8 @@ pub struct X11WindowState {
     render_xcb: Rc<XCBConnection>,
     pub(crate) fast_composition: crate::fast::composition::x11::Composition,
     pub(crate) fast_window_move: crate::fast::x11_window_move::WindowMove,
+    pub(crate) fast_unfocused_open: Option<crate::fast::x11_unfocused_open::UnfocusedOpen>,
+    pub(crate) fast_opening_press: Option<crate::fast::x11_opening_press::OpeningPress>,
     display: Rc<dyn PlatformDisplay>,
     input_handler: Option<PlatformInputHandler>,
     appearance: WindowAppearance,
@@ -299,6 +302,7 @@ pub struct X11WindowState {
     visibility: WindowVisibility,
     hovered: bool,
     redraw_requested: bool,
+    exposed: bool,
     fullscreen: bool,
     kept_on_top: bool,
     mapped_by_client: bool,
@@ -364,6 +368,7 @@ pub(crate) struct X11WindowStatePtr {
     pub(crate) x_window: xproto::Window,
     pub(crate) native_views: Rc<super::X11NativeViews>,
     pub(crate) frame_demand: Rc<super::frame_timer::FrameDemand>,
+    pub(crate) popup_keyboard: Option<Rc<crate::fast::x11_popup_keyboard::PopupKeyboard>>,
 }
 
 impl rwh::HasWindowHandle for RawWindow {
@@ -777,6 +782,9 @@ impl X11WindowState {
                 | xinput::XIEventMask::ENTER
                 | xinput::XIEventMask::LEAVE
                 | xinput::XIEventMask::FOCUS_IN;
+            if params.kind == WindowKind::PopUp {
+                xi_event_mask |= xinput::XIEventMask::FOCUS_OUT;
+            }
             if supports_xinput_gestures {
                 // x11rb 0.13 doesn't define XIEventMask constants for gesture
                 // events, so we construct them from the event opcodes (each
@@ -903,6 +911,8 @@ impl X11WindowState {
                     visual.id,
                 ),
                 fast_window_move: Default::default(),
+                fast_unfocused_open: None,
+                fast_opening_press: None,
                 atoms: *atoms,
                 input_handler: None,
                 active: false,
@@ -910,6 +920,7 @@ impl X11WindowState {
                 visibility: WindowVisibility::Hidden,
                 hovered: false,
                 redraw_requested: false,
+                exposed: false,
                 fullscreen: false,
                 kept_on_top: false,
                 mapped_by_client: false,
@@ -951,6 +962,9 @@ pub(crate) struct X11Window(pub X11WindowStatePtr);
 impl Drop for X11Window {
     fn drop(&mut self) {
         self.0.native_views.detach_all();
+        if let Some(keyboard) = &self.0.popup_keyboard {
+            keyboard.let_go(false);
+        }
         let mut state = self.0.state.borrow_mut();
 
         if let Some(parent) = state.parent.as_ref() {
@@ -1049,6 +1063,15 @@ impl X11Window {
         supports_xinput_gestures: bool,
         is_bgr: bool,
     ) -> anyhow::Result<Self> {
+        let displayed_on = params.display_id.map(|id| u64::from(id) as usize);
+        let popup_keyboard = (params.kind == WindowKind::PopUp).then(|| {
+            crate::fast::x11_popup_keyboard::PopupKeyboard::new(
+                xcb.clone(),
+                xcb.setup().roots[displayed_on.unwrap_or(x_main_screen_index)].root,
+                x_window,
+                *atoms,
+            )
+        });
         let ptr = X11WindowStatePtr {
             state: Rc::new(RefCell::new(X11WindowState::new(
                 handle,
@@ -1078,6 +1101,7 @@ impl X11Window {
                 atoms._ARDIA_FOCUS_MOVED,
             ),
             frame_demand: Rc::default(),
+            popup_keyboard,
         };
 
         ptr.read_wm_properties(&mut ptr.state.borrow_mut())?;
@@ -1178,6 +1202,19 @@ impl X11WindowStatePtr {
 
         xcb_flush(&self.xcb);
         Ok(())
+    }
+
+    pub(crate) fn finish_unfocused_open(&self, is_shown: impl Fn(xproto::Window) -> bool) {
+        let mut state = self.state.borrow_mut();
+        if let Some(open) = state.fast_unfocused_open.take() {
+            open.after_map(&*self.xcb, self.x_window, state.x_root_window, is_shown)
+                .log_err();
+            xcb_flush(&self.xcb);
+        }
+    }
+
+    pub(crate) fn is_minimized(&self) -> bool {
+        self.state.try_borrow().is_ok_and(|state| state.hidden)
     }
 
     pub(crate) fn kept_on_top(&self) -> bool {
@@ -1381,6 +1418,11 @@ impl X11WindowStatePtr {
         self.state.borrow_mut().redraw_requested = true;
     }
 
+    pub(crate) fn present_exposed(&self) {
+        self.state.borrow_mut().exposed = true;
+        self.frame_demand.request();
+    }
+
     pub fn refresh(&self, mut request_frame_options: RequestFrameOptions) {
         if !self.state.borrow().visibility.is_visible() {
             self.request_redraw();
@@ -1388,10 +1430,10 @@ impl X11WindowStatePtr {
         }
         let callback = self.callbacks.borrow_mut().request_frame.take();
         if let Some(mut fun) = callback {
-            // Expose events can present a frame before the refresh timer runs,
-            // so every frame request must rebuild stale atlas references after recovery.
             request_frame_options.force_render |=
                 std::mem::take(&mut self.state.borrow_mut().redraw_requested);
+            request_frame_options.require_presentation |=
+                std::mem::take(&mut self.state.borrow_mut().exposed);
             fun(request_frame_options);
             self.callbacks.borrow_mut().request_frame = Some(fun);
         }
@@ -1832,7 +1874,12 @@ impl PlatformWindow for X11Window {
     }
 
     fn activate(&self) {
+        if let Some(keyboard) = &self.0.popup_keyboard {
+            keyboard.take();
+            return;
+        }
         self.0.follow_floating_parent();
+        self.0.state.borrow_mut().fast_unfocused_open = None;
         let data = [1, xproto::Time::CURRENT_TIME.into(), 0, 0, 0];
         let message = xproto::ClientMessageEvent::new(
             32,
@@ -1942,15 +1989,27 @@ impl PlatformWindow for X11Window {
     }
 
     fn map_window(&mut self) -> anyhow::Result<()> {
-        let (kept_on_top, net_wm_state, above) = {
+        let (kept_on_top, net_wm_state, above, unfocused_open, opening_press, user_time) = {
             let mut state = self.0.state.borrow_mut();
             state.mapped_by_client = true;
             (
                 state.kept_on_top,
                 state.atoms._NET_WM_STATE,
                 state.atoms._NET_WM_STATE_ABOVE,
+                state.fast_unfocused_open,
+                state.fast_opening_press,
+                state.atoms._NET_WM_USER_TIME,
             )
         };
+        if let Some(open) = unfocused_open {
+            open.before_map(&*self.0.xcb, self.0.x_window, user_time)
+                .log_err();
+        }
+        if let Some(press) = opening_press {
+            press
+                .before_map(&*self.0.xcb, self.0.x_window, user_time)
+                .log_err();
+        }
         if kept_on_top {
             check_reply(
                 || "X11 ChangeProperty32 keeping a window on top before mapping failed.",
@@ -2457,6 +2516,12 @@ impl PlatformWindow for X11Window {
         let client = state.client.clone();
         drop(state);
         client.update_ime_position(bounds);
+    }
+
+    fn blurs_painted_frame(&self) -> bool {
+        let state = self.0.state.borrow();
+        let renderer = state.renderer.as_ref();
+        renderer.is_some_and(|renderer| renderer.blurs_painted_frame())
     }
 
     fn gpu_specs(&self) -> Option<GpuSpecs> {

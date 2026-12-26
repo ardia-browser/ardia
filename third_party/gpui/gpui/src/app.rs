@@ -1147,6 +1147,7 @@ pub struct App {
     pub(crate) keystroke_observers: SingleSubscriberSet<KeystrokeObserver>,
     pub(crate) keystroke_interceptors: SingleSubscriberSet<KeystrokeObserver>,
     pub(crate) native_view_key_takers: SingleSubscriberSet<NativeViewKeyTaker>,
+    pub(crate) held_keys: crate::fast::held_keys::HeldKeys,
     pub(crate) keyboard_layout_observers: SingleSubscriberSet<Handler>,
     pub(crate) text_scale_factor_observers: SingleSubscriberSet<Handler>,
     missing_glyph_callback: Rc<MissingGlyphCallbackSlot>,
@@ -1390,6 +1391,7 @@ impl App {
                 keystroke_observers: SingleSubscriberSet::new(),
                 keystroke_interceptors: SingleSubscriberSet::new(),
                 native_view_key_takers: SingleSubscriberSet::new(),
+                held_keys: Default::default(),
                 keyboard_layout_observers: SingleSubscriberSet::new(),
                 text_scale_factor_observers: SingleSubscriberSet::new(),
                 missing_glyph_callback: Rc::default(),
@@ -1438,6 +1440,7 @@ impl App {
 
         init_app_menus(platform.as_ref(), &app.borrow());
         SystemWindowTabController::init(&mut app.borrow_mut());
+        app.borrow().install_late_fonts();
         #[cfg(feature = "profiler")]
         crate::profiler::journal::observe_power(&app.borrow());
 
@@ -2095,6 +2098,11 @@ impl App {
     /// Returns the primary display that will be used for new windows.
     pub fn primary_display(&self) -> Option<Rc<dyn PlatformDisplay>> {
         self.platform.primary_display()
+    }
+
+    #[allow(missing_docs)]
+    pub fn pointer_position(&self) -> Option<(DisplayId, Point<Pixels>)> {
+        self.platform.pointer_position()
     }
 
     /// Returns whether `screen_capture_sources` may work.
@@ -3086,6 +3094,21 @@ impl App {
     /// Accessor for the text system.
     pub fn text_system(&self) -> &Arc<TextSystem> {
         &self.text_system
+    }
+
+    fn install_late_fonts(&self) {
+        let platform_text_system = self.text_system.platform_text_system.clone();
+        if let Some(installed) = platform_text_system.install_late_fonts() {
+            self.spawn(async move |cx| {
+                if installed.await && cx.app.upgrade().is_some() {
+                    cx.update(|cx| {
+                        cx.text_system.fonts_changed();
+                        cx.refresh_windows();
+                    });
+                }
+            })
+            .detach();
+        }
     }
 
     /// Invokes a callback with grapheme clusters that exhausted font fallback.

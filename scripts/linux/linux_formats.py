@@ -171,7 +171,6 @@ DEB_GPU_LOADED_AT_RUNTIME = ('libegl1', 'libgl1', 'libgl1-mesa-dri', 'libvulkan1
 DEB_CLI_INSTALLER = ('curl',)
 DEB_UPDATER = ('openssl',)
 DEB_RECOMMENDS = ('polkitd | policykit-1', 'pkexec | policykit-1')
-BROWSER_ALTERNATIVES = ('x-www-browser', 'gnome-www-browser')
 RPM_GPU_LOADED_AT_RUNTIME = ('libEGL.so.1()(64bit)', 'libGL.so.1()(64bit)')
 RPM_VULKAN_LOADER = 'libvulkan.so.1'
 RPM_REQUIRES = ('libgtk-3.so.0()(64bit)', 'libsecret-1.so.0()(64bit)', 'liberation-fonts', 'xdg-utils',
@@ -253,6 +252,7 @@ FLATPAK_FINISH_ARGS = (
     '--talk-name=org.freedesktop.FileManager1',
     '--talk-name=org.freedesktop.ScreenSaver',
     '--system-talk-name=org.freedesktop.UPower',
+    '--system-talk-name=org.freedesktop.GeoClue2',
     '--own-name=org.mpris.MediaPlayer2.chromium.*',
 )
 FLATPAK_IMPORT_FOLDERS = (
@@ -879,6 +879,12 @@ def process_running(pid):
         return False
 
 
+def wait_for_exit(process):
+    while process.poll() is None:
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            process.wait(timeout=0.2)
+
+
 def stop_flatpak_builder(builder, timeout=10):
     tree = process_tree(builder.pid)
     for signal_number in (signal.SIGTERM, signal.SIGKILL):
@@ -895,7 +901,7 @@ def stop_flatpak_builder(builder, timeout=10):
                 pass
         if builder.returncode is not None and not any(map(process_running, tree[1:])):
             return
-    builder.wait()
+    wait_for_exit(builder)
 
 
 def run_flatpak_builder(command):
@@ -907,7 +913,7 @@ def run_flatpak_builder(command):
             lines.append(line)
             if FLATPAK_BUILDER_PROGRESS.match(line):
                 print(f'flatpak-builder: {line.rstrip()}', file=sys.stderr, flush=True)
-        builder.wait()
+        wait_for_exit(builder)
     except BaseException:
         stop_flatpak_builder(builder)
         sys.stderr.write(''.join(lines))

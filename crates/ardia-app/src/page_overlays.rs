@@ -44,6 +44,13 @@ impl PageOverlayBook {
         true
     }
 
+    fn show_link_address(&mut self, tab: &TabId, text: &str, from_bottom: Option<f64>) -> bool {
+        self.edit(tab, |page| {
+            page.status = (!text.is_empty()).then(|| hover_status(text));
+            page.status_at_top = page.status.is_some() && status_at_top(from_bottom);
+        })
+    }
+
     pub fn apply(
         &mut self,
         tab: &TabId,
@@ -52,10 +59,7 @@ impl PageOverlayBook {
         from_bottom: Option<f64>,
     ) -> bool {
         match event {
-            EngineEvent::StatusText { text, .. } => self.edit(tab, |page| {
-                page.status = (!text.is_empty()).then(|| hover_status(text));
-                page.status_at_top = page.status.is_some() && status_at_top(from_bottom);
-            }),
+            EngineEvent::StatusText { text, .. } => self.show_link_address(tab, text, from_bottom),
             EngineEvent::RendererGone { status, .. } if !quitting => self.edit(tab, |page| {
                 let gone = if status == "launchFailed" {
                     PageGone::LaunchFailed { can_restart: false }
@@ -69,7 +73,10 @@ impl PageOverlayBook {
             EngineEvent::UrlChanged { .. } => self.edit(tab, |page| {
                 page.status = None;
             }),
-            EngineEvent::DocumentCommitted { .. } => self.edit(tab, clear_crash),
+            EngineEvent::DocumentCommitted { .. } => self.edit(tab, |page| {
+                clear_crash(page);
+                page.unresponsive = false;
+            }),
             EngineEvent::TabWillClose { .. } => self.forget(tab),
             _ => false,
         }
@@ -123,6 +130,13 @@ impl AppCoordinator {
 
     pub(crate) fn forget_page_overlay(&self, tab: &TabId) {
         self.change_page_overlays(|book| book.forget(tab));
+    }
+
+    pub(crate) fn note_webkit_link_address(&self, tab: &TabId, text: &str) {
+        let from_bottom = (!text.is_empty())
+            .then(|| crate::popup_host::with_bridge(|host| host.pointer_from_bottom(self, tab)))
+            .flatten();
+        self.change_page_overlays(|book| book.show_link_address(tab, text, from_bottom));
     }
 
     pub(crate) fn note_page_overlay(&self, event: &EngineEvent) {
@@ -477,6 +491,36 @@ mod tests {
             None
         ));
         assert!(!book.overlay(&tab).unresponsive);
+    }
+
+    #[test]
+    fn a_new_page_ends_the_question_about_the_stuck_one() {
+        let mut book = PageOverlayBook::default();
+        let tab = TabId::new("t");
+        let stuck = EngineEvent::Unresponsive { tab: engine_tab() };
+        let step = |book: &mut PageOverlayBook, event: &EngineEvent| {
+            book.apply(&tab, event, false, None);
+            book.overlay(&tab).unresponsive
+        };
+        assert!(step(&mut book, &stuck));
+        assert!(
+            step(
+                &mut book,
+                &EngineEvent::LoadingChanged {
+                    tab: engine_tab(),
+                    loading: true,
+                }
+            ),
+            "the stuck page is still there while the next one loads"
+        );
+        assert!(
+            !step(
+                &mut book,
+                &EngineEvent::DocumentCommitted { tab: engine_tab() }
+            ),
+            "the new page isn't stuck, so nothing covers it"
+        );
+        assert!(step(&mut book, &stuck), "the new page can get stuck too");
     }
 
     #[test]

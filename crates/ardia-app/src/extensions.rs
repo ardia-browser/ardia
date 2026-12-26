@@ -16,6 +16,8 @@ mod changes;
 mod commands;
 mod icons;
 mod popup_focus;
+pub(crate) mod popup_height;
+mod side_panel_close;
 
 pub(crate) use icons::TabActions;
 mod staging;
@@ -279,13 +281,6 @@ fn parse_rows(
         .collect()
 }
 
-pub fn with_action_states(
-    items: &[ExtensionItem],
-    states: &ExtensionActionStates,
-) -> Vec<ExtensionItem> {
-    merge_actions(items, states, |_, uri| image_of(uri))
-}
-
 fn merge_actions(
     items: &[ExtensionItem],
     states: &ExtensionActionStates,
@@ -447,7 +442,7 @@ impl AppCoordinator {
     fn shown_tab(&self, window: &WindowId) -> Option<TabId> {
         self.store
             .snapshot()
-            .active_tab(window.as_str())
+            .shown_page(window.as_str())
             .map(|tab| tab.id.clone())
     }
 
@@ -1234,7 +1229,7 @@ impl AppCoordinator {
             .get(window)
             .is_some_and(|panel| panel.extension_id == extension_id && !panel.hidden);
         let shown_page = self
-            .panel_page(window)
+            .shown_tab(window)
             .filter(|shown| page.as_ref() != Some(shown));
         if showing {
             self.close_side_panel_on(window, page);
@@ -1250,35 +1245,34 @@ impl AppCoordinator {
     }
 
     pub(crate) fn side_panel_requested(&self, tab: Option<EngineTabId>, panel: &Value) {
-        let Some(window) = tab
-            .and_then(|tab| self.state_tab(tab))
-            .and_then(|tab| self.window_of(&tab))
-        else {
+        let Some(tab) = tab.and_then(|tab| self.state_tab(tab)) else {
+            return;
+        };
+        let Some(window) = self.window_of(&tab) else {
             return;
         };
         let extension_id = text(panel, "extensionId");
         if extension_id.is_empty() {
             return;
         }
+        let shown = self.shown_tab(&window);
         if flag(panel, "open") {
-            self.open_side_panel(&window, self.panel_page(&window), &extension_id);
-        } else if self
+            self.open_side_panel(&window, shown, &extension_id);
+            return;
+        }
+        let state = self.store.snapshot();
+        let active = state.active_tab(window.as_str()).map(|active| &active.id);
+        let shuts = self
             .bridge
             .lock()
             .side_panels
-            .get(&window)
-            .is_some_and(|entry| entry.extension_id == extension_id)
-        {
+            .get_mut(&window)
+            .is_some_and(|entry| {
+                entry.close_requested(&extension_id, &tab, active, shown.as_ref())
+            });
+        if shuts {
             self.shut_side_panel(&window);
         }
-    }
-
-    fn panel_page(&self, window: &WindowId) -> Option<TabId> {
-        let state = self.store.snapshot();
-        state
-            .shown_peek(window.as_str())
-            .map(|peek| peek.tab_id.clone())
-            .or_else(|| state.active_tab(window.as_str()).map(|tab| tab.id.clone()))
     }
 
     fn open_side_panel(&self, window: &WindowId, page: Option<TabId>, extension_id: &str) {
@@ -1318,7 +1312,7 @@ impl AppCoordinator {
     }
 
     pub(crate) fn close_side_panel_on_tab(&self, window: &WindowId) {
-        self.close_side_panel_on(window, self.panel_page(window));
+        self.close_side_panel_on(window, self.shown_tab(window));
     }
 
     fn close_side_panel_on(&self, window: &WindowId, tab: Option<TabId>) {
@@ -1333,9 +1327,7 @@ impl AppCoordinator {
                 self.shut_side_panel(window);
                 return;
             };
-            entry.shown_tabs.remove(&tab);
-            entry.pages_before_reopen.remove(&tab);
-            entry.closed_tabs.insert(tab);
+            entry.close_on(tab);
             entry.shown_tabs.iter().any(|id| {
                 state
                     .tab(id.as_str())
@@ -1362,7 +1354,7 @@ impl AppCoordinator {
     }
 
     fn sync_side_panel(&self, window: &WindowId) {
-        self.sync_side_panel_on(window, self.panel_page(window));
+        self.sync_side_panel_on(window, self.shown_tab(window));
     }
 
     fn sync_side_panel_on(&self, window: &WindowId, page: Option<TabId>) {
@@ -1555,7 +1547,7 @@ impl AppCoordinator {
         &self,
         window: &WindowId,
     ) -> Option<ardia_ui::host_data::SidePanelView> {
-        let page = self.panel_page(window);
+        let page = self.shown_tab(window);
         let stale = self
             .bridge
             .lock()
@@ -2354,6 +2346,70 @@ mod tests {
         );
     }
 
+    #[test]
+    fn an_extension_closing_a_background_tabs_panel_leaves_the_shown_one_open() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let world = crate::tab_lifecycle::tests::World::new(1);
+        let app = &world.app;
+        let window = app.store().snapshot().window_order[0].clone();
+        let (front, back) = (world.front.clone(), world.hidden[0].clone());
+        assert_eq!(app.shown_tab(&window), Some(front.clone()));
+        let close = |tab: &TabId, extension: &str| {
+            let asked = json!({"extensionId": extension, "open": false});
+            app.side_panel_requested(app.engine_tab(tab), &asked);
+        };
+        let hidden = || {
+            let bridge = app.bridge.lock();
+            bridge.side_panels.get(&window).map(|entry| entry.hidden)
+        };
+        app.open_side_panel(&window, Some(back.clone()), "alpha");
+        app.sync_side_panel_on(&window, Some(front.clone()));
+        assert_eq!(hidden(), Some(false));
+
+        close(&back, "alpha");
+        assert_eq!(hidden(), Some(false), "the shown tab keeps its panel");
+        app.sync_side_panel_on(&window, Some(back));
+        assert_eq!(hidden(), Some(true), "the background tab's panel is closed");
+        app.sync_side_panel_on(&window, Some(front.clone()));
+        assert_eq!(hidden(), Some(false));
+
+        close(&front, "beta");
+        assert_eq!(hidden(), Some(false), "another extension closes nothing");
+        close(&front, "alpha");
+        assert_eq!(hidden(), None, "closing it for the shown tab closes it");
+    }
+
+    #[test]
+    fn an_extension_closing_the_page_under_a_peek_or_the_peek_shuts_the_panel() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        for (asked, stays_open) in [("under", false), ("peek", false), ("background", true)] {
+            let world = crate::tab_lifecycle::tests::World::new(1);
+            let app = &world.app;
+            let window = app.store().snapshot().window_order[0].clone();
+            app.dispatch_quietly(ardia_state::Action::OpenPeek {
+                window: window.clone(),
+                url: "https://peek.example/".into(),
+                source: Some(world.front.clone()),
+            });
+            world.pump();
+            let peek = app.shown_tab(&window).expect("the peek is shown");
+            assert_ne!(peek, world.front, "the shown page isn't the active tab");
+            app.open_side_panel(&window, Some(peek.clone()), "alpha");
+            assert!(app.side_panel_wanted(&window), "{asked}: the panel is open");
+            let page = EngineTabId::from_raw(4242).expect("a page id");
+            app.bridge.lock().tabs.insert(peek.clone(), page);
+            let tab = match asked {
+                "under" => &world.front,
+                "peek" => &peek,
+                _ => &world.hidden[0],
+            };
+            let page = app.engine_tab(tab);
+            assert!(page.is_some(), "{asked} has its page");
+            app.side_panel_requested(page, &json!({"extensionId": "alpha", "open": false}));
+            assert_eq!(app.side_panel_wanted(&window), stays_open, "{asked}");
+        }
+    }
+
     fn queued_extension_confirmation(enabled: Option<bool>, retry_succeeds: Option<bool>) {
         use ardia_state::actions::Action;
         use ardia_state::windows::WindowKind;
@@ -2958,7 +3014,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        let merged = with_action_states(&items, &states);
+        let merged = merge_actions(&items, &states, |_, _| None);
         assert_eq!(merged[0].badge, "124k");
         assert_eq!(merged[0].tooltip(), "Alpha on this page");
         assert_eq!(

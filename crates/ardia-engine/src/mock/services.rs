@@ -1,7 +1,7 @@
 use super::{MockBrowserEngine, MockCall};
 use crate::error::{EngineError, EngineResult};
 use crate::services::{ServiceArgs, ServiceName, parse_service_reply, wipe_value};
-use crate::types::EngineTabId;
+use crate::types::{EngineProfileId, EngineTabId};
 use serde_json::{Value, json};
 
 impl MockBrowserEngine {
@@ -48,6 +48,19 @@ impl MockBrowserEngine {
             wipe_value(&mut parsed);
         }
         answer
+    }
+
+    pub(super) fn answer_container_delete(
+        &self,
+        profile: EngineProfileId,
+        container: &str,
+    ) -> EngineResult<()> {
+        let path = self.state.lock().profile(profile)?.info.path.clone();
+        self.record(MockCall::ContainerDelete(profile, container.to_owned()));
+        let handler = self.services.read().get("container_delete").cloned();
+        handler.map_or(Ok(()), |handler| {
+            handler(&path, &json!({ "container": container })).map(drop)
+        })
     }
 
     fn extension_grants(&self, profile_dir: &str, args: &Value) -> Value {

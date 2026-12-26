@@ -141,6 +141,11 @@ pub use fast::composition::{
 pub use fast::dynamic_textures::{
     DynamicTexture, DynamicTextureId, DynamicTexturePlatform, set_dynamic_texture_platform,
 };
+#[doc(hidden)]
+pub use fast::held_keys::{
+    KeyHold, NativeRepeat, dispatch_native_key, key_hold, key_repeats, note_key_is_up,
+    note_key_let_go, note_key_repeats, note_keys_still_held, note_window_closed, watch_key_holds,
+};
 pub use fast::layers::scene::{
     LAYER_TILE_TEXTURE_BASE, LayerContent, LayerFrame, LayerKey, SceneLayers, TileCoord,
     decode_layer_tile, layer_tile_id, layer_tile_texture_id, painted_path_key,
@@ -390,4 +395,11 @@ pub struct GpuSpecs {
     pub driver_name: String,
     /// Further information about the driver, as reported by Vulkan.
     pub driver_info: String,
+}
+
+#[allow(missing_docs)]
+#[derive(Default, Debug, Clone, PartialEq, Eq)]
+pub struct GpuFrameFailures {
+    pub count: u64,
+    pub last: Option<String>,
 }

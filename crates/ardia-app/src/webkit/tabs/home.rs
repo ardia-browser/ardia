@@ -31,12 +31,14 @@ impl AppCoordinator {
         self.clear_webkit_crash(&listed.id);
         let home = home_after_document_commit(listed, url);
         let discarded = crate::media::can_resume_discarded_page(listed);
-        if home.is_none() && !discarded {
+        let history_taken = listed.page.pending_restore().is_some();
+        if home.is_none() && !discarded && !history_taken {
             return;
         }
         let mut update = PageUpdate {
             new_tab_home: home,
             discarded: discarded.then_some(false),
+            history_taken,
             ..Default::default()
         };
         let opening = home == Some(Some(NewTabHome::Committed));

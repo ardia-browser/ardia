@@ -222,7 +222,7 @@ struct PageMenuGapTests {
     let sites = SiteStore(defaults: defaults)
     var global = SiteNightShade.automatic
     let webView = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
-    let controller = NightShadeController(sites: sites, globalMode: { global }, webViews: { [(webView, false)] }, defaults: defaults)
+    let controller = NightShadeController(sites: sites, globalMode: { global }, webViews: { [(webView, nil, false)] }, defaults: defaults)
     #expect(controller.isOn(for: "a.example", isPrivate: false, dark: true))
     #expect(!controller.isOn(for: "a.example", isPrivate: false, dark: false))
     controller.setSite(false, host: "a.example", isPrivate: false)
@@ -242,7 +242,7 @@ struct PageMenuGapTests {
     controller.installAll()
     let scripts = webView.configuration.userContentController.userScripts.filter { $0.source.contains("__ardiaNightShade") }
     #expect(scripts.count == 1)
-    #expect(NightShadeScript.source(nil).contains("invert(0.87)"))
+    #expect(NightShadeScript.source(nil).contains("html{filter:invert(1) hue-rotate(180deg) contrast(0.7241) brightness(1.16)!important"))
     #expect(NightShadeScript.source(nil).contains("if (wanted() && !knownDark)"))
     #expect(NightShadeScript.apply(.always) == "window.__ardiaNightShade && window.__ardiaNightShade(\"always\")")
   }

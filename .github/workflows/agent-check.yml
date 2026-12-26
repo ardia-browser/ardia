@@ -22,10 +22,10 @@ on:
         type: string
         default: ""
       runner:
-        description: ubuntu (Blacksmith Ubuntu 24.04), ubuntu-24.04 (GitHub Ubuntu 24.04, for tests that require GitHub's runner), macos (Blacksmith macOS 27), macos-26 and macos-15 (GitHub's Macs, five at a time for the whole org, so they can queue), windows (GitHub windows-latest, x64) or windows-arm (GitHub windows-11-arm, Arm64)
+        description: ubuntu (Blacksmith Ubuntu 24.04), ubuntu-24.04 (GitHub Ubuntu 24.04, for tests that require GitHub's runner), macos (Blacksmith macOS 27), macos-26 and macos-15 (GitHub's Macs, five at a time for the whole org, so they can queue), windows (Blacksmith Windows Server 2025, x64), windows-latest (GitHub's, x64, for commands that take over the desktop) or windows-arm (GitHub windows-11-arm, Arm64)
         required: false
         type: choice
-        options: [macos, macos-26, macos-15, ubuntu, ubuntu-24.04, windows, windows-arm]
+        options: [macos, macos-26, macos-15, ubuntu, ubuntu-24.04, windows, windows-latest, windows-arm]
         default: macos
       downloads:
         description: Artifacts of this repository's other runs, as RUN_ID/NAME separated by single spaces, put in $AGENT_DOWNLOADS/RUN_ID/NAME before the command starts
@@ -39,14 +39,14 @@ permissions:
 jobs:
   run:
     name: Command
-    runs-on: ${{ inputs.runner == 'ubuntu' && 'blacksmith-8vcpu-ubuntu-2404' || inputs.runner == 'ubuntu-24.04' && 'ubuntu-24.04' || inputs.runner == 'windows' && 'windows-latest' || inputs.runner == 'windows-arm' && 'windows-11-arm' || inputs.runner == 'macos-26' && 'macos-26' || inputs.runner == 'macos-15' && 'macos-15' || 'blacksmith-6vcpu-macos-27' }}
+    runs-on: ${{ inputs.runner == 'ubuntu' && 'blacksmith-8vcpu-ubuntu-2404' || inputs.runner == 'ubuntu-24.04' && 'ubuntu-24.04' || inputs.runner == 'windows' && 'blacksmith-8vcpu-windows-2025' || inputs.runner == 'windows-latest' && 'windows-latest' || inputs.runner == 'windows-arm' && 'windows-11-arm' || inputs.runner == 'macos-26' && 'macos-26' || inputs.runner == 'macos-15' && 'macos-15' || 'blacksmith-6vcpu-macos-27' }}
     timeout-minutes: 120
     permissions:
       actions: read
       contents: read
     env:
       CARGO_TERM_COLOR: never
-      CARGO_INCREMENTAL: ${{ inputs.runner == 'ubuntu' && '1' || '0' }}
+      CARGO_INCREMENTAL: ${{ (inputs.runner == 'ubuntu' || inputs.runner == 'macos') && '1' || '0' }}
       CARGO_PROFILE_TEST_DEBUG: "0"
       CARGO_PROFILE_TEST_OPT_LEVEL: "0"
       CARGO_PROFILE_TEST_CODEGEN_UNITS: "128"
@@ -56,7 +56,7 @@ jobs:
       AGENT_COMMAND: ${{ inputs.command }}
       AGENT_ARTIFACT: ${{ inputs.artifact }}
       AGENT_DOWNLOAD_LIST: ${{ inputs.downloads }}
-      AGENT_RUST_HOST: ${{ inputs.runner == 'windows' && 'x86_64-pc-windows-msvc' || inputs.runner == 'windows-arm' && 'aarch64-pc-windows-msvc' || '' }}
+      AGENT_RUST_HOST: ${{ inputs.runner == 'windows' && 'x86_64-pc-windows-msvc' || inputs.runner == 'windows-latest' && 'x86_64-pc-windows-msvc' || inputs.runner == 'windows-arm' && 'aarch64-pc-windows-msvc' || '' }}
     defaults:
       run:
         shell: bash
@@ -78,7 +78,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           for wanted in $AGENT_DOWNLOAD_LIST; do
-            gh run download "${wanted%%/*}" -R "$GITHUB_REPOSITORY" -n "${wanted#*/}" -D "$RUNNER_TEMP/agent-downloads/$wanted"
+            gh run download "${wanted%%/*}" -R "$GITHUB_REPOSITORY" -n "${wanted#*/}" -D "$RUNNER_TEMP/agent-downloads/$wanted" || [[ "$wanted" == */film-linux-app-* ]]
           done
       - name: Line endings as committed
         if: runner.os == 'Windows'
@@ -134,7 +134,7 @@ jobs:
       - id: cargo-cache
         if: inputs.runner == 'macos'
         env:
-          PREFIX: gpui-macos-v3
+          PREFIX: gpui-macos-v4
           XCODE: ${{ steps.xcode.outputs.build }}
         run: |
           channel=""
@@ -223,13 +223,21 @@ jobs:
           python-version: "3.12"
       - name: Reuse Cargo artifacts for unchanged sources
         run: |
+          if [[ -d target/macos-incremental ]]; then
+            rm -rf target/debug/incremental && mkdir -p target/debug && mv target/macos-incremental target/debug/incremental
+          fi
           python_cmd=python3
           if [ "$RUNNER_OS" = Windows ]; then python_cmd=python; fi
           "$python_cmd" -I .agent-check-tools/scripts/ci/gpui-cache-times.py restore "$AGENT_SHA" "${CARGO_TARGET_DIR:-target}/gpui-source-times.json"
+      - id: node
+        name: Does the command need Node
+        run: .agent-check-tools/scripts/ci/agent-check-node.sh | tee -a "$GITHUB_OUTPUT"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        if: steps.node.outputs.needed != 'false'
         with:
           node-version: 24
       - name: ast-grep for the lint step
+        if: steps.node.outputs.needed != 'false'
         run: |
           npm install --no-save --no-package-lock --prefix "$RUNNER_TEMP/ast-grep" @ast-grep/cli@0.51.3
           echo "$RUNNER_TEMP/ast-grep/node_modules/.bin" >> "$GITHUB_PATH"
@@ -264,6 +272,24 @@ jobs:
           name: agent-check-${{ inputs.nonce }}
           path: ${{ runner.temp }}/artifact.tgz
           retention-days: 1
+      - name: Find the before build to keep for later films
+        id: film
+        if: ${{ !cancelled() && inputs.runner == 'ubuntu' && steps.command.outcome != 'skipped' }}
+        run: |
+          for kept in "$RUNNER_TEMP"/film-linux-app/*/manifest.json; do
+            name=$(basename "$(dirname "$kept")")
+            if [[ -f "$kept" && "$name" =~ ^film-linux-app-x64-[0-9a-f]{40}-[0-9a-f]{16}$ ]]; then echo "name=$name" >> "$GITHUB_OUTPUT"; fi
+          done
+      - name: Keep the before build for later films
+        if: ${{ !cancelled() && steps.film.outputs.name != '' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ${{ steps.film.outputs.name }}
+          path: ${{ runner.temp }}/film-linux-app/${{ steps.film.outputs.name }}
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 3
       - name: Discard local sticky disk writes
         if: always() && steps.sticky_reader.outcome == 'success'
         run: .agent-check-tools/scripts/ci/gpui-linux-sticky.sh discard /home/runner/.gpui-cache/linux

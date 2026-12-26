@@ -820,7 +820,6 @@ impl SlotCorners {
 
 pub fn placeholder(c: &Chrome, tab: &Tab, corners: SlotCorners) -> AnyElement {
     let p: &Palette = c.p;
-    let url = SharedString::from(display_url(&tab.url));
     let loading = tab.live.loading;
     div()
         .id(SharedString::from(format!("web-placeholder:{}", tab.id)))
@@ -829,6 +828,7 @@ pub fn placeholder(c: &Chrome, tab: &Tab, corners: SlotCorners) -> AnyElement {
         .relative()
         .rounded_t(px(corners.top))
         .rounded_b(px(corners.bottom))
+        .continuous_corners()
         .bg(p.card)
         .overflow_hidden()
         .flex()
@@ -864,7 +864,7 @@ pub fn placeholder(c: &Chrome, tab: &Tab, corners: SlotCorners) -> AnyElement {
                 .text_size(px(crate::primitives::tokens::type_size::small()))
                 .text_color(p.text_tertiary)
                 .truncate()
-                .child(url),
+                .child(SharedString::from(display_url(&tab.url))),
         )
         .when(loading, |this| this.child(spinner(14., p.text_secondary)))
         .into_any_element()
@@ -927,13 +927,15 @@ pub(crate) fn web_slot(
     if let Some(internal) = crate::pages::InternalPage::of(&tab.url)
         .and_then(|internal| crate::pages::internal_page(c, tab, &internal))
     {
-        return div()
-            .size_full()
-            .rounded_t(px(corners.top))
-            .rounded_b(px(corners.bottom))
-            .overflow_hidden()
-            .child(internal)
-            .into_any_element();
+        return crate::primitives::plugin_surface::rounded_clip_frame(
+            gpui::Corners {
+                top_left: corners.top,
+                top_right: corners.top,
+                bottom_left: corners.bottom,
+                bottom_right: corners.bottom,
+            },
+            internal,
+        );
     }
     let Some(page) = page else {
         let page = placeholder(c, tab, corners);

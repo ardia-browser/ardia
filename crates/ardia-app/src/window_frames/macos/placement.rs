@@ -230,11 +230,22 @@ unsafe fn place_main(window: *mut AnyObject, frame: Option<Frame>, display: Opti
             }
         } else if let Some(source) = cascade_source() {
             let from: NSRect = msg_send![&*source, frame];
-            let sized = NSRect::new(NSPoint::new(0.0, 0.0), from.size);
-            let _: () = msg_send![window, setFrame: sized, display: false];
+            let _: () = msg_send![window, setFrame: from, display: false];
             let top_left = NSPoint::new(from.origin.x, from.origin.y + from.size.height);
             let next: NSPoint = msg_send![window, cascadeTopLeftFromPoint: top_left];
-            let _: () = msg_send![window, setFrameTopLeftPoint: next];
+            let mut screen: *mut AnyObject = msg_send![&*source, screen];
+            if screen.is_null() {
+                screen = main_screen();
+            }
+            if !screen.is_null() {
+                let visible: NSRect = msg_send![screen, visibleFrame];
+                let spot = ardia_state::window_fit::shifted_from(
+                    upside_down(rect(from)),
+                    [next.x - top_left.x, top_left.y - next.y],
+                    upside_down(rect(visible)),
+                );
+                let _: () = msg_send![window, setFrame: ns(upside_down(spot)), display: false];
+            }
         } else if let Some(last) = saved_string(window_frames::LAST_FRAME_KEY) {
             let _: () = msg_send![window, setFrameFromString: &*last];
         } else {

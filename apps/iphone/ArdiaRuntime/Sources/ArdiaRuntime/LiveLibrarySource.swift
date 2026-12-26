@@ -294,17 +294,36 @@ public nonisolated final class LiveLibrarySource: LibrarySource {
     return downloads.removePrivate(ids: ids)
   }
 
-  @MainActor static func retryPrivateDownload(_ id: String, model: AppModel, downloads: DownloadCenter) -> Bool {
+  @MainActor static func clearsUpRetries(of web: WebSession, in runtime: CoreRuntime, recorder: DownloadRecorder) {
+    web.retryStarted = { [weak recorder] failed, started in recorder?.replace(failed, with: started) }
+    web.emptyTabClosed = { [weak runtime] id in
+      _ = try? runtime?.applyMobile(.deleteArchived(ids: [id]))
+    }
+  }
+
+  @MainActor static func retryPrivateDownload(_ id: String, model: AppModel, web: WebSession) -> Bool {
     guard model.isShowingPrivate,
-      let url = downloads.retryURL(for: id),
+      let url = web.downloads.retryURL(for: id),
       let validated = try? model.core.validateExternalUrl(url.absoluteString, source: .typed)
     else { return false }
     let previous = model.isIncognito
+    let cameFrom = model.tabs.selectedId
     model.isIncognito = true
     guard model.openPage(validated, isPrivate: true) else {
       model.isIncognito = previous
       return false
     }
+    if let tab = model.selectedTab { web.retries(download: id, in: tab, cameFrom: cameFrom) }
+    model.send(.dismissSheet)
+    return true
+  }
+
+  @MainActor static func retryDownload(_ id: String, from url: URL, model: AppModel, web: WebSession) -> Bool {
+    let cameFrom = model.tabs.selectedId
+    guard let validated = try? model.core.validateExternalUrl(url.absoluteString, source: .typed), model.openPage(validated) else { return false }
+    if let tab = model.selectedTab { web.retries(download: id, in: tab, cameFrom: cameFrom) }
+    model.isIncognito = false
+    model.send(.dismissSheet)
     return true
   }
 
@@ -340,9 +359,8 @@ public nonisolated final class LiveLibrarySource: LibrarySource {
     let client = try await client()
     let records = (try? await client.downloads.page(before: nil, limit: Self.pageLimit)) ?? []
     guard let record = records.first(where: { $0.id == id }), let url = URL(string: record.sourceUrl),
-      url.scheme == "https" || url.scheme == "http"
+      DownloadCenter.retryableURL(url) != nil, actions.retryDownload(id, url)
     else { throw LibraryProblem.unavailable }
-    actions.retryDownload(url)
   }
 
   public func spaces() async -> SpacesState {
@@ -356,7 +374,7 @@ public nonisolated final class LiveLibrarySource: LibrarySource {
 
 public struct LibraryActions: Sendable {
   public var cancelDownload: @MainActor @Sendable (String) -> Void
-  public var retryDownload: @MainActor @Sendable (URL) -> Void
+  public var retryDownload: @MainActor @Sendable (String, URL) -> Bool
   public var retryPrivateDownload: @MainActor @Sendable (String) -> Bool
   public var bookmarks: @MainActor @Sendable () -> [ViewBookmark]?
   public var spaces: @MainActor @Sendable () -> SpacesState
@@ -365,7 +383,7 @@ public struct LibraryActions: Sendable {
 
   public init(
     cancelDownload: @escaping @MainActor @Sendable (String) -> Void,
-    retryDownload: @escaping @MainActor @Sendable (URL) -> Void,
+    retryDownload: @escaping @MainActor @Sendable (String, URL) -> Bool,
     retryPrivateDownload: @escaping @MainActor @Sendable (String) -> Bool = { _ in false },
     bookmarks: @escaping @MainActor @Sendable () -> [ViewBookmark]? = { nil },
     spaces: @escaping @MainActor @Sendable () -> SpacesState,
@@ -381,5 +399,5 @@ public struct LibraryActions: Sendable {
     self.removePrivateDownloads = removePrivateDownloads
   }
 
-  public static let none = LibraryActions(cancelDownload: { _ in }, retryDownload: { _ in }, spaces: { SpacesState(sync: .off) })
+  public static let none = LibraryActions(cancelDownload: { _ in }, retryDownload: { _, _ in false }, spaces: { SpacesState(sync: .off) })
 }

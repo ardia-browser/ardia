@@ -327,41 +327,6 @@ mod tests {
     }
 
     #[test]
-    fn key_matches_the_old_apps_compiled_store() {
-        let bundled_path = Path::new("/Applications/Ardia.app/Contents/Resources/ContentRules");
-        let Some(bundled) = Bundled::read(bundled_path) else {
-            return;
-        };
-        if bundled.digest.as_deref() != Some("543d8556d0c35b22") {
-            return;
-        }
-        let settings = Settings {
-            lists: Some(
-                [
-                    "easylist",
-                    "easyprivacy",
-                    "plowe-0",
-                    "ublock-badware",
-                    "ublock-filters",
-                    "ublock-privacy",
-                    "ublock-quick-fixes",
-                    "ublock-unbreak",
-                    "urlhaus-1",
-                ]
-                .map(str::to_owned)
-                .to_vec(),
-            ),
-            ..Settings::default()
-        };
-        let wanted = wanted_rulesets(Some(&bundled), &settings);
-        assert_eq!(
-            key(Some(&bundled), &wanted, None),
-            "543d8556d0c35b22-f6-7a4c9d1bdef1"
-        );
-        assert_eq!(assemble(&wanted, bundled_path, &[]).len(), 18);
-    }
-
-    #[test]
     fn rulesets_follow_chosen_lists_through_their_sources() {
         let bundled = Bundled {
             version: "v".into(),

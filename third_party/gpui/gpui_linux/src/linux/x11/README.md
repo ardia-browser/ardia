@@ -12,4 +12,4 @@ If no configure arrives within the 250 ms save delay, an entering window keeps i
 
 # X11 page windows
 
-A page shown with a hole in it has no window background. When a shape change uncovers more than 25 rectangles, the X server wipes the box around all of them, and a rounded hole that moves while the page gets wider turned most of the page black until Chromium drew again. The background comes back when the page hides or the hole closes, so a page that hasn't drawn yet never shows old pixels (#17282).
+A page shown with a hole in it has no window background. When a shape change uncovers more than 25 rectangles, the X server wipes the box around all of them, and a rounded hole that moves while the page gets wider turned most of the page black until Chromium drew again. The background comes back when the page or its window hides or the hole closes, so a page that hasn't drawn yet never shows old pixels. X11 can't say which background a window had, so the page gets pixel 0 back, the one Chromium makes its page windows with (#17282).

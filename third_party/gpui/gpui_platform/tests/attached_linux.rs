@@ -623,6 +623,9 @@ mod linux_host {
                 &host, &platform, &engine,
             );
             a_window_opened_without_focus_goes_below_the_one_used_last(&host, &platform, &engine);
+            a_page_with_a_hole_comes_back_with_its_window_on_a_background(
+                &host, &platform, &engine,
+            );
         }
         quit_asks_the_host(&host, &platform);
 
@@ -2228,6 +2231,100 @@ mod linux_host {
         window.draw(&scene_with_page(page_id, scale));
         host.pump_for(Duration::from_millis(20));
         engine_events(engine);
+    }
+
+    fn a_page_with_a_hole_comes_back_with_its_window_on_a_background(
+        host: &PollLoop,
+        platform: &Rc<dyn Platform>,
+        engine: &RustConnection,
+    ) {
+        const INK: u32 = 0x336699;
+        let (window, xid) = open_window(platform, 64);
+        host.pump_until(|| is_viewable(engine, xid), "the GPUI window to map");
+        let scale = window.scale_factor();
+        let page = create_page(engine);
+        let id = NativeViewId::for_test(64);
+        let view = NonNull::new(page as usize as *mut c_void).unwrap();
+        let attachment = unsafe { window.attach_native_view(id, view) }.expect("a page attaches");
+        window.draw(&scene_with_page(id, scale));
+        host.pump_until(|| is_viewable(engine, page), "the page to show");
+        let [left, top, width, height] = device(PAGE, scale);
+        shape_page(
+            engine,
+            page,
+            &[[0, 0, width, height - 40], [0, height - 20, width, 20]],
+        );
+        host.pump_until(
+            || child_at(engine, xid, (left + 5) as i16, (top + height - 30) as i16) == x11rb::NONE,
+            "the hole to open",
+        );
+        host.pump_for(Duration::from_millis(20));
+
+        let brush = |target: xproto::Window| {
+            let ink = engine.generate_id().unwrap();
+            engine
+                .create_gc(ink, target, &xproto::CreateGCAux::new().foreground(INK))
+                .unwrap()
+                .check()
+                .unwrap();
+            ink
+        };
+        let whole = x11_rect([0, 0, 2000, 2000]);
+        let on_page = brush(page);
+        let shown = || {
+            let pixel = engine
+                .get_image(
+                    xproto::ImageFormat::Z_PIXMAP,
+                    page,
+                    (width / 2) as i16,
+                    (height / 3) as i16,
+                    1,
+                    1,
+                    u32::MAX,
+                )
+                .unwrap()
+                .reply()
+                .expect("the page is on screen")
+                .data;
+            u32::from_le_bytes([pixel[0], pixel[1], pixel[2], 0])
+        };
+        let keeps_its_picture = || {
+            engine.poly_fill_rectangle(page, on_page, &[whole]).unwrap();
+            engine.clear_area(false, page, 0, 0, 0, 0).unwrap();
+            engine.sync().unwrap();
+            shown() == INK
+        };
+        assert!(
+            keeps_its_picture(),
+            "a shown page with a hole keeps its picture"
+        );
+
+        engine.unmap_window(xid).unwrap().check().unwrap();
+        host.pump_until(|| !is_viewable(engine, page), "the window to go away");
+        host.pump_for(Duration::from_millis(50));
+        let root = engine.setup().roots[0].root;
+        let on_root = brush(root);
+        engine.poly_fill_rectangle(root, on_root, &[whole]).unwrap();
+        engine.map_window(xid).unwrap().check().unwrap();
+        assert_ne!(
+            shown(),
+            INK,
+            "a page comes back with its window over what was on screen"
+        );
+        host.pump_for(Duration::from_millis(50));
+        assert!(
+            keeps_its_picture(),
+            "a page keeps its picture again once its window is back"
+        );
+
+        engine.free_gc(on_page).unwrap();
+        engine.free_gc(on_root).unwrap();
+        engine.clear_area(false, root, 0, 0, 0, 0).unwrap();
+        drop(attachment);
+        drop(window);
+        host.pump_for(Duration::from_millis(20));
+        engine.destroy_window(page).unwrap();
+        engine.sync().unwrap();
     }
 
     fn x11_rect([x, y, width, height]: [i32; 4]) -> xproto::Rectangle {

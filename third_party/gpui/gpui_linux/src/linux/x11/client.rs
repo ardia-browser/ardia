@@ -1218,6 +1218,7 @@ impl X11Client {
             Event::UnmapNotify(event) => {
                 if let Some(window) = self.get_window(event.window) {
                     crate::fast::x11_window_move::unmapped(&window);
+                    window.native_views.window_mapped(false);
                 }
                 let mut state = self.0.borrow_mut();
                 if let Some(window_ref) = state.windows.get_mut(&event.window) {
@@ -1226,6 +1227,9 @@ impl X11Client {
                 handle_visibility_changed(state, event.window);
             }
             Event::MapNotify(event) => {
+                if let Some(window) = self.get_window(event.window) {
+                    window.native_views.window_mapped(true);
+                }
                 let mut state = self.0.borrow_mut();
                 if let Some(window_ref) = state.windows.get_mut(&event.window) {
                     window_ref.is_mapped = true;

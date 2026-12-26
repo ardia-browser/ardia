@@ -515,6 +515,7 @@ pub(crate) struct X11NativeViews {
     focused_callback: Cell<Option<FocusedCallback>>,
     host_visual: Cell<Option<Option<HostVisual>>>,
     shape_stage: Cell<Option<xproto::Window>>,
+    window_mapped: Cell<bool>,
     input: RefCell<Option<Vec<NativeViewInputStep>>>,
 }
 
@@ -573,6 +574,7 @@ impl X11NativeViews {
             focused_callback: Cell::new(None),
             host_visual: Cell::new(None),
             shape_stage: Cell::new(None),
+            window_mapped: Cell::new(false),
             input: RefCell::new(None),
         })
     }
@@ -865,10 +867,18 @@ impl X11NativeViews {
         true
     }
 
+    pub(crate) fn window_mapped(&self, mapped: bool) {
+        self.window_mapped.set(mapped);
+        for attached in self.views.borrow_mut().iter_mut() {
+            self.settle_background(attached);
+        }
+        self.xcb.flush().log_err();
+    }
+
     fn settle_background(&self, attached: &mut AttachedView) {
         let Some(background) = attached.background.change(
             attached.view_alive,
-            attached.placement.is_some(),
+            self.window_mapped.get() && attached.placement.is_some(),
             attached.view_shaped,
         ) else {
             return;
@@ -2086,12 +2096,16 @@ mod tests {
         struct Page {
             alive: bool,
             shown: bool,
+            mapped: bool,
             shaped: bool,
             known: PageBackground,
             on_server: PageBackground,
         }
         let settle = |mut page: Page| {
-            if let Some(background) = page.known.change(page.alive, page.shown, page.shaped) {
+            if let Some(background) =
+                page.known
+                    .change(page.alive, page.mapped && page.shown, page.shaped)
+            {
                 assert!(page.alive, "a destroyed window gets no request: {page:?}");
                 assert_ne!(
                     background, page.on_server,
@@ -2102,13 +2116,21 @@ mod tests {
             }
             page
         };
-        let events: [(&str, fn(Page) -> Page); 6] = [
+        let events: [(&str, fn(Page) -> Page); 8] = [
             ("show", |page| Page {
                 shown: page.alive,
                 ..page
             }),
             ("hide", |page| Page {
                 shown: false,
+                ..page
+            }),
+            ("map the window", |page| Page {
+                mapped: true,
+                ..page
+            }),
+            ("unmap the window", |page| Page {
+                mapped: false,
                 ..page
             }),
             ("cut a hole", |page| Page {
@@ -2133,6 +2155,7 @@ mod tests {
             .map(|shaped| Page {
                 alive: true,
                 shown: false,
+                mapped: false,
                 shaped,
                 known: PageBackground::Fills,
                 on_server: PageBackground::Fills,
@@ -2148,7 +2171,7 @@ mod tests {
                 if next.alive {
                     assert_eq!(
                         next.on_server == PageBackground::KeepsPicture,
-                        next.shown && next.shaped,
+                        next.mapped && next.shown && next.shaped,
                         "{event} from {page:?}"
                     );
                 } else {
@@ -2157,7 +2180,7 @@ mod tests {
                 waiting.push(next);
             }
         }
-        assert_eq!(seen.len(), 8, "every reachable state was walked: {seen:?}");
+        assert_eq!(seen.len(), 16, "every reachable state was walked: {seen:?}");
     }
 
     #[test]

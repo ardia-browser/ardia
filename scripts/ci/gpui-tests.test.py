@@ -1043,7 +1043,7 @@ class DiscoveryTest(unittest.TestCase):
         for target, test in (
             ("integration", "platform::coordinator::platform::the_desktop_quit_command_waits_for_confirmation_and_can_be_retried"),
             ("integration", "platform::coordinator::platform::an_app_icon_picked_just_before_quitting_holds_the_drain_until_it_is_on_disk"),
-            ("ardia_app", "platform::browser_settings::settings_is_offered_login_item_on_linux_and_windows_but_not_default_browser"),
+            ("ardia_app", "platform::browser_settings::settings_is_offered_the_default_browser_and_login_item_on_linux_and_windows"),
             ("ardia_app", "platform::build_tests::a_build_without_a_bundle_reports_the_ardia_version_and_its_channel"),
             ("ardia_app", "platform::backend::notification_tests::a_hosted_background_launch_uses_silent_notifiers"),
             ("ardia_app", "platform::synthetic_input::tests::mixed_scrolls_stay_on_the_platform_input_path"),

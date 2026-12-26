@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 pub(crate) mod windows_login;
 
 pub use crate::platform::system_probe::{
-    SETTINGS_CAN_CHANGE_SYSTEM, app_version, is_default_browser, login_item, login_item_supported,
-    make_default_browser, set_open_at_login,
+    app_version, is_default_browser, login_item, login_item_supported, make_default_browser,
+    set_open_at_login, settings_can_change_system,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -250,13 +250,16 @@ const DEFAULT_BROWSER_FRESH_FOR: Duration = Duration::from_secs(2);
 static DEFAULT_BROWSER: ProbeCache<bool> = ProbeCache::new(DEFAULT_BROWSER_FRESH_FOR);
 
 pub fn cached_default_browser(on_change: impl FnOnce() + Send + 'static) -> Option<bool> {
-    if !SETTINGS_CAN_CHANGE_SYSTEM {
+    if !settings_can_change_system() {
         return None;
     }
     DEFAULT_BROWSER.peek(is_default_browser, on_change)
 }
 
 pub fn prewarm_default_browser_then(on_ready: impl FnOnce(bool) + Send + 'static) {
+    if !settings_can_change_system() {
+        return;
+    }
     DEFAULT_BROWSER.prewarm_with(is_default_browser, on_ready);
 }
 

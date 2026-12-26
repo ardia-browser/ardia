@@ -8,8 +8,12 @@ use crate::platform::linux_login::{
 use crate::system_probe::{LoginItem, is_login_item_isolated};
 
 pub use crate::platform::browser_settings::{
-    SETTINGS_CAN_CHANGE_SYSTEM, app_version, is_default_browser, make_default_browser,
+    app_version, is_default_browser, make_default_browser,
 };
+
+pub fn settings_can_change_system() -> bool {
+    !is_flatpak()
+}
 
 pub fn login_item_supported() -> bool {
     !is_flatpak()

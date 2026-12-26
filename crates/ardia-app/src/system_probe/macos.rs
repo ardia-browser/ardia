@@ -5,7 +5,9 @@ use objc2::{class, msg_send};
 use objc2_app_kit::NSWorkspace;
 use objc2_foundation::{NSString, NSURL};
 
-pub const SETTINGS_CAN_CHANGE_SYSTEM: bool = true;
+pub fn settings_can_change_system() -> bool {
+    true
+}
 
 pub fn login_item_supported() -> bool {
     true

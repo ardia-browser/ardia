@@ -10,13 +10,17 @@ use windows_sys::Win32::System::Registry::{
 };
 
 pub use crate::platform::browser_settings::{
-    SETTINGS_CAN_CHANGE_SYSTEM, app_version, is_default_browser, make_default_browser,
+    app_version, is_default_browser, make_default_browser,
 };
 
 const WINDOWS_RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const WINDOWS_STARTUP_APPROVED_KEY: &str =
     r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 const WINDOWS_RUN_VALUE: &str = "Ardia";
+
+pub fn settings_can_change_system() -> bool {
+    true
+}
 
 pub fn login_item_supported() -> bool {
     true

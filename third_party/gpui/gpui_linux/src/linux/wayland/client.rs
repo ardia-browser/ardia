@@ -666,11 +666,13 @@ struct DragState<DataOffer = Option<wl_data_offer::WlDataOffer>, Window = Waylan
     window: Option<Window>,
     position: Point<Pixels>,
     uri_read_generation: u64,
+    dropped_before_read: bool,
 }
 
 impl<DataOffer, Window> DragState<DataOffer, Window> {
     fn begin_uri_read(&mut self, position: Point<Pixels>) -> u64 {
         self.position = position;
+        self.dropped_before_read = false;
         self.invalidate_uri_read();
         self.uri_read_generation
     }
@@ -718,7 +720,9 @@ where
     }
 
     fn handle_leave(&mut self) -> Option<(Window, PlatformInput)> {
-        self.invalidate_uri_read();
+        if !self.dropped_before_read {
+            self.invalidate_uri_read();
+        }
         let window = self.window.clone()?;
         let data_offer = self.data_offer.clone()?;
         data_offer.destroy();
@@ -728,8 +732,11 @@ where
     }
 
     fn handle_drop(&mut self) -> Option<(Window, PlatformInput)> {
+        let Some(window) = self.window.clone() else {
+            self.dropped_before_read = true;
+            return None;
+        };
         self.invalidate_uri_read();
-        let window = self.window.clone()?;
         let data_offer = self.data_offer.clone()?;
         data_offer.finish();
         data_offer.destroy();
@@ -749,21 +756,24 @@ where
         data_offer: DataOffer,
         window: Window,
         paths: gpui::ExternalPaths,
-    ) -> Option<(Window, PlatformInput)> {
+    ) -> SmallVec<[(Window, PlatformInput); 2]> {
         if !self.is_uri_read_current(generation) {
             data_offer.destroy();
-            return None;
+            return SmallVec::new();
         }
 
         self.data_offer = Some(data_offer);
         self.window = Some(window.clone());
-        Some((
-            window,
-            PlatformInput::FileDrop(FileDropEvent::Entered {
-                position: self.position,
-                paths,
-            }),
-        ))
+        let entered = PlatformInput::FileDrop(FileDropEvent::Entered {
+            position: self.position,
+            paths,
+        });
+        let submitted = std::mem::take(&mut self.dropped_before_read)
+            .then(|| self.handle_drop())
+            .flatten();
+        std::iter::once((window, entered))
+            .chain(submitted)
+            .collect()
     }
 }
 
@@ -1319,7 +1329,6 @@ impl WaylandClientStatePtr {
                     })
                     .collect();
 
-                // Prevent dropping text from other programs.
                 if paths.is_empty() {
                     data_offer.destroy();
                     return;
@@ -1329,7 +1338,7 @@ impl WaylandClientStatePtr {
                     return;
                 };
                 let mut state = client.borrow_mut();
-                let input = state.drag.complete_uri_read(
+                let inputs = state.drag.complete_uri_read(
                     uri_read_generation,
                     data_offer,
                     drag_window,
@@ -1337,7 +1346,7 @@ impl WaylandClientStatePtr {
                 );
 
                 drop(state);
-                if let Some((drag_window, input)) = input {
+                for (drag_window, input) in inputs {
                     drag_window.handle_input(input);
                 }
             })
@@ -2398,6 +2407,7 @@ impl WaylandConnection {
                 window: None,
                 position: Point::default(),
                 uri_read_generation: 0,
+                dropped_before_read: false,
             },
             external_drag: None,
             click: ClickCount::new(Instant::now()),
@@ -5536,6 +5546,7 @@ mod tests {
             window: None,
             position: Point::default(),
             uri_read_generation: 0,
+            dropped_before_read: false,
         }
     }
 
@@ -5544,7 +5555,7 @@ mod tests {
         generation: u64,
         data_offer: FakeDataOffer,
         window: &'static str,
-    ) -> Option<(&'static str, PlatformInput)> {
+    ) -> SmallVec<[(&'static str, PlatformInput); 2]> {
         drag.complete_uri_read(
             generation,
             data_offer,
@@ -5554,11 +5565,13 @@ mod tests {
     }
 
     fn record_entered(
-        input: Option<(&'static str, PlatformInput)>,
+        inputs: impl IntoIterator<Item = (&'static str, PlatformInput)>,
         entered_windows: &mut Vec<&'static str>,
     ) {
-        if let Some((window, PlatformInput::FileDrop(FileDropEvent::Entered { .. }))) = input {
-            entered_windows.push(window);
+        for (window, input) in inputs {
+            if let PlatformInput::FileDrop(FileDropEvent::Entered { .. }) = input {
+                entered_windows.push(window);
+            }
         }
     }
 
@@ -5571,11 +5584,12 @@ mod tests {
 
         let entered =
             complete_drag_uri_read(&mut drag, generation, FakeDataOffer::new("A"), "window A");
-        let Some((_, PlatformInput::FileDrop(FileDropEvent::Entered { position, .. }))) = entered
+        let [(_, PlatformInput::FileDrop(FileDropEvent::Entered { position, .. }))] =
+            entered.as_slice()
         else {
             panic!("expected enter after the file list arrived");
         };
-        assert_eq!(position, latest);
+        assert_eq!(*position, latest);
         let Some((_, PlatformInput::FileDrop(FileDropEvent::Submit { position }))) =
             drag.handle_drop()
         else {
@@ -5604,25 +5618,47 @@ mod tests {
     }
 
     #[test]
-    fn drop_then_leave_discards_pending_drag_uri_read() {
+    fn a_drop_before_the_file_list_arrives_is_submitted_when_it_does() {
         let mut drag = drag_state();
         let data_offer = FakeDataOffer::new("A");
-        let generation = drag.begin_uri_read(Point::default());
-        let mut entered_windows = Vec::new();
+        let generation = drag.begin_uri_read(point(px(120.), px(180.)));
 
-        record_entered(drag.handle_drop(), &mut entered_windows);
-        assert_ne!(drag.uri_read_generation, generation);
-        record_entered(drag.handle_leave(), &mut entered_windows);
-        record_entered(
-            complete_drag_uri_read(&mut drag, generation, data_offer.clone(), "window A"),
-            &mut entered_windows,
-        );
-
-        assert!(entered_windows.is_empty());
+        assert!(drag.handle_drop().is_none());
+        assert!(drag.handle_leave().is_none());
         assert!(!data_offer.finished.get());
+
+        let inputs = complete_drag_uri_read(&mut drag, generation, data_offer.clone(), "window A");
+        assert!(matches!(
+            inputs.as_slice(),
+            [
+                (
+                    "window A",
+                    PlatformInput::FileDrop(FileDropEvent::Entered { .. })
+                ),
+                (
+                    "window A",
+                    PlatformInput::FileDrop(FileDropEvent::Submit { .. })
+                ),
+            ]
+        ));
+        assert!(data_offer.finished.get());
         assert!(data_offer.destroyed.get());
         assert!(drag.data_offer.is_none());
         assert!(drag.window.is_none());
+    }
+
+    #[test]
+    fn a_new_drag_discards_the_unread_drop_of_the_last_one() {
+        let mut drag = drag_state();
+        let first = drag.begin_uri_read(Point::default());
+        assert!(drag.handle_drop().is_none());
+        let second = drag.begin_uri_read(Point::default());
+        assert!(
+            complete_drag_uri_read(&mut drag, first, FakeDataOffer::new("A"), "window A")
+                .is_empty()
+        );
+        let inputs = complete_drag_uri_read(&mut drag, second, FakeDataOffer::new("B"), "window B");
+        assert_eq!(inputs.len(), 1);
     }
 
     #[test]

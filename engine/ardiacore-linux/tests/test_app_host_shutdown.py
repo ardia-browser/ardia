@@ -170,9 +170,11 @@ struct LinuxAppHost {
   bool committed_quit_restarts_ = false;
   Stoppable fd_watches_;
   Stoppable page_notices_;
+  std::vector<int> drag_notices_ = {1};
   Stoppable wanted_keyboard_pages_;
   std::optional<uint64_t> pending_terminate_attempt_ = 7;
   std::unique_ptr<int> page_watch_ = std::make_unique<int>(1);
+  std::unique_ptr<int> drag_watch_ = std::make_unique<int>(1);
   std::vector<int> app_attached_pages_ = {1};
   void (*stop_fn_)() = &AppStop;
   void* event_sink_ = this;
@@ -227,6 +229,7 @@ int main() {
     g_ardia_linux_present_companion = &PresentsEveryPage;
     host.StopLibrary();
     assert(app_stops == 1 && host.library_stopped_ && host.quit_committed_);
+    assert(!host.drag_watch_ && host.drag_notices_.empty());
     assert(!g_ardia_linux_present_companion);
     assert(extension_install_prompt_uninstalls == 1);
     assert(!host.keep_alive_ && !remote_debugging_keep_alive && live_keep_alives == 0);

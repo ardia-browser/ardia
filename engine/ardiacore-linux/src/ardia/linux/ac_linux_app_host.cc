@@ -772,6 +772,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     page_watch_.reset();
     page_notices_.Clear();
     drag_watch_.reset();
+    drag_notices_.clear();
     app_attached_pages_.clear();
     wanted_keyboard_pages_.Clear();
     ardia::desktop::UninstallDesktopExtensionInstallPrompt();
@@ -881,22 +882,18 @@ class LinuxAppHost : public BrowserCollectionObserver,
                    float y,
                    int files) {
     base::ScopedFD owned(files);
+    const std::string_view name(event);
     if (!TheLifecycle().OnUiThread() || library_stopped_ ||
-        !app_watches_drags_) {
+        !app_watches_drags_ || (name == "enter" && !owned.is_valid())) {
       return;
     }
-    base::DictValue notice;
-    notice.Set("event", event);
-    notice.Set("surface", FormatDecimalUint64(static_cast<uint64_t>(
-                              reinterpret_cast<uintptr_t>(surface))));
-    notice.Set("x", x);
-    notice.Set("y", y);
-    notice.Set("files", owned.release());
-    if (std::string_view(event) == "motion" && !drag_notices_.empty() &&
-        *drag_notices_.back().FindString("event") == "motion") {
+    if (name == "motion" && !drag_notices_.empty() &&
+        drag_notices_.back().event == "motion") {
       drag_notices_.pop_back();
     }
-    drag_notices_.push_back(std::move(notice));
+    drag_notices_.push_back(
+        {std::string(name), reinterpret_cast<uintptr_t>(surface), x, y,
+         std::move(owned)});
     DeliverDragNotice();
   }
 
@@ -906,9 +903,15 @@ class LinuxAppHost : public BrowserCollectionObserver,
     }
     AppReply reply = std::move(*drag_watch_);
     drag_watch_.reset();
-    base::DictValue notice = std::move(drag_notices_.front());
+    AppDragNotice notice = std::move(drag_notices_.front());
     drag_notices_.pop_front();
-    reply.SendDict(std::move(notice));
+    base::DictValue result;
+    result.Set("event", notice.event);
+    result.Set("surface", FormatDecimalUint64(notice.surface));
+    result.Set("x", notice.x);
+    result.Set("y", notice.y);
+    result.Set("files", notice.files.release());
+    reply.SendDict(std::move(result));
   }
 
   void WatchDrags(AppReply reply) {
@@ -3871,7 +3874,14 @@ class LinuxAppHost : public BrowserCollectionObserver,
   std::optional<AppReply> page_watch_;
   linux_app::PageNotices page_notices_;
   std::optional<AppReply> drag_watch_;
-  std::deque<base::DictValue> drag_notices_;
+  struct AppDragNotice {
+    std::string event;
+    uint64_t surface = 0;
+    float x = 0;
+    float y = 0;
+    base::ScopedFD files;
+  };
+  std::deque<AppDragNotice> drag_notices_;
   bool app_watches_drags_ = false;
   struct AppAttachment {
     uint64_t window = 0;

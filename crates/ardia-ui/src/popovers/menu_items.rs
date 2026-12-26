@@ -1,3 +1,4 @@
+mod close_tab;
 mod profiles;
 
 use std::sync::Arc;
@@ -14,6 +15,7 @@ use ardia_state::windows::{BrowserWindow, WindowKind};
 use ardia_state::{Action, BrowserState, GroupId, GroupPatch, NewTab, TabId};
 use gpui::{Hsla, SharedString};
 
+use self::close_tab::{close_tab_item, pinned_tab_closes};
 use crate::keybindings::hint;
 use crate::msg::{Msg, RenameTarget};
 use crate::popovers::context_menu::{MenuEntry, MenuItem, sections};
@@ -906,7 +908,11 @@ fn customize(state: &BrowserState, tab: &Tab, housed: bool, unread: Vec<MenuEntr
 
 fn close_items(state: &BrowserState, tab: &Tab, f: &Facts) -> Vec<MenuEntry> {
     if f.housed {
-        return Vec::new();
+        return if pinned_tab_closes(state, tab, f) {
+            vec![close_tab_item(state, tab, f)]
+        } else {
+            Vec::new()
+        };
     }
     let close = |key: &'static str, title: &str, tabs: &[TabId]| {
         MenuItem::new(key, title)
@@ -936,15 +942,7 @@ fn close_items(state: &BrowserState, tab: &Tab, f: &Facts) -> Vec<MenuEntry> {
         })
         .unwrap_or_default();
     vec![
-        MenuItem::new("close", "Close Tab")
-            .icon(Icon::XMark)
-            .shortcut(hint_when(f.active, state, "closeTab"))
-            .msg(store(Action::CloseTabs {
-                tabs: vec![tab.id.clone()],
-                last_closes_window: state
-                    .pointer_close_closes_window(std::slice::from_ref(&tab.id)),
-            }))
-            .entry(),
+        close_tab_item(state, tab, f),
         MenuEntry::submenu(
             "closeTabs",
             "Close Tabs",

@@ -772,8 +772,10 @@ pub fn entries_menu_with(
 }
 
 mod slots;
+mod width;
 pub(crate) use slots::customized;
 use slots::placed_menu;
+use width::{level_width, stacked_levels, submenu_lefts};
 
 pub fn takes_keyboard_focus(target: &MenuTarget) -> bool {
     matches!(target, MenuTarget::App | MenuTarget::PaneToolbar(_))
@@ -1319,18 +1321,6 @@ fn sync_scrolls(
     );
 }
 
-fn stacked_levels(lefts: &[f32]) -> Vec<bool> {
-    let step = MENU_WIDTH - panel::ROW_INSET - SUBMENU_OVERLAP;
-    lefts
-        .iter()
-        .enumerate()
-        .map(|(depth, left)| {
-            let parent = if depth == 0 { 0.0 } else { lefts[depth - 1] };
-            (left - parent).abs() < step - 0.5
-        })
-        .collect()
-}
-
 const NO_ROW: usize = usize::MAX;
 
 type FocusBack = (gpui::FocusHandle, Option<gpui::FocusHandle>);
@@ -1416,38 +1406,6 @@ fn note_hover(
 }
 
 const MENU_MARGIN: f32 = ardia_theme::tokens::space::M;
-
-fn submenu_lefts(anchor_x: f32, viewport: f32, scale: f32, depths: usize) -> Vec<f32> {
-    let width = MENU_WIDTH * scale;
-    let margin = MENU_MARGIN * scale;
-    let lo = margin;
-    let hi = (viewport - margin - width).max(lo);
-    let root_left = anchor_x.clamp(lo, hi);
-    let step = (MENU_WIDTH - panel::ROW_INSET - SUBMENU_OVERLAP) * scale;
-    let fits = |left: f32| left >= lo && left <= hi;
-    let mut parent = root_left;
-    let mut leftward: Option<bool> = None;
-    let mut lefts = Vec::with_capacity(depths);
-    for _ in 0..depths {
-        let going_left = *leftward.get_or_insert_with(|| {
-            if fits(parent + step) {
-                false
-            } else if fits(parent - step) {
-                true
-            } else {
-                parent - lo > hi - parent
-            }
-        });
-        let left = if going_left {
-            (parent - step).clamp(lo, parent.max(lo))
-        } else {
-            (parent + step).clamp(parent.min(hi), hi)
-        };
-        parent = left;
-        lefts.push((left - root_left) / scale);
-    }
-    lefts
-}
 
 fn panel_height(entries: &[MenuEntry]) -> f32 {
     entries.iter().map(entry_height).sum::<f32>() + 2.0 * panel::LIST_PADDING
@@ -1601,13 +1559,18 @@ impl RenderOnce for MenuList {
             subs.push((offset, sub));
             entries = &sub.children;
         }
+        let across = menu_room(f32::from(viewport.width), scale);
+        let widths: Vec<f32> = std::iter::once(self.entries.as_slice())
+            .chain(subs.iter().map(|(_, sub)| sub.children.as_slice()))
+            .map(|entries| level_width(entries, across, window))
+            .collect();
         let lefts = submenu_lefts(
             f32::from(self.at.x),
             f32::from(viewport.width),
             scale,
-            subs.len(),
+            &widths,
         );
-        let stacked = stacked_levels(&lefts);
+        let stacked = stacked_levels(&lefts, &widths);
         let heights: Vec<f32> = std::iter::once(panel_height(&self.entries))
             .chain(subs.iter().zip(&stacked).map(|((_, sub), stacked)| {
                 panel_height(&sub.children) + if *stacked { panel::ROW_HEIGHT } else { 0.0 }
@@ -1666,7 +1629,14 @@ impl RenderOnce for MenuList {
                     });
                 }
             })
-            .child(level(&ctx, &self.entries, 0, "context-menu", false));
+            .child(level(
+                &ctx,
+                &self.entries,
+                0,
+                widths[0],
+                "context-menu",
+                false,
+            ));
         for (depth, (_, sub)) in subs.iter().enumerate() {
             let (Some(&left), Some(&top)) = (lefts.get(depth), tops.get(depth)) else {
                 break;
@@ -1676,6 +1646,7 @@ impl RenderOnce for MenuList {
                 &ctx,
                 &sub.children,
                 depth + 1,
+                widths[depth + 1],
                 "context-submenu",
                 back,
             )));
@@ -1799,6 +1770,7 @@ fn level(
     ctx: &MenuCtx,
     entries: &[MenuEntry],
     depth: usize,
+    width: f32,
     selector: &'static str,
     back: bool,
 ) -> crate::primitives::controls::PagePanel {
@@ -1812,7 +1784,7 @@ fn level(
     popover(
         SharedString::from(format!("{selector}:{depth}")),
         p.glass,
-        MENU_WIDTH,
+        width,
         p,
     )
     .debug_selector(move || selector.into())
@@ -2351,13 +2323,16 @@ mod key_tests {
         }
     }
 
-    fn drawn_submenus(anchor: f32, viewport: f32, scale: f32, depth: usize) -> Vec<f32> {
-        let width = MENU_WIDTH * scale;
+    fn drawn_submenus(anchor: f32, viewport: f32, scale: f32, widths: &[f32]) -> Vec<f32> {
         let margin = MENU_MARGIN * scale;
-        let hi = (viewport - margin - width).max(margin);
+        let hi = (viewport - margin - widths[0] * scale).max(margin);
         let root_left = anchor.clamp(margin, hi);
         let mut drawn = vec![root_left];
-        for left in submenu_lefts(anchor, viewport, scale, depth) {
+        for (left, width) in submenu_lefts(anchor, viewport, scale, widths)
+            .into_iter()
+            .zip(&widths[1..])
+        {
+            let width = width * scale;
             let x = root_left + left * scale;
             assert!(
                 x >= margin - 0.01 && x + width <= viewport - margin + 0.01,
@@ -2465,22 +2440,38 @@ mod key_tests {
     #[test]
     fn submenu_placement_stays_inside_window_and_marks_stacked_levels() {
         for scale in [1.0, 1.25] {
-            let drawn = drawn_submenus(470.0, 500.0, scale, 3);
+            let drawn = drawn_submenus(470.0, 500.0, scale, &[MENU_WIDTH; 4]);
             assert!(drawn[1] < drawn[0], "scale {scale}: {drawn:?}");
             assert!(
                 drawn.windows(2).all(|p| p[1] <= p[0]),
                 "scale {scale}: {drawn:?}"
             );
-            drawn_submenus(1160.0, 1200.0, scale, 2);
+            drawn_submenus(1160.0, 1200.0, scale, &[MENU_WIDTH; 3]);
+            for widths in [[320.0, 240.0, 300.0], [240.0, 320.0, 260.0]] {
+                for anchor in [0.0, 200.0, 470.0] {
+                    drawn_submenus(anchor, 500.0, scale, &widths);
+                }
+            }
         }
-        let from_left = drawn_submenus(0.0, 500.0, 1.0, 3);
+        let from_left = drawn_submenus(0.0, 500.0, 1.0, &[MENU_WIDTH; 4]);
         assert!(from_left.windows(2).all(|p| p[1] >= p[0]));
         let step = MENU_WIDTH - panel::ROW_INSET - SUBMENU_OVERLAP;
-        assert_eq!(submenu_lefts(40.0, 1200.0, 1.0, 2), vec![step, step * 2.0]);
-        assert_eq!(submenu_lefts(940.0, 1200.0, 1.0, 1), vec![-step]);
-        assert!(submenu_lefts(8.0, 300.0, 1.0, 1)[0] > 0.0);
+        let even = [MENU_WIDTH; 4];
         assert_eq!(
-            submenu_lefts(1160.0, 1200.0, 1.0, 2),
+            submenu_lefts(40.0, 1200.0, 1.0, &even[..3]),
+            vec![step, step * 2.0]
+        );
+        assert_eq!(submenu_lefts(940.0, 1200.0, 1.0, &even[..2]), vec![-step]);
+        assert!(submenu_lefts(8.0, 300.0, 1.0, &even[..2])[0] > 0.0);
+        let uneven = [320.0, 240.0];
+        let right = submenu_lefts(40.0, 1200.0, 1.0, &uneven);
+        assert_eq!(right, vec![step + 80.0]);
+        assert_eq!(stacked_levels(&right, &uneven), vec![false]);
+        let left = submenu_lefts(870.0, 1200.0, 1.0, &uneven);
+        assert_eq!(left, vec![-step]);
+        assert_eq!(stacked_levels(&left, &uneven), vec![false]);
+        assert_eq!(
+            submenu_lefts(1160.0, 1200.0, 1.0, &even[..3]),
             vec![-step, -step * 2.0]
         );
         for (lefts, want) in [
@@ -2489,10 +2480,10 @@ mod key_tests {
             (&[-32.0], vec![true]),
             (&[step, step + 14.0, step + 14.0], vec![false, true, true]),
         ] {
-            assert_eq!(stacked_levels(lefts), want);
+            assert_eq!(stacked_levels(lefts, &even[..=lefts.len()]), want);
         }
         assert_eq!(
-            stacked_levels(&submenu_lefts(470.0, 500.0, 1.25, 2)),
+            stacked_levels(&submenu_lefts(470.0, 500.0, 1.25, &even[..3]), &even[..3]),
             vec![true, true]
         );
     }
@@ -2621,6 +2612,7 @@ mod key_tests {
 
 #[cfg(test)]
 mod menu_window_tests {
+    use super::width::title_width;
     use super::*;
     use crate::mock::HostCall;
     use crate::tests::support::Browser;
@@ -2644,6 +2636,91 @@ mod menu_window_tests {
                 gpui::point(gpui::px(40.0), gpui::px(40.0)),
             ))),
         );
+    }
+
+    fn cut_labels(
+        browser: &Browser,
+        cx: &mut TestAppContext,
+        entries: &[MenuEntry],
+    ) -> Vec<SharedString> {
+        entries
+            .iter()
+            .filter_map(|entry| match entry {
+                MenuEntry::Item(item) => Some((&item.key, &item.title, item.verbatim)),
+                MenuEntry::Submenu(sub) => Some((&sub.key, &sub.title, sub.verbatim)),
+                MenuEntry::Header(_) | MenuEntry::Separator => None,
+            })
+            .filter(|(key, title, verbatim)| {
+                let row =
+                    browser.drawn(cx, crate::tests::support::leak(format!("menu-{key}:title")));
+                let menu = browser.update(cx, |_, window, _| level_width(entries, 1000.0, window));
+                let needs =
+                    browser.update(cx, |_, window, _| title_width(title, *verbatim, window));
+                f32::from(row.size.width) < needs && menu < 320.0
+            })
+            .map(|(_, title, _)| title.clone())
+            .collect()
+    }
+
+    #[gpui::test]
+    fn no_row_of_the_main_menu_or_its_submenus_is_cut(cx: &mut TestAppContext) {
+        let browser = Browser::open(cx);
+        resize(&browser, cx, Some(1400.0), 1000.0);
+        open_app_menu(&browser, cx);
+        let state = browser.state();
+        let window = state.window(browser.window.as_str()).expect("a window");
+        let entries = crate::sidebar::app_menu::app_menu(&state, window);
+        assert_eq!(
+            cut_labels(&browser, cx, &entries),
+            Vec::<SharedString>::new()
+        );
+        for entry in &entries {
+            if let MenuEntry::Submenu(sub) = entry
+                && sub.enabled
+            {
+                browser.click(cx, crate::tests::support::leak(format!("menu-{}", sub.key)));
+                assert_eq!(
+                    cut_labels(&browser, cx, &sub.children),
+                    Vec::<SharedString>::new()
+                );
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn every_browser_layout_row_has_an_icon(cx: &mut TestAppContext) {
+        let browser = Browser::open(cx);
+        browser.set_tab_layout(cx, ardia_state::model::TabLayout::Top);
+        let state = browser.state();
+        let window = state.window(browser.window.as_str()).expect("a window");
+        let entries = menu_items::browser_layout_items(&state, window);
+        let items = entries.iter().filter_map(|entry| match entry {
+            MenuEntry::Item(item) => Some(item),
+            _ => None,
+        });
+        assert!(
+            items
+                .clone()
+                .any(|item| item.key == "layout:compactToolbar")
+        );
+        let bare: Vec<_> = items.filter(|item| item.icon.is_none()).collect();
+        assert_eq!(bare, Vec::<&MenuItem>::new());
+    }
+
+    #[gpui::test]
+    fn a_menu_is_as_wide_as_its_widest_row_between_its_two_limits(cx: &mut TestAppContext) {
+        let browser = Browser::open(cx);
+        let width = |title: &str, room: f32, cx: &mut TestAppContext| {
+            let row = MenuItem::new("row", title.to_owned()).verbatim();
+            let row = row.shortcut(Some("Ctrl+Shift+K".to_owned())).entry();
+            browser.update(cx, |_, window, _| level_width(&[row], room, window))
+        };
+        assert_eq!(width("Cut", 1000.0, cx), MENU_WIDTH);
+        let fitted = width("Customize Toolbar", 1000.0, cx);
+        assert!(fitted > MENU_WIDTH && fitted < 320.0, "{fitted}");
+        assert_eq!(width(&"Long name ".repeat(9), 1000.0, cx), 320.0);
+        assert_eq!(width(&"Long name ".repeat(9), 280.0, cx), 280.0);
+        assert_eq!(width(&"Long name ".repeat(9), 100.0, cx), MENU_WIDTH);
     }
 
     fn open_help(browser: &Browser, cx: &mut TestAppContext) {

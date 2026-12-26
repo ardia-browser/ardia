@@ -34,7 +34,6 @@ pub const PANEL_PADDING_Y: f32 = 10.0;
 pub const LIST_GAP: f32 = ardia_theme::tokens::space::S;
 pub const SUGGESTED_TABS: usize = 5;
 pub const TITLE: &str = "Add a tab to this Split View";
-pub const SEARCH_PLACEHOLDER: &str = "Search or Ask a Question";
 
 thread_local! {
     static ESCAPE: std::cell::Cell<HeldEscape> = const { std::cell::Cell::new(HeldEscape::RELEASED) };
@@ -81,6 +80,7 @@ pub struct SplitEmptyPane {
     pub picked: Option<String>,
     pub focused: bool,
     pub text: String,
+    pub(crate) placeholder: &'static str,
     _input: Subscription,
     _index: Subscription,
 }
@@ -253,9 +253,6 @@ impl BrowserWindowView {
                     window,
                     cx,
                 );
-                panel.input.update(cx, |input, cx| {
-                    input.set_placeholder(SEARCH_PLACEHOLDER, cx)
-                });
                 let tab = id.clone();
                 let sub =
                     cx.subscribe_in(&panel.input, window, move |this, _, event, window, cx| {
@@ -274,6 +271,7 @@ impl BrowserWindowView {
                         picked: None,
                         focused,
                         text: String::new(),
+                        placeholder: "",
                         _input: sub,
                         _index: index,
                     },
@@ -297,6 +295,7 @@ impl BrowserWindowView {
                 });
             }
         }
+        self.sync_split_placeholder(cx);
     }
 
     pub(crate) fn split_empty_fits(&self, tab: &TabId) -> usize {
@@ -481,7 +480,7 @@ impl BrowserWindowView {
                 pane.panel.reset_typed();
                 pane.panel.input.update(cx, |input, cx| {
                     input.set_text("", false, cx);
-                    input.set_placeholder(SEARCH_PLACEHOLDER, cx);
+                    input.set_placeholder(pane.placeholder, cx);
                 });
             }
         } else if self.state.split_of(tab.as_str()).is_some() {
@@ -638,7 +637,7 @@ pub fn split_empty_state(
     } else {
         crate::primitives::list::ListRow::highlight_surface(
             "split-empty-search",
-            SEARCH_PLACEHOLDER,
+            pane.placeholder,
             false,
             true,
             p,
@@ -667,7 +666,7 @@ pub fn split_empty_state(
                     .truncate()
                     .text_size(px(crate::primitives::tokens::type_size::body()))
                     .text_color(p.text_secondary)
-                    .child(SEARCH_PLACEHOLDER)
+                    .child(pane.placeholder)
             }),
     );
     let list: Vec<AnyElement> = if typed {

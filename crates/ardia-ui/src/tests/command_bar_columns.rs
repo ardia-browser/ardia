@@ -262,3 +262,39 @@ fn split_query_and_prompt_align_with_suggestion_titles(cx: &mut TestAppContext) 
     assert_eq!(prompt.left(), query.left());
     assert_eq!(query.left(), title.left());
 }
+
+#[gpui::test]
+fn an_empty_split_only_offers_questions_while_the_ai_plugin_runs(cx: &mut TestAppContext) {
+    let _clock = super::support::SteppedClock::start();
+    let browser = Browser::open(cx);
+    browser.new_tab(cx, "https://active.example/");
+    browser.act(
+        cx,
+        Action::OpenSplitPane {
+            window: browser.window.clone(),
+            side: ardia_state::splits::SplitSide::Right,
+            url: None,
+        },
+    );
+    browser.settle_split_motion(cx);
+    let pane = browser.active();
+    for (official, active, wanted) in [
+        (true, false, "Search or enter address"),
+        (true, true, "Search or Ask a Question"),
+        (false, true, "Search or enter address"),
+    ] {
+        browser
+            .host
+            .set_plugin_details(vec![crate::host::PluginDetail {
+                name: "ai".into(),
+                official,
+                active,
+                enabled: true,
+                ..Default::default()
+            }]);
+        browser.host.set_official_plugins(None, None);
+        cx.run_until_parked();
+        let shown = browser.view(cx, |view| view.split_empty.panes[&pane].placeholder);
+        assert_eq!(shown, wanted);
+    }
+}

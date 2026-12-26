@@ -1613,6 +1613,7 @@
  "Putting it on your PATH…": "正在将其添加到 PATH…",
  "Putting its commands on PATH…": "正在将其命令添加到 PATH…",
  "Quick access whenever you need it": "随时快速打开",
+ "Quick action: {name}": "快捷操作：{name}",
  "Quick setup": "快速设置",
  "Quit Ardia": "退出 Ardia",
  "Quitting and reopening Ardia usually fixes this.": "退出并重新打开 Ardia 通常可以解决此问题。",

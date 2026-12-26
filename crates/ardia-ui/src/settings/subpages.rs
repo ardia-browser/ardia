@@ -1,4 +1,5 @@
 mod address_rows;
+mod save_editors;
 
 use crate::primitives::tokens::typography::TextRole;
 use crate::scale::px;
@@ -64,9 +65,10 @@ pub enum Sheet {
     },
     Card {
         saved: Option<SavedCard>,
-        number_shown: bool,
+        shown_number: Option<Secret>,
         month: Option<u32>,
         year: Option<i32>,
+        busy: bool,
         error: Option<String>,
     },
     Engine {
@@ -2028,48 +2030,7 @@ fn save_sheet(
             );
             cx.notify();
         }
-        Some(Sheet::Password {
-            profile,
-            saved,
-            editing: true,
-            busy: false,
-            ..
-        }) => {
-            let username = field_text(view, 0, cx);
-            let password = field_text(view, 1, cx);
-            if password.is_empty() {
-                return;
-            }
-            if let Some(Sheet::Password { busy, error, .. }) = view.sub.sheet.as_mut() {
-                *busy = true;
-                *error = None;
-            }
-            let new_username = (username != saved.username).then_some(username);
-            call_from_editor(
-                view,
-                SettingsCall::UpdatePassword {
-                    profile,
-                    origin: saved.origin.clone(),
-                    username: saved.username,
-                    new_username,
-                    password: Secret(password),
-                },
-                cx,
-                |view, result, cx| match result {
-                    Ok(_) => {
-                        view.sub.sheet = None;
-                        view.sub.fields.clear();
-                        cx.notify();
-                    }
-                    Err(_) => {
-                        if let Some(Sheet::Password { busy, error, .. }) = view.sub.sheet.as_mut() {
-                            *busy = false;
-                            *error = Some(crate::i18n::t(NOT_CONFIRMED).to_owned());
-                        }
-                    }
-                },
-            );
-        }
+        Some(Sheet::Password { .. }) => save_editors::save_password(view, cx),
         Some(Sheet::Address {
             saved, busy: false, ..
         }) => {
@@ -2115,66 +2076,7 @@ fn save_sheet(
             .detach();
             cx.notify();
         }
-        Some(Sheet::Card {
-            saved,
-            number_shown,
-            month,
-            year,
-            ..
-        }) => {
-            let number_field = saved.is_none() || number_shown;
-            let digits: String = if number_field {
-                field_text(view, 0, cx)
-                    .chars()
-                    .filter(char::is_ascii_digit)
-                    .collect()
-            } else {
-                String::new()
-            };
-            if number_field && digits.len() < 12 {
-                return;
-            }
-            let name = field_text(view, usize::from(number_field), cx);
-            let holds_a_card_number = name.chars().filter(char::is_ascii_digit).count() >= 12;
-            if let Some(Sheet::Card { error, .. }) = view.sub.sheet.as_mut() {
-                *error = holds_a_card_number
-                    .then(|| crate::i18n::t("The name can't contain a card number.").to_owned());
-            }
-            cx.notify();
-            if holds_a_card_number {
-                return;
-            }
-            let card = data::card_input(saved.as_ref().map(|s| s.id.as_str()), &name, month, year);
-            let number = number_field.then_some(Secret(digits));
-            call_from_editor(
-                view,
-                SettingsCall::SaveCard {
-                    profile,
-                    card,
-                    number,
-                },
-                cx,
-                move |view, result, cx| {
-                    let problem = match &result {
-                        Err(refusal) if refusal == "invalid number" => {
-                            "That isn't a valid card number."
-                        }
-                        _ => NOT_CONFIRMED,
-                    };
-                    let saved = result
-                        .ok()
-                        .and_then(|v| v.get("id").and_then(Value::as_str).map(str::to_owned))
-                        .is_some_and(|id| !id.is_empty());
-                    if saved {
-                        view.sub.sheet = None;
-                        view.sub.fields.clear();
-                    } else if let Some(Sheet::Card { error, .. }) = view.sub.sheet.as_mut() {
-                        *error = Some(crate::i18n::t(problem).to_owned());
-                    }
-                    cx.notify();
-                },
-            );
-        }
+        Some(Sheet::Card { .. }) => save_editors::save_card(view, profile, cx),
         Some(Sheet::Engine { id, .. }) => {
             let name = field_text(view, 0, cx);
             let keyword = field_text(view, 1, cx);
@@ -2726,10 +2628,7 @@ pub fn run(
             reveal_card(view, saved, window, cx);
         }
         "cardCopy" => {
-            let digits: String = field_text(view, 0, cx)
-                .chars()
-                .filter(char::is_ascii_digit)
-                .collect();
+            let digits = save_editors::digits_of(&field_text(view, 0, cx));
             cx.write_to_clipboard(ClipboardItem::new_string(digits));
         }
         "siteReset" => {
@@ -2864,9 +2763,10 @@ fn run_parameterised(
             view,
             Sheet::Card {
                 saved,
-                number_shown: false,
+                shown_number: None,
                 month,
                 year,
+                busy: false,
                 error: None,
             },
             &fields,
@@ -3303,9 +3203,10 @@ fn reveal_card(
                 }
                 let Some(Sheet::Card {
                     saved: Some(open),
-                    number_shown: false,
+                    shown_number: None,
                     month,
                     year,
+                    busy,
                     error,
                 }) = view.sub.sheet.clone()
                 else {
@@ -3325,9 +3226,10 @@ fn reveal_card(
                     view,
                     Sheet::Card {
                         saved: Some(open),
-                        number_shown: true,
+                        shown_number: Some(Secret(save_editors::digits_of(&number))),
                         month,
                         year,
+                        busy,
                         error,
                     },
                     &[
@@ -3694,12 +3596,13 @@ pub fn sheet(view: &SettingsWindowView, cx: &gpui::App) -> Option<AnyElement> {
         }
         Sheet::Card {
             saved,
-            number_shown,
+            shown_number,
             month,
             year,
+            busy,
             error,
         } => {
-            let number_field = saved.is_none() || number_shown;
+            let number_field = saved.is_none() || shown_number.is_some();
             let number = if number_field {
                 div()
                     .flex()
@@ -3839,7 +3742,7 @@ pub fn sheet(view: &SettingsWindowView, cx: &gpui::App) -> Option<AnyElement> {
                 .child(dialog_actions(
                     delete,
                     None,
-                    [cancel, save("Save", number_field && digits < 12)],
+                    [cancel, save("Save", busy || (number_field && digits < 12))],
                     &p,
                 ))
                 .into_any_element()

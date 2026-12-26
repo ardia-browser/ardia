@@ -150,6 +150,7 @@ test("the wait for a build's binaries ends when they arrive, when the build fail
   const claims = Buffer.from(JSON.stringify({ scp: "Actions.Other Actions.Results:run-id:job-id" })).toString("base64url");
   const wait = async (replies, minutes = "50") => {
     const env = { ACTIONS_RUNTIME_TOKEN: `h.${claims}.s`, ACTIONS_RESULTS_URL: "https://results.test/", BINS: "windows-x64-bins", BUILD_FAILED: "windows-x64-build-failed-2", BUILT_SINCE: "2026-12-26T10:00:00Z", WAIT_MINUTES: minutes };
+    let now = 0;
     const calls = [];
     const failures = [];
     const fetch = async (url, options) => {
@@ -158,8 +159,8 @@ test("the wait for a build's binaries ends when they arrive, when the build fail
       if (reply instanceof Error) throw reply;
       return typeof reply === "number" ? { ok: false, status: reply } : { ok: true, json: async () => (reply ? { artifacts: reply.map((entry) => ({ created_at: "2026-12-26T10:02:00.5Z", ...(typeof entry === "string" ? { name: entry } : entry) })) } : {}) };
     };
-    const run = new Function("process", "core", "fetch", "setTimeout", `return (async () => {${script}})();`);
-    await run({ env }, { info() {}, setFailed: (message) => failures.push(message) }, fetch, (resolve) => resolve());
+    const run = new Function("process", "core", "fetch", "setTimeout", "Date", `return (async () => {${script}})();`);
+    await run({ env }, { info() {}, setFailed: (message) => failures.push(message) }, fetch, (resolve, ms) => { now += ms; resolve(); }, { now: () => now, parse: Date.parse });
     return { calls, failures };
   };
   const arrived = await wait([null, new Error("reset"), 503, ["windows-arm64-bins"], ["windows-x64-bins"]]);
@@ -174,5 +175,7 @@ test("the wait for a build's binaries ends when they arrive, when the build fail
   const failed = await wait([["windows-x64-build-failed-1"], ["windows-x64-build-failed-2"]]);
   assert.equal(failed.calls.length, 2, "an earlier attempt's failure is ignored");
   assert.match(failed.failures.join(), /build failed/);
-  assert.match((await wait([null], "0")).failures.join(), /didn't arrive in 0 minutes/);
+  const late = await wait([null], "2");
+  assert.match(late.failures.join(), /didn't arrive in 2 minutes/);
+  assert.equal(late.calls.length, 61, "one look every 2 seconds for 2 minutes");
 });

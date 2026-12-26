@@ -128,7 +128,8 @@ the four `Windows GPUI update` jobs per CPU package the same binaries again and 
 runs while the build compiles. These jobs and `Windows GPUI smoke (x64)` start with the build, not after it: they check
 out, restore the engine and set up their tools, then wait for `windows-<cpu>-bins`. The wait asks the artifact service
 the upload and download actions use, not the REST API, so it costs nothing from the
-[API budget](ci-api-budget.md). A build that fails uploads `windows-<cpu>-build-failed-<attempt>`, which ends the wait.
+[API budget](ci-api-budget.md). A build that fails uploads `windows-<cpu>-build-failed-<attempt>`, which ends a wait
+that has no binaries yet. A build that fails after its upload still turns the run red, but its tests go on.
 Binaries older than the run's `identity` job don't count, so re-running every job waits for the new build, while
 re-running only the failed ones reuses it.
 The build uploads its binaries before it saves its Cargo cache (#17175).

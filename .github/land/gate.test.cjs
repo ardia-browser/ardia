@@ -2647,6 +2647,19 @@ test("a server error stays red through a later limit or a paused pass, until a c
   }
 });
 
+test("a limit met before any complete pass stays red through a pass that pauses past the run's end", async () => {
+  const clock = serveClock();
+  const [refusedTo, pausedTo] = [10, 70].map((minutes) => clock.now() + minutes * 60_000);
+  let passes = 0;
+  const github = fakeGithub({ queue: () => {
+    passes += 1;
+    if (clock.now() < refusedTo) throw refusedUntil(refusedTo);
+    return [];
+  }, budget: () => ({ remaining: gate.BUDGET_RESERVE - 1, resetAt: new Date(pausedTo).toISOString() }) });
+  await assert.rejects(gate.serve({ github, context: { ...finishedElsewhere, eventName: "schedule" }, core: null, ...clock }), /rate limit/);
+  assert.deepEqual([passes, clock.minutes()], [2, 10]);
+});
+
 test("evaluate waits when GitHub refuses the UI diff over REST, and any other failure there only leaves it unknown", async () => {
   const event = { repo: REPO, eventName: "pull_request_target", payload: { pull_request: { number: 5, head: { sha: sha(5) } } } };
   const pull = graphNode({ number: 5, files: [UI_FILE], bodyHTML: `<p>Closes #12</p><video src="${PRIVATE_VIDEO}"></video>` });

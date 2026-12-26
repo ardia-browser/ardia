@@ -1610,10 +1610,10 @@ async function serve({ github, context, core, sha = "", numbers = "", watchdog =
     try {
       const { changed, waiting, resumeAt: paused = 0 } = await sweep(github, repo, core, { now: at, since, autoMerge: full, write, ...caches });
       settled = !changed.length && !waiting;
-      refusal = null;
       resumeAt = paused;
       if (!paused) {
         failure = null;
+        refusal = null;
         passed = true;
         since = at - PASS_OVERLAP_MS;
         full = false;

@@ -1390,6 +1390,8 @@ pub fn summary(progress: &ImportProgress) -> Vec<String> {
         }),
         (cards > 0).then(|| plural(cards, "card")),
         counted("tabs", "tab"),
+        counted("pinnedTabs", "pinned tab"),
+        counted("favorites", "favorite"),
         counted("linkRules", "Air Traffic Control rule"),
         counted("archive", "archived tab"),
     ]
@@ -1400,6 +1402,17 @@ pub fn summary(progress: &ImportProgress) -> Vec<String> {
 
 fn came_over(stage: &ImportStage) -> bool {
     stage.done > 0 && stage.key != "extensions"
+}
+
+fn failed_heading(progress: &ImportProgress) -> (&'static str, &'static str) {
+    if progress.stages.iter().any(came_over) {
+        (
+            "Partially imported",
+            "Some of your data didn't come over. The rest is in Ardia.",
+        )
+    } else {
+        ("Import failed", "None of your data came over.")
+    }
 }
 
 pub fn failures(progress: &ImportProgress) -> Vec<String> {
@@ -1628,14 +1641,7 @@ fn done_body(
     let summary = summary(progress);
     let failed = failures(progress);
     if !failed.is_empty() {
-        let (title, subtitle) = if progress.stages.iter().any(came_over) {
-            (
-                "Partially imported",
-                "Some of your data didn't come over. The rest is in Ardia.",
-            )
-        } else {
-            ("Import failed", "None of your data came over.")
-        };
+        let (title, subtitle) = failed_heading(progress);
         return div()
             .child(title_block(title.to_owned(), Some(subtitle), false, p))
             .child(
@@ -1998,8 +2004,15 @@ mod tests {
                         progress.addresses = addresses;
                         let lines = failures(&progress);
                         assert_eq!(lines.len(), usize::from(failed), "{key}");
-                        assert!(!failed || summary(&progress).is_empty(), "{key}");
                         let part = done > 0 && key != "extensions";
+                        let listed = part && !failed && key != "spaces";
+                        assert_eq!(!summary(&progress).is_empty(), listed, "{key}");
+                        let title = if part {
+                            "Partially imported"
+                        } else {
+                            "Import failed"
+                        };
+                        assert_eq!(failed_heading(&progress).0, title, "{key}");
                         assert!(
                             lines
                                 .iter()

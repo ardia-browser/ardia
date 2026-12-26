@@ -162,6 +162,11 @@ impl AppCoordinator {
                     flush_rows(&mut row_run, &mut last_pinned, &mut made_rows, &mut count);
                     let (tabs, made, tail) =
                         self.import_folder_tree_after(profile, node, true, &mut skipped, None);
+                    {
+                        let counts = &mut self.bridge.lock().import_tabs_made;
+                        counts.open -= tabs;
+                        counts.pinned += tabs;
+                    }
                     count += tabs;
                     groups += made;
                     if tail.is_some() {
@@ -228,6 +233,8 @@ impl AppCoordinator {
         let mut bridge = self.bridge.lock();
         bridge.import_favorites_lost += bridge.import_tabs_lost - before;
         bridge.import_tabs_lost = before;
+        bridge.import_tabs_made.pinned -= made;
+        bridge.import_tabs_made.favorites += made;
         made
     }
 }

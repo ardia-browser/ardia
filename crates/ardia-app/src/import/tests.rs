@@ -430,6 +430,41 @@ fn dias_sidebar_is_only_offered_where_it_can_be_read() {
             assert_eq!(dia.kinds.iter().any(|k| k == kind), read, "{platform:?}");
         }
         assert_eq!(ardia_ui::import::dia_tabs_note(dia).is_some(), read);
+        if read {
+            continue;
+        }
+        let plan = ImportPlan {
+            source_id: dia.id.clone(),
+            source_name: dia.name.clone(),
+            profiles: dia.profiles.clone(),
+            kinds: dia.kinds.clone(),
+            ..ImportPlan::default()
+        };
+        let cancel = AtomicBool::new(false);
+        let brought = crate::import_run::read_plan_reading(
+            &plan,
+            Some(home.path()),
+            &cancel,
+            None,
+            false,
+            &|| None,
+        )
+        .unwrap();
+        assert!(brought.iter().all(|read| read.dia_spaces.is_none()));
+        let session: Vec<String> = brought
+            .iter()
+            .filter_map(|read| read.tabs.as_ref())
+            .flat_map(|tabs| tabs.as_ref().unwrap())
+            .map(|tab| tab.url.clone())
+            .collect();
+        let saved = crate::import_readers::chromium_sessions::load(
+            &mac_support("Dia/User Data/Default"),
+            None,
+        )
+        .unwrap();
+        let saved: Vec<String> = saved.tabs.into_iter().map(|tab| tab.url).collect();
+        assert!(!saved.is_empty());
+        assert_eq!(session, saved, "the open tabs come over exactly once");
     }
 }
 

@@ -41,6 +41,7 @@ use read::{
 };
 pub use read::{read_plan, read_plan_reading, read_plan_with};
 pub use spaces::{IncomingTab, profile_color_for};
+pub(crate) use tab_batch::TabsMade;
 pub use unlock::{ENCRYPTED_KINDS, UnlockedKey, UnlockedKeys, needs_unlock};
 
 pub const SAFARI: &str = "safari";

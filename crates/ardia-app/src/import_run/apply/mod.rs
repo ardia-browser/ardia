@@ -72,6 +72,20 @@ impl AppCoordinator {
             .collect()
     }
 
+    fn take_made_tabs(&self, plan: &ImportPlan) -> [(&'static str, usize); 3] {
+        let made = std::mem::take(&mut self.bridge.lock().import_tabs_made);
+        let pinned_step = if wants(plan, "pinnedTabs") {
+            "pinnedTabs"
+        } else {
+            "tabs"
+        };
+        [
+            ("tabs", made.open),
+            (pinned_step, made.pinned),
+            ("favorites", made.favorites),
+        ]
+    }
+
     fn apply_import_under(
         &self,
         run: u64,
@@ -92,6 +106,7 @@ impl AppCoordinator {
             .clone()
             .unwrap_or_else(|| self.store.snapshot().last_active_profile());
         let _ = self.take_lost_tabs(&plan);
+        let _ = self.take_made_tabs(&plan);
         let mut batch = ImportBatch::default();
         let mut engines: Vec<(bool, Option<ImportedSearchEngine>)> = Vec::new();
         let mut destinations = 0usize;
@@ -101,6 +116,7 @@ impl AppCoordinator {
         let mut arc_home: Option<ProfileId> = None;
         let mut arc_routing = None;
         let mut arc_archive = None;
+        let mut in_spaces = 0usize;
         let mut arc_glyphs = 0usize;
         let mut arc_cached = 0usize;
         let zen = definition(&plan.source_id)
@@ -234,7 +250,7 @@ impl AppCoordinator {
                                 ),
                             );
                             let (tabs, skipped) = self.import_space(&dest, &space);
-                            tally.done += tabs;
+                            in_spaces += tabs;
                             if skipped > 0 {
                                 notes.push(format!(
                                     "{} in {name}'s folders weren't imported: each folder brings up to 5,000 links.",
@@ -313,13 +329,12 @@ impl AppCoordinator {
                         essentials += self.import_favorites(head, &tabs);
                     }
                 }
-                batch.tallies.entry("favorites").or_default().done += essentials;
-                batch.tallies.entry("tabs").or_default().done += essentials;
+                batch.tallies.entry("favorites").or_default();
                 ardia_telemetry::counts::add("imported_essentials", essentials as u64);
             }
             if let Some((dia_spaces, primary)) = profile.dia_spaces.take() {
                 let primary = primary.or_else(|| dia_spaces.first().map(|s| s.id.clone()));
-                let (mut tabs, mut groups_made, mut own) = (0, 0, 0);
+                let (mut groups_made, mut own) = (0, 0);
                 for space in &dia_spaces {
                     let into = if Some(&space.id) == primary.as_ref() {
                         Some(destination.clone())
@@ -350,8 +365,7 @@ impl AppCoordinator {
                         ),
                     );
                     let before = self.bridge.lock().import_groups_made;
-                    let (made, skipped) = self.import_space(&into, space);
-                    tabs += made;
+                    let (_, skipped) = self.import_space(&into, space);
                     groups_made += self.bridge.lock().import_groups_made - before;
                     if skipped > 0 {
                         notes.push(format!(
@@ -360,7 +374,7 @@ impl AppCoordinator {
                         ));
                     }
                 }
-                batch.tallies.entry("tabs").or_default().done += tabs;
+                batch.tallies.entry("tabs").or_default();
                 if wants(&plan, "pinnedTabs") {
                     batch.tallies.entry("pinnedTabs").or_default();
                 }
@@ -446,6 +460,14 @@ impl AppCoordinator {
             );
             ardia_telemetry::counts::add("import_arc_glyph_icons", arc_glyphs as u64);
             ardia_telemetry::counts::add("import_arc_cached_icons", arc_cached as u64);
+        }
+        for (step, count) in self
+            .take_made_tabs(&plan)
+            .into_iter()
+            .chain([("spaces", in_spaces)])
+            .filter(|(step, count)| *count > 0 && wants(&plan, step))
+        {
+            batch.tallies.entry(step).or_default().done += count;
         }
         let lost = self.take_lost_tabs(&plan);
         for &(step, count) in &lost {

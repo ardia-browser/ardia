@@ -1653,9 +1653,8 @@ fn an_unreadable_zen_session_fails_its_kinds_while_a_missing_one_has_nothing_to_
         &["spaces", "pinnedTabs"],
         &["favorites", "tabs", "spaces", "pinnedTabs"],
     ] {
-        let from_firefox = |stage: &ardia_ui::host_data::ImportStage| {
-            usize::from(kinds.contains(&"tabs") && stage.key != "favorites")
-        };
+        let from_firefox =
+            |stage: &ardia_ui::host_data::ImportStage| usize::from(stage.key == "tabs");
         for stage in zen_stages(None, None, kinds) {
             assert_eq!((&stage.state, stage.done), (&StageState::Done, 0));
         }

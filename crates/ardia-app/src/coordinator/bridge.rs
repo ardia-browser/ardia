@@ -452,6 +452,7 @@ pub struct Bridge {
     pub import: Option<ImportProgress>,
     pub import_runs: u64,
     pub import_groups_made: usize,
+    pub(crate) import_tabs_made: crate::import_run::TabsMade,
     pub import_tabs_lost: usize,
     pub import_favorites_lost: usize,
     #[cfg(test)]

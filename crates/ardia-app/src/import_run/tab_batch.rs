@@ -2,6 +2,13 @@ use ardia_state::duplicate_tabs::{PageKey, same_page_key};
 
 use super::*;
 
+#[derive(Debug, Default)]
+pub(crate) struct TabsMade {
+    pub open: usize,
+    pub pinned: usize,
+    pub favorites: usize,
+}
+
 impl AppCoordinator {
     pub(crate) fn import_tab_list(
         &self,
@@ -141,6 +148,7 @@ impl AppCoordinator {
         .flatten();
         let wanted = usable.len();
         let mut made = Vec::with_capacity(wanted);
+        let mut pinned = 0;
         let result = self.store.dispatch_batch_with(|tx| {
             let mut loose = Vec::new();
             let mut panes: Vec<(String, Vec<ardia_state::TabId>)> = Vec::new();
@@ -189,6 +197,7 @@ impl AppCoordinator {
                         None => panes.push((split.clone(), vec![id.clone()])),
                     }
                 }
+                pinned += usize::from(tab.pin.is_some());
                 made.push((index, id));
             }
             if !made.is_empty() {
@@ -222,6 +231,12 @@ impl AppCoordinator {
         if let Err(error) = result {
             log::warn!("import batch failed: {error}");
             made.clear();
+            pinned = 0;
+        }
+        {
+            let counts = &mut self.bridge.lock().import_tabs_made;
+            counts.open += made.len() - pinned;
+            counts.pinned += pinned;
         }
         self.count_lost_tabs(wanted - made.len());
         made

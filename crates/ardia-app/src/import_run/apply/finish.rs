@@ -89,11 +89,10 @@ impl AppCoordinator {
             if !wants(plan, kind) {
                 continue;
             }
-            if let Some(tabs) = tallies.get("tabs").map(|t| (t.done, t.problems.clone())) {
+            if let Some(problems) = tallies.get("tabs").map(|t| t.problems.clone()) {
                 let tally = tallies.entry(kind).or_default();
                 if tally.problems.is_empty() {
-                    tally.done = tabs.0;
-                    tally.problems = tabs.1;
+                    tally.problems = problems;
                 }
             }
         }

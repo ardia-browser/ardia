@@ -221,7 +221,7 @@ jobs:
             echo "bundle_ok=$bundle_ok"
           } >> "$GITHUB_OUTPUT"
           if [ "$macos" = false ]; then
-            echo "::notice::GPUI macOS, the bundle, and Windows tests skip a draft pull request. Marking it ready for review runs them; on a draft, add full-ci and re-run."
+            echo "::notice::GPUI macOS and Windows tests skip a draft pull request. Marking it ready for review runs them; on a draft, add land or full-ci. The macOS bundle runs only with the land or full-ci label, on a draft or a ready pull request."
           fi
       - id: green
         name: Find main's last green run
@@ -1246,7 +1246,7 @@ jobs:
   bundle:
     name: GPUI macOS bundle
     needs: plan
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_macos_bundle == 'true' && (github.event_name != 'push' || github.ref_type == 'tag') }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_macos_bundle == 'true' }}
     runs-on: blacksmith-6vcpu-macos-27
     timeout-minutes: 30
     env:
@@ -1358,7 +1358,8 @@ jobs:
       - name: Prune the bundle cache
         if: steps.env.outputs.save == 'true'
         run: python3 -I scripts/ci/gpui-tests.py prune-bundle "$RUNNER_TEMP/bundle.jsonl"
-      - uses: ./.github/actions/rust-cache-save
+      - if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+        uses: ./.github/actions/rust-cache-save
         with:
           key_prefix: ${{ steps.env.outputs.key_prefix }}
           lock: ${{ steps.env.outputs.lock }}
@@ -1864,7 +1865,7 @@ jobs:
           NEED_LINUX: ${{ needs.plan.outputs.run_linux_portable }}
           NEED_MACOS: ${{ needs.plan.outputs.run_macos }}
           NEED_MACOS_LINT: ${{ needs.plan.outputs.run_macos_lint }}
-          NEED_BUNDLE: ${{ needs.plan.outputs.run_macos_bundle == 'true' && (github.event_name != 'push' || github.ref_type == 'tag') }}
+          NEED_BUNDLE: ${{ needs.plan.outputs.run_macos_bundle }}
           NEED_WINDOWS_LINT: ${{ needs.plan.outputs.run_windows_lint }}
           NEED_WINDOWS: ${{ needs.plan.outputs.windows_tests != 'none' }}
         run: |

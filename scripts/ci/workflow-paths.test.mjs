@@ -371,6 +371,54 @@ test("gpui.yml combines the draft policy and independent macOS scopes", () => {
   assert.match(text, /case "\$labels" in \*'"full-ci"'\* \| \*'"land"'\*\) bundle_ok=true ;; esac/);
 });
 
+test("the macOS bundle runs on main pushes, release tags and labelled pull requests, and the draft notice says so", (t) => {
+  const { on, jobs } = YAML.parse(workflow("gpui.yml"));
+  assert.deepEqual([on.push.branches, on.push.tags], [["main"], ["v*"]]);
+  const dir = mkdtempSync(join(tmpdir(), "bundle-policy-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const draftStep = jobs.plan.steps.find((step) => step.id === "draft");
+  const needBundle = jobs.coverage.steps.find((step) => step.env?.NEED_BUNDLE).env.NEED_BUNDLE;
+  const save = jobs.bundle.steps.find((step) => step.uses === "./.github/actions/rust-cache-save");
+  const evaluate = (expression, context) => new Function(...Object.keys(context), `return ${expression.replace(/^\$\{\{|\}\}$/g, "")}`)(...Object.values(context));
+  const plan = (github, { draft = false, labels = [], scoped = "true" } = {}) => {
+    const output = join(dir, "output");
+    writeFileSync(output, "");
+    const run = spawnSync("bash", ["-c", draftStep.run], {
+      encoding: "utf8",
+      env: { ...process.env, GITHUB_EVENT_NAME: github.event_name, GITHUB_RUN_ATTEMPT: "1", GITHUB_OUTPUT: output, DRAFT: String(draft), LABELS: JSON.stringify(labels) },
+    });
+    assert.equal(run.status, 0, run.stderr);
+    const outputs = Object.fromEntries(readFileSync(output, "utf8").trim().split("\n").map((line) => line.split("=")));
+    const planned = String(evaluate(jobs.plan.outputs.run_macos_bundle, { steps: { draft: { outputs }, scope: { outputs: { run_macos_bundle: scoped } } } }));
+    const context = { github, cancelled: () => false, needs: { plan: { result: "success", outputs: { run_macos_bundle: planned } } } };
+    return { runs: evaluate(jobs.bundle.if, context), saves: evaluate(save.if, context), needed: String(evaluate(needBundle, context)), notice: run.stdout };
+  };
+  const main = { event_name: "push", ref: "refs/heads/main", ref_type: "branch" };
+  const tag = { event_name: "push", ref: "refs/tags/v1.2.3", ref_type: "tag" };
+  const pull = { event_name: "pull_request", ref: "refs/pull/7/merge", ref_type: "branch" };
+  for (const [name, github, options, expected] of [
+    ["main push", main, {}, true],
+    ["main push outside the bundle's scope", main, { scoped: "false" }, false],
+    ["release tag", tag, {}, true],
+    ["ready pull request", pull, {}, false],
+    ["ready pull request with land", pull, { labels: ["land"] }, true],
+    ["ready pull request with full-ci", pull, { labels: ["full-ci"] }, true],
+    ["draft pull request", pull, { draft: true }, false],
+    ["draft pull request with land", pull, { draft: true, labels: ["land"] }, true],
+  ]) {
+    const { runs, needed } = plan(github, options);
+    assert.equal(runs, expected, name);
+    assert.equal(needed, String(expected), `GPUI crates agrees about the bundle: ${name}`);
+  }
+  assert.deepEqual([main, tag, pull].map((github) => plan(github).saves), [false, true, true], "main's bundle leaves the cache to the macOS job, which warms it once a day");
+  const { notice } = plan(pull, { draft: true });
+  const [native, bundle] = notice.split("The macOS bundle");
+  assert.match(native, /^::notice::GPUI macOS and Windows tests skip a draft pull request\. Marking it ready for review runs them/);
+  assert.doesNotMatch(native, /bundle/);
+  assert.match(bundle, /^ runs only with the land or full-ci label/);
+  assert.equal(plan(pull).notice, "");
+});
+
 test("desktop packaging workflows gate routine Windows builds and PR Linux distro matrices", async () => {
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
   const winDepth = YAML.parse(workflow("windows.yml")).jobs.identity.steps.find((step) => step.id === "depth").with.script;

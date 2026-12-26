@@ -337,12 +337,13 @@ LIBTEST_SINGLETON_WEIGHTS = (
     ("extension_package::tests::missing_manifest_and_bad_locales_", 20),
     ("model_check::group_edits::nesting", 20),
 )
-LINUX_HARNESS_WEIGHTS = {
-    ("gpui_platform", "attached_linux"): 650,
-    ("ardia-app", "refusal_dialog_attached"): 650,
-    ("ardia-app-host", "fake_engine"): 650,
-    ("ardia-ui", "shots"): 1950,
+LINUX_HARNESS_SECONDS = {
+    ("gpui_platform", "attached_linux"): 32,
+    ("ardia-app", "refusal_dialog_attached"): 3,
+    ("ardia-app-host", "fake_engine"): 5,
+    ("ardia-ui", "shots"): 22,
 }
+LINUX_WEIGHT_PER_HARNESS_SECOND = 200
 LIBTEST_SECRET_SERVICE_WEIGHT = 8
 LIBTEST_CHUNK_CHARS = 12000
 LIBTEST_SLOW_SECONDS = 5
@@ -399,7 +400,7 @@ GPUI_WINDOWS_CHECKS = (
     ("foreign window shade", "foreign_window_shade::", ("--test-threads=1",), 11),
     ("window frame", "window_frame::", ("--test-threads=1",), 14),
     ("taskbar icon", "taskbar_icon::", ("--test-threads=1",), 7),
-    ("file dialogs", "dialog::tests::", ("--include-ignored", "--test-threads=1"), 13),
+    ("file dialogs", "dialog::tests::", ("--include-ignored", "--test-threads=1"), 14),
     ("real clipboard", "clipboard::native_tests::", ("--ignored", "--test-threads=1"), 4),
     ("shadow knockout", "fast::layers::tests::a_knocked_out_shadow", (), 1),
 )
@@ -1846,10 +1847,12 @@ def run_harness_binary(exe, manifest_dir, selector=None, *, xvfb_display=None, c
         command = ["xvfb-run", "-n", str(xvfb_display), "-s", "-screen 0 1280x1024x24 -noreset", *command]
     if not capture_output:
         print("+", *command, flush=True)
+    started = time.monotonic()
     returncode, output = run_logged(
         command, cwd=manifest_dir, env=env, timeout=HARNESS_TIMEOUT,
         label=label, capture_output=capture_output, cancelled=cancelled,
     )
+    print(f"==> {label} ended after {time.monotonic() - started:.1f}s", flush=True)
     if returncode != 0:
         raise ValueError(f"{label} failed (exit {returncode}):\n{output}")
     if os.environ.get("CI") and (hint := DID_NOTHING.search(output or "")):
@@ -3124,7 +3127,7 @@ def linux_shard_initial_loads(harnesses, count):
         return [0]
     loads = [0] * count
     if harnesses:
-        loads[-1] = max(LINUX_HARNESS_WEIGHTS[pair] for pair in harnesses)
+        loads[-1] = max(LINUX_HARNESS_SECONDS[pair] for pair in harnesses) * LINUX_WEIGHT_PER_HARNESS_SECOND
     return loads
 
 

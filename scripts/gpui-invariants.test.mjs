@@ -5704,12 +5704,12 @@ test("Windows launcher transactions never require ktmw32.dll at app startup", ()
   const direct = /\b(?:Create|Commit|Rollback)Transaction\s*\(/;
   assert.deepEqual(rust(app).filter((path) => direct.test(maskLiterals(production(read(path))))), [],
     "resolve optional transaction functions at runtime so the Windows app has no static KTM import");
-  const source = production(read(`${app}/plugins/programs/os.rs`));
+  const source = production(read(`${app}/plugins/programs/os/platform/windows.rs`));
   assert.match(source, /load_with_flags\(\s*"ktmw32\.dll"\s*,\s*LOAD_LIBRARY_SEARCH_SYSTEM32\s*,?\s*\)/);
 });
 
 test("a Windows launcher update checks and writes the same file inside one transaction", () => {
-  const code = maskLiterals(production(read(`${app}/plugins/programs/os.rs`)));
+  const code = maskLiterals(production(read(`${app}/plugins/programs/os/platform/windows.rs`)));
   const publish = rustFns(code).filter(({ name }) => name === "replace_launcher");
   assert.ok(publish.some(({ body }) => /\breplace_checked\s*\(/.test(body)));
   const checked = functionBody(code, "replace_checked");

@@ -1,7 +1,7 @@
 use anyhow::{Context as _, anyhow};
 use x11rb::connection::RequestConnection;
 
-use crate::linux::X11ClientStatePtr;
+use crate::linux::{X11ClientStatePtr, open_pickers::OpenPickers};
 use gpui::{
     AnyWindowHandle, Bounds, Decorations, DevicePixels, ForegroundExecutor, GpuSpecs, Modifiers,
     Pixels, PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow,
@@ -369,6 +369,7 @@ pub(crate) struct X11WindowStatePtr {
     pub(crate) native_views: Rc<super::X11NativeViews>,
     pub(crate) frame_demand: Rc<super::frame_timer::FrameDemand>,
     pub(crate) popup_keyboard: Option<Rc<crate::fast::x11_popup_keyboard::PopupKeyboard>>,
+    pub(crate) pickers: OpenPickers,
 }
 
 impl rwh::HasWindowHandle for RawWindow {
@@ -1102,6 +1103,7 @@ impl X11Window {
             ),
             frame_demand: Rc::default(),
             popup_keyboard,
+            pickers: OpenPickers::default(),
         };
 
         ptr.read_wm_properties(&mut ptr.state.borrow_mut())?;
@@ -1724,6 +1726,10 @@ impl X11Window {
 }
 
 impl PlatformWindow for X11Window {
+    fn has_native_dialog(&self) -> bool {
+        self.0.pickers.any()
+    }
+
     fn bounds(&self) -> Bounds<Pixels> {
         self.0.state.borrow().bounds
     }

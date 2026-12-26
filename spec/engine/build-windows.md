@@ -1,7 +1,7 @@
 # Building the engine for Windows
 
-The Windows engine is the same tree as the Mac's (`spec/engine/build.md`): **Chromium 159.0.8154.112**, **Helium**
-0.23.4 (helium-chromium) with **helium-windows** 0.23.4.1 in place of helium-macos, then our patch series. Both CPUs
+The Windows engine is the same tree as the Mac's (`spec/engine/build.md`): **Chromium 160.0.8195.45**, **Helium**
+0.23.4 plus its move to 160 (helium-chromium) with **helium-windows** 0.23.4.1 in place of helium-macos, then our patch series. Both CPUs
 build, seed and publish on Blacksmith Engine CI ([engine-ci.md](ci.md)): **x64** is cross-built on the Linux runner
 ([On a Linux host](#on-a-linux-host)), Chromium's supported host for Windows cross builds (`docs/win_cross.md` in the
 tree), and **ARM64** on the arm64 macOS runner, because x86_64 hosts build V8's `mksnapshot` under the arm64 simulator
@@ -214,8 +214,8 @@ must not be published, and the repo is public.
 
 ## Helium for Windows
 
-helium-windows 0.23.4.1 (`a2c0cdd`) is Helium's Windows packaging for 0.23.4; its `helium-chromium` submodule is exactly
-the 0.23.4 tag we pin (`e90dedf`). No Windows engine has been built from it yet: the prebuilt in `prebuilt.json` is still Chromium 159.0.8154.107 (its `source` pins Helium 0.23.3, and the release source archive follows it). `prebuilt.json`'s `chromium` may lag the pins like this, never lead them (`upstream-pins.mjs --check`). The weekly Upstream pins workflow reports that lag as the Windows published engine behind ([engine-build.md](build.md#tracking-upstream)). Under 0.21.1.1 (`d6806de`) the submodule sat one commit past the tag (`42da6c5`, only `devutils/set_quilt_vars`), so
+helium-windows 0.23.4.1 (`a2c0cdd`) is Helium's Windows packaging for 0.23.4; its `helium-chromium` submodule is the
+0.23.4 tag (`e90dedf`), behind the 160 branch we pin ([build.md](build.md#0234--160-chromium-1600819545-2026-12-23)). No Windows engine has been built from it yet: the prebuilt in `prebuilt.json` is still Chromium 159.0.8154.107 (its `source` pins Helium 0.23.3, and the release source archive follows it). `prebuilt.json`'s `chromium` may lag the pins like this, never lead them (`upstream-pins.mjs --check`). The weekly Upstream pins workflow reports that lag as the Windows published engine behind ([engine-build.md](build.md#tracking-upstream)). Under 0.21.1.1 (`d6806de`) the submodule sat one commit past the tag (`42da6c5`, only `devutils/set_quilt_vars`), so
 the patches are the same. `helium-pins.ini` pins both. Since 0.23 the Windows patches are in helium-chromium's own
 series, which every platform applies whole (as Helium does), and helium-windows' series keeps only four WinSparkle
 patches and a clang backport. The Windows patches are:
@@ -239,14 +239,14 @@ helium-macos. The Windows patches the shared list skips:
 | `helium/build/rbe-win-linux-workers` | Helium's remote build setup |
 
 and helium-windows' own series skips its four `helium/windows/updater/winsparkle-*` patches (`WINDOWS_REPO_SKIP`,
-in place of helium-macos' `sparkle-sources`).
+in place of helium-macos' `sparkle-sources`) and its clang backport, which Chromium 160's clang already has.
 
 The guard also watches Windows' key storage (`os_crypt`, `DPAPI`, `app_bound`, `elevation_service`). Its reviewed hits
 (`WINDOWS_GUARD_ALLOWED`): Helium's sync backends, sync client (`helium/core/sync/provider/sync-client.patch`), and private sync coordinator take an `os_crypt_async::OSCryptAsync` / `Encryptor` (no key change; in
 its copied `components/sync/service/sync_client.cc` and `chrome/browser/sync/private_sync/private_sync_coordinator.{h,cc}`), the event-log
 patch edits the elevation service's build, the installer bundles the elevation service, and the Mac keychain patch
 (`prevent-reset-on-keychain-unavailability`, applied everywhere since 0.23) edits its Mac files inside `IS_MAC`. On
-0.23.4: 45 skips guarded, 421 applied patches and 315 Helium sources checked, 35 allowlisted hits.
+160: 47 skips guarded, 427 applied patches and 315 Helium sources checked, 35 allowlisted hits.
 
 Resources: Helium's (its icons made with `sips`), then `ardia_resources.txt` as on the Mac, then
 `ardia_resources_win.txt`: the app's `Ardia.ico` as `chrome/app/theme/chromium/win/chromium.ico`. helium-windows'
@@ -425,7 +425,6 @@ a Windows build needs.
 | `chromium-mac-async-root-frame-sink-teardown.patch` | left out (`mac`) | Mac only | Its only change, the root frame sink's `maybe_wait_on_destruction` (#3688), is compiled for macOS alone, so taking it would move the Windows engine key and change nothing |
 | `chromium-share-picker-finishes-once.patch` | left out (`mac`) | Mac only | Its only file, `content/app_shim_remote_cocoa/sharing_service_picker.mm`, is the macOS share sheet's delegate and isn't compiled on Windows |
 | `chromium-windowless-page-screen-rects.patch` | applies (`mac,win`) | Mac and shared | Its `render_widget_host_impl.cc` half builds and stays inert until a host hides a page's widget; the `_mac.mm` half isn't compiled on Windows |
-| `chromium-mac-soft-navigation-time-origin.patch` | left out (`mac`) | Mac only | Its only change widens `soft_navigation_heuristics.cc`'s `#if BUILDFLAG(IS_FUCHSIA)` to the Mac (#4318), so on Windows it would only move the engine key |
 | `chromium-freeze-spares-live-connections.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-memory-saver-pinned-tabs.patch` | applies | OS-neutral | OS-neutral; applies as on the Mac |
 | `chromium-embedder-discard-veto.patch` | applies (`mac,win`) | OS-neutral | `//ardia/win`'s `kept_pages.cc` sets `g_ardia_keeps_page` (`AskBeforeDiscards`), so Memory Saver's timer, urgent discards and the app's `sleepIfHidden` spare a page the app keeps (#3860); Windows sets no Memory Saver hook, so that timer is Chrome's |
@@ -507,13 +506,11 @@ a Windows build needs.
 | `chromium-web-app-clean-up-keeps-containers.patch` | applies | OS-neutral | Shared; the web app storage clean-up keeps `ardia-container-*` folders on all three desktops, except those noted as deleted (#8177) |
 | `chromium-adaptive-dark-web-content.patch` | applies | OS-neutral | Shared; `ac_adaptive_dark.cc` is a shared `chrome/browser/ardia` source Windows builds, and the app's `ac_adaptive_dark_set` engine service sets the hook there as on the Mac and Linux |
 | `chromium-hidden-document-pip-focus.patch` | applies | OS-neutral | The shared navigator shows Document Picture-in-Picture from hidden tabs without activating its window on Windows too (#9219). |
-| `chromium-pip-document-observer-ends-with-its-window.patch` | applies | OS-neutral | Windows uses the same Picture-in-Picture window manager (#7916). |
 | `chromium-extension-tab-opener.patch` | applies | OS-neutral | Windows reads the opener from the same strip at insertion. |
 | `chromium-extension-tab-activation.patch` | left out (`linux`) | OS-neutral | Linux only; the Windows host would need to set `g_ardia_show_tab_for_extension` and send the `activation` bridge event to use it |
 | `chromium-user-script-listener-per-profile.patch` | applies | OS-neutral | Windows holds a navigation only for its own profile's content scripts, at the request as Linux does. |
 | `chromium-hidden-window-navigate.patch` | applies | OS-neutral | Shared; keeps external navigations out of hidden internal windows when `g_ardia_hidden_from_extensions` is set (#8906), and stays a no-op while both hooks are null on Windows. |
 | `chromium-hosted-link-preview.patch` | left out (`linux`) | OS-neutral | Linux only |
-| `chromium-linux-dma-buf-modifier-bits.patch` | left out (`linux`) | Linux only | Linux graphics buffers |
 | `chromium-hosted-location-bar-children-on-demand.patch` | applies (`linux,win`) | OS-neutral | Shared (`linux,win`); a hosted normal window (`g_ardia_win_hosts_normal_windows`) builds its location bar's content setting icons the first time one has something to show |
 | `chromium-idle-timers-off.patch` | left out (`mac,linux`) | OS-neutral | `TerminationTargetPolicy` reads the process memory metrics the notifier's interest token keeps fresh, and Windows' HTTP cache is blockfile, so Windows keeps these timers |
 | `chromium-isolated-world-trusted-events.patch` | applies (`linux,win`) | OS-neutral | Shared (`linux,win`); opts in the Windows `ardia-links` inspector isolated world under `#if BUILDFLAG(IS_WIN)` in `DOMWrapperWorld::EnsureInspectorIsolatedWorldWithName`. |

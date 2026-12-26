@@ -185,7 +185,7 @@ test("compiled C++ behavior covers Ardia holds, real shares, callback ordering, 
   const webContentsPatch = extractPatchedBlock(
     "content/browser/web_contents/web_contents_impl.cc",
     "namespace {",
-    "void WebContentsImpl::OnCapturerCountChanged()",
+    "base::ScopedClosureRunner WebContentsImpl::KeepPageVisible()",
   );
   const enterFullscreenBranch = extractPatchedBlock(
     "chrome/browser/ui/exclusive_access/fullscreen_controller.cc",

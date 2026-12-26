@@ -1,32 +1,33 @@
 diff --git a/third_party/blink/renderer/core/dom/helium_selector_token_collector.cc b/third_party/blink/renderer/core/dom/helium_selector_token_collector.cc
 --- a/third_party/blink/renderer/core/dom/helium_selector_token_collector.cc
 +++ b/third_party/blink/renderer/core/dom/helium_selector_token_collector.cc
-@@ -22,6 +22,7 @@
- #include "third_party/blink/renderer/platform/heap/persistent.h"
- #include "third_party/blink/renderer/platform/weborigin/security_origin.h"
- #include "third_party/blink/renderer/platform/wtf/functional.h"
-+#include "third_party/blink/renderer/platform/wtf/std_lib_extras.h"
- #include "v8/include/v8-container.h"
- #include "v8/include/v8-function-callback.h"
- #include "v8/include/v8-function.h"
-@@ -33,6 +34,16 @@ namespace blink {
+@@ -8,6 +8,7 @@
+ #include <tuple>
+ 
+ #include "base/auto_reset.h"
++#include "base/no_destructor.h"
+ #include "third_party/blink/public/platform/task_type.h"
+ #include "third_party/blink/renderer/bindings/core/v8/v8_binding_for_core.h"
+ #include "third_party/blink/renderer/bindings/core/v8/v8_script_runner.h"
+@@ -33,6 +34,17 @@ namespace blink {
  namespace {
  
  bool g_active = false;
 +
 +WeakPersistent<const Document>& LastCachedDocument() {
-+  DEFINE_STATIC_LOCAL(WeakPersistent<const Document>, doc, ());
-+  return doc;
++  static base::NoDestructor<WeakPersistent<const Document>> doc;
++  return *doc;
 +}
 +
 +WeakPersistent<HeliumSelectorTokenCollector>& LastCachedCollector() {
-+  DEFINE_STATIC_LOCAL(WeakPersistent<HeliumSelectorTokenCollector>, collector, ());
-+  return collector;
++  static base::NoDestructor<WeakPersistent<HeliumSelectorTokenCollector>>
++      collector;
++  return *collector;
 +}
  constexpr wtf_size_t kMaxRetainedNames = 1 << 18;
  constexpr size_t kMaxRetainedBytes = 4 << 20;
  constexpr wtf_size_t kMaxPendingNames = 1 << 16;
-@@ -91,9 +102,24 @@ HeliumSelectorTokenCollector* HeliumSelectorTokenCollector::ActiveFor(
+@@ -91,9 +103,24 @@ HeliumSelectorTokenCollector* HeliumSelectorTokenCollector::ActiveFor(
      return nullptr;
    }
  
@@ -54,7 +55,7 @@ diff --git a/third_party/blink/renderer/core/dom/helium_selector_token_collector
  }
  
  void HeliumSelectorTokenCollector::InstallIfAllowed(
-@@ -151,10 +177,16 @@ void HeliumSelectorTokenCollector::Start(ScriptState* script_state,
+@@ -151,10 +178,16 @@ void HeliumSelectorTokenCollector::Start(ScriptState* script_state,
    g_active = true;
    script_state_ = script_state;
    callback_.Reset(script_state->GetIsolate(), callback);
@@ -71,7 +72,7 @@ diff --git a/third_party/blink/renderer/core/dom/helium_selector_token_collector
    script_state_ = nullptr;
    callback_.Reset();
    ForgetHistory();
-@@ -187,8 +219,17 @@ void HeliumSelectorTokenCollector::AddClassValue(const AtomicString& value) {
+@@ -187,8 +220,17 @@ void HeliumSelectorTokenCollector::AddClassValue(const AtomicString& value) {
      return;
    }
  
@@ -90,7 +91,7 @@ diff --git a/third_party/blink/renderer/core/dom/helium_selector_token_collector
      return;
    }
  
-@@ -209,8 +250,16 @@ void HeliumSelectorTokenCollector::AddId(const AtomicString& value) {
+@@ -209,8 +251,16 @@ void HeliumSelectorTokenCollector::AddId(const AtomicString& value) {
      return;
    }
  
@@ -108,7 +109,7 @@ diff --git a/third_party/blink/renderer/core/dom/helium_selector_token_collector
      return;
    }
  
-@@ -263,6 +312,12 @@ void HeliumSelectorTokenCollector::ForgetHistory() {
+@@ -263,6 +313,12 @@ void HeliumSelectorTokenCollector::ForgetHistory() {
    seen_class_values_.clear();
    seen_classes_.clear();
    seen_ids_.clear();

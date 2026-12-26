@@ -1,14 +1,14 @@
 --- a/chrome/app/chrome_main.cc
 +++ b/chrome/app/chrome_main.cc
-@@ -56,6 +56,7 @@
- #include "chrome/common/chrome_constants.h"
+@@ -57,6 +57,7 @@
  #include "chrome/install_static/initialize_from_primary_module.h"
  #include "chrome/install_static/install_details.h"
+ #include "components/startup_metric_utils/common/preread_experiment_group.h"
 +#include "ardia/win/main.h"  // nogncheck
  
  #define DLLEXPORT __declspec(dllexport)
  #endif  // BUILDFLAG(IS_WIN)
-@@ -156,6 +157,9 @@
+@@ -161,6 +162,9 @@
      base::debug::DumpWithoutCrashing();
    }
    base::CommandLine::Init(0, nullptr);
@@ -18,7 +18,7 @@
  #else
    params.argc = argc;
    params.argv = argv;
-@@ -222,6 +226,11 @@
+@@ -237,6 +241,11 @@
  
    int rv = content::ContentMain(std::move(params));
  
@@ -32,20 +32,20 @@
    }
 --- a/chrome/browser/chrome_browser_main.cc
 +++ b/chrome/browser/chrome_browser_main.cc
-@@ -765,6 +765,12 @@
- }
+@@ -812,6 +812,12 @@
  
  // BrowserMainParts ------------------------------------------------------------
-+
+ 
 +#if BUILDFLAG(IS_WIN)
 +// Ardia: the app's own startup and shutdown steps (//ardia/win).
 +void (*g_ardia_win_add_main_parts)(ChromeBrowserMainParts* main_parts) =
 +    nullptr;
 +#endif
- 
++
  // static
  std::unique_ptr<content::BrowserMainParts> ChromeBrowserMainParts::Create(
-@@ -838,6 +844,13 @@
+     bool is_integration_test,
+@@ -884,6 +890,13 @@
    main_parts->AddParts(
        std::make_unique<ChromeBrowserMainExtraPartsPerformanceMonitor>());
  
@@ -61,7 +61,7 @@
  
 --- a/chrome/BUILD.gn
 +++ b/chrome/BUILD.gn
-@@ -422,6 +422,7 @@
+@@ -439,6 +439,7 @@
        "//sandbox/win:sandbox",
        "//third_party/cld_3/src/src:cld_3",
        "//third_party/wtl",

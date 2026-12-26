@@ -104,7 +104,6 @@ chromium chromium-hold-compositor-for-recent-tabs.patch mac
 chromium chromium-mac-async-root-frame-sink-teardown.patch mac
 chromium chromium-share-picker-finishes-once.patch mac
 chromium chromium-windowless-page-screen-rects.patch mac,win
-chromium chromium-mac-soft-navigation-time-origin.patch mac
 chromium chromium-freeze-spares-live-connections.patch
 chromium chromium-memory-saver-pinned-tabs.patch
 chromium chromium-embedder-discard-veto.patch mac,win
@@ -186,13 +185,11 @@ chromium chromium-ardia-container-partitions.patch
 chromium chromium-web-app-clean-up-keeps-containers.patch
 chromium chromium-adaptive-dark-web-content.patch
 chromium chromium-hidden-document-pip-focus.patch
-chromium chromium-pip-document-observer-ends-with-its-window.patch
 chromium chromium-extension-tab-opener.patch
 chromium chromium-extension-tab-activation.patch linux
 chromium chromium-user-script-listener-per-profile.patch
 chromium chromium-hidden-window-navigate.patch
 chromium chromium-hosted-link-preview.patch linux
-chromium chromium-linux-dma-buf-modifier-bits.patch linux
 chromium chromium-hosted-location-bar-children-on-demand.patch linux,win
 chromium chromium-idle-timers-off.patch mac,linux
 chromium chromium-isolated-world-trusted-events.patch linux,win

@@ -116,7 +116,7 @@ diff --git a/third_party/blink/renderer/core/exported/web_node.cc b/third_party/
 +  if (HitTestInDocument(&document, x, y).GetScrollbar() ||
 +      document.HitTestPoint(x, y,
 +                            HitTestRequest::kReadOnly | HitTestRequest::kActive |
-+                                HitTestRequest::kIgnorePointerEventsNone) != node) {
++                                HitTestRequest::kIgnorePointerEvents) != node) {
 +    return false;
 +  }
 +  for (Node* ancestor = node; ancestor; ancestor = ancestor->parentNode()) {

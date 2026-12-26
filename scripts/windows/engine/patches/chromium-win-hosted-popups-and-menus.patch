@@ -1,6 +1,6 @@
 --- a/chrome/browser/ui/navigator/browser_navigator.cc
 +++ b/chrome/browser/ui/navigator/browser_navigator.cc
-@@ -123,6 +123,17 @@
+@@ -135,6 +135,17 @@
                                                   const GURL& url) = nullptr;
  #endif
  
@@ -17,8 +17,8 @@
 +
  namespace {
  
- struct AdditionalParams {
-@@ -1323,6 +1334,25 @@
+ using DocumentPipCreateResult =
+@@ -1480,6 +1491,25 @@
  
  base::WeakPtr<content::NavigationHandle> Navigate(NavigateParams* params) {
    AdditionalParams additional_params;
@@ -46,7 +46,7 @@
  
 --- a/chrome/browser/ui/views/tab_contents/chrome_web_contents_view_delegate_views.cc
 +++ b/chrome/browser/ui/views/tab_contents/chrome_web_contents_view_delegate_views.cc
-@@ -28,6 +28,14 @@
+@@ -31,6 +31,14 @@
  #include "ui/base/data_transfer_policy/data_transfer_endpoint.h"
  #include "ui/views/widget/widget.h"
  
@@ -61,7 +61,7 @@
  ChromeWebContentsViewDelegateViews::ChromeWebContentsViewDelegateViews(
      content::WebContents* web_contents)
      : ContextMenuDelegate(web_contents), web_contents_(web_contents) {
-@@ -83,10 +91,18 @@
+@@ -86,10 +94,18 @@
  ChromeWebContentsViewDelegateViews::BuildMenu(
      content::RenderFrameHost& render_frame_host,
      const content::ContextMenuParams& params) {

@@ -1,6 +1,6 @@
 --- a/chrome/browser/chrome_content_browser_client.cc
 +++ b/chrome/browser/chrome_content_browser_client.cc
-@@ -7036,6 +7036,10 @@
+@@ -7067,6 +7067,10 @@
    }
  }
  
@@ -11,13 +11,14 @@
  void ChromeContentBrowserClient::WillCreateURLLoaderFactory(
      content::BrowserContext* browser_context,
      content::RenderFrameHost* frame,
-@@ -7114,6 +7118,9 @@
-         MaybeProxyRequest(browser_context, isolation_info, factory_builder);
-     glic::GlicSubresourceProxyingURLLoaderFactory::MaybeProxyRequest(
-         frame, factory_builder);
-+    if (frame && g_ardia_will_create_subresource_url_loader_factory) {
-+      g_ardia_will_create_subresource_url_loader_factory(frame, factory_builder);
-+    }
+@@ -7150,6 +7154,10 @@
+     glic::MaybeProxyURLLoaderFactory(frame, type, request_initiator,
+                                      factory_builder);
    }
++  if (type == URLLoaderFactoryType::kDocumentSubResource && frame &&
++      g_ardia_will_create_subresource_url_loader_factory) {
++    g_ardia_will_create_subresource_url_loader_factory(frame, factory_builder);
++  }
  
  #if BUILDFLAG(ENTERPRISE_CLOUD_CONTENT_ANALYSIS)
+   // Install the proxying factory scanning network requests for the

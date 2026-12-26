@@ -24,6 +24,7 @@ class BrowserWebContentsDelegate;
 class BrowserWindow;
 class BrowserWindowInterface;
 class DesktopBrowserWindowCapabilities;
+class ExclusiveAccessContext;
 class ExclusiveAccessManager;
 class GURL;
 class Profile;
@@ -89,6 +90,9 @@ extern BrowserWindow* (*g_ardia_browser_window_factory)(Browser*);
 
 extern bool (*g_ardia_keeps_window_without_tabs)(
     const BrowserWindowInterface* browser);
+
+extern ExclusiveAccessContext* (*g_ardia_exclusive_access_context)(
+    BrowserWindow* window);
 
 extern std::unique_ptr<BrowserWebContentsDelegate> (
     *g_ardia_create_web_contents_delegate)(

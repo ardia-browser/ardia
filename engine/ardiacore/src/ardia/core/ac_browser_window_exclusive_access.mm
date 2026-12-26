@@ -20,10 +20,6 @@
 
 namespace ardiacore {
 
-ExclusiveAccessContext* ACBrowserWindow::GetExclusiveAccessContext() {
-  return this;
-}
-
 Profile* ACBrowserWindow::GetProfile() {
   return browser_ ? browser_->GetProfile() : nullptr;
 }

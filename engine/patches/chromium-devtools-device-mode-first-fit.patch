@@ -8,12 +8,12 @@ there measures again.
 
 --- a/third_party/devtools-frontend/src/front_end/panels/emulation/DeviceModeView.ts
 +++ b/third_party/devtools-frontend/src/front_end/panels/emulation/DeviceModeView.ts
-@@ -534,7 +534,7 @@
- 
-   private contentAreaResized(): void {
-     const contentArea = this.contentElement.querySelector<HTMLElement>('.device-mode-content-area');
+@@ -263,7 +263,7 @@
+   // clang-format on
+   output.measureContentArea = () => {
+     const contentArea = target.querySelector<HTMLElement>('.device-mode-content-area');
 -    if (!contentArea) {
-+    if (!contentArea || !contentArea.contains(InspectedPagePlaceholder.instance().element)) {
-       return;
++    if (!contentArea?.contains(InspectedPagePlaceholder.instance().element)) {
+       return null;
      }
-     const rect = contentArea.getBoundingClientRect();
+     return {

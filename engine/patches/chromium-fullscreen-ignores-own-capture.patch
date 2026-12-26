@@ -9,7 +9,7 @@ diff --git a/chrome/browser/ui/exclusive_access/fullscreen_controller.cc b/chrom
  #include "base/auto_reset.h"
  #include "base/check.h"
  #include "base/command_line.h"
-@@ -713,7 +714,9 @@
+@@ -749,7 +750,9 @@
    }
  
    if (enter_fullscreen) {
@@ -23,7 +23,7 @@ diff --git a/chrome/browser/ui/exclusive_access/fullscreen_controller.cc b/chrom
 diff --git a/content/browser/web_contents/web_contents_impl.cc b/content/browser/web_contents/web_contents_impl.cc
 --- a/content/browser/web_contents/web_contents_impl.cc
 +++ b/content/browser/web_contents/web_contents_impl.cc
-@@ -2918,10 +2918,27 @@
+@@ -2931,8 +2931,25 @@
    return visible_capturer_count_ + hidden_capturer_count_ > 0;
  }
  
@@ -34,8 +34,8 @@ diff --git a/content/browser/web_contents/web_contents_impl.cc b/content/browser
  bool WebContentsImpl::IsBeingVisiblyCaptured() {
 -  return visible_capturer_count_ > 0;
 +  return visible_capturer_count_ > g_ardia_own_visible_capture_offset;
- }
- 
++}
++
 +int (*g_ardia_own_visible_capture_count)(WebContents* contents) = nullptr;
 +
 +bool ArdiaIsVisiblyCapturedByOthers(WebContents* contents) {
@@ -47,8 +47,6 @@ diff --git a/content/browser/web_contents/web_contents_impl.cc b/content/browser
 +                                  : 0);
 +  base::AutoReset<int> offset(&g_ardia_own_visible_capture_offset, own);
 +  return contents->IsBeingVisiblyCaptured();
-+}
-+
- void WebContentsImpl::OnCapturerCountChanged() {
-   view_->OnCapturerCountChanged();
-   if (surface_embed_connector_) {
+ }
+ 
+ base::ScopedClosureRunner WebContentsImpl::KeepPageVisible() {

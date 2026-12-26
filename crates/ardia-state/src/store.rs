@@ -208,9 +208,10 @@ pub fn load_state(
                 })
                 .ok();
             let profiles = crate::persistence::profile_config::load(dir);
-            let loaded = session::load(dir, options, now, |data| {
+            let mut loaded = session::load(dir, options, now, |data| {
                 BrowserState::hydrate_with_profiles(data, now, profiles.clone())
             });
+            loaded.files.profile_config = profiles;
             let downloads = match downloads {
                 Some(handle) => handle
                     .join()

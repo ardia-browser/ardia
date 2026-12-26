@@ -702,7 +702,7 @@ pub struct SessionFiles {
     recovering: bool,
     premigration: Option<String>,
     next_daily_check: Millis,
-    pub(crate) profile_config: crate::persistence::written::Written,
+    pub(crate) profile_config: Option<std::sync::Arc<super::profile_config::Config>>,
     written: crate::persistence::written::Written,
     unlisted: unlisted::Unlisted,
 }
@@ -720,7 +720,7 @@ impl SessionFiles {
             recovering: false,
             premigration: None,
             next_daily_check: 0,
-            profile_config: Default::default(),
+            profile_config: None,
             written: Default::default(),
             unlisted: Default::default(),
         }

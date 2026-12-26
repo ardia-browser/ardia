@@ -433,15 +433,13 @@ impl BrowserState {
         closed
             .cleaned_tabs
             .retain(|c| !c.tab.profile_id.is_incognito());
-        let keep_profile = |p: &str| profiles.contains_key(p);
-        let unknown = data
-            .parked_pins
-            .keys()
-            .filter(|p| !keep_profile(p.as_str()))
-            .count()
-            + data.pin_choices.keys().filter(|p| !keep_profile(p)).count()
-            + data.pin_sync.keys().filter(|p| !keep_profile(p)).count();
-        discarded += unknown;
+        let mut keep_profile = |id: &str| {
+            let keep = profiles.contains_key(id);
+            discarded += usize::from(!keep);
+            keep
+        };
+        data.pin_choices.retain(|id, _| keep_profile(id));
+        data.pin_sync.retain(|id, _| keep_profile(id));
         let persisted = Persisted {
             orphaned_profile_data: data.orphaned_profile_data,
             data_to_delete: data.data_to_delete,
@@ -452,16 +450,8 @@ impl BrowserState {
                 .filter(|(p, _)| keep_profile(p.as_str()))
                 .map(|(profile, parked)| (profile, parked.with_pin_homes()))
                 .collect(),
-            pin_choices: data
-                .pin_choices
-                .into_iter()
-                .filter(|(p, _)| keep_profile(p))
-                .collect(),
-            pin_sync: data
-                .pin_sync
-                .into_iter()
-                .filter(|(p, _)| keep_profile(p))
-                .collect(),
+            pin_choices: data.pin_choices,
+            pin_sync: data.pin_sync,
             top_apps_merged: data.top_apps_merged,
             extra: data.extra,
             row_tables: data.row_tables,

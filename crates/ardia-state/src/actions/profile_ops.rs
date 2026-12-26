@@ -374,9 +374,7 @@ impl Tx<'_> {
             let (was_zoom, page_zoom) = (self.s.settings.page_zoom(), settings.page_zoom());
             let toggled = settings.spaces_enabled != self.s.settings.spaces_enabled;
             if toggled && !settings.spaces_enabled {
-                self.s.paused_spaces = Some(Arc::new(crate::persistence::profile_config::capture(
-                    self.s,
-                )));
+                self.s.paused_spaces = Some(crate::persistence::profile_config::capture(self.s));
             }
             self.s.settings = Arc::new(settings);
             if toggled {

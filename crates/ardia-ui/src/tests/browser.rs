@@ -1458,6 +1458,111 @@ fn toast_focus_pointer_holds_and_stacking_timers(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn tab_reaches_the_buttons_of_every_two_button_toast(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let b = H::open(cx);
+    let make = |id: u64| {
+        let now = motion_clock::now_ms();
+        let mut toast = mk_toast(id, format!("toast {id}"), now, Some(60_000));
+        toast.action = Some(format!("busyTab:{id}"));
+        toast
+    };
+    let on = |cx: &mut TestAppContext| b.update(cx, |v, window, _| v.toast_focus.focused(window));
+    let dismiss = |cx: &mut TestAppContext, id| {
+        let window = b.window.clone();
+        b.act(cx, Action::DismissToast { window, id });
+    };
+    b.push_toast(cx, make(1));
+    arrive(&b, cx);
+    b.update(cx, |v, window, cx| window.focus(&v.focus, cx));
+    for (key, chip) in [("tab", 0), ("tab", 1), ("tab", 0), ("shift-tab", 1)] {
+        b.keys(cx, key);
+        assert_eq!(on(cx), Some((Some(1), chip)), "one toast: {key}");
+    }
+    b.push_toast(cx, make(2));
+    arrive(&b, cx);
+    assert_eq!(on(cx), Some((Some(1), 1)), "a newer toast takes nothing");
+    for (key, stop) in [
+        ("tab", (Some(2), 0)),
+        ("tab", (Some(2), 1)),
+        ("tab", (Some(1), 0)),
+        ("shift-tab", (Some(2), 1)),
+        ("shift-tab", (Some(2), 0)),
+        ("shift-tab", (Some(1), 1)),
+    ] {
+        b.keys(cx, key);
+        assert_eq!(on(cx), Some(stop), "two toasts: {key}");
+        assert_eq!(b.view(cx, |v| v.ui().toast_hold.focused), stop.0);
+    }
+    dismiss(cx, 1);
+    assert_eq!(on(cx), Some((Some(2), 1)), "the one left takes the focus");
+    dismiss(cx, 2);
+    b.push_toast(cx, make(3));
+    assert_eq!(on(cx), None, "a later toast takes nothing by itself");
+    b.push_toast(cx, make(4));
+    b.update(cx, |v, window, cx| window.focus(&v.focus, cx));
+    b.keys(cx, "tab");
+    assert_eq!(on(cx), Some((Some(4), 0)), "Tab starts at the newest");
+    b.push_toast(cx, make(5));
+    arrive(&b, cx);
+    b.update(cx, |v, window, cx| window.focus(&v.focus, cx));
+    let ring = [5, 4, 3].map(|id| [(Some(id), 0), (Some(id), 1)]).concat();
+    for stop in ring.iter().chain(&ring[..1]) {
+        b.keys(cx, "tab");
+        assert_eq!(on(cx), Some(*stop), "three toasts, newest to oldest");
+    }
+    for stop in ring.iter().rev() {
+        b.keys(cx, "shift-tab");
+        assert_eq!(on(cx), Some(*stop), "three toasts, back again");
+    }
+}
+
+#[gpui::test]
+fn a_toast_that_takes_over_a_focused_button_waits_like_the_one_before(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let b = H::open(cx);
+    let make = |id: u64| {
+        let mut toast = mk_toast(
+            id,
+            format!("toast {id}"),
+            motion_clock::now_ms(),
+            Some(5_000),
+        );
+        toast.action = Some(format!("busyTab:{id}"));
+        toast
+    };
+    b.push_toast(cx, make(1));
+    b.redraw(cx);
+    b.update(cx, |v, window, cx| window.focus(&v.focus, cx));
+    b.keys(cx, "tab");
+    let window = b.window.clone();
+    b.host.dispatch(Action::DismissToast {
+        window: window.clone(),
+        id: 1,
+    });
+    b.host.dispatch(Action::PushToast {
+        window,
+        toast: make(2),
+    });
+    cx.run_until_parked();
+    b.redraw(cx);
+    let on = b.update(cx, |v, window, _| v.toast_focus.focused(window));
+    assert_eq!(on, Some((Some(2), 0)));
+    assert_eq!(b.view(cx, |v| v.ui().toast_hold.focused), Some(2));
+    expire(cx, 20_000);
+    b.redraw(cx);
+    expire(cx, 1_000);
+    assert_eq!(b.toast_ids(), [2], "its button has the keyboard");
+    b.update(cx, |v, window, cx| window.focus(&v.focus, cx));
+    b.redraw(cx);
+    for _ in 0..3 {
+        expire(cx, 5_000);
+        b.redraw(cx);
+    }
+    assert!(b.toast_ids().is_empty(), "it leaves once focus has left");
+}
+
+#[gpui::test]
 fn pins_groups_and_splits_reshape_the_sidebar(cx: &mut TestAppContext) {
     let b = H::open(cx);
     let first = b.active();

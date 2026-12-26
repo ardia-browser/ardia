@@ -209,7 +209,7 @@ pub struct BrowserWindowView {
     toast_seen: std::collections::HashSet<u64>,
     toast_stack: crate::popovers::toast::ToastStack,
     overlay_stage: crate::window::overlay_stage::OverlayStage,
-    toast_focus: [FocusHandle; 2],
+    pub(crate) toast_focus: crate::popovers::toast::ToastFocus,
     pub(crate) removed: bool,
     frame_removed_in_full_screen: bool,
     sidebar_field: bool,
@@ -420,7 +420,7 @@ impl BrowserWindowView {
         });
         let rename_focus = rename_input.focus_handle(cx);
         let sidebar_edge = crate::window::sidebar_peek::SidebarEdge::new(window, cx);
-        let toast_focus = [cx.focus_handle(), cx.focus_handle()];
+        let toast_focus = crate::popovers::toast::ToastFocus::new(cx);
         let focus = cx.focus_handle().leaves_keys_to_pointer();
         let mut subscriptions = vec![
             cx.observe_global::<keybindings::ActiveShiftLayer>(|this, cx| this.sync_shortcuts(cx)),
@@ -533,7 +533,7 @@ impl BrowserWindowView {
                 Self::release_viewport_focus,
             ));
         }
-        for handle in &toast_focus {
+        for handle in toast_focus.handles() {
             subscriptions.push(cx.on_focus_in(handle, window, |this, window, cx| {
                 this.toast_focus_changed(window, cx)
             }));
@@ -1302,6 +1302,7 @@ impl BrowserWindowView {
             .retain(|tab| state.tab(tab.as_str()).is_some_and(|t| t.window_id == own));
         self.forget_page_watches_without_a_view();
         self.sync_shortcuts(cx);
+        self.sync_toast_focus(window, cx);
         self.schedule_toasts(&browser.chrome.toasts, cx);
         self.keep_renaming_own_copy();
         if let Some(rename) = &self.ui.rename {
@@ -1396,33 +1397,41 @@ impl BrowserWindowView {
         self.on_store(Topics::ALL, window, cx);
     }
 
-    fn shown_two_button_toast(&self) -> Option<u64> {
-        let browser = self.state.window(self.window_id.as_str())?;
-        crate::popovers::toast::focus_owner(
-            crate::popovers::toast::shown_toasts(&self.state, browser),
-            &self.ui.toast_hold,
-        )
+    fn shown_two_button_toasts(&self) -> Vec<u64> {
+        self.state
+            .window(self.window_id.as_str())
+            .into_iter()
+            .flat_map(|browser| crate::popovers::toast::shown_toasts(&self.state, browser))
+            .filter(|toast| crate::popovers::toast::has_two_buttons(toast))
+            .map(|toast| toast.id)
+            .collect()
+    }
+
+    fn sync_toast_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let two_buttons = self.shown_two_button_toasts();
+        self.toast_focus.assign(&two_buttons);
+        if let Some((None, chip)) = self.toast_focus.focused(window) {
+            let next = two_buttons
+                .last()
+                .and_then(|id| self.toast_focus.chips(*id))
+                .map_or(&self.focus, |chips| &chips[chip]);
+            window.focus(next, cx);
+        }
+        if self.toast_focus.focused(window).and_then(|(id, _)| id) != self.ui.toast_hold.focused {
+            self.toast_focus_changed(window, cx);
+        }
     }
 
     fn toast_focus_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let focused = self
-            .toast_focus
-            .iter()
-            .any(|handle| handle.is_focused(window));
-        let id = match (
-            focused,
-            self.ui.toast_hold.focused,
-            self.shown_two_button_toast(),
-        ) {
-            (true, _, Some(id)) => id,
-            (false, Some(id), _) => id,
-            _ => return,
+        let on = self.toast_focus.focused(window).and_then(|(id, _)| id);
+        let Some(id) = on.or(self.ui.toast_hold.focused) else {
+            return;
         };
         self.handle(
             Msg::ToastHeld {
                 id,
                 by: crate::popovers::toast::HoldBy::Focus,
-                held: focused,
+                held: on.is_some(),
             },
             window,
             cx,
@@ -1435,10 +1444,7 @@ impl BrowserWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let on_toast = self
-            .toast_focus
-            .iter()
-            .any(|handle| handle.is_focused(window));
+        let on_toast = self.toast_focus.focused(window).is_some();
         let modifiers = event.keystroke.modifiers;
         if event.keystroke.key != "tab"
             || modifiers.control
@@ -1452,7 +1458,8 @@ impl BrowserWindowView {
         let on_root = window
             .focused(cx)
             .is_none_or(|focused| focused == self.focus);
-        if self.shown_two_button_toast().is_none() || !(on_toast || on_root) {
+        let two_buttons = self.shown_two_button_toasts();
+        if two_buttons.is_empty() || !(on_toast || on_root) {
             let on_chrome_stop = window.focused(cx).is_some_and(|focused| focused.tab_stop);
             if crate::sidebar::app_menu::shown_on(crate::platform::current(cx))
                 && (on_root || on_chrome_stop)
@@ -1468,12 +1475,9 @@ impl BrowserWindowView {
             return;
         }
         cx.stop_propagation();
-        let target = match (on_toast, back) {
-            (false, false) => 0,
-            (false, true) => 1,
-            (true, _) => usize::from(self.toast_focus[0].is_focused(window)),
-        };
-        window.focus(&self.toast_focus[target], cx);
+        if let Some(target) = self.toast_focus.after_tab(&two_buttons, back, window) {
+            window.focus(target, cx);
+        }
     }
 
     fn schedule_toasts(
@@ -1663,11 +1667,7 @@ impl BrowserWindowView {
                 }
             }
             Msg::ToastAction { id, command } => {
-                if self
-                    .toast_focus
-                    .iter()
-                    .any(|handle| handle.is_focused(window))
-                {
+                if self.toast_focus.focused(window).is_some() {
                     window.focus(&self.focus, cx);
                 }
                 self.dispatch(

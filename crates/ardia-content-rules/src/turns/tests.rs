@@ -2,7 +2,7 @@ use std::path::Path;
 
 use super::*;
 use crate::user_filters::{RejectedUserFilters, UserFilters};
-use crate::{Settings, filter_files, read_settings, write_settings};
+use crate::{Settings, compile_guard, filter_files, read_settings, write_settings};
 
 const ORDERS: [[usize; 3]; 6] = [
     [0, 1, 2],
@@ -15,7 +15,7 @@ const ORDERS: [[usize; 3]; 6] = [
 
 fn in_every_order<T: PartialEq + std::fmt::Debug>(
     states: [T; 3],
-    write: impl Fn(&Path, &T),
+    write: impl Fn(&Path, &T) -> io::Result<()>,
     read: impl Fn(&Path) -> T,
 ) {
     for wanted in 0..27 {
@@ -28,7 +28,7 @@ fn in_every_order<T: PartialEq + std::fmt::Debug>(
             for (done, at) in order.into_iter().enumerate() {
                 let (turn, state) = waiting[at].take().expect("runs once");
                 let newest_yet = order[..done].iter().all(|earlier| *earlier < at);
-                assert_eq!(turn.run(|| write(&base, state)), newest_yet);
+                assert_eq!(turn.run(|| write(&base, state).expect("saved")), newest_yet);
                 let newest = order[..=done].iter().max().expect("one ran");
                 assert_eq!(&read(&base), wanted[*newest], "{wanted:?} in {order:?}");
             }
@@ -61,7 +61,7 @@ fn the_newest_refused_filters_stay_in_whatever_order_their_saves_run() {
     in_every_order(
         [rejected("a"), rejected("b"), rejected("c")],
         |base, rejected| {
-            filter_files::write_rejected(base, rejected.as_ref().expect("a search result"));
+            filter_files::write_rejected(base, rejected.as_ref().expect("a search result"))
         },
         filter_files::read_rejected,
     );
@@ -83,6 +83,29 @@ fn the_newest_settings_stay_in_whatever_order_their_saves_run() {
         write_settings,
         read_settings,
     );
+}
+
+#[test]
+fn the_newest_marker_stays_in_whatever_order_its_saves_run() {
+    let marker = |key: &str| compile_guard::next_attempt(None, key);
+    in_every_order(
+        [marker("a"), None, marker("b")],
+        |base, marker| compile_guard::write(base, marker.as_ref()),
+        compile_guard::read,
+    );
+}
+
+#[test]
+fn a_file_that_cannot_be_replaced_or_removed_is_reported_and_leaves_no_partial_one() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let base = dir.path().join("rules");
+    replace_file(&base, "gone.json", None).expect("nothing to remove");
+    std::fs::create_dir_all(base.join("blocked.json/inside")).expect("a folder in the way");
+    replace_file(&base, "blocked.json", None).expect_err("not a file");
+    replace_file(&base, "blocked.json", Some(vec![1])).expect_err("not a file");
+    assert!(!base.join(".blocked.json.partial").exists());
+    std::fs::write(dir.path().join("file"), "").expect("a file");
+    replace_file(&dir.path().join("file"), "a.json", Some(vec![1])).expect_err("no folder");
 }
 
 #[test]

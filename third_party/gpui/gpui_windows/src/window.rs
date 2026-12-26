@@ -660,6 +660,7 @@ impl Drop for WindowsWindow {
         // `DestroyWindow` below sends `WM_SHOWWINDOW`; without a callback the
         // resulting visibility report has nothing to notify.
         self.0.state.callbacks.visibility_change.take();
+        self.0.state.callbacks.active_status_change.take();
         // clone this `Rc` to prevent early release of the pointer
         let this = self.0.clone();
         self.0
@@ -930,6 +931,9 @@ impl PlatformWindow for WindowsWindow {
 
                     SetActiveWindow(hwnd).ok();
                     SetFocus(Some(hwnd)).ok();
+                    if SetForegroundWindow(hwnd).as_bool() && GetForegroundWindow() == hwnd {
+                        return;
+                    }
                 }
 
                 // premium ragebait by windows, this is needed because the window

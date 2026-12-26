@@ -2,6 +2,7 @@ pub mod compile_guard;
 pub mod filter_files;
 pub mod packer;
 pub mod phone;
+pub mod saves;
 pub mod turns;
 pub mod user_filters;
 
@@ -290,10 +291,8 @@ pub fn read_settings(base: &Path) -> Settings {
         .unwrap_or_default()
 }
 
-pub fn write_settings(base: &Path, settings: &Settings) {
-    if let Ok(data) = serde_json::to_vec(settings) {
-        turns::replace_file(base, "settings.json", Some(data));
-    }
+pub fn write_settings(base: &Path, settings: &Settings) -> std::io::Result<()> {
+    turns::replace_file(base, "settings.json", Some(serde_json::to_vec(settings)?))
 }
 
 pub fn host_of(url: &str) -> String {
@@ -445,7 +444,7 @@ mod tests {
         assert_eq!(next.lists, Some(vec!["a".into(), "z".into()]));
         assert!(next.allowed_hosts.is_empty());
         let dir = tempfile::tempdir().unwrap();
-        write_settings(dir.path(), &next);
+        write_settings(dir.path(), &next).expect("settings saved");
         assert_eq!(read_settings(dir.path()), next);
         assert_eq!(
             read_settings(&dir.path().join("missing")),

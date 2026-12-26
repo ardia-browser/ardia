@@ -1,8 +1,9 @@
+use std::io;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::turns::{Turn, Turns, replace_file};
+use crate::turns::replace_file;
 
 pub const MARKER_FILE: &str = "compiling.json";
 pub const MOST_UNFINISHED_ATTEMPTS: u32 = 2;
@@ -81,31 +82,9 @@ pub fn read(base: &Path) -> Option<CompileMarker> {
         .and_then(|data| serde_json::from_slice(&data).ok())
 }
 
-#[derive(Debug, Default)]
-pub struct Saves(Turns);
-
-#[derive(Debug)]
-pub struct Save {
-    turn: Turn,
-    marker: Option<CompileMarker>,
-}
-
-impl Saves {
-    pub fn next(&mut self, marker: Option<CompileMarker>) -> Save {
-        Save {
-            turn: self.0.take(),
-            marker,
-        }
-    }
-}
-
-impl Save {
-    pub fn run(self, base: &Path) {
-        let data = self.marker.map(|marker| serde_json::to_vec(&marker));
-        if let Ok(data) = data.transpose() {
-            self.turn.run(|| replace_file(base, MARKER_FILE, data));
-        }
-    }
+pub fn write(base: &Path, marker: Option<&CompileMarker>) -> io::Result<()> {
+    let data = marker.map(serde_json::to_vec).transpose()?;
+    replace_file(base, MARKER_FILE, data)
 }
 
 #[cfg(test)]
@@ -262,37 +241,10 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp dir");
         assert_eq!(read(dir.path()), None);
         let marker = next_attempt(None, "k").expect("first attempt");
-        let mut saves = Saves::default();
-        saves.next(Some(marker.clone())).run(dir.path());
+        write(dir.path(), Some(&marker)).expect("saved");
         assert_eq!(read(dir.path()), Some(marker));
-        let mut relaunched = Saves::default();
-        relaunched.next(None).run(dir.path());
+        write(dir.path(), None).expect("removed");
         assert_eq!(read(dir.path()), None);
-        relaunched.next(None).run(dir.path());
-    }
-
-    #[test]
-    fn the_newest_save_wins_in_whatever_order_they_run() {
-        let marker = |key: &str| next_attempt(None, key);
-        let states = [marker("a"), None, marker("b")];
-        for wanted in 0..27 {
-            let wanted = [wanted / 9, wanted / 3 % 3, wanted % 3].map(|at| &states[at]);
-            for order in [
-                [0, 1, 2],
-                [0, 2, 1],
-                [1, 0, 2],
-                [1, 2, 0],
-                [2, 0, 1],
-                [2, 1, 0],
-            ] {
-                let dir = tempfile::tempdir().expect("temp dir");
-                let mut saves = Saves::default();
-                let mut waiting = wanted.map(|state| Some(saves.next(state.clone())));
-                for at in order {
-                    waiting[at].take().expect("runs once").run(dir.path());
-                }
-                assert_eq!(&read(dir.path()), wanted[2], "{wanted:?} in {order:?}");
-            }
-        }
+        write(dir.path(), None).expect("already gone");
     }
 }

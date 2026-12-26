@@ -21,7 +21,7 @@ use ardia_content_rules::compile_guard::{self, CompileMarker};
 use ardia_content_rules::user_filters::{self, Bisect, RejectedUserFilters, UserFilters};
 use ardia_content_rules::{
     Bundled, FOLDER, Settings, assemble, complete_set, filter_files, host_of, identifiers, key,
-    note_change, read_settings, stale, trusted, wanted_rulesets, write_settings,
+    note_change, read_settings, stale, trusted, wanted_rulesets,
 };
 
 mod compiling;
@@ -32,8 +32,8 @@ mod submission;
 use compiling::compile_lists;
 pub use helper::enter_if_requested;
 use isolation::isolate_uncompiled;
-use saves::save_in_order;
-pub use saves::{use_user_filters, user_filters_text};
+use saves::{remove_marker, save_marker, save_rejected, save_settings};
+pub use saves::{unfinished_saves, use_user_filters, user_filters_text};
 use submission::Gather;
 
 type Job = Box<dyn FnOnce() + Send>;
@@ -141,7 +141,6 @@ struct Blocker {
     begin_waiting: bool,
     user_edited: bool,
     compile_guard: compile_guard::Guard,
-    marker_saves: compile_guard::Saves,
     turns: saves::InOrder,
     helper_ends: Option<CompileMarker>,
 }
@@ -445,10 +444,7 @@ pub fn settings_changed(info: Value) {
     let Some((next, began)) = changed else {
         return;
     };
-    save_in_order(
-        |turns| &mut turns.settings,
-        move |base| write_settings(base, &next),
-    );
+    save_settings(next);
     if began {
         reselect();
         apply_all();
@@ -786,26 +782,14 @@ fn compile_again(rulesets: Vec<String>, wanted: String) {
 
 fn rules_loaded(wanted: &str) {
     if with(|b| b.compile_guard.finished(wanted)) {
-        save_marker(None, || {});
+        remove_marker();
     }
 }
 
 fn app_compile_ended(wanted: &str) {
     if with(|b| b.compile_guard.ended(wanted)) {
-        save_marker(None, || {});
+        remove_marker();
     }
-}
-
-fn save_marker(marker: Option<CompileMarker>, then: impl FnOnce() + Send + 'static) {
-    let (save, base) = with(|b| (b.marker_saves.next(marker), b.base.clone()));
-    let carried = crate::counted::carried();
-    std::thread::spawn(move || {
-        let _counting = carried.enter();
-        if let Some(base) = base {
-            save.run(&base);
-        }
-        then();
-    });
 }
 
 fn remove_stale(current: BTreeSet<String>, previous: String) {

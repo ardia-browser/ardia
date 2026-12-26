@@ -268,7 +268,7 @@ const REVIEWED: &[(&str, &str)] = &[
         "no-telemetry",
     ),
     (
-        "webkit/content_rules/mac/saves.rs save_in_order thread",
+        "webkit/content_rules/mac/saves.rs unfinished_saves thread",
         "no-telemetry",
     ),
     (

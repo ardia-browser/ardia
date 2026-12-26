@@ -866,10 +866,17 @@ class FlatpakTests(unittest.TestCase):
     def test_an_interrupt_that_does_not_wake_the_wait_for_the_builder_still_stops_it(self):
         builder = 'import os, sys, time; os.close(1); time.sleep(15); print("finished", file=sys.stderr)'
         code = (
-            'import runpy, signal, sys, threading\n'
+            'import runpy, signal, subprocess, sys, threading\n'
             'formats = runpy.run_path(sys.argv[1])\n'
             'signal.signal(signal.SIGINT, signal.default_int_handler)\n'
-            'threading.Timer(1, signal.raise_signal, (signal.SIGINT,)).start()\n'
+            'wait, waiting = subprocess.Popen.wait, []\n'
+            'def entered(process, timeout=None):\n'
+            '    if not waiting:\n'
+            '        waiting.append(process)\n'
+            '        print("waiting")\n'
+            '        threading.Timer(0.5, signal.raise_signal, (signal.SIGINT,)).start()\n'
+            '    return wait(process, timeout)\n'
+            'subprocess.Popen.wait = entered\n'
             'try:\n'
             '    formats["run_flatpak_builder"]([sys.executable, "-c", sys.argv[2]])\n'
             '    print("not interrupted")\n'
@@ -877,7 +884,7 @@ class FlatpakTests(unittest.TestCase):
             '    print("interrupted")\n'
         )
         result = run(sys.executable, '-IBc', code, formats.__file__, builder)
-        self.assertEqual(result.stdout, 'interrupted\n', result.stderr)
+        self.assertEqual(result.stdout, 'waiting\ninterrupted\n', result.stderr)
         self.assertNotIn('finished', result.stderr)
 
     @unittest.skipUnless(pathlib.Path('/proc/self/stat').exists(), 'needs /proc')

@@ -35,6 +35,7 @@ spec = importlib.util.spec_from_file_location("gpui_tests", sys.argv[1])
 gpui = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gpui)
 codes = []
+running = []
 stripped = []
 
 
@@ -113,11 +114,10 @@ def failed_build():
 
 
 def captured():
-    started = time.monotonic()
     try:
         gpui.capture([sys.executable, "-c", "import time; time.sleep(15)"])
     finally:
-        codes.append(time.monotonic() - started < 12)
+        codes.extend(process.returncode for process in running)
 
 
 def failed_doctests(*_, **__):
@@ -147,6 +147,7 @@ def macos(wait):
 def interrupt():
     while not (gpui.ACTIVE_PROCESSES or stripped):
         time.sleep(0.01)
+    running.extend(gpui.ACTIVE_PROCESSES)
     time.sleep(0.5)
     signal.raise_signal(signal.SIGINT)
 

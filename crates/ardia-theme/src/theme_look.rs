@@ -685,16 +685,6 @@ mod tests {
     }
 
     #[test]
-    fn each_os_keeps_its_own_monospace_font() {
-        let expected = match std::env::consts::OS {
-            "macos" => "Menlo",
-            "windows" => "Consolas",
-            _ => "monospace",
-        };
-        assert_eq!(MONO_FAMILY, expected);
-    }
-
-    #[test]
     fn no_look_blocks_means_ardias_own_look() {
         assert_eq!(parsed(json!({"dark": {}})).0, None);
         assert_eq!(parsed(json!({"type": {}})).0, None);

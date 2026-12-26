@@ -48,6 +48,8 @@ impl PlatformScheduler {
         LocalExecutor::new(session_id, self.clone(), move |runnable| {
             if let Some(scheduler) = scheduler.upgrade() {
                 scheduler.schedule_local(session_id, runnable);
+            } else {
+                std::mem::forget(runnable);
             }
         })
     }
@@ -215,6 +217,46 @@ mod tests {
         fn spawn_realtime(&self, _f: Box<dyn FnOnce() + Send>) {
             panic!("SmokeDispatcher does not implement realtime");
         }
+    }
+
+    #[derive(Default)]
+    struct MainQueue(parking_lot::Mutex<Vec<RunnableVariant>>);
+
+    impl PlatformDispatcher for MainQueue {
+        fn is_main_thread(&self) -> bool {
+            unreachable!()
+        }
+        fn dispatch(&self, _: RunnableVariant, _: Priority) {
+            unreachable!()
+        }
+        fn dispatch_on_main_thread(&self, runnable: RunnableVariant, _: Priority) {
+            self.0.lock().push(runnable);
+        }
+        fn dispatch_after(&self, _: Duration, _: RunnableVariant) {
+            unreachable!()
+        }
+        fn spawn_realtime(&self, _: Box<dyn FnOnce() + Send>) {
+            unreachable!()
+        }
+    }
+
+    #[test]
+    fn a_foreground_task_that_another_thread_wakes_after_the_app_is_gone_harms_nobody() {
+        let main = Arc::new(MainQueue::default());
+        let scheduler = Arc::new(PlatformScheduler::new(main.clone()));
+        let executor = scheduler.foreground_executor();
+        let (wake, woken) = oneshot::channel::<()>();
+        executor.spawn(woken).detach();
+        let first_run = main.0.lock().pop().expect("a spawned task is queued");
+        first_run.run();
+        drop((executor, scheduler));
+        let another_thread = std::thread::spawn(move || wake.send(()));
+        assert_eq!(
+            another_thread.join().unwrap(),
+            Ok(()),
+            "the task still waits"
+        );
+        assert!(main.0.lock().is_empty(), "nothing runs it any more");
     }
 
     #[test]

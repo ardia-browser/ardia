@@ -1405,7 +1405,11 @@ pub fn be_a_scaled_app() {
     source.is_done(&["entered", "pending", "submit", "ended"]);
     assert_eq!(source.moves.get(), 0, "the drag speaks for the pointer");
     a_drags_window_is_gone_after_ten_minutes(&source, &platform.background_executor());
+    source.start();
     source.close();
+    let_go(&engine);
+    drop((platform, host));
+    std::thread::sleep(2 * CHECK_INTERVAL);
 }
 
 fn a_drags_window_is_gone_after_ten_minutes(source: &Source, executor: &gpui::BackgroundExecutor) {

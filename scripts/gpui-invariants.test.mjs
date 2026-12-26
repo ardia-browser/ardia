@@ -7257,9 +7257,10 @@ test("the window reader check rejects raw reads and accepts the shown state", ()
 });
 
 function realThreadWaits(source) {
-  const fns = fnBodies(maskLiterals(withoutComments(source)));
-  const waits = (fn) => /\.allow_parking\(\)/.test(fn.body);
-  return fns.filter((fn) => waits(fn) && !fns.some((inner) => inner !== fn && fn.start < inner.at && inner.end <= fn.end && waits(inner))).map((fn) => fn.name).sort();
+  const text = maskLiterals(withoutComments(source));
+  const fns = fnBodies(text);
+  const waiting = new Set([...text.matchAll(/\.allow_parking\(\)/g)].map(({ index }) => innermostFn(fns, index)).filter(Boolean));
+  return [...waiting].map((fn) => fn.name).sort();
 }
 
 test("only the listed gpui tests wait for real threads (#13763)", () => {
@@ -7269,6 +7270,7 @@ test("only the listed gpui tests wait for real threads (#13763)", () => {
   assert.deepEqual(found, appThreadTests.waitsForRealThreads, "allow_parking() turns GPUI's thread check off for the rest of the test, so list the test in scripts/gpui-app-thread-tests.json");
   assert.match(functionBody(read(helper), "may_wake_windows"), /allow_parking\(\);\s*cx\.executor\(\)\.forbid_parking\(\);/, "only the thread check is relaxed: waiting stays forbidden");
   assert.deepEqual(realThreadWaits("fn a() { cx.executor().allow_parking(); }\nfn b() { // cx.allow_parking();\n}\nfn c() { fn d() { cx.allow_parking(); } }"), ["a", "d"]);
+  assert.deepEqual(realThreadWaits("fn outer() { cx.allow_parking(); fn inner() { cx.allow_parking(); } }"), ["inner", "outer"], "a nested function doesn't hide its parent's own call");
 });
 
 test("nothing between the engine and the first window waits for the control pipe list or the crash guard to reach the disk (#13496)", () => {

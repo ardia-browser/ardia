@@ -96,6 +96,11 @@ impl Folders {
     }
 
     #[cfg(test)]
+    pub fn is_free(&self) -> bool {
+        self.turn.try_lock().is_some()
+    }
+
+    #[cfg(test)]
     pub fn read_by(&self, thread: std::thread::ThreadId) -> bool {
         self.readers.lock().contains(&thread)
     }

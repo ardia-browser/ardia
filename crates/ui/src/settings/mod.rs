@@ -221,8 +221,7 @@ pub struct SettingsWindowView {
     blocker_outage_noted: bool,
     last_blocker: Option<crate::site::model::ContentBlockerView>,
     pub(crate) rename_input: Entity<TextInput>,
-    profile_edit: Option<profile_actions::ProfileEdit>,
-    pub(crate) rename_sheet: Option<state::ProfileId>,
+    rename_sheet: Option<profile_actions::ProfileEdit>,
     pub(crate) container_name: Entity<TextInput>,
     pub(crate) container_sheet: Option<containers::ContainerSheet>,
     pub(crate) people: Entity<crate::profiles::layer::PeopleLayer>,
@@ -447,7 +446,6 @@ impl SettingsWindowView {
             blocker_outage_noted: false,
             last_blocker,
             rename_input,
-            profile_edit: None,
             rename_sheet: None,
             container_name,
             container_sheet: None,
@@ -1071,7 +1069,11 @@ impl SettingsWindowView {
 
     fn sync(&mut self, topics: Topics, window: &mut Window, cx: &mut Context<Self>) {
         let shown_before = panes::selected_profile(self);
+        let spaces = self.state.settings.spaces_enabled;
         self.state = crate::store_link::utility_snapshot(self.host.store());
+        if self.rename_sheet.is_some() && self.state.settings.spaces_enabled != spaces {
+            self.close_sheets(window, cx);
+        }
         if self.pane == Pane::Spaces && !self.state.settings.spaces_enabled {
             self.pane = Pane::Profiles;
         }
@@ -1220,7 +1222,6 @@ impl SettingsWindowView {
     }
 
     fn close_sheets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.profile_edit = None;
         self.rename_sheet = None;
         self.site_sheet = SiteSheet::Closed;
         self.container_sheet = None;
@@ -1341,7 +1342,7 @@ impl SettingsWindowView {
             return;
         }
         match choice {
-            "rename" => self.open_rename(profile, window, cx),
+            "rename" => self.open_rename(profile_actions::ProfileEdit::Name(profile), window, cx),
             "details" => {
                 self.profile = Some(profile);
                 cx.notify();

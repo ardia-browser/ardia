@@ -21,9 +21,11 @@ pub fn rename_sheet(view: &SettingsWindowView) -> AnyElement {
     use crate::primitives::tokens::SheetSize;
     let p = view.look.p;
     use crate::settings::profile_actions::ProfileEdit;
-    let (title, confirm) = match &view.profile_edit {
-        Some(ProfileEdit::Create | ProfileEdit::Move) => ("New Profile", "Create"),
-        None if view.state.settings.spaces_enabled => ("Rename Space", "Rename"),
+    let (title, confirm) = match &view.rename_sheet {
+        Some(ProfileEdit::Create | ProfileEdit::Move(_)) => ("New Profile", "Create"),
+        Some(ProfileEdit::Name(_)) if view.state.settings.spaces_enabled => {
+            ("Rename Space", "Rename")
+        }
         _ => ("Rename Profile", "Rename"),
     };
     Dialog::sheet("rename-sheet", SheetSize::S, &p)

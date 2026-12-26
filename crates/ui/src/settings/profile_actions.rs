@@ -6,9 +6,10 @@ use state::{
 };
 
 pub(super) enum ProfileEdit {
-    Rename(String),
+    Name(ProfileId),
+    LocalName(ProfileId, String),
     Create,
-    Move,
+    Move(ProfileId),
 }
 
 pub(super) fn menu_titles(spaces: bool) -> (&'static str, &'static str, &'static str) {
@@ -43,31 +44,27 @@ impl SettingsWindowView {
 
     pub(super) fn open_rename(
         &mut self,
-        profile: state::ProfileId,
+        edit: ProfileEdit,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let name = self.rename_text(&profile);
-        self.rename_sheet = Some(profile);
+        let name = match &edit {
+            ProfileEdit::Name(id) => {
+                let Some(profile) = self.state.profiles.get(id) else {
+                    return;
+                };
+                profile.name.clone()
+            }
+            ProfileEdit::LocalName(_, owner) => local_name(&self.state, owner),
+            ProfileEdit::Create | ProfileEdit::Move(_) => String::new(),
+        };
+        self.rename_sheet = Some(edit);
         self.rename_input
             .update(cx, |input, cx| input.set_text(name, true, cx));
         cx.defer_in(window, |view, window, cx| {
             crate::primitives::text_input::focus_input(&view.rename_input, window, cx);
         });
         cx.notify();
-    }
-
-    pub(super) fn rename_text(&self, profile: &ProfileId) -> String {
-        match &self.profile_edit {
-            Some(ProfileEdit::Rename(owner)) => local_name(&self.state, owner),
-            Some(_) => String::new(),
-            None => self
-                .state
-                .profiles
-                .get(profile)
-                .map(|p| p.name.clone())
-                .unwrap_or_default(),
-        }
     }
 
     pub(super) fn identity_command(
@@ -82,17 +79,20 @@ impl SettingsWindowView {
         let Some(profile) = panes::selected_profile(self) else {
             return false;
         };
-        self.profile_edit = match id {
+        let edit = match id {
             "settings:resetIdentity" | "settings:deleteIdentity" => {
                 self.confirm_identity_change(profile, id == "settings:deleteIdentity", window, cx);
                 return true;
             }
-            "settings:renameIdentity" => data_of(&self.state, &profile).map(ProfileEdit::Rename),
-            "settings:createIdentity" => Some(ProfileEdit::Create),
-            "settings:createIdentityHere" => Some(ProfileEdit::Move),
+            "settings:renameIdentity" => {
+                let owner = self.state.profiles[&profile].data_key().to_owned();
+                ProfileEdit::LocalName(profile, owner)
+            }
+            "settings:createIdentity" => ProfileEdit::Create,
+            "settings:createIdentityHere" => ProfileEdit::Move(profile),
             _ => return false,
         };
-        self.open_rename(profile, window, cx);
+        self.open_rename(edit, window, cx);
         true
     }
 
@@ -138,15 +138,14 @@ impl SettingsWindowView {
                 return;
             }
             let state = host.store().snapshot();
-            if data_of(&state, &profile).as_ref() != Some(&owner)
+            if !state.settings.spaces_enabled
+                || data_of(&state, &profile).as_ref() != Some(&owner)
                 || shared_with(&state, &profile) != spaces
+                || delete && !can_delete_profile(&state, &profile)
             {
                 return;
             }
             if delete {
-                if !can_delete_profile(&state, &profile) {
-                    return;
-                }
                 spaces.sort_by_key(|id| id.as_str() == owner);
                 for profile in spaces {
                     host.dispatch(Action::DeleteProfile { profile });
@@ -174,20 +173,34 @@ impl SettingsWindowView {
     }
 
     pub(super) fn rename_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(profile) = self.rename_sheet.clone() else {
-            return;
-        };
         let name = self.rename_input.read(cx).text().trim().to_owned();
         if name.is_empty() {
             return;
         }
-        let owner = match self.profile_edit.take() {
-            Some(ProfileEdit::Move) => {
-                self.host
-                    .dispatch(Action::MoveSpace(profile, Destination::New(name.clone())));
-                None
+        let Some(edit) = self.rename_sheet.take() else {
+            return;
+        };
+        self.close_sheets(window, cx);
+        let mut state = self.host.store().snapshot();
+        let owner = match edit {
+            ProfileEdit::Name(profile) => {
+                self.host.dispatch(rename_action(profile, name));
+                self.profile_name_for = None;
+                return;
             }
-            Some(ProfileEdit::Create) => {
+            _ if !state.settings.spaces_enabled => return,
+            ProfileEdit::Move(profile) => {
+                self.host
+                    .dispatch(Action::MoveSpace(profile, Destination::New(name)));
+                return;
+            }
+            ProfileEdit::LocalName(profile, owner) => {
+                if data_of(&state, &profile).as_ref() != Some(&owner) {
+                    return;
+                }
+                owner
+            }
+            ProfileEdit::Create => {
                 let new = self.host.store().ids().profile();
                 self.host.dispatch(Action::CreateProfileAs {
                     id: new.clone(),
@@ -195,29 +208,18 @@ impl SettingsWindowView {
                     color: None,
                     icon: None,
                 });
-                if !self.host.store().snapshot().profiles.contains_key(&new) {
+                state = self.host.store().snapshot();
+                if !state.profiles.contains_key(&new) {
                     return;
                 }
                 self.profile = Some(new.clone());
-                Some(new.to_string())
-            }
-            Some(ProfileEdit::Rename(owner)) => {
-                data_of(&self.state, &profile).filter(|current| *current == owner)
-            }
-            None => {
-                self.host.dispatch(rename_action(profile, name.clone()));
-                self.profile_name_for = None;
-                None
+                new.to_string()
             }
         };
-        if let Some(owner) = owner {
-            let state = self.host.store().snapshot();
-            let mut names = state.settings.local_profile_names.clone();
-            names.insert(owner, name);
-            self.host.dispatch(panes::update_settings(
-                SettingsPatch::new().set("localProfileNames", names),
-            ));
-        }
-        self.close_sheets(window, cx);
+        let mut names = state.settings.local_profile_names.clone();
+        names.insert(owner, name);
+        self.host.dispatch(panes::update_settings(
+            SettingsPatch::new().set("localProfileNames", names),
+        ));
     }
 }

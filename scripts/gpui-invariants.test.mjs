@@ -245,6 +245,31 @@ test("a Windows draw that renders or presents no frame never reports it as shown
   assert.doesNotMatch(withoutComments(read(composition)), /\.map\(\|\(\)\| true\)/, `${composition}: a composed draw passes the base draw's result through`);
 });
 
+const drawsScrollBlur = (code) =>
+  ["blurs_painted_frame", "composites_opacity_groups"].some((name) => {
+    const body = functionBody(code, name);
+    return body !== null && !/^\{\s*(?:return\s+)?false\s*;?\s*\}$/.test(body);
+  });
+
+test("every desktop window draws the scroll edge blur, as a group or over the painted frame (#16498, #16520)", () => {
+  const windows = rust("third_party/gpui").filter((path) => /impl PlatformWindow for/.test(production(read(path))) && !/headless|platform\/test/.test(path));
+  assert.equal(windows.length, 4, windows.join(", "));
+  for (const path of windows) {
+    assert.ok(drawsScrollBlur(withoutComments(production(read(path)))), `${path}: with_scroll_blur would paint no blur here and say nothing`);
+  }
+});
+
+test("the scroll edge blur rule rejects a window that answers false or not at all", () => {
+  const window = (name, body) => `impl PlatformWindow for W {\n    fn ${name}(&self) -> bool {\n        ${body}\n    }\n\n    fn other(&self) -> bool {\n        true\n    }\n}\n`;
+  for (const name of ["blurs_painted_frame", "composites_opacity_groups"]) {
+    assert.equal(drawsScrollBlur(window(name, "true")), true, name);
+    assert.equal(drawsScrollBlur(window(name, "renderer.is_some_and(|renderer| renderer.blurs_painted_frame())")), true, name);
+    assert.equal(drawsScrollBlur(window(name, "false")), false, name);
+    assert.equal(drawsScrollBlur(window(name, "return false;")), false, name);
+  }
+  assert.equal(drawsScrollBlur(window("something_else", "true")), false);
+});
+
 test("a Windows window the app dropped reports no hover, exit, popup input or hit test while its HWND waits for destruction (#16380)", () => {
   const src = "third_party/gpui/gpui_windows/src";
   const guarded = [["events.rs", "report_hovered"], ["events.rs", "send_mouse_exit"], ["events.rs", "handle_hit_test_msg"], ["fast/popup_host/panel.rs", "dispatch"]];
@@ -6552,9 +6577,15 @@ test("a video in Picture in Picture never pulls the browser past a Little Ardia 
   assert.match(functionBody(links, "will_become_active"), /let expected = little_ardia_expected\(\);/);
 });
 
-test("a summoned Little Ardia is brought to the Space being looked at before Ardia takes the front", () => {
-  const summon = functionBody(production(read(`${app}/link_activation/mac/mod.rs`)), "activate_summoned");
-  assert.match(summon, /bring_little_window_here\([^]*?activateIgnoringOtherApps/);
+test("every new Little Ardia, from a link too, is brought to the Space being looked at before anything else", () => {
+  const comesHereFirst = /\bif visible\b[^{]*\{\s*here::bring\(&window\);\s*if summoned \{\s*activate_summoned\(&window\);\s*\} else \{\s*shown_from_link\(&window\);/;
+  const opened = functionBody(production(read(`${app}/link_activation/mac/mod.rs`)), "little_opened");
+  assert.match(opened, comesHereFirst);
+  const bring = "here::bring(&window);";
+  assert.doesNotMatch(opened.replace(bring, ""), comesHereFirst);
+  assert.doesNotMatch(opened.replace(bring, "").replace("activate_summoned(", `${bring} activate_summoned(`), comesHereFirst);
+  const here = production(read(`${app}/link_activation/mac/here.rs`));
+  assert.match(functionBody(here, "bring"), /bring_little_window_here\(/);
 });
 
 test("a summoned Little Ardia takes the keyboard when macOS gives it to a window on another display", () => {
@@ -7627,4 +7658,44 @@ test("plugin slots cap deferred priority below chrome overlays and GPUI occludes
 
   const retained = read("third_party/gpui/gpui/src/fast/retained.rs");
   assert.match(retained, /pub\(crate\) deferred_priority_cap:/, "RetainedContext must record deferred_priority_cap across cached subtrees");
+});
+
+const phasedCommandScrolls = (path, source) => {
+  const command = path.endsWith(".rs") ? /NSEventModifierFlags::Command/ : /NSEventModifierFlagCommand/;
+  return /momentumPhase/.test(source) && /[sS]croll/.test(source) && command.test(source);
+};
+
+test("a scroll that acts on Command decides when it begins (#16960)", () => {
+  const latches = {
+    "crates/ardia-app/src/scroll_zoom/macos.rs": () => {
+      const { fns } = productionFns(read("crates/ardia-app/src/scroll_zoom.rs"));
+      const zooms = fns.find((fn) => fn.name === "zooms")?.body ?? "";
+      assert.match(zooms, /Phase::Began => \{[^}]*self\.gesture_command = command;/, "a phased scroll remembers Command from its first event");
+      assert.match(zooms, /self\.gesture_command && !self\.gesture_trackpad\s*\}?\s*$/, "a phased scroll zooms by what it remembered, not by the Command key of the current event");
+    },
+    "crates/ardia-engine/src/macos/pip/ArdiaPiPController+Swipe.mm": () => {
+      const swipe = block(read("crates/ardia-engine/src/macos/pip/ArdiaPiPController+Swipe.mm"), /\+ \(BOOL\)handleSwipe:\(NSEvent \*\)event \{([\s\S]*?)\n\}/, "the PiP swipe");
+      const began = block(swipe, /\n  if \(phase & \(NSEventPhaseBegan \| NSEventPhaseMayBegin\)\) \{([\s\S]*?)\n  \}/, "the start of a PiP swipe");
+      assert.equal(swipe.replace(began, "").includes("modifierFlags"), false, "a PiP swipe reads Command only when it begins");
+    },
+    "crates/ardia-engine/src/macos/pip/ArdiaPiPZoom+Routing.mm": () => {
+      const route = block(read("crates/ardia-engine/src/macos/pip/ArdiaPiPZoom+Routing.mm"), /\+ \(BOOL\)route:\(NSEvent \*\)event \{([\s\S]*?)\n\}/, "the PiP scroll route");
+      assert.match(route, /StartsScrollZoom\(gScrollHeldCommand, fresh, command\)/);
+      assert.match(route, /if \(!starts\) return NO;/);
+    },
+  };
+  const sources = files("crates", (path) => /\.(rs|mm|m)$/.test(path) && !/(?:^|\/)[^/]*tests?\.rs$/.test(path));
+  const found = sources.filter((path) => phasedCommandScrolls(path, path.endsWith(".rs") ? production(read(path)) : withoutComments(read(path))));
+  assert.deepEqual(found, Object.keys(latches).sort(), "a new handler that reads scroll phases and the Command key must latch Command when the scroll begins (WheelZoom::zooms, StartsScrollZoom) and be listed here");
+  for (const check of Object.values(latches)) check();
+});
+
+test("the page script never cancels a pinch as a Command scroll (#16959)", () => {
+  const script = read("crates/ardia-engine/src/page_script.js");
+  const handler = block(script, /const onCommandWheel = guard\(\(e\) => \{([\s\S]*?)\n    \}\);/, "onCommandWheel");
+  const pinch = handler.indexOf("if (isPinch(e)) return;");
+  assert.ok(pinch >= 0 && pinch < handler.indexOf("apply(cancel, e, [])"), "Chromium sends a pinch as wheel events with ctrlKey: let them through before cancelling anything");
+  assert.match(script, /const isPinch = \(e\) => withControl\(e\) && !controlHeld;/);
+  const blocking = [...script.matchAll(/\["wheel", (\w+), blocking\]/g)].map((match) => match[1]);
+  assert.deepEqual([...new Set(blocking)], ["onCommandWheel"], "a new wheel listener that can cancel must let pinches through too");
 });

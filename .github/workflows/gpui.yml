@@ -852,6 +852,7 @@ jobs:
           args=(linux "$REPORT" --crates "$GPUI_CRATES" --shard "$SHARD" --archive "$RUNNER_TEMP/gpui-linux-tests")
           [ -n "$HARNESSES" ] && args+=("$HARNESSES")
           [ -n "$VISUAL" ] && args+=("$VISUAL")
+          umask 0002
           exec python3 -I scripts/ci/gpui-tests.py "${args[@]}"
           BASH
       - name: Linux shadow knockout

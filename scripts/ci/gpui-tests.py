@@ -82,6 +82,7 @@ TEST_FN = re.compile(
 )
 TEST_ATTR = re.compile(r'#\[(?:[\w:]+::)?test\b')
 BRACE_TOKEN = re.compile(r'''[{}"']|/[*/]|b?r#*"|b"''')
+QUOTE_TOKEN = re.compile(r'''["']|/[*/]|b?r#*"|b"''')
 MACOS_APP_CASES = (
     "applescript_main_thread",
     "hosted_input",
@@ -1868,9 +1869,18 @@ def brace_body(text, open_pos):
     return text[open_pos:planner_cfg_helpers().brace_end(text, open_pos)]
 
 
+def find_in_code(pattern, text):
+    code = 0
+    for match in pattern.finditer(text):
+        while (token := QUOTE_TOKEN.search(text, code, match.start())):
+            code = skip_rust_non_code(text, token.start()) or token.end()
+        if code <= match.start():
+            yield match
+
+
 def inline_mod_spans(text):
     spans = []
-    for match in INLINE_MOD_DECL.finditer(text):
+    for match in find_in_code(INLINE_MOD_DECL, text):
         open_pos = match.end() - 1
         spans.append((open_pos, planner_cfg_helpers().brace_end(text, open_pos), match.group(1)))
     return spans
@@ -2021,7 +2031,22 @@ def windows_modules_may_have_tests(prefixes, mod_prefixes, inline):
     return False
 
 
+def reads_all_sources(text):
+    return 'env!("CARGO_MANIFEST_DIR")' in text and '.join("src")' in text
+
+
+def helpers_that_read_all_sources(text):
+    if not reads_all_sources(text):
+        return []
+    return [
+        match.group(1) for match in find_in_code(re.compile(r'\bfn\s+(\w+)\s*\('), text)
+        if (open_pos := text.find("{", match.end())) != -1 and reads_all_sources(brace_body(text, open_pos))
+    ]
+
+
 def uses_platform_test_inputs(text, platform, filesystem=False):
+    if reads_all_sources(text):
+        return True
     if filesystem and FILESYSTEM_CALL.search(text):
         return True
     if platform == "macos":
@@ -2099,6 +2124,7 @@ def scan_source_tree(root, platform, *, filesystem=False):
                         inline.append((owner, attrs + followed[0][mod_pos - match.end():-1] + brace_body(text, followed.end() - 1)))
         if "macro_rules!" in text and f'cfg!(target_os = "{platform}")' in text:
             prefixes.update(f"{base}::" if base else "" for base in bases)
+        source_readers = helpers_that_read_all_sources(text)
         for match in TEST_FN.finditer(text):
             attrs, fn_name = match.group(1), match.group(2)
             if not TEST_ATTR.search(attrs):
@@ -2108,7 +2134,9 @@ def scan_source_tree(root, platform, *, filesystem=False):
                 continue
             open_pos = text.find("{", match.end())
             body = brace_body(text, open_pos) if open_pos != -1 else ""
-            if text_has_platform_cfg(body, platform) or uses_platform_test_inputs(body, platform, filesystem):
+            if text_has_platform_cfg(body, platform) or uses_platform_test_inputs(body, platform, filesystem) or any(
+                re.search(rf'\b{name}\(', body) for name in source_readers
+            ):
                 direct_tests.update((owner, fn_name) for owner in owners(match.start()))
     if platform == "windows" and root.name == "src" and prefixes and "" not in prefixes and not direct_tests:
         if not windows_modules_may_have_tests(prefixes, mod_prefixes, inline):

@@ -18,7 +18,7 @@ impl AppCoordinator {
         self.spawn(async move {
             let removal = match removing {
                 Some(removing) => removing.await.unwrap_or_else(|_| PluginRemoval {
-                    reason: Some("The plugin couldn't be removed. Try again.".into()),
+                    reason: Some(crate::plugins::v3::NOT_REMOVED.into()),
                     ..PluginRemoval::default()
                 }),
                 None => PluginRemoval::default(),

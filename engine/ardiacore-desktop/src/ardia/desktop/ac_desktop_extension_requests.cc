@@ -8,6 +8,7 @@
 #include "ardia/desktop/ac_desktop_extension_view_policy.h"
 #include "ardia/desktop/ac_desktop_tab_observer.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback.h"
 #include "base/no_destructor.h"
 #include "base/scoped_observation.h"
 #include "base/time/time.h"
@@ -51,6 +52,8 @@ class PopupWait : public BrowserCollectionObserver {
       AnswerExtensionPopup(request_, nullptr);
     }
   }
+
+  base::OnceClosure close_popup;
 
  private:
   const int request_;
@@ -117,6 +120,12 @@ bool IsExtensionPopupWaiting(int request,
                               extension_id);
 }
 
+void CloseExtensionPopupIfTabMoves(int request, base::OnceClosure close) {
+  if (request != 0 && request == Requests().current()) {
+    Wait()->close_popup = std::move(close);
+  }
+}
+
 void EndExtensionPopupOfMovedTab(BrowserWindowInterface* browser) {
   if (Requests().current() == 0) {
     return;
@@ -128,7 +137,11 @@ void EndExtensionPopupOfMovedTab(BrowserWindowInterface* browser) {
     const int moved =
         page ? Requests().Move(page->key(), browser, g_window_of(browser)) : 0;
     if (moved != 0) {
+      base::OnceClosure close = std::move(Wait()->close_popup);
       AnswerExtensionPopup(moved, nullptr);
+      if (close) {
+        std::move(close).Run();
+      }
       return;
     }
   }

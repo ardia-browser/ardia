@@ -201,7 +201,8 @@ class DesktopHostParityTests(unittest.TestCase):
         requests = (DESKTOP / 'ac_desktop_extension_requests.cc').read_text()
         self.assertRegex(body(requests, r'void EndExtensionPopupOfMovedTab\('),
                          r'Requests\(\)\.Move\(page->key\(\), browser, g_window_of\(browser\)\)[^}]*'
-                         r'AnswerExtensionPopup\(moved, nullptr\);')
+                         r'close = std::move\(Wait\(\)->close_popup\);\s*AnswerExtensionPopup\(moved, nullptr\);\s*'
+                         r'if \(close\) \{\s*std::move\(close\)\.Run\(\);')
         self.assertIn('g_window_of(&browser)', body(requests, r'OpenActionPopup\('))
         self.assertIn('g_window_of(browser)', body(requests, r'bool IsExtensionPopupWaiting\('))
         view = (DESKTOP / 'ac_desktop_extension_view.cc').read_text()
@@ -211,9 +212,9 @@ class DesktopHostParityTests(unittest.TestCase):
         failed = 'AnswerExtensionPopup(popup_request_, nullptr);'
         for ending in (r'DesktopExtensionView::~DesktopExtensionView\(\)', r'void DesktopExtensionView::CloseSoon\(\)'):
             self.assertIn(failed, body(view, ending))
-        self.assertRegex(view, r'kPopup && tab\) \{\s*tab_detach_subscription_ = tab->RegisterWillDetach\(')
-        self.assertRegex(body(view, r'void DesktopExtensionView::OnTabWillDetach\('),
-                         r'kInsertIntoOtherWindow\) \{\s*CloseSoon\(\);')
+        self.assertRegex(opened, r'CloseExtensionPopupIfTabMoves\(\s*options\.popup_request,\s*'
+                                 r'base::BindOnce\(&DesktopExtensionView::CloseSoon,\s*view->weak_factory_')
+        self.assertNotIn('RegisterWillDetach', view)
         self.assertRegex(body(view, r'void DesktopExtensionView::OnLoaded\(\)'),
                          r'shown =\s*host_->IsRendererLive\(\) && host_->document_element_available\(\);\s*'
                          r'AnswerExtensionPopup\(popup_request_, shown \? host_\.get\(\) : nullptr\);')

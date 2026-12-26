@@ -5,6 +5,7 @@
 #include <string>
 
 #include "ardia/desktop/ac_desktop_engine_ops.h"
+#include "base/functional/callback_forward.h"
 #include "chrome/browser/ui/extensions/extension_popup_types.h"
 
 class BrowserWindowInterface;
@@ -19,6 +20,7 @@ void UninstallDesktopExtensionRequests();
 bool IsExtensionPopupWaiting(int request,
                              const BrowserWindowInterface* browser,
                              const std::string& extension_id);
+void CloseExtensionPopupIfTabMoves(int request, base::OnceClosure close);
 void EndExtensionPopupOfMovedTab(BrowserWindowInterface* browser);
 void AnswerExtensionPopup(int request, extensions::ExtensionHost* shown);
 

@@ -831,6 +831,50 @@ fn escape_keeps_the_downloads(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn closing_a_window_makes_ardia_look_again_whether_it_is_in_front(cx: &mut gpui::TestAppContext) {
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Blank;
+    impl gpui::Render for Blank {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            gpui::div()
+        }
+    }
+
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let app = crate::tab_lifecycle::tests::World::new(0).app;
+    for _ in 0..12 {
+        if app.pump().rounds == 0 {
+            break;
+        }
+    }
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let woken = wakes.clone();
+    app.set_waker(move || {
+        woken.fetch_add(1, Ordering::SeqCst);
+    });
+    cx.update(|cx| super::watch_closed_windows(app.clone(), cx));
+    let window: gpui::AnyWindowHandle = cx.add_window(|_, _| Blank).into();
+    cx.run_until_parked();
+    assert!(cx.update(|cx| cx.active_window()).is_some());
+    let before = wakes.load(Ordering::SeqCst);
+    window
+        .update(cx, |_, window, _| window.remove_window())
+        .unwrap();
+    assert!(
+        wakes.load(Ordering::SeqCst) > before,
+        "nothing else tells Ardia that another app is in front now (#17243)"
+    );
+    app.set_waker(|| {});
+}
+
+#[gpui::test]
 fn a_pump_that_stays_busy_gives_the_platform_a_turn_before_pumping_again(
     cx: &mut gpui::TestAppContext,
 ) {

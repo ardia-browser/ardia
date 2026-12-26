@@ -155,6 +155,7 @@ fn open_placeholder_with_focus(
 
 fn watch_closed_windows(coordinator: Arc<AppCoordinator>, cx: &mut App) {
     cx.on_window_closed(move |cx, closed| {
+        coordinator.wake();
         crate::window_watch::closed(closed);
         crate::mouse_shortcuts::forget_settings_window(closed);
         coordinator.front_window_closed(closed);

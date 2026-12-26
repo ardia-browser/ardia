@@ -869,6 +869,7 @@ impl Platform for WindowsPlatform {
     fn active_window(&self) -> Option<AnyWindowHandle> {
         let active_window_hwnd = unsafe { GetActiveWindow() };
         self.window_from_hwnd(active_window_hwnd)
+            .filter(|inner| !inner.state.fast_teardown.dropped())
             .map(|inner| inner.handle)
     }
 

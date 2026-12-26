@@ -6677,6 +6677,12 @@ test("Search with Little Ardia is never larger than its display, and its panel f
   assert.doesNotMatch(search, /px\(BAR_WIDTH/, "a fixed width runs past a narrow display");
 });
 
+test("a closed window is no longer the active one, so the shortcuts from other apps come back at once", () => {
+  const platform = production(read("third_party/gpui/gpui_windows/src/platform.rs"));
+  assert.match(functionBody(platform, "active_window"), /\.filter\(\|inner\| !inner\.state\.fast_teardown\.dropped\(\)\)/);
+  assert.match(functionBody(production(read(`${app}/shell/mod.rs`)), "watch_closed_windows"), /\bcoordinator\.wake\(\);/);
+});
+
 test("a link from another app carries where it was clicked to the Little Ardia it opens", () => {
   const bridge = read("crates/ardia-engine/src/macos/bridge.mm");
   assert.match(bridge, /opened\[@"pointer"\] = ardia_links::Pointer\(NSEvent\.mouseLocation\);/);

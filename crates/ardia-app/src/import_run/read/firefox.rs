@@ -38,7 +38,8 @@ pub(super) fn read_firefox(
     let sidebar = (by_spaces(plan) || (zen_sidebar && wants(plan, "favorites"))).then(|| {
         let (dir, id) = (dir.to_path_buf(), profile.id.clone());
         patience.part(&patience::SIDEBAR, move |_| {
-            zen::load(&dir, &id).map_err(|problem| zen_session_failure(&dir, problem))
+            zen::load(&dir, &id, crate::favicons::rasterize_png)
+                .map_err(|problem| zen_session_failure(&dir, problem))
         })
     });
     let mut session_icons = Vec::new();
@@ -57,7 +58,7 @@ pub(super) fn read_firefox(
                 .iter()
                 .map(|s| s.container.unwrap_or(0))
                 .collect();
-            session_icons = sidebar.favicons.clone();
+            session_icons = sidebar.favicons;
             read.spaces = Some(Ok(if by_spaces(plan) {
                 spaces_wanted(plan, sidebar.spaces)
             } else {

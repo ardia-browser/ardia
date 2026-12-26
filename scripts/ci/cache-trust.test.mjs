@@ -101,16 +101,19 @@ test("a matching main lock skips the immutable PR key and only a miss enables th
 
 test("GPUI macOS native and lint jobs share main caches under the Rust save policy", () => {
   const { jobs } = parse(readFileSync(new URL("../../.github/workflows/gpui.yml", import.meta.url), "utf8"));
-  for (const [id, prefix] of [["macos", "gpui-macos-v3"], ["macos-lint", "gpui-macos-clippy-v3"]]) {
+  for (const [id, prefix] of [["macos", "gpui-macos-v4"], ["macos-lint", "gpui-macos-clippy-v3"]]) {
     const { steps } = jobs[id];
     const rust = steps.find((step) => step.uses === "./.github/actions/rust-env");
     assert.equal(rust.with.cache_prefix, prefix, id);
     assert.equal(rust.with.cache_window_hours, undefined, id);
     assert.equal(rust.with.fallback_cache_prefix, undefined, id);
     const save = steps.find((step) => step.uses === "./.github/actions/rust-cache-save");
-    for (const key of ["key_prefix", "lock", "save", "main_scope"]) {
+    for (const key of ["key_prefix", "lock", "main_scope"]) {
       assert.equal(save.with[key], "${{ steps.env.outputs." + key + " }}", `${id}.${key}`);
     }
+    assert.equal(save.with.save, id === "macos"
+      ? "${{ steps.env.outputs.save == 'true' && steps.incremental.outputs.staged == 'true' }}"
+      : "${{ steps.env.outputs.save }}", `${id}.save`);
   }
 });
 
@@ -279,6 +282,19 @@ test("Linux and Windows workflows guard every actions/cache/save step to refs/he
       }
     }
     assert.ok(count >= 6, `${name} still has guarded cache saves`);
+  }
+});
+
+test("only main marks the Windows app cache as saved", () => {
+  const read = (name) => parse(readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), "utf8"));
+  const record = read("windows.yml").jobs["gpui-x64-build"].steps.find((step) => step.id === "cache-saved");
+  const condition = record.if.replace("success()", "true").replace("env.PACKAGE_BUILD", "'true'").replace("inputs.version", "''");
+  const on = (ref, event, save = "true") => evaluate(condition.replace("github.ref", `'${ref}'`).replace("steps.env.outputs.save", `'${save}'`), event);
+  assert.equal(on("refs/heads/main", "pull_request"), false);
+  assert.equal(on("refs/heads/topic", "workflow_dispatch"), false);
+  for (const event of ["push", "workflow_dispatch"]) {
+    assert.equal(on("refs/heads/main", event), true);
+    assert.equal(on("refs/heads/main", event, "false"), false, "an exact cache hit saves nothing");
   }
 });
 

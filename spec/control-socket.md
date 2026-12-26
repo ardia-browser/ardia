@@ -66,13 +66,13 @@ UI update still happens.
   search that resumes after its client left makes no handles (`still_answering` in `control_ops/history.rs`).
 - **A question leaves with its client.** While a confirmation that a request caused is up, Ardia checks that the client
   is there and control is on (`ask_for_caller` in `control_ops/kit.rs`, `close_in` in `control_ops/windows.rs`). When
-  either goes, the call ends and `windows.close` frees its one-close-per-window claim, so a later close asks again. On
-  macOS `windows.close`'s sheet is taken away too (`close_warnings/macos.rs`); elsewhere it stays until it is answered,
-  and a yes given after that changes nothing.
+  either goes, the call ends and `windows.close` frees its one-close-per-window claim, so a later close asks again. The
+  question of `windows.close` is taken away too (`close_warnings/macos.rs`, `close_warnings/platform.rs`). Where a dialog
+  can't be taken away it stays until it is answered, and a yes given after that changes nothing.
 - **The UI's path, not a shortcut.** Where the UI does more than one store call, the socket does the same:
   `windows.close` goes through the window close guard (it asks first when the user set **Ask before closing a window
-  with multiple tabs**, answers `refused` if they cancel, and keeps the last window to reopen). It shares the UI's
-  one-close-per-window guard (a second close of a window that is already asking or closing answers `refused`), and
+  with multiple tabs**, or while a download that isn't private runs, answers `refused` if they cancel, and keeps the last window to reopen). It shares the UI's
+  one-close-per-window guard (a second close of a window that is already asking, also with the close button's own download question, or closing answers `refused`, as does one whose question would replace a dialog open in that window), asks again when the close would take a tab its question didn't count or when a download runs that it didn't name, even if the setting was turned off meanwhile, and
   decides whether a window is the last one at the moment its close commits, counting windows still animating closed as
   present, so two closes at once keep exactly one window to reopen. A close that is cancelled or refused (a tab arrived during the animation, or nobody could see the question) drops
   any last-window marker while a regular window is open, so the marker only ever sits on
@@ -282,6 +282,7 @@ changes it today, 🔍 read only, 🗺️ designed below, ⛔ deliberately not e
 | `run` | yes | Runs a menu command in a window or on a tab |
 | `offscreen` | yes | Moves a tab the command opened off-screen |
 | `subscribe` | yes | Events and decide hooks this connection serves: `{events, fullUrls?, idle?, hooks?}` |
+| `input` | yes | Test input for a window, only with `ARDIA_TEST_INPUT=1`: `{ queued, window }`. `drag`, `down`, `up`, `click`, `scroll`, `key`, `keydown` and `keyup` read `"native": true`; `move`, `leave`, `pinch` and `text` ignore it. Those native steps, `insert_text`, `mark_text`, `unmark_text` and `focus_view` are macOS only; on Linux and Windows a request with one is `refused` and none of it is sent |
 | `answer` | yes | Answers a decide hook: `{decide, answer?}`; Ardia acts on the answer |
 
 ### Added here
@@ -1010,7 +1011,8 @@ an address within 3 ms of the page's own; that one never ends the trace's window
 network or audit override, so it can't reset what the command or DevTools set. Each session belongs to the connection
 that opened it and ends when that connection closes or control stops, even mid-trace. When it closes it turns off only
 the domains it enabled and closes the engine's session. Each trace is recorded into a buffer owned by
-that call and analysed into a model built for that call, so nothing carries over from one trace to the next.
+that call and analysed into a model built for that call, so nothing carries over from one trace to the next. One worker
+thread per trace reads, holds, analyses and frees it, and it skips the analysis when the caller is already gone.
 
 **Limits.** The app holds at most 64 MiB of an inspection's events, as JSON text, and 20,000 of them until the method
 reads them. Past that new events are dropped, except the one that ends a trace. A method whose events were dropped, there
@@ -1025,7 +1027,9 @@ always has `truncated`; everything else is added only then).
   any, so every open inspection says so.
 - Not included: what the engine dropped after the last event it sent.
 - `perfTrace` can answer `truncated: true` without `eventsDropped`: Chromium's own trace buffer was full, or the trace had
-  more than 1,000,000 entries.
+  more than 1,000,000 entries, or what it keeps of them passed an estimated 512 MiB. It keeps each entry's times and thread, its
+  name when the analysis uses it, and, for the kinds of entry the analysis looks into, their arguments without call stacks.
+  Nothing after the first entry that no longer fits is kept.
 
 **Field data is opt-in.** `includeFieldData: true` with your `fieldDataKey` asks the public field-data service for
 real-user metrics of the traced page's origin, read from the tab after the trace ends: only the origin, never a path or

@@ -20,13 +20,13 @@ pub struct OpenQuestion {
     pub(crate) shown: bool,
 }
 
-pub(super) enum Answer {
+pub(crate) enum Answer {
     Leaves,
     Stays,
     Silent(SilentPage),
 }
 
-pub(super) struct SilentPage {
+pub(crate) struct SilentPage {
     tab: TabId,
     page: EngineTabId,
     reply: Reply<bool>,
@@ -40,7 +40,7 @@ fn answer(reply: ardia_engine::EngineResult<bool>) -> Answer {
     }
 }
 
-pub(super) async fn ask_page(
+pub(crate) async fn ask_page(
     me: &Weak<AppCoordinator>,
     engine: &Arc<dyn BrowserEngine>,
     tab: &TabId,
@@ -65,7 +65,7 @@ pub(super) async fn ask_page(
     Answer::Silent(SilentPage { tab, page, reply })
 }
 
-pub(super) async fn end_silent_pages(
+pub(crate) async fn end_silent_pages(
     me: &Weak<AppCoordinator>,
     engine: &Arc<dyn BrowserEngine>,
     silent: &mut Vec<SilentPage>,
@@ -176,7 +176,7 @@ impl AppCoordinator {
         }
     }
 
-    pub(super) fn keep_open_questions(&self, pages: Vec<SilentPage>) {
+    pub(crate) fn keep_open_questions(&self, pages: Vec<SilentPage>) {
         for SilentPage { tab, page, reply } in pages {
             let shown = self.leave_question_shown(page);
             self.page_stays(&tab, page);

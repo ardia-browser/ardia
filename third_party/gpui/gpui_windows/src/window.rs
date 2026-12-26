@@ -913,6 +913,10 @@ impl PlatformWindow for WindowsWindow {
         Some(done_rx)
     }
 
+    fn has_native_dialog(&self) -> bool {
+        self.0.dialog_owner.has_dialog()
+    }
+
     fn activate(&self) {
         let hwnd = self.0.hwnd;
         let this = self.0.clone();

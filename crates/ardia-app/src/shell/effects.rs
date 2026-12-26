@@ -492,7 +492,7 @@ impl Shell {
             handle
                 .update(cx, |_, window, cx| {
                     let open = window.active_prompt_id();
-                    if request.keeps_open_dialog && open.is_some() {
+                    if request.keeps_open_dialog && window.has_open_dialog() {
                         return None;
                     }
                     let answer = request.prompt().show(window, cx, &request.title);

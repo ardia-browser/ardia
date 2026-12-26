@@ -1,5 +1,5 @@
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     rc::Rc,
     sync::{
         Arc,
@@ -33,6 +33,22 @@ pub(crate) struct DialogOwner {
     hwnd: HWND,
     closed: Arc<AtomicBool>,
     serialization: Mutex<()>,
+    requests: Cell<usize>,
+}
+
+struct Request(Rc<DialogOwner>);
+
+impl Request {
+    fn new(owner: Rc<DialogOwner>) -> Self {
+        owner.requests.update(|open| open + 1);
+        Self(owner)
+    }
+}
+
+impl Drop for Request {
+    fn drop(&mut self) {
+        self.0.requests.update(|open| open - 1);
+    }
 }
 
 impl DialogOwner {
@@ -41,11 +57,16 @@ impl DialogOwner {
             hwnd,
             closed: Arc::new(AtomicBool::new(false)),
             serialization: Mutex::new(()),
+            requests: Cell::new(0),
         })
     }
 
     pub(crate) fn close(&self) {
         self.closed.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn has_dialog(&self) -> bool {
+        self.requests.get() > 0
     }
 
     pub(crate) async fn when_idle(&self) {
@@ -94,8 +115,10 @@ pub(crate) fn show_dialog<T: Send + 'static>(
         return receiver;
     }
     let hwnd = owner.as_ref().map(|owner| SafeHwnd::from(owner.hwnd));
+    let request = owner.clone().map(Request::new);
     executor
         .spawn(async move {
+            let mut request = request;
             // Let Windows manage enabling and activating the owner. Overlapping
             // modal loops could otherwise re-enable it while another dialog is open.
             let serialization = if let Some(owner) = owner.as_ref() {
@@ -138,6 +161,7 @@ pub(crate) fn show_dialog<T: Send + 'static>(
             let result = match select(&mut result_receiver, sender.cancellation()).await {
                 Either::Left((result, _)) => result,
                 Either::Right(((), _)) => {
+                    drop(request.take());
                     cancellation.requested.store(true, Ordering::Release);
                     result_receiver.await
                 }
@@ -145,6 +169,7 @@ pub(crate) fn show_dialog<T: Send + 'static>(
             // Neither launch another dialog nor destroy the owner until the
             // native loop exits, even if the caller no longer wants its result.
             drop(serialization);
+            drop(request);
             sender
                 .send(result.unwrap_or_else(|error| Err(error.into())))
                 .ok();
@@ -658,6 +683,44 @@ mod tests {
         let raw = 0x1234_isize;
         let owner = DialogOwner::new(HWND(raw as *mut _));
         assert_eq!(owner_handed_to_dialog(Some(owner)), Some(raw));
+    }
+
+    #[test]
+    fn an_owner_has_a_dialog_from_the_request_until_its_answer_or_withdrawal() {
+        let queue = MainQueue::new();
+        let executor = ForegroundExecutor::new(queue.clone());
+        let owner = DialogOwner::new(HWND::default());
+        let ask = || {
+            let (answer, answered) = mpsc::channel::<()>();
+            let dialog = show_dialog(Some(owner.clone()), &executor, move |_| {
+                answered.recv().ok();
+                Ok(())
+            });
+            (answer, dialog)
+        };
+        let settles = |open: bool| {
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while owner.has_dialog() != open {
+                assert!(Instant::now() < deadline, "the dialog never settled");
+                queue.run_pending();
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        assert!(!owner.has_dialog());
+        let (first_answer, first) = ask();
+        assert!(owner.has_dialog(), "a request counts before it is shown");
+        let (_second_answer, second) = ask();
+        queue.run_pending();
+        first_answer.send(()).expect("the first dialog is open");
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while owner.requests.get() > 1 {
+            assert!(Instant::now() < deadline, "the first dialog never ended");
+            queue.run_pending();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(owner.has_dialog(), "the waiting one counts too");
+        drop((first, second));
+        settles(false);
     }
 
     #[test]

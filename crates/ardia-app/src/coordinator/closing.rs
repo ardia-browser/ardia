@@ -380,7 +380,7 @@ impl AppCoordinator {
         bridge.leave_states.insert(page, LeaveState::Confirmed);
     }
 
-    pub(super) fn page_stays(&self, tab: &TabId, page: EngineTabId) {
+    pub(crate) fn page_stays(&self, tab: &TabId, page: EngineTabId) {
         let mut bridge = self.bridge.lock();
         bridge.leave_states.remove(&page);
         if let Some(runtime) = bridge.tab_runtime.get_mut(tab) {

@@ -20,13 +20,13 @@ use crate::control_scope::PerScope;
 use crate::coordinator::{AppCoordinator, ShellEffect};
 use crate::ipc::ControlError;
 
+mod leaving;
 mod private;
 
 pub use private::close_private_windows_of;
 
 const FULL_SCREEN_WAIT: Duration = Duration::from_millis(4000);
 const FULL_SCREEN_LIMIT: Duration = Duration::from_secs(6);
-const CLOSE_WAIT: Duration = Duration::from_secs(100);
 const POLL: Duration = Duration::from_millis(50);
 const COORDINATE: f64 = 100_000.0;
 const UNSEEN: &str = "Ardia would have to ask first, and nobody can see that question here (its window isn't on screen or already shows a dialog, or Ardia runs in the background)";
@@ -344,7 +344,7 @@ fn close_in(
         done(answer)
     };
     let serving = Serving::new(c, connection, method);
-    ask_and_close(c, w, serving, None, Box::new(finish));
+    ask_and_close(c, w, serving, None, Vec::new(), Box::new(finish));
 }
 
 fn already_asking(w: &WindowId) -> ControlError {
@@ -358,6 +358,7 @@ fn ask_and_close(
     w: WindowId,
     serving: Serving,
     agreed: Option<&Warning>,
+    left: Vec<ardia_engine::EngineTabId>,
     finish: Done,
 ) {
     if c.is_shutting_down() {
@@ -367,11 +368,7 @@ fn ask_and_close(
     let (asking, warning) = match c.begin_warning(&action, agreed, true) {
         Ok(Some(begun)) => begun,
         Ok(None) => {
-            if serving.still().is_err() {
-                return finish(Err(nobody_waits(&w, false)));
-            }
-            let _ = crate::close_warnings::without_warnings(|| c.dispatch_action(action));
-            return watch_close(c, w, serving, finish);
+            return leaving::leave_and_close(c, w, serving, agreed.cloned(), left, finish);
         }
         Err(crate::close_warnings::AlreadyAsking) => return finish(Err(already_asking(&w))),
     };
@@ -419,53 +416,7 @@ fn ask_and_close(
             };
             return finish(Err(refused(format!("Window {w} stayed open: {why}."))));
         }
-        ask_and_close(&coordinator, w, serving, Some(&warning), finish);
-    });
-}
-
-fn closing_tabs(c: &AppCoordinator, window: &WindowId) -> bool {
-    let state = c.store().snapshot();
-    let Some(w) = state.window(window.as_str()) else {
-        return false;
-    };
-    let engine_window = c.engine_window(window);
-    let bridge = c.bridge.lock();
-    engine_window.is_some_and(|e| bridge.closing_windows.contains_key(&e))
-        || w.tab_ids.iter().any(|t| bridge.runtime(t).closing)
-}
-
-fn watch_close(c: &AppCoordinator, window: WindowId, serving: Serving, done: Done) {
-    let started = Instant::now();
-    c.spawn(async move {
-        loop {
-            let Some(coordinator) = serving.coordinator() else {
-                return done(Err(ControlError::new("failed", "Ardia is shutting down.")));
-            };
-            if coordinator
-                .store()
-                .snapshot()
-                .window(window.as_str())
-                .is_none()
-            {
-                return done(Ok(json!({ "ok": true })));
-            }
-            if !closing_tabs(&coordinator, &window) {
-                return done(Err(refused(format!(
-                    "Window {window} stayed open: closing it was canceled."
-                ))));
-            }
-            if !serving.serving() {
-                return done(Err(ControlError::new("failed", super::targets::STOPPED)));
-            }
-            drop(coordinator);
-            if started.elapsed() > CLOSE_WAIT {
-                return done(Err(ControlError::new(
-                    "failed",
-                    format!("Window {window} is still asking whether to close."),
-                )));
-            }
-            let _ = timer(POLL).await;
-        }
+        ask_and_close(&coordinator, w, serving, Some(&warning), left, finish);
     });
 }
 

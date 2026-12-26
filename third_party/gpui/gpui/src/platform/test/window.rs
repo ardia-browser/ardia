@@ -768,14 +768,17 @@ impl PlatformWindow for TestWindow {
         detail: Option<&str>,
         answers: &[PromptButton],
     ) -> Option<futures::channel::oneshot::Receiver<usize>> {
-        Some(
-            self.0
-                .lock()
-                .platform
-                .upgrade()
-                .expect("platform dropped")
-                .prompt(msg, detail, answers),
-        )
+        let state = self.0.lock();
+        let platform = state.platform.upgrade().expect("platform dropped");
+        Some(platform.prompt(state.handle, msg, detail, answers))
+    }
+
+    fn has_native_dialog(&self) -> bool {
+        let state = self.0.lock();
+        state
+            .platform
+            .upgrade()
+            .is_some_and(|platform| platform.has_prompt_in(state.handle))
     }
 
     fn activate(&self) {

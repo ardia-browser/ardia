@@ -62,10 +62,14 @@ class DownloadRecordsTest {
     private val scope = CoroutineScope(SupervisorJob() + main)
     private val saved = CopyOnWriteArrayList<DownloadRecord>()
     private val removed = CopyOnWriteArrayList<Pair<String, List<DownloadState>>>()
+
+    @Volatile
+    private var storeIsFull = false
     private val app = RuntimeEnvironment.getApplication()
     private val system = SystemDownloads(app, maxRunning = 1, freeSpace = { Long.MAX_VALUE })
     private val center = runBlocking(main) {
         DownloadCenter(scope, system, { id -> removed += id to saved.map { it.state } }) { record ->
+            check(!storeIsFull)
             if (record.state == DownloadState.RUNNING) delay(100)
             saved += record
         }
@@ -127,6 +131,20 @@ class DownloadRecordsTest {
         transfer.release.countDown()
         waitUntil { states("a.bin").size == 2 }
         assertEquals(1, removed.size)
+    }
+
+    @Test
+    fun aRetryKeepsTheFailedRowWhenItsOwnRowCannotBeSaved() {
+        storeIsFull = true
+        val transfer = Transfer("a.bin")
+        runBlocking(main) { assertTrue(center.start(transfer.download(isPrivate = false).copy(retryOf = "failed"))) }
+        val id = center.active.value.last().id
+        transfer.release.countDown()
+        waitUntil { !center.isTracking(id) }
+        runBlocking(main) { delay(50) }
+        storeIsFull = false
+        finishAnotherAfter(id)
+        assertEquals(emptyList<Any>(), removed.toList())
     }
 
     @Test

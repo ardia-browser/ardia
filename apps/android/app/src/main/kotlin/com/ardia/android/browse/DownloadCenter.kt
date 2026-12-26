@@ -101,8 +101,7 @@ class DownloadCenter internal constructor(
         )
         records[started.id] = record
         if (!download.isPrivate) NativeTelemetry.window()?.let { countWindows[started.id] = it }
-        if (!download.isPrivate) put(record)
-        download.retryOf?.let { failed -> writes.trySend { remove(failed) } }
+        if (!download.isPrivate) put(record, download.retryOf)
         return true
     }
 
@@ -110,8 +109,11 @@ class DownloadCenter internal constructor(
 
     internal fun isTracking(id: Long): Boolean = records.containsKey(id)
 
-    private fun put(record: DownloadRecord) {
-        writes.trySend { save(record) }
+    private fun put(record: DownloadRecord, replaced: String? = null) {
+        writes.trySend {
+            save(record)
+            replaced?.let { remove(it) }
+        }
     }
 }
 

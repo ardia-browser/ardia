@@ -11,7 +11,8 @@ public final class DownloadRecorder: DownloadObserving {
   private let wallClock: () -> Date
   private var lastWrite: [UUID: TimeInterval] = [:]
   private var settled: Set<UUID> = []
-  private let writes: AsyncStream<DownloadRecord>.Continuation
+  private var replacing: [UUID: String] = [:]
+  private let writes: AsyncStream<(record: DownloadRecord, replaced: String?)>.Continuation
 
   public convenience init(
     runtime: CoreRuntime, forwardingTo forward: (any DownloadObserving)?, uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
@@ -19,22 +20,27 @@ public final class DownloadRecorder: DownloadObserving {
   ) {
     self.init(
       runtime: runtime, forwardingTo: forward, uptime: uptime, wallClock: wallClock,
-      write: { record in _ = try? await runtime.openedClient()?.downloads.put(record: record) })
+      write: { record in
+        guard let client = await runtime.openedClient() else { return false }
+        return (try? await client.downloads.put(record: record)) != nil
+      },
+      remove: { id in _ = try? await runtime.openedClient()?.downloads.remove(ids: [id]) })
   }
 
   init(
     runtime: CoreRuntime, forwardingTo forward: (any DownloadObserving)?, uptime: @escaping () -> TimeInterval, wallClock: @escaping () -> Date,
-    write: @escaping @Sendable (DownloadRecord) async -> Void
+    write: @escaping @Sendable (DownloadRecord) async -> Bool, remove: @escaping @Sendable (String) async -> Void = { _ in }
   ) {
     self.runtime = runtime
     self.forward = forward
     self.uptime = uptime
     self.wallClock = wallClock
-    let (stream, continuation) = AsyncStream.makeStream(of: DownloadRecord.self, bufferingPolicy: .unbounded)
+    let (stream, continuation) = AsyncStream.makeStream(of: (record: DownloadRecord, replaced: String?).self, bufferingPolicy: .unbounded)
     writes = continuation
     Task {
-      for await record in stream {
-        await write(record)
+      var removed: Set<String> = []
+      for await (record, replaced) in stream {
+        if await write(record), let replaced, removed.insert(replaced).inserted { await remove(replaced) }
       }
     }
   }
@@ -46,7 +52,12 @@ public final class DownloadRecorder: DownloadObserving {
   public func downloadChanged(_ item: DownloadCenter.Item) {
     forward?.downloadChanged(item)
     guard let record = record(for: item) else { return }
-    writes.yield(record)
+    writes.yield((record, replacing[item.id]))
+    if settled.contains(item.id) { replacing[item.id] = nil }
+  }
+
+  func replace(_ failed: String, with started: UUID) {
+    replacing[started] = failed
   }
 
   func record(for item: DownloadCenter.Item) -> DownloadRecord? {

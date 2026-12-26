@@ -106,7 +106,7 @@ struct RetryClearsUpTests {
     center.observer = recorder
     let model = AppModel(core: runtime)
     web.attach(model)
-    LiveLibrarySource.clearsUpRetries(of: web, in: runtime)
+    LiveLibrarySource.clearsUpRetries(of: web, in: runtime, recorder: recorder)
     let library = LiveLibrarySource(
       runtime: runtime, downloadsDirectory: nil,
       actions: LibraryActions(

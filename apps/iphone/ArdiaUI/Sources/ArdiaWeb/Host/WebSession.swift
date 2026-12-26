@@ -41,7 +41,7 @@ public final class WebSession {
   @ObservationIgnored public var sites: SiteStore?
   @ObservationIgnored public var configureWebView: ((WKWebView, Bool) -> Void)?
   @ObservationIgnored public var prepareNavigation: ((WKWebView, String?, Bool) -> Void)?
-  @ObservationIgnored public var retryStarted: ((String) -> Void)?
+  @ObservationIgnored public var retryStarted: ((_ failed: String, _ started: UUID) -> Void)?
   @ObservationIgnored public var emptyTabClosed: ((String) -> Void)?
   @ObservationIgnored public var opensAppLinks: () -> Bool = { false }
   @ObservationIgnored public var openUniversalLink: (URL) async -> Bool = { url in

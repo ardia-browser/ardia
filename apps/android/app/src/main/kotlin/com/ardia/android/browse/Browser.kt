@@ -511,8 +511,7 @@ class Browser(
     }
 
     fun retryDownload(failed: DownloadRecord) {
-        val waiting = retries.tabFor(failed.id)?.let(engine::existing)
-        if (waiting != null) return waiting.load(failed.sourceUrl)
+        if (retries.tabFor(failed.id)?.let { engine.loadBehind(it, failed.sourceUrl) } == true) return
         openTab(failed.sourceUrl, TabOrigin.TYPED, isPrivate = false, select = false)?.let { retries.opened(it, failed.id) }
     }
 

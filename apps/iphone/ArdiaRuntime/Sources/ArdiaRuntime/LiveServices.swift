@@ -109,7 +109,6 @@ public final class LiveServices {
         }
       )
     )
-    LiveLibrarySource.clearsUpRetries(of: web, in: runtime)
     notifications = LiveNotifications(model: model, downloads: web.downloads)
     notifications.stateChanged = { [weak settings] state in settings?.notifications = state }
     settings.notifications = notifications.state
@@ -160,7 +159,9 @@ public final class LiveServices {
     watchChosenLook()
     watchTabsInUse()
     watchArchiveInterval()
-    web.downloads.observer = DownloadRecorder(runtime: runtime, forwardingTo: web.downloads.observer)
+    let recorder = DownloadRecorder(runtime: runtime, forwardingTo: web.downloads.observer)
+    web.downloads.observer = recorder
+    LiveLibrarySource.clearsUpRetries(of: web, in: runtime, recorder: recorder)
     web.downloads.acceptCancels(from: .shared)
     notifications.watch(web.downloads)
     settings.hooks = SettingsHooks(

@@ -294,10 +294,8 @@ public nonisolated final class LiveLibrarySource: LibrarySource {
     return downloads.removePrivate(ids: ids)
   }
 
-  @MainActor static func clearsUpRetries(of web: WebSession, in runtime: CoreRuntime) {
-    web.retryStarted = { [weak runtime] id in
-      Task { _ = try? await runtime?.openedClient()?.downloads.remove(ids: [id]) }
-    }
+  @MainActor static func clearsUpRetries(of web: WebSession, in runtime: CoreRuntime, recorder: DownloadRecorder) {
+    web.retryStarted = { [weak recorder] failed, started in recorder?.replace(failed, with: started) }
     web.emptyTabClosed = { [weak runtime] id in
       _ = try? runtime?.applyMobile(.deleteArchived(ids: [id]))
     }

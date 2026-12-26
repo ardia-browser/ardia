@@ -15,8 +15,8 @@ extension WebSession {
     guard let retry = tab.retry else { return }
     tab.retry = nil
     guard tab.lastCommittedURL == nil else { return }
-    if starts {
-      if tab.isPrivate { downloads.removePrivate(ids: [retry.download]) } else { retryStarted?(retry.download) }
+    if starts, let started = downloads.items.last?.id {
+      if tab.isPrivate { downloads.removePrivate(ids: [retry.download]) } else { retryStarted?(retry.download, started) }
     }
     guard let model, !tab.isPrivate || model.tabs.tabs.contains(where: { $0.isPrivate && $0.id != tab.id }) else { return }
     model.closeTab(id: tab.id, goingBackTo: retry.cameFrom)

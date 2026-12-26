@@ -4139,7 +4139,7 @@ impl BrowserWindowView {
                 }
                 let toggles = view.window_full_screen(window) != on;
                 if !on && toggles {
-                    view.host.will_exit_page_full_screen();
+                    view.host.will_exit_page_full_screen(view.window_id.clone());
                 }
                 view.set_window_full_screen(on, window, cx);
                 if on && toggles {

@@ -155,7 +155,7 @@ pub(crate) fn can_exit_page_full_screen(_: &AppCoordinator, _: &gpui::Window) ->
     true
 }
 
-pub(crate) fn will_exit_page_full_screen(_: &AppCoordinator) {}
+pub(crate) fn will_exit_page_full_screen(_: &AppCoordinator, _: &ardia_state::WindowId) {}
 
 pub(crate) fn window_sight(
     _: &AppCoordinator,

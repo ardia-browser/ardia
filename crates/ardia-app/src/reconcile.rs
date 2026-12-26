@@ -331,6 +331,7 @@ impl AppCoordinator {
         self.apply_default_page_zoom(state.settings.page_zoom());
         self.reconcile_webkit(&state);
         let state = self.shown_state();
+        self.apply_auto_pip_for(&state, &engine);
         let mut primary_tabs = None;
         self.bridge.lock().lifecycle.begin_pass();
         for window in state
@@ -1391,11 +1392,11 @@ impl AppCoordinator {
             self.note_tab_left_screen(tab);
             if let Some(engine_tab) = self.engine_tab(tab) {
                 self.cancel_scroll_for_engine_tab(engine_tab);
+                let _ =
+                    engine.tab_command(engine_tab, ardia_engine::TabCommand::ExitExclusiveAccess);
                 if !app_owned {
                     let _ = engine.note_shown(engine_tab, false);
                 }
-                let _ =
-                    engine.tab_command(engine_tab, ardia_engine::TabCommand::ExitExclusiveAccess);
             }
         }
         self.follow_window_pages(state, window, engine_window);
@@ -3812,6 +3813,126 @@ mod little_frame_tests {
             pip(2, true);
             assert_eq!(take(), vec![peek], "the Peek page owns the keyboard");
         }
+    }
+
+    #[test]
+    fn switching_from_a_full_screen_tab_re_enables_auto_pip_before_hiding_it() {
+        let _scope = ControlScope::isolated();
+        let world = SwitchWorld::new();
+        let full = world.tabs[2].1;
+        world.engine.emit(EngineEvent::FullscreenChanged {
+            window: world.engine_window,
+            tab: full,
+            fullscreen: true,
+        });
+        world.app.pump();
+        assert_eq!(world.app.bridge.lock().media.auto_pip_applied, Some(false));
+
+        world.engine.take_calls();
+        world.select(1);
+        world.app.pump();
+        let calls = world.engine.take_calls();
+        let auto_pip_on = calls.iter().position(|call| {
+            matches!(
+                call,
+                MockCall::Global(ardia_engine::GlobalCommand::SetAutoPictureInPicture {
+                    enabled: true
+                })
+            )
+        });
+        let exit_exclusive = calls
+            .iter()
+            .position(|call| matches!(call, MockCall::Tab(tab, TabCommand::ExitExclusiveAccess) if *tab == full));
+        let hide_tab = calls.iter().position(|call| {
+            matches!(
+                call,
+                MockCall::Tab(tab, TabCommand::NoteShown { shown: false }) if *tab == full
+            )
+        });
+        let auto_pip_off = calls.iter().any(|call| {
+            matches!(
+                call,
+                MockCall::Global(ardia_engine::GlobalCommand::SetAutoPictureInPicture {
+                    enabled: false
+                })
+            )
+        });
+        assert!(!auto_pip_off);
+        let (auto_pip_on, exit_exclusive, hide_tab) = (
+            auto_pip_on.expect("auto PiP re-enabled"),
+            exit_exclusive.expect("exclusive access exited"),
+            hide_tab.expect("full-screen tab hidden"),
+        );
+        assert!(auto_pip_on < exit_exclusive);
+        assert!(exit_exclusive < hide_tab);
+        assert_eq!(world.app.bridge.lock().media.auto_pip_applied, Some(true));
+
+        world.engine.emit(EngineEvent::FullscreenChanged {
+            window: world.engine_window,
+            tab: full,
+            fullscreen: false,
+        });
+        world.app.pump();
+        assert_eq!(world.app.bridge.lock().media.auto_pip_applied, Some(true));
+    }
+
+    #[test]
+    fn opening_a_new_tab_while_full_screen_keeps_auto_pip_enabled() {
+        let _scope = ControlScope::isolated();
+        let world = SwitchWorld::new();
+        let full = world.tabs[2].1;
+        world.engine.emit(EngineEvent::FullscreenChanged {
+            window: world.engine_window,
+            tab: full,
+            fullscreen: true,
+        });
+        world.app.pump();
+        assert_eq!(world.app.bridge.lock().media.auto_pip_applied, Some(false));
+
+        world.engine.take_calls();
+        let _ = new_tab(&world.app, &world.window, "https://fourth.example/", None);
+        world.app.pump();
+        assert_eq!(world.app.bridge.lock().media.auto_pip_applied, Some(true));
+        let calls = world.engine.take_calls();
+        assert!(!calls.iter().any(|call| {
+            matches!(
+                call,
+                MockCall::Global(ardia_engine::GlobalCommand::SetAutoPictureInPicture {
+                    enabled: false
+                })
+            )
+        }));
+    }
+
+    #[test]
+    fn exiting_full_screen_in_place_still_holds_auto_pip() {
+        let _scope = ControlScope::isolated();
+        let world = SwitchWorld::new();
+        let (full_id, full) = world.tabs[2].clone();
+        world.engine.emit(EngineEvent::FullscreenChanged {
+            window: world.engine_window,
+            tab: full,
+            fullscreen: true,
+        });
+        world.app.pump();
+        let settled = Instant::now() + crate::media::AUTO_PIP_FULL_SCREEN_ENTRY;
+        let step = world.app.bridge.lock().media.full_screen_pip_hold.note(
+            vec![(world.window.clone(), full_id)],
+            |_, _| true,
+            settled,
+        );
+        assert!(!step.held);
+        let engine: Arc<dyn BrowserEngine> = Arc::clone(&world.engine) as Arc<dyn BrowserEngine>;
+        world.app.apply_auto_pip(true, &engine);
+        assert_eq!(world.app.bridge.lock().media.auto_pip_applied, Some(true));
+
+        world.engine.emit(EngineEvent::FullscreenChanged {
+            window: world.engine_window,
+            tab: full,
+            fullscreen: false,
+        });
+        world.app.pump();
+        assert_eq!(world.app.bridge.lock().media.auto_pip_applied, Some(false));
     }
 
     #[test]

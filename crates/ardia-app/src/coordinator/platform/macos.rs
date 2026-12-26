@@ -263,8 +263,8 @@ pub(crate) fn can_exit_page_full_screen(app: &AppCoordinator, window: &gpui::Win
     window.is_visible() && crate::full_screen_menu_bar::on_active_space(window)
 }
 
-pub(crate) fn will_exit_page_full_screen(app: &AppCoordinator) {
-    app.hold_auto_pip_for_window_exit();
+pub(crate) fn will_exit_page_full_screen(app: &AppCoordinator, window_id: &ardia_state::WindowId) {
+    app.hold_auto_pip_for_window_exit(window_id);
 }
 
 pub(crate) fn settings_pane_shown(pane: Option<&'static str>) {

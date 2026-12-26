@@ -973,8 +973,8 @@ impl UiHost for AppCoordinator {
         platform::can_exit_page_full_screen(self, window)
     }
 
-    fn will_exit_page_full_screen(&self) {
-        platform::will_exit_page_full_screen(self);
+    fn will_exit_page_full_screen(&self, window_id: WindowId) {
+        platform::will_exit_page_full_screen(self, &window_id);
     }
 
     fn window_sight(&self, window: &gpui::Window) -> ardia_ui::window::lost_screen::Sighting {

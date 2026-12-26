@@ -1,6 +1,12 @@
 mod autoplay;
+pub(crate) mod full_screen_hold;
 mod pip;
 
+#[cfg(test)]
+pub(crate) use full_screen_hold::AUTO_PIP_FULL_SCREEN_ENTRY;
+#[allow(unused_imports)]
+pub(crate) use full_screen_hold::AUTO_PIP_FULL_SCREEN_TAIL;
+pub use full_screen_hold::FullScreenPipHold;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
@@ -59,80 +65,6 @@ pub struct MediaState {
 
 pub const AUTOPLAY_BLOCKED_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
 pub const FULL_SCREEN_REFUSED_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
-
-pub const AUTO_PIP_FULL_SCREEN_TAIL: std::time::Duration = std::time::Duration::from_secs(2);
-pub const AUTO_PIP_FULL_SCREEN_ENTRY: std::time::Duration = std::time::Duration::from_millis(2500);
-
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct FullScreenPipHold {
-    full_screen_windows: Vec<WindowId>,
-    window_moves_since: Option<std::time::Instant>,
-    window_moves_for: std::time::Duration,
-    recheck_asked: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PipHoldStep {
-    pub held: bool,
-    pub began: bool,
-    pub recheck_after: Option<std::time::Duration>,
-}
-
-impl FullScreenPipHold {
-    pub fn recheck_not_scheduled(&mut self) {
-        self.recheck_asked = false;
-    }
-
-    pub fn note(&mut self, mut windows: Vec<WindowId>, now: std::time::Instant) -> PipHoldStep {
-        windows.sort();
-        windows.dedup();
-        let entered = windows
-            .iter()
-            .any(|window| !self.full_screen_windows.contains(window));
-        let left = self
-            .full_screen_windows
-            .iter()
-            .any(|window| !windows.contains(window));
-        self.full_screen_windows = windows;
-        if entered {
-            self.hold_for(now, AUTO_PIP_FULL_SCREEN_ENTRY);
-        } else if left {
-            self.hold_for(now, AUTO_PIP_FULL_SCREEN_TAIL);
-        }
-        match self.moving_for(now) {
-            Some(rest) => {
-                let ask = !std::mem::replace(&mut self.recheck_asked, true);
-                PipHoldStep {
-                    held: true,
-                    began: entered,
-                    recheck_after: ask.then_some(rest),
-                }
-            }
-            None => {
-                self.window_moves_since = None;
-                self.recheck_asked = false;
-                PipHoldStep {
-                    held: false,
-                    began: entered,
-                    recheck_after: None,
-                }
-            }
-        }
-    }
-
-    pub(crate) fn hold_for(&mut self, now: std::time::Instant, duration: std::time::Duration) {
-        self.window_moves_for = duration.max(self.moving_for(now).unwrap_or_default());
-        self.window_moves_since = Some(now);
-        self.recheck_asked = false;
-    }
-
-    fn moving_for(&self, now: std::time::Instant) -> Option<std::time::Duration> {
-        let since = self.window_moves_since?;
-        self.window_moves_for
-            .checked_sub(now.saturating_duration_since(since))
-            .filter(|rest| !rest.is_zero())
-    }
-}
 
 pub fn full_screen_refusal_fields(data: Option<&Value>) -> &'static [&'static str] {
     match data
@@ -698,19 +630,21 @@ impl AppCoordinator {
         state: &ardia_state::BrowserState,
         engine: &Arc<dyn BrowserEngine>,
     ) {
-        let full_screen_windows: Vec<WindowId> = state
+        let full_screen_tabs: Vec<(WindowId, TabId)> = state
             .window_order
             .iter()
-            .filter(|window| state.fullscreen_tab(window.as_str()).is_some())
-            .cloned()
+            .filter_map(|window| {
+                state
+                    .fullscreen_tab(window.as_str())
+                    .map(|tab| (window.clone(), tab.id.clone()))
+            })
             .collect();
         let now = self.clock_now();
-        let step = self
-            .bridge
-            .lock()
-            .media
-            .full_screen_pip_hold
-            .note(full_screen_windows, now);
+        let step = self.bridge.lock().media.full_screen_pip_hold.note(
+            full_screen_tabs,
+            |window, tab| full_screen_hold::tab_is_shown_in_window(state, window, tab),
+            now,
+        );
         if step.began && state.settings.auto_picture_in_picture {
             ardia_telemetry::counts::count("auto_pip_held_for_page_full_screen");
         }
@@ -787,93 +721,6 @@ impl AppCoordinator {
         if let Err(problem) = engine.tab_command(engine_tab, command) {
             log::debug!("{tab} didn't take a picture-in-picture command: {problem}");
         }
-    }
-}
-
-#[cfg(test)]
-mod full_screen_pip_hold_tests {
-    use super::{AUTO_PIP_FULL_SCREEN_ENTRY, AUTO_PIP_FULL_SCREEN_TAIL, FullScreenPipHold};
-    use ardia_state::WindowId;
-    use std::time::{Duration, Instant};
-
-    fn windows(names: &[&str]) -> Vec<WindowId> {
-        names.iter().map(WindowId::new).collect()
-    }
-
-    #[test]
-    fn auto_pip_is_held_while_the_window_moves_in_and_out_of_full_screen_only() {
-        let start = Instant::now();
-        let mut hold = FullScreenPipHold::default();
-        let idle = hold.note(windows(&[]), start);
-        assert!(!idle.held && !idle.began && idle.recheck_after.is_none());
-        let entering = hold.note(windows(&["a"]), start);
-        assert!(entering.held && entering.began);
-        assert_eq!(entering.recheck_after, Some(AUTO_PIP_FULL_SCREEN_ENTRY));
-        let moving = hold.note(windows(&["a"]), start + AUTO_PIP_FULL_SCREEN_ENTRY / 2);
-        assert!(moving.held && !moving.began);
-        assert_eq!(moving.recheck_after, None, "one recheck per move");
-        let settled = hold.note(windows(&["a"]), start + AUTO_PIP_FULL_SCREEN_ENTRY);
-        assert!(
-            !settled.held,
-            "a settled full-screen page may pop out when the user leaves for another app"
-        );
-        let left = start + Duration::from_secs(30);
-        let leaving = hold.note(windows(&[]), left);
-        assert!(
-            leaving.held,
-            "the window's way out of full screen is held too"
-        );
-        assert_eq!(leaving.recheck_after, Some(AUTO_PIP_FULL_SCREEN_TAIL));
-        let later = hold.note(windows(&[]), left + AUTO_PIP_FULL_SCREEN_TAIL / 2);
-        assert!(later.held);
-        assert_eq!(later.recheck_after, None, "one recheck per way out");
-        hold.recheck_not_scheduled();
-        assert!(
-            hold.note(windows(&[]), left + AUTO_PIP_FULL_SCREEN_TAIL * 3 / 4)
-                .recheck_after
-                .is_some(),
-            "a recheck that couldn't be scheduled is asked for again"
-        );
-        let done = hold.note(windows(&[]), left + AUTO_PIP_FULL_SCREEN_TAIL);
-        assert!(!done.held && done.recheck_after.is_none());
-    }
-
-    #[test]
-    fn a_delayed_native_exit_gets_a_fresh_hold_after_the_page_left() {
-        let start = Instant::now();
-        let mut hold = FullScreenPipHold::default();
-        hold.note(windows(&["video"]), start);
-        let left = start + AUTO_PIP_FULL_SCREEN_ENTRY;
-        hold.note(Vec::new(), left);
-        let back = left + AUTO_PIP_FULL_SCREEN_TAIL * 2;
-        assert!(!hold.note(Vec::new(), back).held);
-        hold.hold_for(back, AUTO_PIP_FULL_SCREEN_TAIL);
-        let exiting = hold.note(Vec::new(), back);
-        assert!(exiting.held && !exiting.began);
-        assert_eq!(exiting.recheck_after, Some(AUTO_PIP_FULL_SCREEN_TAIL));
-        assert_eq!(hold.note(Vec::new(), back).recheck_after, None);
-        assert!(!hold.note(Vec::new(), back + AUTO_PIP_FULL_SCREEN_TAIL).held);
-    }
-
-    #[test]
-    fn a_second_window_going_full_screen_starts_its_own_hold() {
-        let start = Instant::now();
-        let mut hold = FullScreenPipHold::default();
-        hold.note(windows(&["a"]), start);
-        let a_settled = start + AUTO_PIP_FULL_SCREEN_ENTRY + Duration::from_millis(1);
-        assert!(!hold.note(windows(&["a"]), a_settled).held);
-        let b_enters = hold.note(windows(&["b", "a"]), a_settled);
-        assert!(b_enters.held && b_enters.began, "window b's move is held");
-        assert_eq!(b_enters.recheck_after, Some(AUTO_PIP_FULL_SCREEN_ENTRY));
-        let a_leaves = hold.note(windows(&["b"]), a_settled + Duration::from_millis(100));
-        assert!(a_leaves.held && !a_leaves.began);
-        assert_eq!(
-            a_leaves.recheck_after,
-            Some(AUTO_PIP_FULL_SCREEN_ENTRY - Duration::from_millis(100)),
-            "a shorter move never cuts a longer one short"
-        );
-        let both_settled = a_settled + AUTO_PIP_FULL_SCREEN_ENTRY;
-        assert!(!hold.note(windows(&["b"]), both_settled).held);
     }
 }
 

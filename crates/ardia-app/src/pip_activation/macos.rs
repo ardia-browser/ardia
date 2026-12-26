@@ -421,15 +421,25 @@ fn browser_kind(coordinator: &AppCoordinator, window: &ardia_state::WindowId) ->
 }
 
 impl AppCoordinator {
-    pub(crate) fn hold_auto_pip_for_window_exit(&self) {
+    pub(crate) fn hold_auto_pip_for_window_exit(&self, window_id: &ardia_state::WindowId) {
         if let Some(engine) = self.engine() {
+            let snapshot = self.store.snapshot();
             let now = self.clock_now();
             self.bridge
                 .lock()
                 .media
                 .full_screen_pip_hold
-                .hold_for(now, crate::media::AUTO_PIP_FULL_SCREEN_TAIL);
-            self.apply_auto_pip_for(&self.store.snapshot(), &engine);
+                .hold_for_window_exit(
+                    window_id,
+                    |window, tab| {
+                        crate::media::full_screen_hold::tab_is_shown_in_window(
+                            &snapshot, window, tab,
+                        )
+                    },
+                    now,
+                    crate::media::AUTO_PIP_FULL_SCREEN_TAIL,
+                );
+            self.apply_auto_pip_for(&snapshot, &engine);
         }
     }
 

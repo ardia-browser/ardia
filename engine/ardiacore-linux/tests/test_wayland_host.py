@@ -396,6 +396,13 @@ int main() {
         self.assertIn('waiting for the app to attach', show)
         self.assertLess(show.index('AppAttachedPage'), show.index('PlacePage('))
 
+    def test_a_page_put_back_after_a_failed_move_gets_its_placement_again(self):
+        host = (LINUX / 'ac_linux_app_host.cc').read_text()
+        show = host[host.index('base::DictValue ShowTab('):]
+        show = show[:show.index('\n  }\n')]
+        failed = show[show.index('const bool restored ='):show.index('return ErrorDict("could not place the page window");')]
+        self.assertRegex(failed, r'PlacePage\(page_xid, hosted\.parent, hosted\.place, browser,')
+        self.assertRegex(failed, r'if \(!restored\) \{\s*HidePage\(browser, hosted, false\);\s*\} else if \(IsRunningOnWayland\(\)\) \{\s*ApplyPlacement\(browser, hosted, hosted\.parent\);\s*\}')
 
     def test_a_page_focused_before_its_first_show_gets_the_keyboard_once_shown(self):
         host = (LINUX / 'ac_linux_app_host.cc').read_text()

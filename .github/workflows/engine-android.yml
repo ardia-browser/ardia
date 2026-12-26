@@ -77,14 +77,14 @@ jobs:
           github.event.action == 'synchronize' && github.event.number == 17097 &&
           github.repository == 'ardia-browser/ardia' && github.event.pull_request.head.repo.full_name == github.repository &&
           github.actor == 'shivamhwp' && github.run_attempt == '1' &&
-          github.event.before == '74e7bc36a8e09120ccea3a1a09d60d57447fd3af'
+          github.event.before == '5f9934a44d6532366b7885952daaefe4d8511cf0'
         run: echo "ref=${{ github.event.before }}" >> "$GITHUB_OUTPUT"
 
   chromium:
     needs: inputs
     if: ${{ !cancelled() && needs.inputs.result == 'success' && (github.event_name == 'workflow_dispatch' || vars.ENGINE_CI_ENABLED == 'true' || needs.inputs.outputs.comparison != '') }}
     runs-on: blacksmith-32vcpu-ubuntu-2404
-    timeout-minutes: 350
+    timeout-minutes: 335
     env:
       CPU: ${{ needs.inputs.outputs.comparison && 'arm64' || inputs.cpu || 'x64' }}
     steps:
@@ -97,9 +97,7 @@ jobs:
           distribution: temurin
           java-version: 17
       - name: Install resource remapper
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y libasm-java
+        run: scripts/linux/apt-install.sh libasm-java
       - name: Allow emulator acceleration
         if: env.CPU == 'x64'
         run: sudo chown "$(id -u)" /dev/kvm

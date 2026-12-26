@@ -349,6 +349,19 @@ impl BrowserWindow {
     }
 
     pub fn eq_ignoring_command_bar(&self, other: &BrowserWindow) -> bool {
+        self.eq_comparing(other, |a, b| a == b, WindowChrome::eq_ignoring_command_bar)
+    }
+
+    pub fn eq_ignoring_active_tabs(&self, other: &BrowserWindow) -> bool {
+        self.eq_comparing(other, |_, _| true, |a, b| a == b)
+    }
+
+    fn eq_comparing(
+        &self,
+        other: &BrowserWindow,
+        active_tabs_eq: impl Fn(&IndexMap<ProfileId, TabId>, &IndexMap<ProfileId, TabId>) -> bool,
+        chrome_eq: impl Fn(&WindowChrome, &WindowChrome) -> bool,
+    ) -> bool {
         let BrowserWindow {
             id,
             kind,
@@ -374,7 +387,7 @@ impl BrowserWindow {
             && *kind == other.kind
             && *profile_id == other.profile_id
             && *tab_ids == other.tab_ids
-            && *active_tab_ids == other.active_tab_ids
+            && active_tabs_eq(active_tab_ids, &other.active_tab_ids)
             && *tab_layout == other.tab_layout
             && *auto_hide_tabs == other.auto_hide_tabs
             && *frame == other.frame
@@ -387,7 +400,7 @@ impl BrowserWindow {
             && *profiles_left_at == other.profiles_left_at
             && *emptied_profiles == other.emptied_profiles
             && *docks == other.docks
-            && chrome.eq_ignoring_command_bar(&other.chrome)
+            && chrome_eq(chrome, &other.chrome)
             && *extra == other.extra
     }
 
@@ -451,6 +464,12 @@ mod tests {
     fn command_bar_put_back(new: &BrowserWindow, old: &BrowserWindow) -> bool {
         let mut window = new.clone();
         window.chrome.command_bar = old.chrome.command_bar.clone();
+        window == *old
+    }
+
+    fn active_tabs_put_back(new: &BrowserWindow, old: &BrowserWindow) -> bool {
+        let mut window = new.clone();
+        window.active_tab_ids = old.active_tab_ids.clone();
         window == *old
     }
 
@@ -594,6 +613,44 @@ mod tests {
                 base.eq_ignoring_command_bar(window),
                 name.starts_with("command_bar"),
                 "{name} alone decides whether only the command bar changed"
+            );
+        }
+    }
+
+    #[test]
+    fn ignoring_active_tabs_matches_putting_them_back_for_every_pair() {
+        let windows = one_field_apart();
+        let paired: Vec<(String, BrowserWindow)> = windows
+            .iter()
+            .flat_map(|(name, window)| {
+                let mut switched = window.clone();
+                switched
+                    .active_tab_ids
+                    .insert(ProfileId::new("p"), TabId::new("switched"));
+                switched
+                    .active_tab_ids
+                    .insert(ProfileId::new("q"), TabId::new("other"));
+                [
+                    (name.to_string(), window.clone()),
+                    (format!("{name}+active"), switched),
+                ]
+            })
+            .collect();
+        for (left, new) in &paired {
+            for (right, old) in &paired {
+                assert_eq!(
+                    new.eq_ignoring_active_tabs(old),
+                    active_tabs_put_back(new, old),
+                    "{left} against {right}"
+                );
+            }
+        }
+        let base = &windows[0].1;
+        for (name, window) in &windows[1..] {
+            assert_eq!(
+                base.eq_ignoring_active_tabs(window),
+                *name == "active_tab_ids",
+                "{name} alone decides whether only the active tabs changed"
             );
         }
     }

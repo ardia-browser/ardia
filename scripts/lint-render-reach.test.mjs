@@ -228,6 +228,56 @@ test("guard: a module imported for one system shows only what it exports there",
   finds(files("windows", "unix"), ["tidy"]);
 });
 
+test("guard: a call keeps to the systems its import applies to, however deep it goes", () => {
+  const files = (safe, blocking) => ({
+    [`${app}/a.rs`]: `#[cfg(${safe})]\nuse crate::safe::run;\n#[cfg(${blocking})]\nuse crate::bad::run;\npub fn tidy() { deeper() }\nfn deeper() { run() }\n`,
+    [`${app}/b.rs`]: "pub fn tidy() {}\n",
+    [`${app}/safe.rs`]: "pub fn run() {}\n",
+    [`${app}/bad.rs`]: `pub fn run() { ${reads} }\n`,
+    [`${app}/view.rs`]: "#[cfg(unix)]\nuse crate::a::tidy;\n#[cfg(windows)]\nuse crate::b::tidy;\nfn on_click(cx: &mut App) { tidy(); }\n",
+  });
+  finds(files("unix", "windows"), []);
+  finds(files("windows", "unix"), ["run"]);
+});
+
+test("guard: a type inside another's brackets isn't taken for the one the method is called on", () => {
+  const files = (own) => ({
+    [`${app}/held.rs`]: `pub struct Wrapper<T>(T);\npub struct Inner;\npub trait Release {\n    fn release(&self) { ${reads} }\n}\nimpl Release for Inner {}\n${own}`,
+    [`${app}/view.rs`]: "use crate::held::{Inner, Wrapper};\nfn on_click(held: &Wrapper<Inner>, cx: &mut App) { held.release(); }\n",
+  });
+  finds(files("impl<T> Wrapper<T> {\n    pub fn release(&self) {}\n}\n"), []);
+  finds(files(""), ["release"]);
+});
+
+test("blind spot: a type another system gets through a glob is followed there", () => {
+  const files = (named, glob) => ({
+    [`${app}/types.rs`]: `pub struct Held;\nimpl Held {\n    pub fn release(&self) { ${reads} }\n}\npub struct Taken;\nimpl Taken {\n    pub fn release(&self) {}\n}\n`,
+    [`${app}/facade.rs`]: `pub use crate::types::${glob} as Lock;\n`,
+    [`${app}/view/linux.rs`]: `#[cfg(windows)]\nuse crate::types::${named} as Lock;\n#[cfg(unix)]\nuse crate::facade::*;\nfn on_click(held: &Lock, cx: &mut App) { held.release(); }\n`,
+  });
+  finds(files("Taken", "Held"), ["release"]);
+  finds(files("Held", "Taken"), []);
+});
+
+test("blind spot: each system's own glob is followed beside an import for a third", () => {
+  finds({
+    [`${app}/a.rs`]: "pub fn tidy() {}\n",
+    [`${app}/b.rs`]: `pub fn tidy() { ${reads} }\n`,
+    [`${app}/c.rs`]: "pub fn tidy() {}\n",
+    [`${app}/view.rs`]: "#[cfg(target_os = \"linux\")]\nuse crate::c::tidy;\n#[cfg(target_os = \"macos\")]\nuse crate::a::*;\n#[cfg(windows)]\nuse crate::b::*;\nfn on_click(cx: &mut App) { tidy(); }\n",
+  }, ["tidy"]);
+});
+
+test("blind spot: one system's function doesn't hide the one another system has in an inline module", () => {
+  finds({
+    [`${app}/facade.rs`]: "pub mod a;\npub mod b;\n#[cfg(unix)]\npub use a as system;\n#[cfg(windows)]\npub use b::*;\n",
+    [`${app}/facade/a.rs`]: `mod inner {\n    pub fn tidy() { ${reads} }\n}\npub use inner::tidy;\n`,
+    [`${app}/facade/b.rs`]: "pub mod system;\n",
+    [`${app}/facade/b/system.rs`]: "pub fn tidy() {}\n",
+    [`${app}/view.rs`]: "fn on_click(cx: &mut App) { crate::facade::system::tidy(); }\n",
+  }, ["tidy"]);
+});
+
 test("guard: a module's own import doesn't replace the function of that name in the file around it", () => {
   finds({
     [`${app}/lib.rs`]: "mod boot;\nmod secret;\npub use boot::run;\n",

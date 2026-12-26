@@ -84,8 +84,6 @@ crates/ardia-app/src/installed_apps/shims.rs::modified_at from of metadata lists
 crates/ardia-app/src/installed_apps/shims.rs::read_app_shim_profiles from of read_to_string lists the installed web apps when a link may belong to one; #13206 already took it off the address bar (#13501)
 crates/ardia-app/src/installed_apps/shims.rs::read_shim_plist from scan read_to_string lists the installed web apps when a link may belong to one; #13206 already took it off the address bar (#13501)
 crates/ardia-app/src/installed_apps/shims.rs::scan from of read_dir lists the installed web apps when a link may belong to one; #13206 already took it off the address bar (#13501)
-crates/ardia-app/src/instance/unix.rs::read from claim_in metadata+read_to_end reads the links another launch left, when the control socket starts; the folder is empty unless one did (#13501)
-crates/ardia-app/src/instance/unix.rs::read from discard_queued metadata+read_to_end checks the links another launch left before it deletes them, as Ardia quits after the person chose not to start without a backup (#13501)
 crates/ardia-app/src/ipc/unix/folder.rs::ancestor_problem from crates/ardia-app/src/ipc/unix/mod.rs::start canonicalize+symlink_metadata prepares the control socket's folder or pipe once at launch (#13501)
 crates/ardia-app/src/ipc/unix/folder.rs::ancestor_problem from crates/ardia-app/src/private_folder.rs::tighten canonicalize+symlink_metadata prepares the control socket's folder or pipe once at launch (#13501)
 crates/ardia-app/src/ipc/unix/folder.rs::bind_privately from claim_locked remove_dir+remove_file+rename+set_permissions prepares the control socket's folder or pipe once at launch (#13501)

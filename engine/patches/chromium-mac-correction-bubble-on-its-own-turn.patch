@@ -1,0 +1,28 @@
+Mac only. A page keeps loading while macOS shows its text replacement bubble (#16892). `-[NSSpellChecker
+showCorrectionIndicatorOfType:...]` waits for the next key, click or scroll in an event loop of its own. Chromium called
+it from the task that brings the word's position, and runs no other task on the main thread until that one ends, so
+requests and page loads stopped. The bubble now opens straight from the main run loop, with no task below it. A
+correction that is no longer pending by then isn't shown.
+Not with `dispatch_async` to the main queue: that queue would wait for the bubble instead, and the app uses it.
+
+--- a/content/app_shim_remote_cocoa/render_widget_host_view_cocoa.mm
++++ b/content/app_shim_remote_cocoa/render_widget_host_view_cocoa.mm
+@@ -784,6 +784,18 @@ - (void)didGetRect:(const std::optional<gfx::Rect>&)rect
+   textRectInViewCoordinates.origin.y =
+       NSHeight([self frame]) - NSMaxY(textRectInViewCoordinates);
+ 
++  RenderWidgetHostViewCocoa* __weak weakSelf = self;
++  CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
++    [weakSelf showCorrection:result atRect:textRectInViewCoordinates];
++  });
++  CFRunLoopWakeUp(CFRunLoopGetMain());
++}
++
++- (void)showCorrection:(NSTextCheckingResult*)result
++                atRect:(NSRect)textRectInViewCoordinates {
++  if (_pendingCorrectionResult != result) {
++    return;
++  }
+   NSUInteger changeNumber = _pendingCorrectionChangeNumber;
+   [self.spellChecker
+       showCorrectionIndicatorOfType:NSCorrectionIndicatorTypeDefault

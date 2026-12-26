@@ -35,6 +35,7 @@ on:
       - "crates/ardia-engine/src/launch.rs"
       - "crates/ardia-engine/src/launch/**"
       - "crates/ardia-engine/src/macos/bridge.mm"
+      - "crates/ardia-engine/src/wire_engine.rs"
       - "crates/ardia-state/src/commands.rs"
       - "crates/ardia-state/src/live/**"
       - "crates/ardia-omnibox/src/bangs.rs"

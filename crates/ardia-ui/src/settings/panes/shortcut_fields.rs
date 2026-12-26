@@ -31,14 +31,7 @@ pub(super) fn shortcut_label(id: &str, title: &SharedString) -> SharedString {
     label.into()
 }
 
-fn fields_room(window: gpui::Pixels) -> gpui::Pixels {
-    let share = if window < px(crate::settings::SETTINGS_SIZE[0]) {
-        0.55
-    } else {
-        0.7
-    };
-    (window - px(crate::settings::NAV_WIDTH)).min(px(super::COLUMN_MAX_WIDTH)) * share
-}
+const FIELDS_MAX_WIDTH: f32 = 450.;
 
 pub(super) fn shortcut_row(view: &SettingsWindowView, entry: &ShortcutEntry) -> AnyElement {
     let p = view.look.p;
@@ -68,6 +61,7 @@ pub(super) fn shortcut_row(view: &SettingsWindowView, entry: &ShortcutEntry) -> 
     let warn = !entry.conflicts.is_empty() && view.recording.as_deref() != Some(id);
     FormRow::new(SharedString::from(format!("shortcut-row:{id}")), &p)
         .comfortable()
+        .wrapping()
         .title_element(
             crate::primitives::tokens::typography::TextRole::Body
                 .apply(div())
@@ -127,6 +121,7 @@ pub(super) fn shortcut_key_fields(
         record
             .debug_selector(move || format!("{prefix}:{id}"))
             .min_w(px(110.))
+            .max_w_full()
             .flex_none()
             .flex()
             .flex_col()
@@ -179,6 +174,7 @@ pub(super) fn shortcut_key_fields(
                 .debug_selector(move || format!("{prefix}-mouse:{id}"))
                 .relative()
                 .min_w(px(110.))
+                .max_w_full()
                 .flex_none()
                 .flex()
                 .flex_col()
@@ -203,7 +199,8 @@ pub(super) fn shortcut_key_fields(
     div()
         .flex()
         .flex_wrap()
-        .max_w(fields_room(view.menu_viewport.width))
+        .min_w_0()
+        .max_w(px(FIELDS_MAX_WIDTH))
         .items_center()
         .justify_end()
         .gap(px(space::L))

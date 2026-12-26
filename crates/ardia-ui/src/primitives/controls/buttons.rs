@@ -1657,6 +1657,8 @@ impl RenderOnce for KeyCap {
         };
         div()
             .flex()
+            .flex_none()
+            .flex_wrap()
             .items_center()
             .justify_end()
             .gap(px(space::XS * scale))

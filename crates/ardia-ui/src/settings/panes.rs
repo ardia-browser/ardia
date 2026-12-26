@@ -736,7 +736,9 @@ fn row_shell(
     let id = SharedString::from(format!("setting:{}", row.id));
     let description = description(view, row);
     let detail = description.is_some() || below.is_some();
+    let wraps = row.id == "tabs.autoHideTabs";
     let body = FormRow::new(id, &p)
+        .when(wraps, FormRow::wrapping)
         .title(title_of(view, row))
         .reveal(view.flash_glow(row.id))
         .when_some(link, |this, msg| this.on_click(view.emit.click(msg)))
@@ -753,7 +755,12 @@ fn row_shell(
                     .children(below),
             )
         })
-        .children(control.map(|control| div().flex_none().child(control)));
+        .children(control.map(|control| {
+            div()
+                .flex_none()
+                .when(wraps, |this| this.max_w_full())
+                .child(control)
+        }));
     div()
         .debug_selector(move || format!("setting:{}", row.id))
         .child(body)

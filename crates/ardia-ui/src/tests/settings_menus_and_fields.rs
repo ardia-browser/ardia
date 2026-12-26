@@ -508,11 +508,12 @@ fn leaving_a_submenu_shows_the_row_it_came_from(cx: &mut TestAppContext) {
 
 fn shortcut_fields(
     cx: &mut TestAppContext,
-    width: f32,
+    (width, scale): (f32, f64),
     keys: &str,
     held: Modifiers,
 ) -> [Bounds<Pixels>; 2] {
-    let (host, handle) = opened(cx, width, 660.);
+    let (host, handle) = opened(cx, width, 1400.);
+    set(&host, cx, "interfaceScale", scale.into());
     for id in ["newTab", "closeTab"] {
         let shortcut = Keys::parse_glyphs(keys);
         assert!(shortcut.is_some());
@@ -546,36 +547,44 @@ fn shortcut_fields(
         bounds(cx, handle, "shortcut-title:newTab"),
         bounds(cx, handle, "shortcut-row:newTab:detail"),
     ];
+    let [title, detail] = words;
+    let end = card.right() - (title.left() - card.left());
     for part in fields.iter().chain(&words) {
         assert!(
-            part.left() > card.left() && part.right() < card.right(),
-            "{part:?} in {card:?} at {width}"
+            part.left() >= title.left() && part.right() <= end + px(1.),
+            "{part:?} in {title:?} to {end:?} at {width}"
         );
     }
-    let [title, detail] = words;
-    let needed = text_width(cx, handle, "New tab");
+    let needed = text_width(cx, handle, "New tab").max(crate::scale::px(120.));
     assert!(title.size.width >= needed, "{title:?} needs {needed:?}");
-    for text in words {
-        for field in fields {
-            assert!(text.right() <= field.left(), "{text:?} meets {field:?}");
-        }
+    assert!(!fields[0].intersects(&fields[1]), "{fields:?}");
+    let reset = crate::scale::px(
+        ardia_theme::tokens::icon_button::S.box_size + 2. * ardia_theme::tokens::space::L,
+    );
+    for field in fields {
+        let below = field.top() >= detail.bottom();
+        assert!(
+            below || field.left() + px(1.) >= title.right() + reset,
+            "{field:?} meets {title:?} or its reset button at {width}"
+        );
     }
     assert!(title.bottom() <= detail.top(), "{title:?} {detail:?}");
     fields
 }
 
+const ALL: Modifiers = Modifiers {
+    control: true,
+    alt: true,
+    shift: true,
+    platform: true,
+    function: false,
+};
+
 #[gpui::test]
 fn two_long_shortcut_fields_wrap_in_a_narrow_settings_window(cx: &mut TestAppContext) {
-    let all = Modifiers {
-        control: true,
-        alt: true,
-        shift: true,
-        platform: true,
-        function: false,
-    };
     let mut sizes = Vec::new();
     for width in [720., 900., 1400.] {
-        let [keys, mouse] = shortcut_fields(cx, width, "⌃⌥⇧⌘⌫", all);
+        let [keys, mouse] = shortcut_fields(cx, (width, 1.), "⌃⌥⇧⌘⌫", ALL);
         let below = mouse.top() >= keys.bottom();
         assert!(
             below || keys.right() < mouse.left(),
@@ -591,10 +600,50 @@ fn two_long_shortcut_fields_wrap_in_a_narrow_settings_window(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+fn long_shortcut_fields_go_below_the_title_when_the_row_has_no_room(cx: &mut TestAppContext) {
+    let fields = shortcut_fields(cx, (720., 1.5), "⌃⌥⇧⌘⌫", ALL);
+    let handle = cx.windows()[0].downcast().expect("Settings");
+    let detail = bounds(cx, handle, "shortcut-row:newTab:detail");
+    for field in fields {
+        assert!(field.top() >= detail.bottom(), "{field:?} {detail:?}");
+        let two_lines = field.size.height > crate::scale::px(40.);
+        assert!(two_lines || PLATFORM == Platform::Mac, "{field:?}");
+    }
+    crate::scale::set(1.);
+}
+
+#[gpui::test]
+fn the_long_hide_tabs_shortcut_leaves_its_title_room(cx: &mut TestAppContext) {
+    let (host, handle) = opened(cx, 720., 660.);
+    set(&host, cx, "interfaceScale", 1.5.into());
+    let shortcut = Keys::parse_glyphs("⌃⌥⇧⌘⌫");
+    host.store()
+        .dispatch(Action::SetShortcut {
+            id: "toggleSidebar".into(),
+            shortcut,
+        })
+        .expect("bound");
+    cx.run_until_parked();
+    handle
+        .update(cx, |view, _, cx| view.reveal("tabs.autoHideTabs", cx))
+        .expect("open");
+    let detail = bounds(cx, handle, "setting:tabs.autoHideTabs:detail");
+    let row = bounds(cx, handle, "setting:tabs.autoHideTabs");
+    let field = bounds(cx, handle, concat!("tabs-shortcut", ":toggleSidebar"));
+    let toggle = bounds(cx, handle, "toggle:autoHideTabs");
+    assert!(detail.size.width >= crate::scale::px(120.), "{detail:?}");
+    assert!(field.top() >= detail.bottom(), "{field:?} {detail:?}");
+    assert!(field.left() >= row.left(), "{field:?} in {row:?}");
+    assert!(field.right() <= toggle.left(), "{field:?} {toggle:?}");
+    assert!(toggle.right() <= row.right(), "{toggle:?} in {row:?}");
+    crate::scale::set(1.);
+}
+
+#[gpui::test]
 fn two_shorter_shortcut_fields_stay_on_one_line(cx: &mut TestAppContext) {
     let shift = Modifiers::shift();
     for width in [900., 1400.] {
-        let [keys, mouse] = shortcut_fields(cx, width, "⌃⌥⇧⌘Y", shift);
+        let [keys, mouse] = shortcut_fields(cx, (width, 1.), "⌃⌥⇧⌘Y", shift);
         assert_eq!(keys.top(), mouse.top(), "at {width}");
     }
 }

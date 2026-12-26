@@ -459,7 +459,7 @@ impl AppCoordinator {
             window,
             command,
             hold,
-            held_since_a_window_closed: gpui::key_held_since_a_window_closed(&pressed),
+            key_hold: gpui::key_hold(&pressed),
             pressed,
             is_repeat: event.is_repeat,
         });

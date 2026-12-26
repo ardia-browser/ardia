@@ -1,8 +1,8 @@
 use crate::{
     AnyWindowHandle, AppContext as _, Context, FocusHandle, InputEvent as _,
     InteractiveElement as _, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, ParentElement as _,
-    Render, TestAppContext, Window, dispatch_native_key, div, key_held_since_a_window_closed,
-    note_keys_held_since_a_window_closed,
+    Render, TestAppContext, Window, dispatch_native_key, div, key_hold,
+    note_key_is_up, note_keys_still_held, note_window_closed, watch_key_holds,
 };
 
 struct ClosesOnKey(FocusHandle);
@@ -19,63 +19,96 @@ impl Render for ClosesOnKey {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Step {
     Press,
+    PlainPress,
     Repeat,
     LetGo,
     CloseFront,
+    CloseBack,
 }
 
-const STEPS: [Step; 4] = [Step::Press, Step::Repeat, Step::LetGo, Step::CloseFront];
+const STEPS: [Step; 6] = [
+    Step::Press,
+    Step::PlainPress,
+    Step::Repeat,
+    Step::LetGo,
+    Step::CloseFront,
+    Step::CloseBack,
+];
 
-fn can_happen(steps: &[Step], mut open: usize) -> bool {
-    let mut down = false;
+fn can_happen(steps: &[Step], pages: &[bool]) -> bool {
+    let (mut down, mut front, mut open) = (false, 0, pages.len());
     steps.iter().all(|step| {
-        let possible = open > 0 && (*step == Step::CloseFront || down != (*step == Step::Press));
+        let possible = match step {
+            Step::Press => !down,
+            Step::PlainPress => !down && open > 0 && pages[front],
+            Step::Repeat | Step::LetGo => down,
+            Step::CloseFront => true,
+            Step::CloseBack => open > 1,
+        } && open > 0;
         match step {
-            Step::Press => down = true,
+            Step::Press | Step::PlainPress => down = true,
             Step::LetGo => down = false,
-            Step::CloseFront => open = open.saturating_sub(1),
-            Step::Repeat => {}
+            Step::CloseFront if possible => {
+                front += 1;
+                open -= 1;
+            }
+            Step::CloseBack if possible => open -= 1,
+            _ => {}
         }
         possible
     })
 }
 
-struct X11<'a> {
-    cx: &'a mut TestAppContext,
-    windows: Vec<(AnyWindowHandle, bool)>,
-    down_since: Option<AnyWindowHandle>,
-    chromium_saw_press: bool,
-    another_key_is_down: bool,
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum System {
+    X11 { another_key_is_down: bool },
+    Windows,
 }
 
-impl X11<'_> {
-    fn note_held(&self, window_closed: bool) {
-        let w = self.down_since.is_some() && window_closed;
-        let held = [(w, "w"), (self.another_key_is_down, "x")];
-        note_keys_held_since_a_window_closed(
-            held.iter()
-                .filter(|(down, _)| *down)
-                .map(|(_, name)| (*name).to_owned())
-                .collect(),
-        );
+#[derive(Clone, Copy)]
+struct Hold {
+    pressed_in: AnyWindowHandle,
+    ardia_knows: bool,
+}
+
+struct Desk<'a> {
+    cx: &'a mut TestAppContext,
+    system: System,
+    windows: Vec<(AnyWindowHandle, bool)>,
+    hold: Option<Hold>,
+    chromium_saw_press: bool,
+}
+
+impl Desk<'_> {
+    fn held_names(&self) -> Vec<String> {
+        let another = self.system
+            == System::X11 {
+                another_key_is_down: true,
+            };
+        let held = [(self.hold.is_some(), "w"), (another, "x")];
+        held.iter()
+            .filter(|(down, _)| *down)
+            .map(|(_, name)| (*name).to_owned())
+            .collect()
     }
 
-    fn key_reaches_front(&mut self, repeat: bool) -> bool {
+    fn shortcut_runs(&mut self, repeat: bool) -> bool {
         let (front, page) = self.windows[0];
-        if page {
+        let windows = self.system == System::Windows;
+        if page && !windows {
             let marked = std::mem::replace(&mut self.chromium_saw_press, true);
             return !self.cx.update(|cx| {
                 let names = ["w".to_owned()];
-                let held = key_held_since_a_window_closed(&names);
-                cx.page_key_outlived_its_window(front.window_id(), &names, marked, held)
+                let hold = key_hold(&names);
+                cx.page_key_outlived_its_window(front.window_id(), &names, marked, hold)
             });
         }
         let press = KeyDownEvent {
             keystroke: Keystroke::parse("ctrl-shift-w").unwrap(),
-            is_held: false,
+            is_held: windows && repeat,
             prefer_character_input: false,
         };
-        dispatch_native_key(repeat, Vec::new(), || {
+        dispatch_native_key(!windows && repeat, Vec::new(), || {
             self.cx.update_window(front, |_, window, cx| {
                 window.dispatch_event(press.to_platform_input(), cx);
                 std::mem::take(&mut window.removed)
@@ -84,20 +117,55 @@ impl X11<'_> {
         .unwrap()
     }
 
-    fn step(&mut self, step: Step) {
+    fn close(&mut self, at: usize) {
+        let (window, _) = self.windows.remove(at);
+        self.cx
+            .update_window(window, |_, window, _| window.remove_window())
+            .unwrap();
+        if self.system != System::Windows {
+            note_window_closed(self.held_names());
+        }
+    }
+
+    fn note_release(&self) {
+        match self.system {
+            System::Windows => note_key_is_up("w".to_owned()),
+            System::X11 { .. } => note_keys_still_held(&self.held_names()),
+        }
+    }
+
+    fn step(&mut self, step: Step, steps: &[Step]) {
         let (front, page) = self.windows[0];
         match step {
             Step::Press => {
-                self.down_since = Some(front);
-                assert!(self.key_reaches_front(false), "a new press always runs");
+                self.hold = Some(Hold {
+                    pressed_in: front,
+                    ardia_knows: true,
+                });
+                assert!(self.shortcut_runs(false), "a new press: {steps:?}");
+            }
+            Step::PlainPress => {
+                self.hold = Some(Hold {
+                    pressed_in: front,
+                    ardia_knows: false,
+                });
+                self.chromium_saw_press = true;
             }
             Step::Repeat => {
-                let origin = self.down_since;
-                let open = self.windows.iter().any(|(open, _)| Some(*open) == origin);
-                assert_eq!(self.key_reaches_front(true), open);
+                let hold = self.hold.unwrap();
+                let origin = hold.pressed_in;
+                let open = self.windows.iter().any(|(open, _)| *open == origin);
+                let ran = self.shortcut_runs(true);
+                if hold.ardia_knows || open {
+                    assert_eq!(ran, open, "{:?} {steps:?}", self.system);
+                    self.hold = Some(Hold {
+                        ardia_knows: true,
+                        ..hold
+                    });
+                }
             }
             Step::LetGo => {
-                self.down_since = None;
+                self.hold = None;
                 if !page {
                     let release = KeyUpEvent {
                         keystroke: Keystroke::parse("ctrl-shift-w").unwrap(),
@@ -108,57 +176,82 @@ impl X11<'_> {
                         })
                         .unwrap();
                 }
-                self.note_held(false);
+                self.note_release();
                 self.chromium_saw_press &= !page;
             }
-            Step::CloseFront => {
-                self.cx
-                    .update_window(front, |_, window, _| window.remove_window())
-                    .unwrap();
-                self.windows.remove(0);
-                self.note_held(true);
-            }
+            Step::CloseFront => self.close(0),
+            Step::CloseBack => self.close(self.windows.len() - 1),
         }
     }
 }
 
-#[crate::test]
-fn only_repeats_of_a_key_whose_window_closed_are_dropped(cx: &mut TestAppContext) {
+fn every_order_of_steps_drops_only_what_outlived_its_window(
+    system: System,
+    cx: &mut TestAppContext,
+) {
     const LENGTH: u32 = 6;
-    for (pages, another_key_is_down) in (0..8u32).flat_map(|p| [(p, false), (p, true)]) {
-        for plan in 0..4usize.pow(LENGTH) {
+    let mut tried = 0;
+    for pages in 0..8u32 {
+        let pages = [0, 1, 2].map(|at| (pages >> at) & 1 == 1);
+        for plan in 0..STEPS.len().pow(LENGTH) {
             let steps: Vec<Step> = (0..LENGTH)
-                .map(|at| STEPS[plan / 4usize.pow(at) % 4])
+                .map(|at| STEPS[plan / STEPS.len().pow(at) % STEPS.len()])
                 .collect();
-            if !can_happen(&steps, 3) {
+            let tells = matches!(steps.last(), Some(Step::Press | Step::Repeat));
+            if !tells || !can_happen(&steps, &pages) {
                 continue;
             }
-            let windows = (0..3)
-                .map(|at| {
+            tried += 1;
+            let windows = pages
+                .map(|page| {
                     let window = cx.add_window(|_, cx| ClosesOnKey(cx.focus_handle()));
                     window
                         .update(cx, |view, window, cx| window.focus(&view.0, cx))
                         .unwrap();
-                    (window.into(), (pages >> at) & 1 == 1)
+                    (window.into(), page)
                 })
-                .collect();
-            note_keys_held_since_a_window_closed(Vec::new());
-            let mut x11 = X11 {
+                .into();
+            let mut desk = Desk {
                 cx: &mut *cx,
+                system,
                 windows,
-                down_since: None,
+                hold: None,
                 chromium_saw_press: false,
-                another_key_is_down,
             };
             for step in &steps {
-                x11.step(*step);
+                desk.step(*step, &steps);
             }
-            for (window, _) in std::mem::take(&mut x11.windows) {
-                cx.update_window(window, |_, window, _| window.remove_window())
-                    .unwrap();
+            while !desk.windows.is_empty() {
+                desk.close(0);
             }
+            desk.hold = None;
+            desk.note_release();
         }
     }
+    assert!(tried > 1_000, "only {tried} orders can happen");
+}
+
+#[crate::test]
+fn on_x11_only_repeats_of_a_key_whose_window_closed_are_dropped(cx: &mut TestAppContext) {
+    watch_key_holds();
+    let system = System::X11 {
+        another_key_is_down: false,
+    };
+    every_order_of_steps_drops_only_what_outlived_its_window(system, cx);
+}
+
+#[crate::test]
+fn on_x11_another_key_that_stays_down_changes_nothing(cx: &mut TestAppContext) {
+    watch_key_holds();
+    let system = System::X11 {
+        another_key_is_down: true,
+    };
+    every_order_of_steps_drops_only_what_outlived_its_window(system, cx);
+}
+
+#[crate::test]
+fn on_windows_only_repeats_of_a_key_whose_window_closed_are_dropped(cx: &mut TestAppContext) {
+    every_order_of_steps_drops_only_what_outlived_its_window(System::Windows, cx);
 }
 
 #[crate::test]
@@ -309,18 +402,21 @@ fn another_key_pressed_meanwhile_frees_no_held_key(cx: &mut TestAppContext) {
     press(cx, second, "ctrl-shift-w", true);
     press(cx, second, "ctrl-t", true);
     assert_eq!(cx.windows(), [second]);
-    let page_drops = |cx: &mut TestAppContext, name: &str, held| {
-        cx.update(|cx| {
-            cx.page_key_outlived_its_window(second.window_id(), &[name.to_owned()], false, held)
-        })
+    note_window_closed(vec!["w".to_owned(), "t".to_owned()]);
+    let page_drops = |cx: &mut TestAppContext, name: &str| {
+        let names = [name.to_owned()];
+        let hold = key_hold(&names);
+        cx.update(|cx| cx.page_key_outlived_its_window(second.window_id(), &names, false, hold))
     };
-    assert!(page_drops(cx, "w", true) && page_drops(cx, "t", true));
-    assert!(!page_drops(cx, "w", false), "a new press");
-    assert!(page_drops(cx, "t", true), "says nothing about another key");
+    assert!(page_drops(cx, "w") && page_drops(cx, "t"));
+    note_keys_still_held(&["t".to_owned()]);
+    assert!(!page_drops(cx, "w"), "a new press");
+    assert!(page_drops(cx, "t"), "says nothing about another key");
 }
 
 #[crate::test]
 fn a_key_let_go_before_its_window_closed_drops_nothing_later(cx: &mut TestAppContext) {
+    watch_key_holds();
     for lets_go_first in [true, false] {
         let [first, second] = [(); 2].map(|()| {
             let window = cx.add_window(|_, cx| ClosesOnKey(cx.focus_handle()));

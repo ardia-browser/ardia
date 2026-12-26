@@ -51,7 +51,8 @@ struct NativePress {
 thread_local! {
     static NATIVE_PRESS: RefCell<Option<NativePress>> = const { RefCell::new(None) };
     static KEY_REPEATS: Cell<Repeating> = const { Cell::new(Repeating::No) };
-    static HELD_SINCE_A_WINDOW_CLOSED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    static CLOSINGS: RefCell<Closings> = const { RefCell::new(Closings::NONE) };
+    static LET_GO: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
 #[doc(hidden)]
@@ -89,14 +90,91 @@ pub fn dispatch_native_key<R>(
     dispatch()
 }
 
+struct Closings {
+    watched: bool,
+    count: u64,
+    held: Vec<(String, u64)>,
+}
+
+impl Closings {
+    const NONE: Self = Closings {
+        watched: false,
+        count: 0,
+        held: Vec::new(),
+    };
+
+    fn first_seen_by(&self, name: &String) -> Option<u64> {
+        let held = self.held.iter().find(|(held, _)| held == name);
+        held.map(|(_, closing)| *closing)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[doc(hidden)]
-pub fn note_keys_held_since_a_window_closed(names: Vec<String>) {
-    HELD_SINCE_A_WINDOW_CLOSED.set(names);
+pub struct KeyHold {
+    watched: bool,
+    first_closing: Option<u64>,
+    next_closing: u64,
+}
+
+impl KeyHold {
+    #[doc(hidden)]
+    pub fn survived_a_closing(&self) -> bool {
+        self.first_closing.is_some()
+    }
+
+    fn closing_that_ends_it(&self) -> u64 {
+        self.first_closing.unwrap_or(self.next_closing)
+    }
+
+    fn continues(&self, closing: u64) -> bool {
+        match self.first_closing {
+            Some(first) => first == closing,
+            None => !self.watched || closing >= self.next_closing,
+        }
+    }
 }
 
 #[doc(hidden)]
-pub fn key_held_since_a_window_closed(names: &[String]) -> bool {
-    HELD_SINCE_A_WINDOW_CLOSED.with_borrow(|held| names.iter().any(|name| held.contains(name)))
+pub fn watch_key_holds() {
+    CLOSINGS.with_borrow_mut(|closings| closings.watched = true);
+}
+
+#[doc(hidden)]
+pub fn note_window_closed(held: Vec<String>) {
+    CLOSINGS.with_borrow_mut(|closings| {
+        closings.held = held
+            .into_iter()
+            .map(|name| {
+                let closing = closings.first_seen_by(&name).unwrap_or(closings.count);
+                (name, closing)
+            })
+            .collect();
+        closings.count += 1;
+    });
+}
+
+#[doc(hidden)]
+pub fn note_keys_still_held(names: &[String]) {
+    CLOSINGS.with_borrow_mut(|closings| closings.held.retain(|(name, _)| names.contains(name)));
+}
+
+#[doc(hidden)]
+pub fn note_key_is_up(name: String) {
+    LET_GO.with_borrow_mut(|names| {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    });
+}
+
+#[doc(hidden)]
+pub fn key_hold(names: &[String]) -> KeyHold {
+    CLOSINGS.with_borrow(|closings| KeyHold {
+        watched: closings.watched,
+        first_closing: names.iter().find_map(|name| closings.first_seen_by(name)),
+        next_closing: closings.count,
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -105,13 +183,13 @@ enum Press {
     Repeat,
     InPage {
         marked_repeat: bool,
-        held_since_a_window_closed: bool,
     },
 }
 
 struct HeldKey {
     names: Vec<String>,
     pressed_in: WindowId,
+    closing_that_ends_it: u64,
 }
 
 #[derive(Default)]
@@ -123,19 +201,21 @@ impl HeldKeys {
         window: WindowId,
         names: &[String],
         press: Press,
+        hold: KeyHold,
         is_open: impl Fn(WindowId) -> bool,
     ) -> bool {
+        for name in LET_GO.take() {
+            self.0.retain(|key| !key.names.contains(&name));
+        }
         let is_this = |key: &HeldKey| names.iter().any(|name| key.names.contains(name));
         let known = self.0.iter().find(|key| is_this(key));
         let closed = known.is_some_and(|key| !is_open(key.pressed_in));
+        let continues = known.is_some_and(|key| hold.continues(key.closing_that_ends_it));
         let held = match press {
             Press::New => false,
-            Press::Repeat => true,
-            Press::InPage {
-                held_since_a_window_closed,
-                ..
-            } if closed => held_since_a_window_closed,
-            Press::InPage { marked_repeat, .. } => known.is_some() && marked_repeat,
+            Press::Repeat => !closed || continues,
+            Press::InPage { .. } if closed => hold.survived_a_closing() && continues,
+            Press::InPage { marked_repeat } => marked_repeat,
         };
         if held && known.is_some() {
             return closed;
@@ -147,13 +227,16 @@ impl HeldKeys {
         self.0.push_back(HeldKey {
             names: names.to_vec(),
             pressed_in: window,
+            closing_that_ends_it: hold.closing_that_ends_it(),
         });
         false
     }
 
     fn let_go(&mut self, name: &String, is_open: impl Fn(WindowId) -> bool) {
-        self.0
-            .retain(|key| !key.names.contains(name) || !is_open(key.pressed_in));
+        let may_be_half_a_repeat = CLOSINGS.with_borrow(|closings| closings.watched);
+        self.0.retain(|key| {
+            !key.names.contains(name) || (may_be_half_a_repeat && !is_open(key.pressed_in))
+        });
     }
 }
 
@@ -192,9 +275,13 @@ pub(crate) fn drop_outlived(
     };
     let windows = &cx.windows;
     cx.held_keys
-        .outlived_its_window(window.window_handle().window_id(), &names, kind, |origin| {
-            windows.contains_key(origin)
-        })
+        .outlived_its_window(
+            window.window_handle().window_id(),
+            &names,
+            kind,
+            key_hold(&names),
+            |origin| windows.contains_key(origin),
+        )
         .then_some(DispatchEventResult {
             propagate: false,
             default_prevented: true,
@@ -209,16 +296,14 @@ impl App {
         window: WindowId,
         names: &[String],
         marked_repeat: bool,
-        held_since_a_window_closed: bool,
+        hold: KeyHold,
     ) -> bool {
         let windows = &self.windows;
         self.held_keys.outlived_its_window(
             window,
             names,
-            Press::InPage {
-                marked_repeat,
-                held_since_a_window_closed,
-            },
+            Press::InPage { marked_repeat },
+            hold,
             |origin| windows.contains_key(origin),
         )
     }

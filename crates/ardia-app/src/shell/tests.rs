@@ -1122,13 +1122,15 @@ fn a_shortcut_held_in_a_page_stops_with_the_window_it_closed(cx: &mut gpui::Test
         })
         .collect();
     cx.run_until_parked();
-    let shortcut = |at: usize, is_repeat: bool, held: bool| ShellEffect::RunPageShortcut {
+    gpui::watch_key_holds();
+    let w = || vec!["w".to_owned()];
+    let shortcut = |at: usize, is_repeat: bool| ShellEffect::RunPageShortcut {
         window: windows[at].0.clone(),
         command: "closeWindow".to_owned(),
         hold: 0,
-        pressed: vec!["w".to_owned()],
+        pressed: w(),
         is_repeat,
-        held_since_a_window_closed: held,
+        key_hold: gpui::key_hold(&w()),
     };
     let mut run = |cx: &mut gpui::TestAppContext, effects: Vec<ShellEffect>| {
         cx.update(|cx| {
@@ -1150,27 +1152,31 @@ fn a_shortcut_held_in_a_page_stops_with_the_window_it_closed(cx: &mut gpui::Test
     };
 
     let none: [(usize, bool); 0] = [];
-    assert_eq!(run(cx, vec![shortcut(0, false, false)]), [(0, false)]);
+    assert_eq!(run(cx, vec![shortcut(0, false)]), [(0, false)]);
     assert_eq!(
-        run(
-            cx,
-            vec![shortcut(0, true, false), shortcut(0, false, false)]
-        ),
+        run(cx, vec![shortcut(0, true), shortcut(0, false)]),
         [(0, true), (0, false)],
         "it repeats in its own window, and each one says so for itself"
     );
     close(cx, 0);
-    assert_eq!(run(cx, vec![shortcut(1, true, true)]), none);
+    gpui::note_window_closed(w());
+    assert_eq!(run(cx, vec![shortcut(1, true)]), none);
     assert_eq!(
-        run(cx, vec![shortcut(1, false, true)]),
+        run(cx, vec![shortcut(1, false)]),
         none,
         "Chromium can miss it"
     );
+    let queued = shortcut(1, true);
+    gpui::note_keys_still_held(&[]);
+    assert_eq!(run(cx, vec![queued]), none, "queued before it was let go");
+    gpui::note_window_closed(w());
     assert_eq!(
-        run(cx, vec![shortcut(1, true, false)]),
+        run(cx, vec![shortcut(1, false)]),
         [(1, true)],
-        "let go while another app was in front"
+        "held again in this page while an unrelated window closed"
     );
     close(cx, 1);
-    assert_eq!(run(cx, vec![shortcut(2, false, false)]), [(2, false)]);
+    gpui::note_keys_still_held(&[]);
+    gpui::note_window_closed(Vec::new());
+    assert_eq!(run(cx, vec![shortcut(2, false)]), [(2, false)]);
 }

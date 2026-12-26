@@ -45,6 +45,11 @@ fn is_before(sequence: u16, other: u16) -> bool {
 }
 
 impl KeyRepeats {
+    pub(crate) fn watching() -> Self {
+        gpui::watch_key_holds();
+        Self::default()
+    }
+
     pub(crate) fn observe(&mut self, event: &Event) {
         match event {
             Event::KeyRelease(release) => self.released = Some((release.detail, release.time)),
@@ -75,12 +80,14 @@ impl KeyRepeats {
         names: impl Fn(Keycode) -> Vec<String>,
     ) -> anyhow::Result<()> {
         if keys_down(xcb, &names)?.1.is_empty() {
+            gpui::note_window_closed(Vec::new());
             return Ok(());
         }
         select(xcb, xcb.setup().roots[0].root, XIEventMask::RAW_KEY_RELEASE)?;
         (self.held_as_of, self.held) = keys_down(xcb, names)?;
         self.older_releases_wait_for = 2;
-        self.held_keys_changed(xcb)
+        gpui::note_window_closed(self.held_names());
+        self.stop_watching_when_all_are_up(xcb)
     }
 
     pub(crate) fn raw_released(
@@ -91,7 +98,8 @@ impl KeyRepeats {
         if !self.lets_go(release.detail, release.sequence) {
             return Ok(());
         }
-        self.held_keys_changed(xcb)
+        gpui::note_keys_still_held(&self.held_names());
+        self.stop_watching_when_all_are_up(xcb)
     }
 
     fn lets_go(&mut self, key: u32, sequence: u16) -> bool {
@@ -102,9 +110,12 @@ impl KeyRepeats {
         true
     }
 
-    fn held_keys_changed(&self, xcb: &XCBConnection) -> anyhow::Result<()> {
+    fn held_names(&self) -> Vec<String> {
         let names = self.held.iter().flat_map(|(_, names)| names.clone());
-        gpui::note_keys_held_since_a_window_closed(names.collect());
+        names.collect()
+    }
+
+    fn stop_watching_when_all_are_up(&self, xcb: &XCBConnection) -> anyhow::Result<()> {
         if self.held.is_empty() {
             select(xcb, xcb.setup().roots[0].root, XIEventMask::default())?;
         }

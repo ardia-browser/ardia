@@ -1416,6 +1416,7 @@ mod tests {
                 url,
                 crate::links::Batch::SINGLE,
                 LinkActivation::Token("xdg-link".into()),
+                false,
             );
             settle(&app);
             let reused = app.store().snapshot();
@@ -1428,6 +1429,7 @@ mod tests {
                 "https://other.test/",
                 crate::links::Batch::SINGLE,
                 LinkActivation::Background,
+                false,
             );
             settle(&app);
             let background = app.store().snapshot();

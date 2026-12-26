@@ -487,7 +487,9 @@ impl LittleArdiaWindowView {
         match outcome {
             Outcome::Stay => {}
             Outcome::Close => self.dismiss_open_panel(window, cx),
-            Outcome::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            Outcome::Copy(text) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+            }
             Outcome::Remove(url) => {
                 if let Some(profile) = self
                     .state
@@ -884,14 +886,18 @@ impl LittleArdiaWindowView {
                 self.host.run_app_command(self.window_id.clone(), id)
             }
             "copyUrl" => {
-                if let Some(toast) = self.panel.copy_highlighted_url(cx) {
-                    ardia_telemetry::counts::count("little_ardia_url_copies");
-                    self.host.dispatch(Action::PushToast {
-                        window: self.window_id.clone(),
-                        toast,
-                    });
-                } else {
-                    self.copy_url(cx);
+                match self.panel.copy_highlighted_url(cx) {
+                    Some(Ok(toast)) => {
+                        ardia_telemetry::counts::count("little_ardia_url_copies");
+                        self.host.dispatch(Action::PushToast {
+                            window: self.window_id.clone(),
+                            toast,
+                        });
+                    }
+                    Some(Err(_)) => {}
+                    None => {
+                        self.copy_url(cx);
+                    }
                 }
             }
             "reload" | "forceReload" => {

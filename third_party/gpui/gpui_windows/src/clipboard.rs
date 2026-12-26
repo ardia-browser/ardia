@@ -1,4 +1,4 @@
-use std::sync::LazyLock;
+use std::{sync::LazyLock, thread, time::Duration};
 
 use anyhow::Result;
 use collections::FxHashMap;
@@ -23,6 +23,8 @@ use gpui::{
 };
 
 const DRAGDROP_GET_FILES_COUNT: u32 = 0xFFFFFFFF;
+const OPEN_ATTEMPTS: u32 = 10;
+const OPEN_RETRY_DELAY: Duration = Duration::from_millis(10);
 
 static CLIPBOARD_HASH_FORMAT: LazyLock<u32> =
     LazyLock::new(|| register_clipboard_format(windows::core::w!("GPUI internal text hash")));
@@ -67,26 +69,29 @@ fn get_clipboard_data(format: u32) -> Option<LockedGlobal> {
     LockedGlobal::lock(global)
 }
 
-pub(crate) fn write_to_clipboard(item: ClipboardItem) {
+pub(crate) fn write_to_clipboard(item: ClipboardItem) -> bool {
     let Some(_clip) = ClipboardGuard::open() else {
-        return;
+        return false;
     };
 
-    let result: Result<()> = (|| {
+    let result: Result<bool> = (|| {
         unsafe { EmptyClipboard()? };
+        let mut written = false;
         for entry in item.entries() {
             match entry {
                 ClipboardEntry::String(string) => write_string(string)?,
                 ClipboardEntry::Image(image) => write_image(image)?,
-                ClipboardEntry::ExternalPaths(_) => {}
+                ClipboardEntry::ExternalPaths(_) => continue,
             }
+            written = true;
         }
-        Ok(())
+        Ok(written)
     })();
 
-    if let Err(e) = result {
+    result.unwrap_or_else(|e| {
         log::error!("Failed to write to clipboard: {e}");
-    }
+        false
+    })
 }
 
 pub(crate) fn read_from_clipboard() -> Option<ClipboardItem> {
@@ -349,6 +354,16 @@ struct ClipboardGuard;
 
 impl ClipboardGuard {
     fn open() -> Option<Self> {
+        Self::open_waiting(|| thread::sleep(OPEN_RETRY_DELAY))
+    }
+
+    fn open_waiting(mut wait: impl FnMut()) -> Option<Self> {
+        for _ in 1..OPEN_ATTEMPTS {
+            if unsafe { OpenClipboard(None) }.is_ok() {
+                return Some(Self);
+            }
+            wait();
+        }
         match unsafe { OpenClipboard(None) } {
             Ok(()) => Some(Self),
             Err(e) => {
@@ -405,8 +420,96 @@ pub(crate) fn read_raw_clipboard_text() -> Option<String> {
 }
 
 #[cfg(test)]
+pub(crate) fn clipboard_test() -> std::sync::MutexGuard<'static, ()> {
+    static ALONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ALONE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+#[cfg(test)]
 mod tests {
-    use super::convert_dib_to_bmp;
+    use super::*;
+    use std::sync::mpsc::{Sender, channel};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, HWND_MESSAGE, WINDOW_EX_STYLE, WINDOW_STYLE,
+    };
+
+    struct OtherApp {
+        let_go: Sender<()>,
+        holding: thread::JoinHandle<()>,
+    }
+
+    impl OtherApp {
+        fn holding_the_clipboard() -> Self {
+            let (let_go, told) = channel::<()>();
+            let (opened, is_open) = channel();
+            let holding = thread::spawn(move || {
+                let window = unsafe {
+                    CreateWindowExW(
+                        WINDOW_EX_STYLE(0),
+                        windows::core::w!("STATIC"),
+                        None,
+                        WINDOW_STYLE(0),
+                        0,
+                        0,
+                        0,
+                        0,
+                        Some(HWND_MESSAGE),
+                        None,
+                        None,
+                        None,
+                    )
+                }
+                .expect("a window of its own");
+                unsafe { OpenClipboard(Some(window)) }.expect("nobody else holds the clipboard");
+                opened.send(()).expect("the test waits");
+                told.recv().ok();
+                unsafe {
+                    CloseClipboard().expect("it still held the clipboard");
+                    DestroyWindow(window).expect("its window");
+                }
+            });
+            is_open.recv().expect("the other app opened the clipboard");
+            Self { let_go, holding }
+        }
+
+        fn lets_go(self) {
+            drop(self.let_go);
+            self.holding.join().expect("the other app closes it");
+        }
+    }
+
+    fn text(text: &str) -> ClipboardItem {
+        ClipboardItem::new_string(text.to_owned())
+    }
+
+    #[test]
+    fn a_clipboard_another_app_holds_briefly_is_waited_for() {
+        let _alone = clipboard_test();
+        let mut other = Some(OtherApp::holding_the_clipboard());
+        let mut waits = 0;
+        let opened = ClipboardGuard::open_waiting(|| {
+            waits += 1;
+            if waits == OPEN_ATTEMPTS - 1 {
+                other.take().expect("still held").lets_go();
+            }
+        });
+        assert!(opened.is_some());
+        assert_eq!(waits, OPEN_ATTEMPTS - 1);
+    }
+
+    #[test]
+    fn a_write_says_so_when_another_app_keeps_the_clipboard() {
+        let _alone = clipboard_test();
+        assert!(write_to_clipboard(text("kept")));
+        let other = OtherApp::holding_the_clipboard();
+        assert!(!write_to_clipboard(text("lost")));
+        other.lets_go();
+        assert_eq!(read_from_clipboard(), Some(text("kept")));
+        assert!(write_to_clipboard(text("copied")));
+        assert_eq!(read_from_clipboard(), Some(text("copied")));
+    }
 
     fn paletted_dib(header_size: u32, colors_used: u32) -> [u8; 40] {
         let mut dib = [0u8; 40];

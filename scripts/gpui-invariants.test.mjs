@@ -4873,7 +4873,7 @@ function sharedSeatDeviceBreaks(source) {
   const code = withoutComments(source.split(/#\[cfg\(test\)\]\s*mod tests \{/)[0]).replace(/\s+/g, " ");
   const helper = code.match(/\bfn seat_selection_devices\([^)]*\) -> SeatSelectionDevices \{(.*?)\n?\} (?:fn|pub|impl|struct|enum|type|const|static)\b/)?.[1] ?? "";
   const rest = code.replace(helper, "");
-  const write = code.match(/\bpub\(crate\) fn write_to_clipboard\(&self, item: gpui::ClipboardItem\) \{(.*?)pub\(crate\) fn read_from_primary/)?.[1] ?? "";
+  const write = code.match(/\bpub\(crate\) fn write_to_clipboard\(&self, item: gpui::ClipboardItem\) -> bool \{(.*?)pub\(crate\) fn read_from_primary/)?.[1] ?? "";
   const rules = {
     "GPUI asks for a seat's data or primary selection device only in seat_selection_devices":
       !/\.get_data_device\(|primary_selection_manager[^;]*\.get_device\(|manager\.get_device\(/.test(rest) && /\.get_data_device\(/.test(helper),
@@ -4884,8 +4884,8 @@ function sharedSeatDeviceBreaks(source) {
     "GPUI offers a drag to the platform only while it has a data device to start it on":
       /\bpub fn can_start_external_drag\(&self\) -> bool \{ self\.0\.upgrade\(\)\.is_some_and\(\|client\| \{ let state = client\.borrow\(\); state\.globals\.data_device_manager\.is_some\(\) && state\.data_device\.is_some\(\) \}\) \}/.test(code),
     "a copy on a shared display goes to the host that owns the data device":
-      write.indexOf("if write_clipboard_through_host(host, &item) { return; }") >= 0 &&
-      write.indexOf("if write_clipboard_through_host(host, &item) { return; }") < write.indexOf(".set_selection("),
+      write.indexOf("if let Some(written) = write_clipboard_through_host(host, &item) { return written; }") >= 0 &&
+      write.indexOf("if let Some(written) = write_clipboard_through_host(host, &item) { return written; }") < write.indexOf(".set_selection("),
   };
   return Object.entries(rules).filter(([, kept]) => !kept).map(([rule]) => rule);
 }
@@ -4895,7 +4895,7 @@ const sharedSeatReverts = [
   ["seat_selection_devices makes no device on a display GPUI shares with Chromium", /if shares_host_display \{\s*return \(None, None\);\s*\}\s*/],
   ["GPUI says it shares the display when it attaches to Chromium's", /seat_selection_devices\(\s*host\.is_some\(\),/, "seat_selection_devices(\n            false,"],
   ["GPUI offers a drag to the platform only while it has a data device to start it on", /&& state\.data_device\.is_some\(\)/, ""],
-  ["a copy on a shared display goes to the host that owns the data device", /if write_clipboard_through_host\(host, &item\) \{\s*return;\s*\}\s*/],
+  ["a copy on a shared display goes to the host that owns the data device", /if let Some\(written\) = write_clipboard_through_host\(host, &item\) \{\s*return written;\s*\}\s*/],
 ];
 
 test("Wayland tab drags start on the host device while the pointer is grabbed", () => {
@@ -4907,6 +4907,27 @@ test("Wayland tab drags start on the host device while the pointer is grabbed", 
 
 test("GPUI on Chromium's shared Wayland display leaves the seat one data device, Chromium's, and copies through it", () => {
   assert.deepEqual(sharedSeatDeviceBreaks(read(waylandClient)), [], "mutter keeps only a client's last wl_data_device and Hyprland only its first, so a second device in the shared connection starves one side of every selection (#8794, #7658)");
+});
+
+function unheardCopies(source) {
+  const code = maskLiterals(production(source));
+  const fns = braceSpans(code, /\bfn\s+(\w+)\b/g);
+  return [...code.matchAll(/(?<=[;{}]\s*)\bcx\s*\.write_to_clipboard\(/g)].flatMap(({ index }) => {
+    const name = innermost(fns, index)?.name;
+    const claims = /\bdelete_selection\(|\btoast::copied\(|\btoast_copied_url\(|\bcopied_link_message\(|\.copied = Some\(/;
+    return name && claims.test(functionBody(code, name) ?? "") ? [name] : [];
+  });
+}
+
+test("nothing deletes text or says Copied without asking whether the clipboard took it (#17359)", () => {
+  const offenders = [ui, app].flatMap(rust).flatMap((path) => unheardCopies(read(path)).map((name) => `${path}::${name}`));
+  assert.deepEqual(offenders, [], "another app can hold the clipboard: write_to_clipboard says whether the text is there");
+  const input = production(read(`${ui}/primitives/text_input.rs`));
+  assert.match(functionBody(input, "cut"), /^\{\s*if self\.copy_selection\(cx\) \{\s*self\.delete_selection\(cx\);\s*\}\s*\}$/);
+  assert.match(functionBody(input, "copy_selection"), /let copied = cx\.write_to_clipboard\([^]*\bcopied\s*\}/);
+  assert.deepEqual(unheardCopies("fn cut(cx: &mut App) { let text = text(); cx.write_to_clipboard(text); self.delete_selection(cx); }"), ["cut"]);
+  assert.deepEqual(unheardCopies("fn copy(cx: &mut App) {\n    cx.write_to_clipboard(text);\n    show(toast::copied(message, now));\n}"), ["copy"]);
+  assert.deepEqual(unheardCopies("fn copy(cx: &mut App) { if !cx.write_to_clipboard(text) { return; } show(toast::copied(message, now)); }"), []);
 });
 
 test("the shared seat device rule rejects every guard it targets when that guard is reverted", () => {

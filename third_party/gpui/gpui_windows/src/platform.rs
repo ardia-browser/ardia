@@ -1213,8 +1213,8 @@ impl Platform for WindowsPlatform {
         should_auto_hide_scrollbars().log_err().unwrap_or(false)
     }
 
-    fn write_to_clipboard(&self, item: ClipboardItem) {
-        write_to_clipboard(item);
+    fn write_to_clipboard(&self, item: ClipboardItem) -> bool {
+        write_to_clipboard(item)
     }
 
     fn read_from_clipboard(&self) -> Option<ClipboardItem> {
@@ -2360,7 +2360,7 @@ unsafe fn username_and_password(credential: &CREDENTIALW) -> Result<(String, Vec
 mod tests {
     use std::ffi::{OsStr, OsString};
 
-    use crate::clipboard::read_raw_clipboard_text;
+    use crate::clipboard::{clipboard_test, read_raw_clipboard_text};
     use crate::{read_from_clipboard, write_to_clipboard};
     use gpui::{ClipboardItem, Platform, WindowingRequest};
     use windows::Win32::Foundation::HWND;
@@ -2575,6 +2575,7 @@ mod tests {
 
     #[test]
     fn test_clipboard() {
+        let _alone = clipboard_test();
         let item = ClipboardItem::new_string("你好，我是张小白".to_string());
         write_to_clipboard(item.clone());
         assert_eq!(read_from_clipboard(), Some(item));

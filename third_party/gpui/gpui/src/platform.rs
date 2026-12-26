@@ -725,7 +725,7 @@ pub trait Platform: 'static {
     fn should_auto_hide_scrollbars(&self) -> bool;
 
     fn read_from_clipboard(&self) -> Option<ClipboardItem>;
-    fn write_to_clipboard(&self, item: ClipboardItem);
+    fn write_to_clipboard(&self, item: ClipboardItem) -> bool;
 
     /// Reads the clipboard, resolving once its contents are available.
     ///

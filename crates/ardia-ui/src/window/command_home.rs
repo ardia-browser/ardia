@@ -243,5 +243,7 @@ pub fn runs_without_a_window(command: Command) -> bool {
 }
 
 pub fn id_runs_without_a_window(id: &str) -> bool {
-    Command::parse_id(id).is_some_and(|(command, _)| runs_without_a_window(command))
+    Command::parse_id(id).is_some_and(|(command, choice)| {
+        runs_without_a_window(command) && (choice.is_some() || command.spec().chooses.is_none())
+    })
 }

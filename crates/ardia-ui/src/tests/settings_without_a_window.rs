@@ -47,15 +47,24 @@ fn app_shortcuts_pressed_in_settings_reach_the_app_when_no_browser_window_is_ope
         {
             continue;
         }
-        browser.host.take_calls();
-        press(settings, cx, command.id());
-        let expected = if runs_without_a_window(command) {
-            reached += 1;
-            vec![(SETTINGS_WINDOW_ID.to_owned(), command.id().to_owned())]
-        } else {
-            Vec::new()
-        };
-        assert_eq!(sent_to_the_app(&browser), expected, "{command:?}");
+        let bare = command.id().to_owned();
+        let needs_a_choice = command.spec().chooses.is_some();
+        let mut presses = vec![(bare.clone(), !needs_a_choice)];
+        if needs_a_choice {
+            let variants = command.spec().variants.iter();
+            presses.extend(variants.map(|choice| (format!("{bare}:{}", choice.arg), true)));
+        }
+        for (id, complete) in presses {
+            browser.host.take_calls();
+            press(settings, cx, &id);
+            let expected = if complete && runs_without_a_window(command) {
+                reached += 1;
+                vec![(SETTINGS_WINDOW_ID.to_owned(), id.clone())]
+            } else {
+                Vec::new()
+            };
+            assert_eq!(sent_to_the_app(&browser), expected, "{id}");
+        }
     }
     assert!(reached > 15, "only {reached} commands reached the app");
 }

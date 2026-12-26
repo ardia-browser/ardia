@@ -14,8 +14,11 @@ use std::sync::OnceLock;
 mod apply_records;
 mod drops;
 mod extraction;
+mod interrupted;
+mod parts;
 pub use apply_records::ApplyRecords;
 pub use drops::drop_keys;
+pub use parts::{Outline, Overview, PART_BYTES};
 
 pub type Origin = (String, u64);
 
@@ -136,6 +139,9 @@ pub struct ScopeRuntime {
     rebases_finished: u64,
     stamps_refused: u64,
     retry_at: HashMap<String, Millis>,
+    replaced: Option<interrupted::Replaced>,
+    lost: HashMap<String, interrupted::Lost>,
+    interruptions: u32,
 }
 
 impl std::fmt::Debug for ScopeRuntime {
@@ -265,7 +271,8 @@ impl ScopeState {
         {
             self.skipped_oversized.shift_remove(key);
         }
-        self.records.insert(key.to_owned(), record);
+        let old = self.records.insert(key.to_owned(), record);
+        self.runtime.keep_replaced(key, old);
         if let Some((records, _)) = &mut self.runtime.touched {
             records.insert(key.to_owned());
         }
@@ -273,10 +280,12 @@ impl ScopeState {
 
     pub fn drop_record(&mut self, key: &str) {
         self.skipped_oversized.shift_remove(key);
-        if self.records.shift_remove(key).is_some()
-            && let Some((records, _)) = &mut self.runtime.touched
-        {
-            records.insert(key.to_owned());
+        let old = self.records.shift_remove(key);
+        if old.is_some() {
+            self.runtime.keep_replaced(key, old);
+            if let Some((records, _)) = &mut self.runtime.touched {
+                records.insert(key.to_owned());
+            }
         }
     }
 
@@ -625,6 +634,30 @@ pub trait Transport {
     ) -> Result<Listing, TransportError> {
         let ids: Vec<String> = known.keys().cloned().collect();
         self.read(scope, &ids)
+    }
+
+    fn part_bytes(&self) -> u64 {
+        PART_BYTES
+    }
+
+    fn overview(&self, scope: &str, known: &[String]) -> Result<Overview, TransportError> {
+        self.read(scope, known).map(Overview::whole)
+    }
+
+    fn overview_known(
+        &self,
+        scope: &str,
+        known: &IndexMap<String, FileMeta>,
+    ) -> Result<Overview, TransportError> {
+        self.read_known(scope, known).map(Overview::whole)
+    }
+
+    fn read_files(
+        &self,
+        _scope: &str,
+        _ids: &[String],
+    ) -> Result<Vec<(String, String)>, TransportError> {
+        Ok(Vec::new())
     }
 
     fn read_for_recovery_known(
@@ -1469,21 +1502,43 @@ pub fn pull_settled(state: &ScopeState) -> bool {
         && !state.files.values().any(|f| f.k == FileKind::Bad)
 }
 
-fn vv_total(vv: &BTreeMap<String, u64>) -> u128 {
-    vv.values().map(|seq| u128::from(*seq)).sum()
-}
-
-fn ingest_order(a: &(String, SyncFile, u64), b: &(String, SyncFile, u64)) -> std::cmp::Ordering {
-    use std::cmp::Ordering;
-    match (&a.1, &b.1) {
-        (SyncFile::Snapshot(x), SyncFile::Snapshot(y)) => vv_total(&x.vv)
-            .cmp(&vv_total(&y.vv))
-            .then(x.at.cmp(&y.at))
-            .then_with(|| utf16_order(&x.device, &y.device))
-            .then_with(|| utf16_order(&a.0, &b.0)),
-        (SyncFile::Snapshot(_), SyncFile::Log(_)) => Ordering::Less,
-        (SyncFile::Log(_), SyncFile::Snapshot(_)) => Ordering::Greater,
-        (SyncFile::Log(_), SyncFile::Log(_)) => Ordering::Equal,
+fn ingest(
+    state: &mut ScopeState,
+    id: &str,
+    file: &SyncFile,
+    bytes: u64,
+    clock: &mut Clock,
+    changed: &mut IndexSet<String>,
+) {
+    let (retry, meta) = match file {
+        SyncFile::Snapshot(snapshot) => (
+            ingest_snapshot(state, snapshot, clock, changed),
+            FileMeta {
+                d: snapshot.device.clone(),
+                k: FileKind::Snapshot,
+                s: None,
+                vv: Some(snapshot.vv.clone()),
+                at: snapshot.at,
+                b: Some(bytes),
+            },
+        ),
+        SyncFile::Log(log) => (
+            ingest_log(state, log, clock, changed),
+            FileMeta {
+                d: log.device.clone(),
+                k: FileKind::Log,
+                s: Some(log.seq),
+                vv: None,
+                at: log.at,
+                b: Some(bytes),
+            },
+        ),
+    };
+    if let Some(at) = retry {
+        state.files.shift_remove(id);
+        state.runtime.retry_at.insert(id.to_owned(), at);
+    } else {
+        state.files.insert(id.to_owned(), meta);
     }
 }
 
@@ -1500,78 +1555,22 @@ pub fn pull(
         f.k != FileKind::Bad || bounded && (0..300_000).contains(&now.saturating_sub(f.at))
     };
     state.runtime.retry_at.retain(|_, at| now < *at);
-    let listing = if state.runtime.retry_at.is_empty() && state.files.values().all(known) {
-        transport.read_known(scope, &state.files)?
-    } else {
-        let ids: Vec<String> = state
-            .files
-            .iter()
-            .filter(|(_, f)| known(f))
-            .map(|(id, _)| id)
-            .chain(state.runtime.retry_at.keys())
-            .cloned()
-            .collect();
-        transport.read(scope, &ids)?
-    };
-    let mut changed = IndexSet::new();
-    let mut unreadable: Vec<String> = listing.damaged.iter().map(|(id, _)| id.clone()).collect();
-    let mut parsed: Vec<(String, SyncFile, u64)> = Vec::new();
-    for (id, payload) in &listing.files {
-        match parse_sync_file(payload) {
-            Some(file) => parsed.push((id.clone(), file, utf16_len(payload))),
-            None => unreadable.push(id.clone()),
-        }
-    }
-    parsed.sort_by(ingest_order);
-    for (id, file, b) in &parsed {
-        match file {
-            SyncFile::Snapshot(snapshot) => {
-                if let Some(at) = ingest_snapshot(state, snapshot, clock, &mut changed) {
-                    state.files.shift_remove(id);
-                    state.runtime.retry_at.insert(id.clone(), at);
-                    continue;
-                }
-                state.files.insert(
-                    id.clone(),
-                    FileMeta {
-                        d: snapshot.device.clone(),
-                        k: FileKind::Snapshot,
-                        s: None,
-                        vv: Some(snapshot.vv.clone()),
-                        at: snapshot.at,
-                        b: Some(*b),
-                    },
-                );
-            }
-            SyncFile::Log(log) => {
-                if let Some(at) = ingest_log(state, log, clock, &mut changed) {
-                    state.files.shift_remove(id);
-                    state.runtime.retry_at.insert(id.clone(), at);
-                    continue;
-                }
-                state.files.insert(
-                    id.clone(),
-                    FileMeta {
-                        d: log.device.clone(),
-                        k: FileKind::Log,
-                        s: Some(log.seq),
-                        vv: None,
-                        at: log.at,
-                        b: Some(*b),
-                    },
-                );
-            }
-        }
-    }
-    let present: HashSet<String> = listing.present.iter().cloned().collect();
+    let overview = interrupted::look(state, transport, scope, &known)?;
+    let parts::Merged {
+        changed,
+        read,
+        unreadable,
+        pending,
+        present,
+    } = interrupted::merge_or_undo(state, clock, transport, scope, overview, now)?;
+    state.forget_found_files(&read, options.damaged_give_up);
     state.files.retain(|id, _| present.contains(id));
     state.runtime.retry_at.retain(|id, _| present.contains(id));
-    let read: Vec<String> = parsed.iter().map(|(id, _, _)| id.clone()).collect();
     note_file_health(
         state,
         &read,
         &unreadable,
-        &listing.pending,
+        &pending,
         &present,
         now,
         options.damaged_give_up,
@@ -1946,6 +1945,7 @@ fn sync_cycle(args: SyncScopeArgs) -> Result<CycleResult, TransportError> {
         monotonic: (options.monotonic)(),
         native_save_ms: options.native_save_ms,
     };
+    state.count_waiting(now());
     super::apply_batches::start_applying(state, now(), started);
     super::apply_batches::settle_owed_retirements(state, &mut options);
     let give_up = options.damaged_give_up;
@@ -2003,7 +2003,7 @@ fn sync_cycle(args: SyncScopeArgs) -> Result<CycleResult, TransportError> {
         }
     }
     let mut unapplied: Vec<String> = Vec::new();
-    let mut held_apply = false;
+    let mut held_apply = state.waits_for_lost_files();
     let mut journal_failed = false;
     let mut waited_this_cycle = false;
     let hold = |options: &ScopeOptions| options.held();

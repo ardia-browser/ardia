@@ -949,6 +949,11 @@ impl<'a> Tx<'a> {
             }
             Action::ForgetEngineRemovals { ids } => self.forget_engine_removals(ids),
             Action::ClearDownloads { window } => self.clear_downloads(window),
+            Action::ClearDownloadAddresses {
+                engine_profile,
+                since,
+                until,
+            } => self.clear_download_addresses(&engine_profile, since, until),
             Action::RecordVisit {
                 profile,
                 url,
@@ -1151,6 +1156,7 @@ impl BrowserState {
         ) {
             out.changes.note(Topics::CHROME, false);
         }
+        crate::closed::settle_closed_tabs(next, &prev.closed);
         crate::closed::fingerprint_fresh_clears(next, prev);
         if crate::pin_tables::settle_pin_tables(next, prev) {
             out.changes.note(Topics::PINS, false);

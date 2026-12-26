@@ -550,7 +550,7 @@ impl AppCoordinator {
         }
     }
 
-    fn webkit_store_changed(&self, state: &BrowserState, listed: &ardia_state::tabs::Tab) -> bool {
+    pub(super) fn webkit_store_changed(&self, state: &BrowserState, listed: &ardia_state::tabs::Tab) -> bool {
         let wanted = (
             state.engine_profile(&listed.profile_id),
             listed.is_incognito(),
@@ -690,17 +690,6 @@ impl AppCoordinator {
         true
     }
 
-    fn sent_by_current_page(
-        &self,
-        state: &BrowserState,
-        listed: &ardia_state::tabs::Tab,
-        generation: u64,
-    ) -> bool {
-        page::generation(&listed.id).is_some_and(|current| {
-            current == generation && !self.webkit_store_changed(state, listed)
-        })
-    }
-
     pub(crate) fn webkit_navigation_update(
         &self,
         tab: &TabId,
@@ -766,6 +755,10 @@ impl AppCoordinator {
     }
 
     pub(crate) fn on_webkit_event(&self, tab: TabId, generation: u64, event: WebKitEvent) {
+        if let WebKitEvent::Page(super::page_events::PageEvent::ExternalAskDropped(id)) = &event {
+            self.settle_dropped_external_ask(id);
+            return;
+        }
         let state = self.store().snapshot();
         let listed = state.tab(tab.as_str()).cloned();
         let current = listed

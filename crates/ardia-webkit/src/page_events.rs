@@ -6,6 +6,7 @@ use std::sync::{Mutex, OnceLock};
 #[derive(Clone, Debug, PartialEq)]
 pub enum PageEvent {
     ExternalApp(Value),
+    ExternalAskDropped(String),
     PopupBlocked {
         id: String,
         url: String,

@@ -1304,6 +1304,8 @@ fn open_external(url: &str, from: Option<TabId>) {
     }
 }
 
+mod external_asks;
+
 fn external_request(delegate: &PageDelegate, url: &NSURL, text_url: &str, origin: Option<String>) {
     let scheme = url
         .scheme()
@@ -1338,7 +1340,7 @@ fn external_request(delegate: &PageDelegate, url: &NSURL, text_url: &str, origin
         format!("wk-external-{next}")
     });
     if app.is_some() {
-        store_pending_external(
+        let dropped = store_pending_external(
             id.clone(),
             PendingExternal {
                 url: text_url.to_owned(),
@@ -1347,6 +1349,9 @@ fn external_request(delegate: &PageDelegate, url: &NSURL, text_url: &str, origin
                 delegate: key(delegate),
             },
         );
+        if let Some(dropped) = dropped {
+            delegate.emit(WebKitEvent::Page(PageEvent::ExternalAskDropped(dropped)));
+        }
     }
     let request = text::external_app_request(&text::ExternalApp {
         id: &id,
@@ -1360,14 +1365,8 @@ fn external_request(delegate: &PageDelegate, url: &NSURL, text_url: &str, origin
     delegate.emit(WebKitEvent::Page(PageEvent::ExternalApp(request)));
 }
 
-fn store_pending_external(id: String, pending: PendingExternal) {
-    PENDING_EXTERNAL.with(|p| {
-        let mut p = p.borrow_mut();
-        if p.len() >= 50 {
-            p.clear();
-        }
-        p.insert(id, pending);
-    });
+fn store_pending_external(id: String, pending: PendingExternal) -> Option<String> {
+    PENDING_EXTERNAL.with(|p| external_asks::remember_external(&mut p.borrow_mut(), id, pending))
 }
 
 fn forget_external_asks_for_delegate_key(delegate_key: usize) {

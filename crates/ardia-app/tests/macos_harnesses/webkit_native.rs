@@ -3091,11 +3091,71 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
         page::close(&tab);
     }
 
+    fn a_private_tab_keeps_its_back_list_in_memory_until_its_window_closes(
+        run: &mut Run,
+        base: &str,
+    ) {
+        let tab = TabId::new("native-private-sleep");
+        let profile = "native-window@native-private";
+        let third = format!("{base}/third");
+        let private = |url: String, seen: &Seen| PageSpec {
+            private: true,
+            profile: profile.into(),
+            ..spec(&tab, url, seen)
+        };
+        let landed = |seen: &Seen, back: bool| {
+            any(seen, |e| {
+                matches!(e, WebKitEvent::Navigation(n)
+                    if n.url == third && !n.loading && n.can_go_back == back)
+            })
+        };
+        let slept: Seen = Arc::new(Mutex::new(Vec::new()));
+        let first = page::open(private(format!("{base}/strict"), &slept)).is_some()
+            && wait(10, titled(&slept, "strict"));
+        page::load(&tab, &third);
+        let visited = first && wait(10, || landed(&slept, true));
+        page::close(&tab);
+        page::flush_history();
+        let woken: Seen = Arc::new(Mutex::new(Vec::new()));
+        run.check(
+            "a private tab that slept keeps its Back list",
+            visited
+                && page::open(private(third.clone(), &woken)).is_some()
+                && wait(15, || landed(&woken, true)),
+        );
+        page::close(&tab);
+        let ordinary = TabId::new("native-ordinary-sleep");
+        let seen: Seen = Arc::new(Mutex::new(Vec::new()));
+        let opened = page::open(spec(&ordinary, format!("{base}/strict"), &seen)).is_some()
+            && wait(10, titled(&seen, "strict"));
+        page::close(&ordinary);
+        page::flush_history();
+        let hex = ardia_app::webkit::page_text::hex_upper;
+        let saved = scratch_folder().join("Chromium").join("WebKit Tab History");
+        let of = |profile: &str| saved.join(format!("p{}", hex(profile)));
+        let written = of("native-test").join(hex(ordinary.as_str())).exists();
+        run.check(
+            "a private tab's list is never written, and an ordinary tab's is",
+            visited && opened && written && !of(profile).exists() && !of("native-private").exists(),
+        );
+        page::end_private_session(profile);
+        let after: Seen = Arc::new(Mutex::new(Vec::new()));
+        run.check(
+            "a private tab's list is gone once its window closed",
+            visited
+                && page::open(private(third.clone(), &after)).is_some()
+                && wait(15, || landed(&after, false)),
+        );
+        page::close(&tab);
+        page::end_private_session(profile);
+    }
+
     const RESTORED_GROUPS: &[Group] = groups![
         a_stop_before_a_restored_load_starts_ends_it(base, server),
         a_restored_loads_stop_waits_only_for_its_own_start(base, server),
         reload_loads_a_tab_left_without_a_page(base, server),
         a_tab_opened_again_before_its_history_is_written_keeps_its_back_list(base),
+        a_private_tab_keeps_its_back_list_in_memory_until_its_window_closes(base),
     ];
 
     const LAST_GROUPS: &[Group] = groups![

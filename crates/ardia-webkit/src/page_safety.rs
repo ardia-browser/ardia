@@ -8,6 +8,8 @@ use std::sync::{Arc, Mutex as SafetyMutex, OnceLock as SafetyOnce};
 
 #[path = "page_safety/examined.rs"]
 mod examined;
+#[path = "page_safety/private_lists.rs"]
+mod private_lists;
 #[path = "page_safety/saved_lists.rs"]
 mod saved_lists;
 
@@ -2891,6 +2893,7 @@ pub fn keep_copied_history(waiting: impl Fn(&TabId) -> bool) {
             .borrow_mut()
             .retain(|tab, copied| copied.taken.elapsed() < COPIED_HISTORY_WAITS && waiting(tab))
     });
+    private_lists::retain_open(waiting);
 }
 
 fn take_copied_history(spec: &PageSpec) -> Option<SavedList> {
@@ -2904,15 +2907,20 @@ fn take_copied_history(spec: &PageSpec) -> Option<SavedList> {
 
 fn history_to_restore(web: &WKWebView, spec: &PageSpec) -> Option<SavedHistory> {
     let copied = take_copied_history(spec);
-    if spec.private || spec.url.is_empty() {
+    let private = private_lists::take(spec);
+    if spec.url.is_empty() {
         return None;
     }
     let folder = history_folder(&spec.profile)?;
     let generation = history_generation(&folder);
     let of_this_page = |(url, _): &SavedList| text::same_page(url, &spec.url);
-    let (_, state) = copied
-        .filter(of_this_page)
-        .or_else(|| saved_history(&folder, &spec.tab).filter(of_this_page))?;
+    let (_, state) = if spec.private {
+        private.filter(of_this_page)?
+    } else {
+        copied
+            .filter(of_this_page)
+            .or_else(|| saved_history(&folder, &spec.tab).filter(of_this_page))?
+    };
     let responds: bool = unsafe { msg_send![web, respondsToSelector: sel!(setInteractionState:)] };
     responds.then_some(SavedHistory { state, generation })
 }
@@ -3071,6 +3079,7 @@ fn clear_history(profile: &str, since_ms: Option<f64>, done: Box<dyn FnOnce(bool
             }
         },
     };
+    private_lists::clear(profile, cutoff);
     let delegates: Vec<Retained<PageDelegate>> = PAGES.with(|pages| {
         pages
             .borrow()

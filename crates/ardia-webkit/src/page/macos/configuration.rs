@@ -208,6 +208,7 @@ pub(super) fn apply_mute(web: &WKWebView, on: bool) {
 pub fn end_private_session(base_profile: &str) {
     let base = private_base(base_profile);
     let ended = PRIVATE.with(|p| p.borrow_mut().remove(base));
+    private_lists::end_session(base);
     crate::certs::forget_store(&format!("private@{base}"));
     crate::content_rules::forget_strict_passes(&format!("private@{base}"));
     crate::downloads::release_private_hosts(base);

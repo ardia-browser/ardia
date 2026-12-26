@@ -12,7 +12,7 @@ pub fn folder_state(folder: Option<&str>) -> SyncFolderState {
     let Some(folder) = folder.filter(|folder| !folder.trim().is_empty()) else {
         return SyncFolderState::Unset;
     };
-    if ardia_ui::sync_api::google_drive_account(folder).is_some() {
+    if ardia_ui::sync_api::is_remote_location(folder) {
         return SyncFolderState::Reachable;
     }
     match std::fs::metadata(folder) {
@@ -405,6 +405,17 @@ mod tests {
         assert_eq!(status.folder_state, SyncFolderState::Missing);
         assert_eq!(status.errors.len(), 1);
         assert_eq!(folder_state(Some("  ")), SyncFolderState::Unset);
+    }
+
+    #[test]
+    fn a_remote_sync_location_is_never_looked_up_as_a_folder() {
+        for location in [
+            ardia_ui::sync_api::google_drive_location(&"a".repeat(32)),
+            ardia_ui::sync_api::s3_location(&"a".repeat(32)),
+        ] {
+            assert!(ardia_ui::sync_api::is_remote_location(&location));
+            assert_eq!(folder_state(Some(&location)), SyncFolderState::Reachable);
+        }
     }
 
     #[test]

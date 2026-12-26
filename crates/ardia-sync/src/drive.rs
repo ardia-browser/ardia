@@ -1,11 +1,12 @@
 pub(crate) mod oauth;
+mod store;
 #[cfg(test)]
 mod tests;
 
 use std::collections::{BTreeMap, HashSet};
 use std::io;
 use std::net::{TcpListener, TcpStream};
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use ardia_state::sync_engine::scope::TransportError;
@@ -17,6 +18,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use url::Url;
 
+pub(super) use super::remote::Entry;
+use super::remote::{HTTP, RemoteError, RemoteStore};
 pub(super) use oauth::{Credentials, configured};
 
 const API: &str = "https://www.googleapis.com/";
@@ -32,19 +35,6 @@ fn accept_blocking_stream(listener: &TcpListener) -> io::Result<TcpStream> {
     stream.set_nonblocking(false)?;
     Ok(stream)
 }
-
-static HTTP: LazyLock<Option<(tokio::runtime::Runtime, reqwest::Client)>> = LazyLock::new(|| {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .ok()?;
-    let client = reqwest::Client::builder()
-        .redirect_policy(reqwest::redirect::Policy::none())
-        .connect_timeout(Duration::from_secs(5))
-        .build()
-        .ok()?;
-    Some((runtime, client))
-});
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum Problem {
@@ -161,22 +151,6 @@ fn endpoint(path: &str, params: &[(&str, &str)]) -> Url {
         url.query_pairs_mut().extend_pairs(params);
     }
     url
-}
-
-#[derive(Clone, PartialEq, Eq, Hash)]
-pub(super) struct Entry {
-    pub id: String,
-    pub name: String,
-    pub size: u64,
-    modified: SystemTime,
-}
-
-impl Entry {
-    pub fn age(&self) -> i64 {
-        SystemTime::now()
-            .duration_since(self.modified)
-            .map_or(0, |age| age.as_millis().min(i64::MAX as u128) as i64)
-    }
 }
 
 #[derive(Default)]

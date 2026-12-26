@@ -152,7 +152,10 @@ fn the_search_bar_shrinks_only_on_a_display_narrower_than_its_window(cx: &mut Te
             let row = drawn(&mut visual, "little-search-row-0");
             let inset = f32::from(crate::scale::px(SHADOW_ROOM + LIST_PADDING));
             let right = f32::from(bounds.size.width) - inset;
-            let sides = [f32::from(row.left()) - inset, f32::from(row.right()) - right];
+            let sides = [
+                f32::from(row.left()) - inset,
+                f32::from(row.right()) - right,
+            ];
             assert!(sides.iter().all(|off| off.abs() < 1.6), "{case}: {sides:?}");
             for inner in ["little-search-title-0", "little-search-input"] {
                 assert!(drawn(&mut visual, inner).right() <= row.right(), "{case}");

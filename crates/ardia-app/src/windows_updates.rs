@@ -10,7 +10,8 @@ use ardia_ui::host::UpdateChannel;
 use ardia_update_core::{
     Channel, MAX_WINDOWS_BUILD, MAX_WINDOWS_MANIFEST_BYTES, PUBLIC_KEY_BYTES, SHA256_BYTES,
     SIGNATURE_BYTES, UpdateError, Version, WINDOWS_PUBLISHED_UNDER, WINDOWS_UPDATE_PUBLIC_KEY,
-    WindowsCpu, is_valid_windows_published_under, is_valid_windows_version, verify_windows_update,
+    WindowsCpu, is_valid_windows_published_under, is_valid_windows_version,
+    verify_windows_manifest, verify_windows_update,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -244,7 +245,7 @@ pub fn verify_offer(
     install: &Install,
     channel: UpdateChannel,
 ) -> Result<Checked, Failure> {
-    let update = match verify_windows_update::<RustCrypto>(
+    let update = verify_windows_update::<RustCrypto>(
         &feed.key,
         manifest,
         signature,
@@ -252,15 +253,27 @@ pub fn verify_offer(
         install.cpu,
         install.build,
         core_channel(channel),
-    ) {
-        Ok(update) => update,
+    );
+    let offered = match &update {
+        Ok(update) => Ok((update.version, update.build)),
         Err(UpdateError::NotNewer) => return Ok(UP_TO_DATE),
-        Err(error) => return Err(Failure::Refused(error)),
+        Err(UpdateError::Kind) => verify_windows_manifest::<RustCrypto>(
+            &feed.key,
+            manifest,
+            signature,
+            &feed.published_under,
+        )
+        .map(|other_cpu| (other_cpu.version, other_cpu.build)),
+        Err(error) => Err(*error),
     };
-    let offered = (update.version, update.build);
-    if !is_newer(offered, (&install.version, install.build)).map_err(Failure::Refused)? {
+    let running = (install.version.as_str(), install.build);
+    if !offered
+        .and_then(|offered| is_newer(offered, running))
+        .map_err(Failure::Refused)?
+    {
         return Ok(UP_TO_DATE);
     }
+    let update = update.map_err(Failure::Refused)?;
     Ok(Checked::Offer(Offer {
         version: update.version.to_owned(),
         build: update.build,
@@ -1026,6 +1039,36 @@ pub(crate) mod tests {
             Ok(UP_TO_DATE),
             "a newer version under a build that isn't newer is never offered"
         );
+    }
+
+    #[test]
+    fn a_feed_for_another_cpu_only_fails_the_check_when_its_release_is_newer() {
+        for (cpu, listed) in [(WindowsCpu::Arm64, "x64"), (WindowsCpu::X64, "arm64")] {
+            let running = Install {
+                cpu,
+                ..installed_at("0.2.51-nightly.3", 7300)
+            };
+            for (version, expected) in [
+                ("0.2.51-nightly.3", Ok(UP_TO_DATE)),
+                ("0.2.51-nightly.4", Err(Failure::Refused(UpdateError::Kind))),
+            ] {
+                let manifest = String::from_utf8(manifest(version, 7400, b"installer"))
+                    .unwrap()
+                    .replace("x64", listed)
+                    .into_bytes();
+                assert_eq!(
+                    verify_offer(
+                        &test_feed(),
+                        &manifest,
+                        &signed(&manifest),
+                        &running,
+                        UpdateChannel::Nightly,
+                    ),
+                    expected,
+                    "{version} for {listed} only"
+                );
+            }
+        }
     }
 
     #[test]

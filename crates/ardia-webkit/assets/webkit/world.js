@@ -162,7 +162,12 @@
   const PLAY_REQUEST_LIFESPAN_MS = 5000;
   const askedPlayback = () => {
     const addressOf = (url) => url.split("#")[0];
-    const pathOf = (url) => url.split("?")[0];
+    const namesNoVideo = /^(t|start|time_continue|pp|si|feature|utm_[a-z]+)$/;
+    const contentOf = (url) => {
+      const { origin, pathname, searchParams } = new URL(url);
+      const named = [...searchParams].filter(([name]) => !namesNoVideo.test(name));
+      return JSON.stringify([origin, pathname, named.sort(([a], [b]) => (a < b ? -1 : Number(a > b)))]);
+    };
     const told = window.navigation?.addEventListener ? window.navigation : null;
     const started = new Set();
     const grants = new WeakMap();
@@ -174,7 +179,7 @@
     const moved = (replaced) => {
       const from = address;
       address = addressOf(location.href);
-      if (address === from || (replaced && pathOf(address) === pathOf(from))) return;
+      if (address === from || (replaced && contentOf(address) === contentOf(from))) return;
       const now = Date.now();
       if (covers(now) && !press.moved) {
         press.moved = true;

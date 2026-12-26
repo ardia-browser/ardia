@@ -278,6 +278,19 @@ for (const navigationApi of [true, false]) {
     assert.equal(m.paused, true);
   });
 
+  test(`replacing the address with another video's ends a click, a place in the same video doesn't (${kind})`, () => {
+    const plays = (from, to) => {
+      const p = page(navigationApi);
+      p.push(`${HOME}${from}`);
+      p.press();
+      p.wait(60_000);
+      p.replace(`${HOME}${to}`);
+      return p.video("a").play();
+    };
+    for (const [from, to] of [["watch?v=1", "watch?v=2"], ["watch?v=1", "watch"], ["watch", "watch?v=1"], ["watch?v=1", "watch?v=1&list=2"], ["watch?v=1&v=2", "watch?v=2&v=1"]]) assert.equal(plays(from, to), false, `${from} to ${to}`);
+    for (const [from, to] of [["watch?v=1&pp=x", "watch?v=1"], ["watch?v=1", "watch?t=30&v=1&start=2&time_continue=3"], ["watch?v=1&si=x&feature=share&utm_source=y", "watch?v=1"], ["watch?v=1&list=2", "watch?list=2&v=1"]]) assert.equal(plays(from, to), true, `${from} to ${to}`);
+  });
+
   test(`a small change of the address keeps a click (${kind})`, () => {
     const p = page(navigationApi);
     p.press();
@@ -324,7 +337,8 @@ const STEPS = {
   push: (p, state) => (p.push(at(p.count())), moves(state)),
   back: (p, state) => (p.back(at(p.count())), moves(state)),
   "replace page": (p, state) => (p.replace(`${HOME}clip/${p.count()}`), moves(state)),
-  "replace query": (p) => p.replace(`${p.address().split("?")[0]}?t=${p.count()}`),
+  "replace video": (p, state) => (p.replace(at(p.count())), moves(state)),
+  "replace time": (p) => p.replace(`${p.address().split(/[?&]t=/)[0]}${/\?(?!t=)/.test(p.address()) ? "&" : "?"}t=${p.count()}`),
   wait: (p, state) => {
     p.wait(LIFESPAN);
     state.pressed = Math.min(state.pressed + LIFESPAN, 2 * LIFESPAN);

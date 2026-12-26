@@ -1538,7 +1538,7 @@ test("Linux GPUI consumers wait only for their own architecture's build", () => 
   }
 });
 
-test("only the fast arm64 build runs the compiler frontend on threads, and its dependencies never see the unstable flag", (t) => {
+test("every unversioned arm64 build runs the compiler frontend on threads, releases and x64 never do, and its dependencies never see the unstable flag", (t) => {
   const { env, run } = YAML.parse(workflow("linux.yml")).jobs["gpui-arm64"].steps.find((step) => step.id === "build");
   assert.equal(env.RUSTC_BOOTSTRAP, undefined);
   assert.doesNotMatch(workflow("linux.yml"), /RUSTC_BOOTSTRAP|RUSTC_WRAPPER/, "an exported RUSTC_BOOTSTRAP recompiles every dependency");
@@ -1553,8 +1553,12 @@ test("only the fast arm64 build runs the compiler frontend on threads, and its d
     assert.equal(result.status, 0, result.stderr);
     return result.stdout.trim();
   };
-  assert.equal(wrapper("1", "arm64", "false"), "rustc-threads.sh");
-  for (const other of [["1", "x64", "false"], ["0", "arm64", "false"], ["0", "arm64", "true"]]) assert.equal(wrapper(...other), "none", other.join());
+  for (const fast of ["1", "0"]) {
+    assert.equal(wrapper(fast, "arm64", "false"), "rustc-threads.sh", `an unversioned arm64 build with FAST_CI=${fast}`);
+    for (const other of [["x64", "false"], ["x64", "true"], ["arm64", "true"]]) assert.equal(wrapper(fast, ...other), "none", [fast, ...other].join());
+  }
+  const { env: job } = YAML.parse(workflow("linux.yml")).jobs["gpui-arm64"];
+  assert.equal(job.RELEASE_MODE, "${{ inputs.version != '' && 'true' || 'false' }}", "every versioned build counts as a release");
   const compiler = spawnSync(join(REPO, "scripts/linux/rustc-threads.sh"), ["sh", "-c", 'echo "$RUSTC_BOOTSTRAP $*"', "rustc", "--crate-name", "ardia_ui"], { encoding: "utf8" });
   assert.equal(compiler.stdout.trim(), "1 --crate-name ardia_ui -Zthreads=8");
 });

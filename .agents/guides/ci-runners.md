@@ -106,10 +106,11 @@ spends no REST budget, and a failed build uploads a marker that ends it at once.
 8-vCPU rate, because they are paid for while they wait. On a run that records what the main thread
 waits on, `gpui-verify` does so right after its smoke test, and the login password and location checks run in `gpui-reauth` on
 free `ubuntu-24.04` runners. Don't run them beside the recorder: a busy machine makes threads late, and late threads are part of
-what it lists. The recorder itself took 108 seconds on a free runner, so it stays on Blacksmith. The fast arm64 build also runs the compiler frontend
+what it lists. The recorder itself took 108 seconds on a free runner, so it stays on Blacksmith. Every unversioned arm64 build, `full-ci` included, runs the compiler frontend
 on 8 threads (`scripts/linux/rustc-threads.sh`): `ardia-ui` and `ardia-app` compile one after the other and each spent about 55
 seconds there on one thread, so more vCPUs alone didn't help. The wrapper sets `RUSTC_BOOTSTRAP` itself, because exporting it
-recompiles every dependency. Releases and x64 keep the stable single-threaded frontend.
+recompiles every dependency. Releases and x64 keep the stable single-threaded frontend. `full-ci` builds
+without it took 183 to 199 seconds against 95 for the fast build (#17449).
 
 `deploy.yml` builds the docs and dashboard on the runner, in the same pinned Alpine image production uses, and sends
 Hexclave a Dockerfile and one `app.tar` (#16292). Hexclave's own builder has one worker and a slow disk: there the docs' npm installs

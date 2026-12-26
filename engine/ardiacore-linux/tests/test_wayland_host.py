@@ -352,11 +352,18 @@ int main() {
     def test_a_page_takes_the_round_corners_the_app_asks_for_and_the_host_says_it_can(self):
         host = (LINUX / 'ac_linux_app_host.cc').read_text()
         place = inline_body(host, 'bool ApplyPlacement(')
-        self.assertLess(place.index('PlaceWaylandPage('), place.index('RoundWaylandPage(browser, hosted.corners, clip);'))
+        self.assertLess(place.index('PlaceWaylandPage('), place.index('RoundWaylandPage('))
         self.assertIn('hosted.corners = PageCornersArg(args, *placement);', host)
-        round_page = (LINUX / 'ac_linux_wayland_host.cc').read_text().split('void RoundWaylandPage(')[1].split('\n}\n')[0]
-        for call in ('SetClipRect(corners.IsEmpty() ? gfx::Rect() : clip_in_frame)', 'SetRoundedCornerRadius(corners)', 'SetIsFastRoundedCorner(true)'):
-            self.assertIn(call, round_page)
+        view = inline_body(host, 'base::DictValue PlaceExtensionView(')
+        self.assertRegex(view, r'SetCornerRadii\(gfx::ScaleRoundedCorners\(\s*corners, 1\.f / linux_app::WaylandUiScale\(native\)\)\);')
+        self.assertIn('hosted->applied_state().ui_scale', patched_function(
+            PATCH.read_text(), 'ui/ozone/platform/wayland/host/wayland_hosted_window.cc', 'float ArdiaWaylandHostedUiScale('))
+        source = (LINUX / 'ac_linux_wayland_host.cc').read_text()
+        start = source.index('void RoundWaylandPage(')
+        with tempfile.TemporaryDirectory() as directory:
+            pathlib.Path(directory, 'round_page.inc').write_text(source[start:source.index('\n}\n', start) + 3])
+            self.assertEqual(compile_and_run(self, 'round-page', [ROOT / 'tests/round_page_scale_test.cc'],
+                                             extra_includes=[directory]), 'ok\n')
         info = inline_body(host, 'base::DictValue HostInfo() const')
         self.assertRegex(info, r'if \(IsRunningOnWayland\(\)\) \{\s*capabilities\.Append\(linux_app::kRoundPageCornersCapability\);')
         loop = (REPO / 'crates/ardia-app-host/src/host_loop.rs').read_text()

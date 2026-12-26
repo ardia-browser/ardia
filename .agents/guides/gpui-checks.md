@@ -46,7 +46,7 @@ scripts unless noted. Errors fail the check; warnings are printed.
 | `flex-text-without-min-width` | error | `.flex_1()` text columns without `.min_w_0()` (the consent card and settings overlaps) |
 | `unwrap-on-io` | warning | `unwrap`/`expect` on file, IPC or parse results in app code |
 | `no-raw-libc-dup` | error | `libc::dup`: the copy isn't close-on-exec and shares the directory's read offset; use `crate::posix::listing_copy` or `close_on_exec_copy` |
-| `readdir-without-errno-check` | error | `libc::readdir` without `clear_errno()` right before it and `last_os_error()` in the same block: it returns NULL for a failed read and for the end of the folder, so a failure passes for a short listing; use `ardia_fs::atomic::read_dir_names` |
+| `readdir-without-errno-check` | error | `libc::readdir` without `clear_errno()` right before it and `last_os_error()` first thing in the `if entry.is_null()` branch right after it: it returns NULL for a failed read and for the end of the folder, so a failure passes for a short listing; use `ardia_fs::atomic::read_dir_names` |
 | `no-proc-read-to-string` | error | `read_to_string("/proc/..")`: a process name that isn't UTF-8 fails the whole read; use `crate::posix::read_lossy` |
 | `no-pointer-address-map-key` | error | a pointer cast to `usize` used as a map key, directly or through a `let` in the same block: a freed object's address comes back for a new one |
 | `unsafe-clamp-bound` | error | `.clamp(min, a + w - b)` with a computed `min` and no `.max(min)` floor: the bound can round an ulp below `min` and panic |

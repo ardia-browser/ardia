@@ -264,7 +264,12 @@ fn the_app_hears_of_a_page_a_plugin_shows_beside_the_active_one(cx: &mut TestApp
     browser.redraw(cx);
     cx.simulate_display_frame(browser.handle.into());
     cx.run_until_parked();
-    let mut both = vec![first, second];
+    let mut both = browser.view(cx, |view| {
+        [first, second].map(|tab| view.natives.page_token(&tab).expect("its page"))
+    });
     both.sort_unstable();
-    assert_eq!(browser.host.take_pages_on_screen().last(), Some(&both));
+    assert_eq!(
+        browser.host.take_pages_on_screen().last(),
+        Some(&both.to_vec())
+    );
 }

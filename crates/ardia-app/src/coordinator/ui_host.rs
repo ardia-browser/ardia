@@ -1784,9 +1784,9 @@ impl UiHost for AppCoordinator {
         self.note_settings_pane(pane);
     }
 
-    fn pages_on_screen(&self, window_id: &WindowId, tabs: Vec<TabId>) {
+    fn pages_on_screen(&self, window_id: &WindowId, pages: Vec<ardia_engine::ViewToken>) {
         let window_id = window_id.clone();
-        self.post(move |coordinator| coordinator.note_pages_on_screen(&window_id, tabs));
+        self.post(move |coordinator| coordinator.note_pages_on_screen(&window_id, pages));
     }
 
     fn unregister_gpui_window(&self, window_id: WindowId) {

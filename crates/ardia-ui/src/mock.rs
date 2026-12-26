@@ -367,7 +367,7 @@ struct Recorded {
     media_pips: HashSet<TabId>,
     remembered_pictures: Vec<TabId>,
     finished_tab_switches: Vec<(WindowId, TabId)>,
-    pages_on_screen: Vec<Vec<TabId>>,
+    pages_on_screen: Vec<Vec<ardia_engine::ViewToken>>,
     switcher_keys_up: bool,
     launch_cards: std::collections::HashSet<TabId>,
     user_zooms: Vec<(WindowId, TabId)>,
@@ -604,7 +604,7 @@ impl MockUiHost {
         self.recorded.lock().remembered_pictures.clone()
     }
 
-    pub fn take_pages_on_screen(&self) -> Vec<Vec<TabId>> {
+    pub fn take_pages_on_screen(&self) -> Vec<Vec<ardia_engine::ViewToken>> {
         std::mem::take(&mut self.recorded.lock().pages_on_screen)
     }
 
@@ -1434,8 +1434,8 @@ impl UiHost for MockUiHost {
             .push(tab_id.clone());
     }
 
-    fn pages_on_screen(&self, _window_id: &WindowId, tabs: Vec<TabId>) {
-        self.recorded.lock().pages_on_screen.push(tabs);
+    fn pages_on_screen(&self, _window_id: &WindowId, pages: Vec<ardia_engine::ViewToken>) {
+        self.recorded.lock().pages_on_screen.push(pages);
     }
 
     fn finish_tab_switch(&self, window_id: &WindowId, tab_id: &TabId, _ticket: u64) {

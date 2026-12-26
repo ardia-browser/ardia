@@ -2,11 +2,13 @@ use std::sync::Arc;
 
 use ardia_state::Action;
 use ardia_state::settings::SettingsPatch;
+use ardia_state::shortcuts::Shortcut as Keys;
 use gpui::{Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext, WindowHandle, px, size};
 
 use super::support::open_settings;
 use crate::host::UiHost;
 use crate::mock::MockUiHost;
+use crate::platform_copy::{PLATFORM, Platform};
 use crate::settings::SettingsWindowView;
 
 type Opened = (Arc<MockUiHost>, WindowHandle<SettingsWindowView>);
@@ -370,4 +372,97 @@ fn a_ticked_row_scrolled_half_out_stays_there_until_the_window_changes(cx: &mut 
     assert_eq!(list_offset(cx, handle), place);
     resize(cx, handle, 440.);
     assert!(shows_whole(cx, handle, last));
+}
+
+fn shortcut_fields(
+    cx: &mut TestAppContext,
+    width: f32,
+    keys: &str,
+    held: Modifiers,
+) -> [Bounds<Pixels>; 2] {
+    let (host, handle) = opened(cx, width, 660.);
+    for id in ["newTab", "closeTab"] {
+        let shortcut = Keys::parse_glyphs(keys);
+        assert!(shortcut.is_some());
+        host.store()
+            .dispatch(Action::SetShortcut {
+                id: id.into(),
+                shortcut,
+            })
+            .expect("bound");
+    }
+    let back = gpui::MouseButton::Navigate(gpui::NavigationDirection::Back);
+    let recorded = crate::settings::mouse_stored(back, held).expect("a side button");
+    set(
+        &host,
+        cx,
+        "mouseShortcuts",
+        serde_json::json!({ "newTab": recorded }),
+    );
+    let mut visual = visual(cx, handle);
+    let pane = visual
+        .debug_bounds("settings-pane:Shortcuts")
+        .expect("the pane");
+    visual.simulate_click(pane.center(), Modifiers::none());
+    visual.run_until_parked();
+    let fields = [
+        bounds(cx, handle, concat!("shortcut", ":newTab")),
+        bounds(cx, handle, "shortcut-mouse:newTab"),
+    ];
+    let card = bounds(cx, handle, "settings-card");
+    let words = [
+        bounds(cx, handle, "shortcut-title:newTab"),
+        bounds(cx, handle, "shortcut-row:newTab:detail"),
+    ];
+    for part in fields.iter().chain(&words) {
+        assert!(
+            part.left() > card.left() && part.right() < card.right(),
+            "{part:?} in {card:?} at {width}"
+        );
+    }
+    let [title, detail] = words;
+    let needed = text_width(cx, handle, "New tab");
+    assert!(title.size.width >= needed, "{title:?} needs {needed:?}");
+    for text in words {
+        for field in fields {
+            assert!(text.right() <= field.left(), "{text:?} meets {field:?}");
+        }
+    }
+    assert!(title.bottom() <= detail.top(), "{title:?} {detail:?}");
+    fields
+}
+
+#[gpui::test]
+fn two_long_shortcut_fields_wrap_in_a_narrow_settings_window(cx: &mut TestAppContext) {
+    let all = Modifiers {
+        control: true,
+        alt: true,
+        shift: true,
+        platform: true,
+        function: false,
+    };
+    let mut sizes = Vec::new();
+    for width in [720., 900., 1400.] {
+        let [keys, mouse] = shortcut_fields(cx, width, "⌃⌥⇧⌘⌫", all);
+        let below = mouse.top() >= keys.bottom();
+        assert!(
+            below || keys.right() < mouse.left(),
+            "{keys:?} {mouse:?} at {width}"
+        );
+        assert!(
+            below || PLATFORM == Platform::Mac,
+            "{keys:?} {mouse:?} at {width}"
+        );
+        sizes.push([keys.size, mouse.size]);
+    }
+    assert!(sizes.iter().all(|size| *size == sizes[0]), "{sizes:?}");
+}
+
+#[gpui::test]
+fn two_shorter_shortcut_fields_stay_on_one_line(cx: &mut TestAppContext) {
+    let shift = Modifiers::shift();
+    for width in [900., 1400.] {
+        let [keys, mouse] = shortcut_fields(cx, width, "⌃⌥⇧⌘Y", shift);
+        assert_eq!(keys.top(), mouse.top(), "at {width}");
+    }
 }

@@ -31,6 +31,15 @@ pub(super) fn shortcut_label(id: &str, title: &SharedString) -> SharedString {
     label.into()
 }
 
+fn fields_room(window: gpui::Pixels) -> gpui::Pixels {
+    let share = if window < px(crate::settings::SETTINGS_SIZE[0]) {
+        0.55
+    } else {
+        0.7
+    };
+    (window - px(crate::settings::NAV_WIDTH)).min(px(super::COLUMN_MAX_WIDTH)) * share
+}
+
 pub(super) fn shortcut_row(view: &SettingsWindowView, entry: &ShortcutEntry) -> AnyElement {
     let p = view.look.p;
     let id: &str = &entry.id;
@@ -64,6 +73,7 @@ pub(super) fn shortcut_row(view: &SettingsWindowView, entry: &ShortcutEntry) -> 
                 .apply(div())
                 .text_color(p.panel_text.label)
                 .truncate()
+                .debug_selector(|| format!("shortcut-title:{id}"))
                 .child(shortcut_label(id, &entry.title)),
         )
         .when_some(detail, |this, text| {
@@ -86,7 +96,7 @@ pub(super) fn shortcut_row(view: &SettingsWindowView, entry: &ShortcutEntry) -> 
                 ),
             )
         })
-        .children(shortcut_key_fields(view, entry, "shortcut"))
+        .child(shortcut_key_fields(view, entry, "shortcut"))
         .into_any_element()
 }
 
@@ -94,7 +104,7 @@ pub(super) fn shortcut_key_fields(
     view: &SettingsWindowView,
     entry: &ShortcutEntry,
     prefix: &'static str,
-) -> Vec<AnyElement> {
+) -> gpui::Div {
     let p = view.look.p;
     let id: &str = &entry.id;
     let recording = view.recording.as_deref() == Some(id);
@@ -117,6 +127,7 @@ pub(super) fn shortcut_key_fields(
         record
             .debug_selector(move || format!("{prefix}:{id}"))
             .min_w(px(110.))
+            .flex_none()
             .flex()
             .flex_col()
             .items_stretch()
@@ -168,6 +179,7 @@ pub(super) fn shortcut_key_fields(
                 .debug_selector(move || format!("{prefix}-mouse:{id}"))
                 .relative()
                 .min_w(px(110.))
+                .flex_none()
                 .flex()
                 .flex_col()
                 .items_stretch()
@@ -188,5 +200,12 @@ pub(super) fn shortcut_key_fields(
                 .into_any_element(),
         );
     }
-    fields
+    div()
+        .flex()
+        .flex_wrap()
+        .max_w(fields_room(view.menu_viewport.width))
+        .items_center()
+        .justify_end()
+        .gap(px(space::L))
+        .children(fields)
 }

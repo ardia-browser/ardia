@@ -2311,9 +2311,7 @@ fn auto_hide_tabs_control(view: &SettingsWindowView, key: &'static str) -> AnyEl
         .items_center()
         .gap(px(space::L))
         .children(
-            hide_tabs_entry(view)
-                .map(|entry| shortcut_key_fields(view, entry, "tabs-shortcut"))
-                .unwrap_or_default(),
+            hide_tabs_entry(view).map(|entry| shortcut_key_fields(view, entry, "tabs-shortcut")),
         )
         .child(setting_toggle(view, key))
         .into_any_element()

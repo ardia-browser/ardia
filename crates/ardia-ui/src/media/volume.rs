@@ -48,7 +48,7 @@ pub fn volume_dragging(key: &str) -> bool {
     state_of(key).drag.is_some()
 }
 
-pub fn held_under(owner: &str) -> bool {
+pub(super) fn held_under(owner: &str) -> bool {
     let prefix = format!("{owner}:");
     VOLUMES.with(|v| {
         v.borrow()
@@ -57,7 +57,7 @@ pub fn held_under(owner: &str) -> bool {
     })
 }
 
-pub fn release_under(owner: &str) {
+pub(super) fn release_under(owner: &str) {
     let prefix = format!("{owner}:");
     release_where(|key| key.starts_with(&prefix));
     prune_pills(owner, |_| false);
@@ -454,7 +454,9 @@ impl RenderOnce for VolumePill {
                         let up_tab = commit_tab.clone();
                         let up_released = released.clone();
                         window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-                            if phase != gpui::DispatchPhase::Capture {
+                            if phase != gpui::DispatchPhase::Capture
+                                || event.button != MouseButton::Left
+                            {
                                 return;
                             }
                             let state = state_of(&up_key);

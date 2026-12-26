@@ -1,9 +1,9 @@
-use super::{Key, Modifiers, PROFILE_SHORTCUTS, Platform, Shortcut, ShortcutSource};
+use super::{Key, Modifiers, PROFILE_SHORTCUTS, Shortcut, ShortcutSource};
 use crate::commands::Command;
 use crate::ids::ProfileId;
 
 pub(super) fn sources(
-    platform: Platform,
+    modifiers: Modifiers,
     profiles: &[ProfileId],
     hidden: impl Fn(&ProfileId) -> bool,
 ) -> Vec<ShortcutSource> {
@@ -13,17 +13,6 @@ pub(super) fn sources(
         let keys = if numbered < PROFILE_SHORTCUTS && !hidden(profile) {
             numbered += 1;
             let digit = char::from_digit(numbered as u32, 10).unwrap_or('1');
-            let modifiers = if platform.is_mac() {
-                Modifiers {
-                    control: true,
-                    ..Modifiers::NONE
-                }
-            } else {
-                Modifiers {
-                    option: true,
-                    ..Modifiers::NONE
-                }
-            };
             vec![Shortcut::new(Key::Char(digit), modifiers)]
         } else {
             Vec::new()

@@ -46,7 +46,7 @@ pub fn control(view: &SettingsWindowView) -> AnyElement {
         .into_any_element()
 }
 
-pub fn dim<E: Styled>(pill: E, visibility: &ProfileVisibility, chosen: bool) -> E {
+pub fn dim<E: Styled>(pill: E, visibility: ProfileVisibility, chosen: bool) -> E {
     if visibility.is_hidden() && !chosen {
         pill.opacity(opacity::MUTED)
     } else {

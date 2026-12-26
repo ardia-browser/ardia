@@ -457,7 +457,18 @@ pub fn default_sources_hiding(
             });
         }
     }
-    sources.extend(profile_keys::sources(platform, profiles, hidden));
+    let modifiers = if platform.is_mac() {
+        Modifiers {
+            control: true,
+            ..Modifiers::NONE
+        }
+    } else {
+        Modifiers {
+            option: true,
+            ..Modifiers::NONE
+        }
+    };
+    sources.extend(profile_keys::sources(modifiers, profiles, hidden));
     sources
 }
 

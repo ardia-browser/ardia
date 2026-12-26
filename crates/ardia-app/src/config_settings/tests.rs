@@ -4,7 +4,11 @@ use super::*;
 
 fn read_doc(doc: Value) -> ConfigSettings {
     let settings = Settings::default();
-    read(doc.as_object().unwrap(), &settings, &[])
+    read(
+        doc.as_object().unwrap(),
+        &settings,
+        &ardia_state::BrowserState::default(),
+    )
 }
 
 #[test]
@@ -184,7 +188,6 @@ fn a_profile_shortcut_is_kept_unless_it_is_the_default_among_shown_profiles() {
             .insert(id.clone(), std::sync::Arc::new(profile));
     }
     state.profile_order = std::sync::Arc::new(vec![hidden, shown]);
-    let sources = state.shortcut_sources(Platform::current());
     let modifier = if Platform::current().is_mac() {
         "ctrl"
     } else {
@@ -194,7 +197,7 @@ fn a_profile_shortcut_is_kept_unless_it_is_the_default_among_shown_profiles() {
         let doc = json!({ "settings": { "shortcuts": {
             "switchProfile:shown": format!("{modifier}+{digit}")
         }}});
-        let read = read(doc.as_object().unwrap(), &Settings::default(), &sources);
+        let read = read(doc.as_object().unwrap(), &Settings::default(), &state);
         assert!(read.problems.is_empty(), "{:?}", read.problems);
         let overrides = &read.values[0].1;
         assert_eq!(overrides.get("switchProfile:shown").is_some(), kept);

@@ -1045,7 +1045,7 @@ impl RenderOnce for ProfileTray {
             .when(chosen && thumb.is_none(), |pill| {
                 TabControl::selected_fill(pill, chosen, &pill_palette)
             })
-            .map(|pill| hide_profile::dim(pill, &found.visibility, chosen))
+            .map(|pill| hide_profile::dim(pill, found.visibility, chosen))
             .when(!chosen && is_lifted, |pill| {
                 TabControl::backing(pill, p.panel)
             })

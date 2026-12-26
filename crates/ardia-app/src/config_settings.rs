@@ -1,9 +1,10 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use ardia_state::BrowserState;
 use ardia_state::persistence::session::LoadOptions;
 use ardia_state::settings::{PeekModifier, RETIRED_SETTING_KEYS, Settings, SplitLinkModifier};
-use ardia_state::shortcuts::{Platform, Shortcut, ShortcutSource, default_sources};
+use ardia_state::shortcuts::{Platform, Shortcut, default_sources};
 use serde_json::{Map, Value};
 
 use crate::plugins::defaults::{CONFIG_FILE, CONFIG_SETTING_KEYS, same_value};
@@ -212,11 +213,7 @@ fn described(key: &str) -> &'static str {
         .map_or("has the wrong shape", |(_, d)| d)
 }
 
-pub fn read(
-    doc: &Map<String, Value>,
-    settings: &Settings,
-    sources: &[ShortcutSource],
-) -> ConfigSettings {
+pub fn read(doc: &Map<String, Value>, settings: &Settings, state: &BrowserState) -> ConfigSettings {
     let Some(given) = doc.get("settings") else {
         return ConfigSettings::default();
     };
@@ -226,14 +223,14 @@ pub fn read(
             problems: vec![format!("{CONFIG_FILE}: settings must be an object")],
         };
     };
-    checked(CONFIG_FILE, given, settings, sources)
+    checked(CONFIG_FILE, given, settings, state)
 }
 
 pub fn checked(
     label: &str,
     given: &Map<String, Value>,
     settings: &Settings,
-    sources: &[ShortcutSource],
+    state: &BrowserState,
 ) -> ConfigSettings {
     let mut out = ConfigSettings::default();
     for (key, value) in given {
@@ -254,7 +251,7 @@ pub fn checked(
                 .ok()
                 .and_then(|v| v.as_object().cloned())
                 .unwrap_or_default();
-            let (overrides, problems) = config_shortcuts(label, value, &current, sources);
+            let (overrides, problems) = config_shortcuts(label, value, &current, state);
             out.problems.extend(problems);
             out.values.push((key.clone(), Value::Object(overrides)));
             continue;
@@ -463,7 +460,7 @@ pub fn config_shortcuts(
     file: &str,
     given: &Value,
     current: &Overrides,
-    sources: &[ShortcutSource],
+    state: &BrowserState,
 ) -> (Overrides, Vec<String>) {
     let Some(given) = given.as_object() else {
         return (
@@ -473,7 +470,9 @@ pub fn config_shortcuts(
             )],
         );
     };
-    let statics = default_sources(Platform::current(), &[]);
+    let platform = Platform::current();
+    let statics = default_sources(platform, &[]);
+    let known = state.shortcut_sources(platform);
     let mut overrides = current.clone();
     let mut problems = Vec::new();
     for (id, value) in given {
@@ -483,7 +482,7 @@ pub fn config_shortcuts(
             .map(|s| s.keys.clone())
             .or_else(|| {
                 per_profile(id).map(|_| {
-                    sources
+                    known
                         .iter()
                         .find(|s| s.id == *id)
                         .map(|s| s.keys.clone())

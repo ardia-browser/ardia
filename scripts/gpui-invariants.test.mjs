@@ -7642,7 +7642,8 @@ test("a Wayland drag stays with its window until the button is released (#17098)
   assert.doesNotMatch(leave, /pointer_left\(\)/);
   assert.match(client, /state\.button_pressed = Some\(button\);\s*if let Some\(window\) = &state\.mouse_focused_window \{\s*window\.keep_pointer\(true\);/, "a press takes the pointer over the window's pages");
   assert.equal([...client.matchAll(/\.keep_pointer\(false\)/g)].length, 3, "a release, an exit and a fresh Enter each give the pages their input back");
-  assert.match(window, /if !keeps_pointer \{\s*apply_input_region\(/, "a frame drawn during a drag leaves the pages out of the pointer's way");
+  assert.match(window, /let takes_page_input = keeps_pointer \|\| native_views\.is_pointer_locked\(\);[\s\S]{0,500}?apply_input_region\([\s\S]{0,200}?\.filter\(\|_\| !takes_page_input\)/, "a frame drawn during a drag or a page's pointer lock leaves the pages out of the pointer's way");
+  assert.match(window, /self\.takes_page_input = self\.keeps_pointer \|\| pointer_locked;\s*apply_input_region\([^;]*\.filter\(\|_\| !self\.takes_page_input\),?\s*\);/, "ending a drag keeps a pointer lock's input, and ending a lock keeps a drag's (#12637)");
   assert.match(client, /if state\.held_pointer\.ignores_button\(\s*button_state == wl_pointer::ButtonState::Released\s*&& linux_button_to_gpui\(button\) == state\.button_pressed,\s*\) => \{\}/, "over a page, only the release of the button that drags ends the drag");
   assert.match(client, /state\.page_pointer = page;\s*state\.dragged_over_page\(local\);/, "a drag that enters a page notes where, so a release there isn't sent to where the pointer left the window");
   assert.match(client, /wl_pointer::Event::Motion \{[^}]*\} if state\.held_pointer\.over_page\(\) => \{\s*state\.dragged_over_page\(/, "and so does each move over it");

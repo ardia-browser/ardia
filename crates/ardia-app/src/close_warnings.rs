@@ -1,8 +1,10 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 
 use ardia_state::actions::Action;
 use ardia_state::group_names::{Member, group_label};
 use ardia_state::groups;
+use ardia_state::ids::IdGen;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::WindowKind;
 use ardia_state::{BrowserState, ProfileId, TabId, WindowId};
@@ -12,11 +14,11 @@ use crate::coordinator::AppCoordinator;
 
 mod dialog_test;
 mod membership;
+mod needed;
 use crate::platform::close_warnings as platform;
 
 pub use dialog_test::{read_pick, test_answer};
 
-pub const MIN_WINDOW_TABS: usize = 2;
 pub const QUIT_TITLE: &str = "Are you sure you want to quit Ardia?";
 pub const QUIT_MESSAGE: &str = "Your windows and tabs will be restored the next time you open it.";
 pub const ASK_AGAIN: &str = "Don\u{2019}t ask me again";
@@ -102,12 +104,34 @@ impl WarningAsk {
 
 thread_local! {
     static CONFIRMED: Cell<bool> = const { Cell::new(false) };
-    static ASKING: Cell<bool> = const { Cell::new(false) };
+    static ASKING: RefCell<HashSet<Option<WindowId>>> = RefCell::new(HashSet::new());
     #[cfg(test)]
     static CAPTURE_WARNINGS: Cell<bool> = const { Cell::new(false) };
     #[cfg(test)]
     static PENDING_WARNING_REPLIES: std::cell::RefCell<Vec<oneshot::Sender<WarningAnswer>>> =
         const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub(crate) struct Asking(Option<WindowId>);
+
+impl Asking {
+    fn begin(warning: &Warning) -> Option<Self> {
+        ASKING
+            .with_borrow_mut(|windows| windows.insert(warning.window.clone()))
+            .then(|| Self(warning.window.clone()))
+    }
+}
+
+pub(crate) fn has_open_warning(window: &WindowId) -> bool {
+    ASKING.with_borrow(|windows| windows.contains(&Some(window.clone())))
+}
+
+pub(crate) struct AlreadyAsking;
+
+impl Drop for Asking {
+    fn drop(&mut self) {
+        let _ = ASKING.try_with(|windows| windows.borrow_mut().remove(&self.0));
+    }
 }
 
 #[cfg(test)]
@@ -272,9 +296,6 @@ fn last_regular_window(state: &BrowserState, window: &WindowId) -> bool {
 }
 
 fn window_warning(state: &BrowserState, next: &BrowserState, window: &WindowId) -> Option<Warning> {
-    if !state.settings.warn_before_closing_window || last_regular_window(state, window) {
-        return None;
-    }
     let w = state.window(window.as_str())?;
     let closing: Vec<TabId> = w
         .tab_ids
@@ -282,11 +303,11 @@ fn window_warning(state: &BrowserState, next: &BrowserState, window: &WindowId) 
         .filter(|t| next.tab(t.as_str()).is_none() && kept_open(state, t))
         .cloned()
         .collect();
-    (closing.len() >= MIN_WINDOW_TABS).then(|| close_window_warning(state, window, &closing))
+    Some(close_window_warning(state, window, &closing))
 }
 
 fn last_tab_warning(state: &BrowserState, next: &BrowserState, tabs: &[TabId]) -> Option<Warning> {
-    if !state.settings.warn_before_closing_last_tab || tabs.len() != 1 {
+    if tabs.len() != 1 {
         return None;
     }
     let tab = state.tab(tabs[0].as_str())?;
@@ -294,9 +315,7 @@ fn last_tab_warning(state: &BrowserState, next: &BrowserState, tabs: &[TabId]) -
         return None;
     }
     let w = state.window(tab.window_id.as_str())?;
-    if matches!(w.kind, WindowKind::Incognito | WindowKind::LittleArdia)
-        || next.window(w.id.as_str()).is_some()
-    {
+    if next.window(w.id.as_str()).is_some() {
         return None;
     }
     let open = unpinned_open_tabs(state, &w.id);
@@ -320,16 +339,7 @@ pub fn group_title(state: &BrowserState, group: &groups::TabGroup) -> String {
 }
 
 fn group_warning(state: &BrowserState, group: &str) -> Option<Warning> {
-    if !state.settings.warn_before_closing_tab_group {
-        return None;
-    }
     let g = state.groups.get(group)?;
-    let root = groups::root(&state.groups, group)
-        .and_then(|root| state.groups.get(root.as_str()).cloned())
-        .unwrap_or_else(|| g.clone());
-    if root.pinned {
-        return None;
-    }
     let private = state
         .window(g.window_id.as_str())
         .is_some_and(|w| w.kind == WindowKind::Incognito);
@@ -352,10 +362,7 @@ fn group_warning(state: &BrowserState, group: &str) -> Option<Warning> {
 }
 
 fn crosses_profiles(state: &BrowserState, from: &ProfileId, to: &ProfileId) -> bool {
-    state.settings.warn_before_moving_tabs_to_profile
-        && !from.is_incognito()
-        && from != to
-        && state.engine_profile(from) != state.engine_profile(to)
+    !from.is_incognito() && from != to && state.engine_profile(from) != state.engine_profile(to)
 }
 
 fn move_warning(state: &BrowserState, tabs: &[TabId], profile: &ProfileId) -> Option<Warning> {
@@ -403,7 +410,7 @@ fn group_move_warning(
     })
 }
 
-pub fn warning_for(state: &BrowserState, next: &BrowserState, action: &Action) -> Option<Warning> {
+fn question_for(state: &BrowserState, next: &BrowserState, action: &Action) -> Option<Warning> {
     match action {
         Action::CloseWindow { window } => window_warning(state, next, window),
         Action::CloseTabs { tabs, .. } => last_tab_warning(state, next, tabs),
@@ -417,17 +424,24 @@ pub fn warning_for(state: &BrowserState, next: &BrowserState, action: &Action) -
     }
 }
 
-pub fn closes_unnamed_tabs(
+pub fn warning_for(state: &BrowserState, next: &BrowserState, action: &Action) -> Option<Warning> {
+    question_for(state, next, action).filter(|warning| needed::is_needed(state, action, warning))
+}
+
+fn question_before(
     state: &BrowserState,
-    ids: &ardia_state::ids::IdGen,
+    ids: &IdGen,
     action: &Action,
-    named: &[TabId],
-) -> bool {
-    let Ok((next, _)) = state.reduce(action.clone(), ardia_state::store::now_ms(), ids) else {
-        return false;
-    };
-    warning_for(state, &next, action)
-        .is_some_and(|fresh| membership::has_unnamed(named, &fresh.closing))
+    agreed: Option<&[TabId]>,
+) -> Option<Warning> {
+    let (next, _) = state
+        .reduce(action.clone(), ardia_state::store::now_ms(), ids)
+        .ok()?;
+    match agreed {
+        None => warning_for(state, &next, action),
+        Some(named) => question_for(state, &next, action)
+            .filter(|fresh| membership::has_unnamed(named, &fresh.closing)),
+    }
 }
 
 pub fn home_after_declined_move(
@@ -497,32 +511,38 @@ impl AppCoordinator {
         (reply, ask)
     }
 
+    pub(crate) fn begin_warning(
+        &self,
+        action: &Action,
+        agreed: Option<&[TabId]>,
+    ) -> Result<Option<(Asking, Warning)>, AlreadyAsking> {
+        if (agreed.is_none() && warnings_paused()) || !may_warn(action) {
+            return Ok(None);
+        }
+        if matches!(action, Action::CloseWindow { window } if has_open_warning(window)) {
+            return Err(AlreadyAsking);
+        }
+        question_before(&self.store().snapshot(), self.store().ids(), action, agreed)
+            .map(|warning| Ok((Asking::begin(&warning).ok_or(AlreadyAsking)?, warning)))
+            .transpose()
+    }
+
     pub(crate) fn warn_before(&self, action: &Action) -> bool {
-        if warnings_paused()
-            || !may_warn(action)
-            || crate::sync_engine::pin_choices::writing_from_sync()
-            || self.is_shutting_down()
-        {
+        self.ask_before(action, None)
+    }
+
+    fn ask_before(&self, action: &Action, agreed: Option<&[TabId]>) -> bool {
+        if crate::sync_engine::pin_choices::writing_from_sync() || self.is_shutting_down() {
             return false;
         }
-        let state = self.store().snapshot();
-        let Ok((next, _)) = state.reduce(
-            action.clone(),
-            ardia_state::store::now_ms(),
-            self.store().ids(),
-        ) else {
-            return false;
+        let (asking, warning) = match self.begin_warning(action, agreed) {
+            Ok(Some(begun)) => begun,
+            Ok(None) => return false,
+            Err(AlreadyAsking) => {
+                log::debug!("a warning is already up in that window, so nothing else is asked");
+                return true;
+            }
         };
-        let Some(warning) = warning_for(&state, &next, action) else {
-            return false;
-        };
-        if ASKING.with(|a| a.replace(true)) {
-            log::debug!(
-                "a warning is already up, so {:?} waits for it",
-                warning.kind
-            );
-            return true;
-        }
         log::info!("asking before {:?}: {}", warning.kind, warning.title);
         let reply = self.ask_warning(&warning);
         let me = self.weak();
@@ -531,16 +551,13 @@ impl AppCoordinator {
         let named = warning.closing;
         self.spawn(async move {
             let answer = reply.await.unwrap_or_default();
-            ASKING.with(|a| a.set(false));
+            drop(asking);
             let Some(me) = me.upgrade() else {
                 return;
             };
             log::info!("{kind:?} answered {answer:?}");
             if answer.suppressed {
-                let _ = me.dispatch_action(Action::UpdateSettings {
-                    patch: kind.silenced(),
-                    from_sync: false,
-                });
+                me.silence(kind);
             }
             if !answer.confirmed {
                 if let Some((window, profile)) =
@@ -551,7 +568,7 @@ impl AppCoordinator {
                 }
                 return;
             }
-            if me.asks_again_for_unnamed_tabs(&action, &named) {
+            if me.ask_before(&action, Some(&named)) {
                 return;
             }
             if let Err(problem) = without_warnings(|| me.dispatch_action(action)) {
@@ -561,9 +578,11 @@ impl AppCoordinator {
         true
     }
 
-    fn asks_again_for_unnamed_tabs(&self, action: &Action, named: &[TabId]) -> bool {
-        closes_unnamed_tabs(&self.store().snapshot(), self.store().ids(), action, named)
-            && self.warn_before(action)
+    pub(crate) fn silence(&self, kind: WarningKind) {
+        let _ = self.dispatch_action(Action::UpdateSettings {
+            patch: kind.silenced(),
+            from_sync: false,
+        });
     }
 
     pub fn request_quit_from_user(&self) {
@@ -617,10 +636,7 @@ impl AppCoordinator {
                 return;
             }
             if answer.suppressed {
-                let _ = me.dispatch_action(Action::UpdateSettings {
-                    patch: WarningKind::Quitting.silenced(),
-                    from_sync: false,
-                });
+                me.silence(WarningKind::Quitting);
             }
             if answer.confirmed {
                 me.continue_quit(attempt);
@@ -680,6 +696,10 @@ mod tests {
         fn warning(&self, action: &Action) -> Option<Warning> {
             let (next, _) = self.state.reduce(action.clone(), 3, &self.ids).ok()?;
             warning_for(&self.state, &next, action)
+        }
+
+        fn asks_again(&self, action: &Action, named: &[TabId]) -> bool {
+            question_before(&self.state, &self.ids, action, Some(named)).is_some()
         }
 
         fn set(&mut self, key: &str, on: bool) {
@@ -787,7 +807,7 @@ mod tests {
         };
         let named = w.warning(&close).expect("asks").closing;
         assert_eq!(named, w.tabs(&closing));
-        assert!(!closes_unnamed_tabs(&w.state, &w.ids, &close, &named));
+        assert!(!w.asks_again(&close, &named));
         w.act(Action::NewTab {
             window: closing,
             tab: NewTab {
@@ -796,9 +816,33 @@ mod tests {
             },
         });
         assert!(
-            closes_unnamed_tabs(&w.state, &w.ids, &close, &named),
+            w.asks_again(&close, &named),
             "a tab opened while the warning was up is asked about"
         );
+        w.set("warnBeforeClosingWindow", false);
+        assert!(w.asks_again(&close, &named), "also with the setting off");
+        w.act(Action::CloseTabs {
+            tabs: named.clone(),
+            last_closes_window: false,
+        });
+        assert!(w.asks_again(&close, &named), "also when it is the only one");
+    }
+
+    #[test]
+    fn a_yes_to_closing_the_last_tab_covers_no_tab_it_did_not_name() {
+        let mut w = World::new();
+        let other = w.window(&["https://a.example", "https://b.example"]);
+        let window = w.window(&["https://c.example"]);
+        let tab = w.tabs(&window)[0].clone();
+        let close = Action::CloseTabs {
+            tabs: vec![tab.clone()],
+            last_closes_window: true,
+        };
+        let named = w.warning(&close).expect("asks").closing;
+        assert_eq!(named, [tab]);
+        w.set("warnBeforeClosingLastTab", false);
+        assert!(!w.asks_again(&close, &named));
+        assert!(w.asks_again(&close, &w.tabs(&other)));
     }
 
     #[test]
@@ -853,11 +897,15 @@ mod tests {
                             tabs: vec![tabs[3].clone()],
                         });
                     }
-                    assert_eq!(
-                        closes_unnamed_tabs(&w.state, &w.ids, &action, &named),
-                        add,
-                        "{action:?}, remove={remove}, add={add}"
-                    );
+                    for on in [true, false] {
+                        w.set("warnBeforeClosingTabGroup", on);
+                        w.set("warnBeforeMovingTabsToProfile", on);
+                        assert_eq!(
+                            w.asks_again(&action, &named),
+                            add,
+                            "{action:?}, remove={remove}, add={add}, on={on}"
+                        );
+                    }
                 }
             }
         }

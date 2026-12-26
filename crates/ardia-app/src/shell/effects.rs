@@ -33,7 +33,7 @@ impl Shell {
         }
     }
 
-    pub(super) fn apply(&mut self, effect: ShellEffect, cx: &mut App) {
+    pub(crate) fn apply(&mut self, effect: ShellEffect, cx: &mut App) {
         match effect {
             ShellEffect::OpenBrowserWindow { window, kind, host } => {
                 self.open_browser_window(window, kind, host, cx)
@@ -469,10 +469,16 @@ impl Shell {
         let prompt = shown.and_then(|handle| {
             handle
                 .update(cx, |_, window, cx| {
+                    let open = window.active_prompt_id();
+                    if request.keeps_open_dialog && open.is_some() {
+                        return None;
+                    }
                     let answer = request.prompt().show(window, cx, &request.title);
-                    (handle, answer, window.active_prompt_id())
+                    let drawn = window.active_prompt_id().filter(|id| open != Some(*id));
+                    Some((handle, answer, drawn))
                 })
                 .ok()
+                .flatten()
         });
         let Some((handle, prompt, drawn)) = prompt else {
             return coordinator.unanswered_confirm(id);

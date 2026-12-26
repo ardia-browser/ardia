@@ -330,7 +330,11 @@ mod tests {
             spaces(&store, true);
             dir.write_atomic(FILE, doc).unwrap();
             if at_launch {
+                let tab = open_tab(&store, &ProfileId::default_profile(), None);
                 store = restart(&dir, store);
+                assert!(store.snapshot().tabs.contains_key(&tab));
+                assert!(store.flush(WAIT));
+                assert_eq!(dir.list("profiles-unreadable-").len(), usize::from(!newer));
             }
             let id = create_profile(&store, "Study");
             let tab = open_tab(&store, &id, None);

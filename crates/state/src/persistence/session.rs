@@ -698,7 +698,7 @@ pub struct SessionFiles {
     recovering: bool,
     premigration: Option<String>,
     next_daily_check: Millis,
-    pub(crate) profile_config: Option<std::sync::Arc<super::profile_config::Config>>,
+    pub(crate) profile_config: Option<super::profile_config::Stored>,
     written: crate::persistence::written::Written,
     unlisted: unlisted::Unlisted,
 }

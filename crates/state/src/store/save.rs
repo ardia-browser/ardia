@@ -7,10 +7,7 @@ pub(super) enum SessionSaved {
 }
 
 pub(super) fn seed_profiles(shared: &Shared, files: &SessionFiles, initial: &BrowserState) {
-    if initial.settings.spaces_enabled
-        && files.target() == session::SESSION
-        && !files.dir().exists(crate::persistence::profile_config::FILE)
-    {
+    if initial.settings.spaces_enabled && files.needs_profiles() {
         let mut queue = shared.queue.lock();
         queue.dirty.session = true;
         queue.due = Some(Instant::now());
@@ -55,18 +52,12 @@ pub(super) fn save_dirty(
             Ok(outcome) => {
                 pin_backup = outcome;
                 let json = state.session_json();
-                if files.target() == session::SESSION {
-                    note(
-                        crate::persistence::profile_config::save(
-                            dir,
-                            state,
-                            &mut files.profile_config,
-                            now,
-                        )
+                note(
+                    files
+                        .save_profiles(state, now)
                         .map_err(|e| format!("profile configuration: {e}")),
-                        &mut failed.session,
-                    );
-                }
+                    &mut failed.session,
+                );
                 match files.write_session(&json, now) {
                     Ok(wrote) => {
                         session_saved = Some(if wrote {

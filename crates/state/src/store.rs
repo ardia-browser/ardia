@@ -2,9 +2,9 @@ use crate::actions::{Action, ActionError, ChangeSet, Outcome, Topics};
 use crate::ids::{IdGen, TabId, WindowId};
 use crate::model::Millis;
 use crate::persistence::DataDir;
-use crate::persistence::documents;
 use crate::persistence::pin_guard::{PinBackupOutcome, PinBackupStats, PinGuard};
 use crate::persistence::session::{self, LoadOptions, LoadReport, SessionFiles};
+use crate::persistence::{documents, profile_config};
 use crate::state::BrowserState;
 use ::platform::scheduling::BackgroundThread;
 use parking_lot::{Condvar, Mutex, MutexGuard, RwLock};
@@ -210,9 +210,13 @@ pub fn load_state(
                         .collect()
                 })
                 .ok();
-            let profiles = crate::persistence::profile_config::load(dir);
+            let profiles = profile_config::read(dir).ok();
             let mut loaded = session::load(dir, options, now, |data| {
-                BrowserState::hydrate_with_profiles(data, now, profiles.clone())
+                let config = match &profiles {
+                    Some(profile_config::Stored::Current(saved)) => Some(saved.clone()),
+                    _ => None,
+                };
+                BrowserState::hydrate_with_profiles(data, now, config)
             });
             loaded.files.profile_config = profiles;
             let downloads = match downloads {

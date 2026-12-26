@@ -1,4 +1,7 @@
-use super::{DataDir, Limits, PersistError, session::SessionData};
+use super::{
+    DataDir, Limits, PersistError,
+    session::{SESSION, SessionData, SessionFiles},
+};
 use crate::{BrowserState, ProfileId, profiles::Container};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
@@ -6,11 +9,12 @@ use std::sync::Arc;
 
 pub(crate) const FILE: &str = "profiles.json";
 
-enum Stored {
+#[derive(Clone, Debug)]
+pub(crate) enum Stored {
     Missing,
     Damaged,
     Newer,
-    Current(Config),
+    Current(Arc<Config>),
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -45,14 +49,7 @@ pub(super) fn infer_containers(data: &mut SessionData, missing: bool) {
             .any(|park| park.tabs.iter().any(|t| t.snapshot.container_id.is_some()));
 }
 
-pub(crate) fn load(dir: &DataDir) -> Option<Arc<Config>> {
-    match read(dir) {
-        Ok(Stored::Current(config)) => Some(Arc::new(config)),
-        _ => None,
-    }
-}
-
-fn read(dir: &DataDir) -> Result<Stored, PersistError> {
+pub(crate) fn read(dir: &DataDir) -> Result<Stored, PersistError> {
     let value = match dir.read_json(FILE, Limits::DOCUMENT) {
         Ok(Some(value)) => value,
         Ok(None) => return Ok(Stored::Missing),
@@ -74,7 +71,7 @@ fn read(dir: &DataDir) -> Result<Stored, PersistError> {
     {
         return Ok(Stored::Damaged);
     }
-    Ok(Stored::Current(config))
+    Ok(Stored::Current(Arc::new(config)))
 }
 
 impl Config {
@@ -152,29 +149,40 @@ pub(crate) fn capture(state: &BrowserState) -> Arc<Config> {
     })
 }
 
-pub(crate) fn save(
-    dir: &DataDir,
-    state: &BrowserState,
-    written: &mut Option<Arc<Config>>,
-    now: crate::model::Millis,
-) -> Result<(), PersistError> {
-    let config = match &state.paused_spaces {
-        Some(paused) => paused.clone(),
-        None if state.settings.spaces_enabled => capture(state),
-        None => return Ok(()),
-    };
-    if written.as_ref() == Some(&config) {
-        return Ok(());
+impl SessionFiles {
+    pub(crate) fn needs_profiles(&self) -> bool {
+        self.target() == SESSION
+            && matches!(self.profile_config, Some(Stored::Missing | Stored::Damaged))
     }
-    match read(dir)? {
-        Stored::Newer => return Ok(()),
-        Stored::Damaged => {
-            dir.keep_aside(FILE, now)?;
+
+    pub(crate) fn save_profiles(
+        &mut self,
+        state: &BrowserState,
+        now: crate::model::Millis,
+    ) -> Result<(), PersistError> {
+        if self.target() != SESSION {
+            return Ok(());
         }
-        Stored::Missing | Stored::Current(_) => {}
+        let config = match &state.paused_spaces {
+            Some(paused) => paused.clone(),
+            None if state.settings.spaces_enabled => capture(state),
+            None => return Ok(()),
+        };
+        if matches!(&self.profile_config, Some(Stored::Current(saved)) if *saved == config) {
+            return Ok(());
+        }
+        self.profile_config = None;
+        let dir = self.dir();
+        match read(dir)? {
+            Stored::Newer => return Ok(()),
+            Stored::Damaged => {
+                dir.keep_aside(FILE, now)?;
+            }
+            Stored::Missing | Stored::Current(_) => {}
+        }
+        let bytes = serde_json::to_vec(&*config).map_err(std::io::Error::other)?;
+        dir.write_atomic(FILE, &bytes)?;
+        self.profile_config = Some(Stored::Current(config));
+        Ok(())
     }
-    let bytes = serde_json::to_vec(&*config).map_err(std::io::Error::other)?;
-    dir.write_atomic(FILE, &bytes)?;
-    *written = Some(config);
-    Ok(())
 }

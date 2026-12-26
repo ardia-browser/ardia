@@ -1660,6 +1660,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     bool shaped = false;
     uint64_t placement_window = 0;
     std::optional<PagePlacement> placement;
+    gfx::RoundedCornersF corners;
     uint64_t placement_seq = 0;
     uint64_t focus_generation = 0;
     std::unique_ptr<ardia::LinuxExtensionKeybindings> extension_keybindings;
@@ -2855,6 +2856,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     HostedBrowser& hosted = found->second;
     hosted.placement_window = window_handle;
     hosted.placement = placement;
+    hosted.corners = PageCornersArg(args, *placement);
     hosted.placement_seq = seq;
     if (!WaylandPageAttachedTo(browser, window_handle)) {
       return ErrorDict("the page is not attached to this window yet");
@@ -2872,12 +2874,16 @@ class LinuxAppHost : public BrowserCollectionObserver,
     }
     const PagePlacement placement = *hosted.placement;
     const auto [anchor_x, anchor_y] = PopupAnchorOffset(placement);
-    return PlaceWaylandPage(
-        browser, window_handle,
-        gfx::Rect(anchor_x, anchor_y, placement.width, placement.height),
-        gfx::Rect(placement.clip_x, placement.clip_y, placement.clip_width,
-                  placement.clip_height),
-        hosted.placement_seq);
+    const gfx::Rect clip(placement.clip_x, placement.clip_y,
+                         placement.clip_width, placement.clip_height);
+    if (!PlaceWaylandPage(
+            browser, window_handle,
+            gfx::Rect(anchor_x, anchor_y, placement.width, placement.height),
+            clip, hosted.placement_seq)) {
+      return false;
+    }
+    linux_app::RoundWaylandPage(browser, hosted.corners, clip);
+    return true;
   }
 
   std::string KeyboardPage(uint64_t window_handle = 0) const {
@@ -2939,8 +2945,12 @@ class LinuxAppHost : public BrowserCollectionObserver,
     result.Set("chromiumVersion", std::string(version_info::GetVersionNumber()));
     result.Set("launchArgs", LaunchArgsList());
     result.Set("keepAlive", keep_alive_ != nullptr);
-    result.Set("capabilities",
-               base::ListValue().Append(linux_app::kExtensionWindowsCapability));
+    base::ListValue capabilities;
+    capabilities.Append(linux_app::kExtensionWindowsCapability);
+    if (IsRunningOnWayland()) {
+      capabilities.Append(linux_app::kRoundPageCornersCapability);
+    }
+    result.Set("capabilities", std::move(capabilities));
     result.Set("askBeforeTerminating", ask_before_terminating_);
     return result;
   }
@@ -3362,14 +3372,11 @@ class LinuxAppHost : public BrowserCollectionObserver,
     if (IsRunningOnWayland()) {
       options.configure_params =
           base::BindOnce(
-              [](bool rounds, views::Widget::InitParams* params) {
+              [](views::Widget::InitParams* params) {
                 params->wayland_app_id = kHostedPageWindowClass;
-                if (rounds) {
-                  params->opacity =
-                      views::Widget::InitParams::WindowOpacity::kTranslucent;
-                }
-              },
-              kind == AppExtensionViewKind::kPopup);
+                params->opacity =
+                    views::Widget::InitParams::WindowOpacity::kTranslucent;
+              });
       options.before_widget_close =
           base::BindOnce([](gfx::NativeWindow window) {
             linux_app::DetachWaylandNative(window);

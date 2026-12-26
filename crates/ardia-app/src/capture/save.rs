@@ -67,6 +67,7 @@ pub fn capture_file_name(url: &str, at_ms: i64) -> String {
     } else {
         ardia_state::omnibox::url::display_host(&host)
     };
+    jiff::tz::reset_system_time_zone_cache();
     let taken = taken_at(at_ms, TimeZone::system());
     format!("Capture {host} {taken}")
 }
@@ -282,6 +283,11 @@ mod tests {
         let zone = TimeZone::try_system_with_tz_env(Some(b"America/New_York"))
             .expect("jiff is built with the system zone and a zone database");
         assert_eq!(taken_at(1_797_766_521_123, zone), "2026-12-20 at 06.35.21");
+        let native = TimeZone::try_system_with_tz_env(None);
+        assert!(
+            native.is_ok(),
+            "this computer's own zone is found without TZ: {native:?}"
+        );
     }
 
     fn kept(url: &str) -> KeptCapture {

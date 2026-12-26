@@ -42,11 +42,24 @@ fn claim_start_failure(client: &Client, dir: &DataDir) -> Result<i64, PersistErr
     Ok(since_epoch.as_millis() as i64)
 }
 
-fn send_start_failure(
+fn send_start_failures(
     client: &Client,
     dir: &DataDir,
     consent: Option<&Consent>,
 ) -> Result<(), PersistError> {
+    for left in [CLAIMED, START_FAILURE] {
+        if dir.exists(left) && !send_start_failure(client, dir, consent)? {
+            break;
+        }
+    }
+    Ok(())
+}
+
+fn send_start_failure(
+    client: &Client,
+    dir: &DataDir,
+    consent: Option<&Consent>,
+) -> Result<bool, PersistError> {
     let written = claim_start_failure(client, dir)?;
     let since = client.saved_number("sharingSince").unwrap_or(0);
     let record = if still_valid(consent)
@@ -64,13 +77,13 @@ fn send_start_failure(
         let queued = native_crash::report_start_failure(client, written, &props, consent)
             && client.persist_now(QUEUE_WAIT);
         if !queued {
-            return Ok(());
+            return Ok(false);
         }
     }
     client
         .write_under_profile(|| dir.remove(CLAIMED))
         .ok_or(PersistError::Fenced)??;
-    Ok(())
+    Ok(true)
 }
 
 pub(crate) fn report_start_failure(client: &Client) {
@@ -90,7 +103,7 @@ fn look_for_start_failures(client: &Client) {
         let look = move || {
             if let Some(client) = ardia_telemetry::client()
                 && let Err(problem) =
-                    send_start_failure(&client, &dir, crate::counted::token().as_ref())
+                    send_start_failures(&client, &dir, crate::counted::token().as_ref())
             {
                 log::warn!("couldn't finish with the last failed start yet: {problem}");
             }
@@ -131,7 +144,7 @@ mod start_failure_tests {
 
     pub(super) fn look(started: &Started, dir: &DataDir) {
         let consent = ardia_telemetry::consent_now();
-        let _ = send_start_failure(&started.client, dir, consent.as_ref());
+        let _ = send_start_failures(&started.client, dir, consent.as_ref());
     }
 
     fn left(dir: &DataDir) -> [bool; 2] {
@@ -226,7 +239,7 @@ mod start_failure_tests {
         let first = queued(&dir);
         assert_eq!(first.len(), 1);
         block_the_queue(&dir);
-        started.restart();
+        started.restart_spelled_differently();
         std::fs::remove_dir_all(&queue).unwrap();
         assert!(started.client.persist_now(SETTLE));
         assert!(queued(&dir).is_empty(), "the event was lost with the queue");
@@ -266,7 +279,7 @@ mod start_failure_tests {
     }
 
     #[test]
-    fn a_second_failed_start_survives_the_cleanup_of_the_first() {
+    fn a_second_failed_start_waits_for_the_first_and_leaves_in_the_same_look() {
         let started = start_isolated(true);
         let dir = DataDir::new(started.client.data_dir());
         let now = SystemTime::now();
@@ -274,9 +287,9 @@ mod start_failure_tests {
         let queue = block_the_queue(&dir);
         look(&started, &dir);
         leave(&dir, REFUSED, now - Duration::from_secs(1));
-        std::fs::remove_dir_all(queue).unwrap();
         look(&started, &dir);
-        assert_eq!(left(&dir), [true, false]);
+        assert_eq!(left(&dir), [true, true]);
+        std::fs::remove_dir_all(queue).unwrap();
         look(&started, &dir);
         assert_eq!(left(&dir), [false; 2]);
         let sent = queued(&dir);

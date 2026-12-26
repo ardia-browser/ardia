@@ -37,6 +37,14 @@ impl Started {
     pub fn restart(&mut self) {
         self.client = client_in(self.dir.path());
     }
+
+    pub fn restart_spelled_differently(&mut self) {
+        self.client = client_in(&self.dir.path().join("."));
+        assert_ne!(
+            self.client.data_dir().as_os_str(),
+            self.dir.path().as_os_str()
+        );
+    }
 }
 
 struct Offline;

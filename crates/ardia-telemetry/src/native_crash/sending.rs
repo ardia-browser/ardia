@@ -74,7 +74,7 @@ pub fn report_start_failure(
     let options = CaptureOptions {
         persist: true,
         at: Some(written_ms),
-        uuid: Some(event_id(epoch, client.data_dir(), written_ms, event)),
+        uuid: Some(event_id(epoch, Path::new(""), written_ms, event)),
         ..CaptureOptions::default()
     };
     client.capture(event, props, consent, options)

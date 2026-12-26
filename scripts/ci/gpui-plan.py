@@ -84,9 +84,10 @@ WINDOWS_ONLY = (
     ".github/actions/rust-env/windows*", ".github/actions/rust-cache-save/windows*",
     ".github/workflows/windows.yml",
 )
+SHARED_WITH_WINDOWS_CHECKS = ("crates/ardia-app/src/control_ops/windows/*",)
 BROWSER_WINDOW_SOURCES = (
     "*/hidden_windows.rs", "*/held_windows.rs", "*/extension_windows.rs",
-    "*/engine_made_windows.rs", "*/attached_windows.rs", "*/control_ops/windows/*",
+    "*/engine_made_windows.rs", "*/attached_windows.rs", *SHARED_WITH_WINDOWS_CHECKS,
 )
 LINTED_ON_EVERY_BUILD = ("crates/ardia-app/src/updater/*", "crates/ardia-app/src/updater_progress*")
 WINDOWS_ENGINE_PACKAGE_INPUTS = (
@@ -396,7 +397,7 @@ def build_platforms(builds, *, prefer_production=False):
 
 def test_only_platforms(builds):
     production = {os_name for os_name, test in builds if not test}
-    return {os_name for os_name, _ in builds} - production if production else set()
+    return {os_name for os_name, _ in builds} - production
 
 
 def cfg_allowed_os(condition):
@@ -434,7 +435,9 @@ def changed_platforms(text, ranges):
         test_targets = set()
         if match[2] is not None:
             targets = cfg_platforms(match[2])
-            test_targets = test_only_platforms(cfg_builds(match[2]))
+            builds = cfg_builds(match[2])
+            if any(not test for _, test in builds):
+                test_targets = test_only_platforms(builds)
         elif raw.startswith("CARGO_CFG_TARGET_"):
             targets = {os_name for os_name in BACKENDS if re.search(rf"\b{os_name}\b", raw)}
             if re.search(r"\bunix\b", raw):
@@ -1004,6 +1007,9 @@ def plan(packages, paths, full=False, changes=None, land=False, file_only=None, 
     workspace = full or any(matches(path, WORKSPACE) for path in shared)
     rustdoc = "scripts/ci/gpui-rustdoc.rs" in shared
     native = set(only.values()) | set().union(*(changes[path] for path in build_paths if path in changes))
+    windows_checked = {path for path in shared if matches(path, SHARED_WITH_WINDOWS_CHECKS)}
+    if windows_checked:
+        native.add("windows")
     gpui = any(path.startswith(("third_party/gpui/gpui/", "third_party/gpui/gpui_platform/")) for path in shared)
     gpui_platform_windows = any(
         path.startswith("third_party/gpui/gpui_platform/") and impacts_platform(path, only, changes, test_builds, "windows")
@@ -1101,7 +1107,7 @@ def plan(packages, paths, full=False, changes=None, land=False, file_only=None, 
     macos_scope = macos_scope_for(macos_inputs)
     macos_lint_scope = macos_scope_for(macos_native_inputs)
     windows_scope = set(packages) if (rustdoc or windows_refresh) else (affected(
-        path for path in build_paths if only[path] == "windows" or "windows" in changes.get(path, ()) or gpui or desktop_harness
+        path for path in build_paths if only[path] == "windows" or "windows" in changes.get(path, ()) or path in windows_checked or gpui or desktop_harness
     ) if (windows_tests_run or (windows_native_lint and not clippy_only)) else set())
     linux_names = names_for("linux", linux_scope)
     linux_lint_names = names_for("linux", packages) if (clippy_only or checks_script) else linux_names
@@ -1193,7 +1199,7 @@ def package_rules(platform, *, push=True):
         if push:
             build += ("scripts/ci/gpui-tests.py",)
     else:
-        build += (".github/actions/rust-*", "crates/ardia-app/src/control_ops/windows.rs")
+        build += (".github/actions/rust-*", "crates/ardia-app/src/control_ops/windows.rs", *SHARED_WITH_WINDOWS_CHECKS)
     return release, build
 
 

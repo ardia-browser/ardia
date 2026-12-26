@@ -673,11 +673,16 @@ class MacosLintTest(unittest.TestCase):
         blobs = planner.read_blobs(tree.values())
         files = {path: blobs[oid] for path, oid in tree.items()}
         builds = {}
-        for crate_dir in sorted(crate for crate in packages if f"{crate}/Cargo.toml" in tree):
+        for crate_dir in sorted(crate for crate in packages if f"{crate}/Cargo.toml" in tree and packages[crate]["name"] not in planner.MOBILE_ONLY):
             contents = {path: files[path] for path in planner.crate_sources(crate_dir, tree)}
             builds.update(planner.module_reached_builds("HEAD", crate_dir, tree, contents=contents))
         updater = {path for path in builds if planner.matches(path, planner.LINTED_ON_EVERY_BUILD)}
-        test_only = {path for path in builds if planner.test_only_platforms(builds[path])}
+        test_only = {
+            path for path, reached in builds.items()
+            if {os_name for os_name, test in reached if test and (os_name, False) not in reached}
+        }
+        self.assertIn("crates/ardia-app/src/updater/desktop/lifecycle_tests.rs", test_only)
+        self.assertIn(frozenset((os_name, True) for os_name in planner.ALL_OS), {builds[path] for path in test_only - updater})
         broke_main = {"crates/ardia-app/src/updater/desktop/mod.rs", "crates/ardia-app/src/updater_progress/desktop.rs"}
         self.assertLessEqual(broke_main, updater & test_only)
         edited = sorted(updater | test_only)
@@ -715,12 +720,14 @@ class MacosLintTest(unittest.TestCase):
             '#[cfg(windows)]\nmod native;\n'
             '#[cfg(any(windows, test))]\nfn shared() -> u8 { 1 }\n'
             '#[cfg(windows)]\nfn alone() -> u8 { 2 }\n'
+            '#[cfg(test)]\nmod inline { fn portable() -> u8 { 4 } }\n'
         )
         native = '#[cfg(any(windows, test))]\nfn shared() -> u8 { 1 }\n'
-        for path, before, after, expected in (
-            ("lib.rs", "{ 1 }", "{ 3 }", {"linux", "macos"}),
-            ("lib.rs", "{ 2 }", "{ 3 }", set()),
-            ("native.rs", "{ 1 }", "{ 3 }", set()),
+        for path, before, after, shipped, expected in (
+            ("lib.rs", "{ 1 }", "{ 3 }", {"windows"}, {"linux", "macos"}),
+            ("lib.rs", "{ 2 }", "{ 3 }", {"windows"}, set()),
+            ("lib.rs", "{ 4 }", "{ 3 }", set(), set()),
+            ("native.rs", "{ 1 }", "{ 3 }", {"windows"}, set()),
         ):
             files = {f"{source}/lib.rs": lib, f"{source}/native.rs": native, "crates/ardia-app/Cargo.toml": '[package]\nname = "ardia-app"\n'}
             edited = f"{source}/{path}"
@@ -729,11 +736,25 @@ class MacosLintTest(unittest.TestCase):
                     self.commit_files(Path(directory), files)
                     self.commit_files(Path(directory), {edited: files[edited].replace(before, after)})
                     changes, file_only, test_builds = planner.code_analysis("HEAD^", [edited])
-                self.assertEqual(changes, {edited: {"windows"}})
+                self.assertEqual(changes.get(edited, set()), shipped)
                 self.assertEqual(test_builds.get(edited, set()), expected)
                 planned = planner.plan(self.packages, [edited], changes=changes, file_only=file_only, test_builds=test_builds)
                 self.assertEqual(planned["macos_lint_crates_csv"], "ardia-app" if expected else "none")
-                self.assertTrue(planned["run_windows_lint"])
+                self.assertEqual(planned["run_windows_lint"], bool(shipped))
+
+    def test_the_shared_private_window_commands_keep_their_windows_checks_and_gain_the_mac_tests(self):
+        private = "crates/ardia-app/src/control_ops/windows/private.rs"
+        packages = planner.cargo_packages()
+        self.assertIsNone(planner.platform_path(private))
+        self.assertEqual(planner.package_cfg_candidates("windows", [private]), [private])
+        self.assertEqual(planner.package_depth("windows", [private]), {"full": False, "build": True})
+        for land in (False, True):
+            scope = planner.plan(packages, [private], land=land)
+            self.assertTrue(scope["run_linux_portable"] and scope["run_windows_lint"] and scope["run_windows_tests"])
+            for key in ("windows_lint_crates_csv", "windows_test_crates_csv"):
+                self.assertIn("ardia-app", scope[key].split(","), key)
+            self.assertEqual(scope["run_macos"], land)
+        self.assertIn("ardia-app", scope["macos_crates_csv"].split(","))
 
     def test_paths_named_after_one_os_are_compiled_by_no_other(self):
         tree = planner.git_tree("HEAD")

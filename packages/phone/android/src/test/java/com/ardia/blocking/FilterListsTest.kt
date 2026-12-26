@@ -164,6 +164,27 @@ class FilterListsTest {
     }
 
     @Test
+    fun anOlderDownloadThatEndsLastNeverReplacesTheNewerText() = runBlocking {
+        Fixture().use { fixture ->
+            val url = "https://lists.test/own.txt"
+            fixture.downloader.serve(url, "||first.example^")
+            val lists = fixture.lists()
+            val id = lists.addCustomList(url).id
+            fixture.downloader.serve(url, "||older.example^", etag = "older")
+            fixture.downloader.beforeReply = {
+                fixture.downloader.serve(url, "||newer.example^", etag = "newer")
+                lists.updateNow()
+                assertEquals("||newer.example^", lists.sourceFile(id).readText())
+            }
+            lists.updateNow()
+            assertEquals("||newer.example^", lists.sourceFile(id).readText())
+            assertEquals(FilterListState.Ready, lists.list(id)!!.state)
+            lists.updateIfNeeded(fixture.clock.now + 30L * 86_400_000L)
+            assertEquals("newer", fixture.downloader.requests.last().etag)
+        }
+    }
+
+    @Test
     fun anOlderDownloadThatEndsLeavesTheNewerOneShownAsDownloading() = runBlocking {
         Fixture().use { fixture ->
             val url = "https://lists.test/own.txt"

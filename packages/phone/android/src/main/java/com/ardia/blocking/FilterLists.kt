@@ -717,7 +717,7 @@ class FilterLists(
                     try {
                         val previous = if (force || !sourceFile(id).isFile) null else record.lists[id]
                         val fetched = fetch(url, previous, allowExpensive)
-                        if (customList(id) !== wanted) {
+                        if (customList(id) !== wanted || downloads[id] !== mark) {
                             outcome = null
                             break
                         }

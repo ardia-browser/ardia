@@ -16,6 +16,7 @@ const ANSWER_LIMIT: Duration = Duration::from_secs(2);
 
 #[derive(Debug)]
 pub struct OpenQuestion {
+    document: Option<i32>,
     reply: Reply<bool>,
     pub(crate) shown: bool,
 }
@@ -29,6 +30,7 @@ pub(crate) enum Answer {
 pub(crate) struct SilentPage {
     tab: TabId,
     page: EngineTabId,
+    document: Option<i32>,
     reply: Reply<bool>,
 }
 
@@ -38,6 +40,10 @@ fn answer(reply: ardia_engine::EngineResult<bool>) -> Answer {
     } else {
         Answer::Stays
     }
+}
+
+pub(crate) fn document_of(engine: &Arc<dyn BrowserEngine>, page: EngineTabId) -> Option<i32> {
+    Some(engine.tab_info(page).ok()?.committed_document_count)
 }
 
 pub(crate) async fn ask_page(
@@ -50,6 +56,7 @@ pub(crate) async fn ask_page(
     let Some(app) = me.upgrade() else {
         return Answer::Leaves;
     };
+    let document = document_of(engine, page);
     let mut reply = app
         .take_open_question(page)
         .unwrap_or_else(|| engine.ask_before_leaving(page));
@@ -65,7 +72,12 @@ pub(crate) async fn ask_page(
         return answer(given);
     }
     let tab = tab.clone();
-    Answer::Silent(SilentPage { tab, page, reply })
+    Answer::Silent(SilentPage {
+        tab,
+        page,
+        document,
+        reply,
+    })
 }
 
 pub(crate) async fn end_silent_pages(
@@ -93,7 +105,7 @@ pub(crate) async fn end_silent_pages(
         };
         if let Some((page, leaves)) = answered {
             if leaves {
-                app.page_leaves(page.page);
+                app.page_leaves(page.page, page.document);
                 leaving.push((page.tab, page.page));
             } else {
                 app.page_stays(&page.tab, page.page);
@@ -156,7 +168,8 @@ impl AppCoordinator {
                 .iter()
                 .filter_map(|tab| bridge.tabs.by_left(tab))
                 .map(|page| {
-                    let agreed = bridge.leave_states.get(page) == Some(&LeaveState::Confirmed);
+                    let agreed =
+                        (bridge.leave_states.get(page)).is_some_and(|state| state.may_close());
                     (*page, agreed)
                 })
                 .collect();
@@ -186,22 +199,42 @@ impl AppCoordinator {
     }
 
     pub(crate) fn keep_open_questions(&self, pages: Vec<SilentPage>) {
-        for SilentPage { tab, page, reply } in pages {
+        for silent in pages {
+            let SilentPage {
+                tab,
+                page,
+                document,
+                reply,
+            } = silent;
             let shown = self.leave_question_shown(page);
             self.page_stays(&tab, page);
-            let question = OpenQuestion { reply, shown };
+            let question = OpenQuestion {
+                document,
+                reply,
+                shown,
+            };
             self.bridge.lock().open_questions.insert(page, question);
         }
     }
 
     pub(crate) fn take_silent_page(&self, tab: &TabId, page: EngineTabId) -> Option<SilentPage> {
         let mut bridge = self.bridge.lock();
-        let OpenQuestion { reply, shown } = bridge.open_questions.remove(&page)?;
+        let question = bridge.open_questions.remove(&page)?;
+        let OpenQuestion {
+            document,
+            reply,
+            shown,
+        } = question;
         if shown {
             bridge.leave_states.insert(page, LeaveState::Prompting);
         }
         let tab = tab.clone();
-        Some(SilentPage { tab, page, reply })
+        Some(SilentPage {
+            tab,
+            page,
+            document,
+            reply,
+        })
     }
 
     fn take_open_question(&self, page: EngineTabId) -> Option<Reply<bool>> {

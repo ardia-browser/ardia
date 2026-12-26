@@ -1100,7 +1100,7 @@ impl Tx<'_> {
         blank: &[TabId],
     ) -> Result<(), ActionError> {
         let carried = self.groups_held_by(tabs);
-        let mut shown: Vec<TabId> = Vec::new();
+        let (mut shown, mut run) = (Vec::<TabId>::new(), MoveRun::default());
         for tab in tabs {
             let t = self.require_listed_tab(tab)?;
             let mirrored = (crate::tab_share::shares_tabs(self.s)
@@ -1110,7 +1110,7 @@ impl Tx<'_> {
             match mirrored {
                 Some(copy) => shown.push(copy),
                 None => {
-                    self.move_tab(tab, window, usize::MAX)?;
+                    self.move_tab_in_run(tab, window, usize::MAX, &mut run)?;
                     shown.push(tab.clone());
                 }
             }

@@ -3,6 +3,9 @@ use super::*;
 use crate::group_carry::{Carry, carry_plan, held_by};
 
 mod pins;
+mod run;
+
+pub(super) use run::MoveRun;
 
 impl Tx<'_> {
     pub(super) fn move_tabs(
@@ -101,8 +104,10 @@ impl Tx<'_> {
         let before = self.landing_before(tabs, window, index);
         let emptied = self.moves_whole_window(tabs);
         let mut pins = Vec::new();
+        let mut run = MoveRun::default();
         for tab in tabs {
             if let Some(landed) = self.move_pin(tab, window)? {
+                run = MoveRun::default();
                 pins.push(landed);
                 continue;
             }
@@ -110,7 +115,7 @@ impl Tx<'_> {
                 let w = self.s.windows.get(window)?;
                 w.tab_ids.iter().position(|t| t == b)
             });
-            self.move_tab(tab, window, at.unwrap_or(usize::MAX))?;
+            self.move_tab_in_run(tab, window, at.unwrap_or(usize::MAX), &mut run)?;
         }
         self.place_pins(&pins, window, before.as_ref())?;
         self.land_carried_groups(window, &carried);

@@ -102,8 +102,8 @@ impl Tx<'_> {
         tab.close_return_to = shown_top_app.filter(|_| tab.pin.is_none());
         tab.unseen = spec.background;
         let adjacent = self.batch_tail.take().filter(|(tail, index)| {
-            spec.index.is_none()
-                && spec.after.as_ref() == Some(tail)
+            spec.index
+                .map_or_else(|| spec.after.as_ref() == Some(tail), |at| at == index + 1)
                 && w.tab_ids.get(*index) == Some(tail)
                 && !tab.pin.as_ref().is_some_and(TabPin::is_tile)
                 && self
@@ -365,80 +365,6 @@ impl Tx<'_> {
                 },
             );
         }
-    }
-
-    pub(super) fn move_tab(
-        &mut self,
-        id: &TabId,
-        window: &WindowId,
-        index: usize,
-    ) -> Result<(), ActionError> {
-        let tab = self.require_listed_tab(id)?;
-        let target = self.require_window(window)?;
-        if !target.kind.has_tabs() {
-            return Err(ActionError::Invalid("this window doesn't hold tabs"));
-        }
-        if target.kind == WindowKind::Incognito && !tab.profile_id.is_incognito()
-            || (tab.profile_id.is_incognito() && target.id != tab.window_id)
-        {
-            return Err(ActionError::Invalid(
-                "tabs can't move in or out of incognito windows",
-            ));
-        }
-        let from = tab.window_id.clone();
-        if from == *window {
-            self.sidebar_moves.insert(id.clone());
-        }
-        if from != *window {
-            if self.move_lone_pin(id, window, index)? {
-                return Ok(());
-            }
-            let gone = HashSet::from([id.clone()]);
-            self.settle_peeks(&gone);
-            self.leave_splits(id, &gone);
-            let left = groups::leave_groups(&self.s.groups, &gone);
-            self.set_groups(left);
-            let source = self.require_window(&from)?;
-            let successor = (source.active_tab_ids.get(&tab.profile_id) == Some(id))
-                .then(|| self.successor(&source, &tab.profile_id, id, &gone))
-                .flatten();
-            if let Some(w) = self.window_mut(&from) {
-                w.tab_ids.retain(|t| t != id);
-                match successor {
-                    Some(next) => {
-                        w.active_tab_ids.insert(tab.profile_id.clone(), next);
-                    }
-                    None => {
-                        if w.active_tab_ids.get(&tab.profile_id) == Some(id) {
-                            w.active_tab_ids.shift_remove(&tab.profile_id);
-                        }
-                    }
-                }
-            }
-            if let Some(t) = self.tab_mut(id) {
-                t.move_to_window(window);
-                t.opener_id = None;
-            }
-        }
-        if let Some(w) = self.window_mut(window) {
-            w.tab_ids.retain(|t| t != id);
-            let at = index.min(w.tab_ids.len());
-            w.tab_ids.insert(at, id.clone());
-        }
-        self.reorder_window(window);
-        if from != *window {
-            self.reorder_window(&from);
-            if self
-                .s
-                .windows
-                .get(&from)
-                .is_some_and(|w| w.tab_ids.is_empty())
-            {
-                self.close_window(&from, false);
-            }
-            self.activate(id);
-        }
-        Ok(())
     }
 
     pub(super) fn navigate(&mut self, id: &TabId, input: &str) -> Result<(), ActionError> {

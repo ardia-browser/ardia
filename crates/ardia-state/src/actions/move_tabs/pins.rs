@@ -99,7 +99,8 @@ impl Tx<'_> {
     pub(super) fn moves_whole_window(&self, tabs: &[TabId]) -> Option<WindowId> {
         let source = &self.s.tabs.get(tabs.first()?)?.window_id;
         let w = self.s.windows.get(source)?;
-        let whole = w.tab_ids.iter().all(|t| tabs.contains(t));
+        let moving: HashSet<&TabId> = tabs.iter().collect();
+        let whole = w.tab_ids.iter().all(|t| moving.contains(t));
         whole.then(|| source.clone())
     }
 

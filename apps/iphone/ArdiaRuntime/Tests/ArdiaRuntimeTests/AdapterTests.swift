@@ -993,7 +993,7 @@ struct AdapterRuleTests {
 
   @Test("A retried download's old row goes only after the new one is saved")
   func replacedRowOutlivesAFailedSave() async throws {
-    let steps = SavedSteps(failures: 2)
+    let steps = SavedSteps(failures: 2, failedRemovals: 1)
     var uptime: TimeInterval = 100
     let recorder = DownloadRecorder(
       runtime: CoreRuntime(), forwardingTo: nil, uptime: { uptime }, wallClock: { .now },
@@ -1010,9 +1010,11 @@ struct AdapterRuleTests {
     uptime += 3
     recorder.downloadChanged(item(other, .running))
     recorder.downloadChanged(item(retried, .running))
+    uptime += 3
+    recorder.downloadChanged(item(retried, .running))
     recorder.downloadChanged(item(retried, .failed(.network)))
-    for _ in 0..<500 where await steps.all.count < 6 { try await Task.sleep(for: .milliseconds(10)) }
-    #expect(await steps.all == ["not saved", "not saved", "saved", "saved", "removed failed", "saved"])
+    for _ in 0..<500 where await steps.all.count < 8 { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(await steps.all == ["not saved", "not saved", "saved", "saved", "kept failed", "saved", "removed failed", "saved"])
   }
 
   @Test("Expanding the bar resets travel and programmatic jumps preserve the folded or expanded state")
@@ -1154,9 +1156,11 @@ struct AdapterRuleTests {
 actor SavedSteps {
   var all: [String] = []
   private var failures: Int
+  private var failedRemovals: Int
 
-  init(failures: Int) {
+  init(failures: Int, failedRemovals: Int) {
     self.failures = failures
+    self.failedRemovals = failedRemovals
   }
 
   func save(_ state: ArdiaMobile.DownloadState) -> Bool {
@@ -1165,8 +1169,10 @@ actor SavedSteps {
     return failures < 0
   }
 
-  func remove(_ id: String) {
-    all.append("removed \(id)")
+  func remove(_ id: String) -> Bool {
+    failedRemovals -= 1
+    all.append(failedRemovals < 0 ? "removed \(id)" : "kept \(id)")
+    return failedRemovals < 0
   }
 }
 

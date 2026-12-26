@@ -13,6 +13,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -63,13 +64,31 @@ class DownloadRecordsTest {
     private val saved = CopyOnWriteArrayList<DownloadRecord>()
     private val removed = CopyOnWriteArrayList<Pair<String, List<DownloadState>>>()
 
+    private val failures = AtomicInteger()
+
     @Volatile
     private var storeIsFull = false
+
+    @Volatile
+    private var removalFails = false
+
+    private fun failIf(broken: Boolean) {
+        if (!broken) return
+        failures.incrementAndGet()
+        error("the store is busy")
+    }
     private val app = RuntimeEnvironment.getApplication()
     private val system = SystemDownloads(app, maxRunning = 1, freeSpace = { Long.MAX_VALUE })
     private val center = runBlocking(main) {
-        DownloadCenter(scope, system, { id -> removed += id to saved.map { it.state } }) { record ->
-            check(!storeIsFull)
+        DownloadCenter(
+            scope,
+            system,
+            { id ->
+                failIf(removalFails)
+                removed += id to saved.map { it.state }
+            },
+        ) { record ->
+            failIf(storeIsFull)
             if (record.state == DownloadState.RUNNING) delay(100)
             saved += record
         }
@@ -131,6 +150,26 @@ class DownloadRecordsTest {
         transfer.release.countDown()
         waitUntil { states("a.bin").size == 2 }
         assertEquals(1, removed.size)
+    }
+
+    @Test
+    fun aRetryThatCouldNotReplaceTheFailedRowAtFirstDoesSoWithItsNextSave() {
+        for (name in listOf("save.bin", "removal.bin")) {
+            removed.clear()
+            failures.set(0)
+            storeIsFull = name == "save.bin"
+            removalFails = !storeIsFull
+            val transfer = Transfer(name)
+            runBlocking(main) { assertTrue(center.start(transfer.download(isPrivate = false).copy(retryOf = name))) }
+            waitUntil { failures.get() == 1 }
+            assertEquals(emptyList<Any>(), removed.toList())
+            storeIsFull = false
+            removalFails = false
+            transfer.release.countDown()
+            waitUntil { removed.isNotEmpty() }
+            assertEquals(listOf(name), removed.map { it.first })
+            assertEquals(DownloadState.FINISHED, states(name).last())
+        }
     }
 
     @Test

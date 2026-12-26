@@ -34,6 +34,7 @@ class DownloadCenter internal constructor(
 
     private val writes = Channel<suspend () -> Unit>(Channel.UNLIMITED)
     private val records = ConcurrentHashMap<Long, DownloadRecord>()
+    private val replacing = ConcurrentHashMap<String, String>()
     private val countWindows = ConcurrentHashMap<Long, Long>()
     private val finishedFlow = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val finished = finishedFlow.asSharedFlow()
@@ -101,7 +102,8 @@ class DownloadCenter internal constructor(
         )
         records[started.id] = record
         if (!download.isPrivate) NativeTelemetry.window()?.let { countWindows[started.id] = it }
-        if (!download.isPrivate) put(record, download.retryOf)
+        download.retryOf?.let { replacing[record.id] = it }
+        if (!download.isPrivate) put(record)
         return true
     }
 
@@ -109,10 +111,11 @@ class DownloadCenter internal constructor(
 
     internal fun isTracking(id: Long): Boolean = records.containsKey(id)
 
-    private fun put(record: DownloadRecord, replaced: String? = null) {
+    private fun put(record: DownloadRecord) {
         writes.trySend {
             save(record)
-            replaced?.let { remove(it) }
+            replacing[record.id]?.let { remove(it) }
+            replacing.remove(record.id)
         }
     }
 }

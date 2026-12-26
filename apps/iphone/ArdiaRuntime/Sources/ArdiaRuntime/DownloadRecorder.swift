@@ -24,12 +24,12 @@ public final class DownloadRecorder: DownloadObserving {
         guard let client = await runtime.openedClient() else { return false }
         return (try? await client.downloads.put(record: record)) != nil
       },
-      remove: { id in _ = try? await runtime.openedClient()?.downloads.remove(ids: [id]) })
+      remove: { id in (try? await runtime.openedClient()?.downloads.remove(ids: [id])) != nil })
   }
 
   init(
     runtime: CoreRuntime, forwardingTo forward: (any DownloadObserving)?, uptime: @escaping () -> TimeInterval, wallClock: @escaping () -> Date,
-    write: @escaping @Sendable (DownloadRecord) async -> Bool, remove: @escaping @Sendable (String) async -> Void = { _ in }
+    write: @escaping @Sendable (DownloadRecord) async -> Bool, remove: @escaping @Sendable (String) async -> Bool = { _ in true }
   ) {
     self.runtime = runtime
     self.forward = forward
@@ -40,7 +40,8 @@ public final class DownloadRecorder: DownloadObserving {
     Task {
       var removed: Set<String> = []
       for await (record, replaced) in stream {
-        if await write(record), let replaced, removed.insert(replaced).inserted { await remove(replaced) }
+        guard await write(record), let replaced, !removed.contains(replaced) else { continue }
+        if await remove(replaced) { removed.insert(replaced) }
       }
     }
   }

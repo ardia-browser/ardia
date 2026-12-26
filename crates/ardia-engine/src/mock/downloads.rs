@@ -1,17 +1,30 @@
 use serde_json::json;
 
-use super::MockBrowserEngine;
+use super::{MockBrowserEngine, MockState};
+use crate::error::EngineResult;
 use crate::events::EngineEvent;
 use crate::types::{BrowsingDataKind, DownloadEvent};
 
 impl MockBrowserEngine {
+    pub fn keep_data(&self, kinds: &[BrowsingDataKind]) {
+        self.state.lock().kept_data = kinds.to_vec();
+    }
+
+    pub fn forget_downloads_then_refuse(&self, ids: &[&str]) {
+        self.keep_data(&[BrowsingDataKind::History]);
+        self.state.lock().forgotten_downloads = ids.iter().map(|id| (*id).to_owned()).collect();
+    }
+
     pub(super) fn clear_ended_downloads(
         &self,
         dir: &str,
         kinds: &[BrowsingDataKind],
         since_ms: Option<f64>,
     ) {
-        if !kinds.contains(&BrowsingDataKind::Downloads) {
+        let kept = self.state.lock().kept_data.clone();
+        if !kinds.contains(&BrowsingDataKind::Downloads)
+            || kept.contains(&BrowsingDataKind::Downloads)
+        {
             return;
         }
         let handler = |name: &str| self.services.read().get(name).cloned();
@@ -27,7 +40,9 @@ impl MockBrowserEngine {
             let kept = row["state"] == "downloading"
                 || row["offTheRecord"] == true
                 || since_ms.is_some_and(|at| started < at);
-            let Some(id) = row["id"].as_str().filter(|_| !kept) else {
+            let only = self.state.lock().forgotten_downloads.clone();
+            let asked = |id: &&str| !kept && (only.is_empty() || only.iter().any(|one| one == id));
+            let Some(id) = row["id"].as_str().filter(asked) else {
                 continue;
             };
             if command(dir, &json!({ "command": "remove", "id": id })).is_ok() {
@@ -38,5 +53,12 @@ impl MockBrowserEngine {
                 }));
             }
         }
+    }
+}
+
+impl MockState {
+    pub(super) fn answer_clear(&self, kinds: &[BrowsingDataKind]) -> EngineResult<()> {
+        let ok = !kinds.iter().any(|kind| self.kept_data.contains(kind));
+        crate::wire_engine::acknowledged("clearBrowsingData", &json!({ "ok": ok }))
     }
 }

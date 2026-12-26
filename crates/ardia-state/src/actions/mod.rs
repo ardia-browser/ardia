@@ -954,6 +954,7 @@ impl<'a> Tx<'a> {
                 since,
                 until,
             } => self.clear_download_addresses(&engine_profile, since, until),
+            Action::KeepDownloadAddresses(of, since) => self.keep_download_addresses(&of, since),
             Action::RecordVisit {
                 profile,
                 url,

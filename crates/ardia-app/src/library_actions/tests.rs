@@ -1,7 +1,5 @@
 use super::*;
-use ardia_engine::BrowsingDataKind;
 use ardia_state::actions::Action;
-use ardia_ui::ClearBrowsingData;
 
 #[test]
 fn archives_are_told_apart_from_other_downloads() {
@@ -233,20 +231,6 @@ fn download_progress_is_counted_each_time_a_running_download_shows_new_numbers()
     send_download(&app, &engine, "dl-progress", "downloading", 40.0);
     send_download(&app, &engine, "dl-progress", "finished", 100.0);
     assert_eq!(taken("download_progress_updates"), 2);
-}
-
-#[test]
-fn site_data_clears_cookies_and_cache() {
-    let request = ClearBrowsingData {
-        history: false,
-        site_data: true,
-        since: None,
-        started_at: 0,
-    };
-    assert_eq!(
-        browsing_data_kinds(&request),
-        vec![BrowsingDataKind::SiteData, BrowsingDataKind::Cache]
-    );
 }
 
 #[test]

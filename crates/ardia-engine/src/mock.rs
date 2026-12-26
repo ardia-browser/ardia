@@ -161,6 +161,8 @@ struct MockState {
     redirects: HashMap<String, String>,
     profile_info_errors: HashMap<EngineProfileId, EngineError>,
     idle_unload_error: Option<EngineError>,
+    kept_data: Vec<BrowsingDataKind>,
+    forgotten_downloads: Vec<String>,
     defer_tab_opens: bool,
     opening_tabs: HashMap<EngineTabId, (i32, Vec<EngineEvent>)>,
     defer_component_loads: bool,
@@ -1529,9 +1531,10 @@ impl BrowserEngine for MockBrowserEngine {
             }
         }
         let dir = state.profile(profile).map(|p| p.info.path.clone());
+        let answer = state.answer_clear(kinds);
         drop(state);
         self.clear_ended_downloads(&dir.unwrap_or_default(), kinds, since_ms);
-        Reply::ok(())
+        Reply::ready(answer)
     }
 
     fn clear_container(

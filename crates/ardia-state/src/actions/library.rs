@@ -160,6 +160,22 @@ impl Tx<'_> {
         Ok(())
     }
 
+    pub(super) fn keep_download_addresses(
+        &mut self,
+        engine_profile: &str,
+        since: Option<Millis>,
+    ) -> Result<(), ActionError> {
+        let Some(folder) = crate::downloads::saved_profile_folder(engine_profile) else {
+            return Ok(());
+        };
+        let list = Arc::make_mut(&mut self.s.downloads);
+        self.out.changes.in_memory = true;
+        if list.give_addresses_back(&folder, since.map(|ms| ms as f64)) > 0 {
+            self.out.changes.note(Topics::DOWNLOADS, false);
+        }
+        Ok(())
+    }
+
     pub(super) fn end_private_downloads(&mut self, profile: &ProfileId) {
         let Some(session) = crate::downloads::private_session(self.s, profile) else {
             return;

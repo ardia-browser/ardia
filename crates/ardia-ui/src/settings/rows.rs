@@ -1,6 +1,7 @@
 mod command_bar;
 mod link_options;
 mod little_ardia;
+mod sleep_options;
 
 use crate::host::ProfileFlagKind as Flag;
 use crate::host::UtilityWindowKind;
@@ -497,13 +498,6 @@ pub const NEW_TABS_ACROSS: Options = &[
 ];
 pub const OTHER_SITE_LINKS: Options = &[("same", "Same tab"), ("peek", "Peek")];
 const TAB_HOLD: Options = &[("group", "Group, then split view"), ("split", "Split view")];
-const SLEEP_UNUSED: Options = &[
-    ("never", "Never"),
-    ("1h", "1 hour"),
-    ("4h", "4 hours"),
-    ("12h", "12 hours"),
-    ("24h", "1 day"),
-];
 pub const CLEAN_UP: Options = &[
     ("never", "Never"),
     ("720", "12 hours"),
@@ -1184,9 +1178,9 @@ pub const ROWS: &[Row] = &[
     row("advanced.memorySaver", Advanced, "Performance", "Memory Saver", Control::Custom(C::MemorySaver))
         .explains("How hard Ardia works to free memory.")
         .keys("sleep sleeping tabs tab sleeping discard hibernate memory ram inactive tabs unload suspend performance moderate balanced maximum memory savings profiles launch extensions lazy defer load profiles when opened idle inactive timeout unload inactive profiles"),
-    row("advanced.sleepUnusedTabsAfter", Advanced, "Performance", "Sleep tabs unused for", Popup("sleepUnusedTabsAfter", SLEEP_UNUSED))
+    row("advanced.sleepUnusedTabsAfter", Advanced, "Performance", "Sleep tabs unused for", Popup("sleepUnusedTabsAfter", sleep_options::SLEEP_UNUSED))
         .explains("Includes pinned tabs. A sleeping tab sends no notifications until you open it.")
-        .keys("sleep unload unused tabs inactive tabs pinned tabs idle tabs discard free memory ram timeout after hours suspend hibernate memory saver")
+        .keys("sleep unload unused tabs inactive tabs pinned tabs idle tabs discard free memory ram timeout after minutes hours suspend hibernate memory saver")
         .when(When::MemorySaver, "Turn on Memory Saver to use this"),
     row("advanced.keepActiveSites", Advanced, "Performance", "Keep these sites awake", Control::Custom(C::KeptSites))
         .says("These sites stay awake and don’t trigger busy tab warnings.")

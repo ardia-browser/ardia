@@ -532,7 +532,7 @@ fun SuggestionRow(row: Suggestion, shape: Shape, onActivate: () -> Unit, onRefin
     ) {
         Box(Modifier.size(Spacing.section).clip(Corners.tile).background(colors.rest), contentAlignment = Alignment.Center) {
             when (row) {
-                is Suggestion.Page -> Favicon(row.favicon, row.url, Spacing.large)
+                is Suggestion.Page -> Favicon(row.favicon, row.url, Spacing.large, tabId = row.tabId)
                 is Suggestion.Calc -> Symbol(ArdiaSymbols.equalCircleFill, size = Bar.fieldIcon, tint = colors.accent)
                 is Suggestion.Search -> Symbol(ArdiaSymbols.magnifyingglass, size = Bar.fieldIcon, tint = colors.icon)
             }

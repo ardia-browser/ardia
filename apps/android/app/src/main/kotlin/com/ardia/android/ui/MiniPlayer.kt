@@ -284,7 +284,7 @@ private fun Artwork(media: PageMediaSessionItem, tab: Tab?, size: Dp, shape: Sha
         if (shown != null) {
             Image(shown, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(size))
         } else {
-            Favicon(tab?.faviconUrl, tab?.url, size * 0.55f, isPrivate = isPrivate)
+            Favicon(tab?.faviconUrl, tab?.url, size * 0.55f, isPrivate = isPrivate, tabId = tab?.id)
         }
     }
 }

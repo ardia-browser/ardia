@@ -702,7 +702,7 @@ private fun GridTile(
                         Symbol(ArdiaSymbols.eyes, size = 12.dp, tint = scheme.onSurface)
                     }
                 } else {
-                    Favicon(tab.faviconUrl, tab.url, 16.dp, isPrivate = tab.isPrivate)
+                    Favicon(tab.faviconUrl, tab.url, 16.dp, isPrivate = tab.isPrivate, tabId = tab.id)
                 }
                 Text(title, modifier = Modifier.weight(1f), style = MaterialType.labelLarge, color = scheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -914,7 +914,7 @@ private fun DeckHeader(tab: Tab, title: String, visible: () -> Float, width: Dp,
                     IncognitoMark(12.dp, scheme.onSurface, closed = true)
                 }
             } else {
-                Favicon(tab.faviconUrl, tab.url, 16.dp, isPrivate = tab.isPrivate)
+                Favicon(tab.faviconUrl, tab.url, 16.dp, isPrivate = tab.isPrivate, tabId = tab.id)
             }
             Text(
                 title,
@@ -953,7 +953,7 @@ fun TabFace(tab: Tab, title: String, tone: Color?) {
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(16.dp)) {
-            Favicon(tab.faviconUrl, tab.url, 40.dp, isPrivate = tab.isPrivate)
+            Favicon(tab.faviconUrl, tab.url, 40.dp, isPrivate = tab.isPrivate, tabId = tab.id)
             Text(title, style = MaterialType.titleSmall, color = scheme.onSurface, maxLines = 3, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
             Text(shownHost(tab.url), style = MaterialType.bodySmall, color = scheme.onSurfaceVariant, maxLines = 1)
         }

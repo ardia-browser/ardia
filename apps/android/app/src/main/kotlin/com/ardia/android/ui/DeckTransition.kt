@@ -301,7 +301,7 @@ fun DeckTransitionPageBar(browser: Browser, tab: Tab, modifier: Modifier) {
     val matchingPage = page?.takeIf { it.id == tab.id }
     val state = matchingPage?.state?.collectAsState()?.value ?: PageState(url = tab.url, title = tab.title)
     val line = if (tab.isPrivate) snapshot.privates else snapshot.open.filter { !it.isPrivate }
-    val model = barModel(browser, state, tab.url, tab.faviconUrl, tab.isPrivate, line.size)
+    val model = barModel(browser, state, tab.url, tab.faviconUrl, tab.isPrivate, line.size, tabId = tab.id)
     PageBarTheme {
         PageBar(
             model = model,

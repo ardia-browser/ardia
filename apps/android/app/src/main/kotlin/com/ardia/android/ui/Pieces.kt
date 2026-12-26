@@ -1,6 +1,7 @@
 package com.ardia.android.ui
 
 import android.content.ComponentCallbacks2
+import android.graphics.Bitmap
 import android.util.Log
 import android.util.LruCache
 import androidx.compose.foundation.Image
@@ -17,6 +18,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,11 +43,13 @@ import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ardia.android.browse.PageIconStore
 import com.ardia.android.core.CoreStore
 import com.ardia.browser.BrowserUrl
 import com.ardia.browser.ImageTrim
 import com.ardia.design.FaviconAnswer
 import com.ardia.design.FaviconPixels
+import com.ardia.design.FaviconTone
 import com.ardia.design.HttpFaviconFetcher
 import com.ardia.mobile.ListedIcons
 import com.ardia.mobile.sharedAppIcon
@@ -61,6 +65,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 import okhttp3.Cache
 import androidx.compose.ui.platform.LocalDensity
@@ -241,6 +246,41 @@ object FaviconCache {
     private val regular = PageImageCache { HttpFaviconFetcher(cache = disk()) }
     private val privately = PageImageCache { HttpFaviconFetcher() }
     private val artwork = ArtworkCache()
+    private val liveIcons = PageIconStore<ImageBitmap>(128)
+
+    val pageIcons: StateFlow<Map<String, ImageBitmap>> = liveIcons.icons
+
+    fun pageIcon(tabId: String): ImageBitmap? = liveIcons.get(tabId)
+
+    fun rememberPageIcon(tabId: String, bitmap: Bitmap) {
+        if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0 || maxOf(bitmap.width, bitmap.height) < MINIMUM_PAGE_ICON_SIDE) {
+            liveIcons.forget(tabId)
+            return
+        }
+        val longest = maxOf(bitmap.width, bitmap.height)
+        val prepared = if (longest <= PREPARED_PAGE_ICON_SIDE) {
+            bitmap
+        } else {
+            val scale = PREPARED_PAGE_ICON_SIDE.toFloat() / longest
+            Bitmap.createScaledBitmap(bitmap, maxOf(1, (bitmap.width * scale).toInt()), maxOf(1, (bitmap.height * scale).toInt()), true)
+        }
+        if (FaviconTone.measure(prepared) == FaviconTone.Blank) {
+            if (prepared !== bitmap) prepared.recycle()
+            liveIcons.forget(tabId)
+            return
+        }
+        val image = if (prepared === bitmap) {
+            bitmap.copy(Bitmap.Config.ARGB_8888, false)?.asImageBitmap() ?: prepared.asImageBitmap()
+        } else {
+            prepared.asImageBitmap()
+        }
+        liveIcons.put(tabId, image)
+    }
+
+    fun forgetPageIcon(tabId: String) = liveIcons.forget(tabId)
+
+    private const val MINIMUM_PAGE_ICON_SIDE = 8
+    private const val PREPARED_PAGE_ICON_SIDE = 96
 
     @Synchronized
     private fun disk(): Cache? = httpCache ?: folder?.let { Cache(it(), 8L * 1024 * 1024) }?.also { httpCache = it }
@@ -266,6 +306,7 @@ object FaviconCache {
         regular.forget()
         privately.forget()
         artwork.forget()
+        liveIcons.clear()
         return withContext(Dispatchers.IO) { runCatching { disk()?.evictAll() }.isSuccess }
     }
 
@@ -290,14 +331,15 @@ private fun siteFavicon(pageUrl: String?): String? {
 }
 
 @Composable
-fun Favicon(iconUrl: String?, pageUrl: String?, size: Dp = 16.dp, live: ImageBitmap? = null, isPrivate: Boolean = false) {
+fun Favicon(iconUrl: String?, pageUrl: String?, size: Dp = 16.dp, live: ImageBitmap? = null, isPrivate: Boolean = false, tabId: String? = null) {
+    val own = live ?: if (tabId == null) null else FaviconCache.pageIcons.collectAsState().value[tabId]
     val source = iconUrl ?: remember(pageUrl) { fallbackFavicon(pageUrl) }
     val longestSide = with(LocalDensity.current) { size.roundToPx() * 2 }
     var image by remember(source, longestSide, isPrivate) { mutableStateOf(source?.let { FaviconCache.cached(it, longestSide, isPrivate) }) }
-    LaunchedEffect(source, longestSide, isPrivate) {
-        if (image == null && source != null) image = FaviconCache.load(source, longestSide, isPrivate)
+    LaunchedEffect(source, longestSide, isPrivate, own) {
+        if (own == null && image == null && source != null) image = FaviconCache.load(source, longestSide, isPrivate)
     }
-    val shown = live ?: image
+    val shown = own ?: image
     if (shown != null) {
         Image(bitmap = shown, contentDescription = null, modifier = Modifier.size(size).clip(Corners.of(size / 5)))
     } else {

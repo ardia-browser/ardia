@@ -170,6 +170,7 @@ data class PageBarModel(
     val tabCount: Int,
     val progress: Float,
     val loading: Boolean,
+    val tabId: String? = null,
 )
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -357,7 +358,7 @@ fun AddressGlyph(model: PageBarModel, size: androidx.compose.ui.unit.Dp = Bar.fi
     when {
         model.isPrivate -> Symbol(ArdiaSymbols.eyes, size = size + 4.dp, tint = scheme.onSurfaceVariant)
         model.insecure -> Symbol(ArdiaSymbols.lockOpenFill, size = size, tint = scheme.error)
-        model.pageUrl != null -> Favicon(model.iconUrl, model.pageUrl, size, isPrivate = model.isPrivate)
+        model.pageUrl != null -> Favicon(model.iconUrl, model.pageUrl, size, isPrivate = model.isPrivate, tabId = model.tabId)
         else -> Symbol(ArdiaSymbols.magnifyingglass, tint = scheme.onSurfaceVariant)
     }
 }

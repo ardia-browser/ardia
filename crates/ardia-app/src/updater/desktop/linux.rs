@@ -743,7 +743,7 @@ mod tests {
 
         fn installed(&self) -> Option<String> {
             let version = std::fs::read_to_string(self.lib.path().join("installed")).ok()?;
-            Some(version.trim().to_owned())
+            Some(version.trim().split('+').next()?.to_owned())
         }
 
         fn reaches(&self, done: impl Fn() -> bool) -> bool {

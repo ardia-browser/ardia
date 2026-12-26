@@ -269,6 +269,9 @@ pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static 
     fn page_views_never_attach(&self) -> bool {
         false
     }
+    fn page_holes_closed(&self, _window: &WindowId) -> bool {
+        true
+    }
     fn set_mounted_viewports(&self, _window: WindowId, _tabs: Vec<TabId>) {}
     fn set_chrome_recoverable(&self, _window: WindowId, _recoverable: bool) {}
     fn page_slots(

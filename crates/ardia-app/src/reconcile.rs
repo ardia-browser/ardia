@@ -8581,6 +8581,16 @@ mod tests {
         assert_eq!(shows[1]["width"], json!(700.0));
         h.slots(vec![menu]);
         assert_eq!(h.show_calls().len(), 2);
+        let closed = || h.app.page_holes_closed(&h.window);
+        assert!(closed(), "every hole the page has is wanted");
+        let page = || vec![(h.tab.clone(), h.frame)];
+        let calls_before = h.transport.calls.lock().len();
+        h.app.page_slots(h.window.clone(), page(), Vec::new());
+        assert!(!closed(), "the engine still has the closed menu's hole");
+        h.pump_all();
+        assert!(closed(), "the engine gave the page back its shape");
+        h.slots(vec![menu]);
+        h.transport.calls.lock().truncate(calls_before);
 
         h.fail_next_show("hole update failed");
         h.slots(vec![moved]);

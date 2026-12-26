@@ -1265,6 +1265,10 @@ impl PlatformWindow for WindowsWindow {
         self.native_views.set_hit_test_callback(callback);
     }
 
+    fn frame_on_screen(&self) -> Option<bool> {
+        Some(self.state.renderer.borrow().frame_drawn())
+    }
+
     fn shades_foreign_windows(&self) -> bool {
         true
     }

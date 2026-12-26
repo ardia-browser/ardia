@@ -7682,3 +7682,16 @@ test("Linux and Windows tell the window which page the pointer is over (#17098)"
   const handle = production(read("crates/ardia-ui/src/content/pane_handle.rs"));
   assert.match(handle, /NativeViewPointerEvent/, "a page there takes the mouse moves itself, so a hover watch that only hears MouseMoveEvent never fires over it");
 });
+
+test("a page is cut only for an overlay on screen, and covered before the overlay goes (#17280)", () => {
+  const cuts = "crates/ardia-ui/src/content/page_cuts.rs";
+  const code = production(read(cuts));
+  const why = "on Windows a page is a window above the app's own, so a hole without its overlay shows the blank card";
+  assert.match(code, /on_next_frame\([\s\S]*?frame_on_screen\(\)[\s\S]*?\.tick\(on_screen\)/, why);
+  assert.match(code, /hold_present_while\([\s\S]*?page_holes_closed\(/, why);
+  const callers = files("crates", (path) => path.endsWith(".rs")).filter((path) => /host\.page_slots\(/.test(production(read(path))));
+  assert.deepEqual(callers, [cuts], "send page holes through page_cuts, which waits for the overlay");
+  const gpui = "third_party/gpui/gpui_windows/src";
+  const presents = files(gpui, (path) => path.endsWith(".rs")).filter((path) => /note_presented\(\);/.test(production(read(path))));
+  assert.deepEqual(presents.sort(), [`${gpui}/directx_renderer.rs`, `${gpui}/fast/composition.rs`], "each way of presenting the window marks its frame");
+});

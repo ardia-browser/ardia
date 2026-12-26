@@ -1673,6 +1673,10 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         true
     }
     #[allow(missing_docs)]
+    fn frame_on_screen(&self) -> Option<bool> {
+        None
+    }
+    #[allow(missing_docs)]
     fn shades_foreign_windows(&self) -> bool {
         false
     }

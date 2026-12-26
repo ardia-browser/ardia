@@ -289,6 +289,7 @@ fn draw(
             .context("presenting GPUI composition swap chain")
             .log_err();
     }
+    renderer.note_presented();
     Ok(true)
 }
 

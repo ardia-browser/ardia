@@ -67,8 +67,9 @@ sweep runs and one waits.
   cache and keeps the Windows app cache (REST only), and the first run after the reset acts on what it missed. It checks
   before every GraphQL read, each further page of one PR's files, threads or checks included.
 - A sweep the API refuses waits for the reset inside its 50 minutes, then judges the head it was dispatched for again. If
-  the reset is later than that, the run ends red when it never finished a pass or still owes that head a verdict. After
-  a finished pass it ends green with a warning, since the next scheduled sweep reads the last 3 days again.
+  the reset is later than that, the run ends red when it never finished a pass, still owes that head a verdict or met
+  another error no finished pass has cleared. Otherwise it ends green with a warning, since the next scheduled sweep
+  reads the last 3 days again.
 - Ask GraphQL for everything at once: `cla` reads the commits, the comments, the head and the signature file
   (`object(expression: "cla-signatures:signatures/cla-v1.json")`) in one query.
 - Write only what changes: compare the bot's comment, labels and statuses before writing them.

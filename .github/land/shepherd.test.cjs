@@ -1535,6 +1535,15 @@ test("a query GitHub refuses while a fact is resolved keeps the last board, whil
   }
 });
 
+test("a UI diff GitHub refuses over REST keeps the last board too", async () => {
+  const last = (await shepherdOnce([unqueued(5)])).board;
+  const limited = Object.assign(new Error("API rate limit exceeded"), { status: 403, response: { headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(NOW / 1000 + 600) } } });
+  const prFiles = { get 1() { throw limited; } };
+  const { board, github } = await shepherdOnce([node({ number: 1, files: ["crates/ardia-ui/src/omnibox/view.rs"] })], last, { prFiles });
+  assert.deepEqual(github.calls.map(({ kind }) => kind), ["listFiles"]);
+  assert.deepEqual(board, JSON.parse(JSON.stringify(last)));
+});
+
 test("a budget that drops under the reserve on any read stops the next one, and on the last read keeps the last board", async () => {
   const lowOn = (matches) => {
     let low = false;

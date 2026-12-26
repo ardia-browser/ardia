@@ -909,6 +909,7 @@ async function resolveUiSurface(github, repo, pull, uiSurfaceCache) {
       },
     );
   } catch (error) {
+    if (limitResetAt(error)) throw error;
     return { ...pull, uiSurface: { state: "unknown", detail: String((error && error.message) || error).slice(0, 200) } };
   }
   if (!Array.isArray(files)) return { ...pull, uiSurface: { state: "unknown", detail: "its changed files weren't read" } };
@@ -1582,6 +1583,7 @@ async function serve({ github, context, core, sha = "", numbers = "", watchdog =
   let eventAt = everything ? Infinity : started;
   let eventFailure = null;
   let failure = null;
+  let refusal = null;
   let passed = false;
   const write = (head, known) => gateHead(github, repo, head, known, core, caches);
   let since = everything ? started - SWEEP_DAYS * DAY_MS : Math.min(started, eventTime(context.payload) || started) - PASS_WINDOW_MS;
@@ -1608,15 +1610,17 @@ async function serve({ github, context, core, sha = "", numbers = "", watchdog =
     try {
       const { changed, waiting, resumeAt: paused = 0 } = await sweep(github, repo, core, { now: at, since, autoMerge: full, write, ...caches });
       settled = !changed.length && !waiting;
-      failure = null;
+      refusal = null;
       resumeAt = paused;
       if (!paused) {
+        failure = null;
         passed = true;
         since = at - PASS_OVERLAP_MS;
         full = false;
       }
     } catch (error) {
-      failure = error;
+      if (limitResetAt(error)) refusal = error;
+      else failure = error;
       resumeAt = error.resumeAt || limitResetAt(error, now());
       if (core) core.warning(error.message);
     } finally {
@@ -1625,13 +1629,13 @@ async function serve({ github, context, core, sha = "", numbers = "", watchdog =
     const age = now() - started;
     const eventOwed = eventAt < Infinity;
     if (age >= PASS_LIMIT_MS || (settled && !eventOwed && age >= PASS_EVERY_MS)) break;
-    const pause = Math.max(PASS_EVERY_MS, (settled && eventOwed ? eventAt : resumeAt) - now());
+    const pause = Math.max(PASS_EVERY_MS, (settled && eventOwed ? eventAt : Math.min(eventAt, resumeAt)) - now());
     if (resumeAt && core) core.warning(`GitHub's API budget for this repository is nearly used up, so the gate leaves the rest to other checks until ${new Date(resumeAt).toISOString().slice(11, 16)} UTC`);
     if (age + pause > PASS_LIMIT_MS) break;
     await sleep(pause);
   }
-  if (passed && limitResetAt(failure)) failure = null;
-  if (eventFailure || failure) throw eventFailure || failure;
+  const unresolved = eventFailure || failure || (!passed && refusal);
+  if (unresolved) throw unresolved;
 }
 
 function eventTime(payload) {

@@ -2611,6 +2611,58 @@ test("a limit met after a complete pass leaves the rest to the next run with a w
   }
 });
 
+const refusedOverRest = (resetAt) => Object.assign(new Error("API rate limit exceeded"), { status: 403, response: { headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(resetAt / 1000) } } });
+
+test("a dispatched head is judged again at its own reset, though the sweep still waits for a later one", async () => {
+  const clock = serveClock();
+  const [writesAt, readsAt] = [10, 55].map((minutes) => clock.now() + minutes * 60_000);
+  const github = fakeGithub({ pulls: { 5: graphNode({ number: 5 }) }, budget: () => ({ remaining: gate.BUDGET_RESERVE - 1, resetAt: new Date(readsAt).toISOString() }) });
+  const create = github.rest.checks.create;
+  github.rest.checks.create = async (params) => {
+    if (clock.now() < writesAt) throw refusedOverRest(writesAt);
+    return create(params);
+  };
+  await gate.serve({ github, context: { repo: REPO, eventName: "workflow_dispatch", payload: {} }, core: null, sha: sha(5), numbers: "5", ...clock });
+  assert.deepEqual(written(github), ["5:success"]);
+  assert.equal(clock.minutes(), 10);
+});
+
+test("a server error stays red through a later limit or a paused pass, until a complete pass recovers from it", async () => {
+  for (const [passes, red] of [[["ok", "error", "limit"], true], [["ok", "error", "paused"], true], [["ok", "error", "ok", "limit"], false], [["ok", "limit"], false]]) {
+    const clock = serveClock();
+    const resetAt = clock.now() + 55 * 60_000;
+    const stuck = graphNode({ number: 1, contexts: [conventionsNode, coderabbitNode, runningNode, waitingGate()] });
+    let pass = "";
+    const github = fakeGithub({ queue: () => {
+      pass = passes.shift();
+      if (pass === "error") throw new Error("Server Error");
+      if (pass === "limit") throw refusedUntil(resetAt);
+      return [stuck];
+    }, pulls: { 1: stuck }, budget: () => ({ remaining: pass === "paused" ? gate.BUDGET_RESERVE - 1 : 5000, resetAt: new Date(resetAt).toISOString() }) });
+    const name = passes.join(", ");
+    const done = gate.serve({ github, context: { ...finishedElsewhere, eventName: "schedule" }, core: null, ...clock });
+    if (red) await assert.rejects(done, /Server Error/, name);
+    else await done;
+    assert.deepEqual(passes, [], name);
+  }
+});
+
+test("evaluate waits when GitHub refuses the UI diff over REST, and any other failure there only leaves it unknown", async () => {
+  const event = { repo: REPO, eventName: "pull_request_target", payload: { pull_request: { number: 5, head: { sha: sha(5) } } } };
+  const pull = graphNode({ number: 5, files: [UI_FILE], bodyHTML: `<p>Closes #12</p><video src="${PRIVATE_VIDEO}"></video>` });
+  const patch = { filename: UI_FILE, patch: "@@ -1 +1 @@\n-    .px(px(8.0))\n+    .px(px(10.0))", changes: 2, additions: 1, deletions: 1 };
+  for (const [problem, minutes, verdicts] of [[refusedOverRest, 15, ["5:in_progress", "5:success"]], [() => Object.assign(new Error("Server Error"), { status: 502 }), 0, ["5:in_progress"]]]) {
+    const clock = serveClock();
+    const resetAt = clock.now() + 15 * 60_000;
+    const github = fakeGithub({ pulls: { 5: pull }, prFiles: { 5: () => {
+      if (clock.now() < resetAt) throw problem(resetAt);
+      return { data: [patch] };
+    } } });
+    await gate.runWhenAllowed({ github, context: event, core: quietCore(), clock: { ...clock, random: () => 0 } });
+    assert.deepEqual([clock.minutes(), written(github)], [minutes, verdicts]);
+  }
+});
+
 test("whichever pull request workflow finishes last, the next pass sees it, with no list of workflows to keep in land.yml", async () => {
   const names = fs.readdirSync(WORKFLOWS).filter((name) => name.endsWith(".yml") && name !== "land.yml").map((name) => YAML.parse(fs.readFileSync(path.join(WORKFLOWS, name), "utf8"))).filter((doc) => doc.on && (typeof doc.on === "string" ? [doc.on] : Array.isArray(doc.on) ? doc.on : Object.keys(doc.on)).some((event) => event === "pull_request" || event === "pull_request_target")).map((doc) => doc.name);
   for (const name of ["Linux engine fixtures", "Windows engine inputs"]) assert.ok(names.includes(name), name);

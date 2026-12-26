@@ -16,6 +16,7 @@ No workflow uses a GitHub App token of its own. When the budget runs out, every 
 | `gate` (every `pull_request` workflow, forks only) | pull_request | 0 for a trusted or denounced author; 1 for an unvouched one, whose `run-ci` label is read live; 1–2 on a re-run | 0 |
 | `vouch` | synchronize, ready_for_review, converted_to_draft by the team or a bot (their edits start no runner) | 0 | 0 |
 | `vouch` | the same by anyone else | 1 per 100 open issues and pull requests of that author (0 for a vouched one), plus writes that change something | 1, plus up to 3 while `mergeable` is unknown |
+| `vouch` sweep (`rulesPass` in `.github/vouch/vouch.cjs`) | daily, a push to `VOUCHED.td`, a vouch command | writes that change something | 1 per 25 open PRs since the rules began, then at most 3 per 100 linked issues and unresolved threads of the PRs the rules apply to, plus 2 per PR it changes and 1 per read of an unknown `mergeable`. Nesting both in the list cost 41 per 25 PRs on 2026-12-26 |
 | `stale` | anything on a pull request not labelled `stale` | 0 | 0 |
 | `Land gate` (`.github/land/gate.cjs`) | the event that started its run (a PR event, schedule, or dispatch) | 0, or 1 when its verdict changes | 2: the PRs on the head, then the PR with its checks and closing issues (more past 100 checks or with several PRs on the head, plus 1 for a stacked PR's `Closes` references, plus 1 per extra 100 changed files while no UI file has turned up and the description shows no proof), and the same again after it writes a green, to confirm nothing changed meanwhile |
 | `Land gate` pass | at most once a minute while a PR labelled `land` waits, across the whole repository | 1 per changed verdict | 1 per 20 PRs labelled `land`, 1 per 20 PRs updated since the last pass (from 20 minutes before its event on a run's first pass, 3 days on a scheduled or manual run), plus 1 or more per PR with over 100 checks. Measured on 2026-12-22: 2 points and 8 s for a minute pass, 7 for a 15-minute look back, 18 for 30 minutes, 119 and 212 s for 3 days |
@@ -69,7 +70,7 @@ sweep runs and one waits.
 - Write only what changes: compare the bot's comment, labels and statuses before writing them.
 - When the GraphQL budget is used up, wait for it instead of failing the pull request: `waitForTheLimit` in
   `.github/quota/quota.cjs` waits up to 20 minutes per check for the reset GitHub names, and the job's `timeout-minutes`
-  has to leave room for that. `cla` and the tracked parity gaps use it. A reset further away fails at once and says when
+  has to leave room for that. `cla` (its REST calls too) and the tracked parity gaps use it. A reset further away fails at once and says when
   to re-run. Moving a read to REST is no way out, since that budget is smaller.
 - Never skip a required check's job to save calls: a skipped job counts as passed. Return early inside the step.
 - Every script runs from the default branch (`sparse-checkout: .github`, `persist-credentials: false`), never

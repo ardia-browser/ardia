@@ -899,6 +899,7 @@ fn a_link_peek_that_lands_on_the_blocked_page_goes_behind_its_page() {
         Some(true),
         "an unblocked hop stays a Peek"
     );
+    f.engine.take_calls();
     f.engine.set_page(link, &blocked, false).expect("page");
     f.engine.emit(EngineEvent::UrlChanged {
         tab: link,
@@ -1196,10 +1197,29 @@ fn a_link_the_engine_opens_in_a_new_split_view_splits_with_its_page() {
 #[test]
 fn a_link_linux_or_windows_offers_for_a_split_splits_with_its_page() {
     let _scope = crate::control_scope::ControlScope::isolated();
-    for backend in [EngineBackend::Linux, EngineBackend::Windows] {
+    for (backend, peeks) in [
+        (EngineBackend::Linux, false),
+        (EngineBackend::Windows, false),
+        (EngineBackend::Linux, true),
+    ] {
         let f = Fixture::on(backend, "offered-split-link");
         let main = f.window_of(WindowKind::Main);
         let opener = page_opener(&f);
+        if peeks {
+            for action in [
+                Action::UpdateSettings {
+                    patch: SettingsPatch::new().set("newTabLinksOpenIn", "peek"),
+                    from_sync: false,
+                },
+                Action::SetPin {
+                    tab: opener.clone(),
+                    pin: Some(ardia_state::model::TabPin::Row),
+                },
+            ] {
+                f.app.dispatch_action(action).expect("links peek");
+            }
+            crate::peek_links::note_mouse_up(0, Instant::now());
+        }
         let engine_window = f.app.engine_window(&main).expect("engine window");
         let engine_opener = f.app.engine_tab(&opener).expect("engine tab");
         let profile = f

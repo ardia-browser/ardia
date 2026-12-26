@@ -492,7 +492,7 @@ impl AppCoordinator {
                             "split": state.split_of(tab.id.as_str()).map(|s| s.id.to_string()),
                             "loading": tab.live.loading,
                             "canGoBack": tab.live.can_go_back,
-                            "live": self.engine_tab(&tab.id).is_some(),
+                            "live": self.has_loaded_page(&tab.id),
                         })
                     })
                     .collect::<Vec<_>>()

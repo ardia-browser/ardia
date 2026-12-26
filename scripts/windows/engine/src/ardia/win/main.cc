@@ -29,6 +29,7 @@
 #include "ardia/win/page_links.h"
 #include "ardia/win/profiles.h"
 #include "ardia/win/renderer_efficiency.h"
+#include "ardia/win/shutdown_threads.h"
 #include "ardia/win/start_failure.h"
 #include "ardia/win/test_gate.h"
 #include "ardia/win/webui/webui_mode.h"
@@ -351,6 +352,8 @@ void AddLaunchSwitches(base::CommandLine* command_line) {
               ardia_win::launch_features::kV8HighPriorityThreads);
   AddDefaultEnabledFeatures(command_line,
                             ardia_win::launch_features::kCanvas2dDeferredFlush);
+  AddDefaultEnabledFeatures(command_line,
+                            ardia_win::launch_features::kRustParsers);
   ardia::desktop_memory::Apply(command_line, AddDefaultDisabledFeatures);
   std::wstring data_dir = Environment(L"ARDIA_DATA_DIR");
   while (!data_dir.empty() &&
@@ -852,8 +855,10 @@ void RelaunchIntoWebUIProfile() {
 }
 
 void InstallWinAgentHooks() {
+  g_ardia_win_raise_low_threads = &RaiseLowThreadsForShutdown;
   ardia::InstallCliTabInterceptors();
   ardia::InstallCliVisibleTabs();
+  ardia::desktop::SkipAutomationTabsInTabRestore();
   g_ardia_will_create_subresource_url_loader_factory =
       &ardia::MaybeProxyLeanURLLoaderFactory;
   static auto* previous_prompt = g_ardia_create_permission_prompt;
@@ -907,6 +912,8 @@ void BeforeWebUIChromeMain(base::CommandLine* command_line) {
               ardia_win::launch_features::kV8HighPriorityThreads);
   AddDefaultEnabledFeatures(command_line,
                             ardia_win::launch_features::kCanvas2dDeferredFlush);
+  AddDefaultEnabledFeatures(command_line,
+                            ardia_win::launch_features::kRustParsers);
   ardia::desktop_memory::Apply(command_line, AddDefaultDisabledFeatures);
   if (IsBackgroundLaunch()) {
     command_line->AppendSwitch(ardiacore::kBackgroundSwitch);
@@ -1003,6 +1010,7 @@ void AfterChromeMain(int exit_code) {
   if (!g_ardia_win_add_main_parts) {
     return;
   }
+  RaiseLowThreadsForShutdown();
   base::Process::TerminateCurrentProcessImmediately(
       exit_code != 0 ? exit_code : RequestedExitCode());
 }

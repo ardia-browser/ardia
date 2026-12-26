@@ -85,6 +85,7 @@ pub(crate) struct WindowRef {
     refresh_state: Option<RefreshState>,
     last_visibility: Visibility,
     is_mapped: bool,
+    fast_popup: bool,
 }
 
 impl WindowRef {
@@ -182,7 +183,7 @@ struct ScrollAxisState {
     /// This gets set to `None` whenever it might be invalid - when devices change or when window focus changes.
     /// The logic errs on the side of invalidating this, since the consequence is just skipping the delta of one scroll event.
     /// The consequence of not invalidating it can be large invalid deltas, which are much more user visible.
-    scroll_value: Option<f32>,
+    scroll_value: Option<i64>,
 }
 
 pub struct X11ClientState {
@@ -217,6 +218,7 @@ pub struct X11ClientState {
     pub(crate) mouse_focused_window: Option<xproto::Window>,
     pub(crate) keyboard_focused_window: Option<xproto::Window>,
     last_active_window: Option<xproto::Window>,
+    fast_front_window: crate::fast::x11_unfocused_open::FrontWindow,
     floating_windows: HashSet<xproto::Window>,
     lifted_family: HashSet<xproto::Window>,
     family_windows: HashMap<xproto::Window, bool>,
@@ -258,17 +260,39 @@ pub struct X11ClientStatePtr(pub Weak<RefCell<X11ClientState>>);
 
 impl X11ClientState {
     fn note_active(&mut self, window: xproto::Window) {
-        if !self.floating_windows.contains(&window) {
+        if !self.is_temporary(window) {
             self.last_active_window = Some(window);
+            if self
+                .windows
+                .get(&window)
+                .is_some_and(|open| !open.fast_popup)
+            {
+                self.fast_front_window.came_forward(window);
+            }
         }
+    }
+
+    fn is_shown(&self, window: xproto::Window) -> bool {
+        self.windows
+            .get(&window)
+            .is_some_and(|open| !open.window.is_minimized())
     }
 
     fn floating_parent(&self) -> Option<xproto::Window> {
         crate::linux::toplevel_role::floating_parent(
             self.keyboard_focused_window,
             self.last_active_window,
-            |window| self.floating_windows.contains(window),
+            |window| self.is_temporary(*window),
         )
+    }
+
+    fn is_temporary(&self, window: xproto::Window) -> bool {
+        self.floating_windows.contains(&window) || self.is_popup(window)
+    }
+
+    fn is_popup(&self, window: xproto::Window) -> bool {
+        let window = self.windows.get(&window);
+        window.is_some_and(|window| window.window.popup_keyboard.is_some())
     }
 }
 
@@ -593,6 +617,7 @@ impl X11Connection {
                 mouse_focused_window: None,
                 keyboard_focused_window: None,
                 last_active_window: None,
+                fast_front_window: Default::default(),
                 floating_windows: HashSet::default(),
                 lifted_family: HashSet::default(),
                 family_windows: HashMap::default(),
@@ -1153,6 +1178,13 @@ impl X11Client {
 
     fn handle_event(&self, event: Event) -> Option<()> {
         crate::fast::composition::x11::observe_stacking(&self.0.borrow().xcb_connection, &event);
+        if let Event::XinputEnter(crossing) | Event::XinputLeave(crossing) = &event
+            && let Some(window) = self
+                .get_window(crossing.event)
+                .or_else(|| crate::fast::composition::x11::pointer_window(crossing.event))
+        {
+            window.native_views.pointer_crossed();
+        }
         match event {
             Event::DestroyNotify(event) => {
                 if let Some((window, _)) = self.native_view_owner(event.window) {
@@ -1183,6 +1215,11 @@ impl X11Client {
                 let mut state = self.0.borrow_mut();
                 if let Some(window_ref) = state.windows.get_mut(&event.window) {
                     window_ref.is_mapped = true;
+                }
+                if let Some(window_ref) = state.windows.get(&event.window) {
+                    window_ref
+                        .window
+                        .finish_unfocused_open(|front| state.is_shown(front));
                 }
                 handle_visibility_changed(state, event.window);
             }
@@ -1240,13 +1277,21 @@ impl X11Client {
                     window.handle_input(PlatformInput::FileDrop(FileDropEvent::Exited {}));
                     self.0.borrow_mut().xdnd_state = Xdnd::default();
                 } else if event.type_ == state.atoms.XdndPosition {
+                    let root = window.state.borrow().x_root_window;
+                    let (root_x, root_y) = xdnd_root_position(arg2);
                     if let Ok(pos) = get_reply(
-                        || "Failed to query pointer position",
-                        state.xcb_connection.query_pointer(event.window),
-                    ) {
+                        || "Failed to translate XDnD position",
+                        state.xcb_connection.translate_coordinates(
+                            root,
+                            event.window,
+                            root_x,
+                            root_y,
+                        ),
+                    ) && pos.same_screen
+                    {
                         state.xdnd_state.position = Point::new(
-                            px(pos.win_x as f32 / state.scale_factor),
-                            px(pos.win_y as f32 / state.scale_factor),
+                            px(pos.dst_x as f32 / state.scale_factor),
+                            px(pos.dst_y as f32 / state.scale_factor),
                         );
                     }
                     if !state.xdnd_state.retrieved {
@@ -1360,11 +1405,26 @@ impl X11Client {
                 }
             }
             Event::XinputFocusIn(event) => {
-                self.get_window(event.event)?
-                    .native_views
-                    .move_keys_off_window(event.time);
+                let window = self.get_window(event.event)?;
+                window.native_views.move_keys_off_window(event.time);
+                if let Some(keyboard) = &window.popup_keyboard {
+                    keyboard.focused_at.set(event.time);
+                }
+            }
+            Event::XinputFocusOut(event)
+                if !matches!(
+                    event.mode,
+                    xinput::NotifyMode::GRAB | xinput::NotifyMode::UNGRAB
+                ) =>
+            {
+                crate::fast::x11_keyboard_loss::popup_lost_keyboard(event.time);
             }
             Event::FocusIn(event) if crate::fast::x11_focus::is_inferior(event.detail) => {}
+            Event::FocusIn(event) | Event::FocusOut(event)
+                if matches!(
+                    event.mode,
+                    xproto::NotifyMode::GRAB | xproto::NotifyMode::UNGRAB
+                ) && self.0.borrow().is_popup(event.event) => {}
             Event::FocusOut(event) if crate::fast::x11_focus::is_inferior(event.detail) => {}
             Event::FocusIn(event) => {
                 let Some(window) = self.get_window(event.event) else {
@@ -1644,6 +1704,14 @@ impl X11Client {
                     .borrow_mut()
                     .fast_unseen_presses
                     .raw_pressed(event.detail);
+                if crate::fast::x11_unseen_presses::WHEEL_BUTTONS.contains(&event.detail) {
+                    return Some(());
+                }
+                for window in self.0.borrow().windows.values() {
+                    if let Some(keyboard) = &window.window.popup_keyboard {
+                        keyboard.pressed_somewhere(&window.window.native_views);
+                    }
+                }
             }
             Event::XinputButtonRelease(event) => {
                 let window = self
@@ -2119,6 +2187,11 @@ impl X11Client {
             .resource_database
             .get_string("Xft.rgba", "Xft.Rgba")
             .is_some_and(|v| v.eq_ignore_ascii_case("bgr"));
+        let opening = crate::fast::x11_unfocused_open::Opening {
+            focus: params.focus,
+            popup: params.kind == gpui::WindowKind::PopUp,
+            floating: state.floating_windows.contains(&x_window),
+        };
         let window = X11Window::new(
             handle,
             X11ClientStatePtr(Rc::downgrade(&self.0)),
@@ -2156,8 +2229,13 @@ impl X11Client {
             refresh_state: None,
             last_visibility: Visibility::UNOBSCURED,
             is_mapped: false,
+            fast_popup: opening.popup,
         };
 
+        let mut front = state.fast_front_window;
+        window.0.state.borrow_mut().fast_unfocused_open =
+            front.opening(x_window, opening, |window| state.is_shown(window));
+        state.fast_front_window = front;
         state.windows.insert(x_window, window_ref);
         Ok(Box::new(window))
     }
@@ -2736,8 +2814,12 @@ fn handle_visibility_changed(mut state: RefMut<'_, X11ClientState>, x_window: xp
     window.set_visibility(visibility);
 }
 
-fn fp3232_to_f32(value: xinput::Fp3232) -> f32 {
-    value.integral as f32 + value.frac as f32 / u32::MAX as f32
+fn fp3232_bits(value: xinput::Fp3232) -> i64 {
+    (i64::from(value.integral) << 32) | i64::from(value.frac)
+}
+
+fn xdnd_root_position(packed: u32) -> (i16, i16) {
+    ((packed >> 16) as i16, packed as i16)
 }
 
 fn detect_compositor_gpu(
@@ -3008,7 +3090,7 @@ fn scroll_data_to_axis_state(
 ) -> ScrollAxisState {
     ScrollAxisState {
         valuator_number: Some(data.number),
-        multiplier: SCROLL_LINES / fp3232_to_f32(data.increment),
+        multiplier: SCROLL_LINES / fp3232_bits(data.increment) as f32,
         scroll_value: old_axis_state_with_valid_scroll_value.and_then(|state| state.scroll_value),
     }
 }
@@ -3046,10 +3128,10 @@ fn get_axis_scroll_delta_and_update_state(
 ) -> Option<f32> {
     let axis_index = get_valuator_axis_index(&event.valuator_mask, axis.valuator_number?)?;
     if let Some(axis_value) = event.axisvalues.get(axis_index) {
-        let new_scroll = fp3232_to_f32(*axis_value);
+        let new_scroll = fp3232_bits(*axis_value);
         let delta_scroll = axis
             .scroll_value
-            .map(|old_scroll| (old_scroll - new_scroll) * axis.multiplier);
+            .map(|old_scroll| old_scroll.wrapping_sub(new_scroll) as f32 * axis.multiplier);
         axis.scroll_value = Some(new_scroll);
         delta_scroll
     } else {
@@ -3511,6 +3593,47 @@ mod tests {
                 .is_some_and(|(modifiers, _)| modifiers.shift),
             "a focused window gets Shift"
         );
+    }
+
+    #[test]
+    fn an_xdnd_position_unpacks_signed_root_coordinates() {
+        assert_eq!(xdnd_root_position((240 << 16) | 180), (240, 180));
+        assert_eq!(xdnd_root_position(0xFFF6_FFEC), (-10, -20));
+    }
+
+    #[test]
+    fn a_fraction_of_a_notch_scrolls_at_large_valuator_positions() {
+        let mut pointer = PointerDeviceState {
+            horizontal: ScrollAxisState::default(),
+            vertical: scroll_data_to_axis_state(
+                &xinput::DeviceClassDataScroll {
+                    number: 3,
+                    scroll_type: xinput::ScrollType::VERTICAL,
+                    flags: xinput::ScrollFlags::default(),
+                    increment: xinput::Fp3232 {
+                        integral: 1,
+                        frac: 0,
+                    },
+                },
+                None,
+            ),
+        };
+        let mut motion = |step: u32| {
+            let event = xinput::MotionEvent {
+                valuator_mask: vec![1 << 3],
+                axisvalues: vec![xinput::Fp3232 {
+                    integral: (1 << 21) + (step / 8) as i32,
+                    frac: (step % 8) << 29,
+                }],
+                ..Default::default()
+            };
+            get_scroll_delta_and_update_state(&mut pointer, &event).map(|delta| delta.y)
+        };
+        assert_eq!(motion(0), None);
+        for step in 1..=8 {
+            assert_eq!(motion(step), Some(-SCROLL_LINES / 8.0));
+        }
+        assert_eq!(motion(7), Some(SCROLL_LINES / 8.0));
     }
 
     #[test]

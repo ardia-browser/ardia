@@ -30,6 +30,10 @@ pub(super) fn dir_identity_match(a: &std::path::Path, b: &std::path::Path) -> Op
     }
 }
 
+pub(super) fn is_linked_folder(data: Option<&std::path::Path>, folder: &str) -> bool {
+    data.is_some_and(|data| data.join(folder).is_symlink())
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ContainerWork {
     Clear,
@@ -37,6 +41,10 @@ pub(crate) enum ContainerWork {
 }
 
 pub(crate) fn folder_known_missing(engine: &dyn ardia_engine::BrowserEngine, folder: &str) -> bool {
+    let on_disk = ardia_engine::desktop::profile_folder_on_disk(
+        folder,
+        engine.backend() == ardia_engine::EngineBackend::Windows,
+    );
     engine
         .default_profile()
         .ok()
@@ -45,7 +53,7 @@ pub(crate) fn folder_known_missing(engine: &dyn ardia_engine::BrowserEngine, fol
             std::path::Path::new(&info.path)
                 .parent()
                 .filter(|dir| dir.is_absolute())
-                .map(|dir| dir.join(folder))
+                .map(|dir| dir.join(&on_disk))
         })
         .is_some_and(|path| matches!(path.try_exists(), Ok(false)))
 }

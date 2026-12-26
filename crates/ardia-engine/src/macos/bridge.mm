@@ -2968,6 +2968,10 @@ NSDictionary<NSString *, TabOp> *TabOps() {
         ardia_pip::NoteHostShown(tab, shown);
       }),
       @"noteInShownSlot" : TAB_VOID([tab noteInShownSlot]),
+      @"setPopupMaxHeight" : ^id(ArdiaCoreTab *tab, NSDictionary *a) {
+        if ([tab respondsToSelector:@selector(setPopupMaxHeight:)]) [tab setPopupMaxHeight:Int(a, @"height")];
+        return nil;
+      },
       @"setTemporary" : TAB_VOID(tab.temporary = Flag(a, @"temporary")),
       @"setTemporarySource" : TAB_VOID([tab setTemporarySource:Absent(a, @"source") ? nil : NeedTab(a, @"source")]),
       @"discard" : TAB_BOOL([tab discard]),
@@ -3884,6 +3888,20 @@ void InstallModals() {
 
 }
 
+namespace {
+
+void BecomeBackgroundApp() {
+  if (NSApp) {
+    [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+    return;
+  }
+  ProcessSerialNumber own = {0, kCurrentProcess};
+  const OSStatus status = TransformProcessType(&own, kProcessTransformToBackgroundApplication);
+  if (status != noErr) NSLog(@"[ardia-engine] background: macOS still lists this app as a normal one (%d)", (int)status);
+}
+
+}
+
 extern "C" ArdiaBridgeStatus ardia_bridge_install_background_guard(void) {
   return Guarded([&]() -> ArdiaBridgeStatus {
     bool expected = false;
@@ -3891,7 +3909,7 @@ extern "C" ArdiaBridgeStatus ardia_bridge_install_background_guard(void) {
     guard::InstallWindowLevels();
     guard::InstallActivation();
     guard::InstallModals();
-    if (NSApp) [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+    BecomeBackgroundApp();
     return ARDIA_BRIDGE_OK;
   });
 }
@@ -4150,6 +4168,36 @@ extern "C" ArdiaBridgeStatus ardia_bridge_menu_install(const char *json) {
   });
 }
 
+namespace {
+
+NSMenu *SubmenuTitled(NSMenu *menu, NSString *title) {
+  for (NSMenuItem *item in menu.itemArray)
+    if (item.submenu && [item.title isEqual:title]) return item.submenu;
+  return nil;
+}
+
+void SetEnabled(NSMenu *menu, NSDictionary *change, bool every, bool enabled) {
+  for (NSMenuItem *item in menu.itemArray) {
+    if (every && item.submenu) SetEnabled(item.submenu, change, every, enabled);
+    NSDictionary *command = item.target == MenuTarget() && [item.representedObject isKindOfClass:NSDictionary.class] ? item.representedObject : nil;
+    if ([command[@"command"] isEqual:change[@"command"]] && (every || [command[@"arg"] isEqual:change[@"arg"]])) item.enabled = enabled;
+  }
+}
+
+}
+
+extern "C" ArdiaBridgeStatus ardia_bridge_menu_set_enabled(const char *json) {
+  return Guarded([&]() -> ArdiaBridgeStatus {
+    if (!NSApp) return ARDIA_BRIDGE_NOT_STARTED;
+    for (NSDictionary *change in List(Parse(json), @"items")) {
+      NSMenu *menu = NSApp.mainMenu;
+      for (NSString *title in List(change, @"menu")) menu = SubmenuTitled(menu, title);
+      SetEnabled(menu, change, Flag(change, @"every"), Flag(change, @"enabled"));
+    }
+    return ARDIA_BRIDGE_OK;
+  });
+}
+
 namespace app_delegate {
 
 NSMenu *gDockMenu = nil;
@@ -4190,7 +4238,7 @@ void Install() {
          ^BOOL(id, NSApplication *, NSUserActivity *activity, id) {
            NSURL *page = activity.webpageURL;
            if (![activity.activityType isEqualToString:NSUserActivityTypeBrowsingWeb] || !OnTheWeb(page)) return NO;
-           Emit(@{@"event" : @"continueActivity", @"url" : page.absoluteString});
+           Emit(@{@"event" : @"continueActivity", @"url" : page.absoluteString, @"pointer" : ardia_links::Pointer(NSEvent.mouseLocation)});
            return YES;
          });
 }
@@ -4716,6 +4764,7 @@ NSArray<NSString *> *DocumentURLs(NSAppleEventDescriptor *event) {
 - (void)open:(NSArray<NSString *> *)urls from:(NSAppleEventDescriptor *)event {
   NSMutableDictionary *opened = [@{@"event" : @"openUrls", @"urls" : urls} mutableCopy];
   if (ardia_links::OpenedInBackground(event, NSApp.active)) opened[@"focus"] = @NO;
+  opened[@"pointer"] = ardia_links::Pointer(NSEvent.mouseLocation);
   pid_t pid = 0;
   NSData *token = [event attributeDescriptorForKeyword:keySenderAuditTokenAttr].data;
   if (token.length == sizeof(audit_token_t)) {

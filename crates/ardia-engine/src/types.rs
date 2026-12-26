@@ -7,11 +7,10 @@ use serde::de::{self, Deserializer};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-mod backend;
 mod container_id;
 mod tab_offer;
 pub use container_id::{MAX_CONTAINER_ID_BYTES, valid_container_id};
-pub use tab_offer::{OfferPlace, TabOffer};
+pub use tab_offer::{OfferClick, OfferPlace, TabOffer};
 
 macro_rules! engine_id {
     ($name:ident, $prefix:literal) => {

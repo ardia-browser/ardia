@@ -231,6 +231,9 @@ shared document names). The GPUI app keeps its documents in `${XDG_DATA_HOME:-~/
   stack, the shell elements painted before the peek page and under it (the scrim, the card's panel) are cut where the
   peek page shows, and a page below the stack doesn't cut the card's own surfaces. A page hole that overlaps an
   earlier one adds only the part outside it, so the even-odd clip never paints the shell back over the peek page.
+  Under the GPUI app (`ac_linux_app_host.cc`), every hosted tab attaches `LinuxPageChannel`, answers `peek.config`
+  through `ConfigureLinuxPageLinks`, and forwards `openWindow` link requests through `DesktopTabObserver::Send` so
+  Shift-click and Alt-click Peek and Split View follow Settings on Linux.
 - **Glass panels.** Menus, hover cards, the command panel, popovers and the extension popup's panel can be
   translucent over the live page. Every other panel, and every control, keeps the opaque fallback, and
   `isLiquidGlass` stays off. The sidebar peek's panel opts in too, but the peek covers it with the window's opaque
@@ -509,6 +512,12 @@ shared document names). The GPUI app keeps its documents in `${XDG_DATA_HOME:-~/
 
 `InitializeLinuxLaunchConfig` (`ac_launch_switches_linux.cc`) is the one place Linux reads the environment.
 Command-line switches win over it.
+
+For a child process it does one thing: `ac_linux_core_dump_policy.h` takes the process's memory out of the system's core
+dumps (`/proc/self/coredump_filter`). A page reserves over 1 TB of address space, so with `systemd-coredump` a crashed one
+kept running for minutes and filled the disk (#14134). Each process sets this for itself, so one that starts late or again
+is covered too (#14222). The main process is never changed here. `ARDIA_CORE_DUMPS=full` turns it off, a setting that asks
+for more than the kernel's default stays, and a setting that can't be read or written is left as it is.
 
 | Variable | Effect |
 | --- | --- |
@@ -875,7 +884,8 @@ command ([linux-ci.md](linux-ci.md) › Linux releases).
   `XDG_RUNTIME_DIR`, one 1280x1024 output, no Xwayland and no `DISPLAY`) and also proves the page reached the screen
   and takes input: `grim` must find the smoke page's magenta fill covering exactly the viewport the page reports, with
   its yellow field where the page put it (`wayland-page.png`); a click through `swaymsg seat - cursor` on the field
-  must reach the page exactly once (the smoke holds a `zwlr_virtual_pointer_v1` so the seat has a pointer), and still
+  must reach the page exactly once (the smoke holds one `zwlr_virtual_pointer_v1` for all its stages so the seat has a pointer, and presses only once
+  the page has seen it: a compositor drops a press for an app that hasn't bound the new pointer yet), and still
   exactly once after typing; `wtype` must type `ardiawayland42` into it exactly once; and `/proc/<pid>/maps` must show the browser process mapping only
   the packaged `lib/ardia/libwayland-client.so.0`. It needs `sway`, `grim` and `wtype`
   (`scripts/linux/apt-install.sh sway grim wtype`); a release fails when its engine has no shared libwayland or its `chrome` lacks the `ardia-shared-wayland-display` switch, and says which.
@@ -2093,6 +2103,12 @@ longer reached from the GPUI app.
   `PageDiscardingHelper`'s own discard. The answer is `[]` when the tab slept, Chrome's `CannotDiscardReason` codes
   when something kept it, and `[-1]` when Chrome's performance manager has no page for it. The hidden time must be
   0 to 7 days. Test: `engine/ardiacore-linux/tests/test_tab_sleep.py`.
+- **What keeps a tab awake.** `ac_linux_kept_awake.cc` adds what Chrome doesn't check: a page that came from sending a
+  form (100), a leave warning on a page someone clicked or typed in (101), a running download (102), a live connection
+  (106), a held web lock (107) and an IndexedDB lock another page waits for (108). The app host passes it as the `kept_awake` hook, so it covers
+  `sleepIfHidden` and `sleepIfUnused`. Sleep Tab from the menu still overrides these, except for a page with a WebRTC call, which it refuses. A live connection counts for as
+  long as the page stays open, also after it closed. Uploads, event streams and long fetches have no signal yet
+  (#2050), and Chrome's own timer doesn't ask yet (#12657). Test: `engine/ardiacore-linux/tests/test_kept_awake.py`.
 - **Memory pressure.** Read from PSI, falling back to `MemAvailable`. Power state comes from UPower and
   power-profiles-daemon signals.
 

@@ -9,6 +9,7 @@ import {
   ACCEPTED_RISK_LISTS,
   annotationSkipMarkers,
   helpExempt,
+  jsOutputReadAtExit,
   jsRcShells,
   jsSkipMarkers,
   jsSleeps,
@@ -25,7 +26,7 @@ import {
 } from "../scripts/conventions/houseRules.mjs";
 import { embeddedToSource, scanHashSimple, scanMarkup, scanPowerShell, scanPython, scanShell, scanYaml } from "../scripts/conventions/scanners.mjs";
 
-const RULES = ["native-loops", "size", "env", "naming", "comments", "file-names", "bare-sleep", "bash-rc", "mkdir-lock", "mktemp-cd", "test-folder", "expiring-skip", "docker-digest"];
+const RULES = ["native-loops", "size", "env", "naming", "comments", "file-names", "bare-sleep", "bash-rc", "exit-output", "mkdir-lock", "mktemp-cd", "test-folder", "expiring-skip", "docker-digest"];
 const SIZE_CAP = { js: 400, native: 600 };
 const GENERATED = new Set([".github/pdd-kit/trust-gate.mjs"]);
 const ONE_INJECTED_SCRIPT = new Set(["packages/ardiacore/ios/page_script.js"]);
@@ -41,6 +42,9 @@ const ENGINE_ENV_READS = {
 
 const APP_SRC = "apps/browser/src/";
 const BASELINE_PATH = `${APP_SRC}conventions-baseline.json`;
+const tiedToOneRepository = spawnSync("git", ["rev-parse", "--local-env-vars"], { encoding: "utf8" }).stdout.trim().split("\n");
+for (const name of tiedToOneRepository) if (!name.startsWith("GIT_CONFIG_")) delete process.env[name];
+
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const ONLY_AT = process.argv.indexOf("--only");
 const ARGS = ONLY_AT >= 0 ? process.argv.slice(0, ONLY_AT) : process.argv;
@@ -477,7 +481,11 @@ function houseRules(path, src, lang, parts, add, markers) {
     for (const part of parts) if (part.lang === "js" && part.src === src) add("test-folder", path, [...part.code.matchAll(/\bmkdtemp(?:Sync)?\s*\(/g)].length);
   }
   if (TEST_FILE.test(path)) {
-    for (const part of parts) if (part.lang === "js") add("bash-rc", path, jsRcShells(part.code, part.codeAndStrings));
+    for (const part of parts) {
+      if (part.lang !== "js") continue;
+      add("bash-rc", path, jsRcShells(part.code, part.codeAndStrings));
+      add("exit-output", path, jsOutputReadAtExit(part.code, part.codeAndStrings));
+    }
   }
   for (const part of parts) {
     if (part.lang !== "shell") continue;
@@ -885,6 +893,25 @@ if (ARGS.includes("--expired")) {
     assert.equal(rc('spawnSync("bash", ["-c", s], { env, encoding: "utf8" });\n'), 0);
     assert.equal(rc('spawnSync("sh", ["-c", s], { env: { A: "1" } });\n'), 0);
     assert.equal(rc('spawnSync("bash", ["-c", s], { env: { A: "1" } });\n', "scripts/ci/hello.mjs"), 0);
+  });
+  test("a test that collects a child's output and waits only for its exit counts (#16938)", () => {
+    const early = (wait, path = "scripts/ci/hello.test.mjs", listener = "(chunk) => (stderr += chunk)") =>
+      violationsOf(path, `test("a", async () => {\n  const child = spawn("a");\n  let stderr = "";\n  child.stderr.on("data", ${listener});\n  ${wait}\n  assert.match(stderr, /b/);\n});\n`)["exit-output"] ?? 0;
+    assert.equal(early('await once(child, "exit");'), 1);
+    assert.equal(early('const ended = once(child, "exit").then(([code]) => ({ code, stderr }));'), 1);
+    assert.equal(early('await new Promise((done) => child.on("exit", done));'), 1);
+    assert.equal(early('await once(child, "close");'), 0);
+    assert.equal(early('child.once("exit", note);\n  await once(child, "close");'), 0);
+    assert.equal(violationsOf("scripts/ci/hello.test.mjs", 'async function run() {\n  const child = spawn("a");\n  let said = "";\n  const closed = once(child, "close");\n  await new Promise((done) => {\n    child.stdout.on("data", (chunk) => {\n      said += chunk;\n    });\n    child.once("exit", () => closed.then(done));\n  });\n}\n')["exit-output"] ?? 0, 0);
+    const beside = (body) => `describe("all", () => {\nasync function other() {\n  const child = spawn("b");\n  await once(child, "close");\n}\n${body}\n});\n`;
+    assert.equal(violationsOf("scripts/ci/hello.test.mjs", beside('function start() {\n  const child = spawn("a");\n  let said = "";\n  child.stderr.on("data", (chunk) => {\n    said += chunk;\n  });\n  return once(child, "exit").then(() => said);\n}'))["exit-output"], 1, "another helper's close doesn't count");
+    const nested = (wait) => `async function run() {\n  const child = spawn("a");\n  let stderr = "";\n  child.stderr.on("data", (chunk) => (stderr += chunk));\n  async function other() {\n    const child = spawn("b");\n    await once(child, "close");\n  }\n  await once(child, "${wait}");\n  return stderr;\n}\n`;
+    assert.equal(violationsOf("scripts/ci/hello.test.mjs", nested("exit"))["exit-output"], 1, "nor does a nested helper's own child");
+    assert.equal(violationsOf("scripts/ci/hello.test.mjs", nested("close"))["exit-output"] ?? 0, 0);
+    assert.equal(early('const reap = async () => {\n    const child = spawn("b");\n    await once(child, "exit");\n  };\n  await once(child, "close");'), 0, "a nested helper's exit isn't this child's");
+    assert.equal(early('await once(other, "exit");\n  await finished(child);'), 0);
+    assert.equal(early('await once(child, "exit");', "scripts/ci/hello.test.mjs", "() => armed()"), 0);
+    assert.equal(early('await once(child, "exit");', "scripts/ci/hello.mjs"), 0);
   });
   test("a shell lock taken with a bare mkdir counts, since a SIGKILLed holder leaves it behind (#12194)", () => {
     const locks = (src) => violationsOf("scripts/hello.sh", `#!/bin/bash\n${src}`)["mkdir-lock"] ?? 0;
@@ -1625,6 +1652,39 @@ if (ARGS.includes("--expired")) {
     const files = spawnSync("git", ["-C", REPO, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "apps/android/app/src/main/*.kt"], { encoding: "utf8" }).stdout.split("\0").filter((path) => path && existsSync(REPO + path));
     assert.deepEqual(files.filter((path) => writes(readFileSync(REPO + path, "utf8"))).sort(), allowed, "keep a setting in CoreStore; a listed file that stops writing leaves the list");
   });
+  test("every load WebTab starts goes through requested(_:), so a Stop pressed before it starts can be held", () => {
+    const unheld = (text) => count(scanFile(text, "swift").code, /(?<!requested\(\s*)(?:\b(?:view|webView)|\$0)[?!]?\s*\.\s*(?:load\w*|reload\w*|goBack|goForward|go)\s*\(/g);
+    assert.equal(unheld("view.load(request)\nwebView?.reload()\nwebView!.goBack()\nview\n  .go(to: item)\nwebView.loadHTMLString(html, baseURL: nil)\nafterHistoryRepair { $0.reload() }"), 6);
+    assert.equal(unheld("requested(view.load(request))\nrequested(webView?.goBack())\nself?.requested($0.reload())\ntab.reload()\nwebView.stopLoading()"), 0);
+    const files = git(["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "apps/iphone/ArdiaUI/Sources/ArdiaWeb/Host/WebTab*.swift"]).toString().split("\0").filter((path) => path && existsSync(REPO + path));
+    assert.ok(files.length > 3);
+    assert.deepEqual(files.filter((path) => unheld(readFileSync(REPO + path, "utf8").replace("webView.go(to: unreached)", ""))), [], "wrap the load in requested(_:); only the history repair, which is refused, skips it");
+  });
+  test("every Android text field a person can reach in Incognito tells the keyboard not to learn (#14184)", () => {
+    const fields = /(?<![\w.])(?:Basic|Outlined|Decorated)?TextField\s*\(/g;
+    const bare = (text) => {
+      const { code } = scanFile(text, "kotlin");
+      const covered = [];
+      for (const { index } of code.matchAll(/(?<!fun )\bNoPersonalizedLearning\s*\([^)]*\)\s*\{/g)) {
+        let at = code.indexOf("{", index);
+        const start = at;
+        for (let depth = 0; at < code.length; at++) {
+          if (code[at] === "{") depth++;
+          if (code[at] === "}" && !--depth) break;
+        }
+        covered.push([start, at]);
+      }
+      return [...code.matchAll(fields)].filter(({ index }) => !covered.some(([start, end]) => index > start && index < end)).length;
+    };
+    assert.equal(bare("BasicTextField(a)\nOutlinedTextField (b)\nNoPersonalizedLearning(on) { Box { BasicTextField(c) } }\nTextField(d)"), 3);
+    assert.equal(bare("NoPersonalizedLearning(on) { OutlinedTextField(a) }\nval x: TextFieldValue = y"), 0);
+    const settings = ["AirTrafficPane", "CustomSiteSearchesPane", "FilterListSettings", "SettingsHome"];
+    const wrappedByCaller = ["AddressField"];
+    const allowed = ["sync/SyncSettings", ...[...settings, ...wrappedByCaller].map((name) => `ui/${name}`)].map((name) => `apps/android/app/src/main/kotlin/com/ardia/android/${name}.kt`);
+    const files = git(["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "apps/android/app/src/main/*.kt"]).toString().split("\0").filter((path) => path && existsSync(REPO + path));
+    assert.ok(files.length > 50);
+    assert.deepEqual(files.filter((path) => bare(readFileSync(REPO + path, "utf8"))).sort(), allowed.sort(), "wrap the field in NoPersonalizedLearning(incognito); a listed file that no longer needs it leaves the list");
+  });
   test("Swift tests open their UserDefaults with ScratchDefaults, because a named suite leaves a plist in ~/Library/Preferences", () => {
     const named = (text) => count(scanFile(text, "swift").code, /(?:\bUserDefaults|\.\s*init)\s*\(\s*suiteName\s*:/g);
     assert.equal(named('let a = UserDefaults(suiteName: name)\nlet b = UserDefaults\n  .init(\n    suiteName : "b")\nlet c = names.map(UserDefaults.init(suiteName:))\nlet d: UserDefaults? = .init(suiteName: name)\n'), 4);
@@ -1660,9 +1720,10 @@ if (ARGS.includes("--expired")) {
     assert.deepEqual(deadAgentDocPaths(REPO, [asDoc(readFileSync(REPO + "NOTICE", "utf8"))]), [], "Point NOTICE at where each file moved, and restore any licence text that went with it");
   });
   test("an iPhone tab stops a page that hasn't shown before it steps Back or Forward (#15876)", () => {
-    const bare = (text) => count(scanFile(text, "swift").code, /(?<!stopUnshownPage\(ifCanStep: \$0\.canGoBack\)\s*)\$0\s*\.\s*goBack\s*\(|(?<!stopUnshownPage\(ifCanStep: \$0\.canGoForward\)\s*)\$0\s*\.\s*goForward\s*\(/g);
+    const bare = (text) => count(scanFile(text, "swift").code, /(?<!stopUnshownPage\(ifCanStep: \$0\.canGoBack\)\s*(?:self\?\.requested\(\s*)?)\$0\s*\.\s*goBack\s*\(|(?<!stopUnshownPage\(ifCanStep: \$0\.canGoForward\)\s*(?:self\?\.requested\(\s*)?)\$0\s*\.\s*goForward\s*\(/g);
     assert.equal(bare("afterHistoryRepair { $0.goBack() }\nself?.stopUnshownPage(ifCanStep: $0.canGoForward)\n$0.goBack()\n$0\n  .goForward()"), 3);
-    assert.equal(bare("self?.stopUnshownPage(ifCanStep: $0.canGoBack)\n$0.goBack()\nself?.stopUnshownPage(ifCanStep: $0.canGoForward)\n$0.goForward()\ntab.goBack()"), 0);
+    assert.equal(bare("self?.stopUnshownPage(ifCanStep: $0.canGoBack)\n$0.goBack()\nself?.stopUnshownPage(ifCanStep: $0.canGoForward)\nself?.requested($0.goForward())\ntab.goBack()"), 0);
+    assert.equal(bare("afterHistoryRepair { [weak self] in self?.requested($0.goBack()) }"), 1);
     const files = git(["ls-files", "-z", "--", "apps/iphone/ArdiaUI/Sources", "apps/iphone/ArdiaRuntime/Sources"]).toString().split("\0").filter((path) => path.endsWith(".swift"));
     assert.ok(files.length > 100);
     assert.deepEqual(files.filter((path) => bare(readFileSync(REPO + path, "utf8"))), [], "call stopUnshownPage(ifCanStep:) first, as WebTab.goBack() does");

@@ -84,9 +84,6 @@ pub fn trim_memory_caches(
         + sidebar::trim_page_snapshots(active_profiles)
 }
 
-#[cfg(target_os = "macos")]
-use gpui_macos as _;
-
 pub fn open_browser_window(
     host: Arc<dyn UiHost>,
     target: OpenWindowTarget,
@@ -146,7 +143,7 @@ pub fn open_browser_window(
             Some(view_host.store()),
             Surface::Browser(id.clone()),
         );
-        launch_frames::watch_first_window(window, Arc::downgrade(&view_host));
+        launch_frames::watch_for_the_first_frame(window, Arc::downgrade(&view_host));
         launch_frames::watch_journey_frames(window);
         cx.new(|cx| {
             if window::saved_frame::APP_SAVES_FRAMES {
@@ -231,11 +228,16 @@ pub fn open_little_ardia_window(
 pub struct UtilityPlacement {
     pub origin: Option<[f32; 2]>,
     pub size: [f32; 2],
+    pub shown: bool,
 }
 
 impl UtilityPlacement {
     pub fn centered(size: [f32; 2]) -> Self {
-        Self { origin: None, size }
+        Self {
+            origin: None,
+            size,
+            shown: false,
+        }
     }
 
     fn bounds(self, cx: &App) -> gpui::Bounds<gpui::Pixels> {
@@ -258,19 +260,30 @@ fn utility_options(
     resizable: bool,
     cx: &App,
 ) -> gpui::WindowOptions {
-    window::window_options(window::WindowSpec {
+    let mut options = window::window_options(window::WindowSpec {
         bounds: placement.bounds(cx),
         class,
         title,
         lights: primitives::theme_bridge::traffic_light_origin(
             ardia_theme::layout::lights::SETTINGS_CENTER,
         ),
-        min: size(px(min[0]), px(min[1])),
+        min: size(
+            px(min[0].min(placement.size[0])),
+            px(min[1].min(placement.size[1])),
+        ),
         background: false,
         host_window: None,
         resizable,
         deep_color: false,
-    })
+    });
+    if placement.shown && placement.origin.is_some() {
+        window::saved_frame::fit_to_displays(&mut options, cx);
+        if let Some(bounds) = options.window_bounds {
+            let fitted = bounds.get_bounds().size;
+            options.window_min_size = options.window_min_size.map(|min| min.min(&fitted));
+        }
+    }
+    options
 }
 
 pub fn open_settings_window(
@@ -286,7 +299,7 @@ pub fn open_settings_window_with_focus(
     focus: bool,
     cx: &mut App,
 ) -> anyhow::Result<AnyWindowHandle> {
-    let show = placement.is_none();
+    let show = placement.is_none_or(|placement| placement.shown);
     let placement =
         placement.unwrap_or_else(|| UtilityPlacement::centered(settings::SETTINGS_SIZE));
     let mut options = utility_options(
@@ -353,12 +366,13 @@ pub fn open_import_window(host: Arc<dyn UiHost>, cx: &mut App) -> anyhow::Result
     )
 }
 
-pub fn open_import_window_unshown(
+pub fn open_import_window_at(
     host: Arc<dyn UiHost>,
     placement: UtilityPlacement,
     cx: &mut App,
 ) -> anyhow::Result<AnyWindowHandle> {
-    open_import(host, placement, false, cx)
+    let show = placement.shown;
+    open_import(host, placement, show, cx)
 }
 
 fn open_import(

@@ -168,7 +168,7 @@ pub fn open_store(config: &LaunchConfig) -> anyhow::Result<(Arc<BrowserStore>, b
         log::warn!("the last starts didn't finish, so the session opens with its tabs unloaded");
     }
     if let Some(problem) = problem {
-        log::warn!("couldn't bring back the session the launch guard set aside: {problem}");
+        log::warn!("couldn't fully bring back the session the launch guard set aside: {problem}");
     }
     if let SessionSource::Backup { age_days, .. } = &report.source {
         RESTORED_BACKUP_DAYS.store(*age_days, std::sync::atomic::Ordering::Relaxed);
@@ -335,7 +335,7 @@ fn download_history_counts(
 }
 
 fn launch(mut config: LaunchConfig) -> anyhow::Result<i32> {
-    let _instance = match crate::instance::claim(&config.data_dir)? {
+    let instance = match crate::instance::claim(&config.data_dir)? {
         crate::instance::Claim::Ours(lock) => lock,
         crate::instance::Claim::Taken { pid } => {
             let exit = crate::instance::hand_off(&mut config, pid);
@@ -353,7 +353,11 @@ fn launch(mut config: LaunchConfig) -> anyhow::Result<i32> {
     prepare_environment(&config);
     crate::launch_journey::mark_startup();
     crate::profiling::start(&config.data_dir);
-    platform::launch(config, adopts)
+    let ended = platform::launch(config, adopts);
+    if !ardia_telemetry::writes_ended() {
+        std::mem::forget(instance);
+    }
+    ended
 }
 
 pub(crate) fn launch_standalone(config: LaunchConfig, adopts: bool) -> anyhow::Result<i32> {

@@ -17,9 +17,8 @@ first build. Each area also runs on its own:
 | `packages/ardiacore` | `node --test "packages/ardiacore/tests/*.test.mjs"` | Engine wiring, uBlock Origin filters/scriptlets and Chromium helper tests |
 | `extras/raycast-ardia` | `node --test extras/raycast-ardia/src/scripts.test.ts` | AppleScript quoting and parsing |
 
-End-to-end checks need a built app and are run by hand. Each runs hidden instances through `scripts/lib/instance.mjs`
-and prints one line per check (PASS/FAIL, ms), a failure's first lines, then a summary with the path of the log that
-holds the rest.
+End-to-end checks need a built app and are run by hand. Checks written in Node start their hidden instances through
+`scripts/lib/instance.mjs`.
 
 | Check | Run | Guards |
 | --- | --- | --- |
@@ -89,6 +88,8 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
 - CI runs short jobs on GitHub's runners and heavy ones on Blacksmith; the [runner guide](ci-runners.md) lists which.
   On fresh Mac releases, `gpui-smoke` and `gpui-invariants` consume the signed ZIP while `appcast-deltas` builds
   Sparkle updates on `macos-26`. Both `gpui-update-smoke` and `publish` require that feed.
+  The release's `macos-tests` run on `blacksmith-6vcpu-macos-27`, except `signed`: `signed-carryover.test.mjs` skips itself
+  anywhere but on GitHub's machines, so keep it in that suite.
   `intel-launch` stays on `blacksmith-6vcpu-macos-27` for Rosetta 2 (#10622). `engine-ci.yml` `pr-mac` and `main-mac` run on
   `blacksmith-12vcpu-macos-27` (`main-mac` overlaps `publish.sh`, using `AC_LOCK_ROOT=$dest/.locks`, with `mac_tree.sh pack`).
   Linux x64 uses 8 vCPUs for all `ci-package` builds, including full CI, and 16 vCPUs for versioned releases.
@@ -110,6 +111,9 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
   the build at once. A newer push or pull request run cancels the one before it (`engine-series.yml` cancels only
   superseded pull request runs: each push runs on its own); manual and release runs each have their own
   group and are never cancelled.
+- A push to main scopes `linux.yml`, `windows.yml` and `mobile-core.yml` from everything that changed since main's last
+  green run of the same workflow, so a red or cancelled run's changes are covered by the next one. Without a green run to compare with,
+  they build everything.
 - Jobs on Blacksmith keep their `actions/cache` entries in Blacksmith's cache (25 GB per repo, least recently used
   entries over 7 days old evicted; `blacksmith cache list` or the Blacksmith dashboard shows them). GitHub's cache
   REST API doesn't see those, so `caches.yml` prunes only what GitHub's runners and Blacksmith's macOS runners save.
@@ -136,7 +140,7 @@ must invalidate the attempt; confirm a legitimate new attempt still works afterw
 removal preserves an unrelated app Keychain item. Do not claim a dispatched WebKit call can be recalled: check its
 original-document/field binding and count success only after the DOM acknowledgement.
 
-Use the existing `ArdiaPasswordsTests` and sync-logins suites for storage, bounds and transition invariants, through
+Use the existing sync-logins suites for storage, bounds and transition invariants, through
 `scripts/agent/run --check` on the Mac with `LIBDISPATCH_COOPERATIVE_POOL_STRICT=1`. Follow the whole-suite and
 repeat guidance above when those paths change. Screens and native input belong in the real app, not a replacement
 picker or mocked fill sink. Record short action-only clips and decode them before reporting; align video timestamps
@@ -344,10 +348,27 @@ Windows attached checks are skipped when every changed path is macOS-only.
 **What a ready pull request runs.** Once it is ready for review, a change to shared code in `ardia-ui`, `ardia-engine`,
 `ardia-webkit` or shared GPUI runs the native Mac tests and Mac lint, and one in `ardia-ui` also compiles and lints for
 Windows. The `land` label starts nothing and adds nothing. A draft skips the Mac and Windows tests.
-Other shared code, such as `ardia-state`, and portable tests still run on Linux only, so green CI doesn't prove them on
+
+**Tests that depend on the Mac's file system.** A Mac ignores upper and lower case in file names and reaches its temporary
+folder through a link, so a test can pass on Linux and fail there. A ready pull request that touches a crate in
+`MACOS_FILESYSTEM_CRATES` (`scripts/ci/gpui-plan.py`: `ardia-app`, `ardia-fs`, `ardia-import-readers`, `ardia-profile`,
+`ardia-sync`, `ardia-ui`) runs the native Mac tests, without Mac lint unless something else asks for it. Those include each
+test in these crates whose own body makes a call in `FILESYSTEM_CALL` (`scripts/ci/gpui-tests.py`: links, `canonicalize`,
+folder identity). Add a new helper's name there if a test reaches the file system through it. The list holds only crates
+whose test binaries the Mac builds anyway. The link tests in `ardia-state` and `ardia-shell` would each need another binary,
+so they run on Linux only.
+
+Other shared code, such as `ardia-state`, and other portable tests still run on Linux only, so green CI doesn't prove them on
 Windows or a Mac. Before asking for `land`, show
 the new tests passing by name on Windows and on a Mac (`scripts/agent/run --ci --runner windows`, and a build Mac or
 `--runner macos`), or write "Linux only" in the pull request.
+
+**A failure with an open issue names it.** When a test in `scripts/ci/known-issues.json` fails or hangs, `gpui-tests.py` ends
+with one line, `KNOWN ISSUE #<number>: <test> has failed before, see <link>`, and the job still fails. The root test runner
+does the same for messages. `tests` holds Rust test function names and `output` holds text that only a failure prints, such as
+a harness's `FAIL …` line. Read the issue before re-running: a listed test can also fail for a new reason. List only open
+issues, and delete the entry in the pull request that closes one. `gpui-tests.test.py` fails when a listed test or message is
+gone from the source.
 
 A push to main that touches `gpui.yml`'s paths tests everything that changed since main's last green `gpui.yml` run. A
 newer push can replace a run that is still waiting; the next one covers its changes too. Without a green run to compare
@@ -361,44 +382,37 @@ For warm macOS and Windows test builds, `gpui-tests.py` uses the extra unificati
 `ardia-test-features`. Inspect the actual Cargo package flags and dev-dependencies before trimming
 `UNIFY_CRATES`. For example, `ardia-sync` tests use `ardia-mobile-sync` for phone interoperability.
 
-macOS lists the compiled test binaries directly. Linux and Windows shards list the archived binaries.
+macOS lists the compiled test binaries directly. Linux shards list the archived binaries, and Windows lists the ones it just built.
 All three run exact-name libtest chunks. macOS groups up to 24 tests per process, Linux and Windows up to four.
 On macOS, keep tests that change process-wide state in `MACOS_ISOLATED_TESTS`. These and
 `race_lab::` tests each get a fresh process. The `secret_service` and `bundle_script::` tests share
 one serial lane across build batches. Focused macOS reports keep every test in each selected target
 in the inventory so the coverage job catches any portable test missing from Linux.
-The shard scheduler assigns heavier chunks first to the least loaded shard, accounting for serial tests
-and Windows harnesses. A sweep that runs for a minute holds one core while every other test finishes
+The shard scheduler assigns heavier chunks first to the least loaded shard, accounting for serial tests. A sweep that runs for a minute holds one core while every other test finishes
 around it. Split such a sweep into one test per case or part, with a test that proves the parts still cover every case (`config_matrix`,
 `nested_fold` and `command_routes` show the pattern). Windows runs `race_lab::` chunks first and two at a time.
-On the 16-vCPU Windows runner, `GPUI Windows (x64) build` compiles the test binaries
-once (`gpui-tests.py windows-build`), packs every test, harness and non-test binary, workspace cdylib and
-workspace build-script `OUT_DIR` (the `gpui_windows` debug shaders, the `fake_engine` DLL) into one zstd tar beside a
-`manifest.json` of their repo-relative paths, uploads the archive as `gpui-windows-tests`, and saves the cache.
-Windows and Linux pack the built executables while Cargo runs doctests. Linux stages stripped copies as Cargo
+On the 16-vCPU Windows runner, `GPUI Windows (x64)` compiles the test binaries once
+(`gpui-tests.py windows-build --in-place`), writes a `manifest.json` of their repo-relative paths, runs them from the same
+`target` directory (`gpui-tests.py windows --archive ...`) and saves the cache. Without `--in-place`, `windows-build` packs
+them into one zstd tar beside the manifest instead, for a run in another checkout at the same path.
+Linux, and Windows without `--in-place`, pack the built executables while Cargo runs doctests. Linux stages stripped copies as Cargo
 reports linked test executables. The final archive list still comes from the selected tests, harnesses and shared
 libraries. Both packing and doctests must finish before pruning the target or writing the manifest. Linux readers
 unmount the disposable overlay during upload and check the unmount result before sticky disk post actions.
-The `GPUI Windows (x64) shard k` matrix jobs run without a Rust toolchain. Each unpacks the archive
-into the same `D:\a\ardia\ardia` checkout (the binaries carry compiled-in `CARGO_MANIFEST_DIR` and `OUT_DIR`
-paths, so the manifest refuses any other root), lists the same chunks and runs chunk `k` of every `n`
-(`--archive ... --shard k/n`). Shard 1 reports the build's doctests, the second shard (or a lone one) runs the
+The test step lists the chunks and runs them, then the harnesses one at a time (they share the desktop), then the
 `gpui_windows` checks (window icon, foreign window shade, window frame, taskbar icon, file dialogs, shadow knockout,
 `GPUI_WINDOWS_CHECKS` in `gpui-tests.py`, each with its exact passing count) from the built lib test binary
-whenever `gpui_windows` is tested. With two shards, the first runs `attached_windows` and the second runs the
-other harnesses. Larger matrices use `windows_shard_harnesses` to distribute them. The `GPUI Windows shards` job
-fails when the build or any shard failed, and checks the shard reports: one report from every shard, one shared
-test inventory, and every listed test passed on exactly one shard. A chunk that takes a minute or more prints its
-test names.
+whenever `gpui_windows` is tested. `verify-windows` then checks that every listed test passed exactly once. A chunk that takes five
+seconds or more prints its test names.
 Every test process `gpui-tests.py` starts prints `==> start <label>` (the chunk's test names, or the harness)
 before it runs, and a heartbeat names each one still running every `GPUI_TESTS_HEARTBEAT` seconds (60). The
-Windows and Linux shard test steps and the macOS test step set `GPUI_TESTS_DEADLINE` well below their job's
+Linux shard, Windows and macOS test steps set `GPUI_TESTS_DEADLINE` well below their job's
 `timeout-minutes`. The budget counts from the job's first step (`GPUI_TESTS_JOB_STARTED`, set by the shared
 `job-clock` step), so setup time is included. Ordinary timeouts report `TIMEOUT ... hung in <test>`, the process tree
 and captured output. Independent timers dump Python stacks and active children ten seconds after the deadline
-and force exit 124 after thirty seconds, even if cleanup stalls. Windows shards put Python in a kill-on-close
+and force exit 124 after thirty seconds, even if cleanup stalls. Windows test runs put Python in a kill-on-close
 Job Object before creating children. Only Python owns its handle, so exiting also terminates surviving descendants.
-The Windows step has its own 18-minute timeout covering shell setup and interpreter stalls.
+The Windows step has its own 26-minute timeout covering shell setup and interpreter stalls.
 nextest runs report slow tests by name and stop a test after five 60-second periods.
 `gpui-tests.test.py` checks that each GPUI test step keeps its deadline at least 5 minutes under the job limit.
 The planner compares the Windows and Linux crate sets for each run. In `focused` mode, Linux covers
@@ -416,13 +430,19 @@ containing `ardia-ui` use 12 `blacksmith-4vcpu-ubuntu-2404` shards, and scopes w
 Other scopes use one shard for one or two crates, then one per crate up to 12. Tests that mostly sleep on a real
 timer (`LIBTEST_WAITING_TESTS`) are balanced apart from the rest and run in two extra lanes, so they never hold a CPU
 worker. List a test there only when its time barely changes between runs and it has
-no tight real-time budget (`class3_sync_cold_init` stays out, #10507). The first shard reports doctests and the last runs the
+no tight real-time budget (`class3_sync_cold_init` stays out, #10507). The planner tests fail when a new content blocker or
+control event test uses one of their fixed waits without being listed. The first shard reports doctests and the last runs the
 attached harnesses. `GPUI Linux shards` verifies every listed test passed exactly once across all reports.
 When tuning `LIBTEST_SINGLETON_WEIGHTS`, put specific names before broader prefixes. The log reports
 elapsed time for the whole chunk. Split suspected outliers before attributing that time to one test.
 The ten macOS app harnesses share one Cargo target. Run one with
 `cargo test --locked -p ardia-app --test macos_harnesses -- <name>`. Each invocation starts a separate
 process on its own AppKit main thread. A harness that relaunches itself must pass its name to the child.
+To repeat a flaky check without the rest, add `--only=<part of its name>`: `cargo test --locked -p ardia-app --test
+macos_harnesses -- webkit_native --only=early_stop` or `cargo test --locked -p gpui_platform --test attached_macos --
+--only=fades_a_material`. A name that matches nothing fails and lists the names. `webkit_native` can run only its last
+checks this way: the ones written straight into `run()` build on each other. Write a new check as a function in its
+`groups!` list, or in `checks!` for `attached_macos`.
 As Cargo reports linked executables, finish `attached_macos` before starting any test lanes. During the
 build, up to two workers draw from the same weighted libtest queue used after Cargo exits. Up to three
 harness lanes run alongside them. Both engine harnesses stream after the attached barrier. Each runs in
@@ -434,20 +454,21 @@ in separate lanes alongside libtest and one sequential lane for the remaining fo
 Reserve one core per foreground lane including WebKit, with at least one libtest worker.
 Harness logs are buffered by lane, so their print order does not show when processes started.
 macOS Clippy runs in its own scoped `GPUI lint (macOS)` job (`macos-lint`) on `blacksmith-6vcpu-macos-27`, cached under
-`gpui-macos-clippy-v2` so the shared native test cache stays lean. Add a harness to a parallel lane only when it uses
+`gpui-macos-clippy-v3` so the shared native test cache stays lean. Add a harness to a parallel lane only when it uses
 its own scratch dir and port and never takes key focus. The GPUI crates
 job checks the inventories against the passing reports. Tests already marked ignored are counted
 separately. `GPUI Linux (x64) build` runs on `blacksmith-16vcpu-ubuntu-2404`. Both lint jobs use
 `blacksmith-4vcpu-ubuntu-2404` and `GPUI lint (Windows)` cross-compiles with `cargo-xwin`.
-`GPUI Windows (x64) build` runs on
-`blacksmith-16vcpu-windows-2025` with Blacksmith's per-commit cache, and its shards unpack the build archive on
-free `windows-latest` (`scripts/agent/run --runner windows` uses `blacksmith-8vcpu-windows-2025`). `GPUI macOS (native)` runs on `blacksmith-12vcpu-macos-27` and `GPUI macOS bundle` on `blacksmith-6vcpu-macos-27`.
-Both jobs and the Windows test build skip draft pull requests unless labelled `full-ci` or `land`. Marking a draft
-ready for review runs them, and the Land gate refuses a draft. The Agent check workflow reads the macOS cache for
+`GPUI Windows (x64)` builds and tests on
+`blacksmith-16vcpu-windows-2025` with Blacksmith's per-commit cache (`scripts/agent/run --runner windows` uses `blacksmith-8vcpu-windows-2025`). `GPUI macOS (native)` and `XCFramework and Swift package` run on `blacksmith-12vcpu-macos-27`, `GPUI macOS bundle` and `iPhone UI tests` on `blacksmith-6vcpu-macos-27`.
+`GPUI macOS (native)` and the Windows test build skip draft pull requests unless labelled `full-ci` or `land`. Marking a
+draft ready for review runs them, and the Land gate refuses a draft. `GPUI macOS bundle` runs on a pull request, draft or
+ready, only with `land` or `full-ci`, and on every `main` push that touches packaging inputs and every release tag. The Agent check workflow reads the macOS cache for
 its Xcode version.
 
-`windows.yml` splits `scripts/windows/installer-check.ps1` with `-Shard 1` and `-Shard 2`; without `-Shard` it runs
-everything. Give a new slow check a shard, and keep the two about equally long ([CI runners](ci-runners.md)).
+`windows.yml` splits `scripts/windows/installer-check.ps1` into shards `1` to `4`; without `-Shard` it runs everything.
+Give a new slow check a shard, and keep the jobs about equally long ([CI runners](ci-runners.md)). A release runs them on
+the installer it ships.
 
 `crates/ardia-engine/tests/kept_panels.mm` opens real windows and file panels, because AppKit only drops a sheet that is really
 on screen. It runs on CI and is skipped elsewhere: set `ARDIA_TEST_DESKTOP=1` on a Mac nobody is using to run it.

@@ -285,7 +285,7 @@ test("the toolchain cache key names the runner, the pinned channel and the targe
 
 test("GPUI Windows starts retried rustup alongside Cargo without a serial toolchain cache", () => {
   const workflow = readFileSync(join(REPO, ".github/workflows/gpui.yml"), "utf8");
-  assert.match(workflow, /cache_prefix: gpui-windows-v4\s+cache_toolchain: "false"/);
+  assert.match(workflow, /cache_prefix: gpui-windows-v5\s+cache_toolchain: "false"/);
   const { jobs } = YAML.parse(readFileSync(join(REPO, ".github/workflows/windows.yml"), "utf8"));
   for (const cpu of ["x64", "arm64"]) {
     const rust = jobs[`gpui-${cpu}-build`].steps.find((step) => step.uses === "./.github/actions/rust-env");

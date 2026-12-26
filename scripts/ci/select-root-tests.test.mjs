@@ -4,7 +4,7 @@ import { globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
-import { chooseShards, fileWeight, globToRegExp, namedPaths, namesFile, partitionFiles, readRootTestGlobs, scopedTestFiles, selectGlobs, shardOnePenalty, skipExpected } from "./select-root-tests.mjs";
+import { chooseShards, CONVENTIONS_OWNED_TESTS, fileWeight, globToRegExp, namedPaths, knownIssueNotices, namesFile, partitionFiles, readRootTestGlobs, scopedTestFiles, selectGlobs, shardOnePenalty, skipExpected } from "./select-root-tests.mjs";
 import { requirePackage } from "../lib/packages.cjs";
 import "../lib/scratch-git.mjs";
 
@@ -457,6 +457,13 @@ test("--run prints every skipped test, and in CI fails on one that skips for a r
   assert.equal(skipExpected("needs codesign", "darwin"), false, "a Mac has it");
 });
 
+test("a root test failure with an open issue names that issue", () => {
+  const [notice, ...rest] = knownIssueNotices("Error: ci-status watchers still run in /tmp/x:\n1 python3");
+  assert.match(notice, /^::notice::KNOWN ISSUE #15849: .*\/issues\/15849$/);
+  assert.deepEqual(rest, []);
+  assert.deepEqual(knownIssueNotices("Error: something new"), []);
+});
+
 test("a change to the Linux ELF checks official-plugins.py imports runs the official plugins tests", () => {
   for (const file of ["scripts/linux/runtime_files.py", "scripts/linux/elf_fixture.py"]) {
     assert.ok(selectGlobs({ eventName: "pull_request", allGlobs: [], changedFiles: [file] }).globs.includes("scripts/release/official-plugins.test.mjs"), file);
@@ -475,5 +482,13 @@ test("ordinary crate edits run the fast embed test without the full workflow-pat
   }
   for (const file of ["Cargo.toml", "crates/ardia-ui/Cargo.toml", ".github/workflows/gpui.yml", "scripts/lib/cargo-path.sh", "scripts/linux/build-gpui.sh", "scripts/agent/locked"]) {
     assert.ok(route(file).includes("scripts/ci/workflow-paths.test.mjs"), `${file} runs workflow-paths.test.mjs`);
+  }
+});
+
+test("every root test Checks skips is run unconditionally by Conventions", () => {
+  const conventions = readFileSync(".github/workflows/conventions.yml", "utf8");
+  assert.doesNotMatch(conventions, /^\s*paths:/m);
+  for (const file of CONVENTIONS_OWNED_TESTS) {
+    assert.ok(conventions.includes(file), `${file} is run by conventions.yml`);
   }
 });

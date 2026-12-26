@@ -517,6 +517,14 @@ impl<T: DesktopTransport> DesktopEngine<T> {
             .map(|_| ())
     }
 
+    pub(super) fn note_page_in_front(&self, window: EngineWindowId, key: &str) -> EngineResult<()> {
+        self.now(
+            "window.op",
+            self.window_target(window, json!({ "op": "pageInFront", "key": key })),
+        )
+        .map(|_| ())
+    }
+
     fn open_by_op(
         &self,
         window: EngineWindowId,
@@ -1913,6 +1921,7 @@ mod tests {
             Err(EngineError::Unsupported(_))
         ));
         assert_eq!(v1.engine.unsupported_ops(), 5);
+        answer(&v1.host, "peek.config ", json!({ "error": "unsupported" }));
         assert!(matches!(
             v1.engine.set_link_keys("alt", "shift"),
             Err(EngineError::Unsupported(_))
@@ -1967,6 +1976,22 @@ mod tests {
             .tab_command(v2.tab, TabCommand::ResolveUnresponsive { terminate: true })
             .unwrap();
         assert_eq!(v2.engine.unsupported_ops(), 5);
+        v2.engine.set_link_keys("alt", "altShift").unwrap();
+        assert_eq!(
+            last(&v2.host),
+            (
+                "peek.config".into(),
+                json!({ "peek": "alt", "split": "altShift" }),
+                0
+            )
+        );
+        assert_eq!(v2.engine.unsupported_ops(), 5);
+        answer(&v2.host, "peek.config ", json!({ "error": "unsupported" }));
+        assert!(matches!(
+            v2.engine.set_link_keys("shift", "altShift"),
+            Err(EngineError::Unsupported(_))
+        ));
+        assert_eq!(v2.engine.unsupported_ops(), 6);
     }
 
     #[test]
@@ -2049,6 +2074,23 @@ mod tests {
         assert_eq!(last(&s.host).0, "tab.op");
         assert_eq!(last(&s.host).1["key"], popup_key);
         assert_eq!(last(&s.host).1["op"], "nativeView");
+
+        let limit = TabCommand::SetPopupMaxHeight { height: 380 };
+        answer(&s.host, "tab.op setPopupMaxHeight", json!({ "ok": true }));
+        s.engine.tab_command(popup, limit.clone()).unwrap();
+        assert_eq!(
+            last(&s.host).1,
+            json!({ "key": popup_key, "op": "setPopupMaxHeight", "height": 380 })
+        );
+        answer(
+            &s.host,
+            "tab.op setPopupMaxHeight",
+            json!({ "error": "unsupported" }),
+        );
+        assert!(matches!(
+            s.engine.tab_command(popup, limit),
+            Err(EngineError::Unsupported(_))
+        ));
 
         let sink = s.host.sink.lock().clone().unwrap();
         sink(

@@ -481,13 +481,17 @@ To repeat a flaky check without the rest, add `--only=<part of its name>`: `carg
 macos_harnesses -- webkit_native --only=early_stop` or `cargo test --locked -p gpui_platform --test attached_macos --
 --only=fades_a_material`. A name that matches nothing fails and lists the names. `webkit_native` can run only its last
 checks this way: the ones written straight into `run()` build on each other. Write a new check as a function in its
-`groups!` list, or in `checks!` for `attached_macos`.
+`groups!` list, or in `checks!` for `attached_macos`. Without `ARDIA_WEBKIT_NATIVE_PART`, `webkit_native` runs every
+part in one process. CI runs one process per part, and each sets its own `ARDIA_DATA_DIR` because WebKit's website data is
+kept per data folder and profile. The job takes as long as its slowest part (`==> harness webkit_native <part> ended
+after`), so put a slow new check in the shortest one.
 As Cargo reports linked executables, finish `attached_macos` before starting any test lanes. During the
 build, up to two workers draw from the same weighted libtest queue used after Cargo exits. Up to three
-harness lanes run alongside them. Both engine harnesses stream after the attached barrier. Each runs in
+harness lanes run alongside them, and the WebKit lanes, which mostly wait on pages, run in a pool of their own. Both engine harnesses stream after the attached barrier. Each runs in
 its own process. `framework_load` never starts Chromium and `appkit_main_thread` orders its background
 window behind other windows with activation prohibited. Move any future foreground checks to the serial lane.
-Duplicate Cargo messages must never schedule a second run. Run `webkit_native`, `webkit_tab_stores` and
+Duplicate Cargo messages must never schedule a second run. Run `webkit_tab_stores`, each `webkit_native` part
+(`ARDIA_WEBKIT_NATIVE_PART` selects `pages`, `last`, `videos` or `framed-videos`) and
 each `scale` part (`ARDIA_SCALE_PART` selects owner with 4x, auto-hiding sidebar or tabs on top)
 in separate lanes alongside libtest and one sequential lane for the remaining foreground harnesses.
 Reserve one core per foreground lane including WebKit, with at least one libtest worker.

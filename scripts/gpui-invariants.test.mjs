@@ -1790,7 +1790,9 @@ test("every macOS harness check that stands alone can be run by name", () => {
     assert.deepEqual(lists.filter((list) => !picked.includes(list)), [], `${name}: add the list to run_only, so --only can repeat its checks`);
     assert.deepEqual(lists.filter((list) => !runs(list)), [], `${name}: the full run leaves out this list`);
   };
-  reached("webkit_native", app, "groups", (list) => new RegExp(`\\bin ${list} \\{\\s*group\\(`).test(everything));
+  const parts = matches(app, /\bconst GROUP_PARTS: [^=]+= &\[([\s\S]*?)\];/g).join("");
+  const runsParts = /\bin GROUP_PARTS\b[^{]*\{\s*group\(/.test(everything);
+  reached("webkit_native", app, "groups", (list) => new RegExp(`\\bin ${list} \\{\\s*group\\(`).test(everything) || (runsParts && new RegExp(`\\b${list}\\b`).test(parts)));
   assert.deepEqual(matches(everything, /\b(\w+)\(\s*&mut run(?:,\s*&(?:base|server))*,?\s*\)/g).filter((name) => name !== "group"), [],
     "webkit_native: run the check from a groups! list, so --only can repeat it");
   const attached = withoutComments(read("third_party/gpui/gpui_platform/tests/attached_macos.rs"));

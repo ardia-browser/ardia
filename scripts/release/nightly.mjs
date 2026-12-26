@@ -181,7 +181,7 @@ async function survey(io, wanted, issue, checked) {
     const named = [...new Set([...written.matchAll(/#(\d+)\b/g), ...notes.matchAll(/\/pull\/(\d+)\b/g)].map((match) => match[1]))];
     const onMain = local("git", "log", "--format=%s", main);
     const missing = [];
-    for (const number of named.filter((candidate) => !onMain.includes(`(#${candidate})`))) {
+    for (const number of named.filter((candidate) => ![`(#${candidate})`, `Merge pull request #${candidate} from `].some((subject) => onMain.includes(subject)))) {
       const [item] = await github(`${API}/issues/${number}`, "{title, state, pull: (.pull_request != null), merged: (.pull_request.merged_at != null)}", { missing: true });
       if (item?.pull && (item.state === "open" || item.merged)) missing.push(`#${number} (${item.title})`);
     }

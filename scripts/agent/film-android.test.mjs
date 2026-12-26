@@ -122,6 +122,16 @@ test("theme and navigation steps switch Android and wait until it says so", () =
   ]);
   const stuck = 'print(device.step("theme", "dark", None), device.step("navigation", "buttons", None), sep="\\n")';
   assert.equal(looks(stuck, true), "Android didn't switch its theme to dark\nAndroid didn't switch its navigation to buttons");
+  const slow = (wanted, seconds) => looks(`quick, limits = device.shell, []
+def slowly(command, limit=60, **options):
+    limits.append(limit)
+    now[0] += ${seconds}
+    return quick(command)
+device.shell = slowly
+print(device.step("theme", "${wanted}", None), max(limits) <= film.LOOK_CHANGES_WITHIN, all(a > b for a, b in zip(limits, limits[1:])))`);
+  assert.equal(slow("dark", 5), "None True True");
+  assert.equal(slow("dark", 9), "Android took over 20 seconds to switch its theme to dark True True");
+  assert.equal(slow("light", 21), "Android took over 20 seconds to switch its theme to light True True");
 });
 
 test("each side starts with the look the emulator booted with", (t) => {
@@ -130,7 +140,13 @@ test("each side starts with the look the emulator booted with", (t) => {
   assert.deepEqual(filmed(t, { looks: booted, replies }), { problems: [], recording: "this side's recording" });
   const left = filmed(t, { looks: booted, replies: { ...replies, "cmd uimode night": [0, "Night mode: yes"] } });
   assert.deepEqual(left, { problems: ["Android didn't switch its theme to light"], recording: null });
-  assert.match(readFileSync(script, "utf8"), /looks = \{kind: name for kind in LOOKS .*\n        for side in \("before", "after"\):\n            result\[side\] = film\(.*, looks\)/);
+  for (const side of ["before", "after"]) {
+    const lost = filmed(t, { side, looks: booted, replies: { ...replies, "cmd uimode night": [1, "device offline"] } });
+    assert.match(lost.problems.join(), /^Android's theme couldn't be set to light: .*device offline$/);
+    assert.equal(lost.recording, null, "a side whose look is unknown is never filmed");
+  }
+  assert.equal(python('print(film.USUAL_LOOKS.keys() == film.LOOKS.keys(), all(name in film.LOOKS[kind][1] for kind, name in film.USUAL_LOOKS.items()))'), "True True");
+  assert.match(readFileSync(script, "utf8"), /looks = \{kind: device\.look\(kind\) or USUAL_LOOKS\[kind\] for kind in LOOKS\}\n        for side in \("before", "after"\):\n            result\[side\] = film\(.*, looks\)/);
 });
 
 test("a label matches the start of visible text or an accessibility label", () => {

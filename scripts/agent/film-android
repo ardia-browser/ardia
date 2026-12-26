@@ -43,7 +43,7 @@ A scenario is a text file with one step per line:
 A step that fails on the after side, or a crash there, fails the run. On the before side both are only reported, since
 the bug may be what stops it. A setting the before side doesn't have yet is skipped there. A screen that can't be read,
 a device command that fails and a recording that ends early (at 170 seconds) all count as failed steps. Each side starts
-with the theme and navigation the emulator booted with.
+with the theme and navigation the emulator booted with, or light with gestures if it can't say.
 --api 29 is Android 10 with its original WebView 74; 35 is Android 15; 36 is Android 16, which keeps drawing the keyboard
 while it slides away.
 --dry-run checks the scenario and prints the plan without starting anything.
@@ -70,6 +70,8 @@ LOOKS = {
         "buttons": ("0", "cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.threebutton"),
     }),
 }
+USUAL_LOOKS = {"theme": "light", "navigation": "gestures"}
+LOOK_CHANGES_WITHIN = 20
 LONGEST_FILM = 170
 DRAG_MILLIS = 1200
 TEST_RUNNER = """
@@ -141,7 +143,7 @@ class Device:
         except subprocess.TimeoutExpired:
             if may_fail:
                 return b"" if binary else ""
-            raise DeviceError(f"adb {said} took over {limit} seconds") from None
+            raise DeviceError(f"adb {said} took over {limit:g} seconds") from None
         if ran.returncode and not may_fail:
             raise DeviceError(f"adb {said} failed: {(ran.stderr or ran.stdout).decode('utf-8', 'replace').strip()[-300:]}")
         return ran.stdout if binary else ran.stdout.decode("utf-8", "replace")
@@ -169,16 +171,19 @@ class Device:
         except DeviceError:
             pass
 
-    def look(self, kind):
+    def look(self, kind, limit=60):
         ask, looks = LOOKS[kind]
-        said = self.shell(ask).strip()
+        said = self.shell(ask, limit).strip()
         return next((name for name, (answer, _) in looks.items() if said == answer), None)
 
     def change_look(self, kind, name):
-        if self.look(kind) == name:
-            return None
-        self.shell(LOOKS[kind][1][name][1])
-        return None if until(lambda: self.look(kind) == name, 10) else f"Android didn't switch its {kind} to {name}"
+        deadline = time.monotonic() + LOOK_CHANGES_WITHIN
+        left = lambda: max(deadline - time.monotonic(), 0.1)
+        if self.look(kind, left()) != name:
+            self.shell(LOOKS[kind][1][name][1], left())
+            if not until(lambda: self.look(kind, left()) == name, left()):
+                return f"Android didn't switch its {kind} to {name}"
+        return None if time.monotonic() <= deadline else f"Android took over {LOOK_CHANGES_WITHIN} seconds to switch its {kind} to {name}"
 
     def find(self, label, tries=6):
         for attempt in range(tries):
@@ -350,11 +355,14 @@ def record(device, side, steps):
 
 
 def film(device, side, apks, settings, steps, looks):
-    try:
-        for kind, name in looks.items():
+    for kind, name in looks.items():
+        try:
             problem = device.change_look(kind, name)
-            if problem:
-                return [problem]
+        except DeviceError as error:
+            problem = f"Android's {kind} couldn't be set to {name}: {error}"
+        if problem:
+            return [problem]
+    try:
         problems = prepare_app(device, side, apks, settings)
     except DeviceError as error:
         problems = [f"the app couldn't be prepared: {error}"]
@@ -403,7 +411,7 @@ def on_runner(options):
             raise RuntimeError("Android's home screen never came up")
         for verb in ("recents", "home"):
             device.step(verb, "", OUT / "warm-up")
-        looks = {kind: name for kind in LOOKS if (name := device.look(kind))}
+        looks = {kind: device.look(kind) or USUAL_LOOKS[kind] for kind in LOOKS}
         for side in ("before", "after"):
             result[side] = film(device, side, apks[side], settings, steps, looks)
         device.adb("emu", "kill", may_fail=True)

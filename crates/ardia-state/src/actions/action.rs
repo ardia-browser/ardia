@@ -28,6 +28,7 @@ pub struct NewTab {
     pub opens_split: bool,
     pub container: Option<ContainerId>,
     pub by_page: bool,
+    pub source: NewTabSource,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -559,6 +560,9 @@ pub enum Action {
     },
     RemoveDownload {
         id: String,
+    },
+    RemoveDownloads {
+        ids: Vec<crate::ids::DownloadId>,
     },
     NoteEngineDownloadsListed(crate::downloads::EngineListing),
     ForgetEngineRemovals {

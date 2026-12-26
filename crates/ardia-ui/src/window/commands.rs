@@ -114,7 +114,7 @@ impl BrowserWindowView {
         }
         let home = self.host.new_tab_home(&self.window_id);
         if home.url.is_some() {
-            let _ = self.open_new_tab_home(&home, window, cx);
+            let _ = self.open_new_tab_home(&home, NewTab::by_command(), window, cx);
             self.on_store(ardia_state::Topics::ALL, window, cx);
             return;
         }
@@ -122,7 +122,7 @@ impl BrowserWindowView {
         self.dispatch(
             Action::NewTab {
                 window: self.window_id.clone(),
-                tab: NewTab::default(),
+                tab: NewTab::by_command(),
             },
             window,
             cx,
@@ -632,10 +632,11 @@ impl BrowserWindowView {
         }
         if let Some(arg) = id.strip_prefix(crate::sidebar::clean_up_upsell::UNDO_PREFIX) {
             ardia_telemetry::counts::count("clean_up_undos");
-            for action in
-                crate::sidebar::clean_up_upsell::undo_actions(&self.state, &self.window_id, arg)
-            {
-                self.dispatch(action, window, cx);
+            let actions =
+                crate::sidebar::clean_up_upsell::undo_actions(&self.state, &self.window_id, arg);
+            if !actions.is_empty() {
+                self.host.dispatch_batch(actions);
+                self.on_store(ardia_state::Topics::ALL, window, cx);
             }
             return;
         }
@@ -1283,6 +1284,33 @@ impl BrowserWindowView {
             Command::ToggleSidebar => {
                 if !self.dismiss_full_screen_peek(window, cx) {
                     self.dispatch(Action::ToggleSidebar { window: window_id }, window, cx)
+                }
+            }
+            Command::ToggleSidePanel => {
+                if let Some(browser) = self
+                    .state
+                    .window(window_id.as_str())
+                    .filter(|w| w.kind != WindowKind::LittleArdia)
+                {
+                    let private = browser.kind == WindowKind::Incognito;
+                    let ops = crate::window::dock_rails::toggle_ops(&browser.docks, private);
+                    if !ops.is_empty() {
+                        for op in ops {
+                            self.dispatch(
+                                Action::Dock {
+                                    window: window_id.clone(),
+                                    op,
+                                },
+                                window,
+                                cx,
+                            );
+                        }
+                    } else if self.host.side_panel(&window_id).is_some() {
+                        self.host
+                            .extension_command(crate::host::ExtensionCommand::CloseSidePanel(
+                                window_id,
+                            ));
+                    }
                 }
             }
             Command::ToggleTabLayout => {

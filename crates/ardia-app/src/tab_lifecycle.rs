@@ -7,6 +7,7 @@ mod menu_sleep;
 mod power_reading;
 pub mod pressure_budget;
 mod typed_text;
+mod woken;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
@@ -16,6 +17,7 @@ use ardia_engine::{BrowserEngine, EngineTabId};
 use ardia_state::actions::{Action, PageUpdate};
 use ardia_state::model::{Millis, PageKind};
 use ardia_state::settings::{BatterySaverWhen, MemorySaverMode, NewTabOpens, OnLaunch, Settings};
+use ardia_state::state::TabMap;
 use ardia_state::store::{Interest, Subscription};
 use ardia_state::tabs::Tab;
 use ardia_state::windows::{BrowserWindow, Toast, ToastKind, WindowKind};
@@ -490,7 +492,27 @@ struct LifecycleWake {
     notified: Mutex<bool>,
     condvar: Condvar,
     seen: Mutex<SeenSinceWake>,
-    tab_flags: Mutex<HashMap<TabId, TabLifecycleFlags>>,
+    tabs: Mutex<Arc<TabMap>>,
+}
+
+#[derive(Debug, Default)]
+struct AudibleTabs {
+    tabs: Arc<TabMap>,
+    audible: HashSet<TabId>,
+}
+
+impl AudibleTabs {
+    fn in_state(&mut self, state: &BrowserState) -> &HashSet<TabId> {
+        for id in state.tabs.changed_ids(&self.tabs) {
+            if state.tabs.get(&id).is_some_and(|tab| tab.live.audible) {
+                self.audible.insert(id);
+            } else {
+                self.audible.remove(&id);
+            }
+        }
+        self.tabs = Arc::clone(&state.tabs);
+        &self.audible
+    }
 }
 
 impl std::fmt::Debug for LifecycleWake {
@@ -500,57 +522,35 @@ impl std::fmt::Debug for LifecycleWake {
 }
 
 impl LifecycleWake {
-    fn seed_tab_flags(&self, state: &BrowserState) {
-        let mut flags = self.tab_flags.lock();
-        flags.clear();
-        for (id, tab) in state.tabs.iter() {
-            flags.insert(id.clone(), TabLifecycleFlags::of(tab));
-        }
+    fn seed_tabs(&self, state: &BrowserState) {
+        *self.tabs.lock() = Arc::clone(&state.tabs);
     }
 
-    fn note_page_details(&self, state: &BrowserState, tabs: &[TabId]) -> bool {
-        let mut flags = self.tab_flags.lock();
+    fn note_tabs(&self, state: &BrowserState) -> bool {
+        let was = std::mem::replace(&mut *self.tabs.lock(), Arc::clone(&state.tabs));
         let mut changed = false;
-        let mut newly_heard = Vec::new();
-        for id in tabs {
-            let Some(tab) = state.tab(id.as_str()) else {
-                if flags.remove(id).is_some() {
-                    changed = true;
-                }
+        let mut heard = Vec::new();
+        for id in state.tabs.changed_ids(&was) {
+            let [before, now] = [&*was, &*state.tabs]
+                .map(|tabs| tabs.get(&id).map(|tab| TabLifecycleFlags::of(tab)));
+            if before == now {
                 continue;
-            };
-            let current = TabLifecycleFlags::of(tab);
-            if flags.insert(id.clone(), current) != Some(current) {
-                changed = true;
-                if current.audible {
-                    newly_heard.push(id.clone());
-                }
+            }
+            changed = true;
+            if before.into_iter().chain(now).any(|flags| flags.audible) {
+                heard.push(id);
             }
         }
-        drop(flags);
-        if !newly_heard.is_empty() {
-            self.seen.lock().heard.extend(newly_heard);
+        if !heard.is_empty() {
+            self.seen.lock().heard.extend(heard);
         }
         changed
     }
 
     fn note_update(&self, state: &BrowserState) {
+        self.note_tabs(state);
         let profiles = crate::idle_profiles::shown_engine_profiles(state);
-        let mut heard = Vec::new();
-        {
-            let mut flags = self.tab_flags.lock();
-            flags.clear();
-            for (id, tab) in state.tabs.iter() {
-                let current = TabLifecycleFlags::of(tab);
-                if current.audible {
-                    heard.push(id.clone());
-                }
-                flags.insert(id.clone(), current);
-            }
-        }
-        let mut seen = self.seen.lock();
-        seen.profiles.extend(profiles);
-        seen.heard.extend(heard);
+        self.seen.lock().profiles.extend(profiles);
     }
 
     fn take_seen(&self) -> SeenSinceWake {
@@ -624,6 +624,7 @@ pub struct LifecycleBook {
     low_battery_held: bool,
     seen_at: HashMap<TabId, Millis>,
     audible: HashSet<TabId>,
+    live_audible: Mutex<AudibleTabs>,
     last_audible_at: HashMap<TabId, Millis>,
     switches: HashMap<TabId, u32>,
     front: HashMap<WindowId, TabId>,
@@ -1026,7 +1027,7 @@ impl AppCoordinator {
     }
 
     fn subscribe_lifecycle_store(&self, wake: Arc<LifecycleWake>) -> Subscription {
-        wake.seed_tab_flags(&self.store().snapshot());
+        wake.seed_tabs(&self.store().snapshot());
         self.store().subscribe(
             Interest::Topics(
                 Topics::TABS
@@ -1044,7 +1045,7 @@ impl AppCoordinator {
                     return;
                 }
                 if live_only && update.changes.page_details_only {
-                    if wake.note_page_details(&update.state, &update.changes.tabs) {
+                    if wake.note_tabs(&update.state) {
                         wake.notify();
                     }
                     return;
@@ -1317,27 +1318,19 @@ impl AppCoordinator {
         });
     }
 
-    fn tab_is_playing(bridge: &crate::coordinator::Bridge, tab: &Tab) -> bool {
-        tab.live.audible
-            || bridge
-                .media
-                .book
-                .sessions
-                .get(&tab.id)
-                .is_some_and(|session| session.now.is_playing())
+    fn playing_tabs(bridge: &crate::coordinator::Bridge, state: &BrowserState) -> HashSet<TabId> {
+        let sessions = bridge.media.book.sessions.iter();
+        let mut playing: HashSet<TabId> = sessions
+            .filter(|(tab, session)| session.now.is_playing() && state.tabs.contains_key(*tab))
+            .map(|(tab, _)| tab.clone())
+            .collect();
+        let mut live = bridge.lifecycle.live_audible.lock();
+        playing.extend(live.in_state(state).iter().cloned());
+        playing
     }
 
     fn audible_changed(bridge: &crate::coordinator::Bridge, state: &BrowserState) -> bool {
-        let mut live_playing = 0usize;
-        for tab in state.tabs.values() {
-            if Self::tab_is_playing(bridge, tab) {
-                if !bridge.lifecycle.audible.contains(&tab.id) {
-                    return true;
-                }
-                live_playing += 1;
-            }
-        }
-        live_playing != bridge.lifecycle.audible.len()
+        Self::playing_tabs(bridge, state) != bridge.lifecycle.audible
     }
 
     fn lifecycle_needs_main_locked(
@@ -1602,30 +1595,16 @@ impl AppCoordinator {
         let state = self.store().snapshot();
         let wake = Arc::clone(&self.bridge.lock().lifecycle.wake_signal);
         self.note_seen_since_wake(&wake, &state, now);
-        let audible_dirty = {
-            let bridge = self.bridge.lock();
-            Self::audible_changed(&bridge, &state)
-        };
-        let playing = audible_dirty.then(|| {
-            let bridge = self.bridge.lock();
-            state
-                .tabs
-                .values()
-                .filter(|tab| Self::tab_is_playing(&bridge, tab))
-                .map(|tab| tab.id.clone())
-                .collect::<HashSet<TabId>>()
-        });
         let (pressure_rose, power_was_read) = {
             let mut bridge = self.bridge.lock();
+            let playing = Self::playing_tabs(&bridge, &state);
             let book = &mut bridge.lifecycle;
             let known = match book.system {
                 Some(known) if system.power_unread => system.with_power_of(known),
                 _ => system,
             };
             let previous = book.system.replace(known);
-            if let Some(playing) = playing {
-                book.note_audible(playing, now);
-            }
+            book.note_audible(playing, now);
             book.forget_missing(&state, now);
             let before = std::mem::replace(&mut book.last_pressure, system.memory_pressure);
             (
@@ -2016,6 +1995,8 @@ pub(crate) mod tests {
     use ardia_state::model::TabPage;
     use ardia_state::{ProfileId, WindowId};
 
+    mod woken_tabs;
+
     fn system(gib: u64) -> SystemState {
         SystemState {
             physical_memory: gib << 30,
@@ -2098,7 +2079,13 @@ pub(crate) mod tests {
         assert_eq!(engine_veto(&[999]), Some(SleepVeto::Other));
         assert_eq!(engine_veto(&[7, 104]), Some(SleepVeto::LiveConnection));
         assert_eq!(engine_veto(&[13, 25, 104]), Some(SleepVeto::LiveConnection));
+        assert_eq!(engine_veto(&[7, 106]), Some(SleepVeto::LiveConnection));
+        assert_eq!(engine_veto(&[107]), Some(SleepVeto::Other));
+        assert_eq!(engine_veto(&[108]), Some(SleepVeto::Other));
+        assert_eq!(engine_veto(&[109]), Some(SleepVeto::Other));
         assert!(only_automatic_protections(&[6, 7, 101]));
+        assert!(only_automatic_protections(&[106, 107, 108, 109]));
+        assert!(!only_automatic_protections(&[104, 106]));
         assert!(!only_automatic_protections(&[104]));
         assert!(!only_automatic_protections(&[13, 104]));
         assert!(!only_automatic_protections(&[7, 5]));
@@ -2695,6 +2682,10 @@ pub(crate) mod tests {
 
     impl World {
         pub(crate) fn new(count: usize) -> World {
+            Self::on(ardia_engine::EngineBackend::Mock, count)
+        }
+
+        pub(crate) fn on(backend: ardia_engine::EngineBackend, count: usize) -> World {
             use ardia_state::BrowserStore;
             use ardia_state::actions::NewTab;
             use ardia_state::ids::IdGen;
@@ -2706,7 +2697,8 @@ pub(crate) mod tests {
                 ),
                 IdGen::with_launch("b5"),
             ));
-            let engine = std::sync::Arc::new(ardia_engine::MockBrowserEngine::started());
+            let engine =
+                std::sync::Arc::new(ardia_engine::MockBrowserEngine::started().reporting(backend));
             let shared: std::sync::Arc<dyn BrowserEngine> = engine.clone();
             let app = AppCoordinator::new(store, shared, crate::CoordinatorConfig::default());
             app.start();
@@ -5173,6 +5165,74 @@ pub(crate) mod tests {
             Some(now),
             "a short burst of audio between worker wakes must still keep the tab from sleeping"
         );
+    }
+
+    #[test]
+    fn playing_tabs_match_a_full_scan_after_every_short_sequence() {
+        const KINDS: usize = 8;
+        for code in 0..KINDS.pow(3) {
+            let world = World::new(3);
+            let wake = std::sync::Arc::new(LifecycleWake::default());
+            let _watch = world.app.subscribe_lifecycle_store(Arc::clone(&wake));
+            let mut older = world.app.store().snapshot();
+            for (at, kind) in [code, code / KINDS, code / KINDS / KINDS]
+                .into_iter()
+                .enumerate()
+            {
+                let state = world.app.store().snapshot();
+                let Some((tab, listed)) =
+                    state.tabs.get_index((at + code) % state.tabs.len().max(1))
+                else {
+                    break;
+                };
+                let (tab, window) = (tab.clone(), listed.window_id.clone());
+                let page = |update| Action::UpdatePage {
+                    tab: tab.clone(),
+                    update,
+                };
+                let blank = PageUpdate::default;
+                world.app.dispatch_quietly(match kind % KINDS {
+                    0 => page(PageUpdate {
+                        audible: Some(true),
+                        ..blank()
+                    }),
+                    1 => page(PageUpdate {
+                        audible: Some(false),
+                        ..blank()
+                    }),
+                    2 => page(PageUpdate {
+                        title: Some(format!("{code}")),
+                        ..blank()
+                    }),
+                    3 => page(PageUpdate {
+                        progress: Some(0.5),
+                        ..blank()
+                    }),
+                    4 => Action::ActivateTab { tab },
+                    5 => Action::CloseTabs {
+                        tabs: vec![tab],
+                        last_closes_window: false,
+                    },
+                    6 => Action::MoveTab {
+                        tab,
+                        window,
+                        index: 0,
+                    },
+                    _ => Action::SleepTabs { tabs: vec![tab] },
+                });
+                let state = world.app.store().snapshot();
+                let bridge = world.app.bridge.lock();
+                for judged in [&state, &older, &state] {
+                    let scan = judged.tabs.values().filter(|tab| tab.live.audible);
+                    let scan: HashSet<TabId> = scan.map(|tab| tab.id.clone()).collect();
+                    assert_eq!(AppCoordinator::playing_tabs(&bridge, judged), scan);
+                    let heard = &wake.seen.lock().heard;
+                    assert!(scan.is_subset(heard), "sequence {code} step {at}");
+                }
+                drop(bridge);
+                older = state;
+            }
+        }
     }
 
     fn private_wake(world: &World) -> std::sync::Arc<LifecycleWake> {

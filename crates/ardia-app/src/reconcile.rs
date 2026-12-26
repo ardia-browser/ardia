@@ -365,6 +365,7 @@ impl AppCoordinator {
         let state = self.shown_state();
         self.apply_tab_settings(&state, &engine);
         self.apply_pages_peeking_other_sites(&state, &engine);
+        self.tell_open_pages_link_keys(&state, engine.as_ref());
         self.place_adopted_extension_tabs();
         let state = self.shown_state();
         self.sync_extension_windows(&state, &engine);
@@ -502,7 +503,7 @@ impl AppCoordinator {
                                 frame: window.frame,
                                 display: window.display.as_deref(),
                                 little_size: state.settings.little_ardia_size,
-                                pointer: window.chrome.link_pointer,
+                                pointer: crate::little_handoff::link_pointer(&window.id),
                                 first_opening: self.opens_for_the_first_time(&window.id),
                             },
                         )
@@ -785,6 +786,7 @@ impl AppCoordinator {
         let confirmed = {
             let mut bridge = self.bridge.lock();
             bridge.closing_tabs.insert(engine_tab);
+            bridge.open_questions.remove(&engine_tab);
             if bridge.leave_states.get(&engine_tab)
                 == Some(&crate::coordinator::LeaveState::Confirmed)
             {
@@ -1287,19 +1289,19 @@ impl AppCoordinator {
         if app_owned {
             self.reconcile_page_slots(&window.id, engine_window, &live, engine.as_ref());
         }
-        let active = window
-            .active_tab()
-            .and_then(|tab| live.iter().find(|(shown, _)| shown == tab))
-            .map(|(tab, engine_tab)| (tab, *engine_tab))
-            .filter(|(_, tab)| {
-                !app_owned
-                    || self
-                        .bridge
-                        .lock()
-                        .placed_slots
-                        .get(&window.id)
-                        .is_some_and(|slots| slots.get(tab).is_some_and(SlotPlacement::is_visible))
-            });
+        let in_place =
+            |tab: &TabId| {
+                live.iter()
+                    .find(|(shown, _)| shown == tab)
+                    .map(|(tab, engine_tab)| (tab, *engine_tab))
+                    .filter(|(_, tab)| {
+                        !app_owned
+                            || self.bridge.lock().placed_slots.get(&window.id).is_some_and(
+                                |slots| slots.get(tab).is_some_and(SlotPlacement::is_visible),
+                            )
+                    })
+            };
+        let active = window.active_tab().and_then(in_place);
         let tabs_shown =
             if active.is_some() || window.active_tab().is_none_or(crate::webkit::page::has) {
                 WindowTabs::Started
@@ -1307,6 +1309,10 @@ impl AppCoordinator {
                 WindowTabs::Waiting
             };
         let mut profile_page_shown = false;
+        let peek = active
+            .and_then(|_| state.shown_peek(window.id.as_str()))
+            .and_then(|peek| in_place(&peek.tab_id))
+            .map(|(_, engine_tab)| engine_tab);
         if let Some((tab, engine_tab)) = active {
             let (current, already_deferred) = {
                 let bridge = self.bridge.lock();
@@ -1318,7 +1324,7 @@ impl AppCoordinator {
                         .is_some_and(|(_, pending, _, _)| *pending == engine_tab),
                 )
             };
-            if current == Some(engine_tab) {
+            if current == Some(engine_tab) || (peek.is_some() && current == peek) {
                 profile_page_shown = true;
                 let latest = self.latest_active_tab(&window.id);
                 let mut bridge = self.bridge.lock();
@@ -1352,6 +1358,9 @@ impl AppCoordinator {
                     );
                 }
             }
+        }
+        if profile_page_shown && let Some(peek) = peek {
+            self.put_peek_in_front(&window.id, engine, engine_window, peek);
         }
         let shown_now: Vec<TabId> = live.iter().map(|(tab, _)| tab.clone()).collect();
         let before = self
@@ -1405,6 +1414,30 @@ impl AppCoordinator {
             }
         }
         tabs_shown
+    }
+
+    fn put_peek_in_front(
+        &self,
+        window_id: &WindowId,
+        engine: &Arc<dyn BrowserEngine>,
+        engine_window: EngineWindowId,
+        peek: EngineTabId,
+    ) {
+        if self.bridge.lock().engine_active.get(window_id) == Some(&peek) {
+            return;
+        }
+        match engine.activate_tab(engine_window, peek) {
+            Ok(()) => {
+                let now = self.clock_now();
+                let mut bridge = self.bridge.lock();
+                bridge.engine_active.insert(window_id.clone(), peek);
+                bridge.strip_follow.sent(window_id, peek, now);
+            }
+            Err(problem) => {
+                ardia_telemetry::counts::count("tab_strip_commands_refused");
+                log::debug!("{window_id} couldn't put its Peek in front: {problem}");
+            }
+        }
     }
 
     fn activate_engine_tab(
@@ -2197,9 +2230,10 @@ impl AppCoordinator {
         engine_window: EngineWindowId,
         engine: &Arc<dyn BrowserEngine>,
     ) -> Option<EngineTabId> {
-        if state
-            .tab(tab.as_str())
-            .is_some_and(|t| matches!(t.page.kind, PageKind::Frozen { .. }))
+        if self.is_shutting_down()
+            || state
+                .tab(tab.as_str())
+                .is_some_and(|t| matches!(t.page.kind, PageKind::Frozen { .. }))
         {
             return None;
         }
@@ -2278,14 +2312,6 @@ impl AppCoordinator {
         }
     }
 
-    pub(crate) fn begin_restore(&self, tab: &TabId) -> u64 {
-        let mut bridge = self.bridge.lock();
-        bridge.next_restore += 1;
-        let generation = bridge.next_restore;
-        bridge.runtime_mut(tab).engine.pending_restore = Some(generation);
-        generation
-    }
-
     fn restore_through_engine(
         &self,
         tab: &TabId,
@@ -2333,15 +2359,8 @@ impl AppCoordinator {
         generation: u64,
         saved: Option<Value>,
     ) -> bool {
-        {
-            let mut bridge = self.bridge.lock();
-            let Some(runtime) = bridge.tab_runtime.get_mut(tab) else {
-                return false;
-            };
-            if runtime.engine.pending_restore != Some(generation) {
-                return false;
-            }
-            runtime.engine.pending_restore = None;
+        if !self.end_restore(tab, generation) || self.is_shutting_down() {
+            return false;
         }
         let state = self.store().snapshot();
         let (Some(listed), Some(engine)) = (state.tab(tab.as_str()), self.engine()) else {
@@ -3946,47 +3965,99 @@ mod little_frame_tests {
         );
     }
 
-    #[test]
-    fn tab_activated_on_a_peek_in_the_shown_profile_still_tracks_engine_active() {
+    fn world_with_a_peek() -> (SwitchWorld, TabId, EngineTabId) {
         let world = SwitchWorld::new();
-        let shown = world.tabs[2].clone();
         let peek = world
             .app
             .dispatch_action(Action::OpenPeek {
                 window: world.window.clone(),
                 url: "https://peek.example/".into(),
-                source: Some(shown.0.clone()),
+                source: Some(world.tabs[2].0.clone()),
             })
             .unwrap()
             .tab
             .unwrap();
         world.app.pump();
         world.app.reconcile();
-        let peek_engine = world.app.engine_tab(&peek).expect("bound peek tab");
-        assert_eq!(world.shown(), Some(shown.1));
+        world.app.pump();
+        let engine_tab = world.app.engine_tab(&peek).expect("bound peek tab");
+        (world, peek, engine_tab)
+    }
+
+    #[test]
+    fn an_open_peek_is_the_engine_s_active_tab_and_leaves_the_app_s_alone() {
+        let (world, peek, peek_engine) = world_with_a_peek();
+        let source = world.tabs[2].clone();
+        let app_shows = |tab: &TabId| {
+            let state = world.app.store().snapshot();
+            assert_eq!(
+                state.active_tab(world.window.as_str()).map(|t| &t.id),
+                Some(&source.0)
+            );
+            assert_eq!(
+                state.shown_page(world.window.as_str()).map(|t| &t.id),
+                Some(tab)
+            );
+        };
+        assert_eq!(world.shown(), Some(peek_engine));
+        app_shows(&peek);
 
         world.engine.take_calls();
+        for _ in 0..3 {
+            world.app.reconcile();
+            world.app.pump();
+        }
+        assert_eq!(
+            (0..3).map(|tab| world.activations(tab)).sum::<usize>(),
+            0,
+            "the Peek and its page don't take turns"
+        );
+
         world.engine.emit(EngineEvent::TabActivated {
             window: world.engine_window,
-            tab: peek_engine,
+            tab: source.1,
         });
         world.app.pump();
+        world.app.reconcile();
+        assert_eq!(
+            world.shown(),
+            Some(peek_engine),
+            "the engine moving to the page underneath doesn't put the Peek behind it"
+        );
+        app_shows(&peek);
+    }
 
-        assert_eq!(
-            world.activations(2),
-            1,
-            "a same-profile strip activation moves what the engine shows, so the shown tab is put back"
-        );
-        assert_eq!(world.shown(), Some(shown.1));
-        assert_eq!(
-            world
-                .app
-                .store()
-                .snapshot()
-                .active_tab(world.window.as_str())
-                .map(|t| t.id.clone()),
-            Some(shown.0)
-        );
+    #[test]
+    fn closing_a_peek_gives_the_engine_its_page_back() {
+        let (world, _, _) = world_with_a_peek();
+        world
+            .app
+            .dispatch_action(Action::ClosePeek {
+                window: world.window.clone(),
+            })
+            .unwrap();
+        world.app.pump();
+        world.app.reconcile();
+        world.app.pump();
+        assert_eq!(world.shown(), Some(world.tabs[2].1));
+        assert_eq!(world.app.active_tab(), Some(world.tabs[2].0.clone()));
+    }
+
+    #[test]
+    fn a_peek_opened_as_a_tab_stays_the_engine_s_active_tab() {
+        let (world, peek, peek_engine) = world_with_a_peek();
+        world
+            .app
+            .dispatch_action(Action::PromotePeek {
+                window: world.window.clone(),
+            })
+            .unwrap();
+        world.app.pump();
+        world.app.reconcile();
+        world.app.pump();
+        assert_eq!(world.app.engine_tab(&peek), Some(peek_engine));
+        assert_eq!(world.shown(), Some(peek_engine));
+        assert_eq!(world.app.active_tab(), Some(peek));
     }
 
     #[test]
@@ -5023,7 +5094,7 @@ mod little_frame_tests {
                         "tab": { "url": url, "profileId": home.as_str() }
                     }));
                     let closed = std::sync::Arc::make_mut(&mut next.closed);
-                    closed.cleaned_tabs = vec![entry.unwrap()];
+                    closed.cleaned_tabs = vec![entry.unwrap()].into();
                     Some((next, ()))
                 });
                 let profile = home.clone();
@@ -5293,9 +5364,27 @@ mod tests {
         speaks_v2: AtomicBool,
         sink: Mutex<Option<Sink>>,
         questions: Mutex<Option<ardia_engine::desktop::Questions>>,
+        loses_profiles: AtomicBool,
+        private_names: Mutex<Option<u64>>,
     }
 
     struct SharedTransport(Arc<SlotTransport>);
+
+    impl SlotTransport {
+        fn private_answer(&self, args: &Value) -> Option<Value> {
+            let mut issued = self.private_names.lock();
+            let issued = issued.as_mut()?;
+            let profile = args["profile"].as_str()?;
+            match args["op"].as_str()? {
+                "offTheRecord" => {
+                    *issued += 1;
+                    Some(json!({ "profile": format!("private-{issued}@{profile}") }))
+                }
+                "info" if profile.contains('@') => Some(json!({ "offTheRecord": true })),
+                _ => None,
+            }
+        }
+    }
 
     impl DesktopTransport for SharedTransport {
         fn backend(&self) -> EngineBackend {
@@ -5314,12 +5403,28 @@ mod tests {
                 self.0.held_creates.lock().push(done);
                 return;
             }
+            if verb == "profile.op"
+                && args["op"] == "info"
+                && self.0.loses_profiles.load(Ordering::Relaxed)
+            {
+                return done(Err(ardia_engine::EngineError::Failed(
+                    "profile not loaded".into(),
+                )));
+            }
+            if verb == "profile.op"
+                && let Some(answer) = self.0.private_answer(args)
+            {
+                return done(Ok(answer));
+            }
             let offered_id = args["adopt"]
                 .as_str()
                 .and_then(|adopt| adopt.strip_prefix("ardiacore:"))
                 .and_then(|id| id.parse::<u64>().ok());
             let reply = match verb {
-                "tab.create" if offered_id.is_some() => json!({ "tab": offered_id }),
+                "tab.create" if offered_id.is_some() => {
+                    self.0.loses_profiles.store(false, Ordering::Relaxed);
+                    json!({ "tab": offered_id })
+                }
                 "tab.create" => json!({
                     "tab": self.0.next_tab.fetch_add(1, Ordering::Relaxed) + 1
                 }),
@@ -5378,6 +5483,8 @@ mod tests {
                 speaks_v2: AtomicBool::new(false),
                 sink: Mutex::new(None),
                 questions: Mutex::new(None),
+                loses_profiles: AtomicBool::new(false),
+                private_names: Mutex::new(None),
             });
             #[allow(clippy::arc_with_non_send_sync)]
             let engine: Arc<dyn BrowserEngine> =
@@ -5432,6 +5539,11 @@ mod tests {
         }
 
         fn engine_sends(&self, topic: &str, payload: Value) {
+            self.engine_queues(topic, payload);
+            self.pump_all();
+        }
+
+        fn engine_queues(&self, topic: &str, payload: Value) {
             let sink = self
                 .transport
                 .sink
@@ -5442,7 +5554,6 @@ mod tests {
                 topic,
                 ardia_engine::desktop::HostPayload::Json(&payload.to_string()),
             );
-            self.pump_all();
         }
 
         fn calls_of(&self, wanted: &str) -> Vec<Value> {
@@ -5774,6 +5885,75 @@ mod tests {
                     .is_some_and(SlotPlacement::is_visible),
                 "{backend:?}: an unmounted viewport gives up its slot"
             );
+        }
+    }
+
+    #[test]
+    fn a_peek_shows_its_page_only_once_it_has_a_place() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        for backend in [EngineBackend::Linux, EngineBackend::Windows] {
+            let h = SlotApp::build(backend, false);
+            h.slots(Vec::new());
+            h.pump_all();
+            let peek = h
+                .app
+                .dispatch_action(Action::OpenPeek {
+                    window: h.window.clone(),
+                    url: "https://peek.test/".into(),
+                    source: Some(h.tab.clone()),
+                })
+                .unwrap()
+                .tab
+                .unwrap();
+            h.pump_all();
+            h.app.reconcile();
+            h.pump_all();
+            let source = h.show_calls()[0]["key"].clone();
+            let peek_shows = || -> Vec<Value> {
+                h.show_calls()
+                    .into_iter()
+                    .filter(|args| args["key"] != source && args["visible"] == true)
+                    .collect()
+            };
+            let front = || h.app.bridge.lock().engine_active.get(&h.window).copied();
+            assert_eq!(
+                peek_shows(),
+                Vec::<Value>::new(),
+                "{backend:?}: a peek without a place never covers the whole page"
+            );
+            assert_eq!(front(), h.app.engine_tab(&h.tab), "{backend:?}");
+
+            let card = Rect::new(300.0, 90.0, 580.0, 470.0);
+            h.app.page_slots(
+                h.window.clone(),
+                vec![(h.tab.clone(), h.frame), (peek.clone(), card)],
+                Vec::new(),
+            );
+            h.pump_all();
+            let shown = peek_shows();
+            assert_eq!(shown.len(), 1, "{backend:?}: {shown:?}");
+            assert_eq!(
+                (&shown[0]["x"], &shown[0]["width"]),
+                (&json!(card.x), &json!(card.width)),
+                "{backend:?}"
+            );
+            assert_eq!(front(), h.app.engine_tab(&peek), "{backend:?}");
+
+            h.app
+                .dispatch_action(Action::ClosePeek {
+                    window: h.window.clone(),
+                })
+                .unwrap();
+            h.pump_all();
+            assert!(
+                h.app
+                    .store()
+                    .snapshot()
+                    .shown_peek(h.window.as_str())
+                    .is_none(),
+                "{backend:?}"
+            );
+            assert_eq!(front(), h.app.engine_tab(&h.tab), "{backend:?}");
         }
     }
 
@@ -6757,17 +6937,26 @@ mod tests {
     }
 
     #[test]
-    fn a_clicked_new_tab_link_peeks_on_windows_only_when_the_engine_saw_the_click() {
+    fn a_clicked_new_tab_link_peeks_only_when_the_engine_saw_the_click() {
         const ELSEWHERE: &str = "https://elsewhere.example/";
-        for (opens_in, pinned, clicked, peeks) in [
-            ("peek", false, true, true),
-            ("tab", true, true, true),
-            ("tab", false, true, false),
-            ("peek", true, false, false),
-        ] {
-            let case = format!("opens in {opens_in}, pinned {pinned}, clicked {clicked}");
+        let cases = [
+            ("peek", false, true, true, true),
+            ("tab", true, true, true, true),
+            ("tab", false, true, true, false),
+            ("peek", true, false, true, false),
+            ("peek", true, true, false, false),
+        ];
+        for (backend, (opens_in, pinned, clicked, plain, peeks)) in
+            [EngineBackend::Windows, EngineBackend::Linux]
+                .into_iter()
+                .flat_map(|backend| cases.map(|case| (backend, case)))
+        {
+            let case = format!(
+                "{backend:?}, opens in {opens_in}, pinned {pinned}, clicked {clicked}, plain {plain}"
+            );
             let _scope = crate::control_scope::ControlScope::isolated();
-            let h = SlotApp::build(EngineBackend::Windows, false);
+            crate::peek_links::spend_mouse_up();
+            let h = SlotApp::build(backend, false);
             h.slots(Vec::new());
             h.app
                 .dispatch_action(ardia_state::Action::UpdateSettings {
@@ -6801,18 +6990,92 @@ mod tests {
                     .map_or(0, |window| window.tab_ids.len())
             };
             let before = listed(&h);
-            crate::peek_links::note_mouse_up(0, Instant::now());
-            h.engine_sends(
-                "tab.opened",
-                json!({
-                    "adopt": "ardiacore:81", "url": ELSEWHERE, "foreground": true,
-                    "window": false, "profile": "", "opener": page, "parent": "0",
-                    "fromClick": clicked
-                }),
-            );
+            let mut offer = json!({
+                "adopt": "ardiacore:81", "url": ELSEWHERE, "foreground": true,
+                "window": false, "profile": "", "opener": page, "parent": "0",
+                "fromClick": clicked
+            });
+            if backend == EngineBackend::Linux {
+                offer["mouseClick"] = json!(clicked && plain);
+            } else {
+                let keys = if plain {
+                    0
+                } else {
+                    crate::peek_links::KEY_CONTROL
+                };
+                crate::peek_links::note_mouse_up(keys, Instant::now());
+            }
+            h.engine_sends("tab.opened", offer);
             h.wait_until(|h| peek(h).is_some() || listed(h) > before);
             assert_eq!(peek(&h), peeks.then(|| h.tab.clone()), "{case}");
         }
+    }
+
+    #[test]
+    fn two_clicked_links_offered_together_both_keep_their_click_on_linux() {
+        const FIRST: &str = "https://first.example/";
+        const SECOND: &str = "https://second.example/";
+        let _scope = crate::control_scope::ControlScope::isolated();
+        crate::peek_links::spend_mouse_up();
+        let h = SlotApp::build(EngineBackend::Linux, false);
+        h.slots(Vec::new());
+        h.app
+            .dispatch_action(ardia_state::Action::UpdateSettings {
+                patch: ardia_state::settings::SettingsPatch::new().set("newTabLinksOpenIn", "peek"),
+                from_sync: false,
+            })
+            .expect("the setting is saved");
+        let page = h.calls_of("tab.create")[0]["key"]
+            .as_str()
+            .expect("the first tab has a key")
+            .to_owned();
+        let listed = |h: &SlotApp| {
+            let state = h.app.store().snapshot();
+            state
+                .window(h.window.as_str())
+                .map_or(0, |window| window.tab_ids.len())
+        };
+        let peeked = |h: &SlotApp| {
+            let state = h.app.store().snapshot();
+            let peek = state.shown_peek(h.window.as_str())?;
+            state.tab(peek.tab_id.as_str()).map(|tab| tab.url.clone())
+        };
+        let before = listed(&h);
+        let peeks = Arc::new(Mutex::new(Vec::new()));
+        let (seen, window) = (Arc::clone(&peeks), h.window.clone());
+        let _watching = h.app.store().subscribe(
+            ardia_state::Interest::Topics(ardia_state::Topics::ALL),
+            move |update| {
+                let state = &update.state;
+                let peek = state.shown_peek(window.as_str());
+                let shown = peek.and_then(|peek| state.tab(peek.tab_id.as_str()));
+                if let Some(tab) = shown {
+                    let mut seen = seen.lock();
+                    if seen.last() != Some(&tab.url) {
+                        seen.push(tab.url.clone());
+                    }
+                }
+            },
+        );
+        for (adopt, url) in [("ardiacore:81", FIRST), ("ardiacore:82", SECOND)] {
+            h.engine_queues(
+                "tab.opened",
+                json!({
+                    "adopt": adopt, "url": url, "foreground": true, "window": false, "profile": "",
+                    "opener": page, "parent": "0", "fromClick": true, "mouseClick": true
+                }),
+            );
+        }
+        h.pump_all();
+        h.wait_until(|h| peeked(h).as_deref() == Some(SECOND) || listed(h) > before);
+        assert_eq!(*peeks.lock(), [FIRST, SECOND], "each link opened in a Peek");
+        assert_eq!(peeked(&h).as_deref(), Some(SECOND));
+        assert_eq!(listed(&h), before, "neither link became an ordinary tab");
+        assert_eq!(
+            crate::peek_links::last_mouse_up().at,
+            None,
+            "a click the engine reports isn't mistaken for one the app saw"
+        );
     }
 
     #[test]
@@ -7211,6 +7474,34 @@ mod tests {
             .and_then(|args| args["key"].as_str().map(str::to_owned))
             .expect("the adoption names its key");
         (tab, key)
+    }
+
+    #[test]
+    fn looking_for_a_lost_blocker_never_costs_the_tab_the_engine_opened() {
+        for backend in [EngineBackend::Linux, EngineBackend::Windows] {
+            for blocker_started in [true, false] {
+                let _scope = crate::control_scope::ControlScope::isolated();
+                let h = SlotApp::build(backend, false);
+                h.slots(Vec::new());
+                let profile = h.app.engine_tab(&h.tab).and_then(|tab| {
+                    let engine = h.app.engine()?;
+                    engine.tab_info(tab).ok()?.profile
+                });
+                h.transport.speaks_v2.store(true, Ordering::Relaxed);
+                h.app.lose_blocker(profile.unwrap(), blocker_started);
+                h.transport.loses_profiles.store(true, Ordering::Relaxed);
+                let (tab, key) =
+                    adopt_offer_into(&h, "ardiacore:65", "https://offered.test/", false);
+                h.pump_all();
+                let asked = |args: &Value| args["op"] == "info";
+                assert!(h.calls_of("profile.op").iter().any(asked), "{backend:?}");
+                let discarded = h.calls_of("tab.discard");
+                assert!(discarded.is_empty(), "{backend:?} {blocker_started}");
+                let closed = h.calls_of("tab.close");
+                assert!(!closed.iter().any(|args| args["key"] == key.as_str()));
+                assert!(h.app.store().snapshot().tab(tab.as_str()).is_some());
+            }
+        }
     }
 
     #[test]
@@ -8062,6 +8353,118 @@ mod tests {
             None,
             "a regular New Tab never lands in the attached Incognito window"
         );
+    }
+
+    fn add_profile(h: &SlotApp, name: &str) -> ProfileId {
+        h.app
+            .dispatch_action(Action::CreateProfile {
+                name: name.into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap()
+            .profile
+            .expect("a profile")
+    }
+
+    fn private_profile_of_a_closed_window(h: &SlotApp, original: &ProfileId) -> EngineProfileId {
+        let private = |handle: usize| {
+            let window = open_window(h, WindowKind::Incognito, Some(original.clone()));
+            attach_window(h, &window, handle);
+            let state = h.app.store().snapshot();
+            let profile = state.window(window.as_str()).unwrap().profile_id.clone();
+            h.wait_until(|h| h.app.engine_profile(&profile).is_some());
+            let known = h.app.engine_profile(&profile).expect("a private profile");
+            (window, profile, known)
+        };
+        let (closed_window, closed_profile, closed) = private(0x40);
+        let (_, _, open) = private(0x80);
+        assert_ne!(closed, open);
+        h.app
+            .dispatch_action(Action::CloseWindow {
+                window: closed_window,
+            })
+            .unwrap();
+        h.wait_until(|h| h.app.engine_profile(&closed_profile).is_none());
+        assert_eq!(h.app.engine_profile(&closed_profile), None);
+        closed
+    }
+
+    #[test]
+    fn a_private_name_leads_to_its_own_profile_after_a_rename() {
+        for backend in [EngineBackend::Linux, EngineBackend::Windows] {
+            for own_profile_was_last in [true, false] {
+                let _scope = crate::control_scope::ControlScope::isolated();
+                let h = SlotApp::build(backend, false);
+                h.transport.speaks_v2.store(true, Ordering::Relaxed);
+                *h.transport.private_names.lock() = Some(0);
+                h.slots(Vec::new());
+                let work = add_profile(&h, "Work");
+                let work_window = open_window(&h, WindowKind::Main, Some(work.clone()));
+                attach_window(&h, &work_window, 0x20);
+                let closed = private_profile_of_a_closed_window(&h, &work);
+                h.app
+                    .dispatch_action(Action::UpdateProfile {
+                        profile: work.clone(),
+                        patch: ardia_state::actions::ProfilePatch {
+                            name: Some("me@home".into()),
+                            ..Default::default()
+                        },
+                    })
+                    .unwrap();
+                let front = if own_profile_was_last {
+                    &work_window
+                } else {
+                    &h.window
+                };
+                bring_to_front(&h, front);
+                let last = h.app.store().snapshot().last_active_profile();
+                assert_eq!(last == work, own_profile_was_last);
+
+                let owner = h.app.profile_owner(closed).expect("a private profile");
+                assert!(
+                    owner.certain,
+                    "{backend:?}, own profile last: {own_profile_was_last}"
+                );
+                assert_eq!(owner.owner, crate::maps::ProfileOwner::Private(work));
+            }
+        }
+    }
+
+    #[test]
+    fn a_private_name_is_never_certain_while_profiles_share_their_data() {
+        for backend in [EngineBackend::Linux, EngineBackend::Windows] {
+            let _scope = crate::control_scope::ControlScope::isolated();
+            let h = SlotApp::build(backend, false);
+            h.transport.speaks_v2.store(true, Ordering::Relaxed);
+            *h.transport.private_names.lock() = Some(0);
+            h.slots(Vec::new());
+            let work = add_profile(&h, "Work");
+            let home = add_profile(&h, "Home");
+            h.app
+                .dispatch_action(Action::ShareProfileData {
+                    profile: home.clone(),
+                    with: work.clone(),
+                })
+                .unwrap();
+            let state = h.app.store().snapshot();
+            assert_eq!(state.engine_profile(&home), state.engine_profile(&work));
+            let place = |wanted: &ProfileId| state.profile_order.iter().position(|p| p == wanted);
+            assert!(place(&work) < place(&home));
+            let home_window = open_window(&h, WindowKind::Main, Some(home.clone()));
+            attach_window(&h, &home_window, 0x20);
+            let closed = private_profile_of_a_closed_window(&h, &home);
+
+            for (front, expected) in [(&home_window, &home), (&h.window, &work)] {
+                bring_to_front(&h, front);
+                let owner = h.app.profile_owner(closed).expect("a private profile");
+                assert!(owner.matched && !owner.certain, "{backend:?}");
+                assert_eq!(
+                    owner.owner,
+                    crate::maps::ProfileOwner::Private(expected.clone())
+                );
+            }
+        }
     }
 
     #[test]

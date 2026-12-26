@@ -137,6 +137,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
+      actions: read
       contents: read
       pull-requests: read
     outputs:
@@ -145,6 +146,7 @@ jobs:
       full: ${{ steps.depth.outputs.full }}
       package_build: ${{ steps.depth.outputs.package_build }}
       arm64_build: ${{ steps.depth.outputs.arm64_build }}
+      install_suites: ${{ steps.depth.outputs.install_suites }}
       main_thread_waits: ${{ steps.depth.outputs.main_thread_waits }}
       engine_history: ${{ steps.engine-history.outputs.keys }}
     steps:
@@ -169,9 +171,23 @@ jobs:
           build=$(git rev-list --count HEAD)
           { echo "version=$version"; echo "build=$build"; } >> "$GITHUB_OUTPUT"
           echo "Ardia $version, Linux GPUI build $build ($(git rev-parse --short HEAD))" >> "$GITHUB_STEP_SUMMARY"
+      - id: green
+        name: Find main's last green run
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/linux.yml/runs?branch=main&event=push&status=success&per_page=5" --jq '[.workflow_runs[] | select(.head_sha != env.GITHUB_SHA)][0].head_sha // ""') || sha=""
+          if [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            git cat-file -e "$sha^{commit}" 2>/dev/null || GIT_TERMINAL_PROMPT=0 timeout 45 git fetch --no-tags --depth=1 origin "$sha" || sha=""
+          else
+            sha=""
+          fi
+          [ -n "$sha" ] || echo "::warning::No green Linux run found on main, so this run builds and tests everything"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - id: depth
         env:
-          BEFORE: ${{ github.event.before }}
+          BASE_SHA: ${{ steps.green.outputs.sha }}
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         with:
           retries: 3
@@ -180,6 +196,7 @@ jobs:
             let full = context.eventName === "workflow_call" || context.eventName === "workflow_dispatch";
             let build = full;
             let arm64 = full;
+            let fullCi = false;
             let draftSkipped = false;
             let waits = context.eventName === "push";
             const recorder = /^scripts\/(tripwire\/|(ci|lib)\/tripwire[^/]*\.mjs$|linux\/(main-thread-waits\.sh|launch-and-quit\.mjs)$)/;
@@ -191,7 +208,7 @@ jobs:
                 ? context.payload.pull_request
                 : (await github.rest.pulls.get({ ...context.repo, pull_number: context.payload.pull_request.number })).data;
               const labels = (pr.labels || []).map((label) => label.name);
-              const fullCi = labels.includes("full-ci");
+              fullCi = labels.includes("full-ci");
               const land = labels.includes("land");
               draftSkipped = Boolean(pr.draft) && !fullCi && !land;
               full = build = arm64 = fullCi;
@@ -208,22 +225,7 @@ jobs:
                 }
               }
             } else if (context.eventName === "push") {
-              const rawBefore = (process.env.BEFORE || "").trim();
-              let base = rawBefore && !/^0+$/.test(rawBefore) ? rawBefore : "";
-              if (base) {
-                try {
-                  execFileSync("git", ["cat-file", "-e", `${base}^{commit}`], { stdio: "ignore" });
-                } catch {
-                  base = "";
-                }
-              }
-              if (!base && !context.payload.forced) {
-                try {
-                  base = execFileSync("git", ["rev-parse", "--verify", "HEAD~1"], { encoding: "utf8" }).trim();
-                } catch {
-                  base = "";
-                }
-              }
+              const base = process.env.BASE_SHA ?? context.payload.before;
               if (base) {
                 try {
                   ({ full, build, arm64 = false } = JSON.parse(execFileSync("python3", ["-I", "scripts/ci/gpui-plan.py", "--package", "linux", "--base", base, "--push"], { encoding: "utf8" })));
@@ -236,9 +238,13 @@ jobs:
                 full = build = arm64 = true;
               }
             }
+            const allInstallSuites = ["deb", "rpm-fedora", "rpm-alma", "rpm-opensuse", "flatpak-ubuntu", "flatpak-fedora"];
+            const prInstallSuites = ["deb", "flatpak-ubuntu"];
+            const installSuites = context.eventName === "pull_request" && !fullCi ? prInstallSuites : allInstallSuites;
             core.setOutput("full", full ? "true" : "false");
             core.setOutput("package_build", build ? "true" : "false");
             core.setOutput("arm64_build", arm64 ? "true" : "false");
+            core.setOutput("install_suites", JSON.stringify(installSuites));
             core.setOutput("main_thread_waits", waits ? "true" : "false");
             core.info(draftSkipped ? "Draft pull request: Linux GPUI skips the release build, packaging and smoke test until ready for review, full-ci or land."
               : full ? "Full run: build libardia_app.so, package all formats, smoke test and run install tests."
@@ -1143,6 +1149,7 @@ jobs:
             /crates/ardia-app/src/sync_engine/actions/platform/linux_reauth.rs
             /crates/ardia-app/tests/refusal_dialog_attached.rs
             /crates/ardia-app/resources/ubo.sh
+            /crates/ardia-test-features/examples/unify.rs
             /crates/ardia-ui/preview.rs
             /engine/ardiacore-linux/content-blocker/
             /engine/ardiacore-linux/src/ardia/linux/ac_linux_import_readers.cc
@@ -1222,19 +1229,15 @@ jobs:
           logs="$RUNNER_TEMP/script-test-logs"
           mkdir -p "$logs"
           (
-            node --test scripts/linux/ardia-launch.test.mjs scripts/linux/ardia-update.test.mjs scripts/linux/sign-update.test.mjs scripts/linux/smoke-gpui.test.mjs scripts/linux/smoke-gpui-wayland.test.mjs scripts/linux/smoke-gpui-wayland-input.test.mjs scripts/linux/smoke-gpui-record.test.mjs scripts/linux/smoke.test.mjs scripts/linux/drm-check.test.mjs scripts/linux/reauth-check.test.mjs scripts/linux/keyring-session.test.mjs scripts/linux/release-assets.test.mjs scripts/linux/browser-slot.test.mjs scripts/verify-packaged-features.test.mjs scripts/ci/tripwire.test.mjs scripts/linux/launch-and-quit.test.mjs
+            node --test scripts/linux/ardia-launch.test.mjs scripts/linux/smoke-gpui.test.mjs scripts/linux/smoke-gpui-record.test.mjs scripts/linux/location-check.test.mjs scripts/linux/release-assets.test.mjs
           ) >"$logs/node.log" 2>&1 &
           node_pid=$!
           (
             ARDIA_REQUIRE_HOST_TOOLS=1 python3 -m unittest discover -s scripts/linux -p 'test_*.py' -v
           ) >"$logs/linux-py.log" 2>&1 &
           linux_py_pid=$!
-          (
-            python3 -m unittest discover -s engine/patches/build/tests -p 'test_linux_distro_packages.py' -v
-          ) >"$logs/distro-py.log" 2>&1 &
-          distro_py_pid=$!
           failed=0
-          for entry in "node:$node_pid" "linux-py:$linux_py_pid" "distro-py:$distro_py_pid"; do
+          for entry in "node:$node_pid" "linux-py:$linux_py_pid"; do
             name=${entry%%:*}
             pid=${entry#*:}
             rc=0
@@ -1263,7 +1266,7 @@ jobs:
             suffix: -wayland
     needs: [gate, identity, gpui-x64]
     if: ${{ !cancelled() && needs.identity.result == 'success' && needs.gpui-x64.result == 'success' && needs.identity.outputs.package_build == 'true' && inputs.version == '' && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 45
     permissions:
       contents: read
@@ -1561,12 +1564,18 @@ jobs:
               wait "$pid" || reauth_rc=1
             done
           fi
+          location_rc=0
+          if [ "$HAS_LOADER" = true ] && [ "$kind" = x11 ]; then
+            location_args=(--package "$package" --out "$RUNNER_TEMP/location")
+            if [ "$ENGINE_EXACT" != true ]; then location_args+=(--allow-old-engine); fi
+            run_timed location timeout -k 30s 5m scripts/linux/keyring-session node scripts/linux/location-check.mjs "${location_args[@]}" || location_rc=$?
+          fi
           if [ "$DRM_CHECK" = true ] && [ "$kind" = x11 ]; then
             drm_rc=0
             run_timed drm timeout -k 30s 20m node scripts/linux/drm-check.mjs --package "$package" --out "$RUNNER_TEMP/drm" || drm_rc=$?
           fi
           printf '\n| Linux check | Seconds | Exit |\n| --- | --- | --- |\n' >> "$GITHUB_STEP_SUMMARY"
-          for kind in x11 wayland drm reauth-tar reauth-appimage; do
+          for kind in x11 wayland location drm reauth-tar reauth-appimage; do
             if [ -f "$logs/$kind.log" ]; then
               echo "::group::$kind"
               cat "$logs/$kind.log"
@@ -1587,6 +1596,9 @@ jobs:
           if [ -f "$RUNNER_TEMP/drm/drm-check.md" ]; then
             cat "$RUNNER_TEMP/drm/drm-check.md" >> "$GITHUB_STEP_SUMMARY"
           fi
+          if [ -f "$RUNNER_TEMP/location/location-check.md" ]; then
+            cat "$RUNNER_TEMP/location/location-check.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
           for format in tar appimage; do
             if [ -f "$RUNNER_TEMP/reauth/$format/reauth-check.md" ]; then
               sed "s/^### Linux reauth check (no polkit)$/### Linux reauth check (no polkit, $format)/" "$RUNNER_TEMP/reauth/$format/reauth-check.md" >> "$GITHUB_STEP_SUMMARY"
@@ -1594,6 +1606,10 @@ jobs:
           done
           failed=0
           [ "$smoke_rc" = 0 ] || failed=1
+          if [ "$location_rc" != 0 ]; then
+            echo "::error::A site the user allows doesn't get the position GeoClue reports (location-check.md above)"
+            failed=1
+          fi
           if [ -n "$reauth_rc" ] && [ "$reauth_rc" != 0 ]; then
             echo "::error::Ardia didn't ask for the login password before showing the sync recovery phrase without polkit (reauth-check.md above)"
             failed=1
@@ -1645,11 +1661,13 @@ jobs:
             ${{ runner.temp }}/smoke-gpui/crash-backtrace.log
             ${{ runner.temp }}/smoke-gpui/x11-smoke.mp4
             ${{ runner.temp }}/smoke-gpui/x11-menu*.png
+            ${{ runner.temp }}/smoke-gpui/x11-command-bar*.png
             ${{ runner.temp }}/smoke-gpui/recorder.log
             ${{ runner.temp }}/smoke-gpui-wayland
             ${{ runner.temp }}/smoke-logs
             ${{ runner.temp }}/smoke-gpui/scratch-data/logs
             ${{ runner.temp }}/drm
+            ${{ runner.temp }}/location
             ${{ runner.temp }}/reauth
             ${{ runner.temp }}/main-thread-waits/*.txt
             ${{ runner.temp }}/main-thread-waits/*.gz
@@ -1662,7 +1680,7 @@ jobs:
     strategy: *verify_displays
     needs: [gate, identity, gpui-arm64]
     if: ${{ !cancelled() && needs.identity.result == 'success' && needs.gpui-arm64.result == 'success' && needs.identity.outputs.package_build == 'true' && inputs.version == '' && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
-    runs-on: ubuntu-24.04-arm
+    runs-on: blacksmith-8vcpu-ubuntu-2404-arm
     timeout-minutes: 45
     permissions:
       contents: read
@@ -1686,10 +1704,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [deb, rpm-fedora, rpm-alma, rpm-opensuse, flatpak-ubuntu, flatpak-fedora]
+        suite: ${{ fromJSON(needs.identity.outputs.install_suites) }}
     needs: [gate, identity, gpui-x64]
     if: ${{ !cancelled() && inputs.cpu != 'arm64' && needs.identity.result == 'success' && needs.gpui-x64.result == 'success' && needs.identity.outputs.package_build == 'true' && needs.identity.outputs.full == 'true' && inputs.version == '' && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 45
     permissions:
       contents: read

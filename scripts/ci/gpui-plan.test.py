@@ -42,7 +42,7 @@ class MacosLintTest(unittest.TestCase):
         self.assertEqual(planner.warm_lint_crates_csv({"ardia-app"}, "ardia-app,ardia-webkit", unify_with_test_features=False), "ardia-app,ardia-webkit")
 
     def test_planner_changes_run_only_the_planner_and_preserve_mixed_scopes(self):
-        paths = ["scripts/ci/gpui-plan.py", "scripts/ci/gpui-plan.test.py", "scripts/ci/gpui-tests.test.py"]
+        paths = ["scripts/ci/gpui-plan.py", "scripts/ci/gpui-plan.test.py", "scripts/ci/gpui-tests.test.py", "scripts/ci/known-issues.json"]
         for other in ([], ["crates/ardia-app/src/view_mac.rs"]):
             self.assertEqual(planner.plan(self.packages, paths + other), planner.plan(self.packages, other))
         for runtime in ("gpui-tests.py", "gpui-cache-times.py"):
@@ -149,7 +149,7 @@ class MacosLintTest(unittest.TestCase):
         for path in tracked_windows_rs:
             crate_dir = planner.crate_dir_for(path, tree)
             if crate_dir not in allowed_by_crate:
-                allowed_by_crate[crate_dir] = planner.module_allowed_os("HEAD", crate_dir, tree, planner.brace_end)
+                allowed_by_crate[crate_dir] = planner.module_allowed_os("HEAD", crate_dir, tree)
             allowed = allowed_by_crate[crate_dir].get(path, planner.ALL_OS)
             classified = planner.platform_path(path)
             if classified == "windows":

@@ -9,7 +9,8 @@ use ardia_state::window_fit::{Display, Rect, beside, fit_on_displays};
 use ardia_state::windows::{BrowserWindow, DisplayUuid, WindowKind, WindowPlacement};
 use ardia_state::{Action, BrowserState, WindowId};
 use gpui::{
-    App, Bounds, Context, Pixels, Task, Window, WindowBounds, WindowOptions, point, px, size,
+    App, Bounds, Context, DisplayId, Pixels, Task, Window, WindowBounds, WindowOptions, point, px,
+    size,
 };
 
 use crate::host::UiHost;
@@ -61,6 +62,69 @@ fn open_frames(cx: &mut App) -> Vec<Rect> {
             }
         })
         .collect()
+}
+
+struct Monitor {
+    id: gpui::DisplayId,
+    uuid: Option<DisplayUuid>,
+    shape: Display,
+}
+
+impl Monitor {
+    fn use_workspace(&mut self) {
+        self.shape.visible.x = self.shape.bounds.x;
+        self.shape.visible.y = self.shape.bounds.y;
+    }
+}
+
+enum FrameSource {
+    Default,
+    Drop,
+    Saved(Option<DisplayUuid>),
+}
+
+fn fit_opening(
+    options: &mut WindowOptions,
+    frame: Rect,
+    capabilities: crate::platform::PlatformCapabilities,
+    source: FrameSource,
+    mut monitors: Vec<Monitor>,
+    primary: Option<gpui::DisplayId>,
+    open: &[Rect],
+) -> Option<(Rect, Option<WindowPlacement>)> {
+    let workspace = capabilities.window_frames_use_workspace_coordinates();
+    if workspace && let FrameSource::Saved(preferred) = source {
+        if let Some(uuid) = preferred
+            && let Some(index) = monitors.iter().position(|m| m.uuid == Some(uuid))
+        {
+            monitors[..=index].rotate_right(1);
+        }
+        for monitor in &mut monitors {
+            monitor.use_workspace();
+        }
+    }
+    let primary = monitors.iter().position(|m| Some(m.id) == primary);
+    let shapes: Vec<_> = monitors.iter().map(|m| m.shape).collect();
+    let (index, mut fitted) = fit_on_displays(frame, &shapes, primary)?;
+    let mut monitor = monitors.swap_remove(index);
+    if workspace && matches!(source, FrameSource::Drop) {
+        let display = shapes[index];
+        fitted.x -= display.visible.x - display.bounds.x;
+        fitted.y -= display.visible.y - display.bounds.y;
+        monitor.use_workspace();
+    }
+    let spot = beside(fitted, open, monitor.shape.visible);
+    if spot == fitted && matches!(source, FrameSource::Default) {
+        return None;
+    }
+    options.display_id = Some(monitor.id);
+    options.restore_position = true;
+    let moved = (spot != fitted).then(|| WindowPlacement {
+        frame: Frame::new(spot.x, spot.y, spot.w, spot.h),
+        display: monitor.uuid,
+        maximized: false,
+    });
+    Some((spot, moved))
 }
 
 pub fn restore(
@@ -134,67 +198,48 @@ pub fn restore(
     aside
 }
 
-struct Monitor {
-    id: gpui::DisplayId,
-    uuid: Option<DisplayUuid>,
-    shape: Display,
+pub fn fit_to_displays(options: &mut WindowOptions, cx: &App) {
+    let displays: Vec<(DisplayId, Display)> = cx
+        .displays()
+        .into_iter()
+        .flat_map(|display| {
+            let id = display.id();
+            display
+                .monitor_bounds()
+                .into_iter()
+                .map(move |(monitor, visible)| {
+                    (
+                        id,
+                        Display {
+                            bounds: fit_rect(monitor),
+                            visible: fit_rect(visible),
+                        },
+                    )
+                })
+        })
+        .collect();
+    fit_among(
+        options,
+        &displays,
+        cx.primary_display().map(|primary| primary.id()),
+    );
 }
 
-impl Monitor {
-    fn use_workspace(&mut self) {
-        self.shape.visible.x = self.shape.bounds.x;
-        self.shape.visible.y = self.shape.bounds.y;
-    }
-}
-
-enum FrameSource {
-    Default,
-    Drop,
-    Saved(Option<DisplayUuid>),
-}
-
-fn fit_opening(
+fn fit_among(
     options: &mut WindowOptions,
-    frame: Rect,
-    capabilities: crate::platform::PlatformCapabilities,
-    source: FrameSource,
-    mut monitors: Vec<Monitor>,
-    primary: Option<gpui::DisplayId>,
-    open: &[Rect],
-) -> Option<(Rect, Option<WindowPlacement>)> {
-    let workspace = capabilities.window_frames_use_workspace_coordinates();
-    if workspace && let FrameSource::Saved(preferred) = source {
-        if let Some(uuid) = preferred
-            && let Some(index) = monitors.iter().position(|m| m.uuid == Some(uuid))
-        {
-            monitors[..=index].rotate_right(1);
-        }
-        for monitor in &mut monitors {
-            monitor.use_workspace();
-        }
+    displays: &[(DisplayId, Display)],
+    primary: Option<DisplayId>,
+) {
+    let Some(WindowBounds::Windowed(bounds)) = options.window_bounds else {
+        return;
+    };
+    let shapes: Vec<Display> = displays.iter().map(|(_, shape)| *shape).collect();
+    let primary = displays.iter().position(|(id, _)| Some(*id) == primary);
+    if let Some((index, fitted)) = fit_on_displays(fit_rect(bounds), &shapes, primary) {
+        options.window_bounds = Some(WindowBounds::Windowed(pixel_bounds(fitted)));
+        options.display_id = Some(displays[index].0);
+        options.restore_position = true;
     }
-    let primary = monitors.iter().position(|m| Some(m.id) == primary);
-    let shapes: Vec<_> = monitors.iter().map(|m| m.shape).collect();
-    let (index, mut fitted) = fit_on_displays(frame, &shapes, primary)?;
-    let mut monitor = monitors.swap_remove(index);
-    if workspace && matches!(source, FrameSource::Drop) {
-        let display = shapes[index];
-        fitted.x -= display.visible.x - display.bounds.x;
-        fitted.y -= display.visible.y - display.bounds.y;
-        monitor.use_workspace();
-    }
-    let spot = beside(fitted, open, monitor.shape.visible);
-    if spot == fitted && matches!(source, FrameSource::Default) {
-        return None;
-    }
-    options.display_id = Some(monitor.id);
-    options.restore_position = true;
-    let moved = (spot != fitted).then(|| WindowPlacement {
-        frame: Frame::new(spot.x, spot.y, spot.w, spot.h),
-        display: monitor.uuid,
-        maximized: false,
-    });
-    Some((spot, moved))
 }
 
 fn fit_rect(bounds: Bounds<Pixels>) -> Rect {
@@ -213,7 +258,7 @@ fn pixel_bounds(rect: Rect) -> Bounds<Pixels> {
     )
 }
 
-fn placement(bounds: WindowBounds) -> Option<(Frame, bool)> {
+pub fn placement(bounds: WindowBounds) -> Option<(Frame, bool)> {
     let (bounds, maximized) = match bounds {
         WindowBounds::Windowed(bounds) => (bounds, false),
         WindowBounds::Maximized(bounds) => (bounds, true),
@@ -811,6 +856,57 @@ mod tests {
                 maximized
             );
         }
+    }
+
+    #[test]
+    fn a_saved_frame_picks_its_monitor_from_its_coordinates() {
+        let screen = |x| {
+            let bounds = fit_rect(Bounds::new(
+                point(px(x), px(0.)),
+                size(px(1920.), px(1080.)),
+            ));
+            Display {
+                bounds,
+                visible: bounds,
+            }
+        };
+        let [left, right] = [1, 2].map(DisplayId::new);
+        let displays = [(left, screen(0.)), (right, screen(1920.))];
+        for (x, display) in [(100., left), (2400., right)] {
+            let frame = Bounds::new(point(px(x), px(80.)), size(px(1000.), px(700.)));
+            let mut options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(frame)),
+                ..WindowOptions::default()
+            };
+            fit_among(&mut options, &displays, Some(left));
+            assert_eq!(options.display_id, Some(display));
+            assert_eq!(options.window_bounds, Some(WindowBounds::Windowed(frame)));
+        }
+    }
+
+    #[gpui::test]
+    fn settings_reopened_on_a_screen_below_its_minimum_size_still_fits(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let screen = cx.primary_display().unwrap().visible_bounds().size;
+            let minimum = [
+                f32::from(screen.width) + 40.0,
+                f32::from(screen.height) + 40.0,
+            ];
+            let options = crate::utility_options(
+                crate::window::WindowClass::Settings,
+                "Settings",
+                crate::UtilityPlacement {
+                    origin: Some([0.0, 0.0]),
+                    size: minimum,
+                    shown: true,
+                },
+                minimum,
+                true,
+                cx,
+            );
+            assert_eq!(options.window_bounds.unwrap().get_bounds().size, screen);
+            assert_eq!(options.window_min_size, Some(screen));
+        });
     }
 
     #[gpui::test]

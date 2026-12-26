@@ -319,6 +319,18 @@ async fn record(
     })
 }
 
+async fn timed_off_main(events: Vec<Value>) -> Result<Value, ControlError> {
+    let (send, receive) = futures::channel::oneshot::channel();
+    let work = move || {
+        let _ = send.send(timed(&Value::Array(events)));
+    };
+    crate::counted::thread_under("ardia-perf-trace", crate::counted::token(), work)
+        .map_err(|problem| failed(format!("The trace couldn't be analysed: {problem}")))?;
+    receive
+        .await
+        .map_err(|_| failed("The trace couldn't be analysed."))
+}
+
 fn perf_trace(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     let state = c.store().snapshot();
     let tab = or_done!(tab_of(&state, params.get("tab")), done);
@@ -375,7 +387,8 @@ fn perf_trace(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
             inspection.close();
             let recording = recorded?;
             serving.still()?;
-            let result = timed(&Value::Array(recording.events));
+            let result = timed_off_main(recording.events).await?;
+            serving.still()?;
             count("cli_devtools_traces", 1);
             let traced = result["navigation"]["url"]
                 .as_str()
@@ -465,6 +478,18 @@ mod tests {
             };
             assert_eq!(got, want, "{}", case["name"]);
         }
+    }
+
+    #[test]
+    fn a_trace_analysed_off_the_main_thread_reads_the_same() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let events = vec![
+            json!({ "name": "navigationStart", "ph": "R", "ts": 1000, "pid": 1, "tid": 1, "args": {} }),
+            json!({ "name": "RunTask", "ph": "X", "ts": 2000, "dur": 90_000, "pid": 1, "tid": 1, "args": {} }),
+        ];
+        let here = timed(&Value::Array(events.clone()));
+        let there = futures::executor::block_on(timed_off_main(events)).expect("analysed");
+        assert_eq!(there, here);
     }
 
     #[test]

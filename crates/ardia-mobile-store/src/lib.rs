@@ -26,6 +26,7 @@ pub mod db;
 pub mod downloads;
 pub mod error;
 mod fetched;
+pub mod gone_pages;
 pub mod hidden_elements;
 pub mod history;
 pub mod ids;
@@ -184,6 +185,7 @@ pub struct Store {
     next_visit_id: AtomicI64,
     commits: Mutex<navigation::Commits>,
     fetched: Mutex<fetched::FetchedTabs>,
+    gone_pages: Mutex<gone_pages::GonePages>,
     listener: Listener,
 }
 
@@ -244,6 +246,7 @@ impl Store {
             next_visit_id: AtomicI64::new(max_visit_id),
             commits: Mutex::new(navigation::Commits::default()),
             fetched: Mutex::default(),
+            gone_pages: Mutex::default(),
             listener,
         })
     }

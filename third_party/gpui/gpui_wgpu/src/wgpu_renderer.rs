@@ -26,6 +26,8 @@ use std::sync::Arc;
 
 const MAX_INSTANCE_BUFFER_SIZE: u64 = 256 * 1024 * 1024;
 
+pub(crate) const INITIAL_INSTANCE_DATA_SIZE: u64 = 256 * 1024;
+
 const INSTANCE_TEXTURE_TEXEL_SIZE: u64 = 16;
 
 /// Shader variant for backends with storage buffer support.
@@ -140,6 +142,7 @@ pub(crate) struct WgpuPipelines {
     pub(crate) subpixel_sprites: Option<DeferredPipeline>,
     pub(crate) poly_sprites: DeferredPipeline,
     pub(crate) native_views: DeferredPipeline,
+    pub(crate) frame_blur: DeferredPipeline,
     #[allow(dead_code)]
     surfaces: DeferredPipeline,
     pub(crate) premultiplied_alpha: bool,
@@ -157,6 +160,7 @@ impl WgpuPipelines {
             self.subpixel_sprites.as_ref(),
             Some(&self.poly_sprites),
             Some(&self.native_views),
+            Some(&self.frame_blur),
             Some(&self.path_tiles),
             Some(&self.underlines),
         ]
@@ -503,7 +507,8 @@ impl WgpuRenderer {
         }
 
         let surface_config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | (surface_caps.usages & wgpu::TextureUsages::COPY_SRC),
             format: surface_format,
             color_space: wgpu::SurfaceColorSpace::Auto,
             width: clamped_width.max(1),
@@ -922,6 +927,19 @@ impl WgpuRendererCore {
             &shaders.main,
         );
 
+        let frame_blur = create_pipeline(
+            "frame_blur",
+            "vs_quad",
+            "fs_frame_blur",
+            &layouts.globals,
+            &layouts.instances,
+            Some(&layouts.texture),
+            wgpu::PrimitiveTopology::TriangleStrip,
+            &[Some(color_target.clone())],
+            false,
+            &shaders.main,
+        );
+
         let opaque_quads = create_pipeline(
             "opaque_quads",
             "vs_opaque_quad",
@@ -1061,6 +1079,7 @@ impl WgpuRendererCore {
             subpixel_sprites,
             poly_sprites,
             native_views,
+            frame_blur,
             surfaces,
             premultiplied_alpha,
             shaders,
@@ -1157,6 +1176,12 @@ impl WgpuRenderer {
 
     pub fn sprite_atlas(&self) -> &Arc<WgpuAtlas> {
         &self.atlas
+    }
+
+    pub fn blurs_painted_frame(&self) -> bool {
+        self.surface_config
+            .usage
+            .contains(wgpu::TextureUsages::COPY_SRC)
     }
 
     pub fn supports_dual_source_blending(&self) -> bool {
@@ -1336,7 +1361,7 @@ impl WgpuRendererCore {
             let max_instance_data_size = (u64::from(max_texture_dimension).pow(2)
                 * INSTANCE_TEXTURE_TEXEL_SIZE)
                 .min(MAX_INSTANCE_BUFFER_SIZE);
-            let initial_capacity = (2 * 1024 * 1024).min(max_instance_data_size);
+            let initial_capacity = INITIAL_INSTANCE_DATA_SIZE.min(max_instance_data_size);
             let (instance_data, capacity) =
                 Self::create_instance_texture(&device, initial_capacity, max_texture_dimension);
             (
@@ -1351,7 +1376,7 @@ impl WgpuRendererCore {
                 .max_buffer_size
                 .min(device.limits().max_storage_buffer_binding_size)
                 .min(MAX_INSTANCE_BUFFER_SIZE);
-            let initial_capacity = (2 * 1024 * 1024).min(max_buffer_size);
+            let initial_capacity = INITIAL_INSTANCE_DATA_SIZE.min(max_buffer_size);
             let buffer = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("instance_buffer"),
                 size: initial_capacity,
@@ -2659,6 +2684,12 @@ impl gpui::PlatformHeadlessRenderer for WgpuHeadlessRenderer {
         scene: &Scene,
         size: Size<DevicePixels>,
     ) -> anyhow::Result<image::RgbaImage> {
+        anyhow::ensure!(
+            !scene.holds_groups(),
+            "the image would miss what the window painted as groups, which this renderer doesn't \
+             draw: call set_window_composites_opacity_groups(window, false), then paint the \
+             window again before taking the image"
+        );
         self.render(scene, size)?;
         self.read_image()
     }
@@ -2904,6 +2935,33 @@ mod tests {
         assert_pixel(&image, 24, 16, RED);
         assert_pixel(&image, 40, 16, BLUE);
         assert_pixel(&image, 56, 16, BLUE);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn headless_renderer_grows_instance_storage_for_dense_frames() -> anyhow::Result<()> {
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let initial = renderer.core.instance_data_capacity;
+        assert_eq!(initial, 256 * 1024);
+
+        let mut scene = Scene::default();
+        for y in 0..64 {
+            for x in 0..64 {
+                let color = if x < 32 { gpui::red() } else { gpui::blue() };
+                scene.insert_primitive(solid_quad(x as f32, y as f32, 1.0, 1.0, color));
+            }
+        }
+        scene.finish();
+
+        let image = renderer.render_scene_to_image(&scene, device_size(64, 64))?;
+        let grown = renderer.core.instance_data_capacity;
+        assert!(grown > initial);
+        assert_pixel(&image, 0, 0, RED);
+        assert_pixel(&image, 63, 63, BLUE);
+        let next = renderer.render_scene_to_image(&scene, device_size(64, 64))?;
+        assert_eq!(renderer.core.instance_data_capacity, grown);
+        assert_eq!(image, next);
         Ok(())
     }
 

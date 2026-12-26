@@ -144,7 +144,7 @@ phones a build that isn't a release says Dev.
   makes the App Store version for the build's version, attaches the build, sets What's New, checks the listing and
   the App Review contact and notes, and submits for App Review. The release stays manual: the owner presses Release
   in App Store Connect once Apple approves it.
-- **Android.** The Expo app's release version is its versionName, and its versionCode is major × 100,000,000 + minor ×
+- **Android.** The app's release version is its versionName, and its versionCode is major × 100,000,000 + minor ×
   1,000,000 + patch × 1,000 plus the nightly number, or 999 for a stable (0.2.47-nightly.2 is 2047002, 0.2.47 is
   2047999; `apps/android/scripts/android-version.ts`). A build without one is Dev. It ships as an APK on GitHub Releases
   through `android-release.yml`, as a draft prerelease `android-v<version>` that only the owner publishes
@@ -392,7 +392,8 @@ Engine CI has published the engine and merged its `engine-tables/*` PR if `engin
 - **checks** reuses the Ubuntu checks only when a successful main push of the exact dispatched commit ran
   typecheck and all four repository shards successfully. Missing coverage or an API error runs the full suite.
   **checks-macos** runs on Ubuntu and requires the **macos-tests** matrix to pass unless preflight reuses main
-  coverage. The matrix runs native sync and four root test shards on separate Macs. Preflight recognizes a
+  coverage. The matrix runs native sync and four root test suites on Blacksmith Macs, and the signed carry-over tests on
+  a GitHub Mac, the only machine they accept. Preflight recognizes a
   successful native sync step in either the matrix or the previous combined job. A reuse verdict alone never
   proves native sync ran.
 - **build** and **intel-build** compile in parallel on Blacksmith without signing credentials. Each hashes the
@@ -423,7 +424,7 @@ Engine CI has published the engine and merged its `engine-tables/*` PR if `engin
   **gpui-update-smoke** runs once **appcast-deltas** finishes `appcast.xml` and deltas. **intel-launch** checks the
   Intel build under Rosetta or verifies its slice when unavailable.
 - **publish** requires the Apple Silicon packages, **appcast-deltas**, all three smoke and invariant jobs and both checks, or a verified
-  promotion. It publishes Intel assets after Apple Silicon when **intel-sign-package**, **intel-appcast-deltas** and **intel-launch** passed
+  promotion. It uploads the Intel app beside the Apple Silicon one and publishes the Intel feed after it when **intel-sign-package**, **intel-appcast-deltas** and **intel-launch** passed
   or the promoted run includes Intel. An invalid Intel artifact fails dry-run validation. A failed Intel upload leaves the
   Apple Silicon release live. Before creating anything, `publish.sh` refuses a build that isn't
   above every other build in the merged feed, and a stable whose version isn't above the
@@ -661,7 +662,7 @@ updates a React Native copy in place, and macOS keeps its permissions, keychain 
 **Cutting one.** Dispatch the Release workflow with the version (a nightly, `<next stable>-nightly.<n>`, or a stable,
 `<major>.<minor>.<patch>`, with its notes and `version.env` bumped) and `dry_run`. `gpui_ref` defaults to the dispatched commit. The preflight
 requires a successful GPUI run from a push to main or a release tag. A main push run never builds the
-bundle and covers only what changed since the push before it, so it may have skipped Windows or the Mac (`testing.md#gpui-ci`). `gpui.yml` skips main pushes that touch none of its paths (a release
+bundle and covers only what changed since main's last green GPUI run, so it may have skipped Windows or the Mac (`testing.md#gpui-ci`). `gpui.yml` skips main pushes that touch none of its paths (a release
 notes or `version.env` bump), so for those the preflight takes the run of the newest main commit before it whose
 GPUI sources are the same. A failed or unfinished check on the commit blocks the release.
 Use the same tested commit for the dry run and release. Locally, run `scripts/release.sh <version>` with

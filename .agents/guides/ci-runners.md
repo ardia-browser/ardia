@@ -250,6 +250,7 @@ execution environment.
 - Blacksmith also drops the Arm64 app cache, within minutes to hours of a save. `main`'s Arm64 builds upload the archive they
   just packed as the unzipped artifact `windows-arm64-cargo-<toolchain>.tar.zst`, kept 3 days, after their binaries and cache.
   `rust-env`'s `fallback_artifact` restores the newest one from `main` in 16 parallel parts, only when no cache matched, while Rust installs (#17246).
+  Join the parts into a file before unpacking: piping them through Git Bash's `cat` into Windows `tar` took 135 seconds, a file 17.
 - On a warm macOS or Windows test build, select `ardia-test-features` alongside the requested packages.
   Focused Windows pushes also need it on a lockfile miss so the next full PR can reuse the saved dependency
   features. Keep fresh tests for packages used only for feature unification when pruning a scoped cache.

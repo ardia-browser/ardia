@@ -342,7 +342,7 @@ begin
   end;
   if RelaunchAsked and AppBlocksUpdate then
   begin
-    Log('Ardia was still running, or another program kept its files from being replaced, for ' + IntToStr(WaitLimit) + ' ms, so the update stops without changing it');
+    Log('Ardia was still running, or another program kept its files from being replaced, for ' + IntToStr(Waited) + ' ms, so the update stops without changing it');
     Result := 'Ardia is still running, or another program is using its files, so this update was not installed. Quit Ardia and update again.';
     ReopenArdia;
     Exit;

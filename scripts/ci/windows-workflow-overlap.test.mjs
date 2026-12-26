@@ -209,10 +209,11 @@ test("only the Arm64 checks shorten the installer's wait, so pull requests on x6
   const check = readFileSync(join(REPO, "scripts/windows/installer-check.ps1"), "utf8");
   assert.match(check, /\[ValidateRange\(1000, 30000\)\]\[int\]\$WaitLimitMs = 30000/);
   assert.match(check, /if \(\$WaitLimitMs -ne 30000\) \{ \$arguments \+= "\/waitlimit=\$WaitLimitMs" \}/);
-  assert.match(check, /if \(-not \$case\.Installs -and \$update\.Took -lt \$WaitLimitMs\) \{ throw /);
+  assert.match(check, /if \(-not \$case\.Installs -and \$update\.Waited -lt \$WaitLimitMs\) \{ throw /);
   const setup = readFileSync(join(REPO, "scripts/windows/installer/Ardia.iss"), "utf8");
   assert.match(setup, /StrToIntDef\(ExpandConstant\('\{param:waitlimit\|30000\}'\), 30000\);\s+if \(Result < 0\) or \(Result > 30000\) then Result := 30000;/);
   assert.match(setup, /while RelaunchAsked and AppBlocksUpdate and \(Waited < WaitLimit\) do/);
+  assert.match(setup, /for ' \+ IntToStr\(Waited\) \+ ' ms, so the update stops/, "the log says how long setup really waited");
   assert.doesNotMatch(readFileSync(join(REPO, "crates/ardia-app/src/windows_updates/at_quit.rs"), "utf8"), /waitlimit/i);
 });
 
@@ -230,6 +231,7 @@ test("main shares its Arm64 Cargo cache after everyone else's files, and only a 
   for (const step of [steps[copy], upload]) assert.equal(step["continue-on-error"], true);
   assert.deepEqual([upload.with.archive, upload.with["retention-days"]], [false, 3]);
   assert.equal(upload.with.path, "${{ runner.temp }}/" + steps[copy].env.COPY);
+  assert.equal(upload.with.name, steps[copy].env.COPY, "overwrite deletes by name");
   const rust = steps.find((step) => step.id === "env").with;
   assert.equal(rust.fallback_artifact, "${{ inputs.version == '' && format('" + steps[copy].env.COPY.replace(/\$\{\{ (.*) \}\}(.*)/, "{0}$2', $1") + ") || '' }}");
   const action = YAML.parse(readFileSync(join(REPO, ".github/actions/rust-env/action.yml"), "utf8")).runs.steps;
@@ -252,7 +254,8 @@ test("a missing Cargo cache comes from main's newest copy, never a fork's or a b
   const tar = spawnSync("bash", ["--norc", "-c", "command -v tar"], { encoding: "utf8" }).stdout.trim();
   symlinkSync(tar, join(dir, "System32/tar.exe"));
   assert.equal(spawnSync(tar, ["-cf", join(dir, "copy.tar"), "-C", join(dir, "payload"), "target"]).status, 0);
-  sh("cygpath", 'echo "$SYSTEMROOT"');
+  sh("cygpath", '[ "$1" = -m ] && echo "$2" || echo "$SYSTEMROOT"');
+  sh("timeout", 'shift; exec "$@"');
   sh("gh", 'echo "$2" >> "$LOG"; jq -r "$4" "$LIST"');
   sh("curl", `while [ $# -gt 1 ]; do case $1 in -r) range=$2; shift ;; -o) out=$2; shift ;; -w) url=1; shift ;; esac; shift; done
 if [ -n "\${url:-}" ]; then echo "$1" >> "$LOG"; printf https://blob.test/copy; exit; fi

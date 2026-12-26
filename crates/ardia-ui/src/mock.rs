@@ -78,6 +78,7 @@ pub fn zoom_after(current: f64, direction: i32) -> f64 {
 #[derive(Clone, Debug, PartialEq)]
 pub enum HostCall {
     HapticAlignment,
+    ExtensionShortcut(TabId, gpui::NativeKey),
     RaiseWindow(WindowId),
     Report(crate::report::state::ReportCommand),
     Live(ardia_state::live::LiveCommand),
@@ -387,7 +388,7 @@ struct Recorded {
     access_disclosures: Vec<crate::plugins::disclosure::AccessDisclosure>,
     plugin_programs: Vec<crate::plugins::model::PluginPrograms>,
     official_failure: Option<String>,
-    plugin_removal: Option<plugins::HeldRemoval>,
+    held_plugin_work: plugins::HeldWork,
     site_pages: HashMap<TabId, crate::site::SitePage>,
     site_panels: HashMap<TabId, crate::site::SitePanel>,
     selections: HashMap<TabId, crate::site::model::PageSelection>,
@@ -1597,6 +1598,10 @@ impl UiHost for MockUiHost {
         self.recorded.lock().plugin_programs.clone()
     }
 
+    fn relink_programs(&self, plugin: &str) -> Option<plugins::HeldRelink> {
+        self.take_held_relink(plugin)
+    }
+
     fn access_disclosures(&self) -> Vec<crate::plugins::disclosure::AccessDisclosure> {
         self.recorded.lock().access_disclosures.clone()
     }
@@ -2039,6 +2044,10 @@ impl UiHost for MockUiHost {
         self.recorded.lock().devtools_layouts.get(&tab_id).copied()
     }
 
+    fn run_extension_shortcut(&self, tab: &TabId, key: gpui::NativeKey) -> bool {
+        self.record_extension_shortcut(tab, key)
+    }
+
     fn take_keyboard_from_page(&self, window: AnyWindowHandle) {
         self.recorded.lock().keyboard = keyboard::KeyboardHolder::Ardia;
         self.record(HostCall::TakeKeyboardFromPage(window.window_id()));
@@ -2281,11 +2290,7 @@ impl UiHost for MockUiHost {
     }
 
     fn extension_new_tab_page(&self, _window_id: &WindowId, tab_id: &TabId) -> Option<String> {
-        let recorded = self.recorded.lock();
-        recorded
-            .extension_new_tab_page
-            .as_ref()
-            .and_then(|_| recorded.extension_new_tab_tabs.get(tab_id).cloned())
+        self.extension_new_tab_page_of(tab_id)
     }
 
     fn opened_new_tab_home(

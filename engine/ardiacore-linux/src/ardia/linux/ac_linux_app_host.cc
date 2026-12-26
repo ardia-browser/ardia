@@ -731,6 +731,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
       hooks.page_focused = &LinuxAppHost::OnWaylandPageFocused;
       hooks.page_gone = &LinuxAppHost::OnWaylandPageGone;
       hooks.page_committed = &LinuxAppHost::OnWaylandPageCommitted;
+      hooks.pointer_lock = &LinuxAppHost::OnWaylandPointerLock;
       InstallWaylandHooks(hooks);
     }
 
@@ -881,6 +882,20 @@ class LinuxAppHost : public BrowserCollectionObserver,
 
   static void OnWaylandPageCommitted(void* page_surface, uint64_t seq) {
     TheHost().NotePageCommitted(page_surface, seq);
+  }
+
+  static void OnWaylandPointerLock(void* page_surface, bool locked) {
+    TheHost().NotePagePointerLock(page_surface, locked);
+  }
+
+  void NotePagePointerLock(void* page_surface, bool locked) {
+    if (!TheLifecycle().OnUiThread() || library_stopped_) {
+      return;
+    }
+    page_notices_.PushPointerLock(
+        static_cast<uint64_t>(reinterpret_cast<uintptr_t>(page_surface)),
+        locked);
+    DeliverPageNotice();
   }
 
   void NotePageCommitted(void* page_surface, uint64_t seq) {

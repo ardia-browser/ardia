@@ -697,6 +697,14 @@ mod tests {
             parse_notice(r#"{"page":"9","event":"committed","seq":"41"}"#),
             Some(NativeViewNotice::Committed(9, 41))
         );
+        assert_eq!(
+            parse_notice(r#"{"page":"9","event":"pointer_locked"}"#),
+            Some(NativeViewNotice::PointerLock(9, true))
+        );
+        assert_eq!(
+            parse_notice(r#"{"page":"9","event":"pointer_unlocked"}"#),
+            Some(NativeViewNotice::PointerLock(9, false))
+        );
         for odd in [
             r#"{"page":"9","event":"committed"}"#,
             r#"{"page":"9","event":"committed","seq":"0"}"#,

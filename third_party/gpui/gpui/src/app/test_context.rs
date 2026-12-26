@@ -206,6 +206,13 @@ impl TestAppContext {
         }
     }
 
+    #[allow(missing_docs)]
+    pub fn application_handle(&self) -> crate::ApplicationHandle {
+        crate::ApplicationHandle {
+            app: self.app.clone(),
+        }
+    }
+
     /// Disables accessibility for subsequently created test windows.
     pub fn disable_accessibility(&mut self) {
         self.update(|cx| cx.accessibility_force_disabled = true);

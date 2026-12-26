@@ -233,6 +233,86 @@ mod tests {
         assert_eq!(app.drain(), [link("https://before.test/")]);
     }
 
+    fn asking(
+        data_dir: &std::path::Path,
+        app: Option<gpui::ApplicationHandle>,
+    ) -> Arc<ardia_engine::MockBrowserEngine> {
+        let crate::instance::Claim::Ours(instance) = crate::instance::claim(data_dir).unwrap()
+        else {
+            panic!("the folder is new");
+        };
+        let engine = Arc::new(ardia_engine::MockBrowserEngine::started());
+        ASKING.set(Some(Asking {
+            instance,
+            arrivals: Arrivals::until_the_app_listens(engine.as_ref()),
+            engine: engine.clone(),
+            rest: None,
+            app,
+            cleanup: None,
+        }));
+        engine
+    }
+
+    #[cfg(unix)]
+    struct LeftLink {
+        queue: std::path::PathBuf,
+        refusal: Refusal,
+    }
+
+    #[cfg(unix)]
+    impl LeftLink {
+        fn new(data_dir: &std::path::Path) -> LeftLink {
+            let queue = crate::instance::launch_queue(data_dir).unwrap();
+            crate::instance::enqueue(&queue, &["https://left.test/".to_owned()]).unwrap();
+            let left = LeftLink {
+                queue,
+                refusal: Refusal {
+                    data_dir: data_dir.to_owned(),
+                    reason: crate::adopt::Reason::NotSaved {
+                        problem: "the disk is full".into(),
+                    },
+                    cleanup: None,
+                },
+            };
+            assert_eq!(left.files(), 1);
+            left
+        }
+
+        fn files(&self) -> usize {
+            std::fs::read_dir(&self.queue).unwrap().count()
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for LeftLink {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.queue);
+        }
+    }
+
+    #[cfg(unix)]
+    #[gpui::test]
+    fn answering_quit_deletes_the_links_another_launch_left(cx: &mut gpui::TestAppContext) {
+        let folder = tempfile::tempdir().unwrap();
+        let data_dir = folder.path().canonicalize().unwrap();
+        let left = LeftLink::new(&data_dir);
+        let engine = asking(&data_dir, Some(cx.application_handle()));
+        cx.update(|cx| answered(Answer::Quit, left.refusal.clone(), cx));
+        cx.run_until_parked();
+        assert!(engine.calls().contains(&ardia_engine::mock::MockCall::Quit));
+        stop();
+        assert_eq!(left.files(), 0, "the link would open at the next start");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_start_refused_without_a_question_deletes_the_links_another_launch_left() {
+        let folder = tempfile::tempdir().unwrap();
+        let left = LeftLink::new(&folder.path().canonicalize().unwrap());
+        refused(&left.refusal);
+        assert_eq!(left.files(), 0, "the link would open at the next start");
+    }
+
     #[test]
     fn any_quit_waits_until_the_declined_links_are_gone() {
         use std::sync::atomic::{AtomicBool, Ordering};
@@ -240,18 +320,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let data_dir = folder.path().canonicalize().unwrap();
         let claim = || crate::instance::claim(&data_dir).unwrap();
-        let crate::instance::Claim::Ours(instance) = claim() else {
-            panic!("the folder is new");
-        };
-        let engine = Arc::new(ardia_engine::MockBrowserEngine::started());
-        ASKING.set(Some(Asking {
-            instance,
-            arrivals: Arrivals::until_the_app_listens(engine.as_ref()),
-            engine,
-            rest: None,
-            app: None,
-            cleanup: None,
-        }));
+        asking(&data_dir, None);
         let gone = AtomicBool::new(false);
         let done = cleanup_the_quit_waits_for();
         let (quit_went_on, noticed) = std::sync::mpsc::channel();

@@ -27,6 +27,7 @@ use crate::linux::{HostLoop, NativeViewFrame, NativeViewNotice, WaylandClientSta
 type FocusedCallback = Box<dyn FnMut(NativeViewId)>;
 type KeyboardReleased = Box<dyn Fn()>;
 type PageCommitted = Box<dyn Fn()>;
+type PointerLockChanged = Box<dyn Fn(bool)>;
 
 thread_local! {
     static OWNERS: RefCell<HashMap<usize, (Weak<WaylandNativeViews>, NativeViewId)>> =
@@ -71,6 +72,11 @@ pub(crate) fn handle_notice(notice: NativeViewNotice) {
         NativeViewNotice::Committed(surface, seq) => {
             if let Some((views, id)) = owner_of(surface as usize) {
                 views.note_committed(id, seq);
+            }
+        }
+        NativeViewNotice::PointerLock(surface, locked) => {
+            if let Some((views, id)) = owner_of(surface as usize) {
+                views.set_pointer_locked(id, locked);
             }
         }
         NativeViewNotice::Gone(surface) => {
@@ -567,6 +573,8 @@ pub(crate) struct WaylandNativeViews {
     input_stop: RefCell<Option<InputStop>>,
     views: RefCell<Vec<AttachedView>>,
     stacked: RefCell<Vec<NativeViewId>>,
+    pointer_locked: Cell<Option<NativeViewId>>,
+    pointer_lock_changed: RefCell<Option<PointerLockChanged>>,
     focused: Cell<Option<NativeViewId>>,
     focused_callback: Cell<Option<FocusedCallback>>,
     scale: Cell<f32>,
@@ -614,6 +622,8 @@ impl WaylandNativeViews {
             input_stop: RefCell::default(),
             views: RefCell::default(),
             stacked: RefCell::default(),
+            pointer_locked: Cell::new(None),
+            pointer_lock_changed: RefCell::new(None),
             focused: Cell::new(None),
             focused_callback: Cell::new(None),
             scale: Cell::new(1.0),
@@ -694,6 +704,65 @@ impl WaylandNativeViews {
 
     pub(crate) fn set_page_committed(&self, committed: PageCommitted) {
         *self.page_committed.borrow_mut() = Some(committed);
+    }
+
+    pub(crate) fn set_pointer_lock_changed(&self, changed: PointerLockChanged) {
+        *self.pointer_lock_changed.borrow_mut() = Some(changed);
+    }
+
+    pub(crate) fn is_pointer_locked(&self) -> bool {
+        self.pointer_locked.get().is_some()
+    }
+
+    fn apply_stacking(&self, shown_order: &[NativeViewId]) {
+        let locked = self.pointer_locked.get();
+        if let Some(backdrop) = self.backdrop.borrow().as_ref() {
+            backdrop.subsurface.place_below(&self.parent);
+        }
+        for id in shown_order.iter() {
+            if let Some(subsurface) = self
+                .views
+                .borrow()
+                .iter()
+                .find(|attached| attached.id == *id)
+                .and_then(|attached| attached.subsurface.clone())
+            {
+                if locked == Some(*id) {
+                    subsurface.place_above(&self.parent);
+                } else {
+                    subsurface.place_below(&self.parent);
+                }
+            }
+        }
+        if let Some(input_stop) = self.input_stop.borrow().as_ref() {
+            input_stop.subsurface.place_below(&self.parent);
+        }
+        *self.stacked.borrow_mut() = shown_order.to_vec();
+    }
+
+    pub(crate) fn set_pointer_locked(&self, id: NativeViewId, locked: bool) {
+        if (self.pointer_locked.get() == Some(id)) == locked {
+            return;
+        }
+        self.pointer_locked.set(locked.then_some(id));
+        let order = self.stacked.borrow().clone();
+        self.apply_stacking(&order);
+        if let Ok(changed) = self.pointer_lock_changed.try_borrow()
+            && let Some(changed) = changed.as_ref()
+        {
+            changed(locked);
+        }
+        if !self.a_resized_page_waits_for_the_window() {
+            self.parent.commit();
+        }
+        self.connection.flush().log_err();
+    }
+
+    fn a_resized_page_waits_for_the_window(&self) -> bool {
+        self.views
+            .borrow()
+            .iter()
+            .any(|attached| attached.resize.synced)
     }
 
     fn next_seq(&self) -> u64 {
@@ -805,6 +874,7 @@ impl WaylandNativeViews {
         if let Ok(mut stacked) = self.stacked.try_borrow_mut() {
             stacked.retain(|stacked| *stacked != id);
         }
+        self.set_pointer_locked(id, false);
         if self.focused.get() == Some(id) {
             self.set_focused(None);
             if let Ok(released) = self.keyboard_released.try_borrow()
@@ -1087,24 +1157,7 @@ impl WaylandNativeViews {
             || !mapped.is_empty()
             || *self.stacked.borrow() != shown_order
         {
-            if let Some(backdrop) = self.backdrop.borrow().as_ref() {
-                backdrop.subsurface.place_below(&self.parent);
-            }
-            for id in shown_order.iter() {
-                if let Some(subsurface) = self
-                    .views
-                    .borrow()
-                    .iter()
-                    .find(|attached| attached.id == *id)
-                    .and_then(|attached| attached.subsurface.clone())
-                {
-                    subsurface.place_below(&self.parent);
-                }
-            }
-            if let Some(input_stop) = self.input_stop.borrow().as_ref() {
-                input_stop.subsurface.place_below(&self.parent);
-            }
-            *self.stacked.borrow_mut() = shown_order.clone();
+            self.apply_stacking(&shown_order);
         }
         shown_order
     }
@@ -1114,12 +1167,8 @@ impl WaylandNativeViews {
         placements: &[(NativeViewId, NativeViewFrame)],
     ) -> Vec<NativeViewId> {
         let mut mapped = Vec::new();
-        let resize_waits_for_window_buffer = self.synchronized.get()
-            || self
-                .views
-                .borrow()
-                .iter()
-                .any(|attached| attached.resize.synced);
+        let resize_waits_for_window_buffer =
+            self.synchronized.get() || self.a_resized_page_waits_for_the_window();
         let input_stop = self.input_stop.borrow();
         let above = input_stop
             .as_ref()
@@ -2785,6 +2834,15 @@ mod tests {
                 } else if let Some(&surface) = tree.subsurfaces.get(&object) {
                     match opcode {
                         0 => tree.stack.retain(|stacked| *stacked != surface),
+                        2 => {
+                            tree.stack.retain(|stacked| *stacked != surface);
+                            let sibling = tree
+                                .stack
+                                .iter()
+                                .position(|stacked| *stacked == args[0])
+                                .expect("placed above a surface in the same tree");
+                            tree.stack.insert(sibling + 1, surface);
+                        }
                         3 => {
                             tree.stack.retain(|stacked| *stacked != surface);
                             let sibling = tree
@@ -3035,6 +3093,55 @@ mod tests {
                     .get(&below_window)
                     .is_some_and(|region| !self.regions_with_area.contains(region))
         }
+    }
+
+    #[test]
+    fn pointer_lock_raises_only_the_locking_page_above_the_window_and_restores_on_unlock() {
+        let mut window = RecordedWindow::with_host(2, None);
+        let (page_a, surface_a) = window.pages[0];
+        let (page_b, surface_b) = window.pages[1];
+        let states = Rc::new(RefCell::new(Vec::new()));
+        window.views.set_pointer_lock_changed(Box::new({
+            let states = states.clone();
+            move |locked| states.borrow_mut().push(locked)
+        }));
+        window.views.place_pages(vec![
+            (page_a, placed_at(page_a, 800)[0].1, Hsla::default()),
+            (page_b, placed_at(page_b, 800)[0].1, Hsla::default()),
+        ]);
+        let before = window.tree();
+        assert_eq!(
+            before.smithay_surface_under(window.parent, &[surface_a, surface_b], true),
+            Some(window.parent)
+        );
+
+        window.views.set_pointer_locked(page_a, true);
+        let locked = window.tree();
+        assert!(window.views.is_pointer_locked());
+        assert_eq!(*states.borrow(), vec![true]);
+        assert_eq!(
+            locked.smithay_surface_under(window.parent, &[surface_a, surface_b], true),
+            Some(surface_a)
+        );
+
+        window.views.set_pointer_locked(page_b, false);
+        assert!(window.views.is_pointer_locked());
+        assert_eq!(*states.borrow(), vec![true]);
+
+        window.views.set_pointer_locked(page_a, false);
+        let unlocked = window.tree();
+        assert!(!window.views.is_pointer_locked());
+        assert_eq!(*states.borrow(), vec![true, false]);
+        assert_eq!(
+            unlocked.smithay_surface_under(window.parent, &[surface_a, surface_b], true),
+            Some(window.parent)
+        );
+
+        window.views.set_pointer_locked(page_a, true);
+        assert!(window.views.is_pointer_locked());
+        window.views.detach(page_a);
+        assert!(!window.views.is_pointer_locked());
+        assert_eq!(*states.borrow(), vec![true, false, true, false]);
     }
 
     #[test]
@@ -3425,6 +3532,47 @@ mod tests {
             settled + 1,
             "once the resize is presented, an arriving page is placed ahead of the buffer again"
         );
+    }
+
+    #[test]
+    fn a_pointer_lock_leaves_a_resized_page_to_the_window_commit() {
+        let mut window = RecordedWindow::with_pages(1);
+        let (page, _) = window.pages[0];
+        let parent_commits = |window: &mut RecordedWindow| {
+            window.tree();
+            window
+                .requests
+                .iter()
+                .filter(|(object, opcode, _)| *object == window.parent && *opcode == 6)
+                .count()
+        };
+        window.views.place_pages(placed_at(page, 800));
+        window.parent_surface.commit();
+        window.views.after_commit();
+        window
+            .views
+            .hold_pages(&placed_at(page, 400), std::time::Instant::now());
+        let held = parent_commits(&mut window);
+        window.views.set_pointer_locked(page, true);
+        assert_eq!(
+            parent_commits(&mut window),
+            held + 1,
+            "the page hasn't drawn its new size, so the lock is ready at once"
+        );
+        let resize = window.views.views.borrow()[0].placements_sent;
+        window.views.note_committed(page, resize);
+        window.views.set_pointer_locked(page, false);
+        assert_eq!(
+            parent_commits(&mut window),
+            held + 1,
+            "a commit now would show the page's new size without the window's frame"
+        );
+        window.views.place_pages(placed_at(page, 400));
+        window.parent_surface.commit();
+        window.views.after_commit();
+        let presented = parent_commits(&mut window);
+        window.views.set_pointer_locked(page, true);
+        assert_eq!(parent_commits(&mut window), presented + 1);
     }
 
     const PEEK_WINDOW: [f32; 2] = [800., 600.];

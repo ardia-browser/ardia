@@ -432,6 +432,9 @@ Linux, and Windows without `--in-place`, pack the built executables while Cargo 
 reports linked test executables. The final archive list still comes from the selected tests, harnesses and shared
 libraries. Both packing and doctests must finish before pruning the target or writing the manifest. Linux readers
 unmount the disposable overlay during upload and check the unmount result before sticky disk post actions.
+A process left running with a file open under `target` keeps that overlay busy, which fails these jobs. An agent run
+(`scripts/agent/run --ci --runner ubuntu`) stops such processes itself and names them in a warning; still stop what your
+script starts, an emulator for example (#17614).
 The test step lists the chunks and runs them, then the harnesses one at a time (they share the desktop), then the
 `gpui_windows` checks (window icon, foreign window shade, window frame, taskbar icon, file dialogs, shadow knockout,
 `GPUI_WINDOWS_CHECKS` in `gpui-tests.py`, each with its exact passing count) from the built lib test binary

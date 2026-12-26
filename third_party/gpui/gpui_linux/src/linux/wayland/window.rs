@@ -178,7 +178,7 @@ pub struct WaylandWindowState {
     hosts_native_views: bool,
     native_view_input: Option<Vec<NativeViewInputStep>>,
     staged_native_view_input: Option<Option<Vec<NativeViewInputStep>>>,
-    keeps_pointer: bool,
+    page_input: PageInput,
     held_frame: Option<HeldFrame>,
     accesskit_adapter: Option<accesskit_unix::Adapter>,
 }
@@ -720,10 +720,22 @@ impl WaylandWindowState {
             hosts_native_views: false,
             native_view_input: None,
             staged_native_view_input: None,
-            keeps_pointer: false,
+            page_input: PageInput::default(),
             held_frame: None,
             accesskit_adapter: None,
         })
+    }
+
+    fn apply_page_input(&mut self, pointer_locked: bool) {
+        self.page_input.taken = self.page_input.keeps_pointer || pointer_locked;
+        apply_input_region(
+            &self.surface,
+            &self.globals.compositor,
+            &self.globals.qh,
+            self.native_view_input
+                .as_deref()
+                .filter(|_| !self.page_input.taken),
+        );
     }
 
     pub fn is_transparent(&self) -> bool {
@@ -907,6 +919,12 @@ enum FrameLoop {
     Scheduled,
     RetryScheduled,
     Parked,
+}
+
+#[derive(Default)]
+struct PageInput {
+    keeps_pointer: bool,
+    taken: bool,
 }
 
 struct HeldFrame {
@@ -1417,6 +1435,18 @@ impl WaylandWindow {
                 }
             }
         }));
+        this.0.native_views.set_pointer_lock_changed(Box::new({
+            let state = Rc::downgrade(&this.0.state);
+            move |locked| {
+                let Some(state) = state.upgrade() else {
+                    return;
+                };
+                let Ok(mut state) = state.try_borrow_mut() else {
+                    return;
+                };
+                state.apply_page_input(locked);
+            }
+        }));
         if let Some(shell) = shell {
             super::remember_shell(shell);
         }
@@ -1746,7 +1776,7 @@ impl WaylandWindowStatePtr {
                 &mut state.native_view_input,
                 &state.surface,
                 &state.globals,
-                state.keeps_pointer,
+                &mut state.page_input,
             );
             renderer.present_rendered(frame);
             self.native_views.after_commit();
@@ -2439,16 +2469,11 @@ impl WaylandWindowStatePtr {
 
     pub(crate) fn keep_pointer(&self, keep: bool) {
         let mut state = self.state.borrow_mut();
-        if state.keeps_pointer == keep || (keep && !self.native_views.has_views()) {
+        if state.page_input.keeps_pointer == keep || (keep && !self.native_views.has_views()) {
             return;
         }
-        state.keeps_pointer = keep;
-        apply_input_region(
-            &state.surface,
-            &state.globals.compositor,
-            &state.globals.qh,
-            state.native_view_input.as_deref().filter(|_| !keep),
-        );
+        state.page_input.keeps_pointer = keep;
+        state.apply_page_input(self.native_views.is_pointer_locked());
         if state.held_frame.is_none() {
             state.surface.commit();
         }
@@ -3073,7 +3098,7 @@ impl PlatformWindow for WaylandWindow {
         let globals = &state.globals;
         let staged_input = &mut state.staged_native_view_input;
         let applied_input = &mut state.native_view_input;
-        let keeps_pointer = state.keeps_pointer;
+        let page_input = &mut state.page_input;
         let drew = present_frame(
             &mut *renderer,
             |renderer| renderer.acquire_frame(),
@@ -3092,7 +3117,7 @@ impl PlatformWindow for WaylandWindow {
                     applied_input,
                     surface,
                     globals,
-                    keeps_pointer,
+                    page_input,
                 );
             },
             |renderer, frame| renderer.present_rendered(frame),
@@ -3712,14 +3737,22 @@ fn stage_native_views(
     applied_input: &mut Option<Vec<NativeViewInputStep>>,
     surface: &wl_surface::WlSurface,
     globals: &Globals,
-    keeps_pointer: bool,
+    page_input: &mut PageInput,
 ) {
     native_views.place_pages(pages);
-    if let Some(steps) = staged_input.take() {
-        if !keeps_pointer {
-            apply_input_region(surface, &globals.compositor, &globals.qh, steps.as_deref());
+    let taken = page_input.keeps_pointer || native_views.is_pointer_locked();
+    let staged = staged_input.take();
+    if staged.is_some() || page_input.taken != taken {
+        if let Some(steps) = staged {
+            *applied_input = steps;
         }
-        *applied_input = steps;
+        page_input.taken = taken;
+        apply_input_region(
+            surface,
+            &globals.compositor,
+            &globals.qh,
+            applied_input.as_deref().filter(|_| !taken),
+        );
     }
 }
 

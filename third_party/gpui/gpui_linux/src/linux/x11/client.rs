@@ -1630,12 +1630,20 @@ impl X11Client {
                 let repeat = state.fast_key_repeats.repeat(&event);
                 let names = key_names(&state.xkb, event.detail);
                 drop(state);
-                gpui::dispatch_native_key(repeat, names, || {
-                    window.handle_input(PlatformInput::KeyDown(gpui::KeyDownEvent {
-                        keystroke,
-                        is_held: false,
-                        prefer_character_input: false,
-                    }))
+                let key = gpui::NativeKey {
+                    code: event.detail.into(),
+                    modifiers,
+                    layout: ((u16::from(event.state) >> 13) & 3) as u8,
+                    repeat: repeat != gpui::NativeRepeat::No,
+                };
+                gpui::with_native_key(key, || {
+                    gpui::dispatch_native_key(repeat, names, || {
+                        window.handle_input(PlatformInput::KeyDown(gpui::KeyDownEvent {
+                            keystroke,
+                            is_held: false,
+                            prefer_character_input: false,
+                        }))
+                    })
                 });
             }
             Event::KeyRelease(event) => {

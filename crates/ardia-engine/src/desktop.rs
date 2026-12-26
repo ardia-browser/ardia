@@ -4257,6 +4257,7 @@ mod tests {
                     done: Vec::new(),
                     active: Some(second),
                     pinned: 1,
+                    size: Some((1504, 816)),
                 },
             )
             .unwrap();
@@ -4270,6 +4271,7 @@ mod tests {
                     done: vec!["r1".into(), "r2".into()],
                     active: None,
                     pinned: 0,
+                    size: None,
                 },
             )
             .unwrap();
@@ -4289,7 +4291,7 @@ mod tests {
             window_ops(&host),
             vec![
                 (
-                    json!({ "op": "extensionWindow", "tabs": [key_of(&engine, second), key_of(&engine, first)], "focused": true, "state": "maximized", "active": key_of(&engine, second), "pinned": 1 }),
+                    json!({ "op": "extensionWindow", "tabs": [key_of(&engine, second), key_of(&engine, first)], "focused": true, "state": "maximized", "active": key_of(&engine, second), "pinned": 1, "widthDip": 1504, "heightDip": 816 }),
                     0x5000
                 ),
                 (
@@ -4481,6 +4483,7 @@ mod tests {
                     done: Vec::new(),
                     active: Some(tab),
                     pinned: 0,
+                    size: None,
                 },
             )
             .unwrap();

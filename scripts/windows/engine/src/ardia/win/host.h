@@ -102,6 +102,7 @@ class Host : public TabStripModelObserver,
   void OnBrowserCreated(BrowserWindowInterface* browser) override;
   void OnBrowserClosed(BrowserWindowInterface* browser) override;
 
+  void OnKeyEvent(ui::KeyEvent* event) override;
   void OnMouseEvent(ui::MouseEvent* event) override;
   void OnTouchEvent(ui::TouchEvent* event) override;
 
@@ -203,6 +204,7 @@ class Host : public TabStripModelObserver,
   void WatchParent(HWND parent);
   void UnwatchParent(HWND parent);
   void FocusFor(ui::Event* event);
+  void NoteKeyIn(ui::KeyEvent* event);
   std::string PageKeyFor(ui::Event* event) const;
   void EmitOpened(base::DictValue payload,
                   base::WeakPtr<content::WebContents> contents,

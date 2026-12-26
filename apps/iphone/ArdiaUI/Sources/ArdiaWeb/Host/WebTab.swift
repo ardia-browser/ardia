@@ -59,6 +59,7 @@ public final class WebTab: NSObject {
   private var loadStart = LoadStart<WKNavigation>()
   private var approvedTraversal: URL?
   private var historyRepair: HistoryRepair?
+  private var historyStep: (navigation: WKNavigation, item: WKBackForwardListItem)?
   private(set) var lastCommittedURL: URL?
   public var pageURL: URL? {
     if historyRepair != nil { return state.url }
@@ -332,13 +333,25 @@ public final class WebTab: NSObject {
     stoppedLoad.loadAsked()
   }
 
+  func requested(_ navigation: WKNavigation?, to item: WKBackForwardListItem?) {
+    requested(navigation, traversalTarget: item?.url)
+    if let navigation, let item { historyStep = (navigation, item) }
+  }
+
+  private func finishHistoryStep(_ navigation: WKNavigation?, in webView: WKWebView) {
+    guard let step = historyStep, step.navigation === navigation else { return }
+    historyStep = nil
+    guard webView.url == step.item.url, webView.backForwardList.currentItem !== step.item else { return }
+    afterHistoryRepair { [weak self] in self?.requested($0.go(to: step.item), traversalTarget: step.item.url) }
+  }
+
   public func goBack() {
     session?.model?.personActed()
     state.failure = nil
     afterHistoryRepair { [weak self] in
-      let target = $0.backForwardList.backItem?.url
+      let target = $0.backForwardList.backItem
       self?.stopUnshownPage(ifCanStep: $0.canGoBack)
-      self?.requested($0.goBack(), traversalTarget: target)
+      self?.requested($0.goBack(), to: target)
     }
   }
 
@@ -346,9 +359,9 @@ public final class WebTab: NSObject {
     session?.model?.personActed()
     state.failure = nil
     afterHistoryRepair { [weak self] in
-      let target = $0.backForwardList.forwardItem?.url
+      let target = $0.backForwardList.forwardItem
       self?.stopUnshownPage(ifCanStep: $0.canGoForward)
-      self?.requested($0.goForward(), traversalTarget: target)
+      self?.requested($0.goForward(), to: target)
     }
   }
 
@@ -1143,6 +1156,7 @@ extension WebTab: WKNavigationDelegate {
     navigationCounter &+= 1
     lastCommittedURL = webView.url
     if stoppedLoad.settled() { followWebView(webView) }
+    finishHistoryStep(navigation, in: webView)
     state.title = Self.title(of: webView)
     let transition = pendingTransition ?? .other
     pendingTransition = nil

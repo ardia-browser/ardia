@@ -256,6 +256,24 @@ void TestFocusMovingToAPendingPageTakesTheKeyboardFromTheShownOne() {
   assert(!wanted.Wants(window, pending_page));
 }
 
+void TestPointerLockNoticesCoalescePerPageAndSerialize() {
+  PageNotices notices;
+  notices.PushPointerLock(0, true);
+  assert(!notices.Pop().has_value());
+  notices.PushPointerLock(11, true);
+  notices.PushPointerLock(11, false);
+  notices.PushPointerLock(12, true);
+  std::optional<PageNotice> first = notices.Pop();
+  assert(first.has_value());
+  assert(PageNoticeJson(*first) ==
+         "{\"page\":\"11\",\"event\":\"pointer_unlocked\"}");
+  std::optional<PageNotice> second = notices.Pop();
+  assert(second.has_value());
+  assert(PageNoticeJson(*second) ==
+         "{\"page\":\"12\",\"event\":\"pointer_locked\"}");
+  assert(!notices.Pop().has_value());
+}
+
 int main() {
   TestClaimedKeysAreTakenOnce();
   TestLiveClaimsAreNeverEvictedByCount();
@@ -270,6 +288,7 @@ int main() {
   TestPopupsAnchorOnTheFullFrameOfAPageClippedAtTheLeftAndTop();
   TestANewPageGetsTheKeyboardItWasPromisedOnceShown();
   TestFocusMovingToAPendingPageTakesTheKeyboardFromTheShownOne();
+  TestPointerLockNoticesCoalescePerPageAndSerialize();
   std::puts("ok");
   return 0;
 }

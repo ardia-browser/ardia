@@ -20,6 +20,7 @@ pub mod dock_motion;
 pub mod dock_rails;
 mod drawn_pages;
 pub mod extension_new_tab_keys;
+mod extension_shortcut_keys;
 pub mod file_drop;
 pub mod forget;
 pub mod fresh_tab;
@@ -233,7 +234,7 @@ pub const fn floating_kind_on(platform: ardia_state::shortcuts::Platform) -> gpu
     crate::platform::floating_kind_for(platform)
 }
 
-const X11_COMPOSITOR: &str = "X11";
+pub const X11_COMPOSITOR: &str = "X11";
 pub const WAYLAND_COMPOSITOR: &str = "Wayland";
 
 pub fn little_ardia_kind(child_popup: bool, cx: &App) -> gpui::WindowKind {

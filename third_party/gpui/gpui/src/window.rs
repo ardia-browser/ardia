@@ -12063,8 +12063,7 @@ impl Window {
         self.prompt.is_some()
     }
 
-    /// Returns whether this window shows a dialog, or has one waiting for its turn,
-    /// drawn by GPUI or by the platform.
+    #[allow(missing_docs)]
     pub fn has_open_dialog(&self) -> bool {
         self.has_active_prompt() || self.platform_window.has_native_dialog()
     }

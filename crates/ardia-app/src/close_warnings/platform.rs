@@ -218,24 +218,35 @@ mod tests {
         }
 
         fn silent_page(&self, connection: u64) -> (ardia_engine::EngineTabId, Reply) {
+            let (pages, reply) = self.silent_pages(1, connection);
+            (pages[0], reply)
+        }
+
+        fn silent_pages(
+            &self,
+            count: usize,
+            connection: u64,
+        ) -> (Vec<ardia_engine::EngineTabId>, Reply) {
             self.warn(false);
-            let page = self.page_that_asks();
-            let session = self.engine.tab_info(page).expect("a page").tab_id;
+            let asking = self.pages_that_ask(count);
+            let pages: Vec<_> = asking.into_iter().map(|(_, page)| page).collect();
+            let session = |page| self.engine.tab_info(page).expect("a page").tab_id;
+            let tasks: Vec<_> = (PROCESS..)
+                .zip(&pages)
+                .map(|(pid, page)| json!({ "type": "renderer", "pid": pid, "tabIds": [session(*page)] }))
+                .collect();
             self.engine
-                .set_service_handler("ac_tasks_list", move |_, _| {
-                    let task = json!({ "type": "renderer", "pid": PROCESS, "tabIds": [session] });
-                    Ok(json!({ "tasks": [task] }))
-                });
+                .set_service_handler("ac_tasks_list", move |_, _| Ok(json!({ "tasks": tasks })));
             let started = Instant::now();
             self.app.set_clock(move || started);
             let reply = self.close(connection);
             self.settle();
-            assert_eq!(self.engine.leave_prompts(), [page]);
-            (page, reply)
+            assert_eq!(self.engine.leave_prompts(), pages[..1]);
+            (pages, reply)
         }
 
         fn answer_time_passes(&self) {
-            let later = Instant::now() + Duration::from_secs(60);
+            let later = self.app.clock_now() + Duration::from_secs(60);
             self.app.set_clock(move || later);
             self.app.clock().moved();
             self.settle();
@@ -586,6 +597,36 @@ mod tests {
     }
 
     #[test]
+    fn a_page_that_agreed_and_then_opened_another_page_is_asked_again() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let rig = Rig::new();
+        rig.warn(false);
+        let pages = rig.pages_that_ask(2);
+        let (first, second) = (pages[0].1, pages[1].1);
+        let reply = rig.close(0);
+        rig.settle();
+        assert!(rig.engine.answer_leave_prompt(first, true));
+        rig.settle();
+        assert_eq!(rig.engine.leave_prompts(), [second]);
+        let url = "https://three.example/";
+        let opened = rig.engine.load_url(first, url, true);
+        opened.expect("another page opens");
+        let asks = rig.engine.set_asks_before_leaving(first, true);
+        asks.expect("the new page asks, too");
+        assert!(rig.engine.answer_leave_prompt(second, true));
+        rig.settle();
+        assert_eq!(
+            rig.engine.leave_prompts(),
+            [first],
+            "its yes was for the old page"
+        );
+        assert!(rig.engine.answer_leave_prompt(first, false));
+        rig.answer(reply).expect_err("the new page stays");
+        assert!(rig.is_open());
+        assert!(rig.engine.tab_info(first).is_ok() && rig.engine.tab_info(second).is_ok());
+    }
+
+    #[test]
     fn a_silent_page_lives_until_a_late_download_is_confirmed() {
         let _scope = crate::control_scope::ControlScope::isolated();
         let already = crate::coordinator::leaving::ended().len();
@@ -609,6 +650,23 @@ mod tests {
             assert_eq!(rig.engine.tab_info(page).is_ok(), !yes);
             assert_eq!(ended(), vec![PROCESS; usize::from(yes)]);
         }
+    }
+
+    #[test]
+    fn no_silent_page_ends_once_another_wants_to_stay() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let already = crate::coordinator::leaving::ended().len();
+        let rig = Rig::new();
+        let (pages, reply) = rig.silent_pages(2, 0);
+        rig.answer_time_passes();
+        assert_eq!(rig.engine.leave_prompts().len(), 2, "both were asked");
+        assert!(rig.engine.answer_leave_prompt(pages[0], false));
+        rig.answer_time_passes();
+        rig.answer(reply).expect_err("the first page stays");
+        assert!(rig.is_open());
+        let live = |page| rig.engine.tab_info(page).is_ok();
+        assert!(pages.into_iter().all(live), "so does the silent one");
+        assert_eq!(crate::coordinator::leaving::ended().len(), already);
     }
 
     #[test]

@@ -1500,7 +1500,6 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         detail: Option<&str>,
         answers: &[PromptButton],
     ) -> Option<oneshot::Receiver<usize>>;
-    /// Whether a dialog the platform draws is open in this window or waiting for its turn.
     fn has_native_dialog(&self) -> bool {
         false
     }

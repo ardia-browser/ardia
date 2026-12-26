@@ -26,11 +26,33 @@ enum Next {
     Close,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Asked {
+    page: EngineTabId,
+    document: i32,
+}
+
 #[derive(Default)]
 pub(super) struct Leaving {
-    agreed: Vec<EngineTabId>,
-    silent: Vec<EngineTabId>,
+    agreed: Vec<Asked>,
+    silent: Vec<Asked>,
     gone: Vec<TabId>,
+}
+
+impl Leaving {
+    fn forget_left_documents(&mut self, engine: &Arc<dyn BrowserEngine>) {
+        for asked in [&mut self.agreed, &mut self.silent] {
+            asked.retain(|asked| document_of(engine, asked.page) == Some(asked.document));
+        }
+    }
+}
+
+fn document_of(engine: &Arc<dyn BrowserEngine>, page: EngineTabId) -> Option<i32> {
+    Some(engine.tab_info(page).ok()?.committed_document_count)
+}
+
+fn holds(asked: &[Asked], page: EngineTabId) -> bool {
+    asked.iter().any(|asked| asked.page == page)
 }
 
 pub(super) fn leave_and_close(
@@ -43,6 +65,9 @@ pub(super) fn leave_and_close(
 ) {
     if serving.still().is_err() {
         return finish(Err(nobody_waits(&w, false)));
+    }
+    if let Some(engine) = c.engine() {
+        leaving.forget_left_documents(&engine);
     }
     let next = asks_next(c, &w, &leaving);
     if matches!(next, Next::Close) {
@@ -155,13 +180,13 @@ fn close_agreed_pages(
     c: &AppCoordinator,
     window: &WindowId,
     engine: &Arc<dyn BrowserEngine>,
-    left: &[EngineTabId],
+    left: &[Asked],
 ) -> Vec<(TabId, EngineTabId)> {
     let here = tabs_of(c, window);
     let pages: Vec<(TabId, EngineTabId)> = {
         let mut guard = c.bridge.lock();
         let bridge = &mut *guard;
-        let pages = left.iter().filter_map(|page| {
+        let pages = left.iter().filter_map(|Asked { page, .. }| {
             let tab = bridge
                 .tabs
                 .by_right(page)
@@ -205,17 +230,19 @@ async fn asked_to_leave(
     }) else {
         return true;
     };
-    leaving.silent.retain(|silent| *silent != page);
+    leaving.silent.retain(|silent| silent.page != page);
+    let document = document_of(&engine, page).unwrap_or_default();
+    let asked = Asked { page, document };
     let answer = ask_page(me, &engine, &tab, page, left).await;
     let stays = matches!(answer, Answer::Stays);
     let Some(c) = me.upgrade() else {
         return true;
     };
     match answer {
-        Answer::Leaves => leaving.agreed.push(page),
+        Answer::Leaves => leaving.agreed.push(asked),
         Answer::Stays => {}
         Answer::Silent(silent) => {
-            leaving.silent.push(page);
+            leaving.silent.push(asked);
             c.keep_open_questions(vec![silent]);
         }
     }
@@ -238,19 +265,30 @@ async fn end_silent(
         .filter_map(|(tab, page)| c.take_silent_page(&tab, page).map(|silent| (page, silent)))
         .unzip();
     drop(c);
+    leaving.silent.retain(|asked| kept.contains(&asked.page));
     let mut staying = Vec::new();
-    let closes = |c: &AppCoordinator, _: &[TabId]| closes(c);
+    let closes = |c: &AppCoordinator, staying: &[TabId]| {
+        if staying.is_empty() {
+            closes(c)
+        } else {
+            Vec::new()
+        }
+    };
     let ended = end_silent_pages(me, &engine, &mut silent, &mut staying, left, closes).await;
     let Some(c) = me.upgrade() else {
         return true;
     };
-    for (tab, page) in ended {
-        c.page_stays(&tab, page);
-        leaving.agreed.push(page);
+    let (tabs, ended): (Vec<_>, Vec<_>) = ended.into_iter().unzip();
+    for (tab, page) in tabs.iter().zip(&ended) {
+        c.page_stays(tab, *page);
     }
     c.keep_open_questions(silent);
-    leaving.silent = kept;
-    leaving.silent.retain(|page| !leaving.agreed.contains(page));
+    let asked = std::mem::take(&mut leaving.silent);
+    let (agreed, silent): (Vec<_>, Vec<_>) = asked
+        .into_iter()
+        .partition(|asked| ended.contains(&asked.page));
+    leaving.agreed.extend(agreed);
+    leaving.silent = silent;
     !staying.is_empty()
 }
 
@@ -274,7 +312,7 @@ fn asks_next(c: &AppCoordinator, window: &WindowId, leaving: &Leaving) -> Next {
             .collect()
     };
     let asks = |page: EngineTabId| {
-        !leaving.agreed.contains(&page)
+        !holds(&leaving.agreed, page)
             && engine
                 .tab_info(page)
                 .is_ok_and(|info| info.asks_before_leaving)
@@ -282,7 +320,7 @@ fn asks_next(c: &AppCoordinator, window: &WindowId, leaving: &Leaving) -> Next {
     let (silent, asking): (Vec<_>, Vec<_>) = pages
         .into_iter()
         .filter(|(_, page)| asks(*page))
-        .partition(|(_, page)| leaving.silent.contains(page) && !c.leave_question_shown(*page));
+        .partition(|(_, page)| holds(&leaving.silent, *page) && !c.leave_question_shown(*page));
     match asking.into_iter().next() {
         Some((tab, page)) => Next::Ask(tab, page),
         None if silent.is_empty() => Next::Close,

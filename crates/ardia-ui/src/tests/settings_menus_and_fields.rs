@@ -385,7 +385,22 @@ fn a_ticked_row_scrolled_half_out_stays_there_until_the_window_changes(cx: &mut 
 fn a_ticked_row_scrolled_out_below_its_separator_never_pulls_the_list_back(
     cx: &mut TestAppContext,
 ) {
+    the_separator_alone_never_pulls_the_list_back(cx, 1., px(1.));
+}
+
+#[gpui::test]
+fn a_ticked_row_that_starts_at_the_end_of_a_scaled_list_never_pulls_it_back(
+    cx: &mut TestAppContext,
+) {
+    for percent in (80..=150).step_by(5) {
+        the_separator_alone_never_pulls_the_list_back(cx, f64::from(percent) / 100., px(0.));
+    }
+}
+
+fn the_separator_alone_never_pulls_the_list_back(cx: &mut TestAppContext, scale: f64, gap: Pixels) {
     let (host, handle) = opened(cx, 900., 480.);
+    set(&host, cx, "interfaceScale", scale.into());
+    assert_eq!(crate::scale::current(), crate::scale::sanitize(scale));
     let trigger = Bounds::new(gpui::point(px(500.), px(100.)), size(px(60.), px(24.)));
     handle
         .update(cx, |view, window, cx| {
@@ -413,7 +428,7 @@ fn a_ticked_row_scrolled_out_below_its_separator_never_pulls_the_list_back(
     let row = bounds(cx, handle, "menu-item:row20");
     let room = rows.bounds();
     assert!(row.bottom() <= room.bottom(), "{row:?} in {room:?}");
-    let hidden = room.bottom() - row.top() + px(1.);
+    let hidden = room.bottom() - row.top() + gap;
     let position = room.center();
     visual(cx, handle).simulate_event(gpui::ScrollEvent {
         position,
@@ -424,10 +439,14 @@ fn a_ticked_row_scrolled_out_below_its_separator_never_pulls_the_list_back(
     let place = rows.offset().y;
     let whole = rows.bounds_for_item(20).expect("drawn");
     assert!(whole.top() + place < room.bottom(), "the separator shows");
-    assert!(bounds(cx, handle, "menu-item:row20").top() > room.bottom());
+    assert_eq!(
+        bounds(cx, handle, "menu-item:row20").top(),
+        room.bottom() + gap
+    );
     resize(cx, handle, 478.);
     assert_ne!(list(cx).bounds(), room, "the list got shorter");
-    assert_eq!(list(cx).offset().y, place);
+    assert_eq!(list(cx).offset().y, place, "at {scale}");
+    crate::scale::set(1.);
 }
 
 fn shortcut_fields(

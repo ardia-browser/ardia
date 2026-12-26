@@ -145,16 +145,16 @@ pub(crate) struct MenuScroll {
 }
 
 impl MenuScroll {
-    fn loses(&self, row: usize, separator: Pixels, room: Pixels) -> bool {
+    fn loses(&self, row: usize, room: Pixels) -> bool {
         let before = self.room.replace(room);
         let Some(row) = self.rows.bounds_for_item(row) else {
             return true;
         };
         let list = self.rows.bounds();
-        let offset = self.rows.offset().y;
-        room != before
-            && row.top() + separator + offset < list.bottom()
-            && row.bottom() + offset > list.top()
+        let bottom = row.bottom() + self.rows.offset().y;
+        let top = bottom - px(ardia_theme::layout::panel::ROW_HEIGHT);
+        let rounding = gpui::px(1.);
+        room != before && top + rounding < list.bottom() && bottom - rounding > list.top()
     }
 }
 
@@ -205,11 +205,7 @@ fn render_surface(
     let active = active.unwrap_or(start).min(count.saturating_sub(1));
     let rows_room =
         (place.max_height - 2.0 * f32::from(px(ardia_theme::layout::panel::LIST_PADDING))).max(0.0);
-    let separator_above = items
-        .get(active)
-        .filter(|item| active > 0 && item.separated)
-        .map_or(Pixels::ZERO, |_| px(SEPARATOR_HEIGHT));
-    if scroll.loses(active, separator_above, gpui::px(rows_room)) {
+    if scroll.loses(active, gpui::px(rows_room)) {
         scroll.rows.scroll_to_item(active);
     }
     let enter_submenu = items

@@ -18,6 +18,18 @@ cat > "$root/bin/cargo" <<'CARGO'
 [[ "$1" == build ]] || exit 0
 case "$*" in *ardia-uniffi-bindgen*) mine=bindgen other=core ;; *) mine=core other=bindgen ;; esac
 if [[ "${FAIL_CARGO:-}" == "$mine" ]]; then exit 43; fi
+if [[ -n "${COMPILER_PID:-}" ]]; then
+  if [[ "$mine" == bindgen ]]; then
+    sleep 60 &
+    echo $! > "$COMPILER_PID.part"
+    mv "$COMPILER_PID.part" "$COMPILER_PID"
+    wait
+  fi
+  for _ in {1..100}; do
+    [[ ! -s "$COMPILER_PID" ]] || exit 45
+    sleep 0.1
+  done
+fi
 if [[ -n "${MEET:-}" ]]; then
   touch "$MEET/$mine"
   for _ in {1..100}; do
@@ -84,6 +96,17 @@ for part in core bindgen; do
   if FAIL_CARGO="$part" "$build" --force; then echo "a failed $part build passed"; failed=1; fi
   "$build" --check
 done
+if COMPILER_PID="$root/compiler" "$build" --force; then echo "a failed core build passed"; failed=1; fi
+compiler="$(cat "$root/compiler")"
+for _ in {1..20}; do
+  kill -0 "$compiler" 2>/dev/null || break
+  sleep 0.1
+done
+if kill -0 "$compiler" 2>/dev/null; then
+  kill "$compiler"
+  echo "a failed core build left the bindings generator's compiler running"
+  failed=1
+fi
 mkdir "$root/meet"
 MEET="$root/meet" "$build" --force --sim-only || { echo "the core and the bindings generator don't build at the same time"; failed=1; }
 [[ -z "$(find "$TMPDIR" -mindepth 1 -name 'ardia-mobile-core.*' -print -quit)" ]] || exit 1

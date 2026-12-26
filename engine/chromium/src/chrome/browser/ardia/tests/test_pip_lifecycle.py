@@ -58,6 +58,7 @@ class PipLifecycleTests(unittest.TestCase):
         prelude = r'''
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <deque>
 #include <functional>
 #include <memory>
@@ -311,6 +312,9 @@ int main(){
  assert((resized({2252,60,288,288},{512,288})==Sent{{2028,60,512,288}}));
  assert((resized({-100,20,288,288},{512,288})==Sent{{0,20,512,288}}));
  assert((resized({2600,40,288,288},{512,288})==Sent{{2600,40,512,288}}));
+ assert((resized({2600,40,288,288},{540,960})==Sent{{2600,0,405,720}}));
+ assert((resized({2600,40,288,288},{1400,600})==Sent{{2560,40,1280,549}}));
+ assert(resized({2600,0,405,720},{540,960}).empty());
  assert(resized({20,20,512,288},{512,288}).empty());
  reset();
  assert(aura::Env::GetInstance()->observers.empty());

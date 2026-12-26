@@ -18,6 +18,7 @@ pub(crate) mod memo;
 pub mod mini_window;
 mod navigation;
 pub mod panes;
+mod passed_on;
 mod platform_rows;
 pub mod profiles;
 pub mod reveal_targets;
@@ -2116,25 +2117,7 @@ impl SettingsWindowView {
             "findInPage" | "focusCommandBar" | "searchTabs" => {
                 crate::primitives::text_input::focus_input(&self.search, window, cx);
             }
-            other => {
-                let main = self.state.main_window_for(None).cloned();
-                if let Some(handle) =
-                    main.and_then(|main| crate::window::WindowRegistry::get(&main, cx))
-                {
-                    let id = SharedString::from(other.to_owned());
-                    let _ = handle.update(cx, |view, window, cx| {
-                        view.run_command(&id, window, cx);
-                        window.activate_window();
-                    });
-                } else if other == "newWindow" || other == "newTab" {
-                    self.host.dispatch(Action::OpenWindow {
-                        kind: ardia_state::windows::WindowKind::Main,
-                        profile: None,
-                        url: None,
-                        frame: None,
-                    });
-                }
-            }
+            other => self.pass_on(other, cx),
         }
     }
 
@@ -2212,6 +2195,7 @@ impl SettingsWindowView {
             return;
         };
         if self.recording.is_some() {
+            cx.stop_propagation();
             return;
         }
         let on_a_stop = window

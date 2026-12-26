@@ -1488,6 +1488,12 @@ impl AnimatedState {
         }
     }
 
+    fn frame_time(&mut self, now: Instant) -> f32 {
+        let since = now.saturating_duration_since(self.last_frame).as_secs_f32();
+        self.last_frame = now;
+        if self.was_moving { since } else { 0.0 }
+    }
+
     fn update_channel(
         slot: &mut Option<AnimChannel>,
         target: Option<f32>,
@@ -1560,8 +1566,7 @@ impl NativeWidget for AnimatedWidget {
         let state = window.use_keyed_state(cx.id.clone(), app, |_, _| AnimatedState::new());
         let (x, y, w, h, opacity, radius, moving, settled) = state.update(app, |anim, _| {
             let now = motion_clock::now();
-            let dt = now.saturating_duration_since(anim.last_frame).as_secs_f32();
-            anim.last_frame = now;
+            let dt = anim.frame_time(now);
             let (x, mx) = AnimatedState::update_channel(&mut anim.x, target_x, dt, spec);
             let (y, my) = AnimatedState::update_channel(&mut anim.y, target_y, dt, spec);
             let (w, mw) = AnimatedState::update_channel(&mut anim.width, target_w, dt, spec);
@@ -1953,6 +1958,32 @@ mod tests {
         let ops = parse_draw_ops(Some(&commands), &ardia_shell::ThemePalette::dark());
         assert_eq!(ops.len(), 16_384);
         assert!(matches!(ops[0], DrawOp::Rect { radius: 4.0, .. }));
+    }
+
+    #[test]
+    fn time_spent_still_is_never_part_of_an_animation() {
+        let mut state = AnimatedState::new();
+        let start = state.last_frame;
+        let spec = AnimSpec {
+            easing: EasingKind::EaseOut,
+            duration_secs: 0.2,
+            stiffness: 320.0,
+            damping: 28.0,
+            reduce_motion: false,
+        };
+        AnimatedState::update_channel(&mut state.x, Some(0.0), 0.0, spec);
+        let after = |ms: u64| start + std::time::Duration::from_millis(ms);
+        let dt = state.frame_time(after(5000));
+        let (x, moving) = AnimatedState::update_channel(&mut state.x, Some(100.0), dt, spec);
+        assert_eq!(
+            (x, moving),
+            (Some(0.0), true),
+            "it sets off from where it was"
+        );
+        state.was_moving = moving;
+        let dt = state.frame_time(after(5010));
+        let (x, _) = AnimatedState::update_channel(&mut state.x, Some(100.0), dt, spec);
+        assert!(x.is_some_and(|x| x > 0.0 && x < 20.0), "{x:?}");
     }
 
     #[test]

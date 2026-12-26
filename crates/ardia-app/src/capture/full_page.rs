@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
+use anyhow::Context as _;
 use ardia_engine::CapturedImage;
 use ardia_state::windows::ToastKind;
 use ardia_state::{Action, TabId, WindowId};
@@ -406,20 +407,54 @@ pub(crate) fn decoded(data: &str, wants_bitmap: bool) -> Option<PagePicture> {
 }
 
 fn bitmap_of(png: &[u8]) -> Option<gpui::Image> {
-    let encode = || {
-        let picture =
-            image::load_from_memory_with_format(png, image::ImageFormat::Png)?.into_rgb8();
-        let row = (picture.width() as usize * 3).next_multiple_of(4);
-        let mut file = Vec::with_capacity(54 + row * picture.height() as usize);
-        picture.write_with_encoder(image::codecs::bmp::BmpEncoder::new(&mut file))?;
-        Ok(file)
-    };
-    encode()
+    bitmap_file(png)
         .map(|file| gpui::Image::from_bytes(gpui::ImageFormat::Bmp, file))
-        .inspect_err(|error: &image::ImageError| {
-            log::warn!("the capture is copied without a bitmap: {error}")
-        })
+        .inspect_err(|error| log::warn!("the capture is copied without a bitmap: {error}"))
         .ok()
+}
+
+fn bitmap_file(png: &[u8]) -> anyhow::Result<Vec<u8>> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(png));
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let header = decoder.read_header_info()?;
+    anyhow::ensure!(!header.interlaced, "the picture is interlaced");
+    let (width, height) = header.size();
+    let row = (u64::from(width) * 3).next_multiple_of(4);
+    let size = row.saturating_mul(u64::from(height)).saturating_add(54);
+    let size = u32::try_from(size)?;
+    let mut file = blank(size as usize)?;
+    file[..2].copy_from_slice(b"BM");
+    for (at, value) in [
+        (2, size),
+        (10, 54),
+        (14, 40),
+        (18, width),
+        (22, height),
+        (26, 1 | 24 << 16),
+        (34, size - 54),
+    ] {
+        file[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    let mut reader = decoder.read_info()?;
+    let samples = reader.output_color_type().0.samples();
+    for line in file[54..].rchunks_exact_mut(row as usize) {
+        let pixels = reader.next_row()?.context("the picture ends early")?.data();
+        let line = line.as_chunks_mut::<3>().0.iter_mut();
+        for (to, from) in line.zip(pixels.chunks_exact(samples)) {
+            *to = match from {
+                [red, green, blue, ..] => [*blue, *green, *red],
+                _ => [from[0]; 3],
+            };
+        }
+    }
+    Ok(file)
+}
+
+fn blank(size: usize) -> Result<Vec<u8>, std::collections::TryReserveError> {
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(size)?;
+    bytes.resize(size, 0);
+    Ok(bytes)
 }
 
 fn capitalized(text: &str) -> String {
@@ -562,5 +597,71 @@ mod tests {
         assert_eq!(broken.png, png[..40]);
         assert!(broken.bitmap.is_none());
         assert!(decoded("not base64!", true).is_none());
+    }
+
+    fn png_with(color: png::ColorType, depth: png::BitDepth, width: u32, clear: &[u8]) -> Vec<u8> {
+        let mut file = Vec::new();
+        let mut encoder = png::Encoder::new(&mut file, width, 3);
+        encoder.set_color(color);
+        encoder.set_depth(depth);
+        if color == png::ColorType::Indexed {
+            encoder.set_palette((0..48).map(|at| at * 5).collect::<Vec<u8>>());
+        }
+        if !clear.is_empty() {
+            encoder.set_trns(clear.to_vec());
+        }
+        let row = (width as usize * color.samples() * depth as usize).div_ceil(8);
+        let most = if color == png::ColorType::Indexed && depth == png::BitDepth::Eight {
+            16
+        } else {
+            256
+        };
+        let bytes: Vec<u8> = (0..row * 3).map(|at| (at * 37 % most) as u8).collect();
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&bytes).unwrap();
+        writer.finish().unwrap();
+        file
+    }
+
+    #[test]
+    fn every_kind_of_picture_becomes_the_bitmap_the_image_crate_makes() {
+        use png::{BitDepth, ColorType};
+        for (color, depth, clear) in [
+            (ColorType::Rgb, BitDepth::Eight, &[][..]),
+            (ColorType::Rgb, BitDepth::Eight, &[0, 0, 0, 37, 0, 74]),
+            (ColorType::Rgba, BitDepth::Eight, &[]),
+            (ColorType::Grayscale, BitDepth::Eight, &[]),
+            (ColorType::Grayscale, BitDepth::One, &[]),
+            (ColorType::GrayscaleAlpha, BitDepth::Eight, &[]),
+            (ColorType::Indexed, BitDepth::Eight, &[]),
+            (ColorType::Indexed, BitDepth::Four, &[0, 128, 255]),
+        ] {
+            for width in 1..=5 {
+                let png = png_with(color, depth, width, clear);
+                let picture = image::load_from_memory(&png).unwrap().into_rgb8();
+                let mut expected = Vec::new();
+                let encoder = image::codecs::bmp::BmpEncoder::new(&mut expected);
+                picture.write_with_encoder(encoder).unwrap();
+                let file = bitmap_file(&png).unwrap();
+                assert_eq!(file, expected, "{color:?} {depth:?} {width} wide");
+                let format = image::ImageFormat::Bmp;
+                let read = image::load_from_memory_with_format(&file, format).unwrap();
+                assert_eq!(read.into_rgb8(), picture);
+            }
+        }
+    }
+
+    #[test]
+    fn an_interlaced_picture_has_no_bitmap() {
+        let mut png = crate::capture::tests::png_of(1, 1);
+        crate::capture::tests::change_header(&mut png, 28, &[1]);
+        assert!(image::load_from_memory(&png).is_ok());
+        assert!(bitmap_of(&png).is_none());
+    }
+
+    #[test]
+    fn memory_that_runs_out_is_an_error_and_not_the_end_of_the_app() {
+        assert!(blank(isize::MAX as usize).is_err());
+        assert_eq!(blank(3).unwrap(), [0; 3]);
     }
 }

@@ -50,7 +50,7 @@ mod tests {
     use super::{PAGES, PageCapture as _};
     use crate::tab_lifecycle::tests::World;
 
-    fn capturing(world: &World, png: &[u8]) -> (WindowId, crate::shell::Shell) {
+    fn capturing(world: &World, png: &[u8], wants_bitmap: bool) -> (WindowId, crate::shell::Shell) {
         let app = &world.app;
         let window = app.store().snapshot().window_order[0].clone();
         let source = crate::capture::save::CaptureSource {
@@ -66,7 +66,7 @@ mod tests {
             .begin(&world.front, &window, consent.clone(), Some(source))
             .unwrap();
         let data = base64::engine::general_purpose::STANDARD.encode(png);
-        let picture = crate::capture::full_page::decoded(&data, PAGES.wants_bitmap(app));
+        let picture = crate::capture::full_page::decoded(&data, wants_bitmap);
         app.full_page_decoded(&world.front, attempt, consent, picture, (4.0, 3.0));
         let shell = crate::shell::Shell::new(app.clone(), crate::shell::ShellMode::Standalone);
         (window, shell)
@@ -96,7 +96,7 @@ mod tests {
             let _ = ardia_telemetry::counts::take(ardia_telemetry::consent_now().as_ref());
             let world = World::new(1);
             let others = world.app.poll_parked();
-            let (window, mut shell) = capturing(&world, &png);
+            let (window, mut shell) = capturing(&world, &png, PAGES.wants_bitmap(&world.app));
             assert_eq!(world.app.poll_parked(), others + 1);
             assert!(told(&world, &window).is_empty(), "it waits for the write");
             cx.simulate_clipboard_refusing_writes(refuses);
@@ -154,7 +154,7 @@ mod tests {
         let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
         let world = World::new(1);
         let others = world.app.poll_parked();
-        let (window, _shell) = capturing(&world, &crate::capture::tests::png_of(4, 3));
+        let (window, _shell) = capturing(&world, &crate::capture::tests::png_of(4, 3), false);
         drop(world.app.take_effects());
         assert_eq!(world.app.poll_parked(), others, "nothing waits forever");
         let pages = &world.app.bridge.lock().capture.pages;
@@ -166,6 +166,32 @@ mod tests {
                 Some(crate::capture::FAILED_SYMBOL.to_owned()),
                 false
             )]
+        );
+    }
+
+    #[gpui::test]
+    fn a_capture_too_large_for_a_bitmap_is_still_copied_and_can_be_saved(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
+        let mut png = crate::capture::tests::png_of(4, 3);
+        crate::capture::tests::change_header(&mut png, 16, &[0, 0, 255, 255, 0, 0, 255, 255]);
+        png.truncate(33);
+        let world = World::new(1);
+        let (window, mut shell) = capturing(&world, &png, true);
+        for effect in world.app.take_effects() {
+            if matches!(effect, crate::ShellEffect::CopyImage(_)) {
+                cx.update(|cx| shell.apply(effect, cx));
+            }
+        }
+        world.app.poll_parked();
+        let message = "Capture copied\n65535 × 65535".to_owned();
+        let symbol = Some(crate::capture::COPIED_SYMBOL.to_owned());
+        assert_eq!(told(&world, &window), [(message, symbol, true)]);
+        let image = gpui::Image::from_bytes(gpui::ImageFormat::Png, png);
+        assert_eq!(
+            cx.read_from_clipboard(),
+            Some(gpui::ClipboardItem::new_image(&image))
         );
     }
 }

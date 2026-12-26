@@ -375,6 +375,13 @@ impl AppCoordinator {
 pub(crate) mod tests {
     use ardia_state::WindowId;
 
+    pub(crate) fn change_header(png: &mut [u8], at: usize, bytes: &[u8]) {
+        png[at..at + bytes.len()].copy_from_slice(bytes);
+        let mut sum = flate2::Crc::new();
+        sum.update(&png[12..29]);
+        png[29..33].copy_from_slice(&sum.sum().to_be_bytes());
+    }
+
     pub(crate) fn png_of(width: u32, height: u32) -> Vec<u8> {
         let mut png = Vec::new();
         image::ImageEncoder::write_image(

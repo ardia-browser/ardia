@@ -502,6 +502,7 @@ struct Page {
 
 impl Drop for Page {
     fn drop(&mut self) {
+        crate::platform::web_extensions::hooks::closed(&self.web);
         self.delegate.unwatch(&self.web);
     }
 }

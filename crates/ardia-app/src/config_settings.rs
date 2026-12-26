@@ -173,6 +173,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("mouseShortcuts", "must be an object"),
     ("mouseGestures", "must be true or false"),
     ("middleClickAutoscroll", "must be true or false"),
+    ("webKitExtensions", "must be true or false"),
     ("openLinksInLittleArdia", "must be true or false"),
     ("openLinksInApps", "must be true or false"),
     ("littleArdiaOpensNewTabLinks", "must be true or false"),
@@ -207,10 +208,8 @@ fn listed(words: &[String]) -> String {
 }
 
 fn described(key: &str) -> &'static str {
-    DESCRIBED
-        .iter()
-        .find(|(k, _)| *k == key)
-        .map_or("has the wrong shape", |(_, d)| d)
+    let found = DESCRIBED.iter().find(|(k, _)| *k == key);
+    found.map_or("has the wrong shape", |(_, d)| d)
 }
 
 pub fn read(

@@ -28,6 +28,8 @@ pub(crate) mod services;
 pub mod site_settings;
 #[path = "site_sync/platform.rs"]
 pub(crate) mod site_sync;
+#[path = "web_extensions/platform.rs"]
+pub(crate) mod web_extensions;
 
 pub(crate) fn schedule_orphan_sweep(_has_drained: bool) {}
 

@@ -33,6 +33,7 @@ pub mod site_gate;
 pub mod site_sync;
 pub mod telemetry;
 pub mod url_match;
+pub mod web_extensions;
 
 pub const ZOOM_LEVELS: [f64; 17] = [
     0.25,

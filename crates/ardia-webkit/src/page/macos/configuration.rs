@@ -188,6 +188,7 @@ pub(super) fn prepare(web: &WKWebView, delegate: &PageDelegate, inspectable: boo
     }
     delegate.watch(web);
     crate::plugin_scripts::attach_view(web);
+    crate::platform::web_extensions::hooks::opened(web);
     stamp_history(delegate);
 }
 

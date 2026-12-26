@@ -1,0 +1,7 @@
+{
+  "source": "crates/ardia-webkit/src/web_extensions/platform.rs",
+  "stubs": {
+    "set_enabled": "desktop-only:webkit-engine-is-macos-only",
+    "settle": "desktop-only:webkit-engine-is-macos-only"
+  }
+}

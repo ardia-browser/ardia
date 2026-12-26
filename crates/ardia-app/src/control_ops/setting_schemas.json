@@ -1866,6 +1866,15 @@
   "synced": false
  },
  {
+  "key": "webKitExtensions",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": false,
+  "writable": true,
+  "synced": false
+ },
+ {
   "key": "launchActions",
   "schema": {
    "type": "array",

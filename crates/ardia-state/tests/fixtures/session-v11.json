@@ -855,6 +855,7 @@
   "warnBeforeClosingWindow": true,
   "warnBeforeMovingTabsToProfile": true,
   "warnBeforeQuitting": false,
+  "webKitExtensions": false,
   "webKitFraudWarnings": false,
   "websiteEngines": {
    "https://site-engine.example": "webkit"

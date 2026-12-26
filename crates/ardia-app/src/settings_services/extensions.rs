@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 
+use ardia_engine::ServiceEvent;
 use ardia_state::downloads::engine_profile_of_folder;
 use ardia_ui::settings::data::SettingsQuery;
-use serde_json::Value;
 
 use super::{AppCoordinator, grants_differ};
 
@@ -41,7 +41,9 @@ impl AppCoordinator {
         self.refetch_settings_queries(known);
     }
 
-    pub(crate) fn extension_grants_changed(&self, grants: &Value) {
+    pub(crate) fn extension_grants_changed(&self, event: &ServiceEvent) {
+        self.webkit_extension_grants_changed(event.profile.as_deref());
+        let grants = &event.payload;
         let stale: Vec<SettingsQuery> = {
             let bridge = self.bridge.lock();
             let values = &bridge.settings_services.values;

@@ -53,6 +53,8 @@ pub mod plugin_scripts;
 pub(crate) mod services;
 #[path = "site_sync/macos.rs"]
 pub(crate) mod site_sync;
+#[path = "web_extensions/macos.rs"]
+pub(crate) mod web_extensions;
 
 pub(crate) fn schedule_orphan_sweep(has_drained: bool) {
     if has_drained {

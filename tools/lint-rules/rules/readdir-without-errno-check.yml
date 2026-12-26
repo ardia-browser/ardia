@@ -1,0 +1,35 @@
+id: readdir-without-errno-check
+language: rust
+severity: error
+message: "readdir returns NULL for a failed read and for the end of the directory, so an unchecked failure passes for a short listing"
+note: "List names through ardia_fs::atomic::read_dir_names (or read_dir_names_limited, read_dir_names_matching). A raw loop must call posix::clear_errno() right before readdir and read io::Error::last_os_error() in the same block when it returns NULL."
+files:
+  - crates/**/*.rs
+ignores:
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - third_party/**
+utils:
+  clears-errno:
+    kind: expression_statement
+    regex: ^([a-z_]+::)*clear_errno\(\);$
+rule:
+  all:
+    - any:
+        - pattern: libc::readdir($$$)
+        - pattern: ::libc::readdir($$$)
+    - not:
+        inside:
+          stopBy: end
+          kind: let_declaration
+          follows:
+            matches: clears-errno
+          inside:
+            kind: block
+            has:
+              stopBy: end
+              kind: call_expression
+              regex: ^([A-Za-z_]+::)*last_os_error\(\)$
+    - not:
+        matches: in-test-code

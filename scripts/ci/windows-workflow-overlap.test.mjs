@@ -217,23 +217,33 @@ test("only the Arm64 checks shorten the installer's wait, so pull requests on x6
   assert.doesNotMatch(readFileSync(join(REPO, "crates/ardia-app/src/windows_updates/at_quit.rs"), "utf8"), /waitlimit/i);
 });
 
-test("main shares its Arm64 Cargo cache after everyone else's files, and only a full cache miss restores it", () => {
+test("main shares its x64 and Arm64 Cargo caches after everyone else's files, and only a full cache miss restores them", () => {
   const { jobs } = workflow();
-  const { permissions, steps } = jobs["gpui-arm64-build"];
-  assert.equal(permissions.actions, "read");
-  const at = (match) => steps.findIndex(match);
-  const copy = at((step) => step.id === "cache-copy");
-  const saved = at((step) => step.uses === "./.github/actions/rust-cache-save");
-  assert.ok(at((step) => step.with?.name === "windows-arm64-bins") < saved && saved < copy);
-  assert.match(steps[copy].if, /steps\.env\.outputs\.save == 'true' && inputs\.version == '' && github\.ref == 'refs\/heads\/main' && \(github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch'\)/);
-  const upload = steps[copy + 1];
-  assert.equal(upload.if, "steps.cache-copy.outcome == 'success'");
-  for (const step of [steps[copy], upload]) assert.equal(step["continue-on-error"], true);
-  assert.deepEqual([upload.with.archive, upload.with["retention-days"]], [false, 3]);
-  assert.equal(upload.with.path, "${{ runner.temp }}/" + steps[copy].env.COPY);
-  assert.equal(upload.with.name, steps[copy].env.COPY, "overwrite deletes by name");
-  const rust = steps.find((step) => step.id === "env").with;
-  assert.equal(rust.fallback_artifact, "${{ inputs.version == '' && format('" + steps[copy].env.COPY.replace(/\$\{\{ (.*) \}\}(.*)/, "{0}$2', $1") + ") || '' }}");
+  const names = new Set();
+  for (const cpu of ["x64", "arm64"]) {
+    const { env, permissions, steps } = jobs[`gpui-${cpu}-build`];
+    const named = (value) => value.replaceAll("${{ env.SLUG }}", env.SLUG);
+    assert.equal(permissions.actions, "read", `${cpu} can list main's copies`);
+    const at = (match) => steps.findIndex(match);
+    const copy = at((step) => step.id === "cache-copy");
+    const saved = at((step) => step.uses === "./.github/actions/rust-cache-save");
+    assert.ok(at((step) => step.with?.name === `windows-${cpu}-bins`) < saved && saved < copy);
+    assert.match(steps[copy].if, /steps\.env\.outputs\.save == 'true' && inputs\.version == '' && github\.ref == 'refs\/heads\/main' && \(github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch'\)/);
+    const upload = steps[copy + 1];
+    assert.equal(upload.if, "steps.cache-copy.outcome == 'success'");
+    for (const step of [steps[copy], upload]) assert.equal(step["continue-on-error"], true);
+    assert.deepEqual([upload.with.archive, upload.with["retention-days"]], [false, 3]);
+    const name = named(steps[copy].env.COPY);
+    assert.equal(name, `windows-${cpu}-cargo-\${{ steps.windows-rust.outputs.channel }}.tar.zst`);
+    assert.equal(named(upload.with.path), "${{ runner.temp }}/" + name);
+    assert.equal(named(upload.with.name), name, "overwrite deletes by name");
+    names.add(name);
+    const rust = steps.find((step) => step.id === "env").with;
+    const [, format, slug, channel] = rust.fallback_artifact?.match(/^\$\{\{ inputs\.version == '' && format\('([^']+)', ([\w.]+), ([\w.-]+)\) \|\| '' \}\}$/) ?? assert.fail(`${cpu} restores nothing on a full cache miss`);
+    assert.equal(slug, "env.SLUG");
+    assert.equal(format.replace("{0}", env.SLUG).replace("{1}", `\${{ ${channel} }}`), name, "the build restores the copy main uploads");
+  }
+  assert.equal(names.size, 2, "one CPU never unpacks the other's target");
   const action = YAML.parse(readFileSync(join(REPO, ".github/actions/rust-env/action.yml"), "utf8")).runs.steps;
   const fetch = action.findIndex((step) => step.run?.includes('windows-cache.sh" fetch'));
   for (const id of ["main-cache", "cache"]) {

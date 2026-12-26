@@ -258,8 +258,10 @@ execution environment.
   (#16874). The PR shepherd starts `windows.yml` on `main` with `build=x64-app` when neither the last `windows-app-cache-saved`
   artifact, its own last start nor the last manual run of `windows.yml` on `main` is under 45 minutes old. A cron can't do this: GitHub ran `caches.yml`'s 15-minute schedule
   every 4 to 8 hours. Main pushes alone left the cache over an hour old 31% of the time.
-- Blacksmith also drops the Arm64 app cache, within minutes to hours of a save. `main`'s Arm64 builds upload the archive they
-  just packed as the unzipped artifact `windows-arm64-cargo-<toolchain>.tar.zst`, kept 3 days, after their binaries and cache.
+- The 45 minutes don't cover every drop. On 2026-12-26 Blacksmith twice dropped every Windows x64 cache, the engine's included,
+  within 29 and 35 minutes of `main`'s last save, and builds took 179 to 216 seconds instead of 10 to 75 (#17575). It drops the Arm64 app
+  cache too. So `main`'s x64 and Arm64 builds upload the archive they just packed as the unzipped artifact
+  `windows-<cpu>-cargo-<toolchain>.tar.zst`, kept 3 days, after their binaries and cache.
   `rust-env`'s `fallback_artifact` restores the newest one from `main` in 16 parallel parts, only when no cache matched, while Rust installs (#17246).
   Join the parts into a file before unpacking: piping them through Git Bash's `cat` into Windows `tar` took 135 seconds, a file 17.
 - On a warm macOS or Windows test build, select `ardia-test-features` alongside the requested packages.

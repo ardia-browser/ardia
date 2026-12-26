@@ -167,7 +167,7 @@ pub fn geometry_with_heading(page: Rect, heading: bool, under: f32) -> NtpGeomet
 
 pub const SUN_DRIFT: f32 = 6.0;
 pub const INTRO_SPRING: Spring = Spring::SMOOTH;
-pub const INTRO_LENGTH: f64 = 1.6;
+pub const INTRO_LENGTH: f64 = 0.95;
 
 pub fn intro_layer(layer: MarkLayer) -> (f32, f64) {
     match layer {
@@ -586,6 +586,28 @@ mod tests {
             let (x, y) = intro_offsets(layer, INTRO_LENGTH);
             assert!(x.abs() < 0.5 && y.abs() < 0.5, "{layer:?}");
         }
+    }
+
+    #[test]
+    fn the_mark_stops_asking_for_frames_as_soon_as_it_is_at_rest() {
+        const INVISIBLE: f32 = 0.01;
+        let farthest = |from: f64| {
+            (0..2_000)
+                .map(|step| from + f64::from(step) / 1_000.0)
+                .flat_map(|seconds| {
+                    MarkLayer::PAINT_ORDER.map(|layer| intro_offsets(layer, seconds))
+                })
+                .fold(0.0_f32, |far, (x, y)| far.max(x.abs()).max(y.abs()))
+        };
+        assert!(
+            farthest(INTRO_LENGTH) < INVISIBLE,
+            "the mark still moves {} pt after its last frame",
+            farthest(INTRO_LENGTH)
+        );
+        assert!(
+            farthest(INTRO_LENGTH - 0.1) > INVISIBLE,
+            "the window keeps redrawing a mark that no longer moves"
+        );
     }
 
     #[test]

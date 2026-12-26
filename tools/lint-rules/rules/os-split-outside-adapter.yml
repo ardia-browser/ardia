@@ -72,7 +72,7 @@ rule:
                     not:
                       kind: attribute_item
         - kind: attribute_item
-          regex: '^#\[\s*cfg\s*\((?:[^"]|"[^"]*")*\btarget_os\s*='
+          regex: '^#\[\s*cfg\s*\((?:[^"]|"[^"]*")*\b(?:target_(?:os|family|vendor)\s*=|(?:unix|windows)\s*[,)])'
           not:
             any:
               - matches: requires-test

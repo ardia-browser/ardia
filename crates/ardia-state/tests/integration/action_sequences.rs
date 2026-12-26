@@ -1770,9 +1770,35 @@ fn moving_a_group_to_another_profile_keeps_its_split_together() {
         Op::DropTabsInProfile(vec![105], 3, Some(72), Lane::List(Some(91))),
         Op::MoveGroupToProfile(104, 73, false),
     ];
-    replay(&in_child_and_parent);
-    replay(&in_pinned_groups);
-    replay(&after_dropping_a_pane_into_the_group);
+    for ops in [
+        &in_child_and_parent[..],
+        &in_pinned_groups,
+        &after_dropping_a_pane_into_the_group,
+    ] {
+        replay(ops);
+        let (last, earlier) = ops.split_last().unwrap();
+        let mut w = World::new();
+        w.open();
+        for op in earlier {
+            if let Some(action) = action(&w.state, op) {
+                let _ = w.try_act(action);
+            }
+        }
+        let last = action(&w.state, last).expect("the group can move");
+        let Action::MoveGroupToProfile { group, .. } = &last else {
+            panic!("{last:?} doesn't move a group");
+        };
+        let members = &w.state.groups[group].tab_ids;
+        let is_whole = |panes: &Vec<TabId>| panes.iter().all(|pane| members.contains(pane));
+        let splits = w.state.splits.values().map(|split| split.tab_ids());
+        let splits: Vec<_> = splits.filter(is_whole).collect();
+        assert!(!splits.is_empty(), "the group holds a split");
+        w.act(last);
+        for panes in splits {
+            let split = w.state.split_of(panes[0].as_str());
+            assert_eq!(split.map(|split| split.tab_ids()), Some(panes));
+        }
+    }
 }
 
 #[test]

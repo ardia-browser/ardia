@@ -69,6 +69,8 @@ void EnsureAgentDownloadDelegate(content::BrowserContext* browser_context);
 DownloadTargetResolution ResolveTabDownloadTarget(
     content::WebContents* contents);
 
+bool AgentSavesWithoutAsking(content::WebContents* contents);
+
 bool CanOpenSelectFileForContents(content::WebContents* contents);
 
 ArmedFileChooserBinding CaptureFileChooserBinding(

@@ -56,6 +56,7 @@ enum class DownloadTargetAction { kDefault, kCancel, kRedirect };
 struct DownloadTargetResolution {
   DownloadTargetAction action = DownloadTargetAction::kDefault;
   std::string directory;
+  bool saves_without_asking = false;
 };
 
 inline DownloadTargetResolution ResolveAgentDownloadTarget(
@@ -67,7 +68,8 @@ inline DownloadTargetResolution ResolveAgentDownloadTarget(
       !policy.directory.empty()) {
     return {DownloadTargetAction::kRedirect, policy.directory};
   }
-  return {DownloadTargetAction::kDefault, {}};
+  return {DownloadTargetAction::kDefault, {},
+          policy.mode == DownloadPolicyMode::kRecord};
 }
 
 inline bool ShouldSuppressRedirectConfirmation(bool is_prompt_preference,

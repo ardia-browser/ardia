@@ -85,6 +85,14 @@ void TestPathValidationAndDownloadResolution() {
   assert(ardia::ResolveAgentDownloadTarget(dl_policy).action ==
          ardia::DownloadTargetAction::kDefault);
 
+  using Mode = ardia::DownloadPolicyMode;
+  for (Mode mode : {Mode::kOff, Mode::kRecord, Mode::kRedirect, Mode::kCancel}) {
+    dl_policy.mode = mode;
+    dl_policy.directory = mode == Mode::kRedirect ? dl_dir.string() : "";
+    assert(ardia::ResolveAgentDownloadTarget(dl_policy).saves_without_asking ==
+           (mode == Mode::kRecord));
+  }
+
   assert(ardia::ShouldSuppressRedirectConfirmation(true, true));
   assert(!ardia::ShouldSuppressRedirectConfirmation(false, true));
   assert(!ardia::ShouldSuppressRedirectConfirmation(true, false));

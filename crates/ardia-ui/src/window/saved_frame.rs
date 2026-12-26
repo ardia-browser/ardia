@@ -163,9 +163,8 @@ fn fit_opening(
     open: &[Rect],
 ) -> Option<(Rect, Option<WindowPlacement>)> {
     let workspace = capabilities.window_frames_use_workspace_coordinates();
-    let from_drop = matches!(source, FrameSource::Drop);
-    if workspace && !from_drop {
-        if let FrameSource::Saved(Some(uuid)) = source
+    if workspace && let FrameSource::Saved(preferred) = source {
+        if let Some(uuid) = preferred
             && let Some(index) = monitors.iter().position(|m| m.uuid == Some(uuid))
         {
             monitors[..=index].rotate_right(1);
@@ -178,7 +177,7 @@ fn fit_opening(
     let shapes: Vec<_> = monitors.iter().map(|m| m.shape).collect();
     let (index, mut fitted) = fit_on_displays(frame, &shapes, primary)?;
     let mut monitor = monitors.swap_remove(index);
-    if workspace && from_drop {
+    if workspace && matches!(source, FrameSource::Drop) {
         let display = shapes[index];
         fitted.x -= display.visible.x - display.bounds.x;
         fitted.y -= display.visible.y - display.bounds.y;
@@ -613,6 +612,38 @@ mod tests {
             assert_eq!(spot, rect(open.x + 28., open.y + 28., open.w, open.h));
             assert_eq!(placement.frame, Frame::new(spot.x, spot.y, spot.w, spot.h));
             assert_eq!(opening(platform, spot, false, &[screen]), Some((0, spot)));
+        }
+    }
+
+    #[test]
+    fn a_default_window_steps_aside_at_the_visible_edge_of_the_screen() {
+        let left = rect(48., 102., 1232., 820.);
+        let top = rect(160., 40., 1280., 800.);
+        for (visible, frame, expected) in [
+            (rect(48., 0., 1232., 1024.), left, Rect { y: 130., ..left }),
+            (rect(0., 40., 1600., 800.), top, Rect { x: 188., ..top }),
+        ] {
+            let monitor = Monitor {
+                id: gpui::DisplayId::new(0),
+                uuid: None,
+                shape: Display {
+                    bounds: rect(0., 0., visible.x + visible.w, visible.y + visible.h),
+                    visible,
+                },
+            };
+            let (spot, moved) = fit_opening(
+                &mut WindowOptions::default(),
+                frame,
+                PlatformCapabilities::for_os(Platform::Windows),
+                FrameSource::Default,
+                vec![monitor],
+                None,
+                &[frame],
+            )
+            .expect("step aside from the centered window");
+            assert_eq!(spot, expected);
+            let placement = moved.expect("save the new position");
+            assert_eq!(placement.frame, Frame::new(spot.x, spot.y, spot.w, spot.h));
         }
     }
 

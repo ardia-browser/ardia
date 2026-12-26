@@ -14,6 +14,7 @@ use super::targets::{
     ANY_WINDOW, LITTLE, NORMAL, Serving, container_arg, expect, openable, profile_arg, timer,
     window_of,
 };
+use crate::close_warnings::Warning;
 use crate::control_methods::{eligible_kind, eligible_tab};
 use crate::control_scope::PerScope;
 use crate::coordinator::{AppCoordinator, ShellEffect};
@@ -356,7 +357,7 @@ fn ask_and_close(
     c: &AppCoordinator,
     w: WindowId,
     serving: Serving,
-    agreed: Option<&[TabId]>,
+    agreed: Option<&Warning>,
     finish: Done,
 ) {
     if c.is_shutting_down() {
@@ -412,7 +413,7 @@ fn ask_and_close(
             };
             return finish(Err(refused(format!("Window {w} stayed open: {why}."))));
         }
-        ask_and_close(&coordinator, w, serving, Some(&warning.closing), finish);
+        ask_and_close(&coordinator, w, serving, Some(&warning), finish);
     });
 }
 

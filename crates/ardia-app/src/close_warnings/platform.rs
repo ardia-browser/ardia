@@ -85,6 +85,7 @@ mod tests {
     use ardia_state::settings::SettingsPatch;
     use ardia_state::windows::WindowKind;
     use ardia_state::{Action, NewTab};
+    use ardia_ui::window::close_question::CloseQuestion;
     use serde_json::{Value, json};
 
     use super::*;
@@ -163,11 +164,16 @@ mod tests {
         }
 
         fn download(&self, state: &str) {
+            self.download_as("d1", state, false);
+        }
+
+        fn download_as(&self, id: &str, state: &str, private: bool) {
             let row = serde_json::from_value(json!({
-                "id": "d1",
+                "id": id,
                 "url": "https://files.example/big.zip",
                 "filename": "big.zip",
                 "state": state,
+                "offTheRecord": private,
             }))
             .expect("row");
             self.app.dispatch_quietly(Action::UpsertDownload {
@@ -351,6 +357,91 @@ mod tests {
     }
 
     #[test]
+    fn a_download_started_during_the_question_is_asked_about_after_a_yes() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        for (one_running, late_tab) in [(false, false), (false, true), (true, false), (true, true)]
+        {
+            let rig = Rig::new();
+            if one_running {
+                rig.download_as("d0", "downloading", false);
+            }
+            let (id, reply) = rig.ask(0);
+            rig.download("downloading");
+            if late_tab {
+                rig.add_tab("https://late.example/");
+            }
+            rig.app.take_effects();
+            rig.app.answer_confirm(id, true);
+            rig.settle();
+            let again = rig.shown().expect("the late download is asked about");
+            let running = 1 + usize::from(one_running);
+            assert_eq!(
+                again.title,
+                ardia_ui::popovers::prompts::downloads_running(running)
+            );
+            let tabs = if late_tab { "3 tabs" } else { "2 tabs" };
+            assert!(again.message.contains(tabs), "{}", again.message);
+            assert!(rig.is_open());
+            rig.app.answer_confirm(again.id, true);
+            assert_eq!(rig.answer(reply), Ok(json!({ "ok": true })));
+            assert!(!rig.is_open());
+        }
+    }
+
+    #[test]
+    fn a_private_download_is_never_counted_for_a_command() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let rig = Rig::new();
+        rig.warn(false);
+        rig.download_as("private", "downloading", true);
+        rig.download("downloading");
+        rig.app.take_effects();
+        let reply = rig.close(0);
+        let asked = rig.shown().expect("the other download asks");
+        assert_eq!(asked.title, "A download is still in progress");
+        rig.app.answer_confirm(asked.id, false);
+        rig.answer(reply).expect_err("Cancel keeps it");
+
+        rig.download("finished");
+        assert_eq!(rig.answer(rig.close(0)), Ok(json!({ "ok": true })));
+    }
+
+    #[test]
+    fn closing_little_ardia_asks_nothing_about_downloads() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let mut rig = Rig::new();
+        rig.download("downloading");
+        rig.window = rig
+            .app
+            .dispatch_action(Action::OpenWindow {
+                kind: WindowKind::LittleArdia,
+                profile: None,
+                url: Some("https://little.example/".into()),
+                frame: None,
+            })
+            .expect("a Little Ardia window")
+            .window
+            .expect("its id");
+        rig.app.pump();
+        assert_eq!(rig.answer(rig.close(0)), Ok(json!({ "ok": true })));
+    }
+
+    #[test]
+    fn a_command_waits_for_the_close_buttons_own_question() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let rig = Rig::new();
+        rig.download("downloading");
+        rig.app.take_effects();
+        let popover = CloseQuestion::begin(Some(rig.window.clone())).expect("no question yet");
+        let message = rig.answer(rig.close(0)).expect_err("a question is up");
+        assert!(message.contains("already closing or asking"), "{message}");
+        assert!(rig.is_open() && rig.shown().is_none());
+        drop(popover);
+        let (_, _reply) = rig.ask(0);
+        assert!(CloseQuestion::is_open(&rig.window));
+    }
+
+    #[test]
     fn an_open_question_keeps_its_window_until_it_is_answered() {
         let _scope = crate::control_scope::ControlScope::isolated();
         let rig = Rig::new();
@@ -450,7 +541,7 @@ mod tests {
             rig.app.answer_confirm(id, true);
             rig.settle();
             assert!(rig.shown().is_none(), "by_hand={by_hand}");
-            assert!(!crate::close_warnings::has_open_warning(&rig.window));
+            assert!(!CloseQuestion::is_open(&rig.window));
             for reply in reply.into_iter().chain([rig.close(0)]) {
                 let message = rig.answer(reply).expect_err("Ardia is quitting");
                 assert!(message.contains("shutting down"), "{message}");
@@ -591,7 +682,7 @@ mod tests {
         rig.present(cx);
         let message = rig.answer(reply).expect_err("a dialog is open there");
         assert!(message.contains("already shows a dialog"), "{message}");
-        assert!(rig.is_open() && !crate::close_warnings::has_open_warning(&window));
+        assert!(rig.is_open() && !CloseQuestion::is_open(&window));
         if native {
             let withdrawn = rig.app.ask_confirmation(Some(window), question(), CANCEL);
             rig.present(cx);
@@ -612,7 +703,7 @@ mod tests {
         rig.present(cx);
         let drawn = handle.update(cx, |_, window, _| window.has_active_prompt());
         assert_eq!(drawn.ok(), Some(!native), "it asks once the dialog is gone");
-        assert!(crate::close_warnings::has_open_warning(&rig.window));
+        assert!(CloseQuestion::is_open(&rig.window));
     }
 
     fn a_close_by_hand_asks_over_an_open_dialog(cx: &mut gpui::TestAppContext) {
@@ -624,7 +715,7 @@ mod tests {
         let _typed = edit_pinned_page(handle, cx);
         rig.by_hand();
         rig.present(cx);
-        assert!(crate::close_warnings::has_open_warning(&window));
+        assert!(CloseQuestion::is_open(&window));
     }
 
     #[gpui::test]

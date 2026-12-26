@@ -1,5 +1,4 @@
-use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::cell::Cell;
 
 use ardia_state::actions::Action;
 use ardia_state::group_names::{Member, group_label};
@@ -8,6 +7,7 @@ use ardia_state::ids::IdGen;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::WindowKind;
 use ardia_state::{BrowserState, ProfileId, TabId, WindowId};
+use ardia_ui::window::close_question::CloseQuestion;
 use futures::channel::oneshot;
 
 use crate::coordinator::AppCoordinator;
@@ -65,6 +65,7 @@ pub struct Warning {
     pub confirm: String,
     pub suppression: &'static str,
     pub closing: Vec<TabId>,
+    pub downloads: usize,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -104,7 +105,6 @@ impl WarningAsk {
 
 thread_local! {
     static CONFIRMED: Cell<bool> = const { Cell::new(false) };
-    static ASKING: RefCell<HashSet<Option<WindowId>>> = RefCell::new(HashSet::new());
     #[cfg(test)]
     static CAPTURE_WARNINGS: Cell<bool> = const { Cell::new(false) };
     #[cfg(test)]
@@ -112,27 +112,7 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
-pub(crate) struct Asking(Option<WindowId>);
-
-impl Asking {
-    fn begin(warning: &Warning) -> Option<Self> {
-        ASKING
-            .with_borrow_mut(|windows| windows.insert(warning.window.clone()))
-            .then(|| Self(warning.window.clone()))
-    }
-}
-
-pub(crate) fn has_open_warning(window: &WindowId) -> bool {
-    ASKING.with_borrow(|windows| windows.contains(&Some(window.clone())))
-}
-
 pub(crate) struct AlreadyAsking;
-
-impl Drop for Asking {
-    fn drop(&mut self) {
-        let _ = ASKING.try_with(|windows| windows.borrow_mut().remove(&self.0));
-    }
-}
 
 #[cfg(test)]
 pub(crate) struct WarningCaptureGuard;
@@ -282,6 +262,7 @@ pub fn close_window_warning(state: &BrowserState, window: &WindowId, closing: &[
         },
         suppression: ASK_AGAIN,
         closing: closing.to_vec(),
+        downloads: 0,
     }
 }
 
@@ -358,6 +339,7 @@ fn group_warning(state: &BrowserState, group: &str) -> Option<Warning> {
         confirm: "Close Group".to_owned(),
         suppression: ASK_AGAIN,
         closing: membership::group_members(&g.tab_ids),
+        downloads: 0,
     })
 }
 
@@ -384,6 +366,7 @@ fn move_warning(state: &BrowserState, tabs: &[TabId], profile: &ProfileId) -> Op
         confirm: if many { "Move Tabs" } else { "Move Tab" }.to_owned(),
         suppression: MOVE_ASK_AGAIN,
         closing: Vec::new(),
+        downloads: 0,
     })
 }
 
@@ -407,6 +390,7 @@ fn group_move_warning(
         confirm: "Move Group".to_owned(),
         suppression: MOVE_ASK_AGAIN,
         closing: membership::group_members(&g.tab_ids),
+        downloads: 0,
     })
 }
 
@@ -432,26 +416,27 @@ fn question_before(
     state: &BrowserState,
     ids: &IdGen,
     action: &Action,
-    agreed: Option<&[TabId]>,
+    agreed: Option<&Warning>,
     by_command: bool,
 ) -> Option<Warning> {
     let (next, _) = state
         .reduce(action.clone(), ardia_state::store::now_ms(), ids)
         .ok()?;
-    let running = state
-        .downloads
-        .items()
-        .iter()
-        .filter(|d| d.is_active())
-        .count();
-    match agreed {
-        None if by_command && running > 0 => {
-            question_for(state, &next, action).map(|asked| needed::over_downloads(asked, running))
-        }
-        None => warning_for(state, &next, action),
-        Some(named) => question_for(state, &next, action)
-            .filter(|fresh| membership::has_unnamed(named, &fresh.closing)),
+    let fresh = question_for(state, &next, action)?;
+    let running = if by_command {
+        needed::downloads_running(state, action)
+    } else {
+        0
+    };
+    let ask = match agreed {
+        None => needed::is_needed(state, action, &fresh),
+        Some(asked) => membership::has_unnamed(&asked.closing, &fresh.closing),
+    };
+    if running == 0 {
+        return ask.then_some(fresh);
     }
+    let named = agreed.map_or(0, |asked| asked.downloads);
+    (ask || running > named).then(|| needed::over_downloads(fresh, running))
 }
 
 pub fn home_after_declined_move(
@@ -477,6 +462,7 @@ pub fn quit_warning(state: &BrowserState) -> Option<Warning> {
         confirm: "Quit".to_owned(),
         suppression: QUIT_ASK_AGAIN,
         closing: Vec::new(),
+        downloads: 0,
     })
 }
 
@@ -524,18 +510,21 @@ impl AppCoordinator {
     pub(crate) fn begin_warning(
         &self,
         action: &Action,
-        agreed: Option<&[TabId]>,
+        agreed: Option<&Warning>,
         by_command: bool,
-    ) -> Result<Option<(Asking, Warning)>, AlreadyAsking> {
+    ) -> Result<Option<(CloseQuestion, Warning)>, AlreadyAsking> {
         if (agreed.is_none() && warnings_paused()) || !may_warn(action) {
             return Ok(None);
         }
-        if matches!(action, Action::CloseWindow { window } if has_open_warning(window)) {
+        if matches!(action, Action::CloseWindow { window } if CloseQuestion::is_open(window)) {
             return Err(AlreadyAsking);
         }
         let state = self.store().snapshot();
         question_before(&state, self.store().ids(), action, agreed, by_command)
-            .map(|warning| Ok((Asking::begin(&warning).ok_or(AlreadyAsking)?, warning)))
+            .map(|warning| {
+                let asking = CloseQuestion::begin(warning.window.clone()).ok_or(AlreadyAsking)?;
+                Ok((asking, warning))
+            })
             .transpose()
     }
 
@@ -543,7 +532,7 @@ impl AppCoordinator {
         self.ask_before(action, None)
     }
 
-    fn ask_before(&self, action: &Action, agreed: Option<&[TabId]>) -> bool {
+    fn ask_before(&self, action: &Action, agreed: Option<&Warning>) -> bool {
         if crate::sync_engine::pin_choices::writing_from_sync() || self.is_shutting_down() {
             return false;
         }
@@ -560,7 +549,6 @@ impl AppCoordinator {
         let me = self.weak();
         let action = action.clone();
         let kind = warning.kind;
-        let named = warning.closing;
         self.spawn(async move {
             let answer = reply.await.unwrap_or_default();
             drop(asking);
@@ -580,7 +568,7 @@ impl AppCoordinator {
                 }
                 return;
             }
-            if me.ask_before(&action, Some(&named)) {
+            if me.ask_before(&action, Some(&warning)) {
                 return;
             }
             if let Err(problem) = without_warnings(|| me.dispatch_action(action)) {
@@ -711,7 +699,15 @@ mod tests {
         }
 
         fn asks_again(&self, action: &Action, named: &[TabId]) -> bool {
-            question_before(&self.state, &self.ids, action, Some(named), false).is_some()
+            let (next, _) = self
+                .state
+                .reduce(action.clone(), 3, &self.ids)
+                .expect("a close");
+            question_for(&self.state, &next, action).is_some_and(|asked| {
+                let closing = named.to_vec();
+                let asked = Warning { closing, ..asked };
+                question_before(&self.state, &self.ids, action, Some(&asked), false).is_some()
+            })
         }
 
         fn set(&mut self, key: &str, on: bool) {

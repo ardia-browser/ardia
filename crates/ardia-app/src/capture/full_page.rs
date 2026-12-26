@@ -407,7 +407,7 @@ pub(crate) fn decoded(data: &str, wants_bitmap: bool) -> Option<PagePicture> {
     Some(PagePicture { png, bitmap })
 }
 
-pub(super) fn bitmap_of(png: &[u8]) -> Option<gpui::Image> {
+pub(crate) fn bitmap_of(png: &[u8]) -> Option<gpui::Image> {
     bitmap_file(png)
         .map(|file| gpui::Image::from_bytes(gpui::ImageFormat::Bmp, file))
         .inspect_err(|error| log::warn!("the capture is copied without a bitmap: {error}"))

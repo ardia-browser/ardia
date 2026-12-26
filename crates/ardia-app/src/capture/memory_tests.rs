@@ -1,9 +1,10 @@
-use super::full_page::bitmap_of;
-use super::{CapturedImage, ImageCopy, Reply};
+use ardia_engine::{CapturedImage, Reply};
+
+use crate::capture::ImageCopy;
+use crate::capture::full_page::bitmap_of;
 
 const CHILD: &str = "ARDIA_TEST_CAPTURE_MEMORY";
-const NAME: &str =
-    "capture::memory_tests::little_memory_costs_a_capture_its_bitmap_and_nothing_else";
+const NAME: &str = "platform::backend::capture_memory_tests::little_memory_costs_a_capture_its_bitmap_and_nothing_else";
 const MB: usize = 1 << 20;
 
 #[test]
@@ -90,7 +91,9 @@ fn noise(width: u32, height: u32) -> Vec<u8> {
 }
 
 fn limited<R>(room: usize, run: impl FnOnce() -> R) -> R {
-    let sizes = std::fs::read_to_string("/proc/self/statm").expect("the size of this process");
+    let sizes =
+        String::from_utf8(std::fs::read("/proc/self/statm").expect("the size of this process"))
+            .expect("numbers");
     let pages: usize = sizes.split(' ').next().unwrap().parse().expect("pages");
     let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as usize;
     let mut whole = libc::rlimit {

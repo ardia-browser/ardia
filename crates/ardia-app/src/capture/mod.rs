@@ -1,7 +1,5 @@
 pub(crate) mod full_page;
 mod lookup;
-#[cfg(all(test, target_os = "linux"))]
-mod memory_tests;
 pub(crate) mod save;
 mod sessions;
 mod visible_page;
@@ -87,9 +85,9 @@ pub struct PagePicture {
 
 #[derive(Debug)]
 pub struct ImageCopy {
-    image: CapturedImage,
-    bitmap: Option<gpui::Image>,
-    answer: Responder<CapturedImage>,
+    pub(crate) image: CapturedImage,
+    pub(crate) bitmap: Option<gpui::Image>,
+    pub(crate) answer: Responder<CapturedImage>,
 }
 
 impl PartialEq for ImageCopy {

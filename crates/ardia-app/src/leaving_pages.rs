@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ardia_engine::{BrowserEngine, EngineTabId};
+use ardia_engine::{BrowserEngine, EngineTabId, TabAction};
 use ardia_state::{TabId, WindowId};
 
 use crate::coordinator::AppCoordinator;
@@ -96,6 +96,9 @@ impl AppCoordinator {
         engine: &Arc<dyn BrowserEngine>,
     ) {
         if self.waits_to_leave(tab) {
+            if let Err(problem) = engine.tab_action(page, TabAction::StopCapture) {
+                log::debug!("{tab} didn't stop capturing: {problem}");
+            }
             self.keep_until_off_screen(tab, LeavingPage::Chromium { page, confirmed });
         } else {
             self.close_left_page(tab, page, confirmed, engine);
@@ -241,6 +244,14 @@ mod tests {
         let closing = Closing::new();
         closing.close(&closing.world.front);
         assert!(closing.lives(), "the window still shows the closed page");
+        assert!(
+            closing.world.engine.calls().iter().any(|call| matches!(
+                call,
+                ardia_engine::mock::MockCall::TabAction(page, TabAction::StopCapture)
+                    if *page == closing.page
+            )),
+            "but it stops sharing the screen and using the camera at once"
+        );
         let next = closing.world.hidden[0].clone();
         closing
             .world

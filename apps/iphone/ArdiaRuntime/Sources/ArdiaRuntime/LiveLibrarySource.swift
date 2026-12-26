@@ -250,7 +250,7 @@ public nonisolated final class LiveLibrarySource: LibrarySource {
       id: record.id, fileName: shownFileName(name: record.fileName), mimeType: record.mimeType, expectedBytes: record.expectedBytes,
       receivedBytes: record.receivedBytes, state: state, failure: record.state == .cancelled ? String(localized: "Cancelled") : record.failure,
       startedAt: Date(unixMilliseconds: record.startedMs), finishedAt: record.finishedMs.map(Date.init(unixMilliseconds:)),
-      fileURL: record.state == .finished ? saved.file(named: record.fileName) : nil)
+      fileURL: record.state == .finished ? saved.file(of: record) : nil)
   }
 
   @MainActor static func privateItems(from downloads: DownloadCenter, showingPrivate: Bool, wallClock: Date = .now) -> [DownloadItem] {

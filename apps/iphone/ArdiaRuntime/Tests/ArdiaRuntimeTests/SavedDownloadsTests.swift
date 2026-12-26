@@ -7,14 +7,26 @@ import Testing
 @testable import ArdiaRuntime
 
 @Suite struct SavedDownloadsTests {
-  private func listed(_ saved: [String], recordedAs name: String, state: MobileDownloadState = .finished) throws -> String? {
+  private struct Saved {
+    let name: String
+    var createdAt: TimeInterval = 105
+    var bytes = 1
+  }
+
+  private func listed(
+    _ files: [Saved], recordedAs name: String, bytes: Int64? = 1, from started: Int64 = 100, to finished: Int64 = 110, state: MobileDownloadState = .finished
+  ) throws -> String? {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
-    for name in saved { try Data("a".utf8).write(to: directory.appending(path: name)) }
+    for file in files {
+      let path = directory.appending(path: file.name)
+      try Data(count: file.bytes).write(to: path)
+      try FileManager.default.setAttributes([.creationDate: Date(timeIntervalSince1970: file.createdAt)], ofItemAtPath: path.path(percentEncoded: false))
+    }
     let record = DownloadRecord(
-      id: "a", sourceUrl: "", fileName: cleanFileName(name: name), mimeType: nil, expectedBytes: 1, receivedBytes: 1, state: state,
-      failure: nil, startedMs: 1, finishedMs: 2)
+      id: "a", sourceUrl: "", fileName: cleanFileName(name: name), mimeType: nil, expectedBytes: bytes, receivedBytes: bytes ?? 0, state: state,
+      failure: nil, startedMs: started * 1000, finishedMs: finished * 1000)
     return LiveLibrarySource.item(record, saved: SavedDownloads(directory: directory)).fileURL?.lastPathComponent
   }
 
@@ -23,14 +35,27 @@ import Testing
     let accents = String(repeating: "e\u{0301}", count: 70) + ".txt"
     for raw in ["plain.pdf", "two  spaces.txt", "a \u{00A0}b.txt", thumbs, accents] {
       let name = DownloadName.clean(raw)
-      #expect(try listed([name, "other.txt"], recordedAs: name) == name)
+      #expect(try listed([Saved(name: name), Saved(name: "other.txt")], recordedAs: name) == name)
+      #expect(try listed([Saved(name: name, bytes: 7)], recordedAs: name, bytes: nil) == name)
     }
   }
 
   @Test func theFileThatHasTheNameWins() throws {
-    #expect(try listed(["a  b.txt", "a b.txt"], recordedAs: "a b.txt") == "a b.txt")
-    #expect(try listed(["other.txt"], recordedAs: "a b.txt") == nil)
-    #expect(try listed(["a  b.txt", "a   b.txt"], recordedAs: "a b.txt") == nil)
-    #expect(try listed(["a b.txt"], recordedAs: "a b.txt", state: .failed) == nil)
+    #expect(try listed([Saved(name: "a  b.txt"), Saved(name: "a b.txt", createdAt: 900, bytes: 9)], recordedAs: "a b.txt") == "a b.txt")
+    #expect(try listed([Saved(name: "a b.txt")], recordedAs: "a b.txt", state: .failed) == nil)
+  }
+
+  @Test func filesWhoseNamesTidyToTheSameEachBelongToTheirOwnRow() throws {
+    let files = [Saved(name: "a  b.txt"), Saved(name: "a   b.txt", createdAt: 205)]
+    #expect(try listed(files, recordedAs: "a b.txt") == "a  b.txt")
+    #expect(try listed(files, recordedAs: "a b.txt", from: 200, to: 210) == "a   b.txt")
+  }
+
+  @Test func anotherFileNeverOpensInstead() throws {
+    #expect(try listed([Saved(name: "tax  report.pdf", createdAt: 500)], recordedAs: "tax report.pdf") == nil)
+    #expect(try listed([Saved(name: "tax  report.pdf", createdAt: 50)], recordedAs: "tax report.pdf") == nil)
+    #expect(try listed([Saved(name: "tax  report.pdf", bytes: 2)], recordedAs: "tax report.pdf") == nil)
+    #expect(try listed([Saved(name: "tax  report.pdf"), Saved(name: "tax   report.pdf")], recordedAs: "tax report.pdf") == nil)
+    #expect(try listed([Saved(name: "other.txt")], recordedAs: "tax report.pdf") == nil)
   }
 }

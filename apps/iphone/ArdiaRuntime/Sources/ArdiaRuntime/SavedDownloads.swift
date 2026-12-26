@@ -13,9 +13,18 @@ nonisolated struct SavedDownloads {
     namesByCleanName = Dictionary(grouping: found) { cleanFileName(name: $0) }
   }
 
-  func file(named name: String) -> URL? {
-    if names.contains(name) { return directory?.appending(path: name) }
-    guard let alike = namesByCleanName[name], alike.count == 1 else { return nil }
-    return directory?.appending(path: alike[0])
+  func file(of record: DownloadRecord) -> URL? {
+    if names.contains(record.fileName) { return directory?.appending(path: record.fileName) }
+    let alike = (namesByCleanName[record.fileName] ?? []).compactMap { directory?.appending(path: $0) }
+    let fitting = alike.filter { Self.isFile($0, from: record) }
+    return fitting.count == 1 ? fitting[0] : nil
+  }
+
+  private static func isFile(_ file: URL, from record: DownloadRecord) -> Bool {
+    guard let finished = record.finishedMs,
+      let values = try? file.resourceValues(forKeys: [.creationDateKey, .fileSizeKey]),
+      let created = values.creationDate?.unixMilliseconds, let size = values.fileSize
+    else { return false }
+    return created >= record.startedMs - 1000 && created <= finished + 1000 && Int64(size) == record.expectedBytes ?? Int64(size)
   }
 }

@@ -135,7 +135,9 @@ Storage
   again too, with Connect still on screen in case it never can be. The same goes for the old Expo `sync.json`,
   `sync.expo-handled` and `retire.json`, but a pairing that works is kept as it is and they are read again at the next
   launch. When `sync.json` shows the old pairing is lost, an unreadable `retire.json` doesn't hold that up: it is left as
-  it is, and the next launch adds the old device ids unless sync was connected again before that.
+  it is, and the next launch adds the old device ids. Connecting sync again before that passes them to the new pairing, and
+  deletes `retire.json` only if it could be read. The ids in a `retire.json` that was kept wait for the next connect,
+  because the Rust core takes old device ids only when a new pairing first starts.
 - While `stopping.json` (stopped devices still to retire) is there but can't be read, new entries go to `stopping-2.json`. The
   unread file is never written, moved or deleted, and the next save joins both once they can be read.
 - Lists of old sync devices are newest first and `SyncStopping.unique` keeps the first 16, so the oldest are forgotten.

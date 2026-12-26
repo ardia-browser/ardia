@@ -1,9 +1,10 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use ardia_shell::ConsoleLevel;
 use gpui::{
-    AnyElement, App, Context, Hsla, InteractiveElement, IntoElement, ParentElement, Render,
-    SharedString, Styled, Task, Window, div, px,
+    AnyElement, App, Context, FocusHandle, Hsla, InteractiveElement, IntoElement, ParentElement,
+    Render, SharedString, Styled, Task, Window, div, px,
 };
 
 use super::model::{
@@ -12,8 +13,10 @@ use super::model::{
 };
 
 use crate::chrome_slots::inspection;
+use crate::host::UiHost;
 use crate::look::Palette;
 use crate::primitives::tokens::space;
+use crate::window::app_shortcuts;
 
 pub const REFRESH: Duration = Duration::from_millis(500);
 pub const CONSOLE_SHOWN: usize = 30;
@@ -26,11 +29,15 @@ pub struct PluginInspectorView {
     inspection: inspection::Inspection,
     lights: Option<gpui::Point<gpui::Pixels>>,
     scroll: gpui::ScrollHandle,
+    focus: FocusHandle,
+    pub(super) host: Arc<dyn UiHost>,
     _refresh: Task<()>,
 }
 
 impl PluginInspectorView {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(host: Arc<dyn UiHost>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
         let refresh = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(REFRESH).await;
@@ -52,6 +59,8 @@ impl PluginInspectorView {
             inspection: inspection::state(),
             lights: None,
             scroll: gpui::ScrollHandle::new(),
+            focus,
+            host,
             _refresh: refresh,
         };
         view.snapshot = collect(cx);
@@ -570,8 +579,15 @@ impl Render for PluginInspectorView {
             }))
             .children(empty.then(|| line("No Plugins v3 plugins are installed.", p.text_secondary)))
             .children(cards);
-        div().size_full().flex().flex_col().bg(p.panel).child(
-            crate::primitives::sheets::window_scroll_body(
+        let root = div()
+            .key_context("ArdiaWindow PluginInspector")
+            .track_focus(&self.focus);
+        app_shortcuts::listen(root, cx)
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(p.panel)
+            .child(crate::primitives::sheets::window_scroll_body(
                 "plugin-inspector",
                 space::XL,
                 &self.scroll,
@@ -579,7 +595,6 @@ impl Render for PluginInspectorView {
                 look.high_contrast,
                 window,
                 body,
-            ),
-        )
+            ))
     }
 }

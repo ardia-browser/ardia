@@ -1,5 +1,6 @@
 pub(crate) mod active_switch;
 mod agent_mark;
+pub mod app_shortcuts;
 pub mod backdrop;
 pub mod backdrop_fallback;
 pub mod browser_window;

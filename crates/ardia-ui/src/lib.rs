@@ -347,7 +347,10 @@ pub fn bring_forward_utility(handle: AnyWindowHandle, activate: bool, cx: &mut A
         .is_ok()
 }
 
-pub fn open_plugin_inspector_window(cx: &mut App) -> anyhow::Result<AnyWindowHandle> {
+pub fn open_plugin_inspector_window(
+    host: Arc<dyn UiHost>,
+    cx: &mut App,
+) -> anyhow::Result<AnyWindowHandle> {
     let options = utility_options(
         window::WindowClass::Main,
         plugins::inspector::TITLE,
@@ -356,11 +359,11 @@ pub fn open_plugin_inspector_window(cx: &mut App) -> anyhow::Result<AnyWindowHan
         true,
         cx,
     );
-    let handle = cx.open_window(options, |window, cx| {
+    let handle = cx.open_window(options, move |window, cx| {
         profiled::watch_window(ardia_profile::FrameSlot::Settings, window, cx);
         crate::window_health::watch_frames(window);
         dead_click::watch(window, None, Surface::Inspector);
-        cx.new(plugins::inspector::PluginInspectorView::new)
+        cx.new(|cx| plugins::inspector::PluginInspectorView::new(host, window, cx))
     })?;
     Ok(handle.into())
 }

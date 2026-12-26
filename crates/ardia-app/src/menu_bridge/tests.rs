@@ -352,16 +352,15 @@ fn the_commands_said_to_run_without_a_window_are_the_ones_that_do() {
 }
 
 #[test]
-fn settings_opens_windows_when_no_browser_window_is_left() {
+fn every_utility_window_opens_windows_when_no_browser_window_is_left() {
     use ardia_ui::UiHost;
+    use ardia_ui::UtilityWindowKind::{Import, Onboarding, PluginInspector, Settings};
+    use ardia_ui::window::app_shortcuts::window_id;
     let _scope = crate::control_scope::ControlScope::isolated();
     let app = routed_app();
-    let press = |id: &str| {
+    let press_in = |kind, id: &str| {
         close_every_window(&app);
-        app.run_app_command(
-            ardia_state::WindowId::new(ardia_ui::host::SETTINGS_WINDOW_ID),
-            id,
-        );
+        app.run_app_command(ardia_state::WindowId::new(window_id(kind)), id);
         app.store()
             .snapshot()
             .windows
@@ -369,16 +368,21 @@ fn settings_opens_windows_when_no_browser_window_is_left() {
             .map(|window| window.kind)
             .collect::<Vec<_>>()
     };
-    assert_eq!(press("newIncognitoWindow"), [WindowKind::Incognito]);
-    assert_eq!(press("newLittleArdia"), [WindowKind::LittleArdia]);
-    assert_eq!(press("reopenClosedWindow"), [WindowKind::Main]);
-    assert_eq!(press("reopenClosedTab"), [WindowKind::Main]);
-    assert_eq!(press("searchWithLittleArdia"), []);
-    assert!(
-        app.take_effects()
-            .iter()
-            .any(|effect| matches!(effect, ShellEffect::ToggleLittleSearch { .. }))
-    );
+    for kind in [Settings, Import, Onboarding, PluginInspector] {
+        let press = |id: &str| press_in(kind, id);
+        assert_eq!(press("newIncognitoWindow"), [WindowKind::Incognito]);
+        assert_eq!(press("newLittleArdia"), [WindowKind::LittleArdia]);
+        assert_eq!(press("reopenClosedWindow"), [WindowKind::Main]);
+        assert_eq!(press("reopenClosedTab"), [WindowKind::Main]);
+        app.take_effects();
+        assert_eq!(press("searchWithLittleArdia"), []);
+        assert!(
+            app.take_effects()
+                .iter()
+                .any(|effect| matches!(effect, ShellEffect::ToggleLittleSearch { .. })),
+            "{kind:?}"
+        );
+    }
 }
 
 #[test]

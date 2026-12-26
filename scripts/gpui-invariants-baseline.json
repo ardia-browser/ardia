@@ -251,7 +251,6 @@
     "crates/ardia-ui/src/content/peek_motion.rs is_identity",
     "crates/ardia-ui/src/content/split_view.rs handle_rects",
     "crates/ardia-ui/src/i18n/mod.rs with_locale",
-    "crates/ardia-ui/src/import/mod.rs handle_command",
     "crates/ardia-ui/src/keybindings.rs SAFE_MODE_KEYS",
     "crates/ardia-ui/src/keybindings.rs command_bindings",
     "crates/ardia-ui/src/keybindings.rs fixed_bindings",

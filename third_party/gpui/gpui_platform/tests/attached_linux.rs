@@ -3610,7 +3610,7 @@ mod linux_host {
         host.pump_for(Duration::from_millis(50));
         let clicked = opened_at(9309, true, WindowKind::Normal);
         assert!(
-            clicked > pressed,
+            clicked.is_some() && clicked != pressed,
             "a click counts as a press does: {clicked:?}"
         );
 

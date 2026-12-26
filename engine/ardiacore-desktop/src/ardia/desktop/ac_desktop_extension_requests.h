@@ -22,6 +22,7 @@ bool IsExtensionPopupWaiting(int request,
                              const std::string& extension_id);
 void CloseExtensionPopupIfTabMoves(int request, base::OnceClosure close);
 void EndExtensionPopupOfMovedTab(BrowserWindowInterface* browser);
+void EndExtensionPopupOfClosedTab(const std::string& key);
 void AnswerExtensionPopup(int request, extensions::ExtensionHost* shown);
 
 }

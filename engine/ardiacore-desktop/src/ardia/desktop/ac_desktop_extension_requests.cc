@@ -170,6 +170,12 @@ void EndExtensionPopupOfMovedTab(BrowserWindowInterface* browser) {
   }
 }
 
+void EndExtensionPopupOfClosedTab(const std::string& key) {
+  if (const int closed = Requests().RequestOf(key)) {
+    EndExtensionPopup(closed);
+  }
+}
+
 void AnswerExtensionPopup(int request, extensions::ExtensionHost* shown) {
   std::optional<ShowPopupCallback> answer = Requests().Finish(request);
   if (!answer) {

@@ -128,11 +128,9 @@ class ExtensionPopupRequests {
   }
 
   int Move(const std::string& page_key, const void* browser, uint64_t window) {
-    if (page_key != page_key_) {
-      return 0;
-    }
-    if (window != window_) {
-      return current_;
+    const int request = RequestOf(page_key);
+    if (request == 0 || window != window_) {
+      return request;
     }
     browser_ = browser;
     return 0;
@@ -144,6 +142,10 @@ class ExtensionPopupRequests {
     }
     current_ = 0;
     return std::exchange(answer_, Answer());
+  }
+
+  int RequestOf(const std::string& page_key) const {
+    return page_key == page_key_ ? current_ : 0;
   }
 
   int current() const { return current_; }

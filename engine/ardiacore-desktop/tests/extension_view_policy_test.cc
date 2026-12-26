@@ -142,6 +142,10 @@ struct PopupCalls {
     Finish(requests.Move(page, browser, window), false);
   }
 
+  void Close(const std::string& page) {
+    Finish(requests.RequestOf(page), false);
+  }
+
   ardia::desktop::ExtensionPopupRequests<Answer> requests;
   std::vector<std::vector<bool>> answers;
 };
@@ -195,6 +199,21 @@ void TestATabPutIntoAWindowTheHostDoesNotKnowEndsTheCall() {
   calls.Move("tab", &popup_browser, 0);
   assert(calls.requests.current() == 0);
   calls.Finish(request, true);
+  assert((calls.answers == Answers{{false}}));
+}
+
+void TestATabClosedWhileItsPopupLoadsEndsTheCall() {
+  PopupCalls calls;
+  int browser;
+  const int request = calls.Call("tab", &browser);
+  calls.Close("another tab");
+  calls.Close("");
+  assert(calls.requests.IsWaiting(request, &browser, 1, "alpha"));
+  calls.Close("tab");
+  assert(!calls.requests.IsWaiting(request, &browser, 1, "alpha"));
+  calls.Finish(request, true);
+  calls.Finish(request, false);
+  calls.Close("tab");
   assert((calls.answers == Answers{{false}}));
 }
 
@@ -279,6 +298,7 @@ int main() {
   TestAPageThatMovedToAnotherWindowCannotAnswer();
   TestAnOpenPopupEndsWhenItsTabMovesToAnotherWindow();
   TestATabPutIntoAWindowTheHostDoesNotKnowEndsTheCall();
+  TestATabClosedWhileItsPopupLoadsEndsTheCall();
   TestAnOpenViewIsAnsweredOnce();
   TestTheFirstSizeIsAlwaysReported();
   TestAnUnchangedSizeAndScaleStaysQuiet();

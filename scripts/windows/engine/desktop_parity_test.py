@@ -204,6 +204,17 @@ class DesktopHostParityTests(unittest.TestCase):
         self.assertRegex(body(requests, r'void EndExtensionPopup\(int request\) \{'),
                          r'close = std::move\(Wait\(\)->close_popup\);\s*AnswerExtensionPopup\(request, nullptr\);\s*'
                          r'if \(close\) \{\s*std::move\(close\)\.Run\(\);')
+        self.assertRegex(body(requests, r'void EndExtensionPopupOfClosedTab\('),
+                         r'closed = Requests\(\)\.RequestOf\(key\)\) \{\s*EndExtensionPopup\(closed\);')
+        core = (DESKTOP / 'ac_desktop_host_core.cc').read_text()
+        for closing, key in ((r'DesktopHostCore::CloseTab\(', 'key'),
+                             (r'void DesktopHostCore::ForceCloseBrowser\(', r'observer->key\(\)')):
+            closed = body(core, closing)
+            released = re.findall(r'observer->ReleaseKey\(', closed)
+            self.assertTrue(released)
+            self.assertEqual(len(re.findall(
+                rf'EndExtensionPopupOfClosedTab\({key}\);\s*(?:if \(observer\) \{{\s*)?'
+                r'(?:observer->set_closed_by_host\(\);\s*)?observer->ReleaseKey\(', closed)), len(released))
         wait = body(requests, r'class PopupWait ')
         self.assertRegex(wait, r'tab_inserted_\(tab->RegisterDidInsert\([^}]*EndExtensionPopupOfMovedTab\(\s*'
                                r'inserted->GetBrowserWindowInterface\(\)\);')

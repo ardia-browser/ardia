@@ -2137,6 +2137,9 @@ impl SettingsWindowView {
                         url: None,
                         frame: None,
                     });
+                } else if crate::window::command_home::id_runs_without_a_window(other) {
+                    let settings = ardia_state::WindowId::new(crate::host::SETTINGS_WINDOW_ID);
+                    self.host.run_app_command(settings, other);
                 }
             }
         }

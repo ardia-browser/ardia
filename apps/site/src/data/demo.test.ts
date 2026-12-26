@@ -94,6 +94,59 @@ test("the full-page demo's red light returns to the site and the embedded one st
   assert.deepEqual(clickLight("zoom", { canGoBack: true }), ["fullscreen"]);
 });
 
+test("demo canvas adoption ignores canvases already detached before the observer fires", () => {
+  const { html } = readDemoSpec();
+  const block = html.match(/(const adopt = canvas => \{.*?\}\)\.observe\(document\.body, \{ childList: true \}\);)/s)?.[1];
+  assert.ok(block, "index.html must observe document.body to adopt the GPUI canvas");
+  class FakeCanvas {
+    parentElement: object | null;
+    name: string;
+    constructor(name: string, parentElement: object | null) {
+      this.name = name;
+      this.parentElement = parentElement;
+    }
+  }
+  const body = {};
+  const lights = { name: "lights" };
+  const adopted: FakeCanvas[] = [];
+  const frame = {
+    insertBefore(node: FakeCanvas, ref: object) {
+      assert.equal(ref, lights);
+      node.parentElement = frame;
+      adopted.push(node);
+    },
+  };
+  type MutationRecordLike = { addedNodes: object[] };
+  type MutationCallbackLike = (records: MutationRecordLike[]) => void;
+  const observers: Array<{ target: object; callback: MutationCallbackLike }> = [];
+  class FakeMutationObserver {
+    callback: MutationCallbackLike;
+    constructor(callback: MutationCallbackLike) {
+      this.callback = callback;
+    }
+    observe(target: object) {
+      observers.push({ target, callback: this.callback });
+    }
+  }
+  runInNewContext(block, {
+    HTMLCanvasElement: FakeCanvas,
+    MutationObserver: FakeMutationObserver,
+    document: { body },
+    frame,
+    lights,
+    placeLights: () => {},
+  });
+  const bodyObserver = observers.find((observer) => observer.target === body);
+  if (!bodyObserver) {
+    throw new Error("index.html must observe document.body");
+  }
+  const removedProbe = new FakeCanvas("webgpu-probe", null);
+  const liveWebgl = new FakeCanvas("webgl2-live", body);
+  const alreadyAdopted = new FakeCanvas("existing", frame);
+  bodyObserver.callback([{ addedNodes: [removedProbe, {}] }, { addedNodes: [liveWebgl, alreadyAdopted] }]);
+  assert.deepEqual(adopted.map((canvas) => canvas.name), ["webgl2-live"]);
+});
+
 test("nginx caches and throttles the exact GPUI demo WASM before contacting GitHub", () => {
   const { wasmName } = readDemoSpec();
   assert.ok(wasmName);

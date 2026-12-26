@@ -87,16 +87,18 @@ nonisolated struct ArdiaShortcuts: AppShortcutsProvider {
         shortTitle: "Open Space",
         systemImageName: "square.stack"
       )
-      AppShortcut(
-        intent: FindOnPageIntent(),
-        phrases: [
-          "Find on \(\.$tab) in \(.applicationName)",
-          "Search \(\.$tab) in \(.applicationName)",
-        ],
-        shortTitle: "Find on Page",
-        systemImageName: "doc.text.magnifyingglass"
-      )
     }
+    AppShortcut(
+      intent: SendToMacIntent(),
+      phrases: [
+        "Send this to \(\.$space) with \(.applicationName)",
+        "Send this page to my computer with \(.applicationName)",
+        "Send this to my computer with \(.applicationName)",
+        "Send to \(\.$space) in \(.applicationName)",
+      ],
+      shortTitle: "Send to Space",
+      systemImageName: "macbook.and.iphone"
+    )
     AppShortcut(
       intent: OpenMacTabsIntent(),
       phrases: [

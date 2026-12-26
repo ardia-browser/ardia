@@ -187,6 +187,16 @@ pub fn outbox_enqueue(
 }
 
 #[uniffi::export]
+pub fn outbox_enqueue_all(
+    app_group_dir: String,
+    actions: Vec<OutboxAction>,
+    now_ms: i64,
+) -> CoreResult<Vec<String>> {
+    let dir = crate::core::checked_dir(&app_group_dir, "app group dir")?;
+    Ok(outbox::enqueue_all(Path::new(&dir), actions, now_ms)?)
+}
+
+#[uniffi::export]
 #[must_use]
 pub fn phrase_check(words: Vec<String>) -> PhraseCheck {
     let words = Zeroizing::new(words);

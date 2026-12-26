@@ -79,6 +79,7 @@ struct ArdiaApp: App {
     live?.start()
     model.apply(launch)
     let integration = SystemIntegration.install(model: model, signer: signer, indexesSpotlight: !launch.demo) { ArdiaShortcuts.refresh() }
+    MacSend.shared.outbox = AppOutboxWriter()
     if let library = live?.library {
       integration.installBookmarks { parent in
         try await library.bookmarks(parent: parent).map { BookmarkWalkNode(id: $0.id, title: $0.title, url: $0.url) }

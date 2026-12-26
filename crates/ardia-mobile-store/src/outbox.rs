@@ -1,10 +1,11 @@
 use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 #[cfg(windows)]
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -24,7 +25,11 @@ pub const MOST_SET_ASIDE: usize = 50;
 pub const SET_ASIDE_LIFETIME_MS: i64 = 30 * 24 * 3_600_000;
 const FUTURE_SLACK_MS: i64 = 24 * 3_600_000;
 const TEMP_PREFIX: &str = ".tmp-";
+const LOCK_NAME: &str = ".lock";
 const EXTENSION: &str = ".json";
+const LOCK_WAIT: Duration = Duration::from_secs(2);
+const LOCK_POLL: Duration = Duration::from_millis(5);
+const LOCK_STALE: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -167,12 +172,54 @@ fn sync_dir(dir: &Path) {
     }
 }
 
+struct OutboxLock {
+    path: PathBuf,
+}
+
+impl OutboxLock {
+    fn acquire(dir: &Path, wait: Duration) -> StoreResult<Self> {
+        let path = dir.join(LOCK_NAME);
+        let deadline = Instant::now() + wait;
+        loop {
+            match OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(_) => return Ok(Self { path }),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                    if Self::is_stale(&path) {
+                        let _ = fs::remove_file(&path);
+                        continue;
+                    }
+                    if Instant::now() >= deadline {
+                        return Err(StoreError::Busy);
+                    }
+                    std::thread::sleep(LOCK_POLL);
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+    }
+
+    fn is_stale(path: &Path) -> bool {
+        fs::symlink_metadata(path)
+            .and_then(|metadata| metadata.modified())
+            .ok()
+            .and_then(|modified| SystemTime::now().duration_since(modified).ok())
+            .is_some_and(|age| age > LOCK_STALE)
+    }
+}
+
+impl Drop for OutboxLock {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
 pub fn enqueue(app_group_dir: &Path, action: OutboxAction, now_ms: i64) -> StoreResult<String> {
     let action = action
         .validated()
         .ok_or(StoreError::Invalid("outbox item"))?;
     let dir = outbox_dir(app_group_dir);
     fs::create_dir_all(&dir)?;
+    let _lock = OutboxLock::acquire(&dir, LOCK_WAIT)?;
     let waiting = fs::read_dir(&dir)?
         .filter_map(Result::ok)
         .filter(|entry| {
@@ -219,6 +266,87 @@ pub fn enqueue(app_group_dir: &Path, action: OutboxAction, now_ms: i64) -> Store
     written?;
     sync_dir(&dir);
     Ok(id)
+}
+
+pub fn enqueue_all(
+    app_group_dir: &Path,
+    actions: Vec<OutboxAction>,
+    now_ms: i64,
+) -> StoreResult<Vec<String>> {
+    let actions = actions
+        .into_iter()
+        .map(|action| action.validated().ok_or(StoreError::Invalid("outbox item")))
+        .collect::<StoreResult<Vec<_>>>()?;
+    if actions.is_empty() {
+        return Ok(Vec::new());
+    }
+    let dir = outbox_dir(app_group_dir);
+    fs::create_dir_all(&dir)?;
+    let _lock = OutboxLock::acquire(&dir, LOCK_WAIT)?;
+    let waiting = fs::read_dir(&dir)?
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|n| n.ends_with(EXTENSION) && !n.starts_with('.'))
+        })
+        .count();
+    if waiting.saturating_add(actions.len()) > MOST_ITEMS {
+        return Err(StoreError::OutboxFull {
+            limit: u64::try_from(MOST_ITEMS).unwrap_or(u64::MAX),
+        });
+    }
+    let mut staged: Vec<(String, Vec<u8>)> = Vec::with_capacity(actions.len());
+    for (offset, action) in (0_i64..).zip(actions) {
+        let created_ms = now_ms.saturating_add(offset);
+        let id = item_id(created_ms);
+        let envelope = Envelope {
+            v: OUTBOX_VERSION,
+            id: id.clone(),
+            created_ms,
+            send_key: None,
+            action,
+        };
+        let bytes =
+            serde_json::to_vec(&envelope).map_err(|_| StoreError::Invalid("outbox item"))?;
+        if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > LONGEST_ITEM {
+            return Err(StoreError::TooLarge {
+                field: "outbox item",
+                limit: LONGEST_ITEM,
+            });
+        }
+        staged.push((id, bytes));
+    }
+    let temp = |id: &str| dir.join(format!("{TEMP_PREFIX}{id}{EXTENSION}"));
+    let done = |id: &str| dir.join(format!("{id}{EXTENSION}"));
+    let mut renamed: Vec<&str> = Vec::with_capacity(staged.len());
+    let written = (|| -> StoreResult<()> {
+        for (id, bytes) in &staged {
+            let mut file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(temp(id))?;
+            file.write_all(bytes)?;
+            file.sync_all()?;
+        }
+        for (id, _) in &staged {
+            fs::rename(temp(id), done(id))?;
+            renamed.push(id);
+        }
+        Ok(())
+    })();
+    if written.is_err() {
+        for (id, _) in &staged {
+            let _ = fs::remove_file(temp(id));
+        }
+        for id in &renamed {
+            let _ = fs::remove_file(done(id));
+        }
+    }
+    written?;
+    sync_dir(&dir);
+    Ok(staged.into_iter().map(|(id, _)| id).collect())
 }
 
 fn prune_set_aside(dir: &Path, now_ms: i64) {
@@ -358,6 +486,9 @@ pub fn read_pending(app_group_dir: &Path, now_ms: i64) -> StoreResult<Drained> {
     names.sort();
     let mut drained = Drained::default();
     for name in names {
+        if name == LOCK_NAME {
+            continue;
+        }
         let path = dir.join(&name);
         if name.starts_with(TEMP_PREFIX) {
             if modified_ms(&path).is_none_or(|at| now_ms.saturating_sub(at) > STALE_TEMP_MS) {
@@ -430,6 +561,98 @@ mod tests {
     use super::*;
 
     const NOW: i64 = 1_700_000_000_000;
+
+    fn send(url: &str) -> OutboxAction {
+        OutboxAction::SendToMac {
+            url: url.into(),
+            title: "T".into(),
+            device_id: "mac-1".into(),
+            space_id: Some("work".into()),
+        }
+    }
+
+    fn pending_urls(group: &Path) -> Vec<String> {
+        read_pending(group, NOW)
+            .unwrap()
+            .items
+            .into_iter()
+            .map(|item| item.action.url().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn a_batch_keeps_its_order_when_read_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let urls: Vec<String> = (0..12).map(|i| format!("https://a.example/{i}")).collect();
+        let ids = enqueue_all(dir.path(), urls.iter().map(|u| send(u)).collect(), NOW).unwrap();
+        assert_eq!(ids.len(), 12);
+        assert_eq!(pending_urls(dir.path()), urls);
+    }
+
+    #[test]
+    fn a_batch_with_one_bad_link_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let result = enqueue_all(
+            dir.path(),
+            vec![send("https://a.example/"), send("javascript:alert(1)")],
+            NOW,
+        );
+        assert!(matches!(result, Err(StoreError::Invalid(_))));
+        assert_eq!(pending_urls(dir.path()), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_batch_that_does_not_fit_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..(MOST_ITEMS - 2) {
+            enqueue(dir.path(), send(&format!("https://b.example/{i}")), NOW).unwrap();
+        }
+        let result = enqueue_all(
+            dir.path(),
+            (0..3)
+                .map(|i| send(&format!("https://c.example/{i}")))
+                .collect(),
+            NOW,
+        );
+        assert!(matches!(result, Err(StoreError::OutboxFull { .. })));
+        assert_eq!(pending_urls(dir.path()).len(), MOST_ITEMS - 2);
+        assert_eq!(
+            enqueue_all(dir.path(), Vec::new(), NOW).unwrap(),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn a_batch_waits_for_the_lock_a_single_send_holds() {
+        let dir = tempfile::tempdir().unwrap();
+        let outbox = outbox_dir(dir.path());
+        fs::create_dir_all(&outbox).unwrap();
+        let held = OutboxLock::acquire(&outbox, LOCK_WAIT).unwrap();
+        let result = enqueue_all(dir.path(), vec![send("https://a.example/")], NOW);
+        assert!(matches!(result, Err(StoreError::Busy)));
+        drop(held);
+        enqueue_all(dir.path(), vec![send("https://a.example/")], NOW).unwrap();
+        enqueue(dir.path(), send("https://b.example/"), NOW).unwrap();
+        assert!(!outbox.join(LOCK_NAME).exists());
+        let drained = read_pending(dir.path(), NOW).unwrap();
+        assert_eq!(drained.items.len(), 2);
+        assert_eq!(drained.set_aside, 0);
+    }
+
+    #[test]
+    fn a_lock_left_by_a_killed_process_is_taken_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let outbox = outbox_dir(dir.path());
+        fs::create_dir_all(&outbox).unwrap();
+        let stale = File::create(outbox.join(LOCK_NAME)).unwrap();
+        stale
+            .set_modified(SystemTime::now() - LOCK_STALE - Duration::from_secs(1))
+            .unwrap();
+        drop(stale);
+        let ids = enqueue_all(dir.path(), vec![send("https://a.example/")], NOW).unwrap();
+        assert_eq!(ids.len(), 1);
+        assert!(!outbox.join(LOCK_NAME).exists());
+    }
 
     fn stem() -> String {
         format!("{NOW:013}-{}", uuid::Uuid::new_v4().hyphenated())

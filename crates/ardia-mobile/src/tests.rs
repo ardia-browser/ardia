@@ -267,6 +267,39 @@ async fn a_shared_page_stays_in_the_outbox_until_its_tab_is_synced() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_batch_from_the_outbox_opens_every_page_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let group = tempfile::tempdir().unwrap();
+    let group_text = group.path().to_string_lossy().into_owned();
+    let tab = |url: &str| OutboxAction::AddTab {
+        url: url.into(),
+        title: "Shared".into(),
+        space_id: None,
+    };
+    assert!(
+        outbox_enqueue_all(
+            group_text.clone(),
+            vec![tab("https://a.example/"), tab("javascript:alert(1)")],
+            ardia_mobile_store::now_ms()
+        )
+        .is_err()
+    );
+    let ids = outbox_enqueue_all(
+        group_text,
+        vec![tab("https://a.example/"), tab("https://b.example/")],
+        ardia_mobile_store::now_ms(),
+    )
+    .unwrap();
+    assert_eq!(ids.len(), 2);
+    let core = Core::open(config(dir.path(), Some(group.path())))
+        .await
+        .unwrap();
+    assert_eq!(core.ingest_outbox().await.unwrap().applied, 2);
+    assert_eq!(core.tabs().snapshot().open.len(), 2);
+    assert_eq!(core.ingest_outbox().await.unwrap().applied, 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn settings_round_trip_and_reject_bad_values() {
     let dir = tempfile::tempdir().unwrap();
     let core = Core::open(config(dir.path(), None)).await.unwrap();

@@ -752,8 +752,17 @@ impl WaylandNativeViews {
         {
             changed(locked);
         }
-        self.parent.commit();
+        if !self.a_resized_page_waits_for_the_window() {
+            self.parent.commit();
+        }
         self.connection.flush().log_err();
+    }
+
+    fn a_resized_page_waits_for_the_window(&self) -> bool {
+        self.views
+            .borrow()
+            .iter()
+            .any(|attached| attached.resize.synced)
     }
 
     fn next_seq(&self) -> u64 {
@@ -1158,12 +1167,8 @@ impl WaylandNativeViews {
         placements: &[(NativeViewId, NativeViewFrame)],
     ) -> Vec<NativeViewId> {
         let mut mapped = Vec::new();
-        let resize_waits_for_window_buffer = self.synchronized.get()
-            || self
-                .views
-                .borrow()
-                .iter()
-                .any(|attached| attached.resize.synced);
+        let resize_waits_for_window_buffer =
+            self.synchronized.get() || self.a_resized_page_waits_for_the_window();
         let input_stop = self.input_stop.borrow();
         let above = input_stop
             .as_ref()
@@ -3527,6 +3532,47 @@ mod tests {
             settled + 1,
             "once the resize is presented, an arriving page is placed ahead of the buffer again"
         );
+    }
+
+    #[test]
+    fn a_pointer_lock_leaves_a_resized_page_to_the_window_commit() {
+        let mut window = RecordedWindow::with_pages(1);
+        let (page, _) = window.pages[0];
+        let parent_commits = |window: &mut RecordedWindow| {
+            window.tree();
+            window
+                .requests
+                .iter()
+                .filter(|(object, opcode, _)| *object == window.parent && *opcode == 6)
+                .count()
+        };
+        window.views.place_pages(placed_at(page, 800));
+        window.parent_surface.commit();
+        window.views.after_commit();
+        window
+            .views
+            .hold_pages(&placed_at(page, 400), std::time::Instant::now());
+        let held = parent_commits(&mut window);
+        window.views.set_pointer_locked(page, true);
+        assert_eq!(
+            parent_commits(&mut window),
+            held + 1,
+            "the page hasn't drawn its new size, so the lock is ready at once"
+        );
+        let resize = window.views.views.borrow()[0].placements_sent;
+        window.views.note_committed(page, resize);
+        window.views.set_pointer_locked(page, false);
+        assert_eq!(
+            parent_commits(&mut window),
+            held + 1,
+            "a commit now would show the page's new size without the window's frame"
+        );
+        window.views.place_pages(placed_at(page, 400));
+        window.parent_surface.commit();
+        window.views.after_commit();
+        let presented = parent_commits(&mut window);
+        window.views.set_pointer_locked(page, true);
+        assert_eq!(parent_commits(&mut window), presented + 1);
     }
 
     const PEEK_WINDOW: [f32; 2] = [800., 600.];

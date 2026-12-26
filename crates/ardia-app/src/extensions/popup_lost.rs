@@ -14,11 +14,10 @@ impl AppCoordinator {
     }
 
     pub(crate) fn forget_lost_popups(&self, engine: &dyn BrowserEngine) {
-        let known: Vec<_> = self.bridge.lock().popup_tabs.keys().copied().collect();
-        for popup in known {
-            if matches!(engine.tab_info(popup), Err(problem) if problem.is_gone()) {
-                self.popup_tab_gone(popup);
-            }
+        let mut lost: Vec<_> = self.bridge.lock().popup_tabs.keys().copied().collect();
+        lost.retain(|popup| matches!(engine.tab_info(*popup), Err(problem) if problem.is_gone()));
+        if !lost.is_empty() {
+            self.post(move |app| lost.into_iter().for_each(|popup| app.popup_tab_gone(popup)));
         }
     }
 }
@@ -73,6 +72,35 @@ mod tests {
         assert!(!bridge.popup_tabs.contains_key(&lost) && !bridge.strip_tabs.contains_key(&lost));
         assert_eq!(bridge.popups[&second].engine_tab, kept);
         assert_eq!(bridge.popup_tabs.get(&kept), Some(&second));
+    }
+
+    #[test]
+    fn a_popup_that_came_and_went_behind_a_flood_is_never_listed() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let world = World::on(EngineBackend::Windows, 2);
+        let app = &world.app;
+        let url = Some("chrome-extension://alpha/popup.html");
+        world.engine.set_extension_popup("alpha", url);
+        let before = app.store().snapshot();
+        let strips = app.bridge.lock().strip_tabs.clone();
+        world.engine.emit(EngineEvent::EventsDropped {
+            count: 8,
+            resync: true,
+        });
+        let window = &before.window_order[0];
+        app.open_extension_popup(window, &world.front, "alpha", None, None);
+        let popup = app.bridge.lock().popups[window].engine_tab;
+        world
+            .engine
+            .tab_command(popup, TabCommand::CloseNow)
+            .unwrap();
+        world.pump();
+        let after = app.store().snapshot();
+        assert_eq!(after.tabs, before.tabs);
+        assert_eq!(after.windows, before.windows);
+        let bridge = app.bridge.lock();
+        assert!(bridge.popups.is_empty() && bridge.popup_tabs.is_empty());
+        assert_eq!(bridge.strip_tabs, strips);
     }
 
     #[test]

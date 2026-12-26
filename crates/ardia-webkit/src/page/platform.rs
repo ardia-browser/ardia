@@ -182,6 +182,11 @@ pub fn evaluate(tab: &TabId, script: &str, done: Evaluated) {
     done(None);
 }
 
+pub fn run_bookmarklet(tab: &TabId, script: &str) -> bool {
+    let _ = (tab, script);
+    false
+}
+
 pub fn picture(tab: &TabId, scale: f64, done: Pictured) {
     let _ = (tab, scale);
     done(None);

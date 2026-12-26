@@ -35,6 +35,7 @@ mod find;
 mod new_tab;
 mod plugins;
 mod profiles;
+mod window_sight;
 
 pub const ZOOM_LEVELS: [f64; 17] = [
     0.25,
@@ -350,6 +351,7 @@ struct Recorded {
     page_views_never_attach: bool,
     window_corner: Option<crate::host::WindowCorner>,
     window_sight: Sighting,
+    window_sights_asked: usize,
     editing_pages: HashMap<TabId, Option<bool>>,
     page_slots: Vec<(TabId, ardia_engine::Rect)>,
     page_holes: Vec<(TabId, ardia_engine::PageHole)>,
@@ -384,6 +386,7 @@ struct Recorded {
     access_disclosures: Vec<crate::plugins::disclosure::AccessDisclosure>,
     plugin_programs: Vec<crate::plugins::model::PluginPrograms>,
     official_failure: Option<String>,
+    plugin_removal: Option<plugins::HeldRemoval>,
     site_pages: HashMap<TabId, crate::site::SitePage>,
     site_panels: HashMap<TabId, crate::site::SitePanel>,
     selections: HashMap<TabId, crate::site::model::PageSelection>,
@@ -938,16 +941,6 @@ impl MockUiHost {
             .lock()
             .editing_pages
             .insert(tab.clone(), editing);
-    }
-
-    pub fn set_window_sight(&self, sight: WindowSight) {
-        self.recorded.lock().window_sight.sight = sight;
-    }
-
-    pub fn switch_space(&self, sight: WindowSight) {
-        self.recorded.lock().window_sight.space_switches += 1;
-        self.set_window_sight(sight);
-        self.signal.emit(HostTopics::MENU_BAR);
     }
 
     pub fn set_window_corner(&self, corner: Option<crate::host::WindowCorner>) {
@@ -1544,16 +1537,7 @@ impl UiHost for MockUiHost {
     }
 
     fn plugin_rows(&self) -> Vec<crate::host::PluginRow> {
-        self.recorded
-            .lock()
-            .plugin_details
-            .iter()
-            .map(|detail| crate::host::PluginRow {
-                name: detail.name.clone(),
-                active: detail.active,
-                problems: detail.problems.clone(),
-            })
-            .collect()
+        self.rows_of_plugin_details()
     }
 
     fn plugin_detail(&self, name: &str) -> Option<crate::host::PluginDetail> {
@@ -1563,6 +1547,14 @@ impl UiHost for MockUiHost {
             .iter()
             .find(|detail| detail.name == name)
             .cloned()
+    }
+
+    fn plugin_removal_identity(&self, name: &str) -> Option<plugins::Identity> {
+        self.held_removal_identity(name)
+    }
+
+    fn remove_confirmed_plugin(&self, _: &str, _: &plugins::Identity) -> plugins::HeldRemoval {
+        self.take_held_removal()
     }
 
     fn plugin_command(&self, name: &str, command: crate::host::PluginCommand) {
@@ -1739,7 +1731,11 @@ impl UiHost for MockUiHost {
     }
 
     fn window_sight(&self, _window: &gpui::Window) -> Sighting {
-        self.recorded.lock().window_sight
+        self.look_at_window()
+    }
+
+    fn space_switches(&self) -> u64 {
+        self.recorded.lock().window_sight.space_switches
     }
 
     fn window_corner(&self, _window: &gpui::Window) -> Option<crate::host::WindowCorner> {

@@ -1,9 +1,11 @@
 mod address;
+mod corners;
 mod docked_sidebar;
 mod traffic_lights;
 pub use traffic_lights::STRIP_LANDING_FADE;
 
 pub use address::{AddressChrome, ToolbarPlace};
+pub use corners::window_corner_in;
 pub use docked_sidebar::FloatMorph;
 
 use crate::content::held_viewport::HeldPageSpans;
@@ -281,18 +283,6 @@ fn resting_peek(
         inset
     };
     Rect::new(x, inset, sidebar_width, height - 2.0 * inset)
-}
-
-pub fn window_corner_in(measured: Option<crate::host::WindowCorner>) -> crate::host::WindowCorner {
-    let plausible = |radius: f32| radius.is_finite() && radius >= 0.0;
-    let corner = measured
-        .filter(|corner| plausible(corner.current) && plausible(corner.windowed))
-        .unwrap_or(crate::host::WindowCorner::same(WINDOW_CORNER_RADIUS));
-    let scale = crate::scale::current();
-    crate::host::WindowCorner {
-        current: corner.current / scale,
-        windowed: corner.windowed / scale,
-    }
 }
 
 fn wants_corner(spot: crate::window::caption_buttons::Spot, frame: WindowFrame) -> bool {

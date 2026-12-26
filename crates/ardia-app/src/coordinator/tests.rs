@@ -765,6 +765,7 @@ fn external_activation_follows_the_routed_window_unless_focus_is_suppressed() {
             } else {
                 LinkActivation::Token("external".into())
             },
+            pointer: None,
         });
         app.pump();
         let state = app.store.snapshot();
@@ -880,7 +881,6 @@ fn switching_to_a_tab_in_another_window_and_closing_after_asking() {
             },
             &[source.clone(), other.clone()],
             std::slice::from_ref(&peek),
-            false,
         )
         .expect("other tab can close");
     let closes = app.pages_closed_by(&chosen).all();
@@ -903,7 +903,6 @@ fn switching_to_a_tab_in_another_window_and_closing_after_asking() {
             },
             std::slice::from_ref(&first),
             std::slice::from_ref(&second),
-            false,
         )
         .expect("rest of group closes");
     assert_eq!(chosen, Action::CloseGroup { group });
@@ -928,7 +927,7 @@ fn switching_to_a_tab_in_another_window_and_closing_after_asking() {
         profile: ProfileId::new("deleted-while-asking"),
     };
     assert_eq!(
-        app.closing_after_asking(gone, std::slice::from_ref(&page), &[], false),
+        app.closing_after_asking(gone, std::slice::from_ref(&page), &[]),
         None
     );
 }
@@ -962,13 +961,12 @@ fn a_page_that_stays_cancels_a_container_change_instead_of_closing_its_siblings(
         app.closing_after_asking(
             delete.clone(),
             std::slice::from_ref(&quiet),
-            std::slice::from_ref(&asks),
-            false
+            std::slice::from_ref(&asks)
         ),
         None
     );
     assert_eq!(
-        app.closing_after_asking(delete.clone(), &both, &[], false),
+        app.closing_after_asking(delete.clone(), &both, &[]),
         Some(delete.clone())
     );
     app.finish_closing(
@@ -2725,4 +2723,47 @@ fn a_pinned_tab_keeps_its_home_over_a_blank_address_only_until_a_document_commit
         "about:blank",
         "a committed about:blank replaces the trusted address it navigated away from"
     );
+}
+
+#[test]
+fn a_link_from_another_app_opens_little_ardia_where_it_was_clicked() {
+    use crate::little_handoff::link_pointer;
+    use ardia_engine::LinkActivation;
+
+    const CLICKED: [f64; 2] = [-640.0, 200.0];
+    let link = |url: &str, pointer| EngineEvent::OpenUrls {
+        urls: vec![url.into()],
+        sender: None,
+        activation: LinkActivation::Normal,
+        pointer,
+    };
+    let handed = EngineEvent::ContinuedActivity {
+        url: "https://handed.example/".into(),
+        pointer: Some(CLICKED),
+    };
+    for (event, expected) in [
+        (
+            link("https://clicked.example/", Some(CLICKED)),
+            Some(CLICKED),
+        ),
+        (link("https://elsewhere.example/", None), None),
+        (handed, Some(CLICKED)),
+    ] {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, mock) = unstarted_app("link-pointer");
+        app.start();
+        app.pump();
+        app.dispatch_action(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("openLinksInLittleArdia", true),
+            from_sync: false,
+        })
+        .unwrap();
+        let before = app.store.snapshot().window_order.clone();
+        mock.emit(event.clone());
+        app.pump();
+        let opened = app.store.snapshot().window_order.clone();
+        let little = opened.iter().find(|id| !before.contains(id)).unwrap();
+        assert_eq!(link_pointer(little), expected, "{event:?}");
+        crate::little_handoff::forget_opening(little);
+    }
 }

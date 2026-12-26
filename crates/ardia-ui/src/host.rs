@@ -594,6 +594,10 @@ pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static 
         Default::default()
     }
 
+    fn space_switches(&self) -> u64 {
+        0
+    }
+
     fn window_transitions(&self, _window_id: &WindowId) -> u64 {
         0
     }
@@ -1152,9 +1156,9 @@ pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static 
         &self,
         name: &str,
         confirmed: &crate::plugins::model::RemovalIdentity,
-    ) -> crate::plugins::model::PluginRemoval {
+    ) -> futures::channel::oneshot::Receiver<crate::plugins::model::PluginRemoval> {
         let _ = (name, confirmed);
-        crate::plugins::model::PluginRemoval::default()
+        futures::channel::oneshot::channel().1
     }
 
     fn install_official_plugin(

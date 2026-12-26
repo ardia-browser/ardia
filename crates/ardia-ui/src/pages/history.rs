@@ -1250,7 +1250,7 @@ fn row_menu(ctx: &Ctx, menu: RowMenu) -> AnyElement {
                         ),
                 ),
         )
-        .with_priority(3)
+        .with_priority(crate::window::overlay_layers::MODAL_PRIORITY)
     });
     let dismiss = ctx.clone();
     div()
@@ -1279,7 +1279,7 @@ fn row_menu(ctx: &Ctx, menu: RowMenu) -> AnyElement {
                             .children(rows),
                     ),
             )
-            .with_priority(2),
+            .with_priority(crate::window::overlay_layers::POPOVER_PRIORITY),
         )
         .children(submenu)
         .into_any_element()

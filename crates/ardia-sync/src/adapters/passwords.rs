@@ -449,7 +449,7 @@ impl Adapter for PasswordsAdapter {
     }
 
     fn apply_waits(&self) -> bool {
-        !data_engine::profile_open(&self.cx, &self.profile)
+        data_engine::writes_wait(&self.cx, &self.profile, "passwords")
     }
 
     fn apply(
@@ -1095,6 +1095,7 @@ mod tests {
                 )]),
                 settled: HashSet::new(),
                 superseded: HashSet::new(),
+                elsewhere: Default::default(),
             }]),
             ..ScopeState::default()
         };

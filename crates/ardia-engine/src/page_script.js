@@ -353,6 +353,7 @@
         playbackState: sessionState !== "none" ? sessionState : el ? (el.paused || el.ended ? "paused" : "playing") : "none",
         position: onTimeline ? onTimeline.position : (el?.currentTime ?? 0),
         duration: Number.isFinite(duration) ? duration : null,
+        endless: (timeline || el)?.duration === Infinity,
         playbackRate: onTimeline ? onTimeline.playbackRate : (el?.playbackRate ?? 1),
         hasVideo: !!el && el.tagName === "VIDEO" && el.videoWidth > 0,
         actions: [...actions.keys()],
@@ -560,7 +561,7 @@
     m.addEventListener("pause", onRemoved);
     m.addEventListener("emptied", onRemoved);
   };
-  const mediaEvents = ["play", "playing", "pause", "ended", "volumechange", "emptied", "seeked", "ratechange", "loadedmetadata"];
+  const mediaEvents = ["play", "playing", "pause", "ended", "volumechange", "emptied", "seeked", "ratechange", "loadedmetadata", "durationchange"];
   for (const e of mediaEvents) document.addEventListener(e, onMediaEvent, true);
   const detachedMediaWatchers = [];
   const play = HTMLMediaElement.prototype.play;
@@ -634,9 +635,9 @@
     while (el?.shadowRoot?.pictureInPictureElement) el = el.shadowRoot.pictureInPictureElement;
     return el;
   };
-  const mediaCommandTarget = (action, inPictureInPicture, pick) => {
+  const mediaCommandTarget = (action, inPictureInPicture, pick, timeline) => {
     if (action !== "seekPictureInPictureBy") return { action, el: pick() };
-    if (!inPictureInPicture) return null;
+    if (!inPictureInPicture || (timeline || inPictureInPicture).duration === Infinity) return null;
     return { action: "seekBy", el: typeof inPictureInPicture.currentTime === "number" ? inPictureInPicture : null };
   };
   const reachableMedia = () => [...new Set([...document.querySelectorAll("video,audio"), active, pictureInPictureMedia(document)])].filter((m) => typeof m?.currentTime === "number");
@@ -668,6 +669,7 @@
     timeline.clock = { position, at: performance.now(), advancing: session.playbackState !== "paused" };
   };
   const seekByCall = (seconds, el, registered, timeline) => {
+    if ((timeline || el)?.duration === Infinity) return null;
     if (registered(seconds >= 0 ? "seekforward" : "seekbackward")) return seconds >= 0 ? ["seekforward", { seekOffset: seconds }] : ["seekbackward", { seekOffset: -seconds }];
     const within = (position, duration) => ({ seekTime: Math.max(0, Math.min(duration || Infinity, position + seconds)) });
     if (registered("seekto")) {
@@ -770,7 +772,7 @@
       return;
     }
     if (asked === "report") return refreshNowPlaying();
-    const target = mediaCommandTarget(asked, pictureInPictureMedia(document), () => pickMedia() || playableMedia([...document.querySelectorAll("video,audio")]));
+    const target = mediaCommandTarget(asked, pictureInPictureMedia(document), () => pickMedia() || playableMedia([...document.querySelectorAll("video,audio")]), timeline);
     if (!target) return;
     const { action, el } = target;
     const call = (name, details) => {
@@ -2433,6 +2435,7 @@
       return (o) => apply(get, o, []);
     };
     const withCommand = getterOf(MouseEvent.prototype, "metaKey");
+    const withControl = getterOf(MouseEvent.prototype, "ctrlKey");
     const cancelable = getterOf(Event.prototype, "cancelable");
     const prevented = getterOf(Event.prototype, "defaultPrevented");
     const deltaY = getterOf(WheelEvent.prototype, "deltaY");
@@ -2441,6 +2444,8 @@
     const unlisten = EventTarget.prototype.removeEventListener;
     const blocking = { passive: false };
     let armed = false;
+    let controlHeld = false;
+    const isPinch = (e) => withControl(e) && !controlHeld;
     const disarm = () => {
       if (!armed) return;
       armed = false;
@@ -2448,6 +2453,7 @@
     };
     const onCommandWheel = guard((e) => {
       if (!withCommand(e)) return disarm();
+      if (isPinch(e)) return;
       const dy = deltaY(e);
       if (!dy) return;
       const handled = prevented(e) || !cancelable(e);
@@ -2456,6 +2462,7 @@
     });
     handlers.commandWheel = (message) => {
       if (!(message && message.armed)) return disarm();
+      controlHeld = !!message.control;
       if (armed) return;
       armed = true;
       apply(listen, window, ["wheel", onCommandWheel, blocking]);
@@ -2746,8 +2753,56 @@
   const themeChanged = (records) => {
     if (themeTouched(records)) queuePageTheme();
   };
+  const STYLE_THEME_GAP_MS = 250;
+  let styleThemeQueued = false;
+  const queueStyleTheme = () => {
+    if (styleThemeQueued) return;
+    styleThemeQueued = true;
+    after(
+      () =>
+        whenIdle(() => {
+          styleThemeQueued = false;
+          queueTheme();
+        }),
+      STYLE_THEME_GAP_MS,
+    );
+  };
+  const holdsStyles = (node) => !!node && (node.localName === "style" || node.localName === "link");
+  let styleObserver = null;
+  const watchStyles = (node) => {
+    const links = node.localName === "link" ? [node] : node.localName === "head" ? node.querySelectorAll("link") : [];
+    for (const link of links) apply(nativeAddListener, link, ["load", queueStyleTheme, { once: true }]);
+    styleObserver.observe(node, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ["media", "href", "rel", "disabled"] });
+  };
+  const stylesChanged = guard((records) => {
+    let touched = false;
+    for (const r of records) {
+      const inPage = r.target === document.documentElement || r.target === document.body;
+      if (holdsStyles(r.target) || (r.type === "characterData" && holdsStyles(r.target.parentNode))) touched = true;
+      if (r.type === "attributes" && r.target.localName === "link") watchStyles(r.target);
+      for (const node of r.addedNodes || []) {
+        if (!holdsStyles(node) && !(inPage && node.localName === "head")) continue;
+        touched = true;
+        if (inPage || node.localName === "link") watchStyles(node);
+      }
+      for (const node of r.removedNodes || []) if (holdsStyles(node)) touched = true;
+    }
+    if (touched) queueStyleTheme();
+  });
+  const startStyleTheme = () => {
+    addEventListener("focus", (e) => e.isTrusted && queueStyleTheme());
+    document.addEventListener("visibilitychange", (e) => e.isTrusted && !document.hidden && queueStyleTheme());
+    styleObserver = new NativeMutationObserver(stylesChanged);
+    if (document.head) watchStyles(document.head);
+    for (const parent of [document.documentElement, document.body]) {
+      if (!parent) continue;
+      styleObserver.observe(parent, { childList: true });
+      for (const node of parent.children) if (holdsStyles(node)) watchStyles(node);
+    }
+  };
   const startTheme = () => {
     reportTheme();
+    guard(startStyleTheme)();
     const observer = new NativeMutationObserver(themeChanged);
     for (const el of [document.documentElement, document.body])
       if (el) observer.observe(el, { attributes: true, attributeOldValue: true, attributeFilter: ["class", "style", "data-theme"] });

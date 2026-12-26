@@ -9,7 +9,7 @@ use x11rb::{
 use crate::fast::click_count::ClickCount;
 use crate::linux::{XINPUT_ALL_DEVICE_GROUPS, check_reply};
 
-const WHEEL_BUTTONS: std::ops::RangeInclusive<u32> = 4..=7;
+pub(crate) const WHEEL_BUTTONS: std::ops::RangeInclusive<u32> = 4..=7;
 
 #[derive(Default)]
 pub(crate) struct UnseenPresses {

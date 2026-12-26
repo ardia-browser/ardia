@@ -659,8 +659,6 @@ Log("stop_fn_(now)", 'x', 1'000);
 
 """)
         set_url = patched("""\
-    // If bubble is already in expanded state, shift to adjust to new text
-    // size (shrinking or expanding). Otherwise delay.
     if (is_expanded_ && !url.is_empty()) {
       ExpandBubble();
     } else if (url_formatter::FormatUrl(url).length() > url_text_.length()) {
@@ -670,8 +668,6 @@ Log("stop_fn_(now)", 'x', 1'000);
                          expand_timer_factory_.GetWeakPtr()),
           base::Milliseconds(kExpandHoverDelayMS));
     }
-    // An URL is always treated as a left-to-right string. On right-to-left UIs
-    // we need to explicitly mark the URL as LTR to make sure it is displayed
     // correctly.
     view_->AnimateForText(
         base::i18n::GetDisplayStringInLTRDirectionality(url_text_));
@@ -876,6 +872,15 @@ void check_widths(bool rtl) {
     preview.view.state = StatusView::BubbleState::kFadingOut;
     preview.Animate();
     assert(preview.bounds.y == top && preview.corner_changes == 1);
+  }
+  {
+    Bubble preview;
+    open(preview, 236);
+    preview.StartExpansion(680);
+    preview.SetBubbleWidth(400);
+    preview.ShowLink(236, true);
+    preview.Animate();
+    assert(preview.bounds.width == 236);
   }
   {
     Bubble preview;

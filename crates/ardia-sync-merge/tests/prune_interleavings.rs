@@ -17,7 +17,7 @@ const PAST_DELETION_LIMIT: u16 = 46 * 24;
 const SCOPE: &str = "profile";
 const JOINER: &str = "late joiner";
 const MOST_SNAPSHOTS: usize = 2;
-const MOST_STATES: usize = 1_000_000;
+const MOST_STATES: usize = 8_000_000;
 
 type FileId = u16;
 type PeerId = usize;

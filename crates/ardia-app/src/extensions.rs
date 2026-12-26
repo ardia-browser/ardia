@@ -18,7 +18,7 @@ mod icons;
 mod popup_focus;
 pub(crate) mod popup_height;
 
-pub(crate) use icons::TabActions;
+pub(crate) use icons::{ShownActionIcons, TabActions};
 mod staging;
 
 pub(crate) use actions::PendingExtension;

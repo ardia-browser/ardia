@@ -146,6 +146,7 @@ pub(crate) struct TabRuntime {
     pub back_to_new_tab: bool,
     pub new_tab_shown: Option<(String, String, Option<String>)>,
     pub action_states: Option<Arc<crate::extensions::TabActions>>,
+    pub shown_action_icons: crate::extensions::ShownActionIcons,
     pub media_access: Option<ardia_engine::MediaAccess>,
     pub replace_note: Option<ardia_ui::host::ReplaceNote>,
     pub find_field: crate::find_replace::FindField,

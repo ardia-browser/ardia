@@ -49,10 +49,13 @@ pub(super) async fn parse(
     super::parse_rows(value, false, |_| None)
 }
 
+pub(crate) type ShownActionIcons = Arc<HashMap<String, (String, Arc<gpui::Image>)>>;
+
 #[derive(Default)]
 pub(crate) struct TabActions {
     states: ExtensionActionStates,
     icons: OnceLock<HashMap<String, Arc<gpui::Image>>>,
+    shown: HashMap<String, Arc<gpui::Image>>,
 }
 
 impl TabActions {
@@ -65,9 +68,64 @@ impl TabActions {
     }
 
     pub(super) fn merge(&self, items: &[ExtensionItem]) -> Vec<ExtensionItem> {
-        merge_actions(items, &self.states, |id, _| {
-            self.icons.get()?.get(id).cloned()
+        merge_actions(items, &self.states, |id, _| match self.icons.get() {
+            Some(icons) => icons.get(id).cloned(),
+            None => self.shown.get(id).cloned(),
         })
+    }
+
+    fn data_icons(&self) -> impl Iterator<Item = (&String, &str)> {
+        self.states.iter().filter_map(|(id, state)| {
+            let uri = state.icon.as_deref()?;
+            uri.starts_with("data:").then_some((id, uri))
+        })
+    }
+
+    fn reuse(states: ExtensionActionStates, shown: &ShownActionIcons) -> Self {
+        let mut actions = Self {
+            states,
+            ..Self::default()
+        };
+        let mut wanted = 0;
+        let mut known = HashMap::new();
+        let mut last = HashMap::new();
+        for (id, uri) in actions.data_icons() {
+            wanted += 1;
+            if let Some((seen, image)) = shown.get(id) {
+                let into = if seen == uri { &mut known } else { &mut last };
+                into.insert(id.clone(), image.clone());
+            }
+        }
+        if known.len() == wanted {
+            let _ = actions.icons.set(known);
+        } else {
+            last.extend(known);
+            actions.shown = last;
+        }
+        actions
+    }
+
+    fn still_shown(&self, shown: &ShownActionIcons) -> ShownActionIcons {
+        if self.icons.get().is_some() {
+            return self.shown_icons();
+        }
+        Arc::new(
+            self.data_icons()
+                .filter_map(|(id, _)| Some((id.clone(), shown.get(id)?.clone())))
+                .collect(),
+        )
+    }
+
+    fn shown_icons(&self) -> ShownActionIcons {
+        let icons = self.icons.get();
+        Arc::new(
+            self.data_icons()
+                .filter_map(|(id, uri)| {
+                    let image = icons?.get(id)?.clone();
+                    Some((id.clone(), (uri.to_owned(), image)))
+                })
+                .collect(),
+        )
     }
 }
 
@@ -99,21 +157,18 @@ impl AppCoordinator {
                 log::debug!("{tab} has no extension action states: {problem}");
                 ExtensionActionStates::new()
             });
-        let actions = Arc::new(TabActions {
-            states,
-            icons: OnceLock::new(),
-        });
-        self.bridge.lock().runtime_mut(tab).action_states = Some(actions.clone());
+        let mut bridge = self.bridge.lock();
+        let runtime = bridge.runtime_mut(tab);
+        let actions = Arc::new(TabActions::reuse(states, &runtime.shown_action_icons));
+        runtime.shown_action_icons = actions.still_shown(&runtime.shown_action_icons);
+        runtime.action_states = Some(actions.clone());
+        drop(bridge);
         self.prepare_action_icons(tab, &actions);
         actions
     }
 
     fn prepare_action_icons(&self, tab: &TabId, actions: &Arc<TabActions>) {
-        if !actions
-            .states
-            .values()
-            .any(|s| s.icon.as_deref().is_some_and(|s| s.starts_with("data:")))
-        {
+        if actions.icons.get().is_some() || actions.data_icons().next().is_none() {
             return;
         }
         let pending = Arc::downgrade(actions);
@@ -137,10 +192,14 @@ impl AppCoordinator {
                 return;
             };
             let Some(me) = me.upgrade() else { return };
-            let changed = actions.publish(
-                me.bridge.lock().runtime(&tab).action_states.as_ref(),
-                images,
-            );
+            let changed = {
+                let mut bridge = me.bridge.lock();
+                let changed = actions.publish(bridge.runtime(&tab).action_states.as_ref(), images);
+                if changed {
+                    bridge.runtime_mut(&tab).shown_action_icons = actions.shown_icons();
+                }
+                changed
+            };
             if changed {
                 me.refresh_snapshots();
             }
@@ -198,5 +257,53 @@ mod tests {
         assert!(!current.publish(Some(&current), HashMap::new()));
         assert!(current.merge(&items)[0].icon.is_some());
         assert!(other.merge(&items)[0].icon.is_none());
+    }
+
+    #[test]
+    fn a_refreshed_action_keeps_showing_its_last_icon_instead_of_the_manifest_one() {
+        const OTHER: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+        let manifest = Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, vec![0]));
+        let items = [ExtensionItem {
+            id: "a".into(),
+            icon: Some(manifest.clone()),
+            ..Default::default()
+        }];
+        let states_with = |uri: &str| {
+            let mut states = ExtensionActionStates::new();
+            states.entry("a".into()).or_default().icon = Some(uri.into());
+            states
+        };
+        let first = Arc::new(TabActions::reuse(states_with(DOT), &Arc::default()));
+        let decoded = image_of(DOT).unwrap();
+        assert!(first.publish(
+            Some(&first),
+            HashMap::from([("a".to_owned(), decoded.clone())])
+        ));
+        let shown = first.shown_icons();
+        let icon_of = |actions: &TabActions| actions.merge(&items)[0].icon.clone().unwrap();
+
+        let same = TabActions::reuse(states_with(DOT), &shown);
+        assert!(same.icons.get().is_some());
+        assert!(Arc::ptr_eq(&icon_of(&same), &decoded));
+
+        let changed = Arc::new(TabActions::reuse(states_with(OTHER), &shown));
+        assert!(changed.icons.get().is_none());
+        assert!(Arc::ptr_eq(&icon_of(&changed), &decoded));
+        let next = image_of(OTHER).unwrap();
+        assert!(changed.publish(
+            Some(&changed),
+            HashMap::from([("a".to_owned(), next.clone())])
+        ));
+        assert!(Arc::ptr_eq(&icon_of(&changed), &next));
+        assert!(!Arc::ptr_eq(&icon_of(&changed), &manifest));
+
+        let cleared = TabActions::reuse(ExtensionActionStates::new(), &shown);
+        let remembered = cleared.still_shown(&shown);
+        assert!(remembered.is_empty());
+        let again = TabActions::reuse(states_with(OTHER), &remembered);
+        assert!(Arc::ptr_eq(&icon_of(&again), &manifest));
+
+        let pending = TabActions::reuse(states_with(OTHER), &shown);
+        assert!(Arc::ptr_eq(&pending.still_shown(&shown)["a"].1, &decoded));
     }
 }

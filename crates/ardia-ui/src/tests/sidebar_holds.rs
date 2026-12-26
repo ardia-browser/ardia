@@ -106,7 +106,7 @@ fn sidebar_row_actions_follow_the_live_row_height(cx: &mut TestAppContext) {
     }
 }
 
-fn pinned(id: &str) -> ExtensionItem {
+pub(super) fn pinned(id: &str) -> ExtensionItem {
     ExtensionItem {
         id: id.into(),
         name: id.into(),
@@ -155,6 +155,266 @@ fn narrow_sidebar_keeps_pinned_extensions_reachable(cx: &mut TestAppContext) {
     assert!(browser.bounds(cx, "menu-extension:fixture").is_some());
     assert!(browser.bounds(cx, "menu-extension:second").is_some());
     assert!(browser.bounds(cx, "menu-extension:third").is_some());
+}
+
+#[gpui::test]
+fn the_extension_row_holds_every_pin_between_the_address_and_top_apps(cx: &mut TestAppContext) {
+    let pins = || {
+        (0..9).map(|slot| ExtensionItem {
+            pinned_index: Some(slot),
+            ..pinned(["a", "b", "c", "d", "e", "f", "g", "h", "i"][slot as usize])
+        })
+    };
+    let browser = Browser::open_with(cx, |host| host.set_extensions(pins().collect()));
+    let tab = browser.new_tab(cx, "https://github.com/ardia-browser/ardia");
+    browser.patch(
+        cx,
+        ardia_state::settings::SettingsPatch::new()
+            .set("addressBar", "sidebar")
+            .set("addressBarButtons", "always")
+            .set("sidebarWidth", 249.0),
+    );
+    browser.redraw(cx);
+    assert!(browser.bounds(cx, "sidebar-extension-row").is_none());
+    browser.patch(
+        cx,
+        ardia_state::settings::SettingsPatch::new().set("sidebarExtensionRow", true),
+    );
+    browser.redraw(cx);
+    let field = browser.drawn(cx, "arc-address");
+    let row = browser.drawn(cx, "sidebar-extension-row");
+    let first = browser.drawn(cx, "toolbar-action:a");
+    let eighth = browser.drawn(cx, "toolbar-action:h");
+    let ninth = browser.drawn(cx, "toolbar-action:i");
+    assert!(first.top() >= field.bottom());
+    assert_eq!(first.top(), eighth.top());
+    assert!((eighth.right() - field.right()).abs() < gpui::px(1.0));
+    assert_eq!(ninth.left(), first.left());
+    assert!(ninth.top() > first.bottom() && ninth.bottom() <= row.bottom());
+    assert!(browser.bounds(cx, "toolbar-extensions").is_none());
+    browser.click(cx, "toolbar-action:i");
+    assert!(
+        browser
+            .host
+            .calls()
+            .contains(&crate::mock::HostCall::Extension {
+                tab,
+                extension: "i".into(),
+            })
+    );
+    let window = browser.window.clone();
+    browser.host.set_extension_popup(
+        window,
+        Some(crate::host_data::ExtensionPopupView {
+            extension_id: "i".into(),
+            anchor: None,
+            name: "i".into(),
+            view: None,
+            size: (300.0, 200.0),
+            content_scale: None,
+            sized: true,
+        }),
+    );
+    browser.redraw(cx);
+    let popup = browser.drawn(cx, "extension-popup");
+    assert!(popup.top() >= ninth.bottom() && popup.top() - ninth.bottom() < gpui::px(16.0));
+    assert!(popup.left() < ninth.right());
+}
+
+#[gpui::test]
+fn every_extension_opens_on_the_sidebar_side_without_opening_a_closed_sidebar(
+    cx: &mut TestAppContext,
+) {
+    use super::support::setting;
+    let browser = Browser::open_with(cx, |host| {
+        host.set_extensions(vec![
+            pinned("pin"),
+            ExtensionItem {
+                pinned: false,
+                pinned_index: None,
+                ..pinned("loose")
+            },
+        ])
+    });
+    browser.new_tab(cx, "https://example.com/");
+    setting(&browser, cx, "addressBar", "sidebar");
+    setting(&browser, cx, "sidebarWidth", 249);
+    setting(&browser, cx, "sidebarExtensionRow", true);
+    let open = |cx: &mut TestAppContext, id: &str| {
+        browser.host.set_extension_popup(
+            browser.window.clone(),
+            Some(crate::host_data::ExtensionPopupView {
+                extension_id: id.into(),
+                anchor: None,
+                name: id.into(),
+                view: None,
+                size: (300.0, 200.0),
+                content_scale: None,
+                sized: true,
+            }),
+        );
+        browser.redraw(cx);
+        browser.drawn(cx, "extension-popup")
+    };
+    let icon = browser.drawn(cx, "toolbar-action:pin");
+    let under_pin = open(cx, "pin");
+    let under_row = open(cx, "loose");
+    assert!((under_pin.top() - icon.bottom()).abs() < gpui::px(16.0));
+    assert!((under_row.top() - under_pin.top()).abs() < gpui::px(2.0));
+    assert!(under_row.left() < icon.right());
+    browser.click(cx, "toolbar-action:pin");
+    assert!(browser.host.calls().iter().any(|call| matches!(
+        call,
+        crate::mock::HostCall::Extension { extension, .. } if extension == "pin"
+    )));
+    browser
+        .host
+        .set_extension_popup(browser.window.clone(), None);
+    browser.keys(cx, "cmd-s");
+    browser.update(cx, |view, _, _| view.snap_dock(0.0));
+    browser.redraw(cx);
+    assert!(browser.bounds(cx, "arc-address").is_none());
+    for id in ["pin", "loose"] {
+        let popup = open(cx, id);
+        assert!(popup.left() < gpui::px(40.0), "{id}: {popup:?}");
+        assert!(popup.top() < gpui::px(60.0), "{id}: {popup:?}");
+        assert!(browser.bounds(cx, "peek-sidebar").is_none(), "{id}");
+        assert!(browser.bounds(cx, "arc-address").is_none(), "{id}");
+    }
+}
+
+fn row_of_three(cx: &mut TestAppContext) -> (Browser, ardia_state::TabId) {
+    use super::support::setting;
+    let browser = Browser::open_with(cx, |host| {
+        host.set_extensions(
+            ["a", "b", "c"]
+                .into_iter()
+                .zip(0..)
+                .map(|(id, slot)| ExtensionItem {
+                    pinned_index: Some(slot),
+                    ..pinned(id)
+                })
+                .collect(),
+        )
+    });
+    let tab = browser.new_tab(cx, "https://example.com/");
+    setting(&browser, cx, "addressBar", "sidebar");
+    setting(&browser, cx, "addressBarButtons", "always");
+    setting(&browser, cx, "sidebarWidth", 249);
+    setting(&browser, cx, "sidebarExtensionRow", true);
+    browser.redraw(cx);
+    (browser, tab)
+}
+
+fn moves(browser: &Browser) -> Vec<(String, usize)> {
+    browser
+        .host
+        .take_calls()
+        .into_iter()
+        .filter_map(|call| match call {
+            crate::mock::HostCall::MoveExtension(extension, to) => Some((extension, to)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[gpui::test]
+fn the_extension_row_reorders_while_the_tab_casts(cx: &mut TestAppContext) {
+    use crate::host_data::{CastDevice, CastDeviceState, CastPanel};
+    let sharing = sharing_on("extension-row-casting");
+    let (browser, tab) = row_of_three(cx);
+    for casts in [false, true] {
+        browser.host.set_cast_panel(
+            tab.clone(),
+            casts.then(|| CastPanel {
+                devices: vec![CastDevice {
+                    state: CastDeviceState::Connected,
+                    route_id: "route".into(),
+                    ..CastDevice::default()
+                }],
+                ..CastPanel::default()
+            }),
+        );
+        browser.redraw(cx);
+        assert_eq!(
+            browser.bounds(cx, "sidebar-field-extensions").is_some(),
+            casts
+        );
+        let _ = sharing.taken();
+        let from = browser.drawn(cx, "toolbar-action:a").center();
+        let to = browser.drawn(cx, "toolbar-action:c").center();
+        let mut visual = browser.visual(cx);
+        visual.simulate_mouse_down(from, gpui::MouseButton::Left, Modifiers::none());
+        for step in 1..=8 {
+            let at = gpui::point(from.x + (to.x - from.x) * (step as f32 / 8.0), from.y);
+            visual.simulate_mouse_move(at, gpui::MouseButton::Left, Modifiers::none());
+            visual.run_until_parked();
+        }
+        super::support::release(&mut visual, to);
+        assert_eq!(
+            sharing.take_one("toolbar_extension_moves"),
+            1,
+            "casting: {casts}"
+        );
+        assert_eq!(moves(&browser), [("a".to_owned(), 2)], "casting: {casts}");
+    }
+}
+
+#[gpui::test]
+fn a_flicked_extension_lands_where_it_is_dropped(cx: &mut TestAppContext) {
+    let sharing = sharing_on("extension-row-flick");
+    let (browser, _) = row_of_three(cx);
+    let from = browser.drawn(cx, "toolbar-action:c").center();
+    let to = browser.drawn(cx, "toolbar-action:a").center();
+    let _ = sharing.taken();
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_down(from, gpui::MouseButton::Left, Modifiers::none());
+    visual.simulate_mouse_move(to, gpui::MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+    super::support::release(&mut visual, to);
+    assert_eq!(sharing.take_one("toolbar_extension_moves"), 1);
+    assert_eq!(moves(&browser), [("c".to_owned(), 0)]);
+}
+
+#[gpui::test]
+fn one_click_still_switches_popups_after_the_sidebar_resizes(cx: &mut TestAppContext) {
+    use super::support::setting;
+    let (browser, tab) = row_of_three(cx);
+    setting(&browser, cx, "sidebarSide", "right");
+    browser.redraw(cx);
+    browser.host.set_extension_popup(
+        browser.window.clone(),
+        Some(crate::host_data::ExtensionPopupView {
+            extension_id: "b".into(),
+            anchor: None,
+            name: "b".into(),
+            view: None,
+            size: (300.0, 200.0),
+            content_scale: None,
+            sized: true,
+        }),
+    );
+    cx.run_until_parked();
+    let before = browser.drawn(cx, "toolbar-action:a");
+    browser.patch(
+        cx,
+        ardia_state::settings::SettingsPatch::new().set("sidebarWidth", 400),
+    );
+    super::support::advance_frames(&browser, cx, 1);
+    let after = browser.drawn(cx, "toolbar-action:a");
+    assert!(after.right() < before.left(), "{before:?} {after:?}");
+    let mut visual = browser.visual(cx);
+    visual.simulate_click(after.center(), Modifiers::none());
+    visual.run_until_parked();
+    assert!(
+        browser
+            .host
+            .calls()
+            .contains(&crate::mock::HostCall::Extension {
+                tab,
+                extension: "a".into(),
+            })
+    );
 }
 
 #[gpui::test]

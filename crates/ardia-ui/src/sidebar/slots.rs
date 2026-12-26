@@ -131,7 +131,15 @@ pub(super) fn layout(
             pages(c, gpui_window, position, index, page_height),
         );
     if arc {
-        portal = portal.named("sidebar.field", address_field(c));
+        let row =
+            crate::content::toolbar::extension_row::extension_row(c, super::sidebar_inner_width(c));
+        portal = portal.named(
+            "sidebar.field",
+            div()
+                .child(address_field(c))
+                .children(row)
+                .into_any_element(),
+        );
     }
     if let Some(bottom) = bottom {
         portal = portal.named("sidebar.footer", bottom);
@@ -142,6 +150,16 @@ pub(super) fn layout(
 fn native_sidebar_body(c: &Chrome, window: &Window) -> AnyElement {
     let now = crate::sidebar::motion_clock::now();
     let arc = c.layout.sidebar_field;
+    let extension_row =
+        crate::content::toolbar::extension_row::height(c, super::sidebar_inner_width(c));
+    let mut layout = *c.layout;
+    layout.first_row_top += extension_row;
+    let c = &Chrome {
+        drag_source: Default::default(),
+        memo: Default::default(),
+        layout: &layout,
+        ..*c
+    };
     let index = paging_index(c);
     let window_key = c.window.id.as_str().to_owned();
     let (position, pager_moving) = super::library::sync(c, index, now);
@@ -150,7 +168,8 @@ fn native_sidebar_body(c: &Chrome, window: &Window) -> AnyElement {
     } else {
         0.0
     };
-    let page_height = (c.layout.height - c.layout.header - field - footer_height(c)).max(0.0);
+    let page_height =
+        (c.layout.height - c.layout.header - field - extension_row - footer_height(c)).max(0.0);
     let frames = Frames::for_motion(
         pager_moving || tile_transition::in_motion(&window_key),
         footer_moving(&window_key, now),
@@ -191,6 +210,10 @@ fn native_sidebar_body(c: &Chrome, window: &Window) -> AnyElement {
             } else {
                 this.child(header(c))
                     .when(arc, |this| this.child(address_field(c)))
+                    .children(crate::content::toolbar::extension_row::extension_row(
+                        c,
+                        super::sidebar_inner_width(c),
+                    ))
                     .child(pages(c, window, position, index, page_height))
                     .children(footer(c, position))
             }

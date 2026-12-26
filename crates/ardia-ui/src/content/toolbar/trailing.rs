@@ -64,6 +64,26 @@ pub(super) fn sidebar_dock_budget(
     (dock_slots, overflow, remaining)
 }
 
+pub(crate) fn sidebar_field_items(
+    row: &toolbar::ToolbarRow,
+    room: f32,
+    casting: bool,
+    actions: usize,
+    menu: bool,
+) -> TrailingItems {
+    let needed =
+        super::minimum_slots(casting, actions).max(usize::from(casting) + usize::from(menu));
+    let slots = super::items_fitting(row, room).max(needed);
+    let items = super::trailing_items(casting, actions, slots);
+    if !menu || items.overflow || items.count() >= slots {
+        return items;
+    }
+    TrailingItems {
+        overflow: true,
+        ..items
+    }
+}
+
 pub(super) fn slot_needed(slot: SlotId, window: &str, key: Option<&str>) -> bool {
     chrome_slots::shown_for(slot, window, key)
         || chrome_slots::inspection::inspecting(slot)
@@ -446,28 +466,31 @@ fn extension_actions(
                 .take(items.actions)
                 .enumerate()
                 .map(move |(index, action)| {
-                    action_button(bar, &tab.id, action, (index, shown), reorderable)
+                    action_button(bar, &tab.id, action, (index, shown), reorderable, None)
                 })
         })
-        .on_drop({
-            let emit = c.emit.clone();
-            let pitch = row.extension_button + row.item_gap;
-            let shown = items.actions.min(actions.len());
-            move |_: &crate::content::toolbar_extensions::ExtensionDrag, window, cx| {
-                if let Some((id, from, dx)) = crate::content::toolbar_extensions::drag_ended()
-                    && let Some(to) =
-                        crate::content::toolbar_extensions::drop_target(from, dx, pitch, shown)
-                {
-                    ardia_telemetry::counts::count("toolbar_extension_moves");
-                    emit.send(Msg::MoveExtension { extension: id, to }, window, cx);
+        .when(!actions.is_empty(), |this| {
+            this.on_drop({
+                let emit = c.emit.clone();
+                let pitch = row.extension_button + row.item_gap;
+                let shown = items.actions.min(actions.len());
+                move |_: &crate::content::toolbar_extensions::ExtensionDrag, window, cx| {
+                    crate::content::toolbar_extensions::drag_released(window);
+                    if let Some((id, from, dx)) = crate::content::toolbar_extensions::drag_ended()
+                        && let Some(to) =
+                            crate::content::toolbar_extensions::drop_target(from, dx, pitch, shown)
+                    {
+                        ardia_telemetry::counts::count("toolbar_extension_moves");
+                        emit.send(Msg::MoveExtension { extension: id, to }, window, cx);
+                    }
+                    window.refresh();
                 }
-                window.refresh();
-            }
-        })
-        .on_mouse_up_out(MouseButton::Left, |_, window, _| {
-            if crate::content::toolbar_extensions::drag_ended().is_some() {
-                window.refresh();
-            }
+            })
+            .on_mouse_up_out(MouseButton::Left, |_, window, _| {
+                if crate::content::toolbar_extensions::drag_ended().is_some() {
+                    window.refresh();
+                }
+            })
         })
         .when(items.overflow, |this| {
             this.child(extensions_menu_button(bar, &tab.id))

@@ -1263,6 +1263,13 @@
       "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
       "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
     },
+    "sidebarExtensionRow": {
+      "macos": "implemented",
+      "windows": "implemented",
+      "linux": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
     "sidebarMediaControls": {
       "macos": "implemented",
       "windows": "implemented",

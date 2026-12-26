@@ -1,8 +1,8 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
 use ardia_state::{TabId, WindowId};
-use gpui::{Hsla, SharedString, rgb, rgba};
+use gpui::{App, Hsla, MouseDownEvent, SharedString, Window, rgb, rgba};
 
 use crate::content::toolbar::{ToolbarAction, ToolbarFeed};
 use crate::host::UiHost;
@@ -90,12 +90,20 @@ struct DragState {
     window: WindowId,
     id: String,
     from: usize,
-    start: Option<f32>,
+    start: Option<(f32, f32)>,
     dx: f32,
+    dy: f32,
 }
 
 thread_local! {
     static DRAG: RefCell<Option<DragState>> = const { RefCell::new(None) };
+    static PRESSED: Cell<Option<(f32, f32)>> = const { Cell::new(None) };
+}
+
+pub fn drag_pressed(event: &MouseDownEvent, _: &mut Window, cx: &mut App) {
+    let points = crate::scale::points;
+    PRESSED.set(Some((points(event.position.x), points(event.position.y))));
+    cx.stop_propagation();
 }
 
 pub fn drag_started(window: &WindowId, id: &str, from: usize) {
@@ -104,19 +112,26 @@ pub fn drag_started(window: &WindowId, id: &str, from: usize) {
             window: window.clone(),
             id: id.to_owned(),
             from,
-            start: None,
+            start: PRESSED.take(),
             dx: 0.0,
+            dy: 0.0,
         })
     });
 }
 
-pub fn drag_moved(x: f32) {
+pub fn drag_moved(x: f32, y: f32) {
     DRAG.with(|drag| {
         if let Some(state) = drag.borrow_mut().as_mut() {
-            let start = *state.start.get_or_insert(x);
-            state.dx = x - start;
+            let start = *state.start.get_or_insert((x, y));
+            state.dx = x - start.0;
+            state.dy = y - start.1;
         }
     });
+}
+
+pub fn drag_released(window: &Window) {
+    let at = window.mouse_position();
+    drag_moved(crate::scale::points(at.x), crate::scale::points(at.y));
 }
 
 pub fn drag_of(window: &WindowId) -> Option<(String, usize, f32)> {
@@ -147,6 +162,58 @@ pub fn slot_shift(window: &WindowId, index: usize, pitch: f32, count: usize) -> 
         Some((_, from, dx)) => make_room_shift(index, Some((from, dx)), pitch, count),
         None => 0.0,
     }
+}
+
+fn grid_target(
+    from: usize,
+    (dx, dy): (f32, f32),
+    columns: usize,
+    pitch: (f32, f32),
+    count: usize,
+) -> usize {
+    let columns = columns.max(1);
+    let column = drop_index(from % columns, dx, pitch.0, columns);
+    let row = drop_index(from / columns, dy, pitch.1, count.div_ceil(columns));
+    (row * columns + column).min(count.saturating_sub(1))
+}
+
+pub fn grid_shift(
+    window: &WindowId,
+    index: usize,
+    columns: usize,
+    pitch: (f32, f32),
+    count: usize,
+) -> (f32, f32) {
+    let Some((from, dx, dy)) = DRAG.with(|drag| {
+        drag.borrow()
+            .as_ref()
+            .filter(|state| &state.window == window)
+            .map(|state| (state.from, state.dx, state.dy))
+    }) else {
+        return (0.0, 0.0);
+    };
+    if from == index {
+        return (dx, dy);
+    }
+    let columns = columns.max(1);
+    let to = grid_target(from, (dx, dy), columns, pitch, count);
+    let slot = if from < index && index <= to {
+        index - 1
+    } else if to <= index && index < from {
+        index + 1
+    } else {
+        index
+    };
+    (
+        ((slot % columns) as f32 - (index % columns) as f32) * pitch.0,
+        ((slot / columns) as f32 - (index / columns) as f32) * pitch.1,
+    )
+}
+
+pub fn grid_drag_ended(columns: usize, pitch: (f32, f32), count: usize) -> Option<(String, usize)> {
+    let state = DRAG.with(|drag| drag.borrow_mut().take())?;
+    let to = grid_target(state.from, (state.dx, state.dy), columns, pitch, count);
+    (to != state.from).then_some((state.id, to))
 }
 
 pub fn drop_target(from: usize, dx: f32, pitch: f32, count: usize) -> Option<usize> {
@@ -196,8 +263,8 @@ mod tests {
     fn dragging_moves_a_button_and_makes_room_like_the_old_toolbar() {
         let window = WindowId::new("w");
         drag_started(&window, "b", 1);
-        drag_moved(100.0);
-        drag_moved(160.0);
+        drag_moved(100.0, 0.0);
+        drag_moved(160.0, 0.0);
         assert_eq!(slot_shift(&window, 1, 30.0, 3), 30.0);
         assert_eq!(slot_shift(&window, 2, 30.0, 3), -30.0);
         assert_eq!(slot_shift(&window, 0, 30.0, 3), 0.0);
@@ -222,5 +289,24 @@ mod tests {
         assert_eq!(badge_ink(None, rgb(0x777777).into()), gpui::black());
         assert_eq!(badge_ink(None, grey), gpui::white());
         assert_eq!(badge_ink(Some("#00FF00"), grey), Hsla::from(rgb(0x00FF00)));
+    }
+
+    #[test]
+    fn dragging_between_rows_wraps_the_slots_in_between() {
+        let window = WindowId::new("grid");
+        drag_started(&window, "a", 1);
+        drag_moved(0.0, 0.0);
+        drag_moved(0.0, 36.0);
+        let shift = |index| grid_shift(&window, index, 3, (40.0, 36.0), 6);
+        assert_eq!(shift(0), (0.0, 0.0));
+        assert_eq!(shift(2), (-40.0, 0.0));
+        assert_eq!(shift(3), (80.0, -36.0));
+        assert_eq!(shift(4), (-40.0, 0.0));
+        assert_eq!(shift(5), (0.0, 0.0));
+        assert_eq!(
+            grid_drag_ended(3, (40.0, 36.0), 6),
+            Some(("a".to_owned(), 4))
+        );
+        assert!(drag_ended().is_none());
     }
 }

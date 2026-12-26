@@ -325,14 +325,15 @@ impl BrowserWindowView {
         }
     }
 
-    pub(super) fn split_toolbar_control_openings(
+    pub(super) fn toolbar_control_openings(
         &self,
-        active: Option<&Arc<ardia_state::tabs::Tab>>,
+        chrome: &Chrome,
         catcher_closes_popover: bool,
         page_full: bool,
         popover: Option<&Popover>,
     ) -> Vec<Bounds<Pixels>> {
-        active
+        let mut openings = chrome
+            .active
             .filter(|tab| {
                 catcher_closes_popover
                     && !page_full
@@ -341,7 +342,11 @@ impl BrowserWindowView {
             })
             .map_or_else(Vec::new, |tab| {
                 hover_hold::other_toolbar_popover_bounds(self.window_id.as_str(), &tab.id)
-            })
+            });
+        openings.extend(crate::content::toolbar::extension_row::switch_openings(
+            chrome,
+        ));
+        openings
     }
 }
 

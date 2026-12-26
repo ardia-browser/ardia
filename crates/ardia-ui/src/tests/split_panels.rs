@@ -285,3 +285,28 @@ fn native_site_controls_point_at_the_focused_pane(cx: &mut TestAppContext) {
         }
     }
 }
+
+#[gpui::test]
+fn with_the_sidebar_closed_the_extension_row_opens_popups_at_their_panes_edge(
+    cx: &mut TestAppContext,
+) {
+    let _clock = SteppedClock::start();
+    for orientation in [Orientation::Vertical, Orientation::Horizontal] {
+        let (browser, tabs) = open_split(cx, orientation, SIDEBAR, [0.5, 0.5]);
+        let patch = SettingsPatch::new().set("sidebarExtensionRow", true);
+        apply_settings_and_redraw(&browser, cx, patch);
+        browser.keys(cx, "cmd-s");
+        browser.update(cx, |view, _, _| view.snap_dock(0.0));
+        browser.redraw(cx);
+        for tab in &tabs {
+            focus(&browser, cx, tab);
+            let (_, pane) = page_and_pane(&browser, cx, tab);
+            let drawn = show(&browser, cx, tab, Panel::Extension);
+            let from_edge = f32::from(drawn.left()) - pane.x;
+            let case = format!("{orientation:?}: {drawn:?} belongs at the left of {pane:?}");
+            assert!((0.0..40.0).contains(&from_edge), "{case}");
+            assert!(f32::from(drawn.top()) >= pane.y, "{case}");
+            close(&browser, cx);
+        }
+    }
+}

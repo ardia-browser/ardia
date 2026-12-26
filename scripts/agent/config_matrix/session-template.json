@@ -81,6 +81,7 @@
   "showClearButton": true,
   "tidyTabs": false,
   "balancedTopApps": false,
+  "sidebarExtensionRow": false,
   "selectedTabGlow": "full",
   "interfaceScale": 1,
   "sidebarTextSize": "default",

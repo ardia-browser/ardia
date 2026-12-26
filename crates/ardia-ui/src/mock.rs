@@ -258,6 +258,7 @@ pub enum HostCall {
         shared: TabId,
         audio: bool,
     },
+    MoveExtension(String, usize),
     InstallCrx {
         window: WindowId,
         path: String,
@@ -2125,9 +2126,10 @@ impl UiHost for MockUiHost {
             ExtensionCommand::InstallCrx { window, path } => {
                 self.record(HostCall::InstallCrx { window, path });
             }
-            ExtensionCommand::Move { .. }
-            | ExtensionCommand::ToggleSidePanel { .. }
-            | ExtensionCommand::CloseSidePanel(_) => {}
+            ExtensionCommand::Move {
+                extension_id, to, ..
+            } => self.record(HostCall::MoveExtension(extension_id, to)),
+            ExtensionCommand::ToggleSidePanel { .. } | ExtensionCommand::CloseSidePanel(_) => {}
             ExtensionCommand::ResolveInstall {
                 request_id,
                 accepted,

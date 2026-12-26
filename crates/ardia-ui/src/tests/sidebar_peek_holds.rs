@@ -328,6 +328,60 @@ fn the_downloads_popover_keeps_the_floating_sidebar_out(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn an_extension_popup_keeps_the_floating_sidebar_out_and_stays_put(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open_with(cx, |host| {
+        host.set_extensions(vec![
+            super::sidebar_holds::pinned("pin"),
+            crate::host_data::ExtensionItem {
+                pinned: false,
+                pinned_index: None,
+                ..super::sidebar_holds::pinned("loose")
+            },
+        ])
+    });
+    browser.new_tab(cx, "https://example.com/");
+    browser.patch(
+        cx,
+        ardia_state::settings::SettingsPatch::new()
+            .set("addressBar", "sidebar")
+            .set("sidebarExtensionRow", true),
+    );
+    hide_sidebar(&browser, cx);
+    for extension in ["pin", "loose"] {
+        let mut opened = None;
+        peek_then_leave(&browser, cx, |browser, cx| {
+            browser.update(cx, |view, _, _| view.peek.snap(1.0));
+            browser.host.set_extension_popup(
+                browser.window.clone(),
+                Some(crate::host_data::ExtensionPopupView {
+                    extension_id: extension.into(),
+                    anchor: None,
+                    name: extension.into(),
+                    view: None,
+                    size: (300.0, 200.0),
+                    content_scale: None,
+                    sized: true,
+                }),
+            );
+            settles(browser, cx);
+            opened = Some(browser.drawn(cx, "extension-popup"));
+        });
+        assert!(peeking(&browser), "{extension}: the peek closed");
+        assert_eq!(
+            Some(browser.drawn(cx, "extension-popup")),
+            opened,
+            "{extension}: the popup moved"
+        );
+        browser
+            .host
+            .set_extension_popup(browser.window.clone(), None);
+        settles(&browser, cx);
+        assert!(!peeking(&browser), "{extension}: the peek stayed");
+    }
+}
+
+#[gpui::test]
 fn site_controls_hold_the_peek_only_with_the_address_field_in_the_sidebar(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     browser.set_popover(cx, Some(Popover::SiteControls));

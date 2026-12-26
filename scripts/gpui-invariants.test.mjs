@@ -239,6 +239,7 @@ test("a Wayland frame that resizes a page is shown only with the page's own fram
   assert.doesNotMatch(draw.slice(0, held), /present_rendered|stage_native_views/, `${window}: nothing moves a page before its held frame is presented`);
   const present = source.match(/fn present_held_frame\(&self\) \{[\s\S]*?\n    \}\n/)?.[0] ?? "";
   assert.match(present, /held_frame_step\([\s\S]*HeldFrameStep::Wait[\s\S]*return;[\s\S]*stage_native_views\([\s\S]*renderer\.present_rendered\(frame\);\s*self\.native_views\.after_commit\(\);/, `${window}: pages move right before the held frame's commit, once held_frame_step lets it go`);
+  assert.match(source, /FrameLoop::Holding => \{\s*self\.frame_hold\.wanted\.set\(true\);\s*self\.frame_ping\.ping\(\);/, `${window}: a redraw request looks at a held frame again, so one whose timer ran out while the window was suspended is shown once it is back`);
 });
 
 test("a window that gets its graphics device back keeps its own transparency, whatever blending the driver offers (#13872)", () => {

@@ -975,7 +975,8 @@ fn frame_timeout(
     })
 }
 
-struct FrameCallbacks<T> {
+#[derive(Clone)]
+pub(super) struct FrameCallbacks<T> {
     pending: Option<T>,
     delayed: Option<T>,
     requested: Option<Instant>,
@@ -1028,6 +1029,27 @@ impl<T: PartialEq> FrameCallbacks<T> {
         *self = Self::default();
     }
 
+    pub(super) fn recovers_at(
+        &self,
+        waiting_since: Instant,
+        timeout: Option<Duration>,
+    ) -> Option<Instant> {
+        self.delayed
+            .is_none()
+            .then_some(timeout)
+            .flatten()
+            .map(|timeout| waiting_since + timeout)
+    }
+
+    pub(super) fn is_waiting(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    pub(super) fn present(&mut self, callback: T) {
+        self.stop_waiting();
+        self.pending = Some(callback);
+    }
+
     fn stop_waiting(&mut self) {
         self.requested = None;
         if let Some(pending) = self.pending.take() {
@@ -1035,7 +1057,7 @@ impl<T: PartialEq> FrameCallbacks<T> {
         }
     }
 
-    fn done(&mut self, callback: &T) -> bool {
+    pub(super) fn done(&mut self, callback: &T) -> bool {
         if self.pending.as_ref() != Some(callback) && self.delayed.as_ref() != Some(callback) {
             return false;
         }
@@ -1655,7 +1677,7 @@ impl WaylandWindowStatePtr {
         let draws_next = {
             let mut state = self.state.borrow_mut();
             let state = &mut *state;
-            let callback_until = state.frame_timeout();
+            let callback_timeout = state.frame_timeout();
             let prepared = state.held_frame.take().and_then(|held| {
                 let renderer = state.renderer.as_mut()?;
                 let frame = renderer.take_prepared()?;
@@ -1674,8 +1696,10 @@ impl WaylandWindowStatePtr {
             };
             let step = held_frame_step(
                 pages_until,
-                self.frame_callbacks.borrow().pending.is_some(),
-                callback_until.map(|timeout| held.drawn_at + timeout),
+                self.frame_callbacks.borrow().is_waiting(),
+                self.frame_callbacks
+                    .borrow()
+                    .recovers_at(held.drawn_at, callback_timeout),
                 now,
             );
             if let HeldFrameStep::Wait(until) = step {
@@ -1695,9 +1719,9 @@ impl WaylandWindowStatePtr {
                 }
                 return;
             }
-            self.frame_callbacks.borrow_mut().stop_waiting();
-            self.frame_callbacks.borrow_mut().pending =
-                Some(state.surface.frame(&state.globals.qh, state.surface.id()));
+            self.frame_callbacks
+                .borrow_mut()
+                .present(state.surface.frame(&state.globals.qh, state.surface.id()));
             stage_native_views(
                 &self.native_views,
                 held.pages,
@@ -1837,7 +1861,10 @@ impl WaylandWindowStatePtr {
                 self.frame_loop.set(FrameLoop::RescheduleRequested);
             }
             FrameLoop::AwaitingCallback => self.arm_frame_timeout(),
-            FrameLoop::Holding => self.frame_hold.wanted.set(true),
+            FrameLoop::Holding => {
+                self.frame_hold.wanted.set(true);
+                self.frame_ping.ping();
+            }
             _ => {}
         }
     }

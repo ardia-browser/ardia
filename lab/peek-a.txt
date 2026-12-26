@@ -1,0 +1,24 @@
+# CreateDirectoryW stack
+3121fc0
+3125a71
+4123a79
+3d1ef67
+310d53f
+37a9479
+38bee7c
+37a92ac
+37a9ccd
+4ebfc2f
+3105b68
+# WriteFile stack
+5baccde
+5bde422
+5bace5c
+5bb2a9d
+5bb187d
+5bb1675
+5bb1736
+5bb2754
+5b89e8b
+3cce23f
+3125c24

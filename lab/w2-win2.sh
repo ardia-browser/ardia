@@ -1,0 +1,18 @@
+set -uo pipefail
+out=$PWD/target/keys; mkdir -p "$out"; T=$(cygpath -u "$RUNNER_TEMP"); D=$(cygpath -u "$AGENT_DOWNLOADS"); v=0.2.53; u=https://github.com/ardia-browser/ardia/releases/download
+(cd "$T" && curl -fsSL --retry 3 -O "$u/v$v/Ardia-$v-windows-x64-setup.exe" && curl -fsSL --retry 3 -O "$u/v$v/Ardia-$v-windows-x64-setup.exe.sha256" && sha256sum -c "Ardia-$v-windows-x64-setup.exe.sha256") & a=$!
+mkdir -p "$T/zip" "$T/enew"; (cd "$T/zip" && curl -fsSL --retry 3 -O "$u/windows-engine-$KEY/ardia-chromium-win-x64.zip" && echo "$SHA  ardia-chromium-win-x64.zip" | sha256sum -c) & b=$!
+(command -v ffmpeg > /dev/null || choco install -y ffmpeg --no-progress --limit-output > "$out/choco.log" 2>&1; python -m pip -q install pillow 2>&1 | tail -1) & c=$!
+wait $a || exit 1; wait $b || exit 1; wait $c; export PATH="$PATH:/c/ProgramData/chocolatey/bin"; echo "STEP tools $? $(command -v ffmpeg) node $(node --version)"
+for r in "$NEW_APP"; do mkdir -p "$T/apps/$r"; tar -xzf "$(find "$D" -path "*$r*" -name artifact.tgz | head -1)" -C "$T/apps/$r" || exit 1; done; newapp=$(find "$T/apps/$NEW_APP" -name ardia_app_host.dll | head -1); 
+(cd "$T/enew" && 7z x -y "$(cygpath -w "$T/zip/ardia-chromium-win-x64.zip")" > /dev/null)
+cat > "$T/setup.ps1" <<PS
+\$r = Start-Process "\$env:RUNNER_TEMP\\Ardia-$v-windows-x64-setup.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CURRENTUSER','/NOICONS',"/DIR=\$env:RUNNER_TEMP\\ardia" -Wait -PassThru; "installer \$(\$r.ExitCode)"
+(New-Object -ComObject Shell.Application).MinimizeAll()
+PS
+powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$T/setup.ps1")"
+for side in enew; do app=$newapp; e=$(dirname "$(find "$T/$side" -name chrome.dll | head -1)"); powershell -NoProfile -ExecutionPolicy Bypass -File scripts/windows/assemble-gpui.ps1 -Engine "$(cygpath -w "$e")" -AppDll "$(cygpath -w "$app")" -Out "$(cygpath -w "$T/app-$side")" -NoUboSeed -TestBuild -LauncherName Ardia.exe -Version 0.2.54 2>&1 | tail -2; echo "STEP assemble $side ${PIPESTATUS[0]}"
+  mkdir -p "$T/app-$side/Resources"; rm -rf "$T/app-$side/Resources/Extensions"; cp -R "$T/ardia/Resources/Extensions" "$T/app-$side/Resources/Extensions"; echo "STEP $side app $(sha256sum "$T/app-$side/ArdiaApp.dll" | cut -c1-12) engine $(sha256sum "$T/app-$side/chrome.dll" | cut -c1-12)"; done
+go() { timeout 300 python "lab/$1" "$(cygpath -w "$T/app-enew")" "$(cygpath -w "$out")" "$2"; echo "STEP ran $2 $?"; taskkill //F //IM Ardia.exe //T > /dev/null 2>&1; sleep 3; }
+STUCK=1 go swipe2.py swipe-with-stuck-log; STUCK=1 TRIES=1 go keys2.py keys-with-stuck-log
+exit 0

@@ -1,0 +1,405 @@
+diff --git a/crates/ardia-mobile/src/tests.rs b/crates/ardia-mobile/src/tests.rs
+index a95f7367bd4..557624b2db7 100644
+--- a/crates/ardia-mobile/src/tests.rs
++++ b/crates/ardia-mobile/src/tests.rs
+@@ -165,6 +165,18 @@ async fn the_omnibox_finds_open_tabs_and_history() {
+             ..
+         }
+     )));
++    for typed in ["example。com", "ｅｘａｍｐｌｅ．ｃｏｍ"] {
++        assert_eq!(
++            omnibox.classify(typed.into()),
++            omnibox.classify("example.com".into()),
++            "{typed}"
++        );
++        assert_eq!(
++            omnibox.resolve(typed.into()),
++            omnibox.resolve("example.com".into()),
++            "{typed}"
++        );
++    }
+     assert_eq!(
+         omnibox.classify("example.com".into()),
+         InputKind::Url {
+diff --git a/crates/ardia-omnibox/src/url.rs b/crates/ardia-omnibox/src/url.rs
+index 3dadfe14bb5..ca539ae2007 100644
+--- a/crates/ardia-omnibox/src/url.rs
++++ b/crates/ardia-omnibox/src/url.rs
+@@ -1,6 +1,8 @@
+ mod app_route;
++mod narrow;
+ 
+ pub use app_route::{AppRoute, app_url_route};
++pub use narrow::with_narrow_host;
+ 
+ use crate::go_link::is_go_link;
+ use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+@@ -241,6 +243,7 @@ fn is_label(part: &str) -> bool {
+         && part
+             .chars()
+             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c >= '\u{a1}')
++        && !part.contains(narrow::is_wide_separator)
+ }
+ 
+ fn is_tld(part: &str) -> bool {
+@@ -364,11 +367,11 @@ pub(crate) fn trim_typed(text: &str) -> &str {
+ }
+ 
+ fn fixup(raw: &str) -> Option<String> {
+-    let trimmed = trim_typed(raw);
+-    let spaced = spaced_address(trimmed);
++    let typed = with_narrow_host(trim_typed(raw));
++    let spaced = spaced_address(&typed);
+     let input = match &spaced {
+         Some(s) if s.certain => s.escaped.as_str(),
+-        _ => trimmed,
++        _ => &*typed,
+     };
+     if input.is_empty() {
+         return None;
+@@ -507,7 +510,7 @@ pub fn preserve_chrome_scheme(input: &str, url: String) -> String {
+ }
+ 
+ pub fn spaced_address_guess(raw: &str) -> Option<String> {
+-    spaced_address(trim_typed(raw))
++    spaced_address(&with_narrow_host(trim_typed(raw)))
+         .filter(|s| !s.certain)
+         .and_then(|s| fixup_url(&s.escaped))
+ }
+@@ -983,7 +986,7 @@ pub fn classify_paste(text: &str) -> Option<PasteAction> {
+         return None;
+     }
+     let spaced_ok = !trimmed.chars().any(char::is_whitespace)
+-        || spaced_address(trimmed).is_some_and(|s| s.certain);
++        || spaced_address(&with_narrow_host(trimmed)).is_some_and(|s| s.certain);
+     let url = if !spaced_ok {
+         None
+     } else if javascript {
+diff --git a/crates/ardia-omnibox/src/url/narrow.rs b/crates/ardia-omnibox/src/url/narrow.rs
+new file mode 100644
+index 00000000000..8bb1d78e518
+--- /dev/null
++++ b/crates/ardia-omnibox/src/url/narrow.rs
+@@ -0,0 +1,254 @@
++use super::{split_authority, web_tail};
++use std::borrow::Cow;
++
++fn narrow(c: char) -> Option<char> {
++    match c {
++        '\u{3002}' | '\u{ff0e}' | '\u{ff61}' => Some('.'),
++        '\u{ff01}'..='\u{ff5e}' => char::from_u32(u32::from(c) - 0xfee0),
++        _ => None,
++    }
++}
++
++fn narrow_host_char(c: char) -> Option<char> {
++    narrow(c).filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'))
++}
++
++pub(super) fn is_wide_separator(c: char) -> bool {
++    narrow(c).is_some_and(|c| !c.is_ascii_alphanumeric() && c != '-')
++}
++
++pub fn with_narrow_host(input: &str) -> Cow<'_, str> {
++    narrowed(input).map_or(Cow::Borrowed(input), Cow::Owned)
++}
++
++fn narrowed(input: &str) -> Option<String> {
++    let web = web_tail(input);
++    let after_scheme = web.unwrap_or(input);
++    let (authority, _) = split_authority(after_scheme);
++    let user = web
++        .and_then(|_| authority.rfind('@'))
++        .map_or(0, |at| at + 1);
++    let host = authority.get(user..)?.split(':').next()?;
++    if !host.contains(|c| narrow_host_char(c).is_some()) {
++        return None;
++    }
++    let start = input.len() - after_scheme.len() + user;
++    let before = input.get(..start)?;
++    let after = input.get(start + host.len()..)?;
++    let host: String = host
++        .chars()
++        .map(|c| narrow_host_char(c).unwrap_or(c))
++        .collect();
++    let a_port_or_nothing = after
++        .strip_prefix(':')
++        .is_none_or(|port| port.starts_with(|c: char| c.is_ascii_digit()));
++    let names_a_host = host.contains('.') || host.eq_ignore_ascii_case("localhost");
++    (web.is_some() || (a_port_or_nothing && names_a_host)).then(|| format!("{before}{host}{after}"))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::safety::{UrlSource, validate_external_url};
++    use crate::url::{InputKind, PasteAction, classify, classify_paste, fixup_url, resolve_input};
++    use proptest::prelude::*;
++
++    const SEARCH: &str = "https://find.example/?q=%s";
++    const WIDE_DOTS: [&str; 3] = ["\u{3002}", "\u{ff0e}", "\u{ff61}"];
++
++    fn wide(text: &str) -> String {
++        text.chars()
++            .map(|c| match c {
++                '!'..='~' => char::from_u32(u32::from(c) + 0xfee0).unwrap(),
++                _ => c,
++            })
++            .collect()
++    }
++
++    fn opens(typed: &str, url: &str) {
++        assert_eq!(fixup_url(typed).as_deref(), Some(url), "{typed}");
++        assert_eq!(classify(typed), InputKind::Url(url.into()), "{typed}");
++        assert_eq!(resolve_input(typed, SEARCH), url, "{typed}");
++        assert_eq!(
++            classify_paste(typed),
++            Some(PasteAction::Go(url.into())),
++            "{typed}"
++        );
++    }
++
++    fn searches(typed: &str) {
++        assert_eq!(fixup_url(typed), None, "{typed}");
++        assert_eq!(classify(typed), InputKind::Search(typed.into()), "{typed}");
++        assert_eq!(
++            classify_paste(typed),
++            Some(PasteAction::Search(typed.into())),
++            "{typed}"
++        );
++    }
++
++    #[test]
++    fn an_address_opens_whatever_the_width_of_its_dots_and_letters() {
++        for (typed, url) in [
++            ("google\u{3002}com", "https://google.com"),
++            ("google\u{ff0e}com", "https://google.com"),
++            ("google\u{ff61}com", "https://google.com"),
++            ("ｇｏｏｇｌｅ．ｃｏｍ", "https://google.com"),
++            ("ＧＯＯＧＬＥ．ＣＯＭ", "https://GOOGLE.COM"),
++            ("www。google。com", "https://www.google.com"),
++            ("google。com/path?q=1", "https://google.com/path?q=1"),
++            ("google。com:8080", "https://google.com:8080"),
++            ("192。168。1。1", "http://192.168.1.1"),
++            ("１９２．１６８．１．１", "http://192.168.1.1"),
++            ("10。0。0。1:8080", "http://10.0.0.1:8080"),
++            ("你好。世界", "https://你好.世界"),
++            ("bücher。de", "https://bücher.de"),
++            ("你好。com。cn", "https://你好.com.cn"),
++            ("goo－gle。com", "https://goo-gle.com"),
++            ("google。com。", "https://google.com."),
++            ("ｌｏｃａｌｈｏｓｔ", "http://localhost"),
++            ("ｌｏｃａｌｈｏｓｔ:3000", "http://localhost:3000"),
++            ("router。lan", "http://router.lan"),
++            ("foo。bar/", "https://foo.bar/"),
++            ("https://ｇｏｏｇｌｅ．ｃｏｍ/a", "https://google.com/a"),
++            ("https://me@google。com/a", "https://me@google.com/a"),
++        ] {
++            opens(typed, url);
++        }
++    }
++
++    #[test]
++    fn what_no_address_ends_like_stays_a_search_for_the_typed_text() {
++        for typed in [
++            "你好。",
++            "。",
++            "。com",
++            "3。14",
++            "1。1",
++            "256。1。1。1",
++            "google。con",
++            "google。。com",
++            "今天天气很好。",
++            "今天。很好。",
++            "v1。2。3",
++            "ｇｏｏｇｌｅ",
++            "１２３４",
++        ] {
++            searches(typed);
++        }
++        searches("see google。com");
++    }
++
++    #[test]
++    fn only_the_host_changes() {
++        for (typed, url) in [
++            ("google。com/你好。世界", "https://google.com/你好。世界"),
++            ("google。com?q=１。２", "https://google.com?q=１。２"),
++            ("google。com/#ａ。ｂ", "https://google.com/#ａ。ｂ"),
++            ("google.com/ａ。ｂ", "https://google.com/ａ。ｂ"),
++        ] {
++            assert_eq!(fixup_url(typed).as_deref(), Some(url), "{typed}");
++        }
++        assert_eq!(
++            fixup_url("google。com/search?q=a b").as_deref(),
++            Some("https://google.com/search?q=a%20b")
++        );
++    }
++
++    #[test]
++    fn a_wide_separator_never_splits_an_address() {
++        for typed in [
++            "google。com：8080",
++            "google.com：8080",
++            "google。com:８０８０",
++            "google。com／path",
++            "good.com／x.com",
++            "good.com／x.com/",
++            "google。com？q=1",
++            "google.com＃top",
++            "good.com＠evil.com",
++            "good。com＠evil。com/",
++            "［::1］",
++            "https：／／google.com",
++            "ｈｔｔｐｓ://google.com",
++        ] {
++            assert_eq!(fixup_url(typed), None, "{typed}");
++        }
++    }
++
++    #[test]
++    fn a_wide_scheme_never_becomes_a_scheme() {
++        for scheme in crate::url::KNOWN_SCHEMES
++            .iter()
++            .chain(&crate::url::NON_SEARCH_SCHEMES)
++        {
++            for rest in ["1", "x", "//x", "//x。y", "alert(1)", ""] {
++                for typed in [
++                    format!("{}:{rest}", wide(scheme)),
++                    format!("{}：{rest}", wide(scheme)),
++                ] {
++                    let url = fixup_url(&typed);
++                    assert!(
++                        url.as_deref().is_none_or(|url| web_tail(url).is_some()),
++                        "{typed} became {url:?}"
++                    );
++                }
++            }
++        }
++        for source in [UrlSource::Typed, UrlSource::Pasted] {
++            assert!(validate_external_url("ｊａｖａｓｃｒｉｐｔ:alert(1)", source).is_err());
++            assert!(validate_external_url("ｄａｔａ:text/html,x", source).is_err());
++        }
++    }
++
++    #[test]
++    fn every_width_of_dot_answers_as_the_ascii_dot_does() {
++        let labels = [
++            "",
++            "a",
++            "go",
++            "com",
++            "con",
++            "1",
++            "256",
++            "你好",
++            "世界",
++            "-",
++            "localhost",
++            "lan",
++        ];
++        let tails = ["", "/", "/b", ":80", ":x", "?", "?q=1", "#t", "/ b", " b"];
++        for first in labels {
++            for second in labels {
++                for third in labels {
++                    for tail in tails {
++                        let ascii = format!("{first}.{second}.{third}{tail}");
++                        for dot in WIDE_DOTS {
++                            let typed = format!("{first}{dot}{second}{dot}{third}{tail}");
++                            assert_eq!(fixup_url(&typed), fixup_url(&ascii), "{typed}");
++                        }
++                    }
++                }
++            }
++        }
++    }
++
++    proptest! {
++        #[test]
++        fn narrowing_twice_changes_nothing_more(input in "\\PC{0,40}") {
++            let once = with_narrow_host(&input).into_owned();
++            prop_assert_eq!(with_narrow_host(&once), &*once);
++        }
++
++        #[test]
++        fn text_without_wide_characters_is_left_alone(input in "[ -~]{0,40}") {
++            prop_assert!(matches!(with_narrow_host(&input), Cow::Borrowed(same) if same == input));
++        }
++
++        #[test]
++        fn a_narrowed_address_only_opens_the_web(input in "[a-z。．｡ａ-ｚ:/@.：／＠]{1,24}") {
++            if matches!(with_narrow_host(&input), Cow::Owned(_)) && let Some(url) = fixup_url(&input) {
++                prop_assert!(web_tail(&url).is_some(), "{} became {}", input, url);
++            }
++        }
++    }
++}
+diff --git a/crates/ardia-state/src/engines.rs b/crates/ardia-state/src/engines.rs
+index bc90db1c874..8e40cc7874b 100644
+--- a/crates/ardia-state/src/engines.rs
++++ b/crates/ardia-state/src/engines.rs
+@@ -480,7 +480,7 @@ pub fn with_website_engine(
+ }
+ 
+ pub fn rule_site_from_input(typed: &str) -> Option<String> {
+-    let typed = typed.trim();
++    let typed = &*crate::omnibox::url::with_narrow_host(typed.trim());
+     if typed.is_empty() {
+         return None;
+     }
+@@ -669,6 +669,17 @@ mod tests {
+             rule_site_from_input("http://a.b:81/x").as_deref(),
+             Some("http://a.b:81")
+         );
++        for typed in [
++            "netflix。com",
++            "ｎｅｔｆｌｉｘ．ｃｏｍ",
++            "https://netflix。com",
++        ] {
++            assert_eq!(
++                rule_site_from_input(typed).as_deref(),
++                Some("https://netflix.com"),
++                "{typed}"
++            );
++        }
+         assert_eq!(rule_site_from_input("not a site"), None);
+         assert_eq!(rule_site_from_input(""), None);
+         let rules = indexmap::IndexMap::new();
+diff --git a/crates/ardia-state/src/extension_rules.rs b/crates/ardia-state/src/extension_rules.rs
+index 65fa8a62565..c59db22f110 100644
+--- a/crates/ardia-state/src/extension_rules.rs
++++ b/crates/ardia-state/src/extension_rules.rs
+@@ -105,7 +105,7 @@ fn valid_port(port: &str) -> bool {
+ }
+ 
+ pub fn extension_site_pattern(typed: &str) -> Option<String> {
+-    let trimmed = typed.trim();
++    let trimmed = &*crate::omnibox::url::with_narrow_host(typed.trim());
+     if trimmed.is_empty()
+         || trimmed.chars().count() > MAX_SITE_LENGTH
+         || trimmed.chars().any(char::is_whitespace)
+diff --git a/crates/ardia-ui/src/settings/rows.rs b/crates/ardia-ui/src/settings/rows.rs
+index 11a9007420c..1c731db909f 100644
+--- a/crates/ardia-ui/src/settings/rows.rs
++++ b/crates/ardia-ui/src/settings/rows.rs
+@@ -1536,6 +1536,8 @@ mod tests {
+     #[test]
+     fn inputs_matching_and_keyword_notes() {
+         assert_eq!(keep_active_site_of("  YouTube.com/ "), "youtube.com");
++        assert_eq!(keep_active_site_of("ＹｏｕＴｕｂｅ．com/"), "youtube.com");
++        assert_eq!(keep_active_site_of("*.youtube。com"), "*.youtube.com");
+         assert_eq!(
+             keep_active_site_of("HTTPS://Mail.Google.com/a"),
+             "https://mail.google.com/a"
+diff --git a/crates/ardia-ui/src/settings/rows/addresses.rs b/crates/ardia-ui/src/settings/rows/addresses.rs
+index f600c731909..84566ef3783 100644
+--- a/crates/ardia-ui/src/settings/rows/addresses.rs
++++ b/crates/ardia-ui/src/settings/rows/addresses.rs
+@@ -1,5 +1,5 @@
+ pub fn keep_active_site_of(typed: &str) -> String {
+-    let text = typed.trim();
++    let text = &*ardia_state::omnibox::url::with_narrow_host(typed.trim());
+     let (scheme, rest) = match text.find("://") {
+         Some(at)
+             if at > 0

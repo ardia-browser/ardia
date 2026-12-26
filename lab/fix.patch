@@ -1,0 +1,484 @@
+diff --git a/crates/ardia-platform/src/linux/mod.rs b/crates/ardia-platform/src/linux/mod.rs
+index 70c4a0a1ee0..a98a9526f9f 100644
+--- a/crates/ardia-platform/src/linux/mod.rs
++++ b/crates/ardia-platform/src/linux/mod.rs
+@@ -23,6 +23,16 @@ pub(crate) fn set_thread_role(role: crate::scheduling::ThreadRole) -> std::io::R
+     }
+ }
+ 
++pub(crate) struct Raised;
++
++pub(crate) fn raise(_: &std::thread::JoinHandle<()>) -> std::io::Result<Raised> {
++    Ok(Raised)
++}
++
++pub(crate) fn lower(_: &std::thread::JoinHandle<()>) -> std::io::Result<()> {
++    Ok(())
++}
++
+ pub(crate) fn drained<T>(work: impl FnOnce() -> T) -> T {
+     work()
+ }
+diff --git a/crates/ardia-platform/src/macos/mod.rs b/crates/ardia-platform/src/macos/mod.rs
+index 18ac6ec52ab..489fd4b364f 100644
+--- a/crates/ardia-platform/src/macos/mod.rs
++++ b/crates/ardia-platform/src/macos/mod.rs
+@@ -20,6 +20,41 @@ pub(crate) fn set_thread_role(role: crate::scheduling::ThreadRole) -> std::io::R
+     }
+ }
+ 
++pub(crate) struct Raised(std::ptr::NonNull<std::ffi::c_void>);
++
++unsafe extern "C" {
++    fn pthread_override_qos_class_start_np(
++        thread: libc::pthread_t,
++        qos: libc::qos_class_t,
++        relative_priority: libc::c_int,
++    ) -> *mut std::ffi::c_void;
++    fn pthread_override_qos_class_end_np(raised: *mut std::ffi::c_void) -> libc::c_int;
++}
++
++pub(crate) fn raise(thread: &std::thread::JoinHandle<()>) -> std::io::Result<Raised> {
++    use std::os::unix::thread::JoinHandleExt;
++    let raised = unsafe {
++        pthread_override_qos_class_start_np(
++            thread.as_pthread_t(),
++            libc::qos_class_t::QOS_CLASS_USER_INITIATED,
++            0,
++        )
++    };
++    std::ptr::NonNull::new(raised)
++        .map(Raised)
++        .ok_or_else(std::io::Error::last_os_error)
++}
++
++impl Drop for Raised {
++    fn drop(&mut self) {
++        unsafe { pthread_override_qos_class_end_np(self.0.as_ptr()) };
++    }
++}
++
++pub(crate) fn lower(_: &std::thread::JoinHandle<()>) -> std::io::Result<()> {
++    Ok(())
++}
++
+ pub(crate) fn drained<T>(work: impl FnOnce() -> T) -> T {
+     objc2::rc::autoreleasepool(|_| work())
+ }
+@@ -90,6 +125,21 @@ mod tests {
+         .unwrap();
+     }
+ 
++    #[test]
++    fn the_system_accepts_that_a_thread_is_waited_for_and_takes_it_back() {
++        let (end, ended) = std::sync::mpsc::channel::<()>();
++        let thread = std::thread::spawn(move || {
++            let _ = ended.recv();
++        });
++        let raised = std::mem::ManuallyDrop::new(super::raise(&thread).unwrap());
++        assert_eq!(
++            unsafe { super::pthread_override_qos_class_end_np(raised.0.as_ptr()) },
++            0
++        );
++        end.send(()).unwrap();
++        thread.join().unwrap();
++    }
++
+     #[test]
+     fn macos_backend_reports_mac_capabilities() {
+         assert_eq!(super::os_kind(), OsKind::Mac);
+diff --git a/crates/ardia-platform/src/native.rs b/crates/ardia-platform/src/native.rs
+index 09b33dd7ed5..7e4c367ad5c 100644
+--- a/crates/ardia-platform/src/native.rs
++++ b/crates/ardia-platform/src/native.rs
+@@ -11,3 +11,13 @@ pub(crate) const fn capabilities() -> HostCapabilities {
+ pub(crate) fn set_thread_role(_: crate::scheduling::ThreadRole) -> std::io::Result<()> {
+     Err(std::io::ErrorKind::Unsupported.into())
+ }
++
++pub(crate) enum Raised {}
++
++pub(crate) fn raise(_: &std::thread::JoinHandle<()>) -> std::io::Result<Raised> {
++    Err(std::io::ErrorKind::Unsupported.into())
++}
++
++pub(crate) fn lower(_: &std::thread::JoinHandle<()>) -> std::io::Result<()> {
++    Err(std::io::ErrorKind::Unsupported.into())
++}
+diff --git a/crates/ardia-platform/src/scheduling.rs b/crates/ardia-platform/src/scheduling.rs
+index 208fab02e2c..c9dbff9a98b 100644
+--- a/crates/ardia-platform/src/scheduling.rs
++++ b/crates/ardia-platform/src/scheduling.rs
+@@ -21,6 +21,64 @@ pub fn background<T>(work: impl FnOnce() -> T) -> impl FnOnce() -> T {
+     }
+ }
+ 
++pub struct BackgroundThread {
++    thread: std::thread::JoinHandle<()>,
++    waits: std::sync::Mutex<usize>,
++}
++
++#[must_use = "the thread goes back to the background when this is dropped"]
++pub struct Hurried<'a> {
++    waited_for: &'a BackgroundThread,
++    _raised: Option<crate::native::Raised>,
++}
++
++impl BackgroundThread {
++    pub fn spawn(name: &str, work: impl FnOnce() + Send + 'static) -> std::io::Result<Self> {
++        let thread = std::thread::Builder::new()
++            .name(name.to_owned())
++            .spawn(background(work))?;
++        Ok(Self {
++            thread,
++            waits: std::sync::Mutex::new(0),
++        })
++    }
++
++    pub fn hurried(&self) -> Hurried<'_> {
++        let mut waits = self.waits();
++        *waits += 1;
++        Hurried {
++            waited_for: self,
++            _raised: crate::native::raise(&self.thread).ok(),
++        }
++    }
++
++    #[cfg(any(test, feature = "test-hooks"))]
++    pub fn waits_now(&self) -> usize {
++        *self.waits()
++    }
++
++    pub fn join(self) -> std::thread::Result<()> {
++        let _raised = crate::native::raise(&self.thread);
++        self.thread.join()
++    }
++
++    fn waits(&self) -> std::sync::MutexGuard<'_, usize> {
++        self.waits
++            .lock()
++            .unwrap_or_else(std::sync::PoisonError::into_inner)
++    }
++}
++
++impl Drop for Hurried<'_> {
++    fn drop(&mut self) {
++        let mut waits = self.waited_for.waits();
++        *waits -= 1;
++        if *waits == 0 {
++            let _ = crate::native::lower(&self.waited_for.thread);
++        }
++    }
++}
++
+ pub fn drained<T>(work: impl FnOnce() -> T) -> T {
+     crate::native::drained(work)
+ }
+@@ -84,3 +142,26 @@ fn sampling_requires_elevation_and_always_releases_it() {
+         }
+     }
+ }
++
++#[test]
++fn a_thread_stays_hurried_until_the_last_wait_for_it_ends_however_it_ends() {
++    let (end, ended) = std::sync::mpsc::channel::<()>();
++    let thread = BackgroundThread::spawn("waited-for", move || {
++        let _ = ended.recv();
++    })
++    .unwrap();
++    let first = thread.hurried();
++    let second = thread.hurried();
++    drop(first);
++    assert_eq!(thread.waits_now(), 1);
++    drop(second);
++    assert_eq!(thread.waits_now(), 0);
++    let stopped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
++        let _hurried = thread.hurried();
++        panic!("the wait stops");
++    }));
++    assert!(stopped.is_err());
++    assert_eq!(thread.waits_now(), 0);
++    end.send(()).unwrap();
++    thread.join().unwrap();
++}
+diff --git a/crates/ardia-platform/src/windows/mod.rs b/crates/ardia-platform/src/windows/mod.rs
+index e97d470ed97..3e41a05c55b 100644
+--- a/crates/ardia-platform/src/windows/mod.rs
++++ b/crates/ardia-platform/src/windows/mod.rs
+@@ -25,6 +25,28 @@ pub(crate) fn set_thread_role(role: crate::scheduling::ThreadRole) -> std::io::R
+     }
+ }
+ 
++pub(crate) struct Raised;
++
++pub(crate) fn raise(thread: &std::thread::JoinHandle<()>) -> std::io::Result<Raised> {
++    use windows_sys::Win32::System::Threading::THREAD_PRIORITY_ABOVE_NORMAL;
++    set_priority(thread, THREAD_PRIORITY_ABOVE_NORMAL).map(|()| Raised)
++}
++
++pub(crate) fn lower(thread: &std::thread::JoinHandle<()>) -> std::io::Result<()> {
++    use windows_sys::Win32::System::Threading::THREAD_PRIORITY_BELOW_NORMAL;
++    set_priority(thread, THREAD_PRIORITY_BELOW_NORMAL)
++}
++
++fn set_priority(thread: &std::thread::JoinHandle<()>, priority: i32) -> std::io::Result<()> {
++    use std::os::windows::io::AsRawHandle;
++    use windows_sys::Win32::System::Threading::SetThreadPriority;
++    if unsafe { SetThreadPriority(thread.as_raw_handle(), priority) } != 0 {
++        Ok(())
++    } else {
++        Err(std::io::Error::last_os_error())
++    }
++}
++
+ pub(crate) fn drained<T>(work: impl FnOnce() -> T) -> T {
+     work()
+ }
+@@ -33,6 +55,38 @@ pub(crate) fn drained<T>(work: impl FnOnce() -> T) -> T {
+ mod tests {
+     use crate::{HostCapabilities, NativePlatformCapabilities, OsKind, conformance};
+ 
++    #[test]
++    fn a_background_thread_runs_above_normal_programs_only_while_someone_waits_for_it() {
++        use crate::scheduling::BackgroundThread;
++        use windows_sys::Win32::System::Threading::{
++            GetCurrentThread, GetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL,
++            THREAD_PRIORITY_BELOW_NORMAL,
++        };
++        let (ask, asked) = std::sync::mpsc::channel::<()>();
++        let (tell, told) = std::sync::mpsc::channel();
++        let thread = BackgroundThread::spawn("waited-for", move || {
++            while asked.recv().is_ok() {
++                tell.send(unsafe { GetThreadPriority(GetCurrentThread()) })
++                    .unwrap();
++            }
++        })
++        .unwrap();
++        let priority = || {
++            ask.send(()).unwrap();
++            told.recv().unwrap()
++        };
++        assert_eq!(priority(), THREAD_PRIORITY_BELOW_NORMAL);
++        let first = thread.hurried();
++        let second = thread.hurried();
++        assert_eq!(priority(), THREAD_PRIORITY_ABOVE_NORMAL);
++        drop(first);
++        assert_eq!(priority(), THREAD_PRIORITY_ABOVE_NORMAL);
++        drop(second);
++        assert_eq!(priority(), THREAD_PRIORITY_BELOW_NORMAL);
++        drop(ask);
++        thread.join().unwrap();
++    }
++
+     #[test]
+     fn windows_backend_reports_windows_capabilities() {
+         assert_eq!(super::os_kind(), OsKind::Windows);
+diff --git a/crates/ardia-state/Cargo.toml b/crates/ardia-state/Cargo.toml
+index 7e6a3a6ea40..38662757773 100644
+--- a/crates/ardia-state/Cargo.toml
++++ b/crates/ardia-state/Cargo.toml
+@@ -47,6 +47,7 @@ winapi-util = "0.1"
+ test-hooks = []
+ 
+ [dev-dependencies]
++ardia-platform = { workspace = true, features = ["test-hooks"] }
+ ardia-mobile-store.workspace = true
+ ardia-update-core = { workspace = true, features = ["rustcrypto"] }
+ ardia-shell-migration.workspace = true
+diff --git a/crates/ardia-state/README.md b/crates/ardia-state/README.md
+index cc1ce9b2ab2..0499d080c0f 100644
+--- a/crates/ardia-state/README.md
++++ b/crates/ardia-state/README.md
+@@ -18,6 +18,7 @@ The Cargo command runs 30 harnesses. CI runs them in two parts, `state-windows`
+ - Frame and individual progress checks use arbitrary floating-point inputs. Aggregate progress combines an unknown-size download with a completed byte count for a known size. Frecency covers the fallback visit time. The cleanup timer varies both timestamps and the retry flag.
+ - Map fixtures replace OS entropy with symbolic hash state and use a deterministic hasher for parent lookups. The proofs check sequential operations and omit teardown of large fixtures.
+ - Deselection times live in sorted shards of a copy-on-write map. The shard proof puts two arbitrary entries over three keys. Each key then reads like a plain table, the shard stays sorted with no repeated key, and its length matches the table. CBMC passes 1 GB once it reads through `Arc::make_mut`, so the sharing itself is covered by `cargo test -p ardia-state --lib times`. That test runs every four-step mix of inserts and retains and checks that each earlier copy still reads as before.
++- The thread that writes the session runs in the background (#12415). Whoever waits for it raises its priority through `wait_for_the_writer` until the wait ends, or a busy Windows may not run it in time (#16241). On Linux `raise` does nothing on purpose: a program may not raise a priority it lowered, and nice 5 still gets a share of a busy processor.
+ - The session save skips a write whose bytes match the last write. Its proof runs three saves of arbitrary two-byte documents against a modelled disk that a failed write may leave in any state. A skipped save always matches what the disk holds.
+ - `cargo test -p ardia-state --lib crash_tests` stops a session save at every change it makes to the disk, from 19 starting folders (whole, damaged, older, newer-build, recovery file, pinned group, pin backups) with and without hard links. Each stop is opened as Ardia's death and as a power cut that loses or shortens anything not yet synced, both with folder syncs and with none, as on Windows. Every folder must open the whole old or the whole new session and keep every pin and every original it couldn't fully read. The two losses it accepts, both of `session-recovery.json`, are bugs in #13575 (`issue_13575_loses`). File changes in `DataDir` go through `sync_file`, `sync_dir` and `publish`, which record those stops.
+ - `engine_mute_settles` runs five arbitrary steps over a tab's mute: asking to mute or unmute (always resent), a reconcile, a reload that drops an untagged engine mute, a delivered or lost engine report, and a resync that reads the engine. An engine that tags Ardia's mute never plays a muted tab aloud, and once no report is lost the engine settles on Ardia's mute without ping-pong. `cargo test -p ardia-state --lib mute` walks every six-step mix of the same model and shows the untagged engine does play aloud.
+diff --git a/crates/ardia-state/src/store.rs b/crates/ardia-state/src/store.rs
+index 5557b0850b2..c67d87cd802 100644
+--- a/crates/ardia-state/src/store.rs
++++ b/crates/ardia-state/src/store.rs
+@@ -6,11 +6,11 @@ use crate::persistence::documents;
+ use crate::persistence::pin_guard::{PinBackupOutcome, PinBackupStats, PinGuard};
+ use crate::persistence::session::{self, LoadOptions, LoadReport, SessionFiles};
+ use crate::state::BrowserState;
+-use parking_lot::{Condvar, Mutex, RwLock};
++use ardia_platform::scheduling::BackgroundThread;
++use parking_lot::{Condvar, Mutex, MutexGuard, RwLock};
+ use std::collections::VecDeque;
+ use std::panic::{AssertUnwindSafe, catch_unwind};
+ use std::sync::{Arc, Weak};
+-use std::thread::JoinHandle;
+ use std::time::{Duration, Instant};
+ 
+ pub const SAVE_DELAY: Duration = Duration::from_millis(800);
+@@ -152,7 +152,7 @@ struct Shared {
+ 
+ pub struct BrowserStore {
+     shared: Arc<Shared>,
+-    persister: Option<JoinHandle<()>>,
++    persister: Option<BackgroundThread>,
+     clock: Box<dyn Fn() -> Millis + Send + Sync>,
+ }
+ 
+@@ -300,11 +300,9 @@ impl BrowserStore {
+         );
+         let pin_guard = PinGuard::new(Arc::clone(&shared.published.latest().state));
+         let worker = Arc::clone(&shared);
+-        let persister = std::thread::Builder::new()
+-            .name("ardia-state-save".into())
+-            .spawn(ardia_platform::scheduling::background(move || {
+-                persist_loop(&worker, files, pin_guard)
+-            }))?;
++        let persister = BackgroundThread::spawn("ardia-state-save", move || {
++            persist_loop(&worker, files, pin_guard)
++        })?;
+         Ok((
+             BrowserStore {
+                 shared,
+@@ -784,12 +782,7 @@ impl BrowserStore {
+         self.shared.wake.notify_all();
+         let mut settled = true;
+         while queue.saving {
+-            if self
+-                .shared
+-                .saved
+-                .wait_until(&mut queue, deadline)
+-                .timed_out()
+-            {
++            if self.wait_for_the_writer(&mut queue, deadline) {
+                 settled = false;
+                 break;
+             }
+@@ -818,12 +811,7 @@ impl BrowserStore {
+         self.shared.begin_shutdown(&mut queue);
+         self.shared.wake.notify_all();
+         while !queue.stopped {
+-            if self
+-                .shared
+-                .saved
+-                .wait_until(&mut queue, deadline)
+-                .timed_out()
+-            {
++            if self.wait_for_the_writer(&mut queue, deadline) {
+                 break;
+             }
+         }
+diff --git a/crates/ardia-state/src/store/flush.rs b/crates/ardia-state/src/store/flush.rs
+index 1680c0dd226..52c5d6c78e7 100644
+--- a/crates/ardia-state/src/store/flush.rs
++++ b/crates/ardia-state/src/store/flush.rs
+@@ -9,6 +9,15 @@ impl BrowserStore {
+         self.flush_within(timeout, true)
+     }
+ 
++    pub(super) fn wait_for_the_writer(
++        &self,
++        queue: &mut MutexGuard<'_, SaveQueue>,
++        deadline: Instant,
++    ) -> bool {
++        let _hurried = self.persister.as_ref().map(BackgroundThread::hurried);
++        self.shared.saved.wait_until(queue, deadline).timed_out()
++    }
++
+     fn flush_within(&self, timeout: Duration, with_download_progress: bool) -> bool {
+         if self.persister.is_none() {
+             return true;
+@@ -31,15 +40,88 @@ impl BrowserStore {
+         let ticket = queue.flush_requested;
+         self.shared.wake.notify_one();
+         while queue.flush_done < ticket && !queue.abandoned && !queue.stopped {
+-            if self
+-                .shared
+-                .saved
+-                .wait_until(&mut queue, deadline)
+-                .timed_out()
+-            {
++            if self.wait_for_the_writer(&mut queue, deadline) {
+                 return !queue.abandoned && queue.flush_succeeded >= ticket;
+             }
+         }
+         !queue.abandoned && queue.flush_succeeded >= ticket
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::persistence::pause_next_admitted_rename_in;
++    use crate::windows::WindowKind;
++
++    const LONG: Duration = Duration::from_secs(20);
++    const SHORT: Duration = Duration::from_millis(30);
++    type Wait = fn(&BrowserStore, Duration) -> bool;
++
++    const WAITS: [(&str, Wait); 4] = [
++        ("a flush", |store, wait| store.flush(wait)),
++        ("a sign-out", |store, wait| store.flush_before_quit(wait)),
++        ("a quit", |store, wait| {
++            store.save_and_close_by(Instant::now() + wait).succeeded
++        }),
++        ("giving up", |store, wait| store.abandon_unsaved(wait)),
++    ];
++
++    fn waits_now(store: &BrowserStore) -> usize {
++        store.persister.as_ref().unwrap().waits_now()
++    }
++
++    fn change(store: &BrowserStore) {
++        store
++            .dispatch(Action::OpenWindow {
++                kind: WindowKind::Main,
++                profile: None,
++                url: None,
++                frame: None,
++            })
++            .unwrap();
++        store.flush_soon();
++    }
++
++    #[test]
++    fn every_wait_for_the_writer_hurries_it_and_lets_go_when_time_runs_out() {
++        for (name, wait) in WAITS {
++            let dir = tempfile::tempdir().unwrap();
++            let (store, _) =
++                BrowserStore::open(DataDir::new(dir.path()), LoadOptions::default()).unwrap();
++            assert!(store.flush(LONG), "{name}");
++            let (reached, resume) = pause_next_admitted_rename_in(dir.path());
++            change(&store);
++            reached.recv_timeout(LONG).unwrap();
++            assert_eq!(waits_now(&store), 0, "{name}: nobody waits yet");
++            std::thread::scope(|scope| {
++                let waiting = scope.spawn(|| wait(&store, LONG));
++                let limit = Instant::now() + LONG;
++                while waits_now(&store) == 0 {
++                    assert!(
++                        Instant::now() < limit && !waiting.is_finished(),
++                        "{name} waits without hurrying the writer"
++                    );
++                    std::thread::yield_now();
++                }
++                assert!(!wait(&store, SHORT), "{name}: the writer is stuck");
++                assert_eq!(waits_now(&store), 1, "{name}: the longer wait goes on");
++                resume.send(()).unwrap();
++                waiting.join().unwrap();
++            });
++            assert_eq!(waits_now(&store), 0, "{name}: the writer stays hurried");
++        }
++    }
++
++    #[test]
++    fn a_failed_save_lets_go_of_the_writer() {
++        let dir = tempfile::tempdir().unwrap();
++        let (store, _) =
++            BrowserStore::open(DataDir::new(dir.path()), LoadOptions::default()).unwrap();
++        assert!(store.flush(LONG));
++        assert!(store.close_files_by(Instant::now() + LONG));
++        change(&store);
++        assert!(!store.flush_before_quit(LONG));
++        assert_eq!(waits_now(&store), 0);
++    }
++}

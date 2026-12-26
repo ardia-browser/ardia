@@ -1,0 +1,18 @@
+set -uo pipefail
+out=$PWD/target/keys; mkdir -p "$out"; T=$(cygpath -u "$RUNNER_TEMP"); D=$(cygpath -u "$AGENT_DOWNLOADS"); v=0.2.53; u=https://github.com/ardia-browser/ardia/releases/download
+(cd "$T" && curl -fsSL --retry 3 -O "$u/v$v/Ardia-$v-windows-x64-setup.exe" && curl -fsSL --retry 3 -O "$u/v$v/Ardia-$v-windows-x64-setup.exe.sha256" && sha256sum -c "Ardia-$v-windows-x64-setup.exe.sha256") & a=$!
+mkdir -p "$T/zip" "$T/emain" "$T/enew"; (cd "$T/zip" && curl -fsSL --retry 3 -O "$u/windows-engine-5ebe22ced4b1/ardia-chromium-win-x64.zip" && echo "e49518b7796cfb0f2b01cd49d5a8eaa5e6f099422c5a554be01e85950e669218  ardia-chromium-win-x64.zip" | sha256sum -c) & b=$!
+(command -v ffmpeg > /dev/null || choco install -y ffmpeg --no-progress --limit-output > "$out/choco.log" 2>&1; python -m pip -q install pillow 2>&1 | tail -1) & c=$!
+wait $a || exit 1; wait $b || exit 1; wait $c; export PATH="$PATH:/c/ProgramData/chocolatey/bin"; echo "STEP tools $? $(command -v ffmpeg) node $(node --version)"
+for r in "$NEW_APP"; do mkdir -p "$T/apps/$r"; tar -xzf "$(find "$D" -path "*$r*" -name artifact.tgz | head -1)" -C "$T/apps/$r" || exit 1; done; newapp=$(find "$T/apps/$NEW_APP" -name ardia_app_host.dll | head -1); key=$(find "$D" -name 'engine-key*' -type f | head -1); echo "STEP engine key $(head -c 12 "$key")"
+[ "$(head -c 12 "$key")" = "$WANT_KEY" ] || { echo "STEP wrong engine"; exit 1; }
+(cd "$T/emain" && 7z x -y "$(cygpath -w "$T/zip/ardia-chromium-win-x64.zip")" > /dev/null) & (cd "$T/enew" && 7z x -y "$(cygpath -w "$(find "$D" -name ardia-chromium-win-x64.zip | head -1)")" > /dev/null) & wait
+cat > "$T/setup.ps1" <<PS
+\$r = Start-Process "\$env:RUNNER_TEMP\\Ardia-$v-windows-x64-setup.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CURRENTUSER','/NOICONS',"/DIR=\$env:RUNNER_TEMP\\ardia" -Wait -PassThru; "installer \$(\$r.ExitCode)"
+(New-Object -ComObject Shell.Application).MinimizeAll()
+PS
+powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$T/setup.ps1")"
+for side in emain enew; do app=$newapp; e=$(dirname "$(find "$T/$side" -name chrome.dll | head -1)"); powershell -NoProfile -ExecutionPolicy Bypass -File scripts/windows/assemble-gpui.ps1 -Engine "$(cygpath -w "$e")" -AppDll "$(cygpath -w "$app")" -Out "$(cygpath -w "$T/app-$side")" -NoUboSeed -TestBuild -LauncherName Ardia.exe -Version 0.2.54 2>&1 | tail -2; echo "STEP assemble $side ${PIPESTATUS[0]}"
+  mkdir -p "$T/app-$side/Resources"; rm -rf "$T/app-$side/Resources/Extensions"; cp -R "$T/ardia/Resources/Extensions" "$T/app-$side/Resources/Extensions"; echo "STEP $side app $(sha256sum "$T/app-$side/ArdiaApp.dll" | cut -c1-12) engine $(sha256sum "$T/app-$side/chrome.dll" | cut -c1-12)"; done
+for side in $SIDES; do timeout 200 python lab/stuck.py "$(cygpath -w "$T/app-${side%%:*}")" "$(cygpath -w "$out")" "${side##*:}"; echo "STEP ran ${side##*:} $?"; taskkill //F //IM Ardia.exe //T > /dev/null 2>&1; sleep 3; done
+exit 0

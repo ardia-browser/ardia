@@ -519,19 +519,16 @@ impl Client {
             Some(delivery),
         );
         if ended.turned_sharing_on {
-            self.capture_turned_off_by_watch();
+            self.capture_turned_off(SharingSource::WatchEnded);
         }
     }
 
-    fn capture_turned_off_by_watch(&self) {
-        let props = Map::from_iter([(
-            "source".to_owned(),
-            json!(SharingSource::WatchEnded.as_str()),
-        )]);
+    fn capture_turned_off(&self, source: SharingSource) {
+        let props = Map::from_iter([("source".to_owned(), json!(source.as_str()))]);
         self.capture(
             "sharing_turned_off",
             &props,
-            consent::consent_now().as_ref(),
+            None,
             CaptureOptions::default(),
         );
     }
@@ -577,7 +574,7 @@ impl Client {
         let span = days.clamp(1, WATCH_DAYS) * DAY_MS;
         let (info, upcoming_id) = (self.info(), self.upcoming_install_id());
         let (mut was_sharing, mut switched) = (false, false);
-        self.save_from(|saved| {
+        let consent = self.save_from(|saved| {
             let now = now_ms();
             let until = now + span;
             switched = !saved.sharing();
@@ -599,7 +596,7 @@ impl Client {
             Some(patch)
         });
         if switched {
-            self.capture_turned_on(SharingSource::Watch, None);
+            self.capture_turned_on(SharingSource::Watch, None, consent.as_ref());
         }
         let props = Map::from_iter([
             ("days".to_owned(), json!(span / DAY_MS)),
@@ -608,7 +605,7 @@ impl Client {
         self.capture(
             "watch_started",
             &props,
-            consent::consent_now().as_ref(),
+            consent.as_ref(),
             CaptureOptions::default(),
         );
         schedule_watch_check(self);
@@ -766,20 +763,25 @@ impl Client {
         self.save_from(|_| Some(patch));
     }
 
-    pub(crate) fn save_from(&self, patch: impl FnOnce(&Saved) -> Option<Map<String, Value>>) {
+    pub(crate) fn save_from(
+        &self,
+        patch: impl FnOnce(&Saved) -> Option<Map<String, Value>>,
+    ) -> Option<Consent> {
         #[cfg(test)]
         tests::before_save();
-        {
+        let consent = {
             let mut saved = self.saved.lock();
-            let Some(patch) = patch(&saved) else {
-                return;
-            };
+            let patch = patch(&saved)?;
             saved.apply(patch);
             self.revision.fetch_add(1, Ordering::SeqCst);
-        }
+            saved.shown().epoch.as_deref().and_then(Consent::from_epoch)
+        };
         if self.publish() {
             consent::notify_period_change();
         }
+        #[cfg(test)]
+        tests::after_save();
+        consent
     }
 
     fn publish(&self) -> bool {
@@ -968,7 +970,7 @@ impl Client {
         let now = now_ms();
         let (info, upcoming_id) = (self.info(), self.upcoming_install_id());
         let mut switched = false;
-        self.save_from(|saved| {
+        let consent = self.save_from(|saved| {
             switched = on != saved.sharing();
             if switched && !on {
                 return Some(opt_out(saved, now));
@@ -983,19 +985,18 @@ impl Client {
             return;
         }
         if !on {
-            let props = Map::from_iter([("source".to_owned(), json!(source.as_str()))]);
-            self.capture(
-                "sharing_turned_off",
-                &props,
-                consent::consent_now().as_ref(),
-                CaptureOptions::default(),
-            );
+            self.capture_turned_off(source);
             return;
         }
-        self.capture_turned_on(source, placement);
+        self.capture_turned_on(source, placement, consent.as_ref());
     }
 
-    fn capture_turned_on(&self, source: SharingSource, placement: Option<AskPlacement>) {
+    fn capture_turned_on(
+        &self,
+        source: SharingSource,
+        placement: Option<AskPlacement>,
+        consent: Option<&Consent>,
+    ) {
         let mut props = Map::from_iter([("source".to_owned(), json!(source.as_str()))]);
         if let Some(placement) = placement {
             props.insert("ask_place".into(), json!("new_tab_corner"));
@@ -1008,7 +1009,7 @@ impl Client {
         self.capture_event(
             "sharing_turned_on",
             &props,
-            consent::consent_now().as_ref(),
+            consent,
             CaptureOptions::default(),
             Some(before_any_watch),
         );
@@ -2167,11 +2168,68 @@ pub(crate) mod tests {
     thread_local! {
         static BEFORE_SAVE: std::cell::RefCell<Option<Meanwhile>> =
             const { std::cell::RefCell::new(None) };
+        static AFTER_SAVE: std::cell::RefCell<Option<Meanwhile>> =
+            const { std::cell::RefCell::new(None) };
     }
 
     pub(super) fn before_save() {
         if let Some(meanwhile) = BEFORE_SAVE.take() {
             meanwhile();
+        }
+    }
+
+    pub(super) fn after_save() {
+        if let Some(meanwhile) = AFTER_SAVE.take() {
+            meanwhile();
+        }
+    }
+
+    fn sent(h: &Harness, name: &str) -> usize {
+        let messages = h._messages.try_iter();
+        messages
+            .filter(|message| matches!(message, Msg::Event { record, .. } if record.event == name))
+            .count()
+    }
+
+    #[test]
+    fn a_change_is_never_told_under_a_later_period() {
+        let _serial = consent::TEST_PERIOD.lock();
+        let turn = |client: &Client, on: bool| {
+            client.set_sharing(on, SharingSource::Settings, None);
+        };
+        let now = now_ms();
+        let watched = || watch_harness(now - 1_000, now + 60_000);
+        type Change<'a> = (&'a str, Harness, &'a dyn Fn(&Arc<Client>));
+        let ends: [Change; 3] = [
+            ("opting out", harness(true), &|client| turn(client, false)),
+            ("stopping a watch", watched(), &|client| client.stop_watch()),
+            ("a watch that ran out", watched(), &|client| {
+                client.check_watch(|| now + 61_000);
+            }),
+        ];
+        for (name, h, end) in ends {
+            let client = h.client.clone();
+            AFTER_SAVE.set(Some(Box::new(move || turn(&client, true))));
+            end(&h.client);
+            assert!(h.client.is_sharing(), "{name}: sharing is on again");
+            assert_eq!(sent(&h, "sharing_turned_off"), 0, "{name}");
+        }
+        let starts: [Change; 2] = [
+            ("sharing_turned_on", harness(false), &|client| {
+                turn(client, true)
+            }),
+            ("watch_started", harness(true), &|client| {
+                client.start_watch("FB-2", 14)
+            }),
+        ];
+        for (event, h, start) in starts {
+            let client = h.client.clone();
+            AFTER_SAVE.set(Some(Box::new(move || {
+                client.replace_install_id();
+            })));
+            start(&h.client);
+            assert!(h.client.is_sharing(), "{event}: under a new ID");
+            assert_eq!(sent(&h, event), 0, "{event}");
         }
     }
 

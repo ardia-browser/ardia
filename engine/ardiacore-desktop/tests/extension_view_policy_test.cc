@@ -180,7 +180,8 @@ void TestAPageOutsideArdiaLeavesTheWaitingCallAlone() {
   int other;
   const int request = calls.Call("tab", &browser);
   assert(calls.Call("", &other) == 0);
-  assert((calls.answers == Answers{{}, {}}));
+  assert(calls.Call("moved out", &other, 0) == 0);
+  assert((calls.answers == Answers{{}, {}, {}}));
   assert(calls.requests.IsWaiting(request, &browser, 1, "alpha"));
 }
 

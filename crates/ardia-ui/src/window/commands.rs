@@ -60,7 +60,7 @@ impl BrowserWindowView {
 
     fn profile_step(&self, delta: i32) -> Option<ProfileId> {
         let current = &self.state.window(self.window_id.as_str())?.profile_id;
-        let order = &self.state.profile_order;
+        let order = self.state.switcher_order(current);
         if order.len() < 2 {
             return None;
         }

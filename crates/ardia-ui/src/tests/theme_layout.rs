@@ -145,7 +145,7 @@ fn a_themes_gap_under_the_top_apps_holds_when_they_scroll_and_nothing_is_pinned(
     }
 }
 
-fn swipe_past_the_first_space(browser: &Browser, cx: &mut TestAppContext) {
+pub(super) fn swipe_past_the_first_space(browser: &Browser, cx: &mut TestAppContext) {
     let at = browser.drawn(cx, "sidebar").center();
     let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(at, None, Modifiers::none());

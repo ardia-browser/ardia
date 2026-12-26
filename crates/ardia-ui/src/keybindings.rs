@@ -216,6 +216,7 @@ pub fn profile_shortcut_index(state: &BrowserState, id: &str) -> Option<usize> {
     state
         .profile_order
         .iter()
+        .filter(|known| !state.profile_hidden(known))
         .position(|known| known.as_str() == profile)
 }
 
@@ -733,7 +734,7 @@ pub fn signature(state: &BrowserState) -> u64 {
         shortcuts.to_string().hash(&mut hasher);
     }
     for profile in state.profile_order.iter() {
-        profile.as_str().hash(&mut hasher);
+        (profile.as_str(), state.profile_hidden(profile)).hash(&mut hasher);
     }
     hasher.finish()
 }
@@ -755,7 +756,7 @@ pub fn sync(state: &BrowserState, cx: &mut App) -> bool {
     {
         return false;
     }
-    let sources = default_sources(platform, &state.profile_order);
+    let sources = state.shortcut_sources(platform);
     let map = resolve_bindings_on(&sources, &state.settings.shortcuts, &layer);
     install_on(platform, &sources, &map, signature, cx);
     true
@@ -801,7 +802,7 @@ pub fn page_command_for_keys_on(
     {
         return Some(SAFE_MODE_COMMAND.to_owned());
     }
-    let sources = default_sources(platform, &state.profile_order);
+    let sources = state.shortcut_sources(platform);
     let map = resolve_bindings_on(&sources, &state.settings.shortcuts, &hint_layer(platform));
     page_command_on(platform, &sources, &map, keys, little_ardia, reach)
 }
@@ -959,7 +960,7 @@ pub(crate) fn with_hint_map<R>(
     let layer = hint_layer(platform);
     let key = hint_key(state, platform, &layer);
     let resolve = || {
-        let sources = default_sources(platform, &state.profile_order);
+        let sources = state.shortcut_sources(platform);
         resolve_bindings_on(&sources, &state.settings.shortcuts, &layer)
     };
     RESOLVED.with_borrow_mut(|resolved| {
@@ -982,7 +983,7 @@ fn hint_key(state: &BrowserState, platform: Platform, layer: &ShiftLayer) -> u64
         keys.hash(&mut hasher);
     }
     for profile in state.profile_order.iter() {
-        profile.as_str().hash(&mut hasher);
+        (profile.as_str(), state.profile_hidden(profile)).hash(&mut hasher);
     }
     hasher.finish()
 }

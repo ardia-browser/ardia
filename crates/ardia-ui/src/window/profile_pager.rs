@@ -34,7 +34,7 @@ pub fn neighbours(
     state: &BrowserState,
     current: &ProfileId,
 ) -> (Option<ProfileId>, Option<ProfileId>) {
-    let order = &state.profile_order;
+    let order = state.switcher_order(current);
     let Some(at) = order.iter().position(|id| id == current) else {
         return (None, None);
     };

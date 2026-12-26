@@ -751,7 +751,14 @@ impl AppCoordinator {
             }),
             "closeTabGroup" => tab.is_some_and(|t| state.group_of(t.id.as_str()).is_some()),
             "switchProfile" => arg.is_some_and(|profile| state.profile(profile).is_some()),
-            "nextProfile" | "previousProfile" => state.profile_order.len() > 1,
+            "nextProfile" | "previousProfile" => {
+                window
+                    .and_then(|w| state.window(w.as_str()))
+                    .map_or(state.profile_order.len(), |w| {
+                        state.switcher_order(&w.profile_id).len()
+                    })
+                    > 1
+            }
             "findNext" | "findPrevious" => tab.is_some_and(|t| !t.live.find.query.is_empty()),
             "togglePageEngine" => tab
                 .is_some_and(|t| ardia_state::engines::switchable_engine(&state.settings, &t.url)),

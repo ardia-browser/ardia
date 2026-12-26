@@ -45,6 +45,7 @@ impl Tx<'_> {
         id: &ProfileId,
         patch: ProfilePatch,
     ) -> Result<(), ActionError> {
+        self.s.refuse_hiding_the_last(id, &patch)?;
         let profiles = Arc::make_mut(&mut self.s.profiles);
         let profile = profiles
             .get_mut(id)
@@ -101,6 +102,7 @@ impl Tx<'_> {
         if let Some(sync_tabs) = patch.sync_tabs {
             profile.sync_tabs = sync_tabs;
         }
+        profile.visibility = patch.hidden.map_or(profile.visibility, Into::into);
         if let Some(manager) = patch.password_manager {
             profile.password_manager = manager;
         }
@@ -199,6 +201,7 @@ impl Tx<'_> {
         self.note_data_to_delete(id);
         Arc::make_mut(&mut self.s.profiles).shift_remove(id);
         self.s.profile_order = Arc::new(order);
+        self.s.keep_a_profile_shown();
         let stale: Vec<WindowId> = self
             .s
             .windows

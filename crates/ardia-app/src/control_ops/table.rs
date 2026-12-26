@@ -182,7 +182,7 @@ mod tests {
         catalog.sort_all_objects();
         assert_eq!(
             format!("{:x}", Sha256::digest(catalog.to_string())),
-            "d1f251b080f2cc730c9d97a11d17adbbb3aa889a2892203820acbe5c53a8be44",
+            "16a66484423df460b0514244c18ea3c8d2081d71b2229ec27d87feed15bf100d",
             "review changes to the ordered socket catalog and its schemas before updating the digest"
         );
     }

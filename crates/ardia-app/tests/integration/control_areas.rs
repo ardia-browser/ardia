@@ -683,7 +683,7 @@ fn profiles_answer_like_the_old_socket() {
         rig.error("profiles.update", json!({ "profile": work })),
         err(
             "bad_request",
-            "profiles.update needs name, icon, pinnedCollapsed, shareTopApps or syncTabs."
+            "profiles.update needs name, icon, pinnedCollapsed, shareTopApps, hidden or syncTabs."
         )
     );
     assert_eq!(

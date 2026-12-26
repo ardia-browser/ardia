@@ -16,6 +16,31 @@ pub fn icon_title(has_icon: bool) -> &'static str {
     }
 }
 
+pub fn hide_msgs(profile: &ProfileId, hidden: bool) -> Vec<Msg> {
+    vec![
+        Msg::Count(if hidden {
+            "profiles_hidden"
+        } else {
+            "profiles_shown"
+        }),
+        Msg::Store(Action::UpdateProfile {
+            profile: profile.clone(),
+            patch: ProfilePatch {
+                hidden: Some(hidden),
+                ..ProfilePatch::default()
+            },
+        }),
+    ]
+}
+
+pub fn hide_title(hidden: bool) -> &'static str {
+    if hidden {
+        "Show Profile"
+    } else {
+        "Hide Profile"
+    }
+}
+
 pub fn profile_item_menu(
     state: &BrowserState,
     profile: &ProfileId,
@@ -41,6 +66,14 @@ pub fn profile_item_menu(
                 .entry()
         })
         .collect();
+    let hidden = found.visibility.is_hidden();
+    let hide = MenuItem::new("profile-hide", hide_title(hidden))
+        .icon(if hidden { Icon::Eye } else { Icon::EyeSlash })
+        .enabled(hidden || state.can_hide_profile(profile));
+    let hide = hide_msgs(profile, !hidden)
+        .into_iter()
+        .fold(hide, MenuItem::msg)
+        .entry();
     sections(vec![
         vec![
             MenuItem::new("profile-rename", "Rename…")
@@ -58,6 +91,7 @@ pub fn profile_item_menu(
             MenuEntry::submenu("profile-color", "Color", Some(Icon::Palette), colors),
         ],
         vec![
+            hide,
             MenuItem::new("profile-settings", "Profile Settings…")
                 .icon(Icon::Gear)
                 .msg(Msg::ProfileSettings(profile.clone()))
@@ -91,7 +125,14 @@ mod tests {
         let menu = profile_item_menu(&state, &id, None);
         assert_eq!(
             titles(&menu),
-            vec!["Rename…", "Add Icon…", "Color", "-", "Profile Settings…"]
+            vec![
+                "Rename…",
+                "Add Icon…",
+                "Color",
+                "-",
+                "Hide Profile",
+                "Profile Settings…"
+            ]
         );
         let Some(MenuEntry::Submenu(colors)) = find(&menu, &["Color"]) else {
             panic!("no color submenu");

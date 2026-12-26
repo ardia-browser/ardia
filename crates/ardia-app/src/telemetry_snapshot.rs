@@ -335,6 +335,16 @@ fn profile_props(profile_map: &ProfileMap, settings: &Settings) -> Map<String, V
         "sync_open_tabs_profiles".into(),
         json!(profiles.iter().filter(|p| p.sync_tabs).count().to_string()),
     );
+    out.insert(
+        "hidden_profiles".into(),
+        json!(
+            profiles
+                .iter()
+                .filter(|p| p.visibility.is_hidden())
+                .count()
+                .to_string()
+        ),
+    );
     out
 }
 

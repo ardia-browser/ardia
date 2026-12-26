@@ -34,8 +34,8 @@ use crate::profiles::layer::{PeopleMsg, ProfilePlace};
 use crate::profiles::{PROFILE_SYMBOLS, profile_badge, tokens as profile_tokens};
 use crate::reorder_row::trade_index;
 use crate::scale::px;
-use crate::settings::SettingsWindowView;
 use crate::settings::panes::selected_profile;
+use crate::settings::{SettingsWindowView, hide_profile};
 use crate::sidebar::motion_clock;
 
 pub const PILL_HEIGHT: f32 = ardia_theme::tokens::pill_height::PROMPT;
@@ -99,7 +99,7 @@ pub fn icon_picker_msgs(profile: &ProfileId, anchor: Option<Anchor>) -> Vec<Msg>
     ]
 }
 
-fn send_all(emit: &Emit, msgs: Vec<Msg>, window: &mut Window, cx: &mut App) {
+pub(super) fn send_all(emit: &Emit, msgs: Vec<Msg>, window: &mut Window, cx: &mut App) {
     for msg in msgs {
         emit.send(msg, window, cx);
     }
@@ -1046,6 +1046,7 @@ impl RenderOnce for ProfileTray {
             .when(chosen && thumb.is_none(), |pill| {
                 TabControl::selected_fill(pill, chosen, &pill_palette)
             })
+            .map(|pill| hide_profile::dim(pill, found.visibility, chosen))
             .when(!chosen && is_lifted, |pill| {
                 TabControl::backing(pill, p.panel)
             })

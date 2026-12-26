@@ -424,7 +424,7 @@ pub fn stationary_player(
 }
 
 pub fn shares_card(c: &Chrome) -> bool {
-    let order = &c.state.profile_order;
+    let order = &c.state.switcher_order(&c.window.profile_id);
     c.state.settings.playing_now_across_profiles
         && c.window.kind != ardia_state::windows::WindowKind::Incognito
         && order.len() > 1
@@ -433,7 +433,7 @@ pub fn shares_card(c: &Chrome) -> bool {
 
 fn stationary_at(c: &Chrome, profile: &ProfileId, slot: usize, position: f32) -> Stationary {
     let window = c.window.id.as_str();
-    let order = &c.state.profile_order;
+    let order = &c.state.switcher_order(&c.window.profile_id);
     let before = slot.checked_sub(1).and_then(|at| order.get(at));
     let after = order.get(slot + 1);
     let shift = |other: Option<&ProfileId>| {
@@ -1362,7 +1362,7 @@ pub fn shared_card(
         return None;
     }
     let window = c.window.id.as_str();
-    let order = &c.state.profile_order;
+    let order = &c.state.switcher_order(&c.window.profile_id);
     let slot = lead_slot(position, order.len());
     let profile = order.get(slot)?;
     let key = motion_key(window, profile, true);
@@ -1412,7 +1412,7 @@ pub fn step_shared_motion(c: &Chrome, position: f32) {
     if !shares_card(c) {
         return;
     }
-    let order = &c.state.profile_order;
+    let order = &c.state.switcher_order(&c.window.profile_id);
     let profile = order
         .get(lead_slot(position, order.len()))
         .unwrap_or(&c.window.profile_id);

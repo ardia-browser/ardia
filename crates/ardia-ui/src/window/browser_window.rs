@@ -148,6 +148,13 @@ struct OverlayState {
     keyboard_overlay_open: bool,
 }
 
+type SyncedShortcuts = (
+    Arc<ardia_state::settings::Settings>,
+    Arc<Vec<ProfileId>>,
+    u64,
+    Arc<ardia_state::state::ProfileMap>,
+);
+
 pub struct BrowserWindowView {
     pub(crate) host: Arc<dyn UiHost>,
     pub(crate) asked_decorations: gpui::WindowDecorations,
@@ -231,11 +238,7 @@ pub struct BrowserWindowView {
     fresh_tab: Option<crate::window::fresh_tab::FreshTab>,
     find_tab: Option<TabId>,
     find_memory: crate::content::find_bar::FindMemory,
-    synced: Option<(
-        Arc<ardia_state::settings::Settings>,
-        Arc<Vec<ProfileId>>,
-        u64,
-    )>,
+    synced: Option<SyncedShortcuts>,
     page_full_screen: crate::window::page_full_screen::PageFullScreen,
     full_screen_counts: crate::window::page_full_screen::EntryCounts,
     peek_focus: Option<(TabId, Option<TabId>)>,
@@ -1178,8 +1181,11 @@ impl BrowserWindowView {
             crate::sidebar::hover_card::interrupt(self.window_id.as_str(), window, cx);
             crate::sidebar::strip_hover::interrupt(self.window_id.as_str(), window);
             crate::sidebar::row_look::clear_hovered(self.window_id.as_str());
-            let order = &self.state.profile_order;
+            let order = self.state.switcher_order(&browser.profile_id);
             let from = order.iter().position(|p| *p == self.shown_profile);
+            let before = self.state.switcher_order(&self.shown_profile);
+            let was = before.iter().position(|p| *p == self.shown_profile);
+            let pages_moved = was.is_some() && was != from;
             let to = order.iter().position(|p| *p == browser.profile_id);
             self.shown_profile = browser.profile_id.clone();
             crate::press_telemetry::profile_switched(&browser, self.state.profiles.len(), window);
@@ -1193,7 +1199,11 @@ impl BrowserWindowView {
                     .is_some_and(|layout| layout.sidebar.is_some() || layout.peek.is_some());
                 let slide = animate && sidebar_on_screen && from.is_some();
                 crate::sidebar::pager::with_pager(self.window_id.as_str(), |pager| {
-                    pager.follow(&browser.profile_id, to, now, slide)
+                    if pages_moved {
+                        pager.page_to(&browser.profile_id, to, now, false);
+                    } else {
+                        pager.follow(&browser.profile_id, to, now, slide);
+                    }
                 });
             }
             if animate {
@@ -1366,14 +1376,16 @@ impl BrowserWindowView {
             Arc::clone(&self.state.settings),
             Arc::clone(&self.state.profile_order),
             keybindings::shift_layer_mark(cx),
+            Arc::clone(&self.state.profiles),
         );
         let same = self
             .synced
             .as_ref()
-            .is_some_and(|(settings, profiles, layer)| {
+            .is_some_and(|(settings, order, layer, profiles)| {
                 Arc::ptr_eq(settings, &current.0)
-                    && Arc::ptr_eq(profiles, &current.1)
+                    && Arc::ptr_eq(order, &current.1)
                     && *layer == current.2
+                    && Arc::ptr_eq(profiles, &current.3)
             });
         if !same {
             keybindings::sync(&self.state, cx);
@@ -2833,7 +2845,9 @@ impl BrowserWindowView {
         let Some(browser) = self.state.window(self.window_id.as_str()).cloned() else {
             return;
         };
-        if browser.profile_id.is_incognito() || self.state.profile_order.len() < 2 {
+        if browser.profile_id.is_incognito()
+            || self.state.switcher_order(&browser.profile_id).len() < 2
+        {
             return;
         }
         let now = crate::sidebar::motion_clock::now();
@@ -2879,7 +2893,7 @@ impl BrowserWindowView {
         let current = browser.profile_id.clone();
         let between = crate::sidebar::pager::pager_position(self.window_id.as_str(), now)
             .and_then(|position| {
-                crate::sidebar::pager::tint_between(&self.state.profile_order, position)
+                crate::sidebar::pager::tint_between(&self.state.switcher_order(&current), position)
             })
             .filter(|(lower, upper, _)| !(*lower == current && *upper == current));
         let Some((lower, upper, fraction)) = between else {

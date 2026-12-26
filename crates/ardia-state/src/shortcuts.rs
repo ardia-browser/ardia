@@ -1,8 +1,10 @@
-use crate::commands::{COMMANDS, Command, DESKTOP_KEYS};
+use crate::commands::{COMMANDS, DESKTOP_KEYS};
 use crate::ids::ProfileId;
 use indexmap::IndexMap;
 use std::collections::HashMap;
 use std::fmt::Write as _;
+
+mod profile_keys;
 
 #[cfg(test)]
 mod shipped_keys;
@@ -430,6 +432,14 @@ fn platform_keys(id: &str, mac: &'static [&'static str], platform: Platform) -> 
 pub const PROFILE_SHORTCUTS: usize = 9;
 
 pub fn default_sources(platform: Platform, profiles: &[ProfileId]) -> Vec<ShortcutSource> {
+    default_sources_hiding(platform, profiles, |_| false)
+}
+
+pub fn default_sources_hiding(
+    platform: Platform,
+    profiles: &[ProfileId],
+    hidden: impl Fn(&ProfileId) -> bool,
+) -> Vec<ShortcutSource> {
     let mut sources = Vec::with_capacity(COMMANDS.len() + profiles.len() * 2);
     for spec in COMMANDS.iter().filter(|spec| spec.offered_on(platform)) {
         let id = spec.command.id();
@@ -447,35 +457,18 @@ pub fn default_sources(platform: Platform, profiles: &[ProfileId]) -> Vec<Shortc
             });
         }
     }
-    for (i, profile) in profiles.iter().enumerate() {
-        let keys = if i < PROFILE_SHORTCUTS {
-            let digit = char::from_digit((i + 1) as u32, 10).unwrap_or('1');
-            let modifiers = if platform.is_mac() {
-                Modifiers {
-                    control: true,
-                    ..Modifiers::NONE
-                }
-            } else {
-                Modifiers {
-                    option: true,
-                    ..Modifiers::NONE
-                }
-            };
-            vec![Shortcut::new(Key::Char(digit), modifiers)]
-        } else {
-            Vec::new()
-        };
-        sources.push(ShortcutSource {
-            id: format!("{}:{profile}", Command::SwitchProfile.id()),
-            keys,
-            fixed: false,
-        });
-        sources.push(ShortcutSource {
-            id: format!("{}:{profile}", Command::NewLittleArdia.id()),
-            keys: Vec::new(),
-            fixed: false,
-        });
-    }
+    let modifiers = if platform.is_mac() {
+        Modifiers {
+            control: true,
+            ..Modifiers::NONE
+        }
+    } else {
+        Modifiers {
+            option: true,
+            ..Modifiers::NONE
+        }
+    };
+    sources.extend(profile_keys::sources(modifiers, profiles, hidden));
     sources
 }
 
@@ -1142,14 +1135,14 @@ mod tests {
         for platform in crate::platform::Platform::ALL {
             let sources = default_sources(platform, &[]);
             let mut overrides = IndexMap::new();
-            for command in Command::ALL {
+            for command in crate::commands::Command::ALL {
                 if command.refusal_on(platform).is_some() {
                     set_override(&mut overrides, command.id(), Some(&glyph("⌘T")));
                 }
             }
             let map = ShortcutMap::resolve(&sources, &overrides);
             assert_eq!(map.command_for(&glyph("⌘T")), Some("newTab"));
-            for command in Command::ALL {
+            for command in crate::commands::Command::ALL {
                 assert_eq!(
                     map.bindings_for(command.id()).is_some(),
                     command.refusal_on(platform).is_none(),

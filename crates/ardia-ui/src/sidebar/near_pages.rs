@@ -9,7 +9,7 @@ pub(super) fn paging_index(c: &Chrome) -> Option<usize> {
         return None;
     }
     c.state
-        .profile_order
+        .switcher_order(&c.window.profile_id)
         .iter()
         .position(|id| *id == c.window.profile_id)
 }

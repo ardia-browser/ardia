@@ -602,7 +602,7 @@ fn settings_sections_arrive_and_default_keybindings_build_cleanly(cx: &mut TestA
 
     let state = shared.store().snapshot();
     let platform = ardia_state::shortcuts::Platform::current();
-    let sources = ardia_state::shortcuts::default_sources(platform, &state.profile_order);
+    let sources = state.shortcut_sources(platform);
     let map = crate::keybindings::resolve_bindings(&sources, &state.settings.shortcuts);
     let bindings = cx.read(|cx| command_bindings(&sources, &map, cx));
     assert!(

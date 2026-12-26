@@ -54,19 +54,16 @@ impl ProfileSteps {
 }
 
 pub fn profile_step_area(c: &Chrome) -> Option<impl IntoElement + use<>> {
-    if !c.state.settings.mouse_buttons_switch_profiles
-        || c.window.kind == WindowKind::Incognito
-        || c.state.profile_order.len() < 2
-    {
+    if !c.state.settings.mouse_buttons_switch_profiles || c.window.kind == WindowKind::Incognito {
         return None;
     }
-    let index = c
-        .state
-        .profile_order
-        .iter()
-        .position(|id| *id == c.window.profile_id)?;
+    let order = c.state.switcher_order(&c.window.profile_id);
+    if order.len() < 2 {
+        return None;
+    }
+    let index = order.iter().position(|id| *id == c.window.profile_id)?;
     let steps = ProfileSteps {
-        order: Arc::clone(&c.state.profile_order),
+        order,
         at: Cell::new(index),
         bound: MouseShortcutTable::of(c.state),
         emit: c.emit.clone(),

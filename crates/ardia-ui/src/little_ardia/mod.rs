@@ -924,11 +924,13 @@ impl LittleArdiaWindowView {
                 }
             }
             "nextProfile" | "previousProfile" => {
-                let order = self.state.profile_order.clone();
                 let current = self
                     .state
                     .window(self.window_id.as_str())
                     .map(|w| w.profile_id.clone());
+                let order = current
+                    .as_ref()
+                    .map_or_else(Default::default, |c| self.state.switcher_order(c));
                 if let Some(at) = current.and_then(|c| order.iter().position(|p| *p == c))
                     && order.len() > 1
                 {

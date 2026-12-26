@@ -35,6 +35,7 @@ fn row(s: &BrowserState, id: &ProfileId) -> Value {
         "sharesDataWith": shares,
         "shareTopApps": p.share_top_apps,
         "syncTabs": p.sync_tabs,
+        "hidden": p.visibility.is_hidden(),
         "pinnedCollapsed": p.pinned_collapsed.unwrap_or(false),
         "createdAt": p.created_at,
     })
@@ -149,16 +150,18 @@ fn update(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> 
         icon: p.get("icon").map(|v| v.as_str().map(str::to_owned)),
         pinned_collapsed: p.get("pinnedCollapsed").and_then(Value::as_bool),
         share_top_apps: p.get("shareTopApps").and_then(Value::as_bool),
+        hidden: p.get("hidden").and_then(Value::as_bool),
         ..ProfilePatch::default()
     };
     let touched = patch.name.is_some()
         || patch.icon.is_some()
         || patch.pinned_collapsed.is_some()
-        || patch.share_top_apps.is_some();
+        || patch.share_top_apps.is_some()
+        || patch.hidden.is_some();
     let sync_tabs = p.get("syncTabs").and_then(Value::as_bool);
     if !touched && sync_tabs.is_none() {
         return Err(bad(
-            "profiles.update needs name, icon, pinnedCollapsed, shareTopApps or syncTabs.",
+            "profiles.update needs name, icon, pinnedCollapsed, shareTopApps, hidden or syncTabs.",
         ));
     }
     if touched {
@@ -379,6 +382,7 @@ pub const METHODS: &[SocketMethod] = &[
             "icon": {"type": ["string", "null"], "description": "An emoji, or null for none"},
             "pinnedCollapsed": schema::bool("Fold its pinned area"),
             "shareTopApps": schema::bool("Share Top Apps"),
+            "hidden": schema::bool("Keep it out of the profile switcher; its tabs and data stay"),
             "syncTabs": schema::bool("Sync its open tabs")
         }), &["profile"])
     },

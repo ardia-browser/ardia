@@ -317,14 +317,14 @@ pub fn dots_shown(c: &Chrome) -> bool {
     c.state.settings.show_profile_dots
         && !crate::sidebar::header::minimal_parts_hidden(c)
         && !ardia_theme::theme_look::hides("profile")
-        && c.state.profile_order.len() > 1
         && c.window.kind != WindowKind::Incognito
+        && c.state.switcher_order(&c.window.profile_id).len() > 1
 }
 
 pub fn footer_update_fit(c: &Chrome) -> update_button::Fit {
     use update_button::Fit;
     let dots = if dots_shown(c) {
-        c.state.profile_order.len() as f32 * switcher_cell(false)
+        c.state.switcher_order(&c.window.profile_id).len() as f32 * switcher_cell(false)
     } else {
         0.0
     };
@@ -359,7 +359,7 @@ fn dots(c: &Chrome, side_room: f32, position: f32) -> AnyElement {
     let p = *c.p;
     let window_id = c.window.id.clone();
     let key = window_id.as_str().to_owned();
-    let ids = c.state.profile_order.clone();
+    let ids = c.state.switcher_order(&c.window.profile_id);
     let width = c.layout.sidebar_width;
     let saved: Vec<Option<String>> = ids
         .iter()
@@ -416,6 +416,7 @@ fn dots(c: &Chrome, side_room: f32, position: f32) -> AnyElement {
         let emit = c.emit.clone();
         let key = key.clone();
         let ids = ids.clone();
+        let everyone = c.state.profile_order.clone();
         let widths = widths.clone();
         move |window: &mut gpui::Window, cx: &mut gpui::App| {
             let done = with_footer(&key, |s| s.reorder.take());
@@ -432,7 +433,10 @@ fn dots(c: &Chrome, side_room: f32, position: f32) -> AnyElement {
                 ardia_telemetry::counts::count("profile_dot_reorders");
                 emit.send(
                     Msg::Store(Action::ReorderProfiles {
-                        order: moved_order(&ids, from, to),
+                        order: ardia_state::hidden_profiles::around_hidden(
+                            &everyone,
+                            moved_order(&ids, from, to),
+                        ),
                     }),
                     window,
                     cx,

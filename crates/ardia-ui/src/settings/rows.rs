@@ -810,6 +810,8 @@ pub const ROWS: &[Row] = &[
     row("profiles.clearBrowsingData", Profiles, "Data", "Clear browsing data", Button("Clear…", Act::Command("clearBrowsingData")))
         .explains("History, cookies, site data and cached files for this profile.")
         .keys("clear history cookies cache delete data"),
+    row("profiles.hideProfile", Profiles, "Data", "Hide profile", Control::Custom(C::ProfileHidden))
+        .keys("hide profile show profile unhide hidden profiles switcher dots archive"),
     row("profiles.deleteProfile", Profiles, "Data", "Delete profile", Button("Delete…", Act::DeleteProfile))
         .explains("Removes its tabs, history, bookmarks and site data."),
     row("profiles.defaultProfile", Profiles, "All profiles", "Default profile", Control::Custom(C::DefaultProfile))

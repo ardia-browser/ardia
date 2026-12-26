@@ -16,6 +16,7 @@ pub enum Custom {
     ProfileName,
     ProfileIcon,
     ProfileSync,
+    ProfileHidden,
     OpenAtLogin,
     DownloadsFolder,
     SeparateDownloads,

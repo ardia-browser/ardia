@@ -179,7 +179,7 @@ pub fn focused_window(state: &BrowserState) -> Option<WindowId> {
 }
 
 fn profile_neighbor(state: &BrowserState, current: &ProfileId, step: isize) -> Option<ProfileId> {
-    let order = &state.profile_order;
+    let order = state.switcher_order(current);
     let at = order.iter().position(|p| p == current)? as isize;
     let len = order.len() as isize;
     (len > 1).then(|| order[(at + step).rem_euclid(len) as usize].clone())

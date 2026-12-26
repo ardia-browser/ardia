@@ -205,6 +205,15 @@
       "iphone": "shared",
       "android": "shared"
     },
+    "profile-hiding": {
+      "title": "Hide a profile without deleting it",
+      "core": "ardia-state",
+      "macos": "shared",
+      "windows": "shared",
+      "linux": "shared",
+      "iphone": "desktop-only:desktop-sidebar-and-desktop-tabs",
+      "android": "desktop-only:desktop-sidebar-and-desktop-tabs"
+    },
     "reader-mode": {
       "title": "Reader Mode",
       "core": "platform-native",

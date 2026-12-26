@@ -246,8 +246,10 @@ impl Bridge {
         let wanted = self.page_holes.get(window);
         let mut placed = self.placed_slots.get(window).into_iter().flatten();
         placed.all(|(page, slot)| {
-            let crate::reconcile::SlotPlacement::Placed(slot) = slot else {
-                return true;
+            let slot = match slot {
+                crate::reconcile::SlotPlacement::Hidden => return true,
+                crate::reconcile::SlotPlacement::Pending { attempts, .. } => return *attempts == 0,
+                crate::reconcile::SlotPlacement::Placed(slot) => slot,
             };
             let tab = self.tabs.by_right(page);
             slot.holes.iter().all(|open| {

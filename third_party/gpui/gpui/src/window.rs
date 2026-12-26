@@ -6736,6 +6736,7 @@ impl Window {
                 .set_native_view_input(&self.native_view_input_steps());
         }
         let submitted = crate::fast::composition::present(self);
+        self.note_present(submitted);
         if submitted {
             self.note_submitted();
         }

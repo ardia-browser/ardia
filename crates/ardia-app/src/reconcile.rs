@@ -8590,6 +8590,11 @@ mod tests {
         h.pump_all();
         assert!(closed(), "the engine gave the page back its shape");
         h.slots(vec![menu]);
+        h.fail_next_show("the page kept its hole");
+        h.slots(Vec::new());
+        assert!(!closed(), "a failed update leaves the hole open");
+        h.wait_until(|_| closed());
+        h.slots(vec![menu]);
         h.transport.calls.lock().truncate(calls_before);
 
         h.fail_next_show("hole update failed");

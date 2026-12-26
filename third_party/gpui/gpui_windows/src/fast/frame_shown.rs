@@ -8,24 +8,35 @@ use windows::Win32::{
 use windows::core::Interface;
 
 #[derive(Default)]
-pub(crate) struct PresentedFrame(Option<ID3D11Query>);
+pub(crate) struct PresentedFrame {
+    query: Option<ID3D11Query>,
+    incomplete: bool,
+}
 
 impl PresentedFrame {
     pub(crate) fn presented(&mut self, device: &ID3D11Device, context: &ID3D11DeviceContext) {
-        if self.0.is_none() {
+        self.incomplete = false;
+        if self.query.is_none() {
             let desc = D3D11_QUERY_DESC {
                 Query: D3D11_QUERY_EVENT,
                 MiscFlags: 0,
             };
-            unsafe { device.CreateQuery(&desc, Some(&mut self.0)) }.log_err();
+            unsafe { device.CreateQuery(&desc, Some(&mut self.query)) }.log_err();
         }
-        if let Some(query) = &self.0 {
+        if let Some(query) = &self.query {
             unsafe { context.End(query) };
         }
     }
 
+    pub(crate) fn presented_in_part(&mut self) {
+        self.incomplete = true;
+    }
+
     pub(crate) fn is_drawn(&self, context: &ID3D11DeviceContext) -> bool {
-        let Some(query) = &self.0 else {
+        if self.incomplete {
+            return false;
+        }
+        let Some(query) = &self.query else {
             return true;
         };
         let status = unsafe {
@@ -57,12 +68,17 @@ mod tests {
         assert!(frame.is_drawn(&context), "nothing was presented yet");
         for _ in 0..3 {
             frame.presented(&device, &context);
-            assert!(frame.0.is_some(), "the device makes event queries");
+            assert!(frame.query.is_some(), "the device makes event queries");
             let limit = Instant::now() + Duration::from_secs(5);
             while !frame.is_drawn(&context) {
                 assert!(Instant::now() < limit, "the GPU never finished");
                 std::thread::yield_now();
             }
+            frame.presented_in_part();
+            assert!(
+                !frame.is_drawn(&context),
+                "a frame shown in part waits for the next whole one"
+            );
         }
     }
 }

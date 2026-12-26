@@ -10,13 +10,14 @@ use crate::UiHost;
 type CutPages = (Vec<(TabId, Rect)>, Vec<(TabId, PageHole)>);
 
 const LONGEST_WAIT: u8 = 6;
+const LONGEST_HOLD: u8 = 4;
 
 #[derive(Default)]
 struct Cuts {
     open: CutPages,
     waiting: Option<Waiting>,
     ticking: bool,
-    closing: bool,
+    closing: u8,
 }
 
 enum Tick {
@@ -51,7 +52,11 @@ impl Cuts {
                 pages: (frames.clone(), holes),
             });
         }
-        self.open = (frames, ready);
+        let drawn = (frames, ready);
+        if closes(&self.open, &drawn) {
+            self.closing = LONGEST_HOLD;
+        }
+        self.open = drawn;
         self.waiting.is_some() && !std::mem::replace(&mut self.ticking, true)
     }
 
@@ -71,11 +76,13 @@ impl Cuts {
 
     fn holds(&mut self, drawn: Option<CutPages>, closed: impl FnOnce() -> bool) -> bool {
         if drawn.is_some_and(|drawn| closes(&self.open, &drawn)) {
-            self.closing = true;
+            self.closing = LONGEST_HOLD;
             return true;
         }
-        self.closing = self.closing && !closed();
-        self.closing
+        if self.closing > 0 {
+            self.closing = if closed() { 0 } else { self.closing - 1 };
+        }
+        self.closing > 0
     }
 }
 
@@ -345,22 +352,34 @@ mod tests {
         let tab = TabId::new("a");
         let page = vec![(tab.clone(), Rect::new(0.0, 0.0, 800.0, 600.0))];
         let hole = PageHole::new(Rect::new(0.0, 10.0, 100.0, 50.0), 4.0);
+        let open = (page.clone(), vec![(tab, hole)]);
         let mut cuts = Cuts {
-            open: (page.clone(), vec![(tab, hole)]),
+            open: open.clone(),
             ..Cuts::default()
         };
         let empty = (page, Vec::new());
-        assert!(cuts.holds(Some(empty.clone()), || true), "first it closes");
+        let next = || Some(empty.clone());
+        assert!(cuts.holds(next(), || true), "first it closes");
         cuts.draw(empty.0.clone(), Vec::new());
         assert!(cuts.holds(None, || false), "the engine hasn't covered it");
-        assert!(
-            cuts.holds(Some(empty.clone()), || false),
-            "nor for a newer frame"
-        );
+        assert!(cuts.holds(next(), || false), "nor for a newer frame");
         assert!(!cuts.holds(None, || true), "covered: show the frame");
+        assert!(!cuts.holds(next(), || false), "nothing closes any more");
+        cuts.open = open.clone();
+        cuts.draw(empty.0.clone(), Vec::new());
+        let reported = Some((Vec::new(), Vec::new()));
         assert!(
-            !cuts.holds(Some(empty), || false),
-            "nothing closes any more"
+            cuts.holds(reported, || false),
+            "a frame drawn but not shown still closes when it is shown"
+        );
+        assert!(!cuts.holds(None, || true), "covered: show that one, too");
+        cuts.open = open;
+        cuts.draw(empty.0.clone(), Vec::new());
+        let held = (0..20).take_while(|_| cuts.holds(next(), || false)).count();
+        assert!(held < usize::from(LONGEST_HOLD), "held {held} times");
+        assert!(
+            !cuts.holds(next(), || false),
+            "a hole that never closes doesn't slow later frames"
         );
         assert!(
             !Cuts::default().holds(Some((Vec::new(), Vec::new())), || false),

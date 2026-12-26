@@ -16,11 +16,12 @@ function page() {
   const root = {};
   const document = { documentElement: root, addEventListener: (type, run) => (listeners[type] = run) };
   const post = (kind, data) => posted.push(`${kind} ${data.text}`);
-  vm.runInNewContext(`(() => {${WORLD.slice(from, to)}})()`, { document, post, innerHeight: 600 });
+  vm.runInNewContext(`(() => {${WORLD.slice(from, to)}})()`, { document, post, innerHeight: 600, addEventListener: (type, run) => (listeners[type] = run) });
   const over = (href, more = {}) =>
     listeners.mouseover({ isTrusted: true, clientY: 5, target: { closest: () => (href === null ? null : { href }) }, ...more });
   const leave = (target = root, isTrusted = true) => listeners.mouseleave({ isTrusted, target });
-  return { posted, over, leave };
+  const hide = () => listeners.pagehide({ isTrusted: true });
+  return { posted, over, leave, hide };
 }
 
 test("a link's address is sent once while the pointer moves inside it, and cleared next to it", () => {
@@ -41,6 +42,14 @@ test("leaving the page clears the address", () => {
   leave();
   leave();
   assert.deepEqual(posted, ["status https://a.test/", "status "]);
+});
+
+test("going back to a page shows the address of a link the pointer is still on", () => {
+  const { posted, over, hide } = page();
+  over("https://a.test/");
+  hide();
+  over("https://a.test/");
+  assert.deepEqual(posted, ["status https://a.test/", "status https://a.test/"]);
 });
 
 test("a page can't fake a hovered link, and a link inside a drawing breaks nothing", () => {

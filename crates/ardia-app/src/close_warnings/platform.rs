@@ -666,13 +666,20 @@ mod tests {
         let already = crate::coordinator::leaving::ended().len();
         let rig = Rig::new();
         let (pages, reply) = rig.silent_pages(2, 0);
+        let document = |page| {
+            rig.engine
+                .tab_info(page)
+                .expect("a page")
+                .committed_document_count
+        };
+        let asked: Vec<_> = pages.iter().map(|page| (*page, document(*page))).collect();
         rig.answer_time_passes();
         assert!(rig.engine.answer_leave_prompt(pages[0], true));
         assert!(rig.engine.answer_leave_prompt(pages[1], true));
         assert_eq!(rig.answer(reply), Ok(json!({ "ok": true })));
         let agreed = rig.engine.agreed_closes();
-        let said_yes = |page| agreed.iter().any(|(closed, _)| closed == page);
-        assert!(pages.iter().all(said_yes), "{pages:?} against {agreed:?}");
+        let as_asked = asked.iter().all(|asked| agreed.contains(asked));
+        assert!(as_asked, "{asked:?} against {agreed:?}");
         assert_eq!(agreed.len(), 2);
         assert_eq!(crate::coordinator::leaving::ended().len(), already);
     }

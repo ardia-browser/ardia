@@ -1019,10 +1019,12 @@ def report_build_sizes(build):
 
 def evict_sticky_entries(root, profiles, budget, protected=()):
     entries = {}
+    active_incremental = []
     for profile in profiles:
+        if profile in protected:
+            active_incremental.extend([path] for path in sticky_children(profile / "incremental"))
+            continue
         for name in ("incremental", "deps", ".fingerprint", "build"):
-            if profile in protected and name != "incremental":
-                continue
             for path in sticky_children(profile / name):
                 match = LEGACY_ARTIFACT.search(path.name)
                 if name == "build" and not match and path.is_dir():
@@ -1032,13 +1034,14 @@ def evict_sticky_entries(root, profiles, budget, protected=()):
                     key = (profile, match[1]) if match and name != "incremental" else path
                     entries.setdefault(key, []).append(path)
 
-    def priority(group):
-        return group[0].parent.name != "incremental", max(path.stat().st_mtime for path in group)
+    def modified(group):
+        return max(path.stat().st_mtime for path in group)
 
-    groups = sorted(entries.values(), key=priority)
+    groups = sorted(entries.values(), key=lambda group: (group[0].parent.name != "incremental", modified(group)))
     for profile in profiles:
         if profile not in protected:
             groups.extend([path] for path in sticky_children(profile) if path.is_file() or path.name == "examples")
+    groups.extend(sorted(active_incremental, key=modified))
     for group in groups:
         if shutil.disk_usage(root).used <= budget:
             return

@@ -100,6 +100,13 @@ don't see those entries. `release-rpm-install` saves none of its own, so it down
 8 vCPUs: 16 built the same commit in 82 seconds against 72. `Linux GPUI scripts` stays on `ubuntu-24.04` because it runs
 beside the build and ends before verification does.
 
+`gpui-verify-arm64` starts with `gpui-arm64` instead of after it: it installs packages and fetches the engine while the app
+compiles, then waits for that build's upload. The arm64 build runs only when its engine table changes, so its verify caches are
+usually cold and the overlap hides them. `gpui-verify` (x64) runs far more often and still starts after its build, because two
+idle 8-vCPU runners would cost more than they save there. `prune-sticky` empties the profiles a build didn't use before it touches
+that build's `incremental` folder: with the opposite order the arm64 disk kept 0.8 GB of it and the same source change compiled
+in 152 seconds instead of 94, on 16 and 32 vCPUs alike.
+
 `deploy.yml` builds the docs and dashboard on the runner, in the same pinned Alpine image production uses, and sends
 Hexclave a Dockerfile and one `app.tar` (#16292). Hexclave's own builder has one worker and a slow disk: there the docs' npm installs
 and Next.js build took 190–420 seconds and copying the dashboard's 48,000 `node_modules` files took 35. Keep `RUN` out

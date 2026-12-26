@@ -3124,6 +3124,20 @@
       "detected": false
     },
     {
+      "id": "import:android-password-csv",
+      "source": "import",
+      "guard": "Android Settings › Passwords › Import Passwords reads one CSV the user picks in the system picker: a file over 8 MB is refused before parsing, rows are parsed one at a time and at most 5,000 logins are kept; a row is kept only when it has no httpRealm, its url gives an https origin LoginOrigin accepts, its username passes LoginSubmits.usernameFits, its password is non-empty and at most 4,096 UTF-8 bytes, and no earlier row has the same origin and username; logins the desktop already lists, re-read from the synced view before each batch, are left alone, and nothing is queued past the synced view's 5,000-login and 4 MiB room or when that view is truncated, and one import runs at a time, so an import never replaces a desktop login it cannot see or pushes listed logins out of the view; the rest are sealed with the sync key and queued through the same saveLogin the page save prompt uses until the sync queue refuses, then each batch is confirmed in the synced view before the next",
+      "checks": [
+        "apps/android/engine/src/main/kotlin/com/ardia/logins/PasswordCsv.kt#const val LARGEST_FILE_BYTES",
+        "apps/android/engine/src/main/kotlin/com/ardia/logins/PasswordCsv.kt#private fun login(",
+        "apps/android/app/src/main/kotlin/com/ardia/android/ui/PasswordImports.kt#private fun read(",
+        "apps/android/engine/src/main/kotlin/com/ardia/sync/LoginImports.kt#fun fits(",
+        "apps/android/app/src/test/kotlin/com/ardia/android/ui/PasswordImportTest.kt#fun skipsRowsPhonesCannotFill",
+        "apps/android/app/src/test/kotlin/com/ardia/android/ui/PasswordImportTest.kt#fun stopsAtTheSyncedViewsRoom"
+      ],
+      "detected": false
+    },
+    {
       "id": "native:linux-secret-service-items",
       "source": "native",
       "guard": "GPUI on Linux reads connected accounts, plugin secrets and the sync key from Secret Service items any same-user process could write (schemas dev.ardia.linux.ConnectedAccount and dev.ardia.linux.SyncKey, matched by xdg:schema and account): a secret over 256 KiB is refused, connected-account and plugin values must be UTF-8, the sync key must be even-length hex that decodes to exactly 32 bytes before it is used, and a missing Secret Service is an error, never an empty or plaintext store",

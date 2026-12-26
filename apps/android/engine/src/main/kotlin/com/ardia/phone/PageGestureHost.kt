@@ -36,6 +36,8 @@ object PendingCounts {
     const val PASSWORDS_UPDATED = "passwords_updated"
     const val PASSWORDS_SAVE_NEVER = "passwords_save_never"
     const val PASSWORDS_SAVE_FAILED = "passwords_save_failed"
+    const val PASSWORDS_IMPORTED = "passwords_imported"
+    const val PASSWORDS_IMPORT_FAILED = "passwords_import_failed"
 
     @Volatile
     var sink: ((field: String, by: Int, window: Long) -> Unit)? = null

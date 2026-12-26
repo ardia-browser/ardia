@@ -1333,7 +1333,10 @@ mod tests {
         assert!(runs(cx, closing, false));
         cx.update_window(closing, |_, window, _| window.remove_window())
             .expect("the window is open");
-        assert!(!runs(cx, behind, true), "still held since its window closed");
+        assert!(
+            !runs(cx, behind, true),
+            "still held since its window closed"
+        );
         sent(ardia.page, WM_KEYUP, T, true);
         assert!(runs(cx, behind, true), "held again, pressed over the page");
         forget(behind);

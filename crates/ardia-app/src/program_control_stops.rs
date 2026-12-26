@@ -4,6 +4,10 @@ use serde_json::Value;
 use super::{ControlStop, ControlStopKind, ProgramControlBook, Queued};
 use crate::coordinator::AppCoordinator;
 
+#[cfg_attr(unix, path = "program_control_stops/unix.rs")]
+#[cfg_attr(windows, path = "program_control_stops/windows.rs")]
+mod os;
+
 pub(crate) const SLOW_START_RETRIES: u8 = 3;
 
 const PUBLISH_STEPS: [(&str, &str); 12] = [
@@ -31,11 +35,7 @@ pub(super) fn publish_counts(status: &Value) -> [Option<&'static str>; 2] {
         .get("publishError")
         .and_then(Value::as_i64)
         .filter(|code| step.is_some() && *code != 0)
-        .map(|code| match (cfg!(windows), code) {
-            (true, 5) | (false, 1 | 13) => "cli_control_publish_error_access_denied",
-            (true, 32 | 33) => "cli_control_publish_error_sharing_violation",
-            _ => "cli_control_publish_error_other",
-        });
+        .map(os::publish_error_counter);
     [step, error]
 }
 

@@ -2,21 +2,21 @@
 # Lists what a packaged Ardia's main thread waits on, and compares it with scripts/tripwire/baseline-<display>.txt.
 #
 #   scripts/linux/main-thread-waits.sh --display x11|wayland --package FILE --app-library FILE --engine DIR --out DIR
-#                                      [--warm] [-- <more smoke-gpui.mjs options>]
+#                                      [-- <more smoke-gpui.mjs options>]
 #
 # With ENGINE_EXACT=false the package holds the nearest published engine, not this commit's own. The list is recorded and
 # printed, but not compared: another engine waits in other places.
 #
 # Needs libardia_app_host.so.debug beside --app-library, and an earlier smoke run with the same HOME, which leaves the
-# font and shader caches warm. --warm makes that run first and waits for it to end, so nothing else runs while it records.
-# The keyring and runtime folders are fresh. Fails on a new or a missing line, and when the package holds any part of the recorder.
+# font and shader caches warm. Run nothing else beside it: a busy machine makes threads late, and it lists waits for late
+# threads. The keyring and runtime folders are fresh. Fails on a new or a missing line, and when the package holds any part of the recorder.
 set -euo pipefail
 
 if [[ "${1:-}" == -h || "${1:-}" == --help ]]; then
   awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"
   exit 0
 fi
-display="" package="" library="" engine="" out="" warm=false smoke=()
+display="" package="" library="" engine="" out="" smoke=()
 while (( $# )); do
   case "$1" in
     --display) display=$2; shift 2 ;;
@@ -24,7 +24,6 @@ while (( $# )); do
     --app-library) library=$2; shift 2 ;;
     --engine) engine=$2; shift 2 ;;
     --out) out=$2; shift 2 ;;
-    --warm) warm=true; shift ;;
     --) shift; smoke=("$@"); break ;;
     *) echo "main-thread-waits: unknown option $1" >&2; exit 64 ;;
   esac
@@ -50,19 +49,11 @@ unwatched=0
 node scripts/ci/tripwire.mjs unwatched "$library" || unwatched=$?
 
 work=$(mktemp -d)
-warm_pid=""
-trap '[[ -z "$warm_pid" ]] || wait "$warm_pid" || true; rm -rf "$work"' EXIT
+trap 'rm -rf "$work"' EXIT
 mkdir -p "$out" "$work/app" "$work/symbols" "$work/data"
 mkdir -m 700 "$work/runtime"
 export ARDIA_SECOND="$work/second" ARDIA_WAITS="$work/second-waits"
 export XDG_DATA_HOME="$work/data" XDG_RUNTIME_DIR="$work/runtime"
-if [[ "$warm" == true ]]; then
-  mkdir "$work/warm-data"
-  mkdir -m 700 "$work/warm-runtime"
-  XDG_DATA_HOME="$work/warm-data" XDG_RUNTIME_DIR="$work/warm-runtime" scripts/linux/keyring-session \
-    node scripts/linux/smoke-gpui.mjs --package "$package" --out "$work/warm" --no-features ${smoke[@]+"${smoke[@]}"} >"$out/$display-warm.log" 2>&1 &
-  warm_pid=$!
-fi
 tar -xJf "$package" -C "$work/app"
 if grep -rlaE 'ardia_tripwire|ARDIA_TRIPWIRE|libtripwire' "$work/app"; then
   echo "::error::the package holds part of the main-thread recorder, which is for tests only"
@@ -81,12 +72,6 @@ curl -fsSL --retry 3 -o "$work/$name" "$base/$name"
 curl -fsSL --retry 3 -o "$work/$name.sha256" "$base/$name.sha256"
 (cd "$work" && sha256sum -c --quiet "$name.sha256")
 tar -xJf "$work/$name" -C "$work/symbols"
-
-if [[ -n "$warm_pid" ]] && ! wait "$warm_pid"; then
-  cat "$out/$display-warm.log"
-  echo "::error::the smoke run that warms the caches failed, so nothing was recorded"
-  exit 1
-fi
 
 smoke_status=0
 scripts/linux/keyring-session node scripts/ci/tripwire.mjs run --out "$work/waits" --program ardia -- \

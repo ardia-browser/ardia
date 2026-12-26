@@ -251,8 +251,8 @@ package job red after almost every merge.
      the 4.0 ABI is, `apt purge` leaves nothing); a failure blocks CI or drops the release .deb.
   6. Upload the packages, their SHA-256 files and `provenance.txt` as the `linux` artifact, and the smoke report,
      videos and recorder logs for 14 days. Unversioned CI keeps X11 results in `smoke-gpui-linux-<cpu>` and
-     Wayland results in `smoke-gpui-linux-<cpu>-wayland` so both survive a failure, and what the main thread waits on
-     in `main-thread-waits-linux-x64` and `-wayland`. A re-run attempt uploads under
+     Wayland results in `smoke-gpui-linux-<cpu>-wayland` so both survive a failure. When the run records
+     main-thread waits, the login password and location results are in `reauth-linux-x64` and `reauth-linux-x64-wayland`. A re-run attempt uploads under
      the same name plus `-attempt-<n>`, so a passing re-run never replaces the failed attempt's logs, `sway.log` and
      video. A failed Wayland full-screen stage says whether sway still holds Ardia's window in full screen and lists
      the page's full-screen changes and viewports in order, with page-clock times.

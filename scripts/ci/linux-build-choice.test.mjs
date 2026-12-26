@@ -18,7 +18,7 @@ const value = (expression, { needs = {}, inputs = {}, github = {}, steps = {} })
 };
 
 const SUITES = ["deb", "rpm-fedora", "rpm-alma", "rpm-opensuse", "flatpak-ubuntu", "flatpak-fedora"];
-const VERIFY = ["gpui-install", "gpui-scripts", "gpui-verify", "gpui-verify-arm64", "gpui-waits"];
+const VERIFY = ["gpui-install", "gpui-reauth", "gpui-scripts", "gpui-verify", "gpui-verify-arm64"];
 
 const runs = ({ event, cpu = "", build, version = "", drm = false, fork = false, scope = {} }) => {
   const github = {

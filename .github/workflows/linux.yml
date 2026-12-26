@@ -1290,6 +1290,7 @@ jobs:
     permissions:
       contents: read
     env:
+      CHECKS: ${{ needs.identity.outputs.main_thread_waits == 'true' && 'smoke waits' || 'smoke reauth' }}
       CPU: x64
       MACHINE: x86_64
       ENGINE_ARCH: linux-x86_64
@@ -1455,7 +1456,7 @@ jobs:
         with:
           out_dir: ${{ runner.temp }}/gpui-ubo
           chrome: ${{ steps.prep.outputs.engine_dir }}/chrome
-          save: ${{ steps.ubo.outputs.cache_hit != 'true' && matrix.display == 'X11' && env.ONLY_WAITS != 'true' }}
+          save: ${{ steps.ubo.outputs.cache_hit != 'true' && matrix.display == 'X11' && env.CHECKS != 'reauth' }}
       - &await_bins
         name: Wait for the build's binaries
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
@@ -1510,7 +1511,7 @@ jobs:
             --destination "$out/Ardia-$VERSION-linux-$CPU.tar.xz"
             --fast
           )
-          if [ "${{ matrix.display }}" = Wayland ] && [ "${ONLY_WAITS:-}" != true ]; then
+          if [ "${{ matrix.display }}" = Wayland ]; then
             args+=(--appimage "$out/Ardia-$VERSION-linux-$CPU.AppImage")
           fi
           if [ "$FULL" != true ] && [ "$RELEASE_MODE" != true ]; then
@@ -1519,7 +1520,7 @@ jobs:
           timeout -k 1m 25m python3 scripts/linux/package.py --cpu "$CPU" "${args[@]}"
       - name: Smoke ${{ matrix.display }}
         id: smoke
-        if: ${{ !cancelled() && steps.ci-package.outcome == 'success' && env.ONLY_WAITS != 'true' }}
+        if: ${{ !cancelled() && steps.ci-package.outcome == 'success' }}
         timeout-minutes: 40
         env:
           SMOKE_DISPLAY: ${{ matrix.display }}
@@ -1543,7 +1544,10 @@ jobs:
           }
           smoke_rc=0
           drm_rc=""
-          run_smoke=true
+          run_smoke=false
+          run_reauth=false
+          if [[ " ${CHECKS:?} " == *" smoke "* ]]; then run_smoke=true; fi
+          if [[ " $CHECKS " == *" reauth "* && "$HAS_LOADER" = true ]]; then run_reauth=true; fi
           smoke_args=(--package "$package" --expected-version "$VERSION" --require-ubo)
           if [ "$SMOKE_DISPLAY" = X11 ]; then
             kind=x11
@@ -1582,7 +1586,7 @@ jobs:
           fi
           reauth_rc=""
           reauth_pids=()
-          if [ "$HAS_LOADER" = true ]; then
+          if [ "$run_reauth" = true ]; then
             format=tar
             reauth_package="$package"
             if [ "$kind" = wayland ]; then
@@ -1616,7 +1620,7 @@ jobs:
             wait "$smoke_pid" || smoke_rc=$?
           fi
           location_rc=0
-          if [ "$HAS_LOADER" = true ] && [ "$kind" = x11 ]; then
+          if [ "$run_reauth" = true ] && [ "$kind" = x11 ]; then
             location_args=(--package "$package" --out "$RUNNER_TEMP/location")
             if [ "$ENGINE_EXACT" != true ]; then location_args+=(--allow-old-engine); fi
             (
@@ -1681,7 +1685,7 @@ jobs:
           fi
           exit "$failed"
       - name: Main-thread waits (${{ matrix.display }}, prints only)
-        if: ${{ success() && env.ONLY_WAITS == 'true' && steps.prep.outputs.has_loader == 'true' && (matrix.display == 'X11' || steps.prep.outputs.has_wayland == 'true') }}
+        if: ${{ success() && contains(env.CHECKS, 'waits') && steps.prep.outputs.has_loader == 'true' && (matrix.display == 'X11' || steps.prep.outputs.has_wayland == 'true') }}
         continue-on-error: true
         timeout-minutes: 8
         env:
@@ -1691,20 +1695,19 @@ jobs:
           kind=$(tr '[:upper:]' '[:lower:]' <<<"${{ matrix.display }}")
           export HOME="$RUNNER_TEMP/$kind-home"
           unset XDG_CONFIG_HOME XDG_CACHE_HOME XDG_STATE_HOME
-          mkdir -m 700 "$HOME"
-          scripts/linux/main-thread-waits.sh --warm --display "$kind" --package "$RUNNER_TEMP/linux/Ardia-$VERSION-linux-$CPU.tar.xz" \
+          scripts/linux/main-thread-waits.sh --display "$kind" --package "$RUNNER_TEMP/linux/Ardia-$VERSION-linux-$CPU.tar.xz" \
             --app-library "$RUNNER_TEMP/linux-bins/libardia_app_host.so" --engine "${{ steps.prep.outputs.engine_dir }}" --out "$RUNNER_TEMP/main-thread-waits"
-      - if: ${{ success() && env.ONLY_WAITS != 'true' && matrix.display == 'X11' && steps.apt-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
+      - if: ${{ success() && env.CHECKS != 'reauth' && matrix.display == 'X11' && steps.apt-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia-apt
           key: ${{ steps.apt-meta.outputs.key }}
-      - if: ${{ success() && env.ONLY_WAITS != 'true' && matrix.display == 'Wayland' && steps.appimage-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
+      - if: ${{ success() && env.CHECKS != 'reauth' && matrix.display == 'Wayland' && steps.appimage-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia-appimage
           key: linux-appimage-v1-${{ env.CPU }}-${{ hashFiles('scripts/linux/linux_formats.py') }}
-      - if: ${{ success() && env.ONLY_WAITS != 'true' && matrix.display == 'X11' && steps.engine-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
+      - if: ${{ success() && env.CHECKS != 'reauth' && matrix.display == 'X11' && steps.engine-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: apps/browser/build-ardiacore/prebuilt-${{ env.ENGINE_ARCH }}
@@ -1712,7 +1715,7 @@ jobs:
       - if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: ${{ env.ONLY_WAITS == 'true' && 'main-thread-waits' || 'smoke-gpui' }}-linux-${{ env.CPU }}${{ matrix.suffix }}${{ github.run_attempt != '1' && format('-attempt-{0}', github.run_attempt) || '' }}
+          name: ${{ env.CHECKS == 'reauth' && 'reauth' || 'smoke-gpui' }}-linux-${{ env.CPU }}${{ matrix.suffix }}${{ github.run_attempt != '1' && format('-attempt-{0}', github.run_attempt) || '' }}
           overwrite: true
           path: |
             ${{ runner.temp }}/smoke-gpui/smoke-gpui.md
@@ -1737,18 +1740,17 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  gpui-waits:
-    name: Linux GPUI main-thread waits (x64)${{ matrix.suffix }}
+  gpui-reauth:
+    name: Linux GPUI login password check (x64)${{ matrix.suffix }}
     strategy: *verify_displays
     needs: [gate, identity]
     if: ${{ !cancelled() && inputs.cpu != 'arm64' && needs.identity.result == 'success' && needs.identity.outputs.package_build == 'true' && needs.identity.outputs.main_thread_waits == 'true' && inputs.version == '' && inputs.build != 'app' && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
     runs-on: ubuntu-24.04
-    continue-on-error: true
     timeout-minutes: 90
     permissions:
       contents: read
     env:
-      ONLY_WAITS: "true"
+      CHECKS: reauth
       CPU: x64
       MACHINE: x86_64
       ENGINE_ARCH: linux-x86_64
@@ -1773,6 +1775,7 @@ jobs:
     permissions:
       contents: read
     env:
+      CHECKS: smoke reauth
       CPU: arm64
       MACHINE: aarch64
       ENGINE_ARCH: linux-arm64

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -11,7 +11,7 @@ const YAML = requirePackage("yaml");
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
 const workflow = (name) => YAML.parse(readFileSync(join(REPO, ".github/workflows", name), "utf8")).jobs;
 const linux = workflow("linux.yml");
-const BUILDS = { "gpui-verify": "gpui-x64", "gpui-waits": "gpui-x64", "gpui-install": "gpui-x64", "gpui-verify-arm64": "gpui-arm64" };
+const BUILDS = { "gpui-verify": "gpui-x64", "gpui-reauth": "gpui-x64", "gpui-install": "gpui-x64", "gpui-verify-arm64": "gpui-arm64" };
 const at = (steps, match) => steps.findIndex(match);
 const waits = (steps) => at(steps, (step) => step.env?.BINS);
 const holds = (condition, { inputs = {}, outputs = {}, build = "success", env = {}, display = "X11" }) => {
@@ -48,7 +48,7 @@ test("a check runs exactly when its build does", () => {
         const checks = holds(linux[id].if, scope);
         if (checks) assert.ok(holds(linux[build].if, scope), `${id} would wait for a ${build} that never starts: ${JSON.stringify(scope)}`);
         const wanted = package_build === "true" && version === "" && choice === "everything" && holds(linux[build].if, scope)
-          && (id !== "gpui-install" || full === "true") && (id !== "gpui-waits" || main_thread_waits === "true");
+          && (id !== "gpui-install" || full === "true") && (id !== "gpui-reauth" || main_thread_waits === "true");
         assert.equal(checks, wanted, `${id}: ${JSON.stringify(scope)}`);
       }
     }
@@ -71,61 +71,59 @@ test("a build that fails says so to the runners waiting for it, under a name onl
   }
 });
 
-test("the main-thread recorder has a free machine to itself, and the smoke runners never start it", () => {
-  const steps = linux["gpui-waits"].steps;
-  assert.equal(steps, linux["gpui-verify"].steps);
-  assert.equal(linux["gpui-waits"]["runs-on"], "ubuntu-24.04");
-  assert.equal(linux["gpui-waits"]["continue-on-error"], true, "it only prints");
-  assert.deepEqual(linux["gpui-waits"].strategy, linux["gpui-verify"].strategy);
-  const smoke = steps.find((step) => step.id === "smoke");
-  const recorder = steps.find((step) => step.name?.startsWith("Main-thread waits ("));
-  const saves = steps.filter((step) => step.uses?.startsWith("actions/cache/save@"));
-  assert.equal(saves.length, 3);
-  for (const save of saves) assert.match(save.if, /env\.ONLY_WAITS != 'true'/);
-  assert.match(steps.find((step) => step.uses === "./.github/actions/ubo-seed").with.save, /env\.ONLY_WAITS != 'true'/);
-  for (const id of ["gpui-verify", "gpui-waits", "gpui-verify-arm64"]) for (const display of ["X11", "Wayland"]) {
-    const { env } = linux[id];
-    assert.deepEqual([smoke, recorder].map((step) => holds(step.if, { env, display })), id === "gpui-waits" ? [false, true] : [true, false], `${id} ${display}`);
+const checks = (id, main_thread_waits) => {
+  const value = linux[id].env.CHECKS;
+  return (value.startsWith("${{") ? new Function("needs", `return ${value.slice(3, -2)}`)({ identity: { outputs: { main_thread_waits } } }) : value).split(" ");
+};
+
+test("each display gets its smoke, login password and location checks once, and the recorder never has company", () => {
+  for (const main_thread_waits of ["true", "false"]) {
+    const scope = { inputs: { cpu: "x64" }, outputs: { package_build: "true", main_thread_waits } };
+    const run = ["gpui-verify", "gpui-reauth"].filter((id) => holds(linux[id].if, scope)).map((id) => checks(id, main_thread_waits));
+    assert.deepEqual(run, main_thread_waits === "true" ? [["smoke", "waits"], ["reauth"]] : [["smoke", "reauth"]]);
   }
-  assert.match(recorder.run, /mkdir -m 700 "\$HOME"\n\s*scripts\/linux\/main-thread-waits\.sh --warm /);
+  assert.deepEqual(checks("gpui-verify-arm64", "true"), ["smoke", "reauth"]);
+  assert.equal(linux["gpui-reauth"]["runs-on"], "ubuntu-24.04");
+  assert.equal(linux["gpui-reauth"]["continue-on-error"], undefined, "a failed login password check fails the run");
+  const { steps, strategy } = linux["gpui-verify"];
+  for (const id of ["gpui-reauth", "gpui-verify-arm64"]) assert.deepEqual([linux[id].steps, linux[id].strategy], [steps, strategy]);
+  const recorder = steps.find((step) => step.name?.startsWith("Main-thread waits ("));
+  assert.match(recorder.if, /^\$\{\{ success\(\) && contains\(env\.CHECKS, 'waits'\) && /);
+  assert.equal(steps.indexOf(recorder), at(steps, (step) => step.id === "smoke") + 1);
+  const saves = steps.filter((step) => step.uses?.startsWith("actions/cache/save@")).map((step) => step.if);
+  assert.equal(saves.length, 3);
+  for (const save of [...saves, steps.find((step) => step.uses === "./.github/actions/ubo-seed").with.save]) assert.match(save, /env\.CHECKS != 'reauth'/, "the free runners never fill GitHub's cache");
 });
 
-test("--warm finishes its own smoke run before the recorder starts, and records nothing when that run fails", (t) => {
-  const rehearse = (warm, failing) => {
-    const dir = mkdtempSync(join(tmpdir(), "linux-waits-"));
+test("the smoke step runs exactly the checks its job names, and refuses to pass with none", (t) => {
+  const { run } = linux["gpui-verify"].steps.find((step) => step.id === "smoke");
+  const mock = `
+    sudo() { cat >/dev/null; }
+    openssl() { echo fixture; }
+    timeout() {
+      case "$*" in *reauth-check*) echo reauth ;; *location-check*) echo location ;; *smoke-gpui*) echo smoke ;; esac >>"$RUNNER_TEMP/ran"
+      [[ "$*" != *"$FAILS"* ]]
+    }
+  `;
+  const ran = (CHECKS, SMOKE_DISPLAY, FAILS = "nothing") => {
+    const dir = mkdtempSync(join(tmpdir(), "linux-checks-"));
     t.after(() => rmSync(dir, { recursive: true, force: true }));
-    const put = (path, text) => {
-      mkdirSync(join(dir, path, ".."), { recursive: true });
-      writeFileSync(join(dir, path), text);
-      chmodSync(join(dir, path), 0o755);
-    };
-    mkdirSync(join(dir, "scripts/linux"), { recursive: true });
-    cpSync(join(REPO, "scripts/linux/main-thread-waits.sh"), join(dir, "scripts/linux/main-thread-waits.sh"));
-    put("scripts/linux/keyring-session", '#!/bin/bash\nexec "$@"\n');
-    put("engine/manifest.json", '{"engine_key":"0123456789abcdef"}');
-    for (const file of ["app.tar.xz", "app.so", "app.so.debug"]) put(file, "");
-    put("bin/node", `#!/bin/bash
-case "$*" in
-  *"tripwire.mjs run"*smoke-gpui*) echo "record $XDG_DATA_HOME" >>"$LOG"; exit 9 ;;
-  *smoke-gpui.mjs*) echo "warm-start $XDG_DATA_HOME" >>"$LOG"; /bin/sleep 0.3; echo warm-end >>"$LOG"; exit "$WARM_RC" ;;
-esac
-`);
-    put("bin/dpkg-query", '#!/bin/bash\necho "install ok installed"\n');
-    put("bin/readelf", '#!/bin/bash\necho "Build ID: abcdef"\n');
-    put("bin/python3", "#!/bin/bash\necho 0123456789ab\n");
-    for (const tool of ["tar", "curl", "sha256sum"]) put(`bin/${tool}`, "#!/bin/bash\nexit 0\n");
-    const log = join(dir, "log");
-    const result = spawnSync("bash", ["--norc", "scripts/linux/main-thread-waits.sh", ...(warm ? ["--warm"] : []), "--display", "x11", "--package", join(dir, "app.tar.xz"), "--app-library", join(dir, "app.so"), "--engine", join(dir, "engine"), "--out", join(dir, "out")], {
-      cwd: dir, encoding: "utf8", timeout: 20000, env: { PATH: `${join(dir, "bin")}:${process.env.PATH}`, HOME: dir, TMPDIR: dir, LOG: log, WARM_RC: failing ? "3" : "0" },
+    mkdirSync(join(dir, "linux"));
+    for (const ext of ["tar.xz", "AppImage"]) writeFileSync(join(dir, "linux", `Ardia-test-linux-x64.${ext}`), "");
+    const result = spawnSync("bash", ["--norc", "-c", mock + run], {
+      encoding: "utf8", timeout: 10000,
+      env: { PATH: process.env.PATH, HOME: dir, RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: join(dir, "summary"), VERSION: "test", CPU: "x64", CHECKS, SMOKE_DISPLAY, FAILS,
+        HAS_LOADER: "true", HAS_WAYLAND: "true", ENGINE_EXACT: "true", DRM_CHECK: "false" },
     });
-    assert.notEqual(result.status, 0);
-    return { said: result.stdout + result.stderr, log: existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [] };
+    return [result.status, existsSync(join(dir, "ran")) ? readFileSync(join(dir, "ran"), "utf8").trim().split("\n").sort() : []];
   };
-  const warm = rehearse(true, false).log;
-  assert.deepEqual(warm.map((line) => line.split(" ")[0]), ["warm-start", "warm-end", "record"]);
-  assert.notEqual(warm[0].split(" ")[1], warm[2].split(" ")[1], "the recorded run gets a data folder nobody used");
-  assert.deepEqual(rehearse(false, false).log.map((line) => line.split(" ")[0]), ["record"]);
-  const failed = rehearse(true, true);
-  assert.deepEqual(failed.log.map((line) => line.split(" ")[0]), ["warm-start", "warm-end"]);
-  assert.match(failed.said, /::error::the smoke run that warms the caches failed, so nothing was recorded/);
+  assert.deepEqual(ran("smoke waits", "X11"), [0, ["smoke"]]);
+  assert.deepEqual(ran("smoke waits", "Wayland"), [0, ["smoke"]]);
+  assert.deepEqual(ran("reauth", "X11"), [0, ["location", "reauth"]]);
+  assert.deepEqual(ran("reauth", "Wayland"), [0, ["reauth"]]);
+  assert.deepEqual(ran("smoke reauth", "X11"), [0, ["location", "reauth", "smoke"]]);
+  for (const check of ["reauth-check", "location-check"]) assert.equal(ran("reauth", "X11", check)[0], 1, `${check} blocks`);
+  const [status, none] = ran("", "X11");
+  assert.notEqual(status, 0);
+  assert.deepEqual(none, []);
 });

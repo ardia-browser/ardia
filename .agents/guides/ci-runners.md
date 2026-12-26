@@ -103,9 +103,10 @@ beside the build and ends before verification does.
 `gpui-verify`, `gpui-install` and `gpui-verify-arm64` start with their build instead of after it (#17254, #17374): each sets
 itself up while the app compiles, then waits for the upload. The wait polls the artifact service, as `windows.yml` does, so it
 spends no REST budget, and a failed build uploads a marker that ends it at once. The x64 checks have 4 vCPUs, at half the
-8-vCPU rate, because they are paid for while they wait. `gpui-waits` records what the main thread waits on, on a free
-`ubuntu-24.04` runner of its own. Don't fold it back into `gpui-verify`: beside the smoke test, a busy machine makes threads
-late, and late threads are what it lists. It only prints, so it never fails a run. The fast arm64 build also runs the compiler frontend
+8-vCPU rate, because they are paid for while they wait. On a run that records what the main thread
+waits on, `gpui-verify` does so right after its smoke test, and the login password and location checks run in `gpui-reauth` on
+free `ubuntu-24.04` runners. Don't run them beside the recorder: a busy machine makes threads late, and late threads are part of
+what it lists. The recorder itself took 108 seconds on a free runner, so it stays on Blacksmith. The fast arm64 build also runs the compiler frontend
 on 8 threads (`scripts/linux/rustc-threads.sh`): `ardia-ui` and `ardia-app` compile one after the other and each spent about 55
 seconds there on one thread, so more vCPUs alone didn't help. The wrapper sets `RUSTC_BOOTSTRAP` itself, because exporting it
 recompiles every dependency. Releases and x64 keep the stable single-threaded frontend.

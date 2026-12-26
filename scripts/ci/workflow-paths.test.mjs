@@ -2513,13 +2513,13 @@ test("Linux verifies each recorded display independently and keeps both failure 
   assert.deepEqual(jobs["gpui-verify-arm64"].strategy, strategy);
   assert.equal(strategy["fail-fast"], false);
   assert.deepEqual(strategy.matrix.include, [{ display: "X11", suffix: "" }, { display: "Wayland", suffix: "-wayland" }]);
-  assert.equal(steps.find((step) => step.uses?.startsWith("actions/upload-artifact@")).with.name, "${{ env.ONLY_WAITS == 'true' && 'main-thread-waits' || 'smoke-gpui' }}-linux-${{ env.CPU }}${{ matrix.suffix }}${{ github.run_attempt != '1' && format('-attempt-{0}', github.run_attempt) || '' }}");
+  assert.equal(steps.find((step) => step.uses?.startsWith("actions/upload-artifact@")).with.name, "${{ env.CHECKS == 'reauth' && 'reauth' || 'smoke-gpui' }}-linux-${{ env.CPU }}${{ matrix.suffix }}${{ github.run_attempt != '1' && format('-attempt-{0}', github.run_attempt) || '' }}");
   const appimageRestore = steps.find((step) => step.id === "appimage-cache");
   assert.equal(appimageRestore.if, "matrix.display == 'Wayland'");
   const appimageSave = steps.find((step) => step.uses?.startsWith("actions/cache/save@") && step.with?.path === "~/.cache/ardia-appimage");
   assert.match(appimageSave.if, /matrix\.display == 'Wayland'/);
   const pkgStep = steps.find((step) => step.id === "ci-package");
-  assert.match(pkgStep.run, /if \[ "\$\{\{ matrix\.display \}\}" = Wayland \] && \[ "\$\{ONLY_WAITS:-\}" != true \]; then\s+args\+=\(--appimage /);
+  assert.match(pkgStep.run, /if \[ "\$\{\{ matrix\.display \}\}" = Wayland \]; then\s+args\+=\(--appimage /);
   const smoke = steps.find((step) => step.id === "smoke");
   assert.equal(smoke.env.SMOKE_DISPLAY, "${{ matrix.display }}");
   for (const { display } of strategy.matrix.include) {
@@ -2556,7 +2556,7 @@ test("Linux verifies each recorded display independently and keeps both failure 
     const result = spawnSync("bash", ["-c", mock + smoke.run], {
       encoding: "utf8", timeout: 10000,
       env: { ...process.env, RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: summary, VERSION: "test", CPU: "x64",
-        SMOKE_DISPLAY: display, HAS_LOADER: "true", HAS_WAYLAND: "true", ENGINE_EXACT: "true", DRM_CHECK: "false" },
+        CHECKS: "smoke reauth", SMOKE_DISPLAY: display, HAS_LOADER: "true", HAS_WAYLAND: "true", ENGINE_EXACT: "true", DRM_CHECK: "false" },
     });
     assert.equal(result.status, 1, result.stdout + result.stderr);
     const kind = display.toLowerCase();
@@ -2582,7 +2582,7 @@ test("Linux verifies each recorded display independently and keeps both failure 
   const skipped = spawnSync("bash", ["-c", skipMock + smoke.run], {
     encoding: "utf8", timeout: 10000,
     env: { ...process.env, RUNNER_TEMP: skippedDir, GITHUB_STEP_SUMMARY: skippedSummary, VERSION: "test", CPU: "x64",
-      SMOKE_DISPLAY: "Wayland", HAS_LOADER: "true", HAS_WAYLAND: "false", HAS_WAYLAND_LIB: "false", HAS_WAYLAND_SWITCH: "false", ENGINE_EXACT: "true", DRM_CHECK: "false" },
+      CHECKS: "smoke reauth", SMOKE_DISPLAY: "Wayland", HAS_LOADER: "true", HAS_WAYLAND: "false", HAS_WAYLAND_LIB: "false", HAS_WAYLAND_SWITCH: "false", ENGINE_EXACT: "true", DRM_CHECK: "false" },
   });
   assert.equal(skipped.status, 1, skipped.stdout + skipped.stderr);
   assert.ok(existsSync(join(skippedDir, "smoke-logs", "wayland.skipped")));
@@ -2979,7 +2979,7 @@ test("desktop sparse checkout retries are bounded and preserve each job's failur
 
 test("Linux parallel checkout bounds slow transfers and stalled promisor connections", () => {
   const { jobs } = YAML.parse(workflow("linux.yml"));
-  for (const id of ["gpui-x64", "gpui-arm64", "gpui-scripts", "gpui-verify", "gpui-waits", "gpui-verify-arm64", "gpui-install",
+  for (const id of ["gpui-x64", "gpui-arm64", "gpui-scripts", "gpui-verify", "gpui-reauth", "gpui-verify-arm64", "gpui-install",
     "release-packages-x64", "release-packages-arm64", "release-flatpak-x64", "release-flatpak-arm64"]) {
     const { steps } = jobs[id];
     const checkout = steps.findIndex((step) => step.uses?.startsWith("actions/checkout@"));
@@ -3005,7 +3005,7 @@ test("Linux verify and install checkouts include engine key inputs, packaging, s
     "scripts/linux/flathub/zypak-bus-wait.patch", "scripts/linux/rpm/test-repo-build.sh", "scripts/linux/install-test-deps.sh", "scripts/linux/prepare-install-tools.sh",
     "scripts/linux/deb-install-test.sh", "scripts/linux/rpm-install-test.sh", "scripts/linux/flatpak-install-test.sh", "scripts/linux/quit-hang-report.sh",
   ];
-  for (const id of ["gpui-install", "gpui-verify", "gpui-waits", "gpui-verify-arm64"]) {
+  for (const id of ["gpui-install", "gpui-verify", "gpui-reauth", "gpui-verify-arm64"]) {
     assert.equal(checkout(id).filter, "blob:none");
     assert.equal(checkout(id)["fetch-depth"], 1);
     const required = [...inputs, "version.env", "apps/cli/install.sh", "engine/engine-key.py", "scripts/linux/fetch-engine.sh",
@@ -4429,7 +4429,7 @@ test("Windows main push narrows arm64 builds to ARM64-impacting paths", async ()
 test("main-thread waits are recorded on pushes to main and when the recorder changes, not on every pull request", async () => {
   const { jobs } = YAML.parse(workflow("linux.yml"));
   const depth = jobs.identity.steps.find((step) => step.id === "depth").with.script;
-  assert.match(jobs["gpui-waits"].if, /needs\.identity\.outputs\.main_thread_waits == 'true'/);
+  assert.match(jobs["gpui-verify"].env.CHECKS, /needs\.identity\.outputs\.main_thread_waits == 'true' && 'smoke waits'/);
   assert.equal(jobs.identity.outputs.main_thread_waits, "${{ steps.depth.outputs.main_thread_waits }}");
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
   const decide = async (eventName, changed, { labels = [], draft = false, broken = false } = {}) => {
@@ -6196,7 +6196,7 @@ test("Linux engine cache keys depend on the matched TSV row digest rather than t
     "release-flatpak-x64",
     "release-flatpak-arm64",
     "gpui-verify",
-    "gpui-waits",
+    "gpui-reauth",
     "gpui-verify-arm64",
     "gpui-install",
   ];

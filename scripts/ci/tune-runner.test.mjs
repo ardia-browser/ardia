@@ -221,7 +221,7 @@ test("GPUI Linux jobs isolate eatmydata from tests, smoke, release, and ASan", (
   }
 
   const linux = load("linux.yml");
-  for (const id of ["gpui-verify", "gpui-waits", "gpui-verify-arm64", "gpui-install"]) {
+  for (const id of ["gpui-verify", "gpui-reauth", "gpui-verify-arm64", "gpui-install"]) {
     assert.ok(linux.jobs[id], `linux.yml defines ${id}`);
     const { steps } = linux.jobs[id];
     assert.deepEqual(eatmydataValues(linux.jobs[id]), ["true"]);

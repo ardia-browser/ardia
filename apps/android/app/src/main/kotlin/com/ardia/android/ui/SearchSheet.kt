@@ -222,7 +222,7 @@ internal fun SearchSheet(browser: Browser, search: OpenSearch, progress: Animata
     }
     SuggestWhileOpen(
         search = search,
-        leaving = leaving,
+        leaving = closing || leaving,
         query = typed,
         preventInline = address.preventInline,
         scope = searchScope,

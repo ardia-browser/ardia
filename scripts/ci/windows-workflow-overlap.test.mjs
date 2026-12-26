@@ -245,6 +245,7 @@ test("main shares its Arm64 Cargo cache after everyone else's files, and only a 
 });
 
 test("a missing Cargo cache comes from main's newest copy, never a fork's or a branch's, and a broken one leaves nothing", (t) => {
+  if (spawnSync("zstd", ["--version"]).status !== 0) return t.skip("requires zstd");
   const dir = mkdtempSync(join(tmpdir(), "cargo-copy-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const bin = join(dir, "bin");
@@ -254,6 +255,7 @@ test("a missing Cargo cache comes from main's newest copy, never a fork's or a b
   const tar = spawnSync("bash", ["--norc", "-c", "command -v tar"], { encoding: "utf8" }).stdout.trim();
   symlinkSync(tar, join(dir, "System32/tar.exe"));
   assert.equal(spawnSync(tar, ["-cf", join(dir, "copy.tar"), "-C", join(dir, "payload"), "target"]).status, 0);
+  assert.equal(spawnSync("zstd", ["-q", "--long=27", "--rm", "-o", join(dir, "copy.tar.zst"), join(dir, "copy.tar")]).status, 0);
   sh("cygpath", '[ "$1" = -m ] && echo "$2" || echo "$SYSTEMROOT"');
   sh("timeout", 'shift; exec "$@"');
   sh("gh", 'echo "$2" >> "$LOG"; jq -r "$4" "$LIST"');
@@ -263,8 +265,8 @@ if [ -n "\${url:-}" ]; then echo "$1" >> "$LOG"; printf https://blob.test/copy; 
 [ "\${range%%-*}" = 0 ] && sleep 0.3
 if [ "\${range%%-*}" != 0 ] && [ -n "\${LOSES:-}" ]; then exit 22; fi
 tail -c "+$((\${range%%-*} + 1))" "$BODY" | head -c "$((\${range#*-} - \${range%%-*} + 1))" > "$out"`);
-  const copy = (id, hour, from = {}, more = {}) => ({ id, size_in_bytes: statSync(join(dir, "copy.tar")).size, expired: false, created_at: `2026-12-26T${hour}:00:00Z`, workflow_run: { head_branch: "main", repository_id: 1, head_repository_id: 1, ...from }, ...more });
-  const fetch = (artifacts, body = "copy.tar", more = {}) => {
+  const copy = (id, hour, from = {}, more = {}) => ({ id, size_in_bytes: statSync(join(dir, "copy.tar.zst")).size, expired: false, created_at: `2026-12-26T${hour}:00:00Z`, workflow_run: { head_branch: "main", repository_id: 1, head_repository_id: 1, ...from }, ...more });
+  const fetch = (artifacts, body = "copy.tar.zst", more = {}) => {
     const log = join(dir, "log");
     const ws = join(dir, "ws");
     rmSync(log, { force: true });
@@ -287,7 +289,7 @@ tail -c "+$((\${range%%-*} + 1))" "$BODY" | head -c "$((\${range#*-} - \${range%
   const broken = fetch([copy(5, "11")], "broken");
   assert.notEqual(broken.status, 0);
   assert.deepEqual(broken.left, []);
-  const lost = fetch([copy(5, "11")], "copy.tar", { LOSES: "1" });
+  const lost = fetch([copy(5, "11")], "copy.tar.zst", { LOSES: "1" });
   assert.notEqual(lost.status, 0, "a part that never arrives fails the restore");
   assert.deepEqual([lost.left, readdirSync(dir).filter((name) => name.startsWith("cargo-copy."))], [[], []]);
 });

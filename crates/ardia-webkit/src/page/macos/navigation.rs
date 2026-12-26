@@ -2,6 +2,18 @@ use super::*;
 use crate::permissions::{PERMISSION_DENY, PERMISSION_GRANT, PERMISSION_PROMPT};
 
 impl PageDelegate {
+    pub(super) fn finish_site_data_navigation(&self, navigation: Option<&WKNavigation>) -> bool {
+        let mut current = self.ivars().site_data_navigation.borrow_mut();
+        let matches = current
+            .as_deref()
+            .zip(navigation)
+            .is_some_and(|(current, finished)| std::ptr::eq(current, finished));
+        if matches {
+            current.take();
+        }
+        matches
+    }
+
     pub(super) fn open_window(
         &self,
         _web: &WKWebView,
@@ -182,6 +194,7 @@ pub(super) fn decide_navigation(
         }
         return;
     }
+    note_history_step(delegate, action);
     let bound = delegate.ivars().tab.borrow().is_some();
     if let Some(url) = main_frame_url(action)
         && parks_until_adopted(&url, bound)

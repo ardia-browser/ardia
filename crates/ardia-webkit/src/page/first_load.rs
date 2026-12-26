@@ -39,6 +39,7 @@ pub enum Step {
     Reload { from_origin: bool },
     LeaveError,
     ProceedThroughError,
+    ReachMissedEntry,
 }
 
 pub trait StepTarget: FirstLoadTarget {
@@ -577,13 +578,13 @@ mod proofs {
             saved: Saved::Cleared,
             effects: Cell::new(0),
         };
-        let step = match kani::any::<u8>() % 5 {
+        let from_origin = kani::any();
+        let step = match kani::any::<u8>() % 6 {
             0 => Step::Back,
             1 => Step::Forward,
-            2 => Step::Reload {
-                from_origin: kani::any(),
-            },
+            2 => Step::Reload { from_origin },
             3 => Step::LeaveError,
+            4 => Step::ReachMissedEntry,
             _ => Step::ProceedThroughError,
         };
         let outcome = finish_step(&model, 1, step);

@@ -1943,6 +1943,17 @@ test("every Stop on a WebKit page is kept until the load starts or goes through 
     "refuse a stopped load first of all, forget its address, so the page can't use it to skip the content rules, and stop an older load that is still running");
 });
 
+test("Back and Forward over a running load keep a WebKit tab's place in history (#17284)", () => {
+  const page = (file) => maskLiterals(production(read(`crates/ardia-webkit/src/page/macos/${file}`)));
+  const [gate, delegate, navigation] = ["gate.rs", "delegate.rs", "navigation.rs"].map(page);
+  assert.match(functionBody(gate, "step"), /\bunshown\(\) \{\s*stop_load\([^]*\bgoBack\(\)/, "stop a load that hasn't shown before stepping");
+  assert.match(delegate, /fn heading_for\([^{]*\{[^}]*\bhistory_step\b[^;]*\.heading_for\(/, "swipes and pages step without Ardia: WebKit names the entry");
+  assert.match(functionBody(navigation, "decide_navigation"), /\bnote_history_step\(delegate, action\)/);
+  assert.match(functionBody(delegate, "committed"), /\bfinish_history_step\(/, "compare the page with the list once it shows");
+  assert.match(functionBody(delegate, "terminated"), /\bhistory_step\.take\(\)/);
+  assert.match(functionBody(gate, "finish_history_step"), /\bif missed && !delegate\.ivars\(\)\.first_load\.waiting\(\) \{[^}]*queue_delegate_step\(/, "a repair never overtakes a newer request");
+});
+
 test("a new WebKit page sends its first request, restored or not, only through the content-rules gate", () => {
   const source = maskLiterals(withoutComments(read("crates/ardia-webkit/src/page/macos/lifecycle.rs")));
   const open = functionBody(source, "open");
@@ -2078,7 +2089,7 @@ test("a Stop on a WebKit tab whose restored load hasn't started waits for that s
     return [...code.matchAll(call)].map((found) => innermost(fns, found.index)?.name);
   }).sort();
   assert.deepEqual(callers(/\bstopLoading\b/g), ["retire", "stop_load"], "stop a load through stop_load");
-  assert.deepEqual(callers(/(?<!\bfn )\bstop_load\(/g), ["decide_navigation", "flush", "pass_on_held_stop", "stop"],
+  assert.deepEqual(callers(/(?<!\bfn )\bstop_load\(/g), ["decide_navigation", "flush", "pass_on_held_stop", "step", "stop"],
     "WebKit ignores stopLoading before a load starts: stop a tab through commands::stop");
   const body = (file, name) => functionBody(maskLiterals(production(read(`${folder}/${file}`))), name);
   assert.match(body("commands.rs", "stop"), /if\s*!hold_stop_until_start\([^)]*\)\s*\{\s*stop_load\(/,

@@ -1346,6 +1346,95 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
         }
     }
 
+    fn history_entry(web: &WKWebView, place: isize) -> Option<Retained<AnyObject>> {
+        unsafe {
+            let list: Retained<AnyObject> = msg_send![web, backForwardList];
+            msg_send![&*list, itemAtIndex: place]
+        }
+    }
+
+    fn a_history_step_over_a_running_load_keeps_its_place(
+        run: &mut Run,
+        base: &str,
+        server: &Server,
+    ) {
+        type StepBy = fn(&TabId, &WKWebView);
+        let seen: Seen = Arc::new(Mutex::new(Vec::new()));
+        let tab = TabId::new("native-history-step");
+        let opened = page::open(spec(&tab, format!("{base}/strict"), &seen)).is_some();
+        let window = host_in_window(&tab);
+        let settled_on = |path: &str| {
+            !services::page_loading(&tab)
+                && page::web_of(&tab).is_some_and(|web| page::current_url(&web).ends_with(path))
+        };
+        let ready = opened && window.is_some() && wait(20, || settled_on("/strict"));
+        let arrives = |path: &str, go: &dyn Fn()| {
+            let before = page::document_count(&tab);
+            go();
+            wait(10, || {
+                page::document_count(&tab) > before && settled_on(path)
+            })
+        };
+        let other_site = format!("http://localhost:{}/pending", server.port);
+        let steps: [(&str, bool, StepBy); 5] = [
+            ("Back", false, |tab, _| page::go_back(tab)),
+            ("Forward", true, |tab, _| page::go_forward(tab)),
+            ("a swipe back", false, |_, web| {
+                let _: Option<Retained<AnyObject>> = unsafe { msg_send![web, goBack] };
+            }),
+            ("a swipe forward", true, |_, web| {
+                let _: Option<Retained<AnyObject>> = unsafe { msg_send![web, goForward] };
+            }),
+            ("a page's own step back", false, |tab, _| {
+                page::evaluate(tab, "history.back()", Box::new(|_| {}));
+            }),
+        ];
+        for (name, forward, step) in steps {
+            let (first, second) = ("/restored-held", "/theme");
+            let mut placed =
+                ready && arrives(first, &|| page::load(&tab, &format!("{base}{first}")));
+            placed &= arrives(second, &|| page::load(&tab, &format!("{base}{second}")));
+            if forward {
+                placed &= arrives(first, &|| page::go_back(&tab));
+            }
+            let web = page::web_of(&tab).expect("an open page");
+            let target = history_entry(&web, if forward { 1 } else { -1 });
+            let path = if forward { second } else { first };
+            page::load(&tab, &other_site);
+            let running = wait(10, || server.pending.lock().is_ok_and(|p| p.is_some()));
+            if let Ok(mut requests) = server.requests.lock() {
+                requests.remove(path);
+            }
+            let on_target = || {
+                target.is_some()
+                    && history_entry(&web, 0).as_ref().map(Retained::as_ptr)
+                        == target.as_ref().map(Retained::as_ptr)
+            };
+            let came = arrives(path, &|| step(&tab, &web));
+            let kept = came && wait(5, || on_target() && settled_on(path));
+            pump(Duration::from_millis(200));
+            let kept = kept && on_target() && settled_on(path);
+            if !kept {
+                eprintln!("{name}: came={came}, {}", load_state(&tab));
+            }
+            run.check(
+                &format!("{name} over a load from another site keeps the page's place in history"),
+                placed && running && kept,
+            );
+            if name == "Back" {
+                run.check(
+                    "Back over a running load shows an uncached page without asking for it again",
+                    kept && !requested(server, path),
+                );
+            }
+            drop(server.pending.lock().expect("pending request").take());
+        }
+        page::close(&tab);
+        if let Some(window) = window {
+            let _: () = unsafe { msg_send![&*window, close] };
+        }
+    }
+
     fn the_site_is_asked_before_ardia_hears_of_the_start(asked: impl FnMut() -> bool) -> bool {
         let slow_turn = |slice| {
             one_run_loop_turn(slice);
@@ -2672,6 +2761,7 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
         a_page_left_on_screen_leaves_its_reopened_tab_alone(base),
         theme_removals_resample_the_page(base),
         an_early_stop_ends_only_the_load_it_was_pressed_for(base, server),
+        a_history_step_over_a_running_load_keeps_its_place(base, server),
         a_peek_page_waits_for_its_first_paint_on_ardias_backdrop(base, server),
         webkit_switch_frame_follows_native_visibility(base),
         worker_opener_follows_native_visibility(base),

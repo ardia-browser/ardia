@@ -227,10 +227,13 @@ function tolerateIpAllowList(github, warn) {
 function watchBudget(github) {
   if (github[BUDGET]) return github;
   const watched = Object.create(github);
-  const budget = { remaining: Infinity, resetAt: "" };
+  const budget = { remaining: Infinity, resetAt: "", refusal: null };
   watched[BUDGET] = budget;
   watched.graphql = async (query, variables) => {
-    const data = await github.graphql(query, variables);
+    const data = await github.graphql(query, variables).catch((error) => {
+      if (limitResetAt(error)) budget.refusal = error;
+      throw error;
+    });
     if (data && data.rateLimit && data.rateLimit.remaining < budget.remaining) Object.assign(budget, data.rateLimit);
     return data;
   };
@@ -239,6 +242,10 @@ function watchBudget(github) {
 
 function budgetLow(github) {
   return Boolean(github[BUDGET]) && github[BUDGET].remaining < BUDGET_RESERVE;
+}
+
+function budgetRefusal(github) {
+  return github[BUDGET] ? github[BUDGET].refusal : null;
 }
 
 function normalizeContext(node) {
@@ -1718,6 +1725,7 @@ module.exports = {
   tolerateIpAllowList,
   watchBudget,
   budgetLow,
+  budgetRefusal,
   readBatch,
   pullRequestsOf,
   closingIssueNumbers,

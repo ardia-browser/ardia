@@ -339,7 +339,7 @@ function fakeGithub({ pages, landed = {}, state = null, boardBranch = Boolean(st
       throw new Error(`unexpected request: ${route}`);
     },
     paginate: async (method, params) => (await method(params)).data,
-    graphql: async (query, variables) => ({ ...(await answer(query, variables)), rateLimit: budget(queries.length) }),
+    graphql: async (query, variables) => ({ ...(await answer(query, variables)), rateLimit: budget(queries.length, query) }),
   };
   async function answer(query, variables) {
     queries.push({ query, variables });
@@ -1494,6 +1494,85 @@ test("under the budget reserve the shepherd stops reading at once, keeps the boa
   assert.deepEqual(enough.read, [1, 2]);
   const fresh = await shepherdOnce(nodes, null, { ...lowAfter(0), windowsCacheSaved: [] });
   assert.deepEqual(fresh.github.calls.map((call) => call.kind), ["dispatch"]);
+});
+
+const coderabbitPassed = { __typename: "CheckRun", databaseId: 5, name: "CodeRabbit", status: "COMPLETED", conclusion: "SUCCESS", title: "Finished", checkSuite: { databaseId: 25, app: { slug: "coderabbitai" }, workflowRun: null } };
+const openThread = (number, overrides = {}) => ({ ...node({ number, threads: [false], contexts: [conventionsNode, coderabbitPassed, gateNode()], ...overrides }), comments: { totalCount: 0, nodes: [] } });
+const threadAuthors = (pull) => ({ headRefOid: pull.headRefOid, reviewThreads: { totalCount: 1, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [{ isResolved: false, comments: { nodes: [{ author: { __typename: "User", login: "someone" } }] } }] } });
+const isThreadRead = (query) => query.includes("headRefOid reviewThreads(first:");
+
+test("a query GitHub refuses while a fact is resolved keeps the last board, while any other failure there only leaves that fact unknown", async () => {
+  const last = (await shepherdOnce([unqueued(5)])).board;
+  const shown = node({ number: 1 });
+  const uiFile = "crates/ardia-ui/src/omnibox/view.rs";
+  const refusals = [
+    { status: 403, response: { headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(NOW / 1000 + 600) } } },
+    { errors: [{ type: "RATE_LIMIT" }], headers: { "x-ratelimit-reset": String(NOW / 1000 + 600) } },
+  ];
+  const cases = {
+    "a listed PR's threads": [[openThread(1)], isThreadRead, {}],
+    "an unlisted sibling's threads": [[shown], isThreadRead, { siblings: { [shown.headRefOid]: [{ ...openThread(77), headRefOid: shown.headRefOid }] } }],
+    "changed files": [[node({ number: 1, files: ["scripts/a.sh"], moreFiles: true })], (query) => query.includes("headRefOid baseRefOid files("), { filePages: { 1: { f1: {} } } }],
+    "the head after a UI diff": [[node({ number: 1, files: [uiFile] })], (query) => query.includes("headRefOid baseRefOid }"), { prFiles: { 1: [{ filename: uiFile, patch: "", changes: 0 }] } }],
+  };
+  for (const [name, [nodes, matches, options]] of Object.entries(cases)) {
+    let failed = 0;
+    const failing = (fields) => ({ ...options, budget: (asked, query) => {
+      if (!matches(query)) return { remaining: 5000, resetAt: ago(-10) };
+      failed += 1;
+      throw Object.assign(new Error("API rate limit exceeded"), fields);
+    } });
+    for (const fields of refusals) {
+      const refused = await shepherdOnce(nodes, last, failing(fields));
+      assert.deepEqual(refused.github.calls.filter((call) => call.kind !== "listFiles"), [], name);
+      assert.deepEqual(refused.board, JSON.parse(JSON.stringify(last)), name);
+    }
+    const broken = await shepherdOnce(nodes, last, failing({ status: 502, message: "Server Error" }));
+    assert.equal(failed, 3, name);
+    assert.equal(broken.github.calls.filter((call) => call.kind === "tree").length, 1, name);
+    assert.equal(broken.board.generatedAt, ago(0), name);
+    assert.notEqual(broken.board.prs[0].gate, "success", name);
+  }
+});
+
+test("a budget that drops under the reserve on any read stops the next one, and on the last read keeps the last board", async () => {
+  const lowOn = (matches) => {
+    let low = false;
+    return { budget: (asked, query) => {
+      low = low || matches(query);
+      return { remaining: low ? gate.BUDGET_RESERVE - 1 : gate.BUDGET_RESERVE, resetAt: ago(-10) };
+    } };
+  };
+  const isStalledList = (query) => query.includes('labels: ["stalled"]');
+  const isSiblings = (query) => /h0: object/.test(query);
+  const isBases = (query) => query.includes("qualifiedName");
+  const green = Array.from({ length: shepherd.SIBLING_BATCH + 1 }, (_, index) => {
+    const pull = node({ number: index + 1 });
+    pull.headRefOid = String(index + 10).repeat(20);
+    pull.commits.nodes[0].commit.oid = pull.headRefOid;
+    pull.comments = { totalCount: 1, nodes: [codexSummary(pull.headRefOid)] };
+    return pull;
+  });
+  const stacked = openThread(1, { base: "stack/a", contexts: [conventionsNode, coderabbitPassed, failedNode, gateNode()] });
+  const reused = [unqueued(2), unqueued(3)];
+  const cases = {
+    "the stalled list, with every PR reused": [reused, isStalledList, {}],
+    "thread authors, before the sibling lookup": [[openThread(1)], isThreadRead, { singles: { 1: threadAuthors(openThread(1)) } }],
+    "one sibling lookup, before the next": [green, isSiblings, {}],
+    "a sibling lookup, before the landed bases": [[green[0], { ...green[1], baseRefName: "stack/a" }], isSiblings, { landed: { "stack/a": true } }],
+    "the landed bases": [[stacked], isBases, { landed: { "stack/a": true } }],
+  };
+  for (const [name, [nodes, matches, options]] of Object.entries(cases)) {
+    const last = (await shepherdOnce(name.includes("reused") ? reused : [unqueued(5)])).board;
+    const { board, github } = await shepherdOnce(nodes, last, { ...options, ...lowOn(matches), now: NOW + 60000 });
+    assert.equal(github.queries.filter(({ query }) => matches(query)).length, 1, name);
+    assert.ok(matches(github.queries.at(-1).query), name);
+    assert.deepEqual(github.calls, [], name);
+    assert.equal(board.generatedAt, last.generatedAt, name);
+    const enough = await shepherdOnce(nodes, last, { ...options, ...lowOn(() => false), now: NOW + 60000 });
+    assert.equal(enough.board.generatedAt, ago(-1), name);
+    assert.ok(name.includes("before") ? enough.github.queries.length > github.queries.length : enough.github.queries.length === github.queries.length, name);
+  }
 });
 
 test("a green head's sibling lookup asks only for numbers, and a sibling that couldn't be read keeps the head pending", async () => {

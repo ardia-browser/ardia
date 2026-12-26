@@ -357,6 +357,8 @@ async function mapConcurrent(items, limit, worker) {
 }
 
 function holdReserve(github) {
+  const refusal = gate.budgetRefusal(github);
+  if (refusal) throw refusal;
   if (gate.budgetLow(github)) throw Object.assign(new Error("GitHub's GraphQL budget is under its reserve"), { lowBudget: true });
 }
 
@@ -437,6 +439,7 @@ async function siblingsOutsideRead(github, repo, prs, byHead, visualCache, uiSur
   for (let start = 0; start < greenHeads.length; start += SIBLING_BATCH) {
     const batch = greenHeads.slice(start, start + SIBLING_BATCH);
     const fields = batch.map((head, index) => `h${index}: object(oid: "${head}") { ... on Commit { associatedPullRequests(first: 20) { nodes { number state headRefOid } } } }`);
+    holdReserve(github);
     const data = await github.graphql(`query($owner: String!, $name: String!) { ${gate.BUDGET_FIELDS} repository(owner: $owner, name: $name) { ${fields.join(" ")} } }`, { owner: repo.owner, name: repo.repo });
     const repository = data && data.repository;
     batch.forEach((head, index) => {
@@ -471,6 +474,7 @@ async function readLandedBases(github, repo, prs, defaultBranch) {
   const bases = [...new Set(prs.map((pr) => pr.base).filter((base) => base !== defaultBranch))].slice(0, 50);
   if (!bases.length) return new Map();
   const { query, variables } = mergedBasesQuery(bases);
+  holdReserve(github);
   return landedBases(bases, await github.graphql(query, { owner: repo.owner, name: repo.repo, ...variables }), defaultBranch, `${repo.owner}/${repo.repo}`);
 }
 
@@ -480,7 +484,9 @@ async function readBoard(github, repo, now, visualCache, uiSurfaceCache, board, 
     const byHead = new Map();
     for (const pr of read.prs) byHead.set(pr.head, [...(byHead.get(pr.head) || []), pr]);
     const siblings = await siblingsOutsideRead(github, repo, read.prs, byHead, visualCache, uiSurfaceCache, core);
-    return { ...read, byHead, siblings, landed: await readLandedBases(github, repo, read.prs, read.defaultBranch) };
+    const landed = await readLandedBases(github, repo, read.prs, read.defaultBranch);
+    holdReserve(github);
+    return { ...read, byHead, siblings, landed };
   } catch (error) {
     if (!error.lowBudget && !gate.limitResetAt(error)) throw error;
     core.warning(`${error.message}: the board stays as it was, and a later run reads it after the reset`);

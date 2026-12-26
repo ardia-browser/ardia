@@ -5,9 +5,34 @@ use windows_sys::Wdk::Storage::FileSystem as nt;
 use windows_sys::Win32::Foundation as win;
 use windows_sys::Win32::Storage::FileSystem as fs;
 
-use super::{Folder, absent, contents, is_staged_write};
+use super::{Folder, absent, contents};
+use crate::swaps::{Swaps, once_swapped};
 
-const PAUSES_MS: [u64; 8] = [1, 2, 4, 8, 16, 32, 64, 128];
+struct Reading<'a, P> {
+    folder: &'a Folder,
+    name: &'a str,
+    pause: P,
+}
+
+impl<P: FnMut(Duration)> Swaps for Reading<'_, P> {
+    type Found = std::fs::File;
+
+    fn open(&mut self) -> io::Result<Option<Self::Found>> {
+        absent(self.folder.open_regular(self.name))
+    }
+
+    fn names(&mut self) -> io::Result<Vec<String>> {
+        self.folder.names()
+    }
+
+    fn is_held(&mut self, staged: &str) -> bool {
+        self.folder.is_held(staged)
+    }
+
+    fn pause(&mut self, wait: Duration) {
+        (self.pause)(wait);
+    }
+}
 
 impl Folder {
     pub fn read_bounded(&self, name: &str, limit: usize) -> io::Result<Option<Vec<u8>>> {
@@ -20,33 +45,17 @@ impl Folder {
         limit: usize,
         pause: impl FnMut(Duration),
     ) -> io::Result<Option<Vec<u8>>> {
-        self.once_swapped(name, || self.open_regular(name), pause)?
-            .map(|file| contents(file, limit))
-            .transpose()
-    }
-
-    fn once_swapped<T>(
-        &self,
-        name: &str,
-        look: impl Fn() -> io::Result<T>,
-        mut pause: impl FnMut(Duration),
-    ) -> io::Result<Option<T>> {
-        for wait in PAUSES_MS {
-            if let Some(found) = absent(look())? {
-                return Ok(Some(found));
-            }
-            if !self.is_swapping(name, self.names()) {
-                break;
-            }
-            pause(Duration::from_millis(wait));
-        }
-        absent(look())
-    }
-
-    fn is_swapping(&self, name: &str, listing: io::Result<Vec<String>>) -> bool {
-        listing.unwrap_or_default().iter().any(|listed| {
-            listed.eq_ignore_ascii_case(name) || is_staged_write(listed) && self.is_held(listed)
-        })
+        let folder = self;
+        once_swapped(
+            name,
+            &mut Reading {
+                folder,
+                name,
+                pause,
+            },
+        )?
+        .map(|file| contents(file, limit))
+        .transpose()
     }
 
     fn is_held(&self, staged: &str) -> bool {
@@ -74,7 +83,7 @@ mod tests {
     }
 
     fn staged(folder: &Folder) -> (String, std::fs::File) {
-        let name = format!(".replace-{}", uuid::Uuid::new_v4().simple());
+        let name = crate::swaps::staged_name("current", 1);
         let access = fs::FILE_GENERIC_WRITE | fs::DELETE;
         let file = folder
             .entry(&name, access, nt::FILE_CREATE, nt::FILE_NON_DIRECTORY_FILE)
@@ -135,11 +144,12 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_that_cant_be_listed_shows_no_swap() {
+    fn a_missing_name_never_waits_for_another_files_swap() {
         let dir = tempfile::tempdir().unwrap();
         let folder = folder(&dir);
-        assert!(!folder.is_swapping("current", Err(io::ErrorKind::PermissionDenied.into())));
-        assert!(folder.is_swapping("current", Ok(vec!["CURRENT".into()])));
+        let _swap = staged(&folder);
+        let read = folder.read_once_swapped("previous", 64, |_| panic!("not its swap"));
+        assert!(read.unwrap().is_none());
     }
 
     #[test]

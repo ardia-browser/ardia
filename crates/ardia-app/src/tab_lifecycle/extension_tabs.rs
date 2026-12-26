@@ -7,13 +7,25 @@ use ardia_state::windows::BrowserWindow;
 use ardia_state::{BrowserState, TabId};
 
 use super::{is_web_page, restored_lazily};
-use crate::coordinator::AppCoordinator;
+use crate::coordinator::{AppCoordinator, PageLoad};
 
 const RESTORES_PER_PASS: usize = 4;
 
+impl super::LifecycleBook {
+    fn has_listed_restored(&self, tab: &TabId) -> bool {
+        self.listed_restored_tabs
+            .as_ref()
+            .is_some_and(|tabs| tabs.contains(tab))
+    }
+}
+
 impl AppCoordinator {
     pub(crate) fn start_listing_restored_tabs(&self) {
-        self.bridge.lock().lifecycle.lists_restored_tabs = true;
+        self.bridge
+            .lock()
+            .lifecycle
+            .listed_restored_tabs
+            .get_or_insert_default();
         self.mark_dirty();
     }
 
@@ -24,8 +36,8 @@ impl AppCoordinator {
         shown: &[TabId],
         engine: &Arc<dyn BrowserEngine>,
     ) {
-        let started_listing = self.bridge.lock().lifecycle.lists_restored_tabs;
-        if !started_listing || self.leaves_tabs_unloaded() {
+        let listing = self.bridge.lock().lifecycle.listed_restored_tabs.is_some();
+        if !listing || self.leaves_tabs_unloaded() {
             return;
         }
         let mut started = 0;
@@ -43,6 +55,7 @@ impl AppCoordinator {
                 .lock()
                 .lifecycle
                 .listed_restored_tabs
+                .get_or_insert_default()
                 .insert(tab.clone());
             if self.restore_saved_history(listed, tab, engine) {
                 started += 1;
@@ -62,7 +75,7 @@ impl AppCoordinator {
         {
             let bridge = self.bridge.lock();
             let runtime = bridge.runtime(&listed.id);
-            if bridge.lifecycle.listed_restored_tabs.contains(&listed.id)
+            if bridge.lifecycle.has_listed_restored(&listed.id)
                 || bridge.tabs.by_left(&listed.id).is_some()
                 || runtime.engine.pending_restore.is_some()
                 || runtime.closing
@@ -90,20 +103,16 @@ impl AppCoordinator {
     }
 
     pub(crate) fn lists_without_loading(&self, tab: &TabId) -> bool {
-        self.bridge
-            .lock()
-            .lifecycle
-            .listed_restored_tabs
-            .contains(tab)
+        self.bridge.lock().lifecycle.has_listed_restored(tab)
     }
 
     pub(crate) fn note_listed_unloaded(&self, tab: &TabId) {
-        self.bridge.lock().runtime_mut(tab).engine.unloaded = true;
+        self.bridge.lock().runtime_mut(tab).engine.load = PageLoad::Waiting;
     }
 
     pub(crate) fn stays_unloaded(&self, tab: &TabId) -> bool {
-        let unloaded = self.bridge.lock().runtime(tab).engine.unloaded;
-        unloaded
+        let load = self.bridge.lock().runtime(tab).engine.load;
+        load == PageLoad::Waiting
             && self.store().read(|state| {
                 state
                     .tab(tab.as_str())
@@ -117,8 +126,10 @@ impl AppCoordinator {
         engine_tab: EngineTabId,
         engine: &dyn BrowserEngine,
     ) {
-        let unloaded = std::mem::take(&mut self.bridge.lock().runtime_mut(tab).engine.unloaded);
-        if unloaded && let Err(problem) = engine.tab_command(engine_tab, TabCommand::LoadIfNeeded) {
+        let load = std::mem::take(&mut self.bridge.lock().runtime_mut(tab).engine.load);
+        if load == PageLoad::Waiting
+            && let Err(problem) = engine.tab_command(engine_tab, TabCommand::LoadIfNeeded)
+        {
             log::debug!("{tab} couldn't load its restored page: {problem}");
         }
     }

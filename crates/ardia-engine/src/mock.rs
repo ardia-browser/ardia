@@ -104,7 +104,6 @@ struct MockTab {
     shown: bool,
     pip: bool,
     capture: bool,
-    unloaded: bool,
     page_calls: Vec<(String, String, String)>,
     password_prompt: Option<PasswordPrompt>,
     autofill_prompt: Option<AutofillPrompt>,
@@ -326,7 +325,6 @@ impl MockState {
             entry.title = title_for(&to);
             entry.url = to;
         }
-        tab.unloaded = false;
         if std::mem::take(&mut tab.info.discarded) {
             tab.info.discard_reason = None;
             out.push(EngineEvent::DiscardedChanged {
@@ -1798,7 +1796,6 @@ impl BrowserEngine for MockBrowserEngine {
                 let entry = state.tab(tab)?;
                 entry.info.title = title_for(&last);
                 entry.info.url = last;
-                entry.unloaded = true;
             }
             tab
         };
@@ -2041,7 +2038,7 @@ impl BrowserEngine for MockBrowserEngine {
                     let entry = state.tab(tab)?;
                     let needed = !matches!(command, TabCommand::LoadIfNeeded)
                         || entry.info.discarded
-                        || entry.unloaded;
+                        || (entry.info.committed_document_count == 0 && !entry.info.url.is_empty());
                     if needed {
                         state.finish_load(tab, &mut events);
                     }

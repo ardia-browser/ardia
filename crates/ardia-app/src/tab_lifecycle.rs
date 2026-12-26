@@ -607,8 +607,7 @@ impl std::fmt::Debug for LifecycleWatch {
 pub struct LifecycleBook {
     booted_at: Option<Instant>,
     after_launch: after_launch::AfterLaunch,
-    lists_restored_tabs: bool,
-    listed_restored_tabs: HashSet<TabId>,
+    listed_restored_tabs: Option<HashSet<TabId>>,
     reload_waits_for_power: Option<Millis>,
     cold_new_tabs: HashSet<TabId>,
     new_tabs_seen: HashMap<TabId, Instant>,
@@ -841,7 +840,9 @@ impl LifecycleBook {
     }
 
     pub(crate) fn forget_tab(&mut self, tab: &TabId) {
-        self.listed_restored_tabs.remove(tab);
+        if let Some(tabs) = &mut self.listed_restored_tabs {
+            tabs.remove(tab);
+        }
         self.slept_at.remove(tab);
         self.reopened_soon.remove(tab);
         self.unused_ask_again_at.remove(tab);
@@ -870,7 +871,9 @@ impl LifecycleBook {
 
     fn forget_missing(&mut self, state: &BrowserState, now: Millis) {
         let listed = |tab: &TabId| state.tab(tab.as_str()).is_some();
-        self.listed_restored_tabs.retain(|tab| listed(tab));
+        if let Some(tabs) = &mut self.listed_restored_tabs {
+            tabs.retain(|tab| listed(tab));
+        }
         self.slept_at.retain(|tab, _| listed(tab));
         self.reopened_soon
             .retain(|tab, (at, _)| listed(tab) && now - *at < REOPENED_SOON_KEEP_MS);

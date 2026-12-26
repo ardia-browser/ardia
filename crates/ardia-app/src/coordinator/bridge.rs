@@ -113,6 +113,13 @@ pub(crate) enum FirstPage {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum PageLoad {
+    #[default]
+    Started,
+    Waiting,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum PageOrigin {
     #[default]
     OwnLoad,
@@ -123,7 +130,7 @@ pub(crate) enum PageOrigin {
 pub(crate) struct EngineTabState {
     pub applied: Option<Applied>,
     pub pending_restore: Option<u64>,
-    pub unloaded: bool,
+    pub load: PageLoad,
     pub pending_extension: Option<Box<crate::extensions::PendingExtension>>,
     pub devtools_open: bool,
     pub devtools_tool: Option<ardia_ui::DevToolsTool>,

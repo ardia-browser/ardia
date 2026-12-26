@@ -9583,6 +9583,7 @@ mod tests {
                 devtools_open: true,
                 devtools_tool: Some(ardia_ui::DevToolsTool::Network),
                 pending_restore: Some(1),
+                load: crate::coordinator::PageLoad::Waiting,
                 pending_extension: Some(Box::new(crate::extensions::PendingExtension::Action(
                     "a".into(),
                     None,

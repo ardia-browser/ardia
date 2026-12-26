@@ -23,6 +23,8 @@ Packaging jobs with several installs keep the shared package lists instead.
 
 The Release workflow calls Linux separately for x64 and arm64. Full CI runs both CPUs. To check one CPU
 manually, dispatch Linux with `cpu=arm64` or `cpu=x64` (default). Leave the version empty for a smoke build.
+Add `build=app` to stop after `linux-ci-bins-<cpu>`, which is all that filming needs. It skips the script, verify and
+install jobs, so it proves nothing about the packages. A run with a version ignores it.
 Engine CI cross-compiles Linux arm64 on main and records its own SHA-256 in
 `packages/ardiacore/prebuilt-engines-linux-arm64.tsv`. Wait for the row for the release commit's Linux
 engine key. Releases require that exact key for each CPU. After a self-update policy change, wait for

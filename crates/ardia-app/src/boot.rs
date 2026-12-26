@@ -5,15 +5,9 @@ mod ipc;
 #[cfg(windows)]
 #[path = "boot/windows.rs"]
 mod handoff;
-#[cfg(not(windows))]
-mod handoff {
-    pub(super) fn retry_after_handoff(
-        _: &super::LaunchConfig,
-        _: i32,
-    ) -> std::io::Result<Option<crate::instance::InstanceLock>> {
-        Ok(None)
-    }
-}
+#[cfg(unix)]
+#[path = "boot/unix.rs"]
+mod handoff;
 
 mod shutdown;
 pub use shutdown::*;

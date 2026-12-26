@@ -7,6 +7,10 @@ fn main() {
         linux_host::refuse_the_unreachable_display();
         return;
     }
+    if std::env::args().any(|arg| arg == linux_host::NO_RANDR_CHILD) {
+        linux_host::repaint_without_randr();
+        return;
+    }
     linux_host::run();
 }
 
@@ -32,7 +36,7 @@ mod linux_host {
         time::{Duration, Instant},
     };
     use x11rb::{
-        connection::Connection,
+        connection::{Connection, RequestConnection as _},
         properties::{WmSizeHints, WmSizeHintsSpecification},
         protocol::{
             Event,
@@ -519,6 +523,7 @@ mod linux_host {
 
         wayland_only_sessions_are_refused(&display);
         an_unreachable_x_server_is_refused();
+        an_x_server_without_randr_still_repaints(required);
         an_attached_application_runs_embedded();
         a_page_slot_follows_layout_and_takes_focus();
         a_held_key_closes_only_the_window_it_was_pressed_in();
@@ -643,6 +648,79 @@ mod linux_host {
             .status()
             .expect("the unreachable display check runs");
         assert!(status.success(), "the unreachable display check failed");
+    }
+
+    pub const NO_RANDR_CHILD: &str = "--no-randr-child";
+
+    pub fn repaint_without_randr() {
+        let host = Rc::new(PollLoop::default());
+        let platform: Rc<dyn Platform> =
+            gpui_linux::attached_linux_platform(host.clone()).expect("an attached X11 platform");
+        platform.run(Box::new(|| {}));
+        let (engine, _) = x11rb::connect(None).expect("a second X connection");
+        assert!(
+            engine
+                .extension_information(x11rb::protocol::randr::X11_EXTENSION_NAME)
+                .unwrap()
+                .is_none(),
+            "this X server has no RANDR"
+        );
+        let (window, xid) = open_window(&platform, 63);
+        let presents = Rc::new(Cell::new(0));
+        window.on_request_frame(Box::new({
+            let presents = presents.clone();
+            move |options| {
+                presents.set(presents.get() + usize::from(options.require_presentation));
+            }
+        }));
+        host.pump_until(|| is_viewable(&engine, xid), "the GPUI window to map");
+        host.pump_for(Duration::from_millis(50));
+        let before = presents.get();
+        engine
+            .clear_area(true, xid, 0, 0, 20, 20)
+            .unwrap()
+            .check()
+            .unwrap();
+        host.pump_until(
+            || presents.get() > before,
+            "an uncovered area to be presented without RANDR",
+        );
+        drop(window);
+        host.pump_for(Duration::from_millis(20));
+    }
+
+    fn an_x_server_without_randr_still_repaints(required: bool) {
+        use std::io::BufRead as _;
+
+        let server = std::process::Command::new("Xvfb")
+            .args(["-displayfd", "1", "-extension", "RANDR", "-noreset"])
+            .args(["-screen", "0", "1280x1024x24"])
+            .stdout(std::process::Stdio::piped())
+            .spawn();
+        let mut server = match server {
+            Ok(server) => server,
+            Err(error) => {
+                assert!(!required, "the RANDR check needs Xvfb: {error}");
+                eprintln!("attached_linux: RANDR check skipped, Xvfb didn't start: {error}");
+                return;
+            }
+        };
+        let mut number = String::new();
+        std::io::BufReader::new(server.stdout.take().expect("the display number"))
+            .read_line(&mut number)
+            .expect("Xvfb says its display number");
+        let status = std::process::Command::new(std::env::current_exe().expect("this test"))
+            .arg(NO_RANDR_CHILD)
+            .env("DISPLAY", format!(":{}", number.trim()))
+            .env_remove("XAUTHORITY")
+            .env_remove("WAYLAND_DISPLAY")
+            .status();
+        server.kill().expect("Xvfb stops");
+        server.wait().expect("Xvfb ends");
+        assert!(
+            status.expect("the RANDR check runs").success(),
+            "the RANDR check failed"
+        );
     }
 
     fn an_attached_application_runs_embedded() {

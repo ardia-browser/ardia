@@ -5234,6 +5234,25 @@ unsafe fn is_ime_input_source_active() -> bool {
     active
 }
 
+const LANG1_KEY_CODE: u16 = 0x68;
+const LANG2_KEY_CODE: u16 = 0x66;
+
+fn is_input_mode_key(key_code: u16) -> bool {
+    matches!(key_code, LANG1_KEY_CODE | LANG2_KEY_CODE)
+}
+
+unsafe fn process_input_key_bindings(native_event: *mut AnyObject) {
+    unsafe {
+        let input_context = class!(NSTextInputContext);
+        let binding = sel!(processInputKeyBindings:);
+        let supported: bool = msg_send![input_context, respondsToSelector: binding];
+        if supported {
+            let _: *mut AnyObject =
+                msg_send![input_context, performSelector: binding, withObject: native_event];
+        }
+    }
+}
+
 unsafe fn holds_keyboard_input(view: &AnyObject) -> bool {
     unsafe {
         let window: *mut AnyObject = msg_send![view, window];
@@ -5308,6 +5327,11 @@ extern "C" fn handle_key_event(
             }
 
             drop(lock);
+
+            if !key_equivalent && is_input_mode_key(unsafe { msg_send![native_event, keyCode] }) {
+                unsafe { process_input_key_bindings(native_event) };
+                return Bool::YES;
+            }
 
             if key_equivalent && !unsafe { holds_keyboard_input(this) } {
                 let window: *mut AnyObject = unsafe { msg_send![this, window] };
@@ -7594,6 +7618,14 @@ fn test_pasteboard() -> Retained<objc2_app_kit::NSPasteboard> {
 mod tests {
     use super::*;
     use objc2_app_kit::NSPasteboardTypeString;
+
+    #[test]
+    fn only_the_lang1_and_lang2_keys_go_to_input_key_bindings() {
+        assert!(is_input_mode_key(0x66));
+        assert!(is_input_mode_key(0x68));
+        assert!(!is_input_mode_key(0x00));
+        assert!(!is_input_mode_key(0x31));
+    }
 
     #[test]
     fn an_occluded_burst_keeps_frame_demand_without_polling_an_absent_link() {

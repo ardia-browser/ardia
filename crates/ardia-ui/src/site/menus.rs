@@ -284,7 +284,12 @@ pub fn more_menu(c: &Chrome, tab: &Tab) -> Vec<MenuEntry> {
     if let Some(origin) = origin {
         site.extend(reader_entries(c, tab));
         let view = &data.translate;
-        if view.available && (view.source.is_some() || view.translated || view.never) {
+        if view.available
+            && (view.source.is_some()
+                || view.translated
+                || view.never
+                || view.manual_target.is_some())
+        {
             site.extend(translate_menu_entries(
                 &tab.id,
                 view,
@@ -407,18 +412,32 @@ pub fn translate_menu_entries(
 ) -> Vec<MenuEntry> {
     let answer = |answer: SiteAnswer| Msg::Site(SiteMsg::Answer(tab.clone(), answer));
     let first = if view.translated {
-        MenuItem::new("original", "Show Original")
-            .icon(Icon::Undo)
-            .msg(answer(SiteAnswer::ShowOriginal))
-            .entry()
+        Some(
+            MenuItem::new("original", "Show Original")
+                .icon(Icon::Undo)
+                .msg(answer(SiteAnswer::ShowOriginal))
+                .entry(),
+        )
+    } else if view.source.is_some() {
+        Some(
+            MenuItem::new("translate", format!("Translate to {}", view.target_name))
+                .icon(Icon::Globe)
+                .msg(answer(SiteAnswer::Translate))
+                .entry(),
+        )
     } else {
-        MenuItem::new("translate", format!("Translate to {}", view.target_name))
+        view.manual_target.as_ref().map(|target| {
+            MenuItem::new(
+                "translate",
+                format!("Translate to {}", view.manual_target_name),
+            )
             .icon(Icon::Globe)
-            .msg(answer(SiteAnswer::Translate))
+            .msg(answer(SiteAnswer::TranslateTo(target.clone())))
             .entry()
+        })
     };
     let languages = language_items(tab, languages);
-    let mut lead = vec![first];
+    let mut lead: Vec<MenuEntry> = first.into_iter().collect();
     if !languages.is_empty() {
         lead.push(MenuEntry::submenu(
             "choose",
@@ -523,10 +542,47 @@ mod tests {
     use crate::popovers::context_menu::titles;
 
     #[test]
+    fn a_page_in_a_preferred_language_still_offers_manual_translation() {
+        let tab = TabId::new("t");
+        let view = model::TranslateView {
+            available: true,
+            target_name: "English".into(),
+            manual_target: Some("pt".into()),
+            manual_target_name: "Portuguese".into(),
+            ..model::TranslateView::default()
+        };
+        let entries = translate_menu_entries(&tab, &view, Vec::new(), false);
+        assert_eq!(
+            titles(&entries),
+            vec!["Translate to Portuguese", "-", "Never Translate This Site"]
+        );
+        let MenuEntry::Item(item) = &entries[0] else {
+            panic!("a translate row");
+        };
+        assert_eq!(
+            item.msgs,
+            vec![Msg::Site(SiteMsg::Answer(
+                tab.clone(),
+                SiteAnswer::TranslateTo("pt".into())
+            ))]
+        );
+        let bare = model::TranslateView {
+            available: true,
+            ..model::TranslateView::default()
+        };
+        assert_eq!(
+            titles(&translate_menu_entries(&tab, &bare, Vec::new(), false)),
+            vec!["Never Translate This Site"]
+        );
+    }
+
+    #[test]
     fn translate_menu_matches_the_old_button_menu() {
         let tab = TabId::new("t");
         let view = model::TranslateView {
             available: true,
+            source: Some("fr".into()),
+            source_name: "French".into(),
             target_name: "English".into(),
             ..model::TranslateView::default()
         };

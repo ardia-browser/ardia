@@ -118,6 +118,7 @@ pub struct TranslateBook {
     stages: HashMap<TabId, TranslateStage>,
     watching: HashMap<TabId, u64>,
     detections: HashMap<TabId, u64>,
+    pages: HashMap<TabId, String>,
     generations: u64,
     tokens: u64,
     user_languages: Option<Vec<String>>,
@@ -143,6 +144,7 @@ impl TranslateBook {
             stages: HashMap::new(),
             watching: HashMap::new(),
             detections: HashMap::new(),
+            pages: HashMap::new(),
             generations: 0,
             tokens: 0,
             user_languages: None,
@@ -227,6 +229,7 @@ impl TranslateBook {
         self.moved.remove(tab);
         self.watching.remove(tab);
         self.detections.remove(tab);
+        self.pages.remove(tab);
         self.tabs
             .remove(tab)
             .and_then(|state| state.token().map(str::to_owned))
@@ -252,6 +255,21 @@ impl TranslateBook {
 
     pub fn default_target(&mut self) -> String {
         base_language(self.languages().first().map(String::as_str).unwrap_or("en"))
+    }
+
+    pub fn page_language(&self, tab: &TabId) -> Option<String> {
+        self.pages.get(tab).cloned()
+    }
+
+    pub fn note_page_language(&mut self, tab: &TabId, language: Option<String>) {
+        match language {
+            Some(language) => {
+                self.pages.insert(tab.clone(), language);
+            }
+            None => {
+                self.pages.remove(tab);
+            }
+        }
     }
 
     fn new_token(&mut self) -> String {
@@ -734,6 +752,7 @@ impl AppCoordinator {
 
     fn forget_detected_language(&self, tab: &TabId) {
         self.bridge.lock().translate.detections.remove(tab);
+        self.bridge.lock().translate.note_page_language(tab, None);
         let current = self.translate_state(tab);
         if current.is_idle() && current.source().is_some() {
             self.set_translate_state(tab, TranslateState::Idle { source: None });
@@ -890,6 +909,7 @@ impl AppCoordinator {
         }
         let current = self.translate_state(tab);
         let target = self.default_target();
+        let manual = self.translate_manual_target(tab);
         TranslateView {
             available: true,
             source: current.source().map(str::to_owned),
@@ -900,7 +920,33 @@ impl AppCoordinator {
                 .map(|source| translator.language_name(source))
                 .unwrap_or_default(),
             target_name: translator.language_name(&target),
+            manual_target_name: manual
+                .as_deref()
+                .map(|language| translator.language_name(language))
+                .unwrap_or_default(),
+            manual_target: manual,
         }
+    }
+
+    pub(crate) fn translate_manual_target(&self, tab: &TabId) -> Option<String> {
+        if self.tab_never_translated(tab) {
+            return None;
+        }
+        let (page, target, languages) = {
+            let mut bridge = self.bridge.lock();
+            let book = &mut bridge.translate;
+            let page = book.page_language(tab)?;
+            let target = book.default_target();
+            (page, target, book.languages())
+        };
+        let page = base_language(&page);
+        if base_language(&target) != page {
+            return Some(target);
+        }
+        languages
+            .into_iter()
+            .map(|language| base_language(&language))
+            .find(|language| *language != page)
     }
 
     pub(crate) fn translate_page_menu_item(&self, tab: &TabId) -> Option<(&'static str, String)> {
@@ -912,14 +958,21 @@ impl AppCoordinator {
         if !current.is_idle() {
             return Some((PAGE_MENU_SHOW_ORIGINAL, "Show Original".to_owned()));
         }
-        current.source()?;
-        let target = translator.language_name(&self.default_target());
+        let target = if current.source().is_some() {
+            self.default_target()
+        } else {
+            self.translate_manual_target(tab)?
+        };
+        let target = translator.language_name(&target);
         Some((PAGE_MENU_TRANSLATE, format!("Translate to {target}")))
     }
 
     pub(crate) fn translate_page_menu_command(self: &Arc<Self>, tab: TabId, item: &str) -> bool {
         match item {
-            PAGE_MENU_TRANSLATE => self.translate_page_to(tab, None, TranslateOrigin::PageMenu),
+            PAGE_MENU_TRANSLATE => {
+                let target = self.translate_manual_target(&tab);
+                self.translate_page_to(tab, target, TranslateOrigin::PageMenu)
+            }
             PAGE_MENU_SHOW_ORIGINAL => self.show_original(tab),
             _ => return false,
         }

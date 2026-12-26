@@ -466,6 +466,8 @@ pub struct TranslateView {
     pub never: bool,
     pub source_name: String,
     pub target_name: String,
+    pub manual_target: Option<String>,
+    pub manual_target_name: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

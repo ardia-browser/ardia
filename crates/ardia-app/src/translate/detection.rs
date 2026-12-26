@@ -255,6 +255,7 @@ impl AppCoordinator {
             && self.translator().available();
         if !can {
             self.set_translate_state(tab, TranslateState::default());
+            self.bridge.lock().translate.note_page_language(tab, None);
             return Next::Stop;
         }
         let moves = || self.bridge.lock().translate.moved.get(tab).copied();
@@ -265,6 +266,11 @@ impl AppCoordinator {
         if !current() || sample.active {
             return Next::Stop;
         }
+        let detected = sample.language(self.translator().as_ref());
+        self.bridge
+            .lock()
+            .translate
+            .note_page_language(tab, detected);
         let earlier_page = sample.born.is_none_or(|born| born < run.began);
         if (run.after == After::SlowLoad && earlier_page) || run.seen.as_ref() == Some(&sample) {
             return Next::Ask;

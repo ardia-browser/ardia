@@ -736,6 +736,7 @@ fn translate_items_answer_from_the_more_menu(cx: &mut TestAppContext) {
                 never: false,
                 source_name: "French".into(),
                 target_name: "English".into(),
+                ..crate::site::model::TranslateView::default()
             },
             ..SitePanel::default()
         },
@@ -933,6 +934,7 @@ fn the_toolbar_translate_button_toggles_and_opens_its_menu(cx: &mut TestAppConte
         never: false,
         source_name: "French".into(),
         target_name: "English".into(),
+        ..crate::site::model::TranslateView::default()
     };
     browser.host.set_site_panel(
         tab.clone(),

@@ -372,7 +372,7 @@
         "scripts/windows/engine/src/ardia/win/page_theme.h",
         "scripts/windows/engine/tests/page_theme_test.cc",
         "scripts/windows/engine/tests/page_theme_script.test.mjs",
-        "crates/ardia-app/src/events_pump.rs#fn note_page_theme"
+        "crates/ardia-app/src/page_theme.rs#fn note_page_theme"
       ]
     },
     {
@@ -712,7 +712,7 @@
     {
       "id": "page-script-listener:transitionend",
       "source": "page",
-      "guard": "schedules a rate-limited resample of the page's own colour near the top edge; sends only the theme message"
+      "guard": "property name checked against a fixed set; schedules a rate-limited resample of the page's own colour near the top edge; sends only the theme message"
     },
     {
       "id": "page-script-listener:visibilitychange",

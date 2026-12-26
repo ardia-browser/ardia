@@ -226,6 +226,25 @@ fn a_session_stages_only_a_requested_download_and_reports_monotonic_progress() {
         Session::Failed(Failure::Status(404)),
         "a release that can't be read never counts as nothing newer once one is downloaded"
     );
+
+    let other_feed = Scripted {
+        checked: Ok(Checked::OtherFeed),
+        ..Scripted::offering(SIZED, Ok(SIZED))
+    };
+    for fetch in [false, true] {
+        assert_eq!(
+            run(&other_feed, fetch).0,
+            Session::UpToDate {
+                newer_than_latest: false
+            }
+        );
+        assert_eq!(
+            run_over(Some(SIZED), &other_feed, fetch),
+            (Session::Found(SIZED), vec![]),
+            "a feed that isn't for this install leaves the downloaded release offered"
+        );
+    }
+    assert_eq!(*other_feed.stages.lock(), 0);
 }
 
 fn finish_on(backend: &DesktopBackend<Scripted>, channel: UpdateChannel) -> Session<u8, u8> {
@@ -280,6 +299,19 @@ fn a_backend_keeps_its_staged_update_per_channel_until_another_is_downloaded_or_
         Some(SIZED),
         "an offer that isn't downloaded never retires the package that is"
     );
+
+    let other_feed = DesktopBackend {
+        installer: Scripted {
+            checked: Ok(Checked::OtherFeed),
+            ..Scripted::offering(SIZED, Ok(SIZED))
+        },
+        ..backend.clone()
+    };
+    assert_eq!(
+        finish_on(&other_feed, UpdateChannel::Nightly),
+        Session::Found(SIZED)
+    );
+    assert_eq!(backend.ready(UpdateChannel::Nightly), Some(SIZED));
 
     backend.forget_ready_where(UpdateChannel::Stable, |_| true);
     assert_eq!(backend.ready(UpdateChannel::Nightly), Some(SIZED));

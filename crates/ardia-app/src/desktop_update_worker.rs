@@ -246,15 +246,17 @@ impl<R> UpdateWorker<R> {
     where
         R: Send + 'static,
     {
-        let session = {
+        let (session, before) = {
             let mut state = self.0.lock();
             let session = state.gate.admit_check()?;
-            state.check = Check::default();
-            session
+            (session, std::mem::take(&mut state.check))
         };
         if let Err(problem) = spawn(Box::new(move || run(session))) {
             log::warn!("[updater] {failure}: {problem}");
-            self.0.lock().gate.unspawned_check(session);
+            let mut state = self.0.lock();
+            state.gate.unspawned_check(session);
+            state.check.undelivered = before.undelivered;
+            state.check.lost = before.lost;
             return None;
         }
         Some(session)
@@ -420,6 +422,44 @@ mod tests {
         assert_eq!(done_c_rx.recv().unwrap(), session_c);
         assert_ne!(session_c, session_a);
         assert_eq!(worker.current_session(), session_c);
+    }
+
+    #[test]
+    fn a_check_that_cannot_start_leaves_the_one_before_it_as_it_was() {
+        let worker: UpdateWorker<bool> = UpdateWorker::default();
+        let cannot_start = || {
+            let failed = worker.start_session_with(
+                "no thread",
+                |_| unreachable!("the thread never starts"),
+                |_| Err(std::io::Error::other("thread limit")),
+            );
+            assert_eq!(failed, None);
+            assert!(!worker.busy());
+        };
+        cannot_start();
+        assert!(!worker.undelivered() && !worker.lost());
+
+        let check = worker.settled(true, |fetch| fetch, |_, _| {}, |_, _| {});
+        let session = worker.start_session_with("check", check, run_here);
+        assert!(worker.undelivered());
+        cannot_start();
+        assert!(worker.undelivered());
+        assert_eq!(
+            worker.join(None),
+            session,
+            "a click still gets the answer that waits to be delivered"
+        );
+        assert!(worker.delivers(session.unwrap()));
+        cannot_start();
+        assert_eq!(
+            worker.join(None),
+            None,
+            "a delivered answer stays delivered"
+        );
+
+        worker.loses(session.unwrap());
+        cannot_start();
+        assert!(worker.lost());
     }
 
     #[test]

@@ -5057,9 +5057,17 @@ test("Mobile core coalesces main pushes, scopes ios_native without negations, sp
   assert.ok(uiTestIdx < recordTimesIdx && recordTimesIdx < uiSteps.indexOf(uiSave));
   assert.equal(uiSteps[uiTestIdx].run, 'swift test --disable-index-store -j "$(sysctl -n hw.ncpu)" --package-path apps/iphone/ArdiaUI --scratch-path .ci/ardia-ui');
   const simStep = xcSteps[simTestIdx];
-  const joinIdx = xcSteps.findIndex((step) => step.wait);
-  assert.deepEqual(xcSteps[joinIdx].wait, xcSteps.filter((step) => step.background).map((step) => step.id));
+  const joinIdx = xcSteps.findIndex((step) => step.wait?.includes("cas"));
   assert.deepEqual(xcSteps[joinIdx].wait, ["cas", "spm"]);
+  const sourcesJoin = xcSteps.findIndex((step) => step.wait?.includes("rust-sources"));
+  assert.deepEqual(xcSteps.flatMap((step) => step.wait ?? []).sort(), xcSteps.filter((step) => step.background).map((step) => step.id).sort());
+  assert.equal(xcExpand.id, "rust-sources");
+  assert.equal(xcExpand.background, true);
+  assert.equal(xcRustEnv.with.restore_times, "false", "rust-env must not read the sources while they are still being checked out");
+  const xcTimes = xcSteps.findIndex((step) => step.run === 'python3 -I scripts/ci/gpui-cache-times.py restore "$(git rev-parse HEAD)" target/gpui-source-times.json');
+  assert.equal(xcSteps[xcTimes].if, xcExpand.if);
+  assert.ok(xcSteps.indexOf(xcRustEnv) < sourcesJoin && sourcesJoin < xcTimes);
+  assert.ok(xcTimes < xcSteps.findIndex((step) => step.name === "Build the XCFramework"));
   const readsRestores = xcSteps.findIndex((step) => /steps\.(?:cas|spm)\.|\.ci\/(?:cas|spm)\b|\$SCRATCH/.test(JSON.stringify([step.if, step.env, step.run, step.with?.key])));
   assert.ok(xcSteps.indexOf(casRestore) < xcSteps.indexOf(xcRustEnv) && xcSteps.indexOf(xcRustEnv) < joinIdx);
   assert.equal(readsRestores, simTestIdx);
@@ -5068,7 +5076,7 @@ test("Mobile core coalesces main pushes, scopes ios_native without negations, sp
   assert.ok(simStep.run.includes("ARDIA_SKIP_CONTENT_RULES=1 xcodebuild build"));
   assert.ok(simStep.run.includes('xcrun simctl bootstatus "$SIM_DEVICE" -b'));
   assert.ok(simStep.run.includes('xcrun simctl shutdown "$SIM_DEVICE"'));
-  assert.equal((simStep.run.match(/COMPILATION_CACHE_LIMIT_SIZE=512/g) ?? []).length, 2);
+  assert.equal((simStep.run.match(/COMPILATION_CACHE_LIMIT_SIZE=3G/g) ?? []).length, 2);
   assert.ok(repoFile("apps/iphone/scripts/release-ios").includes("COMPILATION_CACHE_LIMIT_SIZE=2048"));
   const cargoToml = repoFile("Cargo.toml");
   assert.match(cargoToml, /\[profile\.mobile-ci\]\ninherits = "release"\nopt-level = 0\nlto = false\ncodegen-units = 64\ndebug = 0\npanic = "unwind"\n\n\[profile\.mobile-ci\.package\."\*"]\nopt-level = 1/);
@@ -5286,6 +5294,14 @@ test("Mobile core android_native watches every cross-platform file read by Andro
   ]) {
     assert.ok(!matched(filters.android_native, unrelated), unrelated);
   }
+});
+
+test("every workflow gives Xcode's compile cache limit a unit, because a bare number is bytes and empties the cache", () => {
+  const limits = readdirSync(join(REPO, ".github/workflows"))
+    .filter((name) => name.endsWith(".yml"))
+    .flatMap((name) => [...workflow(name).matchAll(/COMPILATION_CACHE_LIMIT_SIZE[=:]\s*["']?([^\s"')]*)/g)].map(([, limit]) => `${name}: ${limit}`));
+  assert.ok(limits.length > 0);
+  assert.deepEqual(limits.filter((limit) => !/: [1-9]\d*[MGT]$/.test(limit)), []);
 });
 
 test("Mobile core seeds an isolated runtime SwiftPM directory on cold and warm caches", (t) => {
@@ -5835,14 +5851,16 @@ test("mobile-core compiles the simulator tests while the simulator boots and bes
   assert.ok(full.events.includes("xcrun:simctl bootstatus SIM-1 -b"));
   assert.ok(full.events.includes("xcrun:simctl shutdown SIM-1"));
   assert.ok(full.events.includes("start:build:Ardia:j=3:skip=1"));
-  const boot = full.events.indexOf("xcrun:simctl bootstatus SIM-1 -b");
   const shutdown = full.events.indexOf("xcrun:simctl shutdown SIM-1");
   for (const scheme of ["ArdiaMobileCore", "ArdiaRuntime"]) {
     const built = full.events.indexOf(`end:build-for-testing:${scheme}`);
+    const booted = full.events.lastIndexOf("xcrun:simctl bootstatus SIM-1 -b", full.events.indexOf(`start:test-without-building:${scheme}:j=3:skip=0`));
     const tested = full.events.indexOf(`start:test-without-building:${scheme}:j=3:skip=0`);
     assert.ok(full.events.includes(`start:build-for-testing:${scheme}:j=3:skip=0`));
-    assert.ok(built >= 0 && built < boot && boot < tested && tested < shutdown, `${scheme}: ${full.events}`);
+    assert.ok(built >= 0 && built < booted && booted < tested && tested < shutdown, `${scheme}: ${full.events}`);
   }
+  assert.ok(full.events.indexOf("end:test-without-building:ArdiaMobileCore") < full.events.indexOf("start:test-without-building:ArdiaRuntime:j=3:skip=0"), "the suites never share the simulator");
+  assert.ok(full.events.indexOf("start:build-for-testing:ArdiaRuntime:j=3:skip=0") < full.events.indexOf("start:test-without-building:ArdiaMobileCore:j=3:skip=0"), "the runtime tests compile beside the core suite");
 
   const swiftOnly = runCase({ RUN_MOBILE_CORE_TESTS: "false" });
   assert.equal(swiftOnly.res.status, 0, swiftOnly.res.stdout + swiftOnly.res.stderr);

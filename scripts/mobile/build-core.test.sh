@@ -13,7 +13,20 @@ mkdir -p "$root/bin" "$root/scripts/mobile" "$root/scripts/lib" "$TMPDIR" "$pack
 cp "$script_dir/build-core.sh" "$build"
 cp "$script_dir/../lib/cargo-path.sh" "$root/scripts/lib/cargo-path.sh"
 git init -q "$root"
-ln -s /usr/bin/true "$root/bin/cargo"
+cat > "$root/bin/cargo" <<'CARGO'
+#!/bin/bash
+[[ "$1" == build ]] || exit 0
+case "$*" in *ardia-uniffi-bindgen*) mine=bindgen other=core ;; *) mine=core other=bindgen ;; esac
+if [[ "${FAIL_CARGO:-}" == "$mine" ]]; then exit 43; fi
+if [[ -n "${MEET:-}" ]]; then
+  touch "$MEET/$mine"
+  for _ in {1..100}; do
+    [[ ! -e "$MEET/$other" ]] || exit 0
+    sleep 0.1
+  done
+  exit 44
+fi
+CARGO
 cat > "$root/bin/rustc" <<'RUSTC'
 #!/bin/bash
 printf 'rustc 1.90.0 (stub)\n'
@@ -57,7 +70,7 @@ wc -c < "$3"
 STAT
   chmod +x "$root/bin/stat"
 fi
-chmod +x "$root/bin/rustc" "$CARGO_TARGET_DIR/debug/uniffi-bindgen-swift" "$root/bin/xcodebuild"
+chmod +x "$root/bin/cargo" "$root/bin/rustc" "$CARGO_TARGET_DIR/debug/uniffi-bindgen-swift" "$root/bin/xcodebuild"
 "$build" --force
 failed=0
 FAIL_BUILD=1 "$build" --force --device-only && exit 1
@@ -67,6 +80,12 @@ FAIL_BUILD=1 "$build" --force --device-only && exit 1
 NESTED_BUILD="$build" "$build" --force
 "$build" --check
 [[ -f "$framework/simulator" && ! -f "$framework/device-only" ]] || { echo "overlapping builds mixed their slices"; failed=1; }
+for part in core bindgen; do
+  if FAIL_CARGO="$part" "$build" --force; then echo "a failed $part build passed"; failed=1; fi
+  "$build" --check
+done
+mkdir "$root/meet"
+MEET="$root/meet" "$build" --force --sim-only || { echo "the core and the bindings generator don't build at the same time"; failed=1; }
 [[ -z "$(find "$TMPDIR" -mindepth 1 -name 'ardia-mobile-core.*' -print -quit)" ]] || exit 1
 [[ $failed -eq 0 ]] || exit 1
 echo "failed and overlapping builds preserve a complete mobile core"

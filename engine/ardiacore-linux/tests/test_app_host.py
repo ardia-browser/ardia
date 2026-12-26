@@ -1206,6 +1206,7 @@ struct DesktopHostCoreStub {
   bool creating_tab() const { return false; }
   bool moving_tab() const { return false; }
   void ClearBrowsers() {}
+  void KeepActiveOnlyWhileShown(Browser*, const TabStripModelChange&, const TabStripSelectionChange&) {}
   void ReplaceTabContents(content::WebContents* o, content::WebContents* n, bool shown, DesktopTabObserverDelegate d, base::OnceCallback<void(content::WebContents*, bool)> sync) {
     if (!o || !n || o == n) return;
     AppTabObserver* obs = AppTabObserver::FromWebContents(o);

@@ -785,6 +785,56 @@ void DesktopHostCore::HandleBrowserClosed(BrowserWindowInterface* browser) {
   popup_browsers_.erase(closed);
 }
 
+void DesktopHostCore::KeepActiveOnlyWhileShown(
+    Browser* browser,
+    const TabStripModelChange& change,
+    const TabStripSelectionChange& selection) {
+  if (!selection.active_tab_changed()) {
+    return;
+  }
+  content::WebContents* left = selection.old_contents;
+  content::WebContents* selected = selection.new_contents;
+  if (IsForeignBrowser(browser)) {
+    if (change.type() == TabStripModelChange::kRemoved) {
+      SettleActive(left);
+    }
+    return;
+  }
+  if (change.type() == TabStripModelChange::kReplaced) {
+    if (selected && ardiacore::ShownByHost(left) != true) {
+      performance_manager::PageLiveStateDecorator::SetIsActiveTab(selected,
+                                                                  false);
+    }
+    return;
+  }
+  SettleActive(left);
+  SettleActive(selected);
+}
+
+void DesktopHostCore::SettleActive(content::WebContents* contents) {
+  if (!contents) {
+    return;
+  }
+  if (showing_tab_) {
+    unsettled_.push_back(contents->GetWeakPtr());
+    return;
+  }
+  performance_manager::PageLiveStateDecorator::SetIsActiveTab(
+      contents, ardiacore::ShownByHost(contents) == true);
+}
+
+base::ScopedClosureRunner DesktopHostCore::SettleActiveOnceShown() {
+  showing_tab_ = true;
+  return base::ScopedClosureRunner(base::BindOnce(
+      [](DesktopHostCore* core) {
+        core->showing_tab_ = false;
+        for (const auto& contents : std::exchange(core->unsettled_, {})) {
+          core->SettleActive(contents.get());
+        }
+      },
+      base::Unretained(this)));
+}
+
 void DesktopHostCore::HandleTabRemoved(
     Browser* browser,
     const TabStripModelChange::Remove& remove,

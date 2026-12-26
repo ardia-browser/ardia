@@ -268,6 +268,27 @@ void Signature(const std::string& root) {
   assert(scripts::Signature(root) != published);
 }
 
+void StartWindow(const std::string& root) {
+  const std::string folder = root + "/Scripts";
+  assert(mkdir(folder.c_str(), 0755) == 0);
+  Write(folder + "/generation", "1\n");
+  assert(mkdir((folder + "/extension").c_str(), 0755) == 0);
+  Write(folder + "/extension/generation", "1\n");
+  std::vector<std::string> order;
+  const scripts::WatchStart quiet = scripts::StartWatch(
+      root, [&] { order.push_back("arm"); }, [&] { order.push_back("between"); });
+  assert((order == std::vector<std::string>{"between", "arm"}));
+  assert(!quiet.moved);
+  assert(quiet.signature == scripts::Signature(root));
+  const scripts::WatchStart start = scripts::StartWatch(root, [&] { order.push_back("arm"); }, [&] {
+    order.push_back("change");
+    Write(folder + "/generation", "2\n");
+  });
+  assert((order == std::vector<std::string>{"between", "arm", "change", "arm"}));
+  assert(start.moved);
+  assert(start.signature == scripts::Signature(root));
+}
+
 }
 
 int main(int argc, char** argv) {
@@ -282,6 +303,7 @@ int main(int argc, char** argv) {
   else if (name == "ascii-token") AsciiToken(argv[2]);
   else if (name == "signature") Signature(argv[2]);
   else if (name == "uncreatable") Uncreatable(argv[2]);
+  else if (name == "start-window") StartWindow(argv[2]);
   else return 2;
   return 0;
 }

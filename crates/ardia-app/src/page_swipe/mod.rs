@@ -549,7 +549,7 @@ mod tests {
         assert!(app.swipe_back(world.engine_tab(&alone), false));
 
         app.dispatch_action(Action::UpdatePage {
-            tab: child.clone(),
+            tab: child,
             update: PageUpdate {
                 can_go_back: Some(true),
                 ..PageUpdate::default()

@@ -632,6 +632,9 @@ mod linux_host {
             a_page_with_a_hole_comes_back_with_its_window_on_a_background(
                 &host, &platform, &engine,
             );
+            a_window_opened_by_a_press_tells_the_window_manager_when_it_was(
+                &host, &platform, &engine,
+            );
         }
         quit_asks_the_host(&host, &platform);
 
@@ -3544,6 +3547,94 @@ mod linux_host {
         redirect(xproto::EventMask::NO_EVENT);
         focus_window(host, engine, root);
         drop(third);
+        host.pump_for(Duration::from_millis(50));
+    }
+
+    fn a_window_opened_by_a_press_tells_the_window_manager_when_it_was(
+        host: &PollLoop,
+        platform: &Rc<dyn Platform>,
+        engine: &RustConnection,
+    ) {
+        let root = engine.setup().roots[0].root;
+        let user_time = atom(engine, b"_NET_WM_USER_TIME");
+        let opened_at = |id, focus, kind| {
+            let params = WindowParams {
+                focus,
+                kind,
+                ..window_params()
+            };
+            let (_window, xid) = open_window_with(platform, id, params);
+            engine.sync().unwrap();
+            let cookie = engine
+                .get_property(false, xid, user_time, xproto::AtomEnum::CARDINAL, 0, 1)
+                .unwrap();
+            cookie.reply().unwrap().value32().and_then(|mut v| v.next())
+        };
+        let (_settings, settings) = open_window(platform, 9301);
+        host.pump_for(Duration::from_millis(50));
+        focus_window(host, engine, settings);
+        assert_eq!(opened_at(9302, true, WindowKind::Normal), None);
+
+        let presses =
+            xproto::ChangeWindowAttributesAux::new().event_mask(xproto::EventMask::KEY_PRESS);
+        engine.change_window_attributes(settings, &presses).unwrap();
+        engine_events(engine);
+        press_key(engine);
+        host.pump_for(Duration::from_millis(50));
+        let pressed = engine_events(engine)
+            .into_iter()
+            .find_map(|event| match event {
+                Event::KeyPress(press) => Some(press.time),
+                _ => None,
+            });
+        assert!(pressed.is_some(), "the focused window heard the key");
+        for (id, kind) in (9303..).zip([WindowKind::Normal, WindowKind::Floating]) {
+            assert_eq!(opened_at(id, true, kind), pressed);
+        }
+        assert_eq!(opened_at(9305, true, WindowKind::PopUp), None);
+        assert_eq!(
+            opened_at(9306, false, WindowKind::Normal),
+            Some(0),
+            "a window opened without focus still asks to be left behind"
+        );
+
+        focus_window(host, engine, root);
+        assert_eq!(opened_at(9307, true, WindowKind::Normal), None);
+        focus_window(host, engine, settings);
+        assert_eq!(
+            opened_at(9308, true, WindowKind::Normal),
+            None,
+            "the keyboard left the window after the press and came back"
+        );
+        click_at(engine, settings, 40, 40);
+        host.pump_for(Duration::from_millis(50));
+        let clicked = opened_at(9309, true, WindowKind::Normal);
+        assert!(
+            clicked > pressed,
+            "a click counts as a press does: {clicked:?}"
+        );
+
+        let (browser, browser_xid) = open_window(platform, 9310);
+        let page = create_page(engine);
+        let id = NativeViewId::for_test(93);
+        let view = NonNull::new(page as usize as *mut c_void).unwrap();
+        let attachment = unsafe { browser.attach_native_view(id, view) }.expect("a page attaches");
+        browser.draw(&scene_with_page(id, browser.scale_factor()));
+        host.pump_until(|| is_viewable(engine, page), "the page to show");
+        focus_window(host, engine, browser_xid);
+        click_at(engine, browser_xid, 40, 40);
+        host.pump_for(Duration::from_millis(50));
+        assert_eq!(
+            opened_at(9311, true, WindowKind::Normal),
+            None,
+            "a window with a page does not hear the presses made in the page"
+        );
+
+        focus_window(host, engine, root);
+        drop(attachment);
+        drop(browser);
+        engine.destroy_window(page).unwrap();
+        engine.sync().unwrap();
         host.pump_for(Duration::from_millis(50));
     }
 

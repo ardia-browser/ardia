@@ -289,6 +289,7 @@ pub struct X11WindowState {
     pub(crate) fast_composition: crate::fast::composition::x11::Composition,
     pub(crate) fast_window_move: crate::fast::x11_window_move::WindowMove,
     pub(crate) fast_unfocused_open: Option<crate::fast::x11_unfocused_open::UnfocusedOpen>,
+    pub(crate) fast_opening_press: Option<crate::fast::x11_opening_press::OpeningPress>,
     display: Rc<dyn PlatformDisplay>,
     input_handler: Option<PlatformInputHandler>,
     appearance: WindowAppearance,
@@ -911,6 +912,7 @@ impl X11WindowState {
                 ),
                 fast_window_move: Default::default(),
                 fast_unfocused_open: None,
+                fast_opening_press: None,
                 atoms: *atoms,
                 input_handler: None,
                 active: false,
@@ -1987,7 +1989,7 @@ impl PlatformWindow for X11Window {
     }
 
     fn map_window(&mut self) -> anyhow::Result<()> {
-        let (kept_on_top, net_wm_state, above, unfocused_open, user_time) = {
+        let (kept_on_top, net_wm_state, above, unfocused_open, opening_press, user_time) = {
             let mut state = self.0.state.borrow_mut();
             state.mapped_by_client = true;
             (
@@ -1995,11 +1997,17 @@ impl PlatformWindow for X11Window {
                 state.atoms._NET_WM_STATE,
                 state.atoms._NET_WM_STATE_ABOVE,
                 state.fast_unfocused_open,
+                state.fast_opening_press,
                 state.atoms._NET_WM_USER_TIME,
             )
         };
         if let Some(open) = unfocused_open {
             open.before_map(&*self.0.xcb, self.0.x_window, user_time)
+                .log_err();
+        }
+        if let Some(press) = opening_press {
+            press
+                .before_map(&*self.0.xcb, self.0.x_window, user_time)
                 .log_err();
         }
         if kept_on_top {

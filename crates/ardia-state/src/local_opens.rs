@@ -193,24 +193,28 @@ mod tests {
             assert!(!synced.opened_here(), "{address}");
         }
 
-        let (store, tab) = file_opened_then(web);
-        let mut next = (*store.snapshot()).clone();
-        let mut pinned = (*next.tabs[&tab]).clone();
-        pinned.pin = Some(crate::model::TabPin::TILE);
-        pinned.pinned_url = Some(FILE.to_owned());
-        std::sync::Arc::make_mut(&mut next.tabs).insert(tab.clone(), std::sync::Arc::new(pinned));
-        store.replace(next);
-        let pinned = std::sync::Arc::clone(&store.snapshot().tabs[&tab]);
-        let saved = serde_json::to_value(pinned.saved()).unwrap();
-        let restored: Tab = serde_json::from_value(saved).unwrap();
-        assert_eq!(restored.url, FILE);
-        assert!(!restored.opened_here(), "saving keeps the pin's address");
-        let parked = pinned.snapshot();
-        assert_eq!((parked.url.as_str(), parked.extra.len()), (FILE, 0));
-        let go_home = Action::ReturnToPinnedUrl { tab: tab.clone() };
-        store.dispatch(go_home).unwrap();
-        assert_eq!(store.snapshot().tabs[&tab].url, FILE);
-        assert!(!opened_here(&store, &tab));
+        for (shown, kept) in [(web, web), (crate::tabs::BLANK_ADDRESS, FILE)] {
+            let (store, tab) = file_opened_then(web);
+            let mut next = (*store.snapshot()).clone();
+            let mut pinned = (*next.tabs[&tab]).clone();
+            shown.clone_into(&mut pinned.url);
+            pinned.pin = Some(crate::model::TabPin::TILE);
+            pinned.pinned_url = Some(FILE.to_owned());
+            assert!(pinned.extra.contains_key(OPENED_HERE), "{shown}");
+            let saved = serde_json::to_value(pinned.saved()).unwrap();
+            let restored: Tab = serde_json::from_value(saved).unwrap();
+            assert_eq!(restored.url, kept);
+            assert!(!restored.opened_here(), "saved while showing {shown}");
+            let parked = pinned.snapshot();
+            assert_eq!((parked.url.as_str(), parked.extra.len()), (kept, 0));
+            let pinned = std::sync::Arc::new(pinned);
+            std::sync::Arc::make_mut(&mut next.tabs).insert(tab.clone(), pinned);
+            store.replace(next);
+            let go_home = Action::ReturnToPinnedUrl { tab: tab.clone() };
+            store.dispatch(go_home).unwrap();
+            assert_eq!(store.snapshot().tabs[&tab].url, FILE);
+            assert!(!opened_here(&store, &tab), "came back from {shown}");
+        }
 
         let (store, tab) = file_opened_then(web);
         let wake = Action::Navigate {

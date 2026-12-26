@@ -407,6 +407,23 @@ fn clamp_offset(value: i32) -> i16 {
     clamp_position(value) as i16
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum PageBackground {
+    Fills,
+    KeepsPicture,
+}
+
+impl PageBackground {
+    fn change(self, alive: bool, shown: bool, shaped: bool) -> Option<Self> {
+        let wanted = if shown && shaped {
+            Self::KeepsPicture
+        } else {
+            Self::Fills
+        };
+        (alive && wanted != self).then_some(wanted)
+    }
+}
+
 struct AttachedView {
     id: NativeViewId,
     view: xproto::Window,
@@ -415,7 +432,7 @@ struct AttachedView {
     view_alive: bool,
     placement: Option<NativeViewPlacement>,
     view_shaped: bool,
-    keeps_picture: bool,
+    background: PageBackground,
     opaque_host: bool,
     host_pixel: u32,
     radii: Corners<Pixels>,
@@ -725,7 +742,7 @@ impl X11NativeViews {
             view_alive: true,
             placement: None,
             view_shaped,
-            keeps_picture: false,
+            background: PageBackground::Fills,
             opaque_host,
             host_pixel: OPAQUE_HOST_UNSET_PIXEL,
             radii: Corners::default(),
@@ -758,7 +775,7 @@ impl X11NativeViews {
         };
         attached.view_shaped = shaped;
         self.apply_container_shape(attached, true);
-        self.keep_picture(attached, shaped && attached.placement.is_some());
+        self.settle_background(attached);
         self.xcb.flush().log_err();
     }
 
@@ -848,16 +865,19 @@ impl X11NativeViews {
         true
     }
 
-    fn keep_picture(&self, attached: &mut AttachedView, keeps: bool) {
-        if attached.keeps_picture == keeps || !attached.view_alive {
+    fn settle_background(&self, attached: &mut AttachedView) {
+        let Some(background) = attached.background.change(
+            attached.view_alive,
+            attached.placement.is_some(),
+            attached.view_shaped,
+        ) else {
             return;
-        }
-        attached.keeps_picture = keeps;
+        };
+        attached.background = background;
         let attributes = xproto::ChangeWindowAttributesAux::new();
-        let attributes = if keeps {
-            attributes.background_pixmap(x11rb::NONE)
-        } else {
-            attributes.background_pixel(CHROMIUM_PAGE_PIXEL)
+        let attributes = match background {
+            PageBackground::Fills => attributes.background_pixel(CHROMIUM_PAGE_PIXEL),
+            PageBackground::KeepsPicture => attributes.background_pixmap(x11rb::NONE),
         };
         self.xcb
             .change_window_attributes(attached.view, &attributes)
@@ -1061,7 +1081,8 @@ impl X11NativeViews {
     }
 
     fn release(&self, mut attached: AttachedView) {
-        self.keep_picture(&mut attached, false);
+        attached.placement = None;
+        self.settle_background(&mut attached);
         let released = !attached.view_alive || self.return_view(&attached);
         if released {
             self.xcb.destroy_window(attached.container).log_err();
@@ -1373,11 +1394,11 @@ impl X11NativeViews {
                     .log_err();
                 self.apply_container_shape(attached, true);
                 self.xcb.map_window(attached.container).log_err();
-                self.keep_picture(attached, attached.view_shaped);
+                self.settle_background(attached);
             }
             None => {
                 self.xcb.unmap_window(attached.container).log_err();
-                self.keep_picture(attached, false);
+                self.settle_background(attached);
             }
         }
     }
@@ -2057,6 +2078,86 @@ mod tests {
         let shape = rounded_container_shape(&squashed, corners(20., 20.), 1.);
         assert!(shape.is_some());
         assert_exact(shape, 400, 150, [(10., 5.); 4]);
+    }
+
+    #[test]
+    fn only_a_shown_page_with_a_hole_loses_its_background_in_every_order_of_events() {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        struct Page {
+            alive: bool,
+            shown: bool,
+            shaped: bool,
+            known: PageBackground,
+            on_server: PageBackground,
+        }
+        let settle = |mut page: Page| {
+            if let Some(background) = page.known.change(page.alive, page.shown, page.shaped) {
+                assert!(page.alive, "a destroyed window gets no request: {page:?}");
+                assert_ne!(
+                    background, page.on_server,
+                    "nothing is asked twice: {page:?}"
+                );
+                page.known = background;
+                page.on_server = background;
+            }
+            page
+        };
+        let events: [(&str, fn(Page) -> Page); 6] = [
+            ("show", |page| Page {
+                shown: page.alive,
+                ..page
+            }),
+            ("hide", |page| Page {
+                shown: false,
+                ..page
+            }),
+            ("cut a hole", |page| Page {
+                shaped: true,
+                ..page
+            }),
+            ("close the hole", |page| Page {
+                shaped: false,
+                ..page
+            }),
+            ("detach", |page| Page {
+                shown: false,
+                ..page
+            }),
+            ("destroy", |page| Page {
+                alive: false,
+                shown: false,
+                ..page
+            }),
+        ];
+        let mut waiting: Vec<Page> = [false, true]
+            .map(|shaped| Page {
+                alive: true,
+                shown: false,
+                shaped,
+                known: PageBackground::Fills,
+                on_server: PageBackground::Fills,
+            })
+            .into();
+        let mut seen = std::collections::HashSet::new();
+        while let Some(page) = waiting.pop() {
+            if !seen.insert(page) {
+                continue;
+            }
+            for (event, apply) in events {
+                let next = settle(apply(page));
+                if next.alive {
+                    assert_eq!(
+                        next.on_server == PageBackground::KeepsPicture,
+                        next.shown && next.shaped,
+                        "{event} from {page:?}"
+                    );
+                } else {
+                    assert_eq!(next.on_server, page.on_server, "{event} from {page:?}");
+                }
+                waiting.push(next);
+            }
+        }
+        assert_eq!(seen.len(), 8, "every reachable state was walked: {seen:?}");
     }
 
     #[test]

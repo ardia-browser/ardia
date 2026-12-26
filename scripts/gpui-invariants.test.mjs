@@ -6716,13 +6716,19 @@ test("WebKit parses content rule lists in the helper process, never on the app's
       if (calls !== allowed) found.push(`${path} compiles ${calls} times, not ${allowed}`);
     }
     if (!/fn compile_here\([^{]*\{\s*unsafe \{\s*store\.compileContentRuleList/.test(compiling)) found.push("compile_here holds the one call");
-    if ([...compiling.matchAll(/\bcompile_here\(/g)].length !== 5) found.push("a new caller of compile_here");
-    if (!/let Some\(helper\) = &self\.helper else \{\s*return compile_here\(/.test(compiling)) found.push("without a folder to share, the app compiles");
-    if (!/Outcome::Unavailable\(json\) => compile_here\(/.test(compiling)) found.push("without a helper, the app compiles");
-    if (/Outcome::(Stored\(\w+\)|Refused\(\w+\)|Ended) => compile_here\(/.test(compiling)) found.push("a list the helper answered compiles again in the app");
-    if (!/fn look_up_stored\([\s\S]*?Err\(problem\) => \{\s*log::warn!\([^;]*;\s*compile_here\(&store, &name, &json, answer\);\s*\}/.test(compiling)) found.push("a stored list that doesn't load compiles again, it never counts as refused");
+    if ([...compiling.matchAll(/\bcompile_here\(/g)].length !== 4) found.push("a new caller of compile_here");
+    if (!/fn compile_in_the_app\([^{]*\{[\s\S]*?Start::GiveUp => answer\(Err\(Failure::GaveUp\)\),[\s\S]*?Start::Mark\(marker\) => \{[\s\S]*?save_marker\(Some\(marker\), move \|\| \{\s*on_main\([\s\S]*?compile_here\(/.test(compiling)) found.push("a compile in the app is marked on disk before it starts");
+    if ([...text(`${folder}/content_rules/mac.rs`).matchAll(/save_marker\(Some/g)].length) found.push("the marker is written although the helper may compile");
+    if (!/let Some\(helper\) = &self\.helper else \{\s*return compile_in_the_app\(/.test(compiling)) found.push("without a folder to share, the app compiles");
+    if (!/Outcome::Unavailable\(json\) => \{\s*compile_in_the_app\(/.test(compiling)) found.push("without a helper, the app compiles");
+    if (/Outcome::(Stored\(\w+\)|Refused\(\w+\)|Ended) => compile_(here|in_the_app)\(/.test(compiling)) found.push("a list the helper answered compiles again in the app");
+    if (!/fn look_up_stored\([\s\S]*?Err\(problem\) => \{\s*log::warn!\([^;]*;\s*compile_in_the_app\(store, key, name, json, answer\);\s*\}/.test(compiling)) found.push("a stored list that doesn't load compiles again, it never counts as refused");
     if (!/Some\(Failure::Ended\)\) \{\s*compile_again\(rulesets\.to_vec\(\), wanted\);\s*return;/.test(compiling)) found.push("after a helper that died, another one tries, up to the guard's limit");
     if (!/Err\(Failure::Ended\) => return self\.step_again\(\),/.test(text(`${folder}/content_rules/mac/isolation.rs`))) found.push("a helper that died never counts against the person's own filters");
+    if (!/app_compile_ended\(&wanted\);\s*if !user\.is_empty\(\) \{\s*isolate_uncompiled\(/.test(compiling)) found.push("the search for a refused filter starts without a marker, because the helper does it");
+    const loading = text(`${folder}/content_rules/mac.rs`);
+    if (!/fn finish_loading\([^{]*\{\s*if made\.is_some\(\) \{\s*rules_loaded\(&wanted\);\s*\}/.test(loading) || [...(loading + compiling).matchAll(/\brules_loaded\(/g)].length !== 2) found.push("rules that loaded, compiled or cached, clear a marker from an earlier start, and nothing else does");
+    if (!/\nfn compile\(rulesets: Vec<String>, wanted: String\) \{\s*if with\(\|b\| b\.desired_key != wanted\) \{\s*with\(\|b\| b\.loading_key = None\);\s*reselect\(\);\s*return;/.test(loading)) found.push("rules compile only under the key of the filters in use");
     const main = text("crates/ardia-app/src/main.rs");
     if (!/fn main\(\) \{\s*ardia_app::enter_pty_if_requested\(\);\s*ardia_app::enter_content_rules_if_requested\(\);\s*let code = ardia_app::run\(/.test(main)) found.push("the helper starts before Ardia does");
     return found;
@@ -6733,7 +6739,11 @@ test("WebKit parses content rule lists in the helper process, never on the app's
   for (const [path, text] of [
     [compiling, source.replace("Outcome::Ended => answer(Err(Failure::Ended)),", "Outcome::Ended => compile_here(&store, &name, \"\", answer),")],
     [compiling, source.replace("compile_again(rulesets.to_vec(), wanted);", "")],
-    [compiling, source.replace("compile_here(&store, &name, &json, answer);\n        }", "answer(Err(problem));\n        }")],
+    [compiling, source.replace("app_compile_ended(&wanted);", "rules_loaded(&wanted);")],
+    [`${folder}/content_rules/mac.rs`, production(read(`${folder}/content_rules/mac.rs`)).replace("rules_loaded(&wanted);", "")],
+    [`${folder}/content_rules/mac.rs`, production(read(`${folder}/content_rules/mac.rs`)).replace("if with(|b| b.desired_key != wanted) {", "if false {")],
+    [compiling, source.replace("compile_in_the_app(store, key, name, json, answer);\n        }", "answer(Err(problem));\n        }")],
+    [compiling, source.replace("save_marker(Some(marker), move || {", "std::thread::spawn(move || {")],
     [`${folder}/content_rules/mac/isolation.rs`, production(read(`${folder}/content_rules/mac/isolation.rs`)).replace("Err(Failure::Ended) => return self.step_again(),", "Err(Failure::Ended) => false,")],
     [`${folder}/content_rules/mac.rs`, `${production(read(`${folder}/content_rules/mac.rs`))}\nfn again() { store.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(None, None, None); }\n`],
     ["crates/ardia-app/src/main.rs", production(read("crates/ardia-app/src/main.rs")).replace("    ardia_app::enter_content_rules_if_requested();\n", "")],

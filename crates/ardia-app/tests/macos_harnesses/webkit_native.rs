@@ -246,6 +246,7 @@ mod macos {
     const HELPERS_UNTIL_ONE_DIES: &str = "helpers-until-one-dies";
     const HELPERS_STORE_NOTHING: &str = "helpers-store-nothing";
     const EVERY_HELPER_DIES: &str = "every-helper-dies";
+    const HELPERS_WAIT: &str = "helpers-wait";
 
     fn die_on_the_first_list() -> ! {
         let mut out = std::io::stdout();
@@ -284,6 +285,9 @@ mod macos {
         if base.join(HELPERS_STORE_NOTHING).exists() {
             let _ = claim_every_list();
             std::process::exit(0);
+        }
+        while base.join(HELPERS_WAIT).exists() {
+            std::thread::sleep(Duration::from_millis(20));
         }
         if base.join(EVERY_HELPER_DIES).exists() {
             die_on_the_first_list();
@@ -352,7 +356,12 @@ mod macos {
                 && loaded
                 && after["error"].is_null()
                 && after["lists"].as_u64() >= Some(1)
-                && after["helperLists"].as_u64() > before["helperLists"].as_u64(),
+                && after["helperLists"].as_u64() > before["helperLists"].as_u64()
+                && wait(5, || {
+                    !claim
+                        .with_file_name(content_rules::compile_guard::MARKER_FILE)
+                        .exists()
+                }),
         );
         let _ = std::fs::remove_file(claim);
         content_rules::user_filters_text(String::new());
@@ -394,7 +403,38 @@ mod macos {
                 && after["lists"] == before["lists"],
         );
         let _ = std::fs::remove_file(dying);
-        content_rules::user_filters_text(String::new());
+        content_rules::use_user_filters(Default::default());
+        let _ = wait(10, || content_rules::state()["loading"].is_null());
+    }
+
+    fn quitting_while_the_helper_works_counts_as_no_crash(run: &mut Run, _base: &str) {
+        let settled = wait(20, || {
+            let rules = content_rules::state();
+            rules["loading"].is_null() && rules["lists"].as_u64() >= Some(1)
+        });
+        let before = content_rules::state();
+        let waiting = tell_helpers(HELPERS_WAIT, "");
+        let marker = waiting.with_file_name(content_rules::compile_guard::MARKER_FILE);
+        let filters = serde_json::json!({
+            "digest": "nativequit",
+            "network": [block("good-six")],
+        });
+        if let Ok(filters) = serde_json::from_value(filters) {
+            content_rules::use_user_filters(filters);
+        }
+        let started = wait(10, || !content_rules::state()["loading"].is_null());
+        let marked = wait(2, || marker.exists());
+        let working = !content_rules::state()["loading"].is_null();
+        let _ = std::fs::remove_file(waiting);
+        let loaded = wait(20, || {
+            let rules = content_rules::state();
+            rules["loading"].is_null() && rules["key"] != before["key"]
+        });
+        run.check(
+            "while the helper works nothing on disk counts as an unfinished compile",
+            settled && started && working && !marked && loaded && !marker.exists(),
+        );
+        content_rules::use_user_filters(Default::default());
         let _ = wait(10, || content_rules::state()["loading"].is_null());
     }
 
@@ -2628,6 +2668,7 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
         a_dead_helper_costs_no_filter(base),
         a_list_that_does_not_load_costs_no_filter(base),
         helpers_that_keep_dying_leave_the_next_start_free_to_compile(base),
+        quitting_while_the_helper_works_counts_as_no_crash(base),
         a_page_left_on_screen_leaves_its_reopened_tab_alone(base),
         theme_removals_resample_the_page(base),
         an_early_stop_ends_only_the_load_it_was_pressed_for(base, server),

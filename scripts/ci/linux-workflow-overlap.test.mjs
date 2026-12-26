@@ -32,7 +32,7 @@ test("every Linux check starts beside its build, sets itself up first and only t
     const wait = waits(steps);
     assert.ok(wait > 0, `${id} waits`);
     assert.ok(steps[wait + 1].uses.startsWith("actions/download-artifact@"));
-    assert.match(steps[wait + 2].run, /linux-bins\.tar\.zst/);
+    assert.match(steps[wait + 4].run, /linux-bins\.tar\.zst/);
     for (const step of steps.slice(wait + 1)) assert.doesNotMatch(step.uses ?? "", /checkout|cache\/restore|setup-node|tune-runner|actions\/ubo/, `${id} sets up before it waits`);
     for (const step of steps.slice(0, wait)) assert.doesNotMatch(step.run ?? "", /linux-bins|package\.py/, `${id} needs no binaries before it waits`);
     assert.ok(limit > Number(steps[wait].env.WAIT_MINUTES) + 40, `${id} keeps time for its checks after the longest wait`);

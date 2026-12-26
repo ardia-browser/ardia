@@ -160,6 +160,11 @@ binaries go on. Binaries older than the run's `identity` job, or than the build'
 every job, or a failed build, waits for the new binaries, and re-running only a test job reuses those of a build that
 passed. The build uploads its binaries before it saves its Cargo cache (#17175).
 
+The download right after a wait can still answer "Artifact not found", because it asks for the list again. So in
+`linux.yml` and `windows.yml` it may fail once: the job then waits until five looks in a row, two seconds apart, show the
+artifact, for at most 2 minutes, and downloads it again. If that fails too, the job fails (#17486).
+`scripts/ci/artifact-wait.test.mjs` holds every job that waits like this to it.
+
 On `windows-11-arm` the Defender exclusions don't finish when they start with the job, not even in 60 seconds. Repeated
 after the engine is ready they take about 30, so those jobs repeat them before they wait for the build.
 

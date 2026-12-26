@@ -108,7 +108,10 @@ fn apply_resolved_shortcuts(bar: &mut MenuBar, map: &ShortcutMap, windowless: bo
         let Some((command, arg)) = Command::parse_id(id) else {
             continue;
         };
-        if command.id().starts_with("std:") || (command == Command::TabSwitcher && arg.is_none()) {
+        if command.id().starts_with("std:")
+            || command.acts_on_bar_result()
+            || (command == Command::TabSwitcher && arg.is_none())
+        {
             continue;
         }
         for key in map.bindings(id) {

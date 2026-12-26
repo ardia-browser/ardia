@@ -1,14 +1,17 @@
 use ardia_state::BrowserState;
 use ardia_state::commands::{COMMANDS, Command};
-use ardia_state::shortcuts::Platform;
-use gpui::SharedString;
+use ardia_state::shortcuts::{Key, Modifiers, Platform, Shortcut};
+use gpui::{Keystroke, SharedString};
 
 use crate::settings::panes::{menu_position, profile_shortcut_rows};
 
 const EXPANDED: [Command; 2] = [Command::TabSwitcher, Command::SelectTab];
 
-const LISTED_BESIDE: [(Command, Command); 1] =
-    [(Command::SearchWithLittleArdia, Command::NewLittleArdia)];
+const LISTED_BESIDE: [(Command, Command); 3] = [
+    (Command::SearchWithLittleArdia, Command::NewLittleArdia),
+    (Command::ShowActions, Command::FocusCommandBar),
+    (Command::OpenResultInBackground, Command::FocusCommandBar),
+];
 
 pub(crate) fn menu_anchor(id: &str) -> &str {
     LISTED_BESIDE
@@ -33,6 +36,19 @@ pub(crate) fn has_default(state: &BrowserState, id: &str) -> Option<bool> {
         return Some(index < ardia_state::shortcuts::PROFILE_SHORTCUTS);
     }
     Some(!spec.keys.is_empty())
+}
+
+pub(super) fn recorded(id: &str, keystroke: &Keystroke) -> Option<Shortcut> {
+    let shift_return = keystroke.key == "enter" && keystroke.modifiers == gpui::Modifiers::shift();
+    let bar_result = Command::parse_id(id).is_some_and(|(it, _)| it.acts_on_bar_result());
+    if !(shift_return && bar_result) {
+        return super::shortcut_of(keystroke);
+    }
+    let shift = Modifiers {
+        shift: true,
+        ..Modifiers::NONE
+    };
+    Some(Shortcut::new(Key::Enter, shift))
 }
 
 pub(super) fn command_rows(

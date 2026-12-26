@@ -1735,7 +1735,7 @@ impl SettingsWindowView {
                     });
                     return;
                 }
-                let Some(shortcut) = shortcut_of(&keystroke) else {
+                let Some(shortcut) = shortcut_rows::recorded(&id, &keystroke) else {
                     return;
                 };
                 cx.stop_propagation();

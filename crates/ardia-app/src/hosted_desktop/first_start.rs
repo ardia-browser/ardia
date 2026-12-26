@@ -105,8 +105,17 @@ fn answered(answer: Answer, refusal: Refusal, cx: &mut gpui::App) {
     }
     match answer {
         Answer::Quit => {
-            crate::adopt::refuse_without_backup(&refusal);
-            super::request_quit();
+            crate::adopt::note_start_refused(&refusal);
+            let dropped = crate::counted::prepare_in_background(
+                Some(cx.background_executor()),
+                "ardia-drop-queued-links",
+                move || crate::adopt::drop_queued_links(&refusal),
+            );
+            crate::counted::spawn_in_app(cx, async move |_| {
+                let _ = dropped.await;
+                super::request_quit();
+            })
+            .detach();
         }
         Answer::ContinueWithoutBackup => {
             if let Err(problem) = go_on(cx) {

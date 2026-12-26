@@ -204,7 +204,6 @@ impl AppCoordinator {
                 }
                 Ok(json!({ "opened": true }))
             }
-            crate::control_protocol::OPEN_QUEUED => self.open_queued(params),
             crate::control_protocol::OPEN_URLS => self.open_launch_urls(params, activation),
             crate::control_protocol::OPEN_WINDOW => self.open_launch_window(params),
             "new_tab" => {
@@ -360,45 +359,6 @@ impl AppCoordinator {
                 None => Err(crate::control_protocol::unknown_method(method)),
             },
         }
-    }
-
-    pub(super) fn open_queued(&self, params: &Value) -> Result<Value, ControlError> {
-        use crate::control_protocol::OPEN_QUEUED;
-        if let Some(problem) =
-            crate::control_methods::params_problem(OPEN_QUEUED, params, &["record"])
-        {
-            return Err(problem);
-        }
-        let record = match params.get("record") {
-            None => None,
-            Some(Value::String(name)) if crate::instance::is_record_name(name) => {
-                Some(name.as_str())
-            }
-            Some(_) => {
-                return Err(ControlError::new(
-                    "bad_request",
-                    format!("{OPEN_QUEUED}: record must name a launch queue record."),
-                ));
-            }
-        };
-        if self.is_shutting_down() {
-            return Err(ControlError::new(
-                "failed",
-                crate::control_protocol::QUITTING,
-            ));
-        }
-        let opened = self
-            .config
-            .data_dir
-            .as_deref()
-            .map_or(0, |dir| crate::instance::deliver_queued(dir, record, self));
-        if self.is_shutting_down() {
-            return Err(ControlError::new(
-                "failed",
-                crate::control_protocol::QUITTING,
-            ));
-        }
-        Ok(json!({ "opened": opened }))
     }
 
     pub(crate) fn control_admits(&self, connection: u64, method: &str) -> Result<(), ControlError> {

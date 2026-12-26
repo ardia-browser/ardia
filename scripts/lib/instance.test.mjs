@@ -32,7 +32,7 @@ test("only a new listener that runs the launched binary counts as the launched a
   assert.equal(ownedCandidate([7], new Set([5]), cmd({ 7: bin }), bin), 7);
   assert.throws(() => ownedCandidate([5], new Set([5]), cmd({ 5: bin }), bin), /predates/);
   assert.throws(() => ownedCandidate([7], new Set(), cmd({ 7: "/usr/bin/python3 -m http.server" }), bin), /is not/);
-  assert.throws(() => ownedCandidate([7], new Set(), cmd({}), bin), /is not/);
+  assert.equal(ownedCandidate([7], new Set(), cmd({}), bin), null);
   assert.throws(() => ownedCandidate([7, 8], new Set(), cmd({ 7: bin, 8: bin }), bin), /2 listeners/);
   assert.equal(ownedCandidate([7, 8], new Set(), cmd({ 7: bin, 8: "/opt/homebrew/bin/ffmpeg -loglevel error -i -" }), bin), 7);
   assert.equal(ownedCandidate([7, 8], new Set(), cmd({ 7: bin }), bin), null);

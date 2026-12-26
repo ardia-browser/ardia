@@ -278,6 +278,27 @@ test("blind spot: one system's function doesn't hide the one another system has 
   }, ["tidy"]);
 });
 
+test("blind spot: a method is looked up on the type each system imports under one name", () => {
+  for (const order of [["unix", "windows"], ["windows", "unix"]]) {
+    finds({
+      [`${app}/types.rs`]: `pub struct Held;\nimpl Held {\n    pub fn release(&self) {}\n}\npub struct Taken;\nimpl Taken {\n    pub fn release(&self) { ${reads} }\n}\n`,
+      [`${app}/view.rs`]: `#[cfg(${order[0]})]\nuse crate::types::Held as Lock;\n#[cfg(${order[1]})]\nuse crate::types::Taken as Lock;\nfn on_click(held: &Lock, cx: &mut App) { let kept = held; kept.release(); }\n`,
+    }, ["release"]);
+  }
+});
+
+test("guard: a call in an inline module takes that module's own function or import before the file's", () => {
+  const files = (inner, outer) => ({
+    [`${app}/safe.rs`]: "pub fn tidy() {}\n",
+    [`${app}/bad.rs`]: `pub fn tidy() { ${reads} }\n`,
+    [`${app}/view.rs`]: `use crate::${outer}::tidy;\nmod inner {\n${inner}\n    fn on_click(cx: &mut App) { tidy(); }\n}\n`,
+  });
+  finds(files("    fn tidy() {}", "bad"), []);
+  finds(files("    use crate::safe::tidy;", "bad"), []);
+  finds(files("    use crate::bad::tidy;", "safe"), ["tidy"]);
+  finds(files("    #[cfg(unix)]\n    fn tidy() {}\n    #[cfg(windows)]\n    use crate::bad::tidy;", "safe"), ["tidy"]);
+});
+
 test("guard: a module's own import doesn't replace the function of that name in the file around it", () => {
   finds({
     [`${app}/lib.rs`]: "mod boot;\nmod secret;\npub use boot::run;\n",

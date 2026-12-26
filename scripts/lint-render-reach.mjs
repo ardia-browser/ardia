@@ -278,7 +278,8 @@ function withoutInlineTests(text) {
   for (;;) {
     const start = text.search(/#\[cfg\((?:test|kani|all\((?:test|kani)\b)[^\]]*\]\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{/);
     if (start === -1) return text;
-    text = text.slice(0, start) + text.slice(closeOf(text, text.indexOf("{", start)) + 1);
+    const end = closeOf(text, text.indexOf("{", start)) + 1;
+    text = text.slice(0, start) + text.slice(start, end).replace(/[^\n]/g, " ") + text.slice(end);
   }
 }
 
@@ -335,14 +336,12 @@ class Workspace {
     for (const { 0: head, 1: name, index } of production.matchAll(/^(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*\{/gm)) {
       if (index < from) continue;
       const end = closeOf(production, index + head.length - 1);
-      entry.inline.push({ name, crate: entry.crate, file: entry.file, platform: entry.platform, uses: parseUses(production.slice(index + head.length, end)), inline: [], children: [], paths: [], known: new Set() });
+      entry.inline.push({ name, crate: entry.crate, file: entry.file, platform: entry.platform, uses: parseUses(production.slice(index + head.length, end)), start: index, end, inline: [], children: [], paths: [], known: new Set(), own: new Map() });
       outside += production.slice(from, index);
       from = end + 1;
     }
     entry.uses = parseUses(outside + production.slice(from));
-    for (const { uses } of entry.inline) {
-      for (const [name, imports] of uses.names) if (!entry.uses.names.has(name)) entry.uses.names.set(name, imports.map((target) => ({ ...target, inner: true })));
-    }
+    entry.own = new Map();
     entry.paths = [entry.modules];
     entry.known = new Set([entry.modules.join("/")]);
     entry.children = entry.inline.map((target) => ({ target, inside: [], name: target.name }));
@@ -398,7 +397,7 @@ class Workspace {
       const text = entry.text.slice(item.start, item.end);
       const [, kind, name] = /^(?:\s*(?:pub(?:\([^)]*\))?|unsafe|const|async|extern\s+"[^"]*"|default))*\s*(fn|impl|trait|struct|enum)\b\s*(\w*)/.exec(text) ?? [];
       if (kind === "fn") {
-        entry.functions.push({ ...readFunction(entry, item), scope: around.at(-1) });
+        entry.functions.push({ ...readFunction(entry, item), scope: around.at(-1), module: this.moduleAt(entry, item.start) });
         around.push(entry.functions.at(-1));
       } else if (kind) {
         entry.scopes.push({ ...item, kind, name });
@@ -409,14 +408,20 @@ class Workspace {
     }
   }
 
+  moduleAt(entry, at) {
+    return entry.inline.find(({ start, end }) => start <= at && at < end) ?? entry;
+  }
+
   readScopes(entry) {
     for (const scope of entry.scopes) {
       const text = entry.text.slice(scope.start, scope.end);
-      if (scope.kind === "struct") this.readFields(entry, scope.name, text);
-      scope.owners = scope.kind === "impl" ? this.implOwners(entry, text) : [this.typeId(entry, scope.name)];
+      const module = this.moduleAt(entry, scope.start);
+      if (scope.kind === "struct") this.readFields(module, scope.name, text);
+      scope.owners = scope.kind === "impl" ? this.implOwners(module, text) : [this.typeId(module, scope.name)];
     }
     for (const fn of entry.functions) {
       if (fn.scope?.kind) fn.owners = fn.scope.owners;
+      if (fn.owners.length === 0) lookup(fn.module.own, fn.name, () => []).push(fn);
       lookup(this.byName, fn.name, () => []).push(fn);
       for (const owner of fn.owners) lookup(this.byOwner, `${owner}.${fn.name}`, () => []).push(fn);
     }
@@ -531,13 +536,12 @@ class Workspace {
   pathTargets(entry, owners, segments) {
     const name = segments.at(-1);
     if (segments[0] === "Self") return this.methods(owners.slice(0, 1), name);
-    const local = segments.length === 1 ? entry.functions.filter((fn) => fn.name === name && fn.owners.length === 0) : [];
+    const local = segments.length === 1 ? entry.own.get(name) ?? [] : [];
     const imports = this.importsOf(entry, segments[0]);
-    const beyond = imports.some((target) => !target.inner);
-    if (local.length > 0 && !beyond) return local;
+    if (local.length > 0 && imports.length === 0) return local;
     const beside = segments.length === 1 && imports.length === 0 ? this.firstIn(entry.paths.map((own) => [entry.crate, ...own]), name, true) : [];
     if (beside.length > 0) return beside;
-    const open = beyond && !(entry.uses.covers.get(segments[0]) & this.platform);
+    const open = imports.length > 0 && !(entry.uses.covers.get(segments[0]) & this.platform);
     return [...new Set([...local, ...this.expand(entry, segments).flatMap((path) => this.targetsAt(entry, segments, path)), ...(open ? this.globTargets(entry, segments) : [])])];
   }
 
@@ -641,7 +645,7 @@ class Workspace {
       const follow = (paths) => paths.flatMap((path) => this.firstIn(this.basesOf(entry, path.slice(0, -1)), path.at(-1), seesPrivate && path[0] === "super"));
       const own = (entry.functions ?? []).filter((fn) => fn.name === name && fn.owners.length === 0);
       const outside = own.filter((fn) => fn.column === 0);
-      if (outside.length > 0) return [...outside, ...(this.importsOf(entry, name).some((target) => !target.inner) ? follow(this.explicit(entry, name, uses)) : [])];
+      if (outside.length > 0) return [...outside, ...follow(this.explicit(entry, name, uses))];
       return [...own, ...follow([...this.explicit(entry, name, uses), ...this.throughGlobs(entry, name, uses)])];
     });
     const outermost = found.filter((targets) => targets.some((fn) => fn.column === 0));
@@ -675,7 +679,7 @@ class Workspace {
     const { text } = fn.entry;
     while (from < to && /[\s&*]/.test(text[from])) from += 1;
     while (to > from && /[\s?]/.test(text[to - 1])) to -= 1;
-    return from === to ? [] : lookup(fn.typed, `${from}:${to}`, () => this.expressionTypes(fn, from, to));
+    return from === to ? [] : lookup(fn.typed, `${this.platform} ${from}:${to}`, () => this.expressionTypes(fn, from, to));
   }
 
   expressionTypes(fn, from, to) {
@@ -687,16 +691,16 @@ class Workspace {
       const call = entry.callByEnd.get(text[open - 1] === ">" ? text.lastIndexOf("::<", open) : open);
       if (call?.fn !== fn) return [];
       const targets = this.targetsHere(call);
-      if (targets.length > 0) return targets.flatMap((target) => this.typesIn(target.entry, target.returns, target.owners[0]));
+      if (targets.length > 0) return targets.flatMap((target) => this.typesIn(target.module, target.returns, target.owners[0]));
       const receiver = this.receiver(call);
       if (receiver) return this.typesOf(fn, ...receiver);
-      return this.typesIn(entry, /([A-Z]\w*)\s*::\s*\w+$/.exec(text.slice(from, call.end))?.[1] ?? "", fn.owners[0]);
+      return this.typesIn(fn.module, /([A-Z]\w*)\s*::\s*\w+$/.exec(text.slice(from, call.end))?.[1] ?? "", fn.owners[0]);
     }
     const start = Math.max(from, backOver(word, text, to));
     const name = text.slice(start, to);
     if (start === from) return name === "self" ? fn.owners.slice(0, 1) : this.variableTypes(fn, name, from);
     const dot = backOver(space, text, start) - 1;
-    if (text[dot] !== ".") return this.typesIn(entry, /^((?:\w+::)*[A-Z]\w*)\s*\{/.exec(text.slice(from, Math.min(to, from + 200)))?.[1] ?? "", fn.owners[0]);
+    if (text[dot] !== ".") return this.typesIn(fn.module, /^((?:\w+::)*[A-Z]\w*)\s*\{/.exec(text.slice(from, Math.min(to, from + 200)))?.[1] ?? "", fn.owners[0]);
     const types = this.typesOf(fn, from, dot);
     return name === "await" ? types : types.flatMap((type) => this.fields.get(type)?.get(name)?.flatMap(([owner, declared]) => this.typesIn(owner, declared)) ?? (type === null ? [null] : []));
   }
@@ -710,7 +714,7 @@ class Workspace {
       if (from) return this.typesOf(fn, ...from);
     }
     if (binding) {
-      if (binding.type) return this.typesIn(entry, binding.type, fn.owners[0]);
+      if (binding.type) return this.typesIn(fn.module, binding.type, fn.owners[0]);
       let end = binding.value;
       for (; end < fn.end; end += 1) {
         end = skipLiteral(entry.text, end);
@@ -720,7 +724,7 @@ class Workspace {
       return end > at ? [] : this.typesOf(fn, binding.value, end);
     }
     const parameter = fn.parameters.find((candidate) => candidate.name === name);
-    return parameter ? this.typesIn(entry, `${parameter.type}${parameter.bounds ?? ""}`, fn.owners[0]) : [];
+    return parameter ? this.typesIn(fn.module, `${parameter.type}${parameter.bounds ?? ""}`, fn.owners[0]) : [];
   }
 
   borrowed(fn) {
@@ -767,7 +771,7 @@ class Workspace {
     const receiver = this.receiver(call);
     if (receiver === null) {
       const segments = [...entry.text.slice(backOver(wordOrColon, entry.text, call.start), call.start).split("::").filter(Boolean), name];
-      return segments.length === 1 && this.shadowed(fn, name) ? [] : this.pathTargets(entry, fn.owners, segments);
+      return segments.length === 1 && this.shadowed(fn, name) ? [] : this.pathTargets(fn.module, fn.owners, segments);
     }
     const types = this.typesOf(fn, ...receiver);
     if (types.length > 0) return this.methods(types.filter(Boolean), name);

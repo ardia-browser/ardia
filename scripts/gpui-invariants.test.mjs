@@ -1778,6 +1778,18 @@ test("the wall-clock pattern catches sleeps, elapsed reads and Instant::now", ()
   assert.doesNotMatch("let a = motion_clock::now(); motion_clock::since(a);", wallClock);
 });
 
+test("work that stops after a few milliseconds reads the clock a test can hold still", () => {
+  const timed = rust(app).filter((path) => !path.endsWith("/pressure_budget.rs")).flatMap((path) =>
+    rustFns(production(read(path)))
+      .filter(({ body }) => /\bcan_continue_(?:slice|with_budget)\b|\bPRESSURE_SLICE_BUDGET_MS\b/.test(body))
+      .map(({ name, body }) => ({ name, body })));
+  assert.deepEqual(timed.map(({ name }) => name).sort(), ["sleep_unused_tabs_with_slice", "sweep", "unload_idle_profile"]);
+  for (const { name, body } of timed) {
+    assert.match(body, /\.slice_clock\.start\(\)/, `${name}: time the batch with lifecycle.slice_clock`);
+    assert.doesNotMatch(body, wallClock, `${name}: a busy machine decides how far this gets`);
+  }
+});
+
 test("hosted input waits for events without fixed sleeps", () => {
   const source = maskLiterals(withoutComments(read("crates/ardia-app/tests/macos_harnesses/hosted_input.rs")));
   const route = functionBody(source, "gpui_routes_input_through_a_plain_host_window");
@@ -3017,6 +3029,22 @@ test("the click chain rule rejects the raw double-click reads it targets", () =>
   }
   for (const code of ["click_count: event.click_count,", "click_count: 2,", "if crate::click_chain::down(&target, event, window) == 2 {"]) {
     assert.ok(!readsClickCount(code), code);
+  }
+});
+
+const nativeCaption = /\bWindowControlArea::(?:Drag\b|\*|\{[^}]*\bDrag\b)/;
+
+test("no surface in the UI is a native Windows caption, whose double-click maximizes the window", () => {
+  const offenders = rust(ui).filter((path) => nativeCaption.test(production(read(path))));
+  assert.deepEqual(offenders, [], "move the window with sidebar::header::frame_window_drag or window_drag instead of WindowControlArea::Drag (#7879)");
+});
+
+test("the native caption rule rejects the control areas it targets", () => {
+  for (const code of [".window_control_area(WindowControlArea::Drag)", ".window_control_area(gpui::WindowControlArea::Drag)", "use gpui::WindowControlArea::{Close, Drag};", "use gpui::WindowControlArea::*;"]) {
+    assert.ok(nativeCaption.test(code), code);
+  }
+  for (const code of ["Some(WindowControlArea::Close)", "WindowControlArea::Max", "frame_window_drag(div())"]) {
+    assert.ok(!nativeCaption.test(code), code);
   }
 });
 

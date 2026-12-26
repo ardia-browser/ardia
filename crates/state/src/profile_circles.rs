@@ -207,6 +207,21 @@ mod tests {
         act(store, action).profile.unwrap()
     }
 
+    fn open_tab(
+        store: &BrowserStore,
+        profile: &ProfileId,
+        container: Option<crate::ContainerId>,
+    ) -> crate::TabId {
+        let action = Action::OpenInContainer {
+            profile: profile.clone(),
+            container,
+            window: None,
+            url: Some("https://school.example/".into()),
+            new_window: false,
+        };
+        act(store, action).tab.unwrap()
+    }
+
     fn names(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| (*s).to_owned()).collect()
     }
@@ -222,16 +237,10 @@ mod tests {
         let mut state = BrowserState::default();
         let ids = ["work", "side", "home"].map(ProfileId::new);
         let profiles = Arc::make_mut(&mut state.profiles);
-        profiles.clear();
-        for (index, id) in ids.iter().enumerate() {
-            let mut profile = Profile::new(
-                id.clone(),
-                ["Work", "Side", "Home"][index],
-                theme::ProfileColor::Plum,
-                0,
-            );
-            profile.data_id = (index == 1).then(|| "work".to_owned());
-            profiles.insert(id.clone(), Arc::new(profile));
+        for (id, name) in ids.iter().zip(["Work", "Side", "Home"]) {
+            let mut p = Profile::new(id.clone(), name, theme::ProfileColor::Plum, 0);
+            p.data_id = (id == &ids[1]).then(|| ids[0].to_string());
+            profiles.insert(id.clone(), Arc::new(p));
         }
         state.profile_order = Arc::new(ids.to_vec());
         let [work, side, home] = ids;
@@ -313,6 +322,37 @@ mod tests {
         assert!(representative(&after, owner.as_str()).is_some());
     }
 
+    fn check_recovery(doc: &[u8], newer: bool) {
+        for at_launch in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let dir = DataDir::new(root.path());
+            let mut store = open(&dir);
+            spaces(&store, true);
+            dir.write_atomic(FILE, doc).unwrap();
+            if at_launch {
+                store = restart(&dir, store);
+            }
+            let id = create_profile(&store, "Study");
+            let tab = open_tab(&store, &id, None);
+            let saved = restart(&dir, store).snapshot();
+            assert_eq!(saved.profiles[&id].name, "Study");
+            assert_eq!(saved.tabs[&tab].profile_id, id);
+            let backups = dir.list("profiles-unreadable-");
+            let kept = if newer {
+                assert!(backups.is_empty());
+                FILE
+            } else {
+                assert_eq!(
+                    read(&dir, FILE)["profiles"][id.as_str()]["parent"],
+                    id.as_str()
+                );
+                assert_eq!(backups.len(), 1);
+                &backups[0]
+            };
+            assert_eq!(dir.read(kept, 4096).unwrap().unwrap(), doc);
+        }
+    }
+
     #[test]
     fn damaged_profiles_are_kept_aside_and_new_profiles_survive_restart() {
         for bad in [
@@ -322,44 +362,17 @@ mod tests {
             r#"{"version":1,"profiles":[]}"#,
             r#"{"version":1,"profiles":{"a":{"parent":"b","spaces":["a"]}}}"#,
             r#"{"version":1,"profiles":{"a":{"parent":"a","spaces":["a","a"]}}}"#,
+            r#"{"version":1,"profiles":{"a":{"parent":"a","spaces":["a"]},"b":{"parent":"a","spaces":["a"]}}}"#,
         ] {
-            let root = tempfile::tempdir().unwrap();
-            let dir = DataDir::new(root.path());
-            let store = open(&dir);
-            spaces(&store, true);
-            dir.write_atomic(FILE, bad.as_bytes()).unwrap();
-            let id = create_profile(&store, "Study");
-            let saved = restart(&dir, store).snapshot();
-            assert_eq!(saved.profiles[&id].name, "Study", "{bad:?}");
-            assert_eq!(
-                read(&dir, FILE)["profiles"][id.as_str()]["parent"],
-                id.as_str()
-            );
-            let backups = dir.list("profiles-unreadable-");
-            assert_eq!(backups.len(), 1);
-            assert_eq!(
-                dir.read(&backups[0], 4096).unwrap().unwrap(),
-                bad.as_bytes()
-            );
+            check_recovery(bad.as_bytes(), false);
         }
+        check_recovery(&[0xff], false);
     }
 
     #[test]
     fn newer_profiles_stay_untouched_while_the_session_saves() {
         for doc in [r#"{"version":2}"#, r#"{"version":2.0}"#] {
-            let root = tempfile::tempdir().unwrap();
-            let dir = DataDir::new(root.path());
-            dir.write_atomic(FILE, doc.as_bytes()).unwrap();
-            let store = open(&dir);
-            spaces(&store, true);
-            let id = create_profile(&store, "Study");
-            assert!(store.flush(WAIT));
-            assert_eq!(dir.read(FILE, 4096).unwrap().unwrap(), doc.as_bytes());
-            assert_eq!(
-                read(&dir, SESSION)["profiles"][id.as_str()]["name"],
-                "Study"
-            );
-            assert!(dir.list("profiles-unreadable-").is_empty());
+            check_recovery(doc.as_bytes(), true);
         }
     }
 
@@ -399,14 +412,7 @@ mod tests {
             let state = store.snapshot();
             let id = &state.profiles[&side].containers.last().unwrap().id;
             assert!(state.profiles[&work].container(id).is_none());
-            let open_tab = Action::OpenInContainer {
-                profile: side.clone(),
-                container: Some(id.clone()),
-                window: None,
-                url: Some("https://school.example/".into()),
-                new_window: false,
-            };
-            let tab = act(&store, open_tab).tab.unwrap();
+            let tab = open_tab(&store, &side, Some(id.clone()));
             if restart_while_off {
                 store = restart(&dir, store);
             }

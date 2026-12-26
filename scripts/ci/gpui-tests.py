@@ -82,6 +82,7 @@ TEST_FN = re.compile(
 )
 TEST_ATTR = re.compile(r'#\[(?:[\w:]+::)?test\b')
 BRACE_TOKEN = re.compile(r'''[{}"']|/[*/]|b?r#*"|b"''')
+QUOTE_TOKEN = re.compile(r'''["']|/[*/]|b?r#*"|b"''')
 MACOS_APP_CASES = (
     "applescript_main_thread",
     "hosted_input",
@@ -209,10 +210,30 @@ CONTENT_BLOCKER_WAITS = tuple((f"content_blocker::tests::{name}", weight) for na
     ("a_tab_keeps_its_history_when_its_profile_", 340),
     ("an_engine_that_cannot_say_starts_", 340),
     ("an_engine_that_keeps_its_profiles_", 340),
+    ("the_blockers_own_page_", 340),
+    ("adopted_pages::a_page_the_engine_opened_waits_", 1380),
+    ("adopted_pages::a_page_the_engine_opened_joins_and_loads_", 680),
+    ("adopted_pages::", 340),
 ))
+FIXED_WAITS = (
+    ("control_events::tests::engine_hooks_and_decide_requests_", 510),
+    ("control_events::tests::a_hook_route_", 340),
+    ("control_events::tests::a_batch_waiting_on_a_hook_", 170),
+    ("control_events::tests::a_link_held_for_its_batch_", 170),
+    ("control_events::tests::a_link_waiting_on_", 170),
+    ("control_events::regressions::a_newer_typed_navigation_is_never_overwritten_by_an_older_answer", 170),
+    ("control_events::regressions::app_link_openings::a_tab_opened_for_a_mail_link_stays_out_of_the_sidebar_while_the_mail_app_is_found", 170),
+    ("control_events::regressions::app_link_openings::a_tab_that_arrives_already_on_a_mail_link_stays_out_of_the_sidebar", 170),
+    ("platform::backend::system_state::tests::memory_pressure_still_arrives_", 340),
+    ("hosted_desktop::tests::nothing_starts_after_a_quit_", 340),
+    ("pin_handoff::open_in_split_view_splits_the_clicked_pin_", 340),
+    ("pin_handoff::a_pin_isnt_split_after_all_", 340),
+    ("challenge::a_held_tab_announces_", 300),
+    ("socket_methods::a_handoff_whose_client_closes_", 210),
+)
 LIBTEST_WAITING_LANES = 2
 LIBTEST_WAITING_TESTS = (
-    *(name for name, _ in CONTENT_BLOCKER_WAITS),
+    *(name for name, _ in (*CONTENT_BLOCKER_WAITS, *FIXED_WAITS)),
     "shutdown_exit::a_",
     "shutdown_exit::stalled_sync_",
     "drain_store_stuck::",
@@ -230,8 +251,10 @@ LIBTEST_SINGLETON_WEIGHTS = (
     ("tests::peek_glass::command_t_on_a_new_tab_page_", 930),
     ("tests::viewless_page_focus_walk::a_page_switched_to_gets_the_keyboard_once_nothing_covers_it", 910),
     ("tests::config_matrix::the_fast_matrix_matches_its_baseline_for_keys_in_the_sidebar", 880),
+    ("tests::closed_tab_page_focus::no_control_on_an_internal_page_", 880),
     ("groups_placement_io_scale::scale_benchmarks_groups_placement_cycle_pin_unload_and_bookmarks", 870),
     ("tests::top_apps_boundary::a_row_swept_across_balanced_", 860),
+    ("tests::window_buttons::linux_window_buttons_never_sit_on_a_side_panel_", 850),
     ("tests::keyboard_owner::no_three_moves_of_the_keyboard_leave_ardia_waiting_for_a_key_the_page_hears", 800),
     ("tests::top_apps_boundary::a_row_swept_across_", 730),
     ("tests::peek_glass::chip_glass_and_its_shadow_cut_out_", 680),
@@ -239,6 +262,7 @@ LIBTEST_SINGLETON_WEIGHTS = (
     ("tests::command_bar_soak::new_tab_opens_the_bar_after_every_three_things_that_can_happen", 630),
     ("tests::config_matrix::the_fast_matrix_matches_its_baseline_for_folds_in_the_top_strip", 630),
     ("store::harness::scenarios::the_store_keeps_every_invariant_at_every_crash_point_and_failed_write", 600),
+    ("tests::window_buttons::linux_window_buttons_never_sit_on_the_page_", 600),
     ("tests::top_apps_boundary::a_row_held_at_the_edge_of_six_top_apps_settles_from_below", 580),
     ("tests::top_apps_scale::top_apps_keep_their_columns_on_1x_and_3x_displays", 540),
     ("tests::a11y_coverage::old_labels_in_onboarding_choices", 530),
@@ -255,7 +279,10 @@ LIBTEST_SINGLETON_WEIGHTS = (
     ("tests::profile_swipe_backdrop::raster_top_strip_light_colour", 410),
     ("stateright_sync", 410),
     ("tests::peek_split_find::peek_commands_close_promote_zoom_mute_and_find_", 410),
+    ("tests::picture_tab_click::a_double_click_works_if_", 400),
     ("tests::motion_check::folds_keep_drawing_when_only_their_own_frame_requests_drive_them", 390),
+    ("tests::window_buttons::linux_window_buttons_leave_the_page_with_", 380),
+    ("tests::config_matrix::a_motion_case_never_runs_", 370),
     ("shutdown_exit::a_", 350),
     ("shutdown_exit::stalled_sync_", 350),
     ("platform::backend::notifications::freedesktop::tests::an_unanswered_", 350),
@@ -266,7 +293,10 @@ LIBTEST_SINGLETON_WEIGHTS = (
     ("reduce_scale::a_page_update_and_a_tab_switch_cost_at_scale", 340),
     ("tests::config_matrix::the_fast_matrix_matches_its_baseline_for_keys_in_the_top_strip", 330),
     ("tests::toast_frames::copying_again_keeps_the_shown_toast_", 320),
+    ("tests::split_panels::every_panel_keeps_its_size_", 320),
+    ("import_run::tests::patience::a_part_that_never_answers_", 320),
     ("store::harness::scenarios::migrating_each_legacy_shape_keeps_the_safety_invariants_at_every_crash_point", 300),
+    ("tests::new_tab_keeps_pins::command_t_then_an_address_", 290),
     ("model_check::bookmarks::bookmarks", 280),
     ("stateright_adapters::model::bookmark_peers", 260),
     ("tests::peek_glass::", 260),
@@ -287,6 +317,7 @@ LIBTEST_SINGLETON_WEIGHTS = (
     ("fast::tests::oracle::incremental_", 150),
     ("tests::nested_fold::nested_folds_of_400_tabs_", 150),
     *CONTENT_BLOCKER_WAITS,
+    *FIXED_WAITS,
     ("race_lab::control_writes::", 120),
     ("model_check::profiles::profiles", 100),
     ("model_check::profiles::lifecycle", 70),
@@ -1864,89 +1895,25 @@ def manifest_custom_harnesses(package, root=REPO):
 INLINE_MOD_DECL = re.compile(r'\b(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z0-9_]+)\s*\{')
 
 
-def skip_rust_non_code(text, idx):
-    length = len(text)
-    if text.startswith("//", idx):
-        nl = text.find("\n", idx + 2)
-        return length if nl == -1 else nl + 1
-    if text.startswith("/*", idx):
-        idx += 2
-        nest = 1
-        while idx < length and nest > 0:
-            if text.startswith("/*", idx):
-                nest += 1
-                idx += 2
-            elif text.startswith("*/", idx):
-                nest -= 1
-                idx += 2
-            else:
-                idx += 1
-        return idx
-    if text[idx] in {"r", "b"}:
-        pos = idx + 1
-        if text[idx] == "b" and pos < length and text[pos] == "r":
-            pos += 1
-        if text[idx] == "r" or pos > idx + 1:
-            hashes = 0
-            while pos < length and text[pos] == "#":
-                hashes += 1
-                pos += 1
-            if pos < length and text[pos] == '"':
-                closing = '"' + ("#" * hashes)
-                end = text.find(closing, pos + 1)
-                return length if end == -1 else end + len(closing)
-        elif pos < length and text[pos] == '"':
-            idx = pos
-    if text[idx] == '"':
-        idx += 1
-        while idx < length:
-            if text[idx] == "\\":
-                idx += 2
-            elif text[idx] == '"':
-                return idx + 1
-            else:
-                idx += 1
-        return length
-    if text[idx] == "'" and idx + 1 < length:
-        if text[idx + 1] == "\\":
-            end = text.find("'", idx + 3)
-            if end != -1 and end - idx <= 12:
-                return end + 1
-        elif idx + 2 < length and text[idx + 2] == "'" and text[idx + 1] != "'":
-            return idx + 3
-    return None
-
-
-def brace_end(text, open_pos):
-    depth = 0
-    idx = open_pos
-    length = len(text)
-    while match := BRACE_TOKEN.search(text, idx):
-        idx = match.start()
-        skipped = skip_rust_non_code(text, idx)
-        if skipped is not None:
-            idx = skipped
-            continue
-        ch = text[idx]
-        if ch == "{":
-            depth += 1
-        elif ch == "}":
-            depth -= 1
-            if depth == 0:
-                return idx + 1
-        idx += 1
-    return length
-
-
 def brace_body(text, open_pos):
-    return text[open_pos:brace_end(text, open_pos)]
+    return text[open_pos:planner_cfg_helpers().brace_end(text, open_pos)]
+
+
+def find_in_code(pattern, text):
+    skip_rust_non_code = planner_cfg_helpers().skip_rust_non_code
+    code = 0
+    for match in pattern.finditer(text):
+        while (token := QUOTE_TOKEN.search(text, code, match.start())):
+            code = skip_rust_non_code(text, token.start()) or token.end()
+        if code <= match.start():
+            yield match
 
 
 def inline_mod_spans(text):
     spans = []
-    for match in INLINE_MOD_DECL.finditer(text):
+    for match in find_in_code(INLINE_MOD_DECL, text):
         open_pos = match.end() - 1
-        spans.append((open_pos, brace_end(text, open_pos), match.group(1)))
+        spans.append((open_pos, planner_cfg_helpers().brace_end(text, open_pos), match.group(1)))
     return spans
 
 
@@ -1973,7 +1940,7 @@ def resolve_mod_prefixes(root, files, platform=None):
             continue
         folder = owner.parent if owner.stem in {"mod", "lib", "main"} else owner.with_suffix("")
         scopes = [
-            (match.end() - 1, brace_end(text, match.end() - 1), match[1], planner.attributes_before(text, match.start()))
+            (match.end() - 1, planner.brace_end(text, match.end() - 1), match[1], planner.attributes_before(text, match.start()))
             for match in planner.MODULE.finditer(text) if match[2] == "{"
         ]
         for match in declarations:
@@ -2095,7 +2062,22 @@ def windows_modules_may_have_tests(prefixes, mod_prefixes, inline):
     return False
 
 
+def reads_all_sources(text):
+    return 'env!("CARGO_MANIFEST_DIR")' in text and '.join("src")' in text
+
+
+def helpers_that_read_all_sources(text):
+    if not reads_all_sources(text):
+        return []
+    return [
+        match.group(1) for match in find_in_code(re.compile(r'\bfn\s+(\w+)\s*\('), text)
+        if (open_pos := text.find("{", match.end())) != -1 and reads_all_sources(brace_body(text, open_pos))
+    ]
+
+
 def uses_platform_test_inputs(text, platform, filesystem=False):
+    if reads_all_sources(text):
+        return True
     if filesystem and FILESYSTEM_CALL.search(text):
         return True
     if platform == "macos":
@@ -2173,6 +2155,7 @@ def scan_source_tree(root, platform, *, filesystem=False):
                         inline.append((owner, attrs + followed[0][mod_pos - match.end():-1] + brace_body(text, followed.end() - 1)))
         if "macro_rules!" in text and f'cfg!(target_os = "{platform}")' in text:
             prefixes.update(f"{base}::" if base else "" for base in bases)
+        source_readers = helpers_that_read_all_sources(text)
         for match in TEST_FN.finditer(text):
             attrs, fn_name = match.group(1), match.group(2)
             if not TEST_ATTR.search(attrs):
@@ -2182,7 +2165,9 @@ def scan_source_tree(root, platform, *, filesystem=False):
                 continue
             open_pos = text.find("{", match.end())
             body = brace_body(text, open_pos) if open_pos != -1 else ""
-            if text_has_platform_cfg(body, platform) or uses_platform_test_inputs(body, platform, filesystem):
+            if text_has_platform_cfg(body, platform) or uses_platform_test_inputs(body, platform, filesystem) or any(
+                re.search(rf'\b{name}\(', body) for name in source_readers
+            ):
                 direct_tests.update((owner, fn_name) for owner in owners(match.start()))
     if platform == "windows" and root.name == "src" and prefixes and "" not in prefixes and not direct_tests:
         if not windows_modules_may_have_tests(prefixes, mod_prefixes, inline):
@@ -2352,12 +2337,6 @@ def run_nextest(flags, identities, scratch, expr=None, *, serial_bundle_script=F
         for case in ET.parse(junit).iter("testcase")
         if case.find("failure") is None and case.find("error") is None and case.find("skipped") is None
     }
-
-
-def binary_filter_expr(data, allowed_binaries):
-    if len(allowed_binaries) == len(data["rust-suites"]):
-        return None
-    return " | ".join(f"binary_id(={bid})" for bid in allowed_binaries)
 
 
 def report(expected=(), ignored=(), passed=(), doctests=0, ignored_doctests=0):

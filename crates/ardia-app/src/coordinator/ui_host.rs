@@ -34,6 +34,10 @@ impl UiHost for AppCoordinator {
         super::new_tab::dispatch_from_ui(self, action);
     }
 
+    fn dispatch_batch(&self, actions: Vec<Action>) {
+        super::new_tab::dispatch_batch(self, actions);
+    }
+
     fn tabs_safe_to_clean_up(&self, tabs: Vec<TabId>) -> Vec<TabId> {
         self.without_typed_text(tabs)
     }
@@ -680,12 +684,6 @@ impl UiHost for AppCoordinator {
             .unwrap_or_default()
     }
 
-    fn set_access_toggle(&self, change: ardia_ui::plugins::disclosure::AccessChange) {
-        if let Some(manager) = self.plugins_v3() {
-            manager.set_toggle(&change.plugin, change.toggle, change.on, &change.reviewed);
-        }
-    }
-
     fn plugin_rows(&self) -> Vec<ardia_ui::host::PluginRow> {
         let v3 = self.plugins_v3();
         let route = plugin_route(v3.as_ref());
@@ -716,8 +714,7 @@ impl UiHost for AppCoordinator {
         if self.is_control_plugin(&name) {
             if v3.is_some_and(|manager| manager.turn_on_installed_official(&name, Some(&reviewed)))
             {
-                self.set_control_by_user(true);
-                self.sync_control_server();
+                self.turn_on_program_control_with(&name);
             }
         } else {
             plugin_route(v3.as_ref()).turn_on(&name, &reviewed);
@@ -982,6 +979,10 @@ impl UiHost for AppCoordinator {
 
     fn window_sight(&self, window: &gpui::Window) -> ardia_ui::window::lost_screen::Sighting {
         platform::window_sight(self, window)
+    }
+
+    fn space_switches(&self) -> u64 {
+        platform::space_switches()
     }
 
     fn window_corner(&self, window: &gpui::Window) -> Option<ardia_ui::WindowCorner> {
@@ -1486,27 +1487,13 @@ impl UiHost for AppCoordinator {
         &self,
         name: &str,
         confirmed: &ardia_ui::plugins::model::RemovalIdentity,
-    ) -> ardia_ui::plugins::model::PluginRemoval {
-        let controls = self.is_control_plugin(name);
-        let v3 = self.plugins_v3();
-        let removal = plugin_route(v3.as_ref()).remove(name, confirmed);
-        if removal.removed && controls {
-            self.stop_program_control_now();
-        }
-        self.signal.emit(ardia_ui::host_data::HostTopics::PLUGINS);
-        removal
+    ) -> futures::channel::oneshot::Receiver<ardia_ui::plugins::model::PluginRemoval> {
+        self.remove_plugin_in_background(name, confirmed)
     }
 
     fn plugin_command(&self, name: &str, command: ardia_ui::host::PluginCommand) {
         match command {
-            ardia_ui::host::PluginCommand::Remove => {
-                let removed = self
-                    .plugin_removal_identity(name)
-                    .is_some_and(|identity| self.remove_confirmed_plugin(name, &identity).removed);
-                if removed {
-                    ardia_telemetry::counts::count("plugin_removals");
-                }
-            }
+            ardia_ui::host::PluginCommand::Remove => self.remove_plugin_as_it_is(name),
             ardia_ui::host::PluginCommand::Restart | ardia_ui::host::PluginCommand::ShowLog => {}
         }
     }

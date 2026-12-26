@@ -17,9 +17,8 @@ first build. Each area also runs on its own:
 | `packages/ardiacore` | `node --test "packages/ardiacore/tests/*.test.mjs"` | Engine wiring, uBlock Origin filters/scriptlets and Chromium helper tests |
 | `extras/raycast-ardia` | `node --test extras/raycast-ardia/src/scripts.test.ts` | AppleScript quoting and parsing |
 
-End-to-end checks need a built app and are run by hand. Each runs hidden instances through `scripts/lib/instance.mjs`
-and prints one line per check (PASS/FAIL, ms), a failure's first lines, then a summary with the path of the log that
-holds the rest.
+End-to-end checks need a built app and are run by hand. Checks written in Node start their hidden instances through
+`scripts/lib/instance.mjs`.
 
 | Check | Run | Guards |
 | --- | --- | --- |
@@ -141,7 +140,7 @@ must invalidate the attempt; confirm a legitimate new attempt still works afterw
 removal preserves an unrelated app Keychain item. Do not claim a dispatched WebKit call can be recalled: check its
 original-document/field binding and count success only after the DOM acknowledgement.
 
-Use the existing `ArdiaPasswordsTests` and sync-logins suites for storage, bounds and transition invariants, through
+Use the existing sync-logins suites for storage, bounds and transition invariants, through
 `scripts/agent/run --check` on the Mac with `LIBDISPATCH_COOPERATIVE_POOL_STRICT=1`. Follow the whole-suite and
 repeat guidance above when those paths change. Screens and native input belong in the real app, not a replacement
 picker or mocked fill sink. Record short action-only clips and decode them before reporting; align video timestamps
@@ -431,7 +430,8 @@ containing `ardia-ui` use 12 `blacksmith-4vcpu-ubuntu-2404` shards, and scopes w
 Other scopes use one shard for one or two crates, then one per crate up to 12. Tests that mostly sleep on a real
 timer (`LIBTEST_WAITING_TESTS`) are balanced apart from the rest and run in two extra lanes, so they never hold a CPU
 worker. List a test there only when its time barely changes between runs and it has
-no tight real-time budget (`class3_sync_cold_init` stays out, #10507). The first shard reports doctests and the last runs the
+no tight real-time budget (`class3_sync_cold_init` stays out, #10507). The planner tests fail when a new content blocker or
+control event test uses one of their fixed waits without being listed. The first shard reports doctests and the last runs the
 attached harnesses. `GPUI Linux shards` verifies every listed test passed exactly once across all reports.
 When tuning `LIBTEST_SINGLETON_WEIGHTS`, put specific names before broader prefixes. The log reports
 elapsed time for the whole chunk. Split suspected outliers before attributing that time to one test.
@@ -461,8 +461,9 @@ separately. `GPUI Linux (x64) build` runs on `blacksmith-16vcpu-ubuntu-2404`. Bo
 `blacksmith-4vcpu-ubuntu-2404` and `GPUI lint (Windows)` cross-compiles with `cargo-xwin`.
 `GPUI Windows (x64)` builds and tests on
 `blacksmith-16vcpu-windows-2025` with Blacksmith's per-commit cache (`scripts/agent/run --runner windows` uses `blacksmith-8vcpu-windows-2025`). `GPUI macOS (native)` and `XCFramework and Swift package` run on `blacksmith-12vcpu-macos-27`, `GPUI macOS bundle` and `iPhone UI tests` on `blacksmith-6vcpu-macos-27`.
-Both jobs and the Windows test build skip draft pull requests unless labelled `full-ci` or `land`. Marking a draft
-ready for review runs them, and the Land gate refuses a draft. The Agent check workflow reads the macOS cache for
+`GPUI macOS (native)` and the Windows test build skip draft pull requests unless labelled `full-ci` or `land`. Marking a
+draft ready for review runs them, and the Land gate refuses a draft. `GPUI macOS bundle` runs on a pull request, draft or
+ready, only with `land` or `full-ci`, and on every `main` push that touches packaging inputs and every release tag. The Agent check workflow reads the macOS cache for
 its Xcode version.
 
 `windows.yml` splits `scripts/windows/installer-check.ps1` into shards `1` to `4`; without `-Shard` it runs everything.

@@ -1280,3 +1280,62 @@ test("readPrs reads multi-page PR contexts with bounded concurrency while preser
     assert.ok(entry.contexts.some((item) => item.name === `check-${entry.number}`), `PR #${entry.number} contexts mismatch`);
   }
 });
+
+test("shepherd wakes Land when CodeRabbit passes cleanly without Codex, and flags unresolved CodeRabbit threads", async () => {
+  const coderabbitNode = { __typename: "CheckRun", databaseId: 5, name: "CodeRabbit", status: "COMPLETED", conclusion: "SUCCESS", title: "Finished", checkSuite: { databaseId: 25, app: { slug: "coderabbitai" }, workflowRun: null } };
+  const crPassed = node({ number: 61, updatedAt: ago(5), contexts: [conventionsNode, coderabbitNode, gateNode("COMPLETED", "FAILURE")] });
+  crPassed.comments = { totalCount: 0, nodes: [] };
+  const crGh = fakeGithub({ pages: [[crPassed]] });
+  await shepherd.run({ github: crGh, context, core, now: NOW, appToken: "" });
+  assert.deepEqual(
+    crGh.calls.filter((call) => call.kind === "dispatch").map((call) => call.params),
+    [{ owner: "o", repo: "r", workflow_id: "land.yml", ref: "main", inputs: { sha: crPassed.headRefOid, numbers: "61" } }],
+  );
+
+  const crThread = node({ number: 62, updatedAt: ago(45), contexts: [conventionsNode, coderabbitNode, gateNode("COMPLETED", "FAILURE")] });
+  crThread.comments = { totalCount: 0, nodes: [] };
+  crThread.reviewThreads = { totalCount: 1, nodes: [{ isResolved: false, comments: { nodes: [{ author: { __typename: "Bot", login: "coderabbitai" } }] } }] };
+  const blockedGh = fakeGithub({ pages: [[crThread]] });
+  const board = await shepherd.run({ github: blockedGh, context, core, now: NOW, appToken: "" });
+  const entry = board.prs.find((item) => item.number === 62);
+  assert.equal(entry.gate, "failure");
+  assert.ok(entry.gateReasons.some((reason) => /CodeRabbit left 1 unresolved review thread/.test(reason)));
+
+  const resolved100 = Array.from({ length: 100 }, () => ({ isResolved: true, comments: { nodes: [{ author: { __typename: "Bot", login: "coderabbitai" } }] } }));
+  const pagedPr = node({ number: 63, updatedAt: ago(5), contexts: [conventionsNode, coderabbitNode, gateNode()] });
+  pagedPr.comments = { totalCount: 0, nodes: [] };
+  pagedPr.reviewThreads = { totalCount: 101, pageInfo: { hasNextPage: true, endCursor: "t1" }, nodes: resolved100 };
+  const pagedGh = fakeGithub({ pages: [[pagedPr]] });
+  const baseGraphql = pagedGh.graphql;
+  pagedGh.graphql = async (query, variables) => {
+    if (query.includes("headRefOid reviewThreads(first:")) {
+      return {
+        repository: {
+          pullRequest: {
+            headRefOid: pagedPr.headRefOid,
+            reviewThreads: {
+              totalCount: 101,
+              pageInfo: { hasNextPage: false, endCursor: null },
+              nodes: [{ isResolved: true, comments: { nodes: [{ author: { __typename: "Bot", login: "coderabbitai" } }] } }],
+            },
+          },
+        },
+      };
+    }
+    return baseGraphql(query, variables);
+  };
+  const pagedBoard = await shepherd.run({ github: pagedGh, context, core, now: NOW, appToken: "" });
+  const pagedEntry = pagedBoard.prs.find((item) => item.number === 63);
+  assert.equal(pagedEntry.gate, "success");
+  assert.equal(pagedEntry.threads, 0);
+});
+
+test("shepherd sibling GraphQL query stays safely below GitHub's 500,000 static node limit", () => {
+  const firstMatches = [...gate.FACT_FIELDS.matchAll(/(\w+)\(first:\s*(\d+)\)/g)];
+  const byField = Object.fromEntries(firstMatches.map(([, name, count]) => [name, Number(count)]));
+  const reviewThreadNodes = (byField.reviewThreads || 0) * (1 + (byField.comments && gate.REVIEW_THREAD_FIELDS.includes("comments(first: 1)") ? 1 : 0));
+  const otherFactNodes = (byField.closingIssuesReferences || 0) + (byField.files || 0) + (gate.CODEX_FIELDS.match(/comments\(first:\s*(\d+)\)/) ? Number(gate.CODEX_FIELDS.match(/comments\(first:\s*(\d+)\)/)[1]) : 0);
+  const nodesPerPr = 1 + otherFactNodes + reviewThreadNodes + 100;
+  const maxBatchNodes = shepherd.SIBLING_BATCH * (1 + 20 * nodesPerPr);
+  assert.ok(maxBatchNodes < 500_000, `sibling batch requests ${maxBatchNodes} static nodes (limit 500,000)`);
+});

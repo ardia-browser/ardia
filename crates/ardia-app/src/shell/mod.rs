@@ -567,9 +567,13 @@ fn prewarm_ui_fonts(cx: &App, coordinator: &AppCoordinator) {
     coordinator.after_first_windows(move |_| warm(later));
 }
 
+fn in_front(active: Option<AnyWindowHandle>) -> bool {
+    active.is_some_and(|window| !ardia_ui::little_search::is_bar(window))
+}
+
 fn follow_platform_focus(coordinator: &AppCoordinator, cx: &App) {
     let active = cx.active_window();
-    Shell::note_app_active(coordinator, active.is_some());
+    Shell::note_app_active(coordinator, active.is_some(), in_front(active));
     let browser = active.and_then(|handle| coordinator.state_window_for_gpui(handle.window_id()));
     coordinator.follow_platform_focus(browser.as_ref());
 }

@@ -11,6 +11,24 @@ fn an_opening_page_keeps_its_hosts_zoom_and_never_saves_an_untouched_one() {
 }
 
 #[test]
+fn bookmarklets_run_only_on_web_pages_and_keep_a_comment_at_their_end() {
+    for page in ["http://a.test/", "https://a.test/b", "about:blank"] {
+        assert!(takes_bookmarklets(page), "{page}");
+    }
+    for page in [
+        "",
+        "file:///etc/hosts",
+        "ardia://history",
+        "data:text/html,x",
+        "httpsx://a",
+    ] {
+        assert!(!takes_bookmarklets(page), "{page}");
+    }
+    let body = bookmarklet_body("done = 1 // then nothing");
+    assert_eq!(body, "(() => {\ndone = 1 // then nothing\n})(); void 0;");
+}
+
+#[test]
 fn a_new_default_drops_only_the_site_zooms_that_match_it() {
     let mut zooms = std::collections::HashMap::from([("a", 1.25), ("b", 1.5), ("c", 1.2504)]);
     without_default_zooms(&mut zooms, 1.25);

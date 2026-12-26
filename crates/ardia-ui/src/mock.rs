@@ -35,6 +35,7 @@ mod find;
 mod new_tab;
 mod plugins;
 mod profiles;
+mod window_sight;
 
 pub const ZOOM_LEVELS: [f64; 17] = [
     0.25,
@@ -111,10 +112,6 @@ pub enum HostCall {
         hard: bool,
     },
     Stop(TabId),
-    Mute {
-        tab: TabId,
-        muted: bool,
-    },
     Zoom {
         tab: TabId,
         factor: f64,
@@ -354,6 +351,7 @@ struct Recorded {
     page_views_never_attach: bool,
     window_corner: Option<crate::host::WindowCorner>,
     window_sight: Sighting,
+    window_sights_asked: usize,
     editing_pages: HashMap<TabId, Option<bool>>,
     page_slots: Vec<(TabId, ardia_engine::Rect)>,
     page_holes: Vec<(TabId, ardia_engine::PageHole)>,
@@ -388,6 +386,7 @@ struct Recorded {
     access_disclosures: Vec<crate::plugins::disclosure::AccessDisclosure>,
     plugin_programs: Vec<crate::plugins::model::PluginPrograms>,
     official_failure: Option<String>,
+    plugin_removal: Option<plugins::HeldRemoval>,
     site_pages: HashMap<TabId, crate::site::SitePage>,
     site_panels: HashMap<TabId, crate::site::SitePanel>,
     selections: HashMap<TabId, crate::site::model::PageSelection>,
@@ -942,16 +941,6 @@ impl MockUiHost {
             .lock()
             .editing_pages
             .insert(tab.clone(), editing);
-    }
-
-    pub fn set_window_sight(&self, sight: WindowSight) {
-        self.recorded.lock().window_sight.sight = sight;
-    }
-
-    pub fn switch_space(&self, sight: WindowSight) {
-        self.recorded.lock().window_sight.space_switches += 1;
-        self.set_window_sight(sight);
-        self.signal.emit(HostTopics::MENU_BAR);
     }
 
     pub fn set_window_corner(&self, corner: Option<crate::host::WindowCorner>) {
@@ -1548,16 +1537,7 @@ impl UiHost for MockUiHost {
     }
 
     fn plugin_rows(&self) -> Vec<crate::host::PluginRow> {
-        self.recorded
-            .lock()
-            .plugin_details
-            .iter()
-            .map(|detail| crate::host::PluginRow {
-                name: detail.name.clone(),
-                active: detail.active,
-                problems: detail.problems.clone(),
-            })
-            .collect()
+        self.rows_of_plugin_details()
     }
 
     fn plugin_detail(&self, name: &str) -> Option<crate::host::PluginDetail> {
@@ -1567,6 +1547,14 @@ impl UiHost for MockUiHost {
             .iter()
             .find(|detail| detail.name == name)
             .cloned()
+    }
+
+    fn plugin_removal_identity(&self, name: &str) -> Option<plugins::Identity> {
+        self.held_removal_identity(name)
+    }
+
+    fn remove_confirmed_plugin(&self, _: &str, _: &plugins::Identity) -> plugins::HeldRemoval {
+        self.take_held_removal()
     }
 
     fn plugin_command(&self, name: &str, command: crate::host::PluginCommand) {
@@ -1743,7 +1731,11 @@ impl UiHost for MockUiHost {
     }
 
     fn window_sight(&self, _window: &gpui::Window) -> Sighting {
-        self.recorded.lock().window_sight
+        self.look_at_window()
+    }
+
+    fn space_switches(&self) -> u64 {
+        self.recorded.lock().window_sight.space_switches
     }
 
     fn window_corner(&self, _window: &gpui::Window) -> Option<crate::host::WindowCorner> {
@@ -1819,13 +1811,6 @@ impl UiHost for MockUiHost {
             HostCommand::StopLoading(tab) => self.record(HostCall::Stop(tab)),
             HostCommand::RecoverCrashedPage(tab) => {
                 self.record(HostCall::Reload { tab, hard: false })
-            }
-            HostCommand::SetMuted(tab, muted) => {
-                self.record(HostCall::Mute {
-                    tab: tab.clone(),
-                    muted,
-                });
-                self.act(Action::SetMuted { tab, muted });
             }
             HostCommand::SetZoom(tab, factor) => {
                 self.record(HostCall::Zoom {
@@ -3003,7 +2988,10 @@ mod tests {
             .read(|s| s.active_tab(window.as_str()).map(|t| t.id.clone()))
             .expect("a tab");
         host.send(HostCommand::ZoomStep(tab.clone(), 1));
-        host.send(HostCommand::SetMuted(tab.clone(), true));
+        host.act(Action::SetMuted {
+            tab: tab.clone(),
+            muted: true,
+        });
         host.send(HostCommand::FindInPage {
             tab: tab.clone(),
             query: "ardia".into(),
@@ -3015,7 +3003,7 @@ mod tests {
             (shown.zoom, shown.muted, shown.live.find.count),
             (1.1, true, Some(3))
         );
-        assert_eq!(host.calls().len(), 3);
+        assert_eq!(host.calls().len(), 2);
         host.request_window_close(window.clone());
         assert!(host.store().snapshot().window(window.as_str()).is_none());
     }

@@ -136,7 +136,7 @@ MACOS_FILESYSTEM_CRATES = frozenset({
     "ardia-app", "ardia-fs", "ardia-import-readers", "ardia-profile", "ardia-sync", "ardia-ui",
 })
 MACOS_CLIPPY_CRATES = frozenset({"ardia-webkit", "ardia-engine", "ardia-app", "ardia-hotpatch"})
-LINUX_SHARDS = 12
+LINUX_SHARDS = 8
 APP_ONLY_SHARDS = 6
 BRACE_TOKEN = re.compile(r'''[{}"']|/[*/]|b?r#*"|b"''')
 CFG = re.compile(r'#(!?)\[cfg\(([^\]]+)\)\]|\bcfg(?:_attr)?!?\(|CARGO_CFG_TARGET_(?:OS|FAMILY)\b[^\n]*')
@@ -407,7 +407,7 @@ def cfg_platforms(condition):
     return {os_name for os_name, (_, can_false) in evaluated.items() if not can_false}
 
 
-def changed_platforms(text, ranges, brace_end):
+def changed_platforms(text, ranges):
     lines = [0, *(match.end() for match in re.finditer("\n", text)), len(text)]
     edits = [(lines[start - 1], lines[start - 1 + count]) for start, count in ranges if count]
     platforms = set()
@@ -657,7 +657,7 @@ def crate_sources(crate_dir, tree_files):
     return [path for path in tree_files if path == manifest or (path.startswith(prefix) and path.endswith(".rs"))]
 
 
-def module_reached_builds(revision, crate_dir, tree_files, brace_end, *, contents=None):
+def module_reached_builds(revision, crate_dir, tree_files, *, contents=None):
     prefix = f"{crate_dir}/" if crate_dir else ""
     if contents is None:
         contents = git_read_files(revision, crate_sources(crate_dir, tree_files))
@@ -736,8 +736,8 @@ def module_reached_builds(revision, crate_dir, tree_files, brace_end, *, content
     return reached
 
 
-def module_allowed_os(revision, crate_dir, tree_files, brace_end, *, prefer_production=False, contents=None):
-    reached = module_reached_builds(revision, crate_dir, tree_files, brace_end, contents=contents)
+def module_allowed_os(revision, crate_dir, tree_files, *, prefer_production=False, contents=None):
+    reached = module_reached_builds(revision, crate_dir, tree_files, contents=contents)
     return {path: build_platforms(builds, prefer_production=prefer_production) for path, builds in reached.items()}
 
 
@@ -847,9 +847,7 @@ def code_analysis(base, paths):
         if key not in reached_cache:
             contents = {name: blob_cache[tree_files[name]] for name in sources[key] if tree_files[name] in blob_cache}
             complete_cache[key] = len(contents) == len(sources[key])
-            reached_cache[key] = module_reached_builds(
-                revision, crate_dir, tree_files, brace_end, contents=contents,
-            )
+            reached_cache[key] = module_reached_builds(revision, crate_dir, tree_files, contents=contents)
         if not prefer_production and not complete_cache[key]:
             return set()
         builds = reached_cache[key].get(path)
@@ -870,7 +868,7 @@ def code_analysis(base, paths):
                 text = blob_cache.get(trees[revision].get(path))
                 if text is None:
                     text = subprocess.check_output(["git", "show", f"{revision}:{path}"], cwd=ROOT).decode("utf-8", "replace")
-                platforms |= changed_platforms(text, ranges, brace_end)
+                platforms |= changed_platforms(text, ranges)
                 platforms |= file_gate(revision, path, prefer_production=True)
                 if (path == "build.rs" or path.endswith("/build.rs")) and re.search(r"\bCARGO_CFG_TARGET_(?:OS|FAMILY)\b", text):
                     named = {os_name for os_name in BACKENDS if re.search(rf"\b{os_name}\b", text)}
@@ -961,7 +959,7 @@ def is_gpui_input(packages, path):
     return matches(path, GPUI_INPUTS) or any(path.startswith(pkg + "/") for pkg in packages)
 
 
-def plan(packages, paths, full=False, changes=None, land=False, file_only=None):
+def plan(packages, paths, full=False, changes=None, land=False, file_only=None, refresh_windows=False):
     packages = {path: pkg for path, pkg in packages.items() if pkg["name"] not in MOBILE_ONLY | {"ardia-test-features"}}
     workspace_names = {pkg["name"] for pkg in packages.values()}
     ignored_paths = MOBILE_ONLY_PATHS + PLANNER_ONLY
@@ -1033,6 +1031,8 @@ def plan(packages, paths, full=False, changes=None, land=False, file_only=None):
         if (full or land)
         else workspace or gpui_platform_windows or rustdoc or "windows" in native
     )
+    windows_refresh = refresh_windows and any(impacts_platform(path, only, changes, "windows") for path in build_paths)
+    windows_tests_run = windows_tests_run or windows_refresh
     windows_any = windows_lint or windows_tests_run
     run_linux_clippy = linux or clippy_only or checks_script
     run_lint = linux or windows_lint or macos or lint_only or clippy_only or checks_script
@@ -1069,7 +1069,7 @@ def plan(packages, paths, full=False, changes=None, land=False, file_only=None):
 
     macos_scope = macos_scope_for(macos_inputs)
     macos_lint_scope = macos_scope_for(macos_native_inputs)
-    windows_scope = set(packages) if rustdoc else (affected(
+    windows_scope = set(packages) if (rustdoc or windows_refresh) else (affected(
         path for path in build_paths if only[path] == "windows" or "windows" in changes.get(path, ()) or gpui or desktop_harness
     ) if (windows_tests_run or (windows_native_lint and not clippy_only)) else set())
     linux_names = names_for("linux", linux_scope)
@@ -1105,6 +1105,7 @@ def plan(packages, paths, full=False, changes=None, land=False, file_only=None):
         "windows_unify_crates_csv": ",".join(sorted(windows_unify_names)),
         "windows_lint_crates_csv": lint_crates_csv(windows_lint_names),
         "windows_tests": windows_tests,
+        "windows_refresh": windows_refresh,
         "crates": sorted(packages[p]["name"] for p in selected),
         "crates_csv": lint_crates_csv(linux_lint_names),
         "full": workspace,
@@ -1216,6 +1217,7 @@ def main():
     group.add_argument("--full", action="store_true")
     parser.add_argument("--land", action="store_true")
     parser.add_argument("--push", action="store_true")
+    parser.add_argument("--refresh-windows", action="store_true")
     parser.add_argument("--package", choices=("linux", "windows"))
     args = parser.parse_args()
     use_full = args.full or (args.base is not None and not base_commit_exists(args.base))
@@ -1245,6 +1247,7 @@ def main():
         changes,
         land=args.land,
         file_only=file_only,
+        refresh_windows=args.refresh_windows,
     )
     print(json.dumps(data, indent=2))
     if output := os.environ.get("GITHUB_OUTPUT"):

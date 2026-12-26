@@ -1,3 +1,4 @@
+use super::pin_keys::ByPinKey;
 use super::pin_mirror::{
     GroupSpec, Item, Section, chain_of, has_duplicates, innermost_pinned, is_regular, key_field,
     pinned_chain, signature, tree_order, union,
@@ -8,6 +9,7 @@ use list_folders::ListTabs;
 
 mod dedupe;
 mod list_folders;
+mod own_pages;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Leaving {
@@ -504,16 +506,14 @@ impl Tx<'_> {
         };
         let cur = list_section(self.s, &w, profile);
         let mine: Vec<Arc<Tab>> = cur.items.iter().map(|i| Arc::clone(&i.tab)).collect();
+        let by_key = ByPinKey::of(&mine);
         let mut used: HashSet<TabId> = HashSet::new();
         let order = tree_order(spec);
         let mut placed: Vec<TabId> = Vec::new();
         for item in &order {
             let src = &item.tab;
             let key = src.pin_key().to_owned();
-            let same: Vec<&Arc<Tab>> = mine
-                .iter()
-                .filter(|m| m.pin_key() == key && !used.contains(&m.id))
-                .collect();
+            let same = by_key.unused(&key, &used);
             let found = same
                 .iter()
                 .find(|m| m.page.has_page())
@@ -734,6 +734,7 @@ impl Tx<'_> {
             return;
         }
         let groups_by_profile = by_profile(self.s);
+        self.give_each_page_its_own_key(prev, &groups_by_profile);
         let deduplicated = self.dedupe_lists(prev, &groups_by_profile);
         for (profile, ids) in &groups_by_profile {
             if ids.len() < 2 {
@@ -862,18 +863,14 @@ impl Tx<'_> {
         let at = |t: &Tab| rank.get(&t.window_id).copied().unwrap_or(usize::MAX);
         let mut gone: Vec<TabId> = Vec::new();
         let mut cleared: Vec<TabId> = Vec::new();
-        for family in families.values() {
-            let keeper = family
-                .iter()
-                .find(|t| t.page.has_page())
-                .or_else(|| family.iter().min_by_key(|t| at(t)))
-                .map(|t| t.id.clone());
-            for t in family {
-                if Some(&t.id) != keeper.as_ref() {
-                    gone.push(t.id.clone());
-                } else if t.pin_key.is_some() || matches!(t.page.kind, PageKind::Frozen { .. }) {
-                    cleared.push(t.id.clone());
-                }
+        for page in families
+            .into_values()
+            .flat_map(|family| own_pages::pages_of(family, at, |_| false))
+        {
+            gone.extend(page.copies.iter().map(|t| t.id.clone()));
+            let kept = page.shown;
+            if kept.pin_key.is_some() || matches!(kept.page.kind, PageKind::Frozen { .. }) {
+                cleared.push(kept.id.clone());
             }
         }
         for id in &cleared {

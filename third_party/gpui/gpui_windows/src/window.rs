@@ -47,6 +47,7 @@ pub struct WindowsWindowState {
     pub logical_size: Cell<Size<Pixels>>,
     pub min_size: Option<Size<Pixels>>,
     pub fullscreen_restore_bounds: Cell<Bounds<Pixels>>,
+    last_placement: Cell<(Bounds<Pixels>, bool)>,
     pub border_offset: WindowBorderOffset,
     pub appearance: Cell<WindowAppearance>,
     pub background_appearance: Cell<WindowBackgroundAppearance>,
@@ -90,6 +91,7 @@ pub struct WindowsWindowState {
     pub(crate) draw_coordinator: Rc<DrawCoordinator>,
     fullscreen: Cell<Option<StyleAndBounds>>,
     initial_placement: Cell<Option<WindowOpenStatus>>,
+    pub(crate) fast_unfocused_open: crate::fast::unfocused_open::UnfocusedOpen,
     hwnd: HWND,
     pub(crate) a11y: RefCell<Option<A11yState>>,
     pub(crate) window_icon: crate::window_icon::WindowIcon,
@@ -175,6 +177,7 @@ impl WindowsWindowState {
             origin: Cell::new(origin),
             logical_size: Cell::new(logical_size),
             fullscreen_restore_bounds: Cell::new(fullscreen_restore_bounds),
+            last_placement: Cell::new((fullscreen_restore_bounds, false)),
             border_offset,
             appearance: Cell::new(appearance),
             background_appearance: Cell::new(WindowBackgroundAppearance::Opaque),
@@ -201,6 +204,7 @@ impl WindowsWindowState {
             display: Cell::new(display),
             fullscreen: Cell::new(fullscreen),
             initial_placement: Cell::new(initial_placement),
+            fast_unfocused_open: Default::default(),
             hwnd,
             invalidate_devices,
             draw_coordinator,
@@ -232,26 +236,25 @@ impl WindowsWindowState {
 
     // Calculate the bounds used for saving and whether the window is maximized.
     fn calculate_window_bounds(&self) -> (Bounds<Pixels>, bool) {
-        let placement = unsafe {
-            let mut placement = WINDOWPLACEMENT {
-                length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
-                ..Default::default()
-            };
-            GetWindowPlacement(self.hwnd, &mut placement)
-                .context("failed to get window placement")
-                .log_err();
-            placement
+        let mut placement = WINDOWPLACEMENT {
+            length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+            ..Default::default()
         };
+        if unsafe { GetWindowPlacement(self.hwnd, &mut placement) }.is_err() {
+            return self.last_placement.get();
+        }
         let minimized_from_maximized = placement.showCmd == SW_SHOWMINIMIZED.0 as u32
             && placement.flags.contains(WPF_RESTORETOMAXIMIZED);
-        (
+        let placed = (
             calculate_client_rect(
                 placement.rcNormalPosition,
                 &self.border_offset,
                 self.scale_factor.get(),
             ),
             placement.showCmd == SW_SHOWMAXIMIZED.0 as u32 || minimized_from_maximized,
-        )
+        );
+        self.last_placement.set(placed);
+        placed
     }
 
     fn window_bounds(&self) -> WindowBounds {
@@ -609,6 +612,10 @@ impl WindowsWindow {
             let mut placement = placement;
             if !params.focus {
                 placement.showCmd = SW_SHOWNOACTIVATE.0 as u32;
+                this.state
+                    .fast_unfocused_open
+                    .begin(hwnd, params.kind == WindowKind::Normal)
+                    .log_err();
             }
             unsafe { SetWindowPlacement(hwnd, &placement)? };
         } else {
@@ -1052,6 +1059,20 @@ impl PlatformWindow for WindowsWindow {
     fn zoom(&self) {
         unsafe {
             if IsWindowVisible(self.0.hwnd).as_bool() {
+                if self.state.fast_unfocused_open.takes_first_zoom()
+                    && !self.state.is_maximized()
+                    && !IsIconic(self.0.hwnd).as_bool()
+                {
+                    let hwnd = self.0.hwnd;
+                    self.0
+                        .executor
+                        .spawn(async move {
+                            crate::fast::unfocused_open::maximize_without_activating(hwnd)
+                                .log_err();
+                        })
+                        .detach();
+                    return;
+                }
                 ShowWindowAsync(self.0.hwnd, zoom_show_command(self.state.is_maximized()))
                     .ok()
                     .log_err();
@@ -1303,6 +1324,10 @@ impl PlatformWindow for WindowsWindow {
             ((height as f32 * scale).floor() as u32).max(1),
             image::imageops::FilterType::Triangle,
         ))
+    }
+
+    fn blurs_painted_frame(&self) -> bool {
+        true
     }
 
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {

@@ -71,7 +71,6 @@ import com.ardia.mobile.Bookmark
 import com.ardia.mobile.BookmarkKind
 import com.ardia.mobile.DownloadRecord
 import com.ardia.mobile.DownloadState
-import com.ardia.mobile.HistoryScope
 import com.ardia.mobile.Tab
 import com.ardia.mobile.TabOrigin
 import com.ardia.mobile.Visit
@@ -454,7 +453,7 @@ private fun HistoryList(browser: Browser, query: String) {
                             })
                             menuItem(text = { Text("Delete All Visits to This Site", color = scheme.error) }, leadingIcon = { Symbol(ArdiaSymbols.trash, tint = scheme.error) }, onClick = {
                                 menu = null
-                                scope.launch { runCatching { browser.store.history.deleteUrls(listOf(entry.url), HistoryScope.Everywhere) } }
+                                scope.launch { runCatching { browser.store.history.deleteSite(entry.url) } }
                             })
                         }
                     }

@@ -79,6 +79,7 @@ chromium-freeze-spares-live-connections.patch
 chromium-memory-saver-pinned-tabs.patch
 chromium-embedder-discard-veto.patch
 chromium-temporary-tab-restore-hook.patch
+chromium-closed-tabs-file-forgets.patch
 chromium-hosted-browsers-no-session-service.patch
 chromium-favicon-peek-without-recovery.patch
 chromium-auto-pip-global-switch.patch
@@ -101,6 +102,7 @@ chromium-enterprise-context-info.patch
 chromium-password-store-conditional-writes.patch
 chromium-linux-background-windows.patch
 chromium-linux-companion-browsers.patch
+chromium-desktop-hosted-closed-tabs.patch
 chromium-linux-page-agent.patch
 chromium-linux-page-prompts.patch
 chromium-linux-navigation-hold-hook.patch
@@ -163,4 +165,5 @@ chromium-win-app-user-model-id.patch
 chromium-win-companion-fullscreen.patch
 chromium-win-hot-cold-split.patch
 chromium-win-cancelled-sign-out.patch
+chromium-win-ends-at-once.patch
 chromium-win-native-hosts-end.patch

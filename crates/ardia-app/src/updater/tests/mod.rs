@@ -331,7 +331,7 @@ fn staged_reads_drops_channel_switches_and_cycle_recovery() {
                  <key>CFBundleVersion</key><string>142</string></dict></plist>";
     std::fs::write(copy.join("Contents/Info.plist"), plist).unwrap();
     staged_copies::under_for_test(caches.path().to_path_buf());
-    staged_skipped_by_user(Some("142".into()));
+    clear_staged_for_skip("142".into());
     wait_for_skip_probe_for_test();
     assert!(rejected_update_outstanding());
     std::fs::remove_dir_all(caches.path().join("abc")).unwrap();

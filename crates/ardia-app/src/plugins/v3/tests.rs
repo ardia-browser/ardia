@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use super::env::{DevtoolsOp, Done, Guard, V3Env, Watcher};
 use super::host::browser::{TabEvent, TabWatch};
 use super::manager::{Manager, ManagerConfig};
+use super::staging;
 use super::ui::{UiOp, UiSink, UiState};
 
 const WAIT: Duration = Duration::from_secs(30);
@@ -25,6 +26,7 @@ struct StoreEnv {
     engine_calls: Mutex<Vec<String>>,
     toasts: Mutex<Vec<String>>,
     changed: AtomicUsize,
+    watches: AtomicUsize,
     stall: Mutex<Option<String>>,
     stalled: AtomicBool,
     held_until: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
@@ -51,6 +53,7 @@ impl V3Env for StoreEnv {
     }
 
     fn watch(&self, changed: Watcher) -> Option<Guard> {
+        self.watches.fetch_add(1, Ordering::SeqCst);
         let subscription = self.store.subscribe(
             ardia_state::Interest::Topics(ardia_state::Topics::ALL),
             move |update| changed(Arc::clone(&update.state)),
@@ -59,6 +62,7 @@ impl V3Env for StoreEnv {
     }
 
     fn watch_updates(&self, changed: super::env::UpdateWatcher) -> Option<Guard> {
+        self.watches.fetch_add(1, Ordering::SeqCst);
         let subscription = self.store.subscribe(
             ardia_state::Interest::Topics(ardia_state::Topics::ALL),
             move |update| {
@@ -173,6 +177,7 @@ impl World {
             engine_calls: Mutex::new(Vec::new()),
             toasts: Mutex::new(Vec::new()),
             changed: AtomicUsize::new(0),
+            watches: AtomicUsize::new(0),
             stall: Mutex::new(None),
             stalled: AtomicBool::new(false),
             held_until: Mutex::new(None),
@@ -1358,6 +1363,58 @@ fn closing_waits_for_no_plugin_that_is_still_starting() {
     *world.env.stall.lock() = None;
 }
 
+#[test]
+fn only_a_plugin_that_imports_tab_events_watches_the_browser() {
+    let world = World::new();
+    let start = |id: &str, source: &str| {
+        world.plugin(
+            id,
+            manifest(id, json!({ "tabs": true })),
+            &[("main.ts", source)],
+        );
+        assert_eq!(
+            world.manager.set_grant(id, AccessToggle::Enabled, true),
+            Ok(true)
+        );
+        world.manager.enable(id).expect("the plugin starts");
+    };
+    let quiet = r#"import { set } from "ardia/storage"; set("started", true);"#;
+    start("quiet", quiet);
+    world.wait_for_storage("quiet", "started");
+    let shared = world.env.watches.load(Ordering::SeqCst);
+    start("also-quiet", quiet);
+    world.wait_for_storage("also-quiet", "started");
+    assert_eq!(world.env.watches.load(Ordering::SeqCst), shared);
+    start(
+        "listening",
+        r#"
+import { opened, activeChanged } from "ardia/tabs";
+import { changed } from "ardia/state";
+import { set } from "ardia/storage";
+opened.on((tab) => set("opened", tab.url));
+activeChanged.on((tab) => set("active", tab.url));
+changed.on((change) => set("topics", change.topics.includes("tabs")));
+set("started", true);
+"#,
+    );
+    world.wait_for_storage("listening", "started");
+    assert_eq!(world.env.watches.load(Ordering::SeqCst), shared + 2);
+    world
+        .env
+        .dispatch(Action::NewTab {
+            window: world.window.clone(),
+            tab: ardia_state::actions::NewTab {
+                url: Some("https://opened.example/".to_owned()),
+                ..Default::default()
+            },
+        })
+        .unwrap();
+    let opened = json!("https://opened.example/");
+    assert_eq!(world.wait_for_storage("listening", "opened"), opened);
+    assert_eq!(world.wait_for_storage("listening", "active"), opened);
+    assert_eq!(world.wait_for_storage("listening", "topics"), json!(true));
+}
+
 fn accent(hue: f32) -> ardia_shell::ThemePalette {
     ardia_shell::ThemePalette::default().with("accent", gpui::hsla(hue, 0.5, 0.5, 1.0))
 }
@@ -1462,7 +1519,7 @@ fn concurrent_theme_changes_take_one_revision_each_and_keep_the_palette_in_step(
     );
     let palette = palette.expect("a palette was pushed");
     assert_eq!(
-        super::manager::theme_info(&palette, theme.dark, theme.revision),
+        super::manager::theme_info(&palette, theme.dark, theme.glass, theme.revision),
         theme,
         "the pushed palette and the theme drifted apart"
     );
@@ -1648,13 +1705,11 @@ fn opencode_side_chat_streams_follows_the_active_tab_and_leaves_no_process_behin
     let world = World::new();
     let first = world.active();
     world.title(&first, "Docs Home");
-    let id = world
-        .manager
-        .install_from(&sidechat_source())
-        .expect("the reference plugin installs");
-    assert_eq!(id, "opencode-sidechat");
-    let installed = world.data.path().join("Plugins").join(&id);
-    let storage = world.data.path().join("PluginStorage").join(&id);
+    let id = "opencode-sidechat";
+    let installed = world.data.path().join("Plugins").join(id);
+    staging::copy_tree(&sidechat_source(), &installed).expect("the reference plugin copies");
+    world.manager.discover();
+    let storage = world.data.path().join("PluginStorage").join(id);
     std::fs::create_dir_all(&storage).unwrap();
     std::fs::write(
         storage.join("kv.json"),
@@ -1662,10 +1717,10 @@ fn opencode_side_chat_streams_follows_the_active_tab_and_leaves_no_process_behin
     )
     .unwrap();
     assert_eq!(
-        world.manager.set_grant(&id, AccessToggle::Enabled, true),
+        world.manager.set_grant(id, AccessToggle::Enabled, true),
         Ok(true)
     );
-    world.manager.enable(&id).expect("the plugin starts");
+    world.manager.enable(id).expect("the plugin starts");
     let state = std::rc::Rc::new(std::cell::RefCell::new(UiState::new(true)));
     cx.update(|cx| {
         for op in world.sink.take() {
@@ -1764,7 +1819,7 @@ fn opencode_side_chat_streams_follows_the_active_tab_and_leaves_no_process_behin
         .trim()
         .parse()
         .unwrap();
-    assert!(world.manager.disable(&id));
+    assert!(world.manager.disable(id));
     #[cfg(unix)]
     assert!(group_gone(pid), "0 orphan processes after disable");
     cx.update(|cx| {

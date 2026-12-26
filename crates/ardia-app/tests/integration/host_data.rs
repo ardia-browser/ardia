@@ -956,6 +956,11 @@ fn the_side_panel_shortcut_reopens_a_panel_closed_on_this_tab_before_the_panel_r
     });
     let window = h.window();
     let first = h.active();
+    h.engine.set_tab_side_panel(
+        h.app.engine_tab(&first).expect("live first tab"),
+        "alpha",
+        "first-tab-panel.html",
+    );
     h.loaded_extensions(&window);
     h.app
         .extension_command(ardia_ui::host::ExtensionCommand::ExecuteAction {
@@ -1035,6 +1040,12 @@ fn reopening_a_side_panel_closed_on_this_tab_loads_a_new_page_while_another_tab_
     let first = h.active();
     h.loaded_extensions(&window);
     click(&first);
+    let without = h.new_tab(NewTab {
+        url: Some("https://without.example/".into()),
+        ..NewTab::default()
+    });
+    let without = h.app.engine_tab(&without).expect("a live page");
+    h.engine.set_tab_has_side_panels(without, false);
     let second = h.new_tab(NewTab {
         url: Some("https://second.example/".into()),
         ..NewTab::default()
@@ -1162,6 +1173,51 @@ fn a_toolbar_click_over_a_peek_opens_a_side_panel_only_when_the_peek_has_one() {
             "an open panel stays for the window, and a refused one doesn't turn up later"
         );
     }
+}
+
+#[test]
+fn a_toolbar_click_under_a_peek_reopens_the_peeks_own_side_panel_page() {
+    let h = Harness::new(CoordinatorConfig::default(), |engine| {
+        extensions_engine(engine);
+        engine.set_side_panel_on_action_click("alpha", true);
+    });
+    let window = h.window();
+    let first = h.active();
+    h.loaded_extensions(&window);
+    let click = |tab: &TabId| {
+        h.app
+            .extension_command(ardia_ui::host::ExtensionCommand::ExecuteAction {
+                tab: tab.clone(),
+                extension_id: "alpha".into(),
+                anchor: None,
+            });
+        h.app.pump();
+        let _ = h.app.side_panel(&window);
+        h.app.pump();
+        h.app.side_panel(&window).is_some()
+    };
+    let own_page = |tab: &TabId, path: &str| {
+        h.engine
+            .set_tab_side_panel(h.app.engine_tab(tab).expect("a live page"), "alpha", path);
+    };
+    own_page(&first, "first.html");
+    assert!(click(&first), "the panel opens on the first tab");
+    let second = h.new_tab(NewTab {
+        url: Some("https://second.example/".into()),
+        ..NewTab::default()
+    });
+    own_page(&second, "second.html");
+    let peek = h.open_peek("https://peek-panel.example/");
+    own_page(&peek, "peek.html");
+    let _ = h.app.side_panel(&window);
+    h.app.pump();
+    assert!(
+        h.app.side_panel(&window).is_some(),
+        "the peek shows its own panel page"
+    );
+
+    assert!(!click(&second), "a click under the peek closes it");
+    assert!(click(&second), "the next click opens it again");
 }
 
 #[test]

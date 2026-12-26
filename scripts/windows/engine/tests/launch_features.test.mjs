@@ -177,6 +177,15 @@ test("Windows enables Canvas2dDeferredFlush by default while honoring explicit d
   );
 });
 
+test("Windows sandboxes the network service on both launch paths unless disabled", () => {
+  const feature = "NetworkServiceSandbox";
+  const main = read("../src/ardia/win/main.cc");
+  assert.equal(cppString(read("../src/ardia/win/launch_features.h"), "kNetworkServiceSandbox"), feature);
+  const enable = /AddDefaultEnabledFeatures\(\s*command_line,\s*ardia_win::launch_features::kNetworkServiceSandbox\)/;
+  assert.match(body(main, "void AddLaunchSwitches("), enable, "the GPUI host launch enables it");
+  assert.match(body(main, "void BeforeWebUIChromeMain("), enable, "the WebUI shell launch enables it");
+});
+
 test("Windows official ThinLTO chrome_dll splits cold code into a dedicated section", () => {
   const seriesWin = read("../series-win");
   assert.match(seriesWin, /^chromium chromium-win-hot-cold-split\.patch$/m);

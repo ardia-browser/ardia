@@ -55,7 +55,7 @@ pub(super) fn save_dirty(
             Ok(outcome) => {
                 pin_backup = outcome;
                 let json = state.session_json();
-                if files.target() == session::SESSION && state.settings.spaces_enabled {
+                if files.target() == session::SESSION {
                     note(
                         crate::persistence::profile_config::save(
                             dir,

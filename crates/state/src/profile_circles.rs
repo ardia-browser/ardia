@@ -479,17 +479,22 @@ mod tests {
 
     #[test]
     fn disabling_spaces_before_the_next_save_keeps_the_latest_move() {
-        let (state, _, side, home) = three_profiles();
-        let (_root, dir) = session(&state);
-        let store = open(&dir);
-        spaces(&store, true);
-        let moved = Action::MoveSpace(side.clone(), Destination::Existing(home.clone()));
-        store
-            .dispatch_batch(vec![moved, setting("spacesEnabled", false)])
-            .unwrap();
-        spaces(&store, true);
-        let saved = restart(&dir, store).snapshot();
-        assert_eq!(saved.profiles[&side].data_key(), home.as_str());
+        for quit_while_off in [false, true] {
+            let (state, _, side, home) = three_profiles();
+            let (_root, dir) = session(&state);
+            let mut store = open(&dir);
+            spaces(&store, true);
+            let moved = Action::MoveSpace(side.clone(), Destination::Existing(home.clone()));
+            store
+                .dispatch_batch(vec![moved, setting("spacesEnabled", false)])
+                .unwrap();
+            if quit_while_off {
+                store = restart(&dir, store);
+            }
+            spaces(&store, true);
+            let saved = restart(&dir, store).snapshot();
+            assert_eq!(saved.profiles[&side].data_key(), home.as_str());
+        }
     }
 
     #[test]

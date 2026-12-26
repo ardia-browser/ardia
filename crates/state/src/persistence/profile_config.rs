@@ -1,4 +1,4 @@
-use super::{DataDir, Limits, PersistError, session::SessionData, written::Written};
+use super::{DataDir, Limits, PersistError, session::SessionData};
 use crate::{BrowserState, ProfileId, profiles::Container};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
@@ -13,13 +13,13 @@ enum Stored {
     Current(Config),
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Config {
     version: u32,
     profiles: BTreeMap<String, Group>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
 struct Group {
     parent: ProfileId,
     spaces: Vec<ProfileId>,
@@ -124,7 +124,7 @@ impl Config {
     }
 }
 
-pub(crate) fn capture(state: &BrowserState) -> Config {
+pub(crate) fn capture(state: &BrowserState) -> Arc<Config> {
     let mut profiles = BTreeMap::new();
     for id in state.profile_order.iter() {
         let Some(profile) = state.profiles.get(id) else {
@@ -146,29 +146,35 @@ pub(crate) fn capture(state: &BrowserState) -> Config {
         }
         group.spaces.push(id.clone());
     }
-    Config {
+    Arc::new(Config {
         version: 1,
         profiles,
-    }
+    })
 }
 
 pub(crate) fn save(
     dir: &DataDir,
     state: &BrowserState,
-    written: &mut Written,
+    written: &mut Option<Arc<Config>>,
     now: crate::model::Millis,
 ) -> Result<(), PersistError> {
-    let bytes = serde_json::to_vec(&capture(state)).map_err(std::io::Error::other)?;
-    if !written.holds(&bytes) {
-        match read(dir)? {
-            Stored::Newer => return Ok(()),
-            Stored::Damaged => {
-                dir.keep_aside(FILE, now)?;
-            }
-            Stored::Missing | Stored::Current(_) => {}
-        }
-        dir.write_atomic(FILE, &bytes)?;
-        written.wrote(&bytes);
+    let config = match &state.paused_spaces {
+        Some(paused) => paused.clone(),
+        None if state.settings.spaces_enabled => capture(state),
+        None => return Ok(()),
+    };
+    if written.as_ref() == Some(&config) {
+        return Ok(());
     }
+    match read(dir)? {
+        Stored::Newer => return Ok(()),
+        Stored::Damaged => {
+            dir.keep_aside(FILE, now)?;
+        }
+        Stored::Missing | Stored::Current(_) => {}
+    }
+    let bytes = serde_json::to_vec(&*config).map_err(std::io::Error::other)?;
+    dir.write_atomic(FILE, &bytes)?;
+    *written = Some(config);
     Ok(())
 }

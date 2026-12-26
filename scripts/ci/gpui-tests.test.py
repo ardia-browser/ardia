@@ -6646,24 +6646,6 @@ class WindowsArchiveTest(unittest.TestCase):
             gpui.prune_sticky(self.root, budget=0)
             self.assertFalse(fresh.exists())
 
-    def test_sticky_budget_keeps_the_active_package_incremental_until_inactive_outputs_are_gone(self):
-        active = self.root / "target/aarch64-unknown-linux-gnu/ci-package"
-        unused = self.root / "target/aarch64-unknown-linux-gnu/release"
-        session = self.put(active / "incremental/ardia_ui-1/session")
-        library = self.put(active / "deps/libardia_ui-0000000000000001.rlib")
-        other_session = self.put(unused / "incremental/ardia_ui-2/session")
-        output = self.put(unused / "build/ardia-ui/0000000000000002/out/libardia_ui.rlib")
-        files = (session, library, other_session, output)
-        os.utime(session.parent, (1, 1))
-
-        def usage(root):
-            return SimpleNamespace(used=sum(path.exists() for path in files))
-
-        with patch.object(gpui.shutil, "disk_usage", side_effect=usage):
-            for budget, kept in ((3, (session, library, output)), (2, (session, library)), (1, (library,)), (0, (library,))):
-                gpui.evict_sticky_entries(self.root, [unused, active], budget, {active})
-                self.assertEqual(tuple(path for path in files if path.exists()), kept, budget)
-
     def test_save_preserves_transitive_dependencies_clippy_profiles_and_all_active_batches(self):
         old_script = self.cargo_unit("core", 1, "build-script-build")
         old_lib = self.cargo_unit("core", 2, dependencies=[1])

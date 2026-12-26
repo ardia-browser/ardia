@@ -101,8 +101,8 @@ env:
   GIT_CONFIG_VALUE_1: "30"
 
 concurrency:
-  group: linux-gpui-${{ inputs.cpu || 'x64' }}-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.version == '' && github.ref != 'refs/heads/main')) && github.ref || github.run_id }}${{ github.event.pull_request.draft && '-draft' || '' }}${{ inputs.drm && '-drm' || '' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.version == '' && github.ref != 'refs/heads/main') }}
+  group: linux-gpui-${{ inputs.cpu || 'x64' }}-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.version == '' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main')) && github.ref || github.run_id }}${{ github.event.pull_request.draft && '-draft' || '' }}${{ inputs.drm && '-drm' || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.version == '' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main') }}
 
 jobs:
   gate:

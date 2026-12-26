@@ -4292,7 +4292,7 @@ test("linux.yml and windows.yml never cancel in-progress main pushes and Linux s
   const { concurrency } = YAML.parse(workflow("linux.yml"));
   const queue = (event_name, ref, inputs = {}, run_id = 1) => {
     const github = { event_name, ref, run_id, workflow: "Linux", event: { pull_request: {} } };
-    const fill = (text) => text.replace(/\$\{\{(.*?)\}\}/g, (_, expression) => new Function("github", "inputs", `return ${expression}`)(github, inputs));
+    const fill = (text) => text.replace(/\$\{\{(.*?)\}\}/g, (_, expression) => new Function("github", "inputs", "startsWith", `return ${expression}`)(github, inputs, (text, prefix) => text.startsWith(prefix)));
     return [fill(concurrency.group), fill(concurrency["cancel-in-progress"])];
   };
   const trial = { cpu: "arm64", version: "" };
@@ -4300,7 +4300,7 @@ test("linux.yml and windows.yml never cancel in-progress main pushes and Linux s
   assert.deepEqual(queue("workflow_dispatch", "refs/heads/topic", trial, 1), queue("workflow_dispatch", "refs/heads/topic", trial, 2));
   assert.equal(queue("workflow_dispatch", "refs/heads/topic", trial)[1], "true");
   assert.notEqual(queue("workflow_dispatch", "refs/heads/topic", { ...trial, drm: true })[0], queue("workflow_dispatch", "refs/heads/topic", trial)[0]);
-  for (const [ref, inputs] of [["refs/heads/main", trial], ["refs/heads/release/1.2.3", { ...trial, version: "1.2.3" }]]) {
+  for (const [ref, inputs] of [["refs/heads/main", trial], ["refs/tags/v1.2.3", trial], ["refs/heads/release/1.2.3", { ...trial, version: "1.2.3" }]]) {
     assert.equal(queue("workflow_dispatch", ref, inputs)[1], "false", ref);
     assert.notEqual(queue("workflow_dispatch", ref, inputs, 1)[0], queue("workflow_dispatch", ref, inputs, 2)[0], ref);
   }

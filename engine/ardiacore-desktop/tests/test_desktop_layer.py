@@ -17,7 +17,7 @@ CHROMIUM_HEADERS = ('ac_desktop_clipboard.h', 'ac_desktop_crash.h', 'ac_desktop_
                     'ac_desktop_engine_api.h', 'ac_desktop_engine_ops.h', 'ac_desktop_extension_view.h',
                     'ac_desktop_host_core.h', 'ac_desktop_link_to_copy.h',
                     'ac_desktop_pip.h', 'ac_desktop_platform.h', 'ac_desktop_profile_ops.h',
-                    'ac_desktop_sleep_core.h', 'ac_desktop_tab_observer.h',
+                    'ac_desktop_sleep_core.h', 'ac_desktop_swipe_back.h', 'ac_desktop_tab_observer.h',
                     'ac_desktop_tab_calls.h', 'ac_desktop_tab_policy.h',
                     'ac_desktop_window_ops.h')
 FORBIDDEN_INCLUDE = re.compile(r'#include [<"](unistd\.h|fcntl\.h|sys/|windows\.h|dwmapi\.h|gtk|gio/|glib|dbus/|ui/ozone|ui/gtk|'
@@ -1537,6 +1537,88 @@ class RulesetHoldTests(unittest.TestCase):
         menus = (WIN / 'context_menu.cc').read_text()
         self.assertIn('ardia::desktop::InstallDesktopLinkToCopy(base::BindRepeating(&AskQuestion));',
                       menus[menus.index('void InstallHostedPageMenus() {'):])
+
+    def test_a_back_swipe_without_history_asks_the_app_on_both_hosts(self):
+        patches = REPO / 'engine/patches'
+        self.assertIn('chromium chromium-swipe-back-asks-app.patch linux,win', (patches / 'series').read_text().splitlines())
+        patch = (patches / 'chromium-swipe-back-asks-app.patch').read_text()
+        self.assertIn('+      !ArdiaGoesBack(web_contents_, mode_, false)) {', patch)
+        self.assertIn('+  } else if (ArdiaGoesBack(web_contents_, overscroll_mode, true)) {', patch)
+        app_host = (LINUX / 'ac_linux_app_host.cc').read_text()
+        start = app_host[app_host.index('bool StartLibrary('):]
+        start = start[:start.index('const int32_t status = CallIntoApp(start_fn')]
+        self.assertIn('ardia::desktop::InstallDesktopSwipeBack(ask);', start)
+        win_host = (WIN / 'host.cc').read_text()
+        win_start = win_host[win_host.index('void Host::Start() {'):win_host.index('void Host::Stop() {')]
+        self.assertIn('ardia::desktop::InstallDesktopSwipeBack(base::BindRepeating(&AskQuestion));', win_start)
+
+    def test_a_back_swipe_asks_for_a_hosted_tab_and_takes_only_a_plain_yes(self):
+        source = (DESKTOP / 'ac_desktop_swipe_back.cc').read_text()
+        body = source[source.index('extern bool (*g_ardia_swipe_back)'):]
+        fixture = r"""
+#include <cassert>
+#include <functional>
+#include <map>
+#include <optional>
+#include <string>
+#include <utility>
+#include <variant>
+namespace base {
+struct DictValue {
+  std::map<std::string, std::variant<bool, std::string>> values;
+  void Set(const char* key, const char* value) { values[key] = std::string(value); }
+  void Set(const char* key, const std::string& value) { values[key] = value; }
+  void Set(const char* key, bool value) { values[key] = value; }
+};
+template <typename T> struct NoDestructor { T value; T& operator*() { return value; } };
+}
+namespace content { struct WebContents { int id; }; }
+bool (*g_ardia_swipe_back)(content::WebContents* contents, bool go) = nullptr;
+namespace ardia::desktop {
+struct Question : std::function<std::optional<std::string>(const base::DictValue&)> {
+  using function::function;
+  std::optional<std::string> Run(const base::DictValue& question) const { return (*this)(question); }
+};
+using DesktopQuestion = Question;
+void InstallDesktopSwipeBack(DesktopQuestion ask);
+struct DesktopTabObserver {
+  std::string name;
+  const std::string& key() const { return name; }
+  static DesktopTabObserver* FromWebContents(content::WebContents* contents) {
+    static DesktopTabObserver hosted{"t1"}, released{""};
+    return contents->id == 1 ? &hosted : contents->id == 2 ? &released : nullptr;
+  }
+};
+}
+""" + body + r"""
+int main() {
+  assert(!g_ardia_swipe_back);
+  std::optional<std::string> answer = "true";
+  int asked = 0;
+  base::DictValue last;
+  ardia::desktop::InstallDesktopSwipeBack([&](const base::DictValue& question) { ++asked; last = question; return answer; });
+  content::WebContents hosted{1}, released{2}, foreign{3};
+  assert(g_ardia_swipe_back(&hosted, false) && asked == 1);
+  assert(std::get<std::string>(last.values["question"]) == "swipeBack");
+  assert(std::get<std::string>(last.values["tab"]) == "t1" && !std::get<bool>(last.values["go"]));
+  assert(g_ardia_swipe_back(&hosted, true) && std::get<bool>(last.values["go"]));
+  for (const char* no : {"false", "null", "1", ""}) { answer = no; assert(!g_ardia_swipe_back(&hosted, false)); }
+  answer = std::nullopt;
+  assert(!g_ardia_swipe_back(&hosted, true));
+  asked = 0;
+  answer = "true";
+  assert(!g_ardia_swipe_back(&released, true) && !g_ardia_swipe_back(&foreign, true) && !g_ardia_swipe_back(nullptr, true));
+  assert(asked == 0);
+}
+"""
+        compiler = shutil.which('c++') or shutil.which('clang++')
+        self.assertTrue(compiler, 'a C++ compiler is needed')
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / 'swipe_back.cc'
+            path.write_text(fixture)
+            binary = pathlib.Path(folder) / 'swipe_back'
+            subprocess.run([compiler, '-std=c++20', '-UNDEBUG', str(path), '-o', str(binary)], check=True)
+            subprocess.run([str(binary)], check=True)
 
     def test_both_hosts_install_the_hold_once_through_the_shared_throttle_hook(self):
         assigning = []

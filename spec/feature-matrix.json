@@ -1348,10 +1348,7 @@
       "linux": "tracked:#12394",
       "iphone": "implemented",
       "android": "implemented",
-      "mobileBasis": "built-in-bar-tab-swipe",
-      "needs": [
-        "stub:ardia-app.page_swipe#system_swipe_enabled"
-      ]
+      "mobileBasis": "built-in-bar-tab-swipe"
     },
     "switchToExistingTab": {
       "macos": "implemented",

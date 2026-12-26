@@ -3658,6 +3658,7 @@ class ZoomController {
  public:
   struct ZoomChangedEventData {
     content::WebContents* web_contents = nullptr;
+    bool can_show_bubble = false;
   };
   static ZoomController* FromWebContents(content::WebContents*) { return nullptr; }
   static double GetZoomLevelForWebContents(content::WebContents*) { return 0.0; }

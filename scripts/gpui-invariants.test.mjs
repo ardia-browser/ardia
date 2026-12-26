@@ -525,7 +525,7 @@ test("every close Ardia dispatches says who picked the tab, and an automatic one
     "little_downloads.rs": 1,
     "live/mod.rs": 1,
     "live/oauth.rs": 1,
-    "menu_bridge/commands.rs": 4,
+    "menu_bridge/commands.rs": 3,
     "plugins/v3/host/browser.rs": 1,
     "scripting.rs": 1,
     "shared_folders/bindings/rounds.rs": 1,
@@ -547,6 +547,12 @@ test("every close Ardia dispatches says who picked the tab, and an automatic one
   }
   assert.deepEqual(found, picked,
     "a close nobody picked goes through BrowserStore::close_unless_in_use or close_group_unless_in_use; add a site here only when a person, page, extension or other device asked for that tab to close");
+});
+
+test("ardia run and launch actions clean up and close all tabs the way the window does (#14028)", () => {
+  const built = rust(app).filter((path) => path.includes("/menu_bridge") && !path.endsWith("tests.rs"))
+    .filter((path) => /\bAction::ClearUnpinned\b/.test(production(read(path))));
+  assert.deepEqual(built, [], "go through clean_up_upsell::clean_up_now or overflow_menu::clear_tabs, which the window's handler uses too");
 });
 
 test("every clean-up asks the engine which pages hold typed text before it closes a tab (#15863)", () => {

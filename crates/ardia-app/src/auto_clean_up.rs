@@ -492,6 +492,14 @@ mod tests {
         assert_eq!(announced(), shown, "nothing closed, so no new toast");
 
         world
+            .app
+            .run_command_at("cleanUpTabs", None, Some(window.clone()), None)
+            .expect("ardia run cleans up");
+        world.pump();
+        assert!(kept.iter().all(listed));
+        assert_eq!(announced(), shown);
+
+        world
             .engine
             .report_backend(ardia_engine::EngineBackend::Windows);
         clean_up_now(&*world.app, &window);

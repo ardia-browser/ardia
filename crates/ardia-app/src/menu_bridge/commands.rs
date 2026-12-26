@@ -3,6 +3,7 @@ use ardia_state::commands::Command;
 use ardia_state::model::TabPin;
 use ardia_state::windows::{CommandBarPlacementState, CommandBarState, NewTabTarget, WindowKind};
 use ardia_state::{BrowserState, EntryId, ProfileId, TabId, WindowId};
+use ardia_ui::sidebar::{clean_up_upsell, overflow_menu};
 use ardia_ui::{UiHost, UtilityWindowKind};
 
 use super::{
@@ -108,6 +109,11 @@ impl AppCoordinator {
         let need_window = || window.clone().ok_or_else(|| "there's no window".to_owned());
         let need_tab = || tab.clone().ok_or_else(|| "there's no tab".to_owned());
         let act = |action| self.menu_action(action);
+        let in_little_ardia = |window: &WindowId| {
+            state
+                .window(window.as_str())
+                .is_some_and(|w| w.kind == WindowKind::LittleArdia)
+        };
         if let Some(reason) = Command::parse_id(command).and_then(|(parsed, _)| parsed.refusal()) {
             return Err(reason.to_owned());
         }
@@ -235,10 +241,7 @@ impl AppCoordinator {
                     ardia_telemetry::counts::count("close_tab_closed_peek");
                     return act(Action::ClosePeek { window });
                 }
-                if state
-                    .window(window.as_str())
-                    .is_some_and(|w| w.kind == WindowKind::LittleArdia)
-                {
+                if in_little_ardia(&window) {
                     self.request_window_close(window);
                     return ran;
                 }
@@ -254,16 +257,15 @@ impl AppCoordinator {
             }
             BridgeCommand::App(Command::CloseAllTabs) => {
                 let window = need_window()?;
-                let tabs: Vec<TabId> = state
-                    .view_tabs(window.as_str(), None)
-                    .into_iter()
-                    .filter(|t| !t.is_pinned())
-                    .map(|t| t.id.clone())
-                    .collect();
-                act(Action::CloseTabs {
-                    tabs,
-                    last_closes_window: false,
-                })
+                if in_little_ardia(&window) {
+                    self.request_window_close(window);
+                    return ran;
+                }
+                if let Some((clear, count)) = overflow_menu::clear_tabs(&state, &window) {
+                    act(clear)?;
+                    act(overflow_menu::note_cleared(&window, count))?;
+                }
+                ran
             }
             BridgeCommand::App(Command::CloseWindow) => {
                 self.request_window_close(need_window()?);
@@ -294,12 +296,13 @@ impl AppCoordinator {
             BridgeCommand::App(Command::ToggleSidebar) => act(Action::ToggleSidebar {
                 window: need_window()?,
             }),
-            BridgeCommand::App(Command::CleanUpTabs) => act(Action::ClearUnpinned {
-                window: need_window()?,
-            }),
+            BridgeCommand::App(Command::CleanUpTabs) => {
+                clean_up_upsell::clean_up_now(self, &need_window()?);
+                ran
+            }
             BridgeCommand::App(Command::UndoClearTabs) => {
                 let window = need_window()?;
-                ardia_ui::sidebar::overflow_menu::note_clear_undone();
+                overflow_menu::note_clear_undone();
                 act(Action::UndoClear { window })
             }
             BridgeCommand::App(Command::NextTab) => act(Action::CycleTab {

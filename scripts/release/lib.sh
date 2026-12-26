@@ -35,6 +35,10 @@ sign_as() {
   die "couldn't sign ${*: -1}"
 }
 
+offers_sign_in_sessions() {
+  [ "$(plutil -extract ASWebAuthenticationSessionWebBrowserSupportCapabilities.IsSupported raw -o - "$1" 2>/dev/null)" = true ]
+}
+
 grants_browser_passkeys() {
   security cms -D -i "$1" 2>/dev/null \
     | plutil -extract 'Entitlements.com\.apple\.developer\.web-browser\.public-key-credential' raw -o - - 2>/dev/null | grep -qx true

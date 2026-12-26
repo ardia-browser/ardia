@@ -91,6 +91,9 @@ if grants_browser_passkeys "$app/Contents/embedded.provisionprofile"; then
 else
   [[ "$app_ents" != *web-browser.public-key-credential* ]] || die "the app is signed with com.apple.developer.web-browser.public-key-credential, which its profile doesn't grant"
 fi
+offers_sign_in_sessions "$app/Contents/Info.plist" || die "Info.plist doesn't tell macOS that Ardia shows other apps' sign-in windows"
+[[ "$app_ents" == *web-browser.public-key-credential* ]] \
+  || die "Info.plist offers sign-in windows, but without com.apple.developer.web-browser.public-key-credential macOS never hands them over, so sign-ins from other apps would hang"
 for helper in "$fwv"/Helpers/*"Renderer).app" "$fwv"/Helpers/*"GPU).app"; do
   [[ "$(entitlements "$helper")" == *cs.allow-jit* ]] || die "$(basename "$helper") lost allow-jit"
 done

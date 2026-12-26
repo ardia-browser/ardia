@@ -21,6 +21,7 @@ use crate::tests::{fresh_store, pstr, tmp};
 use crate::vault::PlainFolders;
 
 struct SlowEngine {
+    data: tempfile::TempDir,
     store: Arc<BrowserStore>,
     stuck: AtomicBool,
     starts: AtomicBool,
@@ -33,6 +34,7 @@ struct SlowEngine {
 impl SlowEngine {
     fn new(store: Arc<BrowserStore>) -> Arc<SlowEngine> {
         Arc::new(SlowEngine {
+            data: tmp(),
             store,
             stuck: AtomicBool::new(false),
             starts: AtomicBool::new(true),
@@ -83,7 +85,7 @@ impl MainThread for SlowEngine {
         false
     }
     fn data_dir(&self) -> Option<std::path::PathBuf> {
-        None
+        Some(self.data.path().into())
     }
     fn call(&self, _: &ProfileId, name: &str, _: Value, sender: SyncSender<Option<Value>>) -> bool {
         if !self.starts.load(Ordering::Acquire) {
@@ -278,7 +280,7 @@ fn missing_extensions_wait_for_an_earlier_write_and_are_installed_after_it() {
     engine.extensions.lock().replace(state);
     let missing = ["a", "b"].map(|letter| {
         let record = json!({ "on": true, "inc": false, "pin": false });
-        (format!("e:{}", letter.repeat(32)), record)
+        (extensions::extension_key(&letter.repeat(32)), record)
     });
     let missing = IndexMap::from(missing);
     let applied = || engine.called("ac_extensions_sync_apply");

@@ -1,0 +1,1 @@
+{"manifest_version": 3, "name": "Unload probe", "version": "1.0", "background": {"service_worker": "w.js"}, "permissions": ["tabs", "nativeMessaging", "storage", "alarms"], "host_permissions": ["http://127.0.0.1/*"]}

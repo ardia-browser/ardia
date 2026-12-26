@@ -5,3 +5,5 @@ valid:
 invalid:
   - "fn off(&self, now: i64) { let patch = opt_out(&self.saved.lock(), now); self.save(patch); }"
   - "fn reset(&self) { let patch = new_identity(&self.saved.lock(), &id, &session); self.save(patch); }"
+  - "fn finish(&self) { self.save(no_watch(None)); }"
+  - "fn start(&self, now: i64) { let patch = turn_on(&self.saved.lock(), now, id, &info); self.save(patch); }"

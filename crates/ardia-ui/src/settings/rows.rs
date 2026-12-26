@@ -650,6 +650,7 @@ pub const LANGUAGES: Options = &[
     ("system", "System default"),
     ("en", "English"),
     ("zh-Hans", "简体中文"),
+    ("pl", "Polski"),
 ];
 const SUGGEST: Options = &[
     ("searchSuggestions", "Searches"),
@@ -663,7 +664,7 @@ pub const ROWS: &[Row] = &[
         .when(When::NotDefaultBrowser, ""),
     row("general.language", General, "Language", "Language", Popup("language", LANGUAGES))
         .says("Used for Ardia's menus, settings and sidebar.")
-        .keys("language locale interface translate translation chinese simplified english system 语言 中文 简体 英文"),
+        .keys("language locale interface translate translation chinese simplified english system 语言 中文 简体 英文 polish polski język jezyk pl"),
     row("general.openAtLogin", General, "Startup and quitting", "Open Ardia at login", Control::Custom(C::OpenAtLogin))
         .keys("startup launch login items boot")
         .when(When::LoginItems, ""),
@@ -1466,12 +1467,16 @@ fn row_words_in(locale: crate::i18n::Locale) -> Vec<RowWords> {
 fn row_words() -> &'static [RowWords] {
     static ENGLISH: std::sync::OnceLock<Vec<RowWords>> = std::sync::OnceLock::new();
     static CHINESE: std::sync::OnceLock<Vec<RowWords>> = std::sync::OnceLock::new();
+    static POLISH: std::sync::OnceLock<Vec<RowWords>> = std::sync::OnceLock::new();
     match crate::i18n::active() {
         crate::i18n::Locale::English => {
             ENGLISH.get_or_init(|| row_words_in(crate::i18n::Locale::English))
         }
         crate::i18n::Locale::SimplifiedChinese => {
             CHINESE.get_or_init(|| row_words_in(crate::i18n::Locale::SimplifiedChinese))
+        }
+        crate::i18n::Locale::Polish => {
+            POLISH.get_or_init(|| row_words_in(crate::i18n::Locale::Polish))
         }
     }
 }
@@ -2279,9 +2284,10 @@ mod tests {
         );
     }
 
-    const SHOWN_AS_IS: [&str; 8] = [
+    const SHOWN_AS_IS: [&str; 9] = [
         "English",
         "简体中文",
+        "Polski",
         "AI",
         "Bitbucket",
         "Confluence",
@@ -2312,8 +2318,7 @@ mod tests {
         copy
     }
 
-    #[test]
-    fn every_settings_row_reads_in_simplified_chinese() {
+    fn assert_every_settings_row_reads_in(locale: crate::i18n::Locale) {
         let mut missing: Vec<String> = Pane::ALL
             .iter()
             .map(|pane| pane.title())
@@ -2330,17 +2335,26 @@ mod tests {
                 .flat_map(|(_, title, caption)| [*title, *caption])
                 .filter(|text| !text.is_empty()),
             )
-            .filter(|text| {
-                crate::i18n::lookup(crate::i18n::Locale::SimplifiedChinese, text).is_none()
-            })
+            .filter(|text| crate::i18n::lookup(locale, text).is_none())
             .map(str::to_owned)
             .collect();
         missing.sort();
         missing.dedup();
         assert!(
             missing.is_empty(),
-            "untranslated settings copy: {missing:#?}"
+            "untranslated settings copy ({}): {missing:#?}",
+            locale.tag()
         );
+    }
+
+    #[test]
+    fn every_settings_row_reads_in_simplified_chinese() {
+        assert_every_settings_row_reads_in(crate::i18n::Locale::SimplifiedChinese);
+    }
+
+    #[test]
+    fn every_settings_row_reads_in_polish() {
+        assert_every_settings_row_reads_in(crate::i18n::Locale::Polish);
     }
 
     #[test]
@@ -2408,6 +2422,40 @@ mod tests {
     }
 
     #[test]
+    fn polish_queries_find_settings_and_keep_english_search() {
+        let settings = Settings::default();
+        let system = mac_system();
+        crate::i18n::with_locale(crate::i18n::Locale::Polish, || {
+            let ids = |query: &str| -> Vec<&'static str> {
+                search_in(query, &settings, &system)
+                    .iter()
+                    .map(|row| row.id)
+                    .collect()
+            };
+            assert_eq!(ids("język").first(), Some(&"general.language"));
+            assert_eq!(ids("jezyk").first(), Some(&"general.language"));
+            assert!(
+                ids("pobrane").contains(&"general.downloadsFolder"),
+                "{:?}",
+                ids("pobrane")
+            );
+            assert!(
+                ids("POBRANE").contains(&"general.downloadsFolder"),
+                "{:?}",
+                ids("POBRANE")
+            );
+            assert!(ids("przeglądarka").contains(&"general.defaultBrowser"));
+            assert!(ids("skróty").contains(&"shortcuts.menuCommands"));
+            assert!(ids("downloads").contains(&"general.downloadsFolder"));
+            assert!(ids("language").contains(&"general.language"));
+            let title = shown_keys(row("general.downloadsFolder").title);
+            let ranges = match_ranges(&title, "pobrane");
+            assert!(!ranges.is_empty(), "{title}");
+            assert_eq!(&title[ranges[0].clone()], "Pobrane");
+        });
+    }
+
+    #[test]
     fn english_search_ignores_chinese_translations() {
         let settings = Settings::default();
         let system = mac_system();
@@ -2425,5 +2473,6 @@ mod tests {
         assert!(english.contains(&"general.downloadsFolder"));
         assert_eq!(english, chinese);
         assert!(search_in("下载", &settings, &system).is_empty());
+        assert!(search_in("pobrane", &settings, &system).is_empty());
     }
 }

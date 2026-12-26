@@ -18,6 +18,13 @@ fn simplified_chinese_tags_pick_simplified_chinese() {
 }
 
 #[test]
+fn polish_tags_pick_polish() {
+    for tag in ["pl", "pl-PL", "pl_PL.UTF-8", "PL-pl"] {
+        assert_eq!(locale_for_tag(tag), Locale::Polish, "{tag}");
+    }
+}
+
+#[test]
 fn traditional_chinese_and_other_tags_fall_back_to_english() {
     for tag in [
         "zh-Hant",
@@ -41,16 +48,20 @@ fn traditional_chinese_and_other_tags_fall_back_to_english() {
 #[test]
 fn an_explicit_language_overrides_the_system() {
     let chinese_system = || Locale::SimplifiedChinese;
+    let polish_system = || Locale::Polish;
     let english_system = || Locale::English;
     assert_eq!(resolve(Language::English, chinese_system), Locale::English);
+    assert_eq!(resolve(Language::English, polish_system), Locale::English);
     assert_eq!(
         resolve(Language::SimplifiedChinese, english_system),
         Locale::SimplifiedChinese
     );
+    assert_eq!(resolve(Language::Polish, english_system), Locale::Polish);
     assert_eq!(
         resolve(Language::System, chinese_system),
         Locale::SimplifiedChinese
     );
+    assert_eq!(resolve(Language::System, polish_system), Locale::Polish);
     assert_eq!(resolve(Language::System, english_system), Locale::English);
 }
 
@@ -81,46 +92,108 @@ fn simplified_chinese_translates_known_copy_and_passes_unknown_text_through() {
 }
 
 #[test]
+fn polish_translates_known_copy_and_passes_unknown_text_through() {
+    with_locale(Locale::Polish, || {
+        assert_eq!(t("General"), "Ogólne");
+        assert_eq!(t("Settings"), "Ustawienia");
+        assert_eq!(tr("a tab named by the user"), "a tab named by the user");
+        assert_eq!(text("Profiles").as_ref(), "Profile");
+    });
+    assert_eq!(active(), Locale::English);
+}
+
+#[test]
 fn sync_follows_the_language_setting() {
     with_locale(Locale::English, || {
         assert!(sync(Language::SimplifiedChinese));
         assert_eq!(active(), Locale::SimplifiedChinese);
         assert!(!sync(Language::SimplifiedChinese));
+        assert!(sync(Language::Polish));
+        assert_eq!(active(), Locale::Polish);
+        assert!(!sync(Language::Polish));
         assert!(sync(Language::English));
         assert_eq!(active(), Locale::English);
     });
 }
 
+const TRANSLATED: [Locale; 2] = [Locale::SimplifiedChinese, Locale::Polish];
+
+const KEPT_IN_ENGLISH_IN_POLISH: [&str; 19] = [
+    "ARDIA · ANON ID",
+    "CDP DevTools",
+    "Denim",
+    "Emoji",
+    "Finder",
+    "Fitness",
+    "Hex",
+    "Incognito",
+    "Link",
+    "Liquid Glass",
+    "Little Ardia",
+    "Media",
+    "Menu",
+    "Peek",
+    "Sans-Serif",
+    "Serif",
+    "Symbol",
+    "Terminal",
+    "Tweed",
+];
+
+fn parse_table(source: &str, name: &str) -> HashMap<String, String> {
+    let parsed: HashMap<String, String> =
+        serde_json::from_str(source).unwrap_or_else(|err| panic!("{name} parses: {err}"));
+    assert!(parsed.len() > 1000, "{name}: {} entries", parsed.len());
+    parsed
+}
+
 #[test]
 fn the_table_parses_with_no_empty_or_untrimmed_translations() {
-    let parsed: HashMap<String, String> =
-        serde_json::from_str(ZH_HANS_SOURCE).expect("zh_hans.json parses");
-    assert!(parsed.len() > 1000, "{} entries", parsed.len());
-    for (english, chinese) in &parsed {
-        assert!(!english.is_empty());
-        assert!(!chinese.trim().is_empty(), "{english:?} has no translation");
-        assert_ne!(english, chinese, "{english:?} is not translated");
-        assert_eq!(
-            english.starts_with(char::is_whitespace),
-            chinese.starts_with(char::is_whitespace),
-            "{english:?} -> {chinese:?} leading space"
-        );
-        assert_eq!(
-            english.ends_with(char::is_whitespace),
-            chinese.ends_with(char::is_whitespace),
-            "{english:?} -> {chinese:?} trailing space"
-        );
+    let zh = parse_table(ZH_HANS_SOURCE, "zh_hans.json");
+    let pl = parse_table(PL_SOURCE, "pl.json");
+    let mut zh_keys: Vec<&String> = zh.keys().collect();
+    let mut pl_keys: Vec<&String> = pl.keys().collect();
+    zh_keys.sort();
+    pl_keys.sort();
+    assert_eq!(zh_keys, pl_keys, "zh_hans.json and pl.json key parity");
+    for (name, parsed, allowed_same) in [
+        ("zh_hans.json", &zh, &[][..]),
+        ("pl.json", &pl, &KEPT_IN_ENGLISH_IN_POLISH[..]),
+    ] {
+        for (english, translated) in parsed {
+            assert!(!english.is_empty(), "{name}");
+            assert!(
+                !translated.trim().is_empty(),
+                "{name}: {english:?} has no translation"
+            );
+            if !allowed_same.contains(&english.as_str()) {
+                assert_ne!(english, translated, "{name}: {english:?} is not translated");
+            }
+            assert_eq!(
+                english.starts_with(char::is_whitespace),
+                translated.starts_with(char::is_whitespace),
+                "{name}: {english:?} -> {translated:?} leading space"
+            );
+            assert_eq!(
+                english.ends_with(char::is_whitespace),
+                translated.ends_with(char::is_whitespace),
+                "{name}: {english:?} -> {translated:?} trailing space"
+            );
+        }
     }
 }
 
 #[test]
 fn every_translation_keeps_its_placeholders() {
-    for (english, chinese) in entries(Locale::SimplifiedChinese) {
-        assert_eq!(
-            placeholders(english),
-            placeholders(chinese),
-            "{english:?} -> {chinese:?}"
-        );
+    for locale in TRANSLATED {
+        for (english, translated) in entries(locale) {
+            assert_eq!(
+                placeholders(english),
+                placeholders(translated),
+                "{}: {english:?} -> {translated:?}",
+                locale.tag()
+            );
+        }
     }
 }
 
@@ -213,7 +286,7 @@ fn sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
 }
 
 #[test]
-fn every_wrapped_literal_has_a_simplified_chinese_translation() {
+fn every_wrapped_literal_has_a_translation_in_every_language() {
     let mut files = Vec::new();
     sources(
         &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
@@ -225,8 +298,14 @@ fn every_wrapped_literal_has_a_simplified_chinese_translation() {
         let source = std::fs::read_to_string(file).expect("a source file reads");
         for literal in wrapped_literals(&source) {
             seen += 1;
-            if lookup(Locale::SimplifiedChinese, &literal).is_none() {
-                missing.push(format!("{}: {literal:?}", file.display()));
+            for locale in TRANSLATED {
+                if lookup(locale, &literal).is_none() {
+                    missing.push(format!(
+                        "{} ({}): {literal:?}",
+                        file.display(),
+                        locale.tag()
+                    ));
+                }
             }
         }
     }

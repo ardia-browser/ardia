@@ -2433,6 +2433,7 @@
       return (o) => apply(get, o, []);
     };
     const withCommand = getterOf(MouseEvent.prototype, "metaKey");
+    const withControl = getterOf(MouseEvent.prototype, "ctrlKey");
     const cancelable = getterOf(Event.prototype, "cancelable");
     const prevented = getterOf(Event.prototype, "defaultPrevented");
     const deltaY = getterOf(WheelEvent.prototype, "deltaY");
@@ -2441,6 +2442,8 @@
     const unlisten = EventTarget.prototype.removeEventListener;
     const blocking = { passive: false };
     let armed = false;
+    let controlHeld = false;
+    const isPinch = (e) => withControl(e) && !controlHeld;
     const disarm = () => {
       if (!armed) return;
       armed = false;
@@ -2448,6 +2451,7 @@
     };
     const onCommandWheel = guard((e) => {
       if (!withCommand(e)) return disarm();
+      if (isPinch(e)) return;
       const dy = deltaY(e);
       if (!dy) return;
       const handled = prevented(e) || !cancelable(e);
@@ -2456,6 +2460,7 @@
     });
     handlers.commandWheel = (message) => {
       if (!(message && message.armed)) return disarm();
+      controlHeld = !!message.control;
       if (armed) return;
       armed = true;
       apply(listen, window, ["wheel", onCommandWheel, blocking]);

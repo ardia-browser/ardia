@@ -799,6 +799,45 @@ class DiscoveryTest(unittest.TestCase):
                 gpui.scan_source_tree(source, "macos", filesystem=True), (set(), {("tests", "linked"), ("tests", "resolved")}),
             )
 
+    def test_tests_that_read_all_sources_run_on_every_system(self):
+        for platform in ("macos", "windows", "linux"):
+            selectors = gpui.discover_selectors("ardia-app", platform=platform)
+            for test in (
+                "control_scope::tests::process_wide_state_is_per_scope_or_belongs_to_the_coordinator",
+                "counted::guard::every_continuation_in_ardia_app_counts_under_the_consent_it_began_under",
+                "counted::guard::every_queue_in_ardia_app_carries_the_consent_each_entry_was_queued_with",
+                "program_control::recovery::cli_control_is_written_only_through_a_setter_that_says_whose_choice_it_is",
+            ):
+                with self.subTest(platform=platform, test=test):
+                    self.assertTrue(gpui.is_selected(selectors, "ardia_app", test))
+            selectors = gpui.discover_selectors("ardia-ui", platform=platform)
+            for test in (
+                "tests::us_english_copy::shipped_json_copy_uses_us_english",
+                "tests::design_system_leftovers::warning_text_and_glyphs_draw_in_the_readable_warning_ink",
+            ):
+                with self.subTest(platform=platform, test=test):
+                    self.assertTrue(gpui.is_selected(selectors, "ardia_ui", test))
+
+    def test_a_helper_that_reads_all_sources_selects_its_tests(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "guard.rs"
+            source.write_text(
+                'fn sources() -> PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).join("src") }\n'
+                'const QUOTED: &str = "fn quoted() {";\n'
+                '#[test] fn uses_it() { scan(sources()); }\n'
+                '#[test] fn names_a_quoted_one() { quoted(); }\n'
+                '#[test] fn portable() { resources(); }\n'
+            )
+            self.assertEqual(gpui.scan_source_tree(source, "macos"), (set(), {("", "uses_it")}))
+
+    def test_a_module_in_a_string_or_comment_is_no_module(self):
+        text = (
+            'mod real { const A: &str = "mod quoted {"; }\n'
+            '// mod noted {\n/* mod blocked { */\n'
+            'const B: &str = r#"mod raw { "x" "#;\nmod last { fn f() {} }\n'
+        )
+        self.assertEqual([name for _, _, name in gpui.inline_mod_spans(text)], ["real", "last"])
+
     def test_case_alias_symlink_identity_test_is_selected_for_macos(self):
         selectors = gpui.discover_selectors("ardia-app")
         self.assertTrue(

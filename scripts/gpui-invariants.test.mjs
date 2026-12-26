@@ -699,10 +699,27 @@ test("a held key can't act on the window behind the one it closed (#17115)", () 
   const dispatch = block(gpui, /(fn dispatch_scoped_event\([\s\S]*?let frame_demand_before)/, "dispatch_scoped_event");
   assert.match(dispatch, /held_keys::drop_outlived\(self, &event, cx\)/);
   const x11 = read("third_party/gpui/gpui_linux/src/linux/x11/client.rs");
-  assert.match(block(x11, /(\n {12}Event::KeyPress\(event\) => \{[\s\S]*?PlatformInput::KeyDown)/, "KeyPress"), /fast_key_repeats\.is_repeat\(&event\)[\s\S]*dispatch_native_key\(is_repeat, names, /, "X11 sends a repeat as a new press");
+  assert.match(block(x11, /(\n {12}Event::KeyPress\(event\) => \{[\s\S]*?PlatformInput::KeyDown)/, "KeyPress"), /fast_key_repeats\.repeat\(&event\)[\s\S]*dispatch_native_key\(repeat, names, /, "X11 sends a repeat as a new press");
   assert.match(block(x11, /(pub fn drop_window\([\s\S]*?\n {4}\}\n)/, "drop_window"), /\.window_closed\(/);
   const effects = read("crates/ardia-app/src/shell/effects.rs");
   assert.match(block(effects, /(ShellEffect::RunPageShortcut \{[\s\S]*?dispatch_page_shortcut)/, "RunPageShortcut"), /page_key_outlived_its_window\(/);
+  assert.match(x11, /KeyRepeats::watching\(\)/, "an X11 release can be half of a repeat");
+  assert.match(block(production(read("crates/ardia-app/src/page_keys.rs")), /(WM_KEYUP \| WM_SYSKEYUP => \{[\s\S]*?\n {8}\}\n)/, "WM_KEYUP"), /note_key_is_up\(/, "a key let go over a page is held no longer (#17224)");
+});
+
+test("a held key can't answer the question its first press opened (#17158)", () => {
+  const view = read("crates/ardia-ui/src/window/browser_window.rs");
+  assert.match(block(view, /(fn request_close\([\s\S]*?\n {4}\}\n)/, "request_close"), /if self\.confirm_close\.is_some\(\) && gpui::key_repeats\(\) \{\s+return;/);
+  const both = ["note_key_repeats", "note_key_let_go"];
+  const reports = {
+    "third_party/gpui/gpui/src/fast/held_keys.rs": both,
+    "crates/ardia-app/src/held_keys/macos.rs": both,
+    "crates/ardia-app/src/page_keys.rs": both,
+    "crates/ardia-app/src/shell/effects.rs": ["note_key_repeats"],
+  };
+  for (const [path, calls] of Object.entries(reports)) {
+    for (const call of calls) assert.match(production(read(path)), new RegExp(`(?<!fn )\\b${call}\\(`), `${path} sees keys the others don't, so it calls ${call}`);
+  }
 });
 
 test("keys a focused page hands to Ardia never wait on or give up for the bridge lock (#12753)", () => {
@@ -6616,6 +6633,20 @@ test("a summoned Little Ardia takes the keyboard when macOS gives it to a window
   assert.match(functionBody(links, "give_opened_the_key"), /order\.opened[^]*?let visible: bool = [^;]*isVisible\][^;]*;\s*let key: bool = [^;]*isKeyWindow\][^;]*;\s*if visible && !key \{[^}]*makeKeyWindow\]/);
 });
 
+test("Little Ardia and its search choose their display in one place, and every platform says where the pointer is", () => {
+  const little = functionBody(production(read(`${ui}/lib.rs`)), "open_little_ardia_window");
+  const search = functionBody(production(read(`${ui}/little_search.rs`)), "options");
+  for (const [name, body] of [["Little Ardia", little], ["its search", search]]) {
+    assert.match(body, /\bOpeningDisplay::choose\(/, `${name} asks window::opening_display`);
+    assert.match(body, /\bdisplay\.place\(&mut options\)/, `${name} takes the chosen display`);
+  }
+  assert.match(production(read(`${app}/shell/mod.rs`)), /from_link: crate::little_handoff::opened_by_link\(&window\),/);
+  const gpui = "third_party/gpui";
+  for (const path of ["gpui_windows/src/platform.rs", "gpui_linux/src/linux/platform.rs", "gpui_macos/src/platform.rs"]) {
+    assert.match(production(read(`${gpui}/${path}`)), /\bfn pointer_position\(&self\)/, `${path} answers cx.pointer_position()`);
+  }
+});
+
 test("a link from another app carries where it was clicked to the Little Ardia it opens", () => {
   const bridge = read("crates/ardia-engine/src/macos/bridge.mm");
   assert.match(bridge, /opened\[@"pointer"\] = ardia_links::Pointer\(NSEvent\.mouseLocation\);/);
@@ -6687,13 +6718,19 @@ test("WebKit parses content rule lists in the helper process, never on the app's
       if (calls !== allowed) found.push(`${path} compiles ${calls} times, not ${allowed}`);
     }
     if (!/fn compile_here\([^{]*\{\s*unsafe \{\s*store\.compileContentRuleList/.test(compiling)) found.push("compile_here holds the one call");
-    if ([...compiling.matchAll(/\bcompile_here\(/g)].length !== 5) found.push("a new caller of compile_here");
-    if (!/let Some\(helper\) = &self\.helper else \{\s*return compile_here\(/.test(compiling)) found.push("without a folder to share, the app compiles");
-    if (!/Outcome::Unavailable\(json\) => compile_here\(/.test(compiling)) found.push("without a helper, the app compiles");
-    if (/Outcome::(Stored\(\w+\)|Refused\(\w+\)|Ended) => compile_here\(/.test(compiling)) found.push("a list the helper answered compiles again in the app");
-    if (!/fn look_up_stored\([\s\S]*?Err\(problem\) => \{\s*log::warn!\([^;]*;\s*compile_here\(&store, &name, &json, answer\);\s*\}/.test(compiling)) found.push("a stored list that doesn't load compiles again, it never counts as refused");
+    if ([...compiling.matchAll(/\bcompile_here\(/g)].length !== 4) found.push("a new caller of compile_here");
+    if (!/fn compile_in_the_app\([^{]*\{[\s\S]*?Start::GiveUp => answer\(Err\(Failure::GaveUp\)\),[\s\S]*?Start::Mark\(marker\) => \{[\s\S]*?save_marker\(Some\(marker\), move \|\| \{\s*on_main\([\s\S]*?compile_here\(/.test(compiling)) found.push("a compile in the app is marked on disk before it starts");
+    if ([...text(`${folder}/content_rules/mac.rs`).matchAll(/save_marker\(Some/g)].length) found.push("the marker is written although the helper may compile");
+    if (!/let Some\(helper\) = &self\.helper else \{\s*return compile_in_the_app\(/.test(compiling)) found.push("without a folder to share, the app compiles");
+    if (!/Outcome::Unavailable\(json\) => \{\s*compile_in_the_app\(/.test(compiling)) found.push("without a helper, the app compiles");
+    if (/Outcome::(Stored\(\w+\)|Refused\(\w+\)|Ended) => compile_(here|in_the_app)\(/.test(compiling)) found.push("a list the helper answered compiles again in the app");
+    if (!/fn look_up_stored\([\s\S]*?Err\(problem\) => \{\s*log::warn!\([^;]*;\s*compile_in_the_app\(store, key, name, json, answer\);\s*\}/.test(compiling)) found.push("a stored list that doesn't load compiles again, it never counts as refused");
     if (!/Some\(Failure::Ended\)\) \{\s*compile_again\(rulesets\.to_vec\(\), wanted\);\s*return;/.test(compiling)) found.push("after a helper that died, another one tries, up to the guard's limit");
     if (!/Err\(Failure::Ended\) => return self\.step_again\(\),/.test(text(`${folder}/content_rules/mac/isolation.rs`))) found.push("a helper that died never counts against the person's own filters");
+    if (!/app_compile_ended\(&wanted\);\s*if !user\.is_empty\(\) \{\s*isolate_uncompiled\(/.test(compiling)) found.push("the search for a refused filter starts without a marker, because the helper does it");
+    const loading = text(`${folder}/content_rules/mac.rs`);
+    if (!/fn finish_loading\([^{]*\{\s*if made\.is_some\(\) \{\s*rules_loaded\(&wanted\);\s*\}/.test(loading) || [...(loading + compiling).matchAll(/\brules_loaded\(/g)].length !== 2) found.push("rules that loaded, compiled or cached, clear a marker from an earlier start, and nothing else does");
+    if (!/\nfn compile\(rulesets: Vec<String>, wanted: String\) \{\s*if with\(\|b\| b\.desired_key != wanted\) \{\s*with\(\|b\| b\.loading_key = None\);\s*reselect\(\);\s*return;/.test(loading)) found.push("rules compile only under the key of the filters in use");
     const main = text("crates/ardia-app/src/main.rs");
     if (!/fn main\(\) \{\s*ardia_app::enter_pty_if_requested\(\);\s*ardia_app::enter_content_rules_if_requested\(\);\s*let code = ardia_app::run\(/.test(main)) found.push("the helper starts before Ardia does");
     return found;
@@ -6704,7 +6741,11 @@ test("WebKit parses content rule lists in the helper process, never on the app's
   for (const [path, text] of [
     [compiling, source.replace("Outcome::Ended => answer(Err(Failure::Ended)),", "Outcome::Ended => compile_here(&store, &name, \"\", answer),")],
     [compiling, source.replace("compile_again(rulesets.to_vec(), wanted);", "")],
-    [compiling, source.replace("compile_here(&store, &name, &json, answer);\n        }", "answer(Err(problem));\n        }")],
+    [compiling, source.replace("app_compile_ended(&wanted);", "rules_loaded(&wanted);")],
+    [`${folder}/content_rules/mac.rs`, production(read(`${folder}/content_rules/mac.rs`)).replace("rules_loaded(&wanted);", "")],
+    [`${folder}/content_rules/mac.rs`, production(read(`${folder}/content_rules/mac.rs`)).replace("if with(|b| b.desired_key != wanted) {", "if false {")],
+    [compiling, source.replace("compile_in_the_app(store, key, name, json, answer);\n        }", "answer(Err(problem));\n        }")],
+    [compiling, source.replace("save_marker(Some(marker), move || {", "std::thread::spawn(move || {")],
     [`${folder}/content_rules/mac/isolation.rs`, production(read(`${folder}/content_rules/mac/isolation.rs`)).replace("Err(Failure::Ended) => return self.step_again(),", "Err(Failure::Ended) => false,")],
     [`${folder}/content_rules/mac.rs`, `${production(read(`${folder}/content_rules/mac.rs`))}\nfn again() { store.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(None, None, None); }\n`],
     ["crates/ardia-app/src/main.rs", production(read("crates/ardia-app/src/main.rs")).replace("    ardia_app::enter_content_rules_if_requested();\n", "")],

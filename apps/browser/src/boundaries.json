@@ -562,8 +562,8 @@
       "guard": "Ardia caps site icons at 512 KiB. On Linux and Windows, web_image checks ICO offsets and lengths and applies the directory dimensions and allocation budget before decoding embedded PNGs. Lossy WebP frame dimensions must match the canvas or the bounded animation frame before pixel decoding.",
       "detected": false,
       "checks": [
-        "crates/ardia-ui/src/primitives/web_image.rs#fn embedded_png_must_fit_the_ico_directory_entry",
-        "crates/ardia-ui/src/primitives/web_image.rs#fn lossy_webp_headers_must_fit_their_canvas_and_animation_frame",
+        "crates/ardia-ui/src/primitives/web_image/platform.rs#fn embedded_png_must_fit_the_ico_directory_entry",
+        "crates/ardia-ui/src/primitives/web_image/platform.rs#fn lossy_webp_headers_must_fit_their_canvas_and_animation_frame",
         "crates/ardia-app/src/favicons.rs#fn garbage_svg_and_bombs_fall_back_to_the_default_look"
       ]
     },

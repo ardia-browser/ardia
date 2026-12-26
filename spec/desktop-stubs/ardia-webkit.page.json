@@ -29,6 +29,7 @@
     "history_save_scheduled": "desktop-only:webkit-engine-is-macos-only",
     "hold_retiring": "desktop-only:webkit-engine-is-macos-only",
     "holds": "desktop-only:webkit-engine-is-macos-only",
+    "is_capturing": "desktop-only:webkit-engine-is-macos-only",
     "is_held_in_fullscreen": "desktop-only:webkit-engine-is-macos-only",
     "is_in_fullscreen": "desktop-only:webkit-engine-is-macos-only",
     "keep_copied_history": "desktop-only:webkit-engine-is-macos-only",

@@ -319,6 +319,17 @@
   });
   addEventListener("pageshow", (e) => e.isTrusted && e.persisted && schedule());
 
+  let typed = false;
+  const picked = new Set(["checkbox", "radio", "range", "color", "file", "button", "submit", "reset", "image"]);
+  const takesText = (field) => field.tagName !== "SELECT" && !(field.tagName === "INPUT" && picked.has(field.type));
+  const noteTyping = (e) => {
+    if (typed || !e.isTrusted || !takesText(e.composedPath()[0] || e.target)) return;
+    typed = true;
+    post("typed");
+  };
+  for (const type of ["beforeinput", "input"]) addEventListener(type, noteTyping, true);
+  addEventListener("pageshow", (e) => e.isTrusted && e.persisted && typed && post("typed"));
+
   let hovered = "";
   document.addEventListener(
     "mouseover",

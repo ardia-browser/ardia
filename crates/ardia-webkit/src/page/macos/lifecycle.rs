@@ -411,6 +411,10 @@ fn retire(page: Page) {
     }
 }
 
+pub fn is_capturing(tab: &TabId) -> bool {
+    with_page(tab, |page| capturing(&page.web)).unwrap_or(false)
+}
+
 fn capturing(web: &WKWebView) -> bool {
     unsafe {
         let camera: isize = if responds(web, sel!(cameraCaptureState)) {

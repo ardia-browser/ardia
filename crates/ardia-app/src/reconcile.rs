@@ -5973,15 +5973,15 @@ mod tests {
         for held in [vec!["w".to_owned()], vec!["x".to_owned()], Vec::new()] {
             let expected = held.contains(&"w".to_owned());
             h.app.take_effects();
-            gpui::note_keys_held_since_a_window_closed(held);
+            gpui::note_window_closed(held);
             assert!(h.app.take_linux_page_shortcut(engine_window, &press));
-            gpui::note_keys_held_since_a_window_closed(Vec::new());
+            gpui::note_keys_still_held(&[]);
             let effects = h.app.take_effects();
             assert!(
                 matches!(
                     effects.as_slice(),
-                    [ShellEffect::RunPageShortcut { command, held_since_a_window_closed, .. }]
-                        if command == "std:closeWindow:" && *held_since_a_window_closed == expected
+                    [ShellEffect::RunPageShortcut { command, key_hold, .. }]
+                        if command == "std:closeWindow:" && key_hold.survived_a_closing() == expected
                 ),
                 "{effects:?}"
             );

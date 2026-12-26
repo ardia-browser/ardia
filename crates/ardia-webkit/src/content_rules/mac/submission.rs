@@ -19,7 +19,12 @@ impl Gather {
     }
 
     pub(super) fn failed(&mut self, failure: Failure) {
-        if self.failure.is_none() || failure == Failure::Ended {
+        let weight = |failure: &Failure| match failure {
+            Failure::Refused(_) => 1,
+            Failure::Ended => 2,
+            Failure::GaveUp => 3,
+        };
+        if weight(&failure) > self.failure.as_ref().map_or(0, weight) {
             self.failure = Some(failure);
         }
     }
@@ -85,6 +90,8 @@ mod tests {
             (vec![refused("a"), Failure::Ended], Failure::Ended),
             (vec![Failure::Ended, refused("a")], Failure::Ended),
             (vec![refused("a"), refused("b")], refused("a")),
+            (vec![Failure::Ended, Failure::GaveUp], Failure::GaveUp),
+            (vec![Failure::GaveUp, Failure::Ended], Failure::GaveUp),
         ] {
             let gather = Gather::new(failures.len());
             for failure in failures {

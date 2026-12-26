@@ -28,6 +28,7 @@ pub fn window_scroll_body(
     window: &Window,
     body: impl IntoElement,
 ) -> gpui::Div {
+    let strip = needs_own_drag_strip(window);
     let viewport = div()
         .id(id)
         .debug_selector(move || id.into())
@@ -36,7 +37,7 @@ pub fn window_scroll_body(
         .overflow_y_scroll()
         .track_scroll(scroll)
         .px(px(inset))
-        .pt(px(space::S))
+        .pt(px(if strip { space::S } else { space::XL }))
         .pb(px(space::XXL))
         .child(body);
     div()
@@ -44,7 +45,7 @@ pub fn window_scroll_body(
         .min_h_0()
         .flex()
         .flex_col()
-        .children(needs_own_drag_strip(window).then(|| {
+        .children(strip.then(|| {
             crate::sidebar::header::frame_window_drag(
                 div()
                     .debug_selector(|| "window-drag-strip".into())

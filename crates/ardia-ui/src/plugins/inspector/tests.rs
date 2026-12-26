@@ -393,7 +393,11 @@ fn under_a_linux_title_bar_from_the_desktop_no_drag_strip_sits_above_the_title(
         "the title starts at {:?}, below an empty band",
         title.top()
     );
-    assert!(title.top() >= gpui::px(space::S));
+    assert!(
+        title.top() >= gpui::px(space::XL),
+        "the title starts at {:?}, closer to the title bar than the content margin",
+        title.top()
+    );
 }
 
 #[gpui::test]

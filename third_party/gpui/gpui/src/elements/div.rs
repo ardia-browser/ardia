@@ -5573,6 +5573,11 @@ impl Interactivity {
                             let (scroll_offset, scroll_max) =
                                 self.clamp_scroll_position(bounds, style, window, cx);
                             self.scroll_max = scroll_max;
+                            if style.glass_surface.is_some() && window.composites_glass_surfaces() {
+                                return window.with_undimmed_content(|window| {
+                                    f(style, scroll_offset, hitbox, window, cx)
+                                });
+                            }
                             let children_opacity = window.children_opacity(
                                 style.opacity,
                                 style.opacity_group || style.glass_surface.is_some(),

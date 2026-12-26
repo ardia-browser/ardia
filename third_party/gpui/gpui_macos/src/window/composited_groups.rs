@@ -10,7 +10,9 @@ use gpui::{
     Bounds, CompositedGroup, DevicePixels, GlassClip, GlassHole, LiquidGlassRegion,
     LiquidGlassStyle, Rgba, ScaledPixels, Size,
 };
-use gpui_apple::metal_renderer::DrawablesInUse;
+use gpui_apple::metal_renderer::{
+    CompositedBacking, CompositedTarget, DrawablesInUse, MetalRenderer,
+};
 use objc2::{
     class, msg_send,
     rc::Retained,
@@ -105,7 +107,7 @@ pub(super) struct PreparedGroup {
 
 pub(super) struct Prepared {
     pub(super) groups: Vec<PreparedGroup>,
-    pub(super) targets: Vec<gpui_apple::metal_renderer::CompositedTarget>,
+    pub(super) targets: Vec<CompositedTarget>,
 }
 
 impl Prepared {
@@ -134,10 +136,39 @@ impl Prepared {
 
 pub(super) struct GroupLayer {
     group: PreparedGroup,
-    in_use: DrawablesInUse,
     format: MTLPixelFormat,
-    request: FrameRequest,
-    deadline: Instant,
+    source: GroupSource,
+}
+
+enum GroupSource {
+    Chrome(
+        Retained<CAMetalLayer>,
+        Retained<ProtocolObject<dyn MTLTexture>>,
+    ),
+    Queued {
+        request: FrameRequest,
+        deadline: Instant,
+        in_use: DrawablesInUse,
+    },
+}
+
+impl GroupSource {
+    fn acquire(self) -> Option<(Retained<ProtocolObject<dyn MTLTexture>>, CompositedBacking)> {
+        match self {
+            Self::Chrome(layer, texture) => Some((texture, CompositedBacking::Chrome(layer))),
+            Self::Queued {
+                request,
+                deadline,
+                in_use,
+            } => {
+                let drawable = request.drawable(deadline)?;
+                Some((
+                    drawable.texture(),
+                    CompositedBacking::Queued(drawable, in_use.lease()),
+                ))
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1014,6 +1045,7 @@ impl CompositedHost {
         like: &CAMetalLayer,
         scale_factor: f64,
         window: Size<DevicePixels>,
+        chrome: Option<&MetalRenderer>,
     ) -> Vec<GroupLayer> {
         self.layers.append(self.incoming.get_mut());
         let deadline = self
@@ -1063,20 +1095,26 @@ impl CompositedHost {
                 if layer.contentsScale() != scale_factor {
                     layer.setContentsScale(scale_factor);
                 }
-                if !surface.in_use.has_free_drawable(COMPOSITED_DRAWABLES) {
-                    surface.acquisition.cancel_prefetch();
-                    return None;
-                }
-                let request = surface.acquisition.frame_request(layer)?;
+                let source = if let Some(renderer) = chrome {
+                    GroupSource::Chrome(layer.clone(), renderer.chrome_target(layer)?)
+                } else {
+                    if !surface.in_use.has_free_drawable(COMPOSITED_DRAWABLES) {
+                        surface.acquisition.cancel_prefetch();
+                        return None;
+                    }
+                    GroupSource::Queued {
+                        request: surface.acquisition.frame_request(layer)?,
+                        deadline,
+                        in_use: surface.in_use.clone(),
+                    }
+                };
                 Some(GroupLayer {
                     group: PreparedGroup {
                         group: group.clone(),
                         pixels,
                     },
-                    request,
                     format: layer.pixelFormat(),
-                    deadline,
-                    in_use: surface.in_use.clone(),
+                    source,
                 })
             })
             .collect()
@@ -1173,28 +1211,22 @@ pub(super) fn prepare(
     let mut prepared = Prepared::none();
     for GroupLayer {
         group,
-        request,
         format,
-        deadline,
-        in_use,
+        source,
     } in layers
     {
-        let Some(drawable) = request.drawable(deadline) else {
+        let Some((texture, backing)) = source.acquire() else {
             continue;
         };
-        let texture = drawable.texture();
         if !drawable_fits(&texture, group.pixels, format) {
             continue;
         }
-        prepared
-            .targets
-            .push(gpui_apple::metal_renderer::CompositedTarget {
-                index: group.group.index,
-                origin: [group.pixels.x as f32, group.pixels.y as f32],
-                drawable,
-                texture,
-                lease: in_use.lease(),
-            });
+        prepared.targets.push(CompositedTarget {
+            index: group.group.index,
+            origin: [group.pixels.x as f32, group.pixels.y as f32],
+            texture,
+            backing,
+        });
         prepared.groups.push(group);
     }
     prepared
@@ -1204,6 +1236,7 @@ pub(super) fn prepare(
 mod tests {
     use super::*;
     use gpui::{point, size};
+    use objc2::Message;
 
     #[test]
     fn collecting_the_glass_starts_its_wait_anew() {
@@ -1242,6 +1275,47 @@ mod tests {
             rounded_clips: Vec::new(),
             holes: Vec::new(),
         }
+    }
+
+    #[test]
+    fn chrome_glass_is_ready_with_every_drawable_taken_and_the_deadline_passed() {
+        let mut renderer = MetalRenderer::new(Default::default(), true, false).unwrap();
+        let window = size(DevicePixels(800), DevicePixels(600));
+        renderer.update_drawable_size(window);
+        renderer.set_deferred_present_ready(Some(std::sync::Arc::new(|| {})));
+        let like = renderer.layer().unwrap().retain();
+        let groups = (0..8)
+            .map(|index| CompositedGroup {
+                index,
+                key: index as u64 + 1,
+                ..test_glass_group()
+            })
+            .collect::<Vec<_>>();
+        let mut host = CompositedHost::default();
+        host.layers_for(&groups, &like, 2., window, None);
+        let _taken = host
+            .layers
+            .iter()
+            .flat_map(|layer| (0..COMPOSITED_DRAWABLES).map(|_| layer.in_use.lease()))
+            .collect::<Vec<_>>();
+        let mut prepared = |renderer: &MetalRenderer| {
+            host.set_deadline(Instant::now(), false);
+            let chrome = renderer.uses_chrome_surfaces().then_some(renderer);
+            prepare(&groups, |groups| {
+                host.layers_for(groups, &like, 2., window, chrome)
+            })
+        };
+        assert!(prepared(&renderer).missing_visible_glass(&groups, window));
+        renderer.set_chrome_transaction(true);
+        let ready = prepared(&renderer);
+        assert!(!ready.missing_visible_glass(&groups, window));
+        assert_eq!(ready.targets.len(), groups.len());
+        assert!(
+            ready
+                .targets
+                .iter()
+                .all(|target| matches!(target.backing, CompositedBacking::Chrome(_)))
+        );
     }
 
     #[test]
@@ -1415,7 +1489,7 @@ mod tests {
         assert!(composited.layers.is_empty());
         let warming = composited.incoming.get_mut()[0].layer.clone();
         composited.prefetch(std::slice::from_ref(&group), &like);
-        let prepared = composited.layers_for(std::slice::from_ref(&group), &like, 2., window);
+        let prepared = composited.layers_for(std::slice::from_ref(&group), &like, 2., window, None);
         assert!(composited.incoming.get_mut().is_empty());
         assert!(std::ptr::eq(&*warming, &*composited.layers[0].layer));
         let groups = prepared
@@ -1432,7 +1506,7 @@ mod tests {
         drop(composited.place(&shown, &host, &gpui_view));
         assert_eq!(composited.placed_keys(), vec![7]);
         let planned_before_the_next_fade = composited.preparations();
-        composited.layers_for(std::slice::from_ref(&group), &like, 2., window);
+        composited.layers_for(std::slice::from_ref(&group), &like, 2., window, None);
         let without = CompositedLayout {
             planned_after: planned_before_the_next_fade,
             ..CompositedLayout::default()
@@ -1495,6 +1569,7 @@ mod tests {
                 &like,
                 2.,
                 size(DevicePixels(800), DevicePixels(600)),
+                None,
             )
             .into_iter()
             .map(|layer| layer.group)
@@ -1605,6 +1680,7 @@ mod tests {
                 &like,
                 2.,
                 size(DevicePixels(800), DevicePixels(600)),
+                None,
             )
             .into_iter()
             .map(|layer| layer.group)
@@ -1760,6 +1836,7 @@ mod tests {
                 &like,
                 2.,
                 size(DevicePixels(800), DevicePixels(600)),
+                None,
             )
             .into_iter()
             .map(|layer| layer.group)

@@ -6113,6 +6113,105 @@ mod macos {
         check_material_onset(true, true);
         occlusion_during_material_onset_clears_transactional_presentation();
         a_display_link_frame_leaves_group_layers_to_the_transaction();
+        display_link_frames_wait_for_a_stalled_gpu_and_resume_after_it();
+    }
+
+    fn display_link_frames_wait_for_a_stalled_gpu_and_resume_after_it() {
+        const QUEUED_FRAMES: u64 = 3;
+        let platform = MacPlatform::new_attached();
+        let host = display_link_host();
+        let (window, _) = open_hosted(&platform, 105, &host, None);
+        let window: Rc<dyn PlatformWindow> = window.into();
+        if window.debug_state()["frame_source"]["kind"] != "CAMetalDisplayLink" {
+            return;
+        }
+        window.set_background_appearance(WindowBackgroundAppearance::LiquidGlass);
+        set_host_visible(&host, true);
+        start_link_burst(&*window);
+        let renderer = |window: &dyn PlatformWindow, key: &str| {
+            window.debug_state()["renderer"][key]
+                .as_u64()
+                .unwrap_or_else(|| panic!("the window reports {key}"))
+        };
+        let presented = renderer(&*window, "deferred_presents_presented");
+        let stall = gpui_macos::stall_gpu_queue(&*window).expect("a stalled GPU queue");
+        let moving = Rc::new(Cell::new(true));
+        let link_frames = Rc::new(RefCell::new(Vec::new()));
+        let waker = window.frame_waker().unwrap();
+        window.on_request_frame(Box::new({
+            let window = Rc::downgrade(&window);
+            let (moving, link_frames, waker) = (moving.clone(), link_frames.clone(), waker.clone());
+            move |options| {
+                let window = window.upgrade().unwrap();
+                let step = link_frames.borrow().len();
+                let mut scene = sliding_fade(step % SLIDE_STEPS, window.scale_factor());
+                scene.traffic_lights = Some((point(px(18. + step as f32), px(26.)), 1.));
+                let drew = window.draw(&scene);
+                if options.target_presented_at.is_some() {
+                    link_frames
+                        .borrow_mut()
+                        .push((drew, renderer(&*window, "deferred_presents_pending")));
+                }
+                if moving.get() {
+                    waker();
+                }
+            }
+        }));
+        waker();
+        assert!(
+            run_main_queue_until(|| link_frames.borrow().len() >= 12),
+            "the display link keeps asking for frames behind the stalled GPU: {}",
+            window.debug_state()
+        );
+        let behind_stall = link_frames.take();
+        let queued = (1..=QUEUED_FRAMES).map(|pending| (true, pending));
+        let waiting = std::iter::repeat((false, QUEUED_FRAMES));
+        assert_eq!(
+            behind_stall,
+            queued
+                .chain(waiting)
+                .take(behind_stall.len())
+                .collect::<Vec<_>>(),
+            "display link frames wait once {QUEUED_FRAMES} are queued"
+        );
+        assert_eq!(
+            renderer(&*window, "deferred_presents_presented"),
+            presented,
+            "nothing presents before the GPU draws it"
+        );
+
+        stall.release();
+        assert!(
+            run_main_queue_until(|| {
+                link_frames
+                    .borrow()
+                    .iter()
+                    .filter(|(drew, _)| *drew)
+                    .count()
+                    >= 6
+            }),
+            "display link frames draw again once the GPU catches up: {:?} {}",
+            link_frames.borrow(),
+            window.debug_state()
+        );
+        moving.set(false);
+        assert!(
+            run_main_queue_until(|| {
+                renderer(&*window, "deferred_presents_pending") == 0
+                    && !window.awaits_presentation()
+            }),
+            "the newest frame reaches the screen: {}",
+            window.debug_state()
+        );
+        assert!(renderer(&*window, "deferred_presents_presented") > presented);
+        assert!(
+            link_frames
+                .borrow()
+                .iter()
+                .all(|(_, pending)| *pending <= QUEUED_FRAMES)
+        );
+        assert_eq!(window.debug_state()["composited_groups"]["placed"], 1);
+        set_host_visible(&host, false);
     }
 
     fn a_display_link_frame_leaves_group_layers_to_the_transaction() {

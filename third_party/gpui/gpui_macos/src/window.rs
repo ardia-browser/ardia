@@ -2405,6 +2405,15 @@ impl MacWindow {
                 || native_view_layout.changes_composited_groups(&this)
                 || (link_callback && !supports_gesture_present));
         this.renderer.set_chrome_transaction(chrome_transaction);
+        if link_callback
+            && this.renderer.uses_chrome_surfaces()
+            && this.deferred_presents.len() >= frame_drawable::MAX_DEFERRED_DRAWABLES
+        {
+            this.renderer.set_frame_drawable(None);
+            this.frame_drawable_discarded = true;
+            this.unpresented_frames = this.unpresented_frames.saturating_add(1);
+            return false;
+        }
         if this.in_commit_frame
             && !material_changes
             && presentation == first_frame::Presentation::Normal
@@ -2558,8 +2567,13 @@ impl MacWindow {
                     )
                 });
             let scale_factor = f64::from(this.scale_factor());
-            this.composited_groups
-                .layers_for(groups, &main, scale_factor, window)
+            let MacWindowState {
+                renderer,
+                composited_groups,
+                ..
+            } = &mut *this;
+            let chrome = renderer.uses_chrome_surfaces().then_some(&*renderer);
+            composited_groups.layers_for(groups, &main, scale_factor, window, chrome)
         };
         composited_groups::prepare(groups, acquire)
     }

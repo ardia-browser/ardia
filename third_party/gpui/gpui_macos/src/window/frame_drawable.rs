@@ -408,7 +408,7 @@ fn notify_deferred_frame(window_state: &Mutex<MacWindowState>) {
     state.request_frame_callback = Some(callback);
 }
 
-const MAX_DEFERRED_DRAWABLES: usize = 3;
+pub(super) const MAX_DEFERRED_DRAWABLES: usize = 3;
 
 pub(super) enum Fetch<'a> {
     Layer(&'a CAMetalLayer),

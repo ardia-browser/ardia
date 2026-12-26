@@ -298,6 +298,211 @@ fn a_narrow_pane_drops_its_favicon_for_the_speaker_whether_hovered_or_not(cx: &m
     }
 }
 
+const LEAD_BANDS: [(f64, bool, bool); 5] = [
+    (198., false, true),
+    (215., false, true),
+    (216., true, true),
+    (171., false, false),
+    (172., true, false),
+];
+
+struct Painted {
+    images: Vec<gpui::Bounds<gpui::Pixels>>,
+    glyphs: Vec<(gpui::Bounds<gpui::Pixels>, gpui::AtlasTile)>,
+}
+
+fn painted_within(
+    browser: &Browser,
+    cx: &mut TestAppContext,
+    area: gpui::Bounds<gpui::Pixels>,
+    clipped_to: Option<gpui::Bounds<gpui::Pixels>>,
+) -> Painted {
+    let (scene_images, scene_glyphs, scale) =
+        cx.in_window(browser.handle.into(), |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            let scene = window.rendered_scene().flatten_groups();
+            let images: Vec<_> = scene
+                .polychrome_sprites
+                .iter()
+                .map(|s| (s.bounds, s.content_mask.bounds))
+                .collect();
+            let glyphs: Vec<_> = scene
+                .monochrome_sprites
+                .iter()
+                .map(|s| (s.bounds, s.content_mask.bounds, s.tile))
+                .collect();
+            (images, glyphs, window.scale_factor())
+        });
+    let points = |b: gpui::Bounds<gpui::ScaledPixels>| {
+        gpui::Bounds::new(
+            point(px(b.origin.x.0 / scale), px(b.origin.y.0 / scale)),
+            gpui::size(px(b.size.width.0 / scale), px(b.size.height.0 / scale)),
+        )
+    };
+    let shown = |bounds, mask| {
+        let (bounds, mask) = (points(bounds), points(mask));
+        let in_clip = clipped_to.is_none_or(|clip| {
+            mask.left() >= clip.left() - px(1.)
+                && mask.right() <= clip.right() + px(1.)
+                && mask.top() >= clip.top() - px(1.)
+                && mask.bottom() <= clip.bottom() + px(1.)
+        });
+        (area.contains(&bounds.center()) && in_clip).then_some(bounds)
+    };
+    Painted {
+        images: scene_images
+            .into_iter()
+            .filter_map(|(b, m)| shown(b, m))
+            .collect(),
+        glyphs: scene_glyphs
+            .into_iter()
+            .filter_map(|(b, m, tile)| shown(b, m).map(|b| (b, tile)))
+            .collect(),
+    }
+}
+
+fn lifted_previews_lead_like_the_row(cx: &mut TestAppContext, muted: bool, by_edge: bool) {
+    let _clock = super::support::SteppedClock::start();
+    let (browser, panes) = grouped_split(cx, 2, 160., &["Outer", "Inner"]);
+    let first = &panes[0];
+    let icon = "https://icons.example/lead.png";
+    browser.host.set_favicon_image(
+        icon,
+        crate::primitives::favicon::favicon_from_rgba(image::RgbaImage::from_pixel(
+            32,
+            32,
+            image::Rgba([255, 0, 0, 255]),
+        )),
+    );
+    browser.update_page(
+        cx,
+        first,
+        ardia_state::PageUpdate {
+            favicon: Some(Some(icon.to_owned())),
+            ..Default::default()
+        },
+    );
+    super::tab_speaker::audible(&browser, cx, first);
+    if muted {
+        browser.act(
+            cx,
+            Action::SetMuted {
+                tab: first.clone(),
+                muted: true,
+            },
+        );
+    }
+    super::tab_speaker::step(&browser, cx, crate::sidebar::tab_badge_motion::BADGE_MS);
+    let split = browser.state().split_of(first.as_str()).unwrap().id.clone();
+    let speaker = selector("pane-mute", first.as_str());
+    let folder = browser
+        .state()
+        .group_of(first.as_str())
+        .map(|g| g.id.clone());
+    let mut speaker_glyph = None;
+    for (width, favicon, shows_speaker) in LEAD_BANDS {
+        hover(&browser, cx, point(px(1.), px(400.)));
+        super::support::apply_settings(
+            &browser,
+            cx,
+            ardia_state::settings::SettingsPatch::new().set("sidebarWidth", width),
+        );
+        browser.settle_rows(cx);
+        let pane = chip(&browser, cx, first);
+        let resting = painted_within(&browser, cx, pane, None);
+        assert_eq!(
+            !resting.images.is_empty(),
+            favicon,
+            "the row at {width} pt paints {:?} in {pane:?}, preview {:?}, muted: {muted}, by edge: {by_edge}",
+            resting.images,
+            browser.bounds(cx, "drag-ghost-row-face"),
+        );
+        let button = browser.bounds(cx, speaker);
+        assert_eq!(button.is_some(), shows_speaker, "the row at {width} pt");
+        if let Some(button) = button {
+            speaker_glyph = resting
+                .glyphs
+                .iter()
+                .find(|(b, _)| button.contains(&b.center()))
+                .map(|(_, tile)| *tile);
+            assert!(speaker_glyph.is_some(), "the row paints its speaker");
+        }
+        let from = if by_edge {
+            let r = browser.drawn(cx, selector("split-row", split.as_str()));
+            point(r.center().x, r.bottom() - px(1.))
+        } else {
+            let pane = chip(&browser, cx, first);
+            point(pane.left() + px(2.), pane.center().y)
+        };
+        let by = if by_edge {
+            down(14.)
+        } else {
+            point(px(12.), px(0.))
+        };
+        let mut visual = browser.visual(cx);
+        lift(&mut visual, from, by);
+        glide(&mut visual, from + by);
+        let face = browser.drawn(cx, "drag-ghost-row-face");
+        let side = if by_edge {
+            gpui::Bounds::new(
+                face.origin,
+                gpui::size(face.size.width / 2., face.size.height),
+            )
+        } else {
+            face
+        };
+        let preview = painted_within(&browser, cx, side, Some(face));
+        assert_eq!(
+            (
+                !preview.images.is_empty(),
+                preview
+                    .glyphs
+                    .iter()
+                    .any(|(_, tile)| Some(*tile) == speaker_glyph),
+            ),
+            (favicon, shows_speaker),
+            "the preview at {width} pt leads like the row, muted: {muted}, by edge: {by_edge}"
+        );
+        browser.keys(cx, "escape");
+        release(&mut visual, from);
+        super::support::settle_motion(&mut visual);
+        super::tab_speaker::step(&browser, cx, 2_000);
+        browser.settle_rows(cx);
+        assert_eq!(
+            (
+                browser.bounds(cx, "drag-ghost-row-face"),
+                browser
+                    .state()
+                    .group_of(first.as_str())
+                    .map(|g| g.id.clone()),
+            ),
+            (None, folder.clone()),
+            "the drag from {width} pt is cancelled and the split stays where it was"
+        );
+    }
+}
+
+#[gpui::test]
+fn a_lifted_split_row_leads_its_panes_like_the_row(cx: &mut TestAppContext) {
+    lifted_previews_lead_like_the_row(cx, false, true);
+}
+
+#[gpui::test]
+fn a_lifted_split_row_keeps_a_muted_speaker(cx: &mut TestAppContext) {
+    lifted_previews_lead_like_the_row(cx, true, true);
+}
+
+#[gpui::test]
+fn a_lifted_single_pane_leads_like_the_pane(cx: &mut TestAppContext) {
+    lifted_previews_lead_like_the_row(cx, false, false);
+}
+
+#[gpui::test]
+fn a_lifted_single_muted_pane_keeps_its_speaker(cx: &mut TestAppContext) {
+    lifted_previews_lead_like_the_row(cx, true, false);
+}
+
 #[gpui::test]
 fn grouped_split_controls_close_only_the_nested_pane(cx: &mut TestAppContext) {
     let (browser, panes) = grouped_split(cx, 2, 160., &["Outer", "Inner"]);

@@ -1533,7 +1533,7 @@ fn attach_pane_drag(
             whole
         } else {
             let mut ghost = Ghost::new(&c, &dragged, DragKind::Row, drag::row_ghost_width(&c), 0.0);
-            ghost.chip = Some((pane_width, offset));
+            crate::sidebar::split_rules::lift_pane(&mut ghost, &c, &dragged, pane_width, offset);
             drag::begin(&window, &id, DragKind::Row, &grip.drops, grab, &ghost);
             drag::begin_pane(
                 &window,

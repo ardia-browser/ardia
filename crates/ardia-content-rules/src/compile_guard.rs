@@ -29,7 +29,7 @@ pub enum Start {
     GiveUp,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Guard {
     earlier: Option<CompileMarker>,
     compiling: Option<String>,
@@ -138,6 +138,96 @@ mod tests {
         assert_eq!(guard.start("k"), Start::GiveUp);
         guard.finished("k");
         assert!(matches!(guard.start("k"), Start::Mark(fresh) if fresh.attempts == 1));
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum Step {
+        AppCompiles(usize),
+        Finishes(usize),
+        HelperEnds(usize),
+        QuitsOrCrashes,
+    }
+
+    #[derive(Clone)]
+    struct Seen {
+        guard: Guard,
+        disk: Option<CompileMarker>,
+        unfinished: [u32; 2],
+    }
+
+    impl Seen {
+        fn name(&self) -> String {
+            format!("{:?} {:?} {:?}", self.guard, self.disk, self.unfinished)
+        }
+
+        fn finish(&mut self, key: usize) {
+            let name = ["a", "b"][key];
+            self.guard.finished(name);
+            self.disk.take_if(|marker| marker.key == name);
+            self.unfinished[key] = 0;
+        }
+
+        fn take(&mut self, step: Step) {
+            match step {
+                Step::AppCompiles(key) => {
+                    let name = ["a", "b"][key];
+                    let running = self.guard.compiling(name);
+                    match self.guard.start(name) {
+                        Start::Marked => assert!(running),
+                        Start::GiveUp => {
+                            assert!(!running);
+                            assert_eq!(self.unfinished[key], MOST_UNFINISHED_ATTEMPTS);
+                        }
+                        Start::Mark(marker) => {
+                            assert!(!running && self.guard.compiling(name));
+                            self.unfinished[key] += 1;
+                            self.unfinished[1 - key] = 0;
+                            assert_eq!(marker.attempts, self.unfinished[key]);
+                            assert!(marker.attempts <= MOST_UNFINISHED_ATTEMPTS);
+                            self.disk = Some(marker);
+                        }
+                    }
+                }
+                Step::Finishes(key) => self.finish(key),
+                Step::HelperEnds(key) => {
+                    if self.guard.compiling(["a", "b"][key]) {
+                        self.finish(key);
+                    }
+                }
+                Step::QuitsOrCrashes => self.guard = Guard::new(self.disk.clone()),
+            }
+            assert_eq!(self.guard.earlier, self.disk);
+        }
+    }
+
+    #[test]
+    fn every_order_of_compiles_ends_and_restarts_stays_within_the_limit() {
+        let steps = [
+            Step::AppCompiles(0),
+            Step::AppCompiles(1),
+            Step::Finishes(0),
+            Step::Finishes(1),
+            Step::HelperEnds(0),
+            Step::HelperEnds(1),
+            Step::QuitsOrCrashes,
+        ];
+        let first = Seen {
+            guard: Guard::default(),
+            disk: None,
+            unfinished: [0; 2],
+        };
+        let mut known = std::collections::BTreeSet::from([first.name()]);
+        let mut open = vec![first];
+        while let Some(state) = open.pop() {
+            for step in steps {
+                let mut next = state.clone();
+                next.take(step);
+                if known.insert(next.name()) {
+                    open.push(next);
+                }
+            }
+        }
+        assert_eq!(known.len(), 9, "{known:#?}");
     }
 
     #[test]

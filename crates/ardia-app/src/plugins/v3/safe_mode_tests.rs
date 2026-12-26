@@ -56,6 +56,43 @@ fn the_chrome_hears_each_safe_mode_change_once_and_in_order() {
     manager.shutdown();
 }
 
+#[test]
+fn a_user_plugins_page_lists_the_safe_mode_notice_first_until_safe_mode_ends() {
+    let data = tempfile::tempdir().unwrap();
+    let config = tempfile::tempdir().unwrap();
+    plugin(data.path(), json!({}));
+    let engine = FakeEngine::with_profiles(&["Default"]);
+    let manager = manager(data.path(), config.path(), &engine, true);
+    started(&manager);
+    let problems = || manager.shown_detail(PLUGIN).unwrap().problems;
+    assert_eq!(problems(), Vec::<String>::new());
+
+    assert!(manager.enter_safe_mode(SafeModeReason::Inspector));
+    assert_eq!(problems(), [safe_mode::SAFE_MODE_ON]);
+    let manifest = data.path().join("Plugins").join(PLUGIN).join("plugin.json");
+    let written = std::fs::read(&manifest).unwrap();
+    std::fs::write(&manifest, "{").unwrap();
+    manager.discover();
+    assert_eq!(problems().len(), 2);
+    assert_eq!(problems()[0], safe_mode::SAFE_MODE_ON);
+
+    std::fs::write(&manifest, written).unwrap();
+    manager.discover();
+    manager.exit_safe_mode().unwrap();
+    assert_eq!(problems(), Vec::<String>::new());
+
+    assert_eq!(
+        manager.set_grant(PLUGIN, AccessToggle::Enabled, false),
+        Ok(true)
+    );
+    manager.disable(PLUGIN);
+    assert!(!manager.is_running(PLUGIN));
+    assert_eq!(problems(), Vec::<String>::new());
+    assert!(manager.enter_safe_mode(SafeModeReason::Inspector));
+    assert_eq!(problems(), [safe_mode::SAFE_MODE_ON]);
+    manager.shutdown();
+}
+
 const NORMAL: LaunchAsk = LaunchAsk {
     flag: false,
     shift_held: false,

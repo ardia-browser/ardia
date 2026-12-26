@@ -1,3 +1,4 @@
+use std::io;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -7,7 +8,7 @@ pub struct Turns {
     newest: Arc<Mutex<u64>>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Turn {
     turn: u64,
     newest: Arc<Mutex<u64>>,
@@ -35,17 +36,21 @@ impl Turn {
     }
 }
 
-pub(crate) fn replace_file(base: &Path, name: &str, data: Option<Vec<u8>>) {
+pub(crate) fn replace_file(base: &Path, name: &str, data: Option<Vec<u8>>) -> io::Result<()> {
     let file = base.join(name);
     let Some(data) = data else {
-        let _ = std::fs::remove_file(file);
-        return;
+        return match std::fs::remove_file(file) {
+            Err(problem) if problem.kind() != io::ErrorKind::NotFound => Err(problem),
+            _ => Ok(()),
+        };
     };
-    let _ = std::fs::create_dir_all(base);
+    std::fs::create_dir_all(base)?;
     let partial = base.join(format!(".{name}.partial"));
-    if std::fs::write(&partial, data).is_ok() && std::fs::rename(&partial, file).is_err() {
-        let _ = std::fs::remove_file(&partial);
-    }
+    std::fs::write(&partial, data)
+        .and_then(|()| std::fs::rename(&partial, file))
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&partial);
+        })
 }
 
 #[cfg(test)]

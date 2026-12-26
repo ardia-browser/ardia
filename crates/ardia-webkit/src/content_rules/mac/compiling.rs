@@ -71,7 +71,7 @@ fn compile_in_the_app(
         Start::Marked => compile_here(&store, &name, &json, answer),
         Start::Mark(marker) => {
             let held = SendBox((store, answer));
-            save_marker(Some(marker), move || {
+            save_marker(marker, move || {
                 on_main(move || {
                     let held = held;
                     let (store, answer) = held.0;

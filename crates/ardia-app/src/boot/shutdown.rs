@@ -105,13 +105,14 @@ pub fn drain_profile_writers_by(
     coordinator.hold_for_quit();
     let (done, finished) = std::sync::mpsc::sync_channel(1);
     let writer = coordinator.clone();
+    let blocker_rules = crate::webkit::content_rules::unfinished_saves();
     let carried = crate::counted::carried();
     let scope = crate::control_scope::ControlScope::current();
     let spawned = std::thread::Builder::new()
         .name("ardia-drain".into())
         .spawn(move || {
             let _counting = carried.enter();
-            scope.run(|| persist_and_stop_by(&writer, budget, deadline, &done));
+            scope.run(|| persist_and_stop_by(&writer, budget, deadline, blocker_rules, &done));
         });
     let drained = spawned.is_ok()
         && finished
@@ -180,6 +181,7 @@ fn persist_and_stop_by(
     coordinator: &Arc<AppCoordinator>,
     budget: DrainBudget,
     deadline: std::time::Instant,
+    blocker_rules_saved_by: impl FnOnce(std::time::Instant) -> ardia_state::settled::Settled,
     done: &std::sync::mpsc::SyncSender<bool>,
 ) {
     let left = || deadline.saturating_duration_since(std::time::Instant::now());
@@ -203,6 +205,7 @@ fn persist_and_stop_by(
     let history = during(Step::History, || {
         crate::webkit::page::history_saved_by(deadline)
     });
+    let blocker_rules = during(Step::BlockerRules, || blocker_rules_saved_by(deadline));
     let app_icon = during(Step::AppIcon, || crate::app_icon_choice::saved_by(deadline));
     let stored = if store_saving {
         stored_rx.recv_timeout(left()).unwrap_or(Settled::RUNNING)
@@ -223,6 +226,7 @@ fn persist_and_stop_by(
     });
     let required = services
         .and(history)
+        .and(blocker_rules)
         .and(app_icon)
         .and(stored)
         .and(link_senders)
@@ -231,11 +235,11 @@ fn persist_and_stop_by(
         .and(Settled::of(fenced, true));
     if !required.finished {
         log::warn!(
-            "a profile write was still running at the deadline (sync and shared folders {services:?}, WebKit history {history:?}, app icon {app_icon:?}, session {stored:?}, link senders {link_senders:?}, state files {state_files:?}, sync choices tried again {returned_choices:?}, folder closed {fenced})"
+            "a profile write was still running at the deadline (sync and shared folders {services:?}, WebKit history {history:?}, blocker rules {blocker_rules:?}, app icon {app_icon:?}, session {stored:?}, link senders {link_senders:?}, state files {state_files:?}, sync choices tried again {returned_choices:?}, folder closed {fenced})"
         );
     } else if !required.succeeded {
         log::warn!(
-            "a profile write finished but failed (sync and shared folders {services:?}, WebKit history {history:?}, app icon {app_icon:?}, session {stored:?}, link senders {link_senders:?}, state files {state_files:?}, sync choices tried again {returned_choices:?})"
+            "a profile write finished but failed (sync and shared folders {services:?}, WebKit history {history:?}, blocker rules {blocker_rules:?}, app icon {app_icon:?}, session {stored:?}, link senders {link_senders:?}, state files {state_files:?}, sync choices tried again {returned_choices:?})"
         );
         ardia_telemetry::counts::add(budget.failed_counter, 1);
     }

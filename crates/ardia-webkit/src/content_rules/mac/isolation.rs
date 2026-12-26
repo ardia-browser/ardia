@@ -2,12 +2,12 @@ use super::{
     Bisect, Finish, NSError, NSString, Rc, RcBlock, RefCell, RejectedUserFilters, Retained,
     WKContentRuleListStore, app_compile_ended,
     compiling::{Compiler, Failure},
-    finish_loading, save_in_order, store, user_filters, with,
+    finish_loading, save_rejected, store, user_filters, with,
 };
 use std::cell::Cell;
 
 use ardia_content_rules::{
-    CHECK_PREFIX, compile_guard::MOST_UNFINISHED_ATTEMPTS, filter_files, packer::NetworkRule,
+    CHECK_PREFIX, compile_guard::MOST_UNFINISHED_ATTEMPTS, packer::NetworkRule,
 };
 
 fn reject_user(digest: String, error: String, rules: Vec<String>) {
@@ -20,10 +20,7 @@ fn reject_user(digest: String, error: String, rules: Vec<String>) {
         b.user_edited = true;
         b.rejected_user = Some(rejected.clone());
     });
-    save_in_order(
-        |turns| &mut turns.rejected,
-        move |base| filter_files::write_rejected(base, &rejected),
-    );
+    save_rejected(rejected);
 }
 
 struct Isolation {

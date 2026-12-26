@@ -66,7 +66,7 @@ class PopupWait : public BrowserCollectionObserver {
 
   void OnBrowserClosed(BrowserWindowInterface* browser) override {
     if (browser == Requests().browser()) {
-      AnswerExtensionPopup(request_, nullptr);
+      EndExtensionPopup(request_);
     }
   }
 
@@ -110,6 +110,8 @@ std::optional<bool> OpenActionPopup(BrowserWindowInterface& browser,
   if (!request) {
     return std::nullopt;
   }
+  base::OnceClosure close =
+      Wait() ? std::move(Wait()->close_popup) : base::OnceClosure();
   Wait() = std::make_unique<PopupWait>(*request, tab);
   Emitter().Run(base::DictValue()
                     .Set("event", "extensionActionPopup")
@@ -119,6 +121,9 @@ std::optional<bool> OpenActionPopup(BrowserWindowInterface& browser,
                                       .Set("request", *request)));
   if (replaced) {
     std::move(replaced).Run(nullptr);
+  }
+  if (close) {
+    std::move(close).Run();
   }
   return true;
 }

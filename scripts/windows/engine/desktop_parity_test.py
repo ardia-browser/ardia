@@ -220,7 +220,11 @@ class DesktopHostParityTests(unittest.TestCase):
                                r'inserted->GetBrowserWindowInterface\(\)\);')
         self.assertRegex(wait, r'tab_deleted_\(tab->RegisterWillDetach\([^}]*DetachReason::kDelete\) \{\s*'
                                r'EndExtensionPopup\(ended\);')
-        self.assertIn('std::make_unique<PopupWait>(*request, tab)', body(requests, r'OpenActionPopup\('))
+        self.assertRegex(wait, r'void OnBrowserClosed\([^}]*EndExtensionPopup\(request_\);')
+        self.assertRegex(body(requests, r'OpenActionPopup\('),
+                         r'close =\s*Wait\(\) \? std::move\(Wait\(\)->close_popup\) : base::OnceClosure\(\);\s*'
+                         r'Wait\(\) = std::make_unique<PopupWait>\(\*request, tab\);[\s\S]*'
+                         r'if \(close\) \{\s*std::move\(close\)\.Run\(\);')
         self.assertIn('g_window_of(&browser)', body(requests, r'OpenActionPopup\('))
         self.assertIn('g_window_of(browser)', body(requests, r'bool IsExtensionPopupWaiting\('))
         view = (DESKTOP / 'ac_desktop_extension_view.cc').read_text()

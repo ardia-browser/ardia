@@ -1,3 +1,7 @@
+# X11 frames
+
+An `Expose` only asks the frame timer for a frame, it never draws from the loop that reads X events. A page that moves uncovers part of its window, so a frame drawn there moved the page again and the loop went on until the animation ended. Chromium shares the thread and got no turn, so the page kept its old size (#17233).
+
 # X11 window placement
 
 A window manager can move and resize a window before publishing its state. Keep the last confirmed normal frame through that sequence, and use the frame before a state-first resize when the user maximizes immediately after resizing (#15465).
@@ -13,3 +17,7 @@ If no configure arrives within the 250 ms save delay, an entering window keeps i
 A drag of files out of Ardia has its own hidden window, which stays for ten minutes after the drag. An app that answers a window that is gone gets an X error, and that ends a plain Xlib app (#16316).
 
 While the drag's grabbed Escape is down, the X server sends Ardia no raw key releases. So at each release the drag gets instead, `fast/x11_key_repeats.rs` asks which of its keys are still down, or a key let go meanwhile would count as held.
+
+# X11 page windows
+
+A page shown with a hole in it has no window background. When a shape change uncovers more than 25 rectangles, the X server wipes the box around all of them, and a rounded hole that moves while the page gets wider turned most of the page black until Chromium drew again. The background comes back when the page or its window hides or the hole closes, so a page that hasn't drawn yet never shows old pixels. X11 can't say which background a window had, so the page gets pixel 0 back, the one Chromium makes its page windows with (#17282).

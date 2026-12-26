@@ -159,7 +159,7 @@ fn cycle(macs: &[&Mac]) {
     }
 }
 
-fn folder_files(folder: &Path) -> Vec<PathBuf> {
+pub(super) fn folder_files(folder: &Path) -> Vec<PathBuf> {
     let (mut out, mut stack) = (Vec::new(), vec![folder.to_path_buf()]);
     while let Some(dir) = stack.pop() {
         for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {

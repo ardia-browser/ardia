@@ -67,7 +67,7 @@ or download keeps Chromium from closing), any other quit or a channel switch dro
 engine `prebuilt.json` pins, which sends `quitCancelled`, so the installer never starts before Chromium has agreed to
 quit. An installer Windows refuses to start leaves a note in the update settings, and the next launch says so in a
 toast. It never starts while
-Windows is ending the session (`SM_SHUTTINGDOWN`). `Ardia.iss` waits up to 30 s for Ardia to exit, stops without changing
+Windows is ending the session (`SM_SHUTTINGDOWN`). `Ardia.iss` waits up to 30 s (`/waitlimit=` can only shorten it, for CI's Arm64 checks) for Ardia to exit, stops without changing
 anything when it is still running or another program keeps its files from being replaced, and otherwise installs and
 starts it again. A program that only reads them and allows a replacement, such as a virus scanner, doesn't stop it: for a file
 somebody has open, it checks that Windows opens it for replacing and would delete a temporary second name for it, which

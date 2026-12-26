@@ -491,7 +491,8 @@ impl AppCoordinator {
                 .collect()
         };
         for tab in gone {
-            self.close_webkit_page(&tab);
+            self.forget_webkit_page(&tab);
+            self.leave_webkit_page(&tab);
             let mut bridge = self.bridge.lock();
             bridge.webkit.offers.remove(&tab);
             bridge.webkit.pending_moves.remove(&tab);

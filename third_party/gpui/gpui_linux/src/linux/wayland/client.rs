@@ -112,9 +112,10 @@ use gpui::{
     AnyWindowHandle, Bounds, Capslock, CursorStyle, DevicePixels, ExternalDragPayload,
     FileDropEvent, ForegroundExecutor, GraphicalEnvironment, KeyDownEvent, KeyUpEvent, Keystroke,
     Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
-    MouseUpEvent, NavigationDirection, Pixels, PlatformDisplay, PlatformFrameSignal, PlatformInput,
-    PlatformKeyboardLayout, PlatformWindow, Point, ScrollDelta, ScrollEvent, ScrollSource,
-    SharedString, Size, TouchPhase, WindowButtonLayout, WindowKind, WindowParams, point, px, size,
+    MouseUpEvent, NativeViewPointerEvent, NavigationDirection, Pixels, PlatformDisplay,
+    PlatformFrameSignal, PlatformInput, PlatformKeyboardLayout, PlatformWindow, Point, ScrollDelta,
+    ScrollEvent, ScrollSource, SharedString, Size, TouchPhase, WindowButtonLayout, WindowKind,
+    WindowParams, point, px, size,
 };
 use gpui_wgpu::{CompositorGpuHint, GpuContext};
 use wayland_protocols::wp::linux_dmabuf::zv1::client::{
@@ -1636,10 +1637,19 @@ impl WaylandClientStatePtr {
         let client = self.get_client();
         let mut state = client.borrow_mut();
         state.reset_pointer_scroll();
-        state.page_pointer = None;
+        let page_window = state
+            .page_pointer
+            .take()
+            .and_then(|page| get_window(&mut state, &page.views.parent_surface()));
         state.fast_move_gate.released();
         state.fast_move_press = None;
         let Some(window) = state.mouse_focused_window.take() else {
+            drop(state);
+            if let Some(window) = page_window {
+                window.handle_input(PlatformInput::NativeViewPointer(
+                    NativeViewPointerEvent::default(),
+                ));
+            }
             return;
         };
         let exited = MouseExitEvent {
@@ -1714,7 +1724,18 @@ impl WaylandClientStatePtr {
         let client = self.get_client();
         let page = client.borrow_mut().page_pointer.take();
         self.pointer_left();
-        client.borrow_mut().page_pointer = page;
+        let mut state = client.borrow_mut();
+        let window = page
+            .as_ref()
+            .and_then(|page| get_window(&mut state, &page.views.parent_surface()));
+        let hovered = page.as_ref().map(|page| gpui::HoveredPage::View(page.id));
+        state.page_pointer = page;
+        drop(state);
+        if let Some(window) = window {
+            window.handle_input(PlatformInput::NativeViewPointer(NativeViewPointerEvent {
+                page: hovered,
+            }));
+        }
     }
 
     pub(crate) fn finish_input_batch(&self) {
@@ -3799,6 +3820,16 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                         pressed_button,
                         modifiers,
                     }));
+                } else if let Some(page) = state.page_pointer.clone() {
+                    let window = get_window(&mut state, &page.views.parent_surface());
+                    drop(state);
+                    if let Some(window) = window {
+                        window.handle_input(PlatformInput::NativeViewPointer(
+                            NativeViewPointerEvent {
+                                page: Some(gpui::HoveredPage::View(page.id)),
+                            },
+                        ));
+                    }
                 }
             }
             wl_pointer::Event::Leave { .. } => {

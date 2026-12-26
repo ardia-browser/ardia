@@ -11,7 +11,7 @@ export const MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 const X64 = ["full", "package_build", "version"];
 const ARM64 = ["arm64_build", "full", "version"];
-const PARTS = ["2", "3", "4", "5"];
+const PARTS = ["2", "3", "4", "5", "7"];
 export const JOBS = {
   x64_build: { check: "Windows GPUI (x64 build)", reads: X64 },
   x64: { check: "Windows GPUI (x64)", reads: X64, build: "x64_build", fullOnly: true },

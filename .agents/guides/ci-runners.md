@@ -138,13 +138,15 @@ which succeeds only in the first, so keep that job running.
 A manual `windows.yml` run without a version on a branch other than main cancels the one before it on that branch. Start one
 with `build=everything` if you need both the x64 and arm64 apps.
 
-`installer-check.ps1` waits out the installer's own 30-second limit three times, so its checks have six shards: `1` is
-the installed copy's update settings and an update while a scanner reads `Ardia.exe`, `2`, `3` and `4` are the updates
-something blocks, `5` is the locked legacy file and `6` is the blocked installers. Every shard but `6` alone checks the
+`installer-check.ps1` waits out the installer's own 30-second limit three times, so its checks have seven shards: `1` is
+the installed copy's update settings, `2`, `3` and `4` are the updates something blocks, `5` is the locked legacy file,
+`6` is the blocked installers and `7` is an update while a scanner reads `Ardia.exe`. Every shard but `6` alone checks the
 install, its registration and the uninstall. A shard whose last update was blocked installs once more after it.
+Unversioned Arm64 runs pass the installer `/waitlimit=3000`, so its three waits take 3 seconds. x64 runs and
+every release leave the 30 seconds that ship, and each blocked update fails if setup gives up before its limit (#17246).
 
 An unversioned full run gives each shard its own free runner: `Windows GPUI (x64)` and `(arm64)` run `6` and `1`, and
-the four `Windows GPUI update` jobs per CPU package the same binaries again and run `2` to `5`. `6` needs no app, so it
+the five `Windows GPUI update` jobs per CPU package the same binaries again and run `2` to `5` and `7`. `6` needs no app, so it
 runs while the build compiles. These jobs and `Windows GPUI smoke (x64)` start with the build, not after it: they check
 out, restore the engine and set up their tools, then wait for `windows-<cpu>-bins`. The wait asks the artifact service
 the upload and download actions use, not the REST API, so it costs nothing from the
@@ -159,7 +161,7 @@ after the engine is ready they take about 30, so those jobs repeat them before t
 
 A release packs each installer once, with full compression, in `Windows GPUI (x64)` and `(arm64)`. Three `Windows GPUI
 installer` jobs per CPU then download that `windows-release-<cpu>` artifact, compare it with its `.sha256` and run shards
-`1,6`, `2,5` and `3,4` on it (#16308). `windows-sign` waits for all six, so nothing unchecked is signed or
+`1,6,7`, `2,5` and `3,4` on it (#16308). `windows-sign` waits for all six, so nothing unchecked is signed or
 published. `scripts/ci/windows-workflow-overlap.test.mjs` fails when a shard has no job.
 
 `GPUI macOS (native)` runs on 12 vCPU at $0.160/min so every ready pull request stays under 4 minutes (on 6 vCPU it took 246 s median / 295 s max, whereas warm 12-vCPU runs take ~114–140 s plus queue, keeping billed cost roughly neutral per run). The bundle stays on 6 vCPU: in #8593, packaging on 6 vCPU cut median billed units from 108 to 60 and added 0.3 minutes across eight runs per tier.
@@ -245,6 +247,10 @@ execution environment.
   (#16874). The PR shepherd starts `windows.yml` on `main` with `build=x64-app` when neither the last `windows-app-cache-saved`
   artifact, its own last start nor the last manual run of `windows.yml` on `main` is under 45 minutes old. A cron can't do this: GitHub ran `caches.yml`'s 15-minute schedule
   every 4 to 8 hours. Main pushes alone left the cache over an hour old 31% of the time.
+- Blacksmith also drops the Arm64 app cache, within minutes to hours of a save. `main`'s Arm64 builds upload the archive they
+  just packed as the unzipped artifact `windows-arm64-cargo-<toolchain>.tar.zst`, kept 3 days, after their binaries and cache.
+  `rust-env`'s `fallback_artifact` restores the newest one from `main` in 16 parallel parts, only when no cache matched, while Rust installs (#17246).
+  Join the parts into a file before unpacking: piping them through Git Bash's `cat` into Windows `tar` took 135 seconds, a file 17.
 - On a warm macOS or Windows test build, select `ardia-test-features` alongside the requested packages.
   Focused Windows pushes also need it on a lockfile miss so the next full PR can reuse the saved dependency
   features. Keep fresh tests for packages used only for feature unification when pruning a scoped cache.

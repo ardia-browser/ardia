@@ -61,6 +61,11 @@ on:
         type: choice
         options: [x64, arm64]
         default: x64
+      build:
+        description: What to build; app stops after the app library for the chosen cpu, for filming with scripts/agent/film-gnome. A run with a version always builds and verifies everything
+        type: choice
+        options: [everything, app]
+        default: everything
       version:
         description: Release version; when set, builds and verifies the full Linux GPUI release packages (.tar.xz, .deb, .rpm, .AppImage, Flatpak, Arch, CLI) as the linux artifact
         type: string
@@ -101,7 +106,7 @@ env:
   GIT_CONFIG_VALUE_1: "30"
 
 concurrency:
-  group: linux-gpui-${{ inputs.cpu || 'x64' }}-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.version == '' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main')) && github.ref || github.run_id }}${{ github.event.pull_request.draft && '-draft' || '' }}${{ inputs.drm && '-drm' || '' }}
+  group: linux-gpui-${{ inputs.cpu || 'x64' }}-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.version == '' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main')) && github.ref || github.run_id }}${{ github.event.pull_request.draft && '-draft' || '' }}${{ inputs.drm && '-drm' || '' }}${{ inputs.build == 'app' && '-app' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.version == '' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main') }}
 
 jobs:
@@ -252,7 +257,7 @@ jobs:
               : "No Linux packaging, platform, engine or dependency file changed, so Linux GPUI skips the build, packaging and smoke test.");
 
       - id: engine-history
-        if: steps.depth.outputs.full == 'true' && inputs.version == '' && inputs.cpu != 'arm64'
+        if: steps.depth.outputs.full == 'true' && inputs.version == '' && inputs.build != 'app' && inputs.cpu != 'arm64'
         run: |
           paths=(
             /engine/ /apps/browser/assets/offline-game/ /apps/browser/assets/offline-game-pipeline/
@@ -1120,7 +1125,7 @@ jobs:
   gpui-scripts:
     name: Linux GPUI scripts
     needs: [gate, identity]
-    if: ${{ !cancelled() && needs.identity.result == 'success' && (needs.identity.outputs.package_build == 'true' && inputs.version == '' || inputs.version != '' && inputs.cpu != 'arm64') && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
+    if: ${{ !cancelled() && needs.identity.result == 'success' && (needs.identity.outputs.package_build == 'true' && inputs.version == '' && inputs.build != 'app' || inputs.version != '' && inputs.cpu != 'arm64') && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -1266,7 +1271,7 @@ jobs:
           - display: Wayland
             suffix: -wayland
     needs: [gate, identity, gpui-x64]
-    if: ${{ !cancelled() && needs.identity.result == 'success' && needs.gpui-x64.result == 'success' && needs.identity.outputs.package_build == 'true' && inputs.version == '' && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
+    if: ${{ !cancelled() && needs.identity.result == 'success' && needs.gpui-x64.result == 'success' && needs.identity.outputs.package_build == 'true' && inputs.version == '' && inputs.build != 'app' && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 45
     permissions:
@@ -1709,7 +1714,7 @@ jobs:
     name: Linux GPUI verify (arm64)${{ matrix.suffix }}
     strategy: *verify_displays
     needs: [gate, identity]
-    if: ${{ !cancelled() && (inputs.cpu == 'arm64' || (inputs.cpu == '' && needs.identity.outputs.arm64_build == 'true')) && needs.identity.result == 'success' && needs.identity.outputs.package_build == 'true' && inputs.version == '' && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
+    if: ${{ !cancelled() && (inputs.cpu == 'arm64' || (inputs.cpu == '' && needs.identity.outputs.arm64_build == 'true')) && needs.identity.result == 'success' && needs.identity.outputs.package_build == 'true' && inputs.version == '' && inputs.build != 'app' && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
     runs-on: blacksmith-8vcpu-ubuntu-2404-arm
     timeout-minutes: 45
     permissions:
@@ -1737,7 +1742,7 @@ jobs:
       matrix:
         suite: ${{ fromJSON(needs.identity.outputs.install_suites) }}
     needs: [gate, identity, gpui-x64]
-    if: ${{ !cancelled() && inputs.cpu != 'arm64' && needs.identity.result == 'success' && needs.gpui-x64.result == 'success' && needs.identity.outputs.package_build == 'true' && needs.identity.outputs.full == 'true' && inputs.version == '' && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
+    if: ${{ !cancelled() && inputs.cpu != 'arm64' && needs.identity.result == 'success' && needs.gpui-x64.result == 'success' && needs.identity.outputs.package_build == 'true' && needs.identity.outputs.full == 'true' && inputs.version == '' && inputs.build != 'app' && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 45
     permissions:

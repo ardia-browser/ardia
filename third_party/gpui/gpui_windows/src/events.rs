@@ -30,6 +30,7 @@ pub(crate) const WM_GPUI_GPU_DEVICE_LOST: u32 = WM_USER + 7;
 pub(crate) const WM_GPUI_DISPLAYS_CHANGED: u32 = WM_USER + 10;
 pub(crate) const WM_GPUI_PRESENTABILITY_CHANGED: u32 = WM_USER + 11;
 pub(crate) const WM_GPUI_ATTACHED_QUIT: u32 = WM_USER + 12;
+pub(crate) const WM_GPUI_PAGE_POINTER: u32 = WM_USER + 13;
 
 pub(crate) const SIZE_MOVE_LOOP_TIMER_ID: usize = 1;
 
@@ -192,6 +193,7 @@ impl WindowsWindowInner {
             DM_POINTERHITTEST => self.handle_dm_pointer_hit_test(wparam),
             WM_GETOBJECT => self.handle_wm_getobject(wparam, lparam),
             WM_GPUI_PRESENTABILITY_CHANGED => self.handle_presentability_changed(wparam),
+            WM_GPUI_PAGE_POINTER => self.handle_page_pointer(wparam),
             WM_GPUI_CURSOR_STYLE_CHANGED
             | WM_GPUI_FORCE_UPDATE_WINDOW
             | WM_GPUI_GPU_DEVICE_LOST => self.handle_gpui_events(handle, msg, wparam, lparam),
@@ -408,6 +410,7 @@ impl WindowsWindowInner {
     fn handle_mouse_move_msg(&self, handle: HWND, lparam: LPARAM, wparam: WPARAM) -> Option<isize> {
         self.start_tracking_mouse(handle, TME_LEAVE);
         self.restore_cursor_after_hide();
+        self.pointer_over_page(HWND::default());
 
         let x = lparam.signed_loword() as f32;
         let y = lparam.signed_hiword() as f32;

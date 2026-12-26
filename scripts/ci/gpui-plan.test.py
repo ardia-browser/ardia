@@ -767,18 +767,40 @@ class MacosLintTest(unittest.TestCase):
 
     def test_sources_another_crate_includes_start_the_jobs_that_compile_them(self):
         tree = planner.git_tree("HEAD")
-        sources = [path for path in tree if path.startswith("crates/") and path.endswith(".rs") and "/proofs/" not in path]
+        packages = planner.cargo_packages()
+        sources = [
+            path for path in tree
+            if path.startswith(("crates/", "third_party/")) and path.endswith(".rs") and "/proofs/" not in path
+        ]
         blobs = planner.read_blobs(tree[path] for path in sources)
+        jobs = {
+            "linux": ("run_linux_portable", "linux_crates_csv"),
+            "macos": ("run_macos", "macos_crates_csv"),
+            "windows": ("run_windows_tests", "windows_test_crates_csv"),
+        }
         shared = set()
         for path in sources:
-            for included in re.findall(r'(?:#\[path\s*=|\binclude!\s*\()\s*"([^"]+\.rs)"', blobs[tree[path]]):
+            owner = planner.crate_dir_for(path, tree)
+            for included in re.findall(r'(?:#\[(?:cfg_attr\([^\]]*,\s*)?path\s*=|\binclude(?:_str|_bytes)?!\s*\()\s*"([^"]+)"', blobs[tree[path]]):
                 target = planner.os.path.normpath(f"{Path(path).parent.as_posix()}/{included}")
-                if target in tree and planner.crate_dir_for(target, tree) != planner.crate_dir_for(path, tree):
-                    shared.add(target)
-                    self.assertIn(planner.platform_path(target), (None, planner.platform_path(path)), target)
-                    if planner.platform_path(path) == "macos":
-                        self.assertTrue(planner.plan(planner.cargo_packages(), [target])["run_macos_lint"], target)
-        self.assertIn("crates/ardia-engine/proofs/occlusion.rs", shared)
+                if target not in tree or planner.crate_dir_for(target, tree) == owner:
+                    continue
+                shared.add((path, target))
+                platform = planner.platform_path(path)
+                with self.subTest(source=path, includes=target):
+                    if target.endswith(".rs"):
+                        self.assertIn(planner.platform_path(target), (None, platform))
+                    platform = platform or planner.platform_path(target)
+                    if platform:
+                        runs, crates = jobs[platform]
+                        plan = planner.plan(packages, [target], land=True)
+                        self.assertTrue(plan[runs])
+                        self.assertIn(packages[owner]["name"], plan[crates].split(","))
+                    if platform == "macos" and target.startswith("crates/"):
+                        self.assertTrue(planner.plan(packages, [target])["run_macos_lint"])
+        included = {target for _, target in shared}
+        self.assertIn("crates/ardia-engine/proofs/occlusion.rs", included)
+        self.assertIn("third_party/gpui/gpui/src/fast/rounded_clip_fixtures.rs", included)
 
 
 if __name__ == "__main__":

@@ -783,6 +783,7 @@ impl AppCoordinator {
     ) {
         self.note_shown_tab_closing(engine_tab);
         self.drop_tab_held_prompts(engine_tab);
+        let capturing = (self.bridge.lock().tab_runtime.get(tab)).is_some_and(|r| r.capturing());
         self.unbind_tab(tab);
         let confirmed = {
             let mut bridge = self.bridge.lock();
@@ -797,17 +798,11 @@ impl AppCoordinator {
                 false
             }
         };
-        let closed = if confirmed {
-            engine.close_now(engine_tab)
+        if capturing {
+            self.close_left_page(tab, engine_tab, confirmed, engine);
         } else {
-            engine.close(engine_tab)
-        };
-        if let Err(problem) = closed
-            && !problem.is_gone()
-        {
-            log::warn!("{tab}'s old page didn't close: {problem}");
+            self.leave_chromium_page(tab, engine_tab, confirmed, engine);
         }
-        self.schedule_memory_trim();
     }
 
     fn refresh_profile_bindings(&self, state: &BrowserState) {

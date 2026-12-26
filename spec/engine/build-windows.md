@@ -362,6 +362,7 @@ a Windows build needs.
 | `chromium-device-emulation-size-reset.patch` | applies | OS-neutral | OS-neutral; applies as on the Mac |
 | `chromium-devtools-find-detach-keeps-selection.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-devtools-device-mode-first-fit.patch` | applies | OS-neutral | Shared; nothing more |
+| `chromium-devtools-screenshot-encoded-on-worker.patch` | applies | OS-neutral | Shared: `page_handler.cc` encodes screenshots on the UI thread on Windows too |
 | `chromium-extension-install-prompt-hook.patch` | applies | OS-neutral | Shared; for ArdiaCore's windows and hooks, inert until a Windows ArdiaCore uses them |
 | `chromium-action-popup-hook.patch` | applies | OS-neutral | `g_ardia_open_action_popup` stays null on Windows, so `chrome.action.openPopup()` opens Chrome's own popup |
 | `chromium-linux-settings-overrides.patch` | applies (`linux,win`) | OS-neutral | The manifest feature list gains `linux`; its `!IS_LINUX` blocks keep Windows exactly as stock |
@@ -397,6 +398,7 @@ a Windows build needs.
 | `chromium-helium-context-menu-cast.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-helium-devtools-inspect-shortcut.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-helium-canvas-noise-keeps-channel-limits.patch` | applies | OS-neutral | Shared; nothing more |
+| `chromium-helium-canvas-noise-in-blocks.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-neterror-game.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-branding.patch` | applies | OS-neutral | The `BRANDING` file; its bundle and team ids are Mac's. Windows install names come from the same file and Helium's Windows branding |
 | `chromium-safe-storage-name.patch` | left out (`mac`) | Mac only | Names the Mac Keychain item. Windows encrypts its Local State key with DPAPI |
@@ -426,6 +428,7 @@ a Windows build needs.
 | `chromium-share-picker-finishes-once.patch` | left out (`mac`) | Mac only | Its only file, `content/app_shim_remote_cocoa/sharing_service_picker.mm`, is the macOS share sheet's delegate and isn't compiled on Windows |
 | `chromium-windowless-page-screen-rects.patch` | applies (`mac,win`) | Mac and shared | Its `render_widget_host_impl.cc` half builds and stays inert until a host hides a page's widget; the `_mac.mm` half isn't compiled on Windows |
 | `chromium-mac-soft-navigation-time-origin.patch` | left out (`mac`) | Mac only | Its only change widens `soft_navigation_heuristics.cc`'s `#if BUILDFLAG(IS_FUCHSIA)` to the Mac (#4318), so on Windows it would only move the engine key |
+| `chromium-mac-mouse-move-cursor-check.patch` | left out (`mac`) | Mac only | Its only file, `content/app_shim_remote_cocoa/render_widget_host_view_cocoa.mm`, is the macOS page view and isn't compiled on Windows |
 | `chromium-freeze-spares-live-connections.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-memory-saver-pinned-tabs.patch` | applies | OS-neutral | OS-neutral; applies as on the Mac |
 | `chromium-embedder-discard-veto.patch` | applies (`mac,win`) | OS-neutral | `//ardia/win`'s `kept_pages.cc` sets `g_ardia_keeps_page` (`AskBeforeDiscards`), so Memory Saver's timer, urgent discards and the app's `sleepIfHidden` spare a page the app keeps (#3860); Windows sets no Memory Saver hook, so that timer is Chrome's |
@@ -466,6 +469,7 @@ a Windows build needs.
 | `chromium-mac-battery-read-off-main.patch` | left out (`mac`) | Mac only | `battery_level_provider_mac.mm` and `power_monitor_device_source_mac.mm` are compiled for macOS alone; Chromium’s Windows provider already reads on a worker (#14267). |
 | `chromium-mac-known-screens-off-main.patch` | left out (`mac`) | Mac only | Its only file, `ui/display/mac/screen_mac.mm`, isn't compiled on Windows |
 | `chromium-mac-frame-adjustment-skips-space-query.patch` | left out (`mac`) | Mac only | Only AppKit asks about Spaces when it fits a window to a changed screen. |
+| `chromium-mac-window-order-only-when-used.patch` | left out (`mac`) | Mac only | Its only file, `components/remote_cocoa/app_shim/window_occlusion_checker_mac.mm`, isn't compiled on Windows |
 | `chromium-zombie-dealloc-tagged-pointers.patch` | left out (`mac`) | Mac only | `components/crash/core/common/objc_zombie.mm` hooks the Objective-C runtime and is compiled only on Apple platforms. |
 | `chromium-ardia-layer.patch` | left out (`mac`) | Mac only | Links Ardia exports from the macOS framework target in `chrome/BUILD.gn` |
 | `chromium-session-ending-hook.patch` | left out (`mac`) | OS-neutral | Its `g_ardia_session_ending` call at the top of `BrowserProcessImpl::EndSession()` is set only by the Mac layer, for the GPUI app's drain when the session ends; Windows has no such app, so the patch would do nothing but move the engine key |
@@ -575,6 +579,7 @@ names a line `series-win` no longer has.
 | `chromium-win-hot-cold-split.patch` | Passes `-mllvm:-hot-cold-split` and `-mllvm:-enable-cold-section` in `chrome_dll` `ldflags` on official non-debug Clang ThinLTO non-component phase-2 Windows builds so LLVM splits cold basic blocks out of hot renderer code paths into `__llvm_cold` (#11413) | Upstream Chromium enables LLVM hot-cold splitting on Windows official ThinLTO builds itself |
 | `chromium-win-cancelled-sign-out.patch` | Ardia stays open when a sign-out or shutdown is cancelled (#14183). Windows then sends `WM_ENDSESSION` with a false `wParam`, which means that the session goes on, and `BrowserDesktopWindowTreeHostWin` ended the browser on every one. The app's own windows already check it (`gpui_windows/src/platform.rs`) | Chromium's `PreHandleMSG` checks `wParam` itself |
 | `chromium-win-ends-at-once.patch` | Ardia's main process ends at once on a busy computer (#16236). Windows only finishes a process when each of its threads has run once more, and low-priority threads wait many seconds for their turn while other programs keep every processor busy. `g_ardia_win_raise_low_threads` (`ardia/win/shutdown_threads.cc`) raises them to normal when a shutdown starts and again right before a sign-out ends the process; `AfterChromeMain` does it right before a normal quit ends | Chromium raises its own threads both when a shutdown starts, before cookies and storage are flushed, and right before `SessionEnding()` ends the process |
+| `chromium-win-native-hosts-end.patch` | A native messaging host that ignores its closed stdin is ended, also after the browser has quit (#16536). Chromium starts hosts through `cmd.exe` and ended only that. While the browser runs, the host now ends with it. At the quit, the browser starts its own program once more with `--type=native-hosts-end` if a host still runs, and waits for nothing: that helper waits for the browser's end, gives the hosts 2 seconds and ends the rest (`ardia/win/native_hosts.h`). A program that the host started stays open, but one that a batch file started ends with it | Chromium ends hosts that stay after a quit, also behind `cmd.exe` |
 
 ## GN args
 

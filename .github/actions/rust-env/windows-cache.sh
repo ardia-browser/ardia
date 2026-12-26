@@ -13,6 +13,39 @@ windows_tar() {
   fi
 }
 
+if [[ $1 == fetch ]]; then
+  base="$GITHUB_WORKSPACE/.cargo-cache-restore"
+  mkdir -p "$base"
+  stage=$(mktemp -d "$base/stage.XXXXXXXX")
+  parts=$(mktemp -d "$RUNNER_TEMP/cargo-copy.XXXXXXXX")
+  trap 'kill $(jobs -p) 2>/dev/null || true; rm -rf "$stage" "$parts"' EXIT
+  copies="repos/$GITHUB_REPOSITORY/actions/artifacts"
+  copy=$(timeout 20 gh api "$copies?name=$ARTIFACT&per_page=30" --jq '[.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == "main" and .workflow_run.head_repository_id == .workflow_run.repository_id)] | max_by(.created_at) // empty | "\(.id) \(.size_in_bytes)"' | tr -d '\r')
+  if [[ -z $copy ]]; then
+    echo "Cargo cache copy: main has no $ARTIFACT"
+    exit 0
+  fi
+  read -r copy size <<< "$copy"
+  url=$(curl -fsS --max-time 20 -o /dev/null -w '%{redirect_url}' -H "Authorization: Bearer $GH_TOKEN" "${GITHUB_API_URL:-https://api.github.com}/$copies/$copy/zip")
+  chunk=$((size / 16 + 1))
+  pids=()
+  for ((part = 0; part < 16; part++)); do
+    curl -fsS --retry 2 --connect-timeout 10 --max-time 60 -r "$((part * chunk))-$(((part + 1) * chunk - 1))" -o "$parts/$part" "$url" &
+    pids+=($!)
+  done
+  for part in "${!pids[@]}"; do
+    wait "${pids[part]}"
+    cat "$parts/$part" >> "$parts/copy.tar.zst"
+    rm "$parts/$part"
+  done
+  "$native_tar" -xf "$(cygpath -m "$parts/copy.tar.zst")" -C "$stage"
+  test -d "$stage/target"
+  rm -rf "$base/ready"
+  mv "$stage" "$base/ready"
+  echo "Cargo cache copy: restored main's $ARTIFACT, artifact $copy, in $SECONDS s"
+  exit 0
+fi
+
 if [[ $1 == unpack && -f $archive.zst ]]; then
   archive+=.zst
 fi

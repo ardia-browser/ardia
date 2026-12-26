@@ -25,6 +25,10 @@ fn forget(key: u16) {
 }
 
 fn outlived_its_window(event: &NSEvent) -> bool {
+    if event.r#type() == NSEventType::LeftMouseDown {
+        gpui::note_key_repeats(false);
+        return false;
+    }
     let key = event.keyCode();
     if event.r#type() == NSEventType::KeyUp {
         gpui::note_key_let_go();
@@ -66,7 +70,9 @@ pub fn install() {
             event.as_ptr()
         }
     });
-    let mask: u64 = (1 << NSEventType::KeyDown.0) | (1 << NSEventType::KeyUp.0);
+    let mask: u64 = (1 << NSEventType::KeyDown.0)
+        | (1 << NSEventType::KeyUp.0)
+        | (1 << NSEventType::LeftMouseDown.0);
     MONITOR.set(unsafe {
         msg_send![class!(NSEvent), addLocalMonitorForEventsMatchingMask: mask, handler: &*handler]
     });

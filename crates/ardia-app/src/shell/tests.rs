@@ -1082,7 +1082,7 @@ fn a_shortcut_held_in_a_page_stops_with_the_window_it_closed(cx: &mut gpui::Test
 
     use crate::ShellEffect;
 
-    type Ran = Rc<RefCell<Vec<usize>>>;
+    type Ran = Rc<RefCell<Vec<(usize, bool)>>>;
     struct Browser(usize, Ran, gpui::FocusHandle);
     impl gpui::Render for Browser {
         fn render(
@@ -1092,7 +1092,7 @@ fn a_shortcut_held_in_a_page_stops_with_the_window_it_closed(cx: &mut gpui::Test
         ) -> impl gpui::IntoElement {
             let note = |at: usize, ran: &Ran| {
                 let ran = ran.clone();
-                move || ran.borrow_mut().push(at)
+                move || ran.borrow_mut().push((at, gpui::key_repeats()))
             };
             let (reserved, plain) = (note(self.0, &self.1), note(self.0, &self.1));
             gpui::div()
@@ -1122,17 +1122,22 @@ fn a_shortcut_held_in_a_page_stops_with_the_window_it_closed(cx: &mut gpui::Test
         })
         .collect();
     cx.run_until_parked();
-    let mut press = |cx: &mut gpui::TestAppContext, at: usize, is_repeat: bool, held: bool| {
-        let effect = ShellEffect::RunPageShortcut {
-            window: windows[at].0.clone(),
-            command: "closeWindow".to_owned(),
-            hold: 0,
-            pressed: vec!["w".to_owned()],
-            is_repeat,
-            held_since_a_window_closed: held,
-        };
-        cx.update(|cx| shell.apply(effect, cx));
+    let shortcut = |at: usize, is_repeat: bool, held: bool| ShellEffect::RunPageShortcut {
+        window: windows[at].0.clone(),
+        command: "closeWindow".to_owned(),
+        hold: 0,
+        pressed: vec!["w".to_owned()],
+        is_repeat,
+        held_since_a_window_closed: held,
+    };
+    let mut run = |cx: &mut gpui::TestAppContext, effects: Vec<ShellEffect>| {
+        cx.update(|cx| {
+            for effect in effects {
+                shell.apply(effect, cx);
+            }
+        });
         cx.run_until_parked();
+        assert!(!gpui::key_repeats(), "it ends with the shortcut");
         std::mem::take(&mut *ran.borrow_mut())
     };
     let close = |cx: &mut gpui::TestAppContext, at: usize| {
@@ -1144,29 +1149,28 @@ fn a_shortcut_held_in_a_page_stops_with_the_window_it_closed(cx: &mut gpui::Test
         .unwrap();
     };
 
-    assert_eq!(press(cx, 0, false, false), [0]);
-    assert!(!gpui::key_repeats());
+    let none: [(usize, bool); 0] = [];
+    assert_eq!(run(cx, vec![shortcut(0, false, false)]), [(0, false)]);
     assert_eq!(
-        press(cx, 0, true, false),
-        [0],
-        "it repeats in its own window"
-    );
-    assert!(
-        gpui::key_repeats(),
-        "a question it opened isn't answered by it"
+        run(
+            cx,
+            vec![shortcut(0, true, false), shortcut(0, false, false)]
+        ),
+        [(0, true), (0, false)],
+        "it repeats in its own window, and each one says so for itself"
     );
     close(cx, 0);
-    assert_eq!(press(cx, 1, true, true), [0usize; 0]);
+    assert_eq!(run(cx, vec![shortcut(1, true, true)]), none);
     assert_eq!(
-        press(cx, 1, false, true),
-        [0usize; 0],
+        run(cx, vec![shortcut(1, false, true)]),
+        none,
         "Chromium can miss it"
     );
     assert_eq!(
-        press(cx, 1, true, false),
-        [1],
+        run(cx, vec![shortcut(1, true, false)]),
+        [(1, true)],
         "let go while another app was in front"
     );
     close(cx, 1);
-    assert_eq!(press(cx, 2, false, false), [2]);
+    assert_eq!(run(cx, vec![shortcut(2, false, false)]), [(2, false)]);
 }

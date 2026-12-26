@@ -9,14 +9,30 @@ use crate::{App, DispatchEventResult, PlatformInput, Window, WindowId};
 const MOST_KEYS: usize = 16;
 const LATEST_QUEUED_REPEAT: Duration = Duration::from_millis(250);
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 enum Repeating {
+    #[default]
     No,
     Yes,
     LetGo(Instant),
 }
 
 impl Repeating {
+    fn noted(repeats: bool) -> Self {
+        if repeats {
+            Repeating::Yes
+        } else {
+            Repeating::No
+        }
+    }
+
+    fn let_go(self, now: Instant) -> Self {
+        match self {
+            Repeating::Yes => Repeating::LetGo(now),
+            unchanged => unchanged,
+        }
+    }
+
     fn at(self, now: Instant) -> bool {
         match self {
             Repeating::No => false,
@@ -40,18 +56,12 @@ thread_local! {
 
 #[doc(hidden)]
 pub fn note_key_repeats(repeats: bool) {
-    KEY_REPEATS.set(if repeats {
-        Repeating::Yes
-    } else {
-        Repeating::No
-    });
+    KEY_REPEATS.set(Repeating::noted(repeats));
 }
 
 #[doc(hidden)]
 pub fn note_key_let_go() {
-    if matches!(KEY_REPEATS.get(), Repeating::Yes) {
-        KEY_REPEATS.set(Repeating::LetGo(Instant::now()));
-    }
+    KEY_REPEATS.set(KEY_REPEATS.get().let_go(Instant::now()));
 }
 
 #[doc(hidden)]
@@ -201,7 +211,6 @@ impl App {
         marked_repeat: bool,
         held_since_a_window_closed: bool,
     ) -> bool {
-        note_key_repeats(marked_repeat || held_since_a_window_closed);
         let windows = &self.windows;
         self.held_keys.outlived_its_window(
             window,
@@ -219,12 +228,55 @@ impl App {
 mod tests {
     use super::{Duration, Instant, LATEST_QUEUED_REPEAT, Repeating};
 
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Step {
+        Press,
+        Repeat,
+        LetGo,
+        Click,
+        Wait,
+    }
+
+    const STEPS: [Step; 5] = [
+        Step::Press,
+        Step::Repeat,
+        Step::LetGo,
+        Step::Click,
+        Step::Wait,
+    ];
+    const WAIT: Duration = Duration::from_millis(100);
+
+    fn asked_by_a_repeat(steps: &[Step]) -> bool {
+        let said = |step: &Step| matches!(step, Step::Press | Step::Repeat | Step::Click);
+        let Some(last) = steps.iter().rposition(said) else {
+            return false;
+        };
+        let waits = steps[last + 1..]
+            .iter()
+            .skip_while(|step| **step != Step::LetGo)
+            .filter(|step| **step == Step::Wait)
+            .count() as u32;
+        steps[last] == Step::Repeat && WAIT * waits < LATEST_QUEUED_REPEAT
+    }
+
     #[test]
-    fn a_repeat_still_queued_when_its_key_is_let_go_stays_a_repeat() {
-        let let_go = Instant::now();
-        let after = |wait| Repeating::LetGo(let_go).at(let_go + wait);
-        assert!(after(Duration::ZERO) && after(LATEST_QUEUED_REPEAT / 2));
-        assert!(!after(LATEST_QUEUED_REPEAT));
-        assert!(Repeating::Yes.at(let_go) && !Repeating::No.at(let_go));
+    fn only_a_repeat_that_nothing_followed_counts_as_one_in_every_order_of_steps() {
+        const LENGTH: u32 = 7;
+        let start = Instant::now();
+        for plan in 0..STEPS.len().pow(LENGTH) {
+            let (mut state, mut now) = (Repeating::default(), start);
+            let mut done = Vec::with_capacity(LENGTH as usize);
+            for at in 0..LENGTH {
+                let step = STEPS[plan / STEPS.len().pow(at) % STEPS.len()];
+                done.push(step);
+                match step {
+                    Step::Press | Step::Click => state = Repeating::noted(false),
+                    Step::Repeat => state = Repeating::noted(true),
+                    Step::LetGo => state = state.let_go(now),
+                    Step::Wait => now += WAIT,
+                }
+                assert_eq!(state.at(now), asked_by_a_repeat(&done), "{done:?}");
+            }
+        }
     }
 }

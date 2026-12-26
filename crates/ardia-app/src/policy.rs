@@ -378,7 +378,6 @@ impl AppCoordinator {
             return false;
         }
         if event.kind == ardia_engine::KeyEventKind::Up {
-            gpui::note_key_let_go();
             if let Some(released) = crate::linux_page_keys::released_modifier(event.key_code) {
                 self.linux_page_holds.lock().release(released);
             }

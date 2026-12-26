@@ -718,7 +718,7 @@ mod macos {
                 let _: () = msg_send![app, postEvent: event, atStart: Bool::YES];
                 let next: Option<Retained<AnyObject>> = msg_send![
                     app,
-                    nextEventMatchingMask: (1u64 << 10) | (1u64 << 11),
+                    nextEventMatchingMask: (1u64 << 1) | (1u64 << 10) | (1u64 << 11),
                     untilDate: ptr::null_mut::<AnyObject>(),
                     inMode: &*ns_string(c"kCFRunLoopDefaultMode"),
                     dequeue: Bool::YES
@@ -748,6 +748,8 @@ mod macos {
         ensure(!gpui::key_repeats(), "a press is no repeat")?;
         closes("holding it in the same window", close_tab(&little, true))?;
         ensure(gpui::key_repeats(), "holding it is a repeat")?;
+        deliver(&mouse_down(&little, 20., 20.));
+        ensure(!gpui::key_repeats(), "a click ends it")?;
         closes(
             "holding it into another window while the first is open",
             close_tab(&behind, true),

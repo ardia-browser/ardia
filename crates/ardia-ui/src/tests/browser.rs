@@ -2050,6 +2050,45 @@ fn a_close_shortcut_is_a_repeat_until_its_key_or_a_button_says_otherwise(cx: &mu
 }
 
 #[gpui::test]
+fn only_a_second_press_answers_the_download_question_in_every_order_of_key_events(
+    cx: &mut TestAppContext,
+) {
+    if cx.read(crate::platform::current).is_mac() {
+        return;
+    }
+    const EVENTS: usize = 6;
+    for plan in 0..1usize << EVENTS {
+        let b = H::open(cx);
+        b.add_download(cx, "d-2", "big.iso", "", "");
+        let close = HostCall::CloseWindow(b.window.clone());
+        let keystroke = gpui::Keystroke::parse("ctrl-shift-w").expect("the close shortcut");
+        let (mut down, mut presses) = (false, 0);
+        for at in 0..EVENTS {
+            let lets_go = down && (plan >> at) & 1 == 1;
+            let mut visual = b.visual(cx);
+            if lets_go {
+                visual.simulate_event(gpui::KeyUpEvent {
+                    keystroke: keystroke.clone(),
+                });
+            } else {
+                presses += usize::from(!down);
+                visual.simulate_event(gpui::KeyDownEvent {
+                    keystroke: keystroke.clone(),
+                    is_held: down,
+                    prefer_character_input: false,
+                });
+            }
+            down = !lets_go;
+            visual.run_until_parked();
+            assert_eq!(b.has_call(&close), presses > 1, "plan {plan:b}, event {at}");
+            if presses > 1 {
+                break;
+            }
+        }
+    }
+}
+
+#[gpui::test]
 fn toast_rise_out_updates_and_unpainted_deadline(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
     for later in [Some(60_000), None] {

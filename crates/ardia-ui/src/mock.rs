@@ -405,6 +405,7 @@ struct Recorded {
     devtools_sizes: Vec<[f32; 2]>,
     page_focus_refused: std::collections::HashSet<TabId>,
     page_focus_asks: Vec<TabId>,
+    toast_commands: Vec<String>,
     keyboard: keyboard::KeyboardHolder,
     pages_to_refocus: Vec<(WindowId, TabId)>,
     page_frames: HashMap<TabId, ardia_engine::PageFrame>,
@@ -1012,10 +1013,6 @@ impl MockUiHost {
 
     pub fn refuse_page_focus(&self, tab: TabId) {
         self.recorded.lock().page_focus_refused.insert(tab);
-    }
-
-    pub fn page_focus_asks(&self) -> Vec<TabId> {
-        self.recorded.lock().page_focus_asks.clone()
     }
 
     pub fn commit_document(&self, window: WindowId, tab: TabId) {
@@ -1974,6 +1971,11 @@ impl UiHost for MockUiHost {
 
     fn tracks_page_slots(&self) -> bool {
         self.recorded.lock().tracks_page_slots
+    }
+
+    fn toast_command(&self, command: &str) -> bool {
+        self.recorded.lock().toast_commands.push(command.to_owned());
+        false
     }
 
     fn page_views_never_attach(&self) -> bool {

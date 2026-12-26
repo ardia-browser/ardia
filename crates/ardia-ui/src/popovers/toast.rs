@@ -31,7 +31,7 @@ mod focus;
 mod stack;
 
 pub use ardia_state::windows::{TOAST_ACTION_MS, next_toast_id};
-pub use focus::ToastFocus;
+pub use focus::{ToastFocus, plain_tab};
 pub use stack::{MAX_FRAME_STEP_MS, ToastStack};
 pub const TOAST_MS: i64 = 2_600;
 

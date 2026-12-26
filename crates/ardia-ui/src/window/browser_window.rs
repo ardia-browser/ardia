@@ -533,14 +533,7 @@ impl BrowserWindowView {
                 Self::release_viewport_focus,
             ));
         }
-        for handle in toast_focus.handles() {
-            subscriptions.push(cx.on_focus_in(handle, window, |this, window, cx| {
-                this.toast_focus_changed(window, cx)
-            }));
-            subscriptions.push(cx.on_blur(handle, window, |this, window, cx| {
-                this.toast_focus_changed(window, cx)
-            }));
-        }
+        subscriptions.extend(toast_focus.watch(window, cx, Self::toast_focus_changed));
         let store = StoreLink::scoped_from_revision(
             host.store(),
             Interest::Topics(Topics::ALL),
@@ -1397,45 +1390,16 @@ impl BrowserWindowView {
         self.on_store(Topics::ALL, window, cx);
     }
 
-    fn shown_two_button_toasts(&self) -> Vec<u64> {
-        self.state
-            .window(self.window_id.as_str())
-            .into_iter()
-            .flat_map(|browser| crate::popovers::toast::shown_toasts(&self.state, browser))
-            .filter(|toast| crate::popovers::toast::has_two_buttons(toast))
-            .map(|toast| toast.id)
-            .collect()
-    }
-
     fn sync_toast_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let two_buttons = self.shown_two_button_toasts();
-        self.toast_focus.assign(&two_buttons);
-        if let Some((None, chip)) = self.toast_focus.focused(window) {
-            let next = two_buttons
-                .last()
-                .and_then(|id| self.toast_focus.chips(*id))
-                .map_or(&self.focus, |chips| &chips[chip]);
-            window.focus(next, cx);
-        }
-        if self.toast_focus.focused(window).and_then(|(id, _)| id) != self.ui.toast_hold.focused {
-            self.toast_focus_changed(window, cx);
-        }
+        self.toast_focus
+            .sync(&self.state, &self.window_id, &self.focus, window, cx);
+        self.toast_focus_changed(window, cx);
     }
 
     fn toast_focus_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let on = self.toast_focus.focused(window).and_then(|(id, _)| id);
-        let Some(id) = on.or(self.ui.toast_hold.focused) else {
-            return;
-        };
-        self.handle(
-            Msg::ToastHeld {
-                id,
-                by: crate::popovers::toast::HoldBy::Focus,
-                held: on.is_some(),
-            },
-            window,
-            cx,
-        );
+        if let Some(msg) = self.toast_focus.hold_change(&self.ui.toast_hold, window) {
+            self.handle(msg, window, cx);
+        }
     }
 
     fn tab_into_toast(
@@ -1444,39 +1408,24 @@ impl BrowserWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let on_toast = self.toast_focus.focused(window).is_some();
-        let modifiers = event.keystroke.modifiers;
-        if event.keystroke.key != "tab"
-            || modifiers.control
-            || modifiers.alt
-            || modifiers.platform
-            || modifiers.function
-        {
+        let Some(back) = crate::popovers::toast::plain_tab(event) else {
+            return;
+        };
+        let (state, own, root) = (&self.state, &self.window_id, &self.focus);
+        if self.toast_focus.step(back, state, own, root, window, cx) {
             return;
         }
-        let back = modifiers.shift;
-        let on_root = window
+        let on_root_or_stop = window
             .focused(cx)
-            .is_none_or(|focused| focused == self.focus);
-        let two_buttons = self.shown_two_button_toasts();
-        if two_buttons.is_empty() || !(on_toast || on_root) {
-            let on_chrome_stop = window.focused(cx).is_some_and(|focused| focused.tab_stop);
-            if crate::sidebar::app_menu::shown_on(crate::platform::current(cx))
-                && (on_root || on_chrome_stop)
-            {
-                cx.stop_propagation();
-                ardia_telemetry::counts::count("chrome_tab_moves");
-                if back {
-                    window.focus_prev(cx);
-                } else {
-                    window.focus_next(cx);
-                }
+            .is_none_or(|focused| focused == self.focus || focused.tab_stop);
+        if on_root_or_stop && crate::sidebar::app_menu::shown_on(crate::platform::current(cx)) {
+            cx.stop_propagation();
+            ardia_telemetry::counts::count("chrome_tab_moves");
+            if back {
+                window.focus_prev(cx);
+            } else {
+                window.focus_next(cx);
             }
-            return;
-        }
-        cx.stop_propagation();
-        if let Some(target) = self.toast_focus.after_tab(&two_buttons, back, window) {
-            window.focus(target, cx);
         }
     }
 
@@ -1667,9 +1616,7 @@ impl BrowserWindowView {
                 }
             }
             Msg::ToastAction { id, command } => {
-                if self.toast_focus.focused(window).is_some() {
-                    window.focus(&self.focus, cx);
-                }
+                self.toast_focus.leave(&self.focus, window, cx);
                 self.dispatch(
                     Action::DismissToast {
                         window: self.window_id.clone(),

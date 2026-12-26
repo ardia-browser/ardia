@@ -1518,6 +1518,32 @@ fn tab_reaches_the_buttons_of_every_two_button_toast(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn enter_and_space_press_the_button_of_an_older_toast(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    for key in ["enter", "space"] {
+        for (tabs, command) in [(3, "busyTabKeep:1"), (4, "busyTabSleep:1")] {
+            let b = H::open(cx);
+            for id in [1, 2] {
+                let now = motion_clock::now_ms();
+                let mut toast = mk_toast(id, format!("toast {id}"), now, Some(60_000));
+                toast.action = Some(format!("busyTab:{id}"));
+                b.push_toast(cx, toast);
+            }
+            arrive(&b, cx);
+            b.update(cx, |v, window, cx| window.focus(&v.focus, cx));
+            for _ in 0..tabs {
+                b.keys(cx, "tab");
+            }
+            b.keys(cx, key);
+            assert_eq!(b.host.toast_commands(), [command], "{key}");
+            assert_eq!(b.toast_ids(), [2], "{key} leaves the newer toast");
+            let on = b.update(cx, |v, window, _| v.toast_focus.focused(window));
+            assert_eq!(on, None, "{key} hands the keyboard back");
+        }
+    }
+}
+
+#[gpui::test]
 fn a_toast_that_takes_over_a_focused_button_waits_like_the_one_before(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
     let b = H::open(cx);

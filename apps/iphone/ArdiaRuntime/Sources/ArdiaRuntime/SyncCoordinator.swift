@@ -808,13 +808,14 @@ public final class SyncCoordinator {
       let deviceId = try syncNewDeviceId()
       var installed = false
       defer { if Task.isCancelled, !installed { secrets.remove(deviceId: deviceId) } }
+      let keyed = secrets.deviceIds()
       try await secrets.save(entropy: entropy, deviceId: deviceId)
       guard !Task.isCancelled else { return false }
       await setAsideDamagedSession()
       guard !Task.isCancelled else { return false }
       let stopping = SyncStopping.read(directory: paths.sync)
       let stopped = stopping.list?.deviceIds ?? []
-      let replaced = (self.pairing.map { [$0.deviceId] + $0.ghosts } ?? []) + stopped
+      let replaced = (self.pairing.map { [$0.deviceId] + $0.ghosts } ?? keyed) + stopped
       let retiring = (try? LegacySyncPairing.retiring(directory: paths.sync)) ?? []
       let kept = [self.pairing?.deviceId, stopping.list?.pending?.deviceId].compactMap(\.self) + retiring
       let ghosts = SyncStopping.unique(kept + replaced, excluding: deviceId)

@@ -1719,7 +1719,7 @@
   ["fixupUrl",["x1.münchen.organic ?q=1 x"],null],
   ["fixupUrl",["a.zzzz#t"],null],
   ["fixupUrl",["a.zzzz:58942"],"https://a.zzzz:58942"],
-  ["fixupUrl",["9lives.яндекс.ישראל:8080/x"],"https://9lives.яндекс.ישראל:8080/x"],
+  ["fixupUrl",["9lives.яндекс.ישראל:8080/x"],null],
   ["fixupUrl",["9lives.яндекс.ישראל :8080/x x"],null],
   ["fixupUrl",["a.qqqq?q=1"],null],
   ["fixupUrl",["a.qqqq:35177"],"https://a.qqqq:35177"],

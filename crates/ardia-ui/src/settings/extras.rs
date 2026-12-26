@@ -1825,8 +1825,11 @@ pub fn run(
                 let copied_at = motion_clock::now();
                 view.extras.copied = Some((argument.to_owned(), copied_at));
                 cx.spawn(async move |this, cx| {
-                    motion_clock::sleep_until(cx.background_executor().clone(), copied_at + COPIED_FOR)
-                        .await;
+                    motion_clock::sleep_until(
+                        cx.background_executor().clone(),
+                        copied_at + COPIED_FOR,
+                    )
+                    .await;
                     let _ = this.update(cx, |_, cx| cx.notify());
                 })
                 .detach();

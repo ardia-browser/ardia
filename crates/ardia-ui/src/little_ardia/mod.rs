@@ -885,21 +885,19 @@ impl LittleArdiaWindowView {
             "std:undo:" | "std:redo:" | "searchWithLittleArdia" | "toggleKeepOnTop" => {
                 self.host.run_app_command(self.window_id.clone(), id)
             }
-            "copyUrl" => {
-                match self.panel.copy_highlighted_url(cx) {
-                    Some(Ok(toast)) => {
-                        ardia_telemetry::counts::count("little_ardia_url_copies");
-                        self.host.dispatch(Action::PushToast {
-                            window: self.window_id.clone(),
-                            toast,
-                        });
-                    }
-                    Some(Err(_)) => {}
-                    None => {
-                        self.copy_url(cx);
-                    }
+            "copyUrl" => match self.panel.copy_highlighted_url(cx) {
+                Some(Ok(toast)) => {
+                    ardia_telemetry::counts::count("little_ardia_url_copies");
+                    self.host.dispatch(Action::PushToast {
+                        window: self.window_id.clone(),
+                        toast,
+                    });
                 }
-            }
+                Some(Err(_)) => {}
+                None => {
+                    self.copy_url(cx);
+                }
+            },
             "reload" | "forceReload" => {
                 if let Some(tab) = tab {
                     self.host

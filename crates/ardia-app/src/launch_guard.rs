@@ -159,6 +159,14 @@ mod start_failure_tests {
         events
     }
 
+    fn kept_locally(started: &Started) -> usize {
+        let _ = started.client.persist_now(SETTLE);
+        let local = started.client.data_dir().join("Telemetry").join("local");
+        let (kept, _) = crate::report_local::collect(&local, 0);
+        let kept = String::from_utf8(kept).unwrap();
+        kept.matches("\"event\":\"app_start_failed\"").count()
+    }
+
     fn block_the_queue(dir: &DataDir) -> std::path::PathBuf {
         let queue = dir.path(QUEUE_DOC).unwrap();
         let _ = std::fs::remove_file(&queue);
@@ -247,8 +255,11 @@ mod start_failure_tests {
         let mut started = start_isolated(true);
         let dir = fail_a_start(&started);
         let queue = block_the_queue(&dir);
-        look(&started, &dir);
-        assert_eq!(left(&dir), [false, true]);
+        for _ in 0..3 {
+            look(&started, &dir);
+            assert_eq!(left(&dir), [false, true]);
+            assert_eq!(kept_locally(&started), 1);
+        }
         std::fs::remove_dir_all(&queue).unwrap();
         assert!(started.client.persist_now(SETTLE));
         let first = queued(&dir);
@@ -266,6 +277,7 @@ mod start_failure_tests {
             assert!(first[0][field].is_string());
             assert_eq!(again[0][field], first[0][field]);
         }
+        assert_eq!(kept_locally(&started), 1);
     }
 
     #[test]

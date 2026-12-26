@@ -15,7 +15,7 @@ pub fn quiet_unless_counting() -> Option<crate::counts::CountingNothing> {
 
 pub struct Started {
     pub client: Arc<crate::Client>,
-    dir: tempfile::TempDir,
+    _dir: tempfile::TempDir,
     _serial: MutexGuard<'static, ()>,
     _scope: Option<crate::scope::Entered>,
 }
@@ -24,26 +24,24 @@ impl Started {
     pub fn folder(&self) -> &std::path::Path {
         self._dir.path()
     }
+
+    pub fn restart(&mut self) {
+        self.client = client_in(self.folder());
+    }
+
+    pub fn restart_spelled_differently(&mut self) {
+        self.client = client_in(&self.folder().join("."));
+        assert_ne!(
+            self.client.data_dir().as_os_str(),
+            self.folder().as_os_str()
+        );
+    }
 }
 
 impl Drop for Started {
     fn drop(&mut self) {
         crate::client::stop();
         COUNTING_HERE.with(|here| here.set(false));
-    }
-}
-
-impl Started {
-    pub fn restart(&mut self) {
-        self.client = client_in(self.dir.path());
-    }
-
-    pub fn restart_spelled_differently(&mut self) {
-        self.client = client_in(&self.dir.path().join("."));
-        assert_ne!(
-            self.client.data_dir().as_os_str(),
-            self.dir.path().as_os_str()
-        );
     }
 }
 
@@ -99,7 +97,7 @@ pub fn start_shared(sharing: bool) -> Started {
     let _ = crate::counts::take(crate::consent_now().as_ref());
     Started {
         client,
-        dir,
+        _dir: dir,
         _serial: serial,
         _scope: None,
     }

@@ -148,6 +148,13 @@ impl LocalStore {
         }
     }
 
+    pub(crate) fn holds(&self, day: &str, uuid: &str) -> bool {
+        let mark = format!("\"uuid\":\"{uuid}\"");
+        self.buffer.iter().any(|(_, line)| line.contains(&mark))
+            || std::fs::read(self.dir.join(format!("{day}.jsonl")))
+                .is_ok_and(|kept| String::from_utf8_lossy(&kept).contains(&mark))
+    }
+
     pub fn record(&mut self, day: String, line: String) {
         if self.gate.sealed() {
             return;

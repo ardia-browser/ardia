@@ -200,6 +200,7 @@ enum Msg {
     Local {
         day: String,
         line: String,
+        once: Option<String>,
         after_clears: u64,
     },
     SaveChoice,
@@ -867,7 +868,7 @@ impl Client {
         if delivery.local
             && let Some(line) = crate::local::event_line(&record, at, sharing)
         {
-            self.deliver_local(utc_day(at), line);
+            self.deliver_local(utc_day(at), line, options.uuid.clone());
         }
         if !sharing {
             self.dropped_while_off.fetch_add(1, Ordering::Relaxed);
@@ -913,7 +914,7 @@ impl Client {
         );
         line.insert("message".into(), json!(message));
         line.insert("attributes".into(), Value::Object(with_session.clone()));
-        self.deliver_local(utc_day(at), Value::Object(line).to_string());
+        self.deliver_local(utc_day(at), Value::Object(line).to_string(), None);
         if !sharing {
             return;
         }
@@ -1567,8 +1568,9 @@ impl Worker {
             Msg::Local {
                 day,
                 line,
+                once,
                 after_clears,
-            } => self.record_local(day, line, after_clears),
+            } => self.record_local(day, line, once, after_clears),
             Msg::SaveChoice => {
                 self.client.write_saved();
             }
@@ -2083,6 +2085,7 @@ pub(crate) mod tests {
         h.worker.handle(Msg::Local {
             day: utc_day(now_ms()),
             line: "{}".to_owned(),
+            once: None,
             after_clears: 0,
         });
         let normal = h.worker.local.due().unwrap();
@@ -2532,6 +2535,7 @@ pub(crate) mod tests {
         Msg::Local {
             day: utc_day(now_ms()),
             line: line.into(),
+            once: None,
             after_clears: h.client.local_clears(),
         }
     }

@@ -51,10 +51,11 @@ impl Client {
         self.wake().then_some(done)
     }
 
-    pub(super) fn deliver_local(&self, day: String, line: String) {
+    pub(super) fn deliver_local(&self, day: String, line: String, once: Option<String>) {
         self.deliver(Msg::Local {
             day,
             line,
+            once,
             after_clears: self.local_clears(),
         });
     }
@@ -114,9 +115,17 @@ impl super::Worker {
         }
     }
 
-    pub(super) fn record_local(&mut self, day: String, line: String, after_clears: u64) {
+    pub(super) fn record_local(
+        &mut self,
+        day: String,
+        line: String,
+        once: Option<String>,
+        after_clears: u64,
+    ) {
         self.carry_out_clears();
-        if after_clears == self.client.local_clears() {
+        if after_clears == self.client.local_clears()
+            && !once.is_some_and(|uuid| self.local.holds(&day, &uuid))
+        {
             self.local.record(day, line);
         }
     }

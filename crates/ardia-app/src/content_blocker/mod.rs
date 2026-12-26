@@ -316,7 +316,7 @@ async fn page_loaded(
         if started.elapsed() > PAGE_LOAD_LIMIT {
             return Err("the extension page didn't load".into());
         }
-        if delay(Duration::from_millis(50)).await.is_err() {
+        if delay(Duration::from_millis(8)).await.is_err() {
             return Err("the extension page's wait timer didn't start".into());
         }
     }

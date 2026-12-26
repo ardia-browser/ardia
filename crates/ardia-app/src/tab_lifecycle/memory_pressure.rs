@@ -20,6 +20,7 @@ const FOOTPRINT_CRITICAL_MAX_BYTES: u64 = 4_608 << 20;
 const FOOTPRINT_HYSTERESIS_BYTES: u64 = 256 << 20;
 const MEMORY_TRIM_DEBOUNCE: Duration = Duration::from_secs(5);
 const MEMORY_TRIM_MIN_GAP: Duration = Duration::from_secs(30);
+const STARTUP_MEMORY_TRIM_DELAY: Duration = Duration::from_secs(6);
 
 #[derive(Debug, Default)]
 pub(super) struct FootprintWatch {
@@ -272,6 +273,26 @@ impl AppCoordinator {
             }
         };
         (with_footprint_pressure(system, next), true)
+    }
+
+    pub(crate) fn schedule_startup_memory_trim(&self) {
+        self.schedule_startup_memory_trim_after(STARTUP_MEMORY_TRIM_DELAY);
+    }
+
+    pub(super) fn schedule_startup_memory_trim_after(&self, delay: Duration) {
+        if self.is_shutting_down() {
+            return;
+        }
+        self.later_under(
+            "ardia-startup-memory-trim",
+            crate::counted::token(),
+            delay,
+            |coordinator| {
+                if !coordinator.is_shutting_down() {
+                    coordinator.schedule_memory_trim();
+                }
+            },
+        );
     }
 
     pub(crate) fn schedule_memory_trim(&self) {

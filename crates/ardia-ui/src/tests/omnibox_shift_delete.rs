@@ -121,6 +121,27 @@ fn holding_shift_delete_after_a_cut_never_removes_a_suggestion(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn a_hold_that_cut_in_one_window_removes_nothing_in_the_next(cx: &mut TestAppContext) {
+    for platform in [Platform::Linux, Platform::Windows] {
+        let first = searching(cx, platform);
+        first.keys(cx, "cmd-a");
+        shift_delete(&first, cx, false);
+        assert_eq!(field(&first, cx), "", "{platform:?}");
+        let next = searching(cx, platform);
+        for _ in 0..3 {
+            shift_delete(&next, cx, true);
+        }
+        assert_eq!(visited(&next), VISITED.len(), "{platform:?}");
+        shift_delete(&next, cx, false);
+        assert_eq!(
+            visited(&next),
+            VISITED.len() - 1,
+            "{platform:?}: a new press does"
+        );
+    }
+}
+
+#[gpui::test]
 fn a_refused_clipboard_keeps_the_text_and_the_suggestion(cx: &mut TestAppContext) {
     const ADDRESS: &str = "https://alpha.example/one";
     for platform in [Platform::Linux, Platform::Windows] {

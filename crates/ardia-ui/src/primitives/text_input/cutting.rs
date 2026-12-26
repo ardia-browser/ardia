@@ -1,14 +1,16 @@
-use gpui::{Context, Window};
+use gpui::{Context, Global, Window};
 
 use super::{Cut, CutSelected, TextInput};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum ShiftDelete {
+enum ShiftDelete {
     #[default]
     NothingSelected,
     Refused,
     Cut,
 }
+
+impl Global for ShiftDelete {}
 
 impl ShiftDelete {
     fn takes(&mut self, repeats: bool, cut: impl FnOnce() -> Self) -> bool {
@@ -41,13 +43,11 @@ impl TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut held = self.session.as_ref().map_or_default(|s| s.shift_delete);
+        let mut held = *cx.default_global::<ShiftDelete>();
         let taken = held.takes(gpui::key_repeats(), || {
             self.cut_for_shift_delete(window, cx)
         });
-        if let Some(session) = &mut self.session {
-            session.shift_delete = held;
-        }
+        cx.set_global(held);
         if !taken {
             cx.propagate();
         }

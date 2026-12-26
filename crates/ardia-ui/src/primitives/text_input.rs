@@ -487,7 +487,6 @@ struct TextInputOptions {
 #[derive(Default)]
 struct FocusSession {
     secure_claim: Option<SecureInputClaim>,
-    shift_delete: cutting::ShiftDelete,
 }
 
 #[derive(Default)]

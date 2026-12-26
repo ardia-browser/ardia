@@ -155,6 +155,36 @@ mod tests {
     }
 
     #[test]
+    fn holding_saves_waits_for_the_one_that_is_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, _) =
+            BrowserStore::open(DataDir::new(dir.path()), LoadOptions::default()).unwrap();
+        let (reached, resume) = fence_tests::pause_next_daily_backup_in(dir.path());
+        change(&store);
+        store.flush_soon();
+        reached.recv_timeout(WAIT).unwrap();
+        std::thread::scope(|scope| {
+            let (held, returned) = mpsc::channel();
+            let store = &store;
+            scope.spawn(move || {
+                store.hold_saves();
+                held.send(store.shared.queue.lock().saving).unwrap();
+            });
+            let early = returned.recv_timeout(Duration::from_millis(200));
+            resume.send(()).unwrap();
+            assert!(early.is_err(), "the running save was not waited for");
+            assert_eq!(returned.recv_timeout(WAIT), Ok(false));
+        });
+        let saves = store.saves();
+        change(&store);
+        store.flush_soon();
+        assert_eq!(store.saves(), saves);
+        store.release_saves();
+        assert!(store.flush(WAIT));
+        assert!(store.saves() > saves);
+    }
+
+    #[test]
     fn an_abandoned_store_never_says_saved() {
         let dir = tempfile::tempdir().unwrap();
         let (store, _) =

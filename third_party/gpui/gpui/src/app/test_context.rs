@@ -142,6 +142,16 @@ impl TestAppContext {
         self.test_platform.platform_info.set(platform_info);
     }
 
+    #[allow(missing_docs)]
+    pub fn set_gpu(&mut self, specs: Option<crate::GpuSpecs>, failures: crate::GpuFrameFailures) {
+        *self.test_platform.gpu.borrow_mut() = (specs, Some(failures));
+    }
+
+    #[allow(missing_docs)]
+    pub fn set_window_gpu(&mut self, specs: crate::GpuSpecs) {
+        *self.test_platform.window_gpu.borrow_mut() = Some(specs);
+    }
+
     /// Creates a new `TestAppContext`. Usually you can rely on `#[gpui::test]` to do this for you.
     pub fn build(dispatcher: TestDispatcher, fn_name: Option<&'static str>) -> Self {
         let arc_dispatcher = Arc::new(dispatcher.clone());

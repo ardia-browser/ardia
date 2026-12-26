@@ -1,23 +1,20 @@
-use gpui::{App, GpuFrameFailures};
+use gpui::{App, GpuFrameFailures, GpuSpecs};
 
 pub(crate) fn lines(cx: &mut App) -> String {
-    let windows = cx.active_window().into_iter().chain(cx.windows());
-    windows
-        .collect::<Vec<_>>()
-        .into_iter()
-        .find_map(|handle| {
-            handle
-                .update(cx, |_, window, _| {
-                    let graphics = window.gpu_specs()?;
-                    Some(describe(
-                        &graphics.device_name,
-                        window.gpu_frame_failures().as_ref(),
-                    ))
-                })
-                .ok()
-                .flatten()
-        })
-        .unwrap_or_else(|| describe("", None))
+    let Some(graphics) = cx.gpu_specs().or_else(|| window_graphics(cx)) else {
+        return describe("", None);
+    };
+    describe(&graphics.device_name, cx.gpu_frame_failures().as_ref())
+}
+
+fn window_graphics(cx: &mut App) -> Option<GpuSpecs> {
+    let mut windows = cx.active_window().into_iter().chain(cx.windows());
+    windows.find_map(|handle| {
+        handle
+            .update(cx, |_, window, _| window.gpu_specs())
+            .ok()
+            .flatten()
+    })
 }
 
 fn describe(name: &str, failures: Option<&GpuFrameFailures>) -> String {
@@ -39,6 +36,43 @@ fn describe(name: &str, failures: Option<&GpuFrameFailures>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::TestAppContext;
+
+    fn card(name: &str) -> GpuSpecs {
+        GpuSpecs {
+            device_name: name.to_owned(),
+            ..Default::default()
+        }
+    }
+
+    #[gpui::test]
+    fn a_report_asks_the_app_when_every_window_is_closed(cx: &mut TestAppContext) {
+        assert_eq!(cx.update(lines), "graphics: unknown");
+        let failures = GpuFrameFailures {
+            count: 2,
+            last: Some("Caused GPU Hang Error".to_owned()),
+        };
+        cx.set_gpu(Some(card("Apple M2 Pro")), failures);
+        assert!(cx.windows().is_empty());
+        assert_eq!(
+            cx.update(lines),
+            "graphics: Apple M2 Pro\nfailed frames: 2, last error: Caused GPU Hang Error"
+        );
+    }
+
+    #[gpui::test]
+    fn a_report_without_a_card_says_nothing_about_frames(cx: &mut TestAppContext) {
+        cx.set_gpu(None, GpuFrameFailures::default());
+        assert_eq!(cx.update(lines), "graphics: unknown");
+    }
+
+    #[gpui::test]
+    fn a_report_asks_a_window_when_the_app_cannot_name_the_card(cx: &mut TestAppContext) {
+        cx.set_window_gpu(card("AMD Radeon"));
+        assert_eq!(cx.update(lines), "graphics: unknown");
+        cx.add_empty_window();
+        assert_eq!(cx.update(lines), "graphics: AMD Radeon");
+    }
 
     #[test]
     fn a_report_names_the_graphics_card_and_the_frames_it_failed() {

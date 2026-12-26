@@ -654,6 +654,15 @@ pub trait Platform: 'static {
     /// Registers a callback invoked when the reported power mode changes.
     fn on_power_mode_change(&self, _callback: Box<dyn FnMut()>) {}
 
+    #[allow(missing_docs)]
+    fn gpu_specs(&self) -> Option<GpuSpecs> {
+        None
+    }
+    #[allow(missing_docs)]
+    fn gpu_frame_failures(&self) -> Option<GpuFrameFailures> {
+        None
+    }
+
     /// Sets the application's process-wide identity and user-visible name.
     ///
     /// The identifier is used for platform identity mechanisms such as the
@@ -1850,10 +1859,6 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         false
     }
     fn gpu_specs(&self) -> Option<GpuSpecs>;
-    #[allow(missing_docs)]
-    fn gpu_frame_failures(&self) -> Option<GpuFrameFailures> {
-        None
-    }
 
     fn update_ime_position(&self, _bounds: Bounds<Pixels>);
 

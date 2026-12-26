@@ -499,8 +499,13 @@ pub const OTHER_SITE_LINKS: Options = &[("same", "Same tab"), ("peek", "Peek")];
 const TAB_HOLD: Options = &[("group", "Group, then split view"), ("split", "Split view")];
 const SLEEP_UNUSED: Options = &[
     ("never", "Never"),
+    ("5m", "5 minutes"),
+    ("15m", "15 minutes"),
+    ("30m", "30 minutes"),
     ("1h", "1 hour"),
+    ("2h", "2 hours"),
     ("4h", "4 hours"),
+    ("8h", "8 hours"),
     ("12h", "12 hours"),
     ("24h", "1 day"),
 ];

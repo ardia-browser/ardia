@@ -328,15 +328,9 @@ fn incognito_windows_hold_no_pinned_tabs_or_groups() {
         .expect("a tab");
     assert!(w.state.tabs[&pinned].pin.is_none());
     let b = w.open_tab(&private, "b.com");
-    assert!(
-        w.try_act(Action::GroupTabs {
-            tabs: vec![pinned.clone(), b.clone()],
-            name: "G".into(),
-            pinned: true,
-        })
-        .is_err()
-    );
-    let g = group(&mut w, &[&pinned, &b], false);
+    let g = group(&mut w, &[&pinned, &b], true);
+    assert!(!w.state.groups[&g].pinned);
+    assert_eq!(w.state.groups[&g].tab_ids, vec![pinned, b]);
     assert!(
         w.try_act(Action::UpdateGroup {
             group: g.clone(),

@@ -1217,9 +1217,7 @@ impl DesktopShared {
                 };
                 event.insert("window".into(), json!(window.get()));
                 named_window = Some(window);
-            } else if event.get("event").and_then(Value::as_str) == Some("devToolsChanged")
-                && let Some(window) = named_tab.and_then(|tab| tab.window)
-            {
+            } else if let Some(window) = named_tab.and_then(|tab| tab.window) {
                 event.insert("window".into(), json!(window.get()));
             }
             let mut named_profile = None;
@@ -6658,7 +6656,7 @@ mod tests {
             send(
                 &host,
                 "bridge",
-                json!({ "event": event, "key": key, "windowHandle": "20480", "prompt": body }),
+                json!({ "event": event, "key": key, "prompt": body }),
             );
         };
         prompt(

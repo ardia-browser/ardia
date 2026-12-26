@@ -25,7 +25,6 @@ os-split-outside-adapter crates/ardia-app/src/ipc_wire.rs 2 native: only a Unix 
 os-split-outside-adapter crates/ardia-app/src/media/pip.rs 1 history: captions in Picture in Picture are macOS only until #13147
 os-split-outside-adapter crates/ardia-app/src/middle_click_autoscroll.rs 1 native: Chromium already scrolls this way on Windows and Linux
 os-split-outside-adapter crates/ardia-app/src/os_secrets/mod.rs 2 native: DPAPI
-os-split-outside-adapter crates/ardia-app/src/password_app_pairing.rs 1 history: wording per OS; ask ardia_state::platform_copy for the finished text
 os-split-outside-adapter crates/ardia-app/src/path_picker.rs 1 native: the Windows save dialog picks its own first folder
 os-split-outside-adapter crates/ardia-app/src/plugins/v3/bridge.rs 7 native: wakes a blocked accept through a Unix pipe
 os-split-outside-adapter crates/ardia-app/src/plugins/v3/crx.rs 3 native: a path's raw bytes per OS, as Chromium hashes them
@@ -43,9 +42,7 @@ os-split-outside-adapter crates/ardia-app/src/race_lab/mod.rs 1 history: a test 
 os-split-outside-adapter crates/ardia-app/src/relaunch/mod.rs 1 history: which launch arguments a relaunch keeps
 os-split-outside-adapter crates/ardia-app/src/relaunch/no_update.rs 2 native: the Windows installer restarts Ardia itself
 os-split-outside-adapter crates/ardia-app/src/screen_capture/patience.rs 4 native: only on Windows does a capture wait for another program's window to draw
-os-split-outside-adapter crates/ardia-app/src/sync_engine/recovery_kit.rs 2 history: a Unix folder mode, which ardia_fs::fs_modes wraps, and one wording
 os-split-outside-adapter crates/ardia-app/src/sync_engine/recovery_kit/files.rs 3 native: kill(2) and OpenProcess
-os-split-outside-adapter crates/ardia-app/src/sync_engine/recovery_kit/page.rs 3 history: wording per OS; ask ardia_state::platform_copy for the finished text
 os-split-outside-adapter crates/ardia-app/src/telemetry/mod.rs 2 history: adds native messaging counts from a Unix-only module
 os-split-outside-adapter crates/ardia-app/src/telemetry_events/crashes.rs 5 native: crash report formats differ per OS
 os-split-outside-adapter crates/ardia-app/src/updater/staged_copies.rs 2 native: access(2)

@@ -14,7 +14,7 @@ const git = (...args) => {
     return null;
   }
 };
-const checks = (source) => [...source.matchAll(/(?<![.\w"'`])test(?:\.\w+)?\(\s*(["'`])((?:\\.|(?!\1)[^\\])*)\1([\s\S]*?)(?=\n\s*\}\);|\n\s*test\b|$)/g)]
+const checks = (source) => [...source.matchAll(/^[^"'`\n]*(?<![.\w])test(?:\.\w+)?\(\s*(["'`])((?:\\.|(?!\1)[^\\])*)\1([\s\S]*?)(?=\n\s*\}\);|\n\s*test\b|(?![\s\S]))/gm)]
   .map(([, , title, body]) => ({ title, body }));
 const added = (before, now) => {
   const left = checks(before);
@@ -45,7 +45,7 @@ test("the rule for new checks sees every added check, and lets one be edited, re
   const one = 'test("one", () => {\n  assert.ok(first);\n});\n';
   const two = 'test("a \\"quoted\\" two", () => {\n  assert.ok(second);\n});\n';
   const before = one + two;
-  for (const check of ['test("new", () => {});\n', "test('new', () => {\n});\n", "test(`new`, () => {\n});\n", '  test(\n    "new",\n    () => {\n    });\n', 'test.skip("new", () => {\n});\n']) {
+  for (const check of ['test("new", () => {});\n', "test('new', () => {\n});\n", "test(`new`, () => {\n});\n", '  test(\n    "new",\n    () => {\n    });\n', 'test.skip("new", () => {\n});\n', 'if (onMac) test("new", () => {\n});\n']) {
     assert.deepEqual(added(before, before + check), ["new"], check);
     assert.deepEqual(added(before, check + before), ["new"], check);
     assert.deepEqual(added(before, one + check), ["new"], `${check} in place of another`);
@@ -55,5 +55,5 @@ test("the rule for new checks sees every added check, and lets one be edited, re
   assert.deepEqual(added(before, one.replace("first", "changed") + two), []);
   assert.deepEqual(added(before, one.replace('"one"', '"renamed"') + two), []);
   assert.deepEqual(added(before, two + one), []);
-  assert.deepEqual(added("", 'assert.ok(pattern.test("not a check"));\n'), []);
+  for (const line of ['assert.ok(pattern.test("not a check"));\n', `const fixture = ' test("fixture", () => {});';\n`]) assert.deepEqual(added(before, line + before), [], line);
 });

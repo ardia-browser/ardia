@@ -422,7 +422,7 @@ test("Checks plans scoped shards from the same test sources the run reads", () =
 
 test("a check in its own file counts for the test that runs it", () => {
   const testFile = "scripts/gpui-invariants.test.mjs";
-  const checks = globSync("scripts/gpui-invariants/*.mjs");
+  const checks = globSync("scripts/gpui-invariants/*.mjs").map((file) => file.replace(/\\/g, "/"));
   assert.ok(checks.length > 0);
   const named = namedPaths(testFile, testSource(testFile));
   const macSource = `${testSource(testFile)}\nprocess.platform === ${JSON.stringify("darwin")}`;

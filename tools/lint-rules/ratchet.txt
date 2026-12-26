@@ -5,8 +5,6 @@ os-split-outside-adapter crates/ardia-app/src/auto_clean_up.rs 2 history: Linux 
 os-split-outside-adapter crates/ardia-app/src/boot.rs 1 native: the engine names profile folders differently on Windows
 os-split-outside-adapter crates/ardia-app/src/child_cpu/counters.rs 1 native: reads Windows memory counters
 os-split-outside-adapter crates/ardia-app/src/cli/mod.rs 2 native: the engine's profile folder and the macOS bundle id
-os-split-outside-adapter crates/ardia-app/src/config_settings.rs 1 history: passes the current OS to a shared shortcut function; one entry point without it is enough
-os-split-outside-adapter crates/ardia-app/src/config_theme/schemas.rs 1 history: passes the current OS to a shared shortcut function; one entry point without it is enough
 os-split-outside-adapter crates/ardia-app/src/control_approvals.rs 14 native: reads device, inode, owner and mode through Unix file metadata
 os-split-outside-adapter crates/ardia-app/src/control_doorbell/transport/mod.rs 2 native: a Unix socket's peer credentials
 os-split-outside-adapter crates/ardia-app/src/control_methods.rs 3 native: Unix open flags and file metadata
@@ -17,8 +15,6 @@ os-split-outside-adapter crates/ardia-app/src/extension_package.rs 4 history: op
 os-split-outside-adapter crates/ardia-app/src/file_arms/mod.rs 1 history: file transfers are offered only on macOS though the Unix code runs on Linux
 os-split-outside-adapter crates/ardia-app/src/folder_watch/backend.rs 6 native: Windows watches a folder's parents by itself
 os-split-outside-adapter crates/ardia-app/src/folder_watch/paths.rs 5 native: Windows path separators and letter case
-os-split-outside-adapter crates/ardia-app/src/global_hotkey/mod.rs 1 history: passes the current OS to a shared shortcut function; one entry point without it is enough
-os-split-outside-adapter crates/ardia-app/src/global_hotkey/search.rs 1 history: passes the current OS to a shared shortcut function; one entry point without it is enough
 os-split-outside-adapter crates/ardia-app/src/handoff.rs 1 history: window focus alone decides on Linux and Windows; GPUI knows app activity everywhere
 os-split-outside-adapter crates/ardia-app/src/host_window/mod.rs 1 native: reads a window's geometry from Windows
 os-split-outside-adapter crates/ardia-app/src/idle_profiles/folders.rs 2 history: compares two folders by file id; ardia_fs::beneath reads it
@@ -56,7 +52,6 @@ os-split-outside-adapter crates/ardia-app/src/sync_engine/recovery_kit/files.rs 
 os-split-outside-adapter crates/ardia-app/src/sync_engine/recovery_kit/page.rs 3 history: wording per OS; ask ardia_state::platform_copy for the finished text
 os-split-outside-adapter crates/ardia-app/src/telemetry/mod.rs 2 history: adds native messaging counts from a Unix-only module
 os-split-outside-adapter crates/ardia-app/src/telemetry_events/crashes.rs 5 native: crash report formats differ per OS
-os-split-outside-adapter crates/ardia-app/src/telemetry_snapshot.rs 1 history: passes the current OS to a shared shortcut function; one entry point without it is enough
 os-split-outside-adapter crates/ardia-app/src/updater/staged_copies.rs 2 native: access(2)
 os-split-outside-adapter crates/ardia-app/src/webkit/notifications.rs 1 history: a Unix file mode; ardia_fs::fs_modes wraps the call
 os-split-outside-adapter crates/ardia-app/src/windows_updates.rs 13 native: Windows file handles, paths and process flags; the Unix half serves its tests

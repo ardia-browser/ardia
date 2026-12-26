@@ -107,6 +107,7 @@ struct PageNotice {
   uint64_t page = 0;
   bool gone = false;
   uint64_t committed = 0;
+  std::optional<bool> pointer_locked = std::nullopt;
 };
 
 class PageNotices {
@@ -118,7 +119,7 @@ class PageNotices {
       return;
     }
     if (!gone && !notices_.empty() && notices_.back().page == page &&
-        !notices_.back().gone && notices_.back().committed == 0) {
+        IsFocus(notices_.back())) {
       return;
     }
     notices_.push_back(PageNotice{page, gone, 0});
@@ -139,6 +140,20 @@ class PageNotices {
     Trim();
   }
 
+  void PushPointerLock(uint64_t page, bool locked) {
+    if (page == 0) {
+      return;
+    }
+    for (PageNotice& notice : notices_) {
+      if (notice.page == page && notice.pointer_locked.has_value()) {
+        notice.pointer_locked = locked;
+        return;
+      }
+    }
+    notices_.push_back(PageNotice{page, false, 0, locked});
+    Trim();
+  }
+
   std::optional<PageNotice> Pop() {
     if (notices_.empty()) {
       return std::nullopt;
@@ -153,7 +168,8 @@ class PageNotices {
 
  private:
   static bool IsFocus(const PageNotice& notice) {
-    return !notice.gone && notice.committed == 0;
+    return !notice.gone && notice.committed == 0 &&
+           !notice.pointer_locked.has_value();
   }
 
   bool EraseFirst(bool (*evictable)(const std::deque<PageNotice>&, size_t)) {
@@ -204,6 +220,12 @@ inline std::string PageNoticeJson(const PageNotice& notice) {
     return std::string("{\"page\":\"") + std::to_string(notice.page) +
            "\",\"event\":\"committed\",\"seq\":\"" +
            std::to_string(notice.committed) + "\"}";
+  }
+  if (notice.pointer_locked.has_value()) {
+    return std::string("{\"page\":\"") + std::to_string(notice.page) +
+           "\",\"event\":\"" +
+           (*notice.pointer_locked ? "pointer_locked" : "pointer_unlocked") +
+           "\"}";
   }
   return std::string("{\"page\":\"") + std::to_string(notice.page) +
          "\",\"event\":\"" + (notice.gone ? "gone" : "focused") + "\"}";

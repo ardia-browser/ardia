@@ -353,6 +353,7 @@
         playbackState: sessionState !== "none" ? sessionState : el ? (el.paused || el.ended ? "paused" : "playing") : "none",
         position: onTimeline ? onTimeline.position : (el?.currentTime ?? 0),
         duration: Number.isFinite(duration) ? duration : null,
+        endless: duration === Infinity,
         playbackRate: onTimeline ? onTimeline.playbackRate : (el?.playbackRate ?? 1),
         hasVideo: !!el && el.tagName === "VIDEO" && el.videoWidth > 0,
         actions: [...actions.keys()],

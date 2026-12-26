@@ -1,9 +1,11 @@
+use serde_json::Value;
+
 use super::session::{MediaCommand, NowPlaying};
 
 const SEEK_ACTIONS: [&str; 3] = ["seekto", "seekforward", "seekbackward"];
 
 pub fn by(now: &mut NowPlaying, seconds: f64, now_ms: f64) -> Option<MediaCommand> {
-    if has_nowhere_to_skip(now) {
+    if now.skips == Skips::GoNowhere {
         return None;
     }
     if let Some(length) = now.duration {
@@ -13,11 +15,29 @@ pub fn by(now: &mut NowPlaying, seconds: f64, now_ms: f64) -> Option<MediaComman
     Some(MediaCommand::SeekBy(seconds))
 }
 
-fn has_nowhere_to_skip(now: &NowPlaying) -> bool {
-    now.is_live()
-        && !SEEK_ACTIONS
-            .iter()
-            .all(|seek| now.actions.iter().any(|action| action == seek))
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Skips {
+    #[default]
+    Move,
+    GoNowhere,
+}
+
+impl Skips {
+    pub fn of(endless: Option<&Value>, duration: Option<f64>, actions: &[String]) -> Skips {
+        let engine_can_seek = || {
+            SEEK_ACTIONS
+                .iter()
+                .all(|seek| actions.iter().any(|action| action == seek))
+        };
+        let nowhere = endless
+            .and_then(Value::as_bool)
+            .unwrap_or_else(|| duration.is_none() && !engine_can_seek());
+        if nowhere {
+            Skips::GoNowhere
+        } else {
+            Skips::Move
+        }
+    }
 }
 
 #[cfg(test)]
@@ -32,6 +52,15 @@ mod tests {
         actions: &[&str],
         action: MediaAction,
     ) -> (Option<MediaCommand>, f64) {
+        pressed_when(Value::Null, duration, actions, action)
+    }
+
+    fn pressed_when(
+        endless: Value,
+        duration: Value,
+        actions: &[&str],
+        action: MediaAction,
+    ) -> (Option<MediaCommand>, f64) {
         let mut book = MediaBook::default();
         let tab = TabId::from("t1");
         let report = NowPlaying::sanitized(&json!({
@@ -39,6 +68,7 @@ mod tests {
             "playbackState": "paused",
             "position": 60.0,
             "duration": duration,
+            "endless": endless,
             "timestamp": 1000.0,
             "hasVideo": true,
             "actions": actions,
@@ -82,6 +112,26 @@ mod tests {
         assert_eq!(
             pressed(Value::Null, &engine_seeks, MediaAction::Ahead),
             (Some(MediaCommand::SeekBy(15.0)), 60.0)
+        );
+    }
+
+    #[test]
+    fn a_page_that_says_whether_its_stream_is_endless_is_believed() {
+        let every_seek = ["seekto", "seekforward", "seekbackward"];
+        for duration in [Value::Null, json!(90.0)] {
+            assert_eq!(
+                pressed_when(json!(true), duration, &every_seek, MediaAction::Back),
+                (None, 60.0)
+            );
+        }
+        assert_eq!(
+            pressed_when(
+                json!(false),
+                Value::Null,
+                &["seekbackward"],
+                MediaAction::Back
+            ),
+            (Some(MediaCommand::SeekBy(-15.0)), 60.0)
         );
     }
 

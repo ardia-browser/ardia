@@ -128,7 +128,7 @@
       const named = meta && meta.artwork && meta.artwork.length ? rankedArt(meta.artwork) : [];
       const art = named.find(isFetchableArt) || poster || (named.length ? named[0] : null);
       const state = fromSession !== "none" ? fromSession : playing(m) ? "playing" : "paused";
-      const duration = durationOf(m);
+      const duration = pagePosition && pagePosition.duration > 0 ? pagePosition.duration : m.duration;
       post("nowPlaying", {
         title: (meta && meta.title) || document.title || "",
         artist: (meta && meta.artist) || "",
@@ -137,6 +137,7 @@
         playbackState: state,
         position: positionOf(m, state),
         duration: isFinite(duration) ? duration : null,
+        endless: durationOf(m) === Infinity,
         playbackRate: pagePosition ? pagePosition.playbackRate : m.playbackRate || 1,
         timestamp: Date.now(),
         hasVideo: m.tagName === "VIDEO" && m.videoWidth > 0,

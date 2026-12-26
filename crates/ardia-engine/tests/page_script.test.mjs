@@ -1618,6 +1618,20 @@ test("the 15 second buttons never seek a live stream, by the element or by the s
   }
 });
 
+test("the page tells the player whether its media is endless", () => {
+  const env = loadPageScript({ overrides: withSessionArtworks([]) });
+  const video = playingVideo(env);
+  assert.equal(nowPlayingReports(env).at(-1).endless, false);
+  const session = env.sandbox.navigator.mediaSession;
+  for (const [duration, timeline, endless] of [[Infinity, null, true], [Infinity, 3600, false], [90, Infinity, true], [NaN, null, false]]) {
+    video.duration = duration;
+    session.setPositionState(timeline ? { duration: timeline, position: 30 } : undefined);
+    env.receive("media", JSON.stringify({ action: "report" }));
+    env.flushTimers();
+    assert.equal(nowPlayingReports(env).at(-1).endless, endless, `${duration} ${timeline}`);
+  }
+});
+
 test("the 15 second buttons still skip a recorded video and a live one with a rewindable timeline", () => {
   const plain = skippedVideo({ duration: 120 });
   plain.skip(15);

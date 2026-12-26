@@ -103,6 +103,8 @@
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helper.h"
 #include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
+#include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
+#include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_destroyer.h"
 #include "chrome/browser/profiles/profile_manager.h"
@@ -1059,6 +1061,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     }
     wanted_keyboard_pages_.ForgetWindow(window_handle);
     ForgetWaylandHost(window_handle);
+    const auto released_profile = shown_profiles_.extract(window_handle);
     attached_windows_.Detach(window_handle);
     extension_windows_.WindowDetached(window_handle);
   }
@@ -1462,6 +1465,34 @@ class LinuxAppHost : public BrowserCollectionObserver,
 
   void ForgetProfile(Profile* profile) {
     profile_names_.erase(profile);
+    ReleaseShownProfile(profile);
+  }
+
+  void HoldShownProfile(uint64_t window, Profile* profile) {
+    if (!attached_windows_.Contains(window) || linux_app::IsHiddenParent(window)) {
+      return;
+    }
+    auto& held = shown_profiles_[window];
+    if (held && held->profile() == profile) {
+      return;
+    }
+    const bool can_hold = !profile->IsOffTheRecord() &&
+                          !profile->ShutdownStarted() &&
+                          !ardia::IsProfileDeletionPending(profile->GetPath()) &&
+                          !g_browser_process->IsShuttingDown();
+    const auto previous = std::exchange(
+        held, can_hold ? ScopedProfileKeepAlive::TryAcquire(
+                             profile, ProfileKeepAliveOrigin::kBrowserWindow)
+                       : nullptr);
+  }
+
+  void ReleaseShownProfile(const Profile* profile) {
+    std::vector<std::unique_ptr<ScopedProfileKeepAlive>> released;
+    for (auto& [window, held] : shown_profiles_) {
+      if (held && held->profile() == profile) {
+        released.push_back(std::move(held));
+      }
+    }
   }
 
   bool ShowsTab(content::WebContents* contents) const {
@@ -2583,6 +2614,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     }
     NoteAppTabReturnedForAutoPictureInPicture(contents, was_left);
     extension_windows_.TabShown(parent, contents);
+    HoldShownProfile(parent, browser->GetProfile());
     FinishExtensionTabShows(key);
     return OkDict();
   }
@@ -3799,6 +3831,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
   std::map<uint64_t, Browser*> extension_view_browsers_;
   ardia::desktop::DesktopHostCore core_;
   std::map<Profile*, std::string> profile_names_;
+  std::map<uint64_t, std::unique_ptr<ScopedProfileKeepAlive>> shown_profiles_;
   std::map<uint64_t, std::string> keyboard_wanted_;
   linux_app::ExtensionWindows extension_windows_{*this};
   PageShortcutHandler page_shortcuts_;

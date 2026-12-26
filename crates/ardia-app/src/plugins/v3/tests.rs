@@ -850,13 +850,13 @@ fn diffing_one_changed_tab_costs_a_small_multiple_of_listing_or_serialising_the_
             listing = listing.min(started.elapsed());
             assert_eq!(listed.len(), to.tabs.len());
             let started = Instant::now();
-            let serialised: Vec<Vec<u8>> = to
+            let bytes: usize = to
                 .tabs
                 .values()
-                .map(|tab| serde_json::to_vec(tab.as_ref()).unwrap())
-                .collect();
+                .map(|tab| serde_json::to_vec(tab.as_ref()).unwrap().len())
+                .sum();
             serialising = serialising.min(started.elapsed());
-            assert_eq!(serialised.len(), to.tabs.len());
+            assert!(bytes > to.tabs.len());
             let mut watch = TabWatch::default();
             watch.prime(from, false);
             let started = Instant::now();

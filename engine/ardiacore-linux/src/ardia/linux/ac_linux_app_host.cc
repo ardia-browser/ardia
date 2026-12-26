@@ -2885,7 +2885,9 @@ class LinuxAppHost : public BrowserCollectionObserver,
             clip, hosted.placement_seq)) {
       return false;
     }
-    linux_app::RoundWaylandPage(browser, hosted.corners, clip);
+    linux_app::RoundWaylandPage(
+        browser, hosted.corners, gfx::Size(placement.width, placement.height),
+        clip);
     return true;
   }
 
@@ -3563,8 +3565,9 @@ class LinuxAppHost : public BrowserCollectionObserver,
     if (window_handle == 0 || hosted.parent != window_handle) {
       return ErrorDict("the extension view belongs to another window");
     }
-    hosted.view->SetCornerRadii(corners);
     const gfx::NativeWindow native = hosted.view->native_window();
+    hosted.view->SetCornerRadii(gfx::ScaleRoundedCorners(
+        corners, 1.f / linux_app::WaylandUiScale(native)));
     const auto [anchor_x, anchor_y] = PopupAnchorOffset(placement);
     if (!PlaceWaylandNative(
             native, window_handle,

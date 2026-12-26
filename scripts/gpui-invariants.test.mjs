@@ -675,7 +675,10 @@ test("Linux hands a window move to the window manager only after a held drag pas
   const waylandClient = production(read(`${linux}/linux/wayland/client.rs`));
   assert.match(waylandClient, /state\.fast_move_gate\.pressed\(/);
   assert.match(waylandClient, /if button == MouseButton::Left && button_state == wl_pointer::ButtonState::Released\s*\{\s*state\.fast_move_gate\.released\(\);\s*state\.fast_move_press = None;\s*\}\s*if state\.mouse_focused_window\.is_none\(\)/, "a left release disarms the gate even over a native view");
-  assert.match(waylandClient, /wl_pointer::Event::Leave \{ \.\. \} => \{\s*drop\(state\);\s*this\.pointer_left\(\);\s*\}/);
+  assert.match(waylandClient, /wl_pointer::Event::Leave \{ \.\. \} => \{\s*drop\(state\);\s*this\.pointer_left_surface\(\);\s*\}/);
+  assert.match(waylandClient, /state\.held_pointer\.left\(held\)\s*\};\s*if exits \{\s*self\.pointer_left\(\);\s*\}/, "leaving with no button held ends at once");
+  assert.match(waylandClient, /state\.held_pointer\.batch_ended\(\)\)\s*\{\s*self\.pointer_left\(\);\s*\}/, "a held button that left and entered nothing, as when the compositor takes over a move, ends with its batch");
+  assert.match(waylandClient, /Enter::ExitThenFresh => self\.pointer_left\(\),/, "a held button that enters another window ends first");
   const pointerLeft = block(waylandClient, /fn pointer_left\(&self\) \{([\s\S]*?)\n    \}/, "WaylandClientStatePtr::pointer_left");
   assert.match(pointerLeft, /state\.fast_move_gate\.released\(\);\s*state\.fast_move_press = None;/, "leaving the surface, or losing the seat's pointer, drops a pending move");
   assert.match(read("crates/ardia-ui/src/sidebar/header/press_to_drag.rs"), /super::move_window_after_drag\(window\);/, "PressToDrag starts its move only after its own drag, so it must not be gated a second time in another coordinate space");
@@ -689,6 +692,32 @@ test("Linux hands a window move to the window manager only after a held drag pas
   assert.match(waylandMoveStart, /if state\.lifting_touch \{\s*return WindowMoveStart::Deferred;\s*\}\s*match state\.fast_move_gate\.request\(\)/, "a tap presses the title bar only once its touch is over, so it must never start a move (#14791)");
   assert.match(waylandClient, /if let Some\(press\) = start_move \{\s*window\.begin_window_move\(Some\(press\)\);\s*\}/);
   assert.doesNotMatch(waylandClient, /\} else \{\s*state\.fast_move_gate\.released\(\);/, "another button's press must not drop a held left drag's pending move");
+});
+
+test("a held key can't act on the window behind the one it closed (#17115)", () => {
+  const gpui = read("third_party/gpui/gpui/src/window.rs");
+  const dispatch = block(gpui, /(fn dispatch_scoped_event\([\s\S]*?let frame_demand_before)/, "dispatch_scoped_event");
+  assert.match(dispatch, /held_keys::drop_outlived\(self, &event, cx\)/);
+  const x11 = read("third_party/gpui/gpui_linux/src/linux/x11/client.rs");
+  assert.match(block(x11, /(\n {12}Event::KeyPress\(event\) => \{[\s\S]*?PlatformInput::KeyDown)/, "KeyPress"), /fast_key_repeats\.is_repeat\(&event\)[\s\S]*dispatch_native_key\(is_repeat, names, /, "X11 sends a repeat as a new press");
+  assert.match(block(x11, /(pub fn drop_window\([\s\S]*?\n {4}\}\n)/, "drop_window"), /\.window_closed\(/);
+  const effects = read("crates/ardia-app/src/shell/effects.rs");
+  assert.match(block(effects, /(ShellEffect::RunPageShortcut \{[\s\S]*?dispatch_page_shortcut)/, "RunPageShortcut"), /page_key_outlived_its_window\(/);
+});
+
+test("a held key can't answer the question its first press opened (#17158)", () => {
+  const view = read("crates/ardia-ui/src/window/browser_window.rs");
+  assert.match(block(view, /(fn request_close\([\s\S]*?\n {4}\}\n)/, "request_close"), /if self\.confirm_close\.is_some\(\) && gpui::key_repeats\(\) \{\s+return;/);
+  const both = ["note_key_repeats", "note_key_let_go"];
+  const reports = {
+    "third_party/gpui/gpui/src/fast/held_keys.rs": both,
+    "crates/ardia-app/src/held_keys/macos.rs": both,
+    "crates/ardia-app/src/page_keys.rs": both,
+    "crates/ardia-app/src/shell/effects.rs": ["note_key_repeats"],
+  };
+  for (const [path, calls] of Object.entries(reports)) {
+    for (const call of calls) assert.match(production(read(path)), new RegExp(`(?<!fn )\\b${call}\\(`), `${path} sees keys the others don't, so it calls ${call}`);
+  }
 });
 
 test("keys a focused page hands to Ardia never wait on or give up for the bridge lock (#12753)", () => {
@@ -7571,4 +7600,20 @@ test("the page script never cancels a pinch as a Command scroll (#16959)", () =>
   assert.match(script, /const isPinch = \(e\) => withControl\(e\) && !controlHeld;/);
   const blocking = [...script.matchAll(/\["wheel", (\w+), blocking\]/g)].map((match) => match[1]);
   assert.deepEqual([...new Set(blocking)], ["onCommandWheel"], "a new wheel listener that can cancel must let pinches through too");
+});
+
+test("a Wayland drag stays with its window until the button is released (#17098)", () => {
+  const client = production(read(waylandClient));
+  const window = production(read("third_party/gpui/gpui_linux/src/linux/wayland/window.rs"));
+  const leave = block(client, /wl_pointer::Event::Leave \{ \.\. \} => \{([\s\S]*?)\n            \}/, "the pointer's Leave");
+  assert.match(leave, /this\.pointer_left_surface\(\);/, "GNOME 49 and newer send Leave in the middle of a drag, so it can't end the drag by itself");
+  assert.doesNotMatch(leave, /pointer_left\(\)/);
+  assert.match(client, /state\.button_pressed = Some\(button\);\s*if let Some\(window\) = &state\.mouse_focused_window \{\s*window\.keep_pointer\(true\);/, "a press takes the pointer over the window's pages");
+  assert.equal([...client.matchAll(/\.keep_pointer\(false\)/g)].length, 3, "a release, an exit and a fresh Enter each give the pages their input back");
+  assert.match(window, /if !keeps_pointer \{\s*apply_input_region\(/, "a frame drawn during a drag leaves the pages out of the pointer's way");
+  assert.match(client, /if state\.held_pointer\.ignores_button\(\s*button_state == wl_pointer::ButtonState::Released\s*&& linux_button_to_gpui\(button\) == state\.button_pressed,\s*\) => \{\}/, "over a page, only the release of the button that drags ends the drag");
+  assert.match(client, /state\.page_pointer = page;\s*state\.dragged_over_page\(local\);/, "a drag that enters a page notes where, so a release there isn't sent to where the pointer left the window");
+  assert.match(client, /wl_pointer::Event::Motion \{[^}]*\} if state\.held_pointer\.over_page\(\) => \{\s*state\.dragged_over_page\(/, "and so does each move over it");
+  assert.match(client, /if let Some\(position\) = page\.window_position\(\) \{\s*self\.mouse_location = Some\(position\);/);
+  assert.match(client, /let page = client\.borrow_mut\(\)\.page_pointer\.take\(\);\s*self\.pointer_left\(\);\s*client\.borrow_mut\(\)\.page_pointer = page;/, "a release over a page keeps the page and the place on it for the next press");
 });

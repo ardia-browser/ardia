@@ -148,6 +148,58 @@ test("a used-up GitHub limit is waited out, and the check then gives its real an
   }
 });
 
+function refusingOnce(github, group, method, problem) {
+  const real = github.rest[group][method];
+  let refused = false;
+  github.rest[group][method] = async (params) => {
+    if (refused) return real(params);
+    refused = true;
+    throw problem;
+  };
+}
+
+function waitingClock() {
+  let at = Date.UTC(2026, 11, 25, 14, 43);
+  const waits = [];
+  return { at, waits, clock: { now: () => at, sleep: async (ms) => { waits.push(ms); at += ms; }, random: () => 0 } };
+}
+
+const restRefusal = (status, message, headers) => Object.assign(new Error(message), { status, response: { headers } });
+
+test("a REST write refused by a used-up limit is waited out and written once", async () => {
+  const unsigned = () => fakeGithub({ commits: [commitBy(users.alice)] });
+  const signing = () => fakeGithub({ commits: [commitBy(users.alice)], comments: [commentBy("github-actions[bot]", NOT_SIGNED_ONE, 1, { bot: true }), commentBy("alice", SIGN, 2)] });
+  const merged = pullEvent("closed", { merged: true });
+  for (const [github, group, method, context] of [
+    [unsigned(), "issues", "createComment", pullEvent("opened")],
+    [signing(), "repos", "createOrUpdateFileContents", commentEvent(SIGN)],
+    [fakeGithub(), "issues", "lock", merged],
+  ]) {
+    const { at, waits, clock } = waitingClock();
+    refusingOnce(github, group, method, restRefusal(403, "API rate limit exceeded for installation.", { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(at / 1000 + 600) }));
+    const core = fakeCore();
+    await cla.run({ github, context, core, clock });
+    assert.deepEqual(waits, [600_000], method);
+    assert.equal(github.named(`${group}.${method}`).length, 1, method);
+    assert.deepEqual(core.errors, [], method);
+  }
+});
+
+test("a REST write refused for a missing permission, or until after the check's patience, fails at once", async () => {
+  const { at } = waitingClock();
+  for (const [problem, message] of [
+    [restRefusal(403, "Resource not accessible by integration", { "x-ratelimit-remaining": "812", "x-ratelimit-reset": String(at / 1000 + 600) }), /Resource not accessible/],
+    [restRefusal(403, "API rate limit exceeded for installation.", { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(at / 1000 + 3000) }), /used up until 15:33 UTC.*re-run the check after that/],
+  ]) {
+    const { waits, clock } = waitingClock();
+    const github = fakeGithub({ commits: [commitBy(users.alice)] });
+    refusingOnce(github, "issues", "createComment", problem);
+    await assert.rejects(cla.run({ github, context: pullEvent("opened"), core: fakeCore(), clock }), message);
+    assert.deepEqual(waits, []);
+    assert.deepEqual(github.named("issues.createComment"), []);
+  }
+});
+
 test("a contributor who signed before passes with one read, and the action's re-run lookups are gone", async () => {
   const github = fakeGithub({ commits: [commitBy(users.alice)], signed: [{ name: "alice", id: 2002 }] });
   for (const action of ["opened", "synchronize", "reopened"]) {

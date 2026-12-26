@@ -916,6 +916,7 @@
   "protectedVideoInWebKit": true,
   "readerFont": "serif",
   "readerTextSize": "medium",
+  "reduceMotion": "system",
   "restoreSession": true,
   "restoreTabsUnloaded": false,
   "searchEngine": "google",

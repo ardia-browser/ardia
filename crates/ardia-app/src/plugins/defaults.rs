@@ -142,6 +142,7 @@ pub const CONFIG_SETTING_KEYS: &[&str] = &[
     "launchActions",
     "commandBarStart",
     "pressMotion",
+    "reduceMotion",
     "folderStyle",
     "liveFolderIcon",
     "readerTextSize",

@@ -42,6 +42,7 @@ pub fn sync(state: &BrowserState, cx: &mut App) -> bool {
         ),
     );
     crate::primitives::haptics::set_reorder_haptics(state.settings.tab_reorder_haptics);
+    crate::reduce_motion::follow(state.settings.reduce_motion, cx);
     let buttoned = crate::window::client_frame::sync_style(state.settings.window_buttons, cx);
     let arranged = crate::window::caption_buttons::set_desktop_layout(cx.button_layout());
     let localized = crate::i18n::sync(state.settings.language);

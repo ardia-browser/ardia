@@ -448,6 +448,60 @@ fn only_the_mac_shell_keeps_running_once_the_last_window_closes(cx: &mut gpui::T
 }
 
 #[gpui::test]
+fn reduce_motion_from_the_config_file_outranks_the_system(cx: &mut gpui::TestAppContext) {
+    use std::sync::Arc;
+
+    use ardia_engine::{BrowserEngine, MockBrowserEngine};
+    use ardia_state::actions::Action;
+    use ardia_state::settings::{Settings, SettingsPatch};
+
+    use crate::ShellEffect;
+
+    let read = |value: &str| {
+        let doc = serde_json::json!({ "settings": { "reduceMotion": value } });
+        crate::config_settings::read(doc.as_object().unwrap(), &Settings::default(), &[])
+    };
+    assert_eq!(
+        read("never").problems,
+        ["config.json: reduceMotion must be system, on or off"]
+    );
+
+    let store = Arc::new(crate::test_fixtures::fresh_store(
+        ardia_state::ids::IdGen::with_launch("reduce-motion"),
+    ));
+    let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
+    let app = crate::AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
+    let mut shell = super::Shell::new(app.clone(), super::ShellMode::Standalone);
+    for (value, system, reduced) in [
+        ("system", true, true),
+        ("off", true, false),
+        ("on", false, true),
+        ("system", false, false),
+    ] {
+        let patch = read(value)
+            .values
+            .iter()
+            .fold(SettingsPatch::new(), |patch, (key, value)| {
+                patch.set(key, value)
+            });
+        app.dispatch_action(Action::UpdateSettings {
+            patch,
+            from_sync: false,
+        })
+        .expect("saved");
+        app.effect(ShellEffect::SystemReduceMotion(system));
+        cx.update(|cx| {
+            let _ = shell.run_pump(cx);
+        });
+        assert_eq!(
+            cx.update(|cx| cx.reduce_motion()),
+            reduced,
+            "{value} while the system says {system}"
+        );
+    }
+}
+
+#[gpui::test]
 fn a_relaunch_in_the_same_pump_as_the_last_window_closing_opens_a_window(
     cx: &mut gpui::TestAppContext,
 ) {

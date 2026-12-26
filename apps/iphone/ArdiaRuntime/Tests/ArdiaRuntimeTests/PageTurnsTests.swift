@@ -2,50 +2,100 @@ import Testing
 
 @Suite("Suites that load pages take turns", .timeLimit(.minutes(1)))
 struct PageTurnsTests {
-  @Test("Clearing website data waits for every page suite, and later ones wait for it")
-  func clearingRunsAlone() async {
-    let turns = PageTurns(slots: 2)
-    var running: [String] = [], order: [String] = []
-    func run(_ name: String, _ needs: Int) -> Task<Void, Never> {
-      Task {
-        await turns.take(needs)
-        running.append(name)
-        order.append(name)
-        #expect(running.count <= 2 && (needs == 1 || running == [name]))
-        for _ in 0..<20 { await Task.yield() }
-        running.removeAll { $0 == name }
-        turns.giveBack(needs)
-      }
-    }
-    let all = [run("a", 1), run("b", 1), run("c", 1), run("clear", 2), run("d", 1), run("e", 1)]
-    for one in all { await one.value }
-    #expect(order == ["a", "b", "c", "clear", "d", "e"])
-    #expect(running.isEmpty)
+  enum Step: Equatable {
+    case pagesCome, clearingComes, leaves(Int)
   }
 
-  @Test("A page suite that comes while clearing waits doesn't overtake it")
-  func nobodyOvertakes() async {
-    let turns = PageTurns(slots: 2)
-    var order: [String] = []
-    func settle() async { for _ in 0..<20 { await Task.yield() } }
-    func come(_ name: String, _ needs: Int) async {
-      Task {
-        await turns.take(needs)
-        order.append(name)
-      }
-      await settle()
+  final class Walk {
+    let slots: Int
+    let turns: PageTurns
+    var isAlone: [Bool] = []
+    var started: [Int] = []
+    var running: [Int] = []
+
+    init(slots: Int) {
+      self.slots = slots
+      turns = PageTurns(slots: slots)
     }
-    await turns.take(1)
-    await turns.take(1)
-    await come("clear", 2)
-    turns.giveBack(1)
-    await come("late", 1)
-    #expect(order.isEmpty)
-    turns.giveBack(1)
-    await settle()
-    #expect(order == ["clear"])
-    turns.giveBack(2)
-    await settle()
-    #expect(order == ["clear", "late"])
+
+    func take(_ step: Step) {
+      switch step {
+      case .pagesCome, .clearingComes:
+        let number = isAlone.count
+        isAlone.append(step == .clearingComes)
+        turns.enter(alone: isAlone[number]) { [self] in
+          started.append(number)
+          running.append(number)
+        }
+      case .leaves(let place):
+        turns.leave(alone: isAlone[running.remove(at: place)])
+      }
+    }
+
+    var problem: String? {
+      let clearing = running.contains { isAlone[$0] }
+      if started != Array(0..<started.count) { return "started out of order: \(started)" }
+      if running.count > (clearing ? 1 : slots) { return "too many at once: \(running)" }
+      guard started.count < isAlone.count else { return nil }
+      let fits = isAlone[started.count] ? running.isEmpty : !clearing && running.count < slots
+      return fits ? "\(started.count) waits although it fits" : nil
+    }
+  }
+
+  @Test("Every order of coming and leaving keeps clearing alone, the slots full and the queue in order", arguments: 1...3)
+  func everyOrder(slots: Int) {
+    var walks: [[Step]] = [[]], tried = 0
+    for _ in 0..<7 {
+      var longer: [[Step]] = []
+      for steps in walks {
+        let before = Walk(slots: slots)
+        steps.forEach(before.take)
+        for next in [.pagesCome, .clearingComes] + before.running.indices.map(Step.leaves) {
+          let walk = Walk(slots: slots)
+          var problem: String?
+          for step in steps + [next] where problem == nil {
+            walk.take(step)
+            problem = walk.problem
+          }
+          while problem == nil, !walk.running.isEmpty {
+            walk.take(.leaves(0))
+            problem = walk.problem
+          }
+          if problem == nil, walk.started.count != walk.isAlone.count { problem = "somebody never started" }
+          if let problem {
+            Issue.record("\(steps + [next]): \(problem)")
+            return
+          }
+          tried += 1
+          longer.append(steps + [next])
+        }
+      }
+      walks = longer
+    }
+    #expect(tried > 1000)
+  }
+
+  @Test("A suite runs inside its turn and gives it back, also when it fails", arguments: [false, true], [false, true])
+  func holdGivesBack(alone: Bool, fails: Bool) async {
+    let turns = PageTurns(slots: 2)
+    turns.enter(alone: true) {}
+    let suite = Task {
+      try await turns.hold(alone: alone) {
+        await MainActor.run {
+          var isFree = false
+          turns.enter(alone: true) { isFree = true }
+          #expect(!isFree)
+        }
+        if fails { throw CancellationError() }
+      }
+    }
+    turns.leave(alone: true)
+    var failed = false
+    do { try await suite.value } catch { failed = true }
+    #expect(failed == fails)
+    turns.leave(alone: true)
+    var isFree = false
+    turns.enter(alone: true) { isFree = true }
+    #expect(isFree)
   }
 }

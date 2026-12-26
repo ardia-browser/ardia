@@ -3,9 +3,13 @@ package com.ardia.browser
 import android.content.Context
 import android.content.pm.PackageInfo
 import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewOutcomeReceiver
 import androidx.webkit.WebViewStartUpConfig
 import androidx.webkit.WebViewStartUpResult
-import java.util.concurrent.Executors
+import androidx.webkit.WebViewStartupException
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asExecutor
 
 internal fun webViewProviderDetails(provider: PackageInfo?): String {
     val version = provider?.versionName?.takeIf { it.isNotBlank() } ?: "Version unavailable"
@@ -13,17 +17,21 @@ internal fun webViewProviderDetails(provider: PackageInfo?): String {
 }
 
 @androidx.annotation.OptIn(WebViewCompat.ExperimentalAsyncStartUp::class)
-internal fun warmUpProvider(appContext: Context) {
-    val executor = Executors.newSingleThreadExecutor()
-    runCatching {
-        WebViewCompat.startUpWebView(
-            appContext,
-            WebViewStartUpConfig.Builder(executor).build(),
-            object : WebViewCompat.WebViewStartUpCallback {
-                override fun onSuccess(result: WebViewStartUpResult) {
-                    executor.shutdown()
+class WebViewWarmUp {
+    private val requested = AtomicBoolean()
+
+    fun request(appContext: Context) {
+        if (!requested.compareAndSet(false, true)) return
+        runCatching {
+            val config = WebViewStartUpConfig.Builder(Dispatchers.IO.asExecutor()).build()
+            val receiver = object : WebViewOutcomeReceiver<WebViewStartUpResult, WebViewStartupException> {
+                override fun onResult(result: WebViewStartUpResult) = Unit
+
+                override fun onError(error: WebViewStartupException) {
+                    requested.set(false)
                 }
-            },
-        )
-    }.onFailure { executor.shutdown() }
+            }
+            WebViewCompat.startUpWebView(appContext, config, receiver)
+        }.onFailure { requested.set(false) }
+    }
 }

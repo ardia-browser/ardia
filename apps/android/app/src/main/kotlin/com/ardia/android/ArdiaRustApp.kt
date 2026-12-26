@@ -7,8 +7,6 @@ import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import android.view.Choreographer
-import androidx.webkit.WebViewCompat
-import androidx.webkit.WebViewStartUpConfig
 import com.ardia.android.browse.Browser
 import com.ardia.android.browse.DownloadCenter
 import com.ardia.android.browse.TabPictures
@@ -23,6 +21,7 @@ import com.ardia.android.telemetry.NativeTelemetry
 import com.ardia.android.ui.FaviconCache
 import com.ardia.android.update.AppUpdates
 import com.ardia.browser.DevelopmentWebViewEngine
+import com.ardia.browser.WebViewWarmUp
 import com.ardia.mobile.SettingKey
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -55,6 +54,7 @@ class ArdiaRustApp : EngineApplication(), SyncOwner {
     val sync: StateFlow<AndroidSync?> = syncState.asStateFlow()
     private val settledState = MutableStateFlow(false)
     val settled: StateFlow<Boolean> = settledState.asStateFlow()
+    private val webViewWarmUp = WebViewWarmUp()
     internal val pendingIntent = MutableStateFlow<Intent?>(null)
     internal var launchSearchDecided = false
 
@@ -82,15 +82,8 @@ class ArdiaRustApp : EngineApplication(), SyncOwner {
         com.ardia.logins.NativeLogins.install(this)
         FaviconCache.install(this)
         com.ardia.browser.SystemTrust.watch(this)
-        if (bundledTabs == null) warmUpWebViewEarly()
+        if (bundledTabs == null) webViewWarmUp.request(this)
         open()
-    }
-
-    private fun warmUpWebViewEarly() {
-        runCatching {
-            val config = WebViewStartUpConfig.Builder(java.util.concurrent.Executors.newSingleThreadExecutor()).build()
-            WebViewCompat.startUpWebView(this, config, WebViewCompat.WebViewStartUpCallback {})
-        }
     }
 
     fun open() {
@@ -104,7 +97,9 @@ class ArdiaRustApp : EngineApplication(), SyncOwner {
                     opened.start()
                     Triple(opened, TabPictures(this@ArdiaRustApp), AndroidBlocking(this@ArdiaRustApp, opened, scope))
                 }
-                val engine = DevelopmentWebViewEngine(this@ArdiaRustApp, AppLinkPreferences(store), bundled = bundledTabs)
+                val engine = DevelopmentWebViewEngine(
+                    this@ArdiaRustApp, AppLinkPreferences(store), bundled = bundledTabs, providerWarmUp = webViewWarmUp,
+                )
                 val downloads = DownloadCenter(this@ArdiaRustApp, store, { engine }, scope)
                 val browser = Browser(this@ArdiaRustApp, store, engine, downloads, pictures, blocking, scope)
                 browser.blocking.startPreparing()

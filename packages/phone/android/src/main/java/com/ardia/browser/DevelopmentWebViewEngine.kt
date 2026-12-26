@@ -26,6 +26,7 @@ class DevelopmentWebViewEngine(
     internal val sitePreferences: SitePreferences = SitePreferences.Defaults,
     liveLimit: Int = LIVE_LIMIT,
     private val bundled: BundledTabs? = null,
+    private val providerWarmUp: WebViewWarmUp = WebViewWarmUp(),
 ) : PageEngine {
     override val name: String = if (bundled == null) "Android WebView" else "Ardia Chromium"
     val engineDescription: String = if (bundled == null) {
@@ -405,7 +406,7 @@ class DevelopmentWebViewEngine(
 
     fun applyPageNight() = pageNightBinding.apply()
 
-    override fun warmUp() = warmUpProvider(appContext)
+    override fun warmUp() = providerWarmUp.request(appContext)
 
     override val confirmsWebsiteDataDeletion: Boolean
         get() = bundled == null && SiteStorage.confirmsDeletion

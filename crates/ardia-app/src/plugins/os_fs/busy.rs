@@ -21,6 +21,20 @@ pub(crate) fn once_free<T>(
     attempt()
 }
 
+pub(crate) fn publish(
+    rewrite: impl FnMut() -> io::Result<bool>,
+    replace: impl FnOnce() -> io::Result<()>,
+    pause: impl FnMut(Duration),
+) -> io::Result<()> {
+    match once_free(rewrite, pause) {
+        Ok(true) => Ok(()),
+        _ => replace(),
+    }
+}
+
+#[cfg(test)]
+mod orders;
+
 #[cfg(test)]
 mod tests {
     use super::*;

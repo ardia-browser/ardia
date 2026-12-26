@@ -39,7 +39,7 @@ pub fn link_count(file: &std::fs::File) -> Option<u64> {
 }
 
 pub(crate) mod pointer {
-    use crate::plugins::os_fs::busy::once_free;
+    use crate::plugins::os_fs::busy::publish;
     use crate::plugins::os_fs::pointer::LIMIT;
     use std::path::Path;
 
@@ -56,15 +56,15 @@ pub(crate) mod pointer {
             return false;
         }
         let text = format!("{target}\r\n");
-        let publish = |folder: crate::plugins::beneath::Folder| {
-            let whole = || super::rewrite(&folder, name, text.as_bytes(), |_| Ok(true), || Ok(()));
-            match once_free(whole, std::thread::sleep) {
-                Ok(true) => Ok(()),
-                _ => folder.replace(name, text.as_bytes()),
-            }
+        let swapped = |folder: crate::plugins::beneath::Folder| {
+            publish(
+                || super::rewrite(&folder, name, text.as_bytes(), |_| Ok(true), || Ok(())),
+                || folder.replace(name, text.as_bytes()),
+                std::thread::sleep,
+            )
         };
         crate::plugins::beneath::Folder::open(folder)
-            .and_then(publish)
+            .and_then(swapped)
             .is_ok()
     }
 

@@ -4508,6 +4508,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_sweep_that_runs_out_of_time_stops_and_goes_on_after_a_short_break() {
+        let _scope = crate::control_scope::ControlScope::isolated();
         let world = World::new(10);
         let system = SystemState {
             physical_memory: 8 << 30,

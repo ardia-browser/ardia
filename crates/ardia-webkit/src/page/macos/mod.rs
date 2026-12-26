@@ -21,12 +21,12 @@ use objc2_foundation::{
     NSURLRequest, NSUUID,
 };
 use objc2_web_kit::{
-    WKAudiovisualMediaTypes, WKContentMode, WKContentWorld, WKFindConfiguration, WKFindResult,
-    WKFrameInfo, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate,
-    WKNavigationResponsePolicy, WKNavigationType, WKPreferences, WKScriptMessage,
-    WKScriptMessageHandler, WKSnapshotConfiguration, WKUIDelegate, WKUserContentController,
-    WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration,
-    WKWebpagePreferences, WKWebsiteDataStore, WKWindowFeatures,
+    WKAudiovisualMediaTypes, WKBackForwardListItem, WKContentMode, WKContentWorld,
+    WKFindConfiguration, WKFindResult, WKFrameInfo, WKNavigation, WKNavigationAction,
+    WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponsePolicy, WKNavigationType,
+    WKPreferences, WKScriptMessage, WKScriptMessageHandler, WKSnapshotConfiguration, WKUIDelegate,
+    WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView,
+    WKWebViewConfiguration, WKWebpagePreferences, WKWebsiteDataStore, WKWindowFeatures,
 };
 
 use super::first_load::{
@@ -35,6 +35,7 @@ use super::first_load::{
     begin_navigation, begin_page_navigation, begin_step, begin_worker_load, parks_until_adopted,
     proceed_still_warning, same_request, waits_for_rules,
 };
+use super::history_step::HistoryStep;
 use super::stopped_load::StoppedLoad;
 use super::{
     Disposition, Evaluated, FIND_MAX_COUNT, FRAUD_WARNINGS, HIDE_PASSKEYS, PAGE_SCRIPT, PageNote,
@@ -69,6 +70,7 @@ mod configuration;
 mod delegate;
 mod fullscreen;
 mod gate;
+mod leaving;
 mod lifecycle;
 mod navigation;
 #[cfg(test)]
@@ -81,6 +83,7 @@ pub use configuration::*;
 use delegate::PageDelegate;
 pub use fullscreen::*;
 use gate::*;
+pub use leaving::*;
 pub use lifecycle::*;
 pub use navigation::*;
 pub use webview::*;
@@ -131,6 +134,7 @@ pub struct Ivars {
     own_navigations: RefCell<OwnNavigations<Retained<WKNavigation>>>,
     own_requests: RefCell<OwnNavigations<String>>,
     early_stop: RefCell<EarlyStop<Retained<WKNavigation>>>,
+    history_step: RefCell<HistoryStep<Retained<WKNavigation>, Retained<WKBackForwardListItem>>>,
 }
 
 type DecisionHandler = RcBlock<dyn Fn(WKNavigationActionPolicy, NonNull<WKWebpagePreferences>)>;
@@ -191,6 +195,7 @@ impl Ivars {
             own_navigations: RefCell::new(OwnNavigations::default()),
             own_requests: RefCell::new(OwnNavigations::default()),
             early_stop: RefCell::new(EarlyStop::default()),
+            history_step: RefCell::new(HistoryStep::default()),
         }
     }
 }
@@ -350,18 +355,6 @@ impl PageDelegate {
         let _: () = unsafe { msg_send![web, _doAfterNextPresentationUpdate: &*completion] };
     }
 
-    fn finish_site_data_navigation(&self, navigation: Option<&WKNavigation>) -> bool {
-        let mut current = self.ivars().site_data_navigation.borrow_mut();
-        let matches = current
-            .as_deref()
-            .zip(navigation)
-            .is_some_and(|(current, finished)| std::ptr::eq(current, finished));
-        if matches {
-            current.take();
-        }
-        matches
-    }
-
     fn on_commit(&self, web: &WKWebView, finished_pending: bool) {
         self.track_stop(StoppedLoad::settled);
         self.ivars().asked_address.take();
@@ -518,6 +511,8 @@ thread_local! {
     static PAGES: RefCell<HashMap<TabId, Page>> = RefCell::new(HashMap::new());
     static HELD: RefCell<HashMap<String, Page>> = RefCell::new(HashMap::new());
     static RETIRING: RefCell<HashMap<TabId, Page>> = RefCell::new(HashMap::new());
+    static LEFT: RefCell<HashMap<u64, Page>> = RefCell::new(HashMap::new());
+    static NEXT_LEFT: Cell<u64> = const { Cell::new(0) };
     static NEXT_HELD: Cell<u64> = const { Cell::new(0) };
     static CLOSED_HELD: RefCell<std::collections::VecDeque<String>> = const { RefCell::new(std::collections::VecDeque::new()) };
     static STORES: RefCell<HashMap<String, Retained<WKWebsiteDataStore>>> = RefCell::new(HashMap::new());

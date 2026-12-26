@@ -9,6 +9,7 @@ import json
 import os
 import pathlib
 import platform
+import queue
 import re
 import shutil
 import signal
@@ -16,6 +17,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import urllib.request
 import xml.etree.ElementTree as ElementTree
@@ -879,6 +881,38 @@ def process_running(pid):
         return False
 
 
+def read_lines(stream, lines):
+    end = None
+    try:
+        with stream:
+            for line in stream:
+                lines.put(line)
+    except BaseException as error:
+        end = error
+    lines.put(end)
+
+
+def timed_lines(stream):
+    lines = queue.SimpleQueue()
+    threading.Thread(target=read_lines, args=(stream, lines), daemon=True).start()
+    while True:
+        try:
+            line = lines.get(timeout=0.2)
+        except queue.Empty:
+            continue
+        if line is None:
+            return
+        if isinstance(line, BaseException):
+            raise line
+        yield line
+
+
+def wait_for_exit(process):
+    while process.poll() is None:
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            process.wait(timeout=0.2)
+
+
 def stop_flatpak_builder(builder, timeout=10):
     tree = process_tree(builder.pid)
     for signal_number in (signal.SIGTERM, signal.SIGKILL):
@@ -895,7 +929,7 @@ def stop_flatpak_builder(builder, timeout=10):
                 pass
         if builder.returncode is not None and not any(map(process_running, tree[1:])):
             return
-    builder.wait()
+    wait_for_exit(builder)
 
 
 def run_flatpak_builder(command):
@@ -903,18 +937,16 @@ def run_flatpak_builder(command):
     lines = []
     builder = subprocess.Popen(command, stdout=subprocess.PIPE, text=True)
     try:
-        for line in builder.stdout:
+        for line in timed_lines(builder.stdout):
             lines.append(line)
             if FLATPAK_BUILDER_PROGRESS.match(line):
                 print(f'flatpak-builder: {line.rstrip()}', file=sys.stderr, flush=True)
-        builder.wait()
+        wait_for_exit(builder)
     except BaseException:
         stop_flatpak_builder(builder)
         sys.stderr.write(''.join(lines))
         sys.stderr.flush()
         raise
-    finally:
-        builder.stdout.close()
     output = ''.join(lines)
     if builder.returncode != 0:
         sys.stderr.write(output)

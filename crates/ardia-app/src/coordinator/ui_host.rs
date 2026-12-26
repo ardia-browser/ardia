@@ -1784,7 +1784,13 @@ impl UiHost for AppCoordinator {
         self.note_settings_pane(pane);
     }
 
+    fn pages_on_screen(&self, window_id: &WindowId, pages: Vec<ardia_engine::ViewToken>) {
+        let window_id = window_id.clone();
+        self.post(move |coordinator| coordinator.note_pages_on_screen(&window_id, pages));
+    }
+
     fn unregister_gpui_window(&self, window_id: WindowId) {
+        self.pages_on_screen(&window_id, Vec::new());
         crate::popup_host::forget_window(self, &window_id);
         self.end_capture_in(&window_id);
         let removed = self.unregister_gpui_bridge(&window_id);

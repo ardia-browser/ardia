@@ -319,19 +319,36 @@
   });
   addEventListener("pageshow", (e) => e.isTrusted && e.persisted && schedule());
 
+  let typed = false;
+  const picked = new Set(["checkbox", "radio", "range", "color", "file", "button", "submit", "reset", "image"]);
+  const takesText = (field) => field.tagName !== "SELECT" && !(field.tagName === "INPUT" && picked.has(field.type));
+  const noteTyping = (e) => {
+    if (typed || !e.isTrusted || !takesText(e.composedPath()[0] || e.target)) return;
+    typed = true;
+    post("typed");
+  };
+  for (const type of ["beforeinput", "input"]) addEventListener(type, noteTyping, true);
+  addEventListener("pageshow", (e) => e.isTrusted && e.persisted && typed && post("typed"));
+
   let hovered = "";
   document.addEventListener(
     "mouseover",
     (e) => {
+      if (!e.isTrusted) return;
       const link = e.target && e.target.closest ? e.target.closest("a[href]") : null;
-      const href = link ? link.href : "";
+      const href = link && typeof link.href === "string" ? link.href : "";
       if (href === hovered) return;
       hovered = href;
       post("status", { text: href.slice(0, 8192), y: e.clientY, height: innerHeight });
     },
     true,
   );
-  document.addEventListener("mouseleave", () => hovered && post("status", { text: (hovered = "") }), true);
+  document.addEventListener(
+    "mouseleave",
+    (e) => e.isTrusted && e.target === document.documentElement && hovered && post("status", { text: (hovered = "") }),
+    true,
+  );
+  addEventListener("pagehide", (e) => e.isTrusted && hovered && post("status", { text: (hovered = "") }));
 
   let sentIcons = "";
   const sendIcons = () => {

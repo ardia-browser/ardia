@@ -1,8 +1,8 @@
 use std::{path::PathBuf, rc::Rc};
 
 use gpui::{
-    AnyWindowHandle, ClipboardItem, CursorStyle, GraphicalEnvironment, PlatformDisplay,
-    PlatformKeyboardLayout, PlatformWindow, WindowParams, WindowingModes,
+    AnyWindowHandle, ClipboardItem, CursorStyle, DisplayId, GraphicalEnvironment, Pixels,
+    PlatformDisplay, PlatformKeyboardLayout, PlatformWindow, Point, WindowParams, WindowingModes,
 };
 
 #[cfg(feature = "wayland")]
@@ -132,6 +132,10 @@ impl DisplayConnection {
             connection => connection.primary_display(),
             headless(connection) => connection.primary_display()
         )
+    }
+
+    pub(crate) fn pointer_position(&self) -> Option<(DisplayId, Point<Pixels>)> {
+        dispatch!(self, connection => connection.pointer_position(), headless => None)
     }
 
     pub(crate) fn open_window(

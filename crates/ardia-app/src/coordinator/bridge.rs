@@ -127,7 +127,7 @@ pub(crate) struct EngineTabState {
     pub devtools_open: bool,
     pub devtools_tool: Option<ardia_ui::DevToolsTool>,
     pub new_tab: bool,
-    pub theme_stale: bool,
+    pub theme: crate::page_theme::PageTheme,
     pub home: super::TabHomeState,
     pub first_page: FirstPage,
     pub opened_here: Option<crate::stopped_loads::OpenedHere>,
@@ -216,7 +216,14 @@ impl Bridge {
     pub(crate) fn take_theme_stale(&mut self, tab: &TabId) -> bool {
         self.tab_runtime
             .get_mut(tab)
-            .is_some_and(|runtime| std::mem::take(&mut runtime.engine.theme_stale))
+            .is_some_and(|runtime| std::mem::take(&mut runtime.engine.theme.stale))
+    }
+
+    pub(crate) fn leave_page_theme(&mut self, tab: &TabId) {
+        if let Some(runtime) = self.tab_runtime.get_mut(tab) {
+            runtime.engine.theme.stale = false;
+            runtime.engine.theme.drop_picture();
+        }
     }
 }
 
@@ -379,6 +386,7 @@ pub struct Bridge {
     pub(crate) focused_link_frames: crate::maps::SharedMap<TabId, String>,
     pub(crate) extension_windows: crate::extension_windows::ExtensionWindows,
     pub closing_tabs: HashSet<EngineTabId>,
+    pub(crate) leaving_pages: crate::leaving_pages::LeavingPages,
     pub reparenting_tabs: HashSet<EngineTabId>,
     pub leave_states: HashMap<EngineTabId, LeaveState>,
     pub open_questions: HashMap<EngineTabId, super::leaving::OpenQuestion>,

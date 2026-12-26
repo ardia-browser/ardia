@@ -33,6 +33,7 @@ use crate::new_tab_pages::stale_home_placeholder;
 mod back;
 mod confirm;
 mod home;
+mod sleep;
 
 pub use back::confirm_for_back;
 use back::{LeftPages, MoveKey};
@@ -190,6 +191,7 @@ pub struct WebKitBook {
     left_pages: Vec<LeftPages>,
     real_can_go_back: HashMap<TabId, bool>,
     webkit_sites: HashMap<TabId, String>,
+    typed_in: HashSet<TabId>,
     pub(crate) profile_binding_epochs: HashMap<ProfileId, u64>,
     pub(crate) committed_sites: super::site_sync::WebKitVisits,
     policies_loaded: bool,
@@ -431,7 +433,7 @@ impl AppCoordinator {
         bridge.webkit.reported_urls.remove(tab);
         bridge.webkit.webkit_sites.remove(tab);
         bridge.clear_tab_icon(tab);
-        bridge.take_theme_stale(tab);
+        bridge.leave_page_theme(tab);
         drop(bridge);
         self.clear_recorded_visit(tab);
         self.mark_dirty();
@@ -489,7 +491,8 @@ impl AppCoordinator {
                 .collect()
         };
         for tab in gone {
-            self.close_webkit_page(&tab);
+            self.forget_webkit_page(&tab);
+            self.leave_webkit_page(&tab);
             let mut bridge = self.bridge.lock();
             bridge.webkit.offers.remove(&tab);
             bridge.webkit.pending_moves.remove(&tab);
@@ -563,25 +566,6 @@ impl AppCoordinator {
             .stores
             .get(&listed.id)
             .is_some_and(|bound| *bound != wanted)
-    }
-
-    fn webkit_page_rests(&self, listed: &ardia_state::tabs::Tab, shown: &HashSet<TabId>) -> bool {
-        if shown.contains(&listed.id) {
-            return false;
-        }
-        match listed.page.kind {
-            ardia_state::model::PageKind::Frozen { .. } => true,
-            ardia_state::model::PageKind::Asleep => {
-                if self.tab_in_use(listed) {
-                    log::info!("{} stays awake: it's busy", listed.id);
-                    self.mark_page_awake(listed);
-                    false
-                } else {
-                    true
-                }
-            }
-            _ => false,
-        }
     }
 
     pub(crate) fn webkit_views(&self, tab: &TabId) -> Option<HostTabView> {
@@ -2858,6 +2842,7 @@ pub(super) fn retain_open_webkit_tabs(book: &mut WebKitBook, state: &BrowserStat
     book.left_pages.retain(|left| open(&left.tab));
     book.real_can_go_back.retain(|tab, _| open(tab));
     book.webkit_sites.retain(|tab, _| open(tab));
+    book.typed_in.retain(open);
     book.cooling.retain(open);
     book.pending_moves.retain(|tab, _| open(tab));
     book.last_moved.retain(|tab, _| open(tab));

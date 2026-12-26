@@ -1,5 +1,6 @@
 import argparse
 from collections import Counter
+import concurrent.futures
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 import faulthandler
@@ -7,6 +8,7 @@ import filecmp
 import json
 import os
 from pathlib import Path
+import queue
 import re
 import shutil
 import signal
@@ -64,6 +66,7 @@ REPO = Path(__file__).resolve().parents[2]
 COMMAND_TIMEOUT = int(os.environ.get("GPUI_TESTS_COMMAND_TIMEOUT") or 2400)
 LIBTEST_CHUNK_TIMEOUT = timeout_seconds("GPUI_TESTS_CHUNK_TIMEOUT", 180)
 HARNESS_TIMEOUT = timeout_seconds("GPUI_TESTS_HARNESS_TIMEOUT", 600)
+SIGNAL_CHECK_SECONDS = 0.2
 HEARTBEAT_SECONDS = timeout_seconds("GPUI_TESTS_HEARTBEAT", 60)
 NEXTEST_SLOW_SECONDS = 60
 NEXTEST_SLOW_PERIODS = 5
@@ -437,9 +440,18 @@ def invoke(command):
 
 
 def capture(command, show=False, *, env=None):
-    result = subprocess.run(
-        command, text=True, stdout=subprocess.PIPE, timeout=bounded(COMMAND_TIMEOUT, Path(str(command[0])).name), env=env,
-    )
+    label = Path(str(command[0])).name
+    limit = bounded(COMMAND_TIMEOUT, label)
+    end = time.monotonic() + limit
+    with tracked_child(command, label, text=True, stdout=subprocess.PIPE, env=env) as process:
+        while True:
+            try:
+                output, _ = process.communicate(timeout=min(SIGNAL_CHECK_SECONDS, max(0, end - time.monotonic())))
+                break
+            except subprocess.TimeoutExpired as error:
+                if time.monotonic() >= end:
+                    raise subprocess.TimeoutExpired(command, limit, output=error.output) from None
+    result = subprocess.CompletedProcess(command, process.returncode, output)
     if show or result.returncode:
         print(result.stdout, end="", flush=True)
     result.check_returncode()
@@ -1324,6 +1336,32 @@ def cargo_test_command(flags, *options, focused_macos=False, focused=False):
     return ["cargo", "test", "--locked", *options, *cargo_profile_flags(focused=focused or focused_macos), *flags]
 
 
+def read_lines(stream, lines):
+    end = None
+    try:
+        with stream:
+            for line in stream:
+                lines.put(line)
+    except BaseException as error:
+        end = error
+    lines.put(end)
+
+
+def timed_lines(stream):
+    lines = queue.SimpleQueue()
+    threading.Thread(target=read_lines, args=(stream, lines), daemon=True).start()
+    while True:
+        try:
+            line = lines.get(timeout=SIGNAL_CHECK_SECONDS)
+        except queue.Empty:
+            continue
+        if line is None:
+            return
+        if isinstance(line, BaseException):
+            raise line
+        yield line
+
+
 def stream_cargo(command, consume, cancelled):
     limit = bounded(COMMAND_TIMEOUT, "cargo")
     output = []
@@ -1341,10 +1379,10 @@ def stream_cargo(command, consume, cancelled):
         timer.start()
         if cancelled is not None and cancelled.is_set():
             raise CancelledError()
-        for line in process.stdout:
+        for line in timed_lines(process.stdout):
             output.append(line)
             consume(line)
-        code = process.wait()
+        code = process.wait(timeout=limit)
         if expired.is_set():
             raise subprocess.TimeoutExpired(command, limit, output="".join(output))
         if code:
@@ -1353,12 +1391,11 @@ def stream_cargo(command, consume, cancelled):
             raise subprocess.CalledProcessError(code, command)
     finally:
         timer.cancel()
-        timer.join()
+        join_thread(timer)
         with ACTIVE_PROCESSES_LOCK:
             ACTIVE_PROCESSES.discard(process)
         if process.poll() is None:
             kill_test_tree(process)
-        process.stdout.close()
 
 
 BIN_EXE_KINDS = frozenset(("test", "bench"))
@@ -2410,6 +2447,27 @@ def run_doctests(pkg_flags, packages, *, root=REPO, focused=False):
     return sum(row[0] for row in doc_results), sum(row[2] for row in doc_results)
 
 
+def wait_for_result(future):
+    while not future.done():
+        concurrent.futures.wait([future], timeout=SIGNAL_CHECK_SECONDS)
+    return future.result(timeout=0)
+
+
+def join_thread(thread):
+    while thread.is_alive():
+        thread.join(timeout=SIGNAL_CHECK_SECONDS)
+
+
+def pool_results(pool, futures):
+    try:
+        return [wait_for_result(future) for future in futures]
+    except BaseException as error:
+        pool.shutdown(wait=False, cancel_futures=True)
+        if isinstance(error, KeyboardInterrupt):
+            stop_active_processes()
+        raise
+
+
 def run_lane(jobs):
     output = []
     try:
@@ -2433,12 +2491,12 @@ def run_lanes(lanes, *, beside=None, reserved=0):
         try:
             for future in futures:
                 try:
-                    print(future.result(), end="", flush=True)
+                    print(wait_for_result(future), end="", flush=True)
                 except (OSError, ValueError, subprocess.SubprocessError) as error:
                     errors.append(error)
             if beside_future is not None:
                 try:
-                    result = beside_future.result()
+                    result = wait_for_result(beside_future)
                 except (OSError, ValueError, subprocess.SubprocessError) as error:
                     errors.append(error)
         except KeyboardInterrupt:
@@ -2642,7 +2700,7 @@ def list_binaries_parallel(binaries, *, cancelled=None):
     if len(binaries) <= 1:
         return [list_one(entry) for entry in binaries]
     with ThreadPoolExecutor(max_workers=min(len(binaries), os.cpu_count() or 4)) as pool:
-        return list(pool.map(list_one, binaries))
+        return pool_results(pool, [pool.submit(list_one, entry) for entry in binaries])
 
 
 def unix_libtest_jobs(standard, packages, *, macos, selectors=None, cancelled=None, filter_inventory=False):
@@ -2798,7 +2856,7 @@ class LibtestQueue:
                     if not job.race or self.running_races < self.race_limit:
                         self.running_races += job.race
                         return self.pending.pop(index)
-                self.ready.wait()
+                self.ready.wait(timeout=SIGNAL_CHECK_SECONDS)
             return None
 
     def work(self, lane=None, run_job=None, waiting=False):
@@ -2868,14 +2926,14 @@ def run_libtest_jobs(jobs, *, workers, race_limit, race_first=True, run_job=None
         thread.start()
     try:
         for thread in threads:
-            thread.join()
+            join_thread(thread)
     except KeyboardInterrupt:
         with queue.ready:
             queue.pending.clear()
             queue.ready.notify_all()
         stop_active_processes()
         for thread in threads:
-            thread.join()
+            join_thread(thread)
         raise
     if queue.failures:
         raise ValueError("\n".join(queue.failures))
@@ -2959,15 +3017,22 @@ def linux_build_harnesses(packages, harnesses, unify_packages):
     return [pair for pair in LINUX_HARNESSES if pair[0] in scope]
 
 
-def pack_with_doctests(pack, files, archive, base, flags, packages, root, *, focused=False):
+def pack_with_doctests(pack, files, archive, base, flags, packages, root, *, focused=False, cancel=lambda: None):
     if not packages:
         print(pack(files, archive, base), end="", flush=True)
         return 0, 0
     kwargs = {"focused": True} if focused else {}
     with ThreadPoolExecutor(max_workers=1) as pool:
         packed = pool.submit(pack, files, archive, base)
-        counts = run_doctests(flags, packages, root=root, **kwargs)
-        print(packed.result(), end="", flush=True)
+        try:
+            counts = run_doctests(flags, packages, root=root, **kwargs)
+            print(wait_for_result(packed), end="", flush=True)
+        except BaseException:
+            cancel()
+            while not packed.done():
+                stop_active_processes()
+                concurrent.futures.wait([packed], timeout=SIGNAL_CHECK_SECONDS)
+            raise
         return counts
 
 
@@ -2989,7 +3054,7 @@ def build_linux_tests(
     active = set() if prune_stale else None
     out_dir.mkdir(parents=True, exist_ok=True)
     target_base = target_root(root)
-    with linux_staging(out_dir, target_base, allowed) as (linked, pack):
+    with linux_staging(out_dir, target_base, allowed) as (linked, pack, cancel):
         executables, standard = build_all_tests(
             pkg_flags,
             harnesses,
@@ -3010,7 +3075,7 @@ def build_linux_tests(
         so_files = {path for path in runtime if path.suffix.lower() == ".so"}
         files = runtime_files(so_files | {exe for exe, _ in needed_executables.values()} | {entry[3] for entry in standard})
         archive = out_dir / LINUX_TESTS_ARCHIVE
-        doctests = pack_with_doctests(pack, files, archive, target_base, pkg_flags, packages, root)
+        doctests = pack_with_doctests(pack, files, archive, target_base, pkg_flags, packages, root, cancel=cancel)
     if prune_stale:
         prune_stale_artifacts(active)
         prune_stale_executables(active)
@@ -3233,7 +3298,7 @@ def stage_linux_file(src, dest, strip_bin):
 def linux_staging(out_dir, target_base, allowed):
     strip_bin = strip_program()
     if not strip_bin:
-        yield None, pack_linux_tests
+        yield None, pack_linux_tests, lambda: None
         return
     with tempfile.TemporaryDirectory(prefix="gpui-stage-", dir=out_dir) as tmp, ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4)) as pool:
         stage = Path(tmp)
@@ -3251,11 +3316,17 @@ def linux_staging(out_dir, target_base, allowed):
         def pack(files, archive, root):
             for path in files:
                 schedule(path)
-            for path in files:
-                pending[path].result()
+            pool_results(pool, [pending[path] for path in files])
             return pack_linux_tests(files, archive, root, stage=stage)
 
-        yield linked, pack
+        def cancel():
+            pool.shutdown(wait=False, cancel_futures=True)
+
+        try:
+            yield linked, pack, cancel
+        except BaseException:
+            cancel()
+            raise
 
 
 def pack_test_archive(files, archive, root, zstd_flags, *, stage=None):
@@ -3861,7 +3932,7 @@ class MacosTests:
     def run_attached(self, pair):
         wait_for_ffmpeg(self.cancelled)
         output = run_harness_binary(*self.executables[pair], capture_output=True, cancelled=self.cancelled)
-        self.listing.submit(self.run, self.release_deferred).result()
+        wait_for_result(self.listing.submit(self.run, self.release_deferred))
         return output
 
     def release_deferred(self):
@@ -3937,7 +4008,7 @@ class MacosTests:
             self.listed[entry] = self.listing.submit(self.run, self.start, pair, executable, kinds)
 
     def inventory(self, standard, packages, all_tests, selectors):
-        results = [future.result() for future in self.listed.values()]
+        results = [wait_for_result(future) for future in self.listed.values()]
         if self.errors:
             raise self.errors[0]
         remaining = [entry for entry in standard if entry not in self.listed]
@@ -3949,7 +4020,7 @@ class MacosTests:
             filter_inventory=self.filter_inventory,
         )
         if self.attached:
-            print(self.attached.result(), end="", flush=True)
+            print(wait_for_result(self.attached), end="", flush=True)
         if self.early:
             self.queue.add(jobs)
         for result in results:
@@ -4077,7 +4148,7 @@ def run_macos_tests(
             reserved_lanes=(*reserved_lanes, *busy), cancelled=streaming.cancelled,
         ) if jobs else set()
         for future in early:
-            future.result()
+            wait_for_result(future)
         if actual != selected:
             raise ValueError(f"macos: missing {sorted(selected - actual)}, unexpected {sorted(actual - selected)}")
         return actual

@@ -228,7 +228,7 @@ pub struct CommandPanel {
     pub input: Entity<TextInput>,
     pub result: SuggestionResult,
     pub selected: Option<usize>,
-    scroll: gpui::ScrollHandle,
+    pub(crate) scroll: gpui::ScrollHandle,
     pub new_tab: Option<NewTabTarget>,
     pub placement: CommandBarPlacementState,
     pub variant: Variant,

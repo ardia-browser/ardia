@@ -2756,6 +2756,7 @@ pub struct Window {
     press_mark: Option<PressMark>,
     pointer_exits: u64,
     last_drag_move: Option<(Point<Pixels>, MouseButton, Modifiers)>,
+    hovered_page: Option<crate::HoveredPage>,
     modifiers: Modifiers,
     capslock: Capslock,
     scale_factor: f32,
@@ -4171,6 +4172,7 @@ impl Window {
             press_mark: None,
             pointer_exits: 0,
             last_drag_move: None,
+            hovered_page: None,
             modifiers,
             capslock,
             scale_factor,
@@ -10762,6 +10764,10 @@ impl Window {
                 self.pointer_exits = self.pointer_exits.wrapping_add(1);
                 PlatformInput::MouseExited(mouse_exited)
             }
+            PlatformInput::NativeViewPointer(pointer) => {
+                self.hovered_page = pointer.page;
+                PlatformInput::NativeViewPointer(pointer)
+            }
             PlatformInput::ModifiersChanged(modifiers_changed) => {
                 self.modifiers = modifiers_changed.modifiers;
                 self.capslock = modifiers_changed.capslock;
@@ -11264,7 +11270,9 @@ impl Window {
 
         // Runs after the listeners so that a drag they start takes effect in this event. Resolving
         // the cursor any earlier would briefly select whatever is under the pointer instead.
-        self.reset_cursor_style(cx);
+        if !event.is::<crate::NativeViewPointerEvent>() {
+            self.reset_cursor_style(cx);
+        }
     }
 
     // If modifiers are not excessive (e.g. AltGr), and the input handler is accepting text input,

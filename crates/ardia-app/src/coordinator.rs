@@ -22,10 +22,6 @@ use crate::maps::ProfileOwner;
 
 mod bridge;
 mod closing;
-#[cfg(any(unix, windows))]
-mod control_socket;
-#[cfg(not(any(unix, windows)))]
-#[path = "coordinator/no_control_socket.rs"]
 mod control_socket;
 mod dispatch;
 mod effects;

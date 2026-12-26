@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -333,10 +333,17 @@ function folder(t) {
   return dir;
 }
 
-function download(t, server, args = []) {
+function stopAfter(t, started) {
+  t.after(() => { try { process.kill(-started.child.pid, "SIGKILL"); } catch (error) { assert.equal(error.code, "ESRCH"); } });
+  return started;
+}
+
+const reachedBeforeExit = (waiting, done) => Promise.race([waiting, done.then(({ status, stderr }) => assert.fail(`exited ${status} before its ranges started: ${stderr}`))]);
+
+function download(t, server, args = [], through = []) {
   const dir = folder(t);
-  const started = run("python3", ["-I", "-B", ranged, "--path", "/repos/o/r/releases/assets/7", "--out", join(dir, "engine"), "--api", server.api_url, ...args], { GH_TOKEN: "secret-token", GITHUB_API_URL: "http://127.0.0.1:9" });
-  return { dir, ...started };
+  const started = run("python3", ["-I", "-B", ...through, ranged, "--path", "/repos/o/r/releases/assets/7", "--out", join(dir, "engine"), "--api", server.api_url, ...args], { GH_TOKEN: "secret-token", GITHUB_API_URL: "http://127.0.0.1:9" });
+  return { dir, ...stopAfter(t, started) };
 }
 
 test("a file comes in parallel ranges, whole and in order, and the token never reaches storage", async (t) => {
@@ -380,7 +387,7 @@ test("a range that breaks off goes on where it stopped, and an expired link is r
   assert.equal(server.links, 2);
 });
 
-test("a wrong file, a refused range and an interrupt each leave nothing behind", async (t) => {
+test("a wrong file, a refused range and an interrupt each leave nothing behind", { timeout: 60_000 }, async (t) => {
   const body = randomBytes(20 * MB);
   const wrong = download(t, await storage(t, body), ["--sha256", "0".repeat(64)]);
   assert.deepEqual(await wrong.done.then(({ status, stderr }) => [status, stderr]), [4, "engine doesn't match its SHA-256\n"]);
@@ -392,12 +399,80 @@ test("a wrong file, a refused range and an interrupt each leave nothing behind",
     let reached;
     const waiting = new Promise((ready) => { reached = ready; });
     const stopped = download(t, await storage(t, body, { fail: ({ to }) => (to > 0 ? (reached(), { hang: true }) : null) }));
-    await waiting;
+    await reachedBeforeExit(waiting, stopped.done);
     assert.match(readdirSync(stopped.dir).join(), /^\.engine\.\w+\.part$/);
     stopped.child.kill(signal);
     assert.equal((await stopped.done).status, 130, signal);
     assert.deepEqual(readdirSync(stopped.dir), [], signal);
   }
+});
+
+const RUN_SCRIPT = `
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+`;
+const MISSED_SIGNALS = {
+  "doesn't wake the main thread": `import runpy, signal, sys, threading, time
+threading.Thread(target=time.sleep, args=(3600,), daemon=True).start()
+signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM})${RUN_SCRIPT}`,
+  "is raised where Python drops exceptions": `import runpy, signal, sys
+install = signal.signal
+def dropping(handler):
+    def handle(*args):
+        try:
+            handler(*args)
+        except KeyboardInterrupt:
+            pass
+    return handle
+signal.signal = lambda number, handler: install(number, dropping(handler))${RUN_SCRIPT}`,
+};
+
+for (const [how, wrapped] of Object.entries(MISSED_SIGNALS))
+  test(`an interrupt that ${how} still stops the download`, { timeout: 60_000 }, async (t) => {
+    const wrapper = join(folder(t), "wrapper.py");
+    writeFileSync(wrapper, wrapped);
+    for (const signal of ["SIGINT", "SIGTERM"]) {
+      let reached;
+      const waiting = new Promise((ready) => { reached = ready; });
+      const stopped = download(t, await storage(t, randomBytes(20 * MB), { fail: ({ to }) => (to > 0 ? (reached(), { hang: true }) : null) }), [], [wrapper]);
+      await reachedBeforeExit(waiting, stopped.done);
+      stopped.child.kill(signal);
+      const { status } = await Promise.race([stopped.done, new Promise((late) => setTimeout(late, 10_000, { status: "still running after 10 s" }).unref())]);
+      assert.equal(status, 130, signal);
+      assert.deepEqual(readdirSync(stopped.dir), [], signal);
+    }
+  });
+
+const UNTIMED_WAIT = /\bas_completed\(|\bpool\.map\(|\bfor \w+ in [\w.]+\.std(?:out|err):|\.(?:result|wait|join|acquire|get)\(\s*\)|\bfutures\.wait\((?![^\n]*\btimeout=)/;
+
+const CATCHES_INTERRUPT = /^[ \t]*except\b[^:]{0,400}\bKeyboardInterrupt\b/m;
+
+const STORE_WAITS_ON_ITS_OWN_THREADS = ["tar_rc = tar_proc.wait()", "zstd_rc = zstd_proc.wait()", "rc = proc.wait()", "self.cond.wait()", "self.cond.wait()", "tar_rc = tar_proc.wait()", "zstd_rc = zstd_proc.wait()", "self.cond.wait()"];
+const STORE_URL_LOOKUPS = Array(3).fill("location, generation = url.get()");
+
+function untimedWaitsThatMissInterrupts(source) {
+  const handlers = [...source.matchAll(/\bsignal\.signal\(\s*[\w.]+,\s*(\w+)\s*\)/g)].map(([, name]) => name);
+  return CATCHES_INTERRUPT.test(source) || handlers.some((name) => source.includes(`def ${name}(`)) ? source.split("\n").filter((line) => UNTIMED_WAIT.test(line)) : [];
+}
+
+test("no Python script that acts on a signal waits on its main thread without a timeout", () => {
+  const handler = "def stop(*_):\n    raise KeyboardInterrupt\nsignal.signal(signal.SIGTERM, stop)\n";
+  const caught = ["KeyboardInterrupt", "(OSError, KeyboardInterrupt) as error", "(\n    OSError,\n    KeyboardInterrupt,\n)"].map((errors) => `try:\n    work()\nexcept ${errors}:\n    pass\n`);
+  for (const wait of ["for done in futures.as_completed(jobs):", "job.result()", "event.wait()", "thread.join()", "futures.wait(jobs)", "list(pool.map(work, jobs))", "for line in process.stdout:"]) {
+    for (const stops of [handler, handler.replace("raise KeyboardInterrupt", "child.terminate()"), ...caught]) assert.deepEqual(untimedWaitsThatMissInterrupts(`${stops}${wait}\n`), [wait]);
+    for (const other of ["raise KeyboardInterrupt\n", "with self.assertRaises(KeyboardInterrupt):\n", "try:\n    work()\nexcept OSError:\n    raise KeyboardInterrupt\n"]) assert.deepEqual(untimedWaitsThatMissInterrupts(`${other}${wait}\n`), []);
+    assert.deepEqual(untimedWaitsThatMissInterrupts(`${wait}\n`), []);
+  }
+  assert.deepEqual(untimedWaitsThatMissInterrupts(`${handler}futures.wait(jobs, timeout=1)\njob.result(timeout=0)\n`), []);
+  const root = join(here, "../..");
+  const listed = spawnSync("git", ["ls-files", "-z", "--", ":!third_party"], { cwd: root, encoding: "utf8", maxBuffer: 64 * MB });
+  assert.equal(listed.status, 0, listed.stderr);
+  const files = listed.stdout.split("\0").filter((file) => {
+    if (!statSync(join(root, file), { throwIfNoEntry: false })?.isFile()) return false;
+    return file.endsWith(".py") || (/(^|\/)[^./]+$/.test(file) && /^#!.*python/.test(readFileSync(join(root, file), "utf8")));
+  });
+  for (const file of ["scripts/engine/fetch_ranges.py", "scripts/ci/gpui-tests.py", "scripts/linux/linux_formats.py", "scripts/linux/browser_slot.py", "scripts/engine/ci/artifact_store.py", "scripts/engine/ci/bin/timeout"]) assert.ok(files.includes(file), file);
+  assert.deepEqual(files.flatMap((file) => untimedWaitsThatMissInterrupts(readFileSync(join(root, file), "utf8")).map((line) => `${file}: ${line.trim()}`)), [...STORE_URL_LOOKUPS, ...STORE_WAITS_ON_ITS_OWN_THREADS].map((line) => `scripts/engine/ci/artifact_store.py: ${line}`));
 });
 
 function engineOnStorage(t) {
@@ -419,8 +494,8 @@ function engineOnStorage(t) {
     const shipped = readFileSync(script, "utf8");
     assert.equal(shipped.split('fetch_ranges.py" --path').length, 2);
     writeFileSync(join(copy, "fetch-ci-engine.sh"), shipped.replace('fetch_ranges.py" --path', `fetch_ranges.py" --api ${server.api_url} --path`));
-    return run("bash", [join(copy, "fetch-ci-engine.sh"), ...args, "--platform", "linux-x64", "--out", out],
-    { PATH: `${join(l.dir, "bin")}:${process.env.PATH}`, FAKE_GH_DIR: l.fixtures, XDG_CACHE_HOME: join(l.dir, "cache"), TMPDIR: join(l.dir, "tmp"), GITHUB_API_URL: "http://127.0.0.1:9" });
+    return stopAfter(t, run("bash", [join(copy, "fetch-ci-engine.sh"), ...args, "--platform", "linux-x64", "--out", out],
+    { PATH: `${join(l.dir, "bin")}:${process.env.PATH}`, FAKE_GH_DIR: l.fixtures, XDG_CACHE_HOME: join(l.dir, "cache"), TMPDIR: join(l.dir, "tmp"), GITHUB_API_URL: "http://127.0.0.1:9" }));
   };
   const calls = () => readFileSync(join(l.fixtures, "calls.log"), "utf8");
   return { l, body, out, list, start, calls };
@@ -462,19 +537,19 @@ test("the token only ever goes to GitHub's API unless --api names another", () =
   assert.doesNotMatch(readFileSync(script, "utf8"), /--api|GITHUB_API_URL/);
 });
 
-test("Ctrl-C stops --run instead of starting the slow download", async (t) => {
+test("Ctrl-C stops --run instead of starting the slow download", { timeout: 60_000 }, async (t) => {
   const { l, body, start, calls } = engineOnStorage(t);
   let reached;
   const waiting = new Promise((ready) => { reached = ready; });
   const { child, done } = start(await storage(t, body, { fail: ({ to }) => (to > 0 ? (reached(), { hang: true }) : null) }), "--run", String(RUN));
-  await waiting;
+  await reachedBeforeExit(waiting, done);
   process.kill(-child.pid, "SIGINT");
   assert.notEqual((await done).status, 0);
   assert.doesNotMatch(calls(), /run download/);
   assert.deepEqual(readdirSync(join(l.dir, "tmp")), []);
 });
 
-test("a second download to the same name that fails leaves the first one alone", async (t) => {
+test("a second download to the same name that fails leaves the first one alone", { timeout: 60_000 }, async (t) => {
   const body = randomBytes(20 * MB);
   let reached;
   let finish;
@@ -482,7 +557,7 @@ test("a second download to the same name that fails leaves the first one alone",
   const held = new Promise((ready) => { finish = ready; });
   const slow = await storage(t, body, { wait: ({ from }) => (from === 16 * MB ? (reached(), held) : null) });
   const { dir, done } = download(t, slow);
-  await halfway;
+  await reachedBeforeExit(halfway, done);
   const second = await run("python3", ["-I", "-B", ranged, "--path", "/repos/o/r/releases/assets/7", "--out", join(dir, "engine"), "--sha256", "0".repeat(64), "--api", (await storage(t, body)).api_url], { GH_TOKEN: "secret-token" }).done;
   assert.equal(second.status, 4);
   finish();

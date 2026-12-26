@@ -18,10 +18,14 @@ No workflow uses a GitHub App token of its own. When the budget runs out, every 
 | `vouch` | the same by anyone else | 1 per 100 open issues and pull requests of that author (0 for a vouched one), plus writes that change something | 1, plus up to 3 while `mergeable` is unknown |
 | `vouch` sweep (`rulesPass` in `.github/vouch/vouch.cjs`) | daily, a push to `VOUCHED.td`, a vouch command | writes that change something | 1 per 25 open PRs since the rules began, then at most 3 per 100 linked issues and unresolved threads of the PRs the rules apply to, plus 2 per PR it changes and 1 per read of an unknown `mergeable`. Nesting both in the list cost 41 per 25 PRs on 2026-12-26 |
 | `stale` | anything on a pull request not labelled `stale` | 0 | 0 |
+| `GPUI test scope` (`scripts/ci/gpui-reuse.mjs`) | `land` or `full-ci` added | 0. `GPUI crates` reads the earlier run's test reports only when the Mac or the Linux tests run again without the other, or that run never compared them: 1 per download step with a run ID plus 1 per report (up to 11 when both steps read the same run) | 2: the earlier runs' checks, and the job scopes each scope job recorded in a notice |
+| Kani `which proofs run`, `Linux engine fixture scope` (`scripts/ci/matrix-reuse.mjs`) | `land` or `full-ci` added, when the run has jobs to start | 0 | 2 each: the same query as `GPUI test scope` |
 | `Land gate` (`.github/land/gate.cjs`) | the event that started its run (a PR event, schedule, or dispatch) | 0, or 1 when its verdict changes | 2: the PRs on the head, then the PR with its checks and closing issues (more past 100 checks or with several PRs on the head, plus 1 for a stacked PR's `Closes` references, plus 1 per extra 100 changed files while no UI file has turned up and the description shows no proof), and the same again after it writes a green, to confirm nothing changed meanwhile |
 | `Land gate` pass | at most once a minute while a PR labelled `land` waits, across the whole repository | 1 per changed verdict | 1 per 20 PRs labelled `land`, 1 per 20 PRs updated since the last pass (from 20 minutes before its event on a run's first pass, 3 days on a scheduled or manual run), plus 1 or more per PR with over 100 checks. Measured on 2026-12-22: 2 points and 8 s for a minute pass, 7 for a 15-minute look back, 18 for 30 minutes, 119 and 212 s for 3 days |
 | PR shepherd (`.github/land/shepherd.cjs`) | every 5 minutes | 4 for the board, 1 for the Actions cache usage, 1 to dispatch `caches.yml` (at most every 30 minutes below 8.5 GB), 1 for the age of the Windows app cache, 1 for its last manual run when that cache looks old, 1 to dispatch `windows.yml` (at most every 45 minutes), plus writes that change something, up to 10 flake log reads, and 1–2 calls to wake `land.yml` only when a PR's verdict drifted or waits with no active `Land` sweep | 1 per 100 PRs updated in the last 3 days, 1 for stalled PRs, 1 for landed bases, 1 per 35 green heads, then 1 per 10 PRs it reads in full (see below) |
 | Caches (`scripts/ci/prune-caches.mjs`) | every 15 minutes, or a shepherd dispatch | 1 per 100 caches, 1 per deleted cache, and 1 per pull request (up to 20, then 1 per 100 open ones) whose caches no prefix rule already deletes | 0 |
+| Windows `identity` (`scripts/ci/windows-reuse.mjs`) | `land` or `full-ci` added | 0 | 2: the earlier runs' checks and the job scopes each one recorded in a notice |
+| Windows Arm64 build (`windows-cache.sh fetch`) | no Cargo cache matched | 3: `main`'s copies of the cache, the run that made the newest one, and one download. Each copy that didn't come from a `windows.yml` push or dispatch run costs 1 more lookup, 5 at most | 0 |
 | Land nudge (`.github/land/nudge.cjs`) | `pull_request_target` | 0 while the board is under 5 minutes old (it reads `generatedAt` from an anonymous `git fetch` of `pr-board`); when it's older, at most 1 list of recent shepherd runs and 1 shepherd dispatch per nudge, with no retries | 0 |
 
 A `Land gate` pass no longer reads every PR in full, so these figures replace the ones in its row. It spends 1 point per
@@ -64,14 +68,19 @@ sweep runs and one waits.
   `.github/land/gate.test.cjs` holds each of the gate's queries to 1 point.
 - Stop before the budget is gone: a sweep that sees fewer than 500 points left waits for the reset and leaves them to
   the checks a PR event starts. The shepherd stops there too: it leaves the board as it was, still prunes the Actions
-  cache and keeps the Windows app cache (REST only), and the first run after the reset acts on what it missed.
+  cache and keeps the Windows app cache (REST only), and the first run after the reset acts on what it missed. It checks
+  before every GraphQL read, each further page of one PR's files, threads or checks included.
+- A sweep the API refuses waits for the reset inside its 50 minutes, then judges the head it was dispatched for again. If
+  the reset is later than that, the run ends red when it never finished a pass, still owes that head a verdict or met
+  another error no finished pass has cleared. Otherwise it ends green with a warning, since the next scheduled sweep
+  reads the last 3 days again.
 - Ask GraphQL for everything at once: `cla` reads the commits, the comments, the head and the signature file
   (`object(expression: "cla-signatures:signatures/cla-v1.json")`) in one query.
 - Write only what changes: compare the bot's comment, labels and statuses before writing them.
 - When the GraphQL budget is used up, wait for it instead of failing the pull request: `waitForTheLimit` in
   `.github/quota/quota.cjs` waits up to 20 minutes per check for the reset GitHub names, and the job's `timeout-minutes`
-  has to leave room for that. `cla` (its REST calls too) and the tracked parity gaps use it. A reset further away fails at once and says when
-  to re-run. Moving a read to REST is no way out, since that budget is smaller.
+  has to leave room for that. `cla` (its REST calls too), `Land / evaluate` and the tracked parity gaps use it. A reset
+  further away fails at once and says when to re-run. Moving a read to REST is no way out, since that budget is smaller.
 - Never skip a required check's job to save calls: a skipped job counts as passed. Return early inside the step.
 - Every script runs from the default branch (`sparse-checkout: .github`, `persist-credentials: false`), never
   from the pull request, so a pull request can't change its own checks or the lists they trust.

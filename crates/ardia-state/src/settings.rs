@@ -55,7 +55,7 @@ string_enum!(LiveFolderIcon { Folder = "folder", Service = "service" } default F
 string_enum!(EngineMode { Automatic = "automatic", Chromium = "chromium", Webkit = "webkit" } default Automatic);
 string_enum!(ReaderTextSize { Small = "small", Medium = "medium", Large = "large", Larger = "larger", Largest = "largest" } default Medium);
 string_enum!(ReaderFont { Serif = "serif", Sans = "sans" } default Serif);
-string_enum!(Language { System = "system", English = "en", SimplifiedChinese = "zh-Hans" } default System);
+string_enum!(Language { System = "system", English = "en", SimplifiedChinese = "zh-Hans", TraditionalChinese = "zh-Hant" } default System);
 
 impl SelectedTabGlowSetting {
     pub const fn glow(self) -> ardia_theme::SelectedTabGlow {
@@ -844,6 +844,20 @@ mod tests {
         assert_eq!(Settings::from_value(Some(&Value::Object(fields))), defaults);
         assert_eq!(SETTINGS.len(), 165);
         assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 19);
+    }
+
+    #[test]
+    fn traditional_chinese_is_a_persisted_language_setting() {
+        let mut settings = Settings::default();
+        settings
+            .set("language", &json!("zh-Hant"))
+            .expect("language");
+        assert_eq!(settings.language, Language::TraditionalChinese);
+        assert_eq!(settings.get("language"), Some(json!("zh-Hant")));
+        assert_eq!(
+            Settings::from_value(Some(&Value::Object(settings.to_fields()))).language,
+            Language::TraditionalChinese
+        );
     }
 
     #[test]

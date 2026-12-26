@@ -74,7 +74,11 @@ impl PlatformTextSystem for ShapedLines {
     }
 }
 
-fn shaped_in_simplified_chinese(shown: Pane, prepare: impl FnOnce(&MockUiHost)) -> Vec<String> {
+fn shaped_in_chinese(
+    language: &str,
+    shown: Pane,
+    prepare: impl FnOnce(&MockUiHost),
+) -> Vec<String> {
     let shaped = Arc::new(ShapedLines {
         noop: NoopTextSystem::new(),
         lines: Mutex::default(),
@@ -83,7 +87,7 @@ fn shaped_in_simplified_chinese(shown: Pane, prepare: impl FnOnce(&MockUiHost)) 
         TestAppContext::build_with_text_system(TestDispatcher::new(0), None, shaped.clone());
     pane(&mut cx, shown, |host| {
         host.dispatch(Action::UpdateSettings {
-            patch: SettingsPatch::new().set("language", "zh-Hans"),
+            patch: SettingsPatch::new().set("language", language),
             from_sync: false,
         });
         prepare(host);
@@ -111,7 +115,7 @@ fn assert_reads(lines: &[String], chinese: &[&str], english: &[&str]) {
 
 #[test]
 fn the_shortcuts_command_list_reads_in_simplified_chinese() {
-    let lines = shaped_in_simplified_chinese(Pane::Shortcuts, |_| {});
+    let lines = shaped_in_chinese("zh-Hans", Pane::Shortcuts, |_| {});
     assert_reads(
         &lines,
         &[
@@ -135,8 +139,31 @@ fn the_shortcuts_command_list_reads_in_simplified_chinese() {
 }
 
 #[test]
+fn the_shortcuts_command_list_reads_in_traditional_chinese() {
+    let lines = shaped_in_chinese("zh-Hant", Pane::Shortcuts, |_| {});
+    assert_reads(
+        &lines,
+        &[
+            "新增分頁",
+            "新增視窗",
+            "重新開啟關閉的分頁",
+            "開啟指令面板",
+            "—",
+            "切換到最近使用的分頁，並顯示頁面預覽。",
+        ],
+        &[
+            "New Tab",
+            "New Window",
+            "Reopen Closed Tab",
+            "Open Command Bar",
+            "新建标签页",
+        ],
+    );
+}
+
+#[test]
 fn the_automation_pane_reads_in_simplified_chinese() {
-    let lines = shaped_in_simplified_chinese(Pane::Automations, |host| {
+    let lines = shaped_in_chinese("zh-Hans", Pane::Automations, |host| {
         let profile = host.store().snapshot().profile_order[0].clone();
         let mut live = LiveState::default();
         live.github_sessions.insert(

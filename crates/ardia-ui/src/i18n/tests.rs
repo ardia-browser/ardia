@@ -18,7 +18,7 @@ fn simplified_chinese_tags_pick_simplified_chinese() {
 }
 
 #[test]
-fn traditional_chinese_and_other_tags_fall_back_to_english() {
+fn traditional_chinese_tags_pick_traditional_chinese() {
     for tag in [
         "zh-Hant",
         "zh-Hant-TW",
@@ -26,14 +26,15 @@ fn traditional_chinese_and_other_tags_fall_back_to_english() {
         "zh-HK",
         "zh-MO",
         "zh_TW.UTF-8",
-        "en-US",
-        "en",
-        "ja-JP",
-        "fr",
-        "",
-        "C",
-        "POSIX",
+        "ZH-hant",
     ] {
+        assert_eq!(locale_for_tag(tag), Locale::TraditionalChinese, "{tag}");
+    }
+}
+
+#[test]
+fn other_tags_fall_back_to_english() {
+    for tag in ["en-US", "en", "ja-JP", "fr", "", "C", "POSIX"] {
         assert_eq!(locale_for_tag(tag), Locale::English, "{tag}");
     }
 }
@@ -52,6 +53,14 @@ fn an_explicit_language_overrides_the_system() {
         Locale::SimplifiedChinese
     );
     assert_eq!(resolve(Language::System, english_system), Locale::English);
+    assert_eq!(
+        resolve(Language::TraditionalChinese, chinese_system),
+        Locale::TraditionalChinese
+    );
+    assert_eq!(
+        resolve(Language::System, || Locale::TraditionalChinese),
+        Locale::TraditionalChinese
+    );
 }
 
 #[test]
@@ -81,11 +90,26 @@ fn simplified_chinese_translates_known_copy_and_passes_unknown_text_through() {
 }
 
 #[test]
+fn traditional_chinese_translates_known_copy_and_passes_unknown_text_through() {
+    with_locale(Locale::TraditionalChinese, || {
+        assert_eq!(t("General"), "一般");
+        assert_eq!(t("Settings"), "設定");
+        assert_eq!(tr("a tab named by the user"), "a tab named by the user");
+        assert_eq!(text("Profiles").as_ref(), "設定檔");
+        assert_eq!(t("Finder"), "Finder");
+    });
+    assert_eq!(active(), Locale::English);
+}
+
+#[test]
 fn sync_follows_the_language_setting() {
     with_locale(Locale::English, || {
         assert!(sync(Language::SimplifiedChinese));
         assert_eq!(active(), Locale::SimplifiedChinese);
         assert!(!sync(Language::SimplifiedChinese));
+        assert!(sync(Language::TraditionalChinese));
+        assert_eq!(active(), Locale::TraditionalChinese);
+        assert!(!sync(Language::TraditionalChinese));
         assert!(sync(Language::English));
         assert_eq!(active(), Locale::English);
     });
@@ -96,10 +120,27 @@ fn the_table_parses_with_no_empty_or_untrimmed_translations() {
     let parsed: HashMap<String, String> =
         serde_json::from_str(ZH_HANS_SOURCE).expect("zh_hans.json parses");
     assert!(parsed.len() > 1000, "{} entries", parsed.len());
-    for (english, chinese) in &parsed {
+    let traditional: HashMap<String, String> =
+        serde_json::from_str(ZH_HANT_SOURCE).expect("zh_hant.json parses");
+    assert_eq!(
+        parsed.keys().collect::<std::collections::HashSet<_>>(),
+        traditional.keys().collect::<std::collections::HashSet<_>>()
+    );
+    for (locale, table) in [
+        (Locale::SimplifiedChinese, &parsed),
+        (Locale::TraditionalChinese, &traditional),
+    ] {
+        assert_translation_table(locale, table);
+    }
+}
+
+fn assert_translation_table(locale: Locale, table: &HashMap<String, String>) {
+    for (english, chinese) in table {
         assert!(!english.is_empty());
         assert!(!chinese.trim().is_empty(), "{english:?} has no translation");
-        assert_ne!(english, chinese, "{english:?} is not translated");
+        if locale != Locale::TraditionalChinese || english != "Finder" {
+            assert_ne!(english, chinese, "{english:?} is not translated");
+        }
         assert_eq!(
             english.starts_with(char::is_whitespace),
             chinese.starts_with(char::is_whitespace),
@@ -115,7 +156,10 @@ fn the_table_parses_with_no_empty_or_untrimmed_translations() {
 
 #[test]
 fn every_translation_keeps_its_placeholders() {
-    for (english, chinese) in entries(Locale::SimplifiedChinese) {
+    for (english, chinese) in entries(Locale::SimplifiedChinese)
+        .into_iter()
+        .chain(entries(Locale::TraditionalChinese))
+    {
         assert_eq!(
             placeholders(english),
             placeholders(chinese),

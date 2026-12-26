@@ -650,6 +650,7 @@ pub const LANGUAGES: Options = &[
     ("system", "System default"),
     ("en", "English"),
     ("zh-Hans", "简体中文"),
+    ("zh-Hant", "繁體中文（台灣）"),
 ];
 const SUGGEST: Options = &[
     ("searchSuggestions", "Searches"),
@@ -663,7 +664,7 @@ pub const ROWS: &[Row] = &[
         .when(When::NotDefaultBrowser, ""),
     row("general.language", General, "Language", "Language", Popup("language", LANGUAGES))
         .says("Used for Ardia's menus, settings and sidebar.")
-        .keys("language locale interface translate translation chinese simplified english system 语言 中文 简体 英文"),
+        .keys("language locale interface translate translation chinese simplified traditional english system 语言 語言 中文 简体 繁體 英文"),
     row("general.openAtLogin", General, "Startup and quitting", "Open Ardia at login", Control::Custom(C::OpenAtLogin))
         .keys("startup launch login items boot")
         .when(When::LoginItems, ""),
@@ -1466,6 +1467,7 @@ fn row_words_in(locale: crate::i18n::Locale) -> Vec<RowWords> {
 fn row_words() -> &'static [RowWords] {
     static ENGLISH: std::sync::OnceLock<Vec<RowWords>> = std::sync::OnceLock::new();
     static CHINESE: std::sync::OnceLock<Vec<RowWords>> = std::sync::OnceLock::new();
+    static TRADITIONAL_CHINESE: std::sync::OnceLock<Vec<RowWords>> = std::sync::OnceLock::new();
     match crate::i18n::active() {
         crate::i18n::Locale::English => {
             ENGLISH.get_or_init(|| row_words_in(crate::i18n::Locale::English))
@@ -1473,6 +1475,8 @@ fn row_words() -> &'static [RowWords] {
         crate::i18n::Locale::SimplifiedChinese => {
             CHINESE.get_or_init(|| row_words_in(crate::i18n::Locale::SimplifiedChinese))
         }
+        crate::i18n::Locale::TraditionalChinese => TRADITIONAL_CHINESE
+            .get_or_init(|| row_words_in(crate::i18n::Locale::TraditionalChinese)),
     }
 }
 
@@ -2279,9 +2283,10 @@ mod tests {
         );
     }
 
-    const SHOWN_AS_IS: [&str; 8] = [
+    const SHOWN_AS_IS: [&str; 9] = [
         "English",
         "简体中文",
+        "繁體中文（台灣）",
         "AI",
         "Bitbucket",
         "Confluence",
@@ -2313,7 +2318,16 @@ mod tests {
     }
 
     #[test]
-    fn every_settings_row_reads_in_simplified_chinese() {
+    fn every_settings_row_reads_in_both_chinese_locales() {
+        for locale in [
+            crate::i18n::Locale::SimplifiedChinese,
+            crate::i18n::Locale::TraditionalChinese,
+        ] {
+            assert_settings_rows_translated(locale);
+        }
+    }
+
+    fn assert_settings_rows_translated(locale: crate::i18n::Locale) {
         let mut missing: Vec<String> = Pane::ALL
             .iter()
             .map(|pane| pane.title())
@@ -2330,16 +2344,14 @@ mod tests {
                 .flat_map(|(_, title, caption)| [*title, *caption])
                 .filter(|text| !text.is_empty()),
             )
-            .filter(|text| {
-                crate::i18n::lookup(crate::i18n::Locale::SimplifiedChinese, text).is_none()
-            })
+            .filter(|text| crate::i18n::lookup(locale, text).is_none())
             .map(str::to_owned)
             .collect();
         missing.sort();
         missing.dedup();
         assert!(
             missing.is_empty(),
-            "untranslated settings copy: {missing:#?}"
+            "untranslated settings copy in {locale:?}: {missing:#?}"
         );
     }
 
@@ -2404,6 +2416,34 @@ mod tests {
             assert!(ids("language").contains(&"general.language"));
             let title = shown_keys(row("general.downloadsFolder").title);
             assert!(!match_ranges(&title, "下载").is_empty(), "{title}");
+        });
+    }
+
+    #[test]
+    fn traditional_chinese_queries_find_settings_and_keep_english_search() {
+        let settings = Settings::default();
+        let system = mac_system();
+        crate::i18n::with_locale(crate::i18n::Locale::TraditionalChinese, || {
+            let ids = |query: &str| -> Vec<&'static str> {
+                search_in(query, &settings, &system)
+                    .iter()
+                    .map(|row| row.id)
+                    .collect()
+            };
+            assert_eq!(ids("語言").first(), Some(&"general.language"));
+            assert!(ids("下載").contains(&"general.downloadsFolder"));
+            assert!(ids("瀏覽器").contains(&"general.defaultBrowser"));
+            assert!(ids("downloads").contains(&"general.downloadsFolder"));
+            assert!(ids("language").contains(&"general.language"));
+            let title = shown_keys(row("general.downloadsFolder").title);
+            assert!(!match_ranges(&title, "下載").is_empty(), "{title}");
+        });
+        crate::i18n::with_locale(crate::i18n::Locale::SimplifiedChinese, || {
+            assert!(
+                search_in("下载", &settings, &system)
+                    .iter()
+                    .any(|row| row.id == "general.downloadsFolder")
+            );
         });
     }
 

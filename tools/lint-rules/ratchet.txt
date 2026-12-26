@@ -16,7 +16,6 @@ os-split-outside-adapter crates/ardia-app/src/folder_watch/backend.rs 6 native: 
 os-split-outside-adapter crates/ardia-app/src/folder_watch/paths.rs 5 native: Windows path separators and letter case
 os-split-outside-adapter crates/ardia-app/src/handoff.rs 1 history: window focus alone decides on Linux and Windows; GPUI knows app activity everywhere
 os-split-outside-adapter crates/ardia-app/src/host_window/mod.rs 1 native: reads a window's geometry from Windows
-os-split-outside-adapter crates/ardia-app/src/idle_profiles/folders.rs 2 history: compares two folders by file id; ardia_fs::beneath reads it
 os-split-outside-adapter crates/ardia-app/src/import/discovery.rs 1 native: other browsers keep their data in other folders per OS
 os-split-outside-adapter crates/ardia-app/src/import/paths.rs 2 native: the home folder and app data variables per OS
 os-split-outside-adapter crates/ardia-app/src/import_clash.rs 1 history: button order per OS; belongs with the shared dialog
@@ -70,7 +69,6 @@ os-split-outside-adapter crates/ardia-state/src/shortcuts/text_fields.rs 1 nativ
 os-split-outside-adapter crates/ardia-state/src/sync_api.rs 2 history: Google Drive and the old iCloud folder are macOS only by choice
 os-split-outside-adapter crates/ardia-sync/src/cloud_folders.rs 4 native: finds cloud folders in the Windows registry and known folders
 os-split-outside-adapter crates/ardia-sync/src/policy.rs 1 history: sync defaults per OS in one table
-os-split-outside-adapter crates/ardia-sync/src/store/migrate.rs 2 history: removes files under an open folder; ardia_fs::beneath wraps that call
 os-split-outside-adapter crates/ardia-sync/src/vault/mod.rs 1 history: a record id check from ardia_sync_core
 os-split-outside-adapter crates/ardia-sync/src/vault_cloud.rs 1 native: Windows needs a folder without a cloud provider
 os-split-outside-adapter crates/ardia-theme/src/theme_look.rs 2 native: the installed monospace font per OS

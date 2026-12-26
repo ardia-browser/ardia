@@ -120,7 +120,7 @@
     "crates/ardia-sync/src/drive.rs": 708,
     "crates/ardia-sync/src/lib.rs": 2742,
     "crates/ardia-sync/src/links.rs": 1010,
-    "crates/ardia-sync/src/store/migrate.rs": 1988,
+    "crates/ardia-sync/src/store/migrate.rs": 1833,
     "crates/ardia-sync/src/store/writer.rs": 1292,
     "crates/ardia-telemetry/src/client.rs": 1713,
     "crates/ardia-telemetry/src/native_crash.rs": 1077,

@@ -1346,70 +1346,12 @@ fn unread_parts(fs: &dyn Durable, dir: &Path) -> io::Result<Vec<String>> {
     ))
 }
 
+#[cfg(not(unix))]
+#[path = "migrate/non_unix.rs"]
+mod discard;
 #[cfg(unix)]
 #[path = "migrate/unix.rs"]
-mod kept_at;
-
-#[cfg(unix)]
-fn discard_unread_kept(_: &dyn Durable, data_dir: &Path) -> io::Result<()> {
-    use std::os::fd::AsRawFd;
-    let root = match kept_at::open_dir(&store_root(data_dir)) {
-        Ok(root) => root,
-        Err(problem) if problem.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(problem) => return Err(problem),
-    };
-    for name in kept_at::names(&root)? {
-        if !is_legacy_copy(&name) {
-            continue;
-        }
-        let copy = match kept_at::open_child(root.as_raw_fd(), &name) {
-            Ok(copy) => copy,
-            Err(problem)
-                if matches!(
-                    problem.raw_os_error(),
-                    Some(libc::ELOOP) | Some(libc::ENOTDIR)
-                ) =>
-            {
-                continue;
-            }
-            Err(problem) => return Err(problem),
-        };
-        let at = copy.as_raw_fd();
-        let names = kept_at::names(&copy)?;
-        let folded =
-            kept_at::read_small(at, FOLDED, MAX_FOLDED).and_then(|bytes| parse_folded(&bytes));
-        let unread = unread_in_copy(&names, folded.as_ref(), &|part| {
-            kept_at::stat(at, part).is_none_or(|stat| !kept_at::is_file(&stat) || stat.st_size > 0)
-        });
-        for part in &unread {
-            kept_at::unlink(at, part)?;
-        }
-        if !unread.is_empty() {
-            kept_at::sync(&copy)?;
-        }
-    }
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn discard_unread_kept(fs: &dyn Durable, data_dir: &Path) -> io::Result<()> {
-    let mut copies = std::collections::BTreeSet::new();
-    for path in unread_kept_parts(fs, data_dir)? {
-        let linked = path
-            .parent()
-            .and_then(|copy| std::fs::symlink_metadata(copy).ok())
-            .is_none_or(|meta| !meta.file_type().is_dir());
-        if linked {
-            continue;
-        }
-        fs.remove(&path)?;
-        copies.extend(path.parent().map(Path::to_path_buf));
-    }
-    for copy in &copies {
-        fs.fsync_dir(copy)?;
-    }
-    Ok(())
-}
+mod discard;
 
 fn is_legacy_copy(name: &str) -> bool {
     legacy_copy_generation(name).is_some()
@@ -1959,7 +1901,7 @@ pub fn discard_held_legacy(
         fs.remove(&data_dir.join(name)).map_err(io_error)?;
     }
     fs.fsync_dir(data_dir).map_err(io_error)?;
-    discard_unread_kept(fs, data_dir).map_err(io_error)?;
+    discard::unread_kept(fs, data_dir).map_err(io_error)?;
     let released = match release_held_keys(&mut store, fs, data_dir) {
         Ok(released) => released,
         Err(CommitError::Unsynced(problem)) => {

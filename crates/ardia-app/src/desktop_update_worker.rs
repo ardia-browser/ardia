@@ -109,6 +109,7 @@ pub(crate) struct Check {
     pub(crate) wanted: bool,
     pub(crate) read_until: Option<Instant>,
     pub(crate) undelivered: bool,
+    pub(crate) lost: bool,
 }
 
 pub(crate) struct WorkerState<R> {
@@ -134,7 +135,9 @@ struct SettlesOnDrop<R> {
 
 impl<R> Drop for SettlesOnDrop<R> {
     fn drop(&mut self) {
-        self.worker.0.lock().gate.settle_check(self.session);
+        if std::thread::panicking() {
+            self.worker.loses(self.session);
+        }
     }
 }
 
@@ -205,6 +208,19 @@ impl<R> UpdateWorker<R> {
             state.check.undelivered = false;
         }
         current
+    }
+
+    pub(crate) fn loses(&self, session: u64) {
+        let mut state = self.0.lock();
+        state.gate.settle_check(session);
+        if state.gate.session == session {
+            state.check.undelivered = false;
+            state.check.lost = true;
+        }
+    }
+
+    pub(crate) fn lost(&self) -> bool {
+        self.0.lock().check.lost
     }
 
     pub(crate) fn start_session(
@@ -328,12 +344,14 @@ mod tests {
         assert!(!worker.busy(), "a crashed check must not wedge the worker");
         assert_eq!(worker.active_session(), None);
         assert_eq!(worker.current_session(), crashed);
+        assert!(worker.lost());
         assert_eq!(
             worker.ready(UpdateChannel::Nightly).as_deref(),
             Some("staged")
         );
         let next = worker.start_session_with("next", |_| {}, |_| Ok(()));
         assert_eq!(next, Some(crashed.wrapping_add(1)));
+        assert!(!worker.lost());
     }
 
     #[test]

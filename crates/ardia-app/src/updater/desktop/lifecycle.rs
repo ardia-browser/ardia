@@ -251,6 +251,10 @@ pub trait SessionBackend: Clone + Send + 'static {
 
     fn delivers(&self, session: u64) -> bool;
 
+    fn loses(&self, session: u64);
+
+    fn lost(&self) -> bool;
+
     fn begin_with_progress(
         &self,
         channel: UpdateChannel,
@@ -372,6 +376,14 @@ impl<A: UpdateInstaller> SessionBackend for DesktopBackend<A> {
         self.worker.delivers(session)
     }
 
+    fn loses(&self, session: u64) {
+        self.worker.loses(session);
+    }
+
+    fn lost(&self) -> bool {
+        self.worker.lost()
+    }
+
     fn begin_with_progress(
         &self,
         channel: UpdateChannel,
@@ -431,7 +443,8 @@ fn channel_of(pick: bool) -> UpdateChannel {
 
 #[cfg(any(test, kani))]
 fn check_staged_step(before: Option<(bool, u8)>, channel: bool, pick: u8, offer: u8, ready: u8) {
-    let mut slot = before.map(|(from, staged)| (channel_of(from), staged));
+    let before = before.map(|(from, staged)| (channel_of(from), staged));
+    let mut slot = before;
     let session = session_of(pick, offer, ready);
     let channel = channel_of(channel);
     settle_staged(&mut slot, channel, &session);
@@ -442,8 +455,8 @@ fn check_staged_step(before: Option<(bool, u8)>, channel: bool, pick: u8, offer:
     }
     match session {
         Session::Ready(staged) => assert!(slot == Some((channel, staged))),
-        Session::UpToDate { .. } => assert!(staged_for(&slot, channel).is_none()),
-        _ => assert!(slot == before.map(|(from, staged)| (channel_of(from), staged))),
+        Session::UpToDate { .. } => assert!(slot == before.filter(|(from, _)| *from != channel)),
+        _ => assert!(slot == before),
     }
 }
 

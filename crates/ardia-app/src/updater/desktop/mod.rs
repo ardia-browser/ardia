@@ -384,12 +384,12 @@ fn finish_check<D: DesktopUpdateDriver>(
     session: u64,
     run: impl FnOnce(&D::Backend) + Send + 'static,
 ) {
-    let undeliverable = backend.clone();
+    let lost = backend.clone();
     if !D::dispatch_later(coordinator, Duration::ZERO, move || {
         set_default_integer(LAST_CHECK_MS_KEY, now_secs().saturating_mul(1000));
         run(&backend);
     }) {
-        undeliverable.delivers(session);
+        lost.loses(session);
     }
 }
 
@@ -515,6 +515,10 @@ impl<D: DesktopUpdateDriver> DesktopSparkle<D> {
                 D::LABELS.platform
             );
             return None;
+        }
+        let clicked = clicked && !self.backend.lost();
+        if !clicked {
+            updater::clear_install_when_ready_for(Some(previous));
         }
         let fetch_package = fetch_package || clicked;
         let (backend, probe) = (self.backend.clone(), self.backend.clone());
@@ -685,6 +689,14 @@ pub(super) mod tests {
             self.1.delivers(session)
         }
 
+        fn loses(&self, session: u64) {
+            self.1.loses(session);
+        }
+
+        fn lost(&self) -> bool {
+            self.1.lost()
+        }
+
         fn begin_with_progress(
             &self,
             channel: UpdateChannel,
@@ -729,13 +741,21 @@ pub(super) mod tests {
         held_for_quit: Option<(UpdateChannel, u64)>,
         channel_switches: Vec<UpdateChannel>,
         after_launch_notices: usize,
-        timers_to_refuse: usize,
     }
 
     thread_local! {
         static FAKE_LINUX: RefCell<FakeState> = RefCell::new(FakeState::default());
         static FAKE_WINDOWS: RefCell<FakeState> = RefCell::new(FakeState::default());
         static DEFERRED_JOBS: RefCell<Vec<Box<dyn FnOnce() + Send>>> = const { RefCell::new(Vec::new()) };
+        static REFUSE_NEXT_TIMER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    fn defer(job: impl FnOnce() + Send + 'static) -> bool {
+        let refused = REFUSE_NEXT_TIMER.take();
+        if !refused {
+            DEFERRED_JOBS.with(|jobs| jobs.borrow_mut().push(Box::new(job)));
+        }
+        !refused
     }
 
     struct ResetGuard;
@@ -752,6 +772,7 @@ pub(super) mod tests {
         FAKE_LINUX.with(|state| *state.borrow_mut() = FakeState::default());
         FAKE_WINDOWS.with(|state| *state.borrow_mut() = FakeState::default());
         DEFERRED_JOBS.with(|jobs| jobs.borrow_mut().clear());
+        REFUSE_NEXT_TIMER.set(false);
         updater::CHANNEL.with(|channel| channel.set(UpdateChannel::Stable));
         updater::NOTED.with(|noted| noted.borrow_mut().clear());
         updater::clear_install_when_ready();
@@ -881,17 +902,7 @@ pub(super) mod tests {
             _after: Duration,
             job: impl FnOnce() + Send + 'static,
         ) -> bool {
-            let refused = FAKE_LINUX.with(|state| {
-                let mut state = state.borrow_mut();
-                let refused = state.timers_to_refuse > 0;
-                state.timers_to_refuse -= usize::from(refused);
-                refused
-            });
-            if refused {
-                return false;
-            }
-            DEFERRED_JOBS.with(|jobs| jobs.borrow_mut().push(Box::new(job)));
-            true
+            defer(job)
         }
     }
 
@@ -1047,8 +1058,7 @@ pub(super) mod tests {
             _after: Duration,
             job: impl FnOnce() + Send + 'static,
         ) -> bool {
-            DEFERRED_JOBS.with(|jobs| jobs.borrow_mut().push(Box::new(job)));
-            true
+            defer(job)
         }
     }
 
@@ -1086,17 +1096,24 @@ pub(super) mod tests {
                 managed: false,
             },
         };
-        for clicked in [false, true] {
-            FAKE_LINUX.with(|state| state.borrow_mut().timers_to_refuse = 1);
+        for (clicked, clicks_again) in [(false, true), (true, true), (true, false)] {
+            REFUSE_NEXT_TIMER.set(true);
             assert!(sparkle.begin(true).is_some());
             assert!(!clicked || sparkle.install());
             backend.complete_next(Session::Ready(ready.clone()));
             assert!(sparkle.can_check(), "clicked: {clicked}");
 
-            assert!(sparkle.install());
+            if clicks_again {
+                assert!(sparkle.install());
+            } else {
+                assert!(sparkle.begin(false).is_some());
+            }
+            let started = backend.0.lock().started_fetches.last().copied();
+            assert_eq!(started, Some((UpdateChannel::Stable, clicks_again)));
             backend.complete_next(Session::Ready(ready.clone()));
             drain_deferred();
-            assert_eq!(std::mem::take(&mut backend.0.lock().install_calls).len(), 1);
+            let installs = std::mem::take(&mut backend.0.lock().install_calls).len();
+            assert_eq!(installs, usize::from(clicks_again));
         }
     }
 
@@ -1881,6 +1898,7 @@ pub(super) mod tests {
         enum Event {
             Click,
             Reply,
+            LostReply,
             Timeout,
             Deliver,
             ScheduledCheck,
@@ -1889,9 +1907,10 @@ pub(super) mod tests {
             QuitDeclined,
         }
         use Event::*;
-        const EVENTS: [Event; 8] = [
+        const EVENTS: [Event; 9] = [
             Click,
             Reply,
+            LostReply,
             Timeout,
             Deliver,
             ScheduledCheck,
@@ -1955,6 +1974,11 @@ pub(super) mod tests {
                             Session::Found(release(101).offer)
                         });
                         newest = Some(if packaged { 101 } else { 100 });
+                    }
+                    LostReply if running => {
+                        REFUSE_NEXT_TIMER.set(true);
+                        backend.complete_next(Session::Found(release(101).offer));
+                        owed = false;
                     }
                     Timeout if running && read_until().is_some() => {
                         let late = Failure::Unreachable("no answer in time".to_owned());

@@ -150,6 +150,14 @@ pub(crate) mod desktop_update_worker {
             unreachable!()
         }
 
+        pub fn loses(&self, _: u64) {
+            unreachable!()
+        }
+
+        pub fn lost(&self) -> bool {
+            unreachable!()
+        }
+
         pub fn begin<V>(
             &self,
             _: &'static str,

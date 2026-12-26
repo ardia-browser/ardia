@@ -128,11 +128,9 @@ impl KeyRepeats {
         if self.held.is_empty() {
             return Ok(());
         }
-        let names = |key| {
-            let held = self.held.iter().find(|(held, _)| *held == key);
-            held.map_or_else(Vec::new, |(_, names)| names.clone())
-        };
-        self.held = keys_down(xcb, names)?.1;
+        let keymap = get_reply(|| "X11 QueryKeymap failed.", xcb.query_keymap())?;
+        let is_down = |key: u8| keymap.keys[usize::from(key / 8)] & (1 << (key % 8)) != 0;
+        self.held.retain(|(key, _)| is_down(*key));
         gpui::note_keys_still_held(&self.held_names());
         self.stop_watching_when_all_are_up(xcb)
     }

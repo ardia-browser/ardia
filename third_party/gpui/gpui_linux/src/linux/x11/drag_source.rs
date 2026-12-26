@@ -20,7 +20,7 @@ use x11rb::{
 use xkbcommon::xkb::Keysym;
 
 use super::{
-    X11Client, X11ClientState, X11WindowStatePtr, XcbAtoms, check_reply,
+    X11Client, X11ClientState, X11ClientStatePtr, X11WindowStatePtr, XcbAtoms, check_reply,
     file_drag::{App, FileDrag, Message, Outside, Over, PointerAt, Target, drag_asked_for},
     get_reply, xcb_flush,
 };
@@ -33,6 +33,7 @@ const LEFT_BUTTON: u32 = 1;
 pub(super) type DragSource = FileDrag<Wire>;
 
 pub(super) struct Wire {
+    client: X11ClientStatePtr,
     xcb: Rc<XCBConnection>,
     atoms: XcbAtoms,
     source: xproto::Window,
@@ -60,23 +61,13 @@ fn grab_escape(state: &X11ClientState) {
             }
         }
     }
-    let refused = grabs
-        .into_iter()
-        .map(|grab| check_reply(|| "X11: grabbing Escape failed", grab))
-        .filter(Result::is_err)
-        .count();
-    if refused > 0 {
-        log::warn!("X11: another program keeps Escape, so it may not cancel this drag");
+    for grab in grabs {
+        let refused = || "X11: another program keeps Escape, so it may not cancel this drag";
+        check_reply(refused, grab).warn_on_err();
     }
 }
 
 impl Outside for Wire {
-    type Window = X11WindowStatePtr;
-
-    fn id(window: &X11WindowStatePtr) -> xproto::Window {
-        window.x_window
-    }
-
     fn app(&self, window: xproto::Window) -> App {
         let (client, mask) = (window, ClientIdMask::LOCAL_CLIENT_PID);
         let asked = [ClientIdSpec { client, mask }];
@@ -114,8 +105,11 @@ impl Outside for Wire {
         xcb_flush(&self.xcb);
     }
 
-    fn tell(&self, window: &X11WindowStatePtr, event: FileDropEvent) {
-        window.handle_input(PlatformInput::FileDrop(event));
+    fn tell(&self, window: xproto::Window, event: FileDropEvent) {
+        let client = self.client.get_client();
+        if let Some(window) = client.and_then(|client| client.get_window(window)) {
+            window.handle_input(PlatformInput::FileDrop(event));
+        }
     }
 
     fn free_escape(&self) {
@@ -141,11 +135,15 @@ impl Wire {
             .filter(|&proxy| self.number(proxy, self.atoms.XdndProxy) == Some(proxy))
             .unwrap_or(window);
         let version = self.number(deliver_to, self.atoms.XdndAware)?;
-        (version >= OLDEST_XDND_VERSION)
-            .then(|| Target::new(window, deliver_to, version.min(XDND_VERSION)))
+        (version >= OLDEST_XDND_VERSION).then(|| Target {
+            window,
+            deliver_to,
+            version: version.min(XDND_VERSION),
+            ..Target::default()
+        })
     }
 
-    fn under(&self, client: &X11Client, at: PointerAt) -> Over<Self> {
+    fn under(&self, client: &X11Client, at: PointerAt) -> Over {
         let translated = |window| {
             let cookie = self.xcb.translate_coordinates(at.root, window, at.x, at.y);
             get_reply(|| "X11: finding the window under a drag failed", cookie)
@@ -169,7 +167,7 @@ impl Wire {
         {
             let scale = client.0.borrow().scale_factor;
             let [x, y] = [reply.dst_x, reply.dst_y].map(|value| px(f32::from(value) / scale));
-            return Over::Own(own, point(x, y));
+            return Over::Own(own.x_window, point(x, y));
         }
         Over::Nothing
     }
@@ -179,23 +177,6 @@ impl Wire {
         get_reply(|| "X11: asking for the pointer's buttons failed", cookie)
             .is_ok_and(|pointer| pointer.mask.contains(KeyButMask::BUTTON1))
     }
-
-    fn write_to(&self, request: &SelectionRequestEvent, property: xproto::Atom) -> bool {
-        let (mode, to, atoms) = (PropMode::REPLACE, request.requestor, &self.atoms);
-        let written = if request.target == atoms.TextUriList {
-            self.xcb
-                .change_property8(mode, to, property, atoms.TextUriList, &self.uri_list)
-        } else if request.target == atoms.TARGETS {
-            let offered = [atoms.TARGETS, atoms.TextUriList];
-            self.xcb
-                .change_property32(mode, to, property, AtomEnum::ATOM, &offered)
-        } else {
-            return false;
-        };
-        check_reply(|| "X11: handing over the dragged files failed", written)
-            .log_err()
-            .is_some()
-    }
 }
 
 fn answer_request(state: &X11ClientState, request: &SelectionRequestEvent) {
@@ -203,19 +184,32 @@ fn answer_request(state: &X11ClientState, request: &SelectionRequestEvent) {
         x11rb::NONE => request.target,
         property => property,
     };
-    let xcb = &state.xcb_connection;
-    let written = drag_asked_for(&state.drags, request.time, request.requestor)
-        .is_some_and(|drag| drag.outside.write_to(request, property));
+    let (xcb, atoms) = (&state.xcb_connection, &state.atoms);
+    let (mode, to) = (PropMode::REPLACE, request.requestor);
+    let written = drag_asked_for(&state.drags, request.time, to).is_some_and(|drag| {
+        let write = if request.target == atoms.TextUriList {
+            let files = &drag.outside.uri_list;
+            xcb.change_property8(mode, to, property, atoms.TextUriList, files)
+        } else if request.target == atoms.TARGETS {
+            let offered = [atoms.TARGETS, atoms.TextUriList];
+            xcb.change_property32(mode, to, property, AtomEnum::ATOM, &offered)
+        } else {
+            return false;
+        };
+        check_reply(|| "X11: handing over the dragged files failed", write)
+            .log_err()
+            .is_some()
+    });
     let answer = SelectionNotifyEvent {
         response_type: xproto::SELECTION_NOTIFY_EVENT,
         sequence: 0,
         time: request.time,
-        requestor: request.requestor,
+        requestor: to,
         selection: request.selection,
         target: request.target,
         property: if written { property } else { x11rb::NONE },
     };
-    xcb.send_event(false, request.requestor, EventMask::NO_EVENT, answer)
+    xcb.send_event(false, to, EventMask::NO_EVENT, answer)
         .log_err();
     xcb_flush(xcb);
 }
@@ -235,10 +229,9 @@ fn create_source(state: &X11ClientState, root: xproto::Window) -> anyhow::Result
 impl X11ClientState {
     pub(super) fn end_drag_from(&self, x_window: xproto::Window) {
         let last = self.drags.last().map(|drag| &drag.outside);
-        let Some(drag) = last.filter(|drag| drag.x_window == x_window) else {
-            return;
-        };
-        self.later(drag.source, Duration::ZERO, DragSource::lost_its_button);
+        if let Some(drag) = last.filter(|drag| drag.x_window == x_window) {
+            self.later(drag.source, Duration::ZERO, DragSource::lost_its_button);
+        }
     }
 
     fn later(&self, source: xproto::Window, wait: Duration, act: fn(&mut DragSource)) {
@@ -275,13 +268,14 @@ impl X11Client {
         grab_escape(&state);
         let paths = files.entries().iter().map(|(path, _)| path.clone());
         let wire = Wire {
+            client: state.this.clone(),
             xcb: state.xcb_connection.clone(),
             atoms: state.atoms,
             source,
             x_window: window.x_window,
             uri_list,
         };
-        let drag = DragSource::new(wire, window.clone(), ExternalPaths(paths.collect()));
+        let drag = DragSource::new(wire, window.x_window, ExternalPaths(paths.collect()));
         state.drags.push(drag);
         let (client, common) = (state.this.clone(), state.common.borrow());
         let background = common.background_executor.clone();
@@ -357,17 +351,11 @@ impl X11Client {
                 }
                 grabbed
             }
-            Event::FocusIn(focus) if focus.mode == NotifyMode::GRAB => {
-                self.external_drag_has_the_pointer()
-            }
-            Event::FocusOut(focus)
-                if [NotifyMode::GRAB, NotifyMode::UNGRAB].contains(&focus.mode) =>
-            {
+            Event::FocusOut(focus) if focus.mode == NotifyMode::GRAB => {
                 self.external_drag_has_the_pointer()
             }
             Event::XinputMotion(event) => {
-                let at = PointerAt::new(event.root, event.root_x, event.root_y, event.time);
-                self.0.borrow_mut().pointer_at = Some(at);
+                self.0.borrow_mut().pointer_at = Some(PointerAt::of(event));
                 false
             }
             _ => false,
@@ -385,19 +373,16 @@ impl X11Client {
 
     pub(super) fn external_drag_takes_press(&self, event: &xinput::ButtonPressEvent) -> bool {
         self.0.borrow_mut().pointer_at = None;
-        let starts_afresh = event.detail == LEFT_BUTTON;
-        let ends = |drag: &mut DragSource| {
-            if starts_afresh {
-                drag.lost_its_button();
-            }
-        };
-        self.with_held_drag(ends).is_some() && !starts_afresh
+        if event.detail == LEFT_BUTTON {
+            self.with_held_drag(DragSource::lost_its_button);
+        }
+        self.external_drag_has_the_pointer()
     }
 
     pub(super) fn external_drag_takes_release(&self, event: &xinput::ButtonReleaseEvent) -> bool {
         self.with_held_drag(|drag| {
             if event.detail == LEFT_BUTTON {
-                let at = PointerAt::new(event.root, event.root_x, event.root_y, event.time);
+                let at = PointerAt::of(event);
                 drag.released(at, |wire| wire.under(self, at));
             }
         })

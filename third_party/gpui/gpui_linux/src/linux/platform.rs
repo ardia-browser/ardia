@@ -1766,6 +1766,16 @@ pub(super) fn read_fd_with_timeout(
 }
 
 #[cfg(any(feature = "wayland", feature = "x11"))]
+pub(super) fn file_uri_list(paths: &gpui::FileDragPaths) -> String {
+    paths
+        .entries()
+        .iter()
+        .filter_map(|(path, _)| url::Url::from_file_path(path).ok())
+        .map(|url| format!("{url}\r\n"))
+        .collect()
+}
+
+#[cfg(any(feature = "wayland", feature = "x11"))]
 pub(super) const DEFAULT_CURSOR_ICON_NAME: &str = "left_ptr";
 
 #[cfg(any(feature = "wayland", feature = "x11"))]
@@ -2166,6 +2176,31 @@ async fn await_idle_sleep_prevention(
 mod tests {
     use super::*;
     use gpui::{Point, px};
+
+    #[cfg(any(feature = "wayland", feature = "x11"))]
+    #[test]
+    fn a_file_list_escapes_its_paths_and_skips_those_without_an_address() {
+        for (paths, expected) in [
+            (&[][..], ""),
+            (&["relative"], ""),
+            (
+                &["relative/path", "/tmp/absolute"],
+                "file:///tmp/absolute\r\n",
+            ),
+            (
+                &["/tmp/first", "/tmp/nested directory"],
+                "file:///tmp/first\r\nfile:///tmp/nested%20directory\r\n",
+            ),
+            (
+                &["/tmp/100% Übersicht 報告.pdf", "/tmp/two\r\nlines"],
+                "file:///tmp/100%25%20%C3%9Cbersicht%20%E5%A0%B1%E5%91%8A.pdf\r\nfile:///tmp/two%0D%0Alines\r\n",
+            ),
+        ] {
+            let entry = |path: &&str| (PathBuf::from(path), path.ends_with("directory"));
+            let paths = gpui::FileDragPaths::new(paths.iter().map(entry));
+            assert_eq!(file_uri_list(&paths), expected);
+        }
+    }
 
     #[cfg(any(feature = "wayland", feature = "x11"))]
     #[test]

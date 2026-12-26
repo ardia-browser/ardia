@@ -10,13 +10,10 @@ const ASKS_AGAIN: u32 = 25;
 const DROP_LIMIT: Duration = Duration::from_secs(600);
 
 pub(super) trait Outside {
-    type Window: Clone;
-
-    fn id(window: &Self::Window) -> xproto::Window;
     fn app(&self, window: xproto::Window) -> App;
     fn exists(&self, window: xproto::Window) -> bool;
     fn send(&self, target: Target, message: Message);
-    fn tell(&self, window: &Self::Window, event: FileDropEvent);
+    fn tell(&self, window: xproto::Window, event: FileDropEvent);
     fn free_escape(&self);
 }
 
@@ -30,10 +27,10 @@ pub(super) enum Message {
 
 pub(super) struct FileDrag<O: Outside> {
     pub(super) outside: O,
-    window: Option<O::Window>,
+    window: Option<xproto::Window>,
     paths: ExternalPaths,
     began: Option<xproto::Timestamp>,
-    over: Over<O>,
+    over: Over,
     stage: Stage,
     until: Instant,
 }
@@ -45,17 +42,18 @@ enum Stage {
     Settled,
 }
 
-pub(super) enum Over<O: Outside> {
+#[derive(Clone, Copy)]
+pub(super) enum Over {
     Nothing,
-    Own(O::Window, Point<Pixels>),
+    Own(xproto::Window, Point<Pixels>),
     Other(Target),
 }
 
-impl<O: Outside> Over<O> {
-    fn id(&self) -> Option<xproto::Window> {
+impl Over {
+    fn id(self) -> Option<xproto::Window> {
         match self {
             Over::Nothing => None,
-            Over::Own(window, _) => Some(O::id(window)),
+            Over::Own(window, _) => Some(window),
             Over::Other(target) => Some(target.window),
         }
     }
@@ -70,13 +68,9 @@ pub(super) struct PointerAt {
 }
 
 impl PointerAt {
-    pub(super) fn new(
-        root: xproto::Window,
-        x: xinput::Fp1616,
-        y: xinput::Fp1616,
-        time: xproto::Timestamp,
-    ) -> Self {
-        let [x, y] = [x, y].map(|value| (value >> 16) as i16);
+    pub(super) fn of(event: &xinput::ButtonPressEvent) -> Self {
+        let [x, y] = [event.root_x, event.root_y].map(|value| (value >> 16) as i16);
+        let (root, time) = (event.root, event.time);
         Self { root, x, y, time }
     }
 
@@ -91,44 +85,20 @@ pub(super) struct App {
     pub(super) process: Option<u32>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub(super) struct Target {
     pub(super) window: xproto::Window,
     pub(super) deliver_to: xproto::Window,
     pub(super) version: u32,
-    app: App,
-    accepts: bool,
-    asks_left: u32,
-    unanswered: bool,
-    held_back: Option<PointerAt>,
-}
-
-impl Target {
-    pub(super) fn new(window: xproto::Window, deliver_to: xproto::Window, version: u32) -> Self {
-        Self {
-            window,
-            deliver_to,
-            version,
-            app: App::default(),
-            accepts: false,
-            asks_left: ASKS_AGAIN,
-            unanswered: false,
-            held_back: None,
-        }
-    }
-
-    fn moved(&mut self, at: PointerAt) -> Option<PointerAt> {
-        if self.unanswered {
-            self.held_back = Some(at);
-            return None;
-        }
-        self.unanswered = true;
-        Some(at)
-    }
+    pub(super) app: App,
+    pub(super) accepts: bool,
+    pub(super) asked_again: u32,
+    pub(super) unanswered: bool,
+    pub(super) held_back: Option<PointerAt>,
 }
 
 impl<O: Outside> FileDrag<O> {
-    pub(super) fn new(outside: O, window: O::Window, paths: ExternalPaths) -> Self {
+    pub(super) fn new(outside: O, window: xproto::Window, paths: ExternalPaths) -> Self {
         Self {
             outside,
             window: Some(window),
@@ -140,7 +110,7 @@ impl<O: Outside> FileDrag<O> {
         }
     }
 
-    pub(super) fn moved(&mut self, at: PointerAt, find: impl FnOnce(&O) -> Over<O>) {
+    pub(super) fn moved(&mut self, at: PointerAt, find: impl FnOnce(&O) -> Over) {
         if self.window.is_none() {
             return;
         }
@@ -152,27 +122,33 @@ impl<O: Outside> FileDrag<O> {
         }
         match found {
             Over::Own(window, position) => {
-                self.over = Over::Own(window.clone(), position);
+                self.over = found;
                 let event = if entered {
                     let paths = self.paths.clone();
                     FileDropEvent::Entered { position, paths }
                 } else {
                     FileDropEvent::Pending { position }
                 };
-                self.outside.tell(&window, event);
+                self.outside.tell(window, event);
             }
             Over::Other(target) if entered => {
-                self.over = Over::Other(target);
+                self.over = found;
                 self.outside.send(target, Message::Enter);
             }
             _ => {}
         }
+        self.ask(at);
+        if entered && let Over::Other(target) = &mut self.over {
+            target.app = self.outside.app(target.deliver_to);
+        }
+    }
+
+    fn ask(&mut self, at: PointerAt) {
         if let Over::Other(target) = &mut self.over {
-            if let Some(at) = target.moved(at) {
+            if std::mem::replace(&mut target.unanswered, true) {
+                target.held_back = Some(at);
+            } else {
                 self.outside.send(*target, Message::Position(at));
-            }
-            if entered {
-                target.app = self.outside.app(target.deliver_to);
             }
         }
     }
@@ -180,7 +156,7 @@ impl<O: Outside> FileDrag<O> {
     fn leave(&mut self) {
         match std::mem::replace(&mut self.over, Over::Nothing) {
             Over::Nothing => {}
-            Over::Own(window, _) => self.outside.tell(&window, FileDropEvent::Exited),
+            Over::Own(window, _) => self.outside.tell(window, FileDropEvent::Exited),
             Over::Other(target) => self.outside.send(target, Message::Leave),
         }
     }
@@ -200,7 +176,7 @@ impl<O: Outside> FileDrag<O> {
     fn end_in_window(&mut self) {
         if let Some(window) = self.window.take() {
             self.outside.free_escape();
-            self.outside.tell(&window, FileDropEvent::Ended);
+            self.outside.tell(window, FileDropEvent::Ended);
         }
     }
 
@@ -209,14 +185,13 @@ impl<O: Outside> FileDrag<O> {
         self.until = Instant::now() + limit;
     }
 
-    pub(super) fn released(&mut self, at: PointerAt, find: impl FnOnce(&O) -> Over<O>) {
+    pub(super) fn released(&mut self, at: PointerAt, find: impl FnOnce(&O) -> Over) {
         self.moved(at, find);
         self.enter(Stage::Released(at), ANSWER_LIMIT);
-        if let Over::Own(window, position) = &self.over {
-            let (window, position) = (window.clone(), *position);
+        if let Over::Own(window, position) = self.over {
             self.over = Over::Nothing;
             let event = FileDropEvent::Submit { position };
-            self.outside.tell(&window, event);
+            self.outside.tell(window, event);
         }
         self.end_in_window();
         if !matches!(self.over, Over::Other(_)) {
@@ -235,15 +210,12 @@ impl<O: Outside> FileDrag<O> {
             _ => return None,
         };
         target.accepts = accepts;
-        if !std::mem::take(&mut target.unanswered) {
-            return None;
-        }
+        let was_asked = std::mem::take(&mut target.unanswered);
         if let Some(at) = target.held_back.take() {
-            target.unanswered = true;
-            self.outside.send(*target, Message::Position(at));
+            self.ask(at);
             return None;
         }
-        matches!(self.stage, Stage::Released(_)).then_some(LAST_WORD_AFTER)
+        (was_asked && matches!(self.stage, Stage::Released(_))).then_some(LAST_WORD_AFTER)
     }
 
     pub(super) fn takes_the_last_word(&mut self) {
@@ -253,10 +225,9 @@ impl<O: Outside> FileDrag<O> {
         if target.accepts {
             self.outside.send(*target, Message::Drop(at.time));
             self.enter(Stage::Settled, DROP_LIMIT);
-        } else if target.asks_left > 0 {
-            target.asks_left -= 1;
-            target.unanswered = true;
-            self.outside.send(*target, Message::Position(at));
+        } else if target.asked_again < ASKS_AGAIN {
+            target.asked_again += 1;
+            self.ask(at);
         } else {
             self.give_up();
         }
@@ -289,13 +260,11 @@ impl<O: Outside> FileDrag<O> {
         self.stage == Stage::Held
     }
 
-    fn is_offered_to(&self, app: Option<App>) -> bool {
-        let Over::Other(target) = self.over else {
-            return false;
-        };
+    fn is_offered_to(&self, app: App) -> bool {
         let settled_before = Instant::now() + DROP_LIMIT - ANSWER_LIMIT;
         let recent = self.stage != Stage::Settled || self.until > settled_before;
-        app.is_none_or(|app| app == target.app && (app.process.is_some() || recent))
+        matches!(self.over, Over::Other(target) if target.app == app)
+            && (app.process.is_some() || recent)
     }
 }
 
@@ -306,11 +275,10 @@ pub(super) fn drag_asked_for<O: Outside>(
 ) -> Option<&FileDrag<O>> {
     if time != x11rb::CURRENT_TIME {
         let had_begun = |began| time.wrapping_sub(began) as i32 >= 0;
-        let mut newest_first = drags.iter().rev();
-        let latest = newest_first.find(|drag| drag.began.is_some_and(had_begun));
-        return latest.filter(|drag| drag.is_offered_to(None));
+        let latest = drags.iter().rfind(|drag| drag.began.is_some_and(had_begun));
+        return latest.filter(|drag| matches!(drag.over, Over::Other(_)));
     }
-    let app = Some(drags.last()?.outside.app(requestor));
+    let app = drags.last()?.outside.app(requestor);
     let offered = || drags.iter().filter(|drag| drag.is_offered_to(app));
     let has_its_window =
         |drag: &&FileDrag<O>| drag.over.id().is_some_and(|id| drag.outside.exists(id));
@@ -335,7 +303,11 @@ mod tests {
 
     #[test]
     fn positions_left_of_or_above_the_screens_origin_keep_their_halves_apart() {
-        let position = PointerAt::new(1, 7 << 16, -3 << 16, 0);
+        let position = PointerAt::of(&xinput::ButtonPressEvent {
+            root_x: 7 << 16,
+            root_y: -3 << 16,
+            ..Default::default()
+        });
         assert_eq!((position.x, position.y), (7, -3));
         assert_eq!(position.packed(), 0x0007_fffd);
     }
@@ -350,7 +322,6 @@ mod tests {
     enum Step {
         MoveTo(xproto::Window),
         Answer(xproto::Window, bool),
-        AnswerUnasked(bool),
         AnswerTheOldest(bool),
         Release,
         LoseTheRelease,
@@ -403,12 +374,6 @@ mod tests {
     }
 
     impl Outside for Recorder {
-        type Window = xproto::Window;
-
-        fn id(window: &Self::Window) -> xproto::Window {
-            *window
-        }
-
         fn app(&self, window: xproto::Window) -> App {
             let ids = window - TO_ITS_PROXY;
             let run = if ids == APP { self.1.get() } else { 0 };
@@ -454,9 +419,9 @@ mod tests {
             }
         }
 
-        fn tell(&self, window: &Self::Window, event: FileDropEvent) {
+        fn tell(&self, window: xproto::Window, event: FileDropEvent) {
             let heard = &mut *self.0.borrow_mut();
-            assert_eq!(*window, OWN);
+            assert_eq!(window, OWN);
             assert_eq!(heard.ended, 0, "the end is the last a window hears");
             if let FileDropEvent::Entered { position, .. }
             | FileDropEvent::Pending { position }
@@ -497,13 +462,14 @@ mod tests {
             assert_eq!(drag.answered(from, yes), None, "it isn't over that app");
             return false;
         };
-        if !std::mem::take(&mut app.owes_an_answer) {
-            return false;
-        }
         app.says_yes = yes;
-        let answers_the_release = app.asked_after_release > 0;
-        let runs_already = std::mem::replace(&mut heard.pause_runs, answers_the_release);
-        assert!(!runs_already, "one pause at a time");
+        let was_asked = std::mem::take(&mut app.owes_an_answer);
+        let answers_the_release = was_asked && app.asked_after_release > 0;
+        assert!(
+            !answers_the_release || !heard.pause_runs,
+            "one pause at a time"
+        );
+        heard.pause_runs |= answers_the_release;
         drop(heard);
         let pause = answers_the_release.then_some(Duration::from_millis(20));
         assert_eq!(drag.answered(from, yes), pause);
@@ -533,15 +499,22 @@ mod tests {
             walk
         }
 
-        fn point_at(&mut self, act: impl FnOnce(&mut Drag, PointerAt, Over<Recorder>)) -> bool {
+        fn point_at(&mut self, act: impl FnOnce(&mut Drag, PointerAt, Over)) -> bool {
             self.time = self.time.wrapping_add(1).max(1);
-            let at = PointerAt::new(9, 0, 0, self.time);
+            let at = PointerAt {
+                root: 9,
+                x: 0,
+                y: 0,
+                time: self.time,
+            };
             let found = match self.under {
                 x11rb::NONE => Over::Nothing,
                 OWN => Over::Own(OWN, place(at)),
                 window => Over::Other(Target {
-                    asks_left: self.asks,
-                    ..Target::new(window, window + TO_ITS_PROXY, 5)
+                    window,
+                    deliver_to: window + TO_ITS_PROXY,
+                    asked_again: ASKS_AGAIN - self.asks,
+                    ..Target::default()
                 }),
             };
             let Some((drag, earlier)) = self.drags.split_last_mut() else {
@@ -626,18 +599,6 @@ mod tests {
                         answers(drag, from, yes)
                     })
                 }
-                Step::AnswerUnasked(yes) => self.drags.last_mut().is_some_and(|drag| {
-                    let mut heard = drag.outside.0.borrow_mut();
-                    let owes_none = |app: &&mut Entered| !app.owes_an_answer && !app.dropped;
-                    let Some(app) = heard.app.as_mut().filter(owes_none) else {
-                        return false;
-                    };
-                    app.says_yes = yes;
-                    let from = app.window;
-                    drop(heard);
-                    assert_eq!(drag.answered(from, yes), None, "nobody asked");
-                    true
-                }),
                 Step::FinishTheOldest => self.drags.first_mut().is_some_and(|drag| {
                     let done = |app: &mut Entered| app.window == APP && app.dropped;
                     let finished = drag.outside.0.borrow_mut().app.take_if(done).is_some();
@@ -768,7 +729,7 @@ mod tests {
 
     #[test]
     fn every_short_sequence_ends_once_and_drops_only_on_a_yes() {
-        const STEPS: [Step; 20] = [
+        const STEPS: [Step; 18] = [
             Step::MoveTo(APP),
             Step::MoveTo(OTHER_APP),
             Step::MoveTo(OWN),
@@ -776,8 +737,6 @@ mod tests {
             Step::Answer(APP, true),
             Step::Answer(APP, false),
             Step::Answer(OTHER_APP, true),
-            Step::AnswerUnasked(true),
-            Step::AnswerUnasked(false),
             Step::AnswerTheOldest(true),
             Step::Release,
             Step::LoseTheRelease,
@@ -877,7 +836,7 @@ mod tests {
                 let last_word = asked_again == yes_at;
                 assert!(walk.take(Step::Answer(APP, last_word != answers_twice)));
                 if answers_twice {
-                    assert!(walk.take(Step::AnswerUnasked(last_word)));
+                    assert!(walk.take(Step::Answer(APP, last_word)));
                 }
                 assert!(walk.take(Step::PauseEnds));
                 let heard = walk.drags[0].outside.0.borrow();

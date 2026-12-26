@@ -5,8 +5,6 @@ mod desktop_font;
 mod dispatcher;
 mod display_connection;
 #[cfg(any(feature = "wayland", feature = "x11"))]
-mod file_uri_list;
-#[cfg(any(feature = "wayland", feature = "x11"))]
 mod font_index;
 mod headless;
 mod host_loop;
@@ -31,8 +29,6 @@ mod xdg_desktop_portal;
 
 pub use dispatcher::*;
 pub(crate) use display_connection::{Backend, DisplayConnection, select_backend};
-#[cfg(any(feature = "wayland", feature = "x11"))]
-pub(crate) use file_uri_list::file_uri_list;
 pub(crate) use headless::*;
 pub use host_loop::*;
 pub(crate) use keyboard::*;

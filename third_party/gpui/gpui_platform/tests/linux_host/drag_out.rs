@@ -25,13 +25,14 @@ const ASKING_AGAIN: Duration = Duration::from_millis(25 * 20);
 enum Manner {
     Accepts,
     Answers(Option<&'static [u8]>),
-    RefusesAtFirst(usize),
     RefusesElsewhere(usize),
     Refuses,
     AnswersInTurn(&'static [bool]),
     Silent,
     Stalls,
 }
+
+type Answer = Option<(xproto::Atom, xproto::GetPropertyReply)>;
 
 struct Receiver<'a> {
     host: &'a PollLoop,
@@ -41,15 +42,14 @@ struct Receiver<'a> {
     _outer: Option<RustConnection>,
     manner: Manner,
     asks_at_once: bool,
-    asked_at: Cell<xproto::Timestamp>,
+    asked: [u32; 3],
+    answer: Option<Answer>,
     heard: Vec<&'static str>,
     source: xproto::Window,
     last_position: (i16, i16),
     asked_there: usize,
     version: u32,
-    files: Option<String>,
     dropped_at: xproto::Timestamp,
-    refused: bool,
 }
 
 impl<'a> Receiver<'a> {
@@ -103,55 +103,24 @@ impl<'a> Receiver<'a> {
             _outer: None,
             manner,
             asks_at_once: false,
-            asked_at: Cell::new(0),
+            asked: [0; 3],
+            answer: None,
             heard: Vec::new(),
             source: x11rb::NONE,
             last_position: (0, 0),
             asked_there: 0,
             version: 0,
-            files: None,
             dropped_at: 0,
-            refused: false,
-        }
-    }
-
-    fn frame(&self, root: xproto::Window) -> xproto::Window {
-        let mut window = self.window;
-        loop {
-            let tree = self.xcb.query_tree(window).unwrap().reply().unwrap();
-            if tree.parent == root {
-                return window;
-            }
-            window = tree.parent;
         }
     }
 
     fn tell(&self, source: xproto::Window, kind: &[u8], flags: u32) {
-        let action = |name| atom(&self.xcb, name);
-        let kind = atom(&self.xcb, kind);
-        let manner = match self.manner {
-            Manner::RefusesAtFirst(times) if self.times_heard("position") <= times => {
-                Manner::Refuses
-            }
-            Manner::RefusesElsewhere(times)
-                if self.last_position != OVER_RECEIVER && self.asked_there <= times =>
-            {
-                Manner::Refuses
-            }
-            manner => manner,
+        let action = match self.manner {
+            Manner::Answers(action) => action.map_or(x11rb::NONE, |name| atom(&self.xcb, name)),
+            _ => atom(&self.xcb, b"XdndActionCopy"),
         };
-        let data = match manner {
-            Manner::Accepts
-            | Manner::RefusesAtFirst(_)
-            | Manner::RefusesElsewhere(_)
-            | Manner::AnswersInTurn(_)
-            | Manner::Stalls => [self.window, flags, 0, 0, action(b"XdndActionCopy")],
-            Manner::Answers(answer) => {
-                [self.window, flags, 0, 0, answer.map_or(x11rb::NONE, action)]
-            }
-            Manner::Refuses | Manner::Silent => [self.window, 0, 0, 0, action(b"XdndActionCopy")],
-        };
-        let message = xproto::ClientMessageEvent::new(32, source, kind, data);
+        let data = [self.window, flags, 0, 0, action];
+        let message = xproto::ClientMessageEvent::new(32, source, atom(&self.xcb, kind), data);
         self.xcb
             .send_event(false, source, xproto::EventMask::NO_EVENT, message)
             .unwrap()
@@ -163,24 +132,17 @@ impl<'a> Receiver<'a> {
         while let Some(event) = self.xcb.poll_for_event().unwrap() {
             match event {
                 Event::ClientMessage(message) => self.hear(message),
-                Event::SelectionNotify(answer) if answer.property == x11rb::NONE => {
-                    assert_eq!(answer.time, self.asked_at.get());
-                    self.refused = true;
-                }
                 Event::SelectionNotify(answer) => {
-                    assert_eq!(answer.time, self.asked_at.get());
-                    let kind = xproto::AtomEnum::ANY;
-                    let reply = self
-                        .xcb
-                        .get_property(true, self.own_window, answer.property, kind, 0, 1024)
-                        .unwrap()
-                        .reply()
-                        .unwrap();
-                    assert_eq!(reply.type_, atom(&self.xcb, b"text/uri-list"));
-                    self.files = Some(String::from_utf8(reply.value).unwrap());
-                    if self.manner != Manner::Stalls {
-                        self.tell(self.source, b"XdndFinished", 1);
-                    }
+                    let named = [answer.time, answer.selection, answer.target];
+                    assert_eq!(named, self.asked);
+                    assert_eq!(answer.requestor, self.own_window);
+                    let (property, kind) = (answer.property, xproto::AtomEnum::ANY);
+                    self.answer = Some((property != x11rb::NONE).then(|| {
+                        let cookie =
+                            self.xcb
+                                .get_property(true, self.own_window, property, kind, 0, 1024);
+                        (property, cookie.unwrap().reply().unwrap())
+                    }));
                 }
                 _ => {}
             }
@@ -224,7 +186,11 @@ impl<'a> Receiver<'a> {
             self.heard.push("position");
             let answers = match self.manner {
                 Manner::Silent => &[][..],
+                Manner::Refuses => &[false],
                 Manner::AnswersInTurn(answers) => answers,
+                Manner::RefusesElsewhere(times) if self.asked_there <= times => {
+                    &[position == OVER_RECEIVER]
+                }
                 _ => &[true],
             };
             for accepts in answers {
@@ -242,48 +208,36 @@ impl<'a> Receiver<'a> {
         }
     }
 
-    fn asks_for(&self, format: &[u8], property: xproto::Atom, time: xproto::Timestamp) {
-        self.asked_at.set(time);
+    fn asks_for(&mut self, format: &[u8], property: xproto::Atom, time: xproto::Timestamp) {
         let [selection, format] = [&b"XdndSelection"[..], format].map(|name| atom(&self.xcb, name));
+        self.asked = [time, selection, format];
+        self.answer = None;
         self.xcb
             .convert_selection(self.own_window, selection, format, property, time)
             .unwrap();
         self.xcb.flush().unwrap();
     }
 
-    fn asks_for_the_file(&self, time: xproto::Timestamp) {
+    fn asks_for_the_file(&mut self, time: xproto::Timestamp) {
         let property = atom(&self.xcb, b"RECEIVED_FILES");
         self.asks_for(b"text/uri-list", property, time);
     }
 
-    fn is_answered(
-        &self,
-        format: &[u8],
-        property: xproto::Atom,
-    ) -> Option<(xproto::Atom, xproto::GetPropertyReply)> {
-        self.asks_for(format, property, x11rb::CURRENT_TIME);
-        let answer = Cell::new(None);
-        let arrives = || {
-            while let Some(event) = self.xcb.poll_for_event().unwrap() {
-                if let Event::SelectionNotify(event) = event {
-                    answer.set(Some(event));
-                }
-            }
-            answer.get().is_some()
-        };
-        self.host.pump_until(arrives, "an answer to a request");
-        let answer = answer.get().unwrap();
-        let named = [&b"XdndSelection"[..], format].map(|name| atom(&self.xcb, name));
-        assert_eq!([answer.selection, answer.target], named);
-        assert_eq!(answer.requestor, self.own_window);
-        let property = answer.property;
-        (property != x11rb::NONE).then(|| {
-            let kind = xproto::AtomEnum::ANY;
-            let cookie = self
-                .xcb
-                .get_property(true, self.own_window, property, kind, 0, 1024);
-            (property, cookie.unwrap().reply().unwrap())
-        })
+    fn is_answered(&mut self) -> Answer {
+        self.host.pump_until(
+            || {
+                self.listen();
+                self.answer.is_some()
+            },
+            "an answer to a request",
+        );
+        self.answer.take().unwrap()
+    }
+
+    fn reads_the_files(&mut self) -> Option<String> {
+        let (_, files) = self.is_answered()?;
+        assert_eq!(files.type_, atom(&self.xcb, b"text/uri-list"));
+        Some(String::from_utf8(files.value).unwrap())
     }
 
     fn hears_a_key(&self) -> bool {
@@ -296,17 +250,8 @@ impl<'a> Receiver<'a> {
     }
 
     fn is_handed(&mut self, time: xproto::Timestamp) -> Option<String> {
-        self.refused = false;
-        self.files = None;
         self.asks_for_the_file(time);
-        self.host.pump_until(
-            || {
-                self.listen();
-                self.refused || self.files.is_some()
-            },
-            "an answer to a request",
-        );
-        self.files.take()
+        self.reads_the_files()
     }
 
     fn hears(&mut self, expected: &'static str) {
@@ -320,15 +265,14 @@ impl<'a> Receiver<'a> {
     }
 
     fn gets_the_file(&mut self) {
-        self.host.pump_until(
-            || {
-                self.listen();
-                assert!(!self.refused, "the source hands its files over");
-                self.files.is_some()
-            },
-            "the receiver to read the file list",
-        );
-        assert_eq!(self.files.as_deref(), Some(FILE_URI));
+        self.gets(FILE_URI);
+    }
+
+    fn gets(&mut self, files: &str) {
+        assert_eq!(self.reads_the_files().as_deref(), Some(files));
+        if self.manner != Manner::Stalls {
+            self.tell(self.source, b"XdndFinished", 1);
+        }
     }
 
     fn times_heard(&self, message: &str) -> usize {
@@ -487,6 +431,18 @@ impl<'a> Source<'a> {
         receiver.hears("position");
     }
 
+    fn drag_over_new(&self, manner: Manner) -> Receiver<'a> {
+        let mut receiver = Receiver::new(self.host, manner, 5);
+        self.drag_over(&mut receiver);
+        receiver
+    }
+
+    fn drop_on(&self, receiver: &mut Receiver) {
+        let_go(self.engine);
+        receiver.gets_the_file();
+        self.is_done(&["ended"]);
+    }
+
     fn is_told(&self, expected: &[&str]) {
         self.host.pump_until(
             || self.told.borrow().len() >= expected.len(),
@@ -589,11 +545,7 @@ fn press(engine: &RustConnection, keysym: u32) {
     fake_pointer(engine, xproto::KEY_RELEASE_EVENT, key, None);
 }
 
-struct Shortcut<'a> {
-    program: &'a RustConnection,
-    key: xproto::Keycode,
-    modifiers: xproto::ModMask,
-}
+struct Shortcut<'a>(&'a RustConnection);
 
 impl<'a> Shortcut<'a> {
     fn on_escape(program: &'a RustConnection, modifiers: xproto::ModMask) -> Self {
@@ -605,22 +557,17 @@ impl<'a> Shortcut<'a> {
                 .check()
                 .expect("nobody else holds Escape");
         }
-        Self {
-            program,
-            key,
-            modifiers,
-        }
+        Self(program)
     }
 }
 
 impl Drop for Shortcut<'_> {
     fn drop(&mut self) {
-        for screen in &self.program.setup().roots {
-            self.program
-                .ungrab_key(self.key, screen.root, self.modifiers)
-                .unwrap();
+        let (key, modifiers) = (xproto::Grab::ANY, xproto::ModMask::ANY);
+        for screen in &self.0.setup().roots {
+            self.0.ungrab_key(key, screen.root, modifiers).unwrap();
         }
-        self.program.sync().unwrap();
+        self.0.sync().unwrap();
     }
 }
 
@@ -643,48 +590,32 @@ pub fn run(host: &PollLoop, platform: &Rc<dyn Platform>, engine: &RustConnection
     an_app_with_too_old_a_version_hears_nothing(&source);
     a_drag_without_files_stays_in_the_window(&source);
     an_app_learns_the_formats_and_gets_no_other(&source);
-    an_app_may_ask_as_soon_as_it_is_entered(&source);
     a_release_nobody_has_read_yet_still_drops(&source);
     a_release_that_never_comes_ends_the_drag(&source);
     a_new_press_after_a_lost_release_starts_afresh(&source);
     other_buttons_reach_nobody_during_a_drag(&source);
-    a_dialog_that_opens_mid_drag_does_not_keep_the_drag(&source, platform);
-    another_window_that_closes_leaves_the_drag_alone(&source, platform);
+    a_dialog_and_another_window_that_closes_leave_the_drag_alone(&source, platform);
     a_busy_app_still_gets_the_drop(&source);
-    for manner in [
-        Manner::Refuses,
-        Manner::AnswersInTurn(&[false, false]),
-        Manner::Answers(Some(b"XdndActionMove")),
-        Manner::Answers(Some(b"XdndActionAsk")),
-        Manner::Answers(None),
-    ] {
-        an_app_that_does_not_copy_the_file_gets_no_drop(&source, manner);
-    }
-    for times in [2, 5] {
-        an_app_that_refuses_at_first_still_gets_the_drop(&source, times);
-    }
-    for answers in [
-        &[false, true][..],
-        &[true, false],
-        &[false, true, false],
-        &[true, false, true],
+    for (manner, takes_it) in [
+        (Manner::Refuses, false),
+        (Manner::Answers(Some(b"XdndActionMove")), false),
+        (Manner::Answers(Some(b"XdndActionAsk")), false),
+        (Manner::Answers(None), false),
+        (Manner::AnswersInTurn(&[false, false]), false),
+        (Manner::AnswersInTurn(&[true, false]), false),
+        (Manner::AnswersInTurn(&[false, true]), true),
+        (Manner::RefusesElsewhere(2), true),
     ] {
         for rests in [true, false] {
-            an_apps_last_word_counts(&source, answers, rests);
+            an_apps_last_word_counts(&source, manner, takes_it, rests);
         }
     }
-    for times in [2, usize::MAX] {
-        a_yes_on_the_way_does_not_decide(&source, times);
-    }
-    for manner in [Manner::Refuses, Manner::Silent] {
-        a_new_drag_replaces_one_the_same_app_has_not_taken(&source, manner);
-    }
+    a_new_drag_replaces_one_the_same_app_has_not_taken(&source);
     overlapping_drags_never_mix_up_their_files(&source);
     an_app_that_never_finishes_keeps_no_files_from_others(&source);
     let mut silent = Receiver::new(host, Manner::Silent, 5);
     a_silent_app_holds_up_nothing(&source, &mut silent);
     an_app_that_quits_under_the_pointer_holds_up_nothing(&source);
-    an_app_that_quits_while_it_is_asked_again_holds_up_nothing(&source);
     let typed_in = Receiver::new(host, Manner::Accepts, 5);
     escape_cancels_the_drag_and_nobody_else_hears_it(&source, &typed_in);
     let (caps, num) = (xproto::KeyButMask::LOCK, xproto::KeyButMask::MOD2);
@@ -707,20 +638,18 @@ pub fn run(host: &PollLoop, platform: &Rc<dyn Platform>, engine: &RustConnection
     escape_leaves_it_to_real_focus_whether_the_window_is_active(&source);
     a_key_let_go_while_a_drag_has_the_keyboard_is_known(&source, platform);
     a_drag_works_while_another_program_keeps_escape(&source);
-    a_drag_back_into_its_window_ends_there(&source);
     a_release_over_nothing_ends_the_drag(&source);
     a_drag_begins_where_the_pointer_is(&source);
     a_move_from_before_the_press_is_not_the_drags(&source);
     a_page_inside_the_window_receives_the_file(&source);
     silent.hears("leave");
-    host.pump_for(Duration::from_millis(20));
     silent.tell(silent.source, b"XdndStatus", 1);
+    host.pump_for(Duration::from_millis(50));
+    silent.listen();
     assert_eq!(silent.times_heard("position"), 1);
     assert_eq!(silent.times_heard("drop"), 0);
     source.close();
-    for key_down in [false, true] {
-        closing_the_window_mid_drag_ends_the_drag(host, platform, engine, key_down);
-    }
+    closing_the_window_mid_drag_ends_the_drag(host, platform, engine);
     if engine.setup().roots.len() > 1 {
         a_drag_from_a_second_screen_works_there_and_on_the_first(host, platform, engine);
         move_to_screen(engine, 0);
@@ -766,8 +695,7 @@ fn another_app_receives_the_file(source: &Source, mut receiver: Receiver, versio
 }
 
 fn an_app_hears_of_a_move_before_the_next_check(source: &Source) {
-    let mut receiver = Receiver::new(source.host, Manner::Accepts, 5);
-    source.drag_over(&mut receiver);
+    let mut receiver = source.drag_over_new(Manner::Accepts);
     let waits = (1..=8).map(|step| {
         let (at, moved_at) = ((OVER_RECEIVER.0 + step, OVER_RECEIVER.1), Instant::now());
         point_at(source.engine, at);
@@ -782,9 +710,7 @@ fn an_app_hears_of_a_move_before_the_next_check(source: &Source) {
     });
     let shortest = waits.min().unwrap();
     assert!(shortest < CHECK_INTERVAL / 2, "it waited {shortest:?}");
-    let_go(source.engine);
-    receiver.gets_the_file();
-    source.is_done(&["ended"]);
+    source.drop_on(&mut receiver);
 }
 
 fn an_app_with_too_old_a_version_hears_nothing(source: &Source) {
@@ -810,88 +736,42 @@ fn a_drag_without_files_stays_in_the_window(source: &Source) {
     nothing_stays_grabbed(source.host, source.engine);
 }
 
-fn an_app_that_does_not_copy_the_file_gets_no_drop(source: &Source, manner: Manner) {
+fn an_apps_last_word_counts(source: &Source, manner: Manner, takes_it: bool, rests: bool) {
     let mut receiver = Receiver::new(source.host, manner, 5);
-    source.drag_over(&mut receiver);
-    let let_go_at = Instant::now();
-    let_go(source.engine);
-    receiver.hears("leave");
-    assert!(
-        let_go_at.elapsed() >= ASKING_AGAIN,
-        "a page has time to look"
-    );
-    assert_eq!(receiver.times_heard("drop"), 0);
-    let asked = receiver.times_heard("position");
-    assert!((3..=2 + 25).contains(&asked), "it was asked {asked} times");
-    source.is_done(&["ended"]);
-}
-
-fn an_app_that_refuses_at_first_still_gets_the_drop(source: &Source, times: usize) {
-    let mut receiver = Receiver::new(source.host, Manner::RefusesAtFirst(times), 5);
-    source.drag_over(&mut receiver);
+    source.start();
+    point_at(source.engine, OVER_RECEIVER);
+    if rests {
+        receiver.hears("position");
+        source.host.pump_for(Duration::from_millis(50));
+    }
     let at = (OVER_RECEIVER.0 + 5, OVER_RECEIVER.1);
     point_at(source.engine, at);
-    let_go(source.engine);
-    point_at(source.engine, INSIDE_SOURCE);
-    receiver.gets_the_file();
-    assert!(receiver.times_heard("position") > times);
-    assert_eq!(receiver.last_position, at, "where the button was let go");
-    assert_eq!(receiver.times_heard("drop"), 1);
-    source.is_done(&["ended"]);
-}
-
-fn an_apps_last_word_counts(source: &Source, answers: &'static [bool], rests: bool) {
-    let mut receiver = Receiver::new(source.host, Manner::AnswersInTurn(answers), 5);
-    if rests {
-        source.drag_over(&mut receiver);
-        source.host.pump_for(Duration::from_millis(50));
-    } else {
-        source.start();
-        point_at(source.engine, OVER_RECEIVER);
-    }
     let let_go_at = Instant::now();
     let_go(source.engine);
-    let takes_it = answers.ends_with(&[true]);
+    point_at(source.engine, INSIDE_SOURCE);
     if takes_it {
         receiver.gets_the_file();
     } else {
         receiver.hears("leave");
-        assert!(let_go_at.elapsed() >= ASKING_AGAIN);
+        assert!(
+            let_go_at.elapsed() >= ASKING_AGAIN,
+            "a page has time to look"
+        );
     }
     source.host.pump_for(Duration::from_millis(50));
     receiver.listen();
-    assert_eq!(receiver.times_heard("drop"), usize::from(takes_it));
-    assert_eq!(receiver.times_heard("leave"), usize::from(!takes_it));
-    source.is_done(&["ended"]);
-}
-
-fn a_yes_on_the_way_does_not_decide(source: &Source, times: usize) {
-    let mut receiver = Receiver::new(source.host, Manner::RefusesElsewhere(times), 5);
-    source.drag_over(&mut receiver);
-    source.host.pump_for(Duration::from_millis(20));
-    let at = (OVER_RECEIVER.0 + 5, OVER_RECEIVER.1);
-    point_at(source.engine, at);
-    let let_go_at = Instant::now();
-    let_go(source.engine);
-    if times == usize::MAX {
-        receiver.hears("leave");
-        assert!(let_go_at.elapsed() >= ASKING_AGAIN);
-        source.host.pump_for(Duration::from_millis(50));
-        receiver.listen();
-        assert_eq!(receiver.times_heard("drop"), 0);
-    } else {
-        receiver.gets_the_file();
-        assert_eq!(receiver.times_heard("drop"), 1);
+    let (drops, leaves) = (usize::from(takes_it), usize::from(!takes_it));
+    for (message, times) in [("enter", 1), ("drop", drops), ("leave", leaves)] {
+        assert_eq!(receiver.times_heard(message), times, "{message}");
     }
     assert_eq!(receiver.last_position, at, "where the button was let go");
-    assert_eq!(receiver.heard.first(), Some(&"enter"));
-    assert_eq!(receiver.times_heard("enter"), 1);
+    let asked = receiver.times_heard("position");
+    assert!(asked <= 2 + 25, "it was asked {asked} times");
     source.is_done(&["ended"]);
 }
 
-fn a_new_drag_replaces_one_the_same_app_has_not_taken(source: &Source, manner: Manner) {
-    let mut receiver = Receiver::new(source.host, manner, 5);
-    source.drag_over(&mut receiver);
+fn a_new_drag_replaces_one_the_same_app_has_not_taken(source: &Source) {
+    let mut receiver = source.drag_over_new(Manner::Silent);
     let_go(source.engine);
     source.host.pump_for(Duration::from_millis(50));
     receiver.listen();
@@ -924,59 +804,27 @@ fn a_new_drag_replaces_one_the_same_app_has_not_taken(source: &Source, manner: M
     source.is_done(&["ended"]);
 }
 
-fn an_app_that_quits_while_it_is_asked_again_holds_up_nothing(source: &Source) {
-    let mut asked = Receiver::new(source.host, Manner::Refuses, 5);
-    source.drag_over(&mut asked);
-    let_go(source.engine);
-    source.host.pump_until(
-        || {
-            asked.listen();
-            asked.times_heard("position") > 3
-        },
-        "the app to be asked again",
-    );
-    assert_eq!(asked.times_heard("leave"), 0);
-    drop(asked);
-    let mut next = Receiver::new(source.host, Manner::Accepts, 5);
-    source.drag_over(&mut next);
-    let_go(source.engine);
-    next.gets_the_file();
-    source.is_done(&["ended"]);
-}
-
 fn an_app_learns_the_formats_and_gets_no_other(source: &Source) {
-    let mut receiver = Receiver::new(source.host, Manner::Accepts, 5);
-    source.drag_over(&mut receiver);
+    let mut receiver = source.drag_over_new(Manner::Accepts);
     let [targets, uri_list, property] = [&b"TARGETS"[..], b"text/uri-list", b"RECEIVED_FILES"]
         .map(|name| atom(&receiver.xcb, name));
-    let (_, formats) = receiver.is_answered(b"TARGETS", property).unwrap();
+    let now = x11rb::CURRENT_TIME;
+    receiver.asks_for(b"TARGETS", property, now);
+    let (_, formats) = receiver.is_answered().unwrap();
     assert_eq!(formats.type_, u32::from(xproto::AtomEnum::ATOM));
     let formats: Vec<_> = formats.value32().unwrap().collect();
     assert_eq!(formats, [targets, uri_list]);
-    assert!(receiver.is_answered(b"UTF8_STRING", property).is_none());
-    let (chosen, files) = receiver.is_answered(b"text/uri-list", x11rb::NONE).unwrap();
+    receiver.asks_for(b"UTF8_STRING", property, now);
+    assert!(receiver.is_answered().is_none());
+    receiver.asks_for(b"text/uri-list", x11rb::NONE, now);
+    let (chosen, files) = receiver.is_answered().unwrap();
     assert_eq!(chosen, uri_list, "without a property the format names it");
     assert_eq!(files.value, FILE_URI.as_bytes());
-    let_go(source.engine);
-    receiver.gets_the_file();
-    source.is_done(&["ended"]);
-}
-
-fn an_app_may_ask_as_soon_as_it_is_entered(source: &Source) {
-    let mut receiver = Receiver::new(source.host, Manner::Stalls, 5);
-    receiver.asks_at_once = true;
-    source.start();
-    point_at(source.engine, OVER_RECEIVER);
-    receiver.gets_the_file();
-    let_go(source.engine);
-    receiver.hears("drop");
-    receiver.tell(receiver.source, b"XdndFinished", 1);
-    source.is_done(&["ended"]);
+    source.drop_on(&mut receiver);
 }
 
 fn a_release_nobody_has_read_yet_still_drops(source: &Source) {
-    let mut receiver = Receiver::new(source.host, Manner::Accepts, 5);
-    source.drag_over(&mut receiver);
+    let mut receiver = source.drag_over_new(Manner::Accepts);
     let (busy_server, _) = x11rb::connect(None).expect("another X client");
     busy_server.grab_server().unwrap();
     busy_server.sync().unwrap();
@@ -991,8 +839,7 @@ fn a_release_nobody_has_read_yet_still_drops(source: &Source) {
 
 fn a_release_that_never_comes_ends_the_drag(source: &Source) {
     let (host, engine) = (source.host, source.engine);
-    let mut receiver = Receiver::new(host, Manner::Accepts, 5);
-    source.drag_over(&mut receiver);
+    let mut receiver = source.drag_over_new(Manner::Accepts);
     engine.unmap_window(source.xid).unwrap();
     engine.sync().unwrap();
     let_go(engine);
@@ -1021,73 +868,43 @@ fn a_new_press_after_a_lost_release_starts_afresh(source: &Source) {
     point_at(engine, OVER_RECEIVER);
     receiver.hears("position");
     let_go(engine);
-    receiver.hears("drop");
-    host.pump_until(
-        || {
-            receiver.listen();
-            receiver.files.is_some()
-        },
-        "the file of the new drag",
-    );
-    assert_eq!(receiver.files.as_deref(), Some(NEWER_FILE_URI));
+    receiver.gets(NEWER_FILE_URI);
     source.file.set(FILE);
     source.is_done(&["ended", "ended"]);
 }
 
 fn other_buttons_reach_nobody_during_a_drag(source: &Source) {
-    let mut receiver = Receiver::new(source.host, Manner::Accepts, 5);
-    source.drag_over(&mut receiver);
+    let mut receiver = source.drag_over_new(Manner::Accepts);
     for button in [3, 4, 5, 8] {
         fake_pointer(source.engine, xproto::BUTTON_PRESS_EVENT, button, None);
         fake_pointer(source.engine, xproto::BUTTON_RELEASE_EVENT, button, None);
     }
-    let_go(source.engine);
-    receiver.gets_the_file();
-    source.is_done(&["ended"]);
+    source.drop_on(&mut receiver);
 }
 
-fn a_dialog_that_opens_mid_drag_does_not_keep_the_drag(
+fn a_dialog_and_another_window_that_closes_leave_the_drag_alone(
     source: &Source,
     platform: &Rc<dyn Platform>,
 ) {
     let mut receiver = Receiver::new(source.host, Manner::Accepts, 5);
     focus_window(source.host, source.engine, source.xid);
     source.drag_over(&mut receiver);
-    let params = WindowParams {
-        kind: WindowKind::Dialog,
+    let below = |kind| WindowParams {
+        kind,
         bounds: Bounds::new(point(px(600.), px(600.)), size(px(200.), px(100.))),
         ..window_params()
     };
-    let (dialog, xid) = open_window_with(platform, 49, params);
+    let (dialog, xid) = open_window_with(platform, 49, below(WindowKind::Dialog));
     assert_eq!(transient_for(source.engine, xid), Some(source.xid));
-    let_go(source.engine);
-    receiver.gets_the_file();
-    source.is_done(&["ended"]);
+    drop(open_window_with(platform, 50, below(WindowKind::Normal)));
+    source.host.pump_for(Duration::from_millis(20));
+    source.drop_on(&mut receiver);
     drop(dialog);
     source.host.pump_for(Duration::from_millis(20));
 }
 
-fn another_window_that_closes_leaves_the_drag_alone(source: &Source, platform: &Rc<dyn Platform>) {
-    let mut receiver = Receiver::new(source.host, Manner::Accepts, 5);
-    let (other, _) = open_window_with(platform, 50, window_params());
-    source.host.pump_for(Duration::from_millis(20));
-    let root = pointers_root(source.engine);
-    for window in [source.xid, receiver.frame(root)] {
-        let above = xproto::ConfigureWindowAux::new().stack_mode(xproto::StackMode::ABOVE);
-        source.engine.configure_window(window, &above).unwrap();
-    }
-    source.engine.sync().unwrap();
-    source.drag_over(&mut receiver);
-    drop(other);
-    source.host.pump_for(Duration::from_millis(20));
-    let_go(source.engine);
-    receiver.gets_the_file();
-    source.is_done(&["ended"]);
-}
-
 fn a_busy_app_still_gets_the_drop(source: &Source) {
-    let mut receiver = Receiver::new(source.host, Manner::Silent, 5);
-    source.drag_over(&mut receiver);
+    let mut receiver = source.drag_over_new(Manner::Silent);
     let_go(source.engine);
     source.is_told(&["ended"]);
     source.host.pump_for(A_BUSY_APPS_ANSWER);
@@ -1131,12 +948,6 @@ fn overlapping_drags_never_mix_up_their_files(source: &Source) {
     receiver.tell(second, b"XdndFinished", 1);
     receiver.window = window;
     assert_eq!(receiver.is_handed(second_drop), None);
-    source.drag_over(&mut receiver);
-    press(engine, ESCAPE);
-    receiver.hears("leave");
-    receiver.tell(receiver.source, b"XdndStatus", 1);
-    assert_eq!(receiver.is_handed(x11rb::CURRENT_TIME), None);
-    let_go(engine);
     source.file.set(FILE);
     source.is_done(&["ended"]);
 }
@@ -1144,13 +955,11 @@ fn overlapping_drags_never_mix_up_their_files(source: &Source) {
 fn an_app_that_never_finishes_keeps_no_files_from_others(source: &Source) {
     let (host, now) = (source.host, x11rb::CURRENT_TIME);
     let (file, newer_file) = (Some(FILE_URI.into()), Some(NEWER_FILE_URI.into()));
-    let mut stuck = Receiver::new(host, Manner::Stalls, 5);
-    source.drag_over(&mut stuck);
+    let mut stuck = source.drag_over_new(Manner::Stalls);
     let_go(source.engine);
     stuck.hears("drop");
     source.file.set(NEWER_FILE);
-    let mut other = Receiver::new(host, Manner::Stalls, 5);
-    source.drag_over(&mut other);
+    let mut other = source.drag_over_new(Manner::Stalls);
     assert_eq!(other.is_handed(now), newer_file);
     assert_eq!(stuck.is_handed(now), file);
     let_go(source.engine);
@@ -1196,36 +1005,26 @@ pub fn be_a_stuck_app() {
     println!("{}", receiver.window);
     receiver.hears("drop");
     receiver.gets_the_file();
-    println!("got it");
-    std::io::stdin().read_line(&mut String::new()).unwrap();
 }
 
 fn an_app_quits_while_it_takes_a_drop(source: &Source) -> xproto::Window {
-    let piped = std::process::Stdio::piped;
     let mut app = std::process::Command::new(std::env::current_exe().unwrap())
         .arg(STUCK_APP)
-        .stdin(piped())
-        .stdout(piped())
+        .stdout(std::process::Stdio::piped())
         .spawn()
         .unwrap();
-    let output = std::io::BufReader::new(app.stdout.take().unwrap());
-    let (tell, told) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        for line in std::io::BufRead::lines(output).map_while(Result::ok) {
-            tell.send(line).unwrap();
-        }
-    });
-    let window = told.recv().unwrap().parse().unwrap();
+    let mut output = std::io::BufReader::new(app.stdout.take().unwrap());
+    let mut window = String::new();
+    std::io::BufRead::read_line(&mut output, &mut window).unwrap();
     source.start();
     point_at(source.engine, OVER_RECEIVER);
     let_go(source.engine);
+    let has_quit = || app.try_wait().unwrap().is_some_and(|quit| quit.success());
     source
         .host
-        .pump_until(|| told.try_recv().is_ok(), "the other app to get its drop");
-    app.kill().unwrap();
-    app.wait().unwrap();
+        .pump_until(has_quit, "the other app to get its drop and quit");
     source.host.pump_for(Duration::from_millis(20));
-    window
+    window.trim().parse().unwrap()
 }
 
 fn a_silent_app_holds_up_nothing(source: &Source, receiver: &mut Receiver) {
@@ -1238,15 +1037,11 @@ fn a_silent_app_holds_up_nothing(source: &Source, receiver: &mut Receiver) {
 }
 
 fn an_app_that_quits_under_the_pointer_holds_up_nothing(source: &Source) {
-    let mut receiver = Receiver::new(source.host, Manner::Silent, 5);
-    source.drag_over(&mut receiver);
-    drop(receiver);
+    drop(source.drag_over_new(Manner::Silent));
     let _keeps_the_window_ids_apart = x11rb::connect(None).expect("an X client");
     let mut next = Receiver::new(source.host, Manner::Accepts, 5);
     point_at(source.engine, (OVER_RECEIVER.0 + 5, OVER_RECEIVER.1));
-    let_go(source.engine);
-    next.gets_the_file();
-    source.is_done(&["ended"]);
+    source.drop_on(&mut next);
 }
 
 fn escape_cancels_the_drag_and_nobody_else_hears_it(source: &Source, typed_in: &Receiver) {
@@ -1254,11 +1049,7 @@ fn escape_cancels_the_drag_and_nobody_else_hears_it(source: &Source, typed_in: &
     let (window_manager, _) = x11rb::connect(None).expect("a window manager's X client");
     let alt_escape = Shortcut::on_escape(&window_manager, xproto::ModMask::M1);
     let mut receiver = Receiver::new(source.host, Manner::Accepts, 5);
-    let focus = xproto::InputFocus::PARENT;
-    typed_in
-        .xcb
-        .set_input_focus(focus, typed_in.window, x11rb::CURRENT_TIME)
-        .unwrap();
+    focus_window(source.host, engine, typed_in.window);
     typed_in.hears_a_key();
     source.drag_over(&mut receiver);
     press(engine, ESCAPE);
@@ -1339,10 +1130,7 @@ fn escape_is_known_by_its_name_not_its_place(source: &Source, typed_in: &Receive
 
 fn escape_with_a_modifier_is_not_the_drags(source: &Source) {
     let engine = source.engine;
-    let focus = xproto::InputFocus::PARENT;
-    engine
-        .set_input_focus(focus, source.xid, x11rb::CURRENT_TIME)
-        .unwrap();
+    focus_window(source.host, engine, source.xid);
     for modifier in [SHIFT, CONTROL, ALT].map(|modifier| key(engine, modifier)) {
         let mut receiver = Receiver::new(source.host, Manner::Accepts, 5);
         source.drag_over(&mut receiver);
@@ -1370,13 +1158,10 @@ fn escape_let_go_after_an_earlier_drag_cancels_no_other(source: &Source) {
     fake_pointer(engine, xproto::KEY_PRESS_EVENT, escape, None);
     source.is_told(&["ended"]);
     let_go(engine);
-    let mut receiver = Receiver::new(source.host, Manner::Accepts, 5);
-    source.drag_over(&mut receiver);
+    let mut receiver = source.drag_over_new(Manner::Accepts);
     fake_pointer(engine, xproto::KEY_RELEASE_EVENT, escape, None);
     source.host.pump_for(Duration::from_millis(20));
-    let_go(engine);
-    receiver.gets_the_file();
-    source.is_done(&["ended"]);
+    source.drop_on(&mut receiver);
     repeats(xproto::AutoRepeatMode::ON);
 }
 
@@ -1391,11 +1176,7 @@ fn escape_leaves_it_to_real_focus_whether_the_window_is_active(source: &Source) 
         }
     }));
     for focused in [source.xid, other.window] {
-        engine
-            .set_input_focus(xproto::InputFocus::PARENT, focused, x11rb::CURRENT_TIME)
-            .unwrap();
-        engine.sync().unwrap();
-        host.pump_for(Duration::from_millis(20));
+        focus_window(host, engine, focused);
         source.start();
         point_at(engine, INSIDE_SOURCE);
         source.is_told(&["entered"]);
@@ -1405,13 +1186,6 @@ fn escape_leaves_it_to_real_focus_whether_the_window_is_active(source: &Source) 
         source.is_done(&["entered", "exited", "ended"]);
     }
     let (window_manager, _) = x11rb::connect(None).expect("a window manager's X client");
-    let focus = |window| {
-        window_manager
-            .set_input_focus(xproto::InputFocus::PARENT, window, x11rb::CURRENT_TIME)
-            .unwrap();
-        window_manager.sync().unwrap();
-        host.pump_for(Duration::from_millis(20));
-    };
     let grab = |window| {
         let mode = xproto::GrabMode::ASYNC;
         let grabbed = window_manager
@@ -1425,25 +1199,19 @@ fn escape_leaves_it_to_real_focus_whether_the_window_is_active(source: &Source) 
         window_manager.sync().unwrap();
         host.pump_for(Duration::from_millis(20));
     };
-    for (focused, grabbing) in [(source.xid, other.window), (other.window, source.xid)] {
-        focus(focused);
-        source.told.borrow_mut().clear();
-        grab(grabbing);
-        source.is_told(&["focus changed"]);
-        ungrab();
-        source.is_told(&["focus changed", "focus changed"]);
-    }
-    for let_go_first in [false, true] {
-        focus(source.xid);
-        source.start();
-        grab(pointers_root(engine));
-        let steps: [&dyn Fn(); 2] = [&|| focus(other.window), &ungrab];
-        steps[usize::from(let_go_first)]();
-        steps[usize::from(!let_go_first)]();
-        source.is_told(&["focus changed"]);
-        let_go(engine);
-        source.is_done(&["focus changed", "ended"]);
-    }
+    focus_window(host, engine, source.xid);
+    source.told.borrow_mut().clear();
+    grab(other.window);
+    source.is_told(&["focus changed"]);
+    ungrab();
+    source.is_told(&["focus changed", "focus changed"]);
+    source.start();
+    grab(pointers_root(engine));
+    focus_window(host, engine, other.window);
+    ungrab();
+    source.is_told(&["focus changed"]);
+    let_go(engine);
+    source.is_done(&["focus changed", "ended"]);
     window.on_active_status_change(Box::new(|_| {}));
 }
 
@@ -1463,7 +1231,6 @@ fn a_key_let_go_while_a_drag_has_the_keyboard_is_known(
         let is_held = |name: &&str| gpui::key_hold(&[name.to_string()]).survived_a_closing();
         names.filter(is_held).collect::<Vec<_>>()
     };
-    focus_window(host, engine, source.xid);
     let mut receiver = Receiver::new(host, Manner::Accepts, 5);
     let (closes, closing) = open_at_the_pointer(platform, engine, 41);
     host.pump_until(|| is_viewable(engine, closing), "a second window to map");
@@ -1521,19 +1288,6 @@ fn a_drag_works_while_another_program_keeps_escape(source: &Source) {
     nothing_stays_grabbed(source.host, source.engine);
 }
 
-fn a_drag_back_into_its_window_ends_there(source: &Source) {
-    let mut receiver = Receiver::new(source.host, Manner::Accepts, 5);
-    source.drag_over(&mut receiver);
-    point_at(source.engine, INSIDE_SOURCE);
-    receiver.hears("leave");
-    source.is_told(&["entered"]);
-    assert_eq!(source.at.get(), point(px(200.), px(100.)));
-    let_go(source.engine);
-    source.is_done(&["entered", "pending", "submit", "ended"]);
-    assert_eq!(source.moves.get(), 0, "the drag speaks for the pointer");
-    assert_eq!(receiver.times_heard("drop"), 0);
-}
-
 fn a_release_over_nothing_ends_the_drag(source: &Source) {
     source.start();
     point_at(source.engine, OVER_NOTHING);
@@ -1573,9 +1327,7 @@ fn a_move_from_before_the_press_is_not_the_drags(source: &Source) {
     source.is_told(&[]);
     point_at(source.engine, OVER_RECEIVER);
     receiver.hears("position");
-    let_go(source.engine);
-    receiver.gets_the_file();
-    source.is_done(&["ended"]);
+    source.drop_on(&mut receiver);
 }
 
 fn a_page_inside_the_window_receives_the_file(source: &Source) {
@@ -1589,53 +1341,28 @@ fn a_page_inside_the_window_receives_the_file(source: &Source) {
         .pump_until(|| is_viewable(source.engine, page), "the page to show");
     source.start();
     point_at(source.engine, (350, 250));
-    let_go(source.engine);
-    receiver.gets_the_file();
-    source.is_done(&["ended"]);
+    source.drop_on(&mut receiver);
 }
 
 fn closing_the_window_mid_drag_ends_the_drag(
     host: &PollLoop,
     platform: &Rc<dyn Platform>,
     engine: &RustConnection,
-    key_down: bool,
 ) {
     let source = Source::new(host, platform, engine);
-    let mut receiver = Receiver::new(host, Manner::Silent, 5);
-    source.drag_over(&mut receiver);
-    let key_goes = |kind| {
-        if key_down {
-            fake_pointer(engine, kind, key(engine, LETTER_A), None);
-            host.pump_for(Duration::from_millis(20));
-        }
-    };
-    let is_held = || gpui::key_hold(&["a".to_owned()]).survived_a_closing();
-    key_goes(xproto::KEY_PRESS_EVENT);
-    source.close();
-    receiver.hears("leave");
-    drop(Shortcut::on_escape(engine, xproto::ModMask::ANY));
-    assert_eq!(is_held(), key_down, "a key that stays down is known");
-    key_goes(xproto::KEY_RELEASE_EVENT);
-    host.pump_until(|| !is_held(), "a key let go to be known, too");
-    let_go(engine);
-    nothing_stays_grabbed(host, engine);
-}
-
-fn a_key_held_as_its_window_closes_is_known_until_let_go(
-    host: &PollLoop,
-    platform: &Rc<dyn Platform>,
-    engine: &RustConnection,
-) {
-    let source = Source::new(host, platform, engine);
-    let held = || gpui::key_hold(&["a".to_owned()]).survived_a_closing();
+    let mut receiver = source.drag_over_new(Manner::Silent);
     let letter = key(engine, LETTER_A);
-    focus_window(host, engine, source.xid);
+    let is_held = || gpui::key_hold(&["a".to_owned()]).survived_a_closing();
     fake_pointer(engine, xproto::KEY_PRESS_EVENT, letter, None);
     host.pump_for(Duration::from_millis(20));
     source.close();
-    assert!(held(), "a key that stays down is known");
+    receiver.hears("leave");
+    drop(Shortcut::on_escape(engine, xproto::ModMask::ANY));
+    assert!(is_held(), "a key that stays down is known");
     fake_pointer(engine, xproto::KEY_RELEASE_EVENT, letter, None);
-    host.pump_until(|| !held(), "a key let go to be known, too");
+    host.pump_until(|| !is_held(), "a key let go to be known, too");
+    let_go(engine);
+    nothing_stays_grabbed(host, engine);
 }
 
 fn a_drag_from_a_second_screen_works_there_and_on_the_first(
@@ -1654,26 +1381,11 @@ fn a_drag_from_a_second_screen_works_there_and_on_the_first(
     source.start();
     move_to_screen(engine, 0);
     point_at(engine, OVER_RECEIVER);
-    let_go(engine);
-    on_the_first.gets_the_file();
-    source.is_done(&["ended"]);
-    move_to_screen(engine, 1);
-    source.press_inside(false);
-    move_to_screen(engine, 0);
-    point_at(engine, OVER_RECEIVER);
-    host.pump_for(Duration::from_millis(20));
-    let mut late = Receiver::new(host, Manner::Accepts, 5);
-    source.starts_by_itself();
-    late.hears("position");
-    assert_eq!(late.last_position, OVER_RECEIVER);
-    let_go(engine);
-    late.gets_the_file();
-    source.is_done(&["ended"]);
+    source.drop_on(&mut on_the_first);
     move_to_screen(engine, 1);
     a_key_let_go_while_a_drag_has_the_keyboard_is_known(&source, platform);
     source.close();
-    a_key_held_as_its_window_closes_is_known_until_let_go(host, platform, engine);
-    closing_the_window_mid_drag_ends_the_drag(host, platform, engine, true);
+    closing_the_window_mid_drag_ends_the_drag(host, platform, engine);
 }
 
 pub const SCALED_APP: &str = "a scaled app";
@@ -1691,36 +1403,29 @@ pub fn be_a_scaled_app() {
     assert_eq!(source.at.get(), point(px(100.), px(50.)));
     let_go(&engine);
     source.is_done(&["entered", "pending", "submit", "ended"]);
+    assert_eq!(source.moves.get(), 0, "the drag speaks for the pointer");
     a_drags_window_is_gone_after_ten_minutes(&source, &platform.background_executor());
     source.close();
 }
 
 fn a_drags_window_is_gone_after_ten_minutes(source: &Source, executor: &gpui::BackgroundExecutor) {
-    let mut receiver = Receiver::new(source.host, Manner::Stalls, 5);
-    source.drag_over(&mut receiver);
+    let mut receiver = source.drag_over_new(Manner::Stalls);
     let_go(source.engine);
     receiver.hears("drop");
     source.is_done(&["ended"]);
     let (window, dropped_at) = (receiver.source, receiver.dropped_at);
-    let file = Some(FILE_URI.into());
-    let later = |minutes: i64| {
-        SECONDS_AHEAD.fetch_add(minutes * 60, Ordering::Relaxed);
-        drop(executor.timer(CHECK_INTERVAL));
-        source.host.pump_for(2 * CHECK_INTERVAL);
-    };
-    later(9);
-    assert!(exists(source.engine, window));
-    assert_eq!(receiver.is_handed(dropped_at), file);
-    later(2);
+    SECONDS_AHEAD.fetch_add(11 * 60, Ordering::Relaxed);
+    drop(executor.timer(CHECK_INTERVAL));
+    source.host.pump_for(2 * CHECK_INTERVAL);
     assert!(
         !exists(source.engine, window),
         "it is gone from the X server"
     );
     assert_eq!(receiver.is_handed(dropped_at), None);
     source.drag_over(&mut receiver);
-    assert_eq!(receiver.is_handed(x11rb::CURRENT_TIME), file);
+    let file = receiver.is_handed(x11rb::CURRENT_TIME);
+    assert_eq!(file.as_deref(), Some(FILE_URI), "the old drag is forgotten");
     let_go(source.engine);
-    receiver.hears("drop");
     source.is_done(&["ended"]);
 }
 

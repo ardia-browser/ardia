@@ -218,7 +218,7 @@ function node({ number = 1, updatedAt = ago(45), mergeable = "MERGEABLE", base =
 
 const windowsMarker = (minutes, branch = "main", head = 1) => ({ created_at: new Date(NOW - minutes * 60000).toISOString(), workflow_run: { head_branch: branch, repository_id: 1, head_repository_id: head } });
 
-function fakeGithub({ pages, landed = {}, state = null, boardBranch = Boolean(state), stalledSearch = [], singles = {}, comments = {}, pulls = {}, runs = {}, jobs = {}, logs = {}, refs = {}, siblings = {}, contextPages = {}, filePages = {}, prFiles = {}, revisions = {}, cacheUsage = 0, cacheUsageError = null, dispatchError = null, labelMissing = false, landRuns = [], landRunsError = null, createCommentError = null, updateCommentError = null, windowsCacheSaved = [windowsMarker(0)], artifactsError }) {
+function fakeGithub({ pages, landed = {}, state = null, boardBranch = Boolean(state), stalledSearch = [], singles = {}, comments = {}, pulls = {}, runs = {}, jobs = {}, logs = {}, refs = {}, siblings = {}, contextPages = {}, filePages = {}, prFiles = {}, revisions = {}, cacheUsage = 0, cacheUsageError = null, dispatchError = null, labelMissing = false, landRuns = [], landRunsError = null, createCommentError = null, updateCommentError = null, windowsCacheSaved = [windowsMarker(0)], artifactsError, windowsRuns = [], windowsRunsError }) {
   const queries = [];
   const refShas = { "pr-board": boardBranch ? "board1" : null, ...Object.fromEntries(Object.keys(landed).map((name) => [name, "tip"])), ...refs };
   const calls = [];
@@ -266,6 +266,11 @@ function fakeGithub({ pages, landed = {}, state = null, boardBranch = Boolean(st
       downloadJobLogsForWorkflowRun: async ({ job_id }) => ({ data: logs[job_id] || "" }),
       reRunWorkflowFailedJobs: async (params) => (calls.push({ kind: "rerun", params }), { data: {} }),
       listWorkflowRuns: async (params) => {
+        if (params.workflow_id === "windows.yml") {
+          if (windowsRunsError) throw windowsRunsError;
+          assert.deepEqual(params, { owner: "o", repo: "r", workflow_id: "windows.yml", branch: "main", event: "workflow_dispatch", per_page: 1 });
+          return { data: { workflow_runs: windowsRuns } };
+        }
         if (landRunsError) throw landRunsError;
         calls.push({ kind: "listWorkflowRuns", params });
         const matched = params.status ? landRuns.filter((run) => run.status === params.status) : landRuns;
@@ -1003,6 +1008,38 @@ test("the shepherd rebuilds main's Windows app cache once neither a save nor a b
   assert.deepEqual(await shepherded([], undefined, {}, true), { dispatched: [], actions: [{ action: "would-build-windows-app" }], at: ago(0) });
   assert.deepEqual(await shepherded([], ago(60), { artifactsError: new Error("502") }), kept(ago(60)), "an unreadable age never starts a paid build");
   assert.deepEqual(await shepherded([], ago(60), { dispatchError: new Error("502") }), kept(ago(60)));
+  assert.deepEqual(await shepherded([], ago(60), { windowsRuns: [{ created_at: ago(45), status: "completed" }] }), rebuilt);
+  for (const run of [{ status: "queued" }, { status: "in_progress" }, { status: "completed", conclusion: "failure" }, { status: "completed", conclusion: "cancelled" }, { status: "completed", conclusion: "success" }]) {
+    assert.deepEqual(await shepherded([], ago(60), { windowsRuns: [{ ...run, created_at: ago(44) }] }), kept(ago(60)), JSON.stringify(run));
+  }
+  assert.deepEqual(await shepherded([], undefined, { windowsRunsError: new Error("502") }), kept(undefined), "an unreadable history never starts a paid build");
+});
+
+test("a Windows app cache saved while the shepherd sweeps counts as fresh", async () => {
+  let time = NOW;
+  const github = fakeGithub({ pages: [[node({ number: 1 })]], windowsCacheSaved: [windowsMarker(-1)] });
+  const list = github.rest.actions.listArtifactsForRepo;
+  github.rest.actions.listArtifactsForRepo = async (params) => {
+    const answer = await list(params);
+    time = NOW + 2 * 60000;
+    return answer;
+  };
+  const board = await shepherd.run({ github, context, core, clock: () => time, appToken: "" });
+  assert.equal(board.generatedAt, ago(0));
+  assert.deepEqual(board.actions, []);
+  assert.deepEqual(github.calls.filter((call) => call.kind === "dispatch"), []);
+});
+
+test("a Windows build whose board write failed isn't started again by the next sweep", async () => {
+  const sweep = (windowsRuns) => fakeGithub({ pages: [[node({ number: 1 })]], windowsCacheSaved: [], windowsRuns, state: { version: shepherd.BOARD_VERSION, state: {} } });
+  const dispatches = (github) => github.calls.filter((call) => call.kind === "dispatch").length;
+  const first = sweep([]);
+  for (const write of ["createTree", "createCommit", "updateRef"]) first.rest.git[write] = async () => { throw new Error("write 502"); };
+  await assert.rejects(shepherd.run({ github: first, context, core, now: NOW, appToken: "" }), /write 502/);
+  assert.equal(dispatches(first), 1);
+  const second = sweep([{ created_at: ago(0), status: "in_progress" }]);
+  await shepherd.run({ github: second, context, core, now: NOW + 5 * 60000, appToken: "" });
+  assert.equal(dispatches(second), 0);
 });
 
 test("the cache-usage guard uses the real REST route, falls back to getActionsCacheUsage, and warns when unavailable", async () => {

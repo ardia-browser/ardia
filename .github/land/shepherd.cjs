@@ -573,20 +573,25 @@ async function guardCacheUsage(github, repo, defaultBranch, core, dryRun, now = 
   }
 }
 
+function withinWindowsAppCacheAge(stamp, now) {
+  const age = now - Date.parse(stamp || "");
+  return age >= 0 && age < WINDOWS_APP_CACHE_MAX_AGE_MS;
+}
+
 function windowsAppCacheDue(artifacts, defaultBranch, now, lastBuildAt) {
   const saved = artifacts
     .filter(({ workflow_run: from }) => from && from.head_branch === defaultBranch && from.head_repository_id === from.repository_id)
     .map((artifact) => artifact.created_at);
-  return ![...saved, lastBuildAt].some((stamp) => {
-    const age = now - Date.parse(stamp || "");
-    return age >= 0 && age < WINDOWS_APP_CACHE_MAX_AGE_MS;
-  });
+  return ![...saved, lastBuildAt].some((stamp) => withinWindowsAppCacheAge(stamp, now));
 }
 
-async function keepWindowsAppCache(github, repo, defaultBranch, core, dryRun, now = Date.now(), lastBuildAt = null) {
+async function keepWindowsAppCache(github, repo, defaultBranch, core, dryRun, clock = Date.now, lastBuildAt = null) {
   try {
     const { data } = await github.rest.actions.listArtifactsForRepo({ owner: repo.owner, repo: repo.repo, name: WINDOWS_APP_CACHE_MARKER, per_page: 100 });
-    if (!windowsAppCacheDue(data.artifacts, defaultBranch, now, lastBuildAt)) return null;
+    if (!windowsAppCacheDue(data.artifacts, defaultBranch, clock(), lastBuildAt)) return null;
+    const { data: history } = await github.rest.actions.listWorkflowRuns({ owner: repo.owner, repo: repo.repo, workflow_id: WINDOWS_WORKFLOW, branch: defaultBranch, event: "workflow_dispatch", per_page: 1 });
+    const observedAt = clock();
+    if (history.workflow_runs.some((build) => withinWindowsAppCacheAge(build.created_at, observedAt))) return null;
     if (!dryRun) {
       await github.rest.actions.createWorkflowDispatch({ owner: repo.owner, repo: repo.repo, workflow_id: WINDOWS_WORKFLOW, ref: defaultBranch, inputs: { build: "x64-app" } });
     }
@@ -684,7 +689,8 @@ async function stillMergeable(github, repo, candidate, defaultBranch) {
   return data.state === "open" && !data.draft && data.head.sha === candidate.head && data.base.ref === defaultBranch && !vetoed && labels.includes(TRUSTED) && labels.includes(LAND);
 }
 
-async function run({ github, context, core, now = Date.now(), appToken = process.env.LAND_APP_TOKEN || "", dryRun = false, mergeCandidates = mergeMainModule.mergeCandidates }) {
+async function run({ github, context, core, now: startedAt, clock = startedAt === undefined ? Date.now : () => startedAt, appToken = process.env.LAND_APP_TOKEN || "", dryRun = false, mergeCandidates = mergeMainModule.mergeCandidates }) {
+  const now = startedAt ?? clock();
   github = gate.tolerateIpAllowList(github, (message) => core.warning(message));
   const repo = context.repo;
   const repoName = `${repo.owner}/${repo.repo}`;
@@ -841,7 +847,7 @@ async function run({ github, context, core, now = Date.now(), appToken = process
   if (cacheAction) actions.push(cacheAction);
   const cachePruneAt = cacheAction ? new Date(now).toISOString() : state.cachePruneAt;
 
-  const windowsAction = await keepWindowsAppCache(github, repo, defaultBranch, core, dryRun, now, state.windowsAppBuildAt);
+  const windowsAction = await keepWindowsAppCache(github, repo, defaultBranch, core, dryRun, clock, state.windowsAppBuildAt);
   if (windowsAction) actions.push(windowsAction);
   const windowsAppBuildAt = windowsAction ? new Date(now).toISOString() : state.windowsAppBuildAt;
 

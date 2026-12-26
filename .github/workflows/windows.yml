@@ -699,7 +699,7 @@ jobs:
           cache_path: *windows-cargo-paths
       - name: Record when main saved the Windows app cache
         id: cache-saved
-        if: ${{ success() && env.PACKAGE_BUILD == 'true' && inputs.version == '' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+        if: ${{ success() && env.PACKAGE_BUILD == 'true' && steps.env.outputs.save == 'true' && inputs.version == '' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
         shell: bash
         run: git rev-parse HEAD > "$RUNNER_TEMP/windows-app-cache-saved.txt"
       - if: steps.cache-saved.outcome == 'success'

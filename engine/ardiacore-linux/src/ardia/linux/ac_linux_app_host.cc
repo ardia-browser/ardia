@@ -3702,10 +3702,45 @@ class LinuxAppHost : public BrowserCollectionObserver,
     }
   }
 
+  void ReleaseTabToApp(content::WebContents* contents) {
+    auto* observer = AppTabObserver::FromWebContents(contents);
+    if (!observer || observer->key().empty() ||
+        FindTab(observer->key()) != contents) {
+      return;
+    }
+    const std::string key = observer->key();
+    core_.TabDestroyed(observer);
+    core_.EraseOffer(AppTabObserver::TabIdOf(contents));
+    observer->ReleaseKey();
+    ForgetTabShownByHost(contents);
+    for (auto& [source, hosted] : hosted_) {
+      if (hosted.owner_key == key) {
+        hosted.owner_key.clear();
+      }
+      if (hosted.shown == key) {
+        HidePage(source, hosted, false);
+      }
+    }
+    Emit("tab", base::DictValue()
+                    .Set("key", key)
+                    .Set("name", "windowClose")
+                    .Set("data", base::DictValue()));
+  }
+
   void OnTabStripModelChanged(TabStripModel* tab_strip_model,
                               const TabStripModelChange& change,
                               const TabStripSelectionChange& selection) override {
     Browser* browser = OwnerOf(tab_strip_model);
+    if (!browser && change.type() == TabStripModelChange::kInserted) {
+      for (const auto& inserted : change.GetInsert()->contents) {
+        Browser* target = BrowserOf(inserted.contents);
+        if (target && target->GetType() == BrowserWindowInterface::TYPE_APP &&
+            target->GetTabStripModel() == tab_strip_model) {
+          ReleaseTabToApp(inserted.contents);
+        }
+      }
+      return;
+    }
     if (!browser) {
       return;
     }
@@ -3749,6 +3784,14 @@ class LinuxAppHost : public BrowserCollectionObserver,
   }
 
   void OnBrowserCreated(BrowserWindowInterface* browser) override {
+    if (browser->GetType() == BrowserWindowInterface::TYPE_APP) {
+      TabStripModel* model = browser->GetTabStripModel();
+      model->AddObserver(this);
+      for (int i = 0; i < model->count(); ++i) {
+        ReleaseTabToApp(model->GetWebContentsAt(i));
+      }
+      return;
+    }
     if (core_.HandleBrowserCreated(browser, this)) {
       ParkBrowser(static_cast<Browser*>(browser));
     }

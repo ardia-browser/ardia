@@ -35,6 +35,10 @@ void NoteTabShownByHost(content::WebContents* contents, bool shown) {
   }
 }
 
+void ForgetTabShownByHost(content::WebContents* contents) {
+  contents->RemoveUserData(HostShown::UserDataKey());
+}
+
 std::optional<bool> ShownByHost(content::WebContents* contents) {
   HostShown* state = contents ? HostShown::FromWebContents(contents) : nullptr;
   return state ? std::optional<bool>(state->shown) : std::nullopt;

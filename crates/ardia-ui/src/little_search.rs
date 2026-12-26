@@ -142,7 +142,8 @@ pub fn open(
     let state = host.store().snapshot();
     crate::scale::sync(&state, cx);
     let regular = !state.last_active_profile().is_incognito();
-    let handle = cx.open_window(options(background, cx), move |window, cx| {
+    let options = options(background, cx);
+    let handle = cx.open_window(options, move |window, cx| {
         if regular {
             crate::profiled::watch_window(ardia_profile::FrameSlot::Little, window, cx);
         }

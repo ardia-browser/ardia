@@ -892,7 +892,7 @@
         pageActions.includes(name) &&
         !document.dispatchEvent(new CustomEvent("ardia:media-action", { cancelable: true, detail: JSON.stringify({ action: name, ...details }) }));
       const isPlaying = sessionState() === "playing" || (!!m && playing(m));
-      if (askedPlay && (action === "play" || action === "toggle" || action === "next" || action === "previous")) askedPlay.ask();
+      if (action === "play" || (action === "toggle" && !isPlaying) || action === "next" || action === "previous") askedPlay?.ask();
       if (action === "play") call("play") || (m && m.play());
       else if (action === "pause") call("pause") || (m && m.pause());
       else if (action === "stop") call("stop") || (m && m.pause());

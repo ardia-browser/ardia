@@ -18,6 +18,23 @@ const inPage = (code) => {
 const tellPushes = inPage(pushed);
 const theRule = inPage(` const isTop = true; const playing = (m) => !m.paused;\n${rule}\nreturn { on: { ${switchOn} }, askedPlay: () => askedPlay };`);
 
+const ofArdia = world.slice(world.indexOf("    media(action, seconds) {"), world.indexOf("    pictureInPicture(on,"));
+const askingActions = new Function("askedPlay", "m", "state", `const allMedia = () => [m], active = ([one]) => one, pageActions = [], sessionState = () => state, playing = (one) => !one.paused, schedule = () => {}; return { ${ofArdia} };`);
+
+test("Ardia's own Play, Next and Previous ask for a video, and pausing with the same button doesn't", () => {
+  const asks = (action, paused, state = "none") => {
+    let asked = 0;
+    const m = { paused, play: () => (m.paused = false), pause: () => (m.paused = true) };
+    askingActions({ ask: () => asked++ }, m, state).media(action);
+    return asked;
+  };
+  for (const action of ["play", "toggle", "next", "previous"]) assert.equal(asks(action, true), 1, action);
+  assert.equal(asks("toggle", false), 0);
+  assert.equal(asks("toggle", true, "playing"), 0);
+  assert.equal(asks("pause", false), 0);
+  askingActions(null, { paused: true, play() {} }, "none").media("toggle");
+});
+
 const HOME = "https://video.test/";
 const at = (id) => `${HOME}watch?v=${id}`;
 
@@ -80,6 +97,7 @@ const page = (navigationApi) => {
     video,
     address: () => location.href,
     askFromArdia: ask,
+    goAround: (url) => (location.href = url),
     wait: (ms) => (time += ms),
     press: (href, type = "pointerdown", key) => emit(type, { key, composedPath: () => (href ? [{}, new HTMLAnchorElement(href)] : [{}]) }),
     push: (url) => {
@@ -364,6 +382,15 @@ const STEPS = {
     }],
   ])),
 };
+
+test("without the Navigation API, another video's address counts even when the page goes around the wrapper", () => {
+  const p = page(false);
+  p.push(at(1));
+  p.press();
+  p.wait(60_000);
+  p.goAround(at(2));
+  assert.equal(p.video("a").play(), false);
+});
 
 test("every reachable state with two players follows the rule, with and without the Navigation API", () => {
   const seen = new Map([[settled(start()), { state: start(), path: [] }]]);

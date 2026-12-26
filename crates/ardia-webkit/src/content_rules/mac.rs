@@ -20,17 +20,20 @@ use super::scripts::Scripts;
 use ardia_content_rules::compile_guard::{self, CompileMarker};
 use ardia_content_rules::user_filters::{self, Bisect, RejectedUserFilters, UserFilters};
 use ardia_content_rules::{
-    Bundled, FOLDER, Settings, assemble, complete_set, host_of, identifiers, key, note_change,
-    read_settings, stale, trusted, wanted_rulesets, write_settings,
+    Bundled, FOLDER, Settings, assemble, complete_set, filter_files, host_of, identifiers, key,
+    note_change, read_settings, stale, trusted, wanted_rulesets, write_settings,
 };
 
 mod compiling;
 mod helper;
 mod isolation;
+mod saves;
 mod submission;
 use compiling::compile_lists;
 pub use helper::enter_if_requested;
 use isolation::isolate_uncompiled;
+use saves::save_in_order;
+pub use saves::{use_user_filters, user_filters_text};
 use submission::Gather;
 
 type Job = Box<dyn FnOnce() + Send>;
@@ -139,6 +142,7 @@ struct Blocker {
     user_edited: bool,
     compile_guard: compile_guard::Guard,
     marker_saves: compile_guard::Saves,
+    turns: saves::InOrder,
     helper_ends: Option<CompileMarker>,
 }
 
@@ -150,17 +154,10 @@ struct UserFiles {
 }
 
 fn read_user_files(base: &Path) -> UserFiles {
-    let user = std::fs::read(base.join("user-filters.json"))
-        .ok()
-        .and_then(|data| serde_json::from_slice(&data).ok())
-        .unwrap_or_default();
-    let rejected = std::fs::read(base.join("user-filters-rejected.json"))
-        .ok()
-        .and_then(|data| serde_json::from_slice(&data).ok());
     let _ = std::fs::create_dir_all(base.join("Store"));
     UserFiles {
-        user,
-        rejected,
+        user: filter_files::read(base),
+        rejected: filter_files::read_rejected(base),
         compile_marker: compile_guard::read(base),
     }
 }
@@ -336,49 +333,6 @@ pub fn strict_blocks(url: &str, initiator: Option<&str>, store: &str) -> bool {
     })
 }
 
-pub fn user_filters_text(text: String) {
-    let carried = crate::counted::carried();
-    std::thread::spawn(move || {
-        let _counting = carried.enter();
-        let empty = text.trim().is_empty();
-        let parsed = if empty {
-            UserFilters::default()
-        } else {
-            user_filters::parse(&text)
-        };
-        on_main(move || use_user_filters(parsed));
-    });
-}
-
-pub fn use_user_filters(parsed: UserFilters) {
-    let base = with(|b| {
-        if parsed.digest == b.user.digest {
-            return None;
-        }
-        b.user_edited = true;
-        b.user = parsed.clone();
-        Some(b.base.clone())
-    });
-    let Some(base) = base else {
-        return;
-    };
-    if let Some(base) = base {
-        std::thread::spawn(move || {
-            let _ = std::fs::create_dir_all(&base);
-            let file = base.join("user-filters.json");
-            if parsed == UserFilters::default() {
-                let _ = std::fs::remove_file(file);
-            } else if let Ok(data) = serde_json::to_vec(&parsed) {
-                let _ = std::fs::write(file, data);
-            }
-        });
-    }
-    if with(|b| b.began) {
-        reselect();
-        apply_all();
-    }
-}
-
 pub fn pass_strict(url: &str, store: &str) {
     let host = host_of(url);
     if host.is_empty() {
@@ -486,14 +440,15 @@ pub fn settings_changed(info: Value) {
             return None;
         }
         b.settings = next.clone();
-        Some((b.base.clone(), next, b.began))
+        Some((next, b.began))
     });
-    let Some((base, next, began)) = changed else {
+    let Some((next, began)) = changed else {
         return;
     };
-    if let Some(base) = base {
-        std::thread::spawn(move || write_settings(&base, &next));
-    }
+    save_in_order(
+        |turns| &mut turns.settings,
+        move |base| write_settings(base, &next),
+    );
     if began {
         reselect();
         apply_all();

@@ -1,6 +1,8 @@
 pub mod compile_guard;
+pub mod filter_files;
 pub mod packer;
 pub mod phone;
+pub mod turns;
 pub mod user_filters;
 
 use std::collections::BTreeSet;
@@ -289,14 +291,8 @@ pub fn read_settings(base: &Path) -> Settings {
 }
 
 pub fn write_settings(base: &Path, settings: &Settings) {
-    let Ok(data) = serde_json::to_vec(settings) else {
-        return;
-    };
-    let _ = std::fs::create_dir_all(base);
-    let path = base.join("settings.json");
-    let partial = base.join(".settings.json.partial");
-    if std::fs::write(&partial, data).is_ok() && std::fs::rename(&partial, &path).is_err() {
-        let _ = std::fs::remove_file(&partial);
+    if let Ok(data) = serde_json::to_vec(settings) {
+        turns::replace_file(base, "settings.json", Some(data));
     }
 }
 

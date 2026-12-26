@@ -511,6 +511,34 @@ mod macos {
         let _ = wait(10, || content_rules::state()["loading"].is_null());
     }
 
+    fn of_two_edits_in_a_row_the_later_one_counts(run: &mut Run, _base: &str) {
+        let slow_to_read: String = (0..60_000)
+            .map(|n| format!("||older-{n}.test^\n"))
+            .chain(["||older-edit.test^\n".to_owned()])
+            .collect();
+        content_rules::user_filters_text(slow_to_read);
+        content_rules::user_filters_text("||later-edit.test^".into());
+        let blocked = |host: &str| {
+            content_rules::strict_blocks(&format!("http://{host}/"), None, "native-test")
+        };
+        let folder = tell_helpers("unused", "");
+        let saved = || {
+            let file = folder.with_file_name("user-filters.json");
+            std::fs::read_to_string(file).unwrap_or_default()
+        };
+        let later_won = wait(10, || blocked("later-edit.test"));
+        let older_came_back = wait(5, || {
+            blocked("older-edit.test") || saved().contains("older-edit.test")
+        });
+        run.check(
+            "of two edits of somebody's own filters in a row the later one counts, on disk too",
+            later_won && !older_came_back && saved().contains("later-edit.test"),
+        );
+        let _ = std::fs::remove_file(folder);
+        content_rules::use_user_filters(Default::default());
+        let _ = wait(10, || content_rules::state()["loading"].is_null());
+    }
+
     fn a_dead_helper_costs_no_filter(run: &mut Run, _base: &str) {
         let filters = serde_json::json!({
             "digest": "nativetest",
@@ -2739,6 +2767,7 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
     const LAST_GROUPS: &[Group] = groups![
         the_spelling_panel_is_built_only_when_opened(base),
         a_dead_helper_costs_no_filter(base),
+        of_two_edits_in_a_row_the_later_one_counts(base),
         a_list_that_does_not_load_costs_no_filter(base),
         helpers_that_keep_dying_leave_the_next_start_free_to_compile(base),
         quitting_while_the_helper_works_counts_as_no_crash(base),

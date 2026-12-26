@@ -785,7 +785,8 @@ impl X11Client {
             let mut windows_to_refresh = HashSet::new();
 
             self.0.borrow_mut().fast_key_repeats.forget_dispatched();
-            let mut last_key_release = crate::fast::x11_key_repeats::WaitingRelease::default();
+            let mut last_key_release =
+                std::mem::take(&mut self.0.borrow_mut().fast_key_repeats.waiting);
 
             // event handlers for new keyboard / remapping refresh the state without using event
             // details, this deduplicates them.
@@ -880,6 +881,7 @@ impl X11Client {
             if let Some(release_event) = last_key_release.take() {
                 events.push(release_event);
             }
+            self.0.borrow_mut().fast_key_repeats.waiting = last_key_release;
             if let Some(keymap_change_event) = last_keymap_change_event.take() {
                 events.push(keymap_change_event);
             }

@@ -20,6 +20,7 @@ type HeldKey = (Keycode, Vec<String>);
 
 #[derive(Default)]
 pub(crate) struct KeyRepeats {
+    pub(crate) waiting: WaitingRelease,
     released: Option<KeyTime>,
     repeats: VecDeque<KeyTime>,
     held: Vec<HeldKey>,
@@ -48,6 +49,7 @@ fn is_before(sequence: u16, other: u16) -> bool {
 pub(crate) struct WaitingRelease {
     release: Option<KeyReleaseEvent>,
     asked_server: bool,
+    went_down: Option<KeyTime>,
 }
 
 impl WaitingRelease {
@@ -75,14 +77,22 @@ impl WaitingRelease {
     }
 
     pub(crate) fn take_before(&mut self, press: &KeyPressEvent) -> Option<Event> {
-        let release = self.release.take()?;
+        let release = self.release.take();
+        let is_fake = release.is_some_and(|release| self.is_fake(&release, press));
+        if !is_fake {
+            self.went_down = Some((press.detail, press.time));
+        }
+        release.filter(|_| !is_fake).map(Event::KeyRelease)
+    }
+
+    fn is_fake(&self, release: &KeyReleaseEvent, press: &KeyPressEvent) -> bool {
         let is_close = if self.asked_server {
             (press.time, press.event) == (release.time, release.event)
         } else {
             press.time.saturating_sub(release.time) <= 20
         };
-        let is_fake = release.detail == press.detail && is_close;
-        (!is_fake).then_some(Event::KeyRelease(release))
+        let just_went_down = self.went_down == Some((release.detail, release.time));
+        release.detail == press.detail && is_close && !just_went_down
     }
 }
 
@@ -264,17 +274,46 @@ mod tests {
         }
     }
 
+    fn is_fake(waiting: &mut WaitingRelease, press: KeyPressEvent, late: bool) -> bool {
+        let server_sent = Cell::new(!late);
+        let read = waiting.next_event(
+            || Ok::<_, ()>(server_sent.get().then_some(Event::KeyPress(press))),
+            || server_sent.set(true),
+        );
+        assert!(read.unwrap().is_some());
+        waiting.take_before(&press).is_none()
+    }
+
+    #[test]
+    fn a_key_let_go_in_the_millisecond_it_went_down_comes_up() {
+        for start in [100, u32::MAX - 2] {
+            for steps in 0..1 << 16 {
+                let mut waiting = WaitingRelease::default();
+                assert!(waiting.take_before(&key(65, start)).is_none());
+                let (mut time, mut went_down, mut known) = (start, start, start);
+                for at in 0..4 {
+                    let [repeats, held, gap, late] =
+                        [1, 2, 4, 8].map(|bit| (steps >> (4 * at)) & bit != 0);
+                    let is_later = held || repeats && time == went_down;
+                    let up = time.wrapping_add(u32::from(is_later));
+                    time = up.wrapping_add(u32::from(gap && !repeats));
+                    waiting.wait(key(65, up));
+                    let comes_up = !is_fake(&mut waiting, key(65, time), late);
+                    let expected = !repeats && (up == known || gap && late);
+                    assert_eq!(comes_up, expected, "{start} {steps:x} {at}");
+                    if !repeats {
+                        went_down = time;
+                    }
+                    if expected {
+                        known = time;
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_release_is_fake_by_its_time_and_by_how_its_press_was_read() {
-        let is_fake = |waiting: &mut WaitingRelease, press: KeyPressEvent, late: bool| {
-            let server_sent = Cell::new(!late);
-            let read = waiting.next_event(
-                || Ok::<_, ()>(server_sent.get().then_some(Event::KeyPress(press))),
-                || server_sent.set(true),
-            );
-            assert!(read.unwrap().is_some());
-            waiting.take_before(&press).is_none()
-        };
         for after in 0..40 {
             for (late, latest) in [(false, 20), (true, 0)] {
                 let mut waiting = WaitingRelease::default();
@@ -292,8 +331,8 @@ mod tests {
                 };
                 waiting.wait(key(65, 100));
                 assert_eq!(is_fake(&mut waiting, in_another_window, late), !late);
-                waiting.wait(key(65, 100));
-                assert!(is_fake(&mut waiting, key(65, 100), true));
+                waiting.wait(key(65, 150));
+                assert!(is_fake(&mut waiting, key(65, 150), true));
                 waiting.wait(key(65, 200));
                 let next_pair = is_fake(&mut waiting, key(65, 200 + after), false);
                 assert_eq!(next_pair, after <= 20, "asking counts for one release");

@@ -3425,6 +3425,11 @@ mod linux_host {
         );
         hears((UP, A, 1700), &[(DOWN, S, 1700)], "-a +s ");
         hears((UP, S, 1800), &[(UP, S, 1900)], "-s -s ");
+        hears(
+            (DOWN, A, 2000),
+            &[(UP, A, 2000), (DOWN, A, 2000), (UP, A, 2000)],
+            "+a -a +a -a ",
+        );
         drop(window);
         host.pump_for(Duration::from_millis(50));
     }

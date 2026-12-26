@@ -1,6 +1,7 @@
 use crate::common::{
     T0, World, check_invariants, lost_for_good, pages_taken_from_the_front, reloaded,
 };
+use crate::forgotten_history_keys::{cleared_by, first_lost_history};
 use ardia_state::actions::{Action, GroupPatch, NewTab, PageUpdate, ProfileLane};
 use ardia_state::arrangement::Arrangement;
 use ardia_state::docks::{DockEdge, DockOp};
@@ -1086,6 +1087,7 @@ fn switching_sharing_keeps_every_page(ops: &[Op]) -> Result<(), TestCaseError> {
 fn keeps_the_state_consistent(ops: &[Op]) -> Result<(), TestCaseError> {
     let mut w = World::new();
     w.open();
+    let mut cleared = Vec::new();
     for (step, op) in ops.iter().enumerate() {
         let Some(action) = action(&w.state, op) else {
             continue;
@@ -1115,6 +1117,11 @@ fn keeps_the_state_consistent(ops: &[Op]) -> Result<(), TestCaseError> {
             Ok(_) => {
                 check_invariants(&w.state);
                 let (was, action) = &asked;
+                if let Action::ClearRecentlyClosed { window } = action {
+                    cleared.extend(cleared_by(was, window.as_ref()));
+                    let lost = first_lost_history(&w, &cleared);
+                    prop_assert_eq!(lost, None, "{} forgets a history", shown);
+                }
                 let lost = lost_for_good(was, action, &w.state, w.now);
                 prop_assert!(lost.is_empty(), "{} lost {:?} for good", shown, lost);
                 let taken = pages_taken_from_the_front(was, &w.state);
@@ -1191,6 +1198,7 @@ fn keeps_the_state_consistent(ops: &[Op]) -> Result<(), TestCaseError> {
             );
         }
     }
+    prop_assert_eq!(first_lost_history(&w, &cleared), None);
     let once = reloaded(&w.state, w.now + 1);
     check_invariants(&once);
     let twice = reloaded(&once, w.now + 1);

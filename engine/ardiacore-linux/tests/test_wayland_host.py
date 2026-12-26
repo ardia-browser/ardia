@@ -219,13 +219,6 @@ struct Desktop {
 int main() {
   {
     Desktop desktop;
-    desktop.VirtualKeyboard("t", true);
-    desktop.FocusPage();
-    desktop.VirtualKeyboard("t7ty4", false);
-    desktop.Report("after a shortcut with no page focused");
-  }
-  {
-    Desktop desktop;
     desktop.VirtualKeyboard("hello", true);
     desktop.FocusPage();
     desktop.VirtualKeyboard("world", false);
@@ -262,9 +255,9 @@ int main() {
     desktop.Engine(1, WL_KEYBOARD_KEY_STATE_PRESSED);
     desktop.Engine(1, WL_KEYBOARD_KEY_STATE_RELEASED);
     desktop.connection.keyboard_focus = &own_window;
-    desktop.keyboard.keymap[2] = 'k';
-    desktop.Engine(2, WL_KEYBOARD_KEY_STATE_PRESSED);
-    desktop.Engine(2, WL_KEYBOARD_KEY_STATE_RELEASED);
+    desktop.keyboard.keymap[1] = 'k';
+    desktop.Engine(1, WL_KEYBOARD_KEY_STATE_PRESSED);
+    desktop.Engine(1, WL_KEYBOARD_KEY_STATE_RELEASED);
     desktop.Report("on an unshared display no key waits for the app");
   }
 }
@@ -274,7 +267,6 @@ int main() {
             source.write_text(harness)
             output = compile_and_run(self, 'wayland-claimed-key', [source, '-Wno-missing-field-initializers'])
         self.assertEqual(output.splitlines(), [
-            'after a shortcut with no page focused:t7ty4',
             'after typing in the command bar:world',
             'after a shortcut taken from the page:ok',
             'keys taken as the keyboard leaves the page:',

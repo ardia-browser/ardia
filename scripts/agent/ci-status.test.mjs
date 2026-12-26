@@ -103,6 +103,10 @@ test("--until done leaves the red Land gate out until the PR has the land label"
   assert.equal(wait(8, "done").status, 1, "with the label a red gate counts");
   assert.equal(wait(9, "done").status, 1, "a failed check still ends the wait");
   assert.equal(wait(10, "done").status, 0, "a gate that isn't there yet isn't waited for");
+  const leftOut = (...args) => JSON.parse(run([...args, "--json"]).stdout).land_gate_left_out;
+  assert.equal(leftOut("--wait", "7", "--until", "done", "--deadline", "30"), true);
+  assert.equal(leftOut("7"), false);
+  assert.equal(leftOut("--wait", "8", "--until", "done", "--deadline", "30"), false);
 });
 
 test("up to 200 checks are judged one by one, and none is listed twice", (t) => {
@@ -116,6 +120,14 @@ test("up to 200 checks are judged one by one, and none is listed twice", (t) => 
   }
   assert.match(run(["201"]).stdout, /, pending, [^]*more than 200/);
   assert.match(run(["8"]).stdout, /, red, [^]*cancelled\s+CI \/ check-143/);
+  const gate = ["Land gate", "COMPLETED", "FAILURE", undefined, "CLA"];
+  setPrs(
+    pr(9, { state: "FAILURE", checks: [gate, ...many(201)], labels: [] }),
+    pr(10, { state: "FAILURE", checks: [gate, ["tests", "COMPLETED", "FAILURE"], ...many(201)], labels: [] }),
+  );
+  const wait = (number) => run(["--wait", number, "--until", "done", "--deadline", "2"]);
+  assert.equal(wait("9").status, 124, "with checks it can't see, a red gate alone settles nothing");
+  assert.equal(wait("10").status, 1, "a failure it can see does");
 });
 
 test("a PR with more checks or threads than one page is never green from the partial list", (t) => {

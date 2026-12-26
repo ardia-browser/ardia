@@ -452,6 +452,9 @@ def checks_verdict(entry, without_gate=False):
         if "red" in verdicts:
             return "red"
         return "pending" if "pending" in verdicts or not verdicts else "green"
+    if without_gate:
+        listed = [item for item in checks or [] if item["name"] != LAND_GATE and item.get("workflow") != LAND_WORKFLOW]
+        return "red" if any(item["state"] in FAILING for item in listed) else "pending"
     tally = entry.get("counts", {})
     if any(tally.get(state.lower()) for state in FAILING) or entry.get("rollup") in ("FAILURE", "ERROR"):
         return "red"
@@ -470,7 +473,7 @@ def run_verdict(run):
 
 def show_pr(entry, as_json, without_gate=False):
     if as_json:
-        print(json.dumps(entry, indent=2))
+        print(json.dumps({**entry, "land_gate_left_out": without_gate}, indent=2))
         return
     tally = ", ".join(f"{state} {count}" for state, count in sorted(entry.get("counts", {}).items()))
     threads = entry.get("unresolved_threads", "?")

@@ -7042,6 +7042,22 @@ mod tests {
             state.tab(peek.tab_id.as_str()).map(|tab| tab.url.clone())
         };
         let before = listed(&h);
+        let peeks = Arc::new(Mutex::new(Vec::new()));
+        let (seen, window) = (Arc::clone(&peeks), h.window.clone());
+        let _watching = h.app.store().subscribe(
+            ardia_state::Interest::Topics(ardia_state::Topics::ALL),
+            move |update| {
+                let state = &update.state;
+                let peek = state.shown_peek(window.as_str());
+                let shown = peek.and_then(|peek| state.tab(peek.tab_id.as_str()));
+                if let Some(tab) = shown {
+                    let mut seen = seen.lock();
+                    if seen.last() != Some(&tab.url) {
+                        seen.push(tab.url.clone());
+                    }
+                }
+            },
+        );
         for (adopt, url) in [("ardiacore:81", FIRST), ("ardiacore:82", SECOND)] {
             h.engine_queues(
                 "tab.opened",
@@ -7053,6 +7069,7 @@ mod tests {
         }
         h.pump_all();
         h.wait_until(|h| peeked(h).as_deref() == Some(SECOND) || listed(h) > before);
+        assert_eq!(*peeks.lock(), [FIRST, SECOND], "each link opened in a Peek");
         assert_eq!(peeked(&h).as_deref(), Some(SECOND));
         assert_eq!(listed(&h), before, "neither link became an ordinary tab");
         assert_eq!(

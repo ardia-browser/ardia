@@ -39,6 +39,14 @@ impl Started {
     }
 }
 
+struct Offline;
+
+impl crate::client::Poster for Offline {
+    fn post(&self, _: &str, _: &[(&str, &str)], _: &[u8]) -> u16 {
+        503
+    }
+}
+
 fn client_in(dir: &std::path::Path) -> Arc<crate::Client> {
     let (client, _) = crate::client::start(crate::Config {
         data_dir: dir.to_path_buf(),
@@ -46,8 +54,8 @@ fn client_in(dir: &std::path::Path) -> Arc<crate::Client> {
             isolated: true,
             ..crate::AppInfo::default()
         },
-        url: None,
-        poster: None,
+        url: Some("offline".to_owned()),
+        poster: Some(Arc::new(Offline)),
         continuing: true,
         launch_props: Map::new(),
     });

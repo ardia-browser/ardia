@@ -199,25 +199,54 @@ function innermost(items, at) {
   return null;
 }
 
+const platforms = { macos: 1, mac: 1, linux: 2, unix: 3, windows: 4 };
+const everyPlatform = 7;
+
+function cfgPlatforms(condition) {
+  const [, operator, inner] = /^\s*(all|any|not)\s*\(([\s\S]*)\)\s*$/.exec(condition) ?? [];
+  if (operator) {
+    const parts = splitTop(inner).map(cfgPlatforms);
+    if (operator === "not") return { always: everyPlatform & ~parts[0].possible, possible: everyPlatform & ~parts[0].always };
+    const merge = operator === "all" ? (a, b) => a & b : (a, b) => a | b;
+    const start = operator === "all" ? everyPlatform : 0;
+    return { always: parts.map((part) => part.always).reduce(merge, start), possible: parts.map((part) => part.possible).reduce(merge, start) };
+  }
+  const name = /^\s*(?:target_(?:os|family)\s*=\s*"(\w+)"|(unix|windows))\s*$/.exec(condition)?.slice(1).find(Boolean);
+  if (!name) return { always: 0, possible: everyPlatform };
+  return { always: platforms[name] ?? 0, possible: platforms[name] ?? 0 };
+}
+
 function parseUses(text) {
   const names = new Map();
   const globs = [];
-  const shared = { names: new Map(), globs: [] };
-  const add = (path, isPublic) => {
+  const covers = new Map();
+  const shared = { names: new Map(), globs: [], covers: new Map() };
+  const add = (path, isPublic, applies) => {
     const open = path.indexOf("{");
     if (open !== -1) {
-      for (const part of splitTop(path.slice(open + 1, path.lastIndexOf("}")))) add(path.slice(0, open) + part, isPublic);
+      for (const part of splitTop(path.slice(open + 1, path.lastIndexOf("}")))) add(path.slice(0, open) + part, isPublic, applies);
       return;
     }
     const [target, alias] = path.split(/\s+as\s+/);
     const segments = target.replace(/\s+/g, "").replace(/::self$/, "").split("::");
-    for (const list of isPublic ? [{ names, globs }, shared] : [{ names, globs }]) {
-      if (segments.at(-1) === "*") list.globs.push(segments.slice(0, -1));
-      else list.names.set(alias?.trim() ?? segments.at(-1), segments);
+    for (const list of isPublic ? [{ names, globs, covers }, shared] : [{ names, globs, covers }]) {
+      const name = alias?.trim() ?? segments.at(-1);
+      if (segments.at(-1) === "*") {
+        list.globs.push({ path: segments.slice(0, -1), possible: applies.possible });
+        continue;
+      }
+      const known = lookup(list.names, name, () => []);
+      const same = known.find((other) => other.path.join() === segments.join());
+      if (same) same.possible |= applies.possible;
+      else known.push({ path: segments, possible: applies.possible });
+      list.covers.set(name, (list.covers.get(name) ?? 0) | applies.always);
     }
   };
-  for (const [, visible, path] of text.matchAll(/^[ \t]*(pub(?:\([^)]*\))?\s+)?use\s+([^;]+);/gm)) add(path.trim(), Boolean(visible));
-  return { names, globs, shared };
+  for (const [, attributes, visible, path] of text.matchAll(/^[ \t]*((?:#\[[^\]]*\]\s*)*)(pub(?:\([^)]*\))?\s+)?use\s+([^;]+);/gm)) {
+    const conditions = [...attributes.matchAll(/#\[\s*cfg\s*\(([^\]]*)\)\s*\]/g)].map((match) => match[1]);
+    add(path.trim(), Boolean(visible), cfgPlatforms(`all(${conditions.join(",")})`));
+  }
+  return { names, globs, covers, shared };
 }
 
 function readFunction(entry, item) {
@@ -260,9 +289,6 @@ function testFiles(files) {
   }
   return paths;
 }
-
-const platforms = { macos: 1, mac: 1, linux: 2, unix: 3, windows: 4 };
-const everyPlatform = 7;
 
 function platformOf(file) {
   const [, name] = /(?:^|\/)(?:(macos|mac|windows|linux|unix)(?=[/_.])|\w*_(macos|mac|linux|unix)(?=[/.]))/.exec(file)?.filter(Boolean) ?? [];
@@ -313,7 +339,7 @@ class Workspace {
     }
     entry.uses = parseUses(outside + production.slice(from));
     for (const { uses } of entry.inline) {
-      for (const [name, path] of uses.names) if (!entry.uses.names.has(name)) entry.uses.names.set(name, path);
+      for (const [name, imports] of uses.names) if (!entry.uses.names.has(name)) entry.uses.names.set(name, imports.map((target) => ({ ...target, inner: true })));
     }
     entry.paths = [entry.modules];
     entry.known = new Set([entry.modules.join("/")]);
@@ -339,8 +365,9 @@ class Workspace {
   placeModules() {
     for (const entry of this.entries) {
       for (const { target, inside } of entry.children.filter((child) => child.name === null && child.target.uses)) {
-        const { names, globs } = (entry.inline.find(({ name }) => name === inside[0]) ?? entry).uses;
-        for (const [name, path] of names) if (!target.uses.names.has(name)) target.uses.names.set(name, path);
+        const { names, globs, covers } = (entry.inline.find(({ name }) => name === inside[0]) ?? entry).uses;
+        for (const [name, imports] of names) if (!target.uses.names.has(name)) target.uses.names.set(name, imports);
+        for (const [name, covered] of covers) target.uses.covers.set(name, (target.uses.covers.get(name) ?? 0) | covered);
         target.uses.globs.push(...globs);
       }
     }
@@ -420,8 +447,16 @@ class Workspace {
   }
 
   typeId(entry, name) {
+    return this.typeIds(entry, name).at(-1);
+  }
+
+  typeIds(entry, name) {
+    const imports = entry.uses.names.get(name) ?? [{ path: [] }];
+    return [...new Set(imports.map(({ path }) => this.importedType(entry, name, path)))];
+  }
+
+  importedType(entry, name, [head, ...rest]) {
     const crates = this.declared.get(name);
-    const [head, ...rest] = entry.uses.names.get(name) ?? [];
     if (head && rest.at(-1) !== name && rest.length > 0) return this.typeId({ ...entry, uses: parseUses("") }, rest.at(-1));
     if (!crates) return null;
     const imported = this.crateNamed(head);
@@ -443,7 +478,7 @@ class Workspace {
   typesIn(entry, type, self = null) {
     const names = new Set(type.match(/\b[A-Z]\w+/g) ?? []);
     if (names.size === 0) return /[a-z]/.test(type.replace(/\b(mut|dyn|impl)\b/g, "")) ? [null] : [];
-    return [...names].map((name) => (name === "Self" ? self : this.typeId(entry, name)));
+    return [...names].flatMap((name) => (name === "Self" ? [self] : this.typeIds(entry, name)));
   }
 
   crateNamed(segment) {
@@ -490,22 +525,30 @@ class Workspace {
     const name = segments.at(-1);
     if (segments[0] === "Self") return this.methods(owners.slice(0, 1), name);
     const local = segments.length === 1 ? entry.functions.filter((fn) => fn.name === name && fn.owners.length === 0) : [];
-    if (local.length > 0) return local;
-    const imported = entry.uses.names.get(segments[0]);
-    const beside = segments.length === 1 && !imported ? this.firstIn(entry.paths.map((own) => [entry.crate, ...own]), name, true) : [];
+    const imported = entry.uses.names.has(segments[0]);
+    if (local.length > 0 && !this.importsBeside(entry, name)) return local;
+    const beside = segments.length === 1 && !imported ? this.firstIn(entry.paths.map((own) => [entry.crate, ...own]), name, true, entry.platform) : [];
     if (beside.length > 0) return beside;
-    const path = this.expand(entry, segments);
+    return [...new Set([...local, ...this.expand(entry, segments, entry.platform).flatMap(({ path, platform }) => this.targetsAt(entry, segments, path, platform))])];
+  }
+
+  targetsAt(entry, segments, path, platform) {
+    const name = segments.at(-1);
     if (/^[A-Z]/.test(path.at(-2) ?? "")) {
       const named = path.length > 2 ? (path[0] === "crate" ? entry.crate : this.crateNamed(path[0])) : null;
       if (named && this.declared.get(path.at(-2))?.has(named)) return this.methods([`${named}#${path.at(-2)}`], name);
-      return this.methods([this.typeId(entry, segments.length > 1 ? segments.at(-2) : path.at(-2))], name);
+      return this.methods(this.typeIds(entry, segments.length > 1 ? segments.at(-2) : path.at(-2)), name);
     }
     if (/^(std|core|alloc)$/.test(path[0])) return [];
     const wanted = path.at(-1);
     const inner = path.slice(0, -1);
-    const searched = [[inner, path[0] === "super"], ...entry.uses.globs.map((glob) => [[...this.expand(entry, glob), ...inner], glob[0] === "super" && inner.length === 0])];
-    for (const [module, sees] of inner.length > 0 || imported ? searched : searched.slice(1)) {
-      const found = this.firstIn(this.basesOf(entry, module), wanted, sees);
+    const globs = entry.uses.globs.filter(({ possible }) => possible & platform);
+    const searched = [
+      ...(inner.length > 0 ? [[[{ path: inner, platform }], path[0] === "super"]] : []),
+      ...globs.map(({ path: glob, possible }) => [this.expand(entry, glob, platform & possible).map((step) => ({ ...step, path: [...step.path, ...inner] })), glob[0] === "super" && inner.length === 0]),
+    ];
+    for (const [modules, sees] of searched) {
+      const found = [...new Set(modules.flatMap((module) => this.firstIn(this.basesOf(entry, module.path), wanted, sees, module.platform)))];
       if (found.length > 0) return found;
     }
     if (inner.length === 0) return [];
@@ -524,54 +567,72 @@ class Workspace {
     return [...entry.paths.map((own) => [entry.crate, ...own.slice(0, own.length - levels), ...rest]), [entry.crate, ...rest]];
   }
 
-  firstIn(bases, name, seesPrivate = false) {
+  firstIn(bases, name, seesPrivate, platform) {
     for (const base of bases) {
-      const found = this.inModule(base, name, seesPrivate);
+      const found = this.inModule(base, name, seesPrivate, platform);
       if (found.length > 0) return found;
     }
     return [];
   }
 
-  exports(entry, name, seesPrivate = false) {
-    const { names, globs } = seesPrivate ? entry.uses : entry.uses.shared;
-    return names.has(name) ? [this.expand(entry, [name])] : globs.map((glob) => [...this.expand(entry, glob), name]);
+  importsBeside(entry, name) {
+    return (entry.uses.names.get(name) ?? []).some((target) => !target.inner);
   }
 
-  expand(entry, segments) {
+  explicit(entry, name, seesPrivate, platform) {
+    return (seesPrivate ? entry.uses : entry.uses.shared).names.has(name) ? this.expand(entry, [name], platform) : [];
+  }
+
+  exports(entry, name, seesPrivate, platform) {
+    const { globs, covers } = seesPrivate ? entry.uses : entry.uses.shared;
+    const visible = globs.filter(({ possible }) => possible & platform & ~(covers.get(name) ?? 0));
+    return [
+      ...this.explicit(entry, name, seesPrivate, platform),
+      ...visible.flatMap(({ path, possible }) => this.expand(entry, path, platform & possible).map((step) => ({ ...step, path: [...step.path, name] }))),
+    ];
+  }
+
+  expand(entry, segments, platform) {
+    let steps = [{ path: segments, platform }];
     for (let step = 0; step < 4; step += 1) {
-      const target = entry.uses.names.get(segments[0]);
-      if (!target || target[0] === segments[0]) break;
-      segments = [...target, ...segments.slice(1)];
+      steps = steps.flatMap(({ path, platform: known }) => {
+        const imports = (entry.uses.names.get(path[0]) ?? []).filter((target) => target.path[0] !== path[0]);
+        if (imports.length === 0) return [{ path, platform: known }];
+        return imports.filter(({ possible }) => possible & known).map((target) => ({ path: [...target.path, ...path.slice(1)], platform: known & target.possible }));
+      });
     }
-    return segments;
+    return steps;
   }
 
-  filesOf(base) {
-    const key = base.join("/");
+  filesOf(base, platform = everyPlatform) {
+    const key = `${platform} ${base.join("/")}`;
     if (this.moduleFiles.has(key)) return this.moduleFiles.get(key);
-    const files = new Set(this.modules.get(key) ?? []);
+    const files = new Set(this.modules.get(base.join("/")) ?? []);
     this.moduleFiles.set(key, files);
     if (base.length < 2) return files;
-    for (const parent of this.filesOf(base.slice(0, -1))) {
+    for (const parent of this.filesOf(base.slice(0, -1), platform)) {
       const name = base.at(-1);
       for (const own of parent.paths) for (const file of this.modules.get([parent.crate, ...own, name].join("/")) ?? []) files.add(file);
-      for (const path of parent.uses.names.has(name) ? [this.expand(parent, [name])] : this.exports(parent, name)) {
-        for (const other of this.basesOf(parent, path)) for (const file of this.filesOf(other)) files.add(file);
+      for (const step of parent.uses.names.has(name) ? this.expand(parent, [name], platform) : this.exports(parent, name, false, platform)) {
+        for (const other of this.basesOf(parent, step.path)) for (const file of this.filesOf(other, step.platform)) files.add(file);
       }
     }
     return files;
   }
 
-  inModule(base, name, seesPrivate) {
-    const key = `${base.join("/")}::${name}${seesPrivate ? " private" : ""}`;
+  inModule(base, name, seesPrivate, platform) {
+    const key = `${platform} ${base.join("/")}::${name}${seesPrivate ? " private" : ""}`;
     if (this.moduleNames.has(key)) return this.moduleNames.get(key);
     this.moduleNames.set(key, []);
-    const found = [...this.filesOf(base)].flatMap((entry) => {
+    const found = [...this.filesOf(base, platform)].map((entry) => {
+      const follow = (steps) => steps.flatMap(({ path, platform: known }) => this.firstIn(this.basesOf(entry, path.slice(0, -1)), path.at(-1), seesPrivate && path[0] === "super", known));
       const own = (entry.functions ?? []).filter((fn) => fn.name === name && fn.owners.length === 0);
-      return own.length > 0 ? own : this.exports(entry, name, seesPrivate).flatMap((path) => this.firstIn(this.basesOf(entry, path.slice(0, -1)), path.at(-1), seesPrivate && path[0] === "super"));
+      const outside = own.filter((fn) => fn.column === 0);
+      if (outside.length > 0) return [...outside, ...(this.importsBeside(entry, name) ? follow(this.explicit(entry, name, seesPrivate, platform)) : [])];
+      return [...own, ...follow(this.exports(entry, name, seesPrivate, platform))];
     });
-    const outermost = found.filter((fn) => fn.column === 0);
-    this.moduleNames.set(key, [...new Set(outermost.length > 0 ? outermost : found)]);
+    const outermost = found.filter((targets) => targets.some((fn) => fn.column === 0));
+    this.moduleNames.set(key, [...new Set((outermost.length > 0 ? outermost : found).flat())]);
     return this.moduleNames.get(key);
   }
 

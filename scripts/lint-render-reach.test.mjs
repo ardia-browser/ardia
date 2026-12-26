@@ -90,6 +90,101 @@ test("blind spot: calls into other crates are followed, through re-exports and p
   }, ["beside", "flush", "flush_again", "flush_included", "flush_nested", "flush_private", "read_lossy", "secret", "stop", "sync"]);
 });
 
+test("blind spot: a re-exported adapter file is followed beside an inline module with the same function", () => {
+  const result = finds({
+    [`${app}/paths.rs`]: `#[cfg(unix)]\nmod unix {\n    pub fn tidy() { ${reads} }\n}\n#[cfg(unix)]\npub use unix::{tidy};\n#[cfg(not(unix))]\n#[path = "paths/windows.rs"]\nmod unsupported;\n#[cfg(not(unix))]\npub use unsupported::*;\n`,
+    [`${app}/paths/windows.rs`]: `pub fn tidy() { ${reads} }\n`,
+    [`${app}/view.rs`]: "fn on_click(cx: &mut App) { crate::paths::tidy(); }\n",
+  }, ["tidy"]);
+  assert.deepEqual(result.findings.map((finding) => finding.file).sort(), [`${app}/paths.rs`, `${app}/paths/windows.rs`]);
+});
+
+test("an explicit re-export hides a glob's function of the same name only on the systems where it always applies", () => {
+  const files = (direct, fallback) => ({
+    [`${app}/facade.rs`]: `mod direct;\nmod fallback;\n${direct}\npub use direct::tidy;\n${fallback}\npub use fallback::*;\n`,
+    [`${app}/facade/direct.rs`]: "pub fn tidy() {}\n",
+    [`${app}/facade/fallback.rs`]: `pub fn tidy() { ${reads} }\n`,
+    [`${app}/view.rs`]: "fn on_click(cx: &mut App) { crate::facade::tidy(); }\n",
+  });
+  const hidden = [
+    ["", ""],
+    ["", "#[cfg(windows)]"],
+    ["#[cfg(unix)]", '#[cfg(target_os = "linux")]'],
+    ["#[cfg(not(windows))]", '#[cfg(any(target_os = "macos", target_os = "linux"))]'],
+    ['#[cfg(target_family = "unix")]\n#[allow(unused_imports)]', '#[cfg(all(unix, feature = "extra"))]'],
+  ];
+  const followed = [
+    ["#[cfg(unix)]", "#[cfg(not(unix))]"],
+    ["#[cfg(unix)]", ""],
+    ['#[cfg(target_os = "macos")]', "#[cfg(unix)]"],
+    ['#[cfg(feature = "extra")]', ""],
+    ['#[cfg(all(unix, not(feature = "extra")))]', "#[cfg(unix)]"],
+  ];
+  for (const [direct, fallback] of hidden) finds(files(direct, fallback), []);
+  for (const [direct, fallback] of followed) finds(files(direct, fallback), ["tidy"]);
+});
+
+const perSystem = (imports) => `mod a;\nmod b;\n${imports.map(([condition, path]) => `#[cfg(${condition})]\npub use ${path};`).join("\n")}\n`;
+const bothOrders = (imports) => [imports, [...imports].reverse()];
+
+test("blind spot: every import of one name is followed when each system has its own", () => {
+  const files = (imports, view = "fn on_click(cx: &mut App) { crate::facade::tidy(); }\n") => ({
+    [`${app}/facade.rs`]: perSystem(imports),
+    [`${app}/facade/a.rs`]: `pub fn tidy() { ${reads} }\npub fn sweep() { ${reads} }\n`,
+    [`${app}/facade/b.rs`]: "pub fn tidy() {}\npub fn sweep() {}\n",
+    [`${app}/view.rs`]: view,
+  });
+  for (const imports of bothOrders([["unix", "a::tidy"], ["windows", "b::tidy"]])) {
+    finds(files(imports), ["tidy"]);
+    finds(files(imports, "use crate::facade::tidy;\nfn on_click(cx: &mut App) { tidy(); }\n"), ["tidy"]);
+    finds(files(imports, "use crate::facade::*;\nfn on_click(cx: &mut App) { tidy(); }\n"), ["tidy"]);
+  }
+  for (const imports of bothOrders([['target_os = "macos"', "b::tidy"], ['target_os = "linux"', "a::tidy"], ["windows", "b::tidy"]])) finds(files(imports), ["tidy"]);
+  for (const imports of bothOrders([["unix", "a as system"], ["windows", "b as system"]])) finds(files(imports, "fn on_click(cx: &mut App) { crate::facade::system::sweep(); }\n"), ["sweep"]);
+  for (const imports of bothOrders([["unix", "crate::facade::a::tidy"], ["windows", "crate::facade::b::tidy"]])) {
+    finds({ ...files([]), [`${app}/view.rs`]: `${imports.map(([condition, path]) => `#[cfg(${condition})]\nuse ${path};`).join("\n")}\nfn on_click(cx: &mut App) { tidy(); }\n` }, ["tidy"]);
+  }
+});
+
+test("blind spot: a type imported once per system is followed on each", () => {
+  for (const imports of bothOrders([["unix", "a::Held as Lock"], ["windows", "b::Taken as Lock"]])) {
+    finds({
+      [`${app}/facade.rs`]: "pub mod a;\npub mod b;\n",
+      [`${app}/facade/a.rs`]: `pub struct Held;\nimpl Held {\n    pub fn take() -> Self { ${reads} Held }\n    pub fn release(&self) { ${reads} }\n}\n`,
+      [`${app}/facade/b.rs`]: "pub struct Taken;\nimpl Taken {\n    pub fn take() -> Self { Taken }\n    pub fn release(&self) {}\n}\n",
+      [`${app}/view.rs`]: `${imports.map(([condition, path]) => `#[cfg(${condition})]\nuse crate::facade::${path};`).join("\n")}\nfn on_click(held: &Lock, cx: &mut App) { Lock::take(); held.release(); }\n`,
+    }, ["release", "take"]);
+  }
+});
+
+test("blind spot: a function for one system doesn't hide the import another system uses", () => {
+  const own = "#[cfg(windows)]\npub fn tidy() {}\n#[cfg(unix)]\npub use crate::a::tidy;\n";
+  const a = { [`${app}/a.rs`]: `pub fn tidy() { ${reads} }\n` };
+  finds({ ...a, [`${app}/facade.rs`]: own, [`${app}/view.rs`]: "fn on_click(cx: &mut App) { crate::facade::tidy(); }\n" }, ["tidy"]);
+  finds({ ...a, [`${app}/view.rs`]: `${own}fn on_click(cx: &mut App) { tidy(); }\n` }, ["tidy"]);
+});
+
+test("guard: a module's own import doesn't replace the function of that name in the file around it", () => {
+  finds({
+    [`${app}/lib.rs`]: "mod boot;\nmod secret;\npub use boot::run;\n",
+    [`${app}/boot.rs`]: `pub fn run() { ${reads} }\n`,
+    [`${app}/secret.rs`]: "pub fn run() {}\npub fn store() { run() }\nmod live {\n    use super::run;\n    fn uses() { run() }\n}\n",
+    [`${app}/view.rs`]: "fn on_click(cx: &mut App) { crate::secret::store(); crate::secret::run(); }\n",
+  }, []);
+});
+
+test("guard: an import for another system isn't followed from a file of one system", () => {
+  const files = (view) => ({
+    [`${app}/facade.rs`]: perSystem([["unix", "b::tidy"], ["windows", "a::tidy"]]),
+    [`${app}/facade/a.rs`]: `pub fn tidy() { ${reads} }\n`,
+    [`${app}/facade/b.rs`]: "pub fn tidy() {}\n",
+    [`${app}/view/${view}.rs`]: "fn on_click(cx: &mut App) { crate::facade::tidy(); }\n",
+  });
+  finds(files("macos"), []);
+  finds(files("linux"), []);
+  finds(files("windows"), ["tidy"]);
+});
+
 test("blind spot: a full path to a type picks its crate when two crates have a type of that name", () => {
   finds({
     [`crates/${"ardia-notes"}/src/lib.rs`]: `pub struct Identity;\nimpl Identity { pub fn of(path: &str) -> Self { ${reads} Identity } }\n`,

@@ -496,11 +496,22 @@ fn large_history_page_renders_selects_and_navigates_with_items_with_revision(
 }
 
 fn six_pages(browser: &Browser, cx: &mut TestAppContext) -> Vec<String> {
+    seed_pages(browser, cx, 6, |i| {
+        format!("{} Page {i}", if i % 2 == 0 { "Rust" } else { "Docs" })
+    })
+}
+
+fn seed_pages(
+    browser: &Browser,
+    cx: &mut TestAppContext,
+    count: usize,
+    title: impl Fn(usize) -> String,
+) -> Vec<String> {
     let now = ardia_state::store::now_ms();
-    let entries: Vec<ardia_state::history::HistoryEntry> = (0..6)
+    let entries: Vec<ardia_state::history::HistoryEntry> = (0..count)
         .map(|i| ardia_state::history::HistoryEntry {
             url: format!("https://page{i}.example/"),
-            title: format!("{} Page {i}", if i % 2 == 0 { "Rust" } else { "Docs" }),
+            title: title(i),
             favicon: None,
             visits: 1,
             last_visit: now - (i as i64) * 60_000,
@@ -822,15 +833,7 @@ fn unchecking_the_last_row_by_keyboard_hands_focus_to_the_list(cx: &mut TestAppC
 fn the_arrow_key_row_is_the_one_a_screen_reader_is_on(cx: &mut TestAppContext) {
     use super::support::a11y_focus;
     let browser = Browser::open(cx);
-    for i in 0..60 {
-        visit(
-            &browser,
-            cx,
-            &format!("https://row{i}.example/"),
-            &format!("Row {i}"),
-        );
-    }
-    open_history(&browser, cx);
+    seed_pages(&browser, cx, 60, |i| format!("Row {i}"));
     let list = crate::pages::history::last_list_focus().expect("the History list");
     browser.update(cx, |_, window, cx| window.focus(&list, cx));
     assert_eq!(
@@ -839,16 +842,16 @@ fn the_arrow_key_row_is_the_one_a_screen_reader_is_on(cx: &mut TestAppContext) {
     );
     browser.keys(cx, "down");
     let first = a11y_focus(&browser, cx);
-    assert_eq!(first, (gpui::accesskit::Role::Link, "Row 59".to_owned()));
+    assert_eq!(first, (gpui::accesskit::Role::Link, "Row 0".to_owned()));
     for _ in 0..40 {
         browser.keys(cx, "down");
     }
-    assert_eq!(a11y_focus(&browser, cx).1, "Row 19");
+    assert_eq!(a11y_focus(&browser, cx).1, "Row 40");
     browser.keys(cx, "up");
-    assert_eq!(a11y_focus(&browser, cx).1, "Row 20");
+    assert_eq!(a11y_focus(&browser, cx).1, "Row 39");
     browser.keys(cx, "space");
     assert_eq!(
         a11y_focus(&browser, cx),
-        (gpui::accesskit::Role::CheckBox, "Row 20".to_owned())
+        (gpui::accesskit::Role::CheckBox, "Row 39".to_owned())
     );
 }

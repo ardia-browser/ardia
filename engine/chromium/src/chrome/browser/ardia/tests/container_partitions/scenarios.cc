@@ -738,16 +738,18 @@ void AClearReachesTheNetworkDataThatBelongsToIt() {
                                               "error logging", "trust tokens", "shared dictionaries"};
   const std::set<std::string> kWithCache = {"preflight answers", "shared dictionaries"};
   const base::Time yesterday = base::Time::Now() - base::Minutes(24 * 60);
+  const base::Time tomorrow = base::Time::Now() + base::Minutes(24 * 60);
   for (const bool whole_profile : {false, true}) {
     for (const int kinds : {1, 2, 3, 4}) {
-      for (const std::string& site : {std::string(), std::string("example.com")}) {
-        for (const base::Time begin : {base::Time(), yesterday}) {
+      for (const std::string& site : {std::string(), std::string("example.com"), std::string("other.test")}) {
+        for (const base::Time begin : {base::Time(), yesterday, tomorrow}) {
           const bool cookies = kinds & 1;
           const bool cache = kinds & 2;
           const std::string scenario = std::string("clearing ") + (whole_profile ? "a profile" : "a container") +
                                        (cookies ? ", site data" : "") + (cache ? ", cache" : "") +
                                        (kinds == 4 ? ", only local storage" : "") +
-                                       (site.empty() ? "" : ", one site") + (begin == yesterday ? ", since yesterday" : "");
+                                       (site.empty() ? "" : ", " + site) +
+                                       (begin == yesterday ? ", since yesterday" : begin == tomorrow ? ", since tomorrow" : "");
           StartWithoutNotes();
           Profile profile;
           NetworkOf(profile, "work").FillWithData();
@@ -782,8 +784,13 @@ void AClearReachesTheNetworkDataThatBelongsToIt() {
                    call.kind + ": only the time that was asked for");
           }
           Expect(reached == wanted, scenario, "it reaches exactly the network data that belongs to it");
-          Expect(NetworkOf(profile, "work").has_open_connections, scenario, "open pages keep their connections");
+          const bool removes_sign_in = cookies && site != "other.test" && begin != tomorrow;
+          Expect(NetworkOf(profile, "work").has_open_connections == !removes_sign_in,
+                 scenario, "connections close only when a sign-in was removed");
+          Expect(NetworkOf(profile, "work").held.contains("HTTP sign-ins") == !removes_sign_in,
+                 scenario, "only matching sign-ins are removed");
           Expect(NetworkOf(profile, "").clears.empty(), scenario, "the regular profile's network data isn't touched here");
+          Expect(NetworkOf(profile, "").has_open_connections, scenario, "the regular profile keeps its connections");
         }
       }
     }

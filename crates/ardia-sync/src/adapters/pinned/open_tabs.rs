@@ -1016,9 +1016,7 @@ pub(super) fn apply_open_tabs(
     let Some(Some((gone, seen, folds, wrote))) = settled else {
         return false;
     };
-    if let Some((before, after)) = wrote {
-        super::told_pages::forget_pages_sync_wrote(cx, profile, OPEN_TAB, &before, &after);
-    }
+    super::told_pages::forget_pages_sync_wrote(cx, profile, OPEN_TAB, wrote);
     super::note_folds(cx, profile, folds);
     with_pages(cx, profile, |pages| pages.seen = seen);
     if !gone.is_empty() {

@@ -447,7 +447,6 @@ impl Adapter for PinnedAdapter {
         let before = self.cx.host.state();
         let ok = apply::apply_pinned(&self.cx, &self.profile, visible, changed, records);
         let after = self.cx.host.state();
-        told_pages::forget_pages_sync_wrote(&self.cx, &self.profile, PIN_TAB, &before, &after);
         open_tabs::note_pin_pages(&self.cx, &self.profile, &before, &after);
         ok
     }

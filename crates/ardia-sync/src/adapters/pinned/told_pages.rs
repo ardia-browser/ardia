@@ -173,11 +173,13 @@ pub(super) fn forget_pages_sync_wrote(
     cx: &CycleContext,
     profile: &ProfileId,
     prefix: &str,
-    before: &BrowserState,
-    after: &BrowserState,
+    wrote: Option<(BrowserState, BrowserState)>,
 ) {
-    let before = sent_pages(before, profile, prefix);
-    let after = sent_pages(after, profile, prefix);
+    let Some((before, after)) = wrote else {
+        return;
+    };
+    let before = sent_pages(&before, profile, prefix);
+    let after = sent_pages(&after, profile, prefix);
     with_told(cx, profile, prefix, |told| {
         told.retain(|key, _| before.get(key) == after.get(key));
     });

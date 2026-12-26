@@ -402,6 +402,8 @@ fn retire(page: Page) {
         if WKWebView::class_responds_to_find() {
             let _: () = msg_send![&*page.web, _setFindDelegate: None::<&AnyObject>];
         }
+        page.web.setNavigationDelegate(None);
+        page.web.stopLoading();
     }
     quiet(&page.web);
     exit_fullscreen_view(&page.web);
@@ -455,9 +457,7 @@ fn quiet(web: &WKWebView) {
         ardia_telemetry::counts::count("webkit_captures_stopped_on_close");
     }
     unsafe {
-        web.setNavigationDelegate(None);
         web.setUIDelegate(None);
-        web.stopLoading();
         web.pauseAllMediaPlaybackWithCompletionHandler(None);
         let none = std::ptr::null::<AnyObject>();
         if responds(web, sel!(_stopMediaCapture)) {

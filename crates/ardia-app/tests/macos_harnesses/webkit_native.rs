@@ -2222,13 +2222,9 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
         let left = page::leave(&tab);
         let deaf = web.is_some_and(|web| unsafe {
             let opens_windows: *mut AnyObject = msg_send![&*web, UIDelegate];
-            let navigates: *mut AnyObject = msg_send![&*web, navigationDelegate];
-            opens_windows.is_null() && navigates.is_null()
+            opens_windows.is_null()
         });
-        run.check(
-            "it can't open a window or tell the app about a page any more",
-            deaf,
-        );
+        run.check("it can't open a window any more", deaf);
         run.check(
             "a closed WebKit page kept on screen gives up its tab at once",
             opened && left.is_some() && !page::has(&tab) && page_events::security(&tab).is_none(),

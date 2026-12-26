@@ -237,6 +237,10 @@ function watchBudget(github) {
   return watched;
 }
 
+function budgetLow(github) {
+  return Boolean(github[BUDGET]) && github[BUDGET].remaining < BUDGET_RESERVE;
+}
+
 function normalizeContext(node) {
   if (!node) return null;
   if (node.__typename === "CheckRun") {
@@ -1458,7 +1462,7 @@ async function sweep(github, repo, core, { now = Date.now(), since = now - SWEEP
   github = watchBudget(github);
   const budget = github[BUDGET];
   budget.remaining = Infinity;
-  const low = () => budget.remaining < BUDGET_RESERVE;
+  const low = () => budgetLow(github);
   const changed = [];
   const failed = [];
   let waiting = false;
@@ -1580,7 +1584,7 @@ async function serve({ github, context, core, sha = "", numbers = "", watchdog =
     }
   }
   const write = (head, known) => gateHead(github, repo, head, known, core, caches);
-  let since = Math.min(started, eventTime(context.payload) || started) - PASS_WINDOW_MS;
+  let since = everything ? started - SWEEP_DAYS * DAY_MS : Math.min(started, eventTime(context.payload) || started) - PASS_WINDOW_MS;
   let full = everything;
   for (;;) {
     const at = now();
@@ -1588,7 +1592,7 @@ async function serve({ github, context, core, sha = "", numbers = "", watchdog =
     let resumeAt = 0;
     arm();
     try {
-      const { changed, waiting, resumeAt: paused = 0 } = await sweep(github, repo, core, { now: at, since: full ? at - SWEEP_DAYS * DAY_MS : since, autoMerge: full, write, ...caches });
+      const { changed, waiting, resumeAt: paused = 0 } = await sweep(github, repo, core, { now: at, since, autoMerge: full, write, ...caches });
       settled = !changed.length && !waiting;
       failure = null;
       resumeAt = paused;
@@ -1712,6 +1716,9 @@ module.exports = {
   THREAD_PAGE,
   isIpAllowListError,
   tolerateIpAllowList,
+  watchBudget,
+  budgetLow,
+  readBatch,
   pullRequestsOf,
   closingIssueNumbers,
   issueFacts,
@@ -1751,7 +1758,9 @@ module.exports = {
   run,
   QUERIES: { PULL_QUERY, QUEUE_QUERY, LIST_QUERY, FILES_QUERY, THREADS_QUERY, PULL_REVISIONS_QUERY, HEAD_PULLS_QUERY },
   PULL_BATCH,
+  BATCHES_AT_ONCE,
   pullsQuery,
+  BUDGET_FIELDS,
   BUDGET_RESERVE,
   REREAD_MS,
   PASS_EVERY_MS,

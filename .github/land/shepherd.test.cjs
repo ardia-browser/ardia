@@ -175,7 +175,8 @@ test("the team list skips comments and denounced lines", () => {
 });
 
 test("review threads past the first page count as unresolved", () => {
-  const described = shepherd.describe(node({ threads: [true, true], totalThreads: 150 }), [], true);
+  const read = node({ threads: [true, true], totalThreads: 150 });
+  const described = shepherd.describe(read, gate.toPull(read, [], true));
   assert.equal(described.threads, 148);
 });
 
@@ -218,7 +219,7 @@ function node({ number = 1, updatedAt = ago(45), mergeable = "MERGEABLE", base =
 
 const windowsMarker = (minutes, branch = "main", head = 1) => ({ created_at: new Date(NOW - minutes * 60000).toISOString(), workflow_run: { head_branch: branch, repository_id: 1, head_repository_id: head } });
 
-function fakeGithub({ pages, landed = {}, state = null, boardBranch = Boolean(state), stalledSearch = [], singles = {}, comments = {}, pulls = {}, runs = {}, jobs = {}, logs = {}, refs = {}, siblings = {}, contextPages = {}, filePages = {}, prFiles = {}, revisions = {}, cacheUsage = 0, cacheUsageError = null, dispatchError = null, labelMissing = false, landRuns = [], landRunsError = null, createCommentError = null, updateCommentError = null, windowsCacheSaved = [windowsMarker(0)], artifactsError, windowsRuns = [], windowsRunsError }) {
+function fakeGithub({ pages, landed = {}, state = null, boardBranch = Boolean(state), stalledSearch = [], singles = {}, comments = {}, pulls = {}, runs = {}, jobs = {}, logs = {}, refs = {}, siblings = {}, contextPages = {}, filePages = {}, prFiles = {}, revisions = {}, cacheUsage = 0, cacheUsageError = null, dispatchError = null, labelMissing = false, landRuns = [], landRunsError = null, createCommentError = null, updateCommentError = null, windowsCacheSaved = [windowsMarker(0)], artifactsError, windowsRuns = [], windowsRunsError, budget = () => null, unreadable = [] }) {
   const queries = [];
   const refShas = { "pr-board": boardBranch ? "board1" : null, ...Object.fromEntries(Object.keys(landed).map((name) => [name, "tip"])), ...refs };
   const calls = [];
@@ -226,10 +227,12 @@ function fakeGithub({ pages, landed = {}, state = null, boardBranch = Boolean(st
   const requests = [];
   const queue = [...pages];
   const knownNodes = new Map();
+  const listed = new Map();
   for (const page of pages || []) {
     const items = Array.isArray(page) ? page : (page && page.nodes) || [];
-    for (const item of items) if (item && item.number) knownNodes.set(item.number, item);
+    for (const item of items) if (item && item.number) listed.set(item.number, item);
   }
+  for (const [number, item] of listed) knownNodes.set(number, item);
   for (const list of Object.values(siblings || {})) {
     for (const item of list || []) if (item && item.number) knownNodes.set(item.number, item);
   }
@@ -336,43 +339,45 @@ function fakeGithub({ pages, landed = {}, state = null, boardBranch = Boolean(st
       throw new Error(`unexpected request: ${route}`);
     },
     paginate: async (method, params) => (await method(params)).data,
-    graphql: async (query, variables) => {
-      queries.push({ query, variables });
-      if (query.includes("headRefOid baseRefOid files(")) {
-        const page = (filePages[variables.number] || {})[variables.after];
-        if (!page) throw new Error(`no file page after ${variables.after}`);
-        return { repository: { pullRequest: page } };
-      }
-      if (query.includes("associatedPullRequests") && /h0: object/.test(query)) {
-        const repository = {};
-        for (const [, index, head] of query.matchAll(/h(\d+): object\(oid: "([0-9a-f]{40})"\)/g)) repository[`h${index}`] = { associatedPullRequests: { nodes: siblings[head] || [] } };
-        return { repository };
-      }
-      if (query.includes("qualifiedName")) {
-        const repository = {};
-        Object.keys(variables).filter((key) => /^b\d+$/.test(key)).forEach((key) => {
-          const name = variables[key].replace("refs/heads/", "");
-          repository[key] = landed[name] ? { target: { oid: "tip" }, associatedPullRequests: { nodes: [{ number: 1, baseRefName: "main", headRefOid: "tip", headRepository: { nameWithOwner: "o/r" } }] } } : null;
-        });
-        return { repository };
-      }
-      if (query.includes("search(")) return { search: { nodes: stalledSearch.map((number) => ({ number })) } };
-      if (query.includes("headRefOid baseRefOid }")) {
-        const override = revisions[variables.number];
-        const value = typeof override === "function" ? override(variables) : override;
-        const known = value !== undefined ? value : knownNodes.get(variables.number) || null;
-        return { repository: { pullRequest: known ? { headRefOid: known.headRefOid, baseRefOid: known.baseRefOid } : null } };
-      }
-      if (query.includes("pullRequest(number")) return { repository: { pullRequest: (variables.after && contextPages[variables.number]) || singles[variables.number] || null } };
-      const page = queue.shift();
-      if (!page) throw new Error("unexpected query");
-      const hasMore = queue.length > 0;
-      const nodes = Array.isArray(page) ? page : page.nodes;
-      const defaultBranchRef = Array.isArray(page) || !("defaultBranchRef" in page) ? { name: "main", target: { oid: "mainsha" } } : page.defaultBranchRef;
-      const autoMergeAllowed = Array.isArray(page) || !("autoMergeAllowed" in page) ? true : page.autoMergeAllowed;
-      return { repository: { autoMergeAllowed, defaultBranchRef, pullRequests: { pageInfo: { hasNextPage: hasMore, endCursor: hasMore ? `p${queue.length}` : null }, nodes } } };
-    },
+    graphql: async (query, variables) => ({ ...(await answer(query, variables)), rateLimit: budget(queries.length) }),
   };
+  async function answer(query, variables) {
+    queries.push({ query, variables });
+    if (query.includes("headRefOid baseRefOid files(")) {
+      const page = (filePages[variables.number] || {})[variables.after];
+      if (!page) throw new Error(`no file page after ${variables.after}`);
+      return { repository: { pullRequest: page } };
+    }
+    if (query.includes("associatedPullRequests") && /h0: object/.test(query)) {
+      const repository = {};
+      for (const [, index, head] of query.matchAll(/h(\d+): object\(oid: "([0-9a-f]{40})"\)/g)) repository[`h${index}`] = { associatedPullRequests: { nodes: siblings[head] || [] } };
+      return { repository };
+    }
+    if (query.includes("qualifiedName")) {
+      const repository = {};
+      Object.keys(variables).filter((key) => /^b\d+$/.test(key)).forEach((key) => {
+        const name = variables[key].replace("refs/heads/", "");
+        repository[key] = landed[name] ? { target: { oid: "tip" }, associatedPullRequests: { nodes: [{ number: 1, baseRefName: "main", headRefOid: "tip", headRepository: { nameWithOwner: "o/r" } }] } } : null;
+      });
+      return { repository };
+    }
+    if (query.includes('labels: ["stalled"]')) return { repository: { pullRequests: { nodes: stalledSearch.map((number) => number && (listed.get(number) || knownNodes.get(number))) } } };
+    if (/p\d+: pullRequest\(/.test(query)) return { repository: Object.fromEntries([...query.matchAll(/p(\d+): pullRequest\(/g)].map(([, number]) => [`p${number}`, (!unreadable.includes(Number(number)) && (listed.get(Number(number)) || knownNodes.get(Number(number)))) || null])) };
+    if (query.includes("headRefOid baseRefOid }")) {
+      const override = revisions[variables.number];
+      const value = typeof override === "function" ? override(variables) : override;
+      const known = value !== undefined ? value : knownNodes.get(variables.number) || null;
+      return { repository: { pullRequest: known ? { headRefOid: known.headRefOid, baseRefOid: known.baseRefOid } : null } };
+    }
+    if (query.includes("pullRequest(number")) return { repository: { pullRequest: (variables.after && contextPages[variables.number]) || singles[variables.number] || null } };
+    const page = queue.shift();
+    if (!page) throw new Error("unexpected query");
+    const hasMore = queue.length > 0;
+    const nodes = Array.isArray(page) ? page : page.nodes;
+    const defaultBranchRef = Array.isArray(page) || !("defaultBranchRef" in page) ? { name: "main", target: { oid: "mainsha" } } : page.defaultBranchRef;
+    const autoMergeAllowed = Array.isArray(page) || !("autoMergeAllowed" in page) ? true : page.autoMergeAllowed;
+    return { repository: { autoMergeAllowed, defaultBranchRef, pullRequests: { pageInfo: { hasNextPage: hasMore, endCursor: hasMore ? `p${queue.length}` : null }, nodes } } };
+  }
 }
 
 const core = { info() {}, warning() {} };
@@ -656,7 +661,7 @@ test("a PR whose checks span pages has its changed files paged once per read, an
   const filePage = { headRefOid: first.headRefOid, baseRefOid: first.baseRefOid, files: { totalCount: 2, pageInfo: { hasNextPage: false, endCursor: null }, nodes: ui.map((path) => ({ path })) } };
   const github = fakeGithub({ pages: [[first]], singles: { 1: first }, contextPages: { 1: rest }, filePages: { 1: { f1: filePage } } });
   const board = await shepherd.run({ github, context, core, now: NOW, appToken: "", dryRun: true });
-  assert.deepEqual(github.queries.filter(({ query }) => query.includes("pullRequest(number") && !query.includes("headRefOid baseRefOid files(") && !query.includes("headRefOid baseRefOid }")).map(({ variables }) => variables.after), [null, "c"]);
+  assert.deepEqual(github.queries.filter(({ query }) => query.includes(" pullRequest(number: $number)") && !query.includes("headRefOid baseRefOid files(") && !query.includes("headRefOid baseRefOid }")).map(({ variables }) => variables.after), [null, "c"]);
   assert.equal(github.queries.filter(({ query }) => query.includes("headRefOid baseRefOid files(")).length, 1);
   assert.match(board.prs[0].gateReasons.join("\n"), /Missing before\/after visual proof/);
   const labelled = node({ number: 1, hasNextPage: true, files: ["scripts/a.sh"], moreFiles: true, labels: ["vouch:trusted", "land", "visual-proof-waived"] });
@@ -711,8 +716,7 @@ test("a workflow that failed before any job ran shows red on the board", async (
 });
 
 test("the board reads each check suite's conclusion, which the gate needs to see a workflow that failed before any job ran", () => {
-  const source = fs.readFileSync(path.join(__dirname, "shepherd.cjs"), "utf8");
-  assert.match(source, /checkSuites\(first: 100\) \{ totalCount nodes \{ databaseId status conclusion /);
+  assert.match(gate.pullsQuery([1]), /checkSuites\(first: 100\) \{ totalCount nodes \{ databaseId status conclusion /);
 });
 
 test("a PR without the land label is the author's to finish: no stall note, no JSON merge, no flake re-run", () => {
@@ -1396,12 +1400,112 @@ test("shepherd wakes Land when CodeRabbit passes cleanly without Codex, and flag
   assert.equal(pagedEntry.threads, 0);
 });
 
-test("shepherd sibling GraphQL query stays safely below GitHub's 500,000 static node limit", () => {
-  const firstMatches = [...gate.FACT_FIELDS.matchAll(/(\w+)\(first:\s*(\d+)\)/g)];
-  const byField = Object.fromEntries(firstMatches.map(([, name, count]) => [name, Number(count)]));
-  const reviewThreadNodes = (byField.reviewThreads || 0) * (1 + (byField.comments && gate.REVIEW_THREAD_FIELDS.includes("comments(first: 1)") ? 1 : 0));
-  const otherFactNodes = (byField.closingIssuesReferences || 0) + (byField.files || 0) + (gate.CODEX_FIELDS.match(/comments\(first:\s*(\d+)\)/) ? Number(gate.CODEX_FIELDS.match(/comments\(first:\s*(\d+)\)/)[1]) : 0);
-  const nodesPerPr = 1 + otherFactNodes + reviewThreadNodes + 100;
-  const maxBatchNodes = shepherd.SIBLING_BATCH * (1 + 20 * nodesPerPr);
-  assert.ok(maxBatchNodes < 500_000, `sibling batch requests ${maxBatchNodes} static nodes (limit 500,000)`);
+const blockedGate = () => gateNode("COMPLETED", "FAILURE");
+const unqueued = (number, overrides = {}) => ({ ...node({ number, labels: ["vouch:trusted"], contexts: [conventionsNode, greptileNode, blockedGate()], ...overrides }), statusCheckRollup: { state: "SUCCESS", contexts: { checkRunCountsByState: [{ state: "SUCCESS", count: 2 }], statusContextCountsByState: [] } } });
+const readNumbers = (github) => github.queries.flatMap(({ query }) => [...query.matchAll(/p(\d+): pullRequest\(/g)].map(([, number]) => Number(number))).sort((a, b) => a - b);
+
+async function shepherdOnce(nodes, last, { now = NOW, ...options } = {}) {
+  const github = fakeGithub({ pages: [nodes], state: last || null, ...options });
+  const board = await shepherd.run({ github, context, core, now, appToken: "" });
+  return { board, github, read: readNumbers(github) };
+}
+
+test("an unchanged PR outside the queue keeps its board entry without being read again, while every queued PR is read each run", async () => {
+  const nodes = [node({ number: 1 }), unqueued(2, { threads: [false], mergeable: "UNKNOWN" }), unqueued(3)];
+  const first = await shepherdOnce(nodes);
+  assert.deepEqual(first.read, [1, 2, 3]);
+  assert.deepEqual(Object.keys(first.board.state.reads), ["2", "3"]);
+  nodes[1].mergeable = "CONFLICTING";
+  const second = await shepherdOnce(nodes, first.board, { now: NOW + 5 * 60000 });
+  assert.deepEqual(second.read, [1]);
+  assert.deepEqual(second.board.prs, first.board.prs.map((entry) => (entry.number === 2 ? { ...entry, mergeable: "CONFLICTING" } : entry)));
+  assert.deepEqual(second.board.state.reads, first.board.state.reads);
+  assert.deepEqual(second.board.actions, []);
+});
+
+test("anything the header shows as changed reads that PR again, and so does a change to the rules", async () => {
+  const first = await shepherdOnce([unqueued(2), unqueued(3)]);
+  const changes = {
+    label: (pull) => { pull.updatedAt = ago(1); pull.labels = { totalCount: 2, nodes: [{ name: "vouch:trusted" }, { name: "land" }] }; },
+    push: (pull) => { pull.headRefOid = "e".repeat(40); pull.commits.nodes[0].commit.oid = pull.headRefOid; },
+    base: (pull) => { pull.baseRefOid = "8".repeat(40); },
+    draft: (pull) => { pull.isDraft = true; },
+    thread: (pull) => { pull.reviewThreads = { totalCount: 1, nodes: [{ isResolved: false }] }; },
+    check: (pull) => { pull.statusCheckRollup.contexts.checkRunCountsByState = [{ state: "FAILURE", count: 1 }, { state: "SUCCESS", count: 1 }]; },
+    status: (pull) => { pull.statusCheckRollup.contexts.statusContextCountsByState = [{ state: "PENDING", count: 1 }]; },
+  };
+  for (const [name, change] of Object.entries(changes)) {
+    const pull = unqueued(2);
+    change(pull);
+    assert.deepEqual((await shepherdOnce([pull, unqueued(3)], first.board)).read, [2], name);
+  }
+  for (const field of ["updatedAt", "isDraft", "headRefOid", "baseRefName baseRefOid", "nodes { isResolved }", "checkRunCountsByState { state count }", "statusContextCountsByState { state count }"]) assert.ok(shepherd.BOARD_QUERY.includes(field), field);
+  assert.notEqual(shepherd.headerPrint(unqueued(2), "new rules"), shepherd.headerPrint(unqueued(2)));
+});
+
+test("a PR that is queued, drifted from its Land gate check, only partly read or on a shared head is never remembered", async () => {
+  const shared = unqueued(6);
+  const cases = {
+    queued: [node({ number: 2, threads: [false], contexts: [conventionsNode, failedNode, blockedGate()] })],
+    drifted: [unqueued(2, { contexts: [conventionsNode, greptileNode, gateNode("IN_PROGRESS", null)] })],
+    unwritten: [unqueued(2, { contexts: [conventionsNode, greptileNode] })],
+    "hidden check": [unqueued(2, { contexts: [conventionsNode, blockedGate(), null] })],
+    "hidden comment": [{ ...unqueued(2), comments: { totalCount: 1, nodes: [null] } }],
+    "shared head": [shared, { ...unqueued(7), headRefOid: shared.headRefOid, commits: shared.commits }],
+  };
+  for (const [name, nodes] of Object.entries(cases)) {
+    const { board } = await shepherdOnce(nodes);
+    assert.deepEqual(board.state.reads, {}, name);
+    assert.deepEqual((await shepherdOnce(nodes, board)).read, nodes.map(({ number }) => number), name);
+  }
+  const alone = await shepherdOnce([shared]);
+  assert.deepEqual((await shepherdOnce(cases["shared head"], alone.board)).read, [6, 7]);
+});
+
+test("a remembered PR is read again after an hour, the oldest first and at most 20 in one run", async () => {
+  const nodes = Array.from({ length: 25 }, (_, index) => ({ ...unqueued(index + 1), headRefOid: String(index + 10).repeat(20) }));
+  for (const pull of nodes) pull.commits.nodes[0].commit.oid = pull.headRefOid;
+  const first = await shepherdOnce(nodes);
+  assert.equal(Object.keys(first.board.state.reads).length, 25);
+  assert.deepEqual((await shepherdOnce(nodes, first.board, { now: NOW + shepherd.REREAD_MS - 1 })).read, []);
+  for (const number of [1, 2, 3, 4, 5]) first.board.state.reads[number] = first.board.state.reads[number].replace(/:.*/, `:${NOW + 1}`);
+  const later = NOW + shepherd.REREAD_MS + 1;
+  const second = await shepherdOnce(nodes, first.board, { now: later });
+  assert.deepEqual(second.read, Array.from({ length: shepherd.REREADS_PER_RUN }, (_, index) => index + 6));
+  assert.equal(second.board.prs.length, 25);
+  assert.deepEqual((await shepherdOnce(nodes, second.board, { now: later })).read, [1, 2, 3, 4, 5]);
+});
+
+test("under the budget reserve the shepherd stops reading at once, keeps the board as it was and still keeps the caches", async () => {
+  const last = (await shepherdOnce([node({ number: 1, threads: [false] }), unqueued(2)])).board;
+  const nodes = [node({ number: 1 }), unqueued(2, { updatedAt: ago(1) })];
+  const limited = Object.assign(new Error("API rate limit exceeded"), { status: 403, response: { headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(NOW / 1000 + 600) } } });
+  const lowAfter = (count) => ({ budget: (asked) => ({ remaining: asked > count ? gate.BUDGET_RESERVE - 1 : gate.BUDGET_RESERVE, resetAt: ago(-10) }) });
+  for (const [options, asked] of [[lowAfter(0), 1], [lowAfter(1), 2], [lowAfter(2), 3], [{ budget: () => { throw limited; } }, 1]]) {
+    const run = await shepherdOnce(nodes, last, { ...options, windowsCacheSaved: [], cacheUsage: 8e9 });
+    assert.equal(run.github.queries.length, asked);
+    assert.deepEqual(run.github.calls.map((call) => (call.kind === "dispatch" ? call.params.workflow_id : call.kind)), ["caches.yml", "windows.yml", "tree", "commit", "updateRef"]);
+    const written = JSON.parse(run.github.calls.find((call) => call.kind === "tree").params.tree[0].content);
+    assert.deepEqual(written, JSON.parse(JSON.stringify({ ...last, state: { ...last.state, cachePruneAt: ago(0), windowsAppBuildAt: ago(0) } })));
+    const quiet = await shepherdOnce(nodes, last, options);
+    assert.deepEqual(quiet.github.calls, []);
+  }
+  const enough = await shepherdOnce(nodes, last, lowAfter(99));
+  assert.deepEqual(enough.read, [1, 2]);
+  const fresh = await shepherdOnce(nodes, null, { ...lowAfter(0), windowsCacheSaved: [] });
+  assert.deepEqual(fresh.github.calls.map((call) => call.kind), ["dispatch"]);
+});
+
+test("a green head's sibling lookup asks only for numbers, and a sibling that couldn't be read keeps the head pending", async () => {
+  const shown = node({ number: 1 });
+  const outside = { ...node({ number: 77 }), headRefOid: shown.headRefOid };
+  const siblings = { [shown.headRefOid]: [outside] };
+  const github = fakeGithub({ pages: [[shown]], siblings });
+  await shepherd.run({ github, context, core, now: NOW, appToken: "", dryRun: true });
+  const lookup = github.queries.find(({ query }) => /h0: object/.test(query)).query;
+  assert.match(lookup, /associatedPullRequests\(first: 20\) \{ nodes \{ number state headRefOid \} \}/);
+  assert.deepEqual(readNumbers(github), [1, 77]);
+  const hidden = await shepherd.run({ github: fakeGithub({ pages: [[shown]], siblings, singles: { 77: null }, unreadable: [77] }), context, core, now: NOW, appToken: "", dryRun: true });
+  assert.equal(hidden.prs[0].gate, "pending");
+  assert.match(hidden.prs[0].gateReasons.join("\n"), /hid a pull request that shares this head/);
 });

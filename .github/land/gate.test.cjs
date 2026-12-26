@@ -1669,7 +1669,8 @@ test("the gate's PR query and the shepherd's read bodyHTML and changed files wit
   assert.match(gate.VISUAL_FIELDS, /bodyHTML files\(first: 100\) \{ totalCount pageInfo \{ hasNextPage endCursor \} nodes \{ path \} \}/);
   assert.ok(gate.FACT_FIELDS.includes(gate.ISSUE_FIELDS) && gate.FACT_FIELDS.includes(gate.VISUAL_FIELDS));
   const shepherd = fs.readFileSync(path.join(__dirname, "shepherd.cjs"), "utf8");
-  assert.equal((shepherd.match(/gate\.FACT_FIELDS/g) || []).length, 2);
+  assert.ok(gate.pullsQuery([1]).includes(gate.FACT_FIELDS));
+  assert.match(shepherd, /gate\.readBatch\(/);
   assert.ok(!/gate\.resolveIssue\(/.test(shepherd));
 });
 
@@ -2318,7 +2319,13 @@ test("every query the gate sends costs one GraphQL point, and the cost model mat
   for (const [name, query] of Object.entries(gate.QUERIES)) assert.equal(queryCost(query), 1, name);
   assert.equal(queryCost(gate.pullsQuery(Array.from({ length: gate.PULL_BATCH }, (_, index) => index + 1))), 1);
   assert.equal(queryCost(gate.pullsQuery(Array.from({ length: 2 * gate.PULL_BATCH }, (_, index) => index + 1))), 2);
-  assert.ok(!/comments\(/.test(gate.REVIEW_THREAD_FIELDS), "the shepherd reads these fields for every PR on its board");
+  assert.ok(!/comments\(/.test(gate.REVIEW_THREAD_FIELDS), "the shepherd reads these fields too");
+  const { BOARD_QUERY, STALLED_QUERY, PAGE } = require("./shepherd.cjs");
+  assert.equal(PAGE, 100);
+  for (const [name, query] of Object.entries({ BOARD_QUERY, STALLED_QUERY })) {
+    assert.equal(queryCost(query), 1, name);
+    assert.ok(query.includes(gate.BUDGET_FIELDS), name);
+  }
 });
 
 test("a queued PR nothing changed on is not read again until ten minutes pass, and any change reads it at once", async () => {
@@ -2469,6 +2476,18 @@ test("a low GraphQL budget pauses the sweep before it reads any PR, and it finis
   };
   await gate.serve({ github, context: { ...finishedElsewhere, eventName: "schedule" }, core: null, ...clock });
   assert.equal(readAt[0], 17);
+  assert.deepEqual(written(github), ["2:failure"]);
+});
+
+test("a full look back that pauses for the budget keeps the three-day cutoff it started with", async () => {
+  const clock = serveClock();
+  const resetAt = clock.now() + 17 * 60_000;
+  const cutoff = clock.now() - gate.SWEEP_DAYS * 24 * 60 * 60_000;
+  const at = (number, minutes) => graphNode({ number, defaultLabels: ["vouch:trusted"], updatedAt: new Date(cutoff + minutes * 60_000).toISOString(), contexts: [conventionsNode, greenGate()] });
+  const edge = at(2, 5);
+  const older = at(3, -5);
+  const github = fakeGithub({ sweepPages: Array.from({ length: 4 }, () => ({ nodes: [edge, older] })), pulls: { 2: edge, 3: older }, budget: () => ({ remaining: clock.now() < resetAt ? gate.BUDGET_RESERVE - 1 : 5000, resetAt: new Date(resetAt).toISOString() }) });
+  await gate.serve({ github, context: { ...finishedElsewhere, eventName: "schedule" }, core: null, ...clock });
   assert.deepEqual(written(github), ["2:failure"]);
 });
 

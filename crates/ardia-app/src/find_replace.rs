@@ -52,17 +52,17 @@ pub fn replace_script(query: &str, replacement: &str, all: bool) -> String {
     page_call("replace", &[json!(query), json!(replacement), json!(all)])
 }
 
-pub fn replace_outcome(answer: &Value) -> (bool, u32) {
+pub fn replace_outcome(answer: &Value) -> (bool, u32, u32) {
     let value = answer.pointer("/result/value");
     let field = value
         .and_then(|v| v.get("field"))
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let count = value
-        .and_then(|v| v.get("count"))
-        .and_then(Value::as_u64)
-        .map_or(0, |c| u32::try_from(c).unwrap_or(u32::MAX));
-    (field, count)
+    let number = |name| {
+        let number = value.and_then(|v| v.get(name)).and_then(Value::as_u64);
+        number.map_or(0, |n| u32::try_from(n).unwrap_or(u32::MAX))
+    };
+    (field, number("count"), number("left"))
 }
 
 impl AppCoordinator {
@@ -228,18 +228,18 @@ impl AppCoordinator {
                 })),
                 REPLACE_DEADLINE,
             );
-            let (field, count) = match reply.await {
+            let (field, count, left) = match reply.await {
                 Ok(answer) if answer.get("exceptionDetails").is_none() => replace_outcome(&answer),
-                Ok(_) => (false, 0),
+                Ok(_) => (false, 0, 0),
                 Err(problem) => {
                     log::debug!("replace didn't run: {problem}");
-                    (false, 0)
+                    (false, 0, 0)
                 }
             };
             let Some(me) = me.upgrade() else {
                 return;
             };
-            let note = ReplaceNote::of(field, count, all, ardia_state::store::now_ms());
+            let note = ReplaceNote::of(field, count, left, all, ardia_state::store::now_ms());
             me.bridge.lock().runtime_mut(&tab).replace_note = note;
             me.signal.emit(HostTopics::PAGE);
             me.find_on_the_page_asked(&tab, Some(engine_tab), &query, true);
@@ -292,8 +292,8 @@ mod tests {
 
     #[test]
     fn outcomes_read_the_returned_value() {
-        let answer = json!({ "result": { "value": { "field": true, "count": 3 } } });
-        assert_eq!(replace_outcome(&answer), (true, 3));
-        assert_eq!(replace_outcome(&json!({})), (false, 0));
+        let answer = json!({ "result": { "value": { "field": true, "count": 3, "left": 2 } } });
+        assert_eq!(replace_outcome(&answer), (true, 3, 2));
+        assert_eq!(replace_outcome(&json!({})), (false, 0, 0));
     }
 }

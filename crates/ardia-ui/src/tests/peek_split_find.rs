@@ -601,7 +601,7 @@ fn replace_feedback_wraps_then_leaves_the_controls_in_place(cx: &mut TestAppCont
         };
         assert!(h.host.calls().contains(&request(false)));
         let note =
-            ReplaceNote::of(false, 0, false, motion_clock::now_ms()).expect("non-editable page");
+            ReplaceNote::of(false, 0, 0, false, motion_clock::now_ms()).expect("non-editable page");
         h.host.set_replace_note(tab.clone(), note);
         let check_feedback = |h: &mut Harness<'_>| {
             let panel = h.bounds("find-bar").expect("panel with feedback");
@@ -639,7 +639,8 @@ fn replace_feedback_wraps_then_leaves_the_controls_in_place(cx: &mut TestAppCont
         assert_eq!(h.bounds("find-replace-one"), Some(button));
         h.click("find-replace-all");
         assert!(h.host.calls().contains(&request(true)));
-        let note = ReplaceNote::of(true, 3, true, motion_clock::now_ms()).expect("replaced count");
+        let note =
+            ReplaceNote::of(true, 3, 2, true, motion_clock::now_ms()).expect("replaced count");
         h.host.set_replace_note(tab.clone(), note);
         check_feedback(&mut h);
     }
@@ -659,7 +660,8 @@ fn replace_feedback_leaves_on_the_motion_clock_when_the_executor_runs_ahead(
     h.keys("alt-cmd-f");
     h.typed("section 6");
     let _clock = super::support::SteppedClock::start();
-    let note = ReplaceNote::of(false, 0, false, motion_clock::now_ms()).expect("non-editable page");
+    let note =
+        ReplaceNote::of(false, 0, 0, false, motion_clock::now_ms()).expect("non-editable page");
     h.host.set_replace_note(tab, note);
     assert!(h.bounds("find-replace-note").is_some());
     let life = Duration::from_millis(REPLACE_NOTE_MS as u64);
@@ -1225,18 +1227,25 @@ fn find_and_replace_asks_the_page_and_keeps_drafts_per_tab(cx: &mut TestAppConte
 #[test]
 fn replace_notes_and_little_pinch_thresholds_match_spec() {
     use crate::host::ReplaceNote;
-    for (ed, count, all, exp) in [
-        (false, 0, false, Some(("Not in a text field", true))),
-        (true, 1, false, None),
-        (true, 3, true, Some(("3 replaced", false))),
-        (true, 0, false, Some(("No matches", true))),
+    for (ed, count, left, all, exp) in [
+        (false, 0, 0, false, Some(("Not in a text field", true))),
+        (true, 1, 2, false, None),
+        (true, 3, 0, true, Some(("3 replaced", false))),
+        (true, 3, 2, true, Some(("3 replaced, 2 left", false))),
+        (true, 0, 2, false, Some(("0 replaced, 2 left", true))),
+        (true, 0, 0, false, Some(("No matches", true))),
     ] {
         assert_eq!(
-            ReplaceNote::of(ed, count, all, 5).map(|n| (n.text, n.error)),
+            ReplaceNote::of(ed, count, left, all, 5).map(|n| (n.text, n.error)),
             exp.map(|(t, e)| (t.to_owned(), e))
         );
     }
-    let note = ReplaceNote::of(true, 0, true, 1000).expect("note");
+    use crate::i18n::{Locale, with_locale};
+    let chinese = with_locale(Locale::SimplifiedChinese, || {
+        ReplaceNote::of(true, 3, 2, true, 5).expect("note").text
+    });
+    assert_eq!(chinese, "已替换 3 处，剩余 2 处");
+    let note = ReplaceNote::of(true, 0, 0, true, 1000).expect("note");
     assert!(note.shown_at(1000) && note.shown_at(3199) && !note.shown_at(3200));
 
     let host = MockUiHost::fresh();

@@ -516,8 +516,6 @@ mod macos {
             .map(|n| format!("||older-{n}.test^\n"))
             .chain(["||older-edit.test^\n".to_owned()])
             .collect();
-        content_rules::user_filters_text(slow_to_read);
-        content_rules::user_filters_text("||later-edit.test^".into());
         let blocked = |host: &str| {
             content_rules::strict_blocks(&format!("http://{host}/"), None, "native-test")
         };
@@ -526,17 +524,45 @@ mod macos {
             let file = folder.with_file_name("user-filters.json");
             std::fs::read_to_string(file).unwrap_or_default()
         };
-        let later_won = wait(10, || blocked("later-edit.test"));
-        let older_came_back = wait(5, || {
-            blocked("older-edit.test") || saved().contains("older-edit.test")
-        });
-        run.check(
-            "of two edits of somebody's own filters in a row the later one counts, on disk too",
-            later_won && !older_came_back && saved().contains("later-edit.test"),
-        );
+        let ready = |text: &str| {
+            let hosts: Vec<&str> = text.lines().collect();
+            let digest = if hosts.is_empty() { "" } else { "nativelater" };
+            let filters = serde_json::json!({ "digest": digest, "strictHosts": hosts });
+            if let Ok(filters) = serde_json::from_value(filters) {
+                content_rules::use_user_filters(filters);
+            }
+        };
+        type Later<'a> = (&'a str, &'a dyn Fn(), bool);
+        let later: [Later; 3] = [
+            (
+                "of two edits of somebody's own filters in a row the later one counts, on disk too",
+                &|| content_rules::user_filters_text("||later-edit.test^".into()),
+                true,
+            ),
+            (
+                "filters that are ready to use count over an older edit that is still being read",
+                &|| ready("later-edit.test"),
+                true,
+            ),
+            ("so do filters that change nothing", &|| ready(""), false),
+        ];
+        for (name, make_later_edit, blocks) in later {
+            content_rules::user_filters_text(slow_to_read.clone());
+            make_later_edit();
+            let later_won = wait(10, || blocked("later-edit.test") == blocks);
+            let older_came_back = wait(5, || {
+                blocked("older-edit.test") || saved().contains("older-edit.test")
+            });
+            run.check(
+                name,
+                later_won && !older_came_back && saved().contains("later-edit.test") == blocks,
+            );
+            content_rules::use_user_filters(Default::default());
+            let _ = wait(10, || {
+                content_rules::state()["loading"].is_null() && saved().is_empty()
+            });
+        }
         let _ = std::fs::remove_file(folder);
-        content_rules::use_user_filters(Default::default());
-        let _ = wait(10, || content_rules::state()["loading"].is_null());
     }
 
     fn a_dead_helper_costs_no_filter(run: &mut Run, _base: &str) {

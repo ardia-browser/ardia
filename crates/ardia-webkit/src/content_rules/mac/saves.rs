@@ -41,13 +41,19 @@ pub fn user_filters_text(text: String) {
         };
         on_main(move || {
             if edit.run(|| {}) {
-                use_user_filters(parsed);
+                apply_edit(parsed);
             }
         });
     });
 }
 
 pub fn use_user_filters(parsed: UserFilters) {
+    if with(|b| b.turns.edits.take()).run(|| {}) {
+        apply_edit(parsed);
+    }
+}
+
+fn apply_edit(parsed: UserFilters) {
     if with(|b| parsed.digest == b.user.digest) {
         return;
     }

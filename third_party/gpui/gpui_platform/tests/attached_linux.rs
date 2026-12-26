@@ -1150,6 +1150,43 @@ mod linux_host {
             0,
             Some((at.dst_x, at.dst_y)),
         );
+        let crossings = || -> Vec<Option<NativeViewId>> {
+            inputs
+                .borrow()
+                .iter()
+                .filter_map(|input| match input {
+                    PlatformInput::NativeViewPointer(crossed) => Some(crossed.view),
+                    _ => None,
+                })
+                .collect()
+        };
+        host.pump_until(
+            || crossings().last() == Some(&Some(page_id)),
+            "the window to hear that the pointer is over the page",
+        );
+        fake_pointer(
+            engine,
+            xproto::MOTION_NOTIFY_EVENT,
+            0,
+            Some((
+                at.dst_x - inside[0] as i16 + 5,
+                at.dst_y - inside[1] as i16 + 5,
+            )),
+        );
+        host.pump_until(
+            || crossings().last() == Some(&None),
+            "the window to hear that the pointer left the page",
+        );
+        fake_pointer(
+            engine,
+            xproto::MOTION_NOTIFY_EVENT,
+            0,
+            Some((at.dst_x, at.dst_y)),
+        );
+        host.pump_until(
+            || crossings().last() == Some(&Some(page_id)),
+            "the window to hear that the pointer is back over the page",
+        );
         let key_reaches_page = |expected: bool, when: &str| {
             host.pump_for(Duration::from_millis(50));
             engine_events(engine);

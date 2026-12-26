@@ -761,6 +761,21 @@ impl InputEvent for MouseExitEvent {
 
 impl MouseEvent for MouseExitEvent {}
 
+#[allow(missing_docs)]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NativeViewPointerEvent {
+    pub view: Option<crate::NativeViewId>,
+}
+
+impl Sealed for NativeViewPointerEvent {}
+impl InputEvent for NativeViewPointerEvent {
+    fn to_platform_input(self) -> PlatformInput {
+        PlatformInput::NativeViewPointer(self)
+    }
+}
+
+impl MouseEvent for NativeViewPointerEvent {}
+
 impl Deref for MouseExitEvent {
     type Target = Modifiers;
 
@@ -936,6 +951,8 @@ pub enum PlatformInput {
     MouseMove(MouseMoveEvent),
     /// The mouse exited the window.
     MouseExited(MouseExitEvent),
+    #[allow(missing_docs)]
+    NativeViewPointer(NativeViewPointerEvent),
     /// A mouse wheel or trackpad scrolled. Touch pans reach the window as
     /// [`PlatformInput::Touch`] and are recognized into scrolls by GPUI.
     Scroll(ScrollEvent),
@@ -965,6 +982,7 @@ impl PlatformInput {
             PlatformInput::MouseMove(event) => Some(event),
             PlatformInput::MousePressure(event) => Some(event),
             PlatformInput::MouseExited(event) => Some(event),
+            PlatformInput::NativeViewPointer(event) => Some(event),
             PlatformInput::Scroll(event) => Some(event),
             PlatformInput::Pinch(event) => Some(event),
             PlatformInput::LongPress(event) => Some(event),
@@ -986,6 +1004,7 @@ impl PlatformInput {
             PlatformInput::MouseMove(_) => None,
             PlatformInput::MousePressure(_) => None,
             PlatformInput::MouseExited(_) => None,
+            PlatformInput::NativeViewPointer(_) => None,
             PlatformInput::Scroll(_) => None,
             PlatformInput::Pinch(_) => None,
             PlatformInput::LongPress(_) => None,
@@ -1009,6 +1028,7 @@ impl PlatformInput {
             PlatformInput::MousePressure(_) => "mouse_pressure",
             PlatformInput::MouseMove(_) => "mouse_move",
             PlatformInput::MouseExited(_) => "mouse_exited",
+            PlatformInput::NativeViewPointer(_) => "native_view_pointer",
             PlatformInput::Scroll(_) => "scroll",
             PlatformInput::Pinch(_) => "pinch",
             PlatformInput::LongPress(_) => "long_press",

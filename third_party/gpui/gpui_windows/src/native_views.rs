@@ -9,15 +9,15 @@ use std::{
 
 use gpui::{
     KeyDownEvent, MouseButton, MouseDownEvent, MouseUpEvent,
-    NativeViewDevicePlacement as NativeViewPlacement, NativeViewId, NavigationDirection, Pixels,
-    PlatformInput, Point, Scene,
+    NativeViewDevicePlacement as NativeViewPlacement, NativeViewId, NativeViewPointerEvent,
+    NavigationDirection, Pixels, PlatformInput, Point, Scene,
 };
 use windows::{
     Win32::{
         Foundation::*,
         Graphics::Gdi::*,
         System::Threading::GetCurrentThreadId,
-        UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+        UI::{Controls::WM_MOUSELEAVE, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
     core::*,
 };
@@ -44,6 +44,7 @@ pub(crate) struct NativeViews {
     views: RefCell<Vec<AttachedView>>,
     stacked: RefCell<Vec<NativeViewId>>,
     focused: Cell<Option<NativeViewId>>,
+    under_pointer: Cell<Option<NativeViewId>>,
     buttons_pressed_in_view: RefCell<Vec<MouseButton>>,
     hit_test: Cell<Option<HitTestCallback>>,
     focused_callback: Cell<Option<FocusedCallback>>,
@@ -631,8 +632,15 @@ pub(crate) fn is_client_mouse_message(msg: u32) -> bool {
 
 impl WindowsWindowInner {
     pub(crate) fn route_native_view_message(&self, msg: &MSG) -> bool {
-        if self.native_views.view_containing(msg.hwnd).is_none() {
+        let Some(view) = self.native_views.view_containing(msg.hwnd) else {
             return false;
+        };
+        match msg.message {
+            WM_MOUSEMOVE => self.pointer_over_view(Some(view)),
+            WM_MOUSELEAVE if self.native_views.under_pointer.get() == Some(view) => {
+                self.pointer_over_view(None)
+            }
+            _ => {}
         }
         match msg.message {
             WM_KEYDOWN | WM_SYSKEYDOWN => {
@@ -677,6 +685,14 @@ impl WindowsWindowInner {
                 }
             }
             _ => false,
+        }
+    }
+
+    fn pointer_over_view(&self, view: Option<NativeViewId>) {
+        if self.native_views.under_pointer.replace(view) != view {
+            self.dispatch_input(PlatformInput::NativeViewPointer(NativeViewPointerEvent {
+                view,
+            }));
         }
     }
 

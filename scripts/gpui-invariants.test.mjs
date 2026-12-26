@@ -7589,5 +7589,19 @@ test("a Wayland drag stays with its window until the button is released (#17098)
   assert.match(client, /state\.page_pointer = page;\s*state\.dragged_over_page\(local\);/, "a drag that enters a page notes where, so a release there isn't sent to where the pointer left the window");
   assert.match(client, /wl_pointer::Event::Motion \{[^}]*\} if state\.held_pointer\.over_page\(\) => \{\s*state\.dragged_over_page\(/, "and so does each move over it");
   assert.match(client, /if let Some\(position\) = page\.window_position\(\) \{\s*self\.mouse_location = Some\(position\);/);
-  assert.match(client, /let page = client\.borrow_mut\(\)\.page_pointer\.take\(\);\s*self\.pointer_left\(\);\s*client\.borrow_mut\(\)\.page_pointer = page;/, "a release over a page keeps the page and the place on it for the next press");
+  assert.match(client, /let page = client\.borrow_mut\(\)\.page_pointer\.take\(\);\s*self\.pointer_left\(\);[\s\S]{0,400}?\.page_pointer = page;/, "a release over a page keeps the page and the place on it for the next press");
+});
+
+test("Linux and Windows tell the window which page the pointer is over (#17098)", () => {
+  const wayland = production(read(waylandClient));
+  assert.match(wayland, /NativeViewPointerEvent \{\s*view: Some\(page\.id\),?\s*\}/, "Wayland: entering a page");
+  assert.match(wayland, /NativeViewPointerEvent::default\(\)/, "Wayland: leaving it");
+  const x11 = production(read("third_party/gpui/gpui_linux/src/linux/x11/client.rs"));
+  assert.match(x11, /Event::EnterNotify\(crossing\) => self\.page_crossed\(&crossing, true\)/);
+  assert.match(x11, /Event::LeaveNotify\(crossing\) => self\.page_crossed\(&crossing, false\)/);
+  const windows = production(read("third_party/gpui/gpui_windows/src/native_views.rs"));
+  assert.match(windows, /WM_MOUSEMOVE => self\.pointer_over_view\(Some\(view\)\)/);
+  assert.match(windows, /WM_MOUSELEAVE if self\.native_views\.under_pointer\.get\(\) == Some\(view\)/);
+  const handle = production(read("crates/ardia-ui/src/content/pane_handle.rs"));
+  assert.match(handle, /NativeViewPointerEvent/, "a page there takes the mouse moves itself, so a hover watch that only hears MouseMoveEvent never fires over it");
 });

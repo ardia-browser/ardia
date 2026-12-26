@@ -939,6 +939,20 @@ impl Window {
     }
 
     #[allow(missing_docs)]
+    pub fn native_view_under_pointer(&self) -> Option<Bounds<Pixels>> {
+        let hovered = self.native_view_pointer?;
+        let view = self
+            .rendered_frame
+            .scene
+            .attached_native_views()
+            .find(|native_view| native_view.id == hovered)?;
+        Some(to_logical(
+            view.bounds.intersect(&view.content_mask.bounds),
+            self.scale_factor(),
+        ))
+    }
+
+    #[allow(missing_docs)]
     pub fn set_native_view_corner_radius(
         &self,
         view: &NativeView,

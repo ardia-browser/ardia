@@ -1175,6 +1175,32 @@ mod windows_host {
             "GPUI hears the release of a press it heard"
         );
 
+        let crossings = || {
+            inputs
+                .borrow_mut()
+                .drain(..)
+                .filter_map(|input| match input {
+                    PlatformInput::NativeViewPointer(crossed) => Some(crossed.view),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let leave = page_message(page, WM_MOUSELEAVE, 0, [0, 0], hwnd);
+        deliver(&leave);
+        crossings();
+        let moved = page_message(page, WM_MOUSEMOVE, 0, inside[..2].try_into().unwrap(), hwnd);
+        deliver(&moved);
+        deliver(&moved);
+        assert_eq!(
+            crossings(),
+            [Some(page_id)],
+            "GPUI hears once that the pointer is over the page"
+        );
+        deliver(&leave);
+        deliver(&leave);
+        assert_eq!(crossings(), [None], "and once that it left");
+        page_messages();
+
         inputs.borrow_mut().clear();
         let covered = device([120., 90., 0., 0.], scale);
         let click = page_message(

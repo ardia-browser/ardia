@@ -5,8 +5,9 @@ use ardia_state::tabs::Tab;
 use ardia_state::{BrowserState, TabId};
 use ardia_theme::tokens::space;
 use gpui::{
-    AnyElement, App, DispatchPhase, IntoElement, MouseExitEvent, MouseMoveEvent, ParentElement,
-    RenderOnce, SharedString, Styled, Window, canvas, div, prelude::*,
+    AnyElement, App, Bounds, DispatchPhase, IntoElement, MouseExitEvent, MouseMoveEvent,
+    NativeViewPointerEvent, ParentElement, Pixels, RenderOnce, SharedString, Styled, Window,
+    canvas, div, prelude::*,
 };
 
 use crate::content::pane_drag::PaneDragSource;
@@ -326,6 +327,11 @@ impl RenderOnce for PaneHandles {
     }
 }
 
+fn pane_of_page(panes: &[(TabId, Rect)], page: Option<Bounds<Pixels>>) -> Option<usize> {
+    let (x, y) = crate::scale::logical_point(page?.center());
+    pane_at(panes, None, x, y)
+}
+
 fn hover_watch(
     emit: Emit,
     panes: Vec<(TabId, Rect)>,
@@ -334,29 +340,48 @@ fn hover_watch(
 ) -> AnyElement {
     canvas(
         |_, _, _| {},
-        move |_, _, window, _| {
+        move |_, _, window, cx| {
             let last = Rc::new(Cell::new(reported));
-            let moved = (emit.clone(), Rc::clone(&last));
-            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-                if phase != DispatchPhase::Capture {
-                    return;
+            let report = Rc::new({
+                let panes = panes.clone();
+                move |over: Option<usize>, window: &mut Window, cx: &mut App| {
+                    if last.replace(over) == over {
+                        return;
+                    }
+                    let tab = over
+                        .and_then(|index| panes.get(index))
+                        .map(|(tab, _)| tab.clone());
+                    emit.send(Msg::PaneHover(tab), window, cx);
                 }
-                let (x, y) = crate::scale::logical_point(event.position);
-                let over = pane_at(&panes, blocked, x, y);
-                if over == moved.1.get() {
-                    return;
-                }
-                moved.1.set(over);
-                let tab = over
-                    .and_then(|index| panes.get(index))
-                    .map(|(tab, _)| tab.clone());
-                moved.0.send(Msg::PaneHover(tab), window, cx);
             });
-            let exited = (emit, last);
+            if blocked.is_none()
+                && let Some(page) = window.native_view_under_pointer()
+            {
+                let over = pane_of_page(&panes, Some(page));
+                if over != reported {
+                    let report = Rc::clone(&report);
+                    window.defer(cx, move |window, cx| report(over, window, cx));
+                }
+            }
+            let panes = Rc::new(panes);
+            let (moved, watched) = (Rc::clone(&report), Rc::clone(&panes));
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture {
+                    let (x, y) = crate::scale::logical_point(event.position);
+                    moved(pane_at(&watched, blocked, x, y), window, cx);
+                }
+            });
+            let (crossed, watched) = (Rc::clone(&report), Rc::clone(&panes));
+            window.on_mouse_event(move |_: &NativeViewPointerEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture {
+                    let page = window.native_view_under_pointer();
+                    crossed(pane_of_page(&watched, page), window, cx);
+                }
+            });
             window.on_mouse_event(move |_: &MouseExitEvent, phase, window, cx| {
-                if phase == DispatchPhase::Capture && exited.1.get().is_some() {
-                    exited.1.set(None);
-                    exited.0.send(Msg::PaneHover(None), window, cx);
+                if phase == DispatchPhase::Capture {
+                    let page = window.native_view_under_pointer();
+                    report(pane_of_page(&panes, page), window, cx);
                 }
             });
         },

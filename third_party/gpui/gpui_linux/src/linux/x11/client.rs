@@ -1020,6 +1020,30 @@ impl X11Client {
         })
     }
 
+    fn page_crossed(&self, crossing: &xproto::EnterNotifyEvent, entered: bool) {
+        if crossing.detail == xproto::NotifyDetail::INFERIOR {
+            return;
+        }
+        let windows = self
+            .0
+            .borrow()
+            .windows
+            .values()
+            .map(|window_ref| window_ref.window.clone())
+            .collect::<Vec<_>>();
+        let page = windows.into_iter().find_map(|window| {
+            let id = window.native_views.id_for_container(crossing.event)?;
+            Some((window, id))
+        });
+        if let Some((window, id)) = page {
+            window.handle_input(PlatformInput::NativeViewPointer(
+                gpui::NativeViewPointerEvent {
+                    view: entered.then_some(id),
+                },
+            ));
+        }
+    }
+
     fn page_click_owner(
         &self,
         press: &xproto::ButtonPressEvent,
@@ -1186,6 +1210,8 @@ impl X11Client {
             window.native_views.pointer_crossed();
         }
         match event {
+            Event::EnterNotify(crossing) => self.page_crossed(&crossing, true),
+            Event::LeaveNotify(crossing) => self.page_crossed(&crossing, false),
             Event::DestroyNotify(event) => {
                 if let Some((window, _)) = self.native_view_owner(event.window) {
                     window.native_views.view_destroyed(event.window);

@@ -890,7 +890,7 @@ impl X11NativeViews {
             match self.create_container_with(
                 host.depth,
                 host.visual,
-                &xproto::CreateWindowAux::new()
+                xproto::CreateWindowAux::new()
                     .background_pixel(OPAQUE_HOST_UNSET_PIXEL)
                     .border_pixel(0)
                     .colormap(host.colormap),
@@ -907,7 +907,7 @@ impl X11NativeViews {
         let container = self.create_container_with(
             x11rb::COPY_DEPTH_FROM_PARENT,
             x11rb::COPY_FROM_PARENT,
-            &xproto::CreateWindowAux::new(),
+            xproto::CreateWindowAux::new(),
         )?;
         Ok((container, false))
     }
@@ -944,7 +944,7 @@ impl X11NativeViews {
         &self,
         depth: u8,
         visual: xproto::Visualid,
-        aux: &xproto::CreateWindowAux,
+        aux: xproto::CreateWindowAux,
     ) -> anyhow::Result<xproto::Window> {
         let container = self.xcb.generate_id()?;
         self.xcb
@@ -959,7 +959,7 @@ impl X11NativeViews {
                 0,
                 xproto::WindowClass::INPUT_OUTPUT,
                 visual,
-                aux,
+                &aux.event_mask(xproto::EventMask::ENTER_WINDOW | xproto::EventMask::LEAVE_WINDOW),
             )?
             .check()?;
         Ok(container)
@@ -1129,6 +1129,14 @@ impl X11NativeViews {
             .borrow()
             .iter()
             .find(|attached| attached.view == view)
+            .map(|attached| attached.id)
+    }
+
+    pub(crate) fn id_for_container(&self, container: xproto::Window) -> Option<NativeViewId> {
+        self.views
+            .borrow()
+            .iter()
+            .find(|attached| attached.container == container)
             .map(|attached| attached.id)
     }
 

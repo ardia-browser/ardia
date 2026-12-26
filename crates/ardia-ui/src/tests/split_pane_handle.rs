@@ -1641,6 +1641,68 @@ fn the_handle_opens_the_split_menu_and_closes_its_pane(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn a_page_that_takes_the_pointer_itself_still_shows_its_panes_handle(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let (browser, first, second) = toolbarless_split(cx, "addressBar", "sidebar");
+    for (index, tab) in [&first, &second].into_iter().enumerate() {
+        let view = handle_of(0x1000 * (index + 1));
+        browser.host.set_native_views(tab.clone(), Some(view), None);
+    }
+    browser.redraw(cx);
+    let window = browser.handle.into();
+    let [left, right] = [0, 1].map(|index| {
+        let at = pane_centre(&browser, cx, index);
+        cx.hit_test_native_view(window, at)
+            .expect("a page takes the pointer")
+    });
+    assert_ne!(left, right);
+    let crosses = |cx: &mut TestAppContext, view| {
+        browser
+            .visual(cx)
+            .simulate_event(gpui::NativeViewPointerEvent { view });
+        browser.settle_split_motion(cx);
+    };
+    let leaves_the_window = |cx: &mut TestAppContext| {
+        browser
+            .visual(cx)
+            .simulate_event(gpui::MouseExitEvent::default());
+        browser.settle_split_motion(cx);
+    };
+    let shown = |cx: &mut TestAppContext| {
+        [&first, &second].map(|tab| on_screen(&browser, cx, "pane-handle", tab))
+    };
+
+    assert_eq!(shown(cx), [false, false]);
+    crosses(cx, Some(left));
+    assert_eq!(shown(cx), [true, false]);
+    leaves_the_window(cx);
+    assert_eq!(
+        shown(cx),
+        [true, false],
+        "a late exit keeps the page's handle"
+    );
+    crosses(cx, Some(right));
+    assert_eq!(shown(cx), [false, true]);
+
+    let handle = browser.drawn(cx, selector("pane-handle", &second));
+    assert_eq!(cx.hit_test_native_view(window, handle.center()), None);
+    crosses(cx, None);
+    move_to(&browser, cx, handle.center(), None);
+    browser.settle_split_motion(cx);
+    assert_eq!(
+        shown(cx),
+        [false, true],
+        "the pointer on the handle keeps it"
+    );
+
+    leaves_the_window(cx);
+    assert_eq!(shown(cx), [false, false]);
+    crosses(cx, Some(left));
+    crosses(cx, None);
+    assert_eq!(shown(cx), [false, false]);
+}
+
+#[gpui::test]
 fn a_drag_from_the_handle_keeps_it_and_hides_the_other_panes_handle(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
     let sharing = sharing_on("split-pane-handle-drag");

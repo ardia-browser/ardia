@@ -686,21 +686,6 @@ impl Folder {
         )
     }
 
-    pub fn read_bounded(&self, name: &str, limit: usize) -> io::Result<Option<Vec<u8>>> {
-        self.read_once_swapped(name, limit, std::thread::sleep)
-    }
-
-    fn read_once_swapped(
-        &self,
-        name: &str,
-        limit: usize,
-        pause: impl FnMut(std::time::Duration),
-    ) -> io::Result<Option<Vec<u8>>> {
-        self.once_swapped(name, || self.open_regular(name), pause)?
-            .map(|file| contents(file, limit))
-            .transpose()
-    }
-
     pub fn read_path_bounded(&self, relative: &str, limit: usize) -> io::Result<Option<Vec<u8>>> {
         let mut parts = relative.rsplitn(2, '/');
         let name = parts.next().unwrap_or_default();

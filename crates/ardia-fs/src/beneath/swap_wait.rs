@@ -5,12 +5,27 @@ use windows_sys::Wdk::Storage::FileSystem as nt;
 use windows_sys::Win32::Foundation as win;
 use windows_sys::Win32::Storage::FileSystem as fs;
 
-use super::{Folder, absent, is_staged_write};
+use super::{Folder, absent, contents, is_staged_write};
 
 const PAUSES_MS: [u64; 8] = [1, 2, 4, 8, 16, 32, 64, 128];
 
 impl Folder {
-    pub(super) fn once_swapped<T>(
+    pub fn read_bounded(&self, name: &str, limit: usize) -> io::Result<Option<Vec<u8>>> {
+        self.read_once_swapped(name, limit, std::thread::sleep)
+    }
+
+    fn read_once_swapped(
+        &self,
+        name: &str,
+        limit: usize,
+        pause: impl FnMut(Duration),
+    ) -> io::Result<Option<Vec<u8>>> {
+        self.once_swapped(name, || self.open_regular(name), pause)?
+            .map(|file| contents(file, limit))
+            .transpose()
+    }
+
+    fn once_swapped<T>(
         &self,
         name: &str,
         look: impl Fn() -> io::Result<T>,
@@ -20,7 +35,7 @@ impl Folder {
             if let Some(found) = absent(look())? {
                 return Ok(Some(found));
             }
-            if !self.is_swapping(name)? {
+            if !self.is_swapping(name, self.names()) {
                 break;
             }
             pause(Duration::from_millis(wait));
@@ -28,11 +43,10 @@ impl Folder {
         absent(look())
     }
 
-    fn is_swapping(&self, name: &str) -> io::Result<bool> {
-        let names = self.names()?;
-        Ok(names.iter().any(|listed| {
+    fn is_swapping(&self, name: &str, listing: io::Result<Vec<String>>) -> bool {
+        listing.unwrap_or_default().iter().any(|listed| {
             listed.eq_ignore_ascii_case(name) || is_staged_write(listed) && self.is_held(listed)
-        }))
+        })
     }
 
     fn is_held(&self, staged: &str) -> bool {
@@ -41,7 +55,7 @@ impl Folder {
             fs::FILE_GENERIC_READ,
             nt::FILE_OPEN,
             nt::FILE_NON_DIRECTORY_FILE,
-            0,
+            fs::FILE_SHARE_READ,
         );
         alone.is_err_and(|error| {
             error.kind() == io::ErrorKind::NotFound
@@ -99,6 +113,33 @@ mod tests {
         drop(staged(&folder));
         let read = folder.read_once_swapped("current", 64, |_| panic!("its writer is gone"));
         assert!(read.unwrap().is_none());
+    }
+
+    #[test]
+    fn readers_that_look_at_a_leftover_together_dont_take_each_other_for_its_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = folder(&dir);
+        let (name, writer) = staged(&folder);
+        assert!(folder.is_held(&name));
+        drop(writer);
+        let _other_reader = folder
+            .open_entry_shared(
+                &name,
+                fs::FILE_GENERIC_READ,
+                nt::FILE_OPEN,
+                nt::FILE_NON_DIRECTORY_FILE,
+                fs::FILE_SHARE_READ,
+            )
+            .unwrap();
+        assert!(!folder.is_held(&name));
+    }
+
+    #[test]
+    fn a_folder_that_cant_be_listed_shows_no_swap() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = folder(&dir);
+        assert!(!folder.is_swapping("current", Err(io::ErrorKind::PermissionDenied.into())));
+        assert!(folder.is_swapping("current", Ok(vec!["CURRENT".into()])));
     }
 
     #[test]

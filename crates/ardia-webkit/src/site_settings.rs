@@ -54,6 +54,25 @@ pub const PUSHED_ADDRESSES: &str = r#"(() => {
   History.prototype.pushState = telling("ardia:address-pushed", History.prototype.pushState);
   History.prototype.replaceState = telling("ardia:address-look", History.prototype.replaceState);
 })();"#;
+pub const SHADOW_ROOTS: &str = r#"(() => {
+  const apply = Reflect.apply;
+  const dispatch = EventTarget.prototype.dispatchEvent;
+  const append = Node.prototype.appendChild;
+  const remove = Element.prototype.remove;
+  const Told = MouseEvent;
+  const doc = document;
+  const probe = doc.createElement("i");
+  Element.prototype.attachShadow = new Proxy(Element.prototype.attachShadow, {
+    apply(attach, self, args) {
+      const root = apply(attach, self, args);
+      apply(dispatch, doc, [new Told("ardia:shadow-probe", { relatedTarget: probe })]);
+      apply(append, root, [probe]);
+      apply(dispatch, doc, [new Told("ardia:shadow-root")]);
+      apply(remove, probe, []);
+      return root;
+    },
+  });
+})();"#;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Autoplay {

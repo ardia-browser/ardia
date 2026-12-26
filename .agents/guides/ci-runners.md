@@ -129,10 +129,13 @@ runs while the build compiles. These jobs and `Windows GPUI smoke (x64)` start w
 out, restore the engine and set up their tools, then wait for `windows-<cpu>-bins`. The wait asks the artifact service
 the upload and download actions use, not the REST API, so it costs nothing from the
 [API budget](ci-api-budget.md). A build that fails uploads `windows-<cpu>-build-failed-<attempt>`, which ends a wait
-that has no binaries yet. A build that fails after its upload still turns the run red, but its tests go on.
-Binaries older than the run's `identity` job don't count, so re-running every job waits for the new build, while
-re-running only the failed ones reuses it.
-The build uploads its binaries before it saves its Cargo cache (#17175).
+that has no binaries yet. A build that fails after its upload turns the run red, but tests that already took its
+binaries go on. Binaries older than the run's `identity` job, or than the build's last failure, don't count: re-running
+every job, or a failed build, waits for the new binaries, and re-running only a test job reuses those of a build that
+passed. The build uploads its binaries before it saves its Cargo cache (#17175).
+
+On `windows-11-arm` the Defender exclusions don't finish when they start with the job, not even in 60 seconds. Repeated
+after the engine is ready they take about 30, so those jobs repeat them before they wait for the build.
 
 A release packs each installer once, with full compression, in `Windows GPUI (x64)` and `(arm64)`. Three `Windows GPUI
 installer` jobs per CPU then download that `windows-release-<cpu>` artifact, compare it with its `.sha256` and run shards

@@ -172,10 +172,31 @@ test("the wait for a build's binaries ends when they arrive, when the build fail
   const old = { name: "windows-x64-bins", created_at: "2026-12-26T09:50:00Z" };
   assert.equal((await wait([[old], [old], ["windows-x64-bins"]])).calls.length, 3, "re-running every job never tests the last attempt's binaries");
   assert.match((await wait([[old], [old, "windows-x64-build-failed-2"]])).failures.join(), /build failed/);
+  const bins = (minute) => ({ name: "windows-x64-bins", created_at: `2026-12-26T10:${minute}:00Z` });
+  const failure = (attempt, minute, cpu = "x64") => ({ name: `windows-${cpu}-build-failed-${attempt}`, created_at: `2026-12-26T10:${minute}:00Z` });
+  const reused = await wait([[bins("02"), failure(1, "03", "arm64")]]);
+  assert.deepEqual([reused.calls.length, reused.failures], [1, []], "re-running only a test job reuses the binaries of the build that passed");
+  const retried = await wait([[bins("02"), failure(1, "03")], [failure(1, "03")], [bins("09"), failure(1, "03")]]);
+  assert.deepEqual([retried.calls.length, retried.failures], [3, []], "binaries of an attempt that failed after its upload wait for the retried build");
+  const again = await wait([[bins("02"), failure(1, "03")], [bins("09"), failure(1, "03"), failure(2, "10")]]);
+  assert.equal(again.calls.length, 2);
+  assert.match(again.failures.join(), /build failed/, "this attempt's failure counts even when its binaries arrived");
   const failed = await wait([["windows-x64-build-failed-1"], ["windows-x64-build-failed-2"]]);
   assert.equal(failed.calls.length, 2, "an earlier attempt's failure is ignored");
   assert.match(failed.failures.join(), /build failed/);
   const late = await wait([null], "2");
   assert.match(late.failures.join(), /didn't arrive in 2 minutes/);
   assert.equal(late.calls.length, 61, "one look every 2 seconds for 2 minutes");
+});
+
+test("Arm64 test runners repeat the Defender exclusions before they install anything", () => {
+  const { jobs } = workflow();
+  for (const id of ["gpui-arm64", "gpui-arm64-update"]) {
+    const { steps } = jobs[id];
+    const retry = steps.findIndex((step) => step.run?.endsWith('defender-exclusions.ps1"'));
+    assert.ok(retry > steps.findIndex((step) => step.id === "prep"));
+    assert.ok(retry < steps.findIndex((step) => /blocked\.test\.ps1|installer-check\.ps1/.test(step.run ?? "")));
+    assert.ok(retry < steps.findIndex((step) => step.env?.BINS), "the runner is idle while it waits for the build");
+    assert.deepEqual([steps[retry]["continue-on-error"], steps[retry]["timeout-minutes"], steps[retry].shell], [true, 1, "powershell"]);
+  }
 });

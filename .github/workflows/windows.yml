@@ -1155,9 +1155,12 @@ jobs:
                 const response = await fetch(url, { ...request, signal: AbortSignal.timeout(10000) });
                 if (!response.ok) throw new Error(`HTTP ${response.status}`);
                 const artifacts = (await response.json()).artifacts ?? [];
-                const fresh = artifacts.filter((artifact) => Date.parse(artifact.created_at ?? artifact.createdAt) >= Date.parse(process.env.BUILT_SINCE));
-                if (fresh.some(({ name }) => name === process.env.BINS)) return;
                 if (artifacts.some(({ name }) => name === process.env.BUILD_FAILED)) return core.setFailed("The build failed, so there is nothing to test. See its job.");
+                const created = (artifact) => Date.parse(artifact.created_at ?? artifact.createdAt);
+                const anyAttempt = process.env.BUILD_FAILED.replace(/\d+$/, "");
+                const lastFailure = Math.max(0, ...artifacts.filter(({ name }) => name.startsWith(anyAttempt)).map(created));
+                const usable = (artifact) => created(artifact) >= Date.parse(process.env.BUILT_SINCE) && created(artifact) > lastFailure;
+                if (artifacts.some((artifact) => artifact.name === process.env.BINS && usable(artifact))) return;
               } catch (error) {
                 core.info(`Could not list this run's artifacts: ${error.message}`);
               }
@@ -1670,6 +1673,12 @@ jobs:
             "ARDIA_INNO_DIR=$innoDir" >> $env:GITHUB_ENV
           }
           "engine_ok=$($engineOk.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+      - &retry-defender
+        name: Repeat the Defender exclusions that hang while Windows on Arm starts
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: powershell
+        run: '& "$env:RUNNER_TEMP\defender-exclusions.ps1"'
       - *check-blocked
       - *await-windows-bins
       - &arm64-bins
@@ -1853,6 +1862,7 @@ jobs:
       - *arm64-setup-node
       - *join-defender
       - *prepare-installer
+      - *retry-defender
       - *await-windows-bins
       - *arm64-bins
       - *extract-arm64-bins

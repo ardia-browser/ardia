@@ -931,6 +931,7 @@ fn every_history_and_error_page_step_runs_at_once_when_the_rules_are_attached() 
         RELOAD,
         Step::LeaveError,
         Step::ProceedThroughError,
+        Step::ReachMissedEntry,
     ] {
         let page = Rc::new(Page::default());
         let rules = Rc::new(Rules::default());

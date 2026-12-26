@@ -438,7 +438,8 @@ shared document names). The GPUI app keeps its documents in `${XDG_DATA_HOME:-~/
   each tab it closes for the unload as the page's `windowClose`, before its reply, so the shell ignores that event
   for a profile whose `profiles.unloadIdle` call is in flight and for a tab it put to sleep for the unload
   (`closedByUnload`, checked by `pageAskedToClose`); the tabs stay in the sidebar and load again with their history. The host
-  (`ac_linux_idle_profiles.cc`, Chrome glue in `ac_linux_idle_profile_engine.cc`) answers `busy` with `heldBy` when a
+  (`ac_linux_idle_profiles.cc`, Chrome glue shared with the GPUI app in
+  `ac_desktop_profile_unloading.cc`) answers `busy` with `heldBy` when a
   tab of that profile has no binding (`tab`) or is visible, in its own window, capturing, in picture in picture or has
   DevTools open; when the profile is the app profile, has a private profile or a download (`profile`, `private`,
   `download`); when a window's own Browser or active profile is it (`window`); when a tab's history can't be kept
@@ -456,6 +457,22 @@ shared document names). The GPUI app keeps its documents in `${XDG_DATA_HOME:-~/
   `ac_linux_saved_history_engine.cc`). Test: `engine/ardiacore-linux/tests/test_saved_history.py`. As macOS's
   `loadURL:` does, the shell drops the first `loadUrl` of the URL a tab was created with when it comes within 2 s
   (`HostTab.repeatsCreate`), so it doesn't add a second entry after the restored ones.
+- **Unloading idle profiles (GPUI app).** `crates/ardia-app/src/idle_profiles.rs` runs the same policy as on macOS and
+  asks the engine through `sleepIdleProfile`, `discard` with `unload` for each tab, then `unloadIdleProfile`
+  (`ac_desktop_profile_unloading.cc`; `DesktopHostCore::UnloadTabKeepingHistory` closes a tab). A tab closes only when
+  it is asleep and its history is on disk, and the app hears one `windowClose` for it. The profile's last window
+  closing then destroys the profile with its renderers and extension workers.
+  - It stays loaded for the reasons macOS gives, a posted document and a live WebRTC peer included, for every reason
+    `kept_awake` gives (a live connection, a web lock or an IndexedDB lock, #15830), and for two macOS doesn't check: a
+    download Chrome blocked that hasn't finished, and an open native-messaging port. A port held by a
+    background page can't be told apart, so such a page with the `nativeMessaging` permission keeps the profile too.
+  - A New Tab nobody used doesn't keep a profile for not being a web page; every other reason still counts for it. The
+    engine creates every tab visible, so the pages of a profile no window shows are marked hidden before Chrome is asked.
+  - A profile the app loads again (`load`) before it is gone stays loaded, held until a window of it opens or the app
+    unloads it again, which takes another full idle delay. A request that opens nothing, such as an icon, doesn't hold
+    it. For one that is already being destroyed, Chromium queues the load until it is gone
+    (`ProfileManager::CreateProfileAsync`), so two `Profile` objects never share a folder.
+  - Test: `engine/ardiacore-desktop/tests/test_profile_unloading.py`. Windows doesn't route these ops yet (#13142).
 - **The window's active engine profile.** The Linux shell tells the host which engine profile the window shows
   (`ArdiaShell.setActiveProfile`, sent by `watchActiveProfile` in `hostWindowProfiles.ts` whenever the window's engine
   profile changes, with a sequence number so a late reply can't win). The extension toolbar, popups, side panels and

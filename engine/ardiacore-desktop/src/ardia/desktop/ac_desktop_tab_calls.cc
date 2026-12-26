@@ -501,9 +501,15 @@ bool DispatchDesktopTabCall(content::WebContents* contents,
   }
   if (method == "discard") {
     base::DictValue result;
-    result.Set("outcome", args.FindBool("unload").value_or(false)
-                              ? "unsupported"
-                              : DiscardDesktopTab(contents));
+    if (!args.FindBool("unload").value_or(false)) {
+      result.Set("outcome", DiscardDesktopTab(contents));
+    } else if (!hooks.unload_keeping_history) {
+      result.Set("outcome", "unsupported");
+    } else {
+      result.Set("outcome", hooks.unload_keeping_history.Run(contents)
+                                ? "discarded"
+                                : "refused");
+    }
     ReplyDict(reply, std::move(result));
     return true;
   }

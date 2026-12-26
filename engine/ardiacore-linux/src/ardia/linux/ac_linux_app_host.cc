@@ -28,6 +28,7 @@
 #include "ardia/desktop/ac_desktop_extension_view.h"
 #include "ardia/desktop/ac_desktop_extension_view_policy.h"
 #include "ardia/desktop/ac_desktop_host_core.h"
+#include "ardia/desktop/ac_desktop_profile_unloading.h"
 #include "ardia/desktop/ac_desktop_link_to_copy.h"
 #include "ardia/desktop/ac_desktop_swipe_back.h"
 #include "ardia/desktop/ac_desktop_ruleset_hold.h"
@@ -3026,6 +3027,8 @@ class LinuxAppHost : public BrowserCollectionObserver,
     hooks.native_view = base::BindRepeating(&LinuxAppHost::NativeViewOp,
                                             weak_factory_.GetWeakPtr());
     hooks.media_command = base::BindRepeating(&RunLinuxTabMediaCommand);
+    hooks.unload_keeping_history = base::BindRepeating(
+        &LinuxAppHost::UnloadTabKeepingHistory, base::Unretained(this));
     hooks.execute_extension_action = base::BindRepeating(
         [](LinuxAppHost* host, content::WebContents* contents,
            const base::DictValue& args, DesktopTabCallReply reply) {
@@ -3083,6 +3086,40 @@ class LinuxAppHost : public BrowserCollectionObserver,
           app_reply.SendValue(std::move(result));
         },
         std::move(reply));
+  }
+
+  bool UnloadTabKeepingHistory(content::WebContents* contents) {
+    return HostsWithoutShowing(BrowserOf(contents)) &&
+           core_.UnloadTabKeepingHistory(contents);
+  }
+
+  bool HostsWithoutShowing(Browser* browser) const {
+    auto found = browser ? hosted_.find(browser) : hosted_.end();
+    return found != hosted_.end() && found->second.shown.empty();
+  }
+
+  bool ShowsExtensionViewOf(Profile* profile) const {
+    return std::ranges::any_of(extension_views_, [profile](const auto& entry) {
+      content::WebContents* view =
+          entry.second.view ? entry.second.view->contents() : nullptr;
+      return view && view->GetBrowserContext() == profile;
+    });
+  }
+
+  ardia::desktop::DesktopIdleProfileHooks IdleProfileHooks() {
+    ardia::desktop::DesktopIdleProfileHooks hooks;
+    hooks.find_tab =
+        base::BindRepeating(&LinuxAppHost::FindTab, base::Unretained(this));
+    hooks.hosts_without_showing = base::BindRepeating(
+        &LinuxAppHost::HostsWithoutShowing, base::Unretained(this));
+    hooks.shows_extension_view = base::BindRepeating(
+        &LinuxAppHost::ShowsExtensionViewOf, base::Unretained(this));
+    hooks.kept_awake = base::BindRepeating(&LinuxTabKeptAwakeCodesNow);
+    hooks.close_browser = base::BindRepeating(&LinuxAppHost::ForceCloseBrowser,
+                                              base::Unretained(this));
+    hooks.forget_profile = base::BindRepeating(&LinuxAppHost::ForgetProfile,
+                                               base::Unretained(this));
+    return hooks;
   }
 
   void DispatchTabCall(const base::DictValue& args, AppReply reply) {
@@ -3207,6 +3244,12 @@ class LinuxAppHost : public BrowserCollectionObserver,
   }
 
   void DispatchProfileOp(const base::DictValue& args, AppReply reply) {
+    if (std::optional<base::Value> result =
+            ardia::desktop::DispatchDesktopIdleProfileOp(args,
+                                                         IdleProfileHooks())) {
+      reply.SendValue(std::move(*result));
+      return;
+    }
     auto shared_reply = std::make_shared<AppReply>(std::move(reply));
     ardia::desktop::DesktopProfileOpOptions options;
     options.bundled_folder = base::BindOnce(&BundledExtensionsFolder);

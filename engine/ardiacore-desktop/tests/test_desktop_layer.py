@@ -15,11 +15,10 @@ LINUX = REPO / 'engine/ardiacore-linux/src/ardia/linux'
 WIN = REPO / 'scripts/windows/engine/src/ardia/win'
 CHROMIUM_HEADERS = ('ac_desktop_clipboard.h', 'ac_desktop_crash.h', 'ac_desktop_document_reducer.h',
                     'ac_desktop_engine_api.h', 'ac_desktop_engine_ops.h', 'ac_desktop_extension_view.h',
-                    'ac_desktop_host_core.h', 'ac_desktop_link_to_copy.h',
-                    'ac_desktop_pip.h', 'ac_desktop_platform.h', 'ac_desktop_profile_ops.h',
-                    'ac_desktop_sleep_core.h', 'ac_desktop_swipe_back.h', 'ac_desktop_tab_observer.h',
-                    'ac_desktop_tab_calls.h', 'ac_desktop_tab_policy.h',
-                    'ac_desktop_window_ops.h')
+                    'ac_desktop_host_core.h', 'ac_desktop_link_to_copy.h', 'ac_desktop_pip.h',
+                    'ac_desktop_platform.h', 'ac_desktop_profile_ops.h', 'ac_desktop_profile_unloading.h',
+                    'ac_desktop_sleep_core.h', 'ac_desktop_swipe_back.h', 'ac_desktop_tab_calls.h',
+                    'ac_desktop_tab_observer.h', 'ac_desktop_tab_policy.h', 'ac_desktop_window_ops.h')
 FORBIDDEN_INCLUDE = re.compile(r'#include [<"](unistd\.h|fcntl\.h|sys/|windows\.h|dwmapi\.h|gtk|gio/|glib|dbus/|ui/ozone|ui/gtk|'
                                r'wayland|X11/|ardia/linux/|ardia/win/|libsecret|base/posix/|base/win/)')
 
@@ -2295,6 +2294,10 @@ base::FilePath DesktopProfilePath(ProfileManager*, const ParsedDesktopProfile& p
 
 Profile* g_resolved_profile = nullptr;
 std::vector<std::string> g_resolve_calls;
+std::vector<Profile*> g_kept_profiles;
+void KeepLeavingDesktopProfile(Profile* profile) {
+  g_kept_profiles.push_back(profile);
+}
 void ResolveDesktopProfile(std::string_view name,
                            bool create_otr_if_needed,
                            DesktopProfileCallback done,
@@ -2576,6 +2579,7 @@ int main() {
     load.Set("profile", "Work");
     assert(run(load).FindBool("ok") == true);
     assert(g_resolve_calls.back() == "Work");
+    assert(g_kept_profiles == std::vector<Profile*>{&regular});
 
     base::DictValue load_private;
     load_private.Set("op", "load");
@@ -2613,6 +2617,7 @@ int main() {
     const base::DictValue fetched = run(ok_icon);
     assert(fetched.FindBool("bytes") == true);
     assert(*fetched.FindString("data") == "AQID");
+    assert(g_kept_profiles.size() == 1);
     assert(g_icon_fetches.size() == 1);
     assert(g_icon_fetches[0].second == network::SimpleURLLoader::kMaxBoundedStringDownloadSize);
 

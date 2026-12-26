@@ -367,8 +367,6 @@ source_set("linux") {
     "ac_linux_updates.cc",
     "ac_linux_updates.h",
     "ac_linux_updates_policy.h",
-    "ac_linux_idle_profile_engine.cc",
-    "ac_linux_idle_profile_engine.h",
     "ac_linux_idle_profiles.cc",
     "ac_linux_idle_profiles.h",
     "ac_linux_saved_history.cc",

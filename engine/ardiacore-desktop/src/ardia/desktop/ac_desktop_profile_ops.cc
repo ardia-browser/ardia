@@ -11,6 +11,7 @@
 
 #include "ardia/desktop/ac_desktop_paths.h"
 #include "ardia/desktop/ac_desktop_engine_api.h"
+#include "ardia/desktop/ac_desktop_profile_unloading.h"
 #include "ardia/desktop/ac_desktop_ruleset_hold.h"
 #include "base/base64.h"
 #include "base/base_paths.h"
@@ -581,6 +582,7 @@ void FinishDesktopProfileLoad(
     std::move(done).Run(ErrorDict("the profile did not load"));
     return;
   }
+  KeepLeavingDesktopProfile(profile);
   std::move(done).Run(OkDict());
 }
 

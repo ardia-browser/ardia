@@ -158,6 +158,7 @@ class DesktopHostCore {
       bool allow_before_unload,
       base::OnceCallback<void(Browser*)> hide_if_shown);
   void DeleteClosedTab(content::WebContents* contents);
+  bool UnloadTabKeepingHistory(content::WebContents* contents);
 
   void CloseBrowsersOfProfile(
       Profile* profile,

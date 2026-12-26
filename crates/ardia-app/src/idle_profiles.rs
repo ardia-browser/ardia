@@ -495,12 +495,12 @@ impl AppCoordinator {
                 self.forget_profile_binding(profile);
             }
         }
-        self.bridge
-            .lock()
-            .lifecycle
-            .profiles
-            .unloaded
-            .insert(folder);
+        {
+            let mut bridge = self.bridge.lock();
+            let book = &mut bridge.lifecycle.profiles;
+            book.idle.idle_since.remove(&folder);
+            book.unloaded.insert(folder);
+        }
         ardia_telemetry::counts::count("profiles_unloaded");
         self.schedule_memory_trim();
         log::info!("an idle profile was unloaded to save memory");
@@ -1248,6 +1248,29 @@ mod tests {
         assert_eq!(h.ep(&work), Some(engine));
         app.check_idle_profiles(&state, due);
         assert!(h.ep(&work).is_none() && !h.alive(engine));
+    }
+
+    #[test]
+    fn a_profile_loaded_again_right_after_its_unload_gets_a_full_idle_delay() {
+        let _scope = ControlScope::isolated();
+        let h = Harness::new(0);
+        let work = h.create_profile("Work");
+        h.enable_unload();
+        h.pump();
+        let app = h.app();
+        let (first, unloaded) = (1_000_000, 1_000_000 + FIVE_MIN);
+        assert!(app.resolve_profile(&work).is_some());
+        app.check_idle_profiles(&h.snap(), first);
+        app.check_idle_profiles(&h.snap(), unloaded);
+        assert!(h.ep(&work).is_none());
+        assert!(app.resolve_profile(&work).is_some());
+        let reopened = unloaded + CHECK_EVERY_MS;
+        app.check_idle_profiles(&h.snap(), reopened);
+        assert!(h.ep(&work).is_some());
+        app.check_idle_profiles(&h.snap(), reopened + FIVE_MIN - 1);
+        assert!(h.ep(&work).is_some());
+        app.check_idle_profiles(&h.snap(), reopened + FIVE_MIN);
+        assert!(h.ep(&work).is_none());
     }
 
     #[test]

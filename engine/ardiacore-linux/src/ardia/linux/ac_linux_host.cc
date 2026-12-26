@@ -81,7 +81,7 @@
 #include "ardia/desktop/ac_desktop_tab_policy.h"
 #include "ardia/linux/ac_linux_kept_awake.h"
 #include "ardia/linux/ac_linux_tab_sleep.h"
-#include "ardia/linux/ac_linux_idle_profile_engine.h"
+#include "ardia/desktop/ac_desktop_profile_unloading.h"
 #include "ardia/linux/ac_linux_idle_profiles.h"
 #include "ardia/linux/ac_linux_saved_history.h"
 #include "ardia/linux/ac_linux_saved_history_engine.h"
@@ -2433,13 +2433,13 @@ class HostMessageHandler : public content::WebUIMessageHandler,
         state.loaded = engine_profile;
         state.regular = engine_profile && !engine_profile->IsOffTheRecord() && !private_request &&
                         profile_name->kind != ardiacore::linux_profiles::ProfileKind::kPrivate;
-        if (state.regular) state.held_open_by = ardiacore::LinuxProfileHeldOpenBy(engine_profile);
+        if (state.regular) state.held_open_by = ardia::desktop::DesktopProfileHeldOpenBy(engine_profile);
         std::vector<ardiacore::LinuxIdleProfileWindow> windows;
         if (state.regular) {
           for (const auto& [window, other] : Hosts()) windows.push_back(other->IdleProfileWindow(engine_profile));
         }
         return Resolve(id, base::Value(ardiacore::UnloadLinuxIdleProfile(
-            state, windows, [engine_profile] { return ardiacore::ReleaseLinuxIdleProfile(engine_profile); })));
+            state, windows, [engine_profile] { return ardia::desktop::ReleaseDesktopIdleProfile(engine_profile); })));
       }
       if (name == "profiles.loaded") {
         base::ListValue loaded;
@@ -3484,7 +3484,7 @@ ardiacore::LinuxIdleProfileWindow ShellHostView::IdleProfileWindow(Profile* prof
     const base::WeakPtr<content::WebContents> page = contents->GetWeakPtr();
     tab.can_keep_history = [page] { return page && ardia::CanKeepTabHistory(page.get()); };
     tab.discarded = [page] { return page && page->WasDiscarded(); };
-    tab.sleeps = [page](bool sleep) { return page && ardiacore::LinuxTabSleepsOrCanSleep(page.get(), sleep); };
+    tab.sleeps = [page](bool sleep) { return page && ardia::desktop::DesktopTabSleepsOrCanSleep(page.get(), sleep); };
     tab.keep_history = [page] { return page && ardia::KeepTabHistory(page.get()); };
     tab.unload = [host, page] {
       if (!host || !page || !page->WasDiscarded() || !ardia::KeepTabHistoryWhenClosed(page.get())) return false;

@@ -18,7 +18,6 @@ inline constexpr int kLinuxLinkControl = 4;
 inline constexpr int kLinuxLinkMeta = 8;
 
 int LinuxLinkKeyFlags(std::string_view key);
-bool LinuxKeyOnlyModifies(int windows_key_code);
 
 struct LinuxLinkPoint {
   double x = 0;

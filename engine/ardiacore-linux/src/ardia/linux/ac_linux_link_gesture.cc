@@ -2,6 +2,8 @@
 
 #include <utility>
 
+#include "ardia/linux/ac_linux_page_shortcuts.h"
+
 namespace ardiacore {
 
 int LinuxLinkKeyFlags(std::string_view key) {
@@ -10,14 +12,6 @@ int LinuxLinkKeyFlags(std::string_view key) {
   if (key == "altShift") return kLinuxLinkAlt | kLinuxLinkShift;
   if (key == "altMeta") return kLinuxLinkAlt | kLinuxLinkMeta;
   return 0;
-}
-
-bool LinuxKeyOnlyModifies(int windows_key_code) {
-  constexpr int kShift = 0x10, kMenu = 0x12, kCapsLock = 0x14, kLeftSuper = 0x5B, kRightSuper = 0x5C, kLeftShift = 0xA0,
-                kRightMenu = 0xA5;
-  return (windows_key_code >= kShift && windows_key_code <= kMenu) || windows_key_code == kCapsLock ||
-         windows_key_code == kLeftSuper || windows_key_code == kRightSuper ||
-         (windows_key_code >= kLeftShift && windows_key_code <= kRightMenu);
 }
 
 bool LinuxInputActivity::Note(double now) {
@@ -76,7 +70,7 @@ void LinuxLinkGestureGate::NoteRelease(uintptr_t surface, int flags, double now,
 }
 
 void LinuxLinkGestureGate::NoteKey(int windows_key_code) {
-  if (!LinuxKeyOnlyModifies(windows_key_code)) key_since_up_ = true;
+  if (!linux_app::IsModifierOnlyKey(windows_key_code)) key_since_up_ = true;
 }
 
 void LinuxLinkGestureGate::Forget(uintptr_t surface) {

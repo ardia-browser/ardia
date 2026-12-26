@@ -286,7 +286,7 @@ void Gestures() {
   gate.NoteRelease(1, 0, 50.0, std::nullopt);
   const uint64_t clicked = gate.PlainClick(1, 50.1);
   Expect(clicked != 0, "a plain click counts as one");
-  for (int key : {0x10, 0x11, 0x12, 0x14, 0x5B, 0x5C, 0xA0, 0xA5}) {
+  for (int key : {0x10, 0x11, 0x12, 0x14, 0x5B, 0x5C, 0xA0, 0xA5, 0xE1}) {
     gate.NoteKey(key);
     Expect(gate.PlainClick(1, 50.1) == clicked, "a modifier alone opens nothing, so the click still counts");
   }

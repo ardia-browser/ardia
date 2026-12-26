@@ -133,6 +133,7 @@ struct MockState {
     pip_close_pauses_video: bool,
     forced_adoptions: HashMap<EngineTabId, Adoption>,
     held_closes: HashSet<EngineTabId>,
+    going_tabs: HashSet<EngineTabId>,
     held_window_closes: HashSet<EngineWindowId>,
     unlistable_windows: HashSet<EngineWindowId>,
     video_upscaling: bool,
@@ -163,6 +164,8 @@ struct MockState {
     redirects: HashMap<String, String>,
     profile_info_errors: HashMap<EngineProfileId, EngineError>,
     idle_unload_error: Option<EngineError>,
+    kept_data: Vec<BrowsingDataKind>,
+    forgotten_downloads: Vec<String>,
     defer_tab_opens: bool,
     opening_tabs: HashMap<EngineTabId, (i32, Vec<EngineEvent>)>,
     defer_component_loads: bool,
@@ -1364,7 +1367,11 @@ impl BrowserEngine for MockBrowserEngine {
         if let Some(profile) = state.profiles.get_mut(&id) {
             profile.released = false;
         }
-        Reply::ok(id)
+        drop(state);
+        let kind = crate::mock_gate::HeldKind::LoadProfile {
+            folder: directory_name.to_owned(),
+        };
+        self.gate.pass(kind, Reply::ok(id))
     }
 
     fn off_the_record_profile(&self, profile: EngineProfileId) -> Reply<EngineProfileId> {
@@ -1507,7 +1514,9 @@ impl BrowserEngine for MockBrowserEngine {
         state
             .calls
             .push(MockCall::ClearBrowsingData(profile, kinds.to_vec()));
-        if kinds.contains(&BrowsingDataKind::History) {
+        if kinds.contains(&BrowsingDataKind::History)
+            && !state.kept_data.contains(&BrowsingDataKind::History)
+        {
             let cutoff_all = since_ms.is_none();
             for tab in state
                 .tabs
@@ -1522,9 +1531,10 @@ impl BrowserEngine for MockBrowserEngine {
             }
         }
         let dir = state.profile(profile).map(|p| p.info.path.clone());
+        let answer = state.answer_clear(kinds);
         drop(state);
         self.clear_ended_downloads(&dir.unwrap_or_default(), kinds, since_ms);
-        Reply::ok(())
+        Reply::ready(answer)
     }
 
     fn clear_container(
@@ -1641,6 +1651,13 @@ impl BrowserEngine for MockBrowserEngine {
                 WindowCommand::Close if state.held_window_closes.contains(&window) => {}
                 WindowCommand::Close => {
                     let tabs = state.window(window)?.tabs.clone();
+                    if tabs.iter().any(|tab| state.held_closes.contains(tab)) {
+                        state.calls.push(MockCall::Window(window, command));
+                        drop(state);
+                        self.bus
+                            .publish(EngineEvent::WindowCloseCancelled { window });
+                        return Ok(());
+                    }
                     let asking = tabs.iter().copied().find(|tab| {
                         state
                             .tabs
@@ -1935,7 +1952,11 @@ impl BrowserEngine for MockBrowserEngine {
     }
 
     fn tab_info(&self, tab: EngineTabId) -> EngineResult<TabInfo> {
-        Ok(self.state.lock().tab(tab)?.info.clone())
+        let mut state = self.state.lock();
+        if state.going_tabs.contains(&tab) {
+            return Err(EngineError::UnknownTab(tab));
+        }
+        Ok(state.tab(tab)?.info.clone())
     }
 
     fn native_view_handle(&self, tab: EngineTabId) -> EngineResult<NativeView> {
@@ -2047,6 +2068,9 @@ impl BrowserEngine for MockBrowserEngine {
                 }
                 TabCommand::Focus => events.push(EngineEvent::FocusGained { tab }),
                 TabCommand::Close if state.held_closes.contains(&tab) => {}
+                TabCommand::CloseNow if state.held_closes.contains(&tab) => {
+                    state.going_tabs.insert(tab);
+                }
                 TabCommand::Close | TabCommand::CloseNow if state.closes_after_answer(tab) => {}
                 TabCommand::Close | TabCommand::CloseNow => state.remove_tab(tab, &mut events),
                 TabCommand::Find { text, .. } => {
@@ -2919,6 +2943,13 @@ mod tests {
         );
         assert!(entries.last().unwrap().current);
         assert!(!engine.tab_info(tab).unwrap().can_go_forward);
+        let history = [BrowsingDataKind::History];
+        for (kept, left) in [(&history[..], 3), (&[][..], 1)] {
+            engine.keep_data(kept);
+            let cleared = block_on(engine.clear_browsing_data(profile, &history, None));
+            assert_eq!(cleared.is_ok(), kept.is_empty());
+            assert_eq!(engine.navigation_entries(tab).unwrap().len(), left);
+        }
     }
 
     #[test]

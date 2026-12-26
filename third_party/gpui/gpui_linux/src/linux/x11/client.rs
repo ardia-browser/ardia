@@ -2275,7 +2275,11 @@ impl X11Client {
             parent_window,
             supports_xinput_gestures,
             is_bgr,
-        )?;
+        );
+        if window.is_err() {
+            state.floating_windows.remove(&x_window);
+        }
+        let window = window?;
         check_reply(
             || "Failed to set XdndAware property",
             state.xcb_connection.change_property32(
@@ -2482,16 +2486,20 @@ impl X11Client {
         Some(handles)
     }
 
+    fn focused_window(&self) -> Option<X11WindowStatePtr> {
+        let focused = self.0.borrow().keyboard_focused_window?;
+        self.get_window(focused)
+    }
+
     pub(crate) fn window_identifier(
         &self,
     ) -> impl Future<Output = Option<WindowIdentifier>> + Send + 'static {
-        let state = self.0.borrow();
-        state
-            .keyboard_focused_window
-            .and_then(|focused_window| state.windows.get(&focused_window))
-            .map(|window| window.window.x_window as u64)
-            .map(|x_window| std::future::ready(Some(WindowIdentifier::from_xid(x_window))))
-            .unwrap_or(std::future::ready(None))
+        let owner = self.focused_window().map(|window| window.x_window as u64);
+        std::future::ready(owner.map(WindowIdentifier::from_xid))
+    }
+
+    pub(crate) fn picker_opened(&self) -> Option<crate::linux::open_pickers::OpenPicker> {
+        Some(self.focused_window()?.pickers.opened())
     }
 }
 

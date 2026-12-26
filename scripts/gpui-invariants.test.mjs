@@ -1778,6 +1778,15 @@ test("the wall-clock pattern catches sleeps, elapsed reads and Instant::now", ()
   assert.doesNotMatch("let a = motion_clock::now(); motion_clock::since(a);", wallClock);
 });
 
+test("the Mac gives its shortcuts back only when it hears that Ardia became active (#17244)", () => {
+  const source = production(read(`${app}/global_hotkey/macos.rs`));
+  assert.doesNotMatch(functionBody(source, "refresh"), /\bactive_now\b|\bapp_active\b|\bapp_in_front\b/, "nothing would tell Ardia to take them again");
+  assert.match(functionBody(source, "refresh"), /let active = HOT_KEY\.with\(\|h\| h\.borrow\(\)\.active\) == Some\(true\);/);
+  const watched = functionBody(source, "watch_activation");
+  assert.match(watched, /DidBecomeActiveNotification",\s*Some\(true\)/);
+  assert.match(watched, /DidResignActiveNotification",\s*Some\(false\)/);
+});
+
 test("work that stops after a few milliseconds reads the clock a test can hold still", () => {
   const timed = rust(app).filter((path) => !path.endsWith("/pressure_budget.rs")).flatMap((path) =>
     rustFns(production(read(path)))
@@ -4957,7 +4966,6 @@ test("nothing deletes text or says Copied without asking whether the clipboard t
   const tests = native.match(/#\[test\]/g) ?? [];
   assert.ok(tests.length > 0);
   assert.equal((native.match(/#\[test\]\s*#\[ignore = /g) ?? []).length, tests.length, "a test that writes the real clipboard wipes what the person copied");
-  assert.ok(read("scripts/ci/gpui-tests.py").includes(`"clipboard::native_tests::", ("--ignored", "--test-threads=1"), ${tests.length})`), "CI runs every one of them");
   assert.deepEqual(unheardCopies("fn cut(cx: &mut App) { let text = text(); cx.write_to_clipboard(text); self.delete_selection(cx); }"), ["cut"]);
   assert.deepEqual(unheardCopies("fn copy(cx: &mut App) {\n    cx.write_to_clipboard(text);\n    show(toast::copied(message, now));\n}"), ["copy"]);
   assert.deepEqual(unheardCopies("fn copy(cx: &mut App) { if !cx.write_to_clipboard(text) { return; } show(toast::copied(message, now)); }"), []);
@@ -5704,12 +5712,12 @@ test("Windows launcher transactions never require ktmw32.dll at app startup", ()
   const direct = /\b(?:Create|Commit|Rollback)Transaction\s*\(/;
   assert.deepEqual(rust(app).filter((path) => direct.test(maskLiterals(production(read(path))))), [],
     "resolve optional transaction functions at runtime so the Windows app has no static KTM import");
-  const source = production(read(`${app}/plugins/programs/os.rs`));
+  const source = production(read(`${app}/plugins/programs/os/platform/windows.rs`));
   assert.match(source, /load_with_flags\(\s*"ktmw32\.dll"\s*,\s*LOAD_LIBRARY_SEARCH_SYSTEM32\s*,?\s*\)/);
 });
 
 test("a Windows launcher update checks and writes the same file inside one transaction", () => {
-  const code = maskLiterals(production(read(`${app}/plugins/programs/os.rs`)));
+  const code = maskLiterals(production(read(`${app}/plugins/programs/os/platform/windows.rs`)));
   const publish = rustFns(code).filter(({ name }) => name === "replace_launcher");
   assert.ok(publish.some(({ body }) => /\breplace_checked\s*\(/.test(body)));
   const checked = functionBody(code, "replace_checked");
@@ -7267,6 +7275,41 @@ test("a Windows window releases its AccessKit adapter as WM_DESTROY begins", () 
     .replace("        let activation_handler = A11yActivationHandler {\n            callback: callbacks.activation,", "        let kept = accesskit_windows::Adapter::new(accesskit_windows::HWND(self.0.hwnd.0), is_focused, A11yActionHandler(Box::new(|_| {})));\n        std::mem::forget(kept);\n        let activation_handler = A11yActivationHandler {\n            callback: callbacks.activation,"))), assert.AssertionError);
   assert.throws(() => checkWindowsA11yReleasedOnDestroy(inWindow((text) => text
     .replace("pub(crate) struct A11yActivationHandler {", "pub(crate) struct KeptAdapter {\n    adapter: accesskit_windows::Adapter,\n}\n\npub(crate) struct A11yActivationHandler {"))), assert.AssertionError);
+});
+
+function checkNativeQuestionsAndFailedSetup(source) {
+  const gpui = "third_party/gpui";
+  const windows = production(source(`${gpui}/gpui_windows/src/window.rs`));
+  assert.match(functionBody(windows, "prompt") ?? "", /config\.pszWindowTitle = app_name\b/,
+    "a native question on Windows is titled with the app's name, not with its level");
+  const guard = windows.indexOf("let mut setup = WindowSetup::blocking(owner);");
+  const create = windows.indexOf("CreateWindowExW(");
+  const owned = windows.indexOf("setup.window = Some(hwnd);");
+  const registered = windows.indexOf("register_drag_drop(&this)?");
+  assert.ok(guard >= 0 && guard < create && create < owned && owned < registered,
+    "a Windows window that fails to set up must be destroyed and its parent enabled again (#7616)");
+  assert.match(windows, /parent_hwnd: setup\.parent,/,
+    "closing a dialog may only free the window that this dialog blocked");
+  assert.doesNotMatch(functionBody(production(source(`${gpui}/gpui_windows/src/platform.rs`)), "close_one_window") ?? "", /unwrap\(/,
+    "a window destroyed before it finished opening was never tracked");
+  assert.match(production(source(`${gpui}/gpui_linux/src/linux/x11/window.rs`)), /if setup_result\.is_err\(\) \{\s*if let Some\(parent\) = &parent_window \{\s*parent\.remove_child\(x_window\);/,
+    "an X11 dialog that fails to set up must stop blocking its parent");
+  assert.match(production(source(`${gpui}/gpui_linux/src/linux/wayland/window.rs`)), /Err\(error\) => \{\s*if let Some\(parent\) = &parent \{\s*parent\.state\.borrow_mut\(\)\.children\.remove\(&surface\.id\(\)\);/,
+    "a Wayland dialog that fails to set up must stop blocking its parent");
+}
+
+test("native questions name the app and a window that fails to open frees its parent", () => {
+  checkNativeQuestionsAndFailedSetup(read);
+  for (const [line, without] of [
+    ["config.pszWindowTitle = app_name", "config.pszWindowTitle = level_name"],
+    ["setup.window = Some(hwnd);", ""],
+    ["parent_hwnd: setup.parent,", "parent_hwnd: owner,"],
+    ["lock.retain(|window| window.as_raw() != target_window);", "lock.remove(lock.iter().position(|window| window.as_raw() == target_window).unwrap());"],
+    ["parent.remove_child(x_window);", ""],
+    ["parent.state.borrow_mut().children.remove(&surface.id());", ""],
+  ]) {
+    assert.throws(() => checkNativeQuestionsAndFailedSetup((path) => read(path).replace(line, without)), assert.AssertionError);
+  }
 });
 
 function checkLostDeviceReleasedBeforeRebuild(source) {

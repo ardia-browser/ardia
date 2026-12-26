@@ -9,12 +9,14 @@ use serde_json::Value;
 mod cleared;
 mod deleted_profile;
 mod forgotten;
+mod history_keys;
 mod shared_list;
 mod whole_closes;
 pub(crate) use whole_closes::settle_closed_tabs;
 
 pub use cleared::ClearedTabs;
 pub use forgotten::{Removed, forget_removed_pages};
+pub use history_keys::{HistoryKeys, drop_history_keys_in_use, history_keys_of};
 pub use shared_list::SharedList;
 
 pub const MAX_CLOSED_TABS: usize = 50;

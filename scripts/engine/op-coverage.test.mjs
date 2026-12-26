@@ -21,6 +21,10 @@ const DESKTOP_HOSTS_ONLY_OPS = new Map([
     "engine.setDefaultSearchEngine",
     "syncs Chromium's own page context menu search, which the Linux and Windows hosts show; macOS builds its own menu",
   ],
+  [
+    "profile.clearBrowsingData",
+    "macOS calls the ac_browsing_data_clear service behind it directly; ArdiaCore's own clearBrowsingData reports no result",
+  ],
 ]);
 const EXTENSION_VIEW_ONLY_OPS = new Set(["setPopupMaxHeight"]);
 const ALLOWED_DESKTOP_VERBS = new Set(["tab.op", "tab.call", "tab.close", "tab.show"]);

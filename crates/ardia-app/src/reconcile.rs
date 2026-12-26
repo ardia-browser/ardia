@@ -4963,7 +4963,7 @@ mod little_frame_tests {
             futures::task::LocalSpawnExt::spawn_local(&spawner, task).unwrap()
         });
         let mut answer = app.clear_browsing_data_for(home, request);
-        assert_eq!(closed(), 0, "the entries go when clearing starts");
+        assert_eq!(closed(), 1, "the entries stay until the engine cleared");
         assert_eq!(answer.try_recv(), Ok(None), "the engine is still clearing");
         app.store().edit(|state| {
             let mut next = state.clone();
@@ -4975,7 +4975,7 @@ mod little_frame_tests {
             Some((next, ()))
         });
         close(during);
-        assert_eq!(closed(), 1);
+        assert_eq!(closed(), 2);
         for _ in 0..12 {
             pool.run_until_stalled();
             pump_settled(&app);

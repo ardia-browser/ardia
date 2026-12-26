@@ -1,7 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+#[cfg(test)]
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use ardia_shell::{DirectorySource, RuntimeConfig, ShellRuntime, ThemePalette};
@@ -54,7 +56,7 @@ pub mod upgrade;
 mod work;
 
 use entry::{Entry, still_approved};
-use work::WorkGuard;
+use work::{Work, WorkGuard};
 
 pub use ops::theme_info;
 pub use safe::Inspected;
@@ -91,7 +93,7 @@ pub struct Manager {
     lifecycle: Mutex<()>,
     launch: safe::LaunchGate,
     stopped: AtomicBool,
-    pending_work: AtomicUsize,
+    work: Work,
     folder_watch: Mutex<Option<Arc<crate::folder_watch::FolderWatcher>>>,
     journal: Arc<super::event_journal::EventJournal>,
     journal_watch: Mutex<Option<super::env::Guard>>,
@@ -140,7 +142,9 @@ impl Manager {
             &config.data_dir,
             config.persist_grants,
         ));
-        let (shown, asked) = shown::Shown::new(super::official::read_receipts(&config.data_dir));
+        let work = Work::default();
+        let receipts = super::official::read_receipts(&config.data_dir);
+        let (shown, asked) = shown::Shown::new(receipts, work.reads.clone());
         #[cfg(test)]
         let tree_hashes_before = crate::plugins::official::tree_hashes_so_far();
         let manager = Arc::new(Manager {
@@ -154,7 +158,7 @@ impl Manager {
             lifecycle: Mutex::new(()),
             launch: safe::LaunchGate::default(),
             stopped: AtomicBool::new(false),
-            pending_work: AtomicUsize::new(0),
+            work,
             folder_watch: Mutex::new(None),
             journal,
             journal_watch: Mutex::new(None),
@@ -192,10 +196,6 @@ impl Manager {
     }
 
     #[cfg(test)]
-    pub fn settled(&self) -> bool {
-        self.pending_work.load(Ordering::Acquire) == 0
-    }
-
     #[cfg(test)]
     pub fn theme_snapshot(&self) -> (ThemeInfo, Option<ThemePalette>, u64) {
         let pushed = self.palette.read();

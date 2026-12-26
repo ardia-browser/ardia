@@ -6,6 +6,7 @@ use parking_lot::Mutex;
 
 use super::super::official::{self, Receipt};
 use super::Manager;
+use super::work::{Reading, Reads};
 use crate::counted;
 use crate::plugins::folders::OFFICIAL_FOLDER;
 use crate::plugins::official::Store;
@@ -26,7 +27,8 @@ struct Latest {
 
 pub(super) struct Shown {
     latest: Mutex<Latest>,
-    ask: SyncSender<counted::Counted<()>>,
+    ask: SyncSender<counted::Counted<Reading>>,
+    reads: Reads,
     #[cfg(test)]
     landing: parking_lot::Condvar,
 }
@@ -34,7 +36,8 @@ pub(super) struct Shown {
 impl Shown {
     pub(super) fn new(
         receipts: BTreeMap<String, Receipt>,
-    ) -> (Self, Receiver<counted::Counted<()>>) {
+        reads: Reads,
+    ) -> (Self, Receiver<counted::Counted<Reading>>) {
         let (ask, asked) = sync_channel(1);
         let seen = Arc::new(Seen {
             receipts,
@@ -46,6 +49,7 @@ impl Shown {
                 ..Latest::default()
             }),
             ask,
+            reads,
             #[cfg(test)]
             landing: parking_lot::Condvar::new(),
         };
@@ -57,13 +61,13 @@ impl Shown {
     }
 
     pub(super) fn ask(&self) {
-        let _ = self.ask.try_send(counted::Counted::new(()));
+        let _ = self.ask.try_send(counted::Counted::new(self.reads.begin()));
     }
 
     pub(super) fn asker(&self) -> impl FnOnce() + Send + 'static {
-        let ask = self.ask.clone();
+        let (ask, reads) = (self.ask.clone(), self.reads.clone());
         move || {
-            let _ = ask.try_send(counted::Counted::new(()));
+            let _ = ask.try_send(counted::Counted::new(reads.begin()));
         }
     }
 
@@ -103,7 +107,9 @@ impl Shown {
 
     #[cfg(test)]
     fn asked_again(&self) -> bool {
-        self.ask.try_send(counted::Counted::new(())).is_err()
+        self.ask
+            .try_send(counted::Counted::new(self.reads.begin()))
+            .is_err()
     }
 
     #[cfg(test)]
@@ -121,7 +127,7 @@ impl Shown {
 }
 
 impl Manager {
-    pub(super) fn look_when_asked(self: &Arc<Self>, asked: Receiver<counted::Counted<()>>) {
+    pub(super) fn look_when_asked(self: &Arc<Self>, asked: Receiver<counted::Counted<Reading>>) {
         let manager = Arc::downgrade(self);
         let started =
             counted::utility_under("ardia-plugins-v3-shown", counted::token(), move || {
@@ -129,7 +135,7 @@ impl Manager {
                     let Some(manager) = manager.upgrade() else {
                         return;
                     };
-                    ask.run(|()| {
+                    ask.run(|_reading| {
                         if manager.look_at_officials() {
                             manager.env.changed();
                         }
@@ -331,7 +337,7 @@ mod tests {
 
     struct Model {
         shown: Shown,
-        asked: Receiver<counted::Counted<()>>,
+        asked: Receiver<counted::Counted<Reading>>,
         installs: u32,
         kit: Option<u32>,
         elsewhere: u32,
@@ -362,7 +368,7 @@ mod tests {
 
     impl Model {
         fn new() -> Self {
-            let (shown, asked) = Shown::new(on_disk(None, 0).receipts);
+            let (shown, asked) = Shown::new(on_disk(None, 0).receipts, Reads::default());
             Model {
                 shown,
                 asked,

@@ -1504,6 +1504,9 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         detail: Option<&str>,
         answers: &[PromptButton],
     ) -> Option<oneshot::Receiver<usize>>;
+    fn has_native_dialog(&self) -> bool {
+        false
+    }
     fn activate(&self);
     fn activate_with_token(&self, _token: &str) {
         self.activate();

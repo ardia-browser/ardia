@@ -101,6 +101,7 @@ impl ScreenCaptureStream for TestScreenCaptureStream {
 
 #[cfg(any(test, feature = "test-support"))]
 struct TestPrompt {
+    window: AnyWindowHandle,
     msg: String,
     detail: Option<String>,
     answers: Vec<String>,
@@ -366,6 +367,15 @@ impl TestPlatform {
     }
 
     #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn has_prompt_in(&self, window: AnyWindowHandle) -> bool {
+        self.prompts
+            .borrow()
+            .multiple_choice
+            .iter()
+            .any(|prompt| prompt.window == window && !prompt.tx.is_canceled())
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_screen_capture_sources(&self, sources: Vec<TestScreenCaptureSource>) {
         *self.screen_capture_sources.borrow_mut() = sources;
     }
@@ -375,6 +385,7 @@ impl TestPlatform {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn prompt(
         &self,
+        window: AnyWindowHandle,
         msg: &str,
         detail: Option<&str>,
         answers: &[PromptButton],
@@ -385,6 +396,7 @@ impl TestPlatform {
             .borrow_mut()
             .multiple_choice
             .push_back(TestPrompt {
+                window,
                 msg: msg.to_string(),
                 detail: detail.map(|s| s.to_string()),
                 answers,
@@ -393,12 +405,18 @@ impl TestPlatform {
         rx
     }
 
+    #[cfg(not(any(test, feature = "test-support")))]
+    pub(crate) fn has_prompt_in(&self, _window: AnyWindowHandle) -> bool {
+        false
+    }
+
     /// Benchmarks have no API to answer a prompt, so this doesn't retain it
     /// for later inspection; dropping the sender immediately cancels the
     /// returned receiver instead of leaving it pending indefinitely.
     #[cfg(not(any(test, feature = "test-support")))]
     pub(crate) fn prompt(
         &self,
+        _window: AnyWindowHandle,
         _msg: &str,
         _detail: Option<&str>,
         _answers: &[PromptButton],

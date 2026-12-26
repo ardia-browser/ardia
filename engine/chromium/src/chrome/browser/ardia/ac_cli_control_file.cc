@@ -217,26 +217,38 @@ ControlFileError UnsafeControlFolder(int dir_fd, const base::FilePath& dir) {
   return {};
 }
 
-bool OnlyOwnerCanRead(int fd) {
+bool OnlyOwnerCanRead(int fd, int& system_error) {
+  system_error = 0;
   if (fchmod(fd, S_IRUSR | S_IWUSR) != 0) {
+    system_error = errno;
     return false;
   }
 #if BUILDFLAG(IS_MAC)
   if (ExtendedAcl(fd) != AclState::kNone) {
     acl_t empty = acl_init(0);
     if (!empty) {
+      system_error = errno;
       return false;
     }
-    const bool cleared = acl_set_fd_np(fd, empty, ACL_TYPE_EXTENDED) == 0;
+    if (acl_set_fd_np(fd, empty, ACL_TYPE_EXTENDED) != 0) {
+      system_error = errno;
+    }
     acl_free(empty);
-    if (!cleared || ExtendedAcl(fd) != AclState::kNone) {
+    if (system_error != 0) {
+      return false;
+    }
+    if (const AclState left = ExtendedAcl(fd); left != AclState::kNone) {
+      system_error = left == AclState::kUnknown ? errno : 0;
       return false;
     }
   }
 #endif
   struct stat info;
-  return fstat(fd, &info) == 0 && S_ISREG(info.st_mode) &&
-         info.st_uid == geteuid() &&
+  if (fstat(fd, &info) != 0) {
+    system_error = errno;
+    return false;
+  }
+  return S_ISREG(info.st_mode) && info.st_uid == geteuid() &&
          (info.st_mode & 07777) == (S_IRUSR | S_IWUSR);
 }
 
@@ -285,12 +297,13 @@ ControlFileError WriteControlFile(const base::FilePath& path,
   if (fd < 0) {
     return SystemFailure("create", "write", path, errno);
   }
-  bool written = OnlyOwnerCanRead(fd);
+  int privacy_error = 0;
+  bool written = OnlyOwnerCanRead(fd, privacy_error);
   ControlFileError error;
   if (!written) {
     error = {base::StrCat({"Couldn't write ", path.value(),
                            ": it couldn't be made readable only by you"}),
-             "notPrivate"};
+             "notPrivate", static_cast<uint32_t>(privacy_error)};
   } else {
     written = base::WriteFileDescriptor(fd, contents) && fsync(fd) == 0;
     if (!written) {

@@ -135,9 +135,13 @@ std::optional<policy::Identity> ProcessIdentity() {
       return std::nullopt;
     }
     const base::win::ScopedHandle token(raw);
-    policy::Identity who{TokenSid(token.get(), TokenUser),
-                         TokenSid(token.get(), TokenOwner)};
-    if (!policy::ValidSid(who.user) || !policy::ValidSid(who.owner)) {
+    policy::Identity who;
+    who.user = TokenSid(token.get(), TokenUser);
+    if (!policy::ValidSid(who.user)) {
+      return std::nullopt;
+    }
+    who.owner = TokenSid(token.get(), TokenOwner);
+    if (!policy::ValidSid(who.owner)) {
       return std::nullopt;
     }
     *cached = std::move(who);

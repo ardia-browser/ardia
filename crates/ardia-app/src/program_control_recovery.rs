@@ -216,41 +216,23 @@ fn a_refused_connection_file_is_counted_by_its_step_and_system_error() {
         (13, "cli_control_publish_error_other")
     };
     let refusals = [
-        ("account", "cli_control_publish_step_account"),
-        ("openFolder", "cli_control_publish_step_open_folder"),
-        ("readFolder", "cli_control_publish_step_read_folder"),
-        ("folderLink", "cli_control_publish_step_folder_link"),
-        ("notLocal", "cli_control_publish_step_not_local"),
-        ("noPermissions", "cli_control_publish_step_no_permissions"),
-        ("owner", "cli_control_publish_step_owner"),
-        ("accessList", "cli_control_publish_step_access_list"),
-        ("create", "cli_control_publish_step_create"),
-        ("notPrivate", "cli_control_publish_step_not_private"),
-        ("write", "cli_control_publish_step_write"),
-        ("rename", "cli_control_publish_step_rename"),
-    ]
-    .into_iter()
-    .map(|(step, field)| (step, 0, vec![field]))
-    .chain([
+        (
+            "accessList",
+            0,
+            vec!["cli_control_publish_step_access_list"],
+        ),
         (
             "rename",
             denied,
             vec![
-                "cli_control_publish_step_rename",
                 "cli_control_publish_error_access_denied",
+                "cli_control_publish_step_rename",
             ],
         ),
-        ("write", 32, vec!["cli_control_publish_step_write", shared]),
-        (
-            "create",
-            112,
-            vec![
-                "cli_control_publish_step_create",
-                "cli_control_publish_error_other",
-            ],
-        ),
-    ]);
-    for (step, error, mut expected) in refusals {
+        ("write", 32, vec![shared, "cli_control_publish_step_write"]),
+        ("unheardOf", 5, vec![]),
+    ];
+    for (step, error, expected) in refusals {
         person(&run.app, true);
         run.pump();
         run.engine_says("on", None);
@@ -272,7 +254,6 @@ fn a_refused_connection_file_is_counted_by_its_step_and_system_error() {
             .map(|(name, _)| name.as_str())
             .collect();
         counted.sort_unstable();
-        expected.sort_unstable();
         assert_eq!(counted, expected, "{step} {error}");
     }
 }

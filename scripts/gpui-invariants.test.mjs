@@ -7847,3 +7847,13 @@ test("a page is cut only for an overlay on screen, and covered before the overla
   const presents = files(gpui, (path) => path.endsWith(".rs")).filter((path) => /note_presented\(\);/.test(production(read(path))));
   assert.deepEqual(presents.sort(), [`${gpui}/directx_renderer.rs`, `${gpui}/fast/composition.rs`], "each way of presenting the window marks its frame");
 });
+
+test("a tab's history is in memory from the moment its write is queued until the file has it (#17007)", () => {
+  const lists = "crates/ardia-webkit/src/page_safety/saved_lists.rs";
+  const code = production(read(lists));
+  const queued = files("crates/ardia-webkit/src", (path) => path.endsWith(".rs")).filter((path) => /queue_history\(HistoryJob::Write\(/.test(production(read(path))));
+  assert.deepEqual(queued, [lists], "queue a tab's history with saved_lists::queue_save, or a tab that wakes before the write reads an older file");
+  assert.match(functionBody(code, "queue_save") ?? "", /unwritten\.keep\([\s\S]*queue_history\(HistoryJob::Write\(save\)\)/, "the list is kept before its write is queued");
+  assert.match(functionBody(code, "saved_history") ?? "", /writes\.unwritten\.list\([\s\S]*opened_file::open\(/, "memory is asked before the file");
+  assert.match(functionBody(production(read("crates/ardia-webkit/src/page_safety.rs")), "clear_history") ?? "", /writes\.unwritten\.forget\(&folder\);/, "clearing browsing data drops the lists in memory, too");
+});

@@ -8,10 +8,13 @@ use std::sync::{Mutex as SafetyMutex, OnceLock as SafetyOnce};
 
 #[path = "page_safety/examined.rs"]
 mod examined;
+#[path = "page_safety/saved_lists.rs"]
+mod saved_lists;
 
 use crate::page_events::PageEvent;
 use crate::page_text::{self as text, Interstitial};
 use crate::{certs, downloads};
+use saved_lists::{Unwritten, saved_history};
 
 type Answered = Box<dyn FnOnce(isize, Option<String>)>;
 type Cancelled = Box<dyn FnOnce()>;
@@ -2271,7 +2274,7 @@ enum HistoryOutcome {
 
 fn run_history_job(job: HistoryJob) -> HistoryOutcome {
     match job {
-        HistoryJob::Write(save) => match write_history(save) {
+        HistoryJob::Write(save) => match saved_lists::write_and_settle(save) {
             Ok(()) => HistoryOutcome::Done,
             Err(problem) => {
                 log::warn!("[webkit] a tab history snapshot couldn't be written: {problem}");
@@ -2834,14 +2837,6 @@ fn history_marker(folder: &std::path::Path, kind: &str) -> PathBuf {
     folder.with_file_name(format!("{name}.{kind}"))
 }
 
-fn restorable_snapshot(folder: &std::path::Path, saved: &serde_json::Value) -> bool {
-    let epoch = std::fs::read_to_string(history_marker(folder, "cleared")).ok();
-    saved.get("version").and_then(serde_json::Value::as_i64) == Some(1)
-        && epoch.is_none_or(|e| {
-            saved.get("epoch").and_then(serde_json::Value::as_str) == Some(e.as_str())
-        })
-}
-
 const MAX_COPIED_HISTORY_BYTES: usize = 32 * 1024 * 1024;
 const COPIED_HISTORY_WAITS: std::time::Duration = std::time::Duration::from_secs(60);
 
@@ -2905,47 +2900,6 @@ fn take_copied_history(spec: &PageSpec) -> Option<(String, Vec<u8>)> {
         && copied.generation == history_generation(&folder)
         && !history_marker(&folder, "forgotten").exists();
     current.then_some((copied.url, copied.state))
-}
-
-fn saved_in_a_cleared_range(folder: &std::path::Path, saved: std::time::SystemTime) -> bool {
-    history_writes().lock().map_or(true, |writes| {
-        writes.cleared_ranges.get(folder).is_some_and(|ranges| {
-            ranges
-                .iter()
-                .any(|(from, cleared_at)| saved >= *from && saved < *cleared_at)
-        })
-    })
-}
-
-fn saved_history(folder: &std::path::Path, tab: &TabId) -> Option<(String, Vec<u8>)> {
-    if history_marker(folder, "forgotten").exists() {
-        return None;
-    }
-    let file = folder.join(text::hex_upper(tab.as_str()));
-    let opened_file::Opened::File(handle, info) =
-        opened_file::open(&file, opened_file::Links::Follow)
-    else {
-        return None;
-    };
-    if !info.is_file()
-        || info
-            .modified()
-            .is_ok_and(|saved| saved_in_a_cleared_range(folder, saved))
-    {
-        return None;
-    }
-    let data = opened_file::read_limited(handle, 32 * 1024 * 1024)?;
-    let saved = serde_json::from_slice::<serde_json::Value>(&data).ok()?;
-    if !restorable_snapshot(folder, &saved) {
-        return None;
-    }
-    let url = saved.get("url").and_then(serde_json::Value::as_str)?;
-    let state = saved.get("state").and_then(serde_json::Value::as_str)?;
-    use base64::Engine as _;
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(state)
-        .ok()?;
-    Some((url.to_owned(), bytes))
 }
 
 fn history_to_restore(web: &WKWebView, spec: &PageSpec) -> Option<SavedHistory> {
@@ -3052,6 +3006,7 @@ struct HistoryWrites {
     written: HashMap<PathBuf, u64>,
     epochs: HashMap<PathBuf, Option<String>>,
     unmarked: HashSet<PathBuf>,
+    unwritten: Unwritten,
     next_ticket: u64,
 }
 
@@ -3134,6 +3089,7 @@ fn clear_history(profile: &str, since_ms: Option<f64>, done: Box<dyn FnOnce(bool
         };
         *writes.generations.entry(folder.clone()).or_insert(0) += 1;
         writes.written.retain(|file, _| !file.starts_with(&folder));
+        writes.unwritten.forget(&folder);
     }
     if let Some(cutoff) = cutoff {
         if let Ok(mut writes) = history_writes().lock() {
@@ -3195,7 +3151,7 @@ fn mark_history_cleared(folder: &std::path::Path) {
 
 fn save_history_now(delegate: &PageDelegate) {
     if let Some(save) = history_snapshot(delegate) {
-        queue_history(HistoryJob::Write(save));
+        saved_lists::queue_save(save);
     }
 }
 
@@ -3792,6 +3748,52 @@ mod history_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn a_tab_woken_before_its_history_is_written_gets_the_list_it_slept_with() {
+        own_history_queue();
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("pWOKEN");
+        let tab = TabId::new("woken");
+        let file = folder.join(text::hex_upper(tab.as_str()));
+        let save = |ticket: u64, url: &str| HistorySave {
+            file: file.clone(),
+            ticket,
+            state: url.as_bytes().to_vec(),
+            ..snapshot(&folder, url)
+        };
+        let woken = || saved_history(&folder, &tab).map(|(url, state)| (url, state.len()));
+        let list = |url: &str| Some((url.to_owned(), url.len()));
+        let drained = || {
+            let soon = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            history_queue().saved_by(soon)
+        };
+        saved_lists::queue_save(save(1, "https://older.example/"));
+        assert!(drained().succeeded);
+        assert_eq!(woken(), list("https://older.example/"));
+
+        refuse_history_worker(true);
+        saved_lists::queue_save(save(2, "https://slept.example/a"));
+        assert_eq!(woken(), list("https://slept.example/a"), "not written yet");
+        refuse_history_worker(false);
+        assert!(drained().succeeded);
+        assert_eq!(woken(), list("https://slept.example/a"), "from its file");
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(woken(), None, "memory lets go of a written list");
+
+        std::fs::remove_dir_all(&folder).unwrap();
+        std::fs::write(&folder, "in the way").unwrap();
+        saved_lists::queue_save(save(3, "https://slept.example/late"));
+        assert!(!drained().succeeded, "this write fails");
+        assert_eq!(woken(), list("https://slept.example/late"));
+        *history_writes()
+            .lock()
+            .unwrap()
+            .generations
+            .entry(folder.clone())
+            .or_insert(0) += 1;
+        assert_eq!(woken(), None, "a clear reaches the list in memory");
+    }
+
     fn own_history_queue() {
         OWN_HISTORY_QUEUE.with(|own| own.set(Some(Box::leak(Box::default()))));
     }
@@ -3971,7 +3973,7 @@ mod history_tests {
         if let Ok(bytes) = std::fs::read(&tab) {
             let left: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
             assert!(
-                !restorable_snapshot(&folder, &left),
+                !saved_lists::restorable_snapshot(&folder, &left),
                 "history from before the clear could be restored"
             );
         }
@@ -4228,7 +4230,7 @@ mod history_tests {
         let kept: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&older).unwrap()).unwrap();
         assert!(
-            restorable_snapshot(&folder, &kept),
+            saved_lists::restorable_snapshot(&folder, &kept),
             "a kept snapshot still restores after the clear"
         );
     }

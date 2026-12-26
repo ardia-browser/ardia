@@ -734,8 +734,7 @@ pub fn signature(state: &BrowserState) -> u64 {
         shortcuts.to_string().hash(&mut hasher);
     }
     for profile in state.profile_order.iter() {
-        profile.as_str().hash(&mut hasher);
-        state.profile_hidden(profile).hash(&mut hasher);
+        (profile.as_str(), state.profile_hidden(profile)).hash(&mut hasher);
     }
     hasher.finish()
 }
@@ -984,8 +983,7 @@ fn hint_key(state: &BrowserState, platform: Platform, layer: &ShiftLayer) -> u64
         keys.hash(&mut hasher);
     }
     for profile in state.profile_order.iter() {
-        profile.as_str().hash(&mut hasher);
-        state.profile_hidden(profile).hash(&mut hasher);
+        (profile.as_str(), state.profile_hidden(profile)).hash(&mut hasher);
     }
     hasher.finish()
 }

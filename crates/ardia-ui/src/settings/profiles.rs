@@ -29,13 +29,13 @@ use crate::primitives::controls::{
 use crate::primitives::icons::Icon;
 use crate::primitives::theme_bridge::hsla;
 use crate::primitives::tokens::{Curve, SpringPair, Tween, duration};
-use crate::primitives::tokens::{capsule, opacity, space};
+use crate::primitives::tokens::{capsule, space};
 use crate::profiles::layer::{PeopleMsg, ProfilePlace};
 use crate::profiles::{PROFILE_SYMBOLS, profile_badge, tokens as profile_tokens};
 use crate::reorder_row::trade_index;
 use crate::scale::px;
-use crate::settings::SettingsWindowView;
 use crate::settings::panes::selected_profile;
+use crate::settings::{SettingsWindowView, hide_profile};
 use crate::sidebar::motion_clock;
 
 pub const PILL_HEIGHT: f32 = ardia_theme::tokens::pill_height::PROMPT;
@@ -1045,9 +1045,7 @@ impl RenderOnce for ProfileTray {
             .when(chosen && thumb.is_none(), |pill| {
                 TabControl::selected_fill(pill, chosen, &pill_palette)
             })
-            .when(found.visibility.is_hidden() && !chosen, |pill| {
-                pill.opacity(opacity::MUTED)
-            })
+            .map(|pill| hide_profile::dim(pill, &found.visibility, chosen))
             .when(!chosen && is_lifted, |pill| {
                 TabControl::backing(pill, p.panel)
             })

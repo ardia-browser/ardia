@@ -1585,6 +1585,10 @@ void Host::DispatchEngineOp(const base::DictValue& args, ValueReply reply) {
     ardia::desktop::WriteDesktopClipboardText(args, std::move(reply));
     return;
   }
+  if (op == "writeConcealedClipboardText") {
+    ardia::desktop::WriteConcealedDesktopClipboardText(args, std::move(reply));
+    return;
+  }
   if (std::optional<base::Value> result =
           ardia::desktop::DispatchDesktopEngineOp(
               op, args, ardia::desktop::DesktopEngineOpHooks())) {

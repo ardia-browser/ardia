@@ -512,7 +512,7 @@ fn connecting_another_device_reveals_the_code_and_words(cx: &mut TestAppContext)
     assert!(shown(cx, handle, "sync-words"));
     run(cx, handle, "toggleWords");
     assert!(!shown(cx, handle, "sync-words"));
-    run(cx, handle, "copyWords");
+    click(cx, handle, "sync-copy-words");
     assert!(
         host.sync_actions()
             .iter()

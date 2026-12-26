@@ -10,7 +10,9 @@ use strum::IntoEnumIterator;
 use wayland_client::{Connection, protocol::wl_data_offer::WlDataOffer};
 use wayland_protocols::wp::primary_selection::zv1::client::zwp_primary_selection_offer_v1::ZwpPrimarySelectionOfferV1;
 
-use crate::linux::platform::{PIPE_READ_TIMEOUT, clipboard_image, read_fd_with_timeout};
+use crate::linux::platform::{
+    PASSWORD_HINT, PASSWORD_HINT_TYPE, PIPE_READ_TIMEOUT, clipboard_image, read_fd_with_timeout,
+};
 use gpui::{ClipboardEntry, ClipboardItem, Image, ImageFormat, hash};
 
 /// Text mime types that we'll offer to other programs.
@@ -176,8 +178,11 @@ impl Clipboard {
         self.self_mime.clone()
     }
 
-    pub(super) fn mime_types(item: &ClipboardItem) -> Vec<String> {
+    pub(super) fn mime_types(item: &ClipboardItem, concealed: bool) -> Vec<String> {
         let mut types = Vec::new();
+        if concealed {
+            types.push(PASSWORD_HINT_TYPE.to_owned());
+        }
         if let Some(image) = clipboard_image(item) {
             types.push(image.format.mime_type().to_string());
         }
@@ -187,8 +192,10 @@ impl Clipboard {
         types
     }
 
-    pub fn send(&self, contents: &ClipboardItem, mime_type: String, fd: OwnedFd) {
-        if let Some(image) = clipboard_image(contents)
+    pub fn send(&self, contents: &ClipboardItem, concealed: bool, mime_type: String, fd: OwnedFd) {
+        if concealed && mime_type == PASSWORD_HINT_TYPE {
+            self.send_bytes(fd, PASSWORD_HINT.to_vec());
+        } else if let Some(image) = clipboard_image(contents)
             && image.format.mime_type() == mime_type
         {
             self.send_bytes(fd, image.bytes.clone());
@@ -323,7 +330,7 @@ mod tests {
         clipboard.set(ClipboardItem::new_string("later".into()));
         for (mime, expected) in [("image/png", png.bytes.as_slice()), ("text/plain", &[][..])] {
             let (reader, writer) = pipe().unwrap();
-            clipboard.send(&original, mime.into(), writer.into());
+            clipboard.send(&original, false, mime.into(), writer.into());
             events.dispatch(Duration::ZERO, &mut ()).unwrap();
             assert_eq!(
                 read_fd_with_timeout(FileDescriptor::new(reader), PIPE_READ_TIMEOUT).unwrap(),
@@ -333,17 +340,48 @@ mod tests {
     }
 
     #[test]
+    fn only_a_concealed_copy_offers_and_answers_the_password_hint() {
+        const HINT: &str = "x-kde-passwordManagerHint";
+        let mut events = EventLoop::try_new().unwrap();
+        let mut clipboard = clipboard(&events);
+        let words = clipboard.set(ClipboardItem::new_string("words".into()));
+        for (concealed, hint) in [(true, "secret"), (false, "")] {
+            let offered = Clipboard::mime_types(&words, concealed);
+            assert_eq!(offered.iter().any(|mime| mime == HINT), concealed);
+            assert!(
+                offered
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|mime| *mime != HINT)
+                    .eq(TEXT_MIME_TYPES)
+            );
+            for (mime, expected) in [(HINT, hint), ("text/plain", "words")] {
+                let (reader, writer) = pipe().unwrap();
+                clipboard.send(&words, concealed, mime.into(), writer.into());
+                events.dispatch(Duration::ZERO, &mut ()).unwrap();
+                assert_eq!(
+                    read_fd_with_timeout(FileDescriptor::new(reader), PIPE_READ_TIMEOUT).unwrap(),
+                    expected.as_bytes()
+                );
+            }
+        }
+    }
+
+    #[test]
     fn an_image_is_offered_in_its_own_format_and_text_as_text() {
         let png = Image::from_bytes(ImageFormat::Png, vec![1, 2, 3]);
         let image = ClipboardItem::new_image(&png);
-        assert_eq!(Clipboard::mime_types(&image), [png.format.mime_type()]);
+        assert_eq!(
+            Clipboard::mime_types(&image, false),
+            [png.format.mime_type()]
+        );
         let text = ClipboardItem::new_string("hello".into());
-        assert_eq!(Clipboard::mime_types(&text), TEXT_MIME_TYPES);
+        assert_eq!(Clipboard::mime_types(&text, false), TEXT_MIME_TYPES);
         let mixed = ClipboardItem {
             entries: vec![png.clone().into(), "hello".to_owned().into()],
         };
         let mut expected = vec![png.format.mime_type()];
         expected.extend(TEXT_MIME_TYPES);
-        assert_eq!(Clipboard::mime_types(&mixed), expected);
+        assert_eq!(Clipboard::mime_types(&mixed, false), expected);
     }
 }

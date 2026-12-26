@@ -1600,7 +1600,7 @@ fn connect_sheet(
                         "sync-copy-words",
                         "Copy Words",
                         ButtonKind::Plain,
-                        matches!(PLATFORM, Platform::Linux),
+                        false,
                         cmd("copyWords"),
                     ))
                     .into_any_element(),
@@ -2359,7 +2359,7 @@ mod tests {
         );
         assert_eq!(
             adv_ids(Platform::Linux),
-            ["kit!", "-", "now", "reveal!", "-", "stop"]
+            ["kit!", "copy!", "-", "now", "reveal!", "-", "stop"]
         );
     }
 

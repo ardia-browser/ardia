@@ -65,6 +65,10 @@ pub trait HostLoop {
     fn native_view_attached(&self, _window: u64, _view: u64, _generation: u64, _attached: bool) {}
 
     fn write_clipboard_text(&self, _text: String) {}
+
+    fn write_concealed_clipboard_text(&self, _text: String, copied: Box<dyn FnOnce(bool)>) {
+        copied(false)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -1583,6 +1583,12 @@ impl Platform for LinuxPlatform {
         self.connection.borrow().write_to_clipboard(item)
     }
 
+    fn write_concealed_to_clipboard(&self, text: String, copied: Box<dyn FnOnce(bool)>) {
+        self.connection
+            .borrow()
+            .write_concealed_to_clipboard(text, copied)
+    }
+
     fn read_from_primary(&self) -> Option<ClipboardItem> {
         self.connection.borrow().read_from_primary()
     }
@@ -1712,6 +1718,11 @@ fn validate_xkb_context(context: xkb::Context) -> anyhow::Result<xkb::Context> {
     );
     Ok(context)
 }
+
+#[cfg(any(feature = "wayland", feature = "x11"))]
+pub(super) const PASSWORD_HINT_TYPE: &str = "x-kde-passwordManagerHint";
+#[cfg(any(feature = "wayland", feature = "x11"))]
+pub(super) const PASSWORD_HINT: &[u8] = b"secret";
 
 #[cfg(any(feature = "wayland", feature = "x11"))]
 pub(super) fn clipboard_image(item: &ClipboardItem) -> Option<&gpui::Image> {

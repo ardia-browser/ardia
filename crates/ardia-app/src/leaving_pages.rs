@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ardia_engine::{BrowserEngine, EngineTabId, TabAction};
+use ardia_engine::{BrowserEngine, EngineTabId};
 use ardia_state::{TabId, WindowId};
 
 use crate::coordinator::AppCoordinator;
@@ -96,9 +96,6 @@ impl AppCoordinator {
         engine: &Arc<dyn BrowserEngine>,
     ) {
         if self.waits_to_leave(tab) {
-            if let Err(problem) = engine.tab_action(page, TabAction::StopCapture) {
-                log::debug!("{tab} didn't stop capturing: {problem}");
-            }
             self.keep_until_off_screen(tab, LeavingPage::Chromium { page, confirmed });
         } else {
             self.close_left_page(tab, page, confirmed, engine);
@@ -159,7 +156,7 @@ impl AppCoordinator {
         }
     }
 
-    fn close_left_page(
+    pub(crate) fn close_left_page(
         &self,
         tab: &TabId,
         page: EngineTabId,
@@ -244,14 +241,6 @@ mod tests {
         let closing = Closing::new();
         closing.close(&closing.world.front);
         assert!(closing.lives(), "the window still shows the closed page");
-        assert!(
-            closing.world.engine.calls().iter().any(|call| matches!(
-                call,
-                ardia_engine::mock::MockCall::TabAction(page, TabAction::StopCapture)
-                    if *page == closing.page
-            )),
-            "but it stops sharing the screen and using the camera at once"
-        );
         let next = closing.world.hidden[0].clone();
         closing
             .world
@@ -304,6 +293,28 @@ mod tests {
             .app
             .retire_engine_tab(&closing.world.front, closing.page, &engine);
         assert!(!closing.lives());
+    }
+
+    #[test]
+    fn a_page_using_the_camera_microphone_or_screen_closes_at_once() {
+        for access in [
+            [true, false, false],
+            [false, true, false],
+            [false, false, true],
+        ] {
+            let closing = Closing::new();
+            let [camera, microphone, screen] = access;
+            let mut bridge = closing.world.app.bridge.lock();
+            bridge.runtime_mut(&closing.world.front).media_access =
+                Some(ardia_engine::MediaAccess {
+                    camera,
+                    microphone,
+                    screen,
+                });
+            drop(bridge);
+            closing.close(&closing.world.front);
+            assert!(!closing.lives(), "{access:?}");
+        }
     }
 
     #[test]

@@ -783,6 +783,7 @@ impl AppCoordinator {
     ) {
         self.note_shown_tab_closing(engine_tab);
         self.drop_tab_held_prompts(engine_tab);
+        let capturing = (self.bridge.lock().tab_runtime.get(tab)).is_some_and(|r| r.capturing());
         self.unbind_tab(tab);
         let confirmed = {
             let mut bridge = self.bridge.lock();
@@ -797,7 +798,11 @@ impl AppCoordinator {
                 false
             }
         };
-        self.leave_chromium_page(tab, engine_tab, confirmed, engine);
+        if capturing {
+            self.close_left_page(tab, engine_tab, confirmed, engine);
+        } else {
+            self.leave_chromium_page(tab, engine_tab, confirmed, engine);
+        }
     }
 
     fn refresh_profile_bindings(&self, state: &BrowserState) {

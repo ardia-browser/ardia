@@ -251,7 +251,7 @@ test("--help names the runner and system that before and after accept", () => {
   assert.equal(shown.status, 0, shown.stderr);
   const help = shown.stdout.replace(/\s+/g, " ");
   assert.ok(help.includes(`Supported runner: --runner ${runner} only (macOS ${version}, ${cpu})`), help);
-  for (const refused of ["macos-26", "macos-15"]) assert.ok(help.includes(`--runner ${refused}`), refused);
+  assert.ok(help.includes("before and after refuse every other system, including --runner macos-26 and --runner macos-15."), help);
 });
 
 test("nothing compiles outside CI or on another system", (t) => {

@@ -146,9 +146,9 @@ inline Layout LayoutFor(float width,
                         double duration_seconds) {
   Layout layout;
   const float half = kCornerButton / 2;
-  layout.back_to_tab =
-      Circle(kEdgeInset + half, kEdgeInset + half, kCornerButton);
   layout.close =
+      Circle(kEdgeInset + half, kEdgeInset + half, kCornerButton);
+  layout.back_to_tab =
       Circle(width - kEdgeInset - half, kEdgeInset + half, kCornerButton);
 
   layout.shows_timeline =

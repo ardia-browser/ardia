@@ -24,10 +24,10 @@ bool Inside(const Box& inner, float width, float height) {
 
 void ControlMeasurements() {
   const Layout layout = LayoutFor(320, 180, false, 900);
-  Expect(Near(layout.close.centre_x(), 297) && Near(layout.close.centre_y(), 23),
-         "close sits 23pt into the top right", 320, 180);
-  Expect(Near(layout.back_to_tab.centre_x(), 23) && Near(layout.back_to_tab.centre_y(), 23),
-         "back to tab sits 23pt into the top left", 320, 180);
+  Expect(Near(layout.close.centre_x(), 23) && Near(layout.close.centre_y(), 23),
+         "close sits 23pt into the top left like WebKit PiP", 320, 180);
+  Expect(Near(layout.back_to_tab.centre_x(), 297) && Near(layout.back_to_tab.centre_y(), 23),
+         "back to tab sits 23pt into the top right like WebKit PiP", 320, 180);
   Expect(Near(layout.close.width, 26) && Near(layout.back_to_tab.height, 26),
          "corner buttons are 26pt circles", 320, 180);
   Expect(Near(layout.play_pause.width, 40) && Near(layout.play_pause.centre_x(), 160) &&

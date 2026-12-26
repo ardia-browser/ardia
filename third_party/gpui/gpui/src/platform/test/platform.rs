@@ -33,6 +33,7 @@ pub(crate) struct TestPlatform {
 
     pub(crate) active_window: RefCell<Option<TestWindow>>,
     displays: RefCell<Vec<TestDisplay>>,
+    pub(crate) clipboard_refuses: Cell<bool>,
     pub(crate) pointer_position: Cell<Option<(crate::DisplayId, crate::Point<crate::Pixels>)>>,
     displays_changed_callback: RefCell<Option<Box<dyn FnMut()>>>,
     pub(crate) active_cursor: Mutex<CursorStyle>,
@@ -264,6 +265,7 @@ impl TestPlatform {
             screen_capture_sources: Default::default(),
             active_cursor: Default::default(),
             displays: RefCell::new(vec![TestDisplay::new()]),
+            clipboard_refuses: Cell::new(false),
             pointer_position: Cell::new(None),
             displays_changed_callback: Default::default(),
             active_window: Default::default(),
@@ -839,8 +841,12 @@ impl Platform for TestPlatform {
         self.current_clipboard_item.lock().clone()
     }
 
-    fn write_to_clipboard(&self, item: ClipboardItem) {
+    fn write_to_clipboard(&self, item: ClipboardItem) -> bool {
+        if self.clipboard_refuses.get() {
+            return false;
+        }
         *self.current_clipboard_item.lock() = Some(item);
+        true
     }
 
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]

@@ -2092,14 +2092,12 @@ fn seat_selection_devices(
 fn write_clipboard_through_host(
     host: Option<Rc<dyn crate::linux::HostLoop>>,
     item: &gpui::ClipboardItem,
-) -> bool {
-    let Some(host) = host else {
-        return false;
-    };
-    if let Some(text) = item.text() {
-        host.write_clipboard_text(text);
-    }
-    true
+) -> Option<bool> {
+    let host = host?;
+    Some(
+        item.text()
+            .is_some_and(|text| host.write_clipboard_text(text)),
+    )
 }
 
 impl WaylandConnection {
@@ -2730,26 +2728,28 @@ impl WaylandConnection {
         }
     }
 
-    pub(crate) fn write_to_clipboard(&self, item: gpui::ClipboardItem) {
+    pub(crate) fn write_to_clipboard(&self, item: gpui::ClipboardItem) -> bool {
         let host = self.0.borrow().host.as_ref().map(|host| host.host.clone());
-        if write_clipboard_through_host(host, &item) {
-            return;
+        if let Some(written) = write_clipboard_through_host(host, &item) {
+            return written;
         }
         let mut state = self.0.borrow_mut();
         let (Some(data_device_manager), Some(data_device)) = (
             state.globals.data_device_manager.clone(),
             state.data_device.clone(),
         ) else {
-            return;
+            return false;
         };
-        if state.mouse_focused_window.is_some() || state.keyboard_focused_window.is_some() {
+        let focused =
+            state.mouse_focused_window.is_some() || state.keyboard_focused_window.is_some();
+        if focused {
             let mime_types = Clipboard::mime_types(&item);
             let item = state.clipboard.set(item);
             let Some(serial) = state.serial_tracker.selection_serial() else {
                 log::warn!(
                     "Skipping Wayland clipboard ownership request because no keyboard or pointer press serial has been received"
                 );
-                return;
+                return false;
             };
             let data_source = data_device_manager
                 .create_data_source(&state.globals.qh, DataSourceKind::Clipboard(item));
@@ -2759,6 +2759,7 @@ impl WaylandConnection {
             data_source.offer(state.clipboard.self_mime());
             data_device.set_selection(Some(&data_source), serial.as_raw());
         }
+        focused
     }
 
     pub(crate) fn read_from_primary(&self) -> Option<gpui::ClipboardItem> {
@@ -4953,22 +4954,22 @@ mod tests {
 
         fn request_quit(&self) {}
 
-        fn write_clipboard_text(&self, text: String) {
+        fn write_clipboard_text(&self, text: String) -> bool {
             self.written.borrow_mut().push(text);
+            true
         }
     }
 
     #[test]
     fn a_shared_host_display_copies_through_the_host_that_owns_the_data_device() {
         let host = Rc::new(ClipboardHost::default());
-        assert!(!write_clipboard_through_host(
-            None,
-            &gpui::ClipboardItem::new_string("kept by GPUI".to_owned())
-        ));
-        assert!(write_clipboard_through_host(
-            Some(host.clone()),
-            &gpui::ClipboardItem::new_string("https://ardia.dev/".to_owned())
-        ));
+        let text = |text: &str| gpui::ClipboardItem::new_string(text.to_owned());
+        assert_eq!(
+            write_clipboard_through_host(None, &text("kept by GPUI")),
+            None
+        );
+        let through_host = write_clipboard_through_host(Some(host.clone()), &text("https://ardia.dev/"));
+        assert_eq!(through_host, Some(true));
         assert_eq!(
             *host.written.borrow(),
             vec!["https://ardia.dev/".to_owned()]

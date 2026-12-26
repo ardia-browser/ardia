@@ -341,15 +341,15 @@ impl TableLoop {
         args: &str,
         window: u64,
         reply: unsafe extern "C" fn(*mut c_void, *const c_char),
-    ) {
+    ) -> bool {
         let Some(host_call) = self.host_call else {
-            return;
+            return false;
         };
         if self.stopped.get() {
-            return;
+            return false;
         }
         let (Ok(verb), Ok(args)) = (CString::new(verb), CString::new(args)) else {
-            return;
+            return false;
         };
         unsafe {
             host_call(
@@ -360,6 +360,7 @@ impl TableLoop {
                 std::ptr::null_mut(),
             )
         };
+        true
     }
 
     fn watch_for_due_notices(&self) {
@@ -587,16 +588,14 @@ impl HostLoop for TableLoop {
         self.call_host("page.attached", &args.to_string(), window, ignore_reply);
     }
 
-    fn write_clipboard_text(&self, text: String) {
-        if self.wayland_display.is_none() {
-            return;
-        }
-        self.call_host(
-            "engine.op",
-            &clipboard_write_args(&text),
-            0,
-            clipboard_written,
-        );
+    fn write_clipboard_text(&self, text: String) -> bool {
+        self.wayland_display.is_some()
+            && self.call_host(
+                "engine.op",
+                &clipboard_write_args(&text),
+                0,
+                clipboard_written,
+            )
     }
 
     fn window_closing(&self, window: u64) {

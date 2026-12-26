@@ -1821,15 +1821,19 @@ pub fn run(
         "remove" => removal::remove_plugin(view, argument.to_owned(), window, cx),
         "install" | "again" => install_official(view, argument.to_owned(), cx),
         "copy" => {
-            cx.write_to_clipboard(ClipboardItem::new_string(argument.to_owned()));
-            let copied_at = motion_clock::now();
-            view.extras.copied = Some((argument.to_owned(), copied_at));
-            cx.spawn(async move |this, cx| {
-                motion_clock::sleep_until(cx.background_executor().clone(), copied_at + COPIED_FOR)
+            if cx.write_to_clipboard(ClipboardItem::new_string(argument.to_owned())) {
+                let copied_at = motion_clock::now();
+                view.extras.copied = Some((argument.to_owned(), copied_at));
+                cx.spawn(async move |this, cx| {
+                    motion_clock::sleep_until(
+                        cx.background_executor().clone(),
+                        copied_at + COPIED_FOR,
+                    )
                     .await;
-                let _ = this.update(cx, |_, cx| cx.notify());
-            })
-            .detach();
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                })
+                .detach();
+            }
         }
         "manager" => {
             if let Some((profile, choice)) = argument.split_once(':')

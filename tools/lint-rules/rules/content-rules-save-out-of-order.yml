@@ -15,6 +15,7 @@ rule:
         - pattern: write_settings($$$ARGS)
         - pattern: filter_files::write($$$ARGS)
         - pattern: filter_files::write_rejected($$$ARGS)
+        - pattern: compile_guard::write($$$ARGS)
     - not:
         inside:
           stopBy: end

@@ -1406,11 +1406,13 @@ impl Platform for MacPlatform {
             .read()
     }
 
-    fn write_to_clipboard(&self, item: ClipboardItem) {
+    fn write_to_clipboard(&self, item: ClipboardItem) -> bool {
         let state = self.0.lock();
-        if let Some(pasteboard) = state.general_pasteboard.get_or_init(Pasteboard::general) {
-            pasteboard.write(item);
-        }
+        state
+            .general_pasteboard
+            .get_or_init(Pasteboard::general)
+            .as_ref()
+            .is_some_and(|pasteboard| pasteboard.write(item))
     }
 
     fn read_from_find_pasteboard(&self) -> Option<ClipboardItem> {

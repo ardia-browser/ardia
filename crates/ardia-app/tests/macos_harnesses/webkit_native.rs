@@ -20,6 +20,7 @@ mod macos {
     };
     use ardia_engine::{ArmedPanel, Rgba};
     use ardia_state::TabId;
+    use ardia_state::settled::Settled;
     use objc2::rc::Retained;
     use objc2::runtime::{AnyClass, AnyObject, ClassBuilder, NSObjectProtocol};
     use objc2::{ClassType, MainThreadMarker, MainThreadOnly, class, define_class, msg_send, sel};
@@ -563,6 +564,36 @@ mod macos {
             });
         }
         let _ = std::fs::remove_file(folder);
+    }
+
+    fn a_quit_waits_for_the_rule_files(run: &mut Run, _base: &str) {
+        let filters = |digest: &str| {
+            let parsed = serde_json::json!({ "digest": digest, "network": [block("good-seven")] });
+            serde_json::from_value(parsed).unwrap_or_default()
+        };
+        let settled =
+            || content_rules::unfinished_saves()(Instant::now() + Duration::from_secs(10));
+        let _ = settled();
+        let file = tell_helpers("user-filters.json", "");
+        content_rules::use_user_filters(filters("nativesaved"));
+        let saved = settled() == Settled::DONE
+            && std::fs::read_to_string(&file).is_ok_and(|text| text.contains("nativesaved"));
+        let _ = std::fs::remove_file(&file);
+        let _ = std::fs::create_dir_all(file.join("in the way"));
+        content_rules::use_user_filters(filters("nativerefused"));
+        let refused = settled() == Settled::FAILED;
+        content_rules::use_user_filters(filters("nativeagain"));
+        let saves = content_rules::unfinished_saves();
+        let _ = wait(1, || false);
+        let _ = std::fs::remove_dir_all(&file);
+        let saved_again = saves(Instant::now() + Duration::from_secs(10)) == Settled::DONE
+            && std::fs::read_to_string(&file).is_ok_and(|text| text.contains("nativeagain"));
+        run.check(
+            "a quit waits for the rule files, tries a refused one again and says when it can't",
+            saved && refused && saved_again,
+        );
+        content_rules::use_user_filters(Default::default());
+        let _ = wait(10, || content_rules::state()["loading"].is_null());
     }
 
     fn a_dead_helper_costs_no_filter(run: &mut Run, _base: &str) {
@@ -2909,6 +2940,7 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
         quitting_while_the_helper_works_counts_as_no_crash(base),
         a_page_left_on_screen_leaves_its_reopened_tab_alone(base),
         a_helper_ends_with_ardia_in_the_middle_of_a_list(base),
+        a_quit_waits_for_the_rule_files(base),
         theme_removals_resample_the_page(base),
         an_early_stop_ends_only_the_load_it_was_pressed_for(base, server),
         a_history_step_over_a_running_load_keeps_its_place(base, server),

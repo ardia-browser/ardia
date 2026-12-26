@@ -1171,6 +1171,7 @@ test("gpui.yml builds and runs the Windows tests on one Blacksmith desktop with 
       ["window_frame::", '("--test-threads=1",)', 14],
       ["taskbar_icon::", '("--test-threads=1",)', 7],
       ["dialog::tests::", '("--include-ignored", "--test-threads=1")', 14],
+      ["clipboard::native_tests::", '("--ignored", "--test-threads=1")', 4],
       ["fast::layers::tests::a_knocked_out_shadow", "()", 1],
     ],
     "every gpui_windows check keeps its selector, options and exact passing count",

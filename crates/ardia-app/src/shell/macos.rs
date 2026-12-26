@@ -29,6 +29,7 @@ pub(super) fn install_shift_layer(cx: &mut App) {
 impl ShellBackend for Shell {
     const QUIT_WORDS: (&str, &str) = ("Quit", "quit");
     const SHOW_ONBOARDING_INTRO: bool = true;
+    const NEW_WINDOWS_ASK_FOR_THE_FRONT: bool = false;
 
     fn install_identity(_: &mut App) {}
 

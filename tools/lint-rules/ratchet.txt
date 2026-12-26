@@ -11,7 +11,6 @@ os-split-outside-adapter crates/ardia-app/src/control_methods.rs 3 native: Unix 
 os-split-outside-adapter crates/ardia-app/src/coordinator/pump.rs 1 history: only the Windows updater waits for a visible window; delete the gate once another OS does
 os-split-outside-adapter crates/ardia-app/src/coordinator/quit.rs 1 history: only Windows drops a held update from another channel
 os-split-outside-adapter crates/ardia-app/src/coordinator/ui_host.rs 1 native: takes the keyboard back from the page's window on Windows
-os-split-outside-adapter crates/ardia-app/src/extension_package.rs 4 history: opens a folder by handle; ardia_fs::beneath wraps that call
 os-split-outside-adapter crates/ardia-app/src/file_arms/mod.rs 1 history: file transfers are offered only on macOS though the Unix code runs on Linux
 os-split-outside-adapter crates/ardia-app/src/folder_watch/backend.rs 6 native: Windows watches a folder's parents by itself
 os-split-outside-adapter crates/ardia-app/src/folder_watch/paths.rs 5 native: Windows path separators and letter case

@@ -445,11 +445,29 @@ for (const [how, wrapped] of Object.entries(MISSED_SIGNALS))
 
 const UNTIMED_WAIT = /\bas_completed\(|\.(?:result|wait|join|acquire|get)\(\s*\)|\bfutures\.wait\((?![^\n]*\btimeout=)/;
 
-function untimedWaitsUnderRaisingHandler(source) {
-  const handlers = [...source.matchAll(/\bsignal\.signal\(\s*[\w.]+,\s*(\w+)\s*\)/g)].map(([, name]) => name);
-  const raises = handlers.some((name) => new RegExp(`^( *)def ${name}\\(.*\\n(?:\\1 +.*\\n|\\n)*?\\1 +raise\\b`, "m").test(source));
-  return raises ? source.split("\n").filter((line) => UNTIMED_WAIT.test(line)) : [];
+const indentOf = (line) => line.length - line.trimStart().length;
+
+function raisesInside(lines, name) {
+  return lines.some((line, at) => {
+    if (!line.trimStart().startsWith(`def ${name}(`)) return false;
+    const after = lines.slice(at + 1);
+    const end = after.findIndex((next) => next.trim() && indentOf(next) <= indentOf(line));
+    return after.slice(0, end < 0 ? after.length : end).some((next) => /^raise\b/.test(next.trimStart()));
+  });
 }
+
+function untimedWaitsUnderRaisingHandler(source) {
+  const lines = source.split("\n");
+  const handlers = [...source.matchAll(/\bsignal\.signal\(\s*[\w.]+,\s*(\w+)\s*\)/g)].map(([, name]) => name);
+  return handlers.some((name) => raisesInside(lines, name)) ? lines.filter((line) => UNTIMED_WAIT.test(line)) : [];
+}
+
+test("a long signal handler is scanned to its end and no further", () => {
+  const scan = (last, after = "") => untimedWaitsUnderRaisingHandler(`def stop(*_):\n${"    pass\n\n".repeat(30)}${last}${after}signal.signal(signal.SIGTERM, stop)\njob.result()\n`);
+  assert.deepEqual(scan("    pass\n"), []);
+  assert.deepEqual(scan("    pass\n", "def other():\n    raise ValueError\n"), []);
+  assert.deepEqual(scan("    if True:\n        raise KeyboardInterrupt\n"), ["job.result()"]);
+});
 
 test("no Python script whose signal handler raises waits on its main thread without a timeout", () => {
   const handler = "def stop(*_):\n    raise KeyboardInterrupt\nsignal.signal(signal.SIGTERM, stop)\n";

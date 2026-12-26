@@ -175,8 +175,10 @@ impl BrowserWindowView {
                         ardia_telemetry::ids::now_ms(),
                     );
                 }
+                let before = self.panel.typed().to_owned();
                 self.panel
                     .refresh(&state, &self.window_id, *edit, Self::now(), cx);
+                self.panel.note_own_edit(&before, *edit);
                 self.track_suggestions();
                 self.request_remote(window, cx);
                 self.request_providers(window, cx);
@@ -443,7 +445,12 @@ impl BrowserWindowView {
                 self.dispatch(Action::ActivateTab { tab }, window, cx);
                 crate::switch_tab::bring_forward(self.host.as_ref(), forward);
             }
-            Outcome::Go { url, disposition } => self.go_from_bar(url, disposition, window, cx),
+            Outcome::Go { url, disposition } => {
+                let file = self.typed_file(&url);
+                ardia_state::local_opens::opening_here(file.as_slice(), || {
+                    self.go_from_bar(url, disposition, window, cx)
+                });
+            }
         }
     }
 

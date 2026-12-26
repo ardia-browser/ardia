@@ -18,8 +18,6 @@ use url::Url;
 use crate::adapters::local_files::order_profiles;
 use crate::vault::{BlobRead, Vault};
 
-pub(crate) mod from_sync;
-
 pub const CACHE_FOLDER: &str = "SyncedFiles";
 const UNUSED: &str = "unused";
 const KEPT_UNUSED: Duration = Duration::from_secs(86_400);

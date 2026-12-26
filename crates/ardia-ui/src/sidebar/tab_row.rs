@@ -954,9 +954,8 @@ fn keyed_row_wrapper(
                             .map(|i| (i, row.clone()))
                     })
                 });
-                if let Some(msg) = drag::row_items_drop(&window_id, &state, spot, items) {
-                    emit.send(msg, window, cx);
-                }
+                let msg = drag::row_items_drop(&window_id, &state, spot, items);
+                drag::send_items_drop(&emit, items, msg, window, cx);
                 window.refresh();
             }
         })
@@ -2153,9 +2152,8 @@ pub fn new_tab_row(c: &Chrome, at_list_end: bool) -> AnyElement {
             let window_id = c.window.id.clone();
             move |items: &gpui::ExternalItems, window, cx| {
                 drag::external_index(window_id.as_str(), &[]);
-                if let Some(msg) = drag::items_drop(&window_id, None, items) {
-                    emit.send(msg, window, cx);
-                }
+                let msg = drag::items_drop(&window_id, None, items);
+                drag::send_items_drop(&emit, items, msg, window, cx);
                 window.refresh();
             }
         })

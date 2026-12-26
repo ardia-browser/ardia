@@ -610,13 +610,14 @@ reads and writes files, and `crates/ardia-sync/src/adapters/local_files.rs` runs
   and WebM, when name and bytes agree, up to 25 MB. At most 20 files a profile, 4 a cycle over all profiles. The file goes once, as it was
   then; a later change to it isn't sent while its tab stays on it, unless the sealed file goes missing from the sync folder:
   then the file is sent again as it is now.
-- **Only files opened on this computer.** A pin's address comes from another device, and unpinning it there leaves a
-  regular tab here. So applying pins notes every local file address they carry, and that of each pin they undo, as a
-  hash in the session (`fileAddressesFromSync`), in the same change as the tabs, and each cycle notes those of the pins
-  already synced before it sends anything. When that can't be saved, the profile doesn't sync in that cycle, so its
-  records keep the addresses for the next one. This includes the person's own pinned files. A tab on a noted address never sends its
-  file, whichever window, copy or reopened tab shows it, even if the person opens the same file later. A full list (256)
-  sends nothing.
+- **Only files the person opened on this computer.** A tab can get a `file:` address from another device: a pin's address is
+  taken as it comes, and undoing the pin there leaves a regular tab here. So a file is sent only from a tab that says it was
+  opened here. `opening_here` in `crates/ardia-state/src/local_opens.rs` names the files being opened, and a tab that opens
+  one of them keeps its address (`openedHere` in the saved tab, never synced). It counts only while the tab shows that
+  file. These name files: the file picker, files dropped on a window, files another app or the command line opens in
+  Ardia, and an address typed or pasted in full in a window's address bar, not one the bar filled in. Everything else sends nothing: synced pins and tabs, tabs from before
+  this version, Handoff, bookmarks, history and other suggestions, links in pages, plugins and scripts. Opening the file again in one of those ways
+  sends it. Reopened and duplicated tabs keep what they had.
 - **What stays.** HTML, SVG and anything else that can run a script; links, folders and special files; hidden folders,
   `Library` (except iCloud Drive and CloudStorage), `AppData`, everything outside the home folder that isn't another
   drive (and there, folders named like a system or home folder), Ardia's data and the sync folder. The check uses the opened file's real path, so a linked folder can't get
@@ -626,8 +627,9 @@ reads and writes files, and `crates/ardia-sync/src/adapters/local_files.rs` runs
   the file's name. A file that isn't whole yet, or changed in the last 10
   minutes and doesn't authenticate, is tried again each cycle; after that one that doesn't match is refused for good.
   A cycle takes in at most 4 files over all profiles. One that was read but isn't whole yet, or can't be saved, as on a
-  full disk, counts too. It is tried again after its profile's files that haven't had a turn. After a cycle that used up
-  its tries, for sending or receiving, the next one starts with another profile, so no profile keeps the others waiting.
+  full disk, counts too. It is tried again after its profile's files that haven't had a turn, and so is a file that
+  couldn't be written to the sync folder. After a cycle that used up its tries, for sending or receiving, the next one
+  starts with another profile, so no profile keeps the others waiting.
   A copy counts as delivered once the session holding its tab is saved; if Ardia crashes first, it is delivered again.
 - **Going away.** When the tab closes or leaves the file, or the profile stops syncing, its device deletes the record and
   then the sealed file. A sealed file the storage won't delete is tried again each cycle, also for a profile that no

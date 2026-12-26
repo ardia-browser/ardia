@@ -42,6 +42,7 @@ pub(crate) struct LinkOrigin {
     pub return_to: Option<crate::little_handoff::LinkReturn>,
     pub activation: ardia_engine::LinkActivation,
     pub pointer: Option<[f64; 2]>,
+    pub opened_here: bool,
 }
 
 #[derive(Clone, Default)]
@@ -49,6 +50,22 @@ pub(crate) struct LinkArrival {
     pub front_incognito: Option<FrontIncognito>,
     pub activation: ardia_engine::LinkActivation,
     pub pointer: Option<[f64; 2]>,
+    pub opened_here: bool,
+}
+
+impl LinkArrival {
+    pub fn into_origin(
+        self,
+        return_to: Option<crate::little_handoff::LinkReturn>,
+    ) -> (LinkOrigin, Option<FrontIncognito>) {
+        let origin = LinkOrigin {
+            return_to,
+            activation: self.activation,
+            pointer: self.pointer,
+            opened_here: self.opened_here,
+        };
+        (origin, self.front_incognito)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

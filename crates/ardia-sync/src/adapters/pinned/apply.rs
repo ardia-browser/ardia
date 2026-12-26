@@ -15,12 +15,11 @@ use serde_json::{Map, Value, json};
 use super::homes::{member_home, row_home};
 use super::small::arrange_window;
 use super::{
-    GROUP_LOOK, PIN_GROUP, PIN_HOME, PIN_NEST_GROUP, PIN_NEST_TAB, PIN_ORDER, PIN_ROW, PIN_TAB,
-    ROW, anchor_in, home_window, looked_color, marked_tile, new_group_id, new_tab_id, pin_sync,
+    GROUP_LOOK, PIN_GROUP, PIN_NEST_GROUP, PIN_NEST_TAB, PIN_ORDER, PIN_ROW, PIN_TAB, ROW,
+    anchor_in, home_window, looked_color, marked_tile, new_group_id, new_tab_id, pin_sync,
     synced_home, tab_mut,
 };
 use crate::adapters::CycleContext;
-use crate::local_files::from_sync::note_synced_pins;
 
 #[derive(Clone, Debug)]
 struct PinValue {
@@ -309,8 +308,7 @@ pub fn apply_pinned(
     cx.host
         .update_state(
             |orig| match pinned_state(orig, profile, visible, changed, records) {
-                Some(mut next) => {
-                    next.changed |= note_synced_pins(orig, &mut next.state, visible);
+                Some(next) => {
                     let folds =
                         super::folds_of(&next.state, profile, true, PIN_NEST_GROUP, visible);
                     (next.changed.then_some(next.state), (true, folds))
@@ -829,7 +827,7 @@ pub fn pinned_state(
                 .and_then(|g| s.groups.get(g.as_str()).cloned());
         if let Some(old) = s.tabs.get(id.as_str()).cloned() {
             let key = old.pin_key().to_owned();
-            let home_synced = synced_home(base(&format!("{PIN_HOME}{key}")).as_ref());
+            let home_synced = synced_home(base(&format!("{PIN_HOME_KEY}{key}")).as_ref());
             let keeps_page = ardia_state::actions::keeps_last_page(&s.settings, old.as_ref());
             let tab = tab_mut(&mut s, id).expect("the tab exists");
             tab.pin = if group.is_some() {
@@ -896,7 +894,7 @@ pub fn pinned_state(
             tab.pin_key = Some(key.to_owned());
         }
         let home_synced = if group.is_some() {
-            synced_home(base(&format!("{PIN_HOME}{key}")).as_ref())
+            synced_home(base(&format!("{PIN_HOME_KEY}{key}")).as_ref())
         } else {
             None
         };
@@ -1121,6 +1119,8 @@ pub fn pinned_state(
         changed: changed_state && !same,
     })
 }
+
+const PIN_HOME_KEY: &str = super::PIN_HOME;
 
 #[cfg(test)]
 mod tests {

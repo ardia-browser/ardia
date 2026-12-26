@@ -2068,13 +2068,14 @@
     {
       "id": "rust-external-drop:ardia-ui/src/sidebar/drag/link_drop.rs",
       "source": "other-app",
-      "guard": "Link drops on the sidebar and the top strip (items_drop, row_items_drop, folder_link_drop, strip_link_drop, sidebar_link_drop and tile_link_drop) take their URLs only from drag::dropped_item_urls (see rust-external-drop:ardia-ui/src/sidebar/drag.rs), and urls_drop opens them as background tabs after distinct_urls",
+      "guard": "Link drops on the sidebar and the top strip (items_drop, row_items_drop, folder_link_drop, strip_link_drop, sidebar_link_drop and tile_link_drop) take their URLs only from drag::dropped_item_urls (see rust-external-drop:ardia-ui/src/sidebar/drag.rs), and urls_drop opens them as background tabs after distinct_urls; send_items_drop marks only the drag's own files as opened here, never its links or text",
       "checks": [
         "crates/ardia-ui/src/sidebar/drag/link_drop.rs#pub(super) fn urls_drop",
         "crates/ardia-ui/src/sidebar/drag/link_drop.rs#pub fn items_drop",
-        "crates/ardia-ui/src/sidebar/drag/link_drop.rs#pub fn row_items_drop"
+        "crates/ardia-ui/src/sidebar/drag/link_drop.rs#pub fn row_items_drop",
+        "crates/ardia-ui/src/sidebar/drag/link_drop.rs#pub fn send_items_drop"
       ],
-      "count": 10
+      "count": 11
     },
     {
       "id": "rust-external-drop:ardia-ui/src/sidebar/mod.rs",
@@ -2428,13 +2429,14 @@
     {
       "id": "sync-local-files:source",
       "source": "page",
-      "guard": "A tab's file: address is only a request to read that file. An address that ever came in a pin record, or was left by a pin another device undid, is refused, however it is written and whichever tab shows it; the list is saved in the same state change as the pin and refuses every file once full. A profile whose list can't be saved doesn't sync in that cycle. Links, folders, special files, hidden folders, Library and AppData, system folders, Ardia's data and the sync folder are refused by the opened file's real path, as are files over 25 MB and those whose bytes don't match their type.",
+      "guard": "A tab's file: address is only a request to read that file. It is read only from a tab whose own mark names that file, and only opening a file on this computer sets the mark: the file picker, a drop, another app or the command line, or an address the person typed in full, not one the address bar filled in. Synced pins and tabs, tabs from before the mark existed, Handoff, bookmarks, suggestions, pages, plugins and scripts never set it. Links, folders, special files, hidden folders, Library and AppData, system folders, Ardia's data and the sync folder are refused by the opened file's real path, as are files over 25 MB and those whose bytes don't match their type.",
       "checks": [
-        "crates/ardia-sync/src/local_files/from_sync.rs#pub(crate) fn note_synced_pins",
-        "crates/ardia-sync/src/local_files/from_sync.rs#pub(crate) fn note_pin_records",
-        "crates/ardia-sync/src/local_files/from_sync.rs#pub(crate) fn opened_only_here",
-        "crates/ardia-sync/src/local_files_tests.rs#no_file_is_sent_while_the_addresses_from_sync_cant_be_saved",
-        "crates/ardia-sync/src/local_files_tests.rs#a_file_address_another_device_pinned_is_never_sent",
+        "crates/ardia-state/src/local_opens.rs#pub fn opening_here",
+        "crates/ardia-state/src/local_opens.rs#pub fn opened_here",
+        "crates/ardia-sync/src/adapters/local_files.rs#tab.opened_here()",
+        "crates/ardia-sync/src/local_files_tests.rs#a_tab_another_device_made_is_never_sent_until_the_person_opens_its_file",
+        "crates/ardia-sync/src/local_files_tests.rs#a_file_tab_from_before_this_version_is_never_sent",
+        "crates/ardia-sync/src/local_files_tests.rs#a_file_pinned_in_another_profile_is_never_sent",
         "crates/ardia-sync/src/local_files.rs#fn read_shareable",
         "crates/ardia-sync-protocol/src/local_files.rs#pub fn shareable_place",
         "crates/ardia-sync/src/local_files_tests.rs#files_that_must_stay_here_are_never_written_to_the_sync_folder"

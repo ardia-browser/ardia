@@ -157,6 +157,19 @@ pub(super) fn urls_drop(
     ))
 }
 
+pub fn send_items_drop(
+    emit: &crate::msg::Emit,
+    items: &gpui::ExternalItems,
+    msg: Option<Msg>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if let Some(msg) = msg {
+        let files = dropped_file_urls(items.paths());
+        ardia_state::local_opens::opening_here(&files, || emit.send(msg, window, cx));
+    }
+}
+
 pub fn sidebar_link_drop(
     c: &Chrome,
 ) -> impl Fn(&gpui::ExternalItems, &mut Window, &mut App) + use<> {
@@ -173,9 +186,7 @@ pub fn sidebar_link_drop(
             Some(spot) => row_items_drop(&window_id, &state, Some(spot), items),
             None => items_drop(&window_id, Some(w.tab_ids.len()), items),
         };
-        if let Some(msg) = msg {
-            emit.send(msg, window, cx);
-        }
+        send_items_drop(&emit, items, msg, window, cx);
         window.refresh();
     }
 }
@@ -185,9 +196,8 @@ pub fn tile_link_drop(c: &Chrome) -> impl Fn(&gpui::ExternalItems, &mut Window, 
     let window_id = c.window.id.clone();
     move |items, window, cx| {
         external_index(window_id.as_str(), &[]);
-        if let Some(msg) = pinned_items_drop(&window_id, None, items, TabPin::TILE) {
-            emit.send(msg, window, cx);
-        }
+        let msg = pinned_items_drop(&window_id, None, items, TabPin::TILE);
+        send_items_drop(&emit, items, msg, window, cx);
         window.refresh();
     }
 }
@@ -198,9 +208,8 @@ pub fn strip_link_drop(c: &Chrome) -> impl Fn(&gpui::ExternalItems, &mut Window,
     let store = c.host.store().clone();
     move |items, w, cx| {
         let index = crate::sidebar::strip_drag::external_dropped(&window);
-        if let Some(msg) = strip_items_drop(&window, &store.snapshot(), index, items) {
-            emit.send(msg, w, cx);
-        }
+        let msg = strip_items_drop(&window, &store.snapshot(), index, items);
+        send_items_drop(&emit, items, msg, w, cx);
     }
 }
 
@@ -213,9 +222,8 @@ pub fn folder_link_drop(
     let group = group.clone();
     move |items, window, cx| {
         external_index(window_id.as_str(), &[]);
-        if let Some(msg) = folder_items_drop(&window_id, group.clone(), items) {
-            emit.send(msg, window, cx);
-        }
+        let msg = folder_items_drop(&window_id, group.clone(), items);
+        send_items_drop(&emit, items, msg, window, cx);
         window.refresh();
     }
 }

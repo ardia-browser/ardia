@@ -2726,6 +2726,32 @@ fn a_pinned_tab_keeps_its_home_over_a_blank_address_only_until_a_document_commit
 }
 
 #[test]
+fn a_file_from_this_computer_counts_as_opened_here_and_one_handed_over_does_not() {
+    const FILE: &str = "file:///C:/Users/ann/report.pdf";
+    let opened = EngineEvent::OpenUrls {
+        urls: vec![FILE.into()],
+        sender: None,
+        activation: ardia_engine::LinkActivation::Normal,
+        pointer: None,
+    };
+    let handed = EngineEvent::ContinuedActivity {
+        url: FILE.into(),
+        pointer: None,
+    };
+    for (event, expected) in [(opened, true), (handed, false)] {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, mock) = unstarted_app("file-opened-here");
+        app.start();
+        app.pump();
+        mock.emit(event);
+        app.pump();
+        let state = app.store.snapshot();
+        let tab = state.tabs.values().find(|tab| tab.url == FILE).unwrap();
+        assert_eq!(tab.opened_here(), expected);
+    }
+}
+
+#[test]
 fn a_link_from_another_app_opens_little_ardia_where_it_was_clicked() {
     use crate::little_handoff::link_pointer;
     use ardia_engine::LinkActivation;

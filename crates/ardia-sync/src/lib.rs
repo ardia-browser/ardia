@@ -84,7 +84,6 @@ use host::SyncHost;
 pub use host::device_name;
 pub use keys::phrase_entropy;
 use keys::{KeyState, KeyStore};
-use local_files::from_sync::note_pin_records;
 use outside::EngineOutside;
 pub use store::Scopes;
 use store::{CommitError, Durable, RealFs, StoreHandle};
@@ -1848,10 +1847,6 @@ impl SyncEngine {
                 .scopes
                 .entry(scope.clone())
                 .or_insert_with(|| links::scope_for_link(&link));
-            if !retire && !note_pin_records(&self.host, &inner.scopes, &scope) {
-                pending += inner.scopes.get(&scope).map_or(0, |s| s.pending);
-                continue;
-            }
             let cx = self.context(inner, device, Some(&view));
             let mut prepared = None;
             if !retire && let Some(state) = inner.scopes.get_mut(&scope) {

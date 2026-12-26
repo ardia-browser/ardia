@@ -20,7 +20,6 @@ use super::pinned::open_tabs::{Mode, holds_open_tabs, mode, regular_open_tab};
 use super::pinned::{home_window, new_tab_id, pinned_members};
 use super::{AdapterMemory, CycleContext, DEVICE};
 use crate::host::MAIN_TIMEOUT;
-use crate::local_files::from_sync::opened_only_here;
 use crate::local_files::{CACHE_FOLDER, LocalFiles, Received, Refusal, blobs_in_use, cached_blob};
 
 pub const LOCAL_FILE: &str = "lfile:";
@@ -49,7 +48,7 @@ struct Receipt {
 struct OpenedThisLaunch(HashMap<String, Arc<AtomicBool>>);
 
 #[derive(Default)]
-struct ReadInVain(Vec<String>);
+struct TriedInVain(Vec<String>);
 
 #[derive(Default)]
 struct Turn(usize);
@@ -226,7 +225,6 @@ struct Files {
 
 fn files_of(state: &BrowserState, profile: &ProfileId) -> Files {
     let members = pinned_members(state);
-    let opened_here = opened_only_here(state);
     let mine = |tab: &&Arc<Tab>| tab.profile_id == *profile;
     let cleaned = state
         .closed
@@ -239,9 +237,8 @@ fn files_of(state: &BrowserState, profile: &ProfileId) -> Files {
             .tabs
             .values()
             .filter(mine)
-            .filter(|tab| regular_open_tab(state, tab, &members))
+            .filter(|tab| tab.opened_here() && regular_open_tab(state, tab, &members))
             .filter_map(|tab| sendable_file(&tab.url))
-            .filter(|url| opened_here(url))
             .collect(),
         held: state
             .tabs
@@ -278,6 +275,15 @@ fn takes_part(cx: &CycleContext, profile: &ProfileId, files: &LocalFiles) -> boo
     files.vault.carries_files() && mode(cx, profile) == Mode::On
 }
 
+fn tried_in_vain(cx: &CycleContext, slot: &str) -> Vec<String> {
+    let mut memory = cx.memory.lock();
+    std::mem::take(&mut memory.slot::<TriedInVain>(slot).0)
+}
+
+fn keep_tried_in_vain(cx: &CycleContext, slot: &str, tried: Vec<String>) {
+    cx.memory.lock().slot::<TriedInVain>(slot).0 = tried;
+}
+
 pub fn send(cx: &CycleContext, profile: &ProfileId, scope: &str, round: &mut Round, on: bool) {
     let Round { files, sends, .. } = round;
     let mut ledger = ledger_of(cx, scope);
@@ -310,10 +316,14 @@ pub fn send(cx: &CycleContext, profile: &ProfileId, scope: &str, round: &mut Rou
         .withdrawn
         .extend(gone.into_values().map(|sent| sent.blob));
     ledger.refused.retain(|url| held.contains(url));
-    let waiting: Vec<String> = shown
+    let unsent_slot = format!("{LEDGER}:unsent:{scope}");
+    let mut unsent = tried_in_vain(cx, &unsent_slot);
+    unsent.retain(|url| shown.contains(url) && !ledger.sent.contains_key(url));
+    let mut waiting: Vec<String> = shown
         .into_iter()
         .filter(|url| !ledger.sent.contains_key(url) && !ledger.refused.contains(url))
         .collect();
+    waiting.sort_by_key(|url| unsent.iter().position(|tried| tried == url));
     for url in waiting {
         if *sends == 0 || ledger.sent.len() >= MOST_FILES {
             break;
@@ -329,7 +339,11 @@ pub fn send(cx: &CycleContext, profile: &ProfileId, scope: &str, round: &mut Rou
                 ledger.sent.insert(url, sent);
             }
             Err(Refusal::TryLater) => {}
-            Err(Refusal::NotWritten) => *sends -= 1,
+            Err(Refusal::NotWritten) => {
+                *sends -= 1;
+                unsent.retain(|tried| *tried != url);
+                unsent.push(url);
+            }
             Err(refusal) => {
                 *sends -= 1;
                 ardia_telemetry::counts::count("sync_files_kept_here");
@@ -340,6 +354,7 @@ pub fn send(cx: &CycleContext, profile: &ProfileId, scope: &str, round: &mut Rou
             }
         }
     }
+    keep_tried_in_vain(cx, &unsent_slot, unsent);
     keep_ledger(cx, scope, &ledger);
 }
 
@@ -515,11 +530,8 @@ pub fn receive(
             .filter_map(|(key, value)| file_record(key, value))
             .filter(|record| !ledger.received.contains_key(&record.blob))
             .collect();
-        let vain_slot = format!("{LEDGER}:{scope}");
-        let mut in_vain = {
-            let mut memory = cx.memory.lock();
-            std::mem::take(&mut memory.slot::<ReadInVain>(&vain_slot).0)
-        };
+        let vain_slot = format!("{LEDGER}:unopened:{scope}");
+        let mut in_vain = tried_in_vain(cx, &vain_slot);
         in_vain.retain(|blob| live.contains(blob.as_str()));
         arrived.sort_by_key(|record| in_vain.iter().position(|blob| *blob == record.blob));
         let mut settled = Vec::new();
@@ -565,7 +577,7 @@ pub fn receive(
                 in_vain.push(record.blob);
             }
         }
-        cx.memory.lock().slot::<ReadInVain>(&vain_slot).0 = in_vain;
+        keep_tried_in_vain(cx, &vain_slot, in_vain);
         note_opened(cx, settled);
         if synced.pending == 0 && synced.damaged.is_empty() {
             let wanted: HashSet<String> = live

@@ -110,7 +110,7 @@ impl Tab {
             profile_id: self.profile_id.clone(),
             container_id: self.container_id.clone(),
             last_active_at: Some(self.last_active_at),
-            extra: Fields::new(),
+            extra: self.opened_here_field(),
         }
     }
 

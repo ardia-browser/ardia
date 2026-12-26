@@ -783,7 +783,7 @@ internal class WebViewPage(
         scriptlets.listening(listens)
         web.setDownloadListener { url, userAgent, contentDisposition, mimeType, contentLength ->
             if (web === webView) coverNavigation.legacyDownload(url)
-            emitDownload(url, userAgent, contentDisposition, mimeType, contentLength)
+            downloadStarted(web, url, userAgent, contentDisposition, mimeType, contentLength)
         }
         web.setFindListener { ordinal, count, isDone ->
             if (findQuery.isNotEmpty()) mutableFind.value = FindResult(findQuery, if (count == 0) -1 else ordinal, count, isDone)
@@ -1459,6 +1459,26 @@ internal class WebViewPage(
         } catch (error: SecurityException) {
             false
         }
+    }
+
+    internal fun downloadStarted(web: WebView, url: String, userAgent: String?, contentDisposition: String?, mimeType: String?, contentLength: Long) {
+        emitDownload(url, userAgent, contentDisposition, mimeType, contentLength)
+        if (BrowserUrl.isWeb(url)) closeIfNeverShown(web)
+    }
+
+    internal fun closeIfNeverShown(web: WebView) {
+        if (isPrivate) return
+        mainHandler.post {
+            if (web !== webView || !showedNothing(web)) return@post
+            web.evaluateJavascript("document.body?document.body.childNodes.length:0") { children ->
+                if (web === webView && children == "0" && showedNothing(web)) emit(PageEvent.CloseRequested)
+            }
+        }
+    }
+
+    private fun showedNothing(web: WebView): Boolean {
+        val history = web.copyBackForwardList()
+        return (0 until history.size).all { history.getItemAtIndex(it)?.url == "about:blank" }
     }
 
     private fun emitDownload(url: String, userAgent: String?, contentDisposition: String?, mimeType: String?, contentLength: Long, knownName: String? = null) {

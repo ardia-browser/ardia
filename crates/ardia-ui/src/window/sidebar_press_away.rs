@@ -33,7 +33,7 @@ impl BrowserWindowView {
         }
         let strip = PointerWatch {
             holding: false,
-            band: reveal_band(false),
+            band: reveal_band(layout.frame.inset, false),
             hold_width: 0.0,
             trailing: layout.trailing,
             width: layout.width,

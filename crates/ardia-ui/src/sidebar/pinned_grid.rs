@@ -1125,6 +1125,7 @@ fn folder_tile(
                 );
             }
         })
+        .map(|this| folders::middle_unloads(this, c, &folder.id, members))
         .when_some(
             drag_source,
             move |this, (payload, source, tab, folder, members, drops)| {

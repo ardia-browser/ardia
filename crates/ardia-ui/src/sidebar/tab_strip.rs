@@ -3029,6 +3029,7 @@ fn dock_folder_cell(
                 inner: None,
             })
         })
+        .map(|this| crate::sidebar::folders::middle_unloads(this, c, &folder.id, &members))
         .on_drop(folder_cell_drop(c))
         .child(div().relative().child(strip_mosaic(c, &members)));
     div()

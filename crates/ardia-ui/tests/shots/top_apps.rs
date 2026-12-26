@@ -245,3 +245,89 @@ pub(super) fn film_a_letter_top_app_sent_to_sign_in() {
         hold(&mut shot, 40);
     }
 }
+
+fn top_apps_folder() -> (Shot, Vec<TabId>) {
+    let mut members = Vec::new();
+    let shot = Shot::open(|host, window| {
+        host.dispatch(Action::UpdateSettings {
+            patch: SettingsPatch::new()
+                .set("appearance", "light")
+                .set("fadeUnloadedTabs", true),
+            from_sync: false,
+        });
+        for (url, title, rgb) in [
+            ("https://mail.example/", "Mail", [217, 48, 37]),
+            ("https://notes.example/", "Notes", [249, 171, 0]),
+            ("https://chat.example/", "Chat", [30, 142, 62]),
+        ] {
+            let icon = format!("{url}favicon.ico");
+            host.set_favicon_image(&icon, drawn_icon(plain_mark(rgb)));
+            let tab = host
+                .store()
+                .dispatch(Action::NewTab {
+                    window: window.clone(),
+                    tab: NewTab {
+                        url: Some(url.into()),
+                        ..NewTab::default()
+                    },
+                })
+                .expect("a new tab")
+                .tab
+                .expect("a tab id");
+            host.dispatch(Action::UpdatePage {
+                tab: tab.clone(),
+                update: ardia_state::actions::PageUpdate {
+                    title: Some(title.into()),
+                    favicon: Some(Some(icon)),
+                    ..Default::default()
+                },
+            });
+            host.dispatch(Action::SetPin {
+                tab: tab.clone(),
+                pin: Some(ardia_state::model::TabPin::TILE),
+            });
+            members.push(tab);
+        }
+        host.dispatch(Action::AddToTileFolder {
+            tabs: members[1..].to_vec(),
+            onto: members[0].clone(),
+            before: None,
+        });
+        let outside = host
+            .store()
+            .snapshot()
+            .tabs
+            .values()
+            .find(|t| &t.window_id == window && t.pin.is_none())
+            .map(|t| t.id.clone())
+            .expect("the window's own tab");
+        host.dispatch(Action::ActivateTab { tab: outside });
+    });
+    (shot, members)
+}
+
+pub(super) fn shoot_closing_apps_in_a_top_apps_folder() {
+    let (width, height) = (320, 320);
+    let (mut shot, members) = top_apps_folder();
+    let folder = bounds_of(&mut shot, "folder-tile").center();
+    press(&mut shot, folder);
+    shot.film_frame("top-app-folder-open", 0, width, height);
+    let row = bounds_of(&mut shot, &format!("folder-member:{}", members[1].as_str())).center();
+    middle_click(&mut shot, row);
+    shot.pointer(Point {
+        x: row.x + gpui::px(400.),
+        y: row.y,
+    });
+    shot.film_frame("top-app-folder-member-middle-click", 0, width, height);
+
+    let (mut shot, _) = top_apps_folder();
+    let folder = bounds_of(&mut shot, "folder-tile").center();
+    right_click(&mut shot, folder);
+    shot.film_frame("top-app-folder-menu", 0, width, height);
+
+    let (mut shot, _) = top_apps_folder();
+    let folder = bounds_of(&mut shot, "folder-tile").center();
+    middle_click(&mut shot, folder);
+    press(&mut shot, folder);
+    shot.film_frame("top-app-folder-middle-click", 0, width, height);
+}

@@ -168,7 +168,7 @@
     "crates/ardia-ui/src/pages/history_model.rs": 631,
     "crates/ardia-ui/src/pages/history.rs": 1491,
     "crates/ardia-ui/src/plugins/markdown.rs": 662,
-    "crates/ardia-ui/src/popovers/context_menu.rs": 2171,
+    "crates/ardia-ui/src/popovers/context_menu.rs": 2105,
     "crates/ardia-ui/src/popovers/downloads.rs": 1174,
     "crates/ardia-ui/src/popovers/menu_items.rs": 1884,
     "crates/ardia-ui/src/popovers/toast.rs": 1072,

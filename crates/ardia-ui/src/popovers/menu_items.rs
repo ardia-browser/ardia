@@ -269,7 +269,7 @@ fn visible_with_active(state: &BrowserState, window: &BrowserWindow, tab: &Tab) 
             .is_some_and(|s| s.contains(tab.id.as_str()))
 }
 
-fn top_app_unloads(state: &BrowserState, tab: &Tab) -> bool {
+pub(crate) fn top_app_unloads(state: &BrowserState, tab: &Tab) -> bool {
     state.in_pinned_container(tab.id.as_str())
         && tab.pin.as_ref().is_some_and(TabPin::is_tile)
         && !ardia_state::pin_share::open_pages(state, &tab.id).is_empty()

@@ -476,6 +476,10 @@ pub fn main() {
         ),
         ("top-app-sign-in", top_apps::film_a_top_app_sent_to_sign_in),
         (
+            "top-app-folder-close",
+            top_apps::shoot_closing_apps_in_a_top_apps_folder,
+        ),
+        (
             "top-app-letter-sign-in",
             top_apps::film_a_letter_top_app_sent_to_sign_in,
         ),

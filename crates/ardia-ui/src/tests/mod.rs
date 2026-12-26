@@ -238,6 +238,7 @@ mod toast_frames;
 mod tool_tour;
 mod toolbar_motion;
 mod toolbar_peek;
+mod top_app_folder_close;
 mod top_app_popout;
 mod top_app_split_drop;
 mod top_app_split_tile;

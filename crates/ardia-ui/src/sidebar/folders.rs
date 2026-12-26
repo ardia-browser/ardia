@@ -1,4 +1,6 @@
+mod close;
 mod mosaic;
+pub(crate) use close::{loaded_members, middle_unloads, unload_members};
 pub use mosaic::folder_mosaic;
 pub(crate) use mosaic::mosaic;
 pub(super) use mosaic::mosaic_cell;
@@ -196,6 +198,7 @@ struct PressedAway {
 struct FolderPanelUi {
     open: Option<OpenFolder>,
     pressed_away: Option<PressedAway>,
+    middle_press: Option<close::MiddlePress>,
 }
 
 thread_local! {
@@ -240,6 +243,13 @@ pub(crate) fn forget_window(window: &WindowId) {
         {
             ui.pressed_away = None;
         }
+        if ui
+            .middle_press
+            .as_ref()
+            .is_some_and(|pressed| &pressed.window == window)
+        {
+            ui.middle_press = None;
+        }
     });
 }
 
@@ -255,6 +265,14 @@ pub(crate) fn kept_for(window: &WindowId) -> Vec<(&'static str, usize)> {
                 "folders::PANEL.pressed_away",
                 usize::from(
                     ui.pressed_away
+                        .as_ref()
+                        .is_some_and(|pressed| &pressed.window == window),
+                ),
+            ),
+            (
+                "folders::PANEL.middle_press",
+                usize::from(
+                    ui.middle_press
                         .as_ref()
                         .is_some_and(|pressed| &pressed.window == window),
                 ),
@@ -281,13 +299,13 @@ pub fn folder_open(window: &WindowId, folder: &str) -> bool {
     })
 }
 
-fn close_by_press(window: &WindowId, at: Point<Pixels>) {
+fn close_by_press(window: &WindowId, event: &MouseDownEvent) {
     with_panel(|ui| {
         if let Some(open) = ui.open.take().filter(|open| &open.window == window) {
-            ui.pressed_away = Some(PressedAway {
+            ui.pressed_away = (event.button == MouseButton::Left).then_some(PressedAway {
                 window: open.window,
                 folder: open.folder,
-                at,
+                at: event.position,
             });
         }
     });
@@ -394,6 +412,7 @@ fn member_row(c: &Chrome, tab: &Arc<Tab>) -> AnyElement {
                 cx,
             );
         })
+        .map(|row| close::middle_closes_member(row, c, tab))
         .child(
             div()
                 .debug_selector({
@@ -440,6 +459,7 @@ fn panel_body(
     .child(
         div()
             .id("folder-panel-label")
+            .debug_selector(|| "folder-panel-label".into())
             .flex_none()
             .on_mouse_down(MouseButton::Right, move |event, window, cx| {
                 cx.stop_propagation();
@@ -557,7 +577,11 @@ impl RenderOnce for FolderPanelSlot {
             {
                 ui.open = None;
             }
-            ui.open.clone().filter(|open| open.window == self.window)
+            let shown = ui.open.clone().filter(|open| open.window == self.window);
+            if shown.is_none() {
+                close::forget_member_press(ui, &self.window);
+            }
+            shown
         });
         let left = self.left;
         let (top_inset, bottom_inset) = self.insets;
@@ -588,7 +612,7 @@ impl RenderOnce for FolderPanelSlot {
                             .opacity(progress)
                             .scale(PANEL_FROM_SCALE + (1.0 - PANEL_FROM_SCALE) * progress)
                             .on_mouse_down_out(move |event, window, cx| {
-                                close_by_press(&window_id, event.position);
+                                close_by_press(&window_id, event);
                                 redraw.run(window, cx);
                             })
                             .child(body.max_h(px(cap)))

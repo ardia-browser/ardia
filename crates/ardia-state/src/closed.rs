@@ -965,6 +965,30 @@ mod tests {
     }
 
     #[test]
+    fn a_close_only_evicts_older_entries_from_the_same_device_history() {
+        let entry = |id: &str, elsewhere: bool| -> ClosedTab {
+            serde_json::from_value(json!({"id": id, "tab": snapshot(), "windowId": "w", "index": 0, "group": null, "closedAt": 7, "closedElsewhere": elsewhere})).unwrap()
+        };
+        let mut before = ClosedLists::default();
+        for i in 0..MAX_CLOSED_TABS {
+            before.push_tabs([
+                entry(&format!("local{i}"), false),
+                entry(&format!("remote{i}"), true),
+            ]);
+        }
+        for (elsewhere, oldest, kept) in [(false, "local0", "remote0"), (true, "remote0", "local0")]
+        {
+            let mut next = before.clone();
+            next.tabs.insert(0, entry("added", elsewhere));
+            next.keep_newest(&before);
+            assert_eq!(next.tabs.len(), 2 * MAX_CLOSED_TABS);
+            assert_eq!(next.tabs[0].id.as_str(), "added");
+            assert!(next.tabs.iter().any(|c| c.id.as_str() == kept));
+            assert!(!next.tabs.iter().any(|c| c.id.as_str() == oldest));
+        }
+    }
+
+    #[test]
     fn lists_stay_bounded_and_pick_the_newest_entry() {
         let mut lists = ClosedLists::default();
         let closed = |id: &str, at: Millis| -> ClosedTab {

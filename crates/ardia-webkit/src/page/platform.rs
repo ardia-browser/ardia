@@ -79,6 +79,11 @@ pub fn shown_in_window(tab: &TabId) -> bool {
     false
 }
 
+pub fn is_capturing(tab: &TabId) -> bool {
+    let _ = tab;
+    false
+}
+
 pub fn is_in_fullscreen(tab: &TabId) -> bool {
     let _ = tab;
     false
@@ -180,6 +185,11 @@ pub fn stop_finding(tab: &TabId) {
 pub fn evaluate(tab: &TabId, script: &str, done: Evaluated) {
     let _ = (tab, script);
     done(None);
+}
+
+pub fn run_bookmarklet(tab: &TabId, script: &str) -> bool {
+    let _ = (tab, script);
+    false
 }
 
 pub fn picture(tab: &TabId, scale: f64, done: Pictured) {

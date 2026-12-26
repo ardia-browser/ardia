@@ -2,6 +2,8 @@ pub(crate) fn run() {
     std::process::exit(macos::run());
 }
 
+pub(crate) use macos::let_a_rules_helper_die;
+
 mod macos {
     use std::collections::HashSet;
     use std::io::{BufRead, BufReader, Read, Write};
@@ -20,7 +22,7 @@ mod macos {
     use ardia_state::TabId;
     use objc2::rc::Retained;
     use objc2::runtime::{AnyClass, AnyObject, ClassBuilder, NSObjectProtocol};
-    use objc2::{ClassType, MainThreadMarker, MainThreadOnly, class, define_class, msg_send};
+    use objc2::{ClassType, MainThreadMarker, MainThreadOnly, class, define_class, msg_send, sel};
     use objc2_app_kit::NSView;
     use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
     use objc2_web_kit::{
@@ -239,6 +241,242 @@ mod macos {
             flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
         let _ = encoder.write_all(text.as_bytes());
         encoder.finish().unwrap_or_default()
+    }
+
+    const HELPERS_UNTIL_ONE_DIES: &str = "helpers-until-one-dies";
+    const HELPERS_STORE_NOTHING: &str = "helpers-store-nothing";
+    const EVERY_HELPER_DIES: &str = "every-helper-dies";
+    const HELPERS_WAIT: &str = "helpers-wait";
+
+    fn die_on_the_first_list() -> ! {
+        let mut out = std::io::stdout();
+        let _ = out.write_all(b"R\x01").and_then(|()| out.flush());
+        let _ = std::io::stdin().read(&mut [0]);
+        std::process::exit(1);
+    }
+
+    fn claim_every_list() -> std::io::Result<()> {
+        let (mut asked, mut out) = (std::io::stdin().lock(), std::io::stdout());
+        out.write_all(b"R\x01")?;
+        out.flush()?;
+        loop {
+            for _ in ["name", "json"] {
+                let mut size = [0; 8];
+                asked.read_exact(&mut size)?;
+                let size = u64::from_le_bytes(size);
+                std::io::copy(&mut asked.by_ref().take(size), &mut std::io::sink())?;
+            }
+            out.write_all(&[0])?;
+            out.flush()?;
+        }
+    }
+
+    pub(crate) fn let_a_rules_helper_die() {
+        let mut args = std::env::args_os();
+        if args.next().as_deref() != Some("ardia-content-rules".as_ref()) {
+            return;
+        }
+        let Some(base) = args
+            .next()
+            .and_then(|store| Some(Path::new(&store).parent()?.to_path_buf()))
+        else {
+            return;
+        };
+        if base.join(HELPERS_STORE_NOTHING).exists() {
+            let _ = claim_every_list();
+            std::process::exit(0);
+        }
+        while base.join(HELPERS_WAIT).exists() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        if base.join(EVERY_HELPER_DIES).exists() {
+            die_on_the_first_list();
+        }
+        let file = base.join(HELPERS_UNTIL_ONE_DIES);
+        let left = std::fs::read_to_string(&file)
+            .ok()
+            .and_then(|text| text.parse::<u32>().ok());
+        match left {
+            None => {}
+            Some(0) => {
+                let _ = std::fs::remove_file(&file);
+                die_on_the_first_list();
+            }
+            Some(more) => {
+                let _ = std::fs::write(&file, (more - 1).to_string());
+            }
+        }
+    }
+
+    fn tell_helpers(name: &str, text: &str) -> PathBuf {
+        let base = std::env::temp_dir()
+            .join(format!("ardia-webkit-native-{}", std::process::id()))
+            .join(content_rules::FOLDER);
+        let _ = std::fs::create_dir_all(&base);
+        let file = base.join(name);
+        let _ = std::fs::write(&file, text);
+        file
+    }
+
+    fn a_helper_dies_after(others: u32) -> PathBuf {
+        tell_helpers(HELPERS_UNTIL_ONE_DIES, &others.to_string())
+    }
+
+    fn block(pattern: &str) -> Value {
+        serde_json::json!({
+            "priority": 10,
+            "json": format!(
+                r#"{{"action":{{"type":"block"}},"trigger":{{"url-filter":"{pattern}"}}}}"#
+            ),
+        })
+    }
+
+    fn a_list_that_does_not_load_costs_no_filter(run: &mut Run, _base: &str) {
+        let settled = wait(20, || {
+            let rules = content_rules::state();
+            rules["loading"].is_null() && rules["lists"].as_u64() == Some(1)
+        });
+        let before = content_rules::state();
+        let claim = tell_helpers(HELPERS_STORE_NOTHING, "");
+        let filters = serde_json::json!({
+            "digest": "nativeclaim",
+            "network": [block("good-three"), block("good-four")],
+        });
+        if let Ok(filters) = serde_json::from_value(filters) {
+            content_rules::use_user_filters(filters);
+        }
+        let loaded = wait(20, || {
+            let rules = content_rules::state();
+            rules["loading"].is_null() && rules["key"] != before["key"]
+        });
+        let after = content_rules::state();
+        run.check(
+            "a compiled list that doesn't load is compiled in the app and costs no filter",
+            settled
+                && loaded
+                && after["error"].is_null()
+                && after["lists"].as_u64() >= Some(1)
+                && after["helperLists"].as_u64() > before["helperLists"].as_u64()
+                && wait(5, || {
+                    !claim
+                        .with_file_name(content_rules::compile_guard::MARKER_FILE)
+                        .exists()
+                }),
+        );
+        let _ = std::fs::remove_file(claim);
+        content_rules::user_filters_text(String::new());
+        let _ = wait(10, || {
+            let rules = content_rules::state();
+            rules["loading"].is_null() && rules["key"] != after["key"]
+        });
+    }
+
+    fn helpers_that_keep_dying_leave_the_next_start_free_to_compile(run: &mut Run, _base: &str) {
+        let settled = wait(20, || {
+            let rules = content_rules::state();
+            rules["loading"].is_null() && rules["lists"].as_u64() >= Some(1)
+        });
+        let before = content_rules::state();
+        let dying = tell_helpers(EVERY_HELPER_DIES, "");
+        let filters = serde_json::json!({
+            "digest": "nativedying",
+            "network": [block("good-five")],
+        });
+        if let Ok(filters) = serde_json::from_value(filters) {
+            content_rules::use_user_filters(filters);
+        }
+        let gave_up = wait(20, || {
+            let rules = content_rules::state();
+            rules["loading"].is_null()
+                && rules["error"]
+                    .as_str()
+                    .is_some_and(|error| error.starts_with("WebKit stopped while"))
+        });
+        let marker = dying.with_file_name(content_rules::compile_guard::MARKER_FILE);
+        let after = content_rules::state();
+        run.check(
+            "helpers that keep dying keep the earlier rules and leave nothing for the next start",
+            settled
+                && gave_up
+                && !marker.exists()
+                && after["key"] == before["key"]
+                && after["lists"] == before["lists"],
+        );
+        let _ = std::fs::remove_file(dying);
+        content_rules::use_user_filters(Default::default());
+        let _ = wait(10, || content_rules::state()["loading"].is_null());
+    }
+
+    fn quitting_while_the_helper_works_counts_as_no_crash(run: &mut Run, _base: &str) {
+        let settled = wait(20, || {
+            let rules = content_rules::state();
+            rules["loading"].is_null() && rules["lists"].as_u64() >= Some(1)
+        });
+        let before = content_rules::state();
+        let waiting = tell_helpers(HELPERS_WAIT, "");
+        let marker = waiting.with_file_name(content_rules::compile_guard::MARKER_FILE);
+        let filters = serde_json::json!({
+            "digest": "nativequit",
+            "network": [block("good-six")],
+        });
+        if let Ok(filters) = serde_json::from_value(filters) {
+            content_rules::use_user_filters(filters);
+        }
+        let started = wait(10, || !content_rules::state()["loading"].is_null());
+        let marked = wait(2, || marker.exists());
+        let working = !content_rules::state()["loading"].is_null();
+        let _ = std::fs::remove_file(waiting);
+        let loaded = wait(20, || {
+            let rules = content_rules::state();
+            rules["loading"].is_null() && rules["key"] != before["key"]
+        });
+        run.check(
+            "while the helper works nothing on disk counts as an unfinished compile",
+            settled && started && working && !marked && loaded && !marker.exists(),
+        );
+        content_rules::use_user_filters(Default::default());
+        let _ = wait(10, || content_rules::state()["loading"].is_null());
+    }
+
+    fn a_dead_helper_costs_no_filter(run: &mut Run, _base: &str) {
+        let filters = serde_json::json!({
+            "digest": "nativetest",
+            "network": [block("good-one"), block("(refused"), block("good-two")],
+        });
+        let settled = wait(20, || {
+            let rules = content_rules::state();
+            rules["loading"].is_null() && rules["lists"].as_u64() == Some(1)
+        });
+        let waiting_to_die = a_helper_dies_after(1);
+        if let Ok(filters) = serde_json::from_value(filters) {
+            content_rules::use_user_filters(filters);
+        }
+        let told = wait(20, || {
+            let rules = content_rules::state();
+            rules["loading"].is_null()
+                && rules["error"]
+                    .as_str()
+                    .is_some_and(|error| error.starts_with("1 of your filters didn't compile"))
+        });
+        let rejected = || {
+            waiting_to_die
+                .parent()
+                .and_then(|base| {
+                    std::fs::read_to_string(base.join("user-filters-rejected.json")).ok()
+                })
+                .unwrap_or_default()
+        };
+        let only_the_bad_one =
+            wait(5, || rejected().contains("(refused")) && !rejected().contains("good-");
+        run.check(
+            "a helper that dies in the search for a refused filter costs no other filter",
+            settled && told && !waiting_to_die.exists() && only_the_bad_one,
+        );
+        content_rules::user_filters_text(String::new());
+        let _ = wait(10, || {
+            let rules = content_rules::state();
+            rules["loading"].is_null() && rules["error"].is_null()
+        });
     }
 
     fn rules(dir: &Path) -> PathBuf {
@@ -1506,6 +1744,86 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
         HELD_OPEN.store(false, std::sync::atomic::Ordering::SeqCst);
     }
 
+    fn spelling_panel_built() -> bool {
+        let Some(panel) = AnyClass::get(c"NSSpellingPanel") else {
+            return false;
+        };
+        unsafe {
+            let app: Retained<AnyObject> = msg_send![class!(NSApplication), sharedApplication];
+            let windows: Retained<AnyObject> = msg_send![&*app, windows];
+            let count: usize = msg_send![&*windows, count];
+            (0..count).any(|index| {
+                let window: Retained<AnyObject> = msg_send![&*windows, objectAtIndex: index];
+                msg_send![&*window, isKindOfClass: panel]
+            })
+        }
+    }
+
+    fn text_panel_items(tab: &TabId) -> Vec<(bool, String)> {
+        let Some(view) = page::view(tab) else {
+            return Vec::new();
+        };
+        [sel!(showGuessPanel:), sel!(orderFrontSubstitutionsPanel:)]
+            .into_iter()
+            .map(|action| unsafe {
+                let web = &*view.0.cast::<AnyObject>();
+                let item: Retained<AnyObject> = msg_send![class!(NSMenuItem), new];
+                let _: () = msg_send![&*item, setTitle: &*NSString::from_str("Ardia's title")];
+                let _: () = msg_send![&*item, setAction: action];
+                let enabled: bool = msg_send![web, validateUserInterfaceItem: &*item];
+                let title: Retained<NSString> = msg_send![&*item, title];
+                (enabled, title.to_string())
+            })
+            .collect()
+    }
+
+    fn the_spelling_panel_is_built_only_when_opened(run: &mut Run, base: &str) {
+        let seen: Seen = Arc::new(Mutex::new(Vec::new()));
+        let tab = TabId::new("native-spelling-panel");
+        let opened = page::open(spec(&tab, format!("{base}/theme"), &seen)).is_some();
+        let window = host_in_window(&tab);
+        let loaded = wait(20, || {
+            any(
+                &seen,
+                |event| matches!(event, WebKitEvent::Navigation(nav) if !nav.loading),
+            )
+        });
+        let both =
+            |enabled: bool, titles: [&str; 2]| titles.map(|title| (enabled, title.to_owned()));
+        let kept = ["Ardia's title"; 2];
+        let unbuilt = !spelling_panel_built();
+        let outside = text_panel_items(&tab) == both(false, kept);
+        let _ = evaluated_on(
+            &tab,
+            "const field = document.createElement('textarea'); document.body.append(field); field.focus(); post('result', '1')",
+        );
+        let inside = wait(5, || text_panel_items(&tab) == both(true, kept));
+        run.check(
+            "asking for the spelling items keeps their names, follows the field and builds no panel",
+            opened && window.is_some() && loaded && unbuilt && outside && inside
+                && !spelling_panel_built(),
+        );
+        unsafe {
+            let checker: Retained<AnyObject> =
+                msg_send![class!(NSSpellChecker), sharedSpellChecker];
+            let _: Option<Retained<AnyObject>> = msg_send![&*checker, spellingPanel];
+        }
+        let shown = ["Show Spelling and Grammar", "Show Substitutions"];
+        run.check(
+            "once the panel exists, WebKit names the spelling items again",
+            spelling_panel_built() && wait(5, || text_panel_items(&tab) == both(true, shown)),
+        );
+        unsafe {
+            if let Some(view) = page::view(&tab) {
+                let _: () = msg_send![view.0.cast::<AnyObject>(), removeFromSuperview];
+            }
+            if let Some(window) = window {
+                let _: () = msg_send![&*window, close];
+            }
+        }
+        page::close(&tab);
+    }
+
     fn theme_removals_resample_the_page(run: &mut Run, base: &str) {
         let seen: Seen = Arc::new(Mutex::new(Vec::new()));
         let tab = TabId::new("native-theme-removals");
@@ -2301,6 +2619,11 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
     ];
 
     const LAST_GROUPS: &[Group] = groups![
+        the_spelling_panel_is_built_only_when_opened(base),
+        a_dead_helper_costs_no_filter(base),
+        a_list_that_does_not_load_costs_no_filter(base),
+        helpers_that_keep_dying_leave_the_next_start_free_to_compile(base),
+        quitting_while_the_helper_works_counts_as_no_crash(base),
         theme_removals_resample_the_page(base),
         an_early_stop_ends_only_the_load_it_was_pressed_for(base, server),
         a_peek_page_waits_for_its_first_paint_on_ardias_backdrop(base, server),
@@ -2348,6 +2671,7 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
         let _ = std::fs::remove_dir_all(&scratch);
         let _ = std::fs::create_dir_all(&scratch);
         let resources = rules(&scratch);
+        let first_helper_waits = a_helper_dies_after(0);
         content_rules::start(Some(&scratch), Some(resources));
         page::set_history_dir(Some(scratch.join("Chromium")));
         let reported: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
@@ -2455,6 +2779,23 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
                 "skip restored tabs waiting for the content rules (rules were ready at once)"
             );
         }
+        let compiled = wait(20, || content_rules::state()["lists"].as_u64() == Some(1));
+        let rules = content_rules::state();
+        run.check(
+            "the content rules compile in the helper process, not in the app",
+            compiled && rules["helperLists"].as_u64() == Some(1) && rules["error"].is_null(),
+        );
+        let rules_folder = scratch.join(content_rules::FOLDER);
+        run.check(
+            "after a helper that died, another one compiles, and nothing stays marked unfinished",
+            compiled
+                && !first_helper_waits.exists()
+                && wait(5, || {
+                    !rules_folder
+                        .join(content_rules::compile_guard::MARKER_FILE)
+                        .exists()
+                }),
+        );
         run.check(
             "a restored tab loads its page once the content rules settle",
             wait(20, || requested(&server, "/restored-waits")),

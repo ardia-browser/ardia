@@ -1920,9 +1920,7 @@ mod tests {
             pump_parked(&app);
             assert!(app.resolve_profile(&side).is_some());
             let state = app.store().snapshot();
-            let deletes_containers =
-                has_containers && ardia_ui::popovers::tab_menu_extras::TAB_CONTAINERS;
-            let expected = if deletes_containers {
+            let expected = if has_containers {
                 DeletedData::OnlyContainers
             } else {
                 DeletedData::Nothing
@@ -1944,7 +1942,7 @@ mod tests {
                 }
             }
             let own = own.iter().map(|id| id.as_str().to_owned());
-            let expected: Vec<String> = own.filter(|_| deletes_containers).collect();
+            let expected: Vec<String> = own.filter(|_| has_containers).collect();
             assert_eq!((containers, whole), (expected, 0));
         }
     }

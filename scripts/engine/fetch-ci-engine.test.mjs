@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { spawn, spawnSync } from "node:child_process";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -19,7 +20,10 @@ fixtures=$FAKE_GH_DIR
 echo "$*" >>"$fixtures/calls.log"
 case "$1 $2" in
   "auth status") echo "API rate limit exceeded for user ID 1." >&2; exit 1 ;;
-  "auth token") exit 0 ;;
+  "auth token") echo secret-token ;;
+  "api repos/"*)
+    [ -f "$fixtures/artifact.txt" ] || { echo "HTTP 404: Not Found" >&2; exit 1; }
+    cat "$fixtures/artifact.txt" ;;
   "run view")
     [ -f "$fixtures/run-$3.json" ] || { echo "HTTP 404: Not Found" >&2; exit 1; }
     cat "$fixtures/run-$3.json" ;;
@@ -280,4 +284,247 @@ test("--pr still takes the newest manifest from the engines repo and checks ever
   } finally {
     l.cleanup();
   }
+});
+
+const MB = 1048576;
+const ranged = join(here, "fetch_ranges.py");
+
+async function storage(t, body, { ranges = true, fail = () => null, wait = () => null } = {}) {
+  const seen = [];
+  let open = 0;
+  const lab = { seen, most: 0, links: 0 };
+  const server = createServer(async (request, response) => {
+    if (request.url.startsWith("/repos/")) {
+      lab.links += 1;
+      lab.api = { path: request.url, token: request.headers.authorization, accept: request.headers.accept };
+      return response.writeHead(302, { Location: `${lab.api_url}/blob?link=${lab.links}` }).end();
+    }
+    const [, from, to] = /^bytes=(\d+)-(\d+)$/.exec(request.headers.range ?? "") ?? [];
+    seen.push({ from: Number(from), to: Number(to), token: request.headers.authorization });
+    const wrong = fail(seen.at(-1), lab, seen.length);
+    await wait({ from: Number(from), to: Number(to) });
+    if (wrong?.status) return response.writeHead(wrong.status).end();
+    if (!ranges || from === undefined) return response.writeHead(200, { "Content-Length": body.length }).end(body);
+    const part = body.subarray(Number(from), Number(to) + 1);
+    response.writeHead(206, { "Content-Range": `bytes ${from}-${to}/${body.length}`, "Content-Length": part.length });
+    if (wrong?.stopAfter !== undefined) return response.write(part.subarray(0, wrong.stopAfter), () => response.destroy());
+    if (wrong?.hang) return response.write(part.subarray(0, 10));
+    open += 1;
+    lab.most = Math.max(lab.most, open);
+    setTimeout(() => { open -= 1; response.end(part); }, part.length > 1 ? 60 : 0);
+  });
+  await new Promise((ready) => server.listen(0, "127.0.0.1", ready));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  lab.api_url = `http://127.0.0.1:${server.address().port}`;
+  return lab;
+}
+
+function run(command, args, env) {
+  const child = spawn(command, args, { env: { ...process.env, ...env }, detached: true });
+  const said = { stdout: "", stderr: "" };
+  for (const name of ["stdout", "stderr"]) child[name].on("data", (data) => { said[name] += data; });
+  const done = new Promise((ready) => child.on("close", (status) => ready({ status, ...said })));
+  return { child, done };
+}
+
+function folder(t) {
+  const dir = mkdtempSync(join(tmpdir(), "fetch-ranges-test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+function download(t, server, args = []) {
+  const dir = folder(t);
+  const started = run("python3", ["-I", "-B", ranged, "--path", "/repos/o/r/releases/assets/7", "--out", join(dir, "engine"), "--api", server.api_url, ...args], { GH_TOKEN: "secret-token", GITHUB_API_URL: "http://127.0.0.1:9" });
+  return { dir, ...started };
+}
+
+test("a file comes in parallel ranges, whole and in order, and the token never reaches storage", async (t) => {
+  const body = randomBytes(41 * MB + 7);
+  const server = await storage(t, body);
+  const { dir, done } = download(t, server, ["--connections", "4", "--sha256", createHash("sha256").update(body).digest("hex")]);
+  const { status, stderr } = await done;
+  assert.equal(status, 0, stderr);
+  assert.ok(readFileSync(join(dir, "engine")).equals(body));
+  assert.deepEqual(readdirSync(dir), ["engine"]);
+  assert.deepEqual(server.seen.slice(1).map(({ from }) => from / (8 * MB)).sort(), [0, 1, 2, 3, 4, 5]);
+  assert.ok(server.most > 1 && server.most <= 4, `${server.most} at once`);
+  assert.deepEqual(server.api, { path: "/repos/o/r/releases/assets/7", token: "Bearer secret-token", accept: "application/octet-stream" });
+  assert.ok(server.seen.every(({ token }) => token === undefined));
+  assert.match(stderr, /downloaded 41 MB in .* \(4 connections\)/);
+});
+
+test("storage that can't serve ranges is read as one stream", async (t) => {
+  const body = randomBytes(9 * MB);
+  const server = await storage(t, body, { ranges: false });
+  const { dir, done } = download(t, server);
+  const { status, stderr } = await done;
+  assert.equal(status, 0, stderr);
+  assert.ok(readFileSync(join(dir, "engine")).equals(body));
+  assert.equal(server.seen.length, 2);
+  assert.match(stderr, /\(1 connection\)/);
+});
+
+test("a range that breaks off goes on where it stopped, and an expired link is renewed", async (t) => {
+  const body = randomBytes(20 * MB);
+  const server = await storage(t, body, { fail: ({ from, to }, lab) => {
+    if (from === 8 * MB && to > from && !lab.broke) { lab.broke = true; return { stopAfter: 5 * MB }; }
+    if (from === 16 * MB && !lab.expired) { lab.expired = true; return { status: 403 }; }
+    return null;
+  } });
+  const { dir, done } = download(t, server);
+  const { status, stderr } = await done;
+  assert.equal(status, 0, stderr);
+  assert.ok(readFileSync(join(dir, "engine")).equals(body));
+  assert.ok(server.seen.some(({ from, to }) => from > 8 * MB && from <= 13 * MB && to === 16 * MB - 1), JSON.stringify(server.seen));
+  assert.equal(server.links, 2);
+});
+
+test("a wrong file, a refused range and an interrupt each leave nothing behind", async (t) => {
+  const body = randomBytes(20 * MB);
+  const wrong = download(t, await storage(t, body), ["--sha256", "0".repeat(64)]);
+  assert.deepEqual(await wrong.done.then(({ status, stderr }) => [status, stderr]), [4, "engine doesn't match its SHA-256\n"]);
+  assert.deepEqual(readdirSync(wrong.dir), []);
+  const refused = download(t, await storage(t, body, { fail: ({ from }) => (from === 8 * MB ? { status: 404 } : null) }));
+  assert.equal((await refused.done).status, 1);
+  assert.deepEqual(readdirSync(refused.dir), []);
+  for (const signal of ["SIGINT", "SIGTERM"]) {
+    let reached;
+    const waiting = new Promise((ready) => { reached = ready; });
+    const stopped = download(t, await storage(t, body, { fail: ({ to }) => (to > 0 ? (reached(), { hang: true }) : null) }));
+    await waiting;
+    assert.match(readdirSync(stopped.dir).join(), /^\.engine\.\w+\.part$/);
+    stopped.child.kill(signal);
+    assert.equal((await stopped.done).status, 130, signal);
+    assert.deepEqual(readdirSync(stopped.dir), [], signal);
+  }
+});
+
+function engineOnStorage(t) {
+  const l = lab();
+  t.after(l.cleanup);
+  dispatchRun(l);
+  const artifact = devArtifact(l, "linux-x64", { extra: (at) => writeFileSync(join(at, "padding.bin"), randomBytes(17 * MB)) });
+  const zip = join(l.dir, "artifact.zip");
+  const made = spawnSync("python3", ["-I", "-c", "import os, sys, zipfile\nwith zipfile.ZipFile(sys.argv[2], 'w') as z:\n    for n in os.listdir(sys.argv[1]): z.write(os.path.join(sys.argv[1], n), n)", artifact, zip], { encoding: "utf8" });
+  assert.equal(made.status, 0, made.stderr);
+  const body = readFileSync(zip);
+  const list = (digest) => writeFileSync(join(l.fixtures, "artifact.txt"), `91 ${body.length} ${digest}\n`);
+  list(sha256(zip));
+  const out = join(l.dir, "engine");
+  const copy = join(l.dir, "scripts/engine");
+  mkdirSync(join(copy, "ci"), { recursive: true });
+  for (const file of ["fetch_ranges.py", "ci/artifact_store.py", "ci/snapshot_index.py", "ci/tree_scan.py"]) cpSync(join(here, file), join(copy, file));
+  const start = (server, ...args) => {
+    const shipped = readFileSync(script, "utf8");
+    assert.equal(shipped.split('fetch_ranges.py" --path').length, 2);
+    writeFileSync(join(copy, "fetch-ci-engine.sh"), shipped.replace('fetch_ranges.py" --path', `fetch_ranges.py" --api ${server.api_url} --path`));
+    return run("bash", [join(copy, "fetch-ci-engine.sh"), ...args, "--platform", "linux-x64", "--out", out],
+    { PATH: `${join(l.dir, "bin")}:${process.env.PATH}`, FAKE_GH_DIR: l.fixtures, XDG_CACHE_HOME: join(l.dir, "cache"), TMPDIR: join(l.dir, "tmp"), GITHUB_API_URL: "http://127.0.0.1:9" });
+  };
+  const calls = () => readFileSync(join(l.fixtures, "calls.log"), "utf8");
+  return { l, body, out, list, start, calls };
+}
+
+test("--run takes a large artifact in ranges, and falls back to gh when storage refuses", async (t) => {
+  const { l, body, out, start, calls } = engineOnStorage(t);
+  const server = await storage(t, body);
+  const fetched = await start(server, "--run", String(RUN)).done;
+  assert.equal(fetched.status, 0, fetched.stderr);
+  assert.equal(fetched.stdout.trim(), out);
+  assert.ok(existsSync(join(out, "Chromium Framework.framework/Resources/Info.plist")));
+  assert.equal(server.api.path, "/repos/ardia-browser/ardia/actions/artifacts/91/zip");
+  assert.ok(server.seen.length > 2);
+  assert.doesNotMatch(calls(), /run download/);
+  const refused = await start(await storage(t, body, { fail: () => ({ status: 404 }) }), "--run", String(RUN)).done;
+  assert.equal(refused.status, 0, refused.stderr);
+  assert.match(refused.stderr, /the parallel download failed \(exit 1, see above\); using one slower gh download/);
+  assert.match(calls(), /run download/);
+  assert.deepEqual(readdirSync(join(l.dir, "tmp")), []);
+});
+
+test("--run stops when the artifact isn't the one GitHub lists, without asking gh for it again", async (t) => {
+  const { l, body, out, list, start, calls } = engineOnStorage(t);
+  list("0".repeat(64));
+  const { status, stderr } = await start(await storage(t, body), "--run", String(RUN)).done;
+  assert.equal(status, 1);
+  assert.match(stderr, /engine-dev-linux-x64 artifact doesn't match the SHA-256 GitHub lists for it/);
+  assert.doesNotMatch(calls(), /run download/);
+  assert.ok(!existsSync(out));
+  assert.deepEqual(readdirSync(join(l.dir, "tmp")), []);
+});
+
+test("the token only ever goes to GitHub's API unless --api names another", () => {
+  const source = readFileSync(ranged, "utf8");
+  assert.match(source, /^API = "https:\/\/api\.github\.com"$/m);
+  assert.match(source, /add_argument\("--api", default=API\)[^]*store\.API = options\.api/);
+  assert.doesNotMatch(source, /os\.environ|getenv/);
+  assert.doesNotMatch(readFileSync(script, "utf8"), /--api|GITHUB_API_URL/);
+});
+
+test("Ctrl-C stops --run instead of starting the slow download", async (t) => {
+  const { l, body, start, calls } = engineOnStorage(t);
+  let reached;
+  const waiting = new Promise((ready) => { reached = ready; });
+  const { child, done } = start(await storage(t, body, { fail: ({ to }) => (to > 0 ? (reached(), { hang: true }) : null) }), "--run", String(RUN));
+  await waiting;
+  process.kill(-child.pid, "SIGINT");
+  assert.notEqual((await done).status, 0);
+  assert.doesNotMatch(calls(), /run download/);
+  assert.deepEqual(readdirSync(join(l.dir, "tmp")), []);
+});
+
+test("a second download to the same name that fails leaves the first one alone", async (t) => {
+  const body = randomBytes(20 * MB);
+  let reached;
+  let finish;
+  const halfway = new Promise((ready) => { reached = ready; });
+  const held = new Promise((ready) => { finish = ready; });
+  const slow = await storage(t, body, { wait: ({ from }) => (from === 16 * MB ? (reached(), held) : null) });
+  const { dir, done } = download(t, slow);
+  await halfway;
+  const second = await run("python3", ["-I", "-B", ranged, "--path", "/repos/o/r/releases/assets/7", "--out", join(dir, "engine"), "--sha256", "0".repeat(64), "--api", (await storage(t, body)).api_url], { GH_TOKEN: "secret-token" }).done;
+  assert.equal(second.status, 4);
+  finish();
+  const { status, stderr } = await done;
+  assert.equal(status, 0, stderr);
+  assert.ok(readFileSync(join(dir, "engine")).equals(body));
+  assert.deepEqual(readdirSync(dir), ["engine"]);
+});
+
+test("--run falls back to gh when the artifact it got can't be unpacked", async (t) => {
+  const { l, body, out, list, start, calls } = engineOnStorage(t);
+  const broken = Buffer.from(body);
+  broken.fill(0, body.length - 100);
+  list(createHash("sha256").update(broken).digest("hex"));
+  const { status, stderr } = await start(await storage(t, broken), "--run", String(RUN)).done;
+  assert.equal(status, 0, stderr);
+  assert.match(calls(), /run download/);
+  assert.ok(existsSync(join(out, "Chromium Framework.framework/Resources/Info.plist")));
+  assert.deepEqual(readdirSync(join(l.dir, "tmp")), []);
+});
+
+test("--pr takes a large release asset in ranges and still checks it against the manifest", async (t) => {
+  const { l, start, calls } = engineOnStorage(t);
+  const release = join(l.fixtures, "release-pr-12");
+  mkdirSync(release, { recursive: true });
+  const stage = join(l.dir, "big");
+  mkdirSync(join(stage, "Chromium Framework.framework"), { recursive: true });
+  writeFileSync(join(stage, "Chromium Framework.framework/engine"), randomBytes(17 * MB));
+  const archive = join(release, "asset.tar.xz");
+  assert.equal(spawnSync("tar", ["-cJf", archive, "-C", stage, "Chromium Framework.framework"]).status, 0);
+  const body = readFileSync(archive);
+  writeFileSync(join(release, "manifest-linux-x64-77-1.json"), JSON.stringify({ format: 1, pr: 12, platform: "linux-x64", head: HEAD, attempt: "77-1", claimed_key: KEY,
+    files: [{ name: "ArdiaCore-linux-x64.tar.xz", asset: "asset.tar.xz", sha256: sha256(archive), size: body.length }] }));
+  writeFileSync(join(release, "assets.txt"), "manifest-linux-x64-77-1.json https://api.github.com/repos/ardia-browser/engines/releases/assets/6\nasset.tar.xz https://api.github.com/repos/ardia-browser/engines/releases/assets/7\n");
+  const server = await storage(t, body);
+  const fetched = await start(server, "--pr", "12").done;
+  assert.equal(fetched.status, 0, fetched.stderr);
+  assert.equal(server.api.path, "/repos/ardia-browser/engines/releases/assets/7");
+  assert.doesNotMatch(calls(), /-p asset\.tar\.xz/);
+  const other = Buffer.from(body);
+  other[body.length - 1] ^= 1;
+  const tampered = await start(await storage(t, other), "--pr", "12").done;
+  assert.equal(tampered.status, 1);
+  assert.match(tampered.stderr, /ArdiaCore-linux-x64\.tar\.xz doesn't match its SHA-256/);
 });

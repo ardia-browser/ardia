@@ -1,6 +1,7 @@
 mod added;
 mod after_events;
 pub(crate) mod deferred;
+mod end_note;
 
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -12,7 +13,7 @@ use std::time::{Duration, Instant};
 use parking_lot::{Mutex, RwLock};
 use serde_json::{Map, Value, json};
 
-use crate::choice::{Saved, Shown, WatchCheck, WatchEnd, no_watch, opt_out};
+use crate::choice::{Saved, Shown, WatchCheck, WatchEnd, new_identity, no_watch, opt_out};
 use crate::consent::{self, Consent};
 use crate::context::AppInfo;
 use crate::ids::{now_ms, utc_day, uuidv4, uuidv7};
@@ -43,6 +44,7 @@ const PERSIST_DELAY: Duration = Duration::from_secs(2);
 const CHANNEL_CAPACITY: usize = 4096;
 const QUIT_SAVE_DEADLINE: Duration = Duration::from_secs(1);
 const LONGEST_STOP: Duration = Duration::from_secs(60);
+const USUAL_STOP: Duration = Duration::from_secs(3);
 pub const LOCAL_KEEP_DAYS: i64 = 7;
 pub use crate::local::COUNT_EVENTS;
 
@@ -268,9 +270,7 @@ fn set_current(client: Option<Arc<Client>>) -> Option<Arc<Client>> {
 }
 
 pub fn start(config: Config) -> (Arc<Client>, ClientSession) {
-    if let Some(old) = set_current(None) {
-        old.shutdown();
-    }
+    stop();
     let (client, rx) = build(config);
     let ended = client.end_lapsed_watch(now_ms());
     client.publish_initial();
@@ -335,13 +335,26 @@ fn build(config: Config) -> (Arc<Client>, Receiver<Msg>) {
 }
 
 pub fn stop() {
-    if let Some(client) = set_current(None) {
-        client.shutdown();
-    }
+    stop_within(USUAL_STOP);
 }
 
 pub fn stop_within(wait: Duration) -> bool {
-    set_current(None).is_none_or(|client| client.shutdown_within(wait))
+    let Some(client) = set_current(None) else {
+        return true;
+    };
+    let ended = client.shutdown_within(wait);
+    if !ended {
+        crate::scope::here(|scope| scope.unfinished.lock().push(Arc::downgrade(&client)));
+    }
+    ended
+}
+
+pub(crate) fn stopped_ones_ended() -> bool {
+    crate::scope::here(|scope| {
+        let mut unfinished = scope.unfinished.lock();
+        unfinished.retain(|client| client.strong_count() > 0);
+        unfinished.is_empty()
+    })
 }
 
 struct Job {
@@ -434,17 +447,16 @@ impl Client {
     }
 
     fn finish_watch(&self, now: i64) -> bool {
-        let (patch, turned_sharing_on) = {
-            let saved = self.saved.lock();
-            if saved.number("sharingUntil").is_some() {
-                let mut patch = opt_out(&saved, now);
-                patch.insert("watchEndedNotice".into(), json!(saved.text("watchReport")));
-                (patch, true)
-            } else {
-                (no_watch(None), false)
+        let mut turned_sharing_on = false;
+        self.save_from(|saved| {
+            turned_sharing_on = saved.number("sharingUntil").is_some();
+            if !turned_sharing_on {
+                return Some(no_watch(None));
             }
-        };
-        self.save(patch);
+            let mut patch = opt_out(saved, now);
+            patch.insert("watchEndedNotice".into(), json!(saved.text("watchReport")));
+            Some(patch)
+        });
         turned_sharing_on
     }
 
@@ -539,16 +551,17 @@ impl Client {
             turned_sharing_on,
             consent::consent_now().as_ref(),
         );
-        let patch = {
-            let saved = self.saved.lock();
-            if turned_sharing_on {
-                opt_out(&saved, now)
+        let mut turned_off = false;
+        self.save_from(|saved| {
+            saved.text("watchReport")?;
+            turned_off = saved.number("sharingUntil").is_some();
+            Some(if turned_off {
+                opt_out(saved, now)
             } else {
                 no_watch(saved.text("watchEndedNotice"))
-            }
-        };
-        self.save(patch);
-        if turned_sharing_on {
+            })
+        });
+        if turned_off {
             self.capture_turned_off_by_watch();
         }
         notify_watch_change();
@@ -754,8 +767,17 @@ impl Client {
     }
 
     fn save(&self, patch: Map<String, Value>) {
+        self.save_from(|_| Some(patch));
+    }
+
+    pub(crate) fn save_from(&self, patch: impl FnOnce(&Saved) -> Option<Map<String, Value>>) {
+        #[cfg(test)]
+        tests::before_save();
         {
             let mut saved = self.saved.lock();
+            let Some(patch) = patch(&saved) else {
+                return;
+            };
             saved.apply(patch);
             self.revision.fetch_add(1, Ordering::SeqCst);
         }
@@ -947,37 +969,48 @@ impl Client {
     }
 
     pub fn ensure_install_id(&self) -> String {
-        if let Some(id) = self.saved.lock().install_id() {
-            return id;
-        }
-        let id = self.upcoming_install_id();
-        self.save(Map::from_iter([
-            ("sharing".to_owned(), json!(false)),
-            ("installId".to_owned(), json!(id)),
-        ]));
+        let mut id = self.upcoming_install_id();
+        self.save_from(|saved| {
+            if let Some(known) = saved.install_id() {
+                id = known;
+                return None;
+            }
+            Some(Map::from_iter([
+                ("sharing".to_owned(), json!(false)),
+                ("installId".to_owned(), json!(id)),
+            ]))
+        });
         id
     }
 
     pub fn set_sharing(&self, on: bool, source: SharingSource, placement: Option<AskPlacement>) {
         let now = now_ms();
-        let (sharing, install_id, ask_done) = {
-            let saved = self.saved.lock();
-            (
-                saved.sharing(),
-                saved.install_id(),
-                saved.number("askDoneAt"),
-            )
-        };
-        let mut patch = Map::new();
-        patch.insert("decidedAt".into(), json!(now));
-        patch.insert("askDoneAt".into(), json!(ask_done.unwrap_or(now)));
-        if on == sharing {
-            self.save(patch);
+        let (info, upcoming_id) = (self.info(), self.upcoming_install_id());
+        let mut switched = false;
+        self.save_from(|saved| {
+            switched = on != saved.sharing();
+            if switched && !on {
+                return Some(opt_out(saved, now));
+            }
+            let ask_done = saved.number("askDoneAt").unwrap_or(now);
+            let mut patch = Map::new();
+            patch.insert("decidedAt".into(), json!(now));
+            patch.insert("askDoneAt".into(), json!(ask_done));
+            if switched {
+                let install_id = saved.install_id().unwrap_or(upcoming_id);
+                patch.insert("sharing".into(), json!(true));
+                patch.insert("installId".into(), json!(install_id));
+                patch.insert("lastVersion".into(), json!(info.app_version));
+                patch.insert("lastBuild".into(), json!(info.app_build));
+                patch.insert("settingsDay".into(), Value::Null);
+                patch.insert("sessionOpen".into(), json!(true));
+            }
+            Some(patch)
+        });
+        if !switched {
             return;
         }
         if !on {
-            let patch = opt_out(&self.saved.lock(), now);
-            self.save(patch);
             let props = Map::from_iter([("source".to_owned(), json!(source.as_str()))]);
             self.capture(
                 "sharing_turned_off",
@@ -987,18 +1020,6 @@ impl Client {
             );
             return;
         }
-        let info = self.info();
-        patch.insert("sharing".into(), json!(true));
-        patch.insert(
-            "installId".into(),
-            json!(install_id.unwrap_or_else(|| self.upcoming_install_id())),
-        );
-        patch.insert("crashCursor".into(), json!(now));
-        patch.insert("lastVersion".into(), json!(info.app_version));
-        patch.insert("lastBuild".into(), json!(info.app_build));
-        patch.insert("settingsDay".into(), Value::Null);
-        patch.insert("sessionOpen".into(), json!(true));
-        self.save(patch);
         let mut props = Map::from_iter([("source".to_owned(), json!(source.as_str()))]);
         if let Some(placement) = placement {
             props.insert("ask_place".into(), json!("new_tab_corner"));
@@ -1018,32 +1039,12 @@ impl Client {
 
     fn rotate_install_id(&self) -> String {
         let install_id = uuidv4();
-        let (keeps_sharing, had_session) = {
-            let saved = self.saved.lock();
-            (
-                saved.sharing() && saved.number("sharingUntil").is_none(),
-                saved.text("sessionId").is_some(),
-            )
-        };
         let session = {
             let mut current = self.session.lock();
             *current = uuidv7();
             current.clone()
         };
-        let mut patch = no_watch(None);
-        patch.shift_remove("watchEndedNotice");
-        patch.insert("sharing".into(), json!(keeps_sharing));
-        patch.insert("installId".into(), json!(install_id));
-        patch.insert(
-            "sessionId".into(),
-            if had_session {
-                json!(session)
-            } else {
-                Value::Null
-            },
-        );
-        patch.insert("context".into(), Value::Null);
-        self.save(patch);
+        self.save_from(|saved| Some(new_identity(saved, &install_id, &session)));
         install_id
     }
 
@@ -1074,11 +1075,15 @@ impl Client {
             };
         }
         let last_version = saved.text("lastVersion");
-        let previous = match (&last_version, saved.flag("sessionOpen")) {
+        let ended = self.noted_end_of(saved.number("lastLaunchAt"));
+        let previous = match (&last_version, saved.flag("sessionOpen") && ended.is_none()) {
             (None, _) => PreviousSession::None,
             (Some(_), true) => PreviousSession::Unclean,
             (Some(_), false) => PreviousSession::Clean,
         };
+        if ended.is_some() && saved.flag("sessionOpen") {
+            self.forget_noted_end();
+        }
         let updated_from = last_version
             .clone()
             .filter(|last| *last != info.app_version);
@@ -1120,7 +1125,7 @@ impl Client {
             previous,
             updated_from,
             last_launch_at: saved.number("lastLaunchAt"),
-            last_quit_at: saved.number("lastQuitAt"),
+            last_quit_at: ended.or_else(|| saved.number("lastQuitAt")),
             first_of_version,
             cold_nth: cohort.cold_nth,
             version_since: cohort.version_since,
@@ -1141,10 +1146,12 @@ impl Client {
     }
 
     pub fn end_session_by(&self, deadline: std::time::Instant) -> bool {
+        let now = now_ms();
+        self.note_end(now);
         self.save(Map::from_iter([
             ("sessionOpen".to_owned(), json!(false)),
             ("sessionId".to_owned(), Value::Null),
-            ("lastQuitAt".to_owned(), json!(now_ms())),
+            ("lastQuitAt".to_owned(), json!(now)),
         ]));
         self.shutdown_by(deadline)
     }
@@ -1155,6 +1162,10 @@ impl Client {
 
     pub fn seal_by(&self, deadline: std::time::Instant) -> bool {
         self.gate.seal_by(deadline)
+    }
+
+    pub fn writes_ended(&self) -> bool {
+        self.gate.ended()
     }
 
     pub fn sealed(&self) -> bool {
@@ -1216,10 +1227,6 @@ impl Client {
     fn shutdown_by(&self, deadline: Instant) -> bool {
         self.added.close();
         self.ask_by(Msg::Shutdown, deadline).unwrap_or(false)
-    }
-
-    fn shutdown(&self) {
-        self.shutdown_within(Duration::from_secs(3));
     }
 
     fn shutdown_within(&self, wait: Duration) -> bool {
@@ -2159,6 +2166,84 @@ pub(crate) mod tests {
         assert!(stored.0.is_empty());
     }
 
+    #[test]
+    fn a_save_that_depends_on_the_saved_state_holds_it_from_the_look_to_the_change() {
+        let _serial = consent::TEST_PERIOD.lock();
+        let h = harness(true);
+        h.client.save_from(|saved| {
+            assert!(h.client.saved.try_lock().is_none());
+            assert_eq!(saved.number("crashCursor"), None);
+            Some(Map::from_iter([("crashCursor".to_owned(), json!(7))]))
+        });
+        assert_eq!(h.client.saved_number("crashCursor"), Some(7));
+        let revision = h.client.revision.load(Ordering::SeqCst);
+        h.client.save_from(|_| None);
+        assert_eq!(h.client.revision.load(Ordering::SeqCst), revision);
+    }
+
+    type Meanwhile = Box<dyn FnOnce()>;
+
+    thread_local! {
+        static BEFORE_SAVE: std::cell::RefCell<Option<Meanwhile>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    pub(super) fn before_save() {
+        if let Some(meanwhile) = BEFORE_SAVE.take() {
+            meanwhile();
+        }
+    }
+
+    #[test]
+    fn a_choice_or_reset_made_meanwhile_is_never_undone() {
+        let _serial = consent::TEST_PERIOD.lock();
+        let turn = |client: &Client, on: bool| {
+            client.set_sharing(on, SharingSource::Settings, None);
+        };
+        let now = now_ms();
+        let watched = || watch_harness(now - 1_000, now + 60_000);
+
+        for h in [harness(true), watched()] {
+            let client = h.client.clone();
+            BEFORE_SAVE.set(Some(Box::new(move || turn(&client, false))));
+            let id = h.client.replace_install_id();
+            assert!(!h.client.is_sharing(), "a reset turned sharing on again");
+            assert_eq!(h.client.shown().install_id, Some(id));
+        }
+
+        type Change<'a> = (&'a str, Harness, bool, &'a dyn Fn(&Arc<Client>));
+        let changes: [Change; 5] = [
+            ("opting out", harness(true), false, &|client| {
+                turn(client, false)
+            }),
+            ("turning sharing on", harness(false), true, &|client| {
+                turn(client, true)
+            }),
+            ("stopping a watch", watched(), false, &|client| {
+                client.stop_watch()
+            }),
+            ("a watch that ran out", watched(), false, &|client| {
+                client.finish_watch(now);
+            }),
+            ("asking for an ID", harness(false), false, &|client| {
+                client.ensure_install_id();
+            }),
+        ];
+        for (name, h, sharing, change) in changes {
+            let client = h.client.clone();
+            let fresh = Arc::new(Mutex::new(None));
+            let told = fresh.clone();
+            BEFORE_SAVE.set(Some(Box::new(move || {
+                *told.lock() = Some(client.replace_install_id());
+            })));
+            change(&h.client);
+            let fresh = fresh.lock().clone();
+            assert!(fresh.is_some(), "{name}: no reset in between");
+            assert_eq!(h.client.shown().install_id, fresh, "{name}: the old ID");
+            assert_eq!(h.client.is_sharing(), sharing, "{name}");
+        }
+    }
+
     static NESTED: Mutex<Option<Arc<Client>>> = Mutex::new(None);
 
     #[test]
@@ -2547,6 +2632,96 @@ pub(crate) mod tests {
             assert!(!h.worker.handle(Msg::Shutdown(ack)));
             assert_eq!(local_lines(&mut h), newer);
         }
+    }
+
+    #[test]
+    fn a_quit_whose_counts_never_reach_the_disk_is_no_crash_at_the_next_start() {
+        for (ends, counts_saved) in [(true, false), (true, true), (false, false)] {
+            let _scope = crate::scope::isolated();
+            let h = harness(true);
+            h.client.begin_session(false);
+            assert!(h.client.write_saved(), "the running session is on disk");
+            if ends {
+                assert!(
+                    !h.client.end_session_by(Instant::now()),
+                    "nobody saves the counts"
+                );
+            }
+            assert!(!counts_saved || h.client.write_saved());
+            let (next, _messages) = build(Config {
+                data_dir: h._dir.path().to_path_buf(),
+                info: AppInfo {
+                    process_start: Some(now_ms() + 1_000),
+                    ..h.client.info()
+                },
+                url: None,
+                poster: None,
+                continuing: false,
+                launch_props: Map::new(),
+            });
+            let session = next.begin_session(false);
+            let expected = if ends {
+                PreviousSession::Clean
+            } else {
+                PreviousSession::Unclean
+            };
+            assert_eq!(session.previous, expected, "ends: {ends}");
+            assert_eq!(session.last_quit_at.is_some(), ends);
+            assert!(next.write_saved());
+            let (after, _messages) = build(Config {
+                data_dir: h._dir.path().to_path_buf(),
+                info: h.client.info(),
+                url: None,
+                poster: None,
+                continuing: false,
+                launch_props: Map::new(),
+            });
+            assert_eq!(
+                after.begin_session(false).previous,
+                PreviousSession::Unclean,
+                "a note about an earlier session doesn't cover a crash of the next one"
+            );
+        }
+    }
+
+    #[test]
+    fn an_end_note_covers_one_start_even_if_that_start_never_saves() {
+        let _scope = crate::scope::isolated();
+        let h = harness(true);
+        h.client.begin_session(false);
+        assert!(h.client.write_saved(), "the running session is on disk");
+        assert!(
+            !h.client.end_session_by(Instant::now()),
+            "nobody saves the counts"
+        );
+        for expected in [PreviousSession::Clean, PreviousSession::Unclean] {
+            let (next, _messages) = build(Config {
+                data_dir: h._dir.path().to_path_buf(),
+                info: h.client.info(),
+                url: None,
+                poster: None,
+                continuing: false,
+                launch_props: Map::new(),
+            });
+            assert_eq!(next.begin_session(false).previous, expected);
+        }
+    }
+
+    #[test]
+    fn writes_go_on_until_the_worker_of_a_client_stopped_too_early_is_gone() {
+        let _serial = consent::TEST_PERIOD.lock();
+        let _scope = crate::scope::isolated();
+        assert!(crate::writes_ended(), "nothing ever wrote");
+        let h = harness(false);
+        set_current(Some(h.client.clone()));
+        assert!(!stop_within(Duration::ZERO), "nobody answered the stop");
+        assert!(client().is_none());
+        assert!(
+            !crate::writes_ended(),
+            "the stopped worker can still write in the data folder"
+        );
+        drop(h);
+        assert!(crate::writes_ended());
     }
 
     #[test]

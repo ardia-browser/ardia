@@ -18,7 +18,7 @@ pub struct BridgeConfig {
     pub plugin_id: String,
 }
 
-fn literal(value: &Value) -> String {
+pub(super) fn literal(value: &Value) -> String {
     serde_json::to_string(value)
         .unwrap_or_else(|_| "null".into())
         .replace('<', "\\u003c")

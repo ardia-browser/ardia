@@ -1,3 +1,6 @@
+#[cfg_attr(unix, path = "fs/print/unix.rs")]
+#[cfg_attr(windows, path = "fs/print/windows.rs")]
+mod print;
 mod scan;
 
 use std::collections::BTreeMap;
@@ -331,67 +334,7 @@ fn print_file(ctx: &PluginCtx, args: &[Value]) -> Result<Value, String> {
         return Ok(json!({"ok": false}));
     }
     ctx.audit.record("fs", &format!("print {}", path.display()));
-    #[cfg(unix)]
-    let ok = {
-        use std::process::{Command, Stdio};
-        let mut child = None;
-        let mut last_error = None;
-        for program in ["/usr/bin/lpr", "/usr/bin/lp", "lpr", "lp"] {
-            let input = file.try_clone().map_err(|e| e.to_string())?;
-            let mut command = Command::new(program);
-            command
-                .stdin(input)
-                .stdout(Stdio::null())
-                .stderr(Stdio::null());
-            match crate::spawn::spawn(&mut command) {
-                Ok(spawned) => {
-                    child = Some(spawned);
-                    break;
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    last_error = Some(error);
-                }
-                Err(error) => return Err(error.to_string()),
-            }
-        }
-        drop(file);
-        let Some(mut child) = child else {
-            return Err(last_error
-                .map(|e| e.to_string())
-                .unwrap_or_else(|| "no print command found".into()));
-        };
-        let until = std::time::Instant::now() + Duration::from_secs(30);
-        loop {
-            if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
-                break status.success();
-            }
-            if !ctx.alive() || std::time::Instant::now() >= until {
-                let _ = child.kill();
-                let _ = child.wait();
-                break false;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-    };
-    #[cfg(windows)]
-    let ok = {
-        use std::os::windows::ffi::OsStrExt as _;
-        use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
-        drop(file);
-        let verb: Vec<u16> = "print".encode_utf16().chain([0]).collect();
-        let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-        let result = unsafe {
-            ShellExecuteW(
-                std::ptr::null_mut(),
-                verb.as_ptr(),
-                wide.as_ptr(),
-                std::ptr::null(),
-                std::ptr::null(),
-                SW_SHOWNORMAL,
-            )
-        };
-        result as isize > 32
-    };
+    let ok = print::send(ctx, file, &path)?;
     Ok(json!({"ok":ok}))
 }
 

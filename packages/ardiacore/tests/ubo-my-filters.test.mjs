@@ -74,14 +74,26 @@ function extension({ content = "", selected = true, failReads = false, failWrite
   const messaging = {
     send: (channel, message) => {
       calls.push([message.what]);
+      if (message.what === "getLists") {
+        return Promise.resolve({ available: {
+          easylist: { content: "filters", off: !µBlock.selectedFilterLists.includes("easylist") },
+        } });
+      }
+      if (message.what === "getWhitelist") return Promise.resolve({ whitelist: [] });
+      if (message.what === "applyFilterListSelection") {
+        if (selection === "throws") return Promise.reject(new Error("applyFilterListSelection: failed"));
+        µBlock.selectedFilterLists = message.toSelect;
+        return Promise.resolve({});
+      }
       if (message.what !== "reloadAllFilters") return Promise.resolve({});
+      if (typeof reloads === "function") return reloads();
       if (reloads === "never") return new Promise(() => {});
       if (reloads === "reject") return Promise.reject(new Error("reloadAllFilters: failed"));
       return Promise.resolve({});
     },
   };
-  const chrome = { storage: { local }, runtime, extension: { getBackgroundPage: () => ({ µBlock }) } };
-  return { storage, calls, context: vm.createContext({ chrome, vAPI: { messaging }, self: { vAPI: { messaging } }, TextEncoder, setTimeout, clearTimeout, Promise, Error, Date, Math, JSON, console }) };
+  const chrome = { storage: { local }, runtime, extension: { getBackgroundPage: () => ({ µBlock }) }, i18n: { getUILanguage: () => "en" } };
+  return { storage, calls, context: vm.createContext({ chrome, vAPI: { messaging }, self: { vAPI: { messaging } }, navigator: { languages: ["en"] }, fetch: async () => ({ json: async () => ({}) }), TextEncoder, setTimeout, clearTimeout, Promise, Error, Date, Math, JSON, console }) };
 }
 
 function run(blocker, expression, reloadMs = 4000) {
@@ -101,6 +113,33 @@ const fill = (body, args) => {
 
 const save = (blocker, expected, text, reloadMs) => run(blocker, fill(rawString("SAVE_USER_FILTERS"), [expected, text, CHANGED, LIMIT]), reloadMs);
 const read = (blocker) => run(blocker, /pub const READ_USER_FILTERS: &str = "([^"]+)";/.exec(scripts)[1]);
+
+test("Settings reads the saved list selection while a filter reload is still pending", async () => {
+  const reload = Promise.withResolvers();
+  const blocker = extension({ reloads: () => reload.promise });
+  const selection = await run(blocker, fill(rawString("SET_LIST"), ["easylist", false]), 0);
+  assert.ok("value" in selection);
+  assert.deepEqual(blocker.calls.map(([kind]) => kind), ["getLists", "applyFilterListSelection"]);
+  assert.ok(blocker.storage.has("ardiaReloadPending"));
+
+  const state = await run(blocker, rawString("STATE"));
+  assert.equal(state.value.lists[0].enabled, false);
+  assert.equal(blocker.calls.filter(([kind]) => kind === "reloadAllFilters").length, 1);
+  assert.ok(blocker.storage.has("ardiaReloadPending"));
+
+  reload.resolve({});
+  await new Promise(setImmediate);
+  assert.equal(blocker.storage.has("ardiaReloadPending"), false);
+});
+
+test("a rejected list selection leaves the checkbox on its previous value", async () => {
+  const blocker = extension({ selection: "throws" });
+  assert.deepEqual(await run(blocker, fill(rawString("SET_LIST"), ["easylist", false])), {
+    error: "applyFilterListSelection: failed",
+  });
+  const state = await run(blocker, rawString("STATE"));
+  assert.equal(state.value.lists[0].enabled, true);
+});
 
 test("Settings reads My filters, and a storage failure is an error, never an empty list", async () => {
   assert.deepEqual(await read(extension({ content: "news.com##div.ad" })), { value: "news.com##div.ad" });

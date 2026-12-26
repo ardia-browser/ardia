@@ -1249,7 +1249,46 @@ fn a_version_whose_leases_cant_be_listed_counts_as_leased() {
     assert!(!is_leased(&version), "no leases folder means no lease");
     std::fs::write(version.join(LEASES), b"not a folder").unwrap();
     assert!(is_leased(&version));
-    assert!(any_live_lease([Err(std::io::Error::other("read failed"))]));
+    assert!(leases::any_live_lease([Err(std::io::Error::other(
+        "read failed"
+    ))]));
+}
+
+#[test]
+fn a_lease_that_cant_be_read_is_kept_and_counts_as_live() {
+    let s = scratch();
+    let folder = s.root.join("version");
+    crate::test_folders::create_dir_all(folder.join(LEASES)).unwrap();
+    let me = std::process::id();
+    let lease = folder.join(LEASES).join(me.to_string());
+    std::fs::write(&lease, crate::plugins::os_fs::holder_text(me)).unwrap();
+    #[cfg(unix)]
+    std::fs::set_permissions(&lease, std::fs::Permissions::from_mode(0o000)).unwrap();
+    #[cfg(windows)]
+    let unshared = {
+        use std::os::windows::fs::OpenOptionsExt;
+        OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&lease)
+            .unwrap()
+    };
+    assert!(is_leased(&folder));
+    #[cfg(windows)]
+    drop(unshared);
+    assert!(lease.exists(), "the lease stays for the next sweep");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_in_the_lease_folder_is_no_lease() {
+    let s = scratch();
+    let folder = s.root.join("version");
+    crate::test_folders::create_dir_all(folder.join(LEASES)).unwrap();
+    let lease = folder.join(LEASES).join(std::process::id().to_string());
+    std::os::unix::fs::symlink("elsewhere", &lease).unwrap();
+    assert!(!is_leased(&folder));
+    assert!(std::fs::symlink_metadata(&lease).is_err(), "it is swept");
 }
 
 #[test]

@@ -1056,37 +1056,6 @@ fn stage(
     Ok(staged)
 }
 
-pub(super) fn is_leased(version_folder: &Path) -> bool {
-    match std::fs::read_dir(version_folder.join(LEASES)) {
-        Ok(entries) => any_live_lease(entries),
-        Err(problem) => problem.kind() != std::io::ErrorKind::NotFound,
-    }
-}
-
-fn any_live_lease(entries: impl IntoIterator<Item = std::io::Result<std::fs::DirEntry>>) -> bool {
-    let mut live = false;
-    for entry in entries {
-        let Ok(entry) = entry else {
-            return true;
-        };
-        let Some(pid) = entry
-            .file_name()
-            .to_str()
-            .and_then(|n| n.parse::<u32>().ok())
-            .filter(|p| *p > 0)
-        else {
-            continue;
-        };
-        let holder = super::os_fs::holder_in(&entry.path(), pid);
-        if holder.is_some_and(|token| super::os_fs::holder_still_running(pid, token.as_deref())) {
-            live = true;
-        } else {
-            let _ = std::fs::remove_file(entry.path());
-        }
-    }
-    live
-}
-
 fn older_than(path: &Path, seconds: u64) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|m| {
         let now = std::time::SystemTime::now()
@@ -1481,7 +1450,10 @@ pub fn withdraw_all_but(
 }
 
 mod launcher;
+mod leases;
 mod os;
+
+pub(super) use leases::is_leased;
 
 #[cfg(test)]
 pub mod tests;

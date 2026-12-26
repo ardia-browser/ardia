@@ -252,6 +252,19 @@ fn a_version_whose_leases_cant_be_read_is_kept() {
 }
 
 #[test]
+fn an_old_lease_whose_details_cant_be_read_counts_as_live() {
+    let s = scratch();
+    let leases = ardia_fs::atomic::open_dir(&s.root).unwrap();
+    let gone = u32::MAX - 7;
+    assert!(!os::any_live_lease(&leases, vec![gone.to_string()]));
+    let longer_than_a_file_name_may_be = format!("{gone:0>300}");
+    assert!(os::any_live_lease(
+        &leases,
+        vec![longer_than_a_file_name_may_be]
+    ));
+}
+
+#[test]
 fn a_link_to_a_gone_old_launcher_is_replaced_but_anything_else_is_kept() {
     let s = scratch();
     let entry = old_home(&s.root, &[], None);

@@ -426,18 +426,22 @@ mod os {
             return !atomic::fstat_at(&folder, LEASES)
                 .is_err_and(|problem| problem.kind() == std::io::ErrorKind::NotFound);
         };
-        let Ok(names) = entries_at(&leases) else {
-            return true;
-        };
+        entries_at(&leases).map_or(true, |names| any_live_lease(&leases, names))
+    }
+
+    pub(super) fn any_live_lease(leases: &OwnedFd, names: Vec<String>) -> bool {
         let mut live = false;
         for name in names {
             let Some(pid) = name.parse::<u32>().ok().filter(|p| *p > 0) else {
                 continue;
             };
-            let Some(info) =
-                stat_at(leases.as_raw_fd(), &name).filter(|i| is_type(i, libc::S_IFREG))
-            else {
-                continue;
+            let info = match atomic::fstat_at(leases, &name) {
+                Ok(info) if atomic::is_regular(&info) => info,
+                Err(problem) if problem.kind() != std::io::ErrorKind::NotFound => {
+                    live = true;
+                    continue;
+                }
+                _ => continue,
             };
             let written = u64::try_from(info.st_mtime).unwrap_or(0);
             if process_live_since(pid, written) {

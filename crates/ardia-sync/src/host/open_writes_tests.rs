@@ -6,12 +6,14 @@ use std::time::Duration;
 use ardia_engine::SecretValue;
 use ardia_state::actions::{Action, ActionError, Outcome};
 use ardia_state::history::{History, HistoryEntry};
+use ardia_state::sync_engine::IndexMap;
 use ardia_state::{BrowserStore, ProfileId};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use crate::SyncEngine;
-use crate::adapters::DeviceDetails;
+use crate::adapters::data_engine::fake;
+use crate::adapters::{DeviceDetails, extensions};
 use crate::host::{MainJob, MainThread, SyncHost};
 use crate::keys::FileKeyStore;
 use crate::store::RealFs;
@@ -23,6 +25,7 @@ struct SlowEngine {
     stuck: AtomicBool,
     starts: AtomicBool,
     calls: Mutex<Vec<String>>,
+    extensions: Mutex<Option<Value>>,
     owed: Mutex<Vec<SyncSender<Option<Value>>>>,
     owed_secret: Mutex<Vec<SyncSender<Option<SecretValue>>>>,
 }
@@ -34,6 +37,7 @@ impl SlowEngine {
             stuck: AtomicBool::new(false),
             starts: AtomicBool::new(true),
             calls: Mutex::default(),
+            extensions: Mutex::default(),
             owed: Mutex::default(),
             owed_secret: Mutex::default(),
         })
@@ -86,7 +90,10 @@ impl MainThread for SlowEngine {
             return false;
         }
         self.calls.lock().push(name.to_owned());
-        if self.stuck.load(Ordering::Acquire) {
+        let extensions = self.extensions.lock().clone();
+        if extensions.is_some() && name == "ac_extensions_sync_state" {
+            sender.send(extensions).unwrap();
+        } else if self.stuck.load(Ordering::Acquire) {
             self.owed.lock().push(sender);
         } else {
             sender.send(Some(json!({ "ok": true }))).unwrap();
@@ -96,10 +103,11 @@ impl MainThread for SlowEngine {
     fn call_secret(
         &self,
         _: &ProfileId,
-        _: &str,
+        name: &str,
         _: Value,
         sender: SyncSender<Option<SecretValue>>,
     ) -> bool {
+        self.calls.lock().push(name.to_owned());
         self.owed_secret.lock().push(sender);
         true
     }
@@ -131,8 +139,9 @@ fn a_write_without_an_answer_stays_open_until_the_engine_answers_or_drops_it() {
     );
     engine.owed.lock().clear();
     engine.owed_secret.lock().clear();
+    engine.calls.lock().clear();
 
-    for name in ["ac_history_add", "ac_history_delete_urls"] {
+    for name in ["ac_history_delete_urls", "ac_history_add"] {
         assert!(call(name).is_none());
     }
     assert!(call("ac_extensions_sync_apply").is_none());
@@ -141,16 +150,26 @@ fn a_write_without_an_answer_stays_open_until_the_engine_answers_or_drops_it() {
     }
     assert_eq!(open(&here), [true; 3]);
     assert_eq!(open(&other), [false; 3]);
+    let sent = [
+        "ac_history_delete_urls",
+        "ac_extensions_sync_apply",
+        "ac_passwords_replace",
+    ];
+    assert_eq!(*engine.calls.lock(), sent, "the second write of a kind");
+    assert!(call("ac_extensions_sync_state").is_none());
+    assert_eq!(engine.called("ac_extensions_sync_state"), 1, "a read");
+    engine.owed.lock().pop();
+    let elsewhere = host.engine_call(&other, "ac_history_add", json!({}), Duration::ZERO);
+    assert!(elsewhere.is_none());
+    assert_eq!(engine.called("ac_history_add"), 1, "another profile");
+    assert_eq!(open(&other), [true, false, false]);
 
-    let answer = |answer: Option<Value>| engine.owed.lock().remove(0).send(answer).unwrap();
-    answer(Some(json!({ "added": 1 })));
-    assert_eq!(open(&here), [true; 3], "one history write is still open");
-    answer(None);
+    engine.owed.lock().remove(0).send(None).unwrap();
     assert_eq!(open(&here), [false, true, true], "a failure is an answer");
+    assert!(call("ac_history_add").is_none());
+    assert_eq!(engine.called("ac_history_add"), 2, "after the answer");
     engine.owed.lock().clear();
     assert_eq!(open(&here), [false, true, false], "the engine dropped it");
-    engine.owed_secret.lock().remove(0).send(None).unwrap();
-    assert_eq!(open(&here), [false, true, false]);
     engine.owed_secret.lock().clear();
     assert_eq!(open(&here), [false; 3]);
 }
@@ -244,6 +263,40 @@ fn history_waits_while_an_earlier_write_has_no_answer() {
     b.run_cycle_now(false, false);
     assert_eq!(b_engine.called("ac_history_add"), 2);
     assert_eq!(last_visit(), Some(start + 3 * 600_000));
+}
+
+#[test]
+fn missing_extensions_wait_for_an_earlier_write_and_are_installed_after_it() {
+    let engine = SlowEngine::new(fresh_store("Slow"));
+    let quitting = Arc::new(AtomicBool::new(false));
+    let host = SyncHost::new(engine.store.clone(), Some(engine.as_main()), quitting);
+    let (mut cx, _) = fake::context((*engine.store.snapshot()).clone(), "AAAA");
+    cx.host = host;
+    cx.memory = Arc::default();
+    let default = ProfileId::default_profile();
+    let state = json!({ "ready": true, "extensions": [], "pending": [] });
+    engine.extensions.lock().replace(state);
+    let missing = ["a", "b"].map(|letter| {
+        let record = json!({ "on": true, "inc": false, "pin": false });
+        (format!("e:{}", letter.repeat(32)), record)
+    });
+    let missing = IndexMap::from(missing);
+    let applied = || engine.called("ac_extensions_sync_apply");
+
+    engine.stuck.store(true, Ordering::Release);
+    let name = "ac_extensions_sync_apply";
+    let late = cx
+        .host
+        .engine_call(&default, name, json!({}), Duration::ZERO);
+    assert!(late.is_none());
+    engine.stuck.store(false, Ordering::Release);
+    for _ in 0..2 {
+        extensions::reconcile(&cx, &default, &missing);
+        assert_eq!(applied(), 1, "the earlier write is still open");
+    }
+    engine.owed.lock().clear();
+    extensions::reconcile(&cx, &default, &missing);
+    assert_eq!(applied(), 3, "both are installed after the answer");
 }
 
 #[test]

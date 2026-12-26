@@ -31,6 +31,11 @@ impl OpenWrites {
         }
     }
 
+    pub fn holds_back(&self, profile: &ProfileId, name: &str) -> bool {
+        let kind = name.split('_').nth(1).unwrap_or_default();
+        WRITES.contains(&name) && self.any(profile, kind)
+    }
+
     pub fn any(&self, profile: &ProfileId, kind: &str) -> bool {
         let mut open = self.0.lock();
         open.retain(|write| (write.unanswered)());

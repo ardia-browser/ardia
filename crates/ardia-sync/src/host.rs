@@ -373,6 +373,9 @@ impl SyncHost {
         timeout: Duration,
         start: impl FnOnce(&dyn MainThread, SyncSender<Option<T>>) -> bool + Send + 'static,
     ) -> Option<T> {
+        if self.open_writes.holds_back(profile, name) {
+            return None;
+        }
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
         let started = self.on_main(MAIN_TIMEOUT, move |coordinator| start(coordinator, sender));
         let answer = match started {

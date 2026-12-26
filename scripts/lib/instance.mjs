@@ -313,7 +313,7 @@ export function uboIdOf(app) {
 }
 
 export async function uboReady(port, { seconds = 90, until = Date.now() + seconds * 1000, onStarted, onTiming } = {}) {
-  const left = () => Math.max(1, until - Date.now());
+  const left = () => Math.max(1, Math.floor(until - Date.now()));
   while (Date.now() < until) {
     const list = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(Math.min(5000, left())) })
       .then((r) => r.json(), () => []);

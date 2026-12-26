@@ -1145,10 +1145,15 @@ fn a_shortcut_held_in_a_page_stops_with_the_window_it_closed(cx: &mut gpui::Test
     };
 
     assert_eq!(press(cx, 0, false, false), [0]);
+    assert!(!gpui::key_repeats());
     assert_eq!(
         press(cx, 0, true, false),
         [0],
         "it repeats in its own window"
+    );
+    assert!(
+        gpui::key_repeats(),
+        "a question it opened isn't answered by it"
     );
     close(cx, 0);
     assert_eq!(press(cx, 1, true, true), [0usize; 0]);

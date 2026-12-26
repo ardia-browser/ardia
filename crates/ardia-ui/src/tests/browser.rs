@@ -2003,6 +2003,53 @@ fn the_download_question_is_the_windows_only_close_question(cx: &mut TestAppCont
 }
 
 #[gpui::test]
+fn a_held_close_key_never_answers_the_download_question(cx: &mut TestAppContext) {
+    let b = H::open(cx);
+    b.add_download(cx, "d-2", "big.iso", "", "");
+    let close = HostCall::CloseWindow(b.window.clone());
+    b.run(cx, ardia_state::commands::Command::CloseWindow.id());
+    assert!(b.view(cx, |v| v.confirm_close.is_some()));
+    gpui::note_key_repeats(true);
+    for _ in 0..5 {
+        b.run(cx, ardia_state::commands::Command::CloseWindow.id());
+        assert!(!b.visual(cx).simulate_close(), "Alt+F4 repeats, too");
+    }
+    assert!(!b.has_call(&close) && b.view(cx, |v| v.confirm_close.is_some()));
+    gpui::note_key_repeats(false);
+    b.run(cx, ardia_state::commands::Command::CloseWindow.id());
+    assert!(b.has_call(&close), "a second press still closes");
+}
+
+#[gpui::test]
+fn a_close_shortcut_is_a_repeat_until_its_key_or_a_button_says_otherwise(cx: &mut TestAppContext) {
+    if cx.read(crate::platform::current).is_mac() {
+        return;
+    }
+    let b = H::open(cx);
+    b.add_download(cx, "d-2", "big.iso", "", "");
+    let close = HostCall::CloseWindow(b.window.clone());
+    let keystroke = gpui::Keystroke::parse("ctrl-shift-w").expect("the close shortcut");
+    let press = |cx: &mut TestAppContext, is_held| {
+        let mut visual = b.visual(cx);
+        visual.simulate_event(gpui::KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held,
+            prefer_character_input: false,
+        });
+        visual.run_until_parked();
+    };
+    press(cx, false);
+    press(cx, true);
+    press(cx, true);
+    assert!(!b.has_call(&close) && b.view(cx, |v| v.confirm_close.is_some()));
+    b.visual(cx).simulate_event(gpui::KeyUpEvent {
+        keystroke: keystroke.clone(),
+    });
+    press(cx, false);
+    assert!(b.has_call(&close));
+}
+
+#[gpui::test]
 fn toast_rise_out_updates_and_unpainted_deadline(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
     for later in [Some(60_000), None] {

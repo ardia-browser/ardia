@@ -3878,6 +3878,7 @@ impl Window {
         platform_window.on_active_status_change(Box::new({
             let mut cx = cx.to_async();
             move |active| {
+                crate::fast::held_keys::note_key_repeats(false);
                 handle
                     .update(&mut cx, |_, window, cx| {
                         window.active.set(active);

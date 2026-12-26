@@ -705,6 +705,14 @@ test("a held key can't act on the window behind the one it closed (#17115)", () 
   assert.match(block(effects, /(ShellEffect::RunPageShortcut \{[\s\S]*?dispatch_page_shortcut)/, "RunPageShortcut"), /page_key_outlived_its_window\(/);
 });
 
+test("a held key can't answer the question its first press opened (#17158)", () => {
+  const view = read("crates/ardia-ui/src/window/browser_window.rs");
+  assert.match(block(view, /(fn request_close\([\s\S]*?\n {4}\}\n)/, "request_close"), /if self\.confirm_close\.is_some\(\) && gpui::key_repeats\(\) \{\s+return;/);
+  for (const path of ["third_party/gpui/gpui/src/fast/held_keys.rs", "crates/ardia-app/src/held_keys/macos.rs", "crates/ardia-app/src/page_keys.rs", "crates/ardia-app/src/policy.rs"]) {
+    assert.match(production(read(path)), /note_key_(repeats|let_go)\(/, `${path} sees keys the others don't`);
+  }
+});
+
 test("keys a focused page hands to Ardia never wait on or give up for the bridge lock (#12753)", () => {
   const policy = production(read("crates/ardia-app/src/policy.rs"));
   for (const name of ["take_mac_page_key", "take_mac_safe_mode_key", "take_linux_page_shortcut", "run_page_key", "step_linux_page_hold", "linux_page_keys_held"]) {

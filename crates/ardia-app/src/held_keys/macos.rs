@@ -27,9 +27,11 @@ fn forget(key: u16) {
 fn outlived_its_window(event: &NSEvent) -> bool {
     let key = event.keyCode();
     if event.r#type() == NSEventType::KeyUp {
+        gpui::note_key_let_go();
         forget(key);
         return false;
     }
+    gpui::note_key_repeats(event.isARepeat());
     if !event.isARepeat() {
         let window: Option<Retained<AnyObject>> = unsafe { msg_send![event, window] };
         PRESSED_IN.with_borrow_mut(|held| {

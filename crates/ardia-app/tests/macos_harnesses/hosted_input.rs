@@ -745,7 +745,9 @@ mod macos {
         let little = shown_window();
         let behind = shown_window();
         closes("a press", close_tab(&little, false))?;
+        ensure(!gpui::key_repeats(), "a press is no repeat")?;
         closes("holding it in the same window", close_tab(&little, true))?;
+        ensure(gpui::key_repeats(), "holding it is a repeat")?;
         closes(
             "holding it into another window while the first is open",
             close_tab(&behind, true),

@@ -143,7 +143,8 @@ pub use fast::dynamic_textures::{
 };
 #[doc(hidden)]
 pub use fast::held_keys::{
-    dispatch_native_key, key_held_since_a_window_closed, note_keys_held_since_a_window_closed,
+    dispatch_native_key, key_held_since_a_window_closed, key_repeats, note_key_let_go,
+    note_key_repeats, note_keys_held_since_a_window_closed,
 };
 pub use fast::layers::scene::{
     LAYER_TILE_TEXTURE_BASE, LayerContent, LayerFrame, LayerKey, SceneLayers, TileCoord,

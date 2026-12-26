@@ -5981,7 +5981,7 @@ mod tests {
                 matches!(
                     effects.as_slice(),
                     [ShellEffect::RunPageShortcut { command, held_since_a_window_closed, .. }]
-                        if command == "closeWindow" && *held_since_a_window_closed == expected
+                        if command == "std:closeWindow:" && *held_since_a_window_closed == expected
                 ),
                 "{effects:?}"
             );

@@ -4,7 +4,7 @@ import { globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
-import { chooseShards, CONVENTIONS_OWNED_TESTS, fileWeight, globToRegExp, knownIssueNotices, macSkipLeftOut, macTestFiles, namedPaths, namesFile, needsMac, partitionFiles, readRootTestGlobs, scopedTestFiles, selectGlobs, shardOnePenalty, skipExpected, testUnits } from "./select-root-tests.mjs";
+import { chooseShards, CONVENTIONS_OWNED_TESTS, fileWeight, fillsARunner, globToRegExp, knownIssueNotices, macSkipLeftOut, macTestFiles, namedPaths, namesFile, needsMac, partitionFiles, readRootTestGlobs, scopedTestFiles, selectGlobs, shardOnePenalty, skipExpected, testUnits } from "./select-root-tests.mjs";
 import { requirePackage } from "../lib/packages.cjs";
 import { isAlive } from "../lib/pid.mjs";
 import "../lib/scratch-git.mjs";
@@ -173,6 +173,8 @@ test("every root test lands exactly once with balanced work including shard one'
       assert.deepEqual(shards.flatMap((bucket) => bucket.files).sort(), units.toSorted());
       const weights = weigh(shards, penalty);
       assert.ok(Math.max(...weights) - Math.min(...weights) <= 1, weights.join(", "));
+      const fillers = shards.map((bucket) => bucket.files.filter(fillsARunner).length);
+      assert.ok(Math.max(...fillers) - Math.min(...fillers) <= 1, `suites that run four scenarios at once share a runner as little as they can: ${fillers.join(", ")}`);
     }
     assert.deepEqual(partitionFiles(units.toReversed(), 10, penalty), partitionFiles(units, 10, penalty));
   }

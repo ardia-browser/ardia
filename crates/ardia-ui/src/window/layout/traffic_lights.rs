@@ -160,11 +160,19 @@ impl ChromeLayout {
     }
 
     pub(crate) fn align_toolbar_lights(&mut self, full_height: f32) {
-        if self.lights_in_toolbar()
-            && !self.morph.active
-            && self.toolbar != full_height
-            && let Some(center) = self.lights.as_mut()
-        {
+        if self.toolbar == full_height {
+            return;
+        }
+        let Some(center) = self.lights.as_mut() else {
+            return;
+        };
+        if self.morph.active {
+            if toolbar_owns_lights(self.trailing, self.morph.sidebar_layout) {
+                let from_y = self.frame.inset + self.toolbar / 2.0;
+                let to_y = ardia_theme::layout::lights::TOP_STRIP_CENTER[1];
+                center[1] = from_y + (to_y - from_y) * self.morph.t;
+            }
+        } else if self.lights_in_toolbar() {
             center[1] = self.card.y + self.toolbar / 2.0;
         }
     }

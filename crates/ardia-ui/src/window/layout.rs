@@ -1753,6 +1753,19 @@ mod tests {
                                 .windows(2)
                                 .all(|w| w[1].toolbar_lights_inset() <= w[0].toolbar_lights_inset())
                         );
+                        let collapsed_ys: Vec<f32> = steps
+                            .iter()
+                            .copied()
+                            .map(|mut frame| {
+                                let full = frame.toolbar;
+                                frame.toolbar = 20.0;
+                                frame.align_toolbar_lights(full);
+                                frame.lights.expect("collapsed lights")[1]
+                            })
+                            .collect();
+                        assert!((collapsed_ys[0] - (base.inset + 10.0)).abs() < 1e-4);
+                        assert!((collapsed_ys[4] - lights::TOP_STRIP_CENTER[1]).abs() < 1e-4);
+                        assert!(collapsed_ys.windows(2).all(|w| w[1] >= w[0]));
                     }
                 }
                 assert!(steps.windows(2).all(|w| w[1].card.y >= w[0].card.y));

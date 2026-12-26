@@ -438,7 +438,8 @@ fn a_package_that_doesnt_match_its_manifest_is_thrown_away() {
         download(&*transport, &feed(), &offer, root.path()),
         Err(Failure::Checksum)
     );
-    let left: Vec<String> = std::fs::read_dir(release_folder(root.path(), &offer).unwrap())
+    let folder = folder_name(&offer.version, &offer.manifest);
+    let left: Vec<String> = std::fs::read_dir(root.path().join(folder))
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
         .filter(|name| name.ends_with(".deb") || name.ends_with(PARTIAL_SUFFIX))

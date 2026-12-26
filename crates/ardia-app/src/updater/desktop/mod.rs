@@ -381,12 +381,16 @@ pub(crate) fn deliver_outcome<D: DesktopUpdateDriver>(
 fn finish_check<D: DesktopUpdateDriver>(
     coordinator: &Weak<AppCoordinator>,
     backend: D::Backend,
+    session: u64,
     run: impl FnOnce(&D::Backend) + Send + 'static,
 ) {
-    D::dispatch_later(coordinator, Duration::ZERO, move || {
+    let undeliverable = backend.clone();
+    if !D::dispatch_later(coordinator, Duration::ZERO, move || {
         set_default_integer(LAST_CHECK_MS_KEY, now_secs().saturating_mul(1000));
         run(&backend);
-    });
+    }) {
+        undeliverable.delivers(session);
+    }
 }
 
 pub(crate) struct DesktopSparkle<D: DesktopUpdateDriver> {
@@ -522,7 +526,7 @@ impl<D: DesktopUpdateDriver> DesktopSparkle<D> {
             fetch_package,
             move |offer, got, total| report(D::Backend::offer_version(offer), got, total),
             move |id, install, session| {
-                finish_check::<D>(&coordinator, backend, move |b| {
+                finish_check::<D>(&coordinator, backend, id, move |b| {
                     deliver_outcome::<D>(b, channel, id, install, session)
                 })
             },
@@ -725,6 +729,7 @@ pub(super) mod tests {
         held_for_quit: Option<(UpdateChannel, u64)>,
         channel_switches: Vec<UpdateChannel>,
         after_launch_notices: usize,
+        timers_to_refuse: usize,
     }
 
     thread_local! {
@@ -876,6 +881,15 @@ pub(super) mod tests {
             _after: Duration,
             job: impl FnOnce() + Send + 'static,
         ) -> bool {
+            let refused = FAKE_LINUX.with(|state| {
+                let mut state = state.borrow_mut();
+                let refused = state.timers_to_refuse > 0;
+                state.timers_to_refuse -= usize::from(refused);
+                refused
+            });
+            if refused {
+                return false;
+            }
             DEFERRED_JOBS.with(|jobs| jobs.borrow_mut().push(Box::new(job)));
             true
         }
@@ -1054,6 +1068,36 @@ pub(super) mod tests {
                 ..CoordinatorConfig::default()
             },
         )
+    }
+
+    #[test]
+    fn a_check_that_cant_hand_over_its_answer_leaves_the_next_click_free() {
+        reset_fake_env();
+        let _guard = ResetGuard;
+        let data = tempfile::tempdir().unwrap();
+        let coordinator = test_coordinator(data.path().to_path_buf());
+        attach_desktop(&coordinator);
+        let backend = FakeBackend::new("https://example.invalid/");
+        let sparkle = DesktopSparkle::<FakeLinuxDriver>::from_backend(backend.clone());
+        let ready = FakeReady {
+            offer: FakeOffer {
+                version: "0.2.99".to_owned(),
+                build: 9900,
+                managed: false,
+            },
+        };
+        for clicked in [false, true] {
+            FAKE_LINUX.with(|state| state.borrow_mut().timers_to_refuse = 1);
+            assert!(sparkle.begin(true).is_some());
+            assert!(!clicked || sparkle.install());
+            backend.complete_next(Session::Ready(ready.clone()));
+            assert!(sparkle.can_check(), "clicked: {clicked}");
+
+            assert!(sparkle.install());
+            backend.complete_next(Session::Ready(ready.clone()));
+            drain_deferred();
+            assert_eq!(std::mem::take(&mut backend.0.lock().install_calls).len(), 1);
+        }
     }
 
     #[test]

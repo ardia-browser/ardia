@@ -345,9 +345,14 @@ impl X11Client {
                 if grabbed && matches!(event, Event::KeyPress(_)) {
                     self.with_held_drag(DragSource::cancel);
                 } else if grabbed {
+                    let release = xinput::RawKeyReleaseEvent {
+                        detail: key.detail.into(),
+                        sequence: key.sequence,
+                        ..Default::default()
+                    };
                     let state = &mut *self.0.borrow_mut();
                     let (keys, xcb) = (&mut state.fast_key_repeats, &state.xcb_connection);
-                    keys.released_in_a_grab(xcb).log_err();
+                    keys.raw_released(&release, xcb).log_err();
                 }
                 grabbed
             }

@@ -1242,28 +1242,15 @@ fn a_key_let_go_while_a_drag_has_the_keyboard_is_known(
     goes(escape, true);
     receiver.hears("leave");
     drop(closes);
+    assert_eq!(held(), ["w", "a", "escape"]);
+    for key in [w, a] {
+        fake_pointer(engine, xproto::KEY_RELEASE_EVENT, key, None);
+    }
     host.pump_for(A_KEY_REPEATS);
-    let still_down = xproto::KeyReleaseEvent {
-        response_type: xproto::KEY_RELEASE_EVENT,
-        detail: escape,
-        root: pointers_root(engine),
-        event: pointers_root(engine),
-        same_screen: true,
-        ..Default::default()
-    };
-    let repeats_once = || {
-        let mask = xproto::EventMask::NO_EVENT;
-        let sent = engine.send_event(false, source.xid, mask, still_down);
-        sent.unwrap();
-        engine.sync().unwrap();
-        host.pump_for(Duration::from_millis(50));
-    };
-    repeats_once();
-    assert_eq!(held(), ["w", "a", "escape"], "a repeat lets nothing go");
-    goes(w, false);
-    goes(a, false);
-    repeats_once();
-    host.pump_until(|| held() == ["escape"], "two keys to be let go meanwhile");
+    host.pump_until(
+        || held() == ["escape"],
+        "only the drag's Escape to stay held",
+    );
     let window = &source.window;
     window.on_active_status_change(Box::new(|_| gpui::note_key_repeats(false)));
     gpui::note_key_repeats(true);

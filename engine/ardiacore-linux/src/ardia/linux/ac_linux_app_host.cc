@@ -265,6 +265,7 @@ using linux_app::IsRunningOnWayland;
 using linux_app::IsRunningOnX11;
 using linux_app::KeyboardPageState;
 using linux_app::KeyboardRequest;
+using linux_app::KeyPressesPage;
 using linux_app::LinuxDisplayInfo;
 using linux_app::LinuxFdWatchRegistry;
 using linux_app::ParkX11PageWindow;
@@ -526,6 +527,8 @@ class AppReply {
 class PageShortcutHandler : public ui::EventHandler {
  public:
   void OnKeyEvent(ui::KeyEvent* event) override;
+  void OnMouseEvent(ui::MouseEvent* event) override;
+  void OnTouchEvent(ui::TouchEvent* event) override;
 };
 
 class LinuxAppHost : public BrowserCollectionObserver,
@@ -1361,6 +1364,29 @@ class LinuxAppHost : public BrowserCollectionObserver,
     const std::optional<base::Value> answer =
         base::JSONReader::Read(*answer_json, base::JSON_PARSE_RFC);
     return answer && answer->is_bool() && answer->GetBool();
+  }
+
+  void NotePagePress(ui::Event* event) {
+    auto* target = static_cast<aura::Window*>(event->target());
+    if (!target || hosted_.empty() || !TheLifecycle().OnUiThread() ||
+        !TheLifecycle().CanDeliverCallback()) {
+      return;
+    }
+    for (const auto& [browser, hosted] : hosted_) {
+      content::WebContents* contents = FindTab(hosted.shown);
+      gfx::NativeView page = contents ? contents->GetNativeView() : nullptr;
+      if (!page || !page->Contains(target)) {
+        continue;
+      }
+      if (AppTabObserver* observer = AppTabObserver::FromWebContents(contents)) {
+        base::DictValue press;
+        if (event->IsKeyEvent()) {
+          press.Set("key", true);
+        }
+        observer->Send("pagePress", std::move(press));
+      }
+      return;
+    }
   }
 
   void OfferPageShortcut(ui::KeyEvent* event) {
@@ -3952,6 +3978,23 @@ class LinuxDeletionHost : public ardia::ProfileDeletionHost {
 
 void PageShortcutHandler::OnKeyEvent(ui::KeyEvent* event) {
   TheHost().OfferPageShortcut(event);
+  if (event->type() == ui::EventType::kKeyPressed &&
+      !event->stopped_propagation() &&
+      KeyPressesPage(static_cast<int>(event->key_code()), event->is_repeat())) {
+    TheHost().NotePagePress(event);
+  }
+}
+
+void PageShortcutHandler::OnMouseEvent(ui::MouseEvent* event) {
+  if (event->type() == ui::EventType::kMousePressed) {
+    TheHost().NotePagePress(event);
+  }
+}
+
+void PageShortcutHandler::OnTouchEvent(ui::TouchEvent* event) {
+  if (event->type() == ui::EventType::kTouchPressed) {
+    TheHost().NotePagePress(event);
+  }
 }
 
 

@@ -92,6 +92,18 @@ void FocusedDevToolsKeepsOnlyCtrlShiftC() {
   assert(AsksAppForPageShortcut(with_alt));
 }
 
+void TheFirstKeyDownPressesThePageButModifiersAndRepeatsDoNot() {
+  for (int key : {0x41, 0x54, 0x0D, 0x1B, 0x20, 0x25, 0x70, 0xBC, 0xE5}) {
+    assert(KeyPressesPage(key, false));
+    assert(!KeyPressesPage(key, true));
+  }
+  for (int key : {0x10, 0x11, 0x12, 0x14, 0x5B, 0x5C, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xE1}) {
+    assert(!KeyPressesPage(key, false));
+  }
+  assert(!KeyPressesPage(0, false));
+  assert(!KeyPressesPage(0x90, false));
+  assert(!KeyPressesPage(0x91, false));
+}
 }
 
 int main(int argc, char** argv) {
@@ -107,6 +119,7 @@ int main(int argc, char** argv) {
   run("altgr", AltGrTypingStaysWithThePage);
   run("releases", ModifierReleasesAreReportedButNeverOffered);
   run("devtools", FocusedDevToolsKeepsOnlyCtrlShiftC);
+  run("presses", TheFirstKeyDownPressesThePageButModifiersAndRepeatsDoNot);
   std::puts("ok");
   return 0;
 }

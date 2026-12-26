@@ -2385,6 +2385,11 @@ impl App {
         self.power_mode = power_mode;
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_thermal_state_for_tests(&mut self, state: ThermalState) {
+        self.thermal_state = state;
+    }
+
     /// Writes data to the platform clipboard.
     pub fn write_to_clipboard(&self, item: ClipboardItem) {
         match &self.private_clipboard {

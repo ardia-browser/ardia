@@ -3,18 +3,21 @@ use crate::primitives::controls::{MENU_ROW_CHECK_GAP, POPOVER_BORDER};
 use crate::primitives::tokens::{space, type_size};
 use ardia_theme::layout::panel;
 use ardia_theme::tokens::system::TEXT_MEASUREMENT;
-use gpui::{SharedString, TextRun, Window};
+use gpui::{FontWeight, SharedString, TextRun, Window};
 
 const MAX_WIDTH: f32 = 320.0;
 const SHORTCUT_GAP: f32 = space::XXXL;
 const TRAILING_ICON: f32 = panel::ICON_GAP + panel::ICON_SIZE;
 const SUBMENU_INSET: f32 = panel::ROW_INSET + SUBMENU_OVERLAP;
 
-fn text_width(text: &SharedString, size: f32, window: &Window) -> f32 {
+fn text_width(text: &SharedString, size: f32, weight: FontWeight, window: &Window) -> f32 {
     let text = SharedString::from(text.replace('\n', " "));
     let run = TextRun {
         len: text.len(),
-        font: window.text_style().font(),
+        font: gpui::Font {
+            weight,
+            ..window.text_style().font()
+        },
         color: crate::primitives::theme_bridge::hsla(TEXT_MEASUREMENT),
         background_color: None,
         underline: None,
@@ -36,7 +39,12 @@ pub(super) fn title_width(title: &SharedString, verbatim: bool, window: &Window)
     } else {
         crate::i18n::shared(title)
     };
-    text_width(&shown, type_size::body(), window)
+    text_width(
+        &shown,
+        type_size::body(),
+        window.text_style().font_weight,
+        window,
+    )
 }
 
 fn leading_width(columns: MenuColumns) -> f32 {
@@ -49,7 +57,8 @@ fn leading_width(columns: MenuColumns) -> f32 {
 }
 
 fn entry_width(entry: &MenuEntry, columns: MenuColumns, window: &Window) -> f32 {
-    match entry {
+    let weight = window.text_style().font_weight;
+    let row = match entry {
         MenuEntry::Item(item) => std::iter::once(item)
             .chain(item.alternate.as_deref())
             .map(|form| {
@@ -57,7 +66,7 @@ fn entry_width(entry: &MenuEntry, columns: MenuColumns, window: &Window) -> f32 
                 let check = form.checked && icon && !columns.check;
                 let shortcut = form.shortcut.as_ref().map_or(0.0, |keys| {
                     let keys = SharedString::from(keys.clone());
-                    SHORTCUT_GAP + text_width(&keys, type_size::small(), window)
+                    SHORTCUT_GAP + text_width(&keys, type_size::small(), weight, window)
                 });
                 title_width(&form.title, form.verbatim, window)
                     + if check { TRAILING_ICON } else { 0.0 }
@@ -66,8 +75,13 @@ fn entry_width(entry: &MenuEntry, columns: MenuColumns, window: &Window) -> f32 
             })
             .fold(0.0, f32::max),
         MenuEntry::Submenu(sub) => title_width(&sub.title, sub.verbatim, window) + TRAILING_ICON,
-        MenuEntry::Header(_) | MenuEntry::Separator => 0.0,
-    }
+        MenuEntry::Header(title) => {
+            let title = crate::i18n::shared(title.clone());
+            return text_width(&title, type_size::caption(), FontWeight::SEMIBOLD, window);
+        }
+        MenuEntry::Separator => return 0.0,
+    };
+    row + leading_width(columns)
 }
 
 pub(super) fn level_width(entries: &[MenuEntry], room: f32, window: &Window) -> f32 {
@@ -77,7 +91,7 @@ pub(super) fn level_width(entries: &[MenuEntry], room: f32, window: &Window) -> 
         .map(|entry| entry_width(entry, columns, window))
         .fold(0.0, f32::max);
     let edges = 2.0 * (POPOVER_BORDER + panel::ROW_INSET + panel::ROW_PADDING);
-    (widest + leading_width(columns) + edges)
+    (widest + edges)
         .clamp(MENU_WIDTH, MAX_WIDTH)
         .min(room.max(MENU_WIDTH))
 }

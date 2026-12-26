@@ -2725,6 +2725,25 @@ mod menu_window_tests {
         assert_eq!(width(&"Long name ".repeat(9), 100.0, cx), MENU_WIDTH);
     }
 
+    #[gpui::test]
+    fn a_menu_of_plain_lines_is_as_wide_as_its_longest_line(cx: &mut TestAppContext) {
+        let browser = Browser::open(cx);
+        let width = |lines: &[&str], cx: &mut TestAppContext| {
+            let rows: Vec<_> = lines
+                .iter()
+                .map(|line| MenuEntry::Header(SharedString::from((*line).to_owned())))
+                .collect();
+            browser.update(cx, |_, window, _| level_width(&rows, 1000.0, window))
+        };
+        assert_eq!(width(&["Issuer"], cx), MENU_WIDTH);
+        let fitted = width(&["Issuer", "Issuer: Example Trust Services Root CA"], cx);
+        assert!(fitted > MENU_WIDTH && fitted < 320.0, "{fitted}");
+        assert_eq!(
+            width(&["Issuer: Example Trust ".repeat(4).as_str()], cx),
+            320.0
+        );
+    }
+
     fn open_help(browser: &Browser, cx: &mut TestAppContext) {
         for key in ["up", "up", "right"] {
             browser.keys(cx, key);

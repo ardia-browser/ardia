@@ -1,15 +1,18 @@
-use ardia_state::BrowserState;
 use ardia_state::platform::PlatformProfile;
+use ardia_state::{BrowserState, WindowId};
 
 use super::Warning;
 
 const COMES_BACK: &str = " brings it back.";
 
-pub(super) fn offer(state: &BrowserState) -> Option<String> {
+pub(super) fn offer(closed: &BrowserState, window: &WindowId, group: &str) -> Option<String> {
     let way = if PlatformProfile::current().capabilities.closed_groups_menu() {
         "History \u{203a} Recently Closed Groups".to_owned()
     } else {
-        ardia_ui::keybindings::hint(state, "reopenClosedTab")?
+        closed
+            .newest_closed(Some(window))
+            .filter(|entry| entry.id() == group)?;
+        ardia_ui::keybindings::hint(closed, "reopenClosedTab")?
     };
     Some(format!(" {way}{COMES_BACK}"))
 }

@@ -326,8 +326,10 @@ fn group_warning(state: &BrowserState, next: &BrowserState, group: &str) -> Opti
     let count = g.tab_ids.len();
     let closes = if count == 1 { "closes" } else { "close" };
     let mut message = format!("This group's {} {closes} with it.", plural(count, "tab"));
-    if newest(next) != newest(state)
-        && let Some(offer) = way_back::offer(state)
+    let kept = newest(next);
+    if kept != newest(state)
+        && let Some(offer) =
+            kept.and_then(|kept| way_back::offer(next, &g.window_id, kept.as_str()))
     {
         message.push_str(&offer);
     }
@@ -1007,6 +1009,35 @@ mod tests {
             w.act(close);
             assert_eq!(w.state.closed.groups.len(), 1 + usize::from(kept));
         }
+    }
+
+    #[test]
+    fn a_group_question_names_no_shortcut_that_brings_back_something_else() {
+        let mut w = World::new();
+        let window = w.window(&["https://a.example", "https://b.example"]);
+        let other = w.window(&["https://c.example"]);
+        let group = w.act(Action::CreateGroup {
+            tabs: w.tabs(&window),
+            name: "Work".into(),
+        });
+        let close = Action::CloseGroup {
+            group: group.group.expect("group"),
+        };
+        let asked = w.warning(&close).expect("groups ask");
+        assert!(way_back::named(&asked).is_some(), "{}", asked.message);
+        let before_the_clock_went_back = ardia_state::store::now_ms() + 60_000;
+        w.state
+            .apply(
+                Action::CloseWindow { window: other },
+                before_the_clock_went_back,
+                &w.ids,
+            )
+            .expect("action");
+        let menu = PlatformProfile::current().capabilities.closed_groups_menu();
+        let fresh = question_before(&w.state, &w.ids, &close, Some(&asked), false);
+        assert_eq!(fresh.is_none(), menu);
+        let message = w.warning(&close).expect("groups ask").message;
+        assert_eq!(message.contains("brings it back"), menu, "{message}");
     }
 
     #[test]

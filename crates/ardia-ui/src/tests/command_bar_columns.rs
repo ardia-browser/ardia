@@ -294,7 +294,11 @@ fn an_empty_split_only_offers_questions_while_the_ai_plugin_runs(cx: &mut TestAp
             }]);
         browser.host.set_official_plugins(None, None);
         cx.run_until_parked();
-        let shown = browser.view(cx, |view| view.split_empty.panes[&pane].placeholder);
-        assert_eq!(shown, wanted);
+        let (shown, spoken) = browser.update(cx, |view, _, cx| {
+            let pane = &view.split_empty.panes[&pane];
+            let input = pane.panel.input.read(cx);
+            (pane.placeholder, input.spoken_label().clone())
+        });
+        assert_eq!((shown, spoken.as_ref()), (wanted, wanted));
     }
 }

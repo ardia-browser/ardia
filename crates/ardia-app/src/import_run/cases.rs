@@ -432,7 +432,68 @@ fn pinned_tabs_that_arrived_are_not_credited_to_the_open_tabs_that_failed() {
         vec![read],
     );
     assert_eq!(stage(&app, "tabs").done, 0);
-    assert_eq!(stage(&app, "pinnedTabs").done, 3);
+    let pinned = stage(&app, "pinnedTabs");
+    assert_eq!((pinned.done, pinned.state), (3, StageState::Done));
+    let progress = app.import_progress().unwrap();
+    assert_eq!(ardia_ui::import::summary(&progress), ["3 pinned tabs"]);
+}
+
+#[test]
+fn a_refused_batch_of_tabs_fails_only_the_kind_it_held() {
+    let kinds = ["tabs", "pinnedTabs"];
+    let run = |app: &AppCoordinator, kinds: &[&str]| {
+        apply(
+            app,
+            plan_for("dia", "home", kinds),
+            vec![dia_sidebar_read(kinds)],
+        );
+    };
+    for (already, lost, kept) in [
+        (None, "pinnedTabs", "tabs"),
+        (Some("pinnedTabs"), "tabs", "pinnedTabs"),
+    ] {
+        let app = coordinator(|_| {});
+        if let Some(kind) = already {
+            run(&app, &[kind]);
+        }
+        app.bridge.lock().import_batches_refused = 1;
+        run(&app, &kinds);
+        assert_eq!(app.bridge.lock().import_batches_refused, 0);
+        let state = stage(&app, lost).state;
+        assert!(matches!(state, StageState::Failed(_)), "{lost}: {state:?}");
+        assert_eq!(stage(&app, kept).state, StageState::Done, "{kept}");
+    }
+}
+
+#[test]
+fn spaces_without_tabs_count_as_brought_over_when_the_rest_failed() {
+    let space = |id: &str| SpaceSuggestion {
+        id: id.into(),
+        name: id.into(),
+        ..SpaceSuggestion::default()
+    };
+    let app = coordinator(|_| {});
+    let read = ReadProfile {
+        name: "Default".into(),
+        spaces: Some(Ok(vec![space("Reading"), space("Travel")])),
+        history: Some(Err("damaged".into())),
+        ..ReadProfile::default()
+    };
+    apply(
+        &app,
+        plan_for("arc", "home", &["spaces", "history"]),
+        vec![read],
+    );
+    assert!(matches!(
+        stage(&app, "history").state,
+        StageState::Failed(_)
+    ));
+    let names = |name: &str| {
+        let state = app.store().snapshot();
+        state.profiles.values().any(|p| p.name == name)
+    };
+    assert!(names("Reading") && names("Travel"));
+    assert_eq!(stage(&app, "spaces").done, 2);
 }
 
 #[test]

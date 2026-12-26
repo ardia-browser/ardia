@@ -81,18 +81,16 @@ impl AppCoordinator {
     ) {
         let ImportBatch {
             mut tallies,
+            sidebar_problems,
             groups,
             later,
             addresses_landed,
         } = batch;
-        for kind in ["spaces", "pinnedTabs"] {
-            if !wants(plan, kind) {
-                continue;
-            }
-            if let Some(problems) = tallies.get("tabs").map(|t| t.problems.clone()) {
-                let tally = tallies.entry(kind).or_default();
-                if tally.problems.is_empty() {
-                    tally.problems = problems;
+        if tallies.contains_key("tabs") || !sidebar_problems.is_empty() {
+            for kind in ["tabs", "spaces", "pinnedTabs"] {
+                if kind == "tabs" || wants(plan, kind) {
+                    let tally = tallies.entry(kind).or_default();
+                    tally.problems.extend(sidebar_problems.iter().cloned());
                 }
             }
         }

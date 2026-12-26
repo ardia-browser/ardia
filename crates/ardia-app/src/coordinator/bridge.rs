@@ -452,9 +452,8 @@ pub struct Bridge {
     pub import: Option<ImportProgress>,
     pub import_runs: u64,
     pub import_groups_made: usize,
-    pub(crate) import_tabs_made: crate::import_run::TabsMade,
-    pub import_tabs_lost: usize,
-    pub import_favorites_lost: usize,
+    pub(crate) import_tabs_made: crate::import_run::TabCounts,
+    pub(crate) import_tabs_lost: crate::import_run::TabCounts,
     #[cfg(test)]
     pub import_batches_refused: usize,
     pub import_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,

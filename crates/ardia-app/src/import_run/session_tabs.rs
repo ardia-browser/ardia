@@ -93,6 +93,10 @@ impl AppCoordinator {
             windows.entry((index, target)).or_default().push(tab);
         }
 
+        let lose = |source: &[&ImportedTab]| {
+            let pinned = source.iter().filter(|tab| tab.pinned).count();
+            self.count_lost_tabs(source.len() - pinned, pinned);
+        };
         let mut first = main_window_for(&state, profile)
             .filter(|window| !windows.keys().any(|(_, target)| *target == Some(window)));
         for ((index, target), source) in windows {
@@ -105,11 +109,11 @@ impl AppCoordinator {
                     url: None,
                     frame: None,
                 }) else {
-                    self.count_lost_tabs(source.len());
+                    lose(&source);
                     continue;
                 };
                 let Some(window) = outcome.window else {
-                    self.count_lost_tabs(source.len());
+                    lose(&source);
                     continue;
                 };
                 (window, outcome.tab)

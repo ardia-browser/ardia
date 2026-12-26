@@ -33,9 +33,18 @@ impl Tally {
 #[derive(Default)]
 struct ImportBatch {
     tallies: std::collections::HashMap<&'static str, Tally>,
+    sidebar_problems: Vec<String>,
     groups: Vec<ExtensionGroup>,
     later: Vec<Later>,
     addresses_landed: std::rc::Rc<std::cell::Cell<usize>>,
+}
+
+fn pinned_step(plan: &ImportPlan) -> &'static str {
+    if wants(plan, "pinnedTabs") {
+        "pinnedTabs"
+    } else {
+        "tabs"
+    }
 }
 
 impl AppCoordinator {
@@ -53,35 +62,28 @@ impl AppCoordinator {
     }
 
     fn take_lost_tabs(&self, plan: &ImportPlan) -> Vec<(&'static str, usize)> {
-        let (tabs, favorites) = {
-            let mut bridge = self.bridge.lock();
-            (
-                std::mem::take(&mut bridge.import_tabs_lost),
-                std::mem::take(&mut bridge.import_favorites_lost),
-            )
-        };
+        let lost = std::mem::take(&mut self.bridge.lock().import_tabs_lost);
         let picked_tabs = ["tabs", "pinnedTabs"].iter().any(|k| wants(plan, k));
         let favorites_step = if wants(plan, "favorites") || !picked_tabs {
             "favorites"
         } else {
             "tabs"
         };
-        [("tabs", tabs), (favorites_step, favorites)]
-            .into_iter()
-            .filter(|(_, count)| *count > 0)
-            .collect()
+        [
+            ("tabs", lost.open),
+            (pinned_step(plan), lost.pinned),
+            (favorites_step, lost.favorites),
+        ]
+        .into_iter()
+        .filter(|(_, count)| *count > 0)
+        .collect()
     }
 
     fn take_made_tabs(&self, plan: &ImportPlan) -> [(&'static str, usize); 3] {
         let made = std::mem::take(&mut self.bridge.lock().import_tabs_made);
-        let pinned_step = if wants(plan, "pinnedTabs") {
-            "pinnedTabs"
-        } else {
-            "tabs"
-        };
         [
             ("tabs", made.open),
-            (pinned_step, made.pinned),
+            (pinned_step(plan), made.pinned),
             ("favorites", made.favorites),
         ]
     }
@@ -157,7 +159,7 @@ impl AppCoordinator {
             let mut members: Vec<Vec<ProfileId>> = Vec::new();
             let mut data_partition = 0usize;
             if let Some(spaces) = profile.spaces.take() {
-                let tally = batch.tallies.entry("tabs").or_default();
+                batch.tallies.entry("tabs").or_default();
                 match spaces {
                     Ok(spaces) => {
                         let favorites = match profile.favorites.take() {
@@ -180,7 +182,6 @@ impl AppCoordinator {
                             profile.separate_essentials,
                             &profile.every_container,
                         );
-                        let tally = batch.tallies.entry("tabs").or_default();
                         data_partition = planned.data_partition;
                         let partitions = planned
                             .spaces
@@ -218,8 +219,8 @@ impl AppCoordinator {
                                 Some((&space.color, &space.emoji)),
                                 head.as_ref(),
                             ) else {
-                                tally
-                                    .problems
+                                batch
+                                    .sidebar_problems
                                     .push(format!("{name}: the profile isn't open"));
                                 continue;
                             };
@@ -233,9 +234,8 @@ impl AppCoordinator {
                                     },
                                 });
                             }
-                            if first && self.adopt_space_identity(&dest, &space) {
-                                starters += 1;
-                            }
+                            let named = first && self.adopt_space_identity(&dest, &space);
+                            starters += u64::from(named);
                             members[entry.partition].push(dest.clone());
                             arc_homes.insert(space.id.clone(), dest.clone());
                             favicons_later(
@@ -250,7 +250,7 @@ impl AppCoordinator {
                                 ),
                             );
                             let (tabs, skipped) = self.import_space(&dest, &space);
-                            in_spaces += tabs;
+                            in_spaces += usize::from(tabs > 0 || named || !first);
                             if skipped > 0 {
                                 notes.push(format!(
                                     "{} in {name}'s folders weren't imported: each folder brings up to 5,000 links.",
@@ -284,7 +284,7 @@ impl AppCoordinator {
                         );
                         ardia_telemetry::counts::add("imported_starters_named", starters);
                     }
-                    Err(problem) => tally.problems.push(problem),
+                    Err(problem) => batch.sidebar_problems.push(problem),
                 }
             }
             let destination = match destination {
@@ -297,14 +297,12 @@ impl AppCoordinator {
                 }
             };
             let Some(destination) = destination else {
-                for key in ["bookmarks", "history", "passwords", "cookies", "tabs"] {
-                    batch
-                        .tallies
-                        .entry(key)
-                        .or_default()
-                        .problems
-                        .push(format!("{}: the profile isn't open", profile.name));
+                let problem = format!("{}: the profile isn't open", profile.name);
+                for key in ["bookmarks", "history", "passwords", "cookies"] {
+                    let tally = batch.tallies.entry(key).or_default();
+                    tally.problems.push(problem.clone());
                 }
+                batch.sidebar_problems.push(problem);
                 continue;
             };
             if members.len() <= data_partition {
@@ -472,12 +470,12 @@ impl AppCoordinator {
         let lost = self.take_lost_tabs(&plan);
         for &(step, count) in &lost {
             let problem = format!("{} couldn't be added.", plural(count, "tab"));
-            batch
-                .tallies
-                .entry(step)
-                .or_default()
-                .problems
-                .push(problem);
+            if step != "favorites" && wants(&plan, "spaces") {
+                let spaces = batch.tallies.entry("spaces").or_default();
+                spaces.problems.push(problem.clone());
+            }
+            let tally = batch.tallies.entry(step).or_default();
+            tally.problems.push(problem);
         }
         if !lost.is_empty() {
             let count: usize = lost.iter().map(|(_, count)| count).sum();

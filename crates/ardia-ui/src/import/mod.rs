@@ -1405,7 +1405,8 @@ fn came_over(stage: &ImportStage) -> bool {
 }
 
 fn failed_heading(progress: &ImportProgress) -> (&'static str, &'static str) {
-    if progress.stages.iter().any(came_over) {
+    let engine = progress.search_engine.as_ref();
+    if progress.stages.iter().any(came_over) || engine.is_some_and(|notice| !notice.offered) {
         (
             "Partially imported",
             "Some of your data didn't come over. The rest is in Ardia.",
@@ -2022,6 +2023,23 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn an_import_that_only_switched_the_search_engine_brought_something() {
+        let mut history = ImportStage::new("history", "History");
+        history.state = StageState::Failed("damaged".into());
+        let mut progress = ImportProgress::new(1, "Chrome", vec![history]);
+        assert_eq!(failed_heading(&progress).0, "Import failed");
+        for (offered, title) in [(true, "Import failed"), (false, "Partially imported")] {
+            progress.search_engine = Some(crate::host_data::EngineNotice {
+                name: "DuckDuckGo".into(),
+                offered,
+                failure: None,
+                choice: crate::host_data::EngineChoice::Known("duckduckgo".into()),
+            });
+            assert_eq!(failed_heading(&progress).0, title);
         }
     }
 

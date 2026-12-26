@@ -9,6 +9,9 @@ pub mod icon_theme;
 pub mod json;
 pub mod layout;
 pub mod motion;
+#[cfg_attr(target_os = "macos", path = "platform/macos.rs")]
+#[cfg_attr(windows, path = "platform/windows.rs")]
+mod platform;
 pub mod plugin_overlay;
 pub mod plugin_style;
 pub mod profile_theme;

@@ -98,6 +98,10 @@ impl PlatformCapabilities {
         matches!(self.0, Platform::Linux)
     }
 
+    pub const fn offers_the_safe_choice_as_cancel(self) -> bool {
+        matches!(self.0, Platform::Linux)
+    }
+
     pub const fn file_names_ignore_case(self) -> bool {
         matches!(self.0, Platform::Mac | Platform::Windows)
     }
@@ -195,6 +199,7 @@ mod tests {
         assert!(!mac.capabilities.async_import_refresh());
         assert!(mac.capabilities.updater_explains_not_set_up());
         assert!(!mac.capabilities.password_app_pairs_by_command());
+        assert!(!mac.capabilities.offers_the_safe_choice_as_cancel());
         assert!(mac.capabilities.file_names_ignore_case());
         assert_eq!(mac.chrome.chrome_background, ChromeBackground::LiquidGlass);
         assert_eq!(mac.chrome.floating_kind, FloatingWindowKind::Normal);
@@ -216,6 +221,7 @@ mod tests {
         assert!(windows.capabilities.async_import_refresh());
         assert!(!windows.capabilities.updater_explains_not_set_up());
         assert!(!windows.capabilities.password_app_pairs_by_command());
+        assert!(!windows.capabilities.offers_the_safe_choice_as_cancel());
         assert!(windows.capabilities.file_names_ignore_case());
         assert!(windows.capabilities.app_saves_frames());
         assert_eq!(windows.chrome.chrome_background, ChromeBackground::Opaque);
@@ -238,6 +244,7 @@ mod tests {
         assert!(linux.capabilities.async_import_refresh());
         assert!(!linux.capabilities.updater_explains_not_set_up());
         assert!(linux.capabilities.password_app_pairs_by_command());
+        assert!(linux.capabilities.offers_the_safe_choice_as_cancel());
         assert!(!linux.capabilities.file_names_ignore_case());
         assert!(linux.capabilities.app_saves_frames());
         assert_eq!(linux.chrome.chrome_background, ChromeBackground::Opaque);

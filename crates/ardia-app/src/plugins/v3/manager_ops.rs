@@ -123,7 +123,9 @@ impl Manager {
     }
 
     pub fn rediscover(self: &Arc<Self>) {
-        let _serial = self.lifecycle.lock();
+        let Some(_serial) = self.turn_unless_closing() else {
+            return;
+        };
         let broken: Vec<String> = self
             .plugins
             .lock()
@@ -224,6 +226,9 @@ impl Manager {
         for _ in 0..stopping {
             let left = deadline.saturating_duration_since(Instant::now());
             if waiting.recv_timeout(left).is_err() {
+                log::warn!(target: "ardia_app::plugins::v3", "a plugin was still stopping when Ardia closed");
+                #[cfg(test)]
+                self.work.gave_up_waiting.store(true, Ordering::Release);
                 break;
             }
         }

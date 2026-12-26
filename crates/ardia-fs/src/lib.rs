@@ -21,6 +21,8 @@ pub mod posix;
 pub mod settled_times;
 #[cfg(any(test, feature = "test-hooks"))]
 pub mod sparse_files;
+#[cfg(any(windows, test))]
+mod swaps;
 #[cfg(windows)]
 pub mod windows_cloud;
 #[cfg(windows)]

@@ -197,6 +197,8 @@ export function globToRegExp(glob) {
   return new RegExp(`^${escaped}$`, "s");
 }
 
+export const PYTHON_SCRIPT_PATTERN = /\.py$|(?:^|\/)[^./]+$/s;
+
 export function selectGlobs({ eventName, fullCi, allGlobs, changedFiles }) {
   if (eventName !== "pull_request" || fullCi === "true") {
     return { full: true, globs: allGlobs };
@@ -212,6 +214,7 @@ export function selectGlobs({ eventName, fullCi, allGlobs, changedFiles }) {
     if (pipefailLintScans(file)) selected.add("scripts/lint-pipefail-readers.test.mjs");
     if (GPUI_INVARIANTS_SCAN_PATTERN.test(file)) selected.add("scripts/gpui-invariants.test.mjs");
     if (PRIVACY_SCAN_PATTERN.test(file)) selected.add("scripts/privacy-endpoints.test.mjs");
+    if (PYTHON_SCRIPT_PATTERN.test(file)) selected.add("scripts/python-pools.test.mjs");
     if (ENTRY_GUARDS_SCAN_PATTERN.test(file)) selected.add("scripts/lib/entry-guards.test.mjs");
     if (CONTROL_START_SCAN_PATTERN.test(file)) selected.add("scripts/lib/control-start.test.mjs");
     if (TEST_FILE_PATTERN.test(file)) {

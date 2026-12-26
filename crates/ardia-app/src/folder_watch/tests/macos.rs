@@ -7,6 +7,12 @@ use std::time::Duration;
 
 pub(super) const SHORTEST_WAITING_STOP: Duration = HELD;
 
+impl FolderWatcher {
+    pub(crate) fn open_watches(&self) -> Arc<std::sync::atomic::AtomicUsize> {
+        self.live_streams()
+    }
+}
+
 pub(super) fn watch_and_write(
     watcher: &FolderWatcher,
     file: &Path,

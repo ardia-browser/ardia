@@ -114,7 +114,7 @@ pub fn nobody_waits(w: &WindowId, taken_away: bool) -> ControlError {
 
 pub fn unseen(outcome: impl std::fmt::Display) -> ControlError {
     refused(format!(
-        "{outcome}: Ardia asks the user first, and nobody can see that question here (Ardia runs in the background, or the question couldn't be shown)."
+        "{outcome}: Ardia asks the user first, and nobody can see that question here (Ardia runs in the background, its window already shows a dialog, or the question couldn't be shown)."
     ))
 }
 

@@ -4963,7 +4963,7 @@ mod little_frame_tests {
             futures::task::LocalSpawnExt::spawn_local(&spawner, task).unwrap()
         });
         let mut answer = app.clear_browsing_data_for(home, request);
-        assert_eq!(closed(), 0, "the entries go when clearing starts");
+        assert_eq!(closed(), 1, "the entries stay until the engine cleared");
         assert_eq!(answer.try_recv(), Ok(None), "the engine is still clearing");
         app.store().edit(|state| {
             let mut next = state.clone();
@@ -4975,7 +4975,7 @@ mod little_frame_tests {
             Some((next, ()))
         });
         close(during);
-        assert_eq!(closed(), 1);
+        assert_eq!(closed(), 2);
         for _ in 0..12 {
             pool.run_until_stalled();
             pump_settled(&app);
@@ -8581,6 +8581,21 @@ mod tests {
         assert_eq!(shows[1]["width"], json!(700.0));
         h.slots(vec![menu]);
         assert_eq!(h.show_calls().len(), 2);
+        let closed = || h.app.page_holes_closed(&h.window);
+        assert!(closed(), "every hole the page has is wanted");
+        let page = || vec![(h.tab.clone(), h.frame)];
+        let calls_before = h.transport.calls.lock().len();
+        h.app.page_slots(h.window.clone(), page(), Vec::new());
+        assert!(!closed(), "the engine still has the closed menu's hole");
+        h.pump_all();
+        assert!(closed(), "the engine gave the page back its shape");
+        h.slots(vec![menu]);
+        h.fail_next_show("the page kept its hole");
+        h.slots(Vec::new());
+        assert!(!closed(), "a failed update leaves the hole open");
+        h.wait_until(|_| closed());
+        h.slots(vec![menu]);
+        h.transport.calls.lock().truncate(calls_before);
 
         h.fail_next_show("hole update failed");
         h.slots(vec![moved]);

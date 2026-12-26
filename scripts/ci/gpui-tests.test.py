@@ -2926,6 +2926,86 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(result["doctests"], 7)
         self.assertEqual(len(result["harnesses"]), len(gpui.WINDOWS_HARNESSES))
 
+    def windows_run_with_sweeps(self, *, harness, libtest):
+        sweeps = sorted(gpui.WINDOWS_BESIDE_HARNESSES_WEIGHTS)
+        names = ["window::a", "window::b", *sweeps]
+        standard = [("ardia-app", "ardia_app", ("lib",), Path("a.exe"), self.scratch)]
+        output = self.scratch / "windows.json"
+        with patch.object(gpui, "build_all_tests", return_value=(self.executables(gpui.WINDOWS_HARNESSES), standard)), \
+                patch.object(gpui, "list_libtests", side_effect=lambda *a, ignored=False, **k: [] if ignored else names), \
+                patch.object(gpui, "run_libtest_job", side_effect=libtest), \
+                patch.object(gpui, "run_harness_binary", side_effect=harness), \
+                patch.object(gpui, "run_doctests", return_value=(0, 0)), contextlib.redirect_stdout(io.StringIO()):
+            gpui.run_windows(["ardia-app"], output, run_harnesses=True)
+        return sweeps, names, json.loads(output.read_text())
+
+    def test_windows_harnesses_start_after_the_window_tests_while_the_sweeps_still_run(self):
+        harness_ran = threading.Event()
+
+        def libtest(job, *, cancelled=None):
+            if gpui.WINDOWS_BESIDE_HARNESSES_WEIGHTS.keys() & set(job.names):
+                self.assertEqual(len(job.names), 1)
+                self.assertTrue(harness_ran.wait(20), f"no harness started beside {job.names}")
+            self.note(("libtest", *job.names))
+            return {job.identity(name) for name in job.names}
+
+        def harness(exe, manifest_dir, **options):
+            self.note(("harness", exe.name))
+            harness_ran.set()
+            return ""
+
+        sweeps, names, report = self.windows_run_with_sweeps(harness=harness, libtest=libtest)
+        self.assertEqual(self.events[:2], [("libtest", "window::a", "window::b"), ("harness", gpui.WINDOWS_HARNESSES[0][1])])
+        self.assertEqual([event[1] for event in self.events if event[0] == "harness"], [target for _, target in gpui.WINDOWS_HARNESSES])
+        self.assertEqual({event[1:] for event in self.events if event[0] == "libtest"}, {("window::a", "window::b"), *((name,) for name in sweeps)})
+        self.assertEqual(report["passed"], sorted(f"ardia-app/ardia_app/{name}" for name in names))
+
+    def test_a_windows_sweep_that_fails_beside_the_harnesses_fails_the_run(self):
+        broken = min(gpui.WINDOWS_BESIDE_HARNESSES_WEIGHTS)
+
+        def libtest(job, *, cancelled=None):
+            if broken in job.names:
+                raise ValueError("the sweep broke")
+            return {job.identity(name) for name in job.names}
+
+        def harness(exe, manifest_dir, **options):
+            raise ValueError(f"{exe.name} broke")
+
+        with self.assertRaisesRegex(ValueError, "the sweep broke"):
+            self.windows_run_with_sweeps(harness=lambda *a, **k: "", libtest=libtest)
+        with self.assertRaisesRegex(ValueError, "attached_windows broke(.|\n)*the sweep broke"):
+            self.windows_run_with_sweeps(harness=harness, libtest=libtest)
+
+    def test_an_interrupt_on_the_desktop_stops_the_running_sweep_and_starts_no_queued_one(self):
+        started, stopped = threading.Event(), threading.Event()
+        jobs = [
+            gpui.LibtestJob("ardia-app", "ardia_app", Path("a.exe"), self.scratch, [name], weight=weight)
+            for name, weight in gpui.WINDOWS_BESIDE_HARNESSES_WEIGHTS.items()
+        ]
+
+        def libtest(job, *, cancelled=None):
+            started.set()
+            self.note((job.names[0], stopped.wait(5)))
+            return {job.identity(name) for name in job.names}
+
+        def on_the_desktop():
+            self.assertTrue(started.wait(10))
+            raise KeyboardInterrupt
+
+        with patch.object(gpui, "stop_active_processes", side_effect=stopped.set), \
+                patch.object(gpui, "run_libtest_job", side_effect=libtest), \
+                contextlib.redirect_stdout(io.StringIO()), self.assertRaises(KeyboardInterrupt):
+            gpui.run_windows_tests(jobs, 2, on_the_desktop)
+        self.assertEqual(self.events, [(next(iter(gpui.WINDOWS_BESIDE_HARNESSES_WEIGHTS)), True)])
+
+    def test_every_windows_sweep_beside_the_harnesses_is_a_test_in_the_sources(self):
+        for name in gpui.WINDOWS_BESIDE_HARNESSES_WEIGHTS:
+            found = subprocess.run(
+                ["git", "grep", "-lE", rf"fn {name.rsplit('::', 1)[1]}\(", "--", "crates", "third_party/gpui"],
+                cwd=gpui.REPO, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(len(found.stdout.split()), 1, name)
+
     def test_focused_windows_inventory_keeps_native_modules_and_functions_only(self):
         with tempfile.TemporaryDirectory() as directory:
             src = Path(directory) / "crates" / "demo" / "src"
@@ -4596,6 +4676,10 @@ class ScopeTest(unittest.TestCase):
                 ], check=True)
                 with patch.object(gpui, "focused_selectors", side_effect=AssertionError):
                     self.assertEqual(gpui.windows_selectors(packages, portable), expected)
+                    standard = [("ardia-fs", "ardia_fs", ("lib",), Path("ardia_fs.exe"), Path(tmp))]
+                    with patch.object(gpui, "list_libtests", side_effect=lambda *a, ignored=False, **k: [] if ignored else ["a"]):
+                        _, listed, _ = gpui.windows_libtest_jobs(standard, packages, focused=True, portable_packages=portable)
+                    self.assertEqual(listed, {"ardia-fs/ardia_fs/a"})
                 with patch.object(gpui, "focused_selectors", return_value={"ardia-sync": expected["ardia-sync"]}) as scan:
                     self.assertEqual(gpui.windows_selectors(["ardia-sync"], portable), {"ardia-sync": expected["ardia-sync"]})
                     scan.assert_called_once()
@@ -6644,6 +6728,19 @@ class WindowsArchiveTest(unittest.TestCase):
         saved = self.target.parent / "windows-incremental"
         self.assertEqual({path.name for path in saved.iterdir()}, {"ardia_app-1", "ardia_app-2", "ardia_ui-0"})
         self.assertTrue((saved / "ardia_ui-0/session/query-cache.bin").is_file())
+
+    def test_the_windows_test_cache_also_keeps_the_library_and_test_state_of_gpui(self):
+        now = time.time()
+        shutil.rmtree(self.target / "incremental", ignore_errors=True)
+        for name, age in (("gpui-old", 3), ("gpui-lib", 2), ("gpui-test", 1), ("gpui_windows-0", 1), ("ardia_app-0", 1)):
+            entry = self.put(f"target/debug/incremental/{name}/session/query-cache.bin")
+            os.utime(entry.parent.parent, (now - age, now - age))
+        subprocess.run(
+            [sys.executable, "-I", str(gpui.REPO / "scripts/ci/gpui-tests.py"), "stage-windows-incremental", "debug"],
+            env={**os.environ, "CARGO_TARGET_DIR": str(self.target.parent)}, check=True,
+        )
+        saved = self.target.parent / "windows-incremental"
+        self.assertEqual({path.name for path in saved.iterdir()}, {"gpui-lib", "gpui-test", "ardia_app-0"})
 
     def test_non_gpui_and_macos_attached_targets_regression(self):
         packages = gpui.REPO / "scripts/ci/gpui-plan.py"

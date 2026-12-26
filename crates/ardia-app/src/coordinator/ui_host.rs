@@ -263,6 +263,10 @@ impl UiHost for AppCoordinator {
         self.tracks_page_slots() && !self.engine_serves_page_views()
     }
 
+    fn page_holes_closed(&self, window: &WindowId) -> bool {
+        self.bridge.lock().page_holes_closed(window)
+    }
+
     fn page_slots(
         &self,
         window: WindowId,

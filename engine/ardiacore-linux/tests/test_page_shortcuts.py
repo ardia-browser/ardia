@@ -43,6 +43,28 @@ class PageShortcutsTests(unittest.TestCase):
     def test_focused_docked_devtools_keeps_ctrl_shift_c_and_nothing_else(self):
         self.run_case('devtools')
 
+    def test_a_key_down_presses_the_page_unless_it_is_a_modifier_or_a_repeat(self):
+        self.run_case('presses')
+
+    def test_a_press_a_shown_page_receives_reaches_its_tab_as_page_press(self):
+        host = (LINUX / 'ac_linux_app_host.cc').read_text()
+        handler = host[host.index('void PageShortcutHandler::OnKeyEvent('):host.index('bool LinuxAppHostActive(')]
+        key = handler[:handler.index('void PageShortcutHandler::OnMouseEvent(')]
+        self.assertLess(key.index('TheHost().OfferPageShortcut(event);'), key.index('TheHost().NotePagePress(event);'))
+        for check in ('ui::EventType::kKeyPressed', '!event->stopped_propagation()', 'KeyPressesPage(', 'event->is_repeat()'):
+            self.assertIn(check, key)
+        for press in ('void PageShortcutHandler::OnMouseEvent(', 'void PageShortcutHandler::OnTouchEvent('):
+            body = handler[handler.index(press):]
+            body = body[:body.index('\n}\n')]
+            self.assertIn('Pressed', body)
+            self.assertEqual(body.count('TheHost().NotePagePress(event);'), 1)
+        note = host[host.index('void NotePagePress(ui::Event* event) {'):host.index('void OfferPageShortcut(')]
+        for check in ('FindTab(hosted.shown)', '!page->Contains(target)', 'Send("pagePress", std::move(press))'):
+            self.assertIn(check, note)
+        self.assertIn('if (event->IsKeyEvent()) { press.Set("key", true); }', ' '.join(note.split()))
+        self.assertEqual(host.count('TheHost().NotePagePress(event);'), 3)
+        self.assertEqual(host.count('"pagePress"'), 1)
+
     def test_the_host_asks_before_chromium_or_the_page_sees_the_key(self):
         host = (LINUX / 'ac_linux_app_host.cc').read_text()
         start = host[host.index('bool StartLibrary('):host.index('void StopLibrary(')]

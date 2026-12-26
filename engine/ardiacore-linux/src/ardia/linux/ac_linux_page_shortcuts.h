@@ -12,6 +12,8 @@ inline constexpr int kShortcutVkeyLeftWin = 0x5B;
 inline constexpr int kShortcutVkeyRightWin = 0x5C;
 inline constexpr int kShortcutVkeyF1 = 0x70;
 inline constexpr int kShortcutVkeyF24 = 0x87;
+inline constexpr int kShortcutVkeyNumLock = 0x90;
+inline constexpr int kShortcutVkeyScrollLock = 0x91;
 inline constexpr int kShortcutVkeyLeftShift = 0xA0;
 inline constexpr int kShortcutVkeyRightMenu = 0xA5;
 inline constexpr int kShortcutVkeyProcessKey = 0xE5;
@@ -35,6 +37,11 @@ inline bool IsModifierOnlyKey(int key_code) {
          key_code == kShortcutVkeyLeftWin || key_code == kShortcutVkeyRightWin ||
          key_code == kShortcutVkeyAltGr ||
          (key_code >= kShortcutVkeyLeftShift && key_code <= kShortcutVkeyRightMenu);
+}
+
+inline bool KeyPressesPage(int key_code, bool repeat) {
+  return !repeat && key_code > 0 && key_code != kShortcutVkeyNumLock && key_code != kShortcutVkeyScrollLock &&
+         !IsModifierOnlyKey(key_code);
 }
 
 inline bool DevToolsKeepsKey(const PageShortcutPress& press) {

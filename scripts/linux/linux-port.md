@@ -3055,6 +3055,14 @@ Both are ports of the Mac's native code (`ArdiaWebView+Peek.mm`, `ArdiaWebView+T
   (`ac_desktop_page_keys.h`), which closes Peek and a Little Ardia window while the page has focus. Chromium still
   gets the key afterwards (it stops a loading page). An Escape that leaves full screen or a page that handles Escape
   never gets here. Advertised as `tab.unhandledEscape`.
+- **A press in a page.** The GPUI app host's input handler (`PageShortcutHandler`, `ac_linux_app_host.cc`) sends
+  the tab `pagePress` for each mouse press, touch press and key down that Aura delivers to a shown tab's page, as
+  the Windows host sends it for a press; a key down carries `key: true`. A key the app takes as a shortcut, a modifier
+  or lock key alone and a held key's repeats don't count (`KeyPressesPage`, `ac_linux_page_shortcuts.h`). The app reads
+  it as `tab.pagePress`: the person's first press or key folds a `tabs.handoff` card into its pill, and only a press,
+  never a key, selects the other half of a split and closes overlays covering the page, so typing leaves the
+  Downloads panel and Site Controls open and Escape still closes one layer. Input an agent sends through DevTools
+  (`tabs.click`, `ardia browse`) goes straight to the page's renderer, never through Aura, so it sends nothing.
 - **App activation.** When an Ardia window loses activation and no other Ardia window (a Settings or Import window
   included) has it 150 ms later, every window's shell gets `ArdiaShell` `onAppEvent` `{type: "resignActive"}`, as
   the Mac sends from `didResignActive` (`AppActivation`, `ac_linux_app_activation.h`). A switch between Ardia

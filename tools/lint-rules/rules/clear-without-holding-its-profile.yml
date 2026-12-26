@@ -2,7 +2,7 @@ id: clear-without-holding-its-profile
 language: rust
 severity: error
 message: "this clear can be cut off when its profile is unloaded"
-note: "Take begin_clear_in(folder) first and keep it until the engine has answered. An idle profile stays loaded that long (#17399)."
+note: "Take begin_clear_in(folder) first, in a named variable, and keep it until the engine has answered. An idle profile stays loaded that long (#17399)."
 files:
   - crates/ardia-app/src/**/*.rs
 ignores:
@@ -16,9 +16,25 @@ rule:
         - pattern: $_.delete_container($$$ARGS)
         - pattern: $_.clear_data_in($$$ARGS)
     - not:
-        inside:
-          stopBy: end
-          kind: function_item
-          has:
-            stopBy: end
-            pattern: self.begin_clear_in($_)
+        all:
+          - inside:
+              stopBy: end
+              follows:
+                stopBy: end
+                kind: let_declaration
+                all:
+                  - has:
+                      field: pattern
+                      kind: identifier
+                      pattern: $HOLD
+                  - has:
+                      field: value
+                      pattern: self.begin_clear_in($_)
+          - not:
+              inside:
+                stopBy: end
+                follows:
+                  stopBy: end
+                  kind: expression_statement
+                  has:
+                    pattern: drop($HOLD)

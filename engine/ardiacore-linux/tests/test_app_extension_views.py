@@ -98,7 +98,8 @@ class AppExtensionViewTests(unittest.TestCase):
         self.assertLess(finish.index('ParkX11PageWindow('), finish.index('view->ShowInactive()'))
         place = body(self.host, 'base::DictValue PlaceNativePage(')
         self.assertLess(place.index('ExtensionViewWithSurface('), place.index('HostedBrowserWithSurface('))
-        self.assertRegex(finish, r'params->opacity =\s*views::Widget::InitParams::WindowOpacity::kTranslucent;')
+        self.assertRegex(finish, r'\[\]\(views::Widget::InitParams\* params\) \{\s*params->wayland_app_id = kHostedPageWindowClass;\s*'
+                                 r'params->opacity =\s*views::Widget::InitParams::WindowOpacity::kTranslucent;\s*\}\);')
         self.assertIn('PageCornersArg(args, *placement)', place)
         corners = top_body(self.view, 'void DesktopExtensionView::SetCornerRadii(')
         self.assertIn('web_view_->holder()->SetNativeViewCornerRadii(radii);', corners)

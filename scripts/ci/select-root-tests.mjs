@@ -495,7 +495,7 @@ export function shardOnePenalty({ RUN_DOCS, RUN_PIN }) {
 export function partitionFiles(files, totalShards, penalty = 0) {
   const buckets = Array.from({ length: totalShards }, (_, index) => ({
     weight: index === 0 ? penalty : 0,
-    fillers: 0,
+    fillers: index === 0 && penalty > SHARD_ONE_BASE_PENALTY ? 1 : 0,
     files: [],
   }));
   const ranked = [...files].sort((a, b) => fillsARunner(b) - fillsARunner(a) || fileWeight(b) - fileWeight(a) || a.localeCompare(b));

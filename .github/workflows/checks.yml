@@ -391,7 +391,7 @@ jobs:
         timeout-minutes: 6
         with:
           persist-credentials: false
-          filter: blob:none
+          filter: blob:limit=300k
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
           sparse-checkout-cone-mode: false
           sparse-checkout: |

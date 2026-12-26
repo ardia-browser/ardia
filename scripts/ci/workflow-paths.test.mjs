@@ -413,7 +413,7 @@ test("desktop workflows explicitly filter blobs for every sparse checkout", () =
     for (const [id, job] of Object.entries(jobs)) {
       for (const step of job.steps ?? []) {
         if (!step.uses?.startsWith("actions/checkout@") || !step.with?.["sparse-checkout"]) continue;
-        assert.equal(step.with.filter, "blob:none", `${name} ${id}`);
+        assert.match(step.with.filter, /^blob:(none|limit=\d+k)$/, `${name} ${id}`);
       }
     }
   }

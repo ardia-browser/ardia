@@ -173,8 +173,8 @@ test("every root test lands exactly once with balanced work including shard one'
       assert.deepEqual(shards.flatMap((bucket) => bucket.files).sort(), units.toSorted());
       const weights = weigh(shards, penalty);
       assert.ok(Math.max(...weights) - Math.min(...weights) <= 1, weights.join(", "));
-      const fillers = shards.map((bucket) => bucket.files.filter(fillsARunner).length);
-      assert.ok(Math.max(...fillers) - Math.min(...fillers) <= 1, `suites that run four scenarios at once share a runner as little as they can: ${fillers.join(", ")}`);
+      const fillers = shards.map((bucket, index) => bucket.files.filter(fillsARunner).length + Number(index === 0 && penalty > 12));
+      assert.ok(Math.max(...fillers) - Math.min(...fillers) <= 1, `suites that run four scenarios at once share a runner, or join shard one's docs and pin checks, as little as they can: ${fillers.join(", ")}`);
     }
     assert.deepEqual(partitionFiles(units.toReversed(), 10, penalty), partitionFiles(units, 10, penalty));
   }

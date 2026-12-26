@@ -358,6 +358,14 @@ fn needs_a_window(command: Command) -> bool {
     )
 }
 
+fn row_id(command: Command) -> Option<String> {
+    match command {
+        Command::MoveTabToWindow => Some(format!("{}:new", command.id())),
+        _ if command.needs_argument() => None,
+        _ => Some(command.id().to_owned()),
+    }
+}
+
 fn base_actions(platform: crate::platform::Platform, incognito: bool) -> Vec<CommandAction> {
     COMMANDS
         .iter()
@@ -367,7 +375,9 @@ fn base_actions(platform: crate::platform::Platform, incognito: bool) -> Vec<Com
             !incognito
                 || !matches!(
                     spec.command,
-                    Command::ToggleAdaptiveDarkModeForSite | Command::TogglePinnedRow
+                    Command::ToggleAdaptiveDarkModeForSite
+                        | Command::TogglePinnedRow
+                        | Command::MoveTabToWindow
                 )
         })
         .filter(|spec| spec.variants.is_empty() || spec.chooses.is_some())
@@ -387,9 +397,9 @@ fn base_actions(platform: crate::platform::Platform, incognito: bool) -> Vec<Com
                         keywords,
                     });
                 }
-            } else {
+            } else if let Some(id) = row_id(spec.command) {
                 rows.push(CommandAction {
-                    id: base.to_owned(),
+                    id,
                     title: spec.command_bar_title(None),
                     keywords: keyword_strings(base),
                     hint: None,
@@ -2210,6 +2220,17 @@ mod tests {
 
     #[test]
     fn the_command_bar_offers_only_what_each_platform_can_run() {
+        let needs_a_target = [
+            Command::SwitchProfile,
+            Command::MoveTabToProfile,
+            Command::MoveTabToWindow,
+            Command::OpenExtension,
+            Command::OpenBookmark,
+            Command::AddBookmarkToFolder,
+            Command::AddFolderToSidebar,
+            Command::RestoreArcFolders,
+            Command::RestoreClosed,
+        ];
         for platform in Platform::ALL {
             let actions = base_actions(platform, false);
             for command in Command::ALL {
@@ -2228,6 +2249,27 @@ mod tests {
                 );
             }
             assert!(actions.iter().any(|a| a.id == "copyLastFreeze"));
+            for incognito in [false, true] {
+                let actions = base_actions(platform, incognito);
+                let bare: Vec<Command> = Command::ALL
+                    .iter()
+                    .copied()
+                    .filter(|c| c.needs_argument() || needs_a_target.contains(c))
+                    .filter(|c| actions.iter().any(|a| a.id == c.id()))
+                    .collect();
+                assert!(bare.is_empty(), "{platform:?} {incognito} {bare:?}");
+                let to_window: Vec<&str> = actions
+                    .iter()
+                    .map(|a| a.id.as_str())
+                    .filter(|id| id.starts_with("moveTabToWindow"))
+                    .collect();
+                let expected: &[&str] = if incognito {
+                    &[]
+                } else {
+                    &["moveTabToWindow:new"]
+                };
+                assert_eq!(to_window, expected, "{platform:?} {incognito}");
+            }
         }
     }
 

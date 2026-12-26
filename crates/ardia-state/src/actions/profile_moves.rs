@@ -156,12 +156,17 @@ impl Tx<'_> {
             .filter(|v| v.tab_ids().iter().all(|t| members.contains(t)))
             .cloned()
             .collect();
-        let pinned = groups::pinned_group_members(&self.s.groups);
+        self.show_parked_pins_for(&g.tab_ids, profile);
+        let pinned = place.map_or(g.pinned, |place| {
+            let parent = place.parent.as_ref().and_then(|p| self.s.groups.get(p));
+            parent.map_or(place.pinned, |p| p.pinned)
+        });
+        let new_keys = pinned && !self.has_same_pinned_folder(&g, profile);
         let taken = self.pin_keys_in(profile);
         let mut arrivals = Arrivals::new();
         for id in &g.tab_ids {
             if self.move_tab_into_profile(id, profile, None, &mut arrivals)
-                && pinned.contains(id)
+                && new_keys
                 && taken.contains(self.s.tabs[id].pin_key())
             {
                 let key = self.ids.tab().as_str().to_owned();
@@ -264,13 +269,20 @@ impl Tx<'_> {
         Ok(())
     }
 
+    fn pin_keys_of(&self, tabs: &[TabId]) -> HashSet<&str> {
+        let tabs = tabs.iter().filter_map(|t| self.s.tabs.get(t));
+        tabs.map(|t| t.pin_key()).collect()
+    }
+
+    fn has_same_pinned_folder(&self, folder: &TabGroup, profile: &ProfileId) -> bool {
+        let keys = self.pin_keys_of(&folder.tab_ids);
+        let mut there = self.s.groups.values();
+        there.any(|g| g.pinned && g.profile_id == *profile && self.pin_keys_of(&g.tab_ids) == keys)
+    }
+
     fn pin_keys_in(&self, profile: &ProfileId) -> HashSet<String> {
-        let here = self.s.tabs.values().filter(|t| t.profile_id == *profile);
-        let mut keys: HashSet<String> = here.map(|t| t.pin_key().to_owned()).collect();
-        if let Some(parked) = self.s.persisted.parked_pins.get(profile) {
-            keys.extend(parked.tabs.iter().map(|t| t.id.clone()));
-        }
-        keys
+        let there = self.s.tabs.values().filter(|t| t.profile_id == *profile);
+        there.map(|t| t.pin_key().to_owned()).collect()
     }
 
     fn place_group(&mut self, group: &GroupId, place: &GroupPlace) -> Result<(), ActionError> {

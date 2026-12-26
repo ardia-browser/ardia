@@ -867,3 +867,74 @@ fn a_folder_moved_to_a_profile_without_its_pins_keeps_their_keys() {
     assert_folder(&w, &folder, "Folder", &[PAGE, NEWS], "moved");
     assert_eq!(keys(&w, &folder), was);
 }
+
+#[test]
+fn a_pinned_folder_moved_there_and_back_stays_one_folder() {
+    for n in 0..8u8 {
+        let [split, parked, dropped] = [0, 1, 2].map(|bit| n & (1 << bit) != 0);
+        let why = format!("split {split} parked {parked} dropped {dropped}");
+        let mut w = World::new();
+        let home = w.default_profile();
+        let work = work_profile(&mut w);
+        let (moved, page) = window_on_page(&mut w);
+        let news = w.open_tab(&moved, NEWS);
+        let folder = grouped(&mut w, &[&page, &news], "Folder", true);
+        let kept = w.open();
+        let folder = folder_to_profile(&mut w, folder, &work, false);
+        let tabs = w.state.groups[&folder].tab_ids.clone();
+        if split {
+            w.act(Action::SplitTabs {
+                tabs,
+                orientation: Orientation::Horizontal,
+            });
+        }
+        if parked {
+            w.act(Action::CloseWindow {
+                window: kept.clone(),
+            });
+        }
+        let place = dropped.then_some(GroupPlace {
+            before: None,
+            pinned: true,
+            parent: None,
+        });
+        w.act(Action::MoveGroupToProfile {
+            group: folder,
+            profile: home.clone(),
+            background: false,
+            place,
+        });
+        check_invariants(&w.state);
+        let windows = if parked { 1 } else { 2 };
+        assert_eq!(w.state.groups.len(), windows, "{why}");
+        for (id, folder) in w.state.groups.iter() {
+            assert_eq!(folder.profile_id, home, "{why}");
+            assert_folder(&w, id, "Folder", &[PAGE, NEWS], &why);
+        }
+        let panes = w.state.split_of(page.as_str()).map(|view| view.tab_ids());
+        assert_eq!(panes, split.then_some(vec![page, news]), "{why}");
+    }
+}
+
+#[test]
+fn a_folder_dropped_among_the_pins_of_a_profile_that_has_its_pin_stays_a_folder() {
+    let mut p = one_pin_in_two_profiles();
+    p.w.set_pin(&p.in_work, None);
+    let news = p.w.open_tab(&p.moved, NEWS);
+    let folder = grouped(&mut p.w, &[&p.in_work, &news], "Folder", false);
+    let [a, b] = [&p.in_work, &p.in_home].map(|t| p.w.state.tabs[t].pin_key());
+    assert_eq!(a, b);
+    let out = p.w.act(Action::MoveGroupToProfile {
+        group: folder,
+        profile: p.home.clone(),
+        background: false,
+        place: Some(GroupPlace {
+            before: None,
+            pinned: true,
+            parent: None,
+        }),
+    });
+    check_invariants(&p.w.state);
+    assert_folder(&p.w, &out.group.unwrap(), "Folder", &[PAGE, NEWS], "drop");
+    assert_eq!(p.w.state.tabs[&p.in_home].pin, Some(TabPin::Row));
+}

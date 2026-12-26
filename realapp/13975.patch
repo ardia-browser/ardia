@@ -1,0 +1,653 @@
+diff --git a/crates/ardia-app-host/src/host_loop.rs b/crates/ardia-app-host/src/host_loop.rs
+index 320ec46edf..c0edae695e 100644
+--- a/crates/ardia-app-host/src/host_loop.rs
++++ b/crates/ardia-app-host/src/host_loop.rs
+@@ -54,7 +54,6 @@ impl Registry {
+ thread_local! {
+     static REGISTRY: RefCell<Registry> = RefCell::new(Registry::default());
+     static DISPLAY_DISPATCH: RefCell<Option<Box<dyn FnMut()>>> = RefCell::new(None);
+-    static NOTICE_WATCH_DUE: Cell<bool> = const { Cell::new(false) };
+     static NOTICE_TABLE: RefCell<Weak<TableLoop>> = const { RefCell::new(Weak::new()) };
+ }
+ 
+@@ -71,24 +70,11 @@ unsafe extern "C" fn native_notice(_context: *mut c_void, json: *const c_char) {
+     if !native_notices::listening() {
+         return;
+     }
+-    if let Some(notice) = notice {
+-        native_notices::take(notice);
+-    }
+-    if ended {
+-        return;
++    if !ended && let Some(table) = NOTICE_TABLE.with_borrow(Weak::upgrade) {
++        table.ask_for_native_notice();
+     }
+-    if let Some(table) = NOTICE_TABLE.with_borrow(Weak::upgrade) {
+-        NOTICE_WATCH_DUE.set(true);
+-        let rearm = Rc::downgrade(&table);
+-        table.post_task(
+-            Duration::ZERO,
+-            Box::new(move || {
+-                native_notices::deliver_held();
+-                if let Some(table) = rearm.upgrade() {
+-                    table.watch_for_due_notices();
+-                }
+-            }),
+-        );
++    if let Some(notice) = notice {
++        native_notices::tell(notice);
+     }
+ }
+ 
+@@ -363,12 +349,6 @@ impl TableLoop {
+         true
+     }
+ 
+-    fn watch_for_due_notices(&self) {
+-        while NOTICE_WATCH_DUE.replace(false) {
+-            self.ask_for_native_notice();
+-        }
+-    }
+-
+     fn ask_for_native_notice(&self) {
+         if self.wayland_display.is_none() {
+             return;
+@@ -561,7 +541,7 @@ impl HostLoop for TableLoop {
+         );
+     }
+ 
+-    fn watch_native_views(&self, notice: Box<dyn FnMut(NativeViewNotice)>) {
++    fn watch_native_views(&self, notice: Rc<dyn Fn(NativeViewNotice)>) {
+         if self.stopped.get() || self.wayland_display.is_none() {
+             return;
+         }
+@@ -572,10 +552,6 @@ impl HostLoop for TableLoop {
+         }
+     }
+ 
+-    fn settle_native_view_notices(&self) {
+-        native_notices::settle_for_drawing(|| self.watch_for_due_notices());
+-    }
+-
+     fn native_view_attached(&self, window: u64, view: u64, generation: u64, attached: bool) {
+         if window == 0 || view == 0 || self.wayland_display.is_none() {
+             return;
+@@ -752,7 +728,6 @@ mod tests {
+     struct FakeEngine {
+         notices: std::collections::VecDeque<String>,
+         watch: Option<unsafe extern "C" fn(*mut c_void, *const c_char)>,
+-        tasks: std::collections::VecDeque<(unsafe extern "C" fn(*mut c_void), *mut c_void)>,
+     }
+ 
+     thread_local! {
+@@ -786,10 +761,9 @@ mod tests {
+ 
+     unsafe extern "C" fn engine_post(
+         _delay: u64,
+-        task: unsafe extern "C" fn(*mut c_void),
+-        context: *mut c_void,
++        _task: unsafe extern "C" fn(*mut c_void),
++        _context: *mut c_void,
+     ) -> i32 {
+-        ENGINE.with_borrow_mut(|engine| engine.tasks.push_back((task, context)));
+         ARDIA_ENGINE_OK
+     }
+ 
+@@ -807,25 +781,48 @@ mod tests {
+     #[derive(Clone, Copy, Debug)]
+     enum Step {
+         PageCommits,
++        PageTakesFocus,
++        PageTakesFocusAndTheAppClosesIt,
+         PageCloses,
+         PageOpensAtTheSameAddress,
+-        TaskRuns,
+-        FrameDraws,
++        AppAttachesThePage,
+     }
+ 
+-    const STEPS: [Step; 5] = [
++    const STEPS: [Step; 6] = [
+         Step::PageCommits,
++        Step::PageTakesFocus,
++        Step::PageTakesFocusAndTheAppClosesIt,
+         Step::PageCloses,
+         Step::PageOpensAtTheSameAddress,
+-        Step::TaskRuns,
+-        Step::FrameDraws,
++        Step::AppAttachesThePage,
+     ];
+ 
++    #[derive(Default)]
++    struct Page {
++        open: Cell<bool>,
++        attached: Cell<bool>,
++        closes_when_focused: Cell<bool>,
++    }
++
++    impl Page {
++        fn close(&self, steps: &[Step]) {
++            engine_says(r#"{"page":"9","event":"gone"}"#);
++            assert!(
++                !self.attached.get(),
++                "the engine destroyed a surface the app still had a subsurface on: {steps:?}"
++            );
++            self.open.set(false);
++        }
++    }
++
++    fn engine_says(notice: &str) {
++        ENGINE.with_borrow_mut(|engine| engine.notices.push_back(notice.to_owned()));
++        deliver_notice();
++    }
++
+     fn fake_table() -> Rc<TableLoop> {
+         ENGINE.take();
+         native_notices::stop_listening();
+-        NOTICE_WATCH_DUE.set(false);
+-        REGISTRY.with_borrow_mut(|registry| registry.tasks.clear());
+         let table = Rc::new(TableLoop {
+             post_task: engine_post,
+             watch_fd: no_watch,
+@@ -843,56 +840,52 @@ mod tests {
+ 
+     fn play(steps: &[Step]) {
+         let table = fake_table();
+-        let held: Rc<Cell<Option<u32>>> = Rc::default();
+-        table.watch_native_views(Box::new({
+-            let held = held.clone();
+-            move |notice| {
+-                if matches!(notice, NativeViewNotice::Gone(_)) {
+-                    held.set(None);
++        let page = Rc::new(Page::default());
++        page.open.set(true);
++        let surface_outlived_subsurface = Rc::new(Cell::new(true));
++        table.watch_native_views(Rc::new({
++            let page = page.clone();
++            let surface_outlived_subsurface = surface_outlived_subsurface.clone();
++            move |notice| match notice {
++                NativeViewNotice::Gone(_) => page.attached.set(false),
++                NativeViewNotice::Focused(_) if page.closes_when_focused.take() => {
++                    engine_says(r#"{"page":"9","event":"gone"}"#);
++                    surface_outlived_subsurface.set(!page.attached.get());
++                    page.open.set(false);
+                 }
++                _ => {}
+             }
+         }));
+-        let mut page = Some(0);
+-        let mut opened = 0;
+-        let send = |notice: &str| {
+-            ENGINE.with_borrow_mut(|engine| engine.notices.push_back(notice.to_owned()));
+-            deliver_notice();
+-        };
+         for step in steps {
+             match step {
+-                Step::PageCommits if page.is_some() => {
+-                    send(r#"{"page":"9","event":"committed","seq":"1"}"#);
++                Step::PageCommits if page.open.get() => {
++                    engine_says(r#"{"page":"9","event":"committed","seq":"1"}"#);
+                 }
+-                Step::PageCloses if page.is_some() => {
+-                    page = None;
+-                    send(r#"{"page":"9","event":"gone"}"#);
++                Step::PageTakesFocus if page.open.get() => {
++                    engine_says(r#"{"page":"9","event":"focused"}"#);
+                 }
+-                Step::PageOpensAtTheSameAddress if page.is_none() => {
+-                    opened += 1;
+-                    page = Some(opened);
+-                }
+-                Step::TaskRuns => {
+-                    let task = ENGINE.with_borrow_mut(|engine| engine.tasks.pop_front());
+-                    if let Some((task, context)) = task {
+-                        unsafe { task(context) };
+-                    }
+-                }
+-                Step::FrameDraws => {
+-                    table.settle_native_view_notices();
++                Step::PageTakesFocusAndTheAppClosesIt if page.open.get() => {
++                    page.closes_when_focused.set(true);
++                    engine_says(r#"{"page":"9","event":"focused"}"#);
+                     assert!(
+-                        held.get().is_none() || held.get() == page,
+-                        "a frame used page {:?} while the engine had {page:?}: {steps:?}",
+-                        held.get()
++                        surface_outlived_subsurface.get() && !page.open.get(),
++                        "a page closed inside its own focus notice kept its subsurface: {steps:?}"
+                     );
+-                    held.set(page);
+                 }
++                Step::PageCloses if page.open.get() => page.close(steps),
++                Step::PageOpensAtTheSameAddress => page.open.set(true),
++                Step::AppAttachesThePage if page.open.get() => page.attached.set(true),
+                 _ => {}
+             }
++            assert!(
++                ENGINE.with_borrow(|engine| engine.watch.is_some() && engine.notices.is_empty()),
++                "the app stopped listening: {steps:?}"
++            );
+         }
+     }
+ 
+     #[test]
+-    fn no_order_of_commits_closes_tasks_and_frames_draws_a_page_the_engine_destroyed() {
++    fn no_order_of_notices_lets_the_engine_destroy_a_surface_before_its_subsurface() {
+         const LENGTH: u32 = 6;
+         let choices = STEPS.len();
+         for sequence in 0..choices.pow(LENGTH) {
+@@ -903,81 +896,4 @@ mod tests {
+         }
+         fake_table();
+     }
+-
+-    #[test]
+-    fn a_focus_that_arrives_while_a_frame_draws_reaches_gpui_after_it_and_in_order() {
+-        let table = fake_table();
+-        let heard: Rc<RefCell<Vec<NativeViewNotice>>> = Rc::default();
+-        table.watch_native_views(Box::new({
+-            let heard = heard.clone();
+-            move |notice| heard.borrow_mut().push(notice)
+-        }));
+-        let queue = |notice: &str| {
+-            ENGINE.with_borrow_mut(|engine| engine.notices.push_back(notice.to_owned()));
+-        };
+-        queue(r#"{"page":"9","event":"committed","seq":"1"}"#);
+-        deliver_notice();
+-        heard.borrow_mut().clear();
+-        queue(r#"{"page":"8","event":"focused"}"#);
+-        queue(r#"{"page":"7","event":"focused"}"#);
+-        queue(r#"{"page":"8","event":"gone"}"#);
+-        queue(r#"{"page":"7","event":"committed","seq":"2"}"#);
+-        table.settle_native_view_notices();
+-        assert_eq!(*heard.borrow(), vec![NativeViewNotice::Gone(8)]);
+-        run_tasks();
+-        assert_eq!(
+-            *heard.borrow(),
+-            vec![
+-                NativeViewNotice::Gone(8),
+-                NativeViewNotice::Focused(7),
+-                NativeViewNotice::Committed(7, 2),
+-            ]
+-        );
+-    }
+-
+-    #[test]
+-    fn a_page_that_closes_inside_a_focus_callback_is_still_let_go_before_the_next_frame() {
+-        let table = fake_table();
+-        let heard: Rc<RefCell<Vec<NativeViewNotice>>> = Rc::default();
+-        table.watch_native_views(Box::new({
+-            let heard = heard.clone();
+-            move |notice| {
+-                heard.borrow_mut().push(notice);
+-                if matches!(notice, NativeViewNotice::Focused(7)) {
+-                    ENGINE.with_borrow_mut(|engine| {
+-                        engine
+-                            .notices
+-                            .push_back(r#"{"page":"7","event":"gone"}"#.to_owned());
+-                    });
+-                    deliver_notice();
+-                }
+-            }
+-        }));
+-        let queue = |notice: &str| {
+-            ENGINE.with_borrow_mut(|engine| engine.notices.push_back(notice.to_owned()));
+-        };
+-        queue(r#"{"page":"9","event":"committed","seq":"1"}"#);
+-        deliver_notice();
+-        queue(r#"{"page":"7","event":"focused"}"#);
+-        table.settle_native_view_notices();
+-        heard.borrow_mut().clear();
+-        native_notices::deliver_held();
+-        table.settle_native_view_notices();
+-        assert_eq!(
+-            *heard.borrow(),
+-            vec![NativeViewNotice::Focused(7), NativeViewNotice::Gone(7)]
+-        );
+-        run_tasks();
+-        assert!(
+-            ENGINE.with_borrow(|engine| engine.watch.is_some()),
+-            "the app keeps watching for the next notice"
+-        );
+-    }
+-
+-    fn run_tasks() {
+-        while let Some((task, context)) = ENGINE.with_borrow_mut(|engine| engine.tasks.pop_front())
+-        {
+-            unsafe { task(context) };
+-        }
+-    }
+ }
+diff --git a/crates/ardia-app-host/src/native_notices.rs b/crates/ardia-app-host/src/native_notices.rs
+index 18436a44c3..7443fe041f 100644
+--- a/crates/ardia-app-host/src/native_notices.rs
++++ b/crates/ardia-app-host/src/native_notices.rs
+@@ -1,104 +1,49 @@
+-use std::cell::{Cell, RefCell};
+-use std::collections::VecDeque;
++use std::cell::RefCell;
+ use std::ffi::c_void;
+ use std::panic::{AssertUnwindSafe, catch_unwind};
++use std::rc::Rc;
+ 
+ use ardia_engine::NativeViewHandle;
+ use gpui_platform::NativeViewNotice;
+ use serde_json::Value;
+ 
+-type Listener = Box<dyn FnMut(NativeViewNotice)>;
++type Listener = Rc<dyn Fn(NativeViewNotice)>;
+ 
+ thread_local! {
+-    static WATCHING: Cell<bool> = const { Cell::new(false) };
+     static LISTENER: RefCell<Option<Listener>> = const { RefCell::new(None) };
+-    static HELD: RefCell<VecDeque<NativeViewNotice>> = const { RefCell::new(VecDeque::new()) };
+-    static DRAWING: Cell<bool> = const { Cell::new(false) };
+ }
+ 
+ pub(crate) fn listen(listener: Listener) -> bool {
+-    LISTENER.set(Some(listener));
+-    !WATCHING.replace(true)
++    LISTENER.replace(Some(listener)).is_none()
+ }
+ 
+ pub(crate) fn listening() -> bool {
+-    WATCHING.get()
++    LISTENER.with_borrow(Option::is_some)
+ }
+ 
+ pub(crate) fn stop_listening() {
+-    WATCHING.set(false);
+-    HELD.take();
+     drop(LISTENER.take());
+ }
+ 
+-pub(crate) fn take(notice: NativeViewNotice) {
++pub(crate) fn tell(notice: NativeViewNotice) {
+     if let NativeViewNotice::Gone(page) = notice {
+-        HELD.with_borrow_mut(|held| held.retain(|held| page_of(held) != page));
+         guarded(|| {
+             ardia_app::hosted_desktop::page_view_gone(NativeViewHandle(
+                 page as usize as *mut c_void,
+             ));
+         });
+-        tell(notice);
+-    } else if DRAWING.get() || HELD.with_borrow(|held| !held.is_empty()) {
+-        HELD.with_borrow_mut(|held| held.push_back(notice));
+-    } else {
+-        tell(notice);
+     }
+-}
+-
+-pub(crate) fn deliver_held() {
+-    for _ in 0..HELD.with_borrow(VecDeque::len) {
+-        let Some(notice) = HELD.with_borrow_mut(VecDeque::pop_front) else {
+-            return;
+-        };
+-        tell(notice);
++    if let Some(listener) = LISTENER.with_borrow(Clone::clone) {
++        guarded(|| listener(notice));
+     }
+ }
+ 
+-pub(crate) fn settle_for_drawing(ask: impl FnOnce()) {
+-    let drawing = DRAWING.replace(true);
+-    ask();
+-    let gone: Vec<NativeViewNotice> = HELD.with_borrow_mut(|held| {
+-        let (gone, rest): (Vec<_>, Vec<_>) = held
+-            .drain(..)
+-            .partition(|notice| matches!(notice, NativeViewNotice::Gone(_)));
+-        *held = rest.into();
+-        gone
+-    });
+-    gone.into_iter().for_each(tell);
+-    DRAWING.set(drawing);
+-}
+-
+-fn tell(notice: NativeViewNotice) {
+-    let Some(mut listener) = LISTENER.take() else {
+-        if WATCHING.get() {
+-            HELD.with_borrow_mut(|held| held.push_back(notice));
+-        }
+-        return;
+-    };
+-    guarded(|| listener(notice));
+-    LISTENER.with_borrow_mut(|slot| {
+-        if WATCHING.get() && slot.is_none() {
+-            *slot = Some(listener);
+-        }
+-    });
+-}
+-
+ fn guarded(act: impl FnOnce()) {
+     if catch_unwind(AssertUnwindSafe(act)).is_err() {
+         log::error!("a GPUI native view notice panicked on the engine's loop");
+     }
+ }
+ 
+-fn page_of(notice: &NativeViewNotice) -> u64 {
+-    match *notice {
+-        NativeViewNotice::Focused(page)
+-        | NativeViewNotice::Gone(page)
+-        | NativeViewNotice::Committed(page, _) => page,
+-    }
+-}
+-
+ pub(crate) fn parse_notice(json: &str) -> Option<NativeViewNotice> {
+     let value: Value = serde_json::from_str(json).ok()?;
+     let page = value.get("page")?.as_str()?.parse::<u64>().ok()?;
+diff --git a/crates/ardia-app/src/coordinator/window_host.rs b/crates/ardia-app/src/coordinator/window_host.rs
+index f7c8be967a..59b0f7598c 100644
+--- a/crates/ardia-app/src/coordinator/window_host.rs
++++ b/crates/ardia-app/src/coordinator/window_host.rs
+@@ -352,7 +352,6 @@ impl AppCoordinator {
+     }
+ 
+     pub(crate) fn held_page_view(&self, tab: EngineTabId) -> Option<NativeViewHandle> {
+-        gpui_platform::settle_native_view_notices();
+         self.forget_gone_views();
+         let held = self
+             .side()?
+diff --git a/third_party/gpui/gpui_linux/src/gpui_linux.rs b/third_party/gpui/gpui_linux/src/gpui_linux.rs
+index 961440746c..420103d6e4 100644
+--- a/third_party/gpui/gpui_linux/src/gpui_linux.rs
++++ b/third_party/gpui/gpui_linux/src/gpui_linux.rs
+@@ -6,7 +6,6 @@ pub use fast::x11_keyboard_loss::x11_popup_lost_keyboard_since;
+ pub use linux::{
+     ATTACHED_NEEDS_X11, FdInterest, HostLoop, HostWatch, HostWaylandDisplay, NativeViewFrame,
+     NativeViewNotice, attached_linux_platform, current_platform, linux_platform,
+-    settle_native_view_notices,
+ };
+ #[cfg(feature = "wayland")]
+ pub use linux::{WaylandShellSurfaces, wayland_shell_surfaces};
+diff --git a/third_party/gpui/gpui_linux/src/linux/host_loop.rs b/third_party/gpui/gpui_linux/src/linux/host_loop.rs
+index d353dc7d87..53f1f986bd 100644
+--- a/third_party/gpui/gpui_linux/src/linux/host_loop.rs
++++ b/third_party/gpui/gpui_linux/src/linux/host_loop.rs
+@@ -1,4 +1,4 @@
+-use std::{os::fd::RawFd, time::Duration};
++use std::{os::fd::RawFd, rc::Rc, time::Duration};
+ 
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub struct FdInterest {
+@@ -56,9 +56,7 @@ pub trait HostLoop {
+ 
+     fn place_native_view(&self, _window: u64, _view: u64, _placement: NativeViewFrame, _seq: u64) {}
+ 
+-    fn watch_native_views(&self, _notice: Box<dyn FnMut(NativeViewNotice)>) {}
+-
+-    fn settle_native_view_notices(&self) {}
++    fn watch_native_views(&self, _notice: Rc<dyn Fn(NativeViewNotice)>) {}
+ 
+     fn window_closing(&self, _window: u64) {}
+ 
+@@ -100,8 +98,3 @@ pub enum NativeViewNotice {
+ 
+ pub const ATTACHED_NEEDS_X11: &str =
+     "attached mode needs X11 or a host Wayland display: set DISPLAY (XWayland works)";
+-
+-pub fn settle_native_view_notices() {
+-    #[cfg(feature = "wayland")]
+-    super::wayland::settle_attached_host();
+-}
+diff --git a/third_party/gpui/gpui_linux/src/linux/wayland.rs b/third_party/gpui/gpui_linux/src/linux/wayland.rs
+index f652159ecf..d20a4b77a5 100644
+--- a/third_party/gpui/gpui_linux/src/linux/wayland.rs
++++ b/third_party/gpui/gpui_linux/src/linux/wayland.rs
+@@ -13,7 +13,6 @@ pub(crate) mod window;
+ pub mod layer_shell;
+ 
+ pub(crate) use client::*;
+-pub(crate) use native_views::settle_attached_host;
+ pub(crate) use native_views::{
+     PagePointer, PlacementShown, WaylandNativeViews, attached_host, forget_shell,
+     native_view_of_surface, placement_shown, remember_shell, set_attached_host,
+diff --git a/third_party/gpui/gpui_linux/src/linux/wayland/native_views.rs b/third_party/gpui/gpui_linux/src/linux/wayland/native_views.rs
+index 2128d9879f..9e9c35ab2d 100644
+--- a/third_party/gpui/gpui_linux/src/linux/wayland/native_views.rs
++++ b/third_party/gpui/gpui_linux/src/linux/wayland/native_views.rs
+@@ -51,14 +51,8 @@ pub(crate) fn attached_host() -> Option<Rc<dyn HostLoop>> {
+     HOST.with_borrow(|slot| slot.clone())
+ }
+ 
+-pub(crate) fn settle_attached_host() {
+-    if let Some(host) = attached_host() {
+-        host.settle_native_view_notices();
+-    }
+-}
+-
+ fn watch_host_notices(host: &Rc<dyn HostLoop>) {
+-    host.watch_native_views(Box::new(handle_notice));
++    host.watch_native_views(Rc::new(handle_notice));
+ }
+ 
+ pub(crate) fn handle_notice(notice: NativeViewNotice) {
+@@ -97,7 +91,6 @@ fn page_redrawn_after(previous: NativeViewFrame, placement: NativeViewFrame) ->
+ }
+ 
+ pub(crate) fn placement_shown(shown: PlacementShown) {
+-    settle_attached_host();
+     if let Some((views, _)) = owner_of(shown.key) {
+         static NIRI: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+             std::env::var_os("NIRI_SOCKET").is_some()
+@@ -585,14 +578,7 @@ impl WaylandNativeViews {
+             .set((area.size.width > 0 && area.size.height > 0).then_some(area));
+     }
+ 
+-    fn settle_notices(&self) {
+-        if let Some(host) = &self.host {
+-            host.settle_native_view_notices();
+-        }
+-    }
+-
+     fn page_placements(&self, scene: &Scene) -> Vec<(NativeViewId, NativeViewFrame, Hsla)> {
+-        self.settle_notices();
+         let scale = self.scale.get();
+         let mut placed: Vec<(NativeViewId, NativeViewFrame, Hsla)> = Vec::new();
+         {
+@@ -911,7 +897,6 @@ impl WaylandNativeViews {
+     }
+ 
+     fn place_pages(&self, placed: Vec<(NativeViewId, NativeViewFrame, Hsla)>) -> Vec<NativeViewId> {
+-        self.settle_notices();
+         let background = placed.first().map(|(_, _, background)| *background);
+         let shown_order: Vec<NativeViewId> = placed.iter().map(|(id, _, _)| *id).collect();
+         let placements: Vec<(NativeViewId, NativeViewFrame)> = placed
+@@ -1242,7 +1227,6 @@ impl WaylandNativeViews {
+     }
+ 
+     fn check_page(self: &Rc<Self>, shown: PlacementShown, timer: &Rc<()>) {
+-        self.settle_notices();
+         let mut views = self.views.borrow_mut();
+         let Some(view) = views
+             .iter_mut()
+@@ -1839,16 +1823,9 @@ mod tests {
+     struct RecordingHost {
+         tasks: RefCell<Vec<Box<dyn FnOnce()>>>,
+         placed: RefCell<Vec<(u64, NativeViewFrame, u64)>>,
+-        gone: RefCell<Vec<u64>>,
+     }
+ 
+     impl HostLoop for RecordingHost {
+-        fn settle_native_view_notices(&self) {
+-            for page in self.gone.take() {
+-                handle_notice(NativeViewNotice::Gone(page));
+-            }
+-        }
+-
+         fn watch_fd(
+             &self,
+             _fd: std::os::fd::RawFd,
+@@ -2047,7 +2024,7 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn a_page_chromium_destroyed_is_let_go_before_its_surface_is_used_again() {
++    fn a_page_chromium_destroys_loses_its_subsurface_before_its_surface() {
+         let (client, mut server) = std::os::unix::net::UnixStream::pair().unwrap();
+         let connection = Connection::from_socket(client).unwrap();
+         let registry_queue = connection.new_event_queue::<RegistryOnly>();
+@@ -2079,9 +2056,15 @@ mod tests {
+         requests_sent(&mut server);
+         let placed = host.placed.borrow().len();
+         let page_object = page.id().protocol_id();
++        let subsurface_object = views.views.borrow()[0]
++            .subsurface
++            .as_ref()
++            .unwrap()
++            .id()
++            .protocol_id();
+ 
++        handle_notice(NativeViewNotice::Gone(address as usize as u64));
+         page.destroy();
+-        host.gone.borrow_mut().push(address as usize as u64);
+         views.place_pages(placed_at(id, 1000));
+         connection.flush().unwrap();
+ 
+@@ -2089,12 +2072,17 @@ mod tests {
+         assert_eq!(host.placed.borrow().len(), placed);
+         let after: Vec<(u32, u32, Vec<u32>)> = requests_sent(&mut server)
+             .into_iter()
+-            .filter(|(object, _, args)| *object == page_object || args.contains(&page_object))
++            .filter(|(object, _, args)| {
++                [page_object, subsurface_object].contains(object) || args.contains(&page_object)
++            })
+             .collect();
+         assert_eq!(
+             after,
+-            vec![(page_object, 0, Vec::new())],
+-            "the only request naming the page is the one that destroyed it"
++            vec![
++                (subsurface_object, 0, Vec::new()),
++                (page_object, 0, Vec::new())
++            ],
++            "a compositor ends the connection if a surface goes before its subsurface"
+         );
+     }
+ 
+diff --git a/third_party/gpui/gpui_platform/src/gpui_platform.rs b/third_party/gpui/gpui_platform/src/gpui_platform.rs
+index 71453e87c3..099fd3f39a 100644
+--- a/third_party/gpui/gpui_platform/src/gpui_platform.rs
++++ b/third_party/gpui/gpui_platform/src/gpui_platform.rs
+@@ -55,7 +55,7 @@ pub fn attached_windows_application(
+ ))]
+ pub use gpui_linux::{
+     ATTACHED_NEEDS_X11, FdInterest, HostLoop, HostWatch, HostWaylandDisplay, NativeViewFrame,
+-    NativeViewNotice, settle_native_view_notices, x11_popup_lost_keyboard_since,
++    NativeViewNotice, x11_popup_lost_keyboard_since,
+ };
+ 
+ #[cfg(all(
+@@ -77,13 +77,6 @@ pub fn attached_linux_application(
+     ))
+ }
+ 
+-#[cfg(not(all(
+-    any(target_os = "linux", target_os = "freebsd"),
+-    not(target_env = "ohos")
+-)))]
+-#[allow(missing_docs)]
+-pub fn settle_native_view_notices() {}
+-
+ /// Returns a Linux app that may switch among `allowed_modes`.
+ ///
+ /// It starts windowed in the process's own environment, or headless if that names no allowed

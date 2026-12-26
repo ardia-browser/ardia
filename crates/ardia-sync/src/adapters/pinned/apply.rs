@@ -109,7 +109,10 @@ impl Ids {
 }
 
 fn tid(ids: &mut Ids, s: &BrowserState, profile: &ProfileId, key: &str) -> String {
-    let taken = s.tabs.get(key).is_some_and(|t| t.profile_id != *profile);
+    let taken = s
+        .tabs
+        .get(key)
+        .is_some_and(|t| t.profile_id != *profile || t.pin_key() != key);
     ids.local(false, taken, key)
 }
 
@@ -1126,6 +1129,7 @@ const PIN_HOME_KEY: &str = super::PIN_HOME;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ardia_state::sync_engine::scope::ScopeState;
     use serde_json::json;
 
     #[test]
@@ -1139,5 +1143,38 @@ mod tests {
             Some(ardia_state::tabs::NEW_TAB_ADDRESS)
         );
         assert_eq!(synced_home(Some(&json!(""))), None);
+    }
+
+    #[test]
+    fn a_synced_pin_never_lands_on_a_tab_that_holds_another_pin() {
+        let m = crate::tests::mac("rekeyed-pin");
+        let profile = crate::rebase_tests::default_profile();
+        crate::tests::open_win(&m.store, &profile, Some("https://docs.example/"));
+        let mut s = (*m.store.snapshot()).clone();
+        let docs = s.tabs.values().find(|t| t.url == "https://docs.example/");
+        let id = docs.unwrap().id.clone();
+        let tab = tab_mut(&mut s, id.as_str()).unwrap();
+        tab.pin = Some(TabPin::Row);
+        tab.pinned_url = Some("https://docs.example/".into());
+        tab.pin_key = Some("moved".into());
+        let pin = |url: &str| json!({"u": url, "ti": "Docs", "pos": "a0"});
+        let (back, moved) = (format!("{PIN_TAB}{id}"), format!("{PIN_TAB}moved"));
+        let visible = [
+            (back.clone(), pin("https://back.example/")),
+            (moved, pin("https://docs.example/")),
+        ];
+        let scope = ScopeState::default();
+        let held = || false;
+        let records = ApplyRecords::new(&scope, 2, 0, true, &held);
+        let changed = [back].into_iter().collect();
+        let visible = visible.into_iter().collect();
+        let after = pinned_state(&s, &profile, &visible, &changed, &records).unwrap();
+        let pins = after.state.tabs.values().filter(|t| t.pin.is_some());
+        let mut keys: Vec<&str> = pins.map(|t| t.pin_key()).collect();
+        keys.sort_unstable();
+        let mut both = ["moved", id.as_str()];
+        both.sort_unstable();
+        assert_eq!(keys, both);
+        assert_eq!(after.state.tabs[&id].pin_key(), "moved");
     }
 }

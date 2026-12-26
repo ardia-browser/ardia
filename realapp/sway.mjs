@@ -1,0 +1,10 @@
+import { spawnSync } from "node:child_process";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { clientEnv, startSway } from "../scripts/linux/smoke-gpui.mjs";
+const sway = await startSway(mkdtempSync(join(tmpdir(), "sway-")), { output: { width: 1400, height: 900 } });
+const env = clientEnv(sway);
+const run = spawnSync(process.execPath, ["realapp/drive.mjs", ...process.argv.slice(2)], { env, stdio: "inherit" });
+await sway.stop?.();
+process.exit(run.status ?? 1);

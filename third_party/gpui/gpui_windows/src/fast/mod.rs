@@ -21,6 +21,7 @@ pub(crate) mod dynamic_textures;
 pub(crate) mod early_devices;
 pub(crate) mod font_fallback;
 pub(crate) mod frame;
+pub(crate) mod frame_blur;
 pub(crate) mod frame_schedule;
 pub(crate) mod globals;
 pub(crate) mod initial_placement;

@@ -574,6 +574,7 @@ mod linux_host {
             a_window_opens_at_the_origin_it_asked_for(&host, &platform, &engine);
             a_window_moved_and_resized_at_once_reports_where_it_is(&host, &platform, &engine);
             maximized_and_fullscreen_windows_keep_their_normal_bounds(&host, &platform, &engine);
+            a_page_that_moves_every_frame_leaves_the_host_its_turns(&host, &platform, &engine);
             a_frame_the_surface_refuses_is_asked_for_again(&host, &platform, &engine);
             a_framed_window_reports_its_place_on_the_screen(&host, &platform, &engine);
             a_pointer_move_between_two_window_moves_lands_where_the_pointer_was(
@@ -3760,6 +3761,100 @@ mod linux_host {
                 }
             }
         }
+    }
+
+    fn a_page_that_moves_every_frame_leaves_the_host_its_turns(
+        host: &PollLoop,
+        platform: &Rc<dyn Platform>,
+        engine: &RustConnection,
+    ) {
+        const MOVES: usize = 12;
+        let (window, xid) = open_window(platform, 62);
+        host.pump_until(|| is_viewable(engine, xid), "the GPUI window to map");
+        let scale = window.scale_factor();
+        let page = create_page(engine);
+        let id = NativeViewId::for_test(62);
+        let view = NonNull::new(page as usize as *mut c_void).unwrap();
+        let attachment = unsafe { window.attach_native_view(id, view) }.expect("a page attaches");
+        window.draw(&scene_with_page(id, scale));
+        host.pump_until(|| is_viewable(engine, page), "the page to show");
+        let container = parent_of(engine, page);
+        host.pump_for(Duration::from_millis(50));
+
+        let window = Rc::new(window);
+        let frames = Rc::new(Cell::new(0));
+        let presents = Rc::new(Cell::new(0));
+        let (watching, _) = x11rb::connect(None).expect("an X connection that watches the page");
+        window.on_request_frame(Box::new({
+            let (window, frames) = (Rc::downgrade(&window), frames.clone());
+            let presents = presents.clone();
+            move |options| {
+                let Some(window) = window.upgrade() else {
+                    return;
+                };
+                presents.set(presents.get() + usize::from(options.require_presentation));
+                if frames.get() == MOVES {
+                    return;
+                }
+                frames.set(frames.get() + 1);
+                let moved = [
+                    PAGE[0] + 8. * frames.get() as f32,
+                    PAGE[1],
+                    PAGE[2],
+                    PAGE[3],
+                ];
+                let mut scene = Scene::default();
+                scene.insert_primitive(PaintNativeView::new(
+                    id,
+                    HitboxId::placeholder(),
+                    scaled(moved, scale),
+                    ContentMask {
+                        bounds: scaled([0., 0., 800., 600.], scale),
+                    },
+                    Hsla::default(),
+                ));
+                scene.finish();
+                window.draw(&scene);
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while rect_in(&watching, container, xid) != device(moved, scale) {
+                    assert!(Instant::now() < deadline, "the page never moved");
+                }
+                window.schedule_frame();
+            }
+        }));
+        window.schedule_frame();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while frames.get() < MOVES {
+            assert!(Instant::now() < deadline, "the page stopped moving");
+            let before = frames.get();
+            host.turn(Duration::from_millis(10));
+            assert!(
+                frames.get() - before <= 1,
+                "{} frames ran in one turn, and the host waited for all of them",
+                frames.get() - before
+            );
+        }
+        host.pump_until(
+            || presents.get() > 0,
+            "what the page uncovered to be presented",
+        );
+
+        host.pump_for(Duration::from_millis(50));
+        let before = presents.get();
+        engine
+            .clear_area(true, xid, 0, 0, 20, 20)
+            .unwrap()
+            .check()
+            .unwrap();
+        host.pump_until(
+            || presents.get() > before,
+            "a window that nothing animates to present what was uncovered",
+        );
+        drop(attachment);
+        drop(window);
+        host.pump_for(Duration::from_millis(20));
+        engine.destroy_window(page).unwrap();
+        engine.sync().unwrap();
     }
 
     fn a_frame_the_surface_refuses_is_asked_for_again(

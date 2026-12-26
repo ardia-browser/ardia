@@ -944,13 +944,7 @@ impl X11Client {
                     .get(&x_window)
                     .map(|window| window.window.clone());
                 if let Some(window) = window {
-                    window.refresh(RequestFrameOptions {
-                        require_presentation: true,
-                        force_render: false,
-                        signal_at: PlatformFrameSignal::capture(Instant::now),
-                        signal_source: FrameRequestSource::NativeCallback,
-                        target_presented_at: None,
-                    });
+                    window.present_exposed();
                 }
             }
         }

@@ -301,6 +301,7 @@ pub struct X11WindowState {
     visibility: WindowVisibility,
     hovered: bool,
     redraw_requested: bool,
+    exposed: bool,
     fullscreen: bool,
     kept_on_top: bool,
     mapped_by_client: bool,
@@ -917,6 +918,7 @@ impl X11WindowState {
                 visibility: WindowVisibility::Hidden,
                 hovered: false,
                 redraw_requested: false,
+                exposed: false,
                 fullscreen: false,
                 kept_on_top: false,
                 mapped_by_client: false,
@@ -1414,6 +1416,11 @@ impl X11WindowStatePtr {
         self.state.borrow_mut().redraw_requested = true;
     }
 
+    pub(crate) fn present_exposed(&self) {
+        self.state.borrow_mut().exposed = true;
+        self.frame_demand.request();
+    }
+
     pub fn refresh(&self, mut request_frame_options: RequestFrameOptions) {
         if !self.state.borrow().visibility.is_visible() {
             self.request_redraw();
@@ -1421,10 +1428,10 @@ impl X11WindowStatePtr {
         }
         let callback = self.callbacks.borrow_mut().request_frame.take();
         if let Some(mut fun) = callback {
-            // Expose events can present a frame before the refresh timer runs,
-            // so every frame request must rebuild stale atlas references after recovery.
             request_frame_options.force_render |=
                 std::mem::take(&mut self.state.borrow_mut().redraw_requested);
+            request_frame_options.require_presentation |=
+                std::mem::take(&mut self.state.borrow_mut().exposed);
             fun(request_frame_options);
             self.callbacks.borrow_mut().request_frame = Some(fun);
         }

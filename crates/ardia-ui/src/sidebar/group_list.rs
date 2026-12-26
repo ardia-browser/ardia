@@ -996,6 +996,7 @@ pub(crate) struct FoldMember {
     pub(crate) height: f32,
     pub(crate) kept: bool,
     pub(crate) joins: f32,
+    pub(crate) row: Option<ardia_state::TabId>,
 }
 
 #[derive(IntoElement)]
@@ -1085,6 +1086,7 @@ fn group_block(
                 height,
                 kept: rows.keeps(child),
                 joins: 1.0,
+                row: Some(branches::row_of(child)),
             }
         })
         .collect();
@@ -1526,12 +1528,12 @@ impl RenderOnce for GroupBlock {
         }
         let stub = self
             .branches
-            .filter(|_| !shown_members.is_empty())
+            .filter(|_| branches::any_in_place(&self.window_key, &shown_members))
             .map(|b| b.stub(self.pad_y, if any_kept { 1.0 } else { open }));
         let glide = gliding.then_some((shares.as_slice(), open));
         let drawn = self
             .branches
-            .map(|b| b.over(&shown_members, glide, pad_top, pitch));
+            .map(|b| b.over(&self.window_key, &shown_members, glide, pad_top, pitch));
         let fold = (!shown_members.is_empty()).then(|| {
             member_column(self.fold_sides, pad_top, pad_bottom)
                 .relative()

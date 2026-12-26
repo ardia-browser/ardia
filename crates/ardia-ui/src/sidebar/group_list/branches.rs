@@ -1,9 +1,10 @@
+use ardia_state::TabId;
 use ardia_state::settings::FolderStyle;
 use ardia_theme::layout::sidebar;
 use gpui::{Bounds, point, size};
 
 use super::*;
-use crate::sidebar::row_look;
+use crate::sidebar::{drag, drag_motion, row_look};
 
 #[cfg(test)]
 thread_local! {
@@ -18,12 +19,44 @@ pub(crate) struct Branches {
     stub_top: f32,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+struct End {
+    y: f32,
+    opacity: f32,
+    row: Option<TabId>,
+    center: f32,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Joints {
-    ends: Vec<(f32, f32)>,
+    ends: Vec<End>,
     solid_end: f32,
     fading_end: f32,
     fading: f32,
+}
+
+pub(super) fn row_of(entry: &Entry) -> TabId {
+    match entry {
+        Entry::Tab { tab, .. } => tab.id.clone(),
+        Entry::Split { split, .. } => drag::split_row_key(split.id.as_str()),
+        Entry::Group { group, .. } => drag_motion::group_row_key(&group.id),
+    }
+}
+
+fn lifted(window: &str, row: &TabId) -> bool {
+    match drag::folded_group_id(row) {
+        Some(group) => drag_motion::group_room(window, &GroupId::new(group)).is_some(),
+        None => drag_motion::row_room(window, row).is_some_and(|room| room.hidden),
+    }
+}
+
+pub(super) fn any_in_place(window: &str, members: &[FoldMember]) -> bool {
+    if !drag_motion::busy(window) {
+        return !members.is_empty();
+    }
+    members
+        .iter()
+        .any(|member| member.row.as_ref().is_some_and(|row| !lifted(window, row)))
 }
 
 fn trunk(c: &Chrome) -> f32 {
@@ -137,12 +170,18 @@ pub(super) fn joints(members: &[FoldMember], steps: &[f32], shares: &[f32], open
         } else {
             (0.0, member.height)
         };
-        let y = top + border + (height * share).clamp(0.0, row) / 2.0;
+        let center = border + (height * share).clamp(0.0, row) / 2.0;
+        let y = top + center;
         top += step;
         if member.joins <= 0.0 {
             continue;
         }
-        ends.push((y, member.joins * share));
+        ends.push(End {
+            y,
+            opacity: member.joins * share,
+            row: member.row.clone(),
+            center,
+        });
         if member.joins >= 1.0 {
             last_end = y;
         }
@@ -158,6 +197,24 @@ pub(super) fn joints(members: &[FoldMember], steps: &[f32], shares: &[f32], open
     }
 }
 
+impl Joints {
+    fn follow(
+        &mut self,
+        lifted: impl Fn(&TabId) -> bool,
+        drawn_top: impl Fn(&TabId) -> Option<f32>,
+    ) {
+        self.ends
+            .retain(|end| !end.row.as_ref().is_some_and(&lifted));
+        for end in &mut self.ends {
+            if let Some(top) = end.row.as_ref().and_then(&drawn_top) {
+                end.y = top + end.center;
+            }
+        }
+        self.solid_end = self.ends.iter().map(|end| end.y).fold(0.0, f32::max);
+        self.fading_end = self.solid_end;
+    }
+}
+
 impl Branches {
     pub(super) fn stub(self, pad_y: f32, opacity: f32) -> AnyElement {
         let top = pad_y + self.stub_top;
@@ -167,6 +224,7 @@ impl Branches {
                 ..Joints::default()
             },
             0.0,
+            None,
         )
         .top(px(top))
         .h(px(sidebar::row_height() - self.stub_top))
@@ -176,6 +234,7 @@ impl Branches {
 
     pub(super) fn over(
         self,
+        window: &str,
         members: &[FoldMember],
         glide: Option<(&[f32], f32)>,
         pad_top: f32,
@@ -189,17 +248,29 @@ impl Branches {
             .map(|(member, share)| pitch(member, *share))
             .collect();
         let joints = joints(members, &steps, shares, open);
+        let follows = glide.is_none().then(|| window.to_owned());
         div()
             .absolute()
             .inset_0()
             .debug_selector(|| "group-branches".into())
-            .child(self.canvas(joints, pad_top).top_0().h_full())
+            .child(self.canvas(joints, pad_top, follows).top_0().h_full())
             .into_any_element()
     }
 
-    fn canvas(self, joints: Joints, pad_top: f32) -> gpui::Div {
+    fn canvas(self, mut joints: Joints, pad_top: f32, follows: Option<String>) -> gpui::Div {
         let Branches { color, trunk, .. } = self;
         let paint = move |bounds: Bounds<gpui::Pixels>, (), window: &mut Window, _: &mut App| {
+            if let Some(key) = &follows {
+                let dragging = drag_motion::busy(key);
+                joints.follow(
+                    |row| dragging && lifted(key, row),
+                    |row| {
+                        let top = list_motion::row_drawn_top(key, row)?;
+                        let top = gpui::Pixels::from(top) - bounds.top();
+                        Some(crate::scale::points(top) - pad_top)
+                    },
+                );
+            }
             let device = crate::scale::current() * window.scale_factor();
             let stroke = ((sidebar::BRANCH_STROKE * device).floor().max(1.0)) / device;
             let left = snap_to_device(trunk - stroke / 2.0, device);
@@ -219,7 +290,7 @@ impl Branches {
             }
             let shown = window.content_mask().bounds;
             let center = left + stroke / 2.0;
-            for (y, opacity) in &joints.ends {
+            for End { y, opacity, .. } in &joints.ends {
                 let end = snap_to_device(pad_top + y - stroke / 2.0, device) + stroke / 2.0;
                 let start = (end - sidebar::BRANCH_RADIUS).max(0.0);
                 let reach = Bounds::from_corners(
@@ -258,7 +329,12 @@ mod tests {
             height,
             kept,
             joins,
+            row: None,
         }
+    }
+
+    fn places(found: &Joints) -> Vec<(f32, f32)> {
+        found.ends.iter().map(|end| (end.y, end.opacity)).collect()
     }
 
     #[test]
@@ -275,7 +351,7 @@ mod tests {
         let found = joints(&rows, &steps, &[1.0; 3], 1.0);
         let last = step + nested + sidebar::row_gap() + row / 2.0;
         assert_eq!(
-            found.ends,
+            places(&found),
             vec![
                 (row / 2.0, 1.0),
                 (step + sidebar::GROUP_BORDER + row / 2.0, 1.0),
@@ -308,9 +384,9 @@ mod tests {
             let steps = [row + gap, (row + gap) * open];
             let found = joints(&rows(), &steps, &[1.0, open], open);
             assert_eq!(found.solid_end, row / 2.0);
-            assert_eq!((found.ends[1].1, found.fading), (open, open));
+            assert_eq!((found.ends[1].opacity, found.fading), (open, open));
             assert_eq!(
-                found.fading_end, found.ends[1].0,
+                found.fading_end, found.ends[1].y,
                 "the trunk reaches the last branch at {open}"
             );
         }
@@ -321,7 +397,29 @@ mod tests {
         let row = sidebar::row_height();
         let height = sidebar::GROUP_BORDER + row - sidebar::row_gap();
         let found = joints(&[member(height, false, 1.0)], &[row], &[1.0], 1.0);
-        assert_eq!(found.ends, vec![(sidebar::GROUP_BORDER + row / 2.0, 1.0)]);
+        assert_eq!(
+            places(&found),
+            vec![(sidebar::GROUP_BORDER + row / 2.0, 1.0)]
+        );
+    }
+
+    #[test]
+    fn branches_follow_drawn_rows_and_the_trunk_ends_at_the_last_one_in_place() {
+        let row = sidebar::row_height();
+        let rows = ["a", "b", "c"].map(|id| FoldMember {
+            row: Some(TabId::from(id)),
+            ..member(row, false, 1.0)
+        });
+        let mut found = joints(&rows, &[row; 3], &[1.0; 3], 1.0);
+        found.follow(
+            |id| id.as_str() == "c",
+            |id| (id.as_str() == "b").then_some(100.0),
+        );
+        let last = 100.0 + row / 2.0;
+        assert_eq!(places(&found), vec![(row / 2.0, 1.0), (last, 1.0)]);
+        assert_eq!((found.solid_end, found.fading_end), (last, last));
+        found.follow(|_| true, |_| None);
+        assert_eq!((found.ends.len(), found.solid_end), (0, 0.0));
     }
 
     #[test]

@@ -862,6 +862,7 @@ fn stack_block(x: &Ctx, id: &str, repo: &str, items: &[Item]) -> (AnyElement, f3
             height: sidebar::row_height(),
             kept: false,
             joins: 0.0,
+            row: None,
         })
         .collect();
     let open_height = sidebar::row_gap()
@@ -1138,6 +1139,7 @@ pub fn live_folder_block(
             height,
             kept,
             joins: 0.0,
+            row: None,
         });
     };
     if rows.is_empty() {

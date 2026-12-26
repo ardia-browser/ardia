@@ -1,13 +1,17 @@
+use std::time::Duration;
+
 use ardia_state::groups::GroupColor;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, GroupPatch};
 use ardia_theme::layout::sidebar;
-use gpui::TestAppContext;
+use gpui::{Modifiers, MouseButton, Pixels, Point, TestAppContext, point};
 
 use super::nested_fold::{Active, Nested, nested, set_folded};
 use super::support::{SteppedClock, id_selector, tab_row};
 use crate::scale::px;
+use crate::sidebar::drag::live_spot;
 use crate::sidebar::group_list::{BRANCH_ENDS, folder_art::FOLDER_TARGETS};
+use crate::sidebar::motion_clock::advance;
 
 fn minimal(cx: &mut TestAppContext, active: Active) -> Nested {
     let nested = nested(cx, 12, active);
@@ -145,4 +149,87 @@ fn a_custom_icon_stands_in_for_the_dot(cx: &mut TestAppContext) {
     settle(&nested, cx);
     assert!(browser.bounds(cx, "group-dot").is_none());
     assert!(browser.bounds(cx, "group-branches").is_some());
+}
+
+fn painted_ends(nested: &Nested, cx: &mut TestAppContext) -> Vec<Pixels> {
+    BRANCH_ENDS.take();
+    nested.browser.redraw(cx);
+    BRANCH_ENDS.take()
+}
+
+fn center(nested: &Nested, cx: &mut TestAppContext, row: usize) -> Point<Pixels> {
+    tab_row(&nested.browser, cx, &nested.tabs[row]).center()
+}
+
+fn assert_ends_at(nested: &Nested, cx: &mut TestAppContext, rows: &[usize], headers: usize) {
+    let ends = painted_ends(nested, cx);
+    assert_eq!(ends.len(), rows.len() + headers, "one for each: {ends:?}");
+    for row in rows {
+        let center = center(nested, cx, *row).y;
+        assert!(
+            ends.iter().any(|end| (*end - center).abs() <= px(1.0)),
+            "no branch meets row {row} at {center:?}: {ends:?}"
+        );
+    }
+}
+
+fn assert_branches_follow_a_drag(
+    cx: &mut TestAppContext,
+    grab: impl Fn(&Nested, &mut TestAppContext) -> Point<Pixels>,
+    over: usize,
+    left: &[usize],
+    headers: usize,
+) -> Pixels {
+    let _clock = SteppedClock::start();
+    let nested = minimal(cx, Active::Outside);
+    assert_ends_at(&nested, cx, &(1..10).collect::<Vec<_>>(), 1);
+    let before = center(&nested, cx, 9).y;
+    let from = grab(&nested, cx);
+    let target = tab_row(&nested.browser, cx, &nested.tabs[over]);
+    let to = point(target.center().x, target.top() - px(1.0));
+    let mut visual = nested.browser.visual(cx);
+    visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    for at in [from + point(px(0.0), px(12.0)), (from + to) / 2.0, to, to] {
+        visual.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
+        visual.run_until_parked();
+    }
+    for _ in 0..12 {
+        advance(Duration::from_millis(40));
+        assert_ends_at(&nested, cx, left, headers);
+    }
+    assert!(
+        live_spot(nested.browser.window.as_str()).is_some(),
+        "the drag has a place to land"
+    );
+    center(&nested, cx, 9).y - before
+}
+
+#[gpui::test]
+fn branches_follow_rows_pushed_down_by_a_tab_held_between_them(cx: &mut TestAppContext) {
+    let grab = |nested: &Nested, cx: &mut TestAppContext| center(nested, cx, 10);
+    let rows: Vec<usize> = (1..10).collect();
+    let moved = assert_branches_follow_a_drag(cx, grab, 8, &rows, 1);
+    assert!(moved > px(20.0), "a gap opened: {moved:?}");
+}
+
+#[gpui::test]
+fn branches_follow_rows_below_a_gap_inside_a_nested_group(cx: &mut TestAppContext) {
+    let grab = |nested: &Nested, cx: &mut TestAppContext| center(nested, cx, 10);
+    let rows: Vec<usize> = (1..10).collect();
+    let moved = assert_branches_follow_a_drag(cx, grab, 4, &rows, 1);
+    assert!(moved > px(20.0), "a gap opened: {moved:?}");
+}
+
+#[gpui::test]
+fn a_lifted_member_leaves_its_branch(cx: &mut TestAppContext) {
+    let grab = |nested: &Nested, cx: &mut TestAppContext| center(nested, cx, 7);
+    assert_branches_follow_a_drag(cx, grab, 9, &[1, 2, 3, 4, 5, 6, 8, 9], 1);
+}
+
+#[gpui::test]
+fn a_lifted_nested_group_leaves_its_branch(cx: &mut TestAppContext) {
+    let grab = |nested: &Nested, cx: &mut TestAppContext| {
+        center(nested, cx, 2) - point(px(0.0), px(sidebar::row_pitch()))
+    };
+    assert_branches_follow_a_drag(cx, grab, 8, &[1, 6, 7, 8, 9], 0);
 }

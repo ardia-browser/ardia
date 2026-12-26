@@ -34,7 +34,8 @@ Verifies a packaged Linux GPUI Ardia build end to end under Xvfb, or natively on
      - on X11, a right-click on the sidebar opens its context menu over the page and a click on the page closes it
        again (x11-menu.png, x11-menu-page-click.png; scripts/linux/x11_click.py clicks through XTEST), then with
        New Tab set to the command bar Ctrl+T over the page shows the bar over it and a click on the page closes it
-       (x11-command-bar.png, x11-command-bar-page-click.png; x11_click.py --keys types the chord)
+       (x11-command-bar.png, x11-command-bar-page-click.png; x11_click.py --keys types the chord), and the same once
+       more with X focus on no window (x11-command-bar-keys-free*.png); a key typed in the bar never reaches the page
      - with --wayland, keep a virtual keyboard attached, wait for sway focus and GPUI's initial modifiers,
        then type Ctrl+T once and check the tab count grows before opening the smoke page
      - with --wayland, the page on screen: grim finds the smoke page's colour pattern filling its viewport
@@ -1850,7 +1851,7 @@ export function watchProcessFamily(rootPid, { marker = null, everyMs = 500, tabl
     const seen = marks(marker);
     const adopt = (row, vouched = false) => {
       if (!row || row.pid === process.pid || members.has(row.pid)) return false;
-      if (!vouched && seen.unmarked.has(row.pid)) return false;
+      if (!vouched && !groups.has(row.pgid) && seen.unmarked.has(row.pid)) return false;
       members.set(row.pid, row.started);
       if (row.pgid !== mine && row.pgid > 1) groups.add(row.pgid);
       return true;
@@ -2120,6 +2121,10 @@ export function keysX11(display, chord) {
   runX11Helper(X11_CLICK, ["--keys", chord], display);
 }
 
+export function freeKeysX11(display) {
+  runX11Helper(X11_CLICK, ["--free-keys"], display);
+}
+
 export const X11_MENU_SHOTS = { page: "x11-menu-page.png", open: "x11-menu.png", pageClick: "x11-menu-page-click.png" };
 
 export async function verifyX11Menu({ display, server, outRoot, exited, results, tools = {} }) {
@@ -2180,12 +2185,13 @@ export async function verifyX11Menu({ display, server, outRoot, exited, results,
   }
 }
 
-export const X11_COMMAND_BAR_SHOTS = { open: "x11-command-bar.png", pageClick: "x11-command-bar-page-click.png" };
+export const X11_COMMAND_BAR_SHOTS = { open: "x11-command-bar.png", pageClick: "x11-command-bar-page-click.png", openKeysFree: "x11-command-bar-keys-free.png", pageClickKeysFree: "x11-command-bar-keys-free-page-click.png" };
 
 export async function verifyX11CommandBar({ display, server, outRoot, page, scale, results, setSettings, tools = {} }) {
   const shoot = tools.capture ?? ((path) => captureX11Frame(display, path));
   const click = tools.click ?? ((point, button) => clickX11(display, point, button));
   const keys = tools.keys ?? ((chord) => keysX11(display, chord));
+  const freeKeys = tools.freeKeys ?? (() => freeKeysX11(display));
   const stageMs = tools.stageTimeoutMs ?? 15_000;
   const framePath = join(outRoot, "x11-frame.ppm");
   const covered = async (name) => {
@@ -2193,25 +2199,26 @@ export async function verifyX11CommandBar({ display, server, outRoot, page, scal
     writeFileSync(join(outRoot, name), encodePng(shot));
     return coveredPagePixels(shot, page);
   };
-  try {
-    await setSettings({ newTabOpens: "commandBar" });
+  const openTypeAndClose = async ({ keysFree, openShot, closeShot }) => {
+    const when = keysFree ? " while no window held the keyboard" : "";
     await click(fieldPress(page, scale), 1);
     await waitTick(300);
     const inputsBefore = server.events("input").length;
+    if (keysFree) await freeKeys();
     await keys("ctrl+t");
     const barMinimum = Math.round(COMMAND_BAR_MIN_POINTS * scale * scale);
     let barPixels = 0;
     const openDeadline = Date.now() + stageMs;
     while (Date.now() < openDeadline) {
-      barPixels = await covered(X11_COMMAND_BAR_SHOTS.open);
+      barPixels = await covered(openShot);
       if (barPixels >= barMinimum) break;
       await waitTick(200);
     }
-    if (barPixels < barMinimum) throw new Error(`command bar: Ctrl+T over the page with New Tab set to the command bar left only ${barPixels} of the page's pixels covered on X11, under the ${barMinimum} the bar draws (${X11_COMMAND_BAR_SHOTS.open})`);
-    results.push(`PASS  command bar: Ctrl+T over the page opened the command bar over it on X11, covering ${barPixels} of the page's pixels (${X11_COMMAND_BAR_SHOTS.open})`);
+    if (barPixels < barMinimum) throw new Error(`command bar: Ctrl+T over the page with New Tab set to the command bar left only ${barPixels} of the page's pixels covered on X11, under the ${barMinimum} the bar draws (${openShot})`);
+    results.push(`PASS  command bar: Ctrl+T over the page${when} opened the command bar over it on X11, covering ${barPixels} of the page's pixels (${openShot})`);
     await keys("z");
     await waitTick(300);
-    if (server.events("input").length !== inputsBefore) throw new Error(`command bar: a key typed in the open command bar with the pointer over the page's field reached that field (#13230)`);
+    if (server.events("input").length !== inputsBefore) throw new Error(`command bar: a key typed in the open command bar with the pointer over the page's field reached that field${keysFree ? ", after Ctrl+T while no window held the keyboard (#16482)" : " (#13230)"}`);
     const clicksBefore = server.events("click").length;
     const press = pagePressAway(page);
     await click(press, 1);
@@ -2219,11 +2226,11 @@ export async function verifyX11CommandBar({ display, server, outRoot, page, scal
     let left = barPixels;
     const closeDeadline = Date.now() + stageMs;
     while (Date.now() < closeDeadline) {
-      left = await covered(X11_COMMAND_BAR_SHOTS.pageClick);
+      left = await covered(closeShot);
       if (left <= whole) break;
       await waitTick(200);
     }
-    if (left > whole) throw new Error(`command bar: a click on the page at (${press.x},${press.y}) left the command bar open: ${left} of the page's pixels are still covered (${X11_COMMAND_BAR_SHOTS.pageClick}, #8942)`);
+    if (left > whole) throw new Error(`command bar: a click on the page at (${press.x},${press.y}) left the command bar open: ${left} of the page's pixels are still covered (${closeShot}, #8942)`);
     const reachedPage = () => server.events("click").length - clicksBefore;
     const receiptDeadline = Date.now() + stageMs;
     while (reachedPage() < 1 && Date.now() < receiptDeadline) await waitTick(100);
@@ -2231,7 +2238,12 @@ export async function verifyX11CommandBar({ display, server, outRoot, page, scal
     const reached = reachedPage();
     if (reached !== 1) throw new Error(`command bar: a click on the page at (${press.x},${press.y}) closed the command bar but reached the page ${reached} times, not once`);
     if (server.events("input").length !== inputsBefore) throw new Error(`command bar: Ctrl+T and the click reached the page's field`);
-    results.push(`PASS  command bar: a click on the page at (${press.x},${press.y}) closed it and the page shows whole again, and the page took that click once (${X11_COMMAND_BAR_SHOTS.pageClick})`);
+    results.push(`PASS  command bar: a click on the page at (${press.x},${press.y}) closed it and the page shows whole again, and the page took that click once (${closeShot})`);
+  };
+  try {
+    await setSettings({ newTabOpens: "commandBar" });
+    await openTypeAndClose({ keysFree: false, openShot: X11_COMMAND_BAR_SHOTS.open, closeShot: X11_COMMAND_BAR_SHOTS.pageClick });
+    await openTypeAndClose({ keysFree: true, openShot: X11_COMMAND_BAR_SHOTS.openKeysFree, closeShot: X11_COMMAND_BAR_SHOTS.pageClickKeysFree });
   } finally {
     rmSync(framePath, { force: true });
   }
@@ -2792,7 +2804,7 @@ export async function runSmoke(options) {
       results.push(paintVerdict(paint, options.allowUnpainted));
       if (options.menu && !paint.painted) results.push("SKIP  menu: the page never reached the screen, so there is no page to open the sidebar's menu over");
       else if (options.menu) {
-        const tools = { capture: options.captureX11, click: options.clickX11, keys: options.keysX11, stageTimeoutMs: options.stageTimeoutMs, frameTimeoutMs: options.frameTimeoutMs };
+        const tools = { capture: options.captureX11, click: options.clickX11, keys: options.keysX11, freeKeys: options.freeKeysX11, stageTimeoutMs: options.stageTimeoutMs, frameTimeoutMs: options.frameTimeoutMs };
         const shown = await verifyX11Menu({ display, server, outRoot, exited: () => exitInfo, results, tools });
         const setSettings = async (values) => {
           const set = await client.request(reqId, "settings.set", { values });

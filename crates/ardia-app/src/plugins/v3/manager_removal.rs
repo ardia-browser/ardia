@@ -43,6 +43,16 @@ impl Manager {
         removal
     }
 
+    pub(super) fn turn_control_off_for(&self, name: &str) -> Result<(), String> {
+        if name != crate::plugins::v3::CONTROL_PLUGIN {
+            return Ok(());
+        }
+        self.env.turn_off_control().map_err(|problem| {
+            log::warn!(target: "ardia_app::plugins::v3", "Command Line: couldn't turn off control: {problem}");
+            crate::plugins::v3::NOT_REMOVED.to_owned()
+        })
+    }
+
     pub(super) fn removal_turn(&self) -> parking_lot::MutexGuard<'_, ()> {
         #[cfg(test)]
         if self.lifecycle.is_locked() {

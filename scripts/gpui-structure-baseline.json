@@ -1,6 +1,6 @@
 {
   "productionLines": {
-    "crates/ardia-app/src/bookmark_engine.rs": 3752,
+    "crates/ardia-app/src/bookmark_engine.rs": 3713,
     "crates/ardia-app/src/bookmark_merge.rs": 916,
     "crates/ardia-app/src/busy_tabs.rs": 1197,
     "crates/ardia-app/src/config_settings.rs": 773,

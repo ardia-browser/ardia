@@ -1,4 +1,5 @@
 use super::*;
+use crate::profile_theme::command_bar::ink_contrast;
 use crate::theme_file::{base_theme_here, parse_theme_file};
 use serde_json::json;
 

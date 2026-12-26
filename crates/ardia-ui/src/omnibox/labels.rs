@@ -138,6 +138,17 @@ fn full_address(url: &str) -> String {
     format!("{scheme}://{host}{tail}")
 }
 
+pub fn split_row_texts(
+    state: &BrowserState,
+    items: &[Suggestion],
+) -> Vec<(String, Option<String>)> {
+    row_texts(state, items)
+        .into_iter()
+        .zip(items)
+        .map(|((title, address), s)| (title, address.or_else(|| suggestion_labels(s).1)))
+        .collect()
+}
+
 pub fn row_texts(state: &BrowserState, items: &[Suggestion]) -> Vec<(String, Option<String>)> {
     let labels: Vec<_> = items
         .iter()

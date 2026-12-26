@@ -671,13 +671,12 @@ pub fn split_empty_state(
             }),
     );
     let list: Vec<AnyElement> = if typed {
-        let texts = crate::omnibox::labels::row_texts(c.state, &items);
+        let texts = crate::omnibox::labels::split_row_texts(c.state, &items);
         items
             .iter()
             .zip(texts)
             .enumerate()
-            .map(|(i, (s, (label, address)))| {
-                let detail = address.or_else(|| crate::omnibox::labels::suggestion_labels(s).1);
+            .map(|(i, (s, (label, detail)))| {
                 row(
                     c,
                     RowSpec {

@@ -34,6 +34,8 @@ pub use encoded::{
     ENCODED_DATA_URIS_KEPT, MAX_ENCODED_DATA_URI_BYTES, PreparedImage, encoded_data_uri,
     prepared_data_uri,
 };
+mod image_favicon;
+pub use image_favicon::favicon_of_image;
 mod page_icon;
 use page_icon::page_icon;
 pub use page_icon::{
@@ -216,25 +218,6 @@ pub fn favicon_from_rgba(raster: image::RgbaImage) -> Arc<RenderImage> {
     let image = render_image_from_rgba(raster);
     favicon_tones().lock().insert(image.id, tone);
     image
-}
-
-const IMAGE_FAVICONS_KEPT: usize = 128;
-const IMAGE_FAVICON_SIDE: u32 = 64;
-
-thread_local! {
-    static IMAGE_FAVICONS: RefCell<BoundedLru<u64, Option<Favicon>>> =
-        RefCell::new(BoundedLru::new(IMAGE_FAVICONS_KEPT));
-}
-
-pub fn favicon_of_image(image: &gpui::Image) -> Option<Favicon> {
-    let id = image.id();
-    if let Some(known) = IMAGE_FAVICONS.with(|kept| kept.borrow_mut().get(&id).cloned()) {
-        return known;
-    }
-    let favicon = super::web_image::thumbnail(&image.bytes, IMAGE_FAVICON_SIDE)
-        .map(|raster| Favicon::Image(favicon_from_rgba(raster)));
-    IMAGE_FAVICONS.with(|kept| kept.borrow_mut().insert(id, favicon.clone()));
-    favicon
 }
 
 pub fn favicon_tone(image: &RenderImage) -> Option<ardia_theme::FaviconTone> {

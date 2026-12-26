@@ -7,6 +7,7 @@ use serde_json::{Map, Value};
 use std::f64::consts::PI;
 use std::sync::Arc;
 
+mod command_bar;
 mod selection;
 
 pub const MAX_THEME_STOPS: usize = 3;
@@ -1083,19 +1084,6 @@ fn lifted(fill: RgbaColor, fallback: RgbaColor, backdrops: &[RgbaColor], cap: f3
     overlay_at(fallback, steps)
 }
 
-pub(crate) fn ink_contrast(ink: RgbaColor, fill: RgbaColor) -> f32 {
-    ink.over(fill).contrast_ratio(fill)
-}
-
-fn readable_ink_on(fill: RgbaColor) -> RgbaColor {
-    let dark = tokens::COMMAND_BAR_SELECTED_DARK_INK;
-    if ink_contrast(RgbaColor::WHITE, fill) >= ink_contrast(dark, fill) {
-        RgbaColor::WHITE
-    } else {
-        dark
-    }
-}
-
 pub fn visible_selection(
     fill: RgbaColor,
     fallback: RgbaColor,
@@ -1374,34 +1362,6 @@ impl Theme {
         let tint = color.with_alpha(color.a * alpha);
         let panel = [self.roles.ntp_bar_solid];
         visible_selection(tint, ink_on(&panel, self.roles.dark), &panel)
-    }
-
-    pub fn command_bar_selection(&self) -> (RgbaColor, RgbaColor) {
-        let panel = self.roles.ntp_bar_solid;
-        let given = self.roles.command_bar_selected;
-        if given != tokens::roles(self.roles.dark).command_bar_selected {
-            return (given, readable_ink_on(given.over(panel).opaque()));
-        }
-        let accent = self.power_up_color.unwrap_or(self.roles.accent);
-        let backdrop = [panel];
-        let fill = visible_selection(
-            accent.over(panel).opaque(),
-            ink_on(&backdrop, self.roles.dark),
-            &backdrop,
-        )
-        .over(panel)
-        .opaque();
-        let white_contrast = |fill| ink_contrast(RgbaColor::WHITE, fill);
-        if white_contrast(fill) < tokens::COMMAND_BAR_LIGHT_SELECTION_CONTRAST {
-            return (fill, tokens::COMMAND_BAR_SELECTED_DARK_INK);
-        }
-        let deepened = (0..25)
-            .map(|step| step as f32 * tokens::COMMAND_BAR_SELECTION_DEEPEN_STEP)
-            .map(|step| fill.mix(RgbaColor::BLACK, step).opaque())
-            .filter(|c| white_contrast(*c) >= tokens::COMMAND_BAR_SELECTED_TEXT_CONTRAST)
-            .find(|c| selection_lightness_delta(*c, &backdrop) >= MIN_SELECTION_LIGHTNESS)
-            .unwrap_or(RgbaColor::BLACK);
-        (deepened, RgbaColor::WHITE)
     }
 
     pub fn treatment(&self) -> WindowTreatment {

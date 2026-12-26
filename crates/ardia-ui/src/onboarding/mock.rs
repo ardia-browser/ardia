@@ -2056,6 +2056,7 @@ fn divider(k: Kit) -> AnyElement {
 fn suggestion_row(k: Kit, sg: &Suggestion, sel: bool, opacity: f32, dy: f32) -> AnyElement {
     let s = k.g.s;
     let t = &k.look.t;
+    let hint = sg.hint.filter(|_| sel);
     div()
         .h(px(SUGGESTION_H * s))
         .mt(px(dy))
@@ -2089,11 +2090,7 @@ fn suggestion_row(k: Kit, sg: &Suggestion, sel: bool, opacity: f32, dy: f32) -> 
                     k.label(TITLE, t.text_tertiary, FontWeight::NORMAL, format!("  {d}"))
                 })),
         )
-        .children(
-            sg.hint
-                .filter(|_| sel)
-                .map(|h| k.label(SMALL, t.text_tertiary, FontWeight::NORMAL, h)),
-        )
+        .children(hint.map(|h| k.label(SMALL, t.text_tertiary, FontWeight::NORMAL, h)))
         .into_any_element()
 }
 

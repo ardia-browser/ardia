@@ -42,9 +42,28 @@ impl Repeating {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[doc(hidden)]
+pub enum NativeRepeat {
+    #[default]
+    No,
+    Yes,
+    QueuedBeforeAClosing,
+}
+
+impl From<bool> for NativeRepeat {
+    fn from(is_a_repeat: bool) -> Self {
+        if is_a_repeat {
+            NativeRepeat::Yes
+        } else {
+            NativeRepeat::No
+        }
+    }
+}
+
 #[derive(Default)]
 struct NativePress {
-    is_a_repeat: bool,
+    repeat: NativeRepeat,
     any_shift_names: Vec<String>,
 }
 
@@ -72,7 +91,7 @@ pub fn key_repeats() -> bool {
 
 #[doc(hidden)]
 pub fn dispatch_native_key<R>(
-    is_a_repeat: bool,
+    repeat: impl Into<NativeRepeat>,
     any_shift_names: Vec<String>,
     dispatch: impl FnOnce() -> R,
 ) -> R {
@@ -84,7 +103,7 @@ pub fn dispatch_native_key<R>(
     }
     let _ended = Ended;
     NATIVE_PRESS.set(Some(NativePress {
-        is_a_repeat,
+        repeat: repeat.into(),
         any_shift_names,
     }));
     dispatch()
@@ -125,6 +144,14 @@ impl KeyHold {
 
     fn closing_that_ends_it(&self) -> u64 {
         self.first_closing.unwrap_or(self.next_closing)
+    }
+
+    fn known_only_by_its_window(self) -> Self {
+        KeyHold {
+            watched: false,
+            first_closing: None,
+            ..self
+        }
     }
 
     fn continues(&self, closing: u64) -> bool {
@@ -181,9 +208,7 @@ pub fn key_hold(names: &[String]) -> KeyHold {
 enum Press {
     New,
     Repeat,
-    InPage {
-        marked_repeat: bool,
-    },
+    InPage { marked_repeat: bool },
 }
 
 struct HeldKey {
@@ -267,8 +292,13 @@ pub(crate) fn drop_outlived(
     let native = NATIVE_PRESS.take().unwrap_or_default();
     let mut names = native.any_shift_names;
     names.push(press.keystroke.key.clone());
-    note_key_repeats(press.is_held || native.is_a_repeat);
-    let kind = if press.is_held || native.is_a_repeat {
+    let repeats = press.is_held || native.repeat != NativeRepeat::No;
+    note_key_repeats(repeats);
+    let hold = match native.repeat {
+        NativeRepeat::QueuedBeforeAClosing => key_hold(&names).known_only_by_its_window(),
+        NativeRepeat::No | NativeRepeat::Yes => key_hold(&names),
+    };
+    let kind = if repeats {
         Press::Repeat
     } else {
         Press::New
@@ -279,7 +309,7 @@ pub(crate) fn drop_outlived(
             window.window_handle().window_id(),
             &names,
             kind,
-            key_hold(&names),
+            hold,
             |origin| windows.contains_key(origin),
         )
         .then_some(DispatchEventResult {

@@ -1,7 +1,7 @@
 use crate::{
     AnyWindowHandle, AppContext as _, Context, FocusHandle, InputEvent as _,
-    InteractiveElement as _, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, ParentElement as _,
-    Render, TestAppContext, Window, dispatch_native_key, div, key_hold,
+    InteractiveElement as _, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, NativeRepeat,
+    ParentElement as _, Render, TestAppContext, Window, dispatch_native_key, div, key_hold,
     note_key_is_up, note_keys_still_held, note_window_closed, watch_key_holds,
 };
 
@@ -459,4 +459,39 @@ fn a_key_let_go_before_its_window_closed_drops_nothing_later(cx: &mut TestAppCon
         cx.update_window(second, |_, window, _| window.remove_window())
             .unwrap();
     }
+}
+
+#[crate::test]
+fn a_repeat_queued_before_an_unrelated_closing_still_belongs_to_its_window(
+    cx: &mut TestAppContext,
+) {
+    watch_key_holds();
+    let [first, second] = [(); 2].map(|()| {
+        let window = cx.add_window(|_, cx| ClosesOnKey(cx.focus_handle()));
+        window
+            .update(cx, |view, window, cx| window.focus(&view.0, cx))
+            .unwrap();
+        AnyWindowHandle::from(window)
+    });
+    let native = |cx: &mut TestAppContext, window: AnyWindowHandle, repeat: NativeRepeat| {
+        let press = KeyDownEvent {
+            keystroke: Keystroke::parse("ctrl-shift-w").unwrap(),
+            is_held: false,
+            prefer_character_input: false,
+        };
+        dispatch_native_key(repeat, Vec::new(), || {
+            cx.update_window(window, |_, window, cx| {
+                window.dispatch_event(press.to_platform_input(), cx);
+            })
+        })
+        .unwrap();
+    };
+    native(cx, first, NativeRepeat::No);
+    note_window_closed(vec!["w".to_owned()]);
+    note_keys_still_held(&[]);
+    note_window_closed(Vec::new());
+    native(cx, second, NativeRepeat::QueuedBeforeAClosing);
+    assert_eq!(cx.windows(), [second]);
+    native(cx, second, NativeRepeat::Yes);
+    assert!(cx.windows().is_empty(), "a later hold is its own");
 }

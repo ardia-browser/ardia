@@ -42,6 +42,7 @@ pub(crate) struct LinkOrigin {
     pub return_to: Option<crate::little_handoff::LinkReturn>,
     pub activation: ardia_engine::LinkActivation,
     pub pointer: Option<[f64; 2]>,
+    pub opened_here: bool,
 }
 
 #[derive(Clone, Default)]
@@ -49,6 +50,22 @@ pub(crate) struct LinkArrival {
     pub front_incognito: Option<FrontIncognito>,
     pub activation: ardia_engine::LinkActivation,
     pub pointer: Option<[f64; 2]>,
+    pub opened_here: bool,
+}
+
+impl LinkArrival {
+    pub fn into_origin(
+        self,
+        return_to: Option<crate::little_handoff::LinkReturn>,
+    ) -> (LinkOrigin, Option<FrontIncognito>) {
+        let origin = LinkOrigin {
+            return_to,
+            activation: self.activation,
+            pointer: self.pointer,
+            opened_here: self.opened_here,
+        };
+        (origin, self.front_incognito)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1399,6 +1416,7 @@ mod tests {
                 url,
                 crate::links::Batch::SINGLE,
                 LinkActivation::Token("xdg-link".into()),
+                false,
             );
             settle(&app);
             let reused = app.store().snapshot();
@@ -1411,6 +1429,7 @@ mod tests {
                 "https://other.test/",
                 crate::links::Batch::SINGLE,
                 LinkActivation::Background,
+                false,
             );
             settle(&app);
             let background = app.store().snapshot();
@@ -1436,7 +1455,8 @@ mod tests {
                 let app = app(tabs_in_main_windows().set("switchToExistingTab", "sameWindow"));
                 let open = |links: &[&str]| {
                     let links = serde_json::json!({ "urls": links });
-                    app.open_launch_urls(&links, activation.clone()).unwrap();
+                    app.open_launch_urls(&links, activation.clone(), false)
+                        .unwrap();
                     settle(&app);
                     let state = app.store().snapshot();
                     let window = state.focus_order.first().expect("a window");

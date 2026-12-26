@@ -251,6 +251,7 @@ pub struct CommandPanel {
     remote_round: u64,
     remote_task: Option<gpui::Task<()>>,
     typed: String,
+    own_text: Option<String>,
     edited: bool,
     completion: String,
     prevent_inline: bool,
@@ -519,6 +520,7 @@ impl CommandPanel {
             remote_round: 0,
             remote_task: None,
             typed: String::new(),
+            own_text: None,
             edited: false,
             completion: String::new(),
             prevent_inline: false,
@@ -727,6 +729,7 @@ impl CommandPanel {
         self.placement = placement;
         self.initial_text = text.to_owned();
         self.typed = text.to_owned();
+        self.own_text = None;
         self.hero_tab = None;
         self.action_window = state.focus_order.first().cloned();
         self.actions.clear();

@@ -82,11 +82,11 @@ impl Tab {
             self.live.opening_started_at = None;
         }
         self.live.navigation = None;
-        url.clone_into(&mut self.url);
+        self.take_address(url);
     }
 
     pub(crate) fn copy_link_from(&mut self, from: &Tab) {
-        self.url.clone_from(&from.url);
+        self.take_address(&from.url);
         self.opening_link = from.opening_link;
     }
 

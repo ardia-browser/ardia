@@ -74,7 +74,7 @@ pub struct TabSnapshot {
 
 impl TabSnapshot {
     pub fn copy_link_from(&mut self, tab: &Tab) {
-        tab.saved_url().clone_into(&mut self.url);
+        self.take_address(tab.saved_url());
         self.opening_link = tab.opening_link;
     }
 
@@ -110,7 +110,7 @@ impl Tab {
             profile_id: self.profile_id.clone(),
             container_id: self.container_id.clone(),
             last_active_at: Some(self.last_active_at),
-            extra: Fields::new(),
+            extra: self.opened_here_field(self.saved_url()),
         }
     }
 

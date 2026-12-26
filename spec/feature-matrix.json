@@ -244,6 +244,15 @@
         "op:profile.unloadIdleProfile"
       ]
     },
+    "synced-local-files": {
+      "title": "Local files in open tabs sync end-to-end encrypted and open on other devices",
+      "core": "ardia-sync-protocol",
+      "macos": "shared",
+      "windows": "shared",
+      "linux": "shared",
+      "iphone": "tracked:#16361",
+      "android": "tracked:#16361"
+    },
     "tab-groups-and-tidy": {
       "title": "Tab groups and Tidy Tabs",
       "core": "ardia-mobile-store",

@@ -509,6 +509,7 @@ test("automatic clean-up waits for the coordinator to apply pending engine repor
 test("every close Ardia dispatches says who picked the tab, and an automatic one asks the shared answer first (#13211)", () => {
   const picked = {
     "app_link_tabs.rs": 1,
+    "ardia-sync/src/adapters/local_files.rs": 1,
     "ardia-sync/src/adapters/pinned/open_tabs.rs": 1,
     "auto_clean_up.rs": 1,
     "control_apply.rs": 4,
@@ -4822,7 +4823,7 @@ test("Wayland external links forward the launch token to the routed surface", ()
   assert.match(fn(`${app}/instance/mod.rs`, "send_link"), /request\["activationToken"\] = Value::String\(token\)/);
   assert.match(fn(`${app}/control_protocol.rs`, "parse_request"), /LinkActivation::from_wire\(doc.get\("activationToken"\)/);
   assert.match(fn(`${app}/ipc_wire.rs`, "answer_parsed"), /answer_control_with_activation\(\s*connection,\s*&method,\s*&params,\s*activation/);
-  assert.match(fn(`${app}/ipc.rs`, "answer_control_with_activation"), /open_url_activated\(url, crate::links::Batch::SINGLE, activation\)/);
+  assert.match(fn(`${app}/ipc.rs`, "answer_control_with_activation"), /let single = crate::links::Batch::SINGLE;\s*let launched = self\.control_connection_instance\(connection\);[^]*?open_url_activated\(url, single, activation, launched\)/);
   assert.match(production(read("crates/ardia-engine/src/bridge_event.rs")), /"openUrls" => EngineEvent::OpenUrls \{\s*activation: LinkActivation::from_wire\(\s*event.get\("activationToken"\)/);
   assert.match(fn(`${app}/events_pump.rs`, "apply_event"), /EngineEvent::OpenUrls[^]*?activation\.take_for_link\(\)/);
   const links = (name) => fn(`${app}/coordinator/links.rs`, name);

@@ -4,7 +4,7 @@ use ardia_state::WindowId;
 use gpui::{App, Window};
 
 use crate::msg::{Emit, Msg};
-use crate::window::page_overlays::{dropped_file_entries, dropped_inputs, is_crx_input};
+use crate::window::page_overlays::{dropped_file_entries, dropped_inputs, file_url, is_crx_input};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DroppedFiles {
@@ -128,6 +128,7 @@ pub fn open_dropped_files(
         return;
     }
     let paths = paths.to_vec();
+    let files: Vec<String> = paths.iter().filter_map(|path| file_url(path)).collect();
     let emit = emit.clone();
     window
         .spawn(cx, async move |cx| {
@@ -136,7 +137,10 @@ pub fn open_dropped_files(
                 .spawn(async move { sort_dropped_files(&paths) })
                 .await;
             if let Some(msg) = to.message(dropped) {
-                cx.update(|window, cx| emit.send(msg, window, cx)).ok();
+                cx.update(|window, cx| {
+                    ardia_state::local_opens::opening_here(&files, || emit.send(msg, window, cx))
+                })
+                .ok();
             }
         })
         .detach();

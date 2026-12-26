@@ -1,14 +1,16 @@
+use std::collections::HashSet;
 use std::path::Path;
 use std::time::Duration;
 
 use ardia_fs::file_coordination;
 use ardia_state::sync_engine::TransportError;
-use ardia_state::sync_engine::sync_core::vault::file_name;
+use ardia_state::sync_engine::sync_core::vault::{Name, classify, file_name};
 use ardia_state::sync_engine::sync_core::{MAGIC, NONCE_BYTES, PADDING, TAG_BYTES};
 use zeroize::Zeroizing;
 
-use super::Vault;
+use super::{Vault, missing};
 
+const ORPHAN_MS: u128 = 30 * 86_400_000;
 const STILL_COPIED: Duration = Duration::from_secs(600);
 
 fn sealed_bytes(size: u64) -> u64 {
@@ -18,6 +20,7 @@ fn sealed_bytes(size: u64) -> u64 {
 
 pub enum BlobRead {
     Waiting,
+    Unfinished,
     Refused,
     Opened(Zeroizing<Vec<u8>>),
 }
@@ -55,6 +58,10 @@ impl Vault {
         self.write_with_id(&blob_scope(scope), bytes, id)
     }
 
+    pub fn remove_blobs(&self, scope: &str, ids: &[String]) -> Result<(), TransportError> {
+        self.remove_files(&blob_scope(scope), ids)
+    }
+
     pub fn read_blob(&self, scope: &str, id: &str, size: u64) -> BlobRead {
         let tag = self.blob_folder_name(scope);
         let name = file_name(id);
@@ -84,7 +91,52 @@ impl Vault {
         match self.keys.open(&sealed, &tag, id) {
             Ok(bytes) => BlobRead::Opened(bytes),
             Err(_) if settled => BlobRead::Refused,
-            Err(_) => BlobRead::Waiting,
+            Err(_) => BlobRead::Unfinished,
+        }
+    }
+
+    pub fn blob_ids(&self, scope: &str) -> Option<HashSet<String>> {
+        let names = match self
+            .open_scope(&self.blob_folder_name(scope))
+            .and_then(|folder| folder.names())
+        {
+            Ok(names) => names,
+            Err(problem) if missing(&problem) => Vec::new(),
+            Err(_) => return None,
+        };
+        Some(
+            names
+                .iter()
+                .filter_map(|name| match classify(name) {
+                    Name::File(id) | Name::Pending(id) => Some(id),
+                    Name::Other => None,
+                })
+                .collect(),
+        )
+    }
+
+    pub fn remove_orphans(&self, scope: &str, wanted: &HashSet<String>) {
+        let Ok(folder) = self.open_scope(&self.blob_folder_name(scope)) else {
+            return;
+        };
+        let old: Vec<String> = self
+            .blob_ids(scope)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|id| !wanted.contains(id))
+            .filter(|id| {
+                folder
+                    .regular_modified(&file_name(id))
+                    .ok()
+                    .flatten()
+                    .and_then(|at| at.elapsed().ok())
+                    .is_some_and(|age| age.as_millis() > ORPHAN_MS)
+            })
+            .collect();
+        if !old.is_empty()
+            && let Err(problem) = self.remove_blobs(scope, &old)
+        {
+            log::warn!("[sync] unused synced files couldn't be removed: {problem:?}");
         }
     }
 }
@@ -125,7 +177,7 @@ mod tests {
             .unwrap();
         assert!(matches!(
             vault.read_blob("p:one", &two, size),
-            BlobRead::Waiting
+            BlobRead::Unfinished
         ));
         let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
         copied.set_modified(hour_ago).unwrap();
@@ -154,6 +206,8 @@ mod tests {
         let asked = Arc::new(Asked::default());
         let keys = Arc::new(SyncKeys::new(&[7; 32]));
         let vault = Vault::new(folder.path(), keys, asked.clone());
+        let patience = crate::sync_folder::FolderPatience::new(Arc::default());
+        let vault = crate::sync_folder::SyncFolder::new(vault, &patience);
         let files = crate::local_files::LocalFiles {
             vault: &vault,
             data_dir: folder.path(),

@@ -41,6 +41,8 @@ mod idle_pages_tests;
 #[cfg(test)]
 mod join_claims_tests;
 #[cfg(test)]
+mod local_files_tests;
+#[cfg(test)]
 mod main_handshake_tests;
 #[cfg(test)]
 mod phone_interop_tests;
@@ -185,6 +187,7 @@ struct TestHooks {
     cycle_began: Option<DocHook>,
     snapshot_taken: Option<TestHook>,
     vault_taken: Option<TestHook>,
+    home: Option<PathBuf>,
     launch: Option<String>,
     monotonic: Option<fn() -> f64>,
     settings_thread_refused: bool,
@@ -777,6 +780,7 @@ impl SyncEngine {
                     });
             }
             self.settle_settings_without_sync();
+            local_files::remove_unused_copies(&self.data_dir, &self.host.state());
             self.publish(None);
         }
     }
@@ -1831,13 +1835,8 @@ impl SyncEngine {
             }
         }
         let mut pending = inner.scopes.get(APP_SCOPE).map_or(0, |s| s.pending);
-        let links_now: Vec<(String, ardia_state::sync::ProfileLink)> = inner
-            .doc
-            .lock()
-            .profiles
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
+        let links_now = self.links_in_turn(&inner.doc);
+        let mut round = adapters::local_files::Round::new(self.local_files(vault));
         for (profile_id, link) in links_now {
             let profile = ProfileId::new(profile_id.as_str());
             let exists = view.member(&profile);
@@ -1861,9 +1860,12 @@ impl SyncEngine {
             if let Some(touched) = prepared {
                 inner.writer.owe(&scope, touched);
             }
+            adapters::local_files::send(&cx, &profile, &scope, &mut round, !retire);
             let mut list = adapters::profile_adapters(&cx, &profile, retire, force_passwords);
             self.sync_one(inner, &scope, vault, device, &mut list, Some(&view))?;
             drop(list);
+            let synced = inner.scopes.get(&scope);
+            adapters::local_files::receive(&cx, &profile, &scope, &mut round, synced, !retire);
             pending += inner.scopes.get(&scope).map_or(0, |s| s.pending);
             if !retire
                 && !self.quitting.load(Ordering::Acquire)
@@ -1876,7 +1878,7 @@ impl SyncEngine {
                     view.refresh();
                 }
             }
-            if retire {
+            if retire && adapters::local_files::retired(&cx, &scope, &round) {
                 let mut doc = inner.doc.lock();
                 if let Some(link) = doc.profiles.get_mut(&profile_id) {
                     link.extra.shift_remove("retire");
@@ -1891,6 +1893,8 @@ impl SyncEngine {
                 }
             }
         }
+        adapters::local_files::end_round(&self.memory, &round);
+        local_files::remove_unused_copies(&self.data_dir, &self.host.state());
         Ok(pending)
     }
 

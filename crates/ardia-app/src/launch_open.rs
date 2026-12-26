@@ -134,6 +134,7 @@ struct LaunchProgress {
     last: Option<TabId>,
     links: usize,
     activation: ardia_engine::LinkActivation,
+    opened_here: bool,
 }
 
 impl LaunchProgress {
@@ -265,6 +266,7 @@ impl LaunchProgress {
             });
             profile
         };
+        let named = Vec::from_iter(self.opened_here.then(|| url.clone()));
         let verdict = receive
             .await
             .map_err(|_| ControlError::new("failed", QUITTING))?;
@@ -274,7 +276,10 @@ impl LaunchProgress {
                 Some(crate::links::AppLinkAction::Settings(_))
             );
             if settings || handoff::allows_link(app()?.as_ref(), &url).await? {
-                self.open_decided(app()?.as_ref(), false, Some(url), require_profile, counters)?;
+                let app = app()?;
+                ardia_state::local_opens::opening_here(&named, || {
+                    self.open_decided(app.as_ref(), false, Some(url), require_profile, counters)
+                })?;
             }
         }
         Ok(())
@@ -286,6 +291,7 @@ impl LaunchProgress {
         targets: Vec<String>,
         counters: &'static [&'static str],
         activation: ardia_engine::LinkActivation,
+        opened_here: bool,
     ) -> Result<Value, ControlError> {
         let app = || {
             weak.upgrade()
@@ -293,6 +299,7 @@ impl LaunchProgress {
         };
         let mut progress = Self {
             activation,
+            opened_here,
             ..Self::default()
         };
         for url in targets {
@@ -314,6 +321,7 @@ impl AppCoordinator {
         &self,
         params: &Value,
         mut activation: ardia_engine::LinkActivation,
+        opened_here: bool,
     ) -> Result<Value, ControlError> {
         if let Some(problem) = crate::control_methods::params_problem(OPEN_URLS, params, &["urls"])
         {
@@ -328,7 +336,8 @@ impl AppCoordinator {
         let id = self.new_link_batch();
         let mut opened = 0;
         for (index, url) in openable.into_iter().enumerate() {
-            if self.open_url_activated(url, Batch { index, len, id }, activation.take_for_link()) {
+            let (batch, activation) = (Batch { index, len, id }, activation.take_for_link());
+            if self.open_url_activated(url, batch, activation, opened_here) {
                 opened += 1;
             }
         }
@@ -407,7 +416,7 @@ impl AppCoordinator {
                 private,
                 targets,
                 &[WINDOWS_OPENED],
-                ardia_engine::LinkActivation::Normal,
+                (ardia_engine::LinkActivation::Normal, false),
                 done,
             ),
         }
@@ -418,7 +427,7 @@ impl AppCoordinator {
         private: bool,
         targets: Vec<String>,
         counters: &'static [&'static str],
-        activation: ardia_engine::LinkActivation,
+        (activation, opened_here): (ardia_engine::LinkActivation, bool),
         done: impl FnOnce(Result<Value, ControlError>) + 'static,
     ) {
         let weak = self.weak();
@@ -428,6 +437,7 @@ impl AppCoordinator {
             targets,
             counters,
             activation,
+            opened_here,
         ));
         if let Some(answer) = launch.as_mut().now_or_never() {
             done(answer);
@@ -495,7 +505,7 @@ impl AppCoordinator {
                 urls.len() - targets.len()
             );
         }
-        self.start_launch_window(private, targets, counters, activation, |answer| {
+        self.start_launch_window(private, targets, counters, (activation, true), |answer| {
             if let Err(problem) = answer {
                 log::warn!("a launch's window couldn't open: {}", problem.message);
             }
@@ -1465,6 +1475,55 @@ mod tests {
         let main = windows(&app, WindowKind::Main);
         assert_eq!(main.len(), before + 1);
         assert_eq!(main.last().unwrap().1, ["https://home.test/"]);
+    }
+
+    #[test]
+    fn only_a_launch_counts_a_file_as_opened_here_and_a_program_does_not() {
+        const FILE: &str = "file:///C:/Users/ann/report.pdf";
+        const LAUNCHED: u64 = 9_389_101;
+        const PROGRAM: u64 = 0;
+        type Open = fn(&AppCoordinator, u64);
+        let one: Open = |app, connection| {
+            let link = json!({ "url": FILE });
+            app.answer_control_from(connection, "open_url", &link)
+                .unwrap();
+        };
+        let several: Open = |app, connection| {
+            let links = json!({ "urls": [FILE] });
+            app.answer_control_from(connection, "open_urls", &links)
+                .unwrap();
+        };
+        let in_a_window: Open = |app, connection| {
+            let params = json!({ "private": false, "more": false, "urls": [FILE] });
+            super::handoff::receive(app, connection, params, Box::new(|_| {}));
+        };
+        let switch: Open = |app, _| {
+            app.open_switch_window(false, launch(&[FILE]), &[super::SWITCH_WINDOWS_OPENED]);
+        };
+        let program_window: Open = |app, connection| {
+            let params = json!({ "private": false, "urls": [FILE] });
+            app.answer_control_from(connection, "open_window", &params)
+                .unwrap();
+        };
+        for (case, open, connection, expected) in [
+            ("open_url", one, LAUNCHED, true),
+            ("open_url", one, PROGRAM, false),
+            ("open_urls", several, LAUNCHED, true),
+            ("open_urls", several, PROGRAM, false),
+            ("a forwarded window", in_a_window, LAUNCHED, true),
+            ("a forwarded window", in_a_window, PROGRAM, false),
+            ("--new-window", switch, PROGRAM, true),
+            ("open_window", program_window, PROGRAM, false),
+        ] {
+            let _scope = crate::control_scope::ControlScope::isolated();
+            let app = app(links_first());
+            let _peer = crate::control_doorbell::tests::admit_live(&app, LAUNCHED, true);
+            open(&app, connection);
+            settle(&app);
+            let state = app.store().snapshot();
+            let tab = state.tabs.values().find(|tab| tab.url == FILE).unwrap();
+            assert_eq!(tab.opened_here(), expected, "{case} from {connection}");
+        }
     }
 
     #[test]

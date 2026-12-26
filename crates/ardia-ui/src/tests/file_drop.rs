@@ -97,6 +97,43 @@ fn navigations(browser: &Browser) -> Vec<(TabId, String)> {
         .collect()
 }
 
+#[gpui::test]
+fn a_typed_file_address_counts_as_opened_here_and_a_filled_in_one_does_not(
+    cx: &mut TestAppContext,
+) {
+    const FILE: &str = "file:///C:/Users/ann/report.pdf";
+    const PLANTED: &str = "file:///C:/Users/ann/planted.pdf";
+    let browser = Browser::open(cx);
+    browser.new_tab(cx, PLANTED);
+    browser.redraw(cx);
+    let opened_here = |browser: &Browser| browser.state().tabs[&browser.active()].opened_here();
+    browser.keys(cx, "cmd-l");
+    browser.keys(cx, "enter");
+    assert!(!opened_here(&browser), "the bar filled this address in");
+    browser.keys(cx, "cmd-l");
+    browser.typed(cx, PLANTED);
+    browser.keys(cx, "escape");
+    browser.keys(cx, "escape");
+    browser.keys(cx, "cmd-l");
+    browser.keys(cx, "right");
+    browser.typed(cx, "#2");
+    browser.keys(cx, "enter");
+    assert!(!opened_here(&browser), "a cancelled address isn't kept");
+    let shown = browser.state().tabs[&browser.active()].url.clone();
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(shown.clone()));
+    browser.keys(cx, "cmd-l");
+    browser.keys(cx, "cmd-v");
+    browser.keys(cx, "enter");
+    assert_eq!(browser.state().tabs[&browser.active()].url, shown);
+    assert!(opened_here(&browser), "the person pasted all of it");
+    browser.keys(cx, "cmd-l");
+    browser.typed(cx, FILE);
+    browser.keys(cx, "enter");
+    let state = browser.state();
+    assert_eq!(state.tabs[&browser.active()].url, FILE);
+    assert!(opened_here(&browser), "the person typed this one");
+}
+
 fn two_tabs_first_shown(cx: &mut TestAppContext) -> (Browser, TabId) {
     let browser = Browser::open(cx);
     let first = browser.active();
@@ -125,6 +162,11 @@ fn assert_opened_in_order(browser: &Browser, paths: &[PathBuf], tabs_before: usi
     );
     assert_eq!(browser.tab_count(), tabs_before + paths.len());
     let opened = file_tabs(browser);
+    let state = browser.state();
+    assert!(
+        opened.iter().all(|(id, _)| state.tabs[id].opened_here()),
+        "a dropped file counts as opened here"
+    );
     assert_eq!(
         browser.active(),
         opened[0].0,

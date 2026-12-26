@@ -414,11 +414,18 @@ impl AppCoordinator {
         private: bool,
         paths: Vec<PathBuf>,
     ) {
-        let mut urls = paths
+        let urls: Vec<String> = paths
             .iter()
             .take(MAX_FILES_OPENED_AT_ONCE)
             .filter_map(|path| file_url(path))
-            .peekable();
+            .collect();
+        ardia_state::local_opens::opening_here(&urls, || {
+            self.open_file_urls(requested, private, &urls)
+        });
+    }
+
+    fn open_file_urls(&self, requested: Option<&WindowId>, private: bool, urls: &[String]) {
+        let mut urls = urls.iter().cloned().peekable();
         if urls.peek().is_none() {
             return;
         }
@@ -523,6 +530,27 @@ pub(crate) mod tests {
                 "Couldn't open the file picker\nno file chooser"
             )]
         );
+    }
+
+    #[test]
+    fn a_chosen_file_counts_as_opened_here_and_an_address_alone_does_not() {
+        let (app, window, _) = save_test_app("chosen-file");
+        let path = std::env::temp_dir().join("chosen.pdf");
+        let address = file_url(&path).expect("an absolute path");
+        app.open_chosen_files(Some(&window), false, vec![path]);
+        app.dispatch_action(Action::NewTab {
+            window,
+            tab: NewTab {
+                url: Some(address.clone()),
+                ..NewTab::default()
+            },
+        })
+        .expect("a tab");
+        let state = app.store().snapshot();
+        let shown = state.tabs.values().filter(|tab| tab.url == address);
+        let mut opened: Vec<bool> = shown.map(|tab| tab.opened_here()).collect();
+        opened.sort_unstable();
+        assert_eq!(opened, [false, true]);
     }
 
     #[test]

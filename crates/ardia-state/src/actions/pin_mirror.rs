@@ -952,7 +952,7 @@ impl Tx<'_> {
                         e.pinned_favicon = src.pinned_favicon.clone();
                         e.pinned_url = pinned_url;
                         if relocate {
-                            e.url = home;
+                            e.take_address(&home);
                             e.title = src.title.clone();
                             e.favicon = src.favicon.clone();
                             if matches!(

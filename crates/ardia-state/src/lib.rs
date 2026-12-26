@@ -34,6 +34,7 @@ pub mod json;
 pub mod launch_rescue;
 pub mod link_routing;
 pub mod live;
+pub mod local_opens;
 pub mod model;
 pub mod mute;
 pub mod new_tab_extensions;

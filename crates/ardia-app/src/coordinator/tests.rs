@@ -816,6 +816,7 @@ fn a_background_launch_with_no_windows_shows_the_first_main_window_inactive() {
     app.open_launch_urls(
         &serde_json::json!({"urls": ["https://first.example/", "https://second.example/"]}),
         ardia_engine::LinkActivation::Background,
+        false,
     )
     .unwrap();
     let state = app.store.snapshot();
@@ -2723,6 +2724,32 @@ fn a_pinned_tab_keeps_its_home_over_a_blank_address_only_until_a_document_commit
         "about:blank",
         "a committed about:blank replaces the trusted address it navigated away from"
     );
+}
+
+#[test]
+fn a_file_from_this_computer_counts_as_opened_here_and_one_handed_over_does_not() {
+    const FILE: &str = "file:///C:/Users/ann/report.pdf";
+    let opened = EngineEvent::OpenUrls {
+        urls: vec![FILE.into()],
+        sender: None,
+        activation: ardia_engine::LinkActivation::Normal,
+        pointer: None,
+    };
+    let handed = EngineEvent::ContinuedActivity {
+        url: FILE.into(),
+        pointer: None,
+    };
+    for (event, expected) in [(opened, true), (handed, false)] {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, mock) = unstarted_app("file-opened-here");
+        app.start();
+        app.pump();
+        mock.emit(event);
+        app.pump();
+        let state = app.store.snapshot();
+        let tab = state.tabs.values().find(|tab| tab.url == FILE).unwrap();
+        assert_eq!(tab.opened_here(), expected);
+    }
 }
 
 #[test]

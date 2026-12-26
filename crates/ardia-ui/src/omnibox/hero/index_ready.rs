@@ -1,5 +1,19 @@
 use super::{BrowserWindowView, Context, PanelMsg, Window};
-use crate::omnibox::{IndexReady, TextInput};
+use crate::omnibox::{CommandPanel, IndexReady, TextInput};
+use crate::primitives::text_input::Edit;
+
+impl CommandPanel {
+    pub(super) fn note_own_edit(&mut self, before: &str, edit: Edit) {
+        let was_own = before.is_empty() || self.own_text.as_deref() == Some(before);
+        let own_before = if was_own { before.chars().count() } else { 0 };
+        let own = self.typed.chars().count() <= own_before + edit.inserted;
+        self.own_text = own.then(|| self.typed.clone());
+    }
+
+    fn own_address(&self) -> Option<&str> {
+        self.own_text.as_deref().filter(|own| *own == self.typed)
+    }
+}
 
 impl BrowserWindowView {
     pub(super) fn track_suggestions(&self) {
@@ -9,6 +23,14 @@ impl BrowserWindowView {
         {
             ardia_telemetry::journeys::suggestions(tab.as_str(), ardia_telemetry::ids::now_ms());
         }
+    }
+
+    pub(super) fn typed_file(&self, url: &str) -> Option<String> {
+        use ardia_state::omnibox::{local_file::is_local_file_url, url::resolve_input};
+        let engine = self.state.default_search_engine();
+        let address = resolve_input(url, &engine.url);
+        let typed = resolve_input(self.panel.own_address()?, &engine.url);
+        (is_local_file_url(&address) && typed == address).then_some(address)
     }
 
     pub(super) fn note_typed_redirect_chosen(&self, url: &str) {

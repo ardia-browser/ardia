@@ -71,6 +71,7 @@ impl Tx<'_> {
                 if let Some(url) = spec.url.as_deref().map(|u| self.resolve_url(u))
                     && !url.is_empty()
                 {
+                    tab.note_opening(&url);
                     tab.url = url;
                     tab.page = TabPage::loaded_at(&tab.url);
                     tab.live.opening_started_at = Some(self.now);
@@ -479,6 +480,7 @@ impl Tx<'_> {
             != crate::engines::tab_engine(self.s, id.as_str());
         let now = self.now;
         if let Some(t) = self.tab_mut(id) {
+            t.note_opening(&url);
             t.start_link_navigation(&url, now);
             let made_by = t.page.adopted_from().filter(|_| !switching);
             if t.page.kind != PageKind::Adopted {
@@ -814,7 +816,7 @@ impl Tx<'_> {
         };
         if let Some(t) = self.tab_mut(id) {
             t.page = TabPage::loaded_at(&home);
-            t.url = home;
+            t.take_address(&home);
         }
         Ok(())
     }

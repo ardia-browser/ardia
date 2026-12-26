@@ -375,6 +375,7 @@ impl AppCoordinator {
                 url.run(|(url, batch)| {
                     let arrival = crate::links::LinkArrival {
                         front_incognito: front_incognito.clone(),
+                        opened_here: true,
                         ..Default::default()
                     };
                     self.open_url_seen(&url, batch, arrival)

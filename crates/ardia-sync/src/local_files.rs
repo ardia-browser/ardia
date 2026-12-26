@@ -1,21 +1,30 @@
+use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf, Prefix};
+use std::time::Duration;
 
 use ardia_fs::durable;
 use ardia_fs::fs_modes::UnixMode;
 use ardia_fs::opened_file::{self, Links, Opened};
+use ardia_state::BrowserState;
+use ardia_state::sync::{ProfileLink, SyncDoc};
 use ardia_state::sync_engine::sync_core::new_file_id;
 use ardia_sync_protocol::local_files::{
-    FileRecord, FileType, MAX_FILE_BYTES, clean_name, shareable_place,
+    FileRecord, FileType, MAX_FILE_BYTES, clean_name, is_blob_id, shareable_place,
 };
+use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
 use url::Url;
 
-use crate::vault::{BlobRead, Vault};
+use crate::adapters::local_files::order_profiles;
+use crate::sync_folder::SyncFolder;
+use crate::vault::BlobRead;
 
 pub const CACHE_FOLDER: &str = "SyncedFiles";
+const UNUSED: &str = "unused";
+const KEPT_UNUSED: Duration = Duration::from_secs(86_400);
 
 pub struct LocalFiles<'a> {
-    pub vault: &'a Vault,
+    pub(crate) vault: &'a SyncFolder,
     pub data_dir: &'a Path,
     pub home: Option<PathBuf>,
 }
@@ -25,10 +34,12 @@ pub enum Refusal {
     NotShareable,
     TooLarge(String),
     TryLater,
+    NotWritten,
 }
 
 pub enum Received {
     Here(String),
+    ReadInVain,
     Waiting,
     Refused,
 }
@@ -51,6 +62,13 @@ fn parts_of(path: &Path) -> Option<Vec<String>> {
     Some(parts)
 }
 
+pub fn cached_blob(url: &str) -> Option<String> {
+    let parsed = Url::parse(url).ok().filter(|u| u.scheme() == "file")?;
+    let mut segments = parsed.path_segments()?.rev();
+    let blob = segments.next()?.split('.').next()?.to_owned();
+    (is_blob_id(&blob) && segments.nth(1) == Some(CACHE_FOLDER)).then_some(blob)
+}
+
 fn hash_of(bytes: &[u8]) -> String {
     use std::fmt::Write;
     Sha256::digest(bytes)
@@ -61,8 +79,29 @@ fn hash_of(bytes: &[u8]) -> String {
         })
 }
 
+impl crate::SyncEngine {
+    pub(crate) fn links_in_turn(&self, doc: &Mutex<SyncDoc>) -> Vec<(String, ProfileLink)> {
+        let profiles = doc.lock().profiles.clone();
+        let mut links: Vec<_> = profiles.into_iter().collect();
+        order_profiles(&self.memory, &mut links);
+        links
+    }
+
+    pub(crate) fn local_files<'a>(&'a self, vault: &'a SyncFolder) -> LocalFiles<'a> {
+        #[cfg(test)]
+        let home = self.hooks.lock().home.clone();
+        #[cfg(not(test))]
+        let home = std::env::home_dir();
+        LocalFiles {
+            vault,
+            data_dir: &self.data_dir,
+            home,
+        }
+    }
+}
+
 impl LocalFiles<'_> {
-    fn may_share(&self, real: &Path) -> bool {
+    fn may_share(&self, real: &Path, sync_folder: &Path) -> bool {
         let Some(home) = self
             .home
             .as_ref()
@@ -74,7 +113,8 @@ impl LocalFiles<'_> {
             real.starts_with(folder)
                 || std::fs::canonicalize(folder).is_ok_and(|folder| real.starts_with(folder))
         };
-        if inside(self.data_dir) || inside(self.vault.folder()) {
+        let synced = real.starts_with(sync_folder) || real.starts_with(self.vault.folder());
+        if synced || inside(self.data_dir) {
             return false;
         }
         let (Some(file), Some(home)) = (parts_of(real), parts_of(&home)) else {
@@ -85,7 +125,11 @@ impl LocalFiles<'_> {
         shareable_place(&file, &home)
     }
 
-    fn read_shareable(&self, url: &str) -> Result<(String, FileType, Vec<u8>), Refusal> {
+    fn read_shareable(
+        &self,
+        url: &str,
+        sync_folder: &Path,
+    ) -> Result<(String, FileType, Vec<u8>), Refusal> {
         let path = Url::parse(url)
             .ok()
             .and_then(|url| url.to_file_path().ok())
@@ -111,7 +155,8 @@ impl LocalFiles<'_> {
             return Err(Refusal::NotShareable);
         };
         let allowed = meta.is_file()
-            && opened_file::opened_path(&file).is_some_and(|real| self.may_share(&real));
+            && opened_file::opened_path(&file)
+                .is_some_and(|real| self.may_share(&real, sync_folder));
         if !allowed {
             return Err(Refusal::NotShareable);
         }
@@ -128,7 +173,8 @@ impl LocalFiles<'_> {
         if !self.vault.carries_files() {
             return Err(Refusal::TryLater);
         }
-        let (name, kind, bytes) = self.read_shareable(url)?;
+        let sync_folder = self.vault.real_folder().ok_or(Refusal::TryLater)?;
+        let (name, kind, bytes) = self.read_shareable(url, &sync_folder)?;
         let record = FileRecord {
             name,
             kind,
@@ -137,8 +183,8 @@ impl LocalFiles<'_> {
             blob: new_file_id().map_err(|_| Refusal::TryLater)?,
         };
         self.vault
-            .write_blob(scope, &record.blob, &bytes)
-            .map_err(|_| Refusal::TryLater)?;
+            .write_blob(scope, &record.blob, bytes)
+            .map_err(|_| Refusal::NotWritten)?;
         Ok(record)
     }
 
@@ -148,6 +194,7 @@ impl LocalFiles<'_> {
         }
         let bytes = match self.vault.read_blob(scope, &record.blob, record.size) {
             BlobRead::Waiting => return Received::Waiting,
+            BlobRead::Unfinished => return Received::ReadInVain,
             BlobRead::Refused => return Received::Refused,
             BlobRead::Opened(bytes) => bytes,
         };
@@ -172,8 +219,67 @@ impl LocalFiles<'_> {
                     "[sync] a synced file couldn't be saved: {:?}",
                     problem.kind()
                 );
-                Received::Waiting
+                Received::ReadInVain
             }
         }
+    }
+}
+
+pub fn blobs_in_use(state: &BrowserState) -> HashSet<String> {
+    let parked = state
+        .persisted
+        .parked_pins
+        .values()
+        .flat_map(|park| &park.tabs)
+        .map(|tab| &tab.snapshot);
+    let saved = state
+        .closed
+        .snapshots()
+        .chain(parked)
+        .flat_map(|tab| std::iter::once(&tab.url).chain(&tab.pinned_url));
+    let open = state
+        .tabs
+        .values()
+        .flat_map(|tab| std::iter::once(&tab.url).chain(&tab.pinned_url));
+    saved
+        .chain(open)
+        .filter_map(|url| cached_blob(url))
+        .collect()
+}
+
+pub fn remove_unused_copies(data_dir: &Path, state: &BrowserState) {
+    let Ok(folders) = std::fs::read_dir(data_dir.join(CACHE_FOLDER)) else {
+        return;
+    };
+    let wanted = blobs_in_use(state);
+    for folder in folders.flatten() {
+        let files = std::fs::read_dir(folder.path());
+        for file in files.into_iter().flatten().flatten() {
+            let copy = file.path();
+            if copy.extension().is_some_and(|kind| kind == UNUSED) {
+                continue;
+            }
+            let unused = copy.with_extension(UNUSED);
+            let used = copy
+                .file_stem()
+                .and_then(|blob| blob.to_str())
+                .is_some_and(|blob| wanted.contains(blob));
+            if used {
+                let _ = std::fs::remove_file(&unused);
+                continue;
+            }
+            match std::fs::metadata(&unused).and_then(|seen| seen.modified()) {
+                Ok(since) if since.elapsed().unwrap_or_default() > KEPT_UNUSED => {
+                    if std::fs::remove_file(&copy).is_ok() {
+                        let _ = std::fs::remove_file(&unused);
+                    }
+                }
+                Ok(_) => {}
+                Err(_) => {
+                    let _ = std::fs::File::create_new(&unused);
+                }
+            }
+        }
+        let _ = std::fs::remove_dir(folder.path());
     }
 }

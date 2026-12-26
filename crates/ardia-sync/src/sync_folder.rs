@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::ops::Deref;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, sync_channel};
 use std::sync::{Arc, OnceLock};
@@ -12,7 +13,7 @@ use parking_lot::Mutex;
 
 use crate::host::QUIT_CHECK;
 use crate::vault::rejected::Rejected;
-use crate::vault::{ChainStatus, Vault};
+use crate::vault::{BlobRead, ChainStatus, Vault};
 
 pub(crate) const FOLDER_WAIT_AT_QUIT: Duration = Duration::from_secs(3);
 pub(crate) const TIME_TO_SAVE_AT_QUIT: Duration = Duration::from_secs(1);
@@ -161,6 +162,45 @@ impl SyncFolder {
                 Err(RecvTimeoutError::Timeout) => {}
             }
         }
+    }
+
+    pub(crate) fn real_folder(&self) -> Option<PathBuf> {
+        self.unless_quitting(|vault| std::fs::canonicalize(vault.folder()).ok())
+            .flatten()
+    }
+
+    pub(crate) fn write_blob(
+        &self,
+        scope: &str,
+        id: &str,
+        bytes: Vec<u8>,
+    ) -> Result<(), TransportError> {
+        let (scope, id) = (scope.to_owned(), id.to_owned());
+        self.unless_quitting(move |vault| vault.write_blob(&scope, &id, &bytes))
+            .unwrap_or(Err(TransportError::Cancelled))
+    }
+
+    pub(crate) fn read_blob(&self, scope: &str, id: &str, size: u64) -> BlobRead {
+        let (scope, id) = (scope.to_owned(), id.to_owned());
+        self.unless_quitting(move |vault| vault.read_blob(&scope, &id, size))
+            .unwrap_or(BlobRead::Waiting)
+    }
+
+    pub(crate) fn blob_ids(&self, scope: &str) -> Option<HashSet<String>> {
+        let scope = scope.to_owned();
+        self.unless_quitting(move |vault| vault.blob_ids(&scope))
+            .flatten()
+    }
+
+    pub(crate) fn remove_blobs(&self, scope: &str, ids: &[String]) -> Result<(), TransportError> {
+        let (scope, ids) = (scope.to_owned(), ids.to_vec());
+        self.unless_quitting(move |vault| vault.remove_blobs(&scope, &ids))
+            .unwrap_or(Err(TransportError::Cancelled))
+    }
+
+    pub(crate) fn remove_orphans(&self, scope: &str, wanted: HashSet<String>) {
+        let scope = scope.to_owned();
+        self.unless_quitting(move |vault| vault.remove_orphans(&scope, &wanted));
     }
 
     fn listed(&self, scope: &str, known: HashSet<String>) -> Result<Listing, TransportError> {

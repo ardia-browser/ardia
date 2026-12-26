@@ -139,7 +139,7 @@ impl Tx<'_> {
                             if t.url != url || t.container_id != container {
                                 t.page.wake = None;
                             }
-                            t.url = url;
+                            t.take_address(&url);
                             t.title = spec.title.clone();
                             t.favicon = spec.favicon.clone();
                             t.container_id = container;

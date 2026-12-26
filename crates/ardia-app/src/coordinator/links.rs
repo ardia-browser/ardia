@@ -151,7 +151,7 @@ impl AppCoordinator {
     }
 
     pub fn open_url_at(&self, url: &str, batch: Batch) -> bool {
-        self.open_url_activated(url, batch, LinkActivation::Normal)
+        self.open_url_activated(url, batch, LinkActivation::Normal, false)
     }
 
     pub(crate) fn open_url_activated(
@@ -159,11 +159,13 @@ impl AppCoordinator {
         url: &str,
         batch: Batch,
         activation: LinkActivation,
+        opened_here: bool,
     ) -> bool {
         let arrival = crate::links::LinkArrival {
             front_incognito: crate::links::front_incognito(&self.store.snapshot()),
             activation,
             pointer: None,
+            opened_here,
         };
         self.open_url_seen(url, batch, arrival)
     }
@@ -174,11 +176,6 @@ impl AppCoordinator {
         batch: Batch,
         arrival: crate::links::LinkArrival,
     ) -> bool {
-        let crate::links::LinkArrival {
-            front_incognito,
-            activation,
-            pointer,
-        } = arrival;
         self.link_batches.lock().arrived();
         let state = self.store.snapshot();
         let scripted =
@@ -196,11 +193,8 @@ impl AppCoordinator {
         if let Some(dir) = self.config.data_dir.as_deref() {
             crate::link_sources::note(dir, &source);
         }
-        let origin = LinkOrigin {
-            return_to: crate::little_handoff::app_for_link(source.bundle_id.as_deref()),
-            activation,
-            pointer,
-        };
+        let return_to = crate::little_handoff::app_for_link(source.bundle_id.as_deref());
+        let (origin, front_incognito) = arrival.into_origin(return_to);
         drop(state);
         let ask = crate::control_decide::OpeningAsk {
             url: url.clone(),
@@ -421,7 +415,10 @@ impl AppCoordinator {
                 return;
             }
         }
-        self.create_planned_link(url, plan, &opened, private_window, origin);
+        let file = (origin.opened_here && !options.rewritten).then(|| url.clone());
+        ardia_state::local_opens::opening_here(file.as_slice(), || {
+            self.create_planned_link(url, plan, &opened, private_window, origin)
+        });
     }
 
     pub(crate) fn create_planned_link(

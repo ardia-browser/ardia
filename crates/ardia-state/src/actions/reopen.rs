@@ -346,7 +346,7 @@ impl Tx<'_> {
             .cloned()
         {
             if let Some(t) = self.tab_mut(&tile).filter(|t| !t.page.has_page()) {
-                t.url = entry.tab.url.clone();
+                t.take_address(&entry.tab.url);
                 t.title = entry.tab.title.clone();
                 t.favicon = entry.tab.favicon.clone();
                 t.muted = entry.tab.muted;

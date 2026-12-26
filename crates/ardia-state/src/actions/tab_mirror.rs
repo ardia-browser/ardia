@@ -544,7 +544,7 @@ impl Tx<'_> {
                             e.custom_icon = src.custom_icon.clone();
                             e.tile_letters = src.tile_letters.clone();
                             if follows {
-                                e.url = src.url.clone();
+                                e.take_address(&src.url);
                                 e.title = src.title.clone();
                                 e.favicon = src.favicon.clone();
                             }
@@ -717,7 +717,7 @@ impl Tx<'_> {
                 continue;
             }
             let _ = self.edit_tab(&c.id, Topics::TABS, false, |e| {
-                e.url = holder.url.clone();
+                e.take_address(&holder.url);
                 e.title = holder.title.clone();
                 e.favicon = holder.favicon.clone();
                 e.muted = holder.muted;

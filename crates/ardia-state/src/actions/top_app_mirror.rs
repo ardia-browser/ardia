@@ -154,7 +154,7 @@ fn parked_entries(old: &[ParkedTab], tiles: &[Item], profile: &ProfileId) -> Vec
                 }
                 _ => {
                     let mut snapshot = tab.snapshot();
-                    snapshot.url = home;
+                    snapshot.take_address(&home);
                     snapshot.profile_id = profile.clone();
                     ParkedTab {
                         snapshot,

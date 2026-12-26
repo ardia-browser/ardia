@@ -197,15 +197,20 @@ impl AppCoordinator {
                 }
                 let url = text(params, "url")
                     .ok_or_else(|| ControlError::new("bad_request", "open_url needs a url"))?;
+                let single = crate::links::Batch::SINGLE;
+                let launched = self.control_connection_instance(connection);
                 if !crate::links::is_openable(url)
-                    || !self.open_url_activated(url, crate::links::Batch::SINGLE, activation)
+                    || !self.open_url_activated(url, single, activation, launched)
                 {
                     return Err(ControlError::new("bad_request", "that url can't be opened"));
                 }
                 Ok(json!({ "opened": true }))
             }
             crate::control_protocol::OPEN_QUEUED => self.open_queued(params),
-            crate::control_protocol::OPEN_URLS => self.open_launch_urls(params, activation),
+            crate::control_protocol::OPEN_URLS => {
+                let launched = self.control_connection_instance(connection);
+                self.open_launch_urls(params, activation, launched)
+            }
             crate::control_protocol::OPEN_WINDOW => self.open_launch_window(params),
             "new_tab" => {
                 use crate::control_tabs::{Param, Ty, schema_problem};

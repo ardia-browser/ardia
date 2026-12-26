@@ -1361,6 +1361,7 @@ impl AppCoordinator {
                             front_incognito: front_incognito.clone(),
                             activation: activation.take_for_link(),
                             pointer,
+                            opened_here: true,
                         },
                     );
                 }

@@ -284,6 +284,7 @@ fn a_second_launch_link_keeps_the_first_links_token_until_the_window_opens(
     app.open_launch_urls(
         &serde_json::json!({"urls": ["https://first.example/", "https://second.example/"]}),
         LinkActivation::Token("launch".into()),
+        false,
     )
     .unwrap();
     let state = app.store().snapshot();
@@ -591,7 +592,8 @@ fn external_settings_links_only_activate_the_window_when_requested(cx: &mut gpui
         assert!(app.open_url_activated(
             "ardia://settings",
             crate::links::Batch::SINGLE,
-            activation
+            activation,
+            false
         ));
         let effect = app
             .take_effects()

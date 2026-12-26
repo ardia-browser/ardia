@@ -363,6 +363,7 @@ impl AppCoordinator {
                 let origin = crate::links::LinkOrigin {
                     return_to: None,
                     pointer: None,
+                    opened_here: false,
                     activation: if background {
                         ardia_engine::LinkActivation::Background
                     } else {

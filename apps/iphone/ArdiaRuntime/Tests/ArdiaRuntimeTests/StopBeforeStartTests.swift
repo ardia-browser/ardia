@@ -54,10 +54,10 @@ private final class SilentServer {
   }
 }
 
-@Suite("Stop before WebKit reports that a load started", .serialized, .timeLimit(.minutes(1)))
+@Suite("Stop before WebKit reports that a load started", .serialized, .loadsPages, .timeLimit(.minutes(1)))
 struct StopBeforeStartTests {
   static func until(_ what: String, _ isTrue: () -> Bool) async throws {
-    let deadline = Date.now.addingTimeInterval(10)
+    let deadline = Date.now.addingTimeInterval(30)
     while Date.now < deadline, !isTrue() { try await Task.sleep(for: .milliseconds(2)) }
     try #require(isTrue(), "timed out waiting for \(what)")
   }

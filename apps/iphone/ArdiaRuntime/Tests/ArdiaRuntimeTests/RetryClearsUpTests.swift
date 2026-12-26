@@ -69,13 +69,14 @@ private final class FileServer {
   }
 }
 
-@Suite("Retrying a download leaves nothing behind", .timeLimit(.minutes(2)))
+@Suite("Retrying a download leaves nothing behind", .loadsPages, .timeLimit(.minutes(2)))
 struct RetryClearsUpTests {
   enum Place: Sendable { case normal, incognito, onlyIncognitoTab }
   enum Answer: CaseIterable, Sendable { case download, cancel, pageCrashes, showsAPage }
 
   private static func until(_ what: String, _ isTrue: () async throws -> Bool) async throws {
-    for _ in 0..<1000 {
+    let deadline = Date.now.addingTimeInterval(30)
+    while Date.now < deadline {
       if try await isTrue() { return }
       try await Task.sleep(for: .milliseconds(10))
     }

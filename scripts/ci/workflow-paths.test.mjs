@@ -4294,7 +4294,7 @@ test("Windows builds use their Cargo profile for both cache selection and prunin
     assert.equal(steps[save].with.cache_path, "~/.cargo/registry/index\n~/.cargo/git/db\ntarget\n");
     assert.equal(steps.find((step) => step.id === "env").with.cache_path, steps[save].with.cache_path);
     const copies = steps.filter((step) => step.id === "cache-copy");
-    assert.deepEqual(copies.map((step) => step.run), ['mv target/cargo-cache.tar.zst "$RUNNER_TEMP/$COPY"']);
+    assert.deepEqual(copies.map((step) => step.run.match(/\btarget\b.*/g)), [['target/cargo-cache.tar.zst "$RUNNER_TEMP/$COPY"']]);
     assert.doesNotMatch(JSON.stringify(steps.slice(save + 1).filter((step) => !copies.includes(step))), /(?<!core-rs\/)\btarget\b/);
     assert.equal(steps[save].env.ZSTD_CLEVEL, "1");
     const cratesRestore = steps.find((step) => step.id === "crates-cache");

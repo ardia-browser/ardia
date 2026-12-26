@@ -52,7 +52,12 @@
           try {
             const background = chrome.extension.getBackgroundPage && chrome.extension.getBackgroundPage();
             const ublock = background && background["µBlock"];
-            if (ublock && ublock.isReadyPromise) return ublock.isReadyPromise.then(resolve, reject);
+            if (ublock?.readyToFilter) return resolve();
+            if (ublock?.isReadyPromise) {
+              const started = ublock.isReadyPromise;
+              const ready = ublock.ardiaFilteringReady ? Promise.race([ublock.ardiaFilteringReady, started]) : started;
+              return ready.then(resolve, reject);
+            }
             if (expired()) return reject(new Error("uBlock Origin never started"));
             setTimeout(look, 10);
           } catch (error) {

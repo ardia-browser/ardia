@@ -1287,6 +1287,7 @@ test("Design System lint blocks new violations even when an old one disappears",
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
   const git = (...args) => execFileSync("git", args, { cwd, env, encoding: "utf8" }).trim();
   git("init", "--quiet");
+  git("config", "diff.mnemonicPrefix", "true");
   mkdirSync(join(cwd, ui), { recursive: true });
   const file = ui + "/panel.rs";
   writeFileSync(join(cwd, file), "old\nstable\nother\nremoved\n");
@@ -6940,7 +6941,6 @@ test("every desktop launch starts profiling and attached loops report their turn
 });
 
 test("every uBlock Origin bridge answers once uBO filters, never only when its start sequence settles", () => {
-  const knownSiblings = { "engine/ardiacore-linux/content-blocker/ardia-linux-bridge.js": "#12436" };
   const bridges = ["crates", "engine/ardiacore", "engine/ardiacore-desktop", "engine/ardiacore-linux"]
     .flatMap((dir) => files(dir, (path) => /\.(?:rs|js|mjs|cc|mm)$/.test(path)))
     .filter((path) => {
@@ -6954,8 +6954,7 @@ test("every uBlock Origin bridge answers once uBO filters, never only when its s
     return !filtering || filtering.index > firstWait;
   };
   const offenders = bridges.filter((path) => waitsOnStartOnly(read(path)));
-  assert.deepEqual(offenders.filter((path) => !knownSiblings[path]), [], "a bridge must return on µBlock.readyToFilter before waiting on isReadyPromise, which can stall after uBO already filters");
-  assert.deepEqual(Object.keys(knownSiblings).filter((path) => !offenders.includes(path)), [], "remove fixed bridges from knownSiblings");
+  assert.deepEqual(offenders, [], "a bridge must return on µBlock.readyToFilter before waiting on isReadyPromise, which can stall after uBO already filters");
   for (const path of ["crates/ardia-app/resources/ubo.sh", "packages/ardiacore/scripts/ubo.sh"]) {
     const ubo = read(path);
     assert.match(ubo, /"    µb\.readyToFilter = true;\\n"\n\s+"    ardiaFilteringReady\(\);\\n"\)/, `${path} resolves µb.ardiaFilteringReady the moment uBO starts filtering`);

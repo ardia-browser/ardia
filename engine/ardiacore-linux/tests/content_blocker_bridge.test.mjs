@@ -331,6 +331,19 @@ test("errors are reported, never success: dev failure, unknown operations, forei
   assert.match((await stalled.call("state", {}, { deadlineMs: 50 })).error, /timed out|never started/);
 });
 
+test("state answers once filtering starts even if uBlock never finishes starting", async () => {
+  const { call, ublock } = load({ ublock: fakeUblock({ stalled: true }) });
+  const filtering = Promise.withResolvers();
+  ublock.core.ardiaFilteringReady = filtering.promise;
+  const pending = call("state", {}, { deadlineMs: 500 });
+  await new Promise(setImmediate);
+  ublock.core.readyToFilter = true;
+  filtering.resolve();
+  assert.equal((await pending).value?.networkFilters, 1234);
+  delete ublock.core.ardiaFilteringReady;
+  assert.equal((await call("state", {}, { deadlineMs: 500 })).value?.networkFilters, 1234);
+});
+
 test("a bridge page whose extension context was invalidated replies with that error instead of going silent", async () => {
   const lost = load({ ublock: fakeUblock({ ready: false, invalidated: true }) });
   const reply = await lost.call("state", {}, { deadlineMs: 1500 });

@@ -72,6 +72,7 @@ use changes::push_unique;
 pub(crate) use changes::settle_cast_popovers;
 pub use changes::{ChangeSet, DownloadChange, Topics};
 pub use group_moves::can_move_group;
+use move_tabs::MoveRun;
 pub use new_tab_command::NewTabSource;
 pub use pin_homes::{
     away_from_home, keeps_last_page, left_home, left_pinned_page, reopens_at_pinned_url,

@@ -238,14 +238,10 @@ impl Tx<'_> {
                     ..NewTab::restoring(snapshot)
                 },
             )?;
-            insert_at = self
-                .s
-                .windows
-                .get(&window)
-                .and_then(|w| w.tab_ids.iter().position(|t| t == &id))
-                .map(|i| i + 1);
+            insert_at = self.index_behind(&window, &id);
             copies.push(id);
         }
+        self.batch_tail = None;
         if copies.is_empty() {
             return Err(ActionError::Invalid("the group has no tabs"));
         }
@@ -353,8 +349,9 @@ impl Tx<'_> {
                 .iter()
                 .filter_map(|id| self.s.groups.get(id).cloned()),
         );
+        let mut run = MoveRun::default();
         for tab in &g.tab_ids {
-            self.move_tab(tab, window, usize::MAX)?;
+            self.move_tab_in_run(tab, window, usize::MAX, &mut run)?;
         }
         self.land_carried_groups(window, &family);
         Ok(())
@@ -582,14 +579,10 @@ impl Tx<'_> {
                 };
                 t.unseen = false;
             }
-            insert_at = self
-                .s
-                .windows
-                .get(&window)
-                .and_then(|w| w.tab_ids.iter().position(|t| t == &id))
-                .map(|p| p + 1);
+            insert_at = self.index_behind(&window, &id);
             made.push(id);
         }
+        self.batch_tail = None;
         if made.is_empty() {
             return Err(ActionError::Invalid("the group had no tabs"));
         }

@@ -661,10 +661,10 @@ pub fn leave_groups_keeping(
     gone: &HashSet<TabId>,
     keep: &HashSet<GroupId>,
 ) -> Groups {
-    if !groups
-        .values()
-        .any(|g| !keep.contains(&g.id) && g.tab_ids.iter().any(|t| gone.contains(t)))
-    {
+    let only = gone.iter().next().filter(|_| gone.len() == 1);
+    let leaves = |t: &TabId| only.map_or_else(|| gone.contains(t), |only| t == only);
+    let loses = |g: &Arc<TabGroup>| !keep.contains(&g.id) && g.tab_ids.iter().any(leaves);
+    if !groups.values().any(loses) {
         return groups.clone();
     }
     let mut next = Groups::new();
@@ -676,7 +676,7 @@ pub fn leave_groups_keeping(
         let tab_ids: Vec<TabId> = group
             .tab_ids
             .iter()
-            .filter(|t| !gone.contains(*t))
+            .filter(|t| !leaves(t))
             .cloned()
             .collect();
         if tab_ids.len() == group.tab_ids.len() {

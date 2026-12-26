@@ -112,3 +112,20 @@ test("the permission WebKit was asked for decides, not a name that changes when 
     assert.equal(status.state, state);
   }
 });
+
+test("a change made while the last one is still being told is told once to every status", async () => {
+  const { reply, query } = page();
+  const first = await query({ name: "notifications" });
+  const second = await query({ name: "notifications" });
+  const heard = [];
+  let nested = false;
+  first.addEventListener("change", () => {
+    heard.push(`first ${first.state}`);
+    if (nested) return;
+    nested = true;
+    for (const value of ["denied", "granted"]) reply({ type: "permission", origin: SITE, value });
+  });
+  second.addEventListener("change", () => heard.push(`second ${second.state}`));
+  reply({ type: "permission", origin: SITE, value: "granted" });
+  assert.deepEqual(heard, ["first granted", "first denied", "second denied", "first granted", "second granted"]);
+});

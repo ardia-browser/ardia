@@ -16,15 +16,18 @@
   const watched = new Set();
   const deref = WeakRef.prototype.deref;
   const collected = new FinalizationRegistry((ref) => watched.delete(ref));
+  let changes = 0;
   const setPermission = (value) => {
     if (value === permission) return;
     permission = value;
+    const change = ++changes;
     for (const ref of [...watched]) {
       const status = apply(deref, ref, []);
       if (!status) continue;
       try {
         apply(dispatch, status, [new Plain("change")]);
       } catch (e) {}
+      if (change !== changes) return;
     }
   };
   const token = Math.random().toString(36).slice(2, 10);

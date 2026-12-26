@@ -149,7 +149,7 @@ class MacosLintTest(unittest.TestCase):
         for path in tracked_windows_rs:
             crate_dir = planner.crate_dir_for(path, tree)
             if crate_dir not in allowed_by_crate:
-                allowed_by_crate[crate_dir] = planner.module_allowed_os("HEAD", crate_dir, tree, planner.brace_end)
+                allowed_by_crate[crate_dir] = planner.module_allowed_os("HEAD", crate_dir, tree)
             allowed = allowed_by_crate[crate_dir].get(path, planner.ALL_OS)
             classified = planner.platform_path(path)
             if classified == "windows":

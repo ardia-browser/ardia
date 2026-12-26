@@ -3,18 +3,6 @@ use std::collections::HashMap;
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 
-pub const WEBKIT_SITE_SETTINGS: [&str; 10] = [
-    "camera",
-    "microphone",
-    "location",
-    "notifications",
-    "popups",
-    "javascript",
-    "images",
-    "cookies",
-    "autoplay",
-    "clipboard",
-];
 pub const ASKED_KINDS: [&str; 4] = ["camera", "microphone", "location", "notifications"];
 pub const SITE_RULES: [&str; 6] = [
     "popups",

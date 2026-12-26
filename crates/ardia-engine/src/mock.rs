@@ -5,7 +5,9 @@ use parking_lot::{Mutex, RwLock};
 use serde_json::{Value, json};
 
 mod capture_fixtures;
+mod downloads;
 mod extension_tabs;
+mod leaving;
 pub mod navigation;
 mod page_chrome;
 mod services;
@@ -73,7 +75,7 @@ pub enum MockCall {
 }
 
 enum LeaveAsker {
-    Tab(Responder<bool>),
+    Tab(leaving::AskedTab),
     Window(EngineWindowId),
 }
 
@@ -850,33 +852,6 @@ impl MockBrowserEngine {
         }
     }
 
-    pub fn leave_prompts(&self) -> Vec<EngineTabId> {
-        self.state.lock().leave_prompts.keys().copied().collect()
-    }
-
-    pub fn answer_leave_prompt(&self, tab: EngineTabId, leave: bool) -> bool {
-        let asker = self.state.lock().leave_prompts.remove(&tab);
-        match asker {
-            None => false,
-            Some(LeaveAsker::Tab(responder)) => {
-                responder.send(Ok(leave));
-                true
-            }
-            Some(LeaveAsker::Window(window)) if leave => {
-                if let Ok(entry) = self.state.lock().tab(tab) {
-                    entry.info.asks_before_leaving = false;
-                }
-                let _ = self.window_command(window, WindowCommand::Close);
-                true
-            }
-            Some(LeaveAsker::Window(window)) => {
-                self.bus
-                    .publish(EngineEvent::WindowCloseCancelled { window });
-                true
-            }
-        }
-    }
-
     pub fn set_icon(&self, url: &str, bytes: Vec<u8>) {
         self.state.lock().icons.insert(url.to_owned(), bytes);
     }
@@ -1553,6 +1528,9 @@ impl BrowserEngine for MockBrowserEngine {
                 tab.info.can_go_forward = false;
             }
         }
+        let dir = state.profile(profile).map(|p| p.info.path.clone());
+        drop(state);
+        self.clear_ended_downloads(&dir.unwrap_or_default(), kinds, since_ms);
         Reply::ok(())
     }
 
@@ -1951,17 +1929,6 @@ impl BrowserEngine for MockBrowserEngine {
             .collect())
     }
 
-    fn chrome_window_id(
-        &self,
-        window: EngineWindowId,
-        profile: EngineProfileId,
-    ) -> EngineResult<i32> {
-        let mut state = self.state.lock();
-        state.window(window)?;
-        state.profile(profile)?;
-        Ok((window.get() * 1000 + profile.get()) as i32)
-    }
-
     fn execute_chrome_command(
         &self,
         window: EngineWindowId,
@@ -2087,6 +2054,7 @@ impl BrowserEngine for MockBrowserEngine {
                 }
                 TabCommand::Focus => events.push(EngineEvent::FocusGained { tab }),
                 TabCommand::Close if state.held_closes.contains(&tab) => {}
+                TabCommand::Close | TabCommand::CloseNow if state.closes_after_answer(tab) => {}
                 TabCommand::Close | TabCommand::CloseNow => state.remove_tab(tab, &mut events),
                 TabCommand::Find { text, .. } => {
                     let entry = state.tab(tab)?;
@@ -2502,10 +2470,12 @@ impl BrowserEngine for MockBrowserEngine {
 
     fn ask_before_leaving(&self, tab: EngineTabId) -> Reply<bool> {
         let mut state = self.state.lock();
+        let asks_already = state.leave_prompts.contains_key(&tab);
         match state.tab(tab) {
+            Ok(_) if asks_already => Reply::ok(false),
             Ok(entry) if entry.info.asks_before_leaving => {
                 let (responder, reply) = Reply::channel();
-                state.leave_prompts.insert(tab, LeaveAsker::Tab(responder));
+                state.leave_prompts.insert(tab, LeaveAsker::tab(responder));
                 reply
             }
             Ok(_) => Reply::ok(true),
@@ -3500,6 +3470,15 @@ mod tests {
         let mut leave = engine.ask_before_leaving(tab);
         assert!(engine.answer_leave_prompt(tab, true));
         assert_eq!(leave.try_take(), Some(Ok(true)));
+        for (close, leaves) in [(false, true), (true, false), (true, true)] {
+            let _asked = engine.ask_before_leaving(tab);
+            if close {
+                engine.close_now(tab).unwrap();
+            }
+            assert!(engine.live_tabs().contains(&tab), "a page that asks stays");
+            assert!(engine.answer_leave_prompt(tab, leaves));
+            assert_eq!(engine.live_tabs().contains(&tab), !(close && leaves));
+        }
         assert!(!engine.answer_leave_prompt(tab, true));
         assert!(
             engine

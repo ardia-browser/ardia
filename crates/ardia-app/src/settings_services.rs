@@ -1051,8 +1051,8 @@ async fn import_passwords_csv<E: ardia_engine::BrowserEngine + ?Sized>(
     let Some(path) = chosen_csv(chosen).await? else {
         return Ok(json!({ "cancelled": true }));
     };
-    let credentials = read_picked(path, crate::import_readers::csv::passwords).await?;
-    let total = credentials.len();
+    let (credentials, left_out) = read_picked(path, crate::import_readers::csv::passwords).await?;
+    let total = credentials.len() + left_out;
     let mut saved = 0usize;
     for credential in credentials {
         let origin = origin_of_login(&credential.url);
@@ -1327,6 +1327,26 @@ mod tests {
         assert_eq!(
             futures::executor::block_on(import),
             Ok(json!({ "saved": 1, "skipped": 0 }))
+        );
+    }
+
+    #[test]
+    fn a_password_import_counts_the_rows_it_left_out() {
+        let engine = ardia_engine::MockBrowserEngine::started();
+        engine.set_service_handler("ac_passwords_add", |_, _| Ok(json!({ "ok": true })));
+        let dir = tempfile::tempdir().expect("dir");
+        let file = dir.path().join("logins.csv");
+        std::fs::write(
+            &file,
+            "url,username,password\nhttps://a.example/,alex,pw\nhttps://b.example/,alex,\n,alex,pw\n,,\n",
+        )
+        .expect("write");
+        let (answer, chosen) = oneshot::channel();
+        answer.send(Ok(Some(file))).unwrap();
+        let services = ardia_engine::Services::new(&engine, "/mock/Default");
+        assert_eq!(
+            futures::executor::block_on(import_passwords_csv(services, chosen)),
+            Ok(json!({ "saved": 1, "skipped": 2 }))
         );
     }
 

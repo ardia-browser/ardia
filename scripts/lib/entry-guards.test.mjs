@@ -21,7 +21,6 @@ const GUARDED = [
   "scripts/release/artifact-entry-fetch.mjs",
   "scripts/lint-pipefail-readers.mjs",
   "scripts/engine/upstream-pins.mjs",
-  "scripts/lib/instance.mjs",
   "scripts/gpui-ux-invariants.mjs",
   "scripts/linux/smoke.mjs",
   "scripts/linux/smoke-gpui.mjs",

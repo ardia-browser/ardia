@@ -1780,7 +1780,7 @@ test("the wall-clock pattern catches sleeps, elapsed reads and Instant::now", ()
 
 test("the Mac gives its shortcuts back only when it hears that Ardia became active (#17244)", () => {
   const source = production(read(`${app}/global_hotkey/macos.rs`));
-  assert.doesNotMatch(functionBody(source, "refresh"), /\bapp_active\b|\bapp_in_front\b/, "nothing would tell Ardia to take them again");
+  assert.doesNotMatch(functionBody(source, "refresh"), /\bactive_now\b|\bapp_active\b|\bapp_in_front\b/, "nothing would tell Ardia to take them again");
   assert.match(functionBody(source, "refresh"), /let active = HOT_KEY\.with\(\|h\| h\.borrow\(\)\.active\) == Some\(true\);/);
   const watched = functionBody(source, "watch_activation");
   assert.match(watched, /DidBecomeActiveNotification",\s*Some\(true\)/);

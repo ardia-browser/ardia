@@ -152,7 +152,9 @@ impl BrowserWindowView {
         else {
             return;
         };
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        if !cx.write_to_clipboard(gpui::ClipboardItem::new_string(text)) {
+            return;
+        }
         ardia_telemetry::counts::count("url_copies");
         if self.host.awaits_first_page(&tab.id) {
             ardia_telemetry::counts::count("url_copies_while_pending");

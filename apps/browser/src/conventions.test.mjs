@@ -1728,6 +1728,20 @@ if (ARGS.includes("--expired")) {
     assert.ok(files.length > 100);
     assert.deepEqual(files.filter((path) => bare(readFileSync(REPO + path, "utf8"))), [], "call stopUnshownPage(ifCanStep:) first, as WebTab.goBack() does");
   });
+  test("iPhone test suites that serve pages share a few turns, and clearing website data runs alone (#17283)", () => {
+    const clears = /\b(?:forgetStoredBrowsing|removeData)\b/, serves = /\b(?:\w*Server\(\)|NWListener|loadHTMLString|loadSimulatedRequest)/;
+    const unmarked = (text) => scanFile(text, "swift").code.split(/^(?=@Suite\b)/m).filter((suite) => {
+      const marks = suite.split(/\b(?:struct|class|actor|enum)\b/, 1)[0];
+      return marks.startsWith("@Suite") && (clears.test(suite) ? !marks.includes(".clearsWebsiteData") : serves.test(suite) && !marks.includes(".loadsPages"));
+    }).length;
+    assert.equal(unmarked('@Suite("a", .loadsPages)\nstruct A { let s = SiteServer() }\n@Suite("b")\nstruct B { let c = 1 }\n@Suite("c", .clearsWebsiteData)\nstruct C { func d() { forgetStoredBrowsing() } }'), 0);
+    assert.equal(unmarked('final class FileServer { let l: NWListener }\n@Suite("a")\nstruct A { let s = FileServer() }\n@Suite("b", .loadsPages)\nstruct B { func d() { forgetStoredBrowsing() } }'), 2);
+    assert.equal(unmarked('@Suite(\n  "a struct of pages",\n  .loadsPages\n)\nstruct A { let s = SiteServer() }\n@Suite(\n  .clearsWebsiteData\n)\n@MainActor\nstruct B { func d() { forgetStoredBrowsing() } }'), 0);
+    assert.equal(unmarked('@Suite(\n  "a"\n)\nstruct A { let s = SiteServer(), t = x.loadsPages }\n@Suite(\n  .loadsPages\n)\nstruct B { func d() { forgetStoredBrowsing() } }'), 2);
+    const files = git(["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "apps/iphone/ArdiaRuntime/Tests"]).toString().split("\0").filter((path) => path.endsWith("Tests.swift") && existsSync(REPO + path));
+    assert.ok(files.length > 20);
+    assert.deepEqual(files.filter((path) => unmarked(readFileSync(REPO + path, "utf8"))), [], "add .loadsPages or .clearsWebsiteData to the suite: clearing website data hangs a Back in another suite, and many page suites at once run into their time limits");
+  });
   test("the iPhone's Talk to Me notices are for the PhononCore release every iPhone package pins", () => {
     const { revision, version } = JSON.parse(readFileSync(REPO + "apps/iphone/ArdiaUI/Sources/ArdiaSettings/Resources/PhononCrateNotices.json", "utf8"));
     const resolved = git(["ls-files", "-z", "--", "apps/iphone/**/Package.resolved"]).toString().split("\0").filter(Boolean);

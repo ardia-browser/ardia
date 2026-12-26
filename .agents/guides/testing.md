@@ -9,7 +9,7 @@ first build. Each area also runs on its own:
 | Area | Command | What runs |
 | --- | --- | --- |
 | `crates/` (GPUI desktop) | `scripts/gpui-checks.sh --touched fmt lint clippy test` | Formatting, pattern lint, Clippy and Rust tests for touched crates (`.agents/guides/gpui-checks.md`) |
-| Conventions & invariants | `node apps/browser/src/conventions.test.mjs` and `node --test scripts/gpui-invariants.test.mjs` | Repo-wide conventions, dead agent-doc path check, dated skips and GPUI/Rust static invariants (`.github/workflows/conventions.yml`) |
+| Conventions & invariants | `node apps/browser/src/conventions.test.mjs` and `node --test scripts/gpui-invariants.test.mjs` | Repo-wide conventions, dead agent-doc path check, dated skips and GPUI/Rust static invariants (`.github/workflows/conventions.yml`). A new GPUI check goes in its own file in `scripts/gpui-invariants/`; the command above finds it, and `scripts/lib/gpui-source.mjs` has the shared helpers |
 | Verus proofs (PDD Kit) | `pdd-kit tool verus trust --crate crates/ardia-sync-merge` | Verifies each crate with `[package.metadata.verus]`, its SPOTs and refuted twins, and requires a justified trust account (`.agents/guides/formal-verification.md`, `.github/workflows/verus.yml`) |
 | `packages/core` | `pnpm --filter @ardia/core test` | `src/**/*.test.ts` |
 | `packages/sync` | `pnpm --filter @ardia/sync test` | `swift test`, `node --test`, then the rename's launch migration end to end (`packages/sync/scripts/legacy-migration-e2e.mjs`) |
@@ -401,6 +401,7 @@ everything. A job that reads a new `needs.plan.outputs` value needs it in `JOBS`
 `kani.yml` and `linux-engine-fixtures.yml` follow the same rules through `scripts/ci/matrix-reuse.mjs`, which takes passed jobs
 out of the matrix. Kani drops each job on its own. Fixture shards are dropped together or not at all, since which test runs in
 which shard depends on the number of shards. Fixtures that waited for `land` haven't run yet, so `land` runs them all.
+The query, the scope notice and the fallback those two scripts share with `windows-reuse.mjs` are in `scripts/ci/check-reuse.mjs`.
 
 A push to main that touches `gpui.yml`'s paths tests everything that changed since main's last green `gpui.yml` run. A
 newer push can replace a run that is still waiting; the next one covers its changes too. Without a green run to compare
@@ -431,11 +432,17 @@ Linux, and Windows without `--in-place`, pack the built executables while Cargo 
 reports linked test executables. The final archive list still comes from the selected tests, harnesses and shared
 libraries. Both packing and doctests must finish before pruning the target or writing the manifest. Linux readers
 unmount the disposable overlay during upload and check the unmount result before sticky disk post actions.
+A process left running with a file open under `target` keeps that overlay busy, which fails these jobs. An agent run
+(`scripts/agent/run --ci --runner ubuntu`) stops such processes itself and names them in a warning; still stop what your
+script starts, an emulator for example (#17614).
 The test step lists the chunks and runs them, then the harnesses one at a time (they share the desktop), then the
 `gpui_windows` checks (window icon, foreign window shade, window frame, taskbar icon, file dialogs, shadow knockout,
 `GPUI_WINDOWS_CHECKS` in `gpui-tests.py`, each with its exact passing count) from the built lib test binary
 whenever `gpui_windows` is tested. `verify-windows` then checks that every listed test passed exactly once. A chunk that takes five
 seconds or more prints its test names.
+The sweeps and waits in `WINDOWS_BESIDE_HARNESSES_WEIGHTS` start first, each in its own process, and keep running beside the
+harnesses, so the longest one no longer holds the harnesses up (#17417). List a slow test there only if it opens no window and
+never reads the desktop, the foreground window or the clipboard.
 Every test process `gpui-tests.py` starts prints `==> start <label>` (the chunk's test names, or the harness)
 before it runs, and a heartbeat names each one still running every `GPUI_TESTS_HEARTBEAT` seconds (60). The
 Linux shard, Windows and macOS test steps set `GPUI_TESTS_DEADLINE` well below their job's
@@ -458,13 +465,16 @@ just those packages to rustdoc. Cargo's explicit `--doc` can invoke rustdoc even
 Long Windows command lines can put `--test` inside an `@file`. Filter those invocations too. Keep rustdoc for
 possible code blocks, included or generated docs, and sources outside the crate.
 `GPUI Linux (x64) build` builds once, packs `gpui-linux-tests` and runs doctests. Full runs and scopes
-containing `ardia-ui` use 12 `blacksmith-4vcpu-ubuntu-2404` shards, and scopes with `ardia-app` but not `ardia-ui` use 6.
-Other scopes use one shard for one or two crates, then one per crate up to 12. Tests that mostly sleep on a real
+containing `ardia-ui` use 8 `blacksmith-4vcpu-ubuntu-2404` shards, and scopes with `ardia-app` but not `ardia-ui` use 6.
+Other scopes use one shard for one or two crates, then one per crate up to 8. Tests that mostly sleep on a real
 timer (`LIBTEST_WAITING_TESTS`) are balanced apart from the rest and run in two extra lanes, so they never hold a CPU
 worker. List a test there only when its time barely changes between runs and it has
 no tight real-time budget (`class3_sync_cold_init` stays out, #10507). The planner tests fail when a new content blocker or
-control event test uses one of their fixed waits without being listed. The first shard reports doctests and the last runs the
-attached harnesses. `GPUI Linux shards` verifies every listed test passed exactly once across all reports.
+control event test uses one of their fixed waits without being listed. The first shard reports doctests. The last runs the
+attached harnesses after its libtests, because `attached_linux` checks focus as little as 20 ms after a change and busy
+workers could make it flaky. That shard gets fewer libtests to make up for its longest harness. When a harness gets
+slower, copy its `==> harness ... ended after` time into `LINUX_HARNESS_SECONDS`. `GPUI Linux shards` verifies every
+listed test passed exactly once across all reports.
 When tuning `LIBTEST_SINGLETON_WEIGHTS`, put specific names before broader prefixes. The log reports
 elapsed time for the whole chunk. Split suspected outliers before attributing that time to one test.
 The ten macOS app harnesses share one Cargo target. Run one with
@@ -474,13 +484,18 @@ To repeat a flaky check without the rest, add `--only=<part of its name>`: `carg
 macos_harnesses -- webkit_native --only=early_stop` or `cargo test --locked -p gpui_platform --test attached_macos --
 --only=fades_a_material`. A name that matches nothing fails and lists the names. `webkit_native` can run only its last
 checks this way: the ones written straight into `run()` build on each other. Write a new check as a function in its
-`groups!` list, or in `checks!` for `attached_macos`.
+`groups!` list, or in `checks!` for `attached_macos`. Without `ARDIA_WEBKIT_NATIVE_PART`, `webkit_native` runs every
+part in one process. CI runs one process per part. Each run locks a numbered folder of its own (`own_folder`) for
+`ARDIA_DATA_DIR` and `TMPDIR`, because WebKit's website data is kept per data folder and profile, and its site rules in the
+temp folder. The number is reused, not a process ID, because WebKit never deletes the store it makes for each new folder. The job takes as long as its slowest part (`==> harness webkit_native <part> ended
+after`), so put a slow new check in the shortest one.
 As Cargo reports linked executables, finish `attached_macos` before starting any test lanes. During the
 build, up to two workers draw from the same weighted libtest queue used after Cargo exits. Up to three
-harness lanes run alongside them. Both engine harnesses stream after the attached barrier. Each runs in
+harness lanes run alongside them, and the WebKit lanes, which mostly wait on pages, run in a pool of their own. Both engine harnesses stream after the attached barrier. Each runs in
 its own process. `framework_load` never starts Chromium and `appkit_main_thread` orders its background
 window behind other windows with activation prohibited. Move any future foreground checks to the serial lane.
-Duplicate Cargo messages must never schedule a second run. Run `webkit_native`, `webkit_tab_stores` and
+Duplicate Cargo messages must never schedule a second run. Run `webkit_tab_stores`, each `webkit_native` part
+(`ARDIA_WEBKIT_NATIVE_PART` selects `pages`, `last`, `videos` or `framed-videos`) and
 each `scale` part (`ARDIA_SCALE_PART` selects owner with 4x, auto-hiding sidebar or tabs on top)
 in separate lanes alongside libtest and one sequential lane for the remaining foreground harnesses.
 Reserve one core per foreground lane including WebKit, with at least one libtest worker.

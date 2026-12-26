@@ -78,6 +78,7 @@ pub fn zoom_after(current: f64, direction: i32) -> f64 {
 #[derive(Clone, Debug, PartialEq)]
 pub enum HostCall {
     HapticAlignment,
+    ExtensionShortcut(TabId, gpui::NativeKey),
     RaiseWindow(WindowId),
     Report(crate::report::state::ReportCommand),
     Live(ardia_state::live::LiveCommand),
@@ -367,7 +368,7 @@ struct Recorded {
     media_pips: HashSet<TabId>,
     remembered_pictures: Vec<TabId>,
     finished_tab_switches: Vec<(WindowId, TabId)>,
-    pages_on_screen: Vec<Vec<TabId>>,
+    pages_on_screen: Vec<Vec<ardia_engine::ViewToken>>,
     switcher_keys_up: bool,
     launch_cards: std::collections::HashSet<TabId>,
     user_zooms: Vec<(WindowId, TabId)>,
@@ -387,7 +388,7 @@ struct Recorded {
     access_disclosures: Vec<crate::plugins::disclosure::AccessDisclosure>,
     plugin_programs: Vec<crate::plugins::model::PluginPrograms>,
     official_failure: Option<String>,
-    plugin_removal: Option<plugins::HeldRemoval>,
+    held_plugin_work: plugins::HeldWork,
     site_pages: HashMap<TabId, crate::site::SitePage>,
     site_panels: HashMap<TabId, crate::site::SitePanel>,
     selections: HashMap<TabId, crate::site::model::PageSelection>,
@@ -440,6 +441,7 @@ struct Recorded {
     readers: HashMap<TabId, ReaderStatus>,
     installed_apps: HashMap<TabId, String>,
     confirm_answer: bool,
+    data_clears_to_fail: usize,
     sync_actions: Vec<crate::sync_api::SyncAction>,
     sync_answers: std::collections::VecDeque<crate::sync_api::SyncAnswer>,
     settings_values: HashMap<crate::settings::data::SettingsQuery, serde_json::Value>,
@@ -604,7 +606,7 @@ impl MockUiHost {
         self.recorded.lock().remembered_pictures.clone()
     }
 
-    pub fn take_pages_on_screen(&self) -> Vec<Vec<TabId>> {
+    pub fn take_pages_on_screen(&self) -> Vec<Vec<ardia_engine::ViewToken>> {
         std::mem::take(&mut self.recorded.lock().pages_on_screen)
     }
 
@@ -1125,6 +1127,10 @@ impl MockUiHost {
         self.recorded.lock().prompt_answer = answer;
     }
 
+    pub fn fail_data_clears(&self, count: usize) {
+        self.recorded.lock().data_clears_to_fail = count;
+    }
+
     pub fn set_confirm_answer(&self, answer: bool) {
         self.recorded.lock().confirm_answer = answer;
     }
@@ -1434,8 +1440,8 @@ impl UiHost for MockUiHost {
             .push(tab_id.clone());
     }
 
-    fn pages_on_screen(&self, _window_id: &WindowId, tabs: Vec<TabId>) {
-        self.recorded.lock().pages_on_screen.push(tabs);
+    fn pages_on_screen(&self, _window_id: &WindowId, pages: Vec<ardia_engine::ViewToken>) {
+        self.recorded.lock().pages_on_screen.push(pages);
     }
 
     fn finish_tab_switch(&self, window_id: &WindowId, tab_id: &TabId, _ticket: u64) {
@@ -1590,6 +1596,10 @@ impl UiHost for MockUiHost {
 
     fn plugin_programs(&self) -> Vec<crate::plugins::model::PluginPrograms> {
         self.recorded.lock().plugin_programs.clone()
+    }
+
+    fn relink_programs(&self, plugin: &str) -> Option<plugins::HeldRelink> {
+        self.take_held_relink(plugin)
     }
 
     fn access_disclosures(&self) -> Vec<crate::plugins::disclosure::AccessDisclosure> {
@@ -2034,6 +2044,10 @@ impl UiHost for MockUiHost {
         self.recorded.lock().devtools_layouts.get(&tab_id).copied()
     }
 
+    fn run_extension_shortcut(&self, tab: &TabId, key: gpui::NativeKey) -> bool {
+        self.record_extension_shortcut(tab, key)
+    }
+
     fn take_keyboard_from_page(&self, window: AnyWindowHandle) {
         self.recorded.lock().keyboard = keyboard::KeyboardHolder::Ardia;
         self.record(HostCall::TakeKeyboardFromPage(window.window_id()));
@@ -2276,11 +2290,7 @@ impl UiHost for MockUiHost {
     }
 
     fn extension_new_tab_page(&self, _window_id: &WindowId, tab_id: &TabId) -> Option<String> {
-        let recorded = self.recorded.lock();
-        recorded
-            .extension_new_tab_page
-            .as_ref()
-            .and_then(|_| recorded.extension_new_tab_tabs.get(tab_id).cloned())
+        self.extension_new_tab_page_of(tab_id)
     }
 
     fn opened_new_tab_home(
@@ -2634,7 +2644,13 @@ impl UiHost for MockUiHost {
             profile: profile_id.clone(),
             request,
         });
-        if request.history {
+        let cleared = {
+            let left = &mut self.recorded.lock().data_clears_to_fail;
+            let fails = *left > 0;
+            *left = left.saturating_sub(1);
+            !fails
+        };
+        if request.history && cleared {
             self.act(Action::ClearHistory {
                 profile: profile_id,
                 since: request.since,
@@ -2642,7 +2658,7 @@ impl UiHost for MockUiHost {
             });
         }
         let (answer, reply) = futures::channel::oneshot::channel();
-        let _ = answer.send(true);
+        let _ = answer.send(cleared);
         reply
     }
 

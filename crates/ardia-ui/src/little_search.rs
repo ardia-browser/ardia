@@ -417,7 +417,9 @@ impl LittleSearchView {
         }
         match outcome {
             Outcome::Close => self.dismiss(window, cx),
-            Outcome::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            Outcome::Copy(text) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+            }
             Outcome::Remove(url) => {
                 let profile = window_profile(&self.state, &self.window_id);
                 self.host.dispatch(Action::RemoveHistory { profile, url });

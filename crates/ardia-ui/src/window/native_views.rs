@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::ptr::NonNull;
 
-use ardia_engine::NativeViewHandle;
+use ardia_engine::{NativeViewHandle, ViewToken};
 use ardia_state::TabId;
 use gpui::{
     App, Corners, FocusHandle, Focusable, Global, Hsla, NativeView, NativeViewId, Pixels, Window,
@@ -482,6 +482,11 @@ impl NativeViews {
             .views
             .get(pointer)
             .and_then(|owned| owned.corners)
+    }
+
+    pub fn page_token(&self, tab: &TabId) -> Option<ViewToken> {
+        let pointer = self.slots.get(&(tab.clone(), false))?;
+        ViewToken::from_raw(*pointer as u64)
     }
 
     pub fn view_of(&self, tab: &TabId, owner: WindowId, cx: &App) -> Option<NativeView> {

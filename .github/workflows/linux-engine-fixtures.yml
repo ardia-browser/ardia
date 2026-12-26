@@ -16,6 +16,7 @@ on:
       - "packages/*/package.json"
       - "packages/*/tsconfig.json"
       - "packages/ardiacore/scripts/**"
+      - "crates/ardia-app-host/src/host_loop.rs"
       - "crates/ardia-app/src/content_blocker/scripts.rs"
       - "crates/ardia-app/src/control_signals.rs"
       - "crates/ardia-app/src/control_signals/**"
@@ -286,6 +287,7 @@ jobs:
             /apps/cli/install.sh
             /apps/site/public/rpm/
             /apps/site/src/content/release-notes/
+            /crates/ardia-app-host/src/host_loop.rs
             /crates/ardia-app/src/*.rs
             /crates/ardia-app/src/content_blocker/scripts.rs
             /crates/ardia-app/src/control_signals/

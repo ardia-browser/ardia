@@ -521,7 +521,7 @@ for more than the kernel's default stays, and a setting that can't be read or wr
 
 | Variable | Effect |
 | --- | --- |
-| `ARDIA_BACKGROUND=1` | Becomes the background switch. Background instances never take focus, refuse print, save and DevTools and answer file choosers without a dialog. They never ask polkit. |
+| `ARDIA_BACKGROUND=1` | Becomes the background switch. Background instances never take focus, refuse print, save and DevTools and answer file choosers without a dialog. Text copies in their UI and pages share a private clipboard, and a page's selection stays private too; `true`, `yes` and `--background` hide the app and keep the clipboard private without becoming the background switch. They never ask polkit. |
 | `ARDIA_SWITCHES` | Feature switches. |
 | `ARDIA_INSTANCE` | Read for the downloads folder only. |
 | `HYPRLAND_INSTANCE_SIGNATURE`, `XDG_RUNTIME_DIR` | Become `--ardia-hyprland-instance` and `--ardia-hyprland-runtime-dir`, the only way the Hyprland socket reaches the PiP code. |
@@ -2115,7 +2115,10 @@ longer reached from the GPUI app.
   (106), a held web lock (107) and an IndexedDB lock another page waits for (108). The app host passes it as the `kept_awake` hook, so it covers
   `sleepIfHidden` and `sleepIfUnused`. Sleep Tab from the menu still overrides these, except for a page with a WebRTC call, which it refuses. A live connection counts for as
   long as the page stays open, also after it closed. Uploads, event streams and long fetches have no signal yet
-  (#2050), and Chrome's own timer doesn't ask yet (#12657). Test: `engine/ardiacore-linux/tests/test_kept_awake.py`.
+  (#2050), and a closed WebSocket still counts (#10084). Chrome's own discards ask the same check through
+  `chromium-embedder-discard-veto.patch` (`AskBeforeLinuxDiscards`), and Memory Saver's timer asks again within 10
+  minutes. On Linux that timer is the only one that runs by itself: Chrome's low-memory signal is off by default, and
+  the app turns off the memory check on frozen pages. An extension's `tabs.discard` never asks. Test: `engine/ardiacore-linux/tests/test_kept_awake.py`.
 - **Memory pressure.** Read from PSI, falling back to `MemAvailable`. Power state comes from UPower and
   power-profiles-daemon signals.
 
@@ -2185,6 +2188,9 @@ Linux reads calendars from Evolution Data Server, which GNOME Online Accounts, G
   - The app's host (`ac_linux_app_host.cc`) asks the app first (`preHandleKey`), then the shown page's extensions
     (`ExtensionShortcutPressed`), and sends `extensionActionShortcut` for an extension's action. The rest of this list
     also describes the web interface's host.
+  - A key with Ctrl or Alt that the app itself has no use for, for example while the address bar has the keyboard, goes
+    to the shown page's extensions through `window.op` `extensionShortcut`. The app sends the XKB key code, and
+    `ac_linux_pressed_key.cc` turns it into Chromium's key as for a key pressed in a page.
   - Each browser window keeps a `LinuxExtensionKeybindings` registry (`ac_linux_extension_keybindings.cc`), and
     `chromium-linux-extension-keybindings.patch` stops Chromium's own registry from registering accelerators.
   - Ardia's shortcut table is checked first. A key Ardia binds never reaches an extension, even in text fields.
@@ -2226,6 +2232,13 @@ Linux reads calendars from Evolution Data Server, which GNOME Online Accounts, G
     as request events. Each call answers once a snapshot lists its id in `done`, except `windows.remove`, which is
     never listed there and answers once its window leaves the registry. A request the app refuses fails with the
     app's `extensionRequestFailed` message; one that gets no answer fails after 3 s.
+  - `windows.create` answers once the tabs it opened have an engine tab, so the answer lists them. A tab that never
+    gets one, or a window that never gets the focus or the state asked for, holds the answer for 2 s, and then it lists
+    what exists. Pages Ardia draws itself, such as New Tab, aren't waited for, so their tab is usually missing from
+    the answer.
+  - A window's bounds match stock Chromium: its place on the screen and its size, in DIPs. The host asks the X server
+    on X11. Wayland tells no app where its window is, so there it is always at 0,0, and the size comes with the
+    app's snapshot, about 100 ms after a resize. `windows.onBoundsChanged` isn't sent.
   - Bounds requests are refused. `tabs.update({active: true})` doesn't yet switch the app's tab.
   - A host without the `ArdiaShell.extensionWindows` capability gets no new traffic. Protocol: `spec/engine/api.md`.
 - **Install prompts.** These are never auto-accepted. They show in the window of the tab that asked and end with that

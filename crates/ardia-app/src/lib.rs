@@ -142,6 +142,7 @@ pub mod mouse_gestures;
 pub mod mouse_shortcuts;
 #[cfg(unix)]
 pub use platform::messaging as native_messaging;
+pub mod native_messaging_probe;
 pub mod native_popover;
 pub mod native_ui;
 pub mod net;
@@ -166,6 +167,7 @@ pub mod page_overlays;
 pub mod page_script;
 pub mod page_scroll_direction;
 pub mod page_swipe;
+mod page_theme;
 mod page_window_drag;
 pub(crate) mod page_world;
 pub mod page_zoom;

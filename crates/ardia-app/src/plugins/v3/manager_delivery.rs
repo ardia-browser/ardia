@@ -67,6 +67,13 @@ impl Manager {
         true
     }
 
+    #[cfg(all(test, unix))]
+    pub fn official_install_cancelled(&self, name: &str) -> bool {
+        let installs = self.official_installs.lock();
+        let cancel = installs.get(name).expect("an install is running");
+        cancel.load(Ordering::Acquire)
+    }
+
     pub fn installing_official(&self, name: &str) -> bool {
         self.official_installs.lock().contains_key(name)
     }
@@ -93,8 +100,13 @@ impl Manager {
         let catalog = self.official_catalog();
         let entry = official::entry(&catalog, name).ok_or(NOT_IN_CATALOG)?;
         let root = self.official_root();
+        let turn = self.folders().replace();
         let serial = self.lifecycle.lock();
         if cancel.load(Ordering::Acquire) {
+            ardia_telemetry::counts::count("plugin_v3_official_cancelled");
+            return Err(CANCELLED.to_owned());
+        }
+        if self.closing() {
             return Err(CANCELLED.to_owned());
         }
         if let Some(seen) = replacing
@@ -110,6 +122,7 @@ impl Manager {
         self.stop_locked(name, false);
         self.invalidate_intact(name);
         let installed = official::install_archive(&self.package(entry, &root, cancel), archive);
+        drop(turn);
         if installed.as_ref().err().map(String::as_str) == Some(CANCELLED) {
             ardia_telemetry::counts::count("plugin_v3_official_cancelled");
         }
@@ -137,8 +150,8 @@ impl Manager {
         {
             self.restore_approved_control(&ctx.manifest, true);
         }
+        self.show_placed(name, installed.is_ok());
         drop(serial);
-        self.look_at_officials();
         self.env.changed();
         installed
     }
@@ -338,6 +351,10 @@ impl Manager {
         name: &str,
         confirmed: &RemovalIdentity,
     ) -> PluginRemoval {
+        if self.removal_identity(name).as_ref() == Some(confirmed) {
+            self.cancel_official_install(name);
+        }
+        let turn = self.folders().replace();
         let _serial = self.removal_turn();
         if self.removal_identity(name).as_ref() != Some(confirmed) {
             return PluginRemoval {
@@ -346,7 +363,7 @@ impl Manager {
                 secrets: None,
             };
         }
-        match self.uninstall_official_locked(name) {
+        match self.uninstall_official_locked(name, turn) {
             Ok(Uninstalled { reason, secrets }) => {
                 let _ = self.turn_control_off_for(name);
                 PluginRemoval {
@@ -365,11 +382,16 @@ impl Manager {
 
     #[cfg(test)]
     pub fn uninstall_official(self: &Arc<Self>, name: &str) -> Result<(), String> {
+        let turn = self.folders().replace();
         let _serial = self.lifecycle.lock();
-        self.uninstall_official_locked(name).map(|_| ())
+        self.uninstall_official_locked(name, turn).map(|_| ())
     }
 
-    fn uninstall_official_locked(self: &Arc<Self>, name: &str) -> Result<Uninstalled, String> {
+    fn uninstall_official_locked(
+        self: &Arc<Self>,
+        name: &str,
+        turn: parking_lot::MutexGuard<'_, ()>,
+    ) -> Result<Uninstalled, String> {
         self.cancel_official_install(name);
         if !official::read_receipts(&self.config.data_dir).contains_key(name) {
             return Err(format!("{name} {NOT_OURS}"));
@@ -378,7 +400,9 @@ impl Manager {
         self.disable_locked(name);
         self.invalidate_intact(name);
         let folder = self.official_root().join(name);
-        if let Err(problem) = std::fs::remove_dir_all(&folder)
+        let removed = std::fs::remove_dir_all(&folder);
+        drop(turn);
+        if let Err(problem) = removed
             && problem.kind() != std::io::ErrorKind::NotFound
         {
             self.recheck_officials();

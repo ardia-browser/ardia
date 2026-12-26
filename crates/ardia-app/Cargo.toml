@@ -41,7 +41,7 @@ log.workspace = true
 parking_lot.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-jiff = { version = "1", default-features = false, features = ["std"] }
+jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
 regex = "1"
 futures.workspace = true
 uuid.workspace = true
@@ -80,7 +80,7 @@ objc2-core-graphics = { version = "0.3.2", default-features = false, features = 
 objc2-av-foundation = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-core-media", "objc2-core-video", "AVAssetWriter", "AVAssetWriterInput", "AVMediaFormat", "AVVideoSettings"] }
 objc2-core-video = { version = "0.3.2", default-features = false, features = ["std", "CVBase", "CVPixelBuffer", "CVPixelBufferPool", "CVBuffer", "CVImageBuffer", "CVReturn", "CVPixelFormatDescription"] }
 objc2-core-media = { version = "0.3.2", default-features = false, features = ["std", "CMTime", "CMBase"] }
-objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFString", "CFCGTypes"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFString", "CFPreferences", "CFCGTypes"] }
 
 [features]
 bin = []

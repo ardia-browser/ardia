@@ -1052,6 +1052,61 @@ fn user_and_system_quit_download_prompts_and_plugin_shutdown() {
     assert_eq!(download_questions(&app), [(2, true)]);
 }
 
+fn comes_forward(app: &AppCoordinator) -> bool {
+    app.take_effects().contains(&ShellEffect::ComeForwardToAsk)
+}
+
+#[test]
+fn a_quit_that_waits_for_an_answer_brings_its_question_forward() {
+    let _unanswered = crate::close_warnings::WarningCaptureGuard::new();
+    let (app, mock) = plain_app();
+    open_window(&app, WindowKind::Main, None, None);
+    app.pump();
+    app.dispatch_action(Action::UpdateSettings {
+        patch: SettingsPatch::new().set("warnBeforeQuitting", true),
+        from_sync: false,
+    })
+    .unwrap();
+    app.take_effects();
+    for later in [
+        AppCoordinator::request_quit_from_user,
+        AppCoordinator::request_quit,
+        AppCoordinator::request_quit_to_relaunch,
+    ] {
+        app.request_quit_from_user();
+        assert!(comes_forward(&app), "the question itself");
+        later(&app);
+        assert!(comes_forward(&app), "a later quit shows it again");
+        app.end_quit_attempt(current_attempt(&app));
+        app.take_effects();
+    }
+
+    app.request_quit();
+    assert!(!comes_forward(&app), "nothing asks");
+    app.request_quit();
+    assert!(!comes_forward(&app), "an ending app stays where it is");
+    emit_confirm_downloads(&mock, first_engine_window(&app), 7);
+    app.pump();
+    app.take_effects();
+    app.request_quit();
+    assert!(comes_forward(&app), "the engine's question is open");
+    app.answer_downloads_question(7, true, true);
+    app.take_effects();
+    app.request_quit();
+    assert!(!comes_forward(&app), "it was answered");
+    let window = first_engine_window(&app);
+    emit_confirm_downloads(&mock, window, 8);
+    app.pump();
+    app.take_effects();
+    app.request_quit();
+    assert!(comes_forward(&app), "another one is open");
+    mock.emit(EngineEvent::WindowClosed { window });
+    app.pump();
+    app.take_effects();
+    app.request_quit();
+    assert!(!comes_forward(&app), "it went with its window");
+}
+
 #[test]
 fn a_relaunch_belongs_to_the_quit_that_asked_for_it() {
     let (app, _) = plain_app();

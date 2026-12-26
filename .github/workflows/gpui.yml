@@ -196,6 +196,7 @@ jobs:
             /crates/**/Cargo.toml
             /third_party/gpui/**/Cargo.toml
             /scripts/ci/gpui-plan.py
+            /scripts/ci/check-reuse.mjs
             /scripts/ci/gpui-reuse.mjs
       - id: draft
         name: Resolve draft and full-ci overrides
@@ -1639,6 +1640,9 @@ jobs:
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_windows_tests == 'true' && needs.plan.outputs.reuse_windows != 'true' }}
     runs-on: blacksmith-16vcpu-windows-2025
     timeout-minutes: 60
+    permissions:
+      actions: read
+      contents: read
     env:
       CARGO_TERM_COLOR: never
       CARGO_INCREMENTAL: "1"
@@ -1847,6 +1851,8 @@ jobs:
           main_scope_suffix: ${{ needs.plan.outputs.full == 'true' && 'full' || needs.plan.outputs.windows_refresh == 'true' && 'refresh' || '' }}
           use_lld: "true"
           restore_times: "false"
+          fallback_artifact: gpui-windows-cargo-cache-x64-${{ steps.windows-rust.outputs.channel }}.tar.zst
+          fallback_workflow: .github/workflows/gpui.yml
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: "3.12"
@@ -1879,6 +1885,7 @@ jobs:
         env:
           GPUI_TESTS_DEADLINE: 1500
           GPUI_ATTACHED_CAPTURE_DIR: ${{ runner.temp }}/gpui-attached-captures
+          GPUI_WINDOWS_SELECTORS: ${{ steps.selectors.outputs.path }}
           REPORT: ${{ runner.temp }}/windows.json
           WINDOWS_CHECKS: ${{ contains(format(',{0},', needs.plan.outputs.windows_test_crates_csv), ',gpui_windows,') }}
         run: |
@@ -1896,7 +1903,11 @@ jobs:
           retention-days: 14
       - name: Keep the incremental state of the slowest crates
         if: steps.env.outputs.save == 'true'
-        run: python -I scripts/ci/gpui-tests.py stage-windows-incremental debug
+        env:
+          LOCK: ${{ steps.env.outputs.lock }}
+        run: |
+          python -I scripts/ci/gpui-tests.py stage-windows-incremental debug
+          printf '%s\n' "$LOCK" > target/gpui-lock-hash
       - name: Enable long-distance compression for the Windows Cargo cache
         if: steps.env.outputs.save == 'true'
         run: |
@@ -1921,6 +1932,29 @@ jobs:
           path: ${{ runner.temp }}/gpui-windows-cache-saved.txt
           overwrite: true
           retention-days: 1
+      - name: Name main's copy of the Windows test cache unless a fresh one exists
+        id: cache-copy
+        if: ${{ success() && steps.env.outputs.save == 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+        continue-on-error: true
+        env:
+          COPY: gpui-windows-cargo-cache-x64-${{ steps.windows-rust.outputs.channel }}.tar.zst
+          WORKFLOW_PATH: .github/workflows/gpui.yml
+          MATCHED_KEY: ${{ steps.env.outputs.matched_key }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ARTIFACT="$COPY" timeout 30 bash .github/actions/rust-env/windows-cache.sh copy-is-fresh; then exit 0; fi
+          mv target/cargo-cache.tar.zst "$RUNNER_TEMP/$COPY"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+      - if: steps.cache-copy.outputs.ready == 'true'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: gpui-windows-cargo-cache-x64-${{ steps.windows-rust.outputs.channel }}.tar.zst
+          path: ${{ runner.temp }}/gpui-windows-cargo-cache-x64-${{ steps.windows-rust.outputs.channel }}.tar.zst
+          archive: false
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 2
 
   coverage:
     name: GPUI crates

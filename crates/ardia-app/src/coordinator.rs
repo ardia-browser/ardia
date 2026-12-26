@@ -29,7 +29,7 @@ mod engine_removals;
 mod home;
 mod host_commands;
 mod launch;
-mod leaving;
+pub(crate) mod leaving;
 mod links;
 mod new_tab;
 mod plugin_removal;

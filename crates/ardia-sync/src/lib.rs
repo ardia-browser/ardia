@@ -43,6 +43,8 @@ mod join_claims_tests;
 #[cfg(test)]
 mod main_handshake_tests;
 #[cfg(test)]
+mod moved_pin_tests;
+#[cfg(test)]
 mod phone_interop_tests;
 #[cfg(test)]
 mod pinned_home_tests;
@@ -56,6 +58,7 @@ mod settings_commit_tests;
 mod skipped_profile_tests;
 #[cfg(test)]
 mod tests;
+mod turn_on;
 
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::{Path, PathBuf};
@@ -70,7 +73,7 @@ use ardia_state::sync_api::{
 };
 use ardia_state::sync_engine::Clock;
 use ardia_state::sync_engine::scope::{
-    ScopeOptions, ScopeState, SyncScopeArgs, TransportError, compact, sync_scope,
+    ScopeOptions, ScopeState, SyncScopeArgs, TransportError, compact, put_back, sync_scope,
     take_session_base_writes,
 };
 use ardia_state::{BrowserStore, ProfileId};
@@ -572,7 +575,7 @@ impl SyncEngine {
                 && chosen.starts_with(&drive),
             exists,
             writable: exists && writable(&chosen),
-            has_sync_data: exists && vault::has_sync_data(&chosen),
+            has_sync_data: exists && vault::has_sync_data(&chosen).unwrap_or(false),
             drive_cleanup_pending: drive::configured() && self.pending_drive_cleanup().is_some(),
         }
     }
@@ -586,7 +589,7 @@ impl SyncEngine {
             self.policy().platform,
             path,
             enabled_folder.as_deref(),
-            |path| vault::has_sync_data(Path::new(path)),
+            |path| vault::has_sync_data(Path::new(path)).unwrap_or(false),
         )
         .or_else(|| self.default_folder_path())
         .map(|path| self.folder_info(Some(&path)));
@@ -872,7 +875,7 @@ impl SyncEngine {
             writer.migrated();
         }
         let mut meta = (*head.doc).clone();
-        *scopes = (*head.scopes).clone();
+        put_back(scopes, (*head.scopes).clone());
         let device = meta.device_id.clone().unwrap_or_default();
         let mut known = Clock::new(&device, meta.clock.as_deref());
         if let Some(saved) = head.clock.as_deref() {
@@ -2034,9 +2037,12 @@ impl SyncEngine {
         Ok(())
     }
 
-    pub fn turn_on(&self, folder: &str) -> Result<(), TurnOnError> {
+    fn set_up_in(&self, folder: &str, beside_data: bool) -> Result<(), TurnOnError> {
         if !self.policy().folder_sync_supported && google_drive_account(folder).is_none() {
             return Err(TurnOnError::Folder(SYNC_FOLDERS_UNSUPPORTED.to_owned()));
+        }
+        if google_drive_account(folder).is_none() {
+            turn_on::check_folder(folder, beside_data)?;
         }
         let device = ardia_state::sync_engine::sync_core::new_file_id()
             .map_err(|_| TurnOnError::Unavailable)?;
@@ -2115,6 +2121,7 @@ impl SyncEngine {
                     .is_empty()
             } else {
                 vault::has_sync_data(Path::new(&folder))
+                    .map_err(|_| PhraseProblem::FolderMissing)?
             };
             return Err(if found {
                 PhraseProblem::Mismatch
@@ -2558,7 +2565,7 @@ impl SyncEngine {
             let landed = matches!(committed, Ok(()) | Err(CommitError::Unsynced(_)));
             if !landed || (added.is_none() && !adds.is_empty()) {
                 merge_back(&mut doc.lock(), prior_doc);
-                *scopes = prior_scopes;
+                put_back(scopes, prior_scopes);
                 if committed == Err(CommitError::Stale) {
                     writer.take_broken();
                     drop(inner);

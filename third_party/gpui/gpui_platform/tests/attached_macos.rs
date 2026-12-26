@@ -143,6 +143,7 @@ mod macos {
         hosted_window_can_be_replaced_at_once,
         hosted_window_will_close_stops_display_link_immediately,
         recovery_draws_the_owed_frame_without_a_display_link,
+        a_key_that_asks_for_a_frame_draws_it_without_waiting_for_the_display_link,
         a_restarted_frame_source_never_shows_an_older_sidebar,
         a_link_whose_drawables_never_come_back_draws_again =
             renewed_layer::a_link_whose_drawables_never_come_back_draws_again,
@@ -2980,6 +2981,136 @@ mod macos {
         );
         gpui_macos::wait_for_last_frame(&*window).expect("the recovery frame renders");
         set_host_visible(&host, false);
+    }
+
+    fn a_key_that_asks_for_a_frame_draws_it_without_waiting_for_the_display_link() {
+        let platform = MacPlatform::new_attached();
+        let host = display_link_host();
+        let (window, gpui_view) = open_hosted(&platform, 152, &host, None);
+        let window: Rc<dyn PlatformWindow> = window.into();
+        set_host_visible(&host, true);
+        let state = window.debug_state();
+        if state["frame_source"]["kind"] != "CAMetalDisplayLink"
+            || state["frame_source"]["gesture_present"] != true
+            || state["present_mode"]["direct_present"] != true
+        {
+            return;
+        }
+        start_link_burst(&*window);
+        let wake: Rc<dyn Fn()> = Rc::from(window.frame_waker().unwrap());
+        let (draws, mut drew) = counter();
+        window.on_request_frame(Box::new({
+            let (window, wake) = (Rc::downgrade(&window), wake.clone());
+            move |_| {
+                wake();
+                let window = window.upgrade().unwrap();
+                let mut scene = Scene::default();
+                scene.insert_primitive(page_view(16, scaled(0., 0., 400., 400.)));
+                scene.insert_primitive(solid_quad(scaled(600., 20., 40., 40.), gpui::red()));
+                scene.finish();
+                if window.draw(&scene) {
+                    gpui_macos::wait_for_last_frame(&*window).expect("the frame renders");
+                    drew();
+                }
+            }
+        }));
+        window.on_input(Box::new({
+            let wake = wake.clone();
+            move |input| {
+                let asks =
+                    matches!(&input, PlatformInput::KeyDown(key) if key.keystroke.key == "space");
+                if asks {
+                    wake();
+                }
+                DispatchEventResult {
+                    propagate: false,
+                    default_prevented: true,
+                    invalidated: asks,
+                }
+            }
+        }));
+        window.on_key_down_before_native_view(Box::new(move |key_down| {
+            let taken = key_down.keystroke.key == "space";
+            if taken {
+                wake();
+            }
+            taken
+        }));
+        let page: Retained<AnyObject> = unsafe { msg_send![page_class(), new] };
+        let page_id = NativeViewId::for_test(16);
+        let attachment =
+            unsafe { window.attach_native_view(page_id, NonNull::from(&*page).cast::<c_void>()) }
+                .expect("native views attach to hosted windows");
+        window.on_hit_test_native_view(Box::new(move |_| Some(page_id)));
+        window.schedule_frame();
+        assert!(
+            run_main_queue_until(|| draws.get() > 2),
+            "the page is shown: {}",
+            window.debug_state()
+        );
+        let attached = || window.debug_state()["frame_source"]["attached"] == true;
+        let press = |route: &str, characters: &CStr, code: u16| {
+            assert!(run_main_queue_until(attached), "{}", window.debug_state());
+            let before = draws.get();
+            let command = route == "key equivalent over a page";
+            let event = key_event(&host, characters, code, command);
+            let native = NonNull::from(&*event).cast();
+            let mut page_got_it = false;
+            unsafe {
+                match route {
+                    "GPUI's view" => {
+                        let _: () = msg_send![gpui_view, keyDown: &*event];
+                    }
+                    "key over a page" => {
+                        macos_hosted_window::send_event(window_pointer(&host), native, || {
+                            page_got_it = true;
+                        });
+                    }
+                    _ => {
+                        macos_hosted_window::perform_key_equivalent(
+                            window_pointer(&host),
+                            native,
+                            || {
+                                page_got_it = true;
+                                false
+                            },
+                        );
+                    }
+                }
+            }
+            (draws.get() - before, page_got_it)
+        };
+        for route in [
+            "GPUI's view",
+            "key over a page",
+            "key equivalent over a page",
+        ] {
+            let over_page = route != "GPUI's view";
+            window.set_focused_native_view(over_page.then_some(page_id));
+            for _ in 0..3 {
+                let (drew, _) = press(route, c"\r", 36);
+                assert_eq!(drew, 0, "{route}: a key that changes nothing draws nothing");
+                assert!(attached(), "{route}: and leaves the display link alone");
+                assert_eq!(
+                    press(route, c" ", 49),
+                    (1, false),
+                    "{route}: the key's own frame is drawn before the key returns, and the page never sees the key: {}",
+                    window.debug_state()
+                );
+                assert!(in_gesture_mode(&*window), "{route}");
+                assert!(!attached(), "{route}");
+            }
+        }
+        assert!(
+            run_main_queue_until(|| attached() && !in_gesture_mode(&*window)),
+            "the display link comes back: {}",
+            window.debug_state()
+        );
+        set_host_visible(&host, false);
+        window.on_request_frame(Box::new(|_| {}));
+        drop(attachment);
+        drop(window);
+        drain_window_teardown(platform.as_ref());
     }
 
     fn cv_display_link_fallback_renders_and_handles_occlusion() {

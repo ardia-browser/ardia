@@ -442,6 +442,20 @@ pub(in crate::scope) fn round_at(
     shelf: &Shelf,
     at: Millis,
 ) -> (bool, Vec<Apply>) {
+    round_when(device, shelf, at, at)
+}
+
+thread_local! {
+    static PASSED: Cell<Millis> = const { Cell::new(0) };
+}
+
+pub(in crate::scope) fn round_when(
+    device: &mut Device,
+    shelf: &Shelf,
+    at: Millis,
+    passed: Millis,
+) -> (bool, Vec<Apply>) {
+    PASSED.set(passed);
     let applied = Applied::default();
     let mut adapters: Vec<Box<dyn Adapter>> = vec![Box::new(Applying(applied.clone()))];
     let mut clock = Clock::with_now("ME", Some(&device.clock), now);
@@ -453,7 +467,10 @@ pub(in crate::scope) fn round_at(
         clock: &mut clock,
         device: "ME",
         now: &|| at,
-        options: ScopeOptions::default(),
+        options: ScopeOptions {
+            through_sleep: || PASSED.get(),
+            ..ScopeOptions::default()
+        },
     });
     device.clock = clock.last();
     (done.is_ok(), applied.take())

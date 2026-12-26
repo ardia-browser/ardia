@@ -4704,7 +4704,7 @@ impl BrowserWindowView {
                 _ => self.natives.round(&tab, false, shape, window, cx),
             }
             self.watch_page_focus(&tab, &view, window, cx);
-            self.drawn_pages.add(Some(&tab), Some(&view));
+            self.drawn_pages.add(&self.natives, Some(&tab), Some(&view));
             views.insert(tab, view);
         }
         crate::window::viewports::publish(me, views);
@@ -4897,12 +4897,14 @@ impl BrowserWindowView {
                     .as_ref()
                     .and_then(|outgoing| self.natives.view_of(outgoing, self.gpui_window, cx));
                 if outgoing.is_none() || kept.is_some() {
-                    self.drawn_pages.add(outgoing.as_ref(), kept.as_ref());
+                    self.drawn_pages
+                        .add(&self.natives, outgoing.as_ref(), kept.as_ref());
                     pane.configure(&kept, !is_peek, hold);
                     out.insert(crate::window::switch_hold::held_slot(&tab.id), (kept, None));
                 }
             }
-            self.drawn_pages.add(Some(&tab.id), page.as_ref());
+            self.drawn_pages
+                .add(&self.natives, Some(&tab.id), page.as_ref());
             out.insert(tab.id.clone(), (page, devtools));
         }
         let page_had_focus = page_had_focus || self.picture_left_without_focus(window, cx);
@@ -5336,7 +5338,7 @@ impl Render for BrowserWindowView {
         crate::sidebar::drag::note_frame();
         let glows = crate::ntp::GlowPass::begin();
         let root = self.render_root(window, cx);
-        self.keyboard.follow(&self.focus, &self.host, window, cx);
+        self.follow_who_takes_keys(window, cx);
         crate::pages::downloads::probe_files_after_draw(cx);
         self.follow_glow(glows.end(), window, cx);
         self.resume_switch_redraw_for_late_glide(window, cx);
@@ -6361,19 +6363,9 @@ impl BrowserWindowView {
                     }
                 },
             ))
-            .capture_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
-                let active = view
-                    .state
-                    .active_tab(view.window_id.as_str())
-                    .map(|tab| tab.id.clone());
-                if let Some(tab) = active
-                    && crate::media::share::picker_key(&view.host, &tab, &event.keystroke.key)
-                {
-                    cx.stop_propagation();
-                    window.refresh();
-                }
-            }))
+            .capture_key_down(cx.listener(Self::share_picker_takes_key))
             .on_key_down(cx.listener(Self::tab_into_toast))
+            .on_key_down(cx.listener(Self::unused_key_runs_extension))
             .on_key_down(cx.listener(Self::key_opens_extension_bar))
             .on_key_up(cx.listener(|view, event: &gpui::KeyUpEvent, _, _| {
                 let key = event.keystroke.key.as_str();

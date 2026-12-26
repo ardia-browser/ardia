@@ -145,6 +145,8 @@ ardia_sources = [
   "ac_site_data_clear.cc",
   "ac_site_settings.cc",
   "ac_storage_clears.h",
+  "ac_tab_history_files.cc",
+  "ac_tab_history_files.h",
   "ac_tab_restore.cc",
   "ac_tab_restore.h",
   "ac_tab_restore_history.cc",

@@ -417,6 +417,10 @@
       "status": "macOS-only",
       "reason": "macOS MetalFX video upscaling state query"
     },
+    "engine.writeClipboardText": {
+      "status": "linux-only",
+      "reason": "Hands a hidden Linux instance's own copies to its pages' private clipboard; Windows pages keep the system clipboard"
+    },
     "profile.sleepIdleProfile": {
       "status": "tracked",
       "issue": 13142,

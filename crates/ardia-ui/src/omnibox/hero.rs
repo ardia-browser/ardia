@@ -382,7 +382,9 @@ impl BrowserWindowView {
         match outcome {
             Outcome::Stay => {}
             Outcome::Close => self.close_panel(window, cx),
-            Outcome::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            Outcome::Copy(text) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+            }
             Outcome::Remove(url) => {
                 let profile = self
                     .state

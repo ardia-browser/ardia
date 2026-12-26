@@ -17,9 +17,11 @@ mod extraction;
 mod interrupted;
 mod parts;
 mod superseded;
+mod turns;
 pub use apply_records::ApplyRecords;
 pub use drops::drop_keys;
 pub use parts::{Outline, Overview, PART_BYTES};
+pub use turns::put_back;
 
 pub type Origin = (String, u64);
 
@@ -143,6 +145,7 @@ pub struct ScopeRuntime {
     replaced: Option<interrupted::Replaced>,
     lost: HashMap<String, interrupted::Lost>,
     interruptions: u32,
+    snapshot_wait: Option<turns::Wait>,
 }
 
 impl std::fmt::Debug for ScopeRuntime {
@@ -849,6 +852,7 @@ pub struct ScopeOptions<'a> {
     pub compact_after_logs: usize,
     pub compact_log_share: f64,
     pub compact_interval: Millis,
+    pub snapshot_turn: Millis,
     pub prune_grace: Millis,
     pub damaged_give_up: Millis,
     pub persist: Option<Box<Persist<'a>>>,
@@ -858,6 +862,7 @@ pub struct ScopeOptions<'a> {
     pub before_durable: Option<Box<BeforeDurable<'a>>>,
     pub launch: String,
     pub monotonic: fn() -> f64,
+    pub through_sleep: fn() -> Millis,
     pub native_save_ms: f64,
 }
 
@@ -875,15 +880,6 @@ pub fn this_launch() -> &'static str {
     })
 }
 
-pub fn steady_ms() -> f64 {
-    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    START
-        .get_or_init(std::time::Instant::now)
-        .elapsed()
-        .as_secs_f64()
-        * 1000.0
-}
-
 impl Default for ScopeOptions<'_> {
     fn default() -> Self {
         ScopeOptions {
@@ -896,6 +892,7 @@ impl Default for ScopeOptions<'_> {
             compact_after_logs: 400,
             compact_log_share: 0.25,
             compact_interval: 10 * 60_000,
+            snapshot_turn: turns::TURN,
             prune_grace: 60 * 60_000,
             damaged_give_up: 86_400_000,
             persist: None,
@@ -904,7 +901,8 @@ impl Default for ScopeOptions<'_> {
             before_apply: None,
             before_durable: None,
             launch: this_launch().to_owned(),
-            monotonic: steady_ms,
+            monotonic: crate::clocks::steady_ms,
+            through_sleep: crate::clocks::through_sleep_ms,
             native_save_ms: super::apply_batches::NATIVE_SAVE_MS,
         }
     }
@@ -1567,8 +1565,8 @@ pub fn pull(
         unreadable,
         pending,
         present,
-    } = interrupted::merge_or_undo(state, clock, transport, scope, overview, now)?;
-    state.forget_found_files(&read, options.damaged_give_up);
+    } = interrupted::merge_or_undo(state, clock, transport, scope, overview, options)?;
+    state.forget_found_files(&read, options);
     state.files.retain(|id, _| present.contains(id));
     state.runtime.retry_at.retain(|id, _| present.contains(id));
     note_file_health(
@@ -1697,7 +1695,7 @@ pub fn compact(
     options: &mut ScopeOptions,
     force: bool,
 ) -> Result<bool, TransportError> {
-    if !force && !compaction_due(state, now, options) {
+    if !force && !state.may_write_snapshot(device, now, options) {
         let wait = transport.removal_wait(options.prune_grace);
         let ids = superseded::files(&state.files, now, wait);
         let _ = prune(state, transport, scope, ids);
@@ -1940,7 +1938,6 @@ fn sync_cycle(args: SyncScopeArgs) -> Result<CycleResult, TransportError> {
         monotonic: (options.monotonic)(),
         native_save_ms: options.native_save_ms,
     };
-    state.count_waiting(now());
     super::apply_batches::start_applying(state, now(), started);
     super::apply_batches::settle_owed_retirements(state, &mut options);
     let give_up = options.damaged_give_up;

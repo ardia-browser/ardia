@@ -269,11 +269,12 @@ impl AppCoordinator {
             .window(window.as_str())
             .and_then(|w| w.chrome.popover.clone());
         let next = (shown.as_ref() != Some(&popover)).then_some(popover);
-        self.dispatch_quietly(Action::SetPopover {
+        self.dispatch_action(Action::SetPopover {
             window,
             popover: next,
-        });
-        Ok(CommandOutcome::Ran)
+        })
+        .map(|_| CommandOutcome::Ran)
+        .map_err(|e| e.to_string())
     }
 
     pub fn copy_text(&self, text: String) {

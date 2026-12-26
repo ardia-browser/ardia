@@ -260,6 +260,7 @@ fn merge_update(into: &mut PageUpdate, from: PageUpdate) {
         fullscreen,
         requested,
         history_taken,
+        opened_by_page,
     } = from;
     into.history_taken |= history_taken;
     if favicon.is_some() {
@@ -291,7 +292,8 @@ fn merge_update(into: &mut PageUpdate, from: PageUpdate) {
         blocked_requests,
         engine_tab_id,
         fullscreen,
-        requested
+        requested,
+        opened_by_page
     );
 }
 
@@ -583,6 +585,13 @@ impl AppCoordinator {
             return;
         };
         self.person_pressed_page(&tab);
+        if payload
+            .pointer("/data/key")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+        {
+            return;
+        }
         self.select_pressed_half(&window, tab);
         self.page_pressed_in(window);
     }
@@ -740,6 +749,7 @@ impl AppCoordinator {
         }
         if matches!(event, EngineEvent::LoadingChanged { loading: false, .. }) {
             self.flush_deferred_visit(&tab, None);
+            self.reread_picture_theme(&tab, event.tab());
             self.recheck_missing_page_icon(&tab, batch.waiting_url(&tab));
             if Self::USES_PAGE_SCRIPT_TINT && self.bridge.lock().take_theme_stale(&tab) {
                 update.theme_color = Some(None);
@@ -1867,7 +1877,7 @@ impl AppCoordinator {
         }
     }
 
-    fn shelter_private_tab(&self, tab: EngineTabId, known: &Owner, info: &TabInfo) {
+    fn shelter_private_tab(&self, tab: EngineTabId, known: &Owner, info: &TabInfo, by_page: bool) {
         let Some((window, Some(placeholder))) =
             self.open_window_for(WindowKind::Incognito, Some(known), info.profile)
         else {
@@ -1880,11 +1890,12 @@ impl AppCoordinator {
         };
         log::info!("{tab} is private, so it moves to its own private window");
         self.bridge.lock().strays.insert(window, tab);
-        if !info.url.is_empty() {
+        if by_page || !info.url.is_empty() {
             self.dispatch_quietly(Action::UpdatePage {
                 tab: placeholder,
                 update: PageUpdate {
-                    url: Some(info.url.clone()),
+                    opened_by_page: by_page.then_some(true),
+                    url: (!info.url.is_empty()).then(|| info.url.clone()),
                     title: (!info.title.is_empty()).then(|| info.title.clone()),
                     ..PageUpdate::default()
                 },
@@ -1986,6 +1997,8 @@ impl AppCoordinator {
             None => return,
         };
         let info = engine.tab_info(tab).unwrap_or_default();
+        let by_page = opener.is_some_and(|opener| self.state_tab(opener).is_some())
+            && !is_chromium_new_tab_page(&info.url);
         let known = info.profile.and_then(|profile| self.profile_owner(profile));
         let (window_private, window_engine_profile) = {
             let state = self.store.snapshot();
@@ -1999,7 +2012,7 @@ impl AppCoordinator {
         if let Some(known) = known.as_ref().filter(|known| known.owner.is_private())
             && (!window_private || elsewhere)
         {
-            self.shelter_private_tab(tab, known, &info);
+            self.shelter_private_tab(tab, known, &info, by_page);
             return;
         }
         if disposition == "popup" && self.opens_popup_window(window, tab, opener) {
@@ -2016,6 +2029,15 @@ impl AppCoordinator {
             Some(placeholder) if self.store.snapshot().tab(placeholder.as_str()).is_some() => {
                 let opener = opener.and_then(|opener| self.state_tab(opener));
                 self.give_opener_container(&placeholder, opener.as_ref());
+                if by_page {
+                    self.dispatch_quietly(Action::UpdatePage {
+                        tab: placeholder.clone(),
+                        update: PageUpdate {
+                            opened_by_page: Some(true),
+                            ..PageUpdate::default()
+                        },
+                    });
+                }
                 placeholder
             }
             _ => {
@@ -2095,7 +2117,6 @@ impl AppCoordinator {
                 if routed {
                     return;
                 }
-                let by_page = opener.is_some() && !is_chromium_new_tab_page(&info.url);
                 match self.list_engine_tab(
                     &state_window,
                     LinkSpace { profile, container },
@@ -2942,41 +2963,6 @@ impl AppCoordinator {
             .snapshot()
             .tab(tab.as_str())
             .is_some_and(|listed| crate::scroll_zoom::runs_page_script(&listed.url))
-    }
-
-    fn mark_page_theme_stale(&self, tab: &TabId) {
-        if !Self::USES_PAGE_SCRIPT_TINT {
-            return;
-        }
-        let had_theme = self
-            .store
-            .snapshot()
-            .tab(tab.as_str())
-            .is_some_and(|listed| listed.live.theme_color.is_some());
-        if had_theme {
-            self.bridge.lock().runtime_mut(tab).engine.theme_stale = true;
-        }
-    }
-
-    fn note_page_theme(&self, tab: EngineTabId, json: &str) {
-        let Some(state_tab) = self.state_tab(tab) else {
-            return;
-        };
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
-            return;
-        };
-        self.bridge.lock().take_theme_stale(&state_tab);
-        let color = value
-            .get("color")
-            .and_then(serde_json::Value::as_str)
-            .and_then(RgbaColor::parse);
-        self.dispatch_quietly(Action::UpdatePage {
-            tab: state_tab,
-            update: PageUpdate {
-                theme_color: Some(color),
-                ..PageUpdate::default()
-            },
-        });
     }
 
     fn note_page_scroll(&self, tab: EngineTabId, json: &str) {

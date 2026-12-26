@@ -21,12 +21,20 @@ const DESKTOP_HOSTS_ONLY_OPS = new Map([
     "engine.setDefaultSearchEngine",
     "syncs Chromium's own page context menu search, which the Linux and Windows hosts show; macOS builds its own menu",
   ],
+  [
+    "window.extensionShortcut",
+    "offers a key the app didn't use to extensions; on macOS the engine owns the window and sees every key itself",
+  ],
+  [
+    "profile.clearBrowsingData",
+    "macOS calls the ac_browsing_data_clear service behind it directly",
+  ],
 ]);
 const EXTENSION_VIEW_ONLY_OPS = new Set(["setPopupMaxHeight"]);
 const ALLOWED_DESKTOP_VERBS = new Set(["tab.op", "tab.call", "tab.close", "tab.show"]);
 const ALLOWED_MACOS_DISPATCHES = new Set(["TabOps", "tabAsync", "ffi", "alias"]);
 const OUT_OF_SCOPE_TAB_HANDLERS = {
-  macTabOps: new Set(["info", "pageWindowDragDocumentCurrent", "popupFeatures"]),
+  macTabOps: new Set(["closeAgreed", "info", "pageWindowDragDocumentCurrent", "popupFeatures"]),
   macTabAsync: new Set(["captureFrame", "pageWindowDragHit"]),
   sharedTabCalls: new Set(["setFrozen"]),
   winMethods: new Set([
@@ -158,7 +166,7 @@ const inferRustScope = (body) => {
   if (body.includes("\"profile.op\"") || body.includes("WireTarget::Profile") || /\bProfile\(/.test(body)) {
     return "profile";
   }
-  if (body.includes("\"window.op\"") || body.includes("open_by_op(") || body.includes("wire_window_profile_sync")) {
+  if (body.includes("\"window.op\"") || body.includes("open_by_op(") || body.includes("window_query(") || body.includes("window_op_payload(") || body.includes("wire_window_profile_sync")) {
     return "window";
   }
   if (body.includes("\"tab.op\"") || body.includes("tab_query(") || body.includes("WireTarget::Tab") || /\bTab\(/.test(body)) {
@@ -204,6 +212,8 @@ export function extractDeclaredOps() {
   for (const file of [
     "crates/ardia-engine/src/desktop_ops.rs",
     "crates/ardia-engine/src/desktop.rs",
+    "crates/ardia-engine/src/desktop/extension_requests.rs",
+    "crates/ardia-engine/src/desktop/clipboard.rs",
     "crates/ardia-engine/src/wire_engine/mod.rs",
   ]) {
     const code = production(read(file));
@@ -366,7 +376,8 @@ function extractRustRouting() {
     }
   }
   const linuxOnlyRustOps = new Set();
-  for (const fn of extractFnBlocks(desktopCode)) {
+  const clipboardCode = production(read("crates/ardia-engine/src/desktop/clipboard.rs"));
+  for (const fn of [...extractFnBlocks(desktopCode), ...extractFnBlocks(clipboardCode)]) {
     if (!/self\.backend\(\)\s*!=\s*EngineBackend::Linux[\s\S]*?EngineError::Unsupported/.test(fn.body)) {
       continue;
     }

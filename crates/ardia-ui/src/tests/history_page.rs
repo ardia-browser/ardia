@@ -142,6 +142,24 @@ fn clear_browsing_data_asks_the_host_for_the_last_hour(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn a_failed_clear_says_so_and_can_be_tried_again(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    visit(&browser, cx, "https://recent.example/", "Recent");
+    open_history(&browser, cx);
+    browser.host.fail_data_clears(1);
+    browser.click(cx, "history-clear-data");
+    browser.click(cx, "clear-data-confirm");
+    browser.redraw(cx);
+    assert!(browser.bounds(cx, "clear-data-dialog").is_some());
+    assert!(browser.bounds(cx, "clear-data-error").is_some());
+    assert_eq!(history_urls(&browser).len(), 1);
+    browser.click(cx, "clear-data-confirm");
+    browser.redraw(cx);
+    assert!(browser.bounds(cx, "clear-data-dialog").is_none());
+    assert!(history_urls(&browser).is_empty());
+}
+
+#[gpui::test]
 fn the_clear_command_opens_history_with_the_dialog(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     browser.update(cx, |view, window, cx| {

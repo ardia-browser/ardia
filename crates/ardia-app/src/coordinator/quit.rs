@@ -104,8 +104,26 @@ impl AppCoordinator {
         if fresh {
             self.drop_held_update_if(|held_for, _| held_for != id, "a new quit began");
             crate::updater::drop_install_queued_on_a_check();
+        } else {
+            self.show_open_quit_question();
         }
         fresh.then_some(id)
+    }
+
+    fn show_open_quit_question(&self) {
+        let Some(attempt) = *self.quit_attempt.lock() else {
+            return;
+        };
+        let open = if attempt.handed_to_engine {
+            let asked = self.bridge.lock().prompts.quitting_downloads();
+            self.engine()
+                .is_some_and(|engine| asked.iter().any(|key| engine.events().has_open_prompt(key)))
+        } else {
+            attempt.update_hold_until.is_none()
+        };
+        if open {
+            self.effect(ShellEffect::ComeForwardToAsk);
+        }
     }
 
     pub(crate) fn mark_quit_relaunches(&self) {

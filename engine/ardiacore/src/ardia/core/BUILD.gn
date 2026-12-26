@@ -67,6 +67,8 @@ source_set("core") {
     "ac_contents_background.mm",
     "ac_context_menu.h",
     "ac_context_menu.mm",
+    "ac_context_menu_learned_word.h",
+    "ac_context_menu_learned_word.mm",
     "ac_context_menu_share.h",
     "ac_context_menu_share.mm",
     "ac_desktop_capture.h",

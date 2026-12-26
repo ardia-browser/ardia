@@ -183,11 +183,15 @@ struct WindowShape {
 }
 
 impl WindowShape {
-    fn new(size: Size<gpui::DevicePixels>, radii: Corners<ScaledPixels>) -> Option<Self> {
-        (radii != Corners::default()).then_some(Self { size, radii })
+    fn after(
+        shown: Option<Self>,
+        size: Size<gpui::DevicePixels>,
+        radii: Corners<ScaledPixels>,
+    ) -> Option<Self> {
+        (shown.is_some() || radii != Corners::default()).then_some(Self { size, radii })
     }
 
-    fn bands(self) -> Option<Vec<[i32; 4]>> {
+    fn bands(self) -> Vec<[i32; 4]> {
         let radii = self.radii;
         let corners = [
             radii.top_left,
@@ -199,6 +203,7 @@ impl WindowShape {
             [0, 0, self.size.width.0, self.size.height.0],
             corners.map(|r| (f64::from(r.0), f64::from(r.0))),
         )
+        .unwrap_or_else(|| vec![[0, 0, self.size.width.0, self.size.height.0]])
     }
 }
 
@@ -583,6 +588,17 @@ impl X11NativeViews {
         self.shapes
     }
 
+    pub(crate) fn fit_square_window(&self, size: Size<gpui::DevicePixels>) {
+        let square = Corners::default();
+        if self
+            .window_shape
+            .get()
+            .is_some_and(|shown| shown.radii == square)
+        {
+            self.shape_window(size, square);
+        }
+    }
+
     pub(crate) fn shape_window(
         &self,
         size: Size<gpui::DevicePixels>,
@@ -591,34 +607,28 @@ impl X11NativeViews {
         if !self.shapes {
             return;
         }
-        let next = WindowShape::new(size, radii);
-        if self.window_shape.replace(next) == next {
+        let shown = self.window_shape.get();
+        let next = WindowShape::after(shown, size, radii);
+        if shown == next {
             return;
         }
-        if let Some(bands) = next.and_then(WindowShape::bands) {
-            self.xcb
-                .shape_rectangles(
-                    shape::SO::SET,
-                    shape::SK::BOUNDING,
-                    xproto::ClipOrdering::UNSORTED,
-                    self.window,
-                    0,
-                    0,
-                    &bands.into_iter().map(x11_rectangle).collect::<Vec<_>>(),
-                )
-                .log_err();
-        } else {
-            self.xcb
-                .shape_mask(
-                    shape::SO::SET,
-                    shape::SK::BOUNDING,
-                    self.window,
-                    0,
-                    0,
-                    x11rb::NONE,
-                )
-                .log_err();
-        }
+        self.window_shape.set(next);
+        let Some(next) = next else { return };
+        self.xcb
+            .shape_rectangles(
+                shape::SO::SET,
+                shape::SK::BOUNDING,
+                xproto::ClipOrdering::UNSORTED,
+                self.window,
+                0,
+                0,
+                &next
+                    .bands()
+                    .into_iter()
+                    .map(x11_rectangle)
+                    .collect::<Vec<_>>(),
+            )
+            .log_err();
         self.xcb.flush().log_err();
     }
 
@@ -1965,25 +1975,32 @@ mod tests {
     }
 
     #[test]
-    fn window_shape_follows_the_drawable_and_resets_when_maximized() {
+    fn window_shape_follows_the_drawable_and_covers_it_when_maximized() {
         let size = |w| gpui::size(gpui::DevicePixels(w), gpui::DevicePixels(75));
         let radii = Corners {
             top_left: ScaledPixels(16.),
             bottom_right: ScaledPixels(16.),
             ..Default::default()
         };
-        let shape = WindowShape::new(size(80), radii);
-        let wider = WindowShape::new(size(120), radii);
+        let shape = WindowShape::after(None, size(80), radii);
+        let wider = WindowShape::after(shape, size(120), radii);
         assert!(shape != wider);
         for (w, frame) in [(80, shape), (120, wider)] {
             assert_exact(
-                frame.and_then(WindowShape::bands),
+                frame.map(WindowShape::bands),
                 w,
                 75,
                 circles([16., 0., 16., 0.]),
             );
         }
-        assert!(WindowShape::new(size(120), Corners::default()).is_none());
+        let square = Corners::default();
+        assert!(WindowShape::after(None, size(120), square).is_none());
+        let maximized = WindowShape::after(shape, size(120), square);
+        assert_eq!(
+            maximized.map(WindowShape::bands),
+            Some(vec![[0, 0, 120, 75]])
+        );
+        assert!(WindowShape::after(maximized, size(80), radii) == shape);
     }
 
     #[test]

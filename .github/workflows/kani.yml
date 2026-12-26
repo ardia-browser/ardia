@@ -79,6 +79,7 @@ jobs:
             /packages/core-rs/
             /third_party/gpui/
             /scripts/ci/kani*
+            /scripts/ci/check-reuse.mjs
             /scripts/ci/gpui-reuse.mjs
             /scripts/ci/matrix-reuse.mjs
             /scripts/lib/cargo-path.sh

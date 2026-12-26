@@ -20,6 +20,10 @@ A drag of files out of Ardia has its own hidden window, which stays for ten minu
 
 While the drag's grabbed Escape is down, the X server sends Ardia no raw key releases. So at each release the drag gets instead, `fast/x11_key_repeats.rs` asks which of its keys are still down, or a key let go meanwhile would count as held (#17002).
 
+# X11 window outline
+
+A window that was rounded never goes back to having no outline. Maximized, it gets one rectangle of its full size. GNOME turns the outline into a mask and, for a window without its frame, doesn't clear the mask when the outline goes away. If it had already drawn the window at its new size, the window stayed cut to its old one (#17625).
+
 # X11 page windows
 
 A page shown with a hole in it has no window background. When a shape change uncovers more than 25 rectangles, the X server wipes the box around all of them, and a rounded hole that moves while the page gets wider turned most of the page black until Chromium drew again. The background comes back when the page or its window hides or the hole closes, so a page that hasn't drawn yet never shows old pixels. X11 can't say which background a window had, so the page gets pixel 0 back, the one Chromium makes its page windows with (#17282).

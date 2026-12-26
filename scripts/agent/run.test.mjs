@@ -918,6 +918,35 @@ test("a push to CI gives up after 3 minutes without a network", { skip: !canLock
   assert.match(result.stderr, /after 10 tries; CI can't take it\. git said: .*Could not resolve host/);
 });
 
+const workflowCheck = " ! [remote rejected] abc -> agent-check/x (Unable to determine if workflow can be created or updated due to timeout; `workflows` scope may be required.)\nerror: failed to push some refs to 'https://github.com/a/b.git'";
+
+test("a push to CI waits for GitHub's check of the workflow files, longer than for the network", { skip: !canLock && "needs lockf or flock" }, () => {
+  const { result, pushedAt, dispatched } = runWithPushWrapper(3, workflowCheck);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(pushedAt, [0, 15, 45, 75]);
+  assert.equal(dispatched, true);
+  assert.match(result.stderr, /^run: GitHub ran out of time checking the push for workflow files; trying again in 15s$/m);
+  assert.doesNotMatch(result.stderr, /couldn't reach origin|gh auth refresh/);
+});
+
+test("a push that GitHub's check of the workflow files keeps refusing ends with the cause and the ways out in one line", { skip: !canLock && "needs lockf or flock" }, (t) => {
+  const advice = (when) => {
+    const { result, pushedAt, dispatched } = runWithPushWrapper(1000, workflowCheck);
+    assert.equal(result.status, 75, `${when}\n${result.stderr}`);
+    assert.deepEqual(pushedAt, [0, 15, 45, 75, 105, 135, 165], when);
+    assert.equal(dispatched, false, when);
+    assert.match(result.stderr, /after 7 tries; CI can't take it\. git said: .*Unable to determine/, when);
+    return result.stderr.trim().split("\n").at(-1);
+  };
+  const same = advice("the same workflow files as main");
+  assert.match(same, /^run: GitHub ran out of time .*git merge origin\/main, if main's workflow files are newer; .*gh auth refresh -s workflow; or push over SSH$/);
+  const workflows = join(repo, ".github", "workflows");
+  mkdirSync(workflows, { recursive: true });
+  t.after(() => rmSync(join(repo, ".github"), { recursive: true, force: true }));
+  writeFileSync(join(workflows, "a.yml"), "name: a\n");
+  assert.match(advice("other workflow files than main"), /git merge origin\/main, since \.github\/workflows here isn't the same as on origin\/main; /);
+});
+
 test("a push to CI that gets no answer is stopped and tried again", { skip: !canLock && "needs lockf or flock" }, async (t) => {
   const silent = createServer(() => {});
   t.after(() => silent.close());
@@ -1137,6 +1166,8 @@ function runnerPicker(t) {
     "lab/disk.sh": "curl -fsSLO https://example.invalid/Ardia-1.dmg\n",
     "lab/bundle-wrap.sh": "scripts/gpui-checks.sh --crates ardia-state\n",
     "scripts/ci/xcode-cache-build.sh": "xcodebuild -version\n",
+    "lab/matrix": "#!/usr/bin/env bash\ncargo test\n",
+    "lab/reader": "#!/usr/bin/env python3\nprint('cargo test')\n",
     "lab/portable.sh": 'case "$(uname -s)" in Darwin) echo mac ;; esac\ncargo test -p ardia-state\n',
     "scripts/lint-patterns.sh": "echo brew install ast-grep\n",
     "scripts/ci/signing.test.mjs": "const tool = 'codesign';\n",
@@ -1227,7 +1258,7 @@ test("--ci without --runner keeps a Mac for commands that need one and names the
 
 test("an explicit --runner always wins over the command, and a run that wasn't sent to CI by hand keeps macos", (t) => {
   const pick = runnerPicker(t);
-  for (const runner of ["macos", "macos-26", "macos-15", "ubuntu", "ubuntu-24.04", "windows", "windows-latest", "windows-arm"]) {
+  for (const runner of ["macos", "macos-26", "macos-15", "ubuntu", "ubuntu-24.04", "ubuntu-24.04-arm", "windows", "windows-latest", "windows-arm"]) {
     for (const command of [["true"], ["xcodebuild", "-version"]]) {
       const chosen = pick(["--ci", "--runner", runner, "--", ...command]);
       assert.equal(chosen.runner, runner, `${runner} ${command}`);
@@ -1235,6 +1266,31 @@ test("an explicit --runner always wins over the command, and a run that wasn't s
     }
   }
   assert.equal(pick(["--", "true"], { FAKE_POWER: "Battery Power" }).runner, "macos");
+});
+
+test("a Rust or film command on a Mac without a Rust cache is sent with a warning, and nothing else is warned about", (t) => {
+  const pick = runnerPicker(t);
+  const warning = /run: warning: macos-\d+ has no Rust build cache, so what (\S+) compiles there starts cold.*Use --runner macos unless/;
+  const rust = [
+    ["cargo", "cargo", "test", "-p", "ardia-state"],
+    ["cargo", "bash", "-c", "true && ~/.cargo/bin/cargo build"],
+    ["gpui-checks.sh", "scripts/gpui-checks.sh", "--crates", "ardia-ui", "clippy"],
+    ["build-gpui-macos.sh", "bash", "-c", "scripts/build-gpui-macos.sh --out target/a"],
+    ["film-flow", "scripts/agent/film-flow", "--list"],
+    ["film-macos-app", "scripts/agent/film-macos-app", "after", "--out", "target/after"],
+    ["cargo", "bash", "lab/portable.sh"],
+    ["cargo", "lab/matrix"],
+  ];
+  for (const [named, ...command] of rust) {
+    const sent = pick(["--ci", "--runner", "macos-26", "--", ...command]);
+    assert.equal(sent.runner, "macos-26", "the run still goes where it was asked to");
+    assert.equal(sent.stderr.match(warning)?.[1], named, `${command.join(" ")}: ${sent.stderr}`);
+    assert.doesNotMatch(pick(["--ci", "--runner", "macos", "--", ...command]).stderr, /warning/, command.join(" "));
+  }
+  assert.match(pick(["--ci", "--runner", "macos-15", "--", "cargo", "test"]).stderr, warning);
+  for (const command of [["swift", "test"], ["xcodebuild", "-version"], ["node", "--test", "scripts/ci/signing.test.mjs"], ["cat", "Cargo.toml"], ["node", "--test", "scripts/lib/cargo-path.test.mjs"], ["bash", "lab/ios.sh"], ["lab/reader"]]) {
+    assert.doesNotMatch(pick(["--ci", "--runner", "macos-26", "--", ...command]).stderr, /warning/, command.join(" "));
+  }
 });
 
 test("a pinned --runner macos-26 or macos-15 goes to CI even with a free slot here, and never to --local or another Mac", { skip: !canLock && "needs lockf or flock" }, () => {
@@ -1255,7 +1311,7 @@ test("an unknown --runner is refused before anything is pushed or dispatched", (
   for (const runner of ["win", "macos-14", "macos-27", "macos-15-large", "windows-x64", "Windows", "windows-2025", "windows-11-arm", ""]) {
     const { result, dispatch } = dispatchOf(["--ci", "--runner", runner, "--", "true"]);
     assert.equal(result.status, 64, `${JSON.stringify(runner)}: ${result.stderr}`);
-    assert.match(result.stderr, /--runner is macos, macos-26, macos-15, ubuntu, ubuntu-24\.04, windows, windows-latest or windows-arm/, JSON.stringify(runner));
+    assert.match(result.stderr, /--runner is macos, macos-26, macos-15, ubuntu, ubuntu-24\.04, ubuntu-24\.04-arm, windows, windows-latest or windows-arm/, JSON.stringify(runner));
     assert.equal(dispatch, undefined, JSON.stringify(runner));
   }
 });
@@ -1263,7 +1319,7 @@ test("an unknown --runner is refused before anything is pushed or dispatched", (
 test("--help names every runner", () => {
   const result = spawnSync(runScript, ["--help"], { cwd: repo, env: env(), encoding: "utf8", timeout: 10_000 });
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /--runner macos\|macos-26\|macos-15\|ubuntu\|ubuntu-24\.04\|windows\|windows-latest\|windows-arm/);
+  assert.match(result.stdout, /--runner macos\|macos-26\|macos-15\|ubuntu\|ubuntu-24\.04\|ubuntu-24\.04-arm\|windows\|windows-latest\|windows-arm/);
   assert.match(result.stdout, /windows-latest \(x64\) or windows-11-arm \(Arm64\)/);
   assert.match(result.stdout, /Without --runner it picks Ubuntu, unless the command/);
   assert.match(result.stdout, /--artifact target\/captures -- bash -c/);
@@ -1282,10 +1338,10 @@ test("the Agent check workflow offers exactly the runners scripts/agent/run acce
   const options = workflowText.match(/^        options: \[([^\]]*)\]$/m)[1].split(",").map((name) => name.trim());
   const accepted = readFileSync(runScript, "utf8").match(/^  \*\) say "--runner is ([^"]+)"/m)[1].replace(" or ", ", ").split(", ");
   assert.deepEqual(options.toSorted(), accepted.toSorted());
-  assert.deepEqual(options, ["macos", "macos-26", "macos-15", "ubuntu", "ubuntu-24.04", "windows", "windows-latest", "windows-arm"]);
+  assert.deepEqual(options, ["macos", "macos-26", "macos-15", "ubuntu", "ubuntu-24.04", "ubuntu-24.04-arm", "windows", "windows-latest", "windows-arm"]);
 });
 
-test("the Agent check workflow builds macos and ubuntu on Blacksmith and only pinned Macs and ubuntu-24.04 on GitHub", () => {
+test("the Agent check workflow builds macos and ubuntu on Blacksmith and only pinned Macs and the two pinned Ubuntus on GitHub", () => {
   const runsOn = workflowText.match(/^  run:\n(?:.*\n)*?    runs-on: (.+)$/m)[1];
   const pick = (runner) => {
     for (const [, name, label] of runsOn.matchAll(/inputs\.runner == '([a-z0-9.-]+)' && '([^']+)'/g)) if (name === runner) return label;
@@ -1298,6 +1354,7 @@ test("the Agent check workflow builds macos and ubuntu on Blacksmith and only pi
   assert.equal(pick("windows-arm"), "windows-11-arm");
   assert.equal(pick("ubuntu"), "blacksmith-8vcpu-ubuntu-2404");
   assert.equal(pick("ubuntu-24.04"), "ubuntu-24.04");
+  assert.equal(pick("ubuntu-24.04-arm"), "ubuntu-24.04-arm");
   assert.equal(pick("macos-26"), "macos-26");
   assert.equal(pick("macos"), "blacksmith-6vcpu-macos-27");
 });
@@ -1344,7 +1401,21 @@ test("on Windows the Agent check workflow uses the MSVC toolchain, lld-link, and
   assert.match(stepWith(/Add-MpPreference/), /if: runner\.os == 'Windows'/);
 });
 
-test("windows and ubuntu-24.04 skip Blacksmith caches and agent-check never writes a cache or commits a sticky disk", () => {
+test("on windows-arm the Agent check workflow closes Windows' setup screen before the command, and only there", () => {
+  const step = stepWith(/clear-windows-desktop\.ps1/);
+  assert.match(step, /^        if: inputs\.runner == 'windows-arm'\n        continue-on-error: true\n        timeout-minutes: 2\n        shell: powershell$/m);
+  assert.equal(workflowSteps.indexOf(step) + 1, workflowSteps.findIndex((next) => /^      - name: Run\n/.test(next)), "it runs right before the command");
+  const script = readFileSync(join(here, "..", "ci", "clear-windows-desktop.ps1"), "utf8");
+  assert.match(script, /-Name DisablePrivacyExperience -Value 1/, "the screen doesn't come back");
+  assert.match(script, /for \(\$look = 0; \$look -lt 60 /, "it gives up in half a minute");
+  assert.match(script, /\n\$front = \(Get-FrontProcess\)\.ProcessName\nif \(\$quiet -ge \$quietLooks -and \$front -eq "explorer"\) \{\n/, "it looks once more before it says the desktop is clear");
+  assert.deepEqual(script.match(/Stop-Process[^\n]*/g), ["Stop-Process -Id $front.Id -Force -ErrorAction SilentlyContinue"], "it ends only the process that owns the window in front");
+  assert.doesNotMatch(script, /-Name \$|Get-Process -Name/, "it never picks a process by name");
+  const film = readFileSync(join(here, "..", "..", ".github", "workflows", "film-windows.yml"), "utf8");
+  assert.match(film, /^            \/scripts\/ci\/clear-windows-desktop\.ps1$/m, "the film workflow has the script, as the guide for Arm64 films needs");
+});
+
+test("windows and both pinned Ubuntus skip Blacksmith caches and agent-check never writes a cache or commits a sticky disk", () => {
   assert.doesNotMatch(workflowText, /id: windows-cache\b|gpui-windows-v4-rust-|gpui-linux-v3|gpui-ubuntu-2404-dev-packages/, "agent-check skips dead and cross-provider caches");
   assert.doesNotMatch(workflowText, /actions\/cache\/save@|rust-cache-save/, "the Agent check workflow never writes a cache");
   const stickySteps = workflowSteps.filter((step) => /useblacksmith\/stickydisk@/.test(step));
@@ -1355,6 +1426,7 @@ test("windows and ubuntu-24.04 skip Blacksmith caches and agent-check never writ
   assert.match(stepWith(/gpui-linux-sticky\.sh prepare/), /if: inputs\.runner == 'ubuntu' && steps\.sticky_reader\.outcome == 'success'\n/);
   assert.match(stepWith(/gpui-linux-sticky\.sh discard/), /if: always\(\) && steps\.sticky_reader\.outcome == 'success'\n/);
   assert.match(stepWith(/^      - name: Linux dev packages\n/), /timeout-minutes: 6\n/, "Linux dev packages has its own timeout");
+  assert.match(stepWith(/^      - name: Linux dev packages\n/), /if: runner\.os == 'Linux'\n/, "every Ubuntu gets the dev packages");
   assert.match(stepWith(/steps\.cargo-cache\.outputs\.main/), /if: inputs\.runner == 'macos'/, "only Blacksmith macOS restores the macOS cache");
   assert.match(stepWith(/xcode-cache-build\.sh/), /if: runner\.os == 'macOS'/);
 });

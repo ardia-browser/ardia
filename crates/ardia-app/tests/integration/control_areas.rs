@@ -850,6 +850,7 @@ fn a_synced_profile_from_another_device_is_added_and_removed_through_the_socket(
         &rig.app,
         SyncAction::TurnOn {
             folder: folder.path().join("Ardia Sync").display().to_string(),
+            data_shown: false,
         },
     );
     let answer = rig.until("sync to turn on", |_| turned.try_recv().ok().flatten());

@@ -607,6 +607,7 @@ mod linux_host {
         keys_nobody_holds_follow_the_pointer_out_of_ardia_and_back(&host, &platform, &engine);
         a_key_grab_never_activates_the_window_under_the_pointer(&host, &platform, &engine);
         a_popup_borrows_the_keyboard_from_another_app(&host, &platform, &engine);
+        a_release_waits_for_what_the_server_sends_after_it(&host, &platform, &engine);
         input_waiting_after_a_late_frame_goes_before_the_hosts_work(&host, &platform, &engine);
         if window_manager_runs(&engine) {
             assert!(
@@ -623,6 +624,7 @@ mod linux_host {
             maximized_and_fullscreen_windows_keep_their_normal_bounds(&host, &platform, &engine);
             a_page_that_moves_every_frame_leaves_the_host_its_turns(&host, &platform, &engine);
             a_frame_the_surface_refuses_is_asked_for_again(&host, &platform, &engine);
+            a_rounded_window_covers_itself_once_maximized(&host, &platform, &engine);
             a_framed_window_reports_its_place_on_the_screen(&host, &platform, &engine);
             a_pointer_move_between_two_window_moves_lands_where_the_pointer_was(
                 &host, &platform, &engine,
@@ -1939,6 +1941,69 @@ mod linux_host {
             },
             "the whole page to show again",
         );
+    }
+
+    fn outline(engine: &RustConnection, window: xproto::Window) -> Option<Vec<[i32; 4]>> {
+        let extents = engine.shape_query_extents(window).unwrap().reply().unwrap();
+        extents.bounding_shaped.then(|| {
+            let shown = engine
+                .shape_get_rectangles(window, shape::SK::BOUNDING)
+                .unwrap();
+            let rect =
+                |r: &xproto::Rectangle| [r.x.into(), r.y.into(), r.width.into(), r.height.into()];
+            shown.reply().unwrap().rectangles.iter().map(rect).collect()
+        })
+    }
+
+    fn a_rounded_window_covers_itself_once_maximized(
+        host: &PollLoop,
+        platform: &Rc<dyn Platform>,
+        engine: &RustConnection,
+    ) {
+        let (window, xid) = open_window(platform, 131);
+        host.pump_until(|| is_viewable(engine, xid), "the window to map");
+        let draw = |radius: f32| {
+            let mut scene = Scene::default();
+            scene.client_corner_radii = Corners::all(ScaledPixels(radius));
+            scene.finish();
+            window.draw(&scene);
+            engine.sync().unwrap();
+        };
+        let resize = |size: [i32; 2]| {
+            place(engine, xid, [0, 0, size[0], size[1]]);
+            let arrived = || device_bounds(window.as_ref())[2..] == size;
+            host.pump_until(arrived, "the new size to reach the window");
+        };
+        resize([400, 300]);
+        draw(0.);
+        assert_eq!(
+            outline(engine, xid),
+            None,
+            "a square window needs no outline"
+        );
+        draw(16.);
+        assert!(outline(engine, xid).is_some_and(|bands| bands.len() > 1));
+        resize([900, 700]);
+        draw(0.);
+        assert_eq!(
+            outline(engine, xid),
+            Some(vec![[0, 0, 900, 700]]),
+            "GNOME keeps the old outline of a window that drops its own"
+        );
+        resize([1000, 760]);
+        engine.sync().unwrap();
+        assert_eq!(
+            outline(engine, xid),
+            Some(vec![[0, 0, 1000, 760]]),
+            "a maximized window that grows isn't cut until it draws"
+        );
+        draw(0.);
+        assert_eq!(outline(engine, xid), Some(vec![[0, 0, 1000, 760]]));
+        resize([400, 300]);
+        draw(16.);
+        assert!(outline(engine, xid).is_some_and(|bands| bands.len() > 1));
+        drop(window);
+        host.pump_for(Duration::from_millis(20));
     }
 
     fn host_is_shaped(engine: &RustConnection, container: xproto::Window) -> bool {
@@ -3362,6 +3427,84 @@ mod linux_host {
             .unwrap()
             .value32()
             .and_then(|mut values| values.next())
+    }
+
+    fn a_release_waits_for_what_the_server_sends_after_it(
+        host: &PollLoop,
+        platform: &Rc<dyn Platform>,
+        engine: &RustConnection,
+    ) {
+        const A: u8 = 38;
+        const S: u8 = 39;
+        const DOWN: u8 = xproto::KEY_PRESS_EVENT;
+        const UP: u8 = xproto::KEY_RELEASE_EVENT;
+        let (window, xid) = open_window(platform, 9301);
+        host.pump_until(|| is_viewable(engine, xid), "the window to map");
+        let heard = Rc::new(RefCell::new(String::new()));
+        window.on_input(Box::new({
+            let heard = heard.clone();
+            move |input| {
+                let (sign, key) = match input {
+                    PlatformInput::KeyDown(event) => ("+", event.keystroke.key),
+                    PlatformInput::KeyUp(event) => ("-", event.keystroke.key),
+                    _ => return DispatchEventResult::default(),
+                };
+                heard.borrow_mut().push_str(&format!("{sign}{key} "));
+                DispatchEventResult::default()
+            }
+        }));
+        let root = engine.setup().roots[0].root;
+        type Key = (u8, u8, u32);
+        let hears = |first: Key, later: &[Key], expected: &str| {
+            let keys = later.to_vec();
+            let server = std::thread::spawn(move || {
+                let (server, _) = x11rb::connect(None).expect("a connection that sends keys");
+                let send = |(response_type, detail, time)| {
+                    let key = xproto::KeyPressEvent {
+                        response_type,
+                        detail,
+                        time,
+                        root,
+                        event: xid,
+                        same_screen: true,
+                        ..Default::default()
+                    };
+                    server
+                        .send_event(false, xid, xproto::EventMask::NO_EVENT, key)
+                        .unwrap();
+                    server.sync().unwrap();
+                };
+                server.grab_server().unwrap();
+                send(first);
+                std::thread::sleep(Duration::from_millis(50));
+                keys.into_iter().for_each(send);
+                server.ungrab_server().unwrap();
+                server.sync().unwrap();
+            });
+            host.pump_until(|| server.is_finished(), "the keys to be sent");
+            host.pump_until(|| heard.borrow().len() >= expected.len(), "every key");
+            host.pump_for(Duration::from_millis(50));
+            assert_eq!(heard.take(), expected, "{first:?} {later:?}");
+        };
+        hears((DOWN, A, 1000), &[(DOWN, S, 1100)], "+a +s ");
+        hears((UP, S, 1400), &[(DOWN, S, 1400)], "+s ");
+        hears((UP, A, 1420), &[(UP, S, 1420)], "-a -s ");
+        hears((DOWN, A, 1500), &[(UP, A, 1540)], "+a -a ");
+        hears((DOWN, A, 1600), &[(DOWN, S, 1610)], "+a +s ");
+        hears(
+            (UP, A, 1660),
+            &[(DOWN, A, 1660), (UP, S, 1680), (DOWN, S, 1680)],
+            "+a +s ",
+        );
+        hears((UP, A, 1700), &[(DOWN, S, 1700)], "-a +s ");
+        hears((UP, S, 1800), &[(UP, S, 1900)], "-s -s ");
+        hears(
+            (DOWN, A, 2000),
+            &[(UP, A, 2000), (DOWN, A, 2000), (UP, A, 2000)],
+            "+a -a +a -a ",
+        );
+        drop(window);
+        host.pump_for(Duration::from_millis(50));
     }
 
     fn focus_window(host: &PollLoop, engine: &RustConnection, xid: xproto::Window) {

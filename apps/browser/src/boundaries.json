@@ -28,6 +28,10 @@
   },
   "customEvents": {
     "ardia:media-element": "Page-world shim names a media element for the isolated world to track; only an HTMLMediaElement is taken, and only its own playback state is read",
+    "ardia:shadow-line": "Page-world shim, on sites with autoplay blocked, hands over a private element that never enters the page. Sent once at document start, before any page script runs, and not again once the isolated world has it",
+    "ardia:shadow-probe": "Dispatched on that private element, never on the document. Names the element about to be put into one new shadow root; each root gets its own, so a page that sees one can't use it to reach another root",
+    "ardia:shadow-ask": "The isolated world asks for the private element at document start, in case its own script ran second. The page-world shim answers one time and carries nothing back but the element",
+    "ardia:shadow-root": "Dispatched on a root's own element while it is inside that root, never on the document. The isolated world adds media and press listeners to the root, which act only on trusted events",
     "ardia:media-fault": "Page-world shim relays a media error on the listed media sites only; a string of at most 64 characters, at most 200 per page, classified natively by WebKitMediaFaults.event",
     "ardia:media-session": "Page-world shim relays the page's own Media Session: actions filtered to a fixed list, positions must be finite numbers; it describes only the page's own media",
     "ardia:app-badge": "Page-world shim relays the Badging API from the top frame; native requires the main frame and takes the origin from frameInfo, as for the badge API itself",
@@ -344,7 +348,7 @@
     {
       "id": "chromium-page-message:scrollDirectionAsk",
       "source": "page",
-      "guard": "Main frame only; a page back from the cache or out of a prerender sends it after a trusted pageshow or prerenderingchange. No payload is read: the app answers that same tab with one boolean, the user's Hide toolbar while scrolling setting, and changes nothing else, so a repeat only gets the same answer again",
+      "guard": "Main frame only; a page back from the cache or out of a prerender sends it after a trusted pageshow or prerenderingchange. No payload is read: the app answers that same tab with one boolean, the user's Hide toolbar while scrolling setting, and changes nothing else, so a repeat only gets the same answer again. The Linux engine drops it, as it does every kind it does not know",
       "checks": [
         "crates/ardia-app/src/events_pump.rs#page_scroll_direction::ASK && message.main_frame",
         "crates/ardia-app/src/page_scroll_direction.rs#fn a_page_back_from_the_cache_or_a_prerender_gets_the_setting_as_it_is_now",
@@ -372,7 +376,7 @@
         "scripts/windows/engine/src/ardia/win/page_theme.h",
         "scripts/windows/engine/tests/page_theme_test.cc",
         "scripts/windows/engine/tests/page_theme_script.test.mjs",
-        "crates/ardia-app/src/events_pump.rs#fn note_page_theme"
+        "crates/ardia-app/src/page_theme.rs#fn note_page_theme"
       ]
     },
     {
@@ -394,7 +398,7 @@
       "id": "page-script-message-count:packages/ardiacore/ios/page_script.js",
       "source": "page",
       "guard": "The copy the Linux engine compiles in. Every send or post call, including those with a kind computed at run time; each literal kind has its own row. The count changes when a send is added, so a new one gets reviewed",
-      "count": 34,
+      "count": 36,
       "checks": [
         "packages/ardiacore/ios/page_script.js"
       ]
@@ -520,7 +524,8 @@
     {
       "id": "page-script-listener:mousemove",
       "source": "page",
-      "guard": "isTrusted checked; hover state only (the Linux copy; the Mac script adds its mousemove listener from a list, counted as computed)"
+      "guard": "isTrusted checked; hover state only. Both copies add it from a list, counted as computed, and only while the toolbar hides on scroll",
+      "detected": false
     },
     {
       "id": "page-script-listener:mouseup",
@@ -631,7 +636,7 @@
     {
       "id": "engine-op:readClipboardText",
       "source": "other-app",
-      "guard": "On Linux a GPUI text field's Paste and Paste and Match Style, the address bar menu's paste check and a plugin's clipboard read take the copy-and-paste clipboard (another app's selection, a page's copy or the app's own) through engine.op readClipboardText, which answers only ui::Clipboard's plain text; a field's text goes through the same insert_pasted path as any paste (newline folding where the field asks for it), the menu only classifies it with classify_paste, a plugin gets it as a string, it is never parsed or run, an empty answer is final, and only an engine that cannot answer falls back to GPUI's own clipboard",
+      "guard": "On Linux a GPUI text field's Paste and Paste and Match Style, the address bar menu's paste check and a plugin's clipboard read take the copy-and-paste clipboard (another app's selection, a page's copy or the app's own) through engine.op readClipboardText, which answers only ui::Clipboard's plain text; a field's text goes through the same insert_pasted path as any paste (newline folding where the field asks for it), the menu only classifies it with classify_paste, a plugin gets it as a string, it is never parsed or run, an empty answer is final, and only an engine that cannot answer falls back to GPUI's own clipboard; a hidden instance asks only an engine that lists ArdiaShell.privateClipboard (chromium-linux-background-clipboard.patch), so no other app's text reaches it",
       "detected": false,
       "checks": [
         "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_clipboard.cc#void ReadDesktopClipboardText",
@@ -712,7 +717,7 @@
     {
       "id": "page-script-listener:transitionend",
       "source": "page",
-      "guard": "schedules a rate-limited resample of the page's own colour near the top edge; sends only the theme message"
+      "guard": "property name checked against a fixed set; schedules a rate-limited resample of the page's own colour near the top edge; sends only the theme message"
     },
     {
       "id": "page-script-listener:visibilitychange",
@@ -722,9 +727,9 @@
     {
       "id": "page-script-listener:wheel",
       "source": "page",
-      "guard": "The Linux page script accepts only trusted wheel events for scroll direction. Command-scroll zoom spends native wheel credits.",
+      "guard": "Both page scripts accept only trusted wheel events for scroll direction. Command-scroll zoom spends native wheel credits.",
       "checks": [
-        "crates/ardia-engine/tests/page_script.test.mjs#Linux ignores synthetic wheel input before a programmatic scroll"
+        "crates/ardia-engine/tests/page_script.test.mjs#synthetic wheel input before a programmatic scroll counts for nothing"
       ]
     },
     {
@@ -740,7 +745,7 @@
       "id": "page-script-listener-count:packages/ardiacore/ios/page_script.js",
       "source": "page",
       "guard": "The copy the Linux engine compiles in. Listener calls excluding aliases supplied through object arguments. Each event type has its own row",
-      "count": 62,
+      "count": 64,
       "checks": [
         "packages/ardiacore/ios/page_script.js"
       ]
@@ -3628,12 +3633,14 @@
     {
       "id": "programmable-plugin:official-catalog",
       "source": "update",
-      "guard": "An official manifest 3 package from apps/browser/official-plugins.json is snapshotted and its SHA-256 compared with the catalog's pin before anything is written to the plugins folder; only a matching archive is unpacked (the legacy size, ratio, entry and path limits) into a hidden staging folder, must declare manifest 3 with the catalog's id, and is swapped into ~/.config/ardia/plugins/<name> with the previous copy moved aside and restored on failure. A folder by that name without Ardia's receipt is never replaced. A retry can restore its receipt in place only if the full tree matches the freshly verified package, including directories, file contents and executable flags. Symlinks and reparse points are refused, and failure to save the recovered receipt leaves the folder untouched. The receipt records the archive SHA-256 and the unpacked tree digest, and a plugin only counts as official while the catalog trusts that SHA and its folder still hashes to that digest; that check runs when it starts and when it links, yields a per-file pin, and the copy put on PATH is checked file by file against that pin while it is copied. A first install moves into place with a rename that never replaces a folder, and if the receipt can't be written the new copy is removed and the earlier one put back. Carrying a v2 approval over only enables a verified official copy that the user had enabled and approved under v2, never grants opt-in access, and never re-enables a copy the user turned off",
+      "guard": "An official manifest 3 package from apps/browser/official-plugins.json is snapshotted and its SHA-256 compared with the catalog's pin before anything is written to the plugins folder; only a matching archive is unpacked (the legacy size, ratio, entry and path limits) into a hidden staging folder, must declare manifest 3 with the catalog's id, and is swapped into ~/.config/ardia/plugins/<name> with the previous copy moved aside and restored on failure. A folder by that name without Ardia's receipt is never replaced. A retry can restore its receipt in place only if the full tree matches the freshly verified package, including directories, file contents and executable flags. Symlinks and reparse points are refused, and failure to save the recovered receipt leaves the folder untouched. The receipt records the archive SHA-256 and the unpacked tree digest, and a plugin only counts as official while the catalog trusts that SHA and its folder still hashes to that digest; that check runs when it starts and when it links, yields a per-file pin, and the copy put on PATH is checked file by file against that pin while it is copied. Every copy of an extension it brings is compared with that pin before the engine can load it, and a copy that differs is refused. A first install moves into place with a rename that never replaces a folder, and if the receipt can't be written the new copy is removed and the earlier one put back. Carrying a v2 approval over only enables a verified official copy that the user had enabled and approved under v2, never grants opt-in access, and never re-enables a copy the user turned off",
       "checks": [
         "crates/ardia-app/src/plugins/v3/official.rs#pub fn install_archive(",
         "crates/ardia-app/src/plugins/v3/official.rs#pub fn verified(",
         "crates/ardia-app/src/plugins/v3/official.rs#pub fn trusted_copy(",
         "crates/ardia-app/src/plugins/v3/programs_tests.rs#an_official_copy_that_changes_after_its_check_is_never_copied",
+        "crates/ardia-app/src/plugins/v3/pillars.rs#is_what_was_copied(",
+        "crates/ardia-app/src/plugins/v3/hot_reload/recover_tests.rs#a_later_copy_of_an_official_extension_only_takes_the_files_that_were_checked",
         "crates/ardia-app/src/plugins/v3/official.rs#FOLDER_TAKEN",
         "crates/ardia-app/src/plugins/v3/official_repair_tests.rs#interrupted_install_recovers_the_receipt_in_place_after_restart",
         "crates/ardia-app/src/plugins/v3/official_repair_tests.rs#interrupted_install_refuses_modified_trees_and_symlinks",
@@ -4142,7 +4149,7 @@
         "crates/ardia-app/src/system_probe/mod.rs#login_item_isolated",
         "crates/ardia-app/src/system_probe/linux_login.rs#linux_autostart_dir",
         "crates/ardia-app/src/system_probe/linux_login.rs#linux_escape_exec",
-        "crates/ardia-app/src/system_probe/linux_login.rs#linux_set_open_at_login_in",
+        "crates/ardia-app/src/system_probe/linux_login/unix.rs#linux_set_open_at_login_in",
         "crates/ardia-app/src/system_probe/windows_login.rs#windows_run_command",
         "crates/ardia-app/src/system_probe/windows_login.rs#windows_run_value_matches"
       ],

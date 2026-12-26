@@ -58,6 +58,7 @@ pub enum ShellEffect {
     DismissQuitQuestion {
         attempt: u64,
     },
+    ComeForwardToAsk,
     PluginPageMenu(TabId),
     InstallMenu,
     Copy(String),

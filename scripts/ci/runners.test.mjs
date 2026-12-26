@@ -64,9 +64,9 @@ const BLACKSMITH_ALLOWED = {
   "linux.yml": {
     "gpui-x64": ["blacksmith-16vcpu-ubuntu-2404", "blacksmith-8vcpu-ubuntu-2404"],
     "gpui-arm64": "blacksmith-16vcpu-ubuntu-2404-arm",
-    "gpui-verify": "blacksmith-8vcpu-ubuntu-2404",
+    "gpui-verify": "blacksmith-4vcpu-ubuntu-2404",
     "gpui-verify-arm64": "blacksmith-8vcpu-ubuntu-2404-arm",
-    "gpui-install": "blacksmith-8vcpu-ubuntu-2404",
+    "gpui-install": "blacksmith-4vcpu-ubuntu-2404",
   },
   "windows.yml": { "gpui-x64-build": "blacksmith-16vcpu-windows-2025", "gpui-arm64-build": "blacksmith-16vcpu-windows-2025" },
   "release.yml": {

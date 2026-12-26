@@ -3762,9 +3762,11 @@ fn offer_key_down_before_native_view(
     else {
         return false;
     };
-    let handled = callback(key_down);
-    window_state.lock().native_views.key_down_before_callback = Some(callback);
-    handled
+    super::gesture_present::answer_key(window_state, || {
+        let handled = callback(key_down);
+        window_state.lock().native_views.key_down_before_callback = Some(callback);
+        handled
+    })
 }
 
 /// Dispatches a key press that no native view used, and returns whether GPUI used it.
@@ -3772,7 +3774,9 @@ fn offer_key_down_before_native_view(
 /// This skips the input method handling a key press gets when the GPUI view
 /// has keyboard input, because the native view has already done its own.
 fn pass_key_down_to_gpui(window_state: &Rc<Mutex<MacWindowState>>, key_down: KeyDownEvent) -> bool {
-    pass_input_to_gpui(window_state, PlatformInput::KeyDown(key_down))
+    super::gesture_present::answer_key(window_state, || {
+        pass_input_to_gpui(window_state, PlatformInput::KeyDown(key_down))
+    })
 }
 
 /// Dispatches input in GPUI, and returns whether GPUI used it.

@@ -1,7 +1,7 @@
 # Conventions
 
 How Ardia's code is laid out and written. `apps/browser/src/conventions.test.mjs` enforces the repository-wide rules (see
-[The check](#the-check)) and `scripts/gpui-invariants.test.mjs` enforces the GPUI/Rust desktop invariants; the rest is
+[The check](#the-check)) and `scripts/gpui-invariants.test.mjs` enforces the GPUI/Rust desktop invariants (new ones: one file each in `scripts/gpui-invariants/`); the rest is
 on review.
 
 ## Backwards compatibility: migrations only

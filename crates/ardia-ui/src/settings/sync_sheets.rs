@@ -456,28 +456,27 @@ pub fn cloud_drive_off_copy() -> CloudDriveOffCopy {
     }
 }
 
-fn turn_on(
-    view: &mut SettingsWindowView,
-    path: Option<String>,
-    cx: &mut Context<SettingsWindowView>,
-) {
-    let Some(folder) = path.or_else(|| {
-        info_of(&view.sync_status, &view.sync)
-            .filter(|info| !needs_folder(Some(info)))
-            .map(|info| info.path)
-    }) else {
+fn turn_on(view: &mut SettingsWindowView, cx: &mut Context<SettingsWindowView>) {
+    let info = info_of(&view.sync_status, &view.sync);
+    let Some(info) = info.filter(|info| !needs_folder(Some(info))) else {
         return;
     };
     view.sync.turning_on = true;
     view.sync.failure = None;
     ask(
         view,
-        SyncAction::TurnOn { folder },
+        SyncAction::TurnOn {
+            folder: info.path,
+            data_shown: info.has_sync_data,
+        },
         cx,
         |view, answer, cx| {
             view.sync.turning_on = false;
             match answer {
-                SyncAnswer::Failed(problem) => view.sync.failure = Some(problem),
+                SyncAnswer::Failed(problem) => {
+                    view.sync.failure = Some(problem);
+                    reload_folder(view, cx);
+                }
                 _ => {
                     view.sync.sheet = Some(SyncSheet::recovery_kit());
                     ask(
@@ -582,7 +581,7 @@ pub fn run(
     let info = info_of(&status, &view.sync);
     let locked = status.engine.state == SyncState::Locked;
     match command {
-        "turnOn" => turn_on(view, None, cx),
+        "turnOn" | "menu:new" => turn_on(view, cx),
         "more" => show_menu(view, MORE_MENU, more_items(info.as_ref()), window, cx),
         "advanced" => show_menu(
             view,
@@ -630,7 +629,6 @@ pub fn run(
                 );
             }
         }
-        "menu:new" => turn_on(view, None, cx),
         "menu:kit" | "kit" => open(view, SyncSheet::recovery_kit(), window, cx),
         "menu:copy" => ask(view, SyncAction::CopyRecoveryPhrase, cx, |_, _, _| {}),
         "menu:now" => ask(view, SyncAction::SyncNow, cx, |_, _, _| {}),

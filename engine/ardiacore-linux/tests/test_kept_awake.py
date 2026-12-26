@@ -134,14 +134,18 @@ class FrameNode {
     'components/performance_manager/public/graph/page_node.h': r'''
 #pragma once
 #include <vector>
+#include "base/memory/weak_ptr.h"
 #include "components/performance_manager/public/graph/frame_node.h"
 #include "components/performance_manager/public/graph/graph.h"
+namespace content { class WebContents; }
 namespace performance_manager {
 class PageNode {
  public:
   Graph* graph = nullptr;
+  content::WebContents* web_contents = nullptr;
   bool uses_web_rtc = false;
   std::vector<const FrameNode*> mains;
+  base::WeakPtr<content::WebContents> GetWebContents() const { return base::WeakPtr<content::WebContents>(web_contents); }
   Graph* GetGraph() const { return graph; }
   bool UsesWebRTC() const { return uses_web_rtc; }
   const std::vector<const FrameNode*>& GetMainFrameNodes() const { return mains; }
@@ -178,11 +182,21 @@ class AutoReset {
 '''
 
 
+def eligibility_that_asks_the_host(test):
+    stub = STUBS[ELIGIBILITY]
+    test.assertEqual(stub.count(ANSWER), 1)
+    return stub.replace(ANSWER, OWN_REASONS_FIRST + ANSWER).replace(
+        'class DiscardEligibilityPolicy {',
+        'extern bool (*g_ardia_keeps_page)(const PageNode* page_node);\nclass DiscardEligibilityPolicy {', 1)
+
+
 class KeptAwakeTests(unittest.TestCase):
     def test_each_reason_keeps_a_tab_awake_through_both_ways_the_app_asks(self):
         with tempfile.TemporaryDirectory(prefix='ardia-kept-awake-') as directory:
             include = pathlib.Path(directory) / 'include'
-            for path, text in {'base/values.h': VALUES, **STUBS, **PAGE}.items():
+            headers = {'base/values.h': VALUES, **STUBS, **PAGE, ELIGIBILITY: eligibility_that_asks_the_host(self),
+                       'base/auto_reset.h': AUTO_RESET}
+            for path, text in headers.items():
                 (include / path).parent.mkdir(parents=True, exist_ok=True)
                 (include / path).write_text(text)
             output = compile_and_run(self, 'kept-awake', [
@@ -195,11 +209,7 @@ class KeptAwakeTests(unittest.TestCase):
         self.assertIn('kept awake scenarios passed', output)
 
     def test_windows_reports_typed_text_beside_its_own_reasons(self):
-        stub = STUBS[ELIGIBILITY]
-        self.assertEqual(stub.count(ANSWER), 1)
-        stub = stub.replace(ANSWER, OWN_REASONS_FIRST + ANSWER).replace(
-            'class DiscardEligibilityPolicy {',
-            'extern bool (*g_ardia_keeps_page)(const PageNode* page_node);\nclass DiscardEligibilityPolicy {', 1)
+        stub = eligibility_that_asks_the_host(self)
         with tempfile.TemporaryDirectory(prefix='ardia-windows-kept-awake-') as directory:
             include = pathlib.Path(directory) / 'include'
             headers = {'base/values.h': VALUES, **STUBS, **PAGE, ELIGIBILITY: stub, 'base/auto_reset.h': AUTO_RESET}
@@ -224,6 +234,9 @@ class KeptAwakeTests(unittest.TestCase):
         for dispatch in ('DispatchDesktopTabCall(', 'DispatchDesktopTabOp('):
             call = app[app.index(f'ardia::desktop::{dispatch}'):]
             self.assertRegex(call[:call.index(';')], r'TabCallHooks\(\)\)\) \{')
+        for name, dispatch in (('method', 'DispatchDesktopTabCall('), ('op', 'DispatchDesktopTabOp(')):
+            self.assertRegex(app, r'LinuxKeepsPausedForSleepQuestion chrome_reasons_only\(\s*StringArg\(args, "' + name
+                             + r'"\)\);\s+if \(!ardia::desktop::' + re.escape(dispatch))
         shared = (DESKTOP / 'ac_desktop_tab_calls.cc').read_text()
         for sleep in ('SleepDesktopTabIfHidden(', 'SleepDesktopTabIfUnused('):
             call = shared[shared.index(sleep):]
@@ -234,6 +247,21 @@ class KeptAwakeTests(unittest.TestCase):
         asked = re.findall(r'SleepLinuxTabIf\w+\(contents, \*seconds, ([^;]*?)\)\)\);', host)
         self.assertEqual(asked, ['ardiacore::LinuxTabKeptAwakeNow(contents)'] * 2)
         self.assertNotIn('RunsDownload(', host)
+        paused = re.findall(r'LinuxKeepsPausedForSleepQuestion chrome_reasons_only\(command\);\s+return [^;]*SleepLinuxTabIf', host)
+        self.assertEqual(len(paused), 2)
+
+    def test_chromes_own_discards_ask_from_startup(self):
+        host = (LINUX / 'ac_linux_host.cc').read_text()
+        start = host[host.index('void StartLinuxHost() {'):]
+        self.assertLess(start.index('ardiacore::AskBeforeLinuxDiscards();'),
+                        start.index('if (ardiacore::StartLinuxAppHost()) return;'))
+        series = (ROOT.parent / 'patches/series').read_text().splitlines()
+        self.assertIn('chromium chromium-embedder-discard-veto.patch', series)
+        patch = (ROOT.parent / 'patches/chromium-embedder-discard-veto.patch').read_text()
+        header = (LINUX / 'ac_linux_kept_awake.h').read_text()
+        for hook in ('g_ardia_keeps_page', 'g_ardia_memory_saver_keeps_page'):
+            self.assertIn(f'+bool (*{hook})(const PageNode* page_node) = nullptr;', patch)
+            self.assertIn(f'extern bool (*{hook})(const PageNode* page_node);', header)
 
     def test_linux_and_windows_share_the_form_answer_and_the_download(self):
         windows = ROOT.parent.parent / 'scripts/windows/engine/src/ardia/win/kept_pages.cc'

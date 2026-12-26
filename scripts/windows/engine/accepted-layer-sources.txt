@@ -140,6 +140,8 @@ ac_sensitive_args.h
 ac_site_data_clear.cc
 ac_site_settings.cc
 ac_storage_clears.h
+ac_tab_history_files.cc
+ac_tab_history_files.h
 ac_tab_info_shared.cc
 ac_tab_info_shared.h
 ac_tab_restore.cc

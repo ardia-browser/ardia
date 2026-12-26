@@ -659,3 +659,40 @@ fn deleting_the_only_profile_is_refused_even_when_the_order_repeats_it() {
     assert!(refused.is_err(), "the only profile can't be deleted");
     assert!(w.state.profiles.contains_key(&home));
 }
+
+#[test]
+fn moving_a_windows_last_shared_top_app_to_another_profile_keeps_it_in_the_other_window() {
+    let mut lost = Vec::new();
+    for visited in [false, true] {
+        let (mut w, moved, work) = sharing_spaces();
+        let home = w.default_profile();
+        let mail = w.open_tab(&moved, "https://mail.test/");
+        w.set_pin(&mail, Some(ardia_state::model::TabPin::TILE));
+        if visited {
+            for profile in [work.clone(), home.clone()] {
+                w.act(Action::SwitchProfile {
+                    window: moved.clone(),
+                    profile,
+                });
+            }
+        }
+        let kept = w.open();
+        let mut others = w.order(&moved);
+        others.retain(|t| !w.state.tabs[t].is_pinned() && w.state.tabs[t].profile_id == home);
+        w.close(&others.iter().collect::<Vec<_>>());
+        assert_eq!(mail_tiles(&w, &moved, &home).len(), 1);
+        assert_eq!(mail_tiles(&w, &kept, &home).len(), 1);
+        w.act(Action::MoveTabsToProfile {
+            tabs: mail_tiles(&w, &moved, &home),
+            profile: work.clone(),
+            before: None,
+            background: false,
+        });
+        assert_eq!(mail_tiles(&w, &moved, &work).len(), 1, "{visited}");
+        if mail_tiles(&w, &kept, &home).len() != 1 {
+            lost.push(format!("Work shown before the move: {visited}"));
+        }
+        check_invariants(&w.state);
+    }
+    assert!(lost.is_empty(), "{lost:#?}");
+}

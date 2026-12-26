@@ -9,7 +9,7 @@
   };
   let muted = false;
   const mutedByUs = new WeakSet();
-  const mediaEvents = ["play", "playing", "pause", "ended", "volumechange", "emptied", "loadedmetadata", "loadeddata", "seeked", "ratechange"];
+  const mediaEvents = ["play", "playing", "pause", "ended", "volumechange", "emptied", "loadedmetadata", "loadeddata", "seeked", "ratechange", "durationchange"];
   const detached = new Set();
   const listened = new WeakSet();
   const heard = new WeakSet();
@@ -176,6 +176,7 @@
   const onMedia = (e) => {
     const m = e.target;
     if (!(m instanceof HTMLMediaElement)) return;
+    if (e.type === "durationchange") return schedule();
     if (!m.isConnected) track(m);
     lastMedia = m;
     if (e.type === "play" || e.type === "playing") {

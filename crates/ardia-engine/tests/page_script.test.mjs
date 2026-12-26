@@ -1638,6 +1638,17 @@ test("the page tells the player whether its media is endless", () => {
   assert.equal(nowPlayingReports(env).at(-1).endless, false, "what the site changes later without telling the browser doesn't count");
 });
 
+test("a live stream that ends and gets a length is reported at once, so its buttons work again", () => {
+  const env = loadPageScript({ overrides: { MediaStream: class MediaStream {} } });
+  const video = playingVideo(env);
+  video.duration = Infinity;
+  fireMedia(env, video, "durationchange");
+  assert.deepEqual([latestNowPlaying(env).endless, latestNowPlaying(env).duration], [true, null]);
+  video.duration = 3600;
+  fireMedia(env, video, "durationchange");
+  assert.deepEqual([latestNowPlaying(env).endless, latestNowPlaying(env).duration], [false, 3600]);
+});
+
 test("the 15 second buttons still skip a recorded video and a live one with a rewindable timeline", () => {
   const plain = skippedVideo({ duration: 120 });
   plain.skip(15);

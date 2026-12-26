@@ -1507,7 +1507,7 @@ process.stdout.write(JSON.stringify(out));
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 const [world, page] = process.argv.slice(1).map((path) => readFileSync(path, "utf8"));
-const skipped = (duration, timeline, actions = [], shown = true) => {
+const skipped = (duration, timeline, actions = [], shown = true, ended = 0) => {
   const asked = [], timers = [], posted = [];
   class Node { get isConnected() { return true; } }
   class MediaElement extends Node { addEventListener() {} play() {} }
@@ -1528,7 +1528,12 @@ const skipped = (duration, timeline, actions = [], shown = true) => {
   window.__ardia.media("seekBy", -15);
   while (timers.length) timers.shift()();
   const report = posted.filter((m) => m.kind === "nowPlaying").at(-1)?.data;
-  return [ahead, video.currentTime, asked, report && [report.duration, report.endless]];
+  if (!ended) return [ahead, video.currentTime, asked, report && [report.duration, report.endless]];
+  video.duration = ended;
+  document.dispatchEvent(Object.defineProperty(new Event("durationchange"), "target", { value: video }));
+  while (timers.length) timers.shift()();
+  const { duration: length, endless: still } = posted.filter((m) => m.kind === "nowPlaying").at(-1).data;
+  return [report.endless, length, still];
 };
 const site = ["seekforward", "seekbackward"];
 const endless = [[{ duration: Infinity, position: 60 }]];
@@ -1543,6 +1548,7 @@ process.stdout.write(JSON.stringify([
   skipped(120, []),
   skipped(120, cleared),
   skipped(Infinity, rewindable, site),
+  skipped(Infinity, [], [], true, 3600),
 ]));
 "#;
 
@@ -1580,6 +1586,7 @@ process.stdout.write(JSON.stringify([
                     [["seekforward", 15], ["seekbackward", 15]],
                     [3600, false]
                 ],
+                [true, 3600, false],
             ])
         );
     }

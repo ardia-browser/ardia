@@ -114,8 +114,9 @@ use gpui::{
     KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent,
     MouseExitEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection, Pixels, PlatformDisplay,
     PlatformFrameSignal, PlatformInput, PlatformKeyboardLayout, PlatformWindow, Point, ScrollDelta,
-    ScrollEvent, ScrollSource, SharedString, Size, TouchPhase, WindowButtonLayout, WindowKind,
-    WindowParams, point, px, size,
+    ScrollEvent, ScrollPhase, ScrollSource, SharedString, Size, TouchPhase, TouchpadAxes,
+    TouchpadPhase, TouchpadPhases, TouchpadSignal, WindowButtonLayout, WindowKind, WindowParams,
+    point, px, size,
 };
 use gpui_wgpu::{CompositorGpuHint, GpuContext};
 use wayland_protocols::wp::linux_dmabuf::zv1::client::{
@@ -414,6 +415,9 @@ pub(crate) struct WaylandClientState {
     pub modifiers: Modifiers,
     pub capslock: Capslock,
     axis_source: AxisSource,
+    touchpad: TouchpadPhases,
+    touchpad_axes: TouchpadAxes,
+    touchpad_rest: bool,
     pub mouse_location: Option<Point<Pixels>>,
     continuous_scroll_delta: Option<Point<Pixels>>,
     discrete_scroll_delta: Option<Point<f32>>,
@@ -1036,6 +1040,21 @@ impl WaylandClientState {
         self.discrete_scroll_delta = None;
         self.continuous_scroll_delta = None;
         self.scroll_event_received = false;
+        self.touchpad_rest = false;
+        self.touchpad_axes = TouchpadAxes::default();
+        self.touchpad = TouchpadPhases::default();
+    }
+
+    fn cancel_touchpad(&mut self) -> Option<PlatformInput> {
+        let phase = self.touchpad.next(TouchpadSignal::Cancel)?;
+        self.touchpad_axes = TouchpadAxes::default();
+        let position = self.mouse_location?;
+        Some(touchpad_scroll(
+            position,
+            self.modifiers,
+            point(px(0.0), px(0.0)),
+            Some(phase),
+        ))
     }
 
     fn scroll_axis(&self, axis: wl_pointer::Axis) -> wl_pointer::Axis {
@@ -1648,6 +1667,7 @@ impl WaylandClientStatePtr {
     fn pointer_left(&self) {
         let client = self.get_client();
         let mut state = client.borrow_mut();
+        let cancel = state.cancel_touchpad();
         state.reset_pointer_scroll();
         state.page_pointer = None;
         state.fast_move_gate.released();
@@ -1664,6 +1684,9 @@ impl WaylandClientStatePtr {
         state.held_pointer = HeldPointer::default();
         drop(state);
         window.keep_pointer(false);
+        if let Some(cancel) = cancel {
+            window.handle_input(cancel);
+        }
         window.handle_input(PlatformInput::MouseExited(exited));
         window.set_hovered(false);
     }
@@ -2267,6 +2290,9 @@ impl WaylandConnection {
             capslock: Capslock { on: false },
             scroll_event_received: false,
             axis_source: AxisSource::Wheel,
+            touchpad: TouchpadPhases::default(),
+            touchpad_axes: TouchpadAxes::default(),
+            touchpad_rest: false,
             mouse_location: None,
             continuous_scroll_delta: None,
             discrete_scroll_delta: None,
@@ -3708,6 +3734,28 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for WaylandClientStatePtr {
     }
 }
 
+fn touchpad_scroll(
+    position: Point<Pixels>,
+    modifiers: Modifiers,
+    delta: Point<Pixels>,
+    phase: Option<TouchpadPhase>,
+) -> PlatformInput {
+    let phase = phase.unwrap_or(TouchpadPhase {
+        gesture: ScrollPhase::None,
+        momentum: ScrollPhase::None,
+    });
+    PlatformInput::Scroll(ScrollEvent {
+        position,
+        delta: ScrollDelta::Pixels(delta),
+        modifiers,
+        touch_phase: phase.touch_phase(),
+        source: ScrollSource::Pointer,
+        gesture_phase: phase.gesture,
+        momentum_phase: phase.momentum,
+        ..Default::default()
+    })
+}
+
 fn linux_button_to_gpui(button: u32) -> Option<MouseButton> {
     // These values are coming from <linux/input-event-codes.h>.
     const BTN_LEFT: u32 = 0x110;
@@ -4036,14 +4084,26 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                 axis: WEnum::Value(axis),
                 ..
             } => {
+                state
+                    .touchpad_axes
+                    .stopped(axis == wl_pointer::Axis::HorizontalScroll);
                 let axis = state.scroll_axis(axis);
                 state.fast_wheel.axis(axis).stop();
+                if state.touchpad.active() {
+                    state.touchpad_rest = true;
+                    state.scroll_event_received = true;
+                }
             }
             wl_pointer::Event::Axis {
                 axis: WEnum::Value(axis),
                 value,
                 ..
             } => {
+                if state.axis_source == AxisSource::Finger {
+                    state
+                        .touchpad_axes
+                        .moved(axis == wl_pointer::Axis::HorizontalScroll);
+                }
                 let axis = state.scroll_axis(axis);
                 let axis_modifier = match axis {
                     wl_pointer::Axis::VerticalScroll => state.vertical_modifier,
@@ -4126,31 +4186,44 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                     let continuous = state.continuous_scroll_delta.take();
                     let discrete = state.discrete_scroll_delta.take();
                     let discrete = state.fast_wheel.frame(discrete);
+                    let rest = std::mem::take(&mut state.touchpad_rest);
+                    let all_stopped = state.touchpad_axes.idle();
+                    let finger = state.axis_source == AxisSource::Finger;
+                    let Some(window) = state.mouse_focused_window.clone() else {
+                        return;
+                    };
+                    let position = state.mouse_location.unwrap();
+                    let modifiers = state.modifiers;
+                    let still = point(px(0.0), px(0.0));
+                    let mut inputs = Vec::with_capacity(3);
+                    if !finger && let Some(phase) = state.touchpad.next(TouchpadSignal::Cancel) {
+                        state.touchpad_axes = TouchpadAxes::default();
+                        inputs.push(touchpad_scroll(position, modifiers, still, Some(phase)));
+                    }
                     if let Some(continuous) = continuous {
-                        if let Some(window) = state.mouse_focused_window.clone() {
-                            let input = PlatformInput::Scroll(ScrollEvent {
-                                position: state.mouse_location.unwrap(),
-                                delta: ScrollDelta::Pixels(continuous),
-                                modifiers: state.modifiers,
-                                touch_phase: TouchPhase::Moved,
-                                source: ScrollSource::Pointer,
-                                ..Default::default()
-                            });
-                            drop(state);
-                            window.handle_input(input);
-                        }
-                    } else if let Some(discrete) = discrete
-                        && let Some(window) = state.mouse_focused_window.clone()
-                    {
-                        let input = PlatformInput::Scroll(ScrollEvent {
-                            position: state.mouse_location.unwrap(),
+                        let phase = finger
+                            .then(|| state.touchpad.next(TouchpadSignal::Move))
+                            .flatten();
+                        inputs.push(touchpad_scroll(position, modifiers, continuous, phase));
+                    } else if let Some(discrete) = discrete {
+                        inputs.push(PlatformInput::Scroll(ScrollEvent {
+                            position,
                             delta: ScrollDelta::Lines(discrete),
-                            modifiers: state.modifiers,
+                            modifiers,
                             touch_phase: TouchPhase::Moved,
                             source: ScrollSource::Pointer,
                             ..Default::default()
-                        });
-                        drop(state);
+                        }));
+                    }
+                    if rest
+                        && all_stopped
+                        && let Some(phase) = state.touchpad.next(TouchpadSignal::Rest)
+                    {
+                        state.touchpad_axes = TouchpadAxes::default();
+                        inputs.push(touchpad_scroll(position, modifiers, still, Some(phase)));
+                    }
+                    drop(state);
+                    for input in inputs {
                         window.handle_input(input);
                     }
                 }

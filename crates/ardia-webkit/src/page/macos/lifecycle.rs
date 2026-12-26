@@ -402,11 +402,8 @@ fn retire(page: Page) {
         if WKWebView::class_responds_to_find() {
             let _: () = msg_send![&*page.web, _setFindDelegate: None::<&AnyObject>];
         }
-        page.web.setNavigationDelegate(None);
-        page.web.setUIDelegate(None);
-        page.web.stopLoading();
-        page.web.pauseAllMediaPlaybackWithCompletionHandler(None);
     }
+    quiet(&page.web);
     exit_fullscreen_view(&page.web);
     end_page(&page.web);
     page.web.removeFromSuperview();
@@ -446,10 +443,22 @@ fn end_page(web: &WKWebView) {
     PLAIN_ESCAPE_PENDING.with(|pending| {
         pending.borrow_mut().remove(&key);
     });
+    unsafe {
+        if responds(web, sel!(_close)) {
+            let _: () = msg_send![web, _close];
+        }
+    }
+}
+
+fn quiet(web: &WKWebView) {
     if capturing(web) {
         ardia_telemetry::counts::count("webkit_captures_stopped_on_close");
     }
     unsafe {
+        web.setNavigationDelegate(None);
+        web.setUIDelegate(None);
+        web.stopLoading();
+        web.pauseAllMediaPlaybackWithCompletionHandler(None);
         let none = std::ptr::null::<AnyObject>();
         if responds(web, sel!(_stopMediaCapture)) {
             let _: () = msg_send![web, _stopMediaCapture];
@@ -461,9 +470,6 @@ fn end_page(web: &WKWebView) {
                 let _: () =
                     msg_send![web, setMicrophoneCaptureState: 0isize, completionHandler: none];
             }
-        }
-        if responds(web, sel!(_close)) {
-            let _: () = msg_send![web, _close];
         }
     }
 }
@@ -621,6 +627,7 @@ pub fn leave(tab: &TabId) -> Option<u64> {
     retire_dialogs(&page.delegate);
     forget_external_asks_for_delegate(&page.delegate);
     let_go_of_tab(&page.delegate);
+    quiet(&page.web);
     *page.delegate.ivars().sink.borrow_mut() = None;
     let left = NEXT_LEFT.with(|next| next.replace(next.get() + 1));
     LEFT.with(|pages| pages.borrow_mut().insert(left, page));

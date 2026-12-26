@@ -500,7 +500,9 @@ pub(crate) fn finish_install(
                         crate::updater::set_pending(Some(PendingUpdate::available(
                             crate::updater::display_version(&version),
                         )));
-                        crate::updater::platform::progress::retire_desktop_ready();
+                        crate::updater::note_later(crate::updater::SwitchEvent::RetireReady);
+                        crate::updater::settle_now();
+                        crate::updater::notify_updates();
                     }
                 }
             }

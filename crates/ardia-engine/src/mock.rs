@@ -677,10 +677,6 @@ impl MockBrowserEngine {
         self.state.lock().no_extension_views = unsupported;
     }
 
-    pub fn set_ended_popup(&self, popup: ExtensionViewKind) {
-        self.state.lock().ended_popup = Some(popup);
-    }
-
     pub fn set_side_panel_on_action_click(&self, extension_id: &str, opens: bool) {
         let mut state = self.state.lock();
         if opens {

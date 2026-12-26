@@ -1,12 +1,16 @@
 use super::MockBrowserEngine;
 use crate::error::EngineResult;
 use crate::events::EngineEvent;
-use crate::types::{EngineProfileId, EngineTabId, EngineWindowId, TabOffer};
+use crate::types::{EngineProfileId, EngineTabId, EngineWindowId, ExtensionViewKind, TabOffer};
 
 impl MockBrowserEngine {
     pub fn set_presents_extension_windows(&self, presents: bool) {
         self.presents_extension_windows
             .store(presents, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn set_ended_popup(&self, popup: ExtensionViewKind) {
+        self.state.lock().ended_popup = Some(popup);
     }
 
     pub fn offer_tab(&self, offer: TabOffer, profile: EngineProfileId) {

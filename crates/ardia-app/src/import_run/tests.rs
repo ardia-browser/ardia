@@ -242,6 +242,50 @@ fn arc_spaces_become_profiles_with_their_pinned_and_open_tabs() {
 }
 
 #[test]
+fn spaces_from_one_arc_profile_share_its_favorites() {
+    let home = fixture("home");
+    let sidebar =
+        crate::import_readers::arc_sidebar::load(&home.join("Library/Application Support/Arc"))
+            .expect("the fixture sidebar");
+    let ids: Vec<String> = sidebar
+        .spaces
+        .iter()
+        .filter(|s| s.profile_id == "Default")
+        .map(|s| s.id.clone())
+        .collect();
+    let mut plan = arc_plan(&[&ids[0], &ids[1]]);
+    plan.kinds.push("favorites".into());
+    let read = read_plan_reading(
+        &plan,
+        Some(&home),
+        &AtomicBool::new(false),
+        None,
+        false,
+        &|| None,
+    )
+    .unwrap();
+    let app = coordinator(|_| {});
+    apply(&app, plan, read);
+    let state = app.store().snapshot();
+    let spaces: Vec<ProfileId> = state.profile_order.iter().cloned().collect();
+    assert_eq!(spaces.len(), 2, "{spaces:?}");
+    assert!(
+        ardia_state::pin_share::top_apps_shared(&state, &spaces[0], &spaces[1]),
+        "Arc shows a profile's Favorites in every space of that profile"
+    );
+    let tiles = state
+        .tabs
+        .values()
+        .filter(|t| {
+            t.pin
+                .as_ref()
+                .is_some_and(ardia_state::model::TabPin::is_tile)
+        })
+        .count();
+    assert!(tiles > 0, "the profile's Favorites come over as Top Apps");
+}
+
+#[test]
 fn the_arc_folder_keeps_every_part_of_a_nested_profile_id() {
     let arc = PathBuf::from("arc-root");
     let mut plan = arc_plan(&[]);

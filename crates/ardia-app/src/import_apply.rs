@@ -42,7 +42,7 @@ pub fn plan_sidebar(
                 .collect(),
             data_partition: 0,
             favorites: vec![favorites],
-            shares_top_apps: false,
+            shares_top_apps: true,
         };
     }
     let container_of = |c: Option<i64>| c.unwrap_or(0);
@@ -738,7 +738,7 @@ mod tests {
             None,
             &[],
         );
-        assert!(arc.spaces.iter().all(|p| p.partition == 0) && !arc.shares_top_apps);
+        assert!(arc.spaces.iter().all(|p| p.partition == 0) && arc.shares_top_apps);
     }
 
     #[test]

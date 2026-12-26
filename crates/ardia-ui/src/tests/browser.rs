@@ -341,6 +341,7 @@ impl H {
             staging: None,
             start_time: None,
             file: None,
+            tab: None,
             extra: Default::default(),
         });
         self.act(cx, Action::UpsertDownload { download });
@@ -1558,8 +1559,9 @@ fn tab_context_menu_renames_mutes_and_top_strip_renames(cx: &mut TestAppContext)
     assert!(!b.shown(cx, "context-menu"));
     b.submit(cx, "Docs Home");
     assert_eq!(b.tab(&active).custom_title.as_deref(), Some("Docs Home"));
-    let (tab, muted) = (active.clone(), true);
-    b.send(cx, Msg::Mute { tab, muted });
+    let state = b.host.store().snapshot();
+    let mute = ardia_state::mute::toggle_mute(&state, &b.tab(&active));
+    b.send(cx, Msg::Stores(mute));
     assert!(b.tab(&active).muted);
 
     let b = H::open(cx);
@@ -1632,9 +1634,10 @@ fn native_page_views_mount_receive_clicks_and_focus_panes(cx: &mut TestAppContex
     let b = H::open(cx);
     let left = b.active();
     b.set_native(cx, &left, ptr::<u8>(), None);
+    let radius = b.read(cx, |v, _| v.chrome_layout().unwrap().page_corner_radius());
     let want = Corners {
-        bottom_right: px(7.),
-        bottom_left: px(7.),
+        bottom_right: px(radius),
+        bottom_left: px(radius),
         ..Default::default()
     };
     let got = b.read(cx, |v, cx| v.natives.corners(&left, cx));
@@ -1698,8 +1701,25 @@ fn the_native_page_corner_nests_in_the_window_corner_at_every_page_frame(cx: &mu
         assert_eq!(inset, f32::from(page_frame), "{case}");
         assert_eq!(laid, radius, "{case}");
         assert_eq!(laid_edge, edge, "{case}");
-        let bottom = (corners.bottom_left, corners.bottom_right);
-        assert_eq!(bottom, (px(radius), px(radius)), "{case}");
+        let drawn = f32::from(corners.bottom_right);
+        assert_eq!(corners.bottom_left, corners.bottom_right, "{case}");
+        if gpui::BorderStyle::CONTINUOUS_EXTENT > 1.0 && radius > 0.0 && edge > 0.0 {
+            assert!(drawn > radius && drawn - radius < 0.5, "{case}");
+        } else {
+            assert_eq!(drawn, radius, "{case}");
+        }
+        let card = b.rect(cx, "content-card");
+        b.update(cx, |_, window, _| {
+            let scale = window.scale_factor();
+            let reach = drawn * gpui::BorderStyle::CONTINUOUS_EXTENT * scale;
+            assert!(
+                window.painted_quads().iter().any(|quad| {
+                    quad.bounds == card.scale(scale)
+                        && (quad.corner_radii.top_right.0 - reach).abs() < 0.01
+                }),
+                "{case} card should follow the window curve"
+            );
+        });
     }
 }
 

@@ -4,16 +4,14 @@ use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use ardia_engine::{
-    BrowserEngine, DownloadEvent, DownloadItem, EngineEvent, EngineProfileId, EngineTabId,
-    EngineWindowId, EventSubscription, NewBrowserKind, PasswordPrompt, PasswordPromptAction,
-    PromptKey, SecurityLevel, TabInfo,
+    BrowserEngine, EngineEvent, EngineProfileId, EngineTabId, EngineWindowId, EventSubscription,
+    NewBrowserKind, PasswordPrompt, PasswordPromptAction, PromptKey, SecurityLevel, TabInfo,
 };
 use ardia_state::actions::{Action, NewTab, PageUpdate};
-use ardia_state::downloads::{Download, DownloadState};
 use ardia_state::new_tab_home::NewTabHome;
 use ardia_state::tabs::{FindState, SecurityState};
 use ardia_state::windows::{Popover, Toast, ToastKind, WindowKind};
-use ardia_state::{BrowserStore, DownloadId, ProfileId, TabId, WindowId};
+use ardia_state::{BrowserStore, ProfileId, TabId, WindowId};
 use ardia_theme::RgbaColor;
 use parking_lot::Mutex;
 
@@ -29,10 +27,11 @@ mod activation;
 mod app_links;
 mod downloads;
 mod new_tab_home;
+mod page_question;
 mod recovery;
 mod resync_page;
 
-use downloads::download_failure_reason;
+pub use downloads::state_download;
 
 const VISIT_TITLE_COALESCE: Duration = Duration::from_secs(5);
 
@@ -238,43 +237,6 @@ pub(crate) fn security_state(level: SecurityLevel) -> SecurityState {
     }
 }
 
-pub fn state_download(profile: Option<String>, item: &DownloadItem) -> Download {
-    let state = DownloadState::from_key(&item.state).unwrap_or_default();
-    Download {
-        id: DownloadId::new(item.id.as_str()),
-        url: item.url.clone(),
-        filename: item.filename.clone(),
-        path: item.path.clone(),
-        state,
-        failure_reason: download_failure_reason(state, item.error.as_deref()),
-        paused: item.paused,
-        dangerous: item.dangerous.then_some(true),
-        received: if item.received.is_finite() {
-            item.received.max(0.0)
-        } else {
-            0.0
-        },
-        total: if item.total.is_finite() {
-            item.total
-        } else {
-            -1.0
-        },
-        speed: if item.speed.is_finite() {
-            item.speed.max(0.0)
-        } else {
-            0.0
-        },
-        mime_type: item.mime_type.clone(),
-        profile,
-        off_the_record: item.off_the_record.then_some(true),
-        staging: None,
-        start_time: (item.start_time.is_finite() && item.start_time > 0.0)
-            .then_some(item.start_time),
-        file: None,
-        extra: Default::default(),
-    }
-}
-
 fn merge_update(into: &mut PageUpdate, from: PageUpdate) {
     let PageUpdate {
         new_tab_home,
@@ -297,7 +259,9 @@ fn merge_update(into: &mut PageUpdate, from: PageUpdate) {
         engine_tab_id,
         fullscreen,
         requested,
+        history_taken,
     } = from;
+    into.history_taken |= history_taken;
     if favicon.is_some() {
         into.favicon_navigation = favicon_navigation;
     }
@@ -521,10 +485,12 @@ impl AppCoordinator {
             self.note_reader_event(&event);
             self.note_page_overlay(&event);
             self.note_media_event(&event);
+            self.note_little_page_event(&event);
             self.note_share_event(&event);
             self.track_strips(&event);
             self.note_translate_event(&event);
             self.note_blocker_event(&event);
+            self.note_pictured_page_event(&event);
             self.shelve_blocked_link_peek(&event);
             self.note_engine_event(&event);
             self.note_telemetry_event(&event);
@@ -535,6 +501,7 @@ impl AppCoordinator {
             self.note_typed_redirect_event(&event);
             self.note_resize_ack_event(&event);
             crate::pointer_hold::forget_ended(&event);
+            self.note_link_page_event(&event);
             let event = self.keep_stopped_address(event);
             if self.swallowed_by_internal_page(&event) {
                 continue;
@@ -1366,12 +1333,7 @@ impl AppCoordinator {
                     }
                 }
             }
-            EngineEvent::Download(DownloadEvent::Changed { profile, item }) => {
-                self.engine_download_changed(profile, *item);
-            }
-            EngineEvent::Download(DownloadEvent::Removed { id, .. }) => {
-                self.engine_download_removed(id);
-            }
+            EngineEvent::Download(event) => self.engine_download_event(event),
             EngineEvent::OpenUrls {
                 urls,
                 sender,
@@ -1584,6 +1546,7 @@ impl AppCoordinator {
             | EngineEvent::AutofillSuggestionsShown { .. }
             | EngineEvent::ContextMenuShown { .. }
             | EngineEvent::Responsive { .. } => {}
+            EngineEvent::PageQuestionShown { tab } => self.page_question_shown(tab),
             EngineEvent::NavigationBecameDownload { tab, url } => {
                 self.little_page_became_download(tab, url);
             }
@@ -1727,13 +1690,6 @@ impl AppCoordinator {
             });
             crate::control_events::note_prompts(&self.store.snapshot(), tab, &entries);
         }
-    }
-
-    pub(crate) fn window_of(&self, tab: &TabId) -> Option<WindowId> {
-        self.store
-            .snapshot()
-            .tab(tab.as_str())
-            .map(|tab| tab.window_id.clone())
     }
 
     fn on_started(&self) {
@@ -3129,10 +3085,6 @@ impl AppCoordinator {
             count: count.max(1) as u32,
             quitting,
         });
-    }
-
-    pub fn answer_close_with_downloads(&self, request: u64, close: bool) {
-        self.answer_downloads_question(request, close, true);
     }
 
     pub fn answer_downloads_question(&self, request: u64, close: bool, chosen: bool) {

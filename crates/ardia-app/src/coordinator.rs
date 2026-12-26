@@ -29,11 +29,14 @@ mod control_socket;
 mod control_socket;
 mod dispatch;
 mod effects;
+mod engine_removals;
 mod home;
 mod host_commands;
 mod launch;
+mod leaving;
 mod links;
 mod new_tab;
+mod plugin_removal;
 mod profile_waits;
 use crate::platform::coordinator_platform as platform;
 mod pump;
@@ -79,6 +82,7 @@ pub struct CoordinatorConfig {
     pub app_version: Option<String>,
     pub safe_mode: bool,
     pub relaunch_flags: crate::relaunch::RelaunchFlags,
+    pub link_rules_wait: std::time::Duration,
     pub launch_window: Option<crate::launch_open::LaunchWindow>,
 }
 
@@ -104,6 +108,7 @@ impl Default for CoordinatorConfig {
             app_version: None,
             safe_mode: false,
             relaunch_flags: Default::default(),
+            link_rules_wait: std::time::Duration::from_secs(60),
             launch_window: None,
         }
     }
@@ -253,7 +258,10 @@ impl AppCoordinator {
             .release_notes_launch
             .clone()
             .map(crate::counted::Counted::new);
-        let bridge = Bridge::default();
+        let bridge = Bridge {
+            placed_windows: store.snapshot().windows.keys().cloned().collect(),
+            ..Bridge::default()
+        };
         let coordinator = Arc::new_cyclic(|me: &Weak<AppCoordinator>| AppCoordinator {
             icon_disk: config.favicon_dir.clone().and_then(|dir| {
                 let me = me.clone();
@@ -460,6 +468,7 @@ impl AppCoordinator {
 pub struct Owner {
     pub owner: ProfileOwner,
     pub certain: bool,
+    pub matched: bool,
 }
 
 pub(crate) struct ContainerData {

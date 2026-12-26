@@ -31,6 +31,8 @@
 #     A build Mac can also have a program ~/.config/ardia/build-gate that limits what runs at once. Holding the slot, this
 #     script asks it `build-gate enter SLOT PID COMMAND…` before the command starts, and it may wait. Unless it exits 0 the
 #     command never starts and this script exits 75. scripts/test-lab asks it `build-gate vm PID NAME` before it starts a VM.
+#     scripts/agent/run asks another Mac's `build-gate ask WHO` before it copies anything there; exit 75 is a no, and what it
+#     prints is the reason.
 #     Outside CI the command runs under scripts/agent/disk-guard.mjs: when the volume of
 #     CARGO_TARGET_DIR falls below AC_CARGO_FLOOR_GB GiB (default 15, 0 turns it off) it stops the command and
 #     everything it started, says so and exits 113. INT, TERM or HUP to this script stops it all too.
@@ -416,7 +418,7 @@ if [[ $name == cargo ]]; then
     AC_LOCKED_STARTED="" exec "$@"
   fi
   warm_seed_lib="$(dirname "$0")/../lib/warm-seed.sh"
-  [[ -f "$warm_seed_lib" ]] && . "$warm_seed_lib" && ardia_warm_prepare
+  [[ -f "$warm_seed_lib" ]] && . "$warm_seed_lib" && ardia_warm_prepare && ardia_tidy_target
   cargo_path_lib="$(dirname "$0")/../lib/cargo-path.sh"
   [[ -f "$cargo_path_lib" ]] && . "$cargo_path_lib" && ardia_cargo_on_path
   if [[ -z "${RUSTC_WRAPPER+set}" ]]; then

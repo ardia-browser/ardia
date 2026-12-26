@@ -13,7 +13,7 @@ import time
 import xml.etree.ElementTree as ElementTree
 
 HELP = """Films an Android change before and after on an emulator, with no Android SDK here: the builds, the emulator and the
-recording run on GitHub's ubuntu-24.04 through scripts/agent/run --ci. The two recordings come back and are stitched
+recording run on Blacksmith's Ubuntu 24.04 through scripts/agent/run --ci. The two recordings come back and are stitched
 side by side, before in red on the left, after in green on the right.
 
   scripts/agent/film-android --scenario FILE --out VIDEO.mp4 [--before REF] [--api 29|35] [--dry-run]
@@ -27,7 +27,9 @@ A scenario is a text file with one step per line:
   setting KEY    turn on a setting by its SettingKey name before filming, such as CLEAR_DATA_ON_EXIT
   open URL       open a web address in Ardia, as another app would
   tap LABEL      tap the first thing whose text or accessibility label starts with LABEL
+  hold LABEL     press and hold such a thing, which opens its menu
   expect LABEL   fail unless such a thing is on screen; absent LABEL fails if one is
+  drag X,Y X,Y   drag a finger slowly between two spots, given in percent of the screen's width and height
   type TEXT      type into the focused field; enter presses Enter
   back, home     press Back or Home
   recents        open recent apps. Press home first: straight from an app the launcher shows it live, not its picture
@@ -53,10 +55,12 @@ RUNNER = f"{PACKAGE}.test/androidx.test.runner.AndroidJUnitRunner"
 PREPARE = "com.ardia.android.film.PrepareApp"
 PREPARE_SOURCE = pathlib.Path(__file__).resolve().parent / "film-android-prepare.kt"
 PORT = "5556"
+BLACKSMITH_RUNNER = "blacksmith-8vcpu-ubuntu-2404"
 ALONE = {"enter", "back", "home", "recents", "stop", "launch", "shade", "unshade"}
-WITH_VALUE = {"setting", "open", "tap", "expect", "absent", "type", "wait", "shot"}
-VALUES = {"setting": r"[A-Z][A-Z0-9_]*", "open": r"https?://[^\s'\"\\$`;&|<>()]+", "type": r"[A-Za-z0-9 .,:/@_-]+", "wait": r"\d+(\.\d+)?", "shot": r"[a-z0-9-]+"}
+WITH_VALUE = {"setting", "open", "tap", "hold", "drag", "expect", "absent", "type", "wait", "shot"}
+VALUES = {"setting": r"[A-Z][A-Z0-9_]*", "open": r"https?://[^\s'\"\\$`;&|<>()]+", "type": r"[A-Za-z0-9 .,:/@_-]+", "drag": r"(100|\d\d?),(100|\d\d?) (100|\d\d?),(100|\d\d?)", "wait": r"\d+(\.\d+)?", "shot": r"[a-z0-9-]+"}
 LONGEST_FILM = 170
+DRAG_MILLIS = 1200
 TEST_RUNNER = """
 android.defaultConfig.testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 dependencies {
@@ -95,9 +99,9 @@ def parse_scenario(text):
             steps.append((verb, value))
     if not steps:
         raise ScenarioError("the scenario has no steps")
-    held = sum(float(value) for verb, value in steps if verb == "wait")
+    held = sum(float(value) if verb == "wait" else 1 for verb, value in steps if verb in ("wait", "hold"))
     if held >= LONGEST_FILM:
-        raise ScenarioError(f"the waits add up to {held:g} seconds, and a recording ends at {LONGEST_FILM}")
+        raise ScenarioError(f"the waits and holds add up to {held:g} seconds, and a recording ends at {LONGEST_FILM}")
     return settings, steps
 
 
@@ -175,6 +179,12 @@ class Device:
             self.shell(f"cmd statusbar {'expand-notifications' if verb == 'shade' else 'collapse'}")
         elif verb == "type":
             self.shell(f"input text '{value.replace(' ', '%s')}'")
+        elif verb == "drag":
+            screen = re.search(r"\bcur=(\d+)x(\d+)", self.shell("dumpsys window displays"))
+            if not screen:
+                return "Android didn't say how large the screen is"
+            spots = [int(percent) * (int(size) - 1) // 100 for percent, size in zip(re.findall(r"\d+", value), screen.groups() * 2)]
+            self.shell(f"input swipe {' '.join(map(str, spots))} {DRAG_MILLIS}")
         elif verb == "wait":
             until(lambda: False, float(value))
             return None
@@ -190,6 +200,8 @@ class Device:
                 return f"no {value!r} on screen, only {seen[:30]}"
             if verb == "tap":
                 self.shell(f"input tap {spot[0]} {spot[1]}")
+            elif verb == "hold":
+                self.shell(f"input swipe {spot[0]} {spot[1]} {spot[0]} {spot[1]} 1000")
         self.settle()
         return None
 
@@ -222,13 +234,17 @@ def install_sdk(sdk, api):
     return image
 
 
+def graphics(image):
+    return "swangle_indirect" if image.startswith("system-images;android-35;") else "swiftshader_indirect"
+
+
 def boot(sdk, image, device):
     os.environ.pop("XDG_CONFIG_HOME", None)
     home = pathlib.Path.home() / ".android"
     os.environ.update(ANDROID_EMULATOR_HOME=str(home), ANDROID_AVD_HOME=str(home / "avd"))
     (home / "avd").mkdir(parents=True, exist_ok=True)
     run([sdk / "cmdline-tools/latest/bin/avdmanager", "create", "avd", "-f", "-n", "film", "-k", image, "-d", "pixel_5"], OUT / "avd.log", input=b"no\n")
-    emulator = subprocess.Popen([sdk / "emulator/emulator", "-avd", "film", "-port", PORT, "-no-window", "-gpu", "swiftshader_indirect", "-no-snapshot", "-noaudio", "-no-boot-anim", "-memory", "3072"], stdout=open(OUT / "emulator.log", "w"), stderr=subprocess.STDOUT)
+    emulator = subprocess.Popen([sdk / "emulator/emulator", "-avd", "film", "-port", PORT, "-no-window", "-gpu", graphics(image), "-no-snapshot", "-noaudio", "-no-boot-anim", "-memory", "3072"], stdout=open(OUT / "emulator.log", "w"), stderr=subprocess.STDOUT)
     until(lambda: emulator.poll() is not None or device.shell("getprop sys.boot_completed", 10, may_fail=True).strip() == "1", 300)
     if emulator.poll() is None and device.shell("getprop sys.boot_completed", 10, may_fail=True).strip() == "1":
         return emulator
@@ -320,13 +336,18 @@ def film(device, side, apks, settings, steps):
         return [*problems, str(error)]
 
 
-def on_a_github_hosted_runner():
-    return os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
+def on_a_throwaway_runner():
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return False
+    if os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted":
+        return True
+    name = os.environ.get("RUNNER_NAME", "")
+    return name.startswith(f"{BLACKSMITH_RUNNER}-") and os.environ.get("BLACKSMITH_VM_ID") == name
 
 
 def on_runner(options):
-    if not on_a_github_hosted_runner():
-        print("film-android: --on-runner deletes system folders and discards uncommitted work, so it only runs on a GitHub-hosted runner. Use --scenario and --out here; that starts one.", file=sys.stderr)
+    if not on_a_throwaway_runner():
+        print("film-android: --on-runner deletes system folders and discards uncommitted work, so it only runs on a throwaway CI machine: GitHub's own, or the Blacksmith one that scripts/agent/run starts. Use --scenario and --out here; that starts one.", file=sys.stderr)
         return 2
     settings, steps = parse_scenario(base64.b64decode(options.steps).decode())
     shutil.rmtree(OUT, ignore_errors=True)

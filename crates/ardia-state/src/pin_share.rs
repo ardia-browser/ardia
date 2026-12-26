@@ -7,6 +7,11 @@ use crate::state::{BrowserState, TabMap};
 use crate::tabs::Tab;
 use crate::windows::{BrowserWindow, WindowKind};
 
+mod leaving_pages;
+mod on_screen;
+pub use leaving_pages::leave_shared_pages;
+use on_screen::{on_screen_in_front, pictures_of_pages_elsewhere, shown_in};
+
 pub fn holder_of_page(tab: Option<&Tab>) -> Option<&TabId> {
     match &tab?.page.kind {
         PageKind::Frozen { holder } => Some(holder),
@@ -347,6 +352,11 @@ pub fn swap_pin_page(s: &BrowserState, id: &TabId) -> Option<Swapped> {
     Some(Swapped { state, holder })
 }
 
+fn take_pinned_place(tab: &mut Tab, place: &Tab) {
+    tab.pin = place.pin.clone();
+    tab.pinned_url = place.pinned_url.clone();
+}
+
 fn swap_pin_page_in(next: &mut BrowserState, id: &TabId) -> Option<TabId> {
     let copy = next.tabs.get(id)?.clone();
     let mut holder = holder_of(next, id)?.clone();
@@ -376,11 +386,13 @@ fn swap_pin_page_in(next: &mut BrowserState, id: &TabId) -> Option<TabId> {
         let mut moved = (*holder).clone();
         moved.move_to_window(&to);
         moved.move_to_profile(copy.profile_id.clone());
+        take_pinned_place(&mut moved, &copy);
         tabs.insert(a.clone(), Arc::new(moved));
         let mut frozen = (*copy).clone();
         take_shown_fields(&mut frozen, &holder);
         frozen.move_to_window(&from);
         frozen.move_to_profile(holder.profile_id.clone());
+        take_pinned_place(&mut frozen, &holder);
         next.frozen_count += usize::from(!is_frozen(&copy));
         frozen.page = frozen_on(&copy, &a);
         tabs.insert(b.clone(), Arc::new(frozen));
@@ -438,12 +450,6 @@ fn swap_pin_page_in(next: &mut BrowserState, id: &TabId) -> Option<TabId> {
         }
     }
     Some(a)
-}
-
-fn shown_in(s: &BrowserState, t: &Tab) -> bool {
-    s.windows.get(&t.window_id).is_some_and(|w| {
-        w.profile_id == t.profile_id && w.active_tab_ids.get(&t.profile_id) == Some(&t.id)
-    })
 }
 
 fn split_leavers(s: &BrowserState, prev: &BrowserState) -> Vec<TabId> {
@@ -511,6 +517,7 @@ fn one_owner_per_pin(
     if candidates.is_empty() {
         return None;
     }
+    let in_front = on_screen_in_front(prev);
     let mut view = s.clone();
     let mut touched = false;
     for id in &candidates {
@@ -531,11 +538,11 @@ fn one_owner_per_pin(
         }
         let newcomer = gained.contains(&c.id) && prev.split_of(c.id.as_str()).is_none();
         let rank = |t: &Tab| {
-            if joined.contains(&c.id) && shown_in(&view, t) {
-                i64::MAX
-            } else {
-                t.last_active_at
-            }
+            (
+                in_front.contains(&t.id),
+                joined.contains(&c.id) && shown_in(&view, t),
+                t.last_active_at,
+            )
         };
         let Some(mut keeper) = std::iter::once(&c)
             .filter(|_| !newcomer)
@@ -583,6 +590,7 @@ pub fn settle_shared_pins(next: &BrowserState, prev: &BrowserState) -> Option<Br
         return None;
     }
     let owned = one_owner_per_pin(next, prev, rejoined);
+    let owned = pictures_of_pages_elsewhere(owned.as_ref().unwrap_or(next)).or(owned);
     let s = owned.as_ref().unwrap_or(next);
     let frozen = frozen_ids(s);
     let mut edited = s.frozen_count != frozen.len();
@@ -883,6 +891,7 @@ pub(crate) mod tests {
 
         let (a, b) = (TabId::new("a"), TabId::new("b"));
         let mut prev = two_windows();
+        Arc::make_mut(&mut prev.focus_order).reverse();
         let tabs = Arc::make_mut(&mut prev.tabs);
         let keeper = Arc::make_mut(tabs.get_mut(&a).unwrap());
         keeper.pinned_url = Some(keeper.url.clone());

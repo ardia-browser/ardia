@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { scansPath as pipefailLintScans } from "../lint-pipefail-readers.mjs";
 
 const SKIP_REPORTER = new URL("./skip-reporter.mjs", import.meta.url).href;
+const KNOWN_ISSUES = new URL("./known-issues.json", import.meta.url);
 const NEEDS_A_MAC = /\b(?:macos|mac|appkit|mach-o|plutil|plistbuddy|lipo|codesign|bsd stat)\b|\/applications\b/i;
 const RUN_BY_ANOTHER_WORKFLOW = [
   /^needs [\w, -]+ \(the Linux workflow installs them\)$/,
@@ -31,6 +32,15 @@ const HEAVY_WEIGHT_THRESHOLD = 150;
 const SHARD_ONE_BASE_PENALTY = 12;
 const SHARD_ONE_DOCS_PENALTY = 36;
 const SHARD_ONE_PIN_PENALTY = 28;
+
+export const CONVENTIONS_OWNED_TESTS = new Set([
+  "scripts/ci/apt-update.test.mjs",
+  "scripts/ci/mobile-tests-run.test.mjs",
+  "scripts/ci/test-files-run.test.mjs",
+  "scripts/design-tokens-check.test.mjs",
+  "scripts/parity-check.test.mjs",
+  "scripts/telemetry-schema-check.test.mjs",
+]);
 
 const HEAVY_SECONDS = {
   "scripts/linux/crash-report-test.test.mjs": 65,
@@ -67,6 +77,7 @@ const HEAVY_SECONDS = {
   "scripts/benchmarks/desktop/processes.test.mjs": 10,
   "scripts/agent/ci-status-runs.test.mjs": 9,
   "scripts/agent/film-android.test.mjs": 9,
+  "scripts/agent/film-gnome.test.mjs": 7,
   "scripts/agent/guard-git.test.mjs": 9,
   "packages/ardiacore/tests/ubo-dom-watcher.test.mjs": 9,
   "scripts/release/windows-feeds.test.mjs": 9,
@@ -212,6 +223,9 @@ export function selectGlobs({ eventName, fullCi, allGlobs, changedFiles }) {
       selected.add("scripts/gpui-invariants.test.mjs");
     } else if (file.startsWith("apps/docs/") || file.startsWith("infra/docs/") || file.startsWith("infra/hexclave-cli/")) {
       selected.add("apps/docs/scripts/*.test.mjs");
+      selected.add("scripts/ci/infra-deploy.test.mjs");
+    } else if (file.startsWith("infra/dashboard/")) {
+      selected.add("scripts/ci/infra-deploy.test.mjs");
     } else if (file.startsWith("apps/vault/") || file.startsWith("infra/vault/")) {
       selected.add("scripts/ci/parity-tests.test.mjs");
       selected.add("scripts/ci/promises.test.mjs");
@@ -333,8 +347,10 @@ function readChangedFiles() {
     const head = git("rev-parse", "--verify", "HEAD^2");
     if (head.status !== 0 || head.stdout.trim() !== event.pull_request?.head?.sha) return null;
     base = "HEAD^1";
-  } else if (process.env.GITHUB_EVENT_NAME === "push" && !event.forced && /^[0-9a-f]{40}$/.test(event.before)) {
-    base = event.before;
+  } else if (process.env.GITHUB_EVENT_NAME === "push" && !event.forced) {
+    const candidate = process.env.BASE_SHA !== undefined ? process.env.BASE_SHA : event.before;
+    if (!/^[0-9a-f]{40}$/.test(candidate) || /^0+$/.test(candidate)) return null;
+    base = candidate;
   } else {
     return null;
   }
@@ -397,8 +413,7 @@ export function partitionFiles(files, totalShards, penalty = 0) {
   const ranked = [...files].sort((a, b) => fileWeight(b) - fileWeight(a) || a.localeCompare(b));
   for (const file of ranked) {
     let target = 0;
-    const eligibleShards = file === "scripts/lib/release-note.test.mjs" ? 1 : totalShards;
-    for (let index = 1; index < eligibleShards; index++) {
+    for (let index = 1; index < totalShards; index++) {
       if (buckets[index].weight < buckets[target].weight) target = index;
     }
     buckets[target].weight += fileWeight(file);
@@ -409,6 +424,20 @@ export function partitionFiles(files, totalShards, penalty = 0) {
 
 export function skipExpected(reason, platform = process.platform) {
   return (platform !== "darwin" && NEEDS_A_MAC.test(reason)) || [...RUN_BY_ANOTHER_WORKFLOW, ...RUN_BY_NO_JOB_YET].some((known) => known.test(reason));
+}
+
+export function knownIssueNotices(output, issues) {
+  let catalog = issues;
+  if (catalog === undefined) {
+    try {
+      catalog = JSON.parse(readFileSync(KNOWN_ISSUES, "utf8"));
+    } catch {
+      return [];
+    }
+  }
+  if (!catalog || typeof catalog !== "object") return [];
+  return Object.entries(catalog).flatMap(([issue, entry]) => (entry?.output ?? []).filter((text) => output.includes(text))
+    .map((text) => `::notice::KNOWN ISSUE #${issue}: ${text} has failed before, see https://github.com/ardia-browser/ardia/issues/${issue}`));
 }
 
 function runTestFile(file) {
@@ -460,6 +489,7 @@ async function runPool(files, concurrency) {
       } else {
         console.error(`FAIL ${file} (${seconds}s, exit=${outcome.code}${outcome.signal ? `, signal=${outcome.signal}` : ""})`);
         if (outcome.output) process.stderr.write(outcome.output.endsWith("\n") ? outcome.output : `${outcome.output}\n`);
+        for (const notice of knownIssueNotices(outcome.output)) console.error(notice);
       }
       for (const { name, reason } of outcome.skips) console.log(`  SKIP ${name}: ${reason || "no reason given"}`);
       for (const { name, reason } of outcome.surprises) console.error(`::error file=${file}::"${name}" didn't run in CI: ${reason || "no reason given"}. Give this job what the test needs, or list the reason in scripts/ci/select-root-tests.mjs`);
@@ -478,7 +508,7 @@ function runPlan() {
     allGlobs,
     changedFiles,
   });
-  const files = full ? null : scopedTestFiles({ globs, allGlobs, changedFiles, expand: expandFromGitTree, namedPathsOf: namedPathsOnDisk });
+  const files = full ? null : scopedTestFiles({ globs, allGlobs, changedFiles, expand: expandFromGitTree, namedPathsOf: namedPathsOnDisk })?.filter((file) => !CONVENTIONS_OWNED_TESTS.has(file)) ?? null;
   const shards = chooseShards({ full, files });
   console.log(`Planned root tests: full=${full} files=${files ? files.length : "all"} shards=${JSON.stringify(shards)}`);
   if (process.env.GITHUB_OUTPUT) {
@@ -495,7 +525,8 @@ async function runTests() {
     allGlobs,
     changedFiles,
   });
-  const files = full ? expandFromDisk(globs) : scopedTestFiles({ globs, allGlobs, changedFiles, expand: expandFromDisk, namedPathsOf: namedPathsOnDisk });
+  const selected = full ? expandFromDisk(globs) : scopedTestFiles({ globs, allGlobs, changedFiles, expand: expandFromDisk, namedPathsOf: namedPathsOnDisk });
+  const files = selected.filter((file) => !CONVENTIONS_OWNED_TESTS.has(file));
   const shard = Math.max(1, Number.parseInt(process.env.SHARD ?? "1", 10) || 1);
   const totalShards = Math.max(1, Number.parseInt(process.env.SHARDS ?? "1", 10) || 1);
   const concurrency = Math.max(1, Number.parseInt(process.env.TEST_CONCURRENCY ?? "", 10) || availableParallelism());

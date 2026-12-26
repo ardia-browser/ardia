@@ -459,15 +459,6 @@ pub fn missing_classes() -> Vec<String> {
 }
 
 #[allow(clippy::missing_safety_doc)]
-pub unsafe fn retain_view(view: *mut c_void) -> Option<NativeView> {
-    if view.is_null() {
-        return None;
-    }
-    unsafe { ffi::ardia_bridge_retain(view) };
-    Some(unsafe { NativeView::adopt_retained(NativeViewHandle(view), ownership()) })
-}
-
-#[allow(clippy::missing_safety_doc)]
 pub unsafe fn retain_window(window: *mut c_void) -> Option<NativeWindow> {
     if window.is_null() {
         return None;

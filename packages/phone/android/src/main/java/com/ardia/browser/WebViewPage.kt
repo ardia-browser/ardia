@@ -96,6 +96,13 @@ internal class WebViewPage(
     private var desktopLoad = 0
     private var scrollAtDiscard: Int? = null
     private var restoringScroll: Int? = null
+    private val fullscreenScroll = FullscreenScrollRestore(
+        mainHandler = engine.mainHandler,
+        currentWeb = { webView },
+        currentGeneration = { mutableState.value.navigationGeneration },
+        isFullscreen = { mutableFullscreen.value != null },
+        hostInFront = engine.isHostInFront,
+    )
     private var installedStart: List<String>? = null
     private var installedEnd: List<String>? = null
     private var installedBundle: String? = null
@@ -783,6 +790,7 @@ internal class WebViewPage(
         }
         web.setOnTouchListener { _, event ->
             if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                cancelFullscreenScrollRestore()
                 lastTouchX = event.x
                 lastTouchY = event.y
                 pageTouched.value = true
@@ -815,6 +823,9 @@ internal class WebViewPage(
             if (bottom - top != oldBottom - oldTop) scrollTracker.resized(SystemClock.uptimeMillis())
         }
         installNightShade(web, mutableState.value.url)
+        if (engine.supportsDocumentStartScripts) {
+            WebViewCompat.addDocumentStartJavaScript(web, PageScripts.allowPinchZoom, setOf("*"))
+        }
         val documents = if (engine.supportsDocumentStartScripts && engine.supportsMessageListener) {
             val generation = media.generation
             PageMediaDocument<JavaScriptReplyProxy>(
@@ -967,6 +978,7 @@ internal class WebViewPage(
         mutableRequest.value = null
         mutableFullscreen.value?.exit()
         mutableFullscreen.value = null
+        cancelFullscreenScrollRestore()
         findQuery = ""
         mutableFind.value = null
         filterHandler = null
@@ -1101,6 +1113,7 @@ internal class WebViewPage(
         if (!engine.supportsDocumentStartScripts) {
             nightShadeSource?.let { web.evaluateJavascript(it, null) }
             if (desktopSite) web.evaluateJavascript(PageScripts.desktopViewport, null)
+            web.evaluateJavascript(PageScripts.allowPinchZoom, null)
             installedBundle?.let { web.evaluateJavascript(it, null) }
         } else if (changed) {
             installedBundle?.let { web.evaluateJavascript(it, null) }
@@ -1656,6 +1669,18 @@ internal class WebViewPage(
     private fun traceDesktop(line: String) {
         engine.desktopTrace?.invoke(id, "PAGELAB desktop $line")
     }
+
+    internal fun saveFullscreenScroll() = fullscreenScroll.enterFullscreen()
+
+    internal fun restoreFullscreenScroll() = fullscreenScroll.exitFullscreen()
+
+    internal fun pictureInPictureChangedForFullscreenScroll(floating: Boolean) = fullscreenScroll.pictureInPictureChanged(floating)
+
+    internal fun hostStoppedForFullscreenScroll() = fullscreenScroll.hostStopped()
+
+    internal fun hostStartedForFullscreenScroll() = fullscreenScroll.hostStarted()
+
+    internal fun cancelFullscreenScrollRestore() = fullscreenScroll.cancel()
 
     private fun checkRestoredScroll(web: WebView, atDiscard: Int) {
         if (web !== webView) return

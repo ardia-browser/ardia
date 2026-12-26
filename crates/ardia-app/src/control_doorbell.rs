@@ -12,6 +12,7 @@ use crate::coordinator::AppCoordinator;
 #[cfg(any(unix, windows))]
 mod admission;
 mod agents;
+use agents::LiveConnection;
 mod coordinator;
 mod profiles;
 use crate::platform::doorbell_prompt as prompt;
@@ -552,35 +553,6 @@ impl GateState {
     }
 }
 
-struct LiveConnection {
-    challenge: Option<(String, std::time::Instant)>,
-    grant: Grant,
-    endpoint_data: Option<String>,
-    once: HashSet<String>,
-    issued_token: bool,
-    retired: bool,
-    peer: PeerHandle,
-}
-
-impl LiveConnection {
-    fn new(grant: Grant, peer: PeerHandle) -> Self {
-        Self {
-            grant,
-            peer,
-            challenge: None,
-            endpoint_data: None,
-            once: HashSet::new(),
-            issued_token: false,
-            retired: false,
-        }
-    }
-
-    fn retire(&mut self) {
-        self.retired = true;
-        self.peer.hang_up();
-    }
-}
-
 pub struct ControlGate {
     policy: Mutex<Option<Arc<Policy>>>,
     peers: Mutex<Arc<dyn PeerSource>>,
@@ -589,6 +561,8 @@ pub struct ControlGate {
     served_programs: AtomicBool,
     approvals_seen_ms: AtomicU64,
     approvals_changing: Mutex<()>,
+    #[cfg(test)]
+    refuses_threads: AtomicBool,
 }
 
 impl Default for ControlGate {
@@ -601,6 +575,8 @@ impl Default for ControlGate {
             served_programs: AtomicBool::new(false),
             approvals_seen_ms: AtomicU64::new(0),
             approvals_changing: Mutex::new(()),
+            #[cfg(test)]
+            refuses_threads: AtomicBool::new(false),
         }
     }
 }

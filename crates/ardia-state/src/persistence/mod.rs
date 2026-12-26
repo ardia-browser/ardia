@@ -3,6 +3,7 @@ pub mod guard;
 mod locked;
 pub mod migrations;
 pub mod pin_guard;
+mod profile_folders;
 pub mod session;
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -147,6 +148,7 @@ pub struct DataDir {
     root: PathBuf,
     fence: std::sync::Arc<WriteFence>,
     locks: locked::LockWait,
+    profile_folders: Option<profile_folders::ProfileFolders>,
 }
 
 impl PartialEq for DataDir {
@@ -246,6 +248,7 @@ impl DataDir {
             root: root.into(),
             fence: std::sync::Arc::default(),
             locks: Default::default(),
+            profile_folders: None,
         }
     }
 
@@ -265,10 +268,6 @@ impl DataDir {
 
     pub fn path(&self, name: &str) -> Result<PathBuf, PersistError> {
         Ok(self.root.join(plain_name(name)?))
-    }
-
-    pub fn config_dir(&self) -> PathBuf {
-        self.root.join("config")
     }
 
     #[cfg_attr(debug_assertions, track_caller)]

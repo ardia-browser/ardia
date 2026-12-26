@@ -57,6 +57,9 @@ pub const fn engine_version() -> &'static str {
 
 pub trait BrowserEngine {
     fn backend(&self) -> EngineBackend;
+    fn reopens_profiles_unasked(&self) -> bool {
+        false
+    }
     fn events(&self) -> &EventBus;
     fn set_policy(&self, policy: Arc<dyn HostPolicy>);
 
@@ -199,11 +202,6 @@ pub trait BrowserEngine {
         window: EngineWindowId,
         profile: EngineProfileId,
     ) -> EngineResult<Vec<EngineTabId>>;
-    fn chrome_window_id(
-        &self,
-        window: EngineWindowId,
-        profile: EngineProfileId,
-    ) -> EngineResult<i32>;
     fn execute_chrome_command(
         &self,
         window: EngineWindowId,

@@ -19,6 +19,7 @@ pub mod mini_window;
 mod navigation;
 pub mod panes;
 mod platform_rows;
+mod profile_approvals;
 pub mod profiles;
 pub mod reveal_targets;
 pub mod rows;
@@ -34,7 +35,7 @@ pub mod updates;
 
 const RESULTS_LIST: &str = "settings:results";
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use crate::scale::px;
 use crate::sidebar::motion_clock;
@@ -51,11 +52,11 @@ use crate::host_data::{HostLink, HostTopics, SyncStatus};
 use crate::keybindings::{self, Dismiss, RunCommand, RunReservedCommand};
 use crate::look::{Look, ui_font};
 use crate::msg::{Emit, Msg};
-use crate::primitives::icons::Icon;
+use crate::primitives::icons::{Icon, icon};
 use crate::primitives::reveal_highlight;
 use crate::primitives::text_input::{InputEvent, InputStyle, TextInput};
 use crate::primitives::tokens::typography::TextRole;
-use crate::primitives::tokens::{line_height, radius, space, type_size};
+use crate::primitives::tokens::{line_height, space, type_size};
 use crate::primitives::{controls::NavigationCapsule, list::ListRow};
 use crate::settings::rows::Pane;
 use crate::store_link::StoreLink;
@@ -66,7 +67,6 @@ pub const TITLEBAR: f32 = 52.0;
 pub const NAV_WIDTH: f32 = 208.;
 pub const PANE_ROW_HEIGHT: f32 = 32.;
 pub const PANE_TILE: f32 = 20.0;
-pub const PANE_SYMBOL: f32 = 11.0;
 pub use ardia_theme::motion::SETTINGS_PREVIEW_DELAY_MS as PREVIEW_DELAY_MS;
 const PROFILE_COMMAND: &str = "settings:profile:";
 pub const SETTINGS_PEOPLE_WINDOW: &str = "settings";
@@ -208,6 +208,7 @@ pub struct SettingsWindowView {
     pub(crate) system: rows::System,
     pub(crate) login: Option<crate::host::LoginItemState>,
     pub(crate) popup: Entity<fitted_menu::Popup>,
+    pane_scroller: Entity<slots::PaneScroller>,
     pub(crate) menu: Option<SharedString>,
     pub(crate) profile: Option<ardia_state::ProfileId>,
     pub(crate) selected_result: usize,
@@ -435,6 +436,7 @@ impl SettingsWindowView {
             system: rows::System::default(),
             login: None,
             popup: cx.new(|_| fitted_menu::Popup::default()),
+            pane_scroller: slots::PaneScroller::new(cx),
             menu: None,
             profile: requested.as_ref().and_then(|d| d.profile.clone()),
             selected_result: 0,
@@ -475,7 +477,7 @@ impl SettingsWindowView {
             flash: None,
             flash_at: None,
             flash_task: None,
-            scroll: gpui::ScrollHandle::new(),
+            scroll: gpui::ScrollHandle::with_nested_items(),
             restoring_scroll: None,
             backdrop: BackdropDriver::default(),
             window_active: crate::window::looks_active(window),
@@ -2272,7 +2274,12 @@ impl SettingsWindowView {
         }
     }
 
-    fn pane_list(&self) -> AnyElement {
+    fn pane_list(&self, cx: &App) -> AnyElement {
+        static TILES: OnceLock<[Option<Arc<gpui::RenderImage>>; Pane::ALL.len()]> = OnceLock::new();
+        let tiles = TILES.get_or_init(|| {
+            let renderer = cx.svg_renderer();
+            Pane::ALL.map(|pane| renderer.render_single_frame(pane.tile_svg(), 1.).ok())
+        });
         let p = self.look.p;
         div()
             .id("settings-panes")
@@ -2283,43 +2290,34 @@ impl SettingsWindowView {
             .pb(px(space::L))
             .flex()
             .flex_col()
-            .gap(px(space::XXS))
+            .gap(px(space::XS))
+            .text_size(px(type_size::body()))
+            .text_color(p.text)
             .children(Pane::ALL.iter().enumerate().map(|(index, pane)| {
-                let row = ListRow::new(("settings-pane", index), &p)
-                    .label(pane.label())
-                    .selected(*pane == self.pane)
-                    .height(PANE_ROW_HEIGHT)
-                    .on_press_in(self.emit.on(Msg::SettingsPane(index)))
-                    .child(
-                        div()
-                            .flex_none()
-                            .size(px(PANE_TILE))
-                            .rounded(px(radius::badge()))
-                            .bg(crate::primitives::theme_bridge::hsla(
-                                pane.tint().spec().swatch,
-                            ))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(crate::icon_picker::symbols::symbol(
-                                &*self.host,
-                                pane.symbol(),
-                                PANE_SYMBOL,
-                                PANE_TILE,
-                                crate::icon_picker::symbols::SymbolWeight::Semibold,
-                                crate::primitives::theme_bridge::hsla(
-                                    ardia_theme::RgbaColor::WHITE,
-                                ),
-                            )),
-                    )
-                    .child(pane.label());
+                let selected = *pane == self.pane;
                 div()
                     .debug_selector(move || format!("settings-pane:{}", pane.title()))
                     .block_mouse_except_scroll()
                     .flex_none()
-                    .text_size(px(type_size::body()))
-                    .text_color(p.text)
-                    .child(row)
+                    .when(matches!(pane, Pane::Automations | Pane::Advanced), |row| {
+                        row.mt(px(space::L))
+                    })
+                    .when(selected, |row| row.font_weight(gpui::FontWeight::SEMIBOLD))
+                    .child(
+                        ListRow::new(("settings-pane", index), &p)
+                            .label(pane.label())
+                            .height(PANE_ROW_HEIGHT)
+                            .selected(selected)
+                            .on_press_in(self.emit.on(Msg::SettingsPane(index)))
+                            .child(match &tiles[index] {
+                                Some(tile) => gpui::img(Arc::clone(tile))
+                                    .flex_none()
+                                    .size(px(PANE_TILE))
+                                    .into_any_element(),
+                                None => icon(pane.icon(), PANE_TILE, p.text).into_any_element(),
+                            })
+                            .child(pane.label()),
+                    )
             }))
             .into_any_element()
     }
@@ -2581,7 +2579,7 @@ impl SettingsWindowView {
             .child(
                 div()
                     .px(px(space::M))
-                    .mb(px(space::L))
+                    .mb(px(if searching { space::L } else { space::XL }))
                     .child(self.search_field(window, cx)),
             )
             .child(if searching {
@@ -2589,7 +2587,7 @@ impl SettingsWindowView {
             } else {
                 crate::primitives::virtual_list::scroll_handle(RESULTS_LIST)
                     .set_offset(gpui::point(px(0.), px(0.)));
-                self.pane_list()
+                self.pane_list(cx)
             })
             .into_any_element()
     }
@@ -2699,7 +2697,6 @@ impl SettingsWindowView {
         self.note_blocker_outage();
         self.menu_viewport = window.viewport_size();
         extras::pairing_probe::ensure_pairing_probe(self, cx);
-        let blocks = panes::content(self);
         div()
             .id("settings-window")
             .children(self.backdrop.fallback(window))
@@ -2750,7 +2747,7 @@ impl SettingsWindowView {
                     .flex_col()
                     .bg(p.canvas())
                     .relative()
-                    .child(self.pane_content(blocks))
+                    .child(self.rebuilt_pane(cx))
                     .child(self.toolbar()),
             )
             .when_some(self.clean_up_sheet, |this, (unit, invalid)| {

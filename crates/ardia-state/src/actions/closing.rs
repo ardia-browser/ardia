@@ -3,6 +3,8 @@ use ardia_browsing_core::tab_lifecycle::{CloseSide, LifecyclePolicy, after_close
 use super::*;
 mod shared_pages;
 mod synced;
+mod window_rows;
+use window_rows::{ClosedTabPositions, WindowRows};
 
 #[cfg(test)]
 mod successor_tests;
@@ -343,7 +345,9 @@ impl Tx<'_> {
     ) -> Option<ClosedTab> {
         let tab = self.s.tabs.get(id).cloned()?;
         self.settle_peeks(&HashSet::from([id.clone()]));
-        let entry = (tab.page.has_page() && !tab.url.is_empty()).then(|| ClosedTab {
+        let loses_page = self.close_loses_page(&tab);
+        let recorded = loses_page || (tab.page.has_page() && !tab.url.is_empty());
+        let entry = recorded.then(|| ClosedTab {
             pinned_tile: true,
             group: None,
             parents: Vec::new(),
@@ -400,22 +404,17 @@ impl Tx<'_> {
         let Some(kept) = self.s.tabs.get(kept).cloned() else {
             return;
         };
-        let copies: Vec<TabId> = self
-            .s
-            .tabs
-            .values()
-            .filter(|o| {
-                o.id != kept.id
-                    && !unloading.contains(&o.id)
-                    && o.profile_id == kept.profile_id
-                    && o.pin_key() == kept.pin_key()
-                    && !o.page.has_page()
-                    && o.url != kept.url
-            })
-            .map(|o| o.id.clone())
-            .collect();
-        for id in copies {
-            let _ = self.edit_tab(&id, Topics::TABS, false, |e| {
+        let copies = self.s.tabs.values().filter(|o| {
+            o.id != kept.id
+                && !unloading.contains(&o.id)
+                && o.profile_id == kept.profile_id
+                && o.pin_key() == kept.pin_key()
+                && !o.page.has_page()
+                && o.url != kept.url
+        });
+        let copies: Vec<Arc<Tab>> = copies.cloned().collect();
+        for copy in copies {
+            let _ = self.edit_tab(&copy.id, Topics::TABS, false, |e| {
                 e.url = kept.url.clone();
                 e.title = kept.title.clone();
                 e.favicon = kept.favicon.clone();
@@ -427,6 +426,9 @@ impl Tx<'_> {
                     e.page.wake = None;
                 }
             });
+            if crate::pin_share::holder_of_page(Some(&copy)).is_none() {
+                self.record_replaced_page(copy);
+            }
         }
     }
 
@@ -865,10 +867,12 @@ impl Tx<'_> {
         }
         let batch = (ids.len() > 1).then(|| self.ids.next("batch"));
         let mut lists: Vec<(Option<WindowId>, Vec<ClosedTab>)> = Vec::new();
+        let mut rows = WindowRows::default();
         for tab in ids.iter().filter_map(|id| self.s.tabs.get(id)) {
             let kind = self.s.windows.get(&tab.window_id).map(|w| w.kind);
-            let entry =
-                self.closed_entry(tab, batch.as_deref(), kind == Some(WindowKind::LittleArdia));
+            let small = kind == Some(WindowKind::LittleArdia);
+            let (index, profile_index) = rows.of(self.s, tab);
+            let entry = self.closed_entry_at(tab, batch.as_deref(), small, index, profile_index);
             let list = (kind == Some(WindowKind::Incognito)).then(|| tab.window_id.clone());
             match lists.iter_mut().find(|(owner, _)| *owner == list) {
                 Some((_, entries)) => entries.push(entry),
@@ -1125,7 +1129,7 @@ impl Tx<'_> {
         if asked.is_empty() {
             return;
         }
-        let unloading: Vec<TabId> =
+        let mut unloading: Vec<TabId> =
             crate::pin_share::with_shared_family(self.s, &self.pinned_panes(asked))
                 .into_iter()
                 .filter(|id| self.s.in_pinned_container(id.as_str()))
@@ -1133,11 +1137,17 @@ impl Tx<'_> {
         if unloading.is_empty() {
             return;
         }
+        let had_page: HashSet<TabId> = unloading
+            .iter()
+            .filter(|id| self.s.tabs.get(*id).is_some_and(|t| t.page.has_page()))
+            .cloned()
+            .collect();
+        unloading.sort_by_key(|id| had_page.contains(id));
         let mut closing: HashSet<TabId> = asked.iter().cloned().collect();
         closing.extend(unloading.iter().cloned());
         let gone: HashSet<TabId> = unloading.iter().cloned().collect();
         let windows: Vec<Arc<BrowserWindow>> = self.s.windows.values().cloned().collect();
-        let mut unloaded = Vec::new();
+        let (left, mut unloaded) = (self.pages_behind_another(&unloading), Vec::new());
         if unloading.len() > 1 {
             let mut histories: HashMap<ProfileId, Arc<History>> = HashMap::new();
             for id in &unloading {
@@ -1179,9 +1189,7 @@ impl Tx<'_> {
                 self.copy_kept_page(id, &batch);
             }
         }
-        if !unloaded.is_empty() {
-            self.closed_mut().push_tabs(unloaded);
-        }
+        self.list_closed_pins(unloaded, &had_page, left);
         let mut planned: Vec<(WindowId, ProfileId, bool, Option<TabId>)> = Vec::new();
         for w in &windows {
             for (profile, active) in w.active_tab_ids.iter().filter(|(_, a)| gone.contains(*a)) {
@@ -1258,31 +1266,4 @@ fn remove_closed_rows(tabs: &mut Vec<TabId>, first: usize, later: &[usize]) {
         at += 1;
         keep
     });
-}
-
-#[derive(Default)]
-struct ClosedTabPositions<'a> {
-    next: usize,
-    by_profile: HashMap<&'a ProfileId, usize>,
-    recorded: HashMap<&'a TabId, (usize, usize)>,
-}
-
-impl<'a> ClosedTabPositions<'a> {
-    fn record(
-        &mut self,
-        state: &'a BrowserState,
-        order: &'a [TabId],
-        at: usize,
-        profile: &ProfileId,
-    ) -> (usize, usize) {
-        *self.recorded.entry(&order[at]).or_insert_with(|| {
-            for id in &order[self.next..at] {
-                if let Some(tab) = state.tabs.get(id) {
-                    *self.by_profile.entry(&tab.profile_id).or_default() += 1;
-                }
-            }
-            self.next = at;
-            (at, self.by_profile.get(profile).copied().unwrap_or(0))
-        })
-    }
 }

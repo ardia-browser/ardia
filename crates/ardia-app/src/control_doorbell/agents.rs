@@ -8,7 +8,34 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::{Value, json};
 use std::time::Instant;
 
+pub(super) struct LiveConnection {
+    pub(super) challenge: Option<(String, std::time::Instant)>,
+    pub(super) grant: Grant,
+    pub(super) endpoint_data: Option<String>,
+    pub(super) once: HashSet<String>,
+    pub(super) issued_token: bool,
+    pub(super) retired: bool,
+    pub(super) peer: PeerHandle,
+}
+
 impl LiveConnection {
+    pub(super) fn new(grant: Grant, peer: PeerHandle) -> Self {
+        Self {
+            grant,
+            peer,
+            challenge: None,
+            endpoint_data: None,
+            once: HashSet::new(),
+            issued_token: false,
+            retired: false,
+        }
+    }
+
+    pub(super) fn retire(&mut self) {
+        self.retired = true;
+        self.peer.hang_up();
+    }
+
     pub(super) fn principal(&self) -> Option<&str> {
         self.grant
             .scoped

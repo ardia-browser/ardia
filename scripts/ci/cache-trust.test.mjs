@@ -101,11 +101,11 @@ test("a matching main lock skips the immutable PR key and only a miss enables th
 
 test("GPUI macOS native and lint jobs share main caches under the Rust save policy", () => {
   const { jobs } = parse(readFileSync(new URL("../../.github/workflows/gpui.yml", import.meta.url), "utf8"));
-  for (const [id, prefix] of [["macos", "gpui-macos-v3"], ["macos-lint", "gpui-macos-clippy-v2"]]) {
+  for (const [id, prefix] of [["macos", "gpui-macos-v3"], ["macos-lint", "gpui-macos-clippy-v3"]]) {
     const { steps } = jobs[id];
     const rust = steps.find((step) => step.uses === "./.github/actions/rust-env");
     assert.equal(rust.with.cache_prefix, prefix, id);
-    assert.equal(rust.with.cache_window_hours, id === "macos-lint" ? "2" : undefined, id);
+    assert.equal(rust.with.cache_window_hours, undefined, id);
     assert.equal(rust.with.fallback_cache_prefix, undefined, id);
     const save = steps.find((step) => step.uses === "./.github/actions/rust-cache-save");
     for (const key of ["key_prefix", "lock", "save", "main_scope"]) {
@@ -139,7 +139,7 @@ test("rust-env respects cache_window_hours and hosted UTC windows even when comp
     const res = spawnSync("bash", ["--norc", "-c", keyStep.run], {
       cwd: dir,
       encoding: "utf8",
-      env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_OUTPUT: out, PREFIX: "gpui-macos-clippy-v2", XCODE: "", LOCK: "abcd1234", TOOLCHAIN: "1.100.0", ...env },
+      env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_OUTPUT: out, PREFIX: "gpui-macos-clippy-v3", XCODE: "", LOCK: "abcd1234", TOOLCHAIN: "1.100.0", ...env },
     });
     assert.equal(res.status, 0, res.stderr);
     return Object.fromEntries(readFileSync(out, "utf8").trim().split("\n").map((line) => line.split(/=(.*)/s).slice(0, 2)));
@@ -364,9 +364,9 @@ test("the check sees this repository's untrusted events, reusable calls and comp
   const breach = (workflows, actions = {}) => checkTexts({ workflows, actions });
   const real = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
   assert.ok(breach({ "w.yml": real(".github/workflows/rust.yml").replace("github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'", "steps.cache.outputs.cache-hit != 'true'") }).some((p) => /rust\.yml|w\.yml/.test(p) && /cache save/.test(p)), "rust.yml's core-rs save is what keeps pull requests out");
-  const action = real(".github/actions/core-rs-xcframework/action.yml").replace("github.event_name == 'push' && ", "");
-  assert.ok(breach({ "w.yml": workflow(PR, "      - uses: ./.github/actions/core-rs-xcframework") }, { ".github/actions/core-rs-xcframework": action }).some((p) => /core-rs-xcframework/.test(p)), "a composite action is checked against the events of the step that uses it");
-  assert.deepEqual(breach({ "w.yml": workflow("  push:", "      - uses: ./.github/actions/core-rs-xcframework") }, { ".github/actions/core-rs-xcframework": action }), [], "a push caller lets the composite action save");
+  const action = real(".github/actions/ubo-seed/action.yml").replace(" && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call')", "");
+  assert.ok(breach({ "w.yml": workflow(PR, "      - uses: ./.github/actions/ubo-seed") }, { ".github/actions/ubo-seed": action }).some((p) => /ubo-seed/.test(p)), "a composite action is checked against the events of the step that uses it");
+  assert.deepEqual(breach({ "w.yml": workflow("  push:", "      - uses: ./.github/actions/ubo-seed") }, { ".github/actions/ubo-seed": action }), [], "a push caller lets the composite action save");
 });
 
 test("an event comparison counts only where it decides the condition", () => {

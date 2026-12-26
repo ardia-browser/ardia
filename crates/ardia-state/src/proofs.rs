@@ -1,5 +1,4 @@
 use crate::auto_clean_up::{RETRY_FLOOR_MS, timer_delay};
-use crate::history::HistoryEntry;
 use crate::model::Frame;
 use crate::window_fit::{Display, Rect, fit_on_displays};
 
@@ -13,21 +12,6 @@ fn cleanup_delay() {
     let delta = i128::from(at) - i128::from(now);
     let expected = delta.clamp(i128::from(floor), i128::from(i64::MAX));
     assert_eq!(i128::from(timer_delay(at, now, swept)), expected);
-}
-
-#[kani::proof]
-#[kani::unwind(3)]
-fn history_frecency() {
-    let entry = HistoryEntry {
-        url: String::new(),
-        title: String::new(),
-        favicon: None,
-        visits: kani::any(),
-        last_visit: kani::any(),
-        visit_times: Vec::new(),
-    };
-    let score = entry.frecency(kani::any());
-    assert!(score.is_finite() && score >= 10.0 && score <= 100.0 * f64::from(u32::MAX));
 }
 
 #[kani::proof]

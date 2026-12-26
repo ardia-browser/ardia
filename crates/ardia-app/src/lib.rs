@@ -79,6 +79,7 @@ mod front_window;
 pub mod full_screen_menu_bar;
 pub mod global_hotkey;
 pub mod gpu_access;
+mod graphics_report;
 pub mod handoff;
 #[cfg(test)]
 mod held_clock_tests;
@@ -93,6 +94,7 @@ pub mod host_window;
 pub mod hosted_desktop;
 mod icon_loader;
 pub mod idle_profiles;
+mod if_it_crashes;
 pub mod import;
 pub mod import_apply;
 pub mod import_clash;
@@ -252,6 +254,8 @@ pub mod telemetry_events;
 pub mod telemetry_snapshot;
 #[cfg(test)]
 mod test_fixtures;
+#[cfg(test)]
+mod test_folders;
 mod text_prompts;
 pub mod text_services;
 pub mod theme_preset_counts;

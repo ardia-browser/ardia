@@ -44,9 +44,11 @@
 #include "ardia/linux/ac_linux_extensions.h"
 #include "ardia/linux/ac_linux_fd_watch.h"
 #include "ardia/linux/ac_linux_hosted_frame_view.h"
+#include "ardia/linux/ac_linux_kept_awake.h"
 #include "ardia/linux/ac_linux_launch_config.h"
 #include "ardia/linux/ac_linux_launch_urls.h"
 #include "ardia/linux/ac_linux_main_world_evaluation.h"
+#include "ardia/linux/ac_linux_page_channel.h"
 #include "ardia/linux/ac_linux_page_holes.h"
 #include "ardia/linux/ac_linux_page_media.h"
 #include "ardia/linux/ac_linux_page_shortcuts.h"
@@ -813,6 +815,13 @@ class LinuxAppHost : public BrowserCollectionObserver,
       }
     }
     TabStripModelObserver::StopObservingAll(this);
+    for (const auto& [browser, hosted] : hosted_) {
+      if (TabStripModel* model = browser->GetTabStripModel()) {
+        for (int i = 0; i < model->count(); ++i) {
+          DetachPageChannel(model->GetWebContentsAt(i));
+        }
+      }
+    }
     hosted_.clear();
     core_.ClearBrowsers();
     browser_observation_.Reset();
@@ -1452,6 +1461,66 @@ class LinuxAppHost : public BrowserCollectionObserver,
 
   void ForgetProfile(Profile* profile) {
     profile_names_.erase(profile);
+  }
+
+  bool ShowsTab(content::WebContents* contents) const {
+    AppTabObserver* observer =
+        contents ? AppTabObserver::FromWebContents(contents) : nullptr;
+    if (!observer || observer->key().empty()) {
+      return false;
+    }
+    Browser* browser = BrowserOf(contents);
+    auto found = browser ? hosted_.find(browser) : hosted_.end();
+    return found != hosted_.end() && found->second.shown == observer->key();
+  }
+
+  void AttachPageChannel(content::WebContents* contents) {
+    if (!contents) {
+      return;
+    }
+    const base::WeakPtr<LinuxAppHost> host = weak_factory_.GetWeakPtr();
+    const base::WeakPtr<content::WebContents> page = contents->GetWeakPtr();
+    LinuxPageChannelHooks hooks;
+    hooks.visible = base::BindRepeating(
+        [](base::WeakPtr<LinuxAppHost> host,
+           base::WeakPtr<content::WebContents> page) {
+          return host && page && host->ShowsTab(page.get());
+        },
+        host, page);
+    hooks.emit = base::BindRepeating(
+        [](base::WeakPtr<LinuxAppHost> host,
+           base::WeakPtr<content::WebContents> page,
+           std::string name,
+           base::Value data) {
+          if (!host || !page || name != "openWindow" || !data.is_dict()) {
+            return false;
+          }
+          AppTabObserver* observer =
+              AppTabObserver::FromWebContents(page.get());
+          if (!observer || observer->key().empty()) {
+            return false;
+          }
+          observer->Send("openWindow", std::move(data).TakeDict());
+          return true;
+        },
+        host, page);
+    LinuxPageChannel::GetOrCreate(contents)->Attach(std::move(hooks));
+  }
+
+  void DetachPageChannel(content::WebContents* contents) {
+    if (auto* channel =
+            contents ? LinuxPageChannel::FromWebContents(contents) : nullptr) {
+      channel->Detach();
+    }
+  }
+
+  AppTabObserver* AttachTab(content::WebContents* tab, std::string key) {
+    AppTabObserver* observer =
+        AppTabObserver::Attach(tab, std::move(key), ObserverDelegate());
+    if (observer) {
+      AttachPageChannel(tab);
+    }
+    return observer;
   }
 
  private:
@@ -2155,9 +2224,8 @@ class LinuxAppHost : public BrowserCollectionObserver,
       return;
     }
     const std::string adopt = StringArg(args, "adopt");
-    const auto belongs_to_request = [&](content::WebContents* contents) {
-      return !names_partition ||
-             InPartition(contents, container);
+    const auto claim_for_request = [&](content::WebContents* contents) {
+      return !names_partition || ClaimPage(contents, container);
     };
     if (!adopt.empty()) {
       const std::optional<int> adopt_id = ParseOfferId(adopt);
@@ -2170,7 +2238,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
           reply.SendError("tab key already in use");
           return;
         }
-        if (!belongs_to_request(existing)) {
+        if (!claim_for_request(existing)) {
           reply.SendError("the tab belongs to another container");
           return;
         }
@@ -2188,7 +2256,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
         reply.SendError("no such offered tab");
         return;
       }
-      if (!belongs_to_request(offered)) {
+      if (!claim_for_request(offered)) {
         reply.SendError("the offered tab belongs to another container");
         return;
       }
@@ -2209,7 +2277,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
       core_.EraseOffer(*adopt_id);
       core_.SetTab(key, offered);
       extension_windows_.KeyBound(key);
-      AppTabObserver* observer = AppTabObserver::Attach(offered, key, ObserverDelegate());
+      AppTabObserver* observer = AttachTab(offered, key);
       if (!offered_profile.empty()) {
         observer->set_profile_name(offered_profile);
       }
@@ -2220,7 +2288,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
       return;
     }
     if (content::WebContents* existing = FindTab(key)) {
-      if (!belongs_to_request(existing)) {
+      if (!claim_for_request(existing)) {
         reply.SendError("the tab belongs to another container");
         return;
       }
@@ -2241,10 +2309,10 @@ class LinuxAppHost : public BrowserCollectionObserver,
                        std::move(reply)));
   }
 
-  static bool InPartition(content::WebContents* contents,
-                          const std::string& container) {
+  static bool ClaimPage(content::WebContents* contents,
+                        const std::string& container) {
     return contents &&
-           ardia::IsInRequestedPartition(
+           ardia::ClaimPageForContainer(
                Profile::FromBrowserContext(contents->GetBrowserContext()),
                container, contents);
   }
@@ -2276,7 +2344,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     }
     profile_names_[profile] = profile_name;
     if (content::WebContents* existing = FindTab(key)) {
-      if (names_partition && !InPartition(existing, container)) {
+      if (names_partition && !ClaimPage(existing, container)) {
         reply.SendError("the tab belongs to another container");
         return;
       }
@@ -2297,13 +2365,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     std::string error;
     content::WebContents* contents = core_.OpenNewTab(
         browser, key, url, container,
-        base::BindOnce(
-            [](LinuxAppHost* host, content::WebContents* tab,
-               std::string tab_key) {
-              return AppTabObserver::Attach(tab, std::move(tab_key),
-                                            host->ObserverDelegate());
-            },
-            base::Unretained(this)),
+        base::BindOnce(&LinuxAppHost::AttachTab, base::Unretained(this)),
         &error);
     if (!contents) {
       CloseNewPage(browser);
@@ -2815,6 +2877,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
           std::move(reply).Run(std::move(*url));
         },
         base::Unretained(this));
+    hooks.kept_awake = base::BindRepeating(&LinuxTabKeptAwakeCodesNow);
     hooks.notify_zoom_without_change = true;
     return hooks;
   }
@@ -3170,12 +3233,8 @@ class LinuxAppHost : public BrowserCollectionObserver,
         &LinuxAppHost::NewPage, base::Unretained(this));
     hooks.close_browser = base::BindRepeating(
         &LinuxAppHost::CloseNewPage, base::Unretained(this));
-    hooks.attach_tab = base::BindRepeating(
-        [](LinuxAppHost* host, content::WebContents* tab, std::string key) {
-          return AppTabObserver::Attach(tab, std::move(key),
-                                        host->ObserverDelegate());
-        },
-        base::Unretained(this));
+    hooks.attach_tab = base::BindRepeating(&LinuxAppHost::AttachTab,
+                                           base::Unretained(this));
     hooks.tab_attached = base::BindRepeating(
         [](LinuxAppHost* host, Browser* browser,
            const std::string& profile_name, const std::string& key) {
@@ -3261,6 +3320,13 @@ class LinuxAppHost : public BrowserCollectionObserver,
           ardia::desktop::HasLiveDesktopFrame(hosted.view->contents(), args)));
       return;
     }
+    if (op == "setPopupMaxHeight") {
+      const int height = args.FindInt("height").value_or(0);
+      reply.SendDict(hosted.view->SetMaximumHeight(height)
+                         ? OkDict()
+                         : ardia::desktop::ErrorDict("bad arguments"));
+      return;
+    }
     reply.SendError("unsupported");
   }
 
@@ -3331,6 +3397,10 @@ class LinuxAppHost : public BrowserCollectionObserver,
     }
     if (verb == "tabs.list") {
       reply.SendDict(ListTabs());
+      return;
+    }
+    if (verb == "peek.config") {
+      reply.SendDict(ConfigureLinuxPageLinks(args));
       return;
     }
     if (verb == "keyboard.page") {
@@ -3531,6 +3601,13 @@ class LinuxAppHost : public BrowserCollectionObserver,
               }
             },
             was_hidden));
+    if (old_contents && new_contents && old_contents != new_contents &&
+        !key.empty()) {
+      DetachPageChannel(old_contents);
+      if (FindTab(key) == new_contents) {
+        AttachPageChannel(new_contents);
+      }
+    }
     if (!key.empty()) {
       extension_windows_.KeyBound(key);
     }
@@ -3564,6 +3641,11 @@ class LinuxAppHost : public BrowserCollectionObserver,
       return;
     }
     if (change.type() == TabStripModelChange::kRemoved) {
+      for (const auto& removed : change.GetRemove()->contents) {
+        if (removed.remove_reason == TabRemovedReason::kDeleted) {
+          DetachPageChannel(removed.contents);
+        }
+      }
       core_.HandleTabRemoved(
           browser, *change.GetRemove(),
           base::BindRepeating(

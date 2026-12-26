@@ -579,7 +579,7 @@ impl AppCoordinator {
         reply
     }
 
-    pub(crate) fn run_settings_call(&self, call: SettingsCall) -> CallReply {
+    pub(crate) fn settings_call_in(&self, call: SettingsCall, dir: Option<String>) -> CallReply {
         match &call {
             SettingsCall::ExportBookmarks(profile) => {
                 return self.export_bookmarks_for_settings(profile);
@@ -679,7 +679,7 @@ impl AppCoordinator {
         let Some(profile) = call.profile().cloned() else {
             return refused("no profile");
         };
-        let (Some(engine), Some(dir)) = (self.engine(), self.service_profile_dir(&profile)) else {
+        let (Some(engine), Some(dir)) = (self.engine(), dir) else {
             return refused("the profile isn't open");
         };
         if let SettingsCall::RevealPassword { .. } = &call
@@ -1064,8 +1064,8 @@ async fn import_passwords_csv<E: ardia_engine::BrowserEngine + ?Sized>(
     let Some(path) = chosen_csv(chosen).await? else {
         return Ok(json!({ "cancelled": true }));
     };
-    let credentials = read_picked(path, crate::import_readers::csv::passwords).await?;
-    let total = credentials.len();
+    let (credentials, left_out) = read_picked(path, crate::import_readers::csv::passwords).await?;
+    let total = credentials.len() + left_out;
     let mut saved = 0usize;
     for credential in credentials {
         let origin = origin_of_login(&credential.url);
@@ -1340,6 +1340,26 @@ mod tests {
         assert_eq!(
             futures::executor::block_on(import),
             Ok(json!({ "saved": 1, "skipped": 0 }))
+        );
+    }
+
+    #[test]
+    fn a_password_import_counts_the_rows_it_left_out() {
+        let engine = ardia_engine::MockBrowserEngine::started();
+        engine.set_service_handler("ac_passwords_add", |_, _| Ok(json!({ "ok": true })));
+        let dir = tempfile::tempdir().expect("dir");
+        let file = dir.path().join("logins.csv");
+        std::fs::write(
+            &file,
+            "url,username,password\nhttps://a.example/,alex,pw\nhttps://b.example/,alex,\n,alex,pw\n,,\n",
+        )
+        .expect("write");
+        let (answer, chosen) = oneshot::channel();
+        answer.send(Ok(Some(file))).unwrap();
+        let services = ardia_engine::Services::new(&engine, "/mock/Default");
+        assert_eq!(
+            futures::executor::block_on(import_passwords_csv(services, chosen)),
+            Ok(json!({ "saved": 1, "skipped": 2 }))
         );
     }
 

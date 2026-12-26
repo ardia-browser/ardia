@@ -7,7 +7,7 @@ the first two in about a minute on a warm target dir; the third runs inside debu
 scripts/check-fast.sh              # pattern rules, render reach, clippy, rustfmt on files changed since the last run
 scripts/check-fast.sh --no-clippy  # the pattern layers only (a few seconds)
 scripts/check-fast.sh --all-files  # rustfmt every .rs file under crates/, not only changed ones
-scripts/lint-patterns.sh --test    # the ast-grep rules alone, after their own snippet tests
+scripts/lint-patterns.sh           # the ast-grep rules alone, after their own snippet tests
 node scripts/lint-render-reach.mjs # main-thread code that can reach a blocking call
 ```
 
@@ -38,9 +38,11 @@ scripts unless noted. Errors fail the check; warnings are printed.
 | `http-client-without-redirect-rule` | error | a `reqwest` client built with the default redirects, which allow HTTPS to HTTP: send through `crate::net`, or set `redirect_policy(crate::net::redirects::policy())` |
 | `no-comments` | error | comments in Rust code (AGENTS.md); attributes, `SAFETY:` notes and licence headers stay |
 | `owned-sections-copy` | error | `sections_for(` outside the sidebar model: a deep copy of the sidebar model; draw code takes `shared_sections_for` |
+| `sidebar-place-shared-between-pages` | error | a `list_motion` place or probe named for `c.window.profile_id` or one fixed row id: a space swipe draws two pages, and the second overwrites the first's place; take the page's space from `drag::page_of` |
 | `clone-in-render` | warning | cloning a whole entity state or a collection field inside a render body |
 | `collect-then-iterate` | warning | `.collect::<Vec<_>>()` followed by `.iter()`, `.into_iter()`, `.len()` or `.is_empty()` |
 | `rescan-per-item` | error | `xs.iter().find_map(\|x\| helper(x, xs))` and other adapters that hand the collection being iterated to a per-item call, which can rescan it for every item (the O(N²) drag aim, #11895); resolve the lookup once before the loop |
+| `removal-dispatched-per-item` | error | `Action::RemoveDownload`, `RemoveHistory` or `RemoveBookmark` sent inside a loop: each one copies the whole list, so a long list freezes the window (#16807); send one batch action |
 | `flex-text-without-min-width` | error | `.flex_1()` text columns without `.min_w_0()` (the consent card and settings overlaps) |
 | `unwrap-on-io` | warning | `unwrap`/`expect` on file, IPC or parse results in app code |
 | `no-raw-libc-dup` | error | `libc::dup`: the copy isn't close-on-exec and shares the directory's read offset; use `crate::posix::listing_copy` or `close_on_exec_copy` |

@@ -4,22 +4,26 @@ const GATE = "Land gate";
 const GATE_WORKFLOW = "Land";
 const ACTIONS_APP = "github-actions";
 const ANCHOR_WORKFLOW = "Conventions";
-const MERGE_CHECK = { workflow: "Merge check", job: "rule tests on today's main" };
 const DRAFT_RUN = " (draft)";
 const ANCHOR_EVENT = "pull_request";
 const ANCHOR_VOUCH_JOB = "gate";
-const RETIRED_WORKFLOWS = new Map([["Linked issue", "pull_request_target"]]);
+const RETIRED_WORKFLOWS = new Map([["Linked issue", "pull_request_target"], ["Merge check", "pull_request"]]);
 const ISSUE_EXEMPT_BOTS = new Set(["dependabot"]);
 const TRUSTED = "vouch:trusted";
 const CODEX_APP = "chatgpt-codex-connector";
 const CODEX_WAIVED = "codex-waived";
-const CODEX_UNFINISHED = "Codex hasn't finished reviewing this head";
+const AI_REVIEW_WAIVED = "ai-review-waived";
 const CODEX_STATE = /<!--\s*codex-review-state:v1\s+(\{[\s\S]*?\})\s*-->/;
-const CODEX_SILENCE_MS = 15 * 60 * 1000;
-const CODEX_RUNNING = new Set(["queued", "pending", "running", "in_progress", "started"]);
-const ADVISORY_REVIEW_APPS = new Set(["coderabbitai", "greptile-apps"]);
-const ADVISORY_REVIEW_STATUSES = new Set(["CodeRabbit"]);
+const CODERABBIT_APP = "coderabbitai";
+const CODERABBIT_CHECK = "CodeRabbit";
+const CODERABBIT_UNFINISHED = "CodeRabbit hasn't finished reviewing this head";
+const CODERABBIT_NO_FILES = /^no (?:files|reviewable changes) to review$/i;
+const CODERABBIT_BAD_NEUTRAL = /\b(?:paused|rate[- ]?limit\w*|limit(?:ed|s)?|disabled|excluded)\b/i;
+const ADVISORY_REVIEW_APPS = new Set(["greptile-apps"]);
+const ADVISORY_REVIEW_STATUSES = new Set([CODERABBIT_CHECK]);
 const COMMENT_PAGE = 50;
+const THREAD_PAGE = 100;
+const THREAD_PAGES = 10;
 const HOLD = "hold";
 const LAND = "land";
 const UI_APPROVED = "ui-approved";
@@ -28,7 +32,8 @@ const DENOUNCED = "vouch:denounced";
 const LABEL_SPECS = [
   { name: LAND, color: "0e8a16", description: "The author says this PR is done: the Land gate may pass and auto-merge may land it" },
   { name: HOLD, color: "d93f0b", description: "Don't merge yet: the Land gate fails while this label is on" },
-  { name: CODEX_WAIVED, color: "ededed", description: "Land without a passing Codex review of the head" },
+  { name: AI_REVIEW_WAIVED, color: "ededed", description: "Land without a passing AI review of the head" },
+  { name: CODEX_WAIVED, color: "ededed", description: "Land without a passing AI review of the head (legacy alias for ai-review-waived)" },
   { name: UI_APPROVED, color: "5319e7", description: "UI approved by a human contributor or maintainer. Agents need an explicit request in chat." },
 ];
 const FAILED_CONCLUSIONS = new Set(["FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE"]);
@@ -60,7 +65,6 @@ const NAMED_FILES = 3;
 const UI_AREAS = [
   { prefix: "crates/ardia-ui/src/", kinds: /\.rs$/ },
   { prefix: "crates/ardia-theme/src/", kinds: /\.rs$/ },
-  { prefix: "apps/browser/src/components/", kinds: /\.(?:[cm]?[jt]sx?|css|svg|png)$/ },
   { prefix: "packages/phone/src/materialSchemes.ts", kinds: /\.ts$/ },
   { prefix: "packages/phone/android/", kinds: /^packages\/phone\/android\/(?:ardia-design\/src\/main\/java\/.+\.kt|(?:ardia-design\/src\/main\/res|res-launcher|res-system)\/(?:layout|drawable|values|color|anim|menu|navigation|mipmap|font)[^/]*\/[^/]+\.xml)$/ },
   { prefix: "packages/shaders/src/", kinds: /\.[cm]?[jt]sx?$/, skip: /^packages\/shaders\/src\/generated\// },
@@ -93,6 +97,7 @@ const PASS_WINDOW_MS = 20 * MINUTE_MS;
 const PASS_OVERLAP_MS = 2 * MINUTE_MS;
 const PASS_LIMIT_MS = 50 * MINUTE_MS;
 const SILENCE_LIMIT_MS = 2 * MINUTE_MS;
+const CACHE_LIMIT = 500;
 const STATE_ORDER = { success: 0, pending: 1, failure: 2 };
 
 const CONTEXT_FIELDS = `
@@ -111,7 +116,9 @@ const VISUAL_FIELDS = `bodyHTML files(first: ${FILE_PAGE}) { totalCount pageInfo
 
 const CODEX_FIELDS = `comments(first: ${COMMENT_PAGE}) { totalCount nodes { author { __typename login } body createdAt updatedAt } }`;
 
-const FACT_FIELDS = `${ISSUE_FIELDS} ${VISUAL_FIELDS} ${CODEX_FIELDS}`;
+const REVIEW_THREAD_FIELDS = `reviewThreads(first: ${THREAD_PAGE}) { totalCount pageInfo { hasNextPage endCursor } nodes { isResolved comments(first: 1) { nodes { author { __typename login } } } } }`;
+
+const FACT_FIELDS = `${ISSUE_FIELDS} ${VISUAL_FIELDS} ${CODEX_FIELDS} ${REVIEW_THREAD_FIELDS}`;
 
 const PULL_FIELDS = `
   number state isDraft headRefOid updatedAt ${FACT_FIELDS}
@@ -151,6 +158,10 @@ const LIST_QUERY = `query($owner: String!, $name: String!, $cursor: String) {
 
 const FILES_QUERY = `query($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) { pullRequest(number: $number) { headRefOid baseRefOid files(first: ${FILE_PAGE}, after: $after) { totalCount pageInfo { hasNextPage endCursor } nodes { path } } } }
+}`;
+
+const THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!, $after: String) {
+  repository(owner: $owner, name: $name) { pullRequest(number: $number) { headRefOid reviewThreads(first: ${THREAD_PAGE}, after: $after) { totalCount pageInfo { hasNextPage endCursor } nodes { isResolved comments(first: 1) { nodes { author { __typename login } } } } } } }
 }`;
 
 const PULL_REVISIONS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
@@ -259,14 +270,46 @@ function runKey(run) {
   return `${run.workflow}\u0000${run.event}`;
 }
 
-function withoutReplacedDrafts(contexts) {
+function skippedSuites(contexts, suites = []) {
+  const ranSuites = new Set();
+  for (const context of contexts) {
+    if (!context || context.kind !== "check" || context.app !== ACTIONS_APP || !context.suiteId) continue;
+    if (context.status !== "COMPLETED" || context.conclusion !== "SKIPPED") ranSuites.add(context.suiteId);
+  }
+  return new Set(
+    suites
+      .filter((suite) => suite && suite.app === ACTIONS_APP && suite.hasRun && suite.status === "COMPLETED" && suite.conclusion === "SKIPPED" && !ranSuites.has(suite.id))
+      .map((suite) => suite.id),
+  );
+}
+
+function withoutIgnoredSkips(contexts, suites = []) {
+  const skipped = skippedSuites(contexts, suites);
+  if (!skipped.size) return contexts;
+  const activeKeys = new Set();
+  for (const context of contexts) {
+    if (context && context.kind === "check" && context.app === ACTIONS_APP && context.workflow && !skipped.has(context.suiteId)) {
+      activeKeys.add(runKey(context));
+    }
+  }
+  for (const suite of suites) {
+    if (suite && suite.app === ACTIONS_APP && suite.hasRun && suite.workflow && !skipped.has(suite.id)) {
+      activeKeys.add(runKey(suite));
+    }
+  }
+  return contexts.filter((context) => !context || context.kind !== "check" || context.app !== ACTIONS_APP || !context.workflow || !skipped.has(context.suiteId) || !activeKeys.has(runKey(context)));
+}
+
+function withoutReplacedDrafts(contexts, suites = []) {
   const drafts = draftSuites(contexts);
-  const ready = new Set(contexts.filter((context) => context && context.kind === "check" && context.workflow && !drafts.has(context.suiteId)).map(runKey));
+  const skipped = skippedSuites(contexts, suites);
+  const ready = new Set(contexts.filter((context) => context && context.kind === "check" && context.workflow && !drafts.has(context.suiteId) && !skipped.has(context.suiteId)).map(runKey));
   return contexts.filter((context) => !context || context.kind !== "check" || !drafts.has(context.suiteId) || !ready.has(runKey(context)));
 }
 
-function latestContexts(contexts) {
-  contexts = withoutReplacedDrafts(contexts);
+function latestContexts(contexts, suites = []) {
+  contexts = withoutIgnoredSkips(contexts, suites);
+  contexts = withoutReplacedDrafts(contexts, suites);
   const newestSuite = new Map();
   for (const context of contexts) {
     if (!context || context.kind !== "check" || context.app !== ACTIONS_APP || !context.workflow) continue;
@@ -351,18 +394,26 @@ async function readIssueKinds(github, repo, numbers) {
   });
 }
 
+function setBounded(cache, key, value) {
+  if (cache.has(key)) cache.delete(key);
+  else if (cache.size >= CACHE_LIMIT) cache.delete(cache.keys().next().value);
+  cache.set(key, value);
+}
+
 async function resolveIssue(github, repo, pull, cache = new Map()) {
   if (!pull || !pull.issue || pull.issue.state !== "lookup") return pull;
   const { base, numbers } = pull.issue;
   const checked = numbers.slice(0, BODY_REFERENCE_LIMIT);
   const key = checked.join(",");
-  if (!cache.has(key)) cache.set(key, readIssueKinds(github, repo, checked));
+  if (!cache.has(key)) setBounded(cache, key, readIssueKinds(github, repo, checked));
   let kinds;
   try {
     kinds = await cache.get(key);
   } catch (error) {
+    cache.delete(key);
     return { ...pull, issue: { state: "unknown", detail: String((error && error.message) || error).slice(0, 200) } };
   }
+  if (kinds.includes("Unknown") || kinds.includes("Missing")) cache.delete(key);
   const issues = checked.filter((number, index) => kinds[index] === "Issue");
   if (issues.length) return { ...pull, issue: { state: "linked", numbers: issues } };
   if (kinds.includes("Unknown")) return { ...pull, issue: { state: "unknown", detail: "GitHub didn't return every issue lookup result" } };
@@ -696,7 +747,7 @@ function cachedVisual(cache, key, proof) {
 
 function storeVisual(cache, key, entry) {
   if (!cache || !key) return;
-  if (cache instanceof Map) cache.set(key, entry);
+  if (cache instanceof Map) setBounded(cache, key, entry);
   else cache[key] = entry;
 }
 
@@ -755,7 +806,8 @@ async function resolveVisual(github, repo, pull, visualCache) {
 async function resolveFacts(github, repo, pull, issueCache, visualCache, uiSurfaceCache) {
   const withIssue = await resolveIssue(github, repo, pull, issueCache);
   const withVisual = await resolveVisual(github, repo, withIssue, visualCache);
-  return resolveUiSurface(github, repo, withVisual, uiSurfaceCache);
+  const withUiSurface = await resolveUiSurface(github, repo, withVisual, uiSurfaceCache);
+  return resolveCodeRabbit(github, repo, withUiSurface);
 }
 
 function uiSurfaceFacts(node) {
@@ -780,7 +832,7 @@ function cachedUiSurface(cache, key) {
   if (!entry) return null;
   if (entry.state === "clean" || entry.state === "unneeded") return { state: entry.state };
   if (entry.state === "needs_approval") return { state: "needs_approval", files: entry.files || [], more: Boolean(entry.more), signals: entry.signals || [] };
-  if (entry.state === "overLimit" || entry.state === "truncated") return { state: "unknown", detail: entry.detail };
+  if (entry.state === "overLimit") return { state: "unknown", detail: entry.detail };
   return null;
 }
 
@@ -842,7 +894,6 @@ async function resolveUiSurface(github, repo, pull, uiSurfaceCache) {
     return { ...pull, uiSurface: entry };
   }
   if (result.state === "unknown") {
-    storeVisual(uiSurfaceCache, cacheTarget, { state: "truncated", detail: result.detail });
     return { ...pull, uiSurface: { state: "unknown", detail: result.detail } };
   }
   if (overLimit) {
@@ -886,7 +937,7 @@ function codexReviewOf(comment) {
   }
 }
 
-function codexFacts(node, now = Date.now()) {
+function codexFacts(node) {
   const comments = node && node.comments;
   if (!comments || !Array.isArray(comments.nodes)) return null;
   const head = node.headRefOid;
@@ -894,30 +945,146 @@ function codexFacts(node, now = Date.now()) {
   const current = reviews.filter((review) => review.commit_sha === head);
   const review = current[current.length - 1] || reviews[reviews.length - 1] || null;
   const complete = comments.nodes.every(Boolean) && (comments.totalCount === undefined || comments.totalCount <= comments.nodes.length);
-  const spoke = comments.nodes.filter(isCodex).map((comment) => Date.parse(comment.updatedAt || comment.createdAt || ""));
-  return { head, review, complete, silent: complete && spoke.length > 0 && now - Math.max(...spoke) >= CODEX_SILENCE_MS };
+  return { head, review, complete };
 }
 
-function codexReason(codex) {
-  const ask = `comment \`@codex review\`, or add \`${CODEX_WAIVED}\` to land without it`;
+function isCodeRabbit(comment) {
+  return Boolean(comment && comment.author) && comment.author.__typename === "Bot" && comment.author.login === CODERABBIT_APP;
+}
+
+function countCodeRabbitThreads(nodes) {
+  let unresolved = 0;
+  let allUnresolved = 0;
+  let hasNull = false;
+  for (const thread of nodes) {
+    if (!thread) {
+      hasNull = true;
+      continue;
+    }
+    if (thread.isResolved) continue;
+    allUnresolved += 1;
+    const comments = thread.comments;
+    if (comments === null || (comments !== undefined && !Array.isArray(comments.nodes))) {
+      hasNull = true;
+      continue;
+    }
+    if (!comments) continue;
+    if (!comments.nodes.every(Boolean)) hasNull = true;
+    if (comments.nodes.some(isCodeRabbit)) unresolved += 1;
+  }
+  return { unresolved, allUnresolved, hasNull };
+}
+
+function coderabbitFacts(node) {
+  const threads = node && node.reviewThreads;
+  if (!threads || !Array.isArray(threads.nodes)) return null;
+  const { unresolved, allUnresolved, hasNull } = countCodeRabbitThreads(threads.nodes);
+  const count = threads.nodes.length;
+  const total = Number.isInteger(threads.totalCount) ? threads.totalCount : null;
+  const info = threads.pageInfo;
+  if (unresolved > 0) return { unresolved, allUnresolved, complete: !hasNull && (!info || !info.hasNextPage) && (total === null || count >= total) };
+  if (hasNull) return { unresolved: 0, allUnresolved, complete: false };
+  if (!info) return { unresolved: 0, allUnresolved, complete: total === null || count >= total };
+  if (!info.hasNextPage) return { unresolved: 0, allUnresolved, complete: total === null || count >= total };
+  if (typeof info.endCursor !== "string" || !info.endCursor) return { unresolved: 0, allUnresolved, complete: false };
+  return { unresolved: 0, allUnresolved, complete: false, after: info.endCursor, count, total };
+}
+
+async function resolveCodeRabbit(github, repo, pull) {
+  if (!pull || !pull.coderabbit || !pull.coderabbit.after || pull.coderabbit.unresolved > 0) return pull;
+  if (!github || typeof github.graphql !== "function") return pull;
+  const names = new Set(labelNames(pull));
+  if (names.has(AI_REVIEW_WAIVED) || names.has(CODEX_WAIVED) || codexPassedOnHead(pull.codex)) return pull;
+  let after = pull.coderabbit.after;
+  let count = Number.isInteger(pull.coderabbit.count) ? pull.coderabbit.count : 0;
+  let total = Number.isInteger(pull.coderabbit.total) ? pull.coderabbit.total : null;
+  let unresolved = pull.coderabbit.unresolved || 0;
+  let allUnresolved = pull.coderabbit.allUnresolved || 0;
+  const seen = new Set([after]);
+  try {
+    for (let page = 1; page < THREAD_PAGES; page += 1) {
+      const data = await github.graphql(THREADS_QUERY, { owner: repo.owner, name: repo.repo, number: pull.number, after });
+      const node = data && data.repository && data.repository.pullRequest;
+      const threads = node && node.reviewThreads;
+      if (!threads || !Array.isArray(threads.nodes)) return { ...pull, coderabbit: { unresolved, allUnresolved, complete: false } };
+      if (pull.head && node.headRefOid && node.headRefOid !== pull.head) return { ...pull, coderabbit: { unresolved, allUnresolved, complete: false } };
+      if (Number.isInteger(threads.totalCount)) {
+        if (total !== null && threads.totalCount !== total) return { ...pull, coderabbit: { unresolved, allUnresolved, complete: false } };
+        total = threads.totalCount;
+      }
+      const chunk = countCodeRabbitThreads(threads.nodes);
+      unresolved += chunk.unresolved;
+      allUnresolved += chunk.allUnresolved;
+      count += threads.nodes.length;
+      if (unresolved > 0) return { ...pull, coderabbit: { unresolved, allUnresolved, complete: false } };
+      if (chunk.hasNull) return { ...pull, coderabbit: { unresolved: 0, allUnresolved, complete: false } };
+      const info = threads.pageInfo;
+      if (!info) return { ...pull, coderabbit: { unresolved: 0, allUnresolved, complete: false } };
+      if (!info.hasNextPage) {
+        const complete = total === null || count >= total;
+        const next = { ...pull, coderabbit: { unresolved: 0, allUnresolved, complete } };
+        if (complete && typeof pull.threads === "number") next.threads = allUnresolved;
+        return next;
+      }
+      if (typeof info.endCursor !== "string" || !info.endCursor || seen.has(info.endCursor)) {
+        return { ...pull, coderabbit: { unresolved: 0, allUnresolved, complete: false } };
+      }
+      seen.add(info.endCursor);
+      after = info.endCursor;
+    }
+  } catch {
+    return { ...pull, coderabbit: { unresolved, allUnresolved, complete: false } };
+  }
+  return { ...pull, coderabbit: { unresolved, allUnresolved, complete: false } };
+}
+
+function coderabbitContext(contexts) {
+  const checks = (contexts || []).filter((context) => context && context.kind === "check" && context.app === CODERABBIT_APP);
+  if (!checks.length) return null;
+  const named = checks.filter((context) => context.name === CODERABBIT_CHECK);
+  const pool = named.length ? named : checks;
+  return pool.reduce((best, context) => (context.id >= best.id ? context : best));
+}
+
+function codexPassedOnHead(codex) {
   const review = codex && codex.review;
-  if (!review || !review.commit_sha || !review.status) {
-    const unread = codex && !codex.complete ? `: its review summary wasn't in the first ${COMMENT_PAGE} comments` : !codex ? ": its comments couldn't be read" : "";
-    return { wait: `${CODEX_UNFINISHED}${unread} (${ask})` };
+  return Boolean(
+    review &&
+    review.commit_sha &&
+    review.commit_sha === codex.head &&
+    review.status === "completed" &&
+    review.has_unresolved_findings !== true &&
+    (review.has_unresolved_findings === false || review.has_any_findings === false),
+  );
+}
+
+function coderabbitReason(contexts, coderabbit) {
+  const ask = `comment \`@coderabbitai review\`, or add \`${AI_REVIEW_WAIVED}\` / \`${CODEX_WAIVED}\` to land without it`;
+  const check = coderabbitContext(contexts);
+  if (!check) return { wait: `${CODERABBIT_UNFINISHED} (${ask})` };
+  if (check.status !== "COMPLETED") return { wait: `${CODERABBIT_UNFINISHED}: its review is ${safeCode((check.status || "pending").toLowerCase())}` };
+  const title = String(check.title || "").trim();
+  const detail = title ? ` (${safeCode(title)})` : "";
+  if (check.conclusion === "SKIPPED") {
+    if (!CODERABBIT_NO_FILES.test(title)) return { fail: `CodeRabbit skipped reviewing this head${detail}: ${ask}` };
+  } else if (check.conclusion === "NEUTRAL") {
+    if (CODERABBIT_BAD_NEUTRAL.test(title)) return { fail: `CodeRabbit did not review this head${detail}: ${ask}` };
+  } else if (check.conclusion !== "SUCCESS") {
+    return { fail: `CodeRabbit's review of this head ended ${safeCode((check.conclusion || "unknown").toLowerCase())}${detail}: ${ask}` };
   }
-  if (review.commit_sha !== codex.head) return { wait: `${CODEX_UNFINISHED}: its last review was of ${safeCode(String(review.commit_sha).slice(0, 9))} (${ask})` };
-  if (CODEX_RUNNING.has(review.status)) {
-    const stuck = codex.silent ? `, but Codex has said nothing for over ${CODEX_SILENCE_MS / 60_000} minutes, so it may be stuck (${ask})` : "";
-    return { wait: `${CODEX_UNFINISHED}: its review is ${safeCode(review.status)}${stuck}` };
+  if (!coderabbit) return { wait: `${CODERABBIT_UNFINISHED}: its review threads couldn't be read` };
+  if (coderabbit.unresolved > 0) {
+    const count = coderabbit.unresolved;
+    return { fail: `CodeRabbit left ${count} unresolved review thread${count === 1 ? "" : "s"}: fix and resolve ${count === 1 ? "it" : "them"}, or add \`${AI_REVIEW_WAIVED}\` / \`${CODEX_WAIVED}\` to land without it` };
   }
-  if (review.status !== "completed") return { fail: `Codex's review of this head ended ${safeCode(review.status)}: ${ask}` };
-  if (review.has_unresolved_findings === true) return { fail: `Codex left unresolved findings on this head: fix and resolve them, ${ask}` };
-  if (review.has_unresolved_findings === false || review.has_any_findings === false) return {};
-  return { wait: `${CODEX_UNFINISHED}: its review didn't say whether its findings are resolved (${ask})` };
+  if (!coderabbit.complete) return { wait: `${CODERABBIT_UNFINISHED}: its review threads couldn't all be read` };
+  return {};
 }
 
 function isAdvisoryReview(context) {
-  return context.kind === "check" ? ADVISORY_REVIEW_APPS.has(context.app) : ADVISORY_REVIEW_STATUSES.has(context.name);
+  if (!context) return false;
+  if (context.kind === "check") return context.app === CODERABBIT_APP || ADVISORY_REVIEW_APPS.has(context.app);
+  return context.kind === "status" && ADVISORY_REVIEW_STATUSES.has(context.name);
 }
 
 function visualReason(visual) {
@@ -932,7 +1099,7 @@ function visualReason(visual) {
   return { fail: `${NO_PROOF} (attach a before/after video or screenshots in the PR body)${changes}` };
 }
 
-function evaluate({ isDraft = false, labels = [], contexts = [], suites = [], complete = true, labelsComplete = true, suitesComplete = true, issue = null, visual = null, uiSurface: surface = null, codex = null }) {
+function evaluate({ isDraft = false, labels = [], contexts = [], suites = [], complete = true, labelsComplete = true, suitesComplete = true, issue = null, visual = null, uiSurface: surface = null, codex = null, coderabbit = null }) {
   const names = new Set(labels);
   const failures = [];
   const waits = [];
@@ -955,7 +1122,7 @@ function evaluate({ isDraft = false, labels = [], contexts = [], suites = [], co
   if (!labelsComplete) waits.push(`More than ${LABEL_PAGE} labels, so a hold could be missed`);
   if (!suitesComplete) waits.push(`More than ${SUITE_PAGE} check suites and the rest couldn't be read`);
 
-  const latest = latestContexts(contexts).filter((context) => !isAdvisoryReview(context));
+  const latest = latestContexts(contexts, suites).filter((context) => !isAdvisoryReview(context));
   const failed = new Set();
   const running = new Set();
   for (const context of latest) {
@@ -966,7 +1133,15 @@ function evaluate({ isDraft = false, labels = [], contexts = [], suites = [], co
     else if (PENDING_STATES.has(context.state)) running.add(label(context));
   }
   const drafts = draftSuites(contexts);
-  const actionSuites = suites.filter((suite) => suite && suite.app === ACTIONS_APP && suite.hasRun && !isOwnWorkflow(suite) && !isRetired(suite) && !drafts.has(suite.id));
+  const skipped = skippedSuites(contexts, suites);
+  const allActionSuites = suites.filter((suite) => suite && suite.app === ACTIONS_APP && suite.hasRun && !isOwnWorkflow(suite) && !isRetired(suite) && !drafts.has(suite.id));
+  const activeSuiteKeys = new Set(allActionSuites.filter((suite) => !skipped.has(suite.id)).map(runKey));
+  for (const context of contexts) {
+    if (context && context.kind === "check" && context.app === ACTIONS_APP && context.workflow && !drafts.has(context.suiteId) && !skipped.has(context.suiteId)) {
+      activeSuiteKeys.add(runKey(context));
+    }
+  }
+  const actionSuites = allActionSuites.filter((suite) => !skipped.has(suite.id) || !activeSuiteKeys.has(runKey(suite)));
   const newestSuites = new Map();
   for (const suite of actionSuites) {
     const key = `${suite.workflow}\u0000${suite.event}`;
@@ -980,7 +1155,7 @@ function evaluate({ isDraft = false, labels = [], contexts = [], suites = [], co
     else if (!latest.some((context) => context.kind === "check" && context.suiteId === suite.id)) failed.add(`${workflow} (no jobs ran)`);
   }
   if (!isDraft) {
-    const started = new Set(actionSuites.map(runKey));
+    const started = new Set(actionSuites.filter((suite) => !skipped.has(suite.id)).map(runKey));
     const onlyDraft = new Set(latest.filter((context) => drafts.has(context.suiteId) && !started.has(runKey(context))).map((context) => context.workflow));
     if (onlyDraft.size) waits.push(`Ran only as a draft: ${[...onlyDraft].sort().join(", ")} (push again if no new run starts)`);
   }
@@ -993,11 +1168,8 @@ function evaluate({ isDraft = false, labels = [], contexts = [], suites = [], co
   if (!anchor.length) waits.push(`${ANCHOR_WORKFLOW} hasn't started on this head (a fork's workflows wait for a maintainer's approval)`);
   else if (anchor.every((context) => context.status === "COMPLETED") && !anchor.some((context) => context.conclusion === "SUCCESS")) failures.push(`${ANCHOR_WORKFLOW} didn't run on this head`);
 
-  const merged = latest.some((context) => context.kind === "check" && context.app === ACTIONS_APP && context.workflow === MERGE_CHECK.workflow && context.event === ANCHOR_EVENT && context.name === MERGE_CHECK.job && context.conclusion !== "SKIPPED");
-  if (names.has(LAND) && !merged) waits.push(`${MERGE_CHECK.workflow} hasn't tested this head (if it doesn't start, resolve any merge conflict and update the branch from \`main\` or push a new commit — re-adding \`${LAND}\` won't refresh an older test merge)`);
-
-  if (!names.has(CODEX_WAIVED)) {
-    const reviewed = codexReason(codex);
+  if (!names.has(AI_REVIEW_WAIVED) && !names.has(CODEX_WAIVED) && !codexPassedOnHead(codex)) {
+    const reviewed = coderabbitReason(contexts, coderabbit);
     if (reviewed.fail) failures.push(reviewed.fail);
     if (reviewed.wait) waits.push(reviewed.wait);
   }
@@ -1035,7 +1207,7 @@ function gateTitle(verdict) {
 }
 
 function gateSummary(verdict) {
-  if (verdict.state === "success") return "Every check passed, it closes an issue, any UI change shows its proof, Codex reviewed this head and nothing holds it. Auto-merge lands it once its conversations are resolved.";
+  if (verdict.state === "success") return "Every check passed, it closes an issue, any UI change shows its proof, AI review passed on this head and nothing holds it. Auto-merge lands it once its conversations are resolved.";
   return verdict.reasons.map((reason) => `- ${reason}`).join("\n");
 }
 
@@ -1076,6 +1248,7 @@ function toPull(node, contexts, complete) {
     visual: visualFacts(node),
     uiSurface: uiSurfaceFacts(node),
     codex: codexFacts(node),
+    coderabbit: coderabbitFacts(node),
   };
 }
 
@@ -1153,13 +1326,14 @@ async function openPullsAtHead(github, repo, sha) {
   return nodes.filter((node) => node && node.state === "OPEN" && node.headRefOid === sha).map((node) => node.number);
 }
 
-async function gateHead(github, repo, sha, known, core) {
+async function readHead(github, repo, sha, known, core, caches) {
+  const { issueCache, visualCache, uiSurfaceCache } = caches || {};
   let numbers = [...new Set(known || [])];
   const pulls = [];
   try {
     numbers = [...new Set([...numbers, ...(await openPullsAtHead(github, repo, sha))])].sort((a, b) => a - b);
     for (const number of numbers) {
-      const pull = await readPull(github, repo, number);
+      const pull = await readPull(github, repo, number, issueCache, visualCache, uiSurfaceCache);
       if (!pull) throw new Error(`#${number} couldn't be read`);
       if (pull.state === "OPEN" && pull.head === sha) pulls.push(pull);
     }
@@ -1174,13 +1348,21 @@ async function gateHead(github, repo, sha, known, core) {
     throw error;
   }
   if (!pulls.length) return null;
-  const verdict = combineVerdicts(pulls.map((pull) => [pull.number, evaluate(pull)]));
-  return writeGate(github, repo, sha, pulls[0].contexts, verdict, core, pulls.map((pull) => `#${pull.number}`).join(","));
+  return {
+    verdict: combineVerdicts(pulls.map((pull) => [pull.number, evaluate(pull)])),
+    contexts: pulls[0].contexts,
+    label: pulls.map((pull) => `#${pull.number}`).join(","),
+  };
 }
 
-async function gatePull(github, repo, pull, core) {
-  if (!pull || pull.state !== "OPEN") return null;
-  return gateHead(github, repo, pull.head, [pull.number], core);
+async function gateHead(github, repo, sha, known, core, caches = {}) {
+  const read = await readHead(github, repo, sha, known, core, caches);
+  if (!read) return null;
+  const plan = await writeGate(github, repo, sha, read.contexts, read.verdict, core, read.label);
+  if (read.verdict.state !== "success" || plan.action === "none") return plan;
+  const reread = await readHead(github, repo, sha, known, core, caches);
+  if (!reread || reread.verdict.state === "success") return plan;
+  return writeGate(github, repo, sha, reread.contexts.filter((context) => !isGateRun(context)), reread.verdict, core, reread.label);
 }
 
 function listedNumbers(listed, sha) {
@@ -1193,14 +1375,11 @@ function pullRequestsOf(data) {
   return connection;
 }
 
-async function sweep(github, repo, core, { now = Date.now(), since = now - SWEEP_DAYS * DAY_MS, autoMerge = true, write }) {
+async function sweep(github, repo, core, { now = Date.now(), since = now - SWEEP_DAYS * DAY_MS, autoMerge = true, write, issueCache = new Map(), visualCache = new Map(), uiSurfaceCache = new Map() }) {
   const changed = [];
   const failed = [];
   const seenHeads = new Set();
   let waiting = false;
-  const issueCache = new Map();
-  const visualCache = new Map();
-  const uiSurfaceCache = new Map();
   const send = async (sha, label, numbers) => {
     try {
       const plan = await write(sha, numbers);
@@ -1293,19 +1472,20 @@ async function serve({ github, context, core, sha = "", numbers = "", watchdog =
   requireTarget(sha, numbers);
   const started = now();
   const everything = !sha && Boolean(eventTargets(context.eventName, context.payload).sweep);
+  const caches = { issueCache: new Map(), visualCache: new Map(), uiSurfaceCache: new Map() };
   let eventFailure = null;
   let failure = null;
   if (!everything) {
     arm();
     try {
-      await run({ github, context, core, sha, numbers });
+      await run({ github, context, core, sha, numbers, caches });
     } catch (error) {
       eventFailure = error;
     } finally {
       disarm();
     }
   }
-  const write = (head, known) => gateHead(github, repo, head, known, core);
+  const write = (head, known) => gateHead(github, repo, head, known, core, caches);
   let since = Math.min(started, eventTime(context.payload) || started) - PASS_WINDOW_MS;
   let full = everything;
   for (;;) {
@@ -1313,7 +1493,7 @@ async function serve({ github, context, core, sha = "", numbers = "", watchdog =
     let settled = false;
     arm();
     try {
-      const { changed, waiting } = await sweep(github, repo, core, { now: at, since: full ? at - SWEEP_DAYS * DAY_MS : since, autoMerge: full, write });
+      const { changed, waiting } = await sweep(github, repo, core, { now: at, since: full ? at - SWEEP_DAYS * DAY_MS : since, autoMerge: full, write, ...caches });
       settled = !changed.length && !waiting;
       since = at - PASS_OVERLAP_MS;
       failure = null;
@@ -1376,12 +1556,12 @@ async function labels({ github, context }) {
   await ensureLabels(github, context.repo);
 }
 
-async function run({ github, context, core, sha = "", numbers = "" }) {
+async function run({ github, context, core, sha = "", numbers = "", caches }) {
   github = tolerateIpAllowList(github, (message) => core && core.warning(message));
   const repo = context.repo;
   requireTarget(sha, numbers);
   if (sha) {
-    await gateHead(github, repo, sha, parseNumbers(numbers), core);
+    await gateHead(github, repo, sha, parseNumbers(numbers), core, caches);
     return;
   }
   const target = eventTargets(context.eventName, context.payload);
@@ -1390,27 +1570,29 @@ async function run({ github, context, core, sha = "", numbers = "" }) {
     const data = await github.graphql(PULL_REVISIONS_QUERY, { owner: repo.owner, name: repo.repo, number: target.pull });
     const node = data && data.repository && data.repository.pullRequest;
     if (!node || !node.headRefOid) return;
-    await gateHead(github, repo, node.headRefOid, [target.pull], core);
+    await gateHead(github, repo, node.headRefOid, [target.pull], core, caches);
     return;
   }
   if (target.sweep) throw new Error("A scheduled run has no head of its own: serve it");
-  await gateHead(github, repo, target.sha, target.numbers, core);
+  await gateHead(github, repo, target.sha, target.numbers, core, caches);
 }
 
 module.exports = {
   GATE,
   GATE_WORKFLOW,
   ANCHOR_WORKFLOW,
-  MERGE_CHECK,
   ANCHOR_VOUCH_JOB,
   DRAFT_RUN,
   HEAD_UNREAD,
   GATE_UNCONFIRMED,
   confirmedVerdict,
   CODEX_APP,
-  CODEX_UNFINISHED,
+  CODERABBIT_APP,
+  CODERABBIT_CHECK,
+  CODERABBIT_UNFINISHED,
   HOLD,
   LAND,
+  AI_REVIEW_WAIVED,
   CODEX_WAIVED,
   UI_APPROVED,
   UI_SURFACE_NEEDS_APPROVAL,
@@ -1423,7 +1605,9 @@ module.exports = {
   VISUAL_FIELDS,
   FACT_FIELDS,
   CODEX_FIELDS,
+  REVIEW_THREAD_FIELDS,
   COMMENT_PAGE,
+  THREAD_PAGE,
   isIpAllowListError,
   tolerateIpAllowList,
   pullRequestsOf,
@@ -1436,6 +1620,10 @@ module.exports = {
   resolveVisual,
   uiSurfaceFacts,
   codexFacts,
+  codexPassedOnHead,
+  coderabbitFacts,
+  resolveCodeRabbit,
+  coderabbitContext,
   resolveUiSurface,
   resolveFacts,
   normalizeContext,
@@ -1454,7 +1642,6 @@ module.exports = {
   readPullContexts,
   openPullsAtHead,
   gateHead,
-  gatePull,
   sweep,
   serve,
   labels,

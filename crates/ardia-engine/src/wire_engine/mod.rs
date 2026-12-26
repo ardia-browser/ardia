@@ -115,14 +115,6 @@ pub(crate) fn decode_cover(answer: &Value, desktop: bool) -> EngineResult<Option
     Ok((covered && cover > 0).then_some(cover))
 }
 
-pub(crate) fn decode_chrome_window_id(answer: Value, desktop: bool) -> EngineResult<i32> {
-    if desktop {
-        field(&answer, "id", "chromeWindowId", true)
-    } else {
-        typed(answer, "chromeWindowId", false)
-    }
-}
-
 pub(crate) fn decode_chrome_command(answer: Value, desktop: bool) -> EngineResult<bool> {
     if desktop {
         answer
@@ -266,16 +258,6 @@ macro_rules! delegate_wire_engine_methods {
                 "unloadIdleProfile",
                 serde_json::json!({ "op": "unloadIdleProfile" }),
             )
-        }
-
-        fn chrome_window_id(&self, window: EngineWindowId, profile: EngineProfileId) -> EngineResult<i32> {
-            use crate::wire_engine::{WireTransport, decode_chrome_window_id};
-            let answer = self.wire_window_profile_sync(
-                window,
-                profile,
-                serde_json::json!({ "op": "chromeWindowId", "profile": profile }),
-            )?;
-            decode_chrome_window_id(answer, <Self as WireTransport>::DESKTOP_WIRE)
         }
 
         fn execute_chrome_command(

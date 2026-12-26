@@ -2,6 +2,7 @@ use base64::Engine as _;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use super::profile_folder::windows_profile_directory;
 use super::*;
 use crate::wire_engine::{field_desktop as field, kept_by, typed_desktop as typed};
 
@@ -40,24 +41,6 @@ fn opened_tab(answer: &Value) -> Result<bool, String> {
         Some(tab) if tab.as_i64().is_some_and(|tab| i32::try_from(tab).is_ok()) => Ok(true),
         _ => Err(format!("opening a tab answered {answer}")),
     }
-}
-
-fn windows_profile_directory(wire_name: &str) -> String {
-    if wire_name.is_empty() {
-        return "Default".to_owned();
-    }
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut dir = String::from("Ardia ");
-    for byte in wire_name.bytes() {
-        if byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-' {
-            dir.push(byte as char);
-        } else {
-            dir.push('_');
-            dir.push(HEX[(byte >> 4) as usize] as char);
-            dir.push(HEX[(byte & 0xf) as usize] as char);
-        }
-    }
-    dir
 }
 
 pub fn physical_profile_folder(backend: EngineBackend, logical: &str) -> String {
@@ -1957,6 +1940,7 @@ mod tests {
             Err(EngineError::Unsupported(_))
         ));
         assert_eq!(v1.engine.unsupported_ops(), 5);
+        answer(&v1.host, "peek.config ", json!({ "error": "unsupported" }));
         assert!(matches!(
             v1.engine.set_link_keys("alt", "shift"),
             Err(EngineError::Unsupported(_))
@@ -2011,6 +1995,22 @@ mod tests {
             .tab_command(v2.tab, TabCommand::ResolveUnresponsive { terminate: true })
             .unwrap();
         assert_eq!(v2.engine.unsupported_ops(), 5);
+        v2.engine.set_link_keys("alt", "altShift").unwrap();
+        assert_eq!(
+            last(&v2.host),
+            (
+                "peek.config".into(),
+                json!({ "peek": "alt", "split": "altShift" }),
+                0
+            )
+        );
+        assert_eq!(v2.engine.unsupported_ops(), 5);
+        answer(&v2.host, "peek.config ", json!({ "error": "unsupported" }));
+        assert!(matches!(
+            v2.engine.set_link_keys("shift", "altShift"),
+            Err(EngineError::Unsupported(_))
+        ));
+        assert_eq!(v2.engine.unsupported_ops(), 6);
     }
 
     #[test]
@@ -2093,6 +2093,23 @@ mod tests {
         assert_eq!(last(&s.host).0, "tab.op");
         assert_eq!(last(&s.host).1["key"], popup_key);
         assert_eq!(last(&s.host).1["op"], "nativeView");
+
+        let limit = TabCommand::SetPopupMaxHeight { height: 380 };
+        answer(&s.host, "tab.op setPopupMaxHeight", json!({ "ok": true }));
+        s.engine.tab_command(popup, limit.clone()).unwrap();
+        assert_eq!(
+            last(&s.host).1,
+            json!({ "key": popup_key, "op": "setPopupMaxHeight", "height": 380 })
+        );
+        answer(
+            &s.host,
+            "tab.op setPopupMaxHeight",
+            json!({ "error": "unsupported" }),
+        );
+        assert!(matches!(
+            s.engine.tab_command(popup, limit),
+            Err(EngineError::Unsupported(_))
+        ));
 
         let sink = s.host.sink.lock().clone().unwrap();
         sink(

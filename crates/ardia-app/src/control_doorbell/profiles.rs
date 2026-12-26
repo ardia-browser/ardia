@@ -392,7 +392,7 @@ impl AppCoordinator {
         method: &str,
         params: &Value,
     ) -> Result<Value, ControlError> {
-        let state = self.store().snapshot();
+        let state = self.shown_state();
         let allowed = if method == "tabs.open" && !self.profile_limited(connection) {
             state
                 .profiles

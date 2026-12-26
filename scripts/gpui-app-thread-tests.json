@@ -11,6 +11,7 @@
     ],
     "crates/ardia-app/src/automation_rules.rs": [
       "a_launch_action_the_window_runs_is_taken_before_the_next_one",
+      "a_launch_writes_the_schemas_the_ardia_command_reads",
       "approved_launch_actions_run_once_the_first_window_is_up",
       "launch_actions_wait_for_config_json_read_at_launch"
     ],
@@ -27,6 +28,10 @@
       "take_over_folds_the_card_and_the_pill_still_answers_done",
       "the_agents_own_input_never_folds_the_card"
     ],
+    "crates/ardia-app/src/host_window/linux_tests.rs": [
+      "linux_geometry_follows_gpui_bounds_and_visibility",
+      "linux_maximize_wakes_the_pump_and_a_plain_resize_does_not"
+    ],
     "crates/ardia-app/src/keep_on_top_tests.rs": [
       "an_extension_popup_from_little_ardia_opens_as_its_dialog_in_front_of_it",
       "little_ardia_opens_kept_on_top_and_keep_window_on_top_lets_other_windows_overlap_it",
@@ -41,8 +46,23 @@
       "the_pages_escape_closes_little_ardia_without_waiting_on_a_busy_bridge"
     ],
     "crates/ardia-app/src/shell/menu/tests.rs": [
+      "a_page_load_installs_no_hosted_menu_and_greys_stop_when_asked",
+      "a_paused_pager_only_holds_the_menu_while_its_window_is_on_screen",
+      "a_pump_coalesces_tab_switches_into_the_final_tabs_menu",
+      "bookmarks_bar_items_are_grey_while_a_private_window_is_in_front",
+      "greying_that_failed_is_sent_again_on_the_next_sync",
+      "hosted_greying_answers_as_it_did_when_every_mark_was_stored",
+      "hosted_menu_coalesces_switches_and_reuses_only_current_shortcuts",
+      "hosted_menu_restores_option_shortcuts_when_no_page_can_receive_keys",
+      "one_place_stands_for_every_bookmark_folder",
+      "opening_during_the_pump_leaves_menu_sync_for_the_next_turn",
+      "reader_turns_on_in_the_menu_when_only_the_page_check_changed",
       "sync_menu_defers_while_native_menu_tracks_and_flushes_after_end",
       "sync_menu_skips_scroll_progress_ticks_and_updates_on_real_changes"
+    ],
+    "crates/ardia-app/src/shell/tests.rs": [
+      "a_pump_that_stays_busy_gives_the_platform_a_turn_before_pumping_again",
+      "launch_binds_the_keymap_the_first_window_would_otherwise_reinstall"
     ],
     "crates/ardia-app/src/test_fixtures.rs": [
       "a_signal_from_an_app_thread_updates_the_window_on_its_own_thread",

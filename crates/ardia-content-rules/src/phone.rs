@@ -6,10 +6,11 @@ use sha2::{Digest, Sha256};
 
 use crate::FORMAT;
 use crate::packer::{self, NetworkRule};
-use crate::user_filters;
+use crate::{hiding_filters, user_filters};
 
 pub const PHONE_PREFIX: &str = "ardia-phone-";
 pub const LONGEST_LIST_TEXT: usize = 16 * 1024 * 1024;
+pub const LONGEST_GROUP: usize = 16 * 1024 * 1024;
 pub const LONGEST_INFLATED: u64 = 128 * 1024 * 1024;
 pub const MOST_LISTS: usize = 64;
 pub const LONGEST_LIST_ID: usize = 64;
@@ -129,10 +130,13 @@ fn load(
                 .into_iter()
                 .partition(|rule| rule.exception);
             allows.extend(exceptions);
-            Ok(Loaded {
-                lines: String::new(),
-                blocks,
-            })
+            let mut lines = String::new();
+            for rule in hiding_filters::hiding_rules(&parsed) {
+                lines.push_str("c\t");
+                lines.push_str(&rule);
+                lines.push('\n');
+            }
+            Ok(Loaded { lines, blocks })
         }
     }
 }
@@ -175,7 +179,7 @@ pub fn build(bundled_dir: Option<&Path>, lists: &[PhoneList]) -> Built {
         } else {
             vec![list.lines]
         };
-        let lists: Vec<String> = packer::lists(&texts, &extra)
+        let lists: Vec<String> = packer::lists_within(&texts, &extra, LONGEST_GROUP)
             .into_iter()
             .filter(|json| json.contains(ACTION_MARK))
             .collect();
@@ -272,6 +276,110 @@ mod tests {
                 .version,
             ads[0].version
         );
+    }
+
+    fn filters(id: &str, text: &str) -> PhoneList {
+        PhoneList {
+            id: id.to_owned(),
+            text: ListText::Filters(text.to_owned()),
+        }
+    }
+
+    #[test]
+    fn filter_text_that_only_hides_things_reaches_webkit() {
+        let dir = tempfile::tempdir().unwrap();
+        write_rules(
+            dir.path(),
+            "ads",
+            &format!(
+                "b1\t{}\na1\t{}\n",
+                rule("block", 1),
+                rule("ignore-previous-rules", 2)
+            ),
+        );
+        let built = build(
+            Some(dir.path()),
+            &[
+                bundled("ads"),
+                filters("mine", "example.com##.promo\n! a note\n"),
+                filters(
+                    "mixed",
+                    "||ads.example^\nexample.com##.promo\nexample.com##+js(nope)\n",
+                ),
+                filters("useless", "example.com##+js(nope)\n"),
+            ],
+        );
+        let of = |id: &str| -> Vec<&str> {
+            built
+                .chunks
+                .iter()
+                .filter(|c| c.list_id == id)
+                .map(|c| c.json.as_str())
+                .collect()
+        };
+        assert_eq!(of("mine").len(), 1);
+        assert!(of("mine")[0].contains(r#""selector":".promo""#));
+        assert!(!of("mine")[0].contains("ignore-previous-rules"));
+        let mixed = of("mixed");
+        assert_eq!(mixed.len(), 2);
+        assert!(mixed[0].contains("ads") && !mixed[0].contains("css-display-none"));
+        assert!(mixed[1].contains(r#""selector":".promo""#));
+        assert_eq!(
+            built.skipped,
+            vec![("useless".to_owned(), ListProblem::NoRules)]
+        );
+    }
+
+    #[test]
+    fn long_rules_split_under_the_apps_size_limit_and_none_is_lost() {
+        let long = "x".repeat(300);
+        let hiding: String = (0..40_000)
+            .map(|n| format!("s{n}.example##.{long}{n}\n"))
+            .collect();
+        let long = "x".repeat(200);
+        let blocking: String = (0..60_000)
+            .map(|n| format!("||{long}{n}.example^\n"))
+            .collect();
+        let built = build(
+            None,
+            &[
+                filters("blocking", &blocking),
+                filters("hiding", &format!("||ads.example^\n{hiding}")),
+            ],
+        );
+        assert!(built.skipped.is_empty());
+        assert!(built.chunks.iter().all(|c| c.json.len() <= LONGEST_GROUP));
+        let count = |id: &str, kind: &str| -> Vec<usize> {
+            built
+                .chunks
+                .iter()
+                .filter(|c| c.list_id == id)
+                .map(|c| c.json.matches(&format!(r#""type":"{kind}""#)).count())
+                .collect()
+        };
+        assert_eq!(count("blocking", "block").len(), 2);
+        assert_eq!(count("blocking", "block").iter().sum::<usize>(), 60_000);
+        let hidden = count("hiding", "css-display-none");
+        assert_eq!(hidden.len(), 3);
+        assert_eq!(hidden[0], 0);
+        assert_eq!(hidden.iter().sum::<usize>(), 40_000);
+        assert_eq!(count("hiding", "block"), vec![1, 0, 0]);
+    }
+
+    #[test]
+    fn rules_for_every_page_with_exceptions_stay_under_the_count_webkit_crashes_at() {
+        let text: String = (0..70_000)
+            .map(|n| format!("##.a{n}\nx.example#@#.a{n}\n*$image,domain=s{n}.example\n"))
+            .collect();
+        let built = build(None, &[filters("many", &text)]);
+        let everywhere: Vec<usize> = built
+            .chunks
+            .iter()
+            .map(|c| c.json.matches(r#""url-filter":".*""#).count())
+            .collect();
+        assert_eq!(everywhere.len(), 4);
+        assert!(everywhere.iter().all(|count| *count < 65_535));
+        assert_eq!(everywhere.iter().sum::<usize>(), 140_000 + 2);
     }
 
     #[test]

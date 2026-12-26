@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use parking_lot::{Mutex, RwLock};
 use serde_json::{Map, Value, json};
 
-use crate::choice::{Saved, Shown, WatchCheck, WatchEnd, no_watch, opt_out};
+use crate::choice::{Saved, Shown, WatchCheck, WatchEnd, new_identity, no_watch, opt_out};
 use crate::consent::{self, Consent};
 use crate::context::AppInfo;
 use crate::ids::{now_ms, utc_day, uuidv4, uuidv7};
@@ -1006,7 +1006,6 @@ impl Client {
             "installId".into(),
             json!(install_id.unwrap_or_else(|| self.upcoming_install_id())),
         );
-        patch.insert("crashCursor".into(), json!(now));
         patch.insert("lastVersion".into(), json!(info.app_version));
         patch.insert("lastBuild".into(), json!(info.app_build));
         patch.insert("settingsDay".into(), Value::Null);
@@ -1031,31 +1030,12 @@ impl Client {
 
     fn rotate_install_id(&self) -> String {
         let install_id = uuidv4();
-        let (keeps_sharing, had_session) = {
-            let saved = self.saved.lock();
-            (
-                saved.sharing() && saved.number("sharingUntil").is_none(),
-                saved.text("sessionId").is_some(),
-            )
-        };
         let session = {
             let mut current = self.session.lock();
             *current = uuidv7();
             current.clone()
         };
-        let mut patch = no_watch(None);
-        patch.shift_remove("watchEndedNotice");
-        patch.insert("sharing".into(), json!(keeps_sharing));
-        patch.insert("installId".into(), json!(install_id));
-        patch.insert(
-            "sessionId".into(),
-            if had_session {
-                json!(session)
-            } else {
-                Value::Null
-            },
-        );
-        patch.insert("context".into(), Value::Null);
+        let patch = new_identity(&self.saved.lock(), &install_id, &session);
         self.save(patch);
         install_id
     }

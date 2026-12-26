@@ -1290,9 +1290,10 @@ caller: sync keys, sealing and opening files and passwords, and the recovery phr
     (`nix`) write. The tarball, `.deb`, AppImage and the Flathub manifest ship none. The `.rpm` and bundle builds fail
     without `libardia_app.so`. An unknown or missing marker gets generic package manager instructions.
   - **`.deb`, tarball and AppImage: like the Mac.** With "Download updates automatically" on (the default), a
-    scheduled check downloads the package the manifest names for this kind into `<data folder>/Updates/<V>/` beside
+    scheduled check downloads the package the manifest names for this kind into
+    `<data folder>/Updates/<V>+<first 16 hex digits of the manifest's SHA-256>/` beside
     the manifest and its signature (a 0700 folder, files streamed to a `.partial` with create_new and mode 0600,
-    refused past the signed size, renamed only at the signed size and SHA-256; other version folders are pruned, and
+    refused past the signed size, renamed only at the signed size and SHA-256; folders of other releases are pruned, and
     a package already there is kept). Then the Update button lights with "Relaunch to update to <V>". Clicking it reads
     the feed again for at most 5 s (#16187, Windows too): a newer release is downloaded and installed instead, and the
     package already there installs when the read or that download fails. A click during a running check joins it and

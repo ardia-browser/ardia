@@ -1,5 +1,6 @@
 use ardia_ui::host::{PendingUpdate, UpdateChannel};
-use ardia_update_core::UpdateCpu;
+use ardia_update_core::{UpdateCpu, Version};
+use sha2::{Digest, Sha256};
 
 pub const MARKER_NAME: &str = "package-manager";
 pub const DNF_REPOSITORY_FILE: &str = "/etc/yum.repos.d/ardia.repo";
@@ -22,6 +23,16 @@ pub(crate) const CPU: UpdateCpu = if cfg!(target_arch = "aarch64") {
 } else {
     UpdateCpu::X64
 };
+
+pub(crate) fn folder_name(version: &str, manifest: &[u8]) -> String {
+    format!("{version}+{:.16x}", Sha256::digest(manifest))
+}
+
+pub(crate) fn is_folder_name(name: &str) -> bool {
+    let (version, release) = name.split_once('+').unwrap_or((name, ""));
+    let hashed = release.len() == 16 && !release.contains(|c| !matches!(c, '0'..='9' | 'a'..='f'));
+    Version::parse(version).is_ok() && (hashed || version == name)
+}
 
 pub fn manifest_name(version: &str) -> String {
     match CPU {

@@ -17,7 +17,7 @@ use crate::desktop_update_worker::{SignedAsset, download_signed, prune_entries};
 pub use crate::linux_update_kind::manifest_name;
 use crate::linux_update_kind::{
     self as kind, CPU, HELPER_NAME, InstallKind, MARKER_NAME, MAX_MARKER_BYTES, PackageManager,
-    RpmRepositories,
+    RpmRepositories, folder_name, is_folder_name,
 };
 use crate::net::Transport;
 use crate::updater::lifecycle::{self, DesktopBackend, UpdateInstaller};
@@ -292,8 +292,7 @@ fn write_whole(folder: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
 fn release_folder(root: &Path, offer: &Offer) -> std::io::Result<PathBuf> {
     use std::os::unix::fs::DirBuilderExt;
     std::fs::create_dir_all(root)?;
-    let release = Sha256::digest(&offer.manifest);
-    let folder = root.join(format!("{}+{release:.16x}", offer.version));
+    let folder = root.join(folder_name(&offer.version, &offer.manifest));
     match std::fs::DirBuilder::new().mode(0o700).create(&folder) {
         Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => return Err(error),
         _ => {}
@@ -350,9 +349,7 @@ pub fn download_with_progress(
         let asset = SignedAsset::new(&url, package.size, &package.sha256, feed.follows_redirects);
         download_signed(transport, &asset, &partial, &path, progress)?;
     }
-    prune_entries(root, Some(&folder), true, |name| {
-        Version::parse(name.split('+').next().unwrap_or(name)).is_ok()
-    });
+    prune_entries(root, Some(&folder), true, is_folder_name);
     Ok(Ready {
         offer: offer.clone(),
         kind: package.kind,

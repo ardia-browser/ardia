@@ -369,7 +369,16 @@ fn found_offer(version: &str, deb: &[u8]) -> Offer {
 fn the_download_folder_holds_exactly_what_the_helper_installs() {
     let root = tempfile::tempdir().unwrap();
     let older = ["0.2.40", "0.2.41+0011223344556677"].map(|name| root.path().join(name));
-    let others = ["keep-me", "keep+me"].map(|name| root.path().join(name));
+    let others = [
+        "keep-me",
+        "keep+0011223344556677",
+        "0.2.41+",
+        "0.2.41+backup",
+        "0.2.41+00112233445566778",
+        "0.2.41+001122334455667A",
+        "0.2.41+0011223344556677+1",
+    ]
+    .map(|name| root.path().join(name));
     for folder in older.iter().chain(&others) {
         std::fs::create_dir(folder).unwrap();
     }

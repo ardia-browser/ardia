@@ -17,6 +17,7 @@ mod commands;
 mod icons;
 mod popup_focus;
 pub(crate) mod popup_height;
+mod side_panel_close;
 
 pub(crate) use icons::TabActions;
 mod staging;
@@ -198,14 +199,6 @@ pub struct SidePanelEntry {
     pub synced_for: Option<TabId>,
     pub sync_queued: bool,
     pub opened: u64,
-}
-
-impl SidePanelEntry {
-    fn close_on(&mut self, tab: TabId) {
-        self.shown_tabs.remove(&tab);
-        self.pages_before_reopen.remove(&tab);
-        self.closed_tabs.insert(tab);
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1269,22 +1262,17 @@ impl AppCoordinator {
         }
         let state = self.store.snapshot();
         let active = state.active_tab(window.as_str()).map(|active| &active.id);
-        let in_background = active != Some(&tab) && shown.is_some_and(|shown| shown != tab);
-        {
-            let mut bridge = self.bridge.lock();
-            let Some(entry) = bridge
-                .side_panels
-                .get_mut(&window)
-                .filter(|entry| entry.extension_id == extension_id)
-            else {
-                return;
-            };
-            if in_background {
-                entry.close_on(tab);
-                return;
-            }
+        let shuts = self
+            .bridge
+            .lock()
+            .side_panels
+            .get_mut(&window)
+            .is_some_and(|entry| {
+                entry.close_requested(&extension_id, &tab, active, shown.as_ref())
+            });
+        if shuts {
+            self.shut_side_panel(&window);
         }
-        self.shut_side_panel(&window);
     }
 
     fn open_side_panel(&self, window: &WindowId, page: Option<TabId>, extension_id: &str) {
@@ -2389,6 +2377,37 @@ mod tests {
         assert_eq!(hidden(), Some(false), "another extension closes nothing");
         close(&front, "alpha");
         assert_eq!(hidden(), None, "closing it for the shown tab closes it");
+    }
+
+    #[test]
+    fn an_extension_closing_the_page_under_a_peek_or_the_peek_shuts_the_panel() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        for (asked, stays_open) in [("under", false), ("peek", false), ("background", true)] {
+            let world = crate::tab_lifecycle::tests::World::new(1);
+            let app = &world.app;
+            let window = app.store().snapshot().window_order[0].clone();
+            app.dispatch_quietly(ardia_state::Action::OpenPeek {
+                window: window.clone(),
+                url: "https://peek.example/".into(),
+                source: Some(world.front.clone()),
+            });
+            world.pump();
+            let peek = app.shown_tab(&window).expect("the peek is shown");
+            assert_ne!(peek, world.front, "the shown page isn't the active tab");
+            app.open_side_panel(&window, Some(peek.clone()), "alpha");
+            assert!(app.side_panel_wanted(&window), "{asked}: the panel is open");
+            let page = EngineTabId::from_raw(4242).expect("a page id");
+            app.bridge.lock().tabs.insert(peek.clone(), page);
+            let tab = match asked {
+                "under" => &world.front,
+                "peek" => &peek,
+                _ => &world.hidden[0],
+            };
+            let page = app.engine_tab(tab);
+            assert!(page.is_some(), "{asked} has its page");
+            app.side_panel_requested(page, &json!({"extensionId": "alpha", "open": false}));
+            assert_eq!(app.side_panel_wanted(&window), stays_open, "{asked}");
+        }
     }
 
     fn queued_extension_confirmation(enabled: Option<bool>, retry_succeeds: Option<bool>) {

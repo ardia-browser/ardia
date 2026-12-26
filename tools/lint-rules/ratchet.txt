@@ -29,9 +29,7 @@ os-split-outside-adapter crates/ardia-app/src/path_picker.rs 1 native: the Windo
 os-split-outside-adapter crates/ardia-app/src/plugins/v3/bridge.rs 7 native: wakes a blocked accept through a Unix pipe
 os-split-outside-adapter crates/ardia-app/src/plugins/v3/crx.rs 3 native: a path's raw bytes per OS, as Chromium hashes them
 os-split-outside-adapter crates/ardia-app/src/plugins/v3/host/fs.rs 2 native: prints through lp or the Windows shell
-os-split-outside-adapter crates/ardia-app/src/plugins/v3/host/fs/scan.rs 1 history: joins bursts of folder events except on macOS; joining them everywhere is safe
 os-split-outside-adapter crates/ardia-app/src/plugins/v3/host/net/websocket/mod.rs 1 native: Windows can't wait on the socket and the queue together
-os-split-outside-adapter crates/ardia-app/src/plugins/v3/host/storage.rs 5 history: Unix file modes, which ardia_fs::fs_modes wraps, and the letter case of profile names
 os-split-outside-adapter crates/ardia-app/src/plugins/v3/manager_intact.rs 1 native: file stamps differ per file system
 os-split-outside-adapter crates/ardia-app/src/plugins/v3/pillars.rs 1 native: the WebKit engine is macOS only
 os-split-outside-adapter crates/ardia-app/src/policy.rs 1 native: the Escape key's code per OS

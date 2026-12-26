@@ -37,7 +37,7 @@
     "crates/ardia-app/src/plugins/programs.rs": 1379,
     "crates/ardia-app/src/plugins/v3/event_journal.rs": 661,
     "crates/ardia-app/src/plugins/v3/host/browser.rs": 948,
-    "crates/ardia-app/src/plugins/v3/host/storage.rs": 696,
+    "crates/ardia-app/src/plugins/v3/host/storage.rs": 685,
     "crates/ardia-app/src/plugins/v3/manager.rs": 674,
     "crates/ardia-app/src/policy.rs": 715,
     "crates/ardia-app/src/program_control.rs": 755,

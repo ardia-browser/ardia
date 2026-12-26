@@ -56,8 +56,12 @@ class ComposeFramesTest {
     @Test
     fun everyTestThatShowsComposeStartsWithFreshFrames() {
         val without = File("src/test/kotlin").walkTopDown()
-            .filter { it.name.endsWith("Test.kt") && "import androidx.activity.compose.setContent" in it.readText() && "val frames = ComposeFrames()" !in it.readText() }
+            .filter { it.name.endsWith("Test.kt") && "import androidx.activity.compose.setContent" in it.readText() && RULE !in it.readText() }
             .map { it.name }.toList()
         assertEquals("Add @get:Rule val frames = ComposeFrames().", emptyList<String>(), without)
+    }
+
+    private companion object {
+        const val RULE = "\n    @get:Rule\n    val frames = ComposeFrames()\n"
     }
 }

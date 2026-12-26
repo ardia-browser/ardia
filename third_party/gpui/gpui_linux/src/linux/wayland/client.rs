@@ -3637,7 +3637,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                             code: keycode.raw(),
                             modifiers,
                             layout: 0,
-                            repeat: repeats,
+                            repeat: false,
                         };
                         gpui::with_native_key(key, || {
                             gpui::dispatch_native_key(repeats, Vec::new(), || {

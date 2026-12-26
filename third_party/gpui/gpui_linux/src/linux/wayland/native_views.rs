@@ -188,6 +188,7 @@ pub(crate) fn native_view_frame(
 
 pub(crate) struct BackdropGlobals {
     pub(crate) compositor: wl_compositor::WlCompositor,
+    pub(crate) rounds_subsurfaces: bool,
     pub(crate) viewporter: wp_viewporter::WpViewporter,
     pub(crate) single_pixel_buffer: Option<WpSinglePixelBufferManagerV1>,
     pub(crate) shm: wl_shm::WlShm,
@@ -1085,6 +1086,11 @@ impl WaylandNativeViews {
         let (Some(globals), Some(subcompositor)) = (&self.backdrop_globals, &self.subcompositor)
         else {
             return false;
+        };
+        let area = if globals.rounds_subsurfaces && area.is_some() {
+            self.window_area.get().or(area)
+        } else {
+            area
         };
         let mut backdrop = self.backdrop.borrow_mut();
         let created = backdrop.is_none() && area.is_some();
@@ -2048,6 +2054,7 @@ mod tests {
         let compositor: wl_compositor::WlCompositor = registry.bind(1, 4, &qh, ());
         let subcompositor: wl_subcompositor::WlSubcompositor = registry.bind(2, 1, &qh, ());
         let viewporter: wp_viewporter::WpViewporter = registry.bind(3, 1, &qh, ());
+        let viewporter_id = viewporter.id().protocol_id();
         let shm: wl_shm::WlShm = registry.bind(4, 1, &qh, ());
         let parent = compositor.create_surface(&qh, ());
         let page = compositor.create_surface(&qh, ());
@@ -2059,6 +2066,7 @@ mod tests {
             None,
             Some(BackdropGlobals {
                 compositor,
+                rounds_subsurfaces: true,
                 viewporter,
                 single_pixel_buffer: None,
                 shm,
@@ -2068,8 +2076,16 @@ mod tests {
         let attachment = views
             .attach(id, NonNull::new(page.id().as_ptr().cast()).unwrap())
             .unwrap();
-        for _ in 0..2 {
-            views.place_pages(placed_at(id, 800));
+        views.set_scale(1.25);
+        for width in [820, 1024] {
+            views.set_window_area(rect(0, 0, width, 640));
+            let bounds = rect(10, 56, 800, 574);
+            let placement = NativeViewFrame {
+                frame: bounds,
+                visible: bounds,
+                scale: 1.25,
+            };
+            views.place_pages(vec![(id, placement, Hsla::default())]);
             views.place_pages(Vec::new());
         }
         connection.flush().unwrap();
@@ -2106,17 +2122,31 @@ mod tests {
             .collect();
         assert_eq!(pages.len(), 2, "each showing maps the page again");
         for subsurface in &pages {
+            assert_eq!(sent_to(*subsurface, 1), [&vec![10, 56]]);
             assert_eq!(sent_to(*subsurface, 0).len(), 1, "each hiding unmaps it");
             assert!(
                 sent_to(*subsurface, 3).contains(&&vec![parent]),
                 "a page mapped again goes back under the window"
             );
         }
-        let backdrop = created
+        let &(backdrop_subsurface, backdrop) = created
             .iter()
             .find(|(_, surface)| *surface != page)
-            .map(|(_, surface)| *surface)
             .expect("a backdrop under the shown page");
+        assert_eq!(
+            sent_to(backdrop_subsurface, 1),
+            [&vec![0, 0], &vec![0, 0]],
+            "a compositor that rounds each surface must round the backdrop at the window origin"
+        );
+        let viewport = sent_to(viewporter_id, 1)
+            .into_iter()
+            .find(|args| args[1] == backdrop)
+            .expect("a viewport for the backdrop")[0];
+        assert_eq!(
+            sent_to(viewport, 2),
+            [&vec![820, 640], &vec![1024, 640]],
+            "the backdrop follows the window even when the page keeps its size"
+        );
         let buffers: Vec<bool> = sent_to(backdrop, 1)
             .iter()
             .map(|args| args[0] != 0)
@@ -2383,6 +2413,7 @@ mod tests {
             None,
             Some(BackdropGlobals {
                 compositor: compositor.clone(),
+                rounds_subsurfaces: false,
                 viewporter,
                 single_pixel_buffer: None,
                 shm,
@@ -2467,6 +2498,7 @@ mod tests {
                 host,
                 Some(BackdropGlobals {
                     compositor: compositor.clone(),
+                    rounds_subsurfaces: false,
                     viewporter,
                     single_pixel_buffer: None,
                     shm,

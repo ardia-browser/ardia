@@ -260,6 +260,7 @@ pub struct Globals {
     pub shm: wl_shm::WlShm,
     pub seat: CurrentSeat,
     pub viewporter: Option<wp_viewporter::WpViewporter>,
+    pub rounds_subsurfaces: bool,
     pub single_pixel_buffer:
         Option<wp_single_pixel_buffer_manager_v1::WpSinglePixelBufferManagerV1>,
     pub subcompositor: Option<wl_subcompositor::WlSubcompositor>,
@@ -316,6 +317,10 @@ impl Globals {
                 .bind(&qh, 1..=6, ())
                 .context("Wayland compositor does not provide xdg_wm_base")?,
             viewporter: globals.bind(&qh, 1..=1, ()).ok(),
+            rounds_subsurfaces: globals.contents().with_list(|list| {
+                list.iter()
+                    .any(|global| global.interface == "hyprland_surface_manager_v1")
+            }),
             single_pixel_buffer: globals.bind(&qh, 1..=1, ()).ok(),
             subcompositor: globals.bind(&qh, 1..=1, ()).ok(),
             fast_subcompositor: globals.bind(&qh, 1..=1, ()).ok(),

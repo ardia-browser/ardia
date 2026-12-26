@@ -1248,6 +1248,7 @@ impl WaylandWindow {
                 .clone()
                 .map(|viewporter| super::native_views::BackdropGlobals {
                     compositor: globals.compositor.clone(),
+                    rounds_subsurfaces: globals.rounds_subsurfaces,
                     viewporter,
                     single_pixel_buffer: globals.single_pixel_buffer.clone(),
                     shm: globals.shm.clone(),

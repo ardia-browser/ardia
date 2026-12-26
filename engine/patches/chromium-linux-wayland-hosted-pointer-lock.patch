@@ -1,0 +1,145 @@
+A page's pointer lock on Wayland asks the compositor through zwp_pointer_constraints_v1 and turns on
+zwp_relative_pointer_v1, so the cursor stays on the page and the page gets relative motion. Chromium reached that only
+through WaylandToplevelExtension, which only an xdg_toplevel window is, but every normal browser window in the Ardia
+host is a WaylandHostedWindow with no shell role. DesktopWindowTreeHostLinux::SupportsMouseLock() was false for every
+page, so a game's pointer lock never reached the compositor: the cursor left the page, reached the sidebar's edge and
+the next monitor. Pointer constraints apply to any wl_surface, so SupportsPointerLock() and LockPointer() move to
+WaylandExtension, which every WaylandWindow is, and lock the window's root surface. Toplevel windows lock as before, and
+hosted pages now lock their own surface.
+--- a/ui/ozone/platform/wayland/host/wayland_toplevel_window.cc
++++ b/ui/ozone/platform/wayland/host/wayland_toplevel_window.cc
+@@ -38,7 +38,6 @@
+ #include "ui/ozone/platform/wayland/host/wayland_popup.h"
+ #include "ui/ozone/platform/wayland/host/wayland_window.h"
+ #include "ui/ozone/platform/wayland/host/wayland_window_drag_controller.h"
+-#include "ui/ozone/platform/wayland/host/wayland_zwp_pointer_constraints.h"
+ #include "ui/ozone/platform/wayland/host/xdg_activation.h"
+ #include "ui/ozone/platform/wayland/host/xdg_session.h"
+ #include "ui/ozone/platform/wayland/host/xdg_surface.h"
+@@ -979,19 +978,6 @@ void WaylandToplevelWindow::StartWindowDraggingSessionIfNeeded(
+   connection()->window_drag_controller()->StartDragSession(this, event_source);
+ }
+ 
+-bool WaylandToplevelWindow::SupportsPointerLock() {
+-  return !!connection()->zwp_pointer_constraints() &&
+-         !!connection()->zwp_relative_pointer_manager();
+-}
+-void WaylandToplevelWindow::LockPointer(bool enabled) {
+-  auto* pointer_constraints = connection()->zwp_pointer_constraints();
+-  if (enabled) {
+-    pointer_constraints->LockPointer(root_surface());
+-  } else {
+-    pointer_constraints->UnlockPointer();
+-  }
+-}
+-
+ void WaylandToplevelWindow::SetAppmenu(const std::string& service_name,
+                                        const std::string& object_path) {
+   appmenu_service_name_ = service_name;
+--- a/ui/ozone/platform/wayland/host/wayland_toplevel_window.h
++++ b/ui/ozone/platform/wayland/host/wayland_toplevel_window.h
+@@ -135,8 +135,6 @@ class WaylandToplevelWindow : public WaylandWindow,
+   void StartWindowDraggingSessionIfNeeded(
+       ui::mojom::DragEventSource event_source,
+       bool allow_system_drag) override;
+-  bool SupportsPointerLock() override;
+-  void LockPointer(bool enabled) override;
+   void SetAppmenu(const std::string& service_name,
+                   const std::string& object_path) override;
+   void UnsetAppmenu() override;
+--- a/ui/ozone/platform/wayland/host/wayland_window.cc
++++ b/ui/ozone/platform/wayland/host/wayland_window.cc
+@@ -59,6 +59,7 @@
+ #include "ui/ozone/platform/wayland/host/wayland_seat.h"
+ #include "ui/ozone/platform/wayland/host/wayland_subsurface.h"
+ #include "ui/ozone/platform/wayland/host/wayland_surface.h"
++#include "ui/ozone/platform/wayland/host/wayland_zwp_pointer_constraints.h"
+ #include "ui/ozone/platform/wayland/mojom/wayland_overlay_config.mojom.h"
+ #include "ui/platform_window/common/platform_window_defaults.h"
+ #include "ui/platform_window/wm/wm_drag_handler.h"
+@@ -1895,6 +1896,20 @@ void WaylandWindow::SetLatchImmediately(bool latch_immediately) {
+   latch_immediately_for_testing_ = latch_immediately;
+ }
+ 
++bool WaylandWindow::SupportsPointerLock() {
++  return !!connection()->zwp_pointer_constraints() &&
++         !!connection()->zwp_relative_pointer_manager();
++}
++
++void WaylandWindow::LockPointer(bool enabled) {
++  auto* pointer_constraints = connection()->zwp_pointer_constraints();
++  if (enabled) {
++    pointer_constraints->LockPointer(root_surface());
++  } else {
++    pointer_constraints->UnlockPointer();
++  }
++}
++
+ void WaylandWindow::ForceApplyWindowStateDoNotUse(
+     PlatformWindowState window_state) {
+   applied_state_.window_state = window_state;
+--- a/ui/ozone/platform/wayland/host/wayland_window.h
++++ b/ui/ozone/platform/wayland/host/wayland_window.h
+@@ -260,6 +260,8 @@ class WaylandWindow : public PlatformWindow,
+   int64_t GetVizSequenceIdForAppliedState() const override;
+   int64_t GetVizSequenceIdForLatchedState() const override;
+   void SetLatchImmediately(bool latch_immediately) override;
++  bool SupportsPointerLock() override;
++  void LockPointer(bool enabled) override;
+ 
+   // EventTarget:
+   bool CanAcceptEvent(const Event& event) override;
+--- a/ui/platform_window/extensions/wayland_extension.h
++++ b/ui/platform_window/extensions/wayland_extension.h
+@@ -33,6 +33,9 @@ class COMPONENT_EXPORT(PLATFORM_WINDOW) WaylandExtension {
+   // `WaylandWindow` for more details.
+   virtual void SetLatchImmediately(bool latch_immediately) = 0;
+ 
++  virtual bool SupportsPointerLock() = 0;
++  virtual void LockPointer(bool enabled) = 0;
++
+  protected:
+   virtual ~WaylandExtension();
+ 
+@@ -55,10 +58,6 @@ class COMPONENT_EXPORT(PLATFORM_WINDOW) WaylandToplevelExtension {
+       ui::mojom::DragEventSource event_source,
+       bool allow_system_drag) = 0;
+ 
+-  // Whether or not the underlying platform supports native pointer locking.
+-  virtual bool SupportsPointerLock() = 0;
+-  virtual void LockPointer(bool enabled) = 0;
+-
+   // Associates a dbus appmenu that has the specified service name and the
+   // object path with this toplevel. The dbus appmenu implements the
+   // com.canonical.dbusmenu interface.
+--- a/ui/views/widget/desktop_aura/desktop_window_tree_host_linux.cc
++++ b/ui/views/widget/desktop_aura/desktop_window_tree_host_linux.cc
+@@ -547,7 +547,7 @@ DesktopWindowTreeHostLinux::GetKeyboardLayoutMap() {
+ }
+ 
+ bool DesktopWindowTreeHostLinux::SupportsMouseLock() {
+-  auto* wayland_extension = ui::GetWaylandToplevelExtension(*platform_window());
++  auto* wayland_extension = ui::GetWaylandExtension(*platform_window());
+   if (!wayland_extension) {
+     return false;
+   }
+@@ -559,8 +559,7 @@ void DesktopWindowTreeHostLinux::LockMouse(aura::Window* window) {
+   DesktopWindowTreeHostPlatform::LockMouse(window);
+ 
+   if (SupportsMouseLock()) {
+-    auto* wayland_extension =
+-        ui::GetWaylandToplevelExtension(*platform_window());
++    auto* wayland_extension = ui::GetWaylandExtension(*platform_window());
+     wayland_extension->LockPointer(true /*enabled*/);
+   }
+ }
+@@ -569,8 +568,7 @@ void DesktopWindowTreeHostLinux::UnlockMouse(aura::Window* window) {
+   DesktopWindowTreeHostPlatform::UnlockMouse(window);
+ 
+   if (SupportsMouseLock()) {
+-    auto* wayland_extension =
+-        ui::GetWaylandToplevelExtension(*platform_window());
++    auto* wayland_extension = ui::GetWaylandExtension(*platform_window());
+     wayland_extension->LockPointer(false /*enabled*/);
+   }
+ }

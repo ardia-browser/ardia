@@ -1,0 +1,123 @@
+import re
+import unittest
+from support import ROOT
+
+PATCHES = ROOT.parent / 'patches'
+PATCH = PATCHES / 'chromium-linux-wayland-hosted-pointer-lock.patch'
+HOSTED = PATCHES / 'chromium-linux-wayland-hosted-pages.patch'
+HOST = 'ui/views/widget/desktop_aura/desktop_window_tree_host_linux.cc'
+EXTENSION = 'ui/platform_window/extensions/wayland_extension.h'
+WINDOW = 'ui/ozone/platform/wayland/host/wayland_window.'
+TOPLEVEL = 'ui/ozone/platform/wayland/host/wayland_toplevel_window.'
+MOUSE_LOCK_ENTRY_POINTS = ('SupportsMouseLock', 'LockMouse', 'UnlockMouse')
+POINTER_LOCK_DECLARATIONS = ('  virtual bool SupportsPointerLock() = 0;', '  virtual void LockPointer(bool enabled) = 0;')
+
+HUNK = re.compile(r'^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@ ?(.*)$')
+
+
+class Hunk:
+    def __init__(self, scope):
+        self.scope = scope
+        self.before = []
+        self.after = []
+
+    def text(self, side):
+        return '\n'.join([self.scope, *getattr(self, side)]) + '\n'
+
+
+def hunks(patch_text):
+    files = {}
+    current = None
+    path = None
+    for line in patch_text.splitlines():
+        if line.startswith('--- a/'):
+            path = line[len('--- a/'):]
+            files.setdefault(path, [])
+            current = None
+            continue
+        if path is None or line.startswith('+++ '):
+            continue
+        header = HUNK.match(line)
+        if header:
+            current = Hunk(header.group(1))
+            files[path].append(current)
+        elif current is not None:
+            if line.startswith((' ', '-')) or line == '':
+                current.before.append(line[1:])
+            if line.startswith((' ', '+')) or line == '':
+                current.after.append(line[1:])
+    return files
+
+
+def after(text, marker):
+    return text[text.index(marker):]
+
+
+class HostedPointerLockTests(unittest.TestCase):
+    def setUp(self):
+        self.assertTrue(PATCH.exists(), f'{PATCH.name} is missing')
+        self.files = hunks(PATCH.read_text())
+
+    def scoped(self, path, marker, side='after'):
+        found = [after(hunk.text(side), marker) for hunk in self.files[path] if marker in hunk.text(side)]
+        self.assertTrue(found, f'{path}: no hunk reaches {marker!r}')
+        return found
+
+    def test_the_patch_is_linux_only_and_after_the_hosted_pages_patch(self):
+        steps = [line.split() for line in (PATCHES / 'series').read_text().splitlines() if line.startswith('chromium ')]
+        names = [step[1] for step in steps]
+        self.assertIn(PATCH.name, names)
+        at = names.index(PATCH.name)
+        self.assertEqual(steps[at], ['chromium', PATCH.name, 'linux'])
+        self.assertGreater(at, names.index(HOSTED.name))
+        self.assertEqual(names.count(PATCH.name), 1)
+
+    def test_mouse_lock_asks_the_extension_every_wayland_window_has(self):
+        for entry in MOUSE_LOCK_ENTRY_POINTS:
+            with self.subTest(entry=entry):
+                for code in self.scoped(HOST, f'DesktopWindowTreeHostLinux::{entry}('):
+                    self.assertIn('ui::GetWaylandExtension(*platform_window())', code)
+                    self.assertNotIn('GetWaylandToplevelExtension', code)
+
+    def test_pointer_lock_is_declared_for_every_wayland_window_not_only_toplevels(self):
+        every_window = 'class COMPONENT_EXPORT(PLATFORM_WINDOW) WaylandExtension {'
+        toplevel_only = 'class COMPONENT_EXPORT(PLATFORM_WINDOW) WaylandToplevelExtension {'
+        for declaration in POINTER_LOCK_DECLARATIONS:
+            with self.subTest(declaration=declaration):
+                self.assertTrue(any(declaration in code for code in self.scoped(EXTENSION, every_window)))
+                self.assertTrue(any(declaration in code for code in self.scoped(EXTENSION, toplevel_only, 'before')))
+                for code in self.scoped(EXTENSION, toplevel_only):
+                    self.assertNotIn(declaration, code)
+
+    def test_each_window_locks_its_own_root_surface(self):
+        header = ''.join(hunk.text('after') for hunk in self.files[WINDOW + 'h'])
+        self.assertIn('  bool SupportsPointerLock() override;\n  void LockPointer(bool enabled) override;\n', header)
+        source = ''.join(hunk.text('after') for hunk in self.files[WINDOW + 'cc'])
+        self.assertIn('#include "ui/ozone/platform/wayland/host/wayland_zwp_pointer_constraints.h"\n', source)
+        self.assertIn('bool WaylandWindow::SupportsPointerLock() {\n'
+                      '  return !!connection()->zwp_pointer_constraints() &&\n'
+                      '         !!connection()->zwp_relative_pointer_manager();\n}\n', source)
+        lock = after(source, 'void WaylandWindow::LockPointer(bool enabled) {')
+        self.assertIn('    pointer_constraints->LockPointer(root_surface());\n', lock[:lock.index('\n}\n')])
+        for suffix in ('h', 'cc'):
+            with self.subTest(file=TOPLEVEL + suffix):
+                toplevel = ''.join(hunk.text('after') for hunk in self.files[TOPLEVEL + suffix])
+                self.assertNotIn('LockPointer', toplevel)
+
+    def test_hosted_pages_keep_the_lock_they_inherit(self):
+        hosted = HOSTED.read_text()
+        self.assertIn('class WaylandHostedWindow final : public WaylandWindow {', hosted)
+        for name in ('SupportsPointerLock', 'LockPointer', 'SupportsMouseLock'):
+            with self.subTest(name=name):
+                self.assertNotIn(name, hosted)
+
+    def test_no_patch_routes_mouse_lock_through_the_toplevel_extension(self):
+        for patch in sorted(PATCHES.glob('*.patch')):
+            for line in patch.read_text().splitlines():
+                if line.startswith('+') and not line.startswith('+++'):
+                    with self.subTest(patch=patch.name):
+                        self.assertFalse('GetWaylandToplevelExtension' in line and 'Lock' in line, line)
+
+
+if __name__ == '__main__':
+    unittest.main()

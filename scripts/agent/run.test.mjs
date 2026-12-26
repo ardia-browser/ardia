@@ -400,6 +400,29 @@ test("--host runs the working tree's snapshot on that Mac over SSH, streams its 
   assert.equal(git("rev-parse", "HEAD"), head);
 });
 
+test("--fail-on-revert runs both halves on another Mac with --host, and leaves nothing there", { skip: !canLock && "needs lockf or flock" }, () => {
+  const home = remoteMac("mini9");
+  const [check, fixed] = [join(repo, "scripts", "agent", "revert-check"), join(repo, "scripts", "gpui-checks.sh")];
+  const before = readFileSync(fixed);
+  copyFileSync(join(here, "revert-check"), check);
+  writeFileSync(fixed, `${before}THE_FIX=1\n`);
+  const proven = (command) => spawnSync(runScript, ["--host", "mini9", "--fail-on-revert", "scripts", "--", "bash", "-c", command], { cwd: repo, env: env(), encoding: "utf8", timeout: 60_000 });
+  try {
+    git("add", "scripts/agent/revert-check");
+    git("commit", "-q", "-m", "check", "scripts/agent/revert-check");
+    git("push", "-q", "origin", "HEAD:main");
+    const good = proven("grep -q THE_FIX scripts/gpui-checks.s?");
+    assert.equal(good.status, 0, good.stderr);
+    assert.match(good.stdout, /0\t1\tscripts\/gpui-checks\.sh\n[\s\S]*fail-on-revert: PROVEN/);
+    const useless = proven("true");
+    assert.equal(useless.status, 1, useless.stderr);
+    assert.match(useless.stdout, /NOT PROVEN: the command still passes without the fix/);
+  } finally {
+    writeFileSync(fixed, before);
+  }
+  assert.deepEqual(remoteLeftovers(home), { worktrees: 1, refs: "", runs: "" });
+});
+
 test("--host reports a Mac it can't reach and never falls back to CI", { skip: !canLock && "needs lockf or flock" }, () => {
   const ghBefore = logSize(ghLog);
   const result = spawnSync(runScript, ["--host", "mini9", "--", "echo", "never"], { cwd: repo, env: env({ FAKE_SSH_DOWN: "mini9", FAKE_GH_SIGNED_IN: "1" }), encoding: "utf8", timeout: 60_000 });
@@ -468,12 +491,12 @@ test("stopping a --host run stops the command on that Mac, even right as it star
     let stderr = "";
     child.stdout.on("data", (chunk) => (stdout += chunk));
     child.stderr.on("data", (chunk) => (stderr += chunk));
-    const exited = new Promise((resolve) => child.once("exit", (code) => resolve(code)));
+    const closed = new Promise((resolve) => child.once("close", (code) => resolve(code)));
     const started = Date.now();
     while (!ready(stdout, stderr) && Date.now() - started < 20_000) await new Promise((r) => setTimeout(r, 20));
     assert.equal(ready(stdout, stderr), true, `${label}: ${stderr}`);
     child.kill("SIGTERM");
-    assert.equal(await exited, 143, `${label}: ${stderr}`);
+    assert.equal(await closed, 143, `${label}: ${stderr}`);
     assert.match(stderr, /stopping it on mini9/, label);
     if (label === "once the command runs") assert.equal(existsSync(marker), true, "the running command got the stop signal");
     const left = remoteLeftovers(home);

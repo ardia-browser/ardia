@@ -28,10 +28,6 @@ const SAME_ON_LINUX = new Set([
   "scripts/ci/workflow-paths.test.mjs",
   "scripts/linux/release-assets.test.mjs",
 ]);
-const RUN_BY_PERF_GATE = new Set([
-  "scripts/benchmarks/desktop/quick-gate.test.mjs",
-  "scripts/benchmarks/desktop/stable-gate.test.mjs",
-]);
 const MAC_WORKFLOW = ".github/workflows/macos-scripts.yml";
 const MAC_SOURCE_PATTERN = /^(?:scripts|engine\/ardiacore|packages\/ardiacore|\.agents\/skills)\/(?!.*\.(?:md|json|tsv|patch)$)/s;
 const RUN_BY_NO_JOB_YET = [
@@ -354,7 +350,7 @@ function macNamedPaths(testFile, source) {
 }
 
 export function macTestFiles({ changedFiles, sources }) {
-  const tests = [...sources].filter(([testFile, source]) => needsMac(testFile, source) && !RUN_BY_PERF_GATE.has(testFile));
+  const tests = [...sources].filter(([testFile, source]) => needsMac(testFile, source));
   const all = !changedFiles || changedFiles.includes(MAC_WORKFLOW);
   const read = (changedFiles ?? []).filter((file) => MAC_SOURCE_PATTERN.test(file) && !TEST_FILE_PATTERN.test(file));
   return tests.filter(([testFile, source]) => {

@@ -522,7 +522,6 @@ test("every root test Checks skips is run unconditionally by Conventions", () =>
 });
 
 const macSources = () => new Map(rootTests().map((file) => [file, readFileSync(file, "utf8")]).filter(([file, source]) => needsMac(file, source)));
-const PERF_GATE_TESTS = ["scripts/benchmarks/desktop/quick-gate.test.mjs", "scripts/benchmarks/desktop/stable-gate.test.mjs"];
 
 test("a pull request runs the Mac-only tests it changes or whose scripts it changes, and starts no Mac otherwise", () => {
   const sources = macSources();
@@ -539,8 +538,7 @@ test("a pull request runs the Mac-only tests it changes or whose scripts it chan
   const all = picked(".github/workflows/macos-scripts.yml");
   assert.ok(all.length > 25);
   assert.deepEqual(macTestFiles({ changedFiles: null, sources }), all, "an unreadable diff runs them all");
-  const gate = readFileSync(".github/workflows/perf-gate.yml", "utf8");
-  for (const file of PERF_GATE_TESTS) assert.ok(needsMac(file, sources.get(file)) && gate.includes(file) && !all.includes(file), file);
+  for (const file of ["quick-gate", "stable-gate"]) assert.ok(all.includes(`scripts/benchmarks/desktop/${file}.test.mjs`), `perf-gate.yml runs ${file} only by hand`);
 });
 
 test("a Mac-only skip in a file the Mac job can't find fails the Linux run", () => {

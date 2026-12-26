@@ -56,7 +56,7 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
 - **Mac-only root tests**: `macos-scripts.yml` runs them on a Mac when a pull request changes the test, its script, a
   file the test names or a folder it names at least three levels deep. `select-root-tests.mjs` finds the tests by their
   `process.platform` comparison with `"darwin"`, so there is no list to update. Files it reads any other way run only
-  before a release. `quick-gate.test.mjs` and `stable-gate.test.mjs` run in `perf-gate.yml` instead.
+  before a release.
 - **Skipped root tests**: the root test job prints a `SKIP` line for every test that skips, and fails on one whose
   reason isn't about needing a Mac or listed in `scripts/ci/select-root-tests.mjs`. Always give a skip a reason. Get Chromium from
   `scripts/lib/test-chromium.mjs` and a built uBlock Origin from `patchedUblock` in `scripts/lib/ublock-pinned.mjs`.

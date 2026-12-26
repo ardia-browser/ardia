@@ -930,6 +930,8 @@
   "showCliPill": true,
   "showFullUrl": false,
   "showFullUrlInTabHoverMenu": false,
+  "showNavButtons": true,
+  "showNewTabButton": true,
   "showProfileDots": true,
   "showSelectionSearch": true,
   "showSidebarButton": true,

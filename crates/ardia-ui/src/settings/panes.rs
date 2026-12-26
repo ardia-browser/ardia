@@ -7,7 +7,9 @@ use crate::primitives::a11y::Accessible;
 use crate::scale::px;
 use ardia_state::commands::Command;
 use ardia_state::model::TabLayout;
-use ardia_state::settings::{DEFAULT_PAGE_ZOOM_STOPS, OnLaunch, Settings, SettingsPatch};
+use ardia_state::settings::{
+    AddressBar, DEFAULT_PAGE_ZOOM_STOPS, OnLaunch, Settings, SettingsPatch,
+};
 use ardia_state::shortcuts::Platform;
 use ardia_state::{Action, ProfileId};
 use ardia_theme::SidebarTextSize;
@@ -585,6 +587,7 @@ pub fn description(view: &SettingsWindowView, row: &Row) -> Option<SharedString>
         "general.separateDownloadFolders" if settings.separate_download_folders => Some("Turning this off uses the default profile’s folder for all profiles.".to_owned()),
         "tabs.newTabUrl" if invalid_tab_address(&view.new_tab_typed) => Some("Enter a valid address, such as example.com. Your previous address is still in use.".to_owned()),
         "tabs.buttons" if top_tabs(&view.state) => Some("Hide Tabs in the toolbar.".to_owned()),
+        "tabs.buttons" if settings.address_bar != AddressBar::Sidebar => Some("Hide Tabs, Clear and New Tab in the sidebar.".to_owned()),
         "tabs.newTabOpens" | "appearance.newTabOpens" if settings.minimalism_mode => Some(
             "Minimalism mode opens the command bar. Your choice here comes back when you turn it off."
                 .to_owned(),
@@ -3063,37 +3066,30 @@ fn custom_control(view: &SettingsWindowView, row: &'static Row, which: Custom) -
 fn buttons_checklist(view: &SettingsWindowView) -> AnyElement {
     let settings = &view.state.settings;
     let p = view.look.p;
-    let sidebar_button = settings.show_sidebar_button;
-    let clear_button = settings.show_clear_button;
-    let top = top_tabs(&view.state);
-    let emit = view.emit.clone();
-    let clear_emit = view.emit.clone();
+    let mut checks = vec![(
+        "showSidebarButton",
+        settings.show_sidebar_button,
+        "Hide Tabs",
+    )];
+    if !top_tabs(&view.state) {
+        checks.push(("showClearButton", settings.show_clear_button, "Clear"));
+        checks.push(("showNewTabButton", settings.show_new_tab_button, "New Tab"));
+        if settings.address_bar == AddressBar::Sidebar {
+            checks.push(("showNavButtons", settings.show_nav_buttons, "Navigation"));
+        }
+    }
     div()
         .flex()
         .items_center()
         .gap(px(space::L))
-        .child(
-            div()
-                .debug_selector(|| "check:showSidebarButton".into())
-                .child(
-                    Checkbox::new("check:showSidebarButton", sidebar_button, "Hide Tabs", &p)
-                        .on_toggle(move |on, window, cx| {
-                            emit.send(set("showSidebarButton", on), window, cx)
-                        }),
-                ),
-        )
-        .when(!top, |this| {
-            this.child(
-                div()
-                    .debug_selector(|| "check:showClearButton".into())
-                    .child(
-                        Checkbox::new("check:showClearButton", clear_button, "Clear", &p)
-                            .on_toggle(move |on, window, cx| {
-                                clear_emit.send(set("showClearButton", on), window, cx)
-                            }),
-                    ),
+        .children(checks.into_iter().map(|(key, on, label)| {
+            let emit = view.emit.clone();
+            let id = SharedString::from(format!("check:{key}"));
+            div().debug_selector(|| id.to_string()).child(
+                Checkbox::new(id, on, label, &p)
+                    .on_toggle(move |on, window, cx| emit.send(set(key, on), window, cx)),
             )
-        })
+        }))
         .into_any_element()
 }
 

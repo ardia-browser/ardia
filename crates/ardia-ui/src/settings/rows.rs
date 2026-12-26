@@ -837,8 +837,8 @@ pub const ROWS: &[Row] = &[
         .keys("right left side position flip mirror sidebar on the right right sidebar arc")
         .when(When::Sidebar, ""),
     row("tabs.buttons", Tabs, "Layout", "Show buttons", Control::Custom(C::Buttons))
-        .says("Hide Tabs and Clear in the sidebar.")
-        .keys("toggle sidebar sidebar button hide tabs button show the hide tabs button clear unpinned tabs close all tabs clear today divider arc show clear button clear button"),
+        .says("Hide Tabs, Clear, New Tab and navigation in the sidebar.")
+        .keys("toggle sidebar sidebar button hide tabs button show the hide tabs button clear unpinned tabs close all tabs clear today divider arc show clear button clear button new tab button plus button hide new tab back forward reload navigation buttons hide navigation"),
     row("tabs.tabStripMode", Tabs, "Layout", "Tabs across the top", Control::Custom(C::TabStripMode))
         .says("Simple gives every tab one width and a count that opens the list. Genius adds tabs beside their source, folded sleeping tabs and the playing tab at the edge.")
         .keys("simple genius classic tab width tab strip horizontal tabs top tabs too many tabs scroll tabs tab count fold playing same width overflow")

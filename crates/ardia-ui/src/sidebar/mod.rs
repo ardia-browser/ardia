@@ -898,7 +898,7 @@ fn native_rows(
     viewport_hint: f32,
 ) -> AnyElement {
     let clearable = sections.unpinned.len();
-    let new_tab_shown = new_tab_shown();
+    let new_tab_shown = new_tab_shown(c);
     let new_tab_at_top = new_tab_at_top(c);
     let active_glide = vertical_active_indicator(c, profile);
     let (pinned, pinned_end_inside) =
@@ -1114,8 +1114,8 @@ pub fn pinned_shown() -> bool {
     !ardia_theme::theme_look::hides("pinned")
 }
 
-pub fn new_tab_shown() -> bool {
-    !ardia_theme::theme_look::hides("newTab")
+pub fn new_tab_shown(c: &Chrome) -> bool {
+    c.state.settings.show_new_tab_button && !ardia_theme::theme_look::hides("newTab")
 }
 
 pub fn new_tab_at_top(c: &Chrome) -> bool {
@@ -1187,7 +1187,7 @@ fn page(
         crate::media::sidebar_player::slot_expansion(c.window.id.as_str(), profile),
     );
     let docked = !new_tab_at_top(c)
-        && new_tab_shown()
+        && new_tab_shown(c)
         && match handle.bounds_for_item(0) {
             Some(rows) if resting_viewport > 0.0 => dock_during(
                 was_docked,
@@ -1806,7 +1806,7 @@ fn pages(
                 balanced_top_apps: c.state.settings.balanced_top_apps,
                 new_tab_at_top: new_tab_at_top(c),
                 pinned_shown: pinned_shown(),
-                new_tab_shown: new_tab_shown(),
+                new_tab_shown: new_tab_shown(c),
                 first_row_top: c.layout.first_row_top.to_bits(),
                 header: c.layout.header.to_bits(),
                 edge_lift: edge_lift(c).to_bits(),

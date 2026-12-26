@@ -354,7 +354,7 @@ Windows attached checks are skipped when every changed path is macOS-only.
 
 **What a ready pull request runs.** Once it is ready for review, a change to shared code in `ardia-ui`, `ardia-engine`,
 `ardia-webkit` or shared GPUI runs the native Mac tests and Mac lint, and one in `ardia-ui` also compiles and lints for
-Windows. The `land` label starts nothing and adds nothing. A draft skips the Mac and Windows tests.
+Windows. The `land` label adds the macOS bundle. A draft skips the Mac and Windows tests.
 
 **Files another system compiles only for its tests.** A module or item behind `#[cfg(any(windows, test))]`, or reached through a
 `#[path]` from one, also builds on the Mac, but only in the test build, where a function can lose its last caller while Linux
@@ -385,6 +385,14 @@ does the same for messages. `tests` holds Rust test function names and `output` 
 a harness's `FAIL …` line. Read the issue before re-running: a listed test can also fail for a new reason. List only open
 issues, and delete the entry in the pull request that closes one. `gpui-tests.test.py` fails when a listed test or message is
 gone from the source.
+
+**What a label reruns.** Adding `land` or `full-ci` starts `gpui.yml` again, and `scripts/ci/gpui-reuse.mjs` skips each job
+whose newest run on the same head passed. `GPUI crates` accepts that skip, and still compares the Mac report with the Linux
+ones, from the earlier run if it has to. A job runs again when it failed, was cancelled or never ran, when the label widens what
+it covers (`gpui-plan.py` decides, so `full-ci` reruns most jobs), when the pull request isn't based on main or its base changed
+since, or when the earlier run started over 24 hours ago. The skipped job isn't tested against main as it is now, which the Land
+gate never asked for; the push to main tests that. If the lookup fails, everything runs. "Re-run all jobs" always runs
+everything. A job that reads a new `needs.plan.outputs` value needs it in `JOBS` in that script (`gpui-reuse.test.mjs` checks).
 
 A push to main that touches `gpui.yml`'s paths tests everything that changed since main's last green `gpui.yml` run. A
 newer push can replace a run that is still waiting; the next one covers its changes too. Without a green run to compare

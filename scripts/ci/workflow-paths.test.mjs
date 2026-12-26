@@ -1102,7 +1102,7 @@ test("gpui.yml builds and runs the Windows tests on one Blacksmith desktop with 
   const build = jobs["windows-build"];
   assert.equal(build.name, "GPUI Windows (x64)");
   assert.equal(build["runs-on"], "blacksmith-16vcpu-windows-2025");
-  assert.match(build.if, /&& needs\.plan\.outputs\.run_windows_tests == 'true' \}\}$/, "a pull request with no Windows tests in scope starts no Windows runner");
+  assert.match(build.if, /&& needs\.plan\.outputs\.run_windows_tests == 'true' && needs\.plan\.outputs\.reuse_windows != 'true' \}\}$/, "a pull request with no Windows tests in scope starts no Windows runner");
   assert.equal(build.env.GPUI_CRATES, "${{ needs.plan.outputs.windows_test_crates_csv }}");
   assert.equal(build.env.HARNESSES, "${{ needs.plan.outputs.windows_tests }}");
   assert.equal(build.env.PORTABLE_CRATES, "${{ needs.plan.outputs.windows_portable_crates_csv }}");
@@ -1232,7 +1232,7 @@ test("GPUI runs planner tests alongside builds on pushes and relevant pull reque
   assert.equal(plan.outputs.run_planner_tests, "${{ steps.scope.outputs.run_planner_tests }}");
   assert.equal(plan.outputs.planner_tests_full, "${{ steps.scope.outputs.planner_tests_full }}");
   assert.equal(tests.needs, "plan");
-  assert.equal(tests.if, "${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_planner_tests == 'true' }}");
+  assert.equal(tests.if, "${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_planner_tests == 'true' && needs.plan.outputs.reuse_planner_tests != 'true' }}");
   assert.equal(tests["runs-on"], "ubuntu-24.04");
   assert.ok(tests.steps.some((step) => step.run === "python3 -IB scripts/ci/gpui-tests.test.py" && step.if === "needs.plan.outputs.planner_tests_full == 'true'"));
   assert.ok(tests.steps.some((step) => step.run === "python3 -IB scripts/ci/gpui-tests.test.py --repo-invariants" && step.if === "needs.plan.outputs.planner_tests_full != 'true'"));
@@ -1448,7 +1448,7 @@ test("GPUI aggregators allow planned skips and reject missing jobs and failed re
   for (const [job, cond, okEnv, badEnv] of [
     [
       "linux-shards",
-      /if: \$\{\{ always\(\) && !cancelled\(\) && needs\.plan\.result == 'success' && needs\.plan\.outputs\.run_linux_portable == 'true' \}\}/,
+      /if: \$\{\{ always\(\) && !cancelled\(\) && needs\.plan\.result == 'success' && needs\.plan\.outputs\.run_linux_portable == 'true' && needs\.plan\.outputs\.reuse_linux != 'true' \}\}/,
       { NEED_LINUX: "true", BUILD_RESULT: "success", LINUX_RESULT: "success" },
       { NEED_LINUX: "true", BUILD_RESULT: "success", LINUX_RESULT: "skipped" },
     ],

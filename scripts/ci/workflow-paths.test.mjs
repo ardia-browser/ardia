@@ -5156,10 +5156,19 @@ test("Mobile core coalesces main pushes, scopes ios_native without negations, sp
   assert.ok(!androidRelGradle.with["restore-keys"].includes("mobile-core-gradle-v2-"));
   assert.ok(androidRelGradle.with["restore-keys"].includes("mobile-core-gradle-v3-"));
 
-  const settle = androidSteps.findIndex((step) => step.name === "Wait for the Gradle daemon to exit");
-  assert.ok(settle > androidSteps.findIndex((step) => step.name === "Build the app and test the bindings"));
-  assert.equal(androidSteps[settle + 1].name, "Trim volatile Gradle files before cache save");
-  assert.match(androidSteps[settle].run, /pgrep -f org\.gradle\.launcher\.daemon\.bootstrap\.GradleDaemon/);
+  const [mobileWait, releaseWait] = [
+    ["mobile-core.yml", androidSteps, "Build the app and test the bindings"],
+    ["android-release.yml", androidRelease.steps, "Build the native release artifact (unsigned)"],
+  ].map(([label, steps, buildName]) => {
+    const build = steps.findIndex((step) => step.name === buildName);
+    const settle = steps.findIndex((step) => step.name === "Wait for the Gradle daemon to exit");
+    assert.ok(build >= 0 && settle > build, `${label} waits for the Gradle daemon after its build`);
+    assert.equal(steps[settle + 1].name, "Trim volatile Gradle files before cache save", label);
+    assert.equal(steps[settle].if, steps[settle + 1].if, `${label} waits exactly when it trims`);
+    return steps[settle].run;
+  });
+  assert.match(mobileWait, /for pid in \$\(pgrep -f org\.gradle\.launcher\.daemon\.bootstrap\.GradleDaemon \|\| true\); do\n +timeout 60 tail --pid="\$pid" -f \/dev\/null \|\| \{ [^\n]*; exit 1; \}\ndone/);
+  assert.equal(releaseWait, mobileWait);
 
   for (const [label, steps] of [["mobile-core.yml", androidSteps], ["android-release.yml", androidRelease.steps]]) {
     const trim = steps.find((step) => step.name === "Trim volatile Gradle files before cache save");

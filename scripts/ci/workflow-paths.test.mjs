@@ -862,6 +862,16 @@ test("GPUI bundles can reuse native main artifacts and still save their own PR c
     policy(`${fallback_base}-${plainScope}`, { BASE: fallback_base, FALLBACK_BASE: "", EVENT: "push", HIT: "false" }),
     { save: "true", main_lock_hit: "true" },
   );
+  mkdirSync(join(dir, "target"));
+  const stage = windows.steps.find((step) => step.run?.includes("stage-windows-incremental"));
+  assert.equal(stage.env.LOCK, "${{ steps.env.outputs.lock }}");
+  for (const [lock, hit] of [["abc", { fallback_lock_hit: "true" }], ["other", {}]]) {
+    const stamped = spawnSync("bash", ["--norc", "-euo", "pipefail", "-c", `python() { :; }\n${stage.run}`], { cwd: dir, encoding: "utf8", env: { PATH: process.env.PATH, LOCK: lock } });
+    assert.equal(stamped.status, 0, stamped.stderr);
+    assert.deepEqual(policy(""), { save: "true", main_lock_hit: "false", ...hit }, `main's copy was built from lockfile ${lock}`);
+    assert.deepEqual(policy(`${base}-main-other-tree`), { save: "true", main_lock_hit: "false" }, "only a copy is judged by its stamp");
+  }
+  rmSync(join(dir, "target"), { recursive: true });
   assert.equal(policy(fallback, { SAME_REPO: "false" }).save, "false");
   assert.equal(policy(fallback, { RUNNER_ENVIRONMENT: "github-hosted" }).save, "false");
   for (const key of ["", `${base}-main-other-tree`, `${fallback_base}-main-abcd-tree`, `${fallback_base}-pr-11811-abc`]) {
@@ -3833,7 +3843,7 @@ test("Windows Cargo cache compresses distant duplicates and restores every compi
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const { steps } = YAML.parse(workflow("gpui.yml")).jobs["windows-build"];
   const save = steps.findIndex((step) => step.uses === "./.github/actions/rust-cache-save");
-  assert.deepEqual(steps.slice(save + 1).map((step) => step.id ?? step.with?.name), ["cache-saved", "gpui-windows-cache-saved"], "packing moves target away, so only the save marker follows it");
+  assert.deepEqual(steps.slice(save + 1).map((step) => step.id ?? step.with?.name), ["cache-saved", "gpui-windows-cache-saved", "cache-copy", "gpui-windows-cargo-cache-x64-${{ steps.windows-rust.outputs.channel }}.tar.zst"], "packing moves target away, so only the save marker and the packed copy follow it");
   const cache = windowsCacheScripts(steps);
   const enable = steps[save - 1];
   assert.equal(enable.if, "steps.env.outputs.save == 'true'");

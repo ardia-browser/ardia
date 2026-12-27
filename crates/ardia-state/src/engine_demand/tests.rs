@@ -234,6 +234,8 @@ fn a_native_pdf_stops_counting_once_its_tab_goes_somewhere_else() {
     tab.page.request(SITE);
     tab.live.navigation = Some(SITE.to_owned());
     assert_eq!(need(&tab), EngineRequirement::Chromium);
+    tab.live.navigation = None;
+    assert_eq!(need(&tab), EngineRequirement::Chromium);
 }
 
 #[test]
@@ -241,8 +243,9 @@ fn a_profile_answers_for_every_profile_on_the_same_data() {
     let mut state = fresh();
     let work = ProfileId::new("work");
     let twin = ProfileId::new("twin");
+    let folder = ProfileId::new("Profile work");
     let other = ProfileId::new("other");
-    for id in [&work, &twin, &other] {
+    for id in [&work, &twin, &folder, &other] {
         let mut profile = Profile::new(id.clone(), "Profile", ProfileColor::Green, 1);
         if *id == twin {
             profile.data_id = Some("work".into());
@@ -250,12 +253,12 @@ fn a_profile_answers_for_every_profile_on_the_same_data() {
         Arc::make_mut(&mut state.profiles).insert(id.clone(), Arc::new(profile));
     }
     let private = ProfileId::incognito(&WindowId::from("w".to_owned()), &work);
-    for open_in in [&work, &twin, &private] {
+    for open_in in [&work, &twin, &folder, &private] {
         let tab = tab_in(open_in, SITE);
         let mut state = state.clone();
         state.tabs = Arc::new(Default::default());
         Arc::make_mut(&mut state.tabs).insert(tab.id.clone(), Arc::new(tab));
-        for asked in [&work, &twin, &private, &other] {
+        for asked in [&work, &twin, &folder, &private, &other] {
             let demand =
                 ProfileEngineDemand::of_profile(&state, on(Platform::Linux), asked, |_| {
                     TabView::default()

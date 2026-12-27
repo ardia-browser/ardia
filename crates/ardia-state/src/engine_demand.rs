@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use crate::downloads::profile_folder_of;
 use crate::engines::{engine_for_url, needs_chromium, page_engine_of};
 use crate::ids::ProfileId;
 use crate::model::{PageEngine, PageKind};
@@ -67,7 +68,7 @@ fn content_of(state: &BrowserState, tab: &Tab, native_pdf: bool) -> PageContent 
     {
         return PageContent::Web(PageEngine::Chromium);
     }
-    if native_pdf && pending.is_none_or(|next| next == tab.url) {
+    if native_pdf && asked == tab.url && pending.is_none_or(|next| next == tab.url) {
         return PageContent::Native;
     }
     if drawn(asked) {
@@ -155,7 +156,8 @@ impl ProfileEngineDemand {
         profile: &ProfileId,
         view: impl Fn(&Tab) -> TabView,
     ) -> Self {
-        let folder = |id: &ProfileId| state.engine_profile(&id.suggestion_source());
+        let folder =
+            |id: &ProfileId| profile_folder_of(&state.engine_profile(&id.suggestion_source()));
         let wanted = folder(profile);
         let tabs = state
             .tabs

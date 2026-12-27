@@ -34,6 +34,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)seekPictureInPictureBy:(double)seconds;
 - (void)noteMediaFrame:(NSString *)frame main:(BOOL)main;
 - (void)setHostShown:(BOOL)shown;
+- (void)setPageFullScreen:(BOOL)fullScreen;
+- (void)setInCall:(BOOL)inCall;
 - (BOOL)raisePictureInPicture;
 - (void)keepBrowserKeyOnEntry:(NSWindow *)pip;
 - (void)setInPictureInPicture:(BOOL)active;
@@ -102,6 +104,8 @@ BOOL TabRequestedActivation(ACPiPSource *_Nonnull view, BOOL chromePictureInPict
 void Install();
 void NoteAutoPictureInPicture(BOOL enabled);
 void NoteHostShown(ArdiaCoreTab *_Nullable tab, BOOL shown);
+void NotePageFullScreen(ArdiaCoreTab *_Nullable tab, BOOL fullScreen);
+void NoteMediaAccess(ArdiaCoreTab *_Nullable tab, NSDictionary<NSString *, NSNumber *> *_Nullable access);
 void NoteMediaFrame(ArdiaCoreTab *_Nullable tab, NSString *_Nonnull frame, BOOL main);
 void TabChangedPictureInPicture(ArdiaCoreTab *_Nonnull tab, NSDictionary *_Nonnull state);
 ACPiPStamp *_Nonnull BeginPictureInPictureRequest(ArdiaCoreTab *_Nonnull tab);

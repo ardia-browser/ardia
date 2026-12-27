@@ -1806,6 +1806,7 @@ static void RevealInsertedTab(ArdiaCoreWindow *window, ArdiaCoreTab *tab, ArdiaC
 
 - (void)window:(ArdiaCoreWindow *)window tab:(ArdiaCoreTab *)tab didChangeFullscreen:(BOOL)fullscreen {
   objc_setAssociatedObject(tab, kPageFullscreenKey, @(fullscreen), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  ardia_pip::NotePageFullScreen(tab, fullscreen);
   Emit(@{@"event" : @"fullscreen", @"window" : @(WindowIdent(window)), @"tab" : @(TabIdent(tab)), @"fullscreen" : @(fullscreen)});
 }
 
@@ -2108,6 +2109,7 @@ static uint64_t OwnerWindowIdent(ArdiaCoreTab *tab) {
 }
 
 - (void)tab:(ArdiaCoreTab *)tab didChangeMediaAccess:(NSDictionary<NSString *, NSNumber *> *)access {
+  ardia_pip::NoteMediaAccess(tab, access);
   Emit(@{@"event" : @"mediaAccess", @"tab" : @(TabIdent(tab)), @"access" : access ?: @{}});
 }
 

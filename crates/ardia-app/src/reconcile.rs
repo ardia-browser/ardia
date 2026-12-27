@@ -5994,39 +5994,6 @@ mod tests {
     }
 
     #[test]
-    fn a_queued_page_shortcut_keeps_what_the_desktops_own_press_looked_like() {
-        use ardia_engine::{KeyEvent, KeyEventKind, Modifiers};
-        let h = SlotApp::build(EngineBackend::Linux, false);
-        let engine_window = h.app.engine_window(&h.window).expect("attached");
-        for expected in [true, false, true] {
-            for from_chromium in [false, true] {
-                let press = KeyEvent {
-                    kind: KeyEventKind::Down,
-                    key_code: 0x57,
-                    characters_ignoring_modifiers: "W".to_owned(),
-                    modifiers: Modifiers::CONTROL | Modifiers::SHIFT,
-                    is_repeat: from_chromium,
-                    ..Default::default()
-                };
-                h.app.take_effects();
-                gpui::note_native_press(expected);
-                assert!(h.app.take_linux_page_shortcut(engine_window, &press));
-                gpui::note_native_press(!expected);
-                let effects = h.app.take_effects();
-                assert!(
-                    matches!(
-                        effects.as_slice(),
-                        [ShellEffect::RunPageShortcut { is_repeat, seems_to_repeat, .. }]
-                            if *seems_to_repeat == expected && *is_repeat == from_chromium
-                    ),
-                    "{effects:?}"
-                );
-            }
-        }
-        gpui::note_native_press(false);
-    }
-
-    #[test]
     fn a_reserved_shortcut_pressed_in_a_linux_page_runs_ardias_command_in_that_window() {
         use ardia_engine::{KeyEvent, KeyEventKind, Modifiers};
         let press = |key_code: u16, characters: &str, modifiers: Modifiers| KeyEvent {

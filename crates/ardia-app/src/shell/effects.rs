@@ -385,11 +385,10 @@ impl Shell {
                 hold,
                 pressed,
                 is_repeat,
-                seems_to_repeat,
                 key_hold,
             } => {
                 let coordinator = self.coordinator.clone();
-                let repeats = is_repeat || seems_to_repeat || key_hold.survived_a_closing();
+                let repeats = is_repeat || key_hold.survived_a_closing();
                 let step = move |step, _: &mut App| {
                     let runs = matches!(step, crate::linux_page_keys::HoldStep::Activate { .. });
                     gpui::note_key_repeats(runs && repeats);

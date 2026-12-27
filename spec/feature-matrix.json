@@ -237,11 +237,13 @@
       "core": "ardia-sync-merge, ardia-mobile-store",
       "macos": "shared",
       "windows": "tracked:#13142",
-      "linux": "tracked:#13142",
+      "linux": "shared",
       "iphone": "shared",
       "android": "shared",
       "needs": [
-        "op:profile.unloadIdleProfile"
+        "op:profile.sleepIdleProfile",
+        "op:profile.unloadIdleProfile",
+        "op:tab.unloadKeepingHistory"
       ]
     },
     "tab-groups-and-tidy": {
@@ -1446,12 +1448,13 @@
     "unloadProfilesAfter": {
       "macos": "implemented",
       "windows": "tracked:#13142",
-      "linux": "tracked:#13142",
+      "linux": "implemented",
       "iphone": "desktop-only:desktop-session-and-resource-policy",
       "android": "desktop-only:desktop-session-and-resource-policy",
       "needs": [
         "op:profile.sleepIdleProfile",
-        "op:profile.unloadIdleProfile"
+        "op:profile.unloadIdleProfile",
+        "op:tab.unloadKeepingHistory"
       ]
     },
     "unreadHiddenSites": {

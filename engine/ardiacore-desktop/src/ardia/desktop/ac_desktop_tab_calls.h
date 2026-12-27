@@ -40,6 +40,7 @@ struct DesktopTabCallHooks {
   DesktopTabPlatformOp action_states;
   DesktopTabPlatformOp side_panel_url;
   base::RepeatingCallback<std::vector<int>(content::WebContents*)> kept_awake;
+  base::RepeatingCallback<bool(content::WebContents*)> unload_keeping_history;
   bool stop_finding_clear_selection = true;
   bool navigation_entries_display_urls = true;
   bool notify_zoom_without_change = false;

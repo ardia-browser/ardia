@@ -13,6 +13,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
 #include "chrome/browser/ardia/ac_container_partitions.h"
+#include "chrome/browser/ardia/ac_tab_restore.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/download/download_core_service.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
@@ -552,6 +553,31 @@ void DesktopHostCore::DeleteClosedTab(content::WebContents* contents) {
     model->delegate()->CreateHistoricalTab(contents);
   }
   model->DetachAndDeleteWebContentsAt(index);
+}
+
+bool DesktopHostCore::UnloadTabKeepingHistory(content::WebContents* contents) {
+  if (!contents || !contents->WasDiscarded() || creating_tab_ || moving_tab_ ||
+      browser_shutdown::IsTryingToQuit() ||
+      browser_shutdown::HasShutdownStarted()) {
+    return false;
+  }
+  DesktopTabObserver* observer = DesktopTabObserver::FromWebContents(contents);
+  Browser* browser = BrowserOf(contents);
+  if (!observer || observer->closed_by_host() ||
+      observer->closing_after_unload() ||
+      FindTab(observer->key()) != contents || !browser ||
+      UnloadController::From(browser)->is_attempting_to_close_browser()) {
+    return false;
+  }
+  TabStripModel* model = browser->GetTabStripModel();
+  const int index = model->GetIndexOfWebContents(contents);
+  if (index == TabStripModel::kNoTab ||
+      !ardia::KeepTabHistoryWhenClosed(contents)) {
+    return false;
+  }
+  const base::WeakPtr<content::WebContents> unloaded = contents->GetWeakPtr();
+  model->DetachAndDeleteWebContentsAt(index);
+  return !unloaded;
 }
 
 void DesktopHostCore::CloseBrowsersOfProfile(

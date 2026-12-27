@@ -671,6 +671,8 @@ class ListValue {
   void Append(Value v);
   size_t size() const;
   const Value& operator[](size_t i) const;
+  auto begin() const { return items_.begin(); }
+  auto end() const { return items_.end(); }
   std::vector<Value> items_;
 };
 class DictValue {
@@ -3421,6 +3423,24 @@ void TestDiscardAndUnloadShareOneOutcome() {
   }
   Unit::available = false;
   Unit::discard = nullptr;
+  for (const bool unloads : {false, true}) {
+    auto tab = std::make_unique<content::WebContents>(&profile, 72);
+    int asked = 0;
+    hooks.unload_keeping_history = base::BindRepeating([&](content::WebContents* contents) {
+      assert(contents == tab.get());
+      ++asked;
+      if (unloads) tab.reset();
+      return unloads;
+    });
+    base::DictValue args;
+    args.Set("unload", true);
+    const base::Value answer = RunTabCall(tab.get(), "discard", args, hooks);
+    assert(*answer.GetDict().FindString("outcome") == (unloads ? "discarded" : "refused") && asked == 1);
+    assert(unloads == !tab);
+  }
+  content::WebContents live(&profile, 73);
+  const base::Value plain = RunTabCall(&live, "discard", base::DictValue(), hooks);
+  assert(*plain.GetDict().FindString("outcome") == "refused");
 }
 
 void TestNativeViewReplyShape() {

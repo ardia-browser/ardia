@@ -87,7 +87,7 @@ impl PlatformCapabilities {
     }
 
     pub const fn address_bar_share(self) -> bool {
-        self.0.is_mac()
+        matches!(self.0, Platform::Mac | Platform::Windows)
     }
 
     pub const fn app_icon_tint(self) -> bool {

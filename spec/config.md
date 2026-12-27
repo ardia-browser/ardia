@@ -139,8 +139,9 @@ Ardia never creates the folder. `ardia config init` does, or the user does.
 - `addressBarAction` (`"copyLink"` by default, or `"bookmark"`, `"share"`, `"findOnPage"`) is Settings ›
   Appearance › Toolbar › Address bar quick action. It sets what the button at the end of the address bar does.
   In Site Controls, Customize address bar shows the current choice and opens this setting.
-  `bookmark` falls back to Copy Link when `showBookmarks` is false; `share` and `findOnPage` fall back
-  to Copy Link on pages with no site origin, and `share` also off the Mac, which has the only share sheet.
+  `bookmark` falls back to Copy Link when `showBookmarks` is false. On pages with no site origin,
+  `share` and `findOnPage` fall back to Copy Link. Share opens the system share dialog on macOS and Windows.
+  Linux uses Copy Link instead.
   Copy Link, Share and Find on Page act on an open Peek, as their commands do. Both layouts (toolbar and
   sidebar address bar) follow it.
 - `copyUrlHintsShown` counts how many times the Copy URL shortcut hint has shown after copying the address from the bar. The

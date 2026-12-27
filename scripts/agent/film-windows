@@ -274,7 +274,52 @@ def refuse_other_fields(what, fields, takes):
         raise ValueError(f"{what} has {', '.join(other)}, like a real session, and the film branch is public; write a scene of its own")
 
 
+def without_nulls(value):
+    if isinstance(value, dict):
+        return {key: without_nulls(inner) for key, inner in value.items() if inner is not None}
+    return [without_nulls(inner) for inner in value] if isinstance(value, list) else value
+
+
+def complete_splits(splits, tabs):
+    taken = set()
+    for split in splits:
+        slots = [{"size": 1 / len(split["slots"]), **slot} for slot in split["slots"]]
+        panes = [pane for slot in slots for pane in ([slot["tabId"]] if "tabId" in slot else slot["stack"])]
+        homes = {(tabs[pane]["windowId"], tabs[pane]["profileId"]) for pane in panes}
+        if split.get("orientation") not in ("horizontal", "vertical") or not 2 <= len(panes) <= 3 or len({home[0] for home in homes} | {split["windowId"]}) > 1:
+            raise ValueError(f"{split['id']} needs an orientation, horizontal or vertical, and two or three tabs of its window")
+        if len(homes) > 1 or len({*panes}) < len(panes) or taken & {*panes} or any(len(slot.get("stack", panes[:2])) != 2 or {"tabId", "stack"} <= slot.keys() for slot in slots):
+            raise ValueError(f"{split['id']} needs tabs of one profile, each in one place only, and two in a stack")
+        if not all(type(slot["size"]) in (int, float) and 0 < slot["size"] < float("inf") for slot in slots):
+            raise ValueError(f"{split['id']} has a size that isn't a number above 0")
+        taken |= {*panes}
+        yield {**split, "slots": slots}
+
+
+def check_folders(groups, tabs):
+    folders = {group["id"]: group for group in groups}
+
+    def above(folder):
+        outer = []
+        while (folder := folders.get(folder.get("parentId"))) and folder["id"] not in outer:
+            outer.append(folder["id"])
+        return outer
+
+    for group in groups:
+        home = (group["windowId"], group["profileId"])
+        if any((tabs[tab]["windowId"], tabs[tab]["profileId"]) != home or "pin" in tabs[tab] for tab in group["tabIds"]):
+            raise ValueError(f"{group['id']} holds a pinned tab, or a tab of another window or profile")
+        parent = folders.get(group.get("parentId"))
+        if "parentId" in group and (not parent or (parent["windowId"], parent["profileId"]) != home or group["id"] in above(group)):
+            raise ValueError(f"{group['id']} names a folder that isn't there, is in another window or profile, or is inside it")
+    for tab in tabs:
+        holders = sorted((group for group in groups if tab in group["tabIds"]), key=lambda group: len(above(group)))
+        if holders and not {group["id"] for group in holders[:-1]} <= {*above(holders[-1])}:
+            raise ValueError(f"{tab} is in two folders that aren't inside each other")
+
+
 def complete_scene(scene):
+    scene = {**without_nulls(scene), "settings": scene.get("settings") or {}}
     refuse_other_fields("it", scene, SCENE_TAKES)
     if missing := sorted({"version", "windows", "tabs"} - scene.keys()):
         raise ValueError(f"it needs {', '.join(missing)}")
@@ -306,13 +351,10 @@ def complete_scene(scene):
     for row in [*tabs.values(), *groups, *rows["splits"]]:
         if row.get("windowId") not in placed or row.get("profileId", "default") not in profiles:
             raise ValueError(f"{row['id']} needs the id of one of its windows and profiles")
-    for group in groups:
-        if any(tabs[tab]["windowId"] != group["windowId"] for tab in group["tabIds"]) or group.get("parentId", group["id"]) not in {other["id"] for other in groups}:
-            raise ValueError(f"{group['id']} holds a tab of another window or names a folder that isn't there")
-    for split in rows["splits"]:
-        panes = [pane for slot in split["slots"] for pane in slot.get("stack", [slot.get("tabId")])]
-        if split.get("orientation") not in ("horizontal", "vertical") or len(panes) < 2 or any(tabs[pane]["windowId"] != split["windowId"] for pane in panes):
-            raise ValueError(f"{split['id']} needs an orientation, horizontal or vertical, and two tabs of its window")
+    if empty := next((window["id"] for window in windows if not window["tabIds"]), None):
+        raise ValueError(f"{empty} needs a tab")
+    check_folders(groups, tabs)
+    splits = list(complete_splits(rows["splits"], tabs))
     order = scene.get("windowOrder") or [window["id"] for window in windows]
     return {
         "version": scene["version"],
@@ -323,7 +365,7 @@ def complete_scene(scene):
         "focusedWindowId": scene.get("focusedWindowId") or order[0],
         "tabs": [{**tab, "createdAt": 1} for tab in tabs.values()],
         "groups": groups,
-        "splits": rows["splits"],
+        "splits": splits,
         "settings": dict(scene.get("settings", {})),
     }
 

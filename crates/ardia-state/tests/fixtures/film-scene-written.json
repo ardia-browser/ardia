@@ -12,8 +12,8 @@
     { "id": "t-new", "windowId": "w-right" },
     { "id": "t-mail", "windowId": "w-right", "url": "https://example.com/mail", "pin": { "as": "tile" }, "pinnedUrl": "https://mail.example/" }
   ],
-  "groups": [{ "id": "g-travel", "name": "Travel", "tabIds": ["t-page", "t-one"] }],
-  "splits": [{ "id": "s-pair", "windowId": "w-left", "orientation": "horizontal", "slots": [{ "size": 0.5, "tabId": "t-page" }, { "size": 0.5, "tabId": "t-one" }] }],
+  "groups": [{ "id": "g-travel", "name": "Travel", "tabIds": ["t-page", "t-one"], "parentId": null }],
+  "splits": [{ "id": "s-pair", "windowId": "w-left", "orientation": "horizontal", "slots": [{ "tabId": "t-page" }, { "tabId": "t-one" }] }],
   "profiles": { "work": { "name": "Work" } },
   "settings": { "shareTabsAcrossWindows": true }
 }

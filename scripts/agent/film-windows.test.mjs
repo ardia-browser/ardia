@@ -522,6 +522,28 @@ test("a secret is refused, also when the file writes it with JSON escapes", (t) 
   }
 });
 
+const split = (...slots) => ({ splits: [{ id: "s", windowId: "w-left", orientation: "horizontal", slots }] });
+const FULL = {
+  version: 12,
+  windows: [{ id: "w-left" }, { id: "w-right" }],
+  profiles: { work: { name: "Work" } },
+  tabs: [
+    ...["t-page", "t-next", "t-third", "t-fourth"].map((id) => ({ id, windowId: "w-left" })),
+    { id: "t-pinned", windowId: "w-left", pin: { as: "tile" } },
+    { id: "t-work", windowId: "w-left", profileId: "work" },
+    { id: "t-other", windowId: "w-right" },
+  ],
+};
+
+test("a split without sizes gets even ones, and an empty field counts as left out", (t) => {
+  const slots = (...given) => session(t, { ...FULL, ...split(...given) }).session.splits[0].slots;
+  assert.deepEqual(slots({ tabId: "t-page" }, { tabId: "t-next", size: null }), [{ size: 0.5, tabId: "t-page" }, { size: 0.5, tabId: "t-next" }]);
+  assert.deepEqual(slots({ tabId: "t-page", size: 2 }, { stack: ["t-next", "t-third"], size: 1 }), [{ size: 2, tabId: "t-page" }, { size: 1, stack: ["t-next", "t-third"] }]);
+  const groups = [{ id: "g", tabIds: ["t-page", "t-next"], parentId: null, color: null }, { id: "h", tabIds: ["t-next"], parentId: "g" }];
+  assert.deepEqual(session(t, { ...FULL, groups, splits: null }).session.groups.map((group) => [group.id, group.parentId, group.tabIds]), [["g", undefined, ["t-page", "t-next"]], ["h", "g", ["t-next"]]]);
+  assert.deepEqual(session(t, { ...FULL, settings: { homePage: null } }).session.settings, { homePage: null });
+});
+
 test("a scene that Ardia would drop a part of is refused, with the reason", (t) => {
   const refused = [
     [/^no readable session/, "{"],
@@ -535,7 +557,28 @@ test("a scene that Ardia would drop a part of is refused, with the reason", (t) 
     [/^w-left names a tab that isn't in it, or leaves one out/, { ...SCENE, windows: [{ id: "w-left", activeTabIds: { default: "t-gone" } }] }],
     [/^it isn't a scene Ardia can start from/, { ...SCENE, groups: [{ id: "g", tabIds: ["t-gone"] }] }],
     [/^it isn't a scene Ardia can start from/, { ...SCENE, groups: [{ id: "g", tabIds: [] }] }],
-    [/^s needs an orientation, horizontal or vertical, and two tabs of its window/, { ...SCENE, splits: [{ id: "s", windowId: "w-left", orientation: "horizontal", slots: [{ size: 1, tabId: "t-page" }] }] }],
+    [/^s needs an orientation, horizontal or vertical, and two or three tabs of its window/, { ...SCENE, splits: [{ id: "s", windowId: "w-left", orientation: "horizontal", slots: [{ size: 1, tabId: "t-page" }] }] }],
+    [/^w-empty needs a tab/, { ...SCENE, windows: [...SCENE.windows, { id: "w-empty" }] }],
+    ...[
+      [/^g holds a pinned tab, or a tab of another window or profile/, [{ tabIds: ["t-other"] }, { tabIds: ["t-pinned"] }, { tabIds: ["t-page", "t-work"] }].map((row) => ({ groups: [{ id: "g", windowId: "w-left", ...row }] }))],
+      [/^g names a folder that isn't there, is in another window or profile, or is inside it/, [
+        { groups: [{ id: "g", tabIds: ["t-page"], parentId: "g-gone" }] },
+        { groups: [{ id: "g", tabIds: ["t-page"], parentId: "g" }] },
+        { groups: [{ id: "g", tabIds: ["t-page"], parentId: "h" }, { id: "h", tabIds: ["t-other"] }] },
+        { groups: [{ id: "g", tabIds: ["t-page"], parentId: "h" }, { id: "h", tabIds: ["t-next"], parentId: "g" }] },
+      ]],
+      [/^t-page is in two folders that aren't inside each other/, [{ groups: [{ id: "g", tabIds: ["t-page"] }, { id: "h", tabIds: ["t-page"] }] }]],
+      [/^s needs an orientation, horizontal or vertical, and two or three tabs of its window/, [["t-page", "t-other"], ["t-page", "t-next", "t-third", "t-fourth"]].map((panes) => split(...panes.map((tabId) => ({ tabId }))))],
+      [/^s needs tabs of one profile, each in one place only, and two in a stack/, [
+        split({ tabId: "t-page" }, { tabId: "t-work" }),
+        split({ tabId: "t-page" }, { tabId: "t-page" }),
+        split({ tabId: "t-page" }, { stack: ["t-next"] }),
+        split({ tabId: "t-page", stack: ["t-next", "t-third"] }, { tabId: "t-fourth" }),
+      ]],
+      [/^r needs tabs of one profile, each in one place only/, [{ splits: [...split({ tabId: "t-page" }, { tabId: "t-next" }).splits, { ...split({ tabId: "t-next" }, { tabId: "t-third" }).splits[0], id: "r" }] }]],
+      [/^s has a size that isn't a number above 0/, [0, -1, "1", true].map((size) => split({ tabId: "t-page", size }, { tabId: "t-next" }))],
+    ].flatMap(([reason, scenes]) => scenes.map((scene) => [reason, { ...FULL, ...scene }])),
+    [/^s has a size that isn't a number above 0/, JSON.stringify({ ...FULL, ...split({ tabId: "t-page", size: 7777 }, { tabId: "t-next" }) }).replace("7777", "1e999")],
     [/larger than 200 KB/, { ...SCENE, groups: [{ id: "g", tabIds: ["t-page"], name: "x".repeat(200_000) }] }],
   ];
   for (const [reason, scene] of refused) assert.match(session(t, scene), reason);

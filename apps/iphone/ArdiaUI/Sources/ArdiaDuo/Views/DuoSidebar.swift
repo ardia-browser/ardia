@@ -197,7 +197,7 @@ struct DuoSidebar: View {
       chosenIncognito = !on
       model.isIncognito = !on
     } label: {
-      IncognitoEyes(isOpen: on, size: DuoMetrics.sidebarRowIcon)
+      IncognitoEyes(isOpen: !on, size: DuoMetrics.sidebarRowIcon)
         .foregroundStyle(SemanticColor.text.scheme.style)
         .frame(width: DuoMetrics.hitTarget, height: DuoMetrics.hitTarget)
         .contentShape(.rect)

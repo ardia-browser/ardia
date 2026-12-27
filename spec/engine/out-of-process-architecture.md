@@ -137,7 +137,10 @@ is logged and not reported. `Shutdown`, a closed channel, a broken frame, a fail
 4 MiB of replies the shell hasn't read quits the engine.
 `engine/ardiacore-linux/tests/out_of_process_engine.py` drives a built engine through all of this in Engine CI.
 `crates/ardia-engine-ipc/tests/real_engine.rs` starts a built engine from the real Rust host; Engine CI runs it on Windows
-for every branch dispatch, so the two ends of the pipes can't drift apart. On Windows the engine needs `ArdiaApp.dll` beside
+for every branch dispatch, so the two ends of the pipes can't drift apart. `GPUI engine smoke` in `gpui.yml` runs it on
+Linux and Windows for pull requests that change either end, against the published engine (on Linux the nearest one), so
+it tests the shell's change and not an engine change that isn't published yet. macOS isn't covered: its published engine
+is a framework with no app around it to start. On Windows the engine needs `ArdiaApp.dll` beside
 it, as every package has: without that file a launch is taken for the WebUI shell before this switch is read. It is never
 loaded in this mode, so the test uses an empty one.
 

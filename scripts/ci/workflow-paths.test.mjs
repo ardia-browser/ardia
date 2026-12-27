@@ -992,7 +992,7 @@ test("gpui.yml builds GPUI Linux once on a 16-vCPU Blacksmith runner with mold a
   assert.doesNotMatch(lint, /NEED_MOLD=0/);
   assert.match(text, /^    name: GPUI Linux shards\n    needs: \[plan, linux, linux-test\]$/m);
   assert.match(text, /verify-linux "\$RUNNER_TEMP"\/gpui-linux-reports\/linux-\*\.json/);
-  assert.match(text, /^    name: GPUI crates\n    needs: \[plan, planner-tests, lint, linux, linux-shards, macos, macos-lint, bundle, windows-lint, windows-build\]$/m);
+  assert.match(text, /^    name: GPUI crates\n    needs: \[plan, planner-tests, lint, engine-smoke, linux, linux-shards, macos, macos-lint, bundle, windows-lint, windows-build\]$/m);
   assert.match(text, /args\+=\(--linux "\$RUNNER_TEMP"\/gpui-reports\/linux-\*\.json\)/);
   assert.match(repoFile(".github/actions/rust-env/action.yml"), /linker=mold/);
   assert.match(repoFile("scripts/ci/gpui-linux-dev-packages.sh"), / mold /, "the dev packages install mold when needed");
@@ -1600,6 +1600,7 @@ test("GPUI aggregators allow planned skips and reject missing jobs and failed re
   }
   const env = {
     NEED_PLANNER_TESTS: "true", PLANNER_TESTS_RESULT: "success",
+    NEED_ENGINE_SMOKE: "false", ENGINE_SMOKE_RESULT: "skipped",
     NEED_LINUX: "true", LINT_RESULT: "success", LINUX_RESULT: "success", LINUX_SHARDS_RESULT: "success",
     NEED_MACOS_LINT: "false", MACOS_LINT_RESULT: "skipped",
     NEED_MACOS: "false", MACOS_RESULT: "skipped", NEED_BUNDLE: "false", BUNDLE_RESULT: "skipped",
@@ -1610,6 +1611,8 @@ test("GPUI aggregators allow planned skips and reject missing jobs and failed re
   check("coverage", { ...env, NEED_PLANNER_TESTS: "false", PLANNER_TESTS_RESULT: "skipped" }, true);
   check("coverage", { ...env, NEED_LINUX: "false", LINUX_RESULT: "skipped", LINUX_SHARDS_RESULT: "skipped" }, true);
   for (const result of ["skipped", "failure", "cancelled"]) check("coverage", { ...env, PLANNER_TESTS_RESULT: result }, false);
+  check("coverage", { ...env, NEED_ENGINE_SMOKE: "true", ENGINE_SMOKE_RESULT: "success" }, true);
+  for (const result of ["skipped", "failure", "cancelled"]) check("coverage", { ...env, NEED_ENGINE_SMOKE: "true", ENGINE_SMOKE_RESULT: result }, false);
   for (const result of ["skipped", "failure", "cancelled"]) check("coverage", { ...env, NEED_LINUX: "true", LINUX_SHARDS_RESULT: result }, false);
   for (const result of ["skipped", "failure", "cancelled"]) check("coverage", { ...env, NEED_WINDOWS: "true", WINDOWS_RESULT: result }, false);
   check("coverage", { ...env, NEED_WINDOWS: "true", WINDOWS_RESULT: "success" }, true);
@@ -1620,6 +1623,16 @@ test("GPUI aggregators allow planned skips and reject missing jobs and failed re
   check("coverage", { ...env, NEED_BUNDLE: "true", BUNDLE_RESULT: "success" }, true);
   for (const name of ["NEED_MACOS", "NEED_BUNDLE", "NEED_WINDOWS_LINT"]) check("coverage", { ...env, [name]: "true" }, false);
   for (const name of ["LINUX_SHARDS_RESULT", "LINT_RESULT", "LINUX_RESULT"]) check("coverage", { ...env, [name]: "failure" }, false);
+});
+
+test("GPUI engine smoke names its engine in the variables the test reads, so it can't pass by skipping", () => {
+  const { steps } = YAML.parse(workflow("gpui.yml")).jobs["engine-smoke"];
+  const source = repoFile("crates/ardia-engine-ipc/tests/real_engine.rs");
+  const [engine, args] = ["ENGINE", "ENGINE_ARGS"].map((name) => source.match(new RegExp(`^const ${name}: &str = "(\\w+)";$`, "m"))[1]);
+  const fetch = (os) => steps.find((step) => step.run && step.if === `runner.os == '${os}'`).run;
+  for (const os of ["Linux", "Windows"]) assert.ok(fetch(os).includes(`"${engine}=$`), os);
+  assert.ok(fetch("Linux").includes(`"${args}=--ozone-platform=headless `));
+  assert.match(steps.at(-1).run, /^cargo test --locked -p ardia-engine-ipc --test real_engine /);
 });
 
 test("Linux GPUI consumers wait only for their own architecture's build", () => {

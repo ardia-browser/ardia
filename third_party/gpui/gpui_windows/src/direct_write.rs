@@ -22,7 +22,7 @@ use windows::{
 };
 use windows_numerics::Vector2;
 
-use crate::fast::font_faces::FontFaceIds;
+use crate::fast::font_faces::{FontFaceIds, identity};
 use crate::fast::text_format_cache::{self, TextFormatCache};
 use crate::*;
 use gpui::*;
@@ -1344,7 +1344,12 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
         };
 
         let text_system = context.text_system;
-        let cached = text_system.state.read().font_face_ids.get(font_face);
+        let font_face_identity = identity(font_face);
+        let cached = text_system
+            .state
+            .read()
+            .font_face_ids
+            .get(font_face_identity);
         let font_id = cached.map_or_else(
             || {
                 *context.used_write = true;

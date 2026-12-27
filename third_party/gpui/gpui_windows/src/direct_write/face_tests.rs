@@ -3,7 +3,7 @@ use std::prelude::v1::test;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::*;
-use crate::fast::font_faces::MAX_FALLBACK_FACES;
+use crate::fast::font_faces::{FontFaceIds, MAX_FALLBACK_FACES};
 
 #[repr(C)]
 struct FakeFace {
@@ -262,38 +262,41 @@ fn kept_fallback_faces_stay_bounded_and_loaded_fonts_keep_their_ids() -> Result<
         loaded_face(&system, FAMILIES[1])?,
     ];
     let mut memory = FaceMemory::default();
-    let loaded_id = system.font_id(&Font {
-        features: FontFeatures(Arc::new(vec![("ss01".into(), 1)])),
-        ..gpui::font("Segoe UI")
-    })?;
     let loaded = memory.create(&faces[0]);
+    let mut loaded_ids = Vec::new();
+    for feature in ["ss01", "ss02"] {
+        loaded_ids.push(system.font_id(&Font {
+            features: FontFeatures(Arc::new(vec![(feature.into(), 1)])),
+            ..gpui::font("Segoe UI")
+        })?);
+    }
     {
-        let mut state = system.state.write();
-        let info = &state.fonts[loaded_id.0];
-        let info = Arc::new(FontInfo {
-            font_family_h: info.font_family_h.clone(),
-            font_face: loaded.clone(),
-            features: info.features.clone(),
-            fallbacks: None,
-            font_collection: info.font_collection.clone(),
-        });
-        state.fonts[loaded_id.0] = info;
-        let DirectWriteState {
-            font_face_ids,
-            fonts,
-            ..
-        } = &mut *state;
-        font_face_ids.insert(&loaded, loaded_id, fonts);
+        let state = &mut *system.state.write();
+        state.font_face_ids = FontFaceIds::default();
+        for font_id in &loaded_ids {
+            let info = &state.fonts[font_id.0];
+            state.fonts[font_id.0] = Arc::new(FontInfo {
+                font_family_h: info.font_family_h.clone(),
+                font_face: loaded.clone(),
+                features: info.features.clone(),
+                fallbacks: None,
+                font_collection: info.font_collection.clone(),
+            });
+            state.font_face_ids.insert(&loaded, *font_id, &state.fonts);
+        }
     }
     for step in 0..3 * MAX_FALLBACK_FACES {
         let family = step % 2;
         let face = memory.create(&faces[family]);
         let font_id = draw(&system, &face)?;
         assert_eq!(family_of(&system, font_id), FAMILIES[family], "face {step}");
-        assert_eq!(draw(&system, &loaded)?, loaded_id, "face {step}");
+        assert_eq!(draw(&system, &loaded)?, loaded_ids[1], "face {step}");
     }
-    let fonts = system.state.read().fonts.len();
-    assert!(memory.0.len() <= fonts + MAX_FALLBACK_FACES + 1);
+    let (loaded_faces, face_being_drawn) = (1, 1);
+    assert_eq!(
+        memory.0.len(),
+        MAX_FALLBACK_FACES + loaded_faces + face_being_drawn
+    );
     Ok(())
 }
 

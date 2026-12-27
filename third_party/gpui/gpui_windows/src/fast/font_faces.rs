@@ -16,13 +16,13 @@ pub(crate) struct FontFaceIds {
     faces: HashMap<usize, (IDWriteFontFace3, FontId)>,
 }
 
-fn identity(face: &IDWriteFontFace3) -> usize {
+pub(crate) fn identity(face: &IDWriteFontFace3) -> usize {
     face.cast::<IUnknown>().unwrap().as_raw().addr()
 }
 
 impl FontFaceIds {
-    pub(crate) fn get(&self, face: &IDWriteFontFace3) -> Option<FontId> {
-        self.faces.get(&identity(face)).map(|(_, font_id)| *font_id)
+    pub(crate) fn get(&self, identity: usize) -> Option<FontId> {
+        self.faces.get(&identity).map(|(_, font_id)| *font_id)
     }
 
     pub(crate) fn insert(
@@ -31,10 +31,14 @@ impl FontFaceIds {
         font_id: FontId,
         fonts: &[Arc<FontInfo>],
     ) {
-        if self.faces.len() >= fonts.len() + MAX_FALLBACK_FACES {
-            self.faces
-                .retain(|_, (face, font_id)| fonts[font_id.0].font_face == *face);
+        let loaded =
+            |(face, font_id): &(IDWriteFontFace3, FontId)| fonts[font_id.0].font_face == *face;
+        let entry = (face.clone(), font_id);
+        if !loaded(&entry)
+            && self.faces.values().filter(|entry| !loaded(entry)).count() >= MAX_FALLBACK_FACES
+        {
+            self.faces.retain(|_, entry| loaded(entry));
         }
-        self.faces.insert(identity(face), (face.clone(), font_id));
+        self.faces.insert(identity(face), entry);
     }
 }

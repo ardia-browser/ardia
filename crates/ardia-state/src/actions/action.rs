@@ -155,6 +155,11 @@ pub enum Action {
         window: WindowId,
         before: Option<TabId>,
     },
+    MoveTabsBehind {
+        tabs: Vec<TabId>,
+        window: WindowId,
+        before: Option<TabId>,
+    },
     SetPin {
         tab: TabId,
         pin: Option<TabPin>,
@@ -577,6 +582,8 @@ pub enum Action {
         since: Option<Millis>,
         until: Option<Millis>,
     },
+    KeepDownloadAddresses(String, Option<Millis>),
+    SettleDownloadAddresses(Vec<String>),
     RecordVisit {
         profile: ProfileId,
         url: String,

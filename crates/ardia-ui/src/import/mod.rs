@@ -1,5 +1,6 @@
 pub mod engine_offer;
 mod quiet;
+mod shortcuts;
 pub mod steps;
 mod window_events;
 
@@ -24,7 +25,7 @@ use crate::host_data::{
     HostLink, HostTopics, ImportBrowser, ImportBrowserProfile, ImportPlan, ImportProgress,
     ImportSidebar, ImportStage, StageState,
 };
-use crate::keybindings::{Dismiss, RunCommand, RunReservedCommand};
+use crate::keybindings::Dismiss;
 use crate::look::{Look, ui_font};
 use crate::msg::{Emit, Msg};
 use crate::primitives::a11y::{Accessible, Role};
@@ -49,14 +50,6 @@ pub const CHOOSE_SUBTITLE: &str = "Import once and stay in your flow. Your tabs,
 pub const PROFILES_TITLE: &str = "Unlock your data for import";
 pub const PROFILES_SUBTITLE: &str = "Select the profiles you want to import.";
 pub const PROFILES_NOTE: &str = "Customize which profiles to bring over to Ardia. The first goes into your selected profile; the others become new profiles.";
-
-pub fn no_browsers_note() -> &'static str {
-    no_browsers_note_on(crate::platform_copy::PLATFORM)
-}
-
-pub fn no_browsers_note_on(platform: crate::platform_copy::Platform) -> &'static str {
-    crate::platform_copy::no_browsers_to_import(platform)
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Stage {
@@ -151,7 +144,7 @@ impl ImportWindowView {
             unlocking: false,
             plan_source: None,
             preferred: None,
-            first_setup: cx.try_global::<FirstSetupOpen>().is_some_and(|open| open.0),
+            first_setup: first_setup_open(cx),
             focus: cx.focus_handle(),
             scroll: gpui::ScrollHandle::new(),
             backdrop: BackdropDriver::default(),
@@ -775,19 +768,6 @@ impl ImportWindowView {
         let _ = Msg::Stores(actions).deliver(&*self.host, None, cx);
     }
 
-    fn on_run_command(&mut self, action: &RunCommand, window: &mut Window, cx: &mut Context<Self>) {
-        self.handle(Msg::Command(action.id.clone()), window, cx);
-    }
-
-    fn on_reserved(
-        &mut self,
-        action: &RunReservedCommand,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.handle(Msg::Command(action.id.clone()), window, cx);
-    }
-
     fn on_dismiss(&mut self, _: &Dismiss, window: &mut Window, _: &mut Context<Self>) {
         window.remove_window();
     }
@@ -817,6 +797,10 @@ impl gpui::Global for ImportWindowOpen {}
 pub struct FirstSetupOpen(pub bool);
 
 impl gpui::Global for FirstSetupOpen {}
+
+pub fn first_setup_open(cx: &gpui::App) -> bool {
+    cx.try_global::<FirstSetupOpen>().is_some_and(|open| open.0)
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PreferredSource {
@@ -979,7 +963,7 @@ fn choose_body(view: &ImportWindowView) -> gpui::AnyElement {
                 .text_center()
                 .text_size(px(TypeSize::Body.points()))
                 .text_color(p.text_secondary)
-                .child(no_browsers_note())
+                .child(crate::platform_copy::NO_BROWSERS_TO_IMPORT)
                 .into_any_element()
         } else {
             div()
@@ -1945,8 +1929,7 @@ impl Render for ImportWindowView {
             .relative()
             .font_family(ui_font())
             .text_color(p.text)
-            .on_action(cx.listener(Self::on_run_command))
-            .on_action(cx.listener(Self::on_reserved))
+            .map(|root| crate::window::app_shortcuts::listen(root, cx))
             .on_action(cx.listener(Self::on_dismiss))
             .bg(canvas)
             .child(crate::primitives::sheets::window_scroll_body(
@@ -1955,6 +1938,7 @@ impl Render for ImportWindowView {
                 &self.scroll,
                 canvas,
                 self.look.high_contrast,
+                window,
                 body,
             ))
             .child(

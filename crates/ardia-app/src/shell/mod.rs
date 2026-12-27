@@ -155,6 +155,7 @@ fn open_placeholder_with_focus(
 
 fn watch_closed_windows(coordinator: Arc<AppCoordinator>, cx: &mut App) {
     cx.on_window_closed(move |cx, closed| {
+        coordinator.wake();
         crate::window_watch::closed(closed);
         crate::mouse_shortcuts::forget_settings_window(closed);
         coordinator.front_window_closed(closed);
@@ -181,6 +182,7 @@ pub struct Shell {
     opened_browser: bool,
     onboarding_waits: Option<UtilityWindowKind>,
     pending_focus: Option<(WindowId, Option<String>)>,
+    quit_question: std::rc::Weak<AnyWindowHandle>,
     interface_scale: f32,
     health_refreshed: Option<std::time::Instant>,
 }
@@ -207,6 +209,7 @@ impl Shell {
             opened_browser: false,
             onboarding_waits: None,
             pending_focus: None,
+            quit_question: std::rc::Weak::new(),
             interface_scale: ardia_ui::scale::current(),
             health_refreshed: None,
         }
@@ -342,7 +345,7 @@ impl Shell {
             window_id: window.clone(),
             host_window: external(host),
             background,
-            first_opening: self.coordinator.opens_for_the_first_time(&window),
+            opening: self.coordinator.opening_of(&window),
             from_link: crate::little_handoff::opened_by_link(&window),
         };
         let ui: Arc<dyn UiHost> = self.coordinator.clone();
@@ -406,7 +409,10 @@ impl Shell {
             if !background {
                 Self::focus_window(handle, token.as_deref(), cx);
             }
-        } else if host.is_some() {
+        } else if host.is_some()
+            || (Self::NEW_WINDOWS_ASK_FOR_THE_FRONT
+                && crate::window_present::asked_from_another_app(background, opening.as_ref()))
+        {
             self.present(&window, handle, opening.as_ref(), cx);
         }
         self.presented_browser = true;

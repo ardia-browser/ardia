@@ -504,7 +504,41 @@ pub fn pages_taken_from_the_front(before: &BrowserState, after: &BrowserState) -
     taken
 }
 
+fn check_keys(state: &BrowserState) {
+    let members = ardia_state::groups::pinned_group_members(&state.groups);
+    let shares_tabs = state.settings.share_tabs_across_windows;
+    let tabs = state.tabs.values().map(|t| {
+        let pinned = t.pin.is_some() || members.contains(&t.id);
+        let home = t.pinned_url.clone().filter(|_| pinned);
+        let key = ("tab", &t.profile_id, t.pin_key());
+        (key, (pinned, &t.window_id, home))
+    });
+    let folders = state.groups.values().map(|g| {
+        let key = ("group", &g.profile_id, g.pin_key());
+        (key, (g.pinned, &g.window_id, Some(g.name.clone())))
+    });
+    let mut holders: HashMap<_, Vec<_>> = HashMap::new();
+    for (key, holder) in tabs.chain(folders) {
+        holders.entry(key).or_default().push(holder);
+    }
+    for (key, holders) in holders.into_iter().filter(|(_, h)| h.len() > 1) {
+        let pinned = holders.iter().filter(|(pinned, ..)| *pinned).count();
+        let windows: HashSet<_> = holders.iter().map(|(_, window, _)| window).collect();
+        let homes: HashSet<_> = holders
+            .iter()
+            .filter_map(|(.., home)| home.as_ref())
+            .collect();
+        let one_pin = pinned == holders.len() && windows.len() == holders.len() && homes.len() < 2;
+        let one_folder_each = key.0 != "group" || windows.len() == holders.len();
+        assert!(
+            one_pin || (shares_tabs && pinned == 0 && one_folder_each),
+            "different entries share a key: {key:?}, {holders:?}"
+        );
+    }
+}
+
 pub fn check_invariants(state: &BrowserState) {
+    check_keys(state);
     let mut placed: HashSet<&TabId> = HashSet::new();
     for (id, w) in state.windows.iter() {
         assert_eq!(&w.id, id);
@@ -587,6 +621,13 @@ pub fn check_invariants(state: &BrowserState) {
                 );
             }
         }
+    }
+    for id in state.splits.values().flat_map(|split| split.tab_ids()) {
+        let kind = &state.tabs[&id].page.kind;
+        assert!(
+            !matches!(kind, PageKind::Frozen { .. }),
+            "split half {id} is a greyed copy"
+        );
     }
     for (id, tab) in state.tabs.iter() {
         assert!(

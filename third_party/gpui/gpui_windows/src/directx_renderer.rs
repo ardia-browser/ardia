@@ -60,6 +60,7 @@ pub(crate) struct DirectXRenderer {
     pub(crate) fast_composition: crate::fast::composition::DirectXComposition,
     pub(crate) fast_recovery: crate::fast::device_recovery::RecoveryState,
     pub(crate) fast_partial: crate::fast::partial::Partial,
+    pub(crate) fast_presented: crate::fast::frame_shown::PresentedFrame,
     pub(crate) devices: Option<DirectXRendererDevices>,
 }
 
@@ -304,6 +305,7 @@ impl DirectXRenderer {
             fast_composition: crate::fast::composition::DirectXComposition::default(),
             fast_recovery: crate::fast::device_recovery::RecoveryState::default(),
             fast_partial,
+            fast_presented: Default::default(),
         })
     }
 
@@ -385,6 +387,19 @@ impl DirectXRenderer {
         result.ok().context("Presenting swap chain failed")
     }
 
+    pub(crate) fn note_presented(&mut self) {
+        if let Some(devices) = &self.devices {
+            self.fast_presented
+                .presented(&devices.device, &devices.device_context);
+        }
+    }
+
+    pub(crate) fn frame_drawn(&self) -> bool {
+        self.devices
+            .as_ref()
+            .is_none_or(|devices| self.fast_presented.is_drawn(&devices.device_context))
+    }
+
     pub(crate) fn handle_device_lost(&mut self, directx_devices: &DirectXDevices) -> Result<()> {
         try_to_recover_from_device_lost(|| {
             self.handle_device_lost_impl(directx_devices)
@@ -398,6 +413,7 @@ impl DirectXRenderer {
         self.target_generation = self.target_generation.wrapping_add(1);
         self.pending_backdrop = None;
         self.settled_backdrop.clear();
+        self.fast_presented = Default::default();
         self.resources = None;
         self.direct_composition = None;
         crate::fast::draw_state::DrawState::forget(&mut self.fast_frame.state);
@@ -532,6 +548,7 @@ impl DirectXRenderer {
             });
         }
         self.present()?;
+        self.note_presented();
         let mut redraw = false;
         if let Some(regions) = self.pending_backdrop.take()
             && let (Some(direct_composition), Some(devices)) =

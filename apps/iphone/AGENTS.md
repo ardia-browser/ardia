@@ -37,6 +37,8 @@ errors, iOS 26 minimum, iPhone only.
     kinds and a shared `.loading(_:)` busy state. `DesignTokenGuardTests` rejects raw colors and token radii outside
     `ArdiaDesign`, and ratchets raw `.system(size:)` fonts and hand-built controls (`onTapGesture`, plain button
     styles) against a per-file baseline that may only shrink.
+    An alert or a confirmation dialog goes in `.asks { $0.alert(…) }`. It hangs the dialog on a clear view without the
+    Space's tint, which iOS would use for the buttons' text (1.0 to 1 in dark mode over a light page, #17731).
   - `ArdiaShell`: `AppModel`, routes, the root view, toasts, link intake and the `CoreServices` protocol.
   - `ArdiaSystem`: App Group paths, outbox, share sheet views, widgets data, Spotlight, quick actions and debug screens.
   - `ArdiaIntegration`: the intent router, app link signer, Spotlight tab indexer and quick actions wiring.
@@ -102,7 +104,8 @@ node apps/browser/src/conventions.test.mjs
 - Tests keep their store in memory with `ScratchDefaults` (`ArdiaTestSupport`), because every `UserDefaults(suiteName:)` name leaves a plist in
   the Mac's `~/Library/Preferences`.
 - `ArdiaRuntime` and `ArdiaCoreKit` link the static library, so their tests run only on an iOS simulator.
-- Sync changes must keep `packages/sync` (the TypeScript side, still used by Android) in step. Regenerate vectors with
+- Both phone apps sync through `crates/ardia-mobile-sync`. No app runs `packages/sync/src` any more: it is the reference
+  for the file format. When the format changes, change it there too, regenerate the vectors with
   `node scripts/mobile/sync-vectors.mjs` and run the `packages/sync` tests.
 
 ## Decisions
@@ -216,6 +219,11 @@ UI
   Don't end the wait on `isLoading` or the address: both can change while the load still waits. Pass every load `WebTab`
   starts through `requested(_:)`, except the one `repairHistory` asks for and refuses. The site can still get the
   request (#15686).
+- WebKit can lose the page it kept for Back or Forward, through low memory or cleared website data, and then never shows
+  it (#17340). `LostStepWatch` goes to the same entry once more when an allowed step hasn't started after 3 seconds, or
+  its data arrived and it isn't shown a second later. A step within the page never starts either: its new address ends
+  the watch. A swipe or the page's own Back doesn't name its entry, so a second try needs an address that is in the
+  history once. A lost page always has `isLoading` true.
 - After a Stop during a redirect to another site, WebKit can drop the load without a callback and keep `isLoading` and
   `url` on it. `StoppedLoad` ends it on our side; read `WebTab.pageURL`, not `webView.url`, for the page on screen. The
   dropped load is also in WebKit's saved state, so the tab keeps its last save while that still holds the page on screen.

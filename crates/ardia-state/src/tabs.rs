@@ -229,6 +229,12 @@ pub struct Tab {
     pub restored_at: Option<Millis>,
     #[serde(
         default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "json::option_millis"
+    )]
+    pub went_home_at: Option<Millis>,
+    #[serde(
+        default,
         skip_serializing_if = "json::is_false",
         serialize_with = "json::serialize_true",
         deserialize_with = "json::true_flag"
@@ -334,6 +340,7 @@ impl Tab {
             opening_link,
             created_at,
             last_active_at: _,
+            went_home_at,
             restored_at,
             unseen: _,
             live,
@@ -342,6 +349,7 @@ impl Tab {
         !live.peek
             && !other.live.peek
             && url.is_empty() == other.url.is_empty()
+            && self.awaits_page_address() == other.awaits_page_address()
             && *id == other.id
             && *window_id == other.window_id
             && *profile_id == other.profile_id
@@ -365,6 +373,7 @@ impl Tab {
             && *opening_link == other.opening_link
             && *created_at == other.created_at
             && *restored_at == other.restored_at
+            && *went_home_at == other.went_home_at
             && *extra == other.extra
     }
 
@@ -410,6 +419,7 @@ impl Tab {
             opening_link: Default::default(),
             created_at: now,
             last_active_at: now,
+            went_home_at: None,
             restored_at: None,
             unseen: false,
             live: TabLive::default(),
@@ -649,6 +659,7 @@ mod tests {
         assert!(!blank(true, "https://script.google.com/").awaits_page_address());
         assert!(!blank(true, "https://script.google.com/").shows_new_tab());
         assert!(blank(true, "ardia://newtab").shows_new_tab());
+        assert!(!blank(false, "").differs_only_in_page_details(&blank(true, "")));
     }
 
     #[test]
@@ -898,6 +909,7 @@ mod tests {
         assert!(changed(|t| t.live.unread_count = 3));
         assert!(changed(|t| t.live.audible = true));
         assert!(changed(|t| t.live.loading = true));
+        assert!(changed(|t| t.live.opened_by_page = true));
         assert!(changed(|t| t.url = "https://mail.example/inbox".into()));
         assert!(
             !changed(|t| t.pin = Some(TabPin::Row)),

@@ -467,7 +467,9 @@ impl Msg {
             Msg::Live(command) => host.live_command(command),
             Msg::Calendar(command) => host.calendar_command(command),
             Msg::Report(command) => host.report_command(command),
-            Msg::Copy(text) => cx.write_to_clipboard(gpui::ClipboardItem::new_string(text)),
+            Msg::Copy(text) => {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+            }
             Msg::ClearSiteData(tab) => host.send(HostCommand::ClearSiteData(tab)),
             Msg::Noop => {}
             Msg::TileLetters(tab) => match window {

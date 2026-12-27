@@ -42,6 +42,15 @@ pub(crate) fn sheet_parent(window: &gpui::Window) -> Option<ardia_engine::Native
     unsafe { ardia_engine::macos::retain_window(ns_window.cast()) }
 }
 
+pub fn shows_sheet(window: &ardia_engine::NativeWindow) -> bool {
+    let ns_window = window.handle().as_ptr().cast::<AnyObject>();
+    if ns_window.is_null() {
+        return false;
+    }
+    let sheet: *const AnyObject = unsafe { msg_send![ns_window, attachedSheet] };
+    !sheet.is_null()
+}
+
 pub fn ns_window_of(window: &gpui::Window) -> Option<Retained<AnyObject>> {
     let ns_window = ns_window_ptr(window)?;
     unsafe { Retained::retain(ns_window) }
@@ -267,6 +276,10 @@ pub fn is_key_window(coordinator: &AppCoordinator, window: &WindowId) -> Option<
     })
 }
 
+pub fn behind_an_engine_window(coordinator: &AppCoordinator, _: &WindowId) -> bool {
+    coordinator.platform_focus_window().is_none() && crate::main_thread::mac::app_active()
+}
+
 pub fn key_window_occlusion() -> Option<KeyWindowOcclusion> {
     MainThreadMarker::new()?;
     unsafe {
@@ -334,7 +347,7 @@ pub fn corner_sample(window: &gpui::Window) -> Option<CornerSample> {
 }
 
 pub fn request_hidden_frame(window: &mut gpui::Window) {
-    window.redraw_this_turn();
+    window.serve_frame_this_turn();
 }
 
 pub fn keep_above_other_apps(window: &mut gpui::Window) -> bool {

@@ -75,6 +75,8 @@ struct Shared {
     report_changed_paths: bool,
     seen_content: Mutex<content::SeenContent>,
     clock: crate::clock::Clock,
+    #[cfg(test)]
+    open: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 fn deliver(shared: &Shared, delivery: crate::counted::Counted<Delivery>) {
@@ -301,6 +303,8 @@ fn recursive_mode(mode: WatchMode) -> RecursiveMode {
 }
 
 impl FolderWatcher {
+    pub(crate) const WATCHES_ONE_FOLDER_ALONE: bool = true;
+
     pub fn with_latency(_latency: std::time::Duration, on_change: OnChange) -> FolderWatcher {
         Self::build(false, on_change)
     }
@@ -334,6 +338,8 @@ impl FolderWatcher {
             report_changed_paths,
             seen_content: Mutex::new(content::SeenContent::default()),
             clock: crate::clock::Clock::default(),
+            #[cfg(test)]
+            open: Arc::default(),
             state: Mutex::new(State {
                 watcher: None,
                 #[cfg(not(windows))]
@@ -355,11 +361,7 @@ impl FolderWatcher {
         } else {
             state.backoff.repair_due(now)
         };
-        let next = state
-            .roots
-            .iter()
-            .map(|root| Root::new(root.watched.clone()))
-            .collect();
+        let next = state.roots.iter().map(Root::again).collect();
         if rebuild {
             state.backoff.rebuilt(now);
         }
@@ -398,7 +400,11 @@ impl FolderWatcher {
         }
         let plan = super::streams::watches(&state.roots);
         let weak = Arc::downgrade(shared);
+        #[cfg(test)]
+        let open = tests::OpenWatch::note(shared);
         let noticing = move |event: notify::Result<notify::Event>| {
+            #[cfg(test)]
+            let _open = &open;
             if let Some(shared) = weak.upgrade() {
                 noticed(&shared, event);
             }
@@ -446,7 +452,7 @@ impl FolderWatcher {
         let moved_on = state
             .roots
             .iter()
-            .any(|root| root.stream != root.real && Root::new(root.watched.clone()) != *root);
+            .any(|root| root.stream != root.real && root.again() != *root);
         if moved_on {
             deliver(shared, recheck());
         }
@@ -490,28 +496,43 @@ impl FolderWatcher {
         self.watch_paths(paths.into_iter().map(PathBuf::from).collect());
     }
 
+    pub(crate) fn watch_with_names(&self, paths: Vec<String>, names: Vec<PathBuf>) {
+        self.watch_roots(Root::list(paths, names));
+    }
+
     pub fn rearm(&self) {
         let _ = Self::refresh(&self.shared, true, false);
     }
 
     pub(crate) fn watch_paths(&self, paths: Vec<PathBuf>) {
-        let next = paths.into_iter().map(Root::new).collect();
+        self.watch_roots(paths.into_iter().map(Root::new).collect());
+    }
+
+    fn watch_roots(&self, next: Vec<Root>) {
         let mut state = self.shared.state.lock();
         Self::set_roots(&self.shared, &mut state, next, false);
     }
 
-    pub fn stop(&self) {
+    pub fn stop(&self) -> bool {
+        self.stop_within(FLUSH_WAIT)
+    }
+
+    pub(super) fn stop_within(&self, wait: std::time::Duration) -> bool {
         let mut state = self.shared.state.lock();
         state.roots.clear();
         self.shared.roots.lock().clear();
         Self::stop_streams(&mut state);
         drop(state);
-        self.flush();
+        self.flush_within(wait)
     }
 
     pub fn flush(&self) {
+        self.flush_within(FLUSH_WAIT);
+    }
+
+    fn flush_within(&self, wait: std::time::Duration) -> bool {
         if DELIVERING.with(|delivering| delivering.get() == Arc::as_ptr(&self.shared)) {
-            return;
+            return false;
         }
         let (done, flushed) = mpsc::sync_channel(1);
         let sent = self
@@ -524,9 +545,7 @@ impl FolderWatcher {
                     .send(crate::counted::Counted::new(Delivery::Flush(done)))
                     .is_ok()
             });
-        if sent {
-            let _ = flushed.recv_timeout(FLUSH_WAIT);
-        }
+        !sent || flushed.recv_timeout(wait) != Err(mpsc::RecvTimeoutError::Timeout)
     }
 
     pub fn watching(&self) -> bool {

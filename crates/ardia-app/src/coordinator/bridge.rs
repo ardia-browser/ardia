@@ -55,6 +55,13 @@ pub enum LeaveState {
     Asking,
     Prompting,
     Confirmed,
+    Agreed { document: i32 },
+}
+
+impl LeaveState {
+    pub(crate) fn may_close(self) -> bool {
+        matches!(self, Self::Confirmed | Self::Agreed { .. })
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -127,7 +134,7 @@ pub(crate) struct EngineTabState {
     pub devtools_open: bool,
     pub devtools_tool: Option<ardia_ui::DevToolsTool>,
     pub new_tab: bool,
-    pub theme_stale: bool,
+    pub theme: crate::page_theme::PageTheme,
     pub home: super::TabHomeState,
     pub first_page: FirstPage,
     pub opened_here: Option<crate::stopped_loads::OpenedHere>,
@@ -216,7 +223,14 @@ impl Bridge {
     pub(crate) fn take_theme_stale(&mut self, tab: &TabId) -> bool {
         self.tab_runtime
             .get_mut(tab)
-            .is_some_and(|runtime| std::mem::take(&mut runtime.engine.theme_stale))
+            .is_some_and(|runtime| std::mem::take(&mut runtime.engine.theme.stale))
+    }
+
+    pub(crate) fn leave_page_theme(&mut self, tab: &TabId) {
+        if let Some(runtime) = self.tab_runtime.get_mut(tab) {
+            runtime.engine.theme.stale = false;
+            runtime.engine.theme.drop_picture();
+        }
     }
 }
 
@@ -233,6 +247,23 @@ impl Bridge {
         let listed = self.tabs.by_right(&page);
         let mut frames = self.page_slots.get(window).into_iter().flatten();
         frames.any(|(tab, _)| Some(tab) == listed)
+    }
+
+    pub(crate) fn page_holes_closed(&self, window: &WindowId) -> bool {
+        let wanted = self.page_holes.get(window);
+        let mut placed = self.placed_slots.get(window).into_iter().flatten();
+        placed.all(|(page, slot)| {
+            let slot = match slot {
+                crate::reconcile::SlotPlacement::Hidden => return true,
+                crate::reconcile::SlotPlacement::Pending { attempts, .. } => return *attempts == 0,
+                crate::reconcile::SlotPlacement::Placed(slot) => slot,
+            };
+            let tab = self.tabs.by_right(page);
+            slot.holes.iter().all(|open| {
+                let mut holes = wanted.into_iter().flatten();
+                holes.any(|(cut, hole)| Some(cut) == tab && hole == open)
+            })
+        })
     }
 
     pub(crate) fn asks_in(&self, frames: &[(TabId, Rect)]) -> bool {
@@ -281,6 +312,8 @@ pub struct Bridge {
     pub(crate) profile_load_waiters: HashMap<ProfileId, Vec<crate::installed_apps::Deferred>>,
     pub next_profile_wait: u64,
     pub profile_generations: HashMap<ProfileId, u64>,
+    pub(crate) search_engine_reads:
+        HashMap<ProfileId, crate::extensions::changes::search_engines::Reads>,
     pub stale_profile_recoveries: HashMap<ProfileId, u32>,
     pub recovering_stale_folders: HashSet<String>,
     pub profile_failures: HashMap<ProfileId, u32>,
@@ -301,6 +334,7 @@ pub struct Bridge {
     pub(crate) little_page_downloads:
         HashMap<EngineTabId, crate::little_downloads::LittlePageDownloads>,
     pub(crate) adopting_offers: HashSet<EngineTabId>,
+    pub(crate) web_app_links: HashMap<EngineTabId, WindowId>,
     pub(crate) new_tab_offers: HashSet<EngineTabId>,
     pub(crate) link_keys_applied: Option<(&'static str, &'static str)>,
     pub(crate) pages_peeking_other_sites: Vec<EngineTabId>,
@@ -338,6 +372,7 @@ pub struct Bridge {
     pub(crate) chromium_groups: crate::chromium_groups::ChromiumGroups,
     pub window_profiles: HashMap<WindowId, ProfileId>,
     pub profile_switch_refocus: HashMap<WindowId, (ProfileId, TabId)>,
+    pub(crate) swipe_tail: crate::reconcile::swipe_tail::SwipeTail,
     pub default_page_zoom: HashMap<(EngineProfileId, u64), u64>,
     pub followed_page_zoom: Option<u64>,
     pub tab_icons: HashMap<TabId, TabIcon>,
@@ -389,6 +424,7 @@ pub struct Bridge {
     pub(crate) app_windows: HashMap<WindowId, ardia_platform::HostWindowHandle>,
     pub gpui_requested: HashSet<WindowId>,
     pub(crate) placed_windows: HashSet<WindowId>,
+    pub(crate) exact_places: HashMap<WindowId, Option<u64>>,
     pub cast_routes: Vec<CastRoute>,
     pub extension_lists: HashMap<ProfileId, Vec<(ExtensionItem, bool)>>,
     pub extension_lists_revision: u64,

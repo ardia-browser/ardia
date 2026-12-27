@@ -639,8 +639,8 @@
     },
     "extendWebsiteColor": {
       "macos": "implemented",
-      "windows": "tracked:#8163",
-      "linux": "tracked:#8164",
+      "windows": "implemented",
+      "linux": "implemented",
       "iphone": "implemented",
       "android": "implemented",
       "mobileKey": "settings.barMatchesPage"

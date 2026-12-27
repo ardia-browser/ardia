@@ -602,28 +602,161 @@ fn addresses(h: &Harness) -> Vec<(String, bool)> {
 }
 
 fn clear_history_since(h: &Harness, since: Option<i64>) {
+    assert!(clear_answers(h, since, false), "the clear failed");
+}
+
+fn clear_answers(h: &Harness, since: Option<i64>, site_data: bool) -> bool {
     let mut reply = ardia_ui::UiHost::clear_browsing_data(
         h.app.as_ref(),
         h.profile(),
         ardia_ui::ClearBrowsingData {
             history: true,
-            site_data: false,
+            site_data,
             since,
             started_at: ardia_state::store::now_ms(),
         },
     );
     let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
+    let answer = loop {
         h.pump();
         match reply.try_recv() {
-            Ok(Some(cleared)) => break assert!(cleared, "the clear failed"),
+            Ok(Some(cleared)) => break cleared,
             Ok(None) => assert!(Instant::now() < deadline, "the clear never ended"),
             Err(gone) => panic!("the clear was dropped: {gone}"),
         }
-    }
+    };
     for _ in 0..4 {
         h.pump();
     }
+    answer
+}
+
+#[test]
+fn a_clear_the_engine_refuses_keeps_history_closed_tabs_and_download_addresses() {
+    use ardia_engine::BrowsingDataKind::{Cache, Downloads, History, SiteData};
+    let page = "https://kept.example/";
+    for (name, refused, history_stays) in [
+        ("history", [History, Downloads], true),
+        ("site data", [SiteData, Cache], false),
+    ] {
+        let dir = tempfile::tempdir().expect("dir");
+        let rows = Arc::new(Mutex::new((0..2).map(row).collect::<Vec<_>>()));
+        let h = launch(dir.path(), &rows);
+        settle(&h, |h| listed(h).len() == 2, "the history never came");
+        let tab = h
+            .app
+            .dispatch_action(ardia_state::actions::Action::NewTab {
+                window: h.window(),
+                tab: ardia_state::actions::NewTab {
+                    url: Some(page.into()),
+                    ..ardia_state::actions::NewTab::default()
+                },
+            })
+            .expect("the page opens")
+            .tab
+            .expect("a tab");
+        h.app
+            .dispatch_action(ardia_state::actions::Action::RecordVisit {
+                profile: h.profile(),
+                url: page.into(),
+                title: String::new(),
+                favicon: None,
+            })
+            .expect("a visit");
+        h.app
+            .dispatch_action(ardia_state::actions::Action::CloseTabs {
+                tabs: vec![tab],
+                last_closes_window: false,
+            })
+            .expect("the tab closes");
+        h.pump();
+        let visited = || {
+            let state = h.state();
+            let visits = state.history_of(&h.profile());
+            visits.is_some_and(|all| all.entries().any(|visit| visit.url == page))
+        };
+        let closed = || h.state().closed.tabs.len();
+        let with_address = || addresses(&h).iter().filter(|(_, has)| *has).count();
+        assert_eq!(
+            (visited(), closed(), with_address()),
+            (true, 1, 2),
+            "{name}"
+        );
+        h.engine.keep_data(&refused);
+        assert!(!clear_answers(&h, None, true), "{name}: it says it failed");
+        let expected = if history_stays {
+            (true, 1, 2)
+        } else {
+            (false, 0, 0)
+        };
+        assert_eq!((visited(), closed(), with_address()), expected, "{name}");
+        assert_eq!(rows.lock().len(), if history_stays { 2 } else { 0 });
+        h.engine.keep_data(&[]);
+        assert!(clear_answers(&h, None, true), "{name}: another try works");
+        assert_eq!(
+            (visited(), closed(), with_address()),
+            (false, 0, 0),
+            "{name}"
+        );
+        assert_eq!(listed(&h).len(), 2, "{name}: the rows stay");
+    }
+}
+
+#[test]
+fn a_download_the_engine_forgot_before_it_refused_keeps_its_row_without_an_address() {
+    let dir = tempfile::tempdir().expect("dir");
+    let rows = Arc::new(Mutex::new((0..2).map(row).collect::<Vec<_>>()));
+    let h = launch(dir.path(), &rows);
+    settle(&h, |h| listed(h).len() == 2, "the history never came");
+    h.engine.forget_downloads_then_refuse(&[&guid(1)]);
+    assert!(!clear_answers(&h, None, false));
+    let mut left = addresses(&h);
+    left.sort();
+    let mut expected = [(guid(0), true), (guid(1), false)];
+    expected.sort();
+    assert_eq!(left, expected);
+}
+
+#[test]
+fn a_download_that_ends_during_a_refused_clear_keeps_its_row_when_its_record_goes_late() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut running = row(6);
+    running["state"] = json!("downloading");
+    let history = Arc::new(Mutex::new(vec![row(0), running]));
+    let h = launch(dir.path(), &history);
+    settle(&h, |h| listed(h).len() == 2, "the downloads never came");
+    let (engine, records) = (Arc::downgrade(&h.engine), history);
+    h.engine
+        .set_service_handler("ac_downloads_list", move |_, _| {
+            let ended = records.lock()[1]["state"] == "downloading";
+            if ended {
+                *records.lock() = vec![row(0), row(6)];
+                let engine = engine.upgrade().expect("the engine");
+                engine.emit(EngineEvent::Download(DownloadEvent::Changed {
+                    profile: Some("/mock/Default".into()),
+                    item: Box::new(serde_json::from_value(row(6)).expect("an item")),
+                }));
+            }
+            Ok(json!({ "downloads": *records.lock(), "historyLoaded": true }))
+        });
+    let gate = h.engine.gate();
+    gate.hold_services(&["ac_downloads_command"]);
+    h.engine.forget_downloads_then_refuse(&["none of them"]);
+    assert!(!clear_answers(&h, None, false));
+    assert_eq!(gate.held().len(), 1, "Ardia asked for the ended one itself");
+    h.engine.emit(EngineEvent::Download(DownloadEvent::Removed {
+        profile: Some("/mock/Default".into()),
+        id: guid(6),
+        off_the_record: false,
+    }));
+    gate.stop_holding();
+    gate.release_all();
+    for _ in 0..4 {
+        h.pump();
+    }
+    let mut left = addresses(&h);
+    left.sort();
+    assert_eq!(left, [(guid(0), true), (guid(6), false)]);
 }
 
 fn saved_list(dir: &std::path::Path) -> String {

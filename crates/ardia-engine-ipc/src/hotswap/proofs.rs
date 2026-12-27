@@ -1,10 +1,8 @@
-use super::model::{Event, MAX_WAIT_MS, World, surface, tabs};
+use super::model::{Event, LiveEngines, World, surface, tabs};
 use super::*;
 
-const MAX_EPOCH: u64 = 60;
-
 fn any_epoch() -> EngineEpoch {
-    EngineEpoch(kani::any_where(|epoch: &u64| *epoch <= MAX_EPOCH))
+    EngineEpoch(kani::any())
 }
 
 fn any_tabs() -> TabSet {
@@ -17,11 +15,10 @@ fn any_tabs() -> TabSet {
 }
 
 fn any_config() -> HotSwapConfig {
-    let any_wait = || kani::any_where(|wait: &u64| *wait <= MAX_WAIT_MS);
     HotSwapConfig {
-        ready_timeout_ms: any_wait(),
-        surface_timeout_ms: any_wait(),
-        drain_timeout_ms: any_wait(),
+        ready_timeout_ms: kani::any(),
+        surface_timeout_ms: kani::any(),
+        drain_timeout_ms: kani::any(),
     }
 }
 
@@ -59,7 +56,7 @@ fn any_consistent_world() -> World {
             active_lost: kani::any(),
         },
         now_ms: kani::any(),
-        live: kani::any(),
+        live: LiveEngines([any_epoch(), any_epoch()]),
         visible: any_tabs(),
         painted: kani::any(),
     };

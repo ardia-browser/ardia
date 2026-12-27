@@ -1,7 +1,8 @@
-use super::model::{Event, MAX_WAIT_MS, World, surface, tabs};
+use super::model::{Event, World, surface, tabs};
 use super::*;
 use std::collections::HashSet;
 
+const MAX_WAIT_MS: u64 = 2;
 const SIZE: (u32, u32) = (800, 600);
 const DEPTH: usize = 10;
 const ONE: EngineEpoch = EngineEpoch(1);

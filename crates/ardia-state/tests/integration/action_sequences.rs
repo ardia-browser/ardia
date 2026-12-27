@@ -1893,6 +1893,96 @@ fn failures_saved_before_the_regressions_file_went_stale_stay_fixed() {
     }
 }
 
+fn world_after(ops: &[Op]) -> World {
+    let mut w = World::new();
+    w.open();
+    for op in ops {
+        if let Some(action) = action(&w.state, op) {
+            let _ = w.try_act(action);
+        }
+    }
+    w
+}
+
+#[test]
+fn a_pane_whose_pin_was_pinned_again_loses_no_page_however_the_other_pane_closes() {
+    use Op::*;
+    let pinned_tab = vec![
+        Navigate(223),
+        OpenWindow(0, true),
+        Pin(176, 2),
+        Commit(9, false),
+        DropIntoSplit(8, 220, 1),
+        DropIntoSplit(14, 113, 3),
+        Pin(255, 1),
+    ];
+    let pinned_folder = vec![
+        OpenWindow(0, true),
+        GroupTabs(vec![107], true),
+        Commit(160, false),
+        Commit(126, false),
+        DropIntoSplit(144, 24, 0),
+        Pin(241, 1),
+        DropIntoSplit(122, 180, 0),
+    ];
+    let found_on_ci = vec![
+        OpenWindow(0, false),
+        Peek(91),
+        PromotePeek(181),
+        NewTab(35, false, None, false),
+        ForgetTabs(vec![17]),
+        DropPinnedRows(vec![3], Some(0)),
+        CreateProfile,
+        Reopen(None),
+        Commit(15, false),
+        DropTabsInProfile(vec![8], 104, None, Lane::Row),
+        Duplicate(105),
+        NewTab(138, false, None, false),
+        GroupTabs(vec![134, 31], false),
+        DuplicateGroup(55),
+        RestoreLayout(128, 29, false),
+        Pin(225, 2),
+        DropIntoSplit(213, 15, 0),
+        Move(42, 11, 0),
+        MoveGroupToProfile(103, 49, false),
+        Navigate(175),
+        DropIntoSplit(215, 58, 0),
+        TearOff(vec![22]),
+        UntidyTabs(1, 0, false),
+        DeleteProfile(1),
+        NewTab(24, false, None, false),
+        Unsplit(115),
+        OpenWindow(0, false),
+        OpenWindow(0, false),
+    ];
+    for (ops, closed) in [
+        (pinned_tab, vec![1]),
+        (pinned_folder, vec![0]),
+        (found_on_ci, vec![14, 124]),
+    ] {
+        let before = world_after(&ops);
+        let pools = pools(&before.state);
+        let tabs = distinct(closed.iter().filter_map(|at| pick(&pools.tabs, *at)));
+        assert!(!before.state.splits.is_empty() && !tabs.is_empty());
+        let by_hand = |last_closes_window| Action::CloseTabs {
+            tabs: tabs.clone(),
+            last_closes_window,
+        };
+        for close in [
+            by_hand(false),
+            by_hand(true),
+            Action::CloseTabsClosedElsewhere { tabs: tabs.clone() },
+            Action::CloseSyncedTabs { tabs: tabs.clone() },
+        ] {
+            let mut w = world_after(&ops);
+            w.act(close.clone());
+            check_invariants(&w.state);
+            let lost = lost_for_good(&before.state, &close, &w.state, w.now);
+            assert!(lost.is_empty(), "{close:?} lost {lost:?}");
+        }
+    }
+}
+
 #[test]
 fn a_pinned_group_tab_keeps_its_pinned_url_when_its_window_s_layout_is_restored() {
     use Op::*;
@@ -2232,30 +2322,26 @@ fn a_page_that_becomes_the_address_of_its_pin_is_not_lost() {
     let before = w.state.clone();
     let forget = action(&before, &ForgetTabs(vec![85])).expect("a tab to forget");
     w.act(forget.clone());
-    let left = |t: &&Tab| {
-        let was = before.tabs.get(&t.id);
-        t.pinned_url.as_deref() == Some("https://home1.com/")
-            && was.is_some_and(|was| was.url == "https://home1.com/" && was.url != t.url)
-    };
-    let tab = w.state.tabs.values().map(|t| &**t).find(left);
-    let tab = tab
-        .expect("a tab that left the address of its pin")
-        .id
-        .clone();
     let lost = lost_for_good(&before, &forget, &w.state, w.now);
     assert!(lost.is_empty(), "{lost:?}");
+    let page = "https://home1.com/";
+    let pane = before
+        .tabs
+        .values()
+        .find(|t| t.url == page)
+        .expect("a pane");
+    assert_eq!(w.state.tabs[&pane.id].url, page, "the pane stays open");
 
-    let mut elsewhere = w.state.clone();
-    for t in Arc::make_mut(&mut elsewhere.tabs).values_mut() {
-        if t.pinned_url.as_deref() == Some("https://home1.com/") {
-            Arc::make_mut(t).pinned_url = Some("https://other.com/".into());
-        }
-    }
-    assert_eq!(
-        lost_for_good(&before, &forget, &elsewhere, w.now),
-        [tab],
-        "a page its pin doesn't lead to is still lost"
-    );
+    let led_to = |home: &str| {
+        let mut after = w.state.clone();
+        let tab = Arc::make_mut(&mut after.tabs).get_mut(&pane.id).unwrap();
+        let tab = Arc::make_mut(tab);
+        tab.url = "https://away.com/".into();
+        tab.pinned_url = Some(home.into());
+        lost_for_good(&before, &forget, &after, w.now)
+    };
+    assert!(led_to(page).is_empty(), "its pin leads back there");
+    assert_eq!(led_to("https://other.com/"), std::slice::from_ref(&pane.id));
 }
 
 #[test]

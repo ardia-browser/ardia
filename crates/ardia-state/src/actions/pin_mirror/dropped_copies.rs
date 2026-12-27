@@ -12,7 +12,7 @@ fn is_page(url: &str) -> bool {
     !crate::tabs::is_blank_address(url) && !crate::tabs::is_new_tab_url(url)
 }
 
-fn holds_address(tab: &Tab) -> bool {
+pub(in crate::actions) fn holds_address(tab: &Tab) -> bool {
     is_page(&tab.url)
 }
 
@@ -190,7 +190,10 @@ impl Tx<'_> {
             }
             let untouched = is_untouched(&tab) && is_untouched(&prev.tabs[&tab.id]);
             let keeps_page = |url: &str| same_address(url, &tab.url) || (untouched && is_page(url));
-            let mut copies = kept.iter().filter(|(was, _)| is_copy(was, &tab));
+            let own = &prev.tabs[&tab.id];
+            let mut copies = kept
+                .iter()
+                .filter(|(was, _)| is_copy(was, &tab) && is_copy(was, own));
             if !copies.any(|(_, url)| keeps_page(url)) {
                 kept.push((Arc::clone(&tab), tab.url.clone()));
                 lost.push(tab);

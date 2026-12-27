@@ -122,6 +122,18 @@ pub struct PaneOrigin {
     pub index: usize,
 }
 
+impl PaneOrigin {
+    pub fn as_regular_tab(&self) -> Self {
+        Self {
+            pin: None,
+            pinned_url: None,
+            pin_key: None,
+            groups: Vec::new(),
+            ..self.clone()
+        }
+    }
+}
+
 pub type PaneOrigins = IndexMap<TabId, PaneOrigin>;
 
 fn deserialize_pin<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<TabPin>, D::Error> {

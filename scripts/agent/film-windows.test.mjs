@@ -465,3 +465,56 @@ test("a Windows film gets the pinned ffmpeg, checked, or the same version from C
   for (const from of [{}, { offline: true }]) assert.equal(run({ ...from, version: "7.31" }).ok, false, "another version stops the film");
   assert.equal(run({ has: "" }).log[0], "choco install -y zstandard --no-progress --limit-output");
 });
+
+const SCENE = { version: 12, windows: [{ id: "w-left", profileId: "default", tabIds: ["t-page"] }], tabs: [{ id: "t-page", windowId: "w-left", url: "https://example.com/" }] };
+const session = (t, content) => {
+  const file = join(scratch(t), "scene.json");
+  writeFileSync(file, typeof content === "string" ? content : JSON.stringify(content));
+  const done = python(`
+try:
+    content, addresses = film.read_session(pathlib.Path(sys.argv[1]))
+    print(json.dumps({"session": json.loads(content), "addresses": addresses}))
+except ValueError as problem:
+    print(json.dumps(str(problem)))
+`, file);
+  assert.equal(done.status, 0, done.stderr);
+  return JSON.parse(done.stdout);
+};
+
+test("a written scene is taken as it is, with its windows in order and its addresses named", (t) => {
+  const { session: taken, addresses } = session(t, { ...SCENE, settings: { shareTabsAcrossWindows: true } });
+  assert.deepEqual(taken, { ...SCENE, settings: { shareTabsAcrossWindows: true }, windowOrder: ["w-left"], focusedWindowId: "w-left" });
+  assert.deepEqual(addresses, ["https://example.com/"]);
+  assert.equal(session(t, { ...SCENE, focusedWindowId: "w-right" }).session.focusedWindowId, "w-right");
+});
+
+test("a real session, a secret or a scene that can't start is refused before anything is pushed", (t) => {
+  const real = JSON.parse(readFileSync(new URL("../../crates/ardia-state/tests/fixtures/session-v12.json", import.meta.url), "utf8"));
+  assert.match(session(t, real), /^it has cleanedTabs, closedGroups, .*like a real session/);
+  assert.match(session(t, { ...SCENE, tabs: [{ id: "t-page", url: `https://example.com/?k=ghp_${"a".repeat(36)}` }] }), /looks like it holds a secret/);
+  assert.match(session(t, { ...SCENE, groups: [{ id: "g", name: "x".repeat(200_000) }] }), /larger than 200 KB/);
+  assert.match(session(t, "{"), /^no readable session/);
+  assert.match(session(t, { version: 12, tabs: [] }), /^it needs tabs, version, windows/);
+  assert.match(session(t, { ...SCENE, windows: [] }), /^it needs a window/);
+  assert.match(session(t, { ...SCENE, tabs: [{ url: "https://example.com/" }] }), /every window and tab needs an id/);
+});
+
+test("the workflow hands the scene to the driver, which lays it over its own first window and settings", () => {
+  assert.equal(JSON.parse(python("print(json.dumps(film.SESSION))").stdout), "session.json");
+  assert.match(workflow, /-Session \$\(if \(Test-Path film-windows\/session\.json\) \{ "film-windows\/session\.json" \} else \{ "" \}\)/);
+  const order = ["$settings = @{", "$settings[$name] = $scene.settings[$name]", '$_[0] -eq "setting" }) { $name, $json', "$seed = @{", "$seed[$name] = $scene[$name]", "WriteAllText($sessionFile"].map((part) => driver.indexOf(part));
+  assert.ok(order.every((at, i) => at > (order[i - 1] ?? 0)), order.join());
+});
+
+test("the driver's scene keeps its own ids, and a setting step wins over the scene's settings", { skip: noPwsh }, (t) => {
+  const file = join(scratch(t), "scene.json");
+  writeFileSync(file, JSON.stringify({ ...SCENE, settings: { peekModifier: "alt", shareTabsAcrossWindows: true } }));
+  const body = driver.slice(driver.indexOf("$settings = @{"), driver.indexOf("if (-not (Test-Path -LiteralPath $sessionFile))"));
+  const made = `$Session = '${file}'; $screen = @{ Width = 1024; Height = 768 }; $strip = 64; $steps = @(, @("setting", 'peekModifier "shift"')); ${body}; $seed | ConvertTo-Json -Depth 20 -Compress`;
+  const done = spawnSync("pwsh", ["-NoProfile", "-Command", made], { encoding: "utf8" });
+  const seed = JSON.parse(done.stdout);
+  assert.deepEqual(seed.windows, SCENE.windows);
+  assert.deepEqual(seed.tabs, SCENE.tabs);
+  assert.deepEqual([seed.version, seed.settings.peekModifier, seed.settings.shareTabsAcrossWindows, seed.settings.cliControl], [12, "shift", true, true]);
+  assert.equal(seed.profiles.default.name, "Personal");
+});

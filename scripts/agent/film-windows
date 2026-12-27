@@ -20,7 +20,8 @@ x64 app that windows.yml already built, with the engine its commit pins, on the 
 and keyboard input. The two recordings come back and are stitched side by side, before on the left, after on the right.
 
   scripts/agent/film-windows --scenario FILE --out VIDEO.mp4 [--before REF] [--after REF]
-                             [--before-engine RUN] [--after-engine RUN] [--extension FOLDER] [--minutes N] [--dry-run]
+                             [--before-engine RUN] [--after-engine RUN] [--extension FOLDER] [--session FILE] [--minutes N]
+                             [--dry-run]
 
 --after is a commit on GitHub whose Windows workflow uploaded windows-x64-bins (default: HEAD). --before defaults to the
 newest main commit at or before the merge base that has one, else the newest on main. A strip along the bottom of the
@@ -36,6 +37,11 @@ public repository and can still be found by commit after the branch is gone, so 
 with a dot stay out. Only file types a browser extension is made of are taken, and a file that is named like a secret or
 holds a known kind of key is refused. That can't catch every secret, so read the list of files that --dry-run prints.
 It needs macOS or Linux, because Python on Windows can't read a folder without following its junctions.
+--session starts both sides from a scene you wrote, such as two windows with a folder, with ids the control steps can name.
+It is a JSON file in the form of Ardia's session.json with version, windows and tabs, and where needed profiles,
+profileOrder, windowOrder, focusedWindowId, groups, splits and settings. What it leaves out is filled in, and a setting
+step wins over its settings. Never use a real session: the file goes on the public branch too, and any other field, which
+a real one always has, is refused. --dry-run prints the addresses in it.
 Before the film starts, each side checks that the running Ardia loaded the chrome.dll of the engine it was given and
 that it lists the extension as on. It stops with the reason when one isn't so.
 
@@ -69,6 +75,10 @@ ENGINE = "engine-dev-win-x64"
 ENGINE_WORKFLOW = ".github/workflows/engine-ci.yml"
 EXTENSION = "extension.tar.gz"
 LARGEST_EXTENSION = 20_000_000
+SESSION = "session.json"
+LARGEST_SESSION = 200_000
+SESSION_NEEDS = {"version", "windows", "tabs"}
+SESSION_TAKES = SESSION_NEEDS | {"profiles", "profileOrder", "windowOrder", "focusedWindowId", "groups", "splits", "settings"}
 EXTENSION_TYPES = set(".json .js .mjs .html .htm .css .png .jpg .jpeg .gif .webp .svg .ico .wasm .woff .woff2 .ttf .otf .mp3 .ogg .wav .txt .md .map".split())
 SECRET_NAME = re.compile(r"secret|credential|passw(or)?d|service[-_ ]?account|private[-_ ]?key|api[-_ ]?key|id_(rsa|dsa|ecdsa|ed25519)", re.IGNORECASE)
 WINDOWS_CANT_HOLD = re.compile(r'^(con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³]) *(\.|$)|[<>:"\\|?*\x00-\x1f]|[. ]$', re.IGNORECASE)
@@ -250,6 +260,29 @@ def pack_extension(folder):
     return packed.getvalue(), names
 
 
+def read_session(path):
+    try:
+        content = path.read_bytes()
+        session = json.loads(content.decode("utf-8-sig"))
+    except (OSError, ValueError) as problem:
+        raise ValueError(f"no readable session ({problem})") from None
+    if len(content) > LARGEST_SESSION:
+        raise ValueError(f"it is larger than {LARGEST_SESSION // 1000} KB")
+    if not isinstance(session, dict) or not SESSION_NEEDS <= session.keys():
+        raise ValueError(f"it needs {', '.join(sorted(SESSION_NEEDS))}")
+    if other := sorted(session.keys() - SESSION_TAKES):
+        raise ValueError(f"it has {', '.join(other)}, like a real session, and the film branch is public; write a scene of its own")
+    if SECRET_CONTENT.search(content):
+        raise ValueError("it looks like it holds a secret, and the film branch is public")
+    windows, tabs = session["windows"], session["tabs"]
+    if not windows or not all(isinstance(one, dict) and one.get("id") for one in [*windows, *tabs]):
+        raise ValueError("it needs a window, and every window and tab needs an id")
+    session.setdefault("windowOrder", [window["id"] for window in windows])
+    session.setdefault("focusedWindowId", session["windowOrder"][0])
+    addresses = sorted({tab["url"] for tab in tabs if tab.get("url")})
+    return (json.dumps(session) + "\n").encode(), addresses
+
+
 def trusted_main():
     out("bash", "scripts/lib/git-fetch", "-q", "origin", "main")
     commit = out("git", "rev-parse", "FETCH_HEAD")
@@ -258,10 +291,10 @@ def trusted_main():
     return commit
 
 
-def scratch_commit(scenario, plan, extension=None, minutes=None):
+def scratch_commit(scenario, plan, extension=None, minutes=None, session=None):
     main_commit = trusted_main()
     workflow = out("git", "show", f"{main_commit}:{WORKFLOW}")
-    for option, asked, handles in (("another engine", any("engine" in build for build in plan.values()), ENGINE), ("another extension", extension, EXTENSION), ("a long film", minutes, LONG_FILMS)):
+    for option, asked, handles in (("another engine", any("engine" in build for build in plan.values()), ENGINE), ("another extension", extension, EXTENSION), ("a long film", minutes, LONG_FILMS), ("a session", session, SESSION)):
         if asked and handles not in workflow:
             fail(f"main's {WORKFLOW} can't take {option} yet, so the film would leave it out; nothing was pushed")
     with tempfile.TemporaryDirectory() as folder:
@@ -271,6 +304,8 @@ def scratch_commit(scenario, plan, extension=None, minutes=None):
         files = {"scenario.txt": scenario.encode(), "plan.json": (json.dumps({**plan, "minutes": minutes} if minutes else plan) + "\n").encode()}
         if extension:
             files[EXTENSION] = extension
+        if session:
+            files[SESSION] = session
         for name, content in files.items():
             written = pathlib.Path(folder) / name
             written.write_bytes(content)
@@ -343,6 +378,7 @@ def main():
     parser.add_argument("--before-engine", type=int)
     parser.add_argument("--after-engine", type=int)
     parser.add_argument("--extension", type=pathlib.Path)
+    parser.add_argument("--session", type=pathlib.Path)
     parser.add_argument("--minutes", type=int)
     parser.add_argument("--dry-run", action="store_true")
     asked = parser.parse_args()
@@ -357,6 +393,10 @@ def main():
         extension, public = pack_extension(asked.extension) if asked.extension else (None, [])
     except ValueError as problem:
         fail(f"{asked.extension}: {problem}")
+    try:
+        session, addresses = read_session(asked.session) if asked.session else (None, [])
+    except ValueError as problem:
+        fail(f"{asked.session}: {problem}")
     if not asked.dry_run and not shutil.which("ffmpeg"):
         fail("ffmpeg isn't installed (brew install ffmpeg)")
     after = out("git", "rev-parse", f"{asked.after}^{{commit}}")
@@ -369,11 +409,13 @@ def main():
     print(f"{len(steps)} steps; {', '.join(named)}" + (f"; extension {asked.extension}" if extension else "") + (f"; waits up to {asked.minutes} minutes" if asked.minutes else ""), flush=True)
     if public:
         print(f"on a public branch: {', '.join(public)}", flush=True)
+    if session:
+        print(f"on a public branch: {SESSION} with {', '.join(addresses) or 'no addresses'}", flush=True)
     if asked.dry_run:
         return
     signal.signal(signal.SIGTERM, lambda *_: sys.exit("film-windows: stopped"))
     branch = f"{LONG_FILMS if asked.minutes else 'film-windows/'}{after[:10]}-{secrets.token_hex(3)}"
-    commit = scratch_commit(scenario, plan, extension, asked.minutes)
+    commit = scratch_commit(scenario, plan, extension, asked.minutes, session)
     try:
         try:
             out("git", "push", "origin", f"{commit}:refs/heads/{branch}")

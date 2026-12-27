@@ -8,7 +8,8 @@ use ardia_state::windows::WindowKind;
 fn a_search_typed_in_a_shared_top_app_asks_about_the_page_that_opens() {
     let _scope = ControlScope::isolated();
     let f = Fixture::new("shared-top-app");
-    f.hold_clock();
+    let now = Instant::now();
+    f.app.set_clock(move || now);
     f.subscribe(json!([]));
     let act = |action: Action| {
         let outcome = f.app.dispatch_action(action).expect("done");

@@ -139,7 +139,7 @@ fn the_files_search_engine_must_be_one_the_last_active_profile_has() {
             .profile
             .unwrap();
 
-        let owner = if own { personal } else { work };
+        let owner = if own { &personal } else { &work };
         app.dispatch_action(Action::UpdateSettings {
             patch: SettingsPatch::new().set(
                 "extensionSearchEngines",
@@ -168,6 +168,21 @@ fn the_files_search_engine_must_be_one_the_last_active_profile_has() {
         let chosen = app.store().snapshot().settings.search_engine.clone();
         assert_eq!(chosen == "extension:aaa", own, "{chosen}");
         assert_eq!(theme.problems().is_empty(), own, "{:?}", theme.problems());
+
+        let reported = theme.problems();
+        let window = app.store().snapshot().window_order[0].clone();
+        app.dispatch_action(Action::SwitchProfile {
+            window,
+            profile: work.clone(),
+        })
+        .unwrap();
+        pump(&app);
+        assert_eq!(app.store().snapshot().last_active_profile(), work);
+
+        theme.reconcile();
+        pump(&app);
+        assert_eq!(theme.problems(), reported);
+        assert_eq!(app.store().snapshot().settings.search_engine, chosen);
         theme.stop();
     }
 }

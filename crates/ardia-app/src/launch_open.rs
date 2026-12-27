@@ -245,51 +245,66 @@ impl LaunchProgress {
             app.control_admits(connection, OPEN_WINDOW)?;
             Ok::<_, ControlError>(app)
         };
-        let state = app()?.store().snapshot();
-        let profile = self.profile(&state);
-        let search = state.default_search_engine(&profile).url;
-        let Some(url) = launch_window_target(&input, &search) else {
-            return Ok(());
-        };
-
-        if private {
-            return self.open_decided(app()?.as_ref(), true, Some(url), Some(profile), counters);
-        }
-        let (send, receive) = futures::channel::oneshot::channel();
-        {
-            let app = app()?;
-            let ask = OpeningAsk {
-                url: url.clone(),
-                via: if self.window.is_some() {
-                    "newTab"
-                } else {
-                    "external"
-                },
-                window: self.window.clone(),
-                tab: None,
-                profile: self
-                    .window
-                    .as_ref()
-                    .and_then(|id| state.window(id.as_str()))
-                    .map(|w| w.profile_id.clone()),
+        loop {
+            let state = app()?.store().snapshot();
+            let profile = self.profile(&state);
+            let search = state.default_search_engine(&profile).url;
+            let Some(url) = launch_window_target(&input, &search) else {
+                return Ok(());
             };
-            app.decide_outside_opening_then(ask, move |_, verdict| {
-                let _ = send.send(verdict);
-            });
-        }
-        let verdict = receive
-            .await
-            .map_err(|_| ControlError::new("failed", QUITTING))?;
-        if let Some(url) = admitted_link(url, verdict) {
-            let settings = matches!(
-                crate::links::app_link_action(&url),
-                Some(crate::links::AppLinkAction::Settings(_))
-            );
-            if settings || handoff::allows_link(app()?.as_ref(), &url).await? {
-                self.open_decided(app()?.as_ref(), false, Some(url), Some(profile), counters)?;
+
+            if private {
+                return self.open_decided(
+                    app()?.as_ref(),
+                    true,
+                    Some(url),
+                    Some(profile),
+                    counters,
+                );
             }
+            let (send, receive) = futures::channel::oneshot::channel();
+            {
+                let app = app()?;
+                let ask = OpeningAsk {
+                    url: url.clone(),
+                    via: if self.window.is_some() {
+                        "newTab"
+                    } else {
+                        "external"
+                    },
+                    window: self.window.clone(),
+                    tab: None,
+                    profile: self
+                        .window
+                        .as_ref()
+                        .and_then(|id| state.window(id.as_str()))
+                        .map(|w| w.profile_id.clone()),
+                };
+                app.decide_outside_opening_then(ask, move |_, verdict| {
+                    let _ = send.send(verdict);
+                });
+            }
+            let verdict = receive
+                .await
+                .map_err(|_| ControlError::new("failed", QUITTING))?;
+            if let Some(url) = admitted_link(url, verdict) {
+                let settings = matches!(
+                    crate::links::app_link_action(&url),
+                    Some(crate::links::AppLinkAction::Settings(_))
+                );
+                if settings || handoff::allows_link(app()?.as_ref(), &url).await? {
+                    let app = app()?;
+                    if self.window.is_none()
+                        && !app.store().snapshot().profiles.contains_key(&profile)
+                    {
+                        continue;
+                    }
+
+                    self.open_decided(app.as_ref(), false, Some(url), Some(profile), counters)?;
+                }
+            }
+            return Ok(());
         }
-        Ok(())
     }
 
     async fn run(
@@ -1933,5 +1948,41 @@ mod tests {
             newest_window(&app),
             (WindowKind::Main, work, launch(&[WORK_ANSWER]))
         );
+    }
+
+    #[test]
+    fn a_held_launch_search_is_searched_again_when_its_profile_is_deleted() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let dir = tempfile::tempdir().unwrap();
+        let hooks = json!({ "hooks": [
+            { "name": "Ask", "on": "tab.opening", "match": ["*://find.example/*"], "run": ["/bin/cat"] }
+        ] });
+        let app = app_with_hooks(dir.path(), hooks.clone());
+        let runner = Runner::serve(&app, &hooks, 9_389_006);
+        let personal = app.store().snapshot().last_active_profile();
+        let work = search_work_with_an_extension(&app);
+        focus_private_window_of(&app, &work);
+        app.open_switch_window(
+            false,
+            launch(&["rust book"]),
+            &[super::SWITCH_WINDOWS_OPENED],
+        );
+        settle(&app);
+        runner.asked("https://find.example/");
+
+        focus_first_window(&app);
+        app.dispatch_action(ardia_state::actions::Action::DeleteProfile {
+            profile: work.clone(),
+        })
+        .unwrap();
+        settle(&app);
+        assert!(!app.store().snapshot().profiles.contains_key(&work));
+        runner.answer(&app, "https://find.example/", json!({}));
+
+        let (kind, profile, urls) = newest_window(&app);
+        assert_eq!((kind, profile), (WindowKind::Main, personal));
+        assert_eq!(urls.len(), 1);
+        assert!(urls[0].contains("rust%20book"), "{urls:?}");
+        assert!(!urls[0].contains("find.example"), "{urls:?}");
     }
 }

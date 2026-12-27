@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 
+use ardia_state::ProfileId;
 use ardia_theme::theme_file::{self, ThemeRoles};
 use ardia_ui::host_data::HostTopics;
 use parking_lot::Mutex;
@@ -527,21 +528,26 @@ pub fn wired(coordinator: &Arc<AppCoordinator>, config_dir: PathBuf) -> Arc<Conf
         }
     });
     let reader: Weak<AppCoordinator> = Arc::downgrade(coordinator);
-    let last_read_settings: Mutex<Option<Option<Value>>> = Mutex::new(None);
+    let last_read_settings: Mutex<Option<(Option<Value>, ProfileId)>> = Mutex::new(None);
     theme.on_settings(move |doc| {
         let Some(c) = reader.upgrade() else {
             return Vec::new();
         };
         let state = c.store().snapshot();
-        let settings = state.settings_in(&state.last_active_profile());
-        let read = crate::config_settings::read(doc, &settings, &state.profile_order);
         let file_settings = doc.get("settings").cloned();
-        let file_changed = {
+        let (file_changed, profile) = {
             let mut last = last_read_settings.lock();
-            let changed = last.as_ref() != Some(&file_settings);
-            *last = Some(file_settings);
-            changed
+            match last.as_ref().filter(|(read, _)| *read == file_settings) {
+                Some((_, profile)) => (false, profile.clone()),
+                None => {
+                    let profile = state.last_active_profile();
+                    *last = Some((file_settings, profile.clone()));
+                    (true, profile)
+                }
+            }
         };
+        let settings = state.settings_in(&profile);
+        let read = crate::config_settings::read(doc, &settings, &state.profile_order);
         let differs = !crate::config_settings::changed(&read.values, &state.settings).is_empty();
         if differs && !file_changed {
             let values = read.values.clone();

@@ -12,6 +12,20 @@ const ENGINE: &str = "ARDIA_ENGINE_UNDER_TEST";
 const DEADLINE: Duration = Duration::from_secs(60);
 const SETTLE: Duration = Duration::from_millis(5);
 
+struct Profile(PathBuf);
+
+impl Drop for Profile {
+    fn drop(&mut self) {
+        let begin = Instant::now();
+        while std::fs::remove_dir_all(&self.0).is_err()
+            && self.0.exists()
+            && begin.elapsed() < Duration::from_secs(10)
+        {
+            thread::sleep(SETTLE);
+        }
+    }
+}
+
 fn serve_a_page() -> String {
     let listener = TcpListener::bind("127.0.0.1:0");
     assert!(listener.is_ok(), "{:?}", listener.as_ref().err());
@@ -57,11 +71,14 @@ fn the_shell_drives_the_built_engine() {
     let data = std::env::temp_dir().join(format!("ardia-real-engine-{}", std::process::id()));
     let made = std::fs::create_dir_all(&data);
     assert!(made.is_ok(), "{made:?}");
+    let data = Profile(data);
     let mut profile = std::ffi::OsString::from("--user-data-dir=");
-    profile.push(data.join("Chromium"));
+    profile.push(data.0.join("Chromium"));
     let mut launch = EngineLaunch::new(PathBuf::from(program));
     launch.args = vec!["--ardia-out-of-process-engine".into(), profile];
-    launch.envs.push(("ARDIA_DATA_DIR".into(), data.into()));
+    launch
+        .envs
+        .push(("ARDIA_DATA_DIR".into(), data.0.clone().into()));
 
     let started = EngineHost::start(
         launch,

@@ -196,6 +196,10 @@ any live ─Shutdown─▶ Stopping ─Exited or Tick(grace)─▶ Kill ─▶ S
   `stable_after_ms` of uninterrupted life the consecutive count resets; after `max_consecutive_restarts` crashes in a
   row the supervisor stops in `Failed` and the UI shows the engine error page instead of a restart storm.
 - Epochs never wrap: `EngineEpoch::next` is checked, and exhaustion is `Failed`.
+- Every loss is counted in `usage_counts` when sharing is on (`health.rs`, `crates/ardia-telemetry/src/engine_process.rs`):
+  `engine_process_crashes`, `_hangs`, `_startup_timeouts` or `_spawn_failures` for the cause, and
+  `engine_process_restarts` or `_restarts_given_up` for what the supervisor did next. A requested shutdown counts
+  nothing. They are counts only, with no URL, title or free text.
 - `Stopped` and `Failed` are terminal: no input spawns again.
 
 The OS adapter (`process.rs`) makes teardown total:

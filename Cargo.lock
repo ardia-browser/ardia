@@ -467,6 +467,7 @@ name = "ardia-engine-ipc"
 version = "0.3.0"
 dependencies = [
  "ardia-platform",
+ "ardia-telemetry",
  "libc",
  "log",
  "windows-sys 0.61.2",

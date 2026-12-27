@@ -4,6 +4,7 @@ pub mod client;
 pub mod engine;
 pub mod epoch;
 pub mod frame;
+mod health;
 pub mod host;
 pub mod message;
 pub mod process;

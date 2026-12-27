@@ -6,9 +6,12 @@ use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError, sync_cha
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use ardia_telemetry::scope::Carried;
+
 use crate::client::{EngineClient, HostSide, OutboundCommand, connect};
 use crate::epoch::{EngineEpoch, Stamped};
 use crate::frame::FrameReader;
+use crate::health;
 use crate::message::{EngineEvent, EngineMessage, LossReason, ShellMessage};
 use crate::process::{EngineChannel, EngineLaunch, EngineProcess};
 use crate::supervisor::{
@@ -104,10 +107,11 @@ impl EngineHost {
             connect(config.command_capacity.max(1), config.event_capacity.max(1));
         let shared = Arc::new(Shared::default());
         let driver_shared = Arc::clone(&shared);
+        let telemetry = Carried::here();
         let driver = thread::Builder::new()
             .name("ardia-engine-supervisor".into())
             .spawn(move || {
-                Driver::new(launch, config, side, driver_shared).run();
+                telemetry.run(|| Driver::new(launch, config, side, driver_shared).run());
             })?;
         client.wake_with(driver.thread().clone());
         Ok((
@@ -319,10 +323,11 @@ impl Driver {
                 self.send_control(epoch, &ShellMessage::Shutdown)
             }
             SupervisorAction::Kill { epoch, reason } => {
-                if let Some(mut generation) = self
+                let ended = self
                     .generation
-                    .take_if(|generation| generation.epoch == epoch)
-                {
+                    .take_if(|generation| generation.epoch == epoch);
+                health::count_loss(reason, ended.is_some(), self.supervisor.state());
+                if let Some(mut generation) = ended {
                     self.teardown(&mut generation);
                 }
                 self.stalled = None;

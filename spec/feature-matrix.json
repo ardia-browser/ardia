@@ -136,6 +136,15 @@
       "iphone": "shared",
       "android": "shared"
     },
+    "https-only": {
+      "title": "Warning before every site without HTTPS, for Chromium tabs",
+      "core": "platform-native",
+      "macos": "implemented",
+      "windows": "implemented",
+      "linux": "implemented",
+      "iphone": "desktop-only:desktop-devtools-and-engine",
+      "android": "desktop-only:desktop-devtools-and-engine"
+    },
     "incognito": {
       "title": "Incognito / Private browsing",
       "core": "mobile-store",

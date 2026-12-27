@@ -1775,6 +1775,7 @@ mod tests {
                     "addressesAutofilled": false,
                     "cardsAutofilled": true,
                     "preloadPages": true,
+                    "httpsOnly": true,
                 }),
             );
             let info = s.engine.profile_info(s.profile).unwrap();
@@ -1783,7 +1784,8 @@ mod tests {
             assert!(info.passwords_offered);
             assert!(!info.addresses_autofilled);
             assert!(info.cards_autofilled);
-            assert!(info.preload_pages);
+            assert!(info.page_loads.preload_pages);
+            assert!(info.page_loads.https_only);
             assert_eq!(
                 last(&s.host),
                 (
@@ -1801,6 +1803,7 @@ mod tests {
                 ),
                 (ProfileFlag::CardsAutofilled, "cardsAutofilled", false),
                 (ProfileFlag::PreloadPages, "preloadPages", true),
+                (ProfileFlag::HttpsOnly, "httpsOnly", true),
             ] {
                 s.engine.set_profile_flag(s.profile, flag, on).unwrap();
                 assert_eq!(

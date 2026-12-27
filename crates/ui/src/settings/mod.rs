@@ -1866,6 +1866,7 @@ impl SettingsWindowView {
                     crate::host::ProfileFlagKind::AddressesAutofilled,
                     crate::host::ProfileFlagKind::CardsAutofilled,
                     crate::host::ProfileFlagKind::PreloadPages,
+                    crate::host::ProfileFlagKind::HttpsOnly,
                 ]
                 .into_iter()
                 .find(|flag| rest.starts_with(&format!("{}:", panes::flag_key(*flag))));

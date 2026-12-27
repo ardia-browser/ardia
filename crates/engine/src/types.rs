@@ -9,9 +9,11 @@ use serde_json::{Map, Value};
 
 mod container_id;
 mod page_slot;
+mod profile_flags;
 mod tab_offer;
 pub use container_id::{MAX_CONTAINER_ID_BYTES, valid_container_id};
 pub use page_slot::{PageHole, PageSlot};
+pub use profile_flags::{PageLoads, ProfileFlag};
 pub use tab_offer::{OfferClick, PopupBounds, TabOffer};
 
 macro_rules! engine_id {
@@ -286,15 +288,6 @@ impl Adoption {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum ProfileFlag {
-    PasswordsOffered,
-    AddressesAutofilled,
-    CardsAutofilled,
-    PreloadPages,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub enum BrowsingDataKind {
     Cache,
     Downloads,
@@ -500,7 +493,8 @@ pub struct ProfileInfo {
     pub passwords_offered: bool,
     pub addresses_autofilled: bool,
     pub cards_autofilled: bool,
-    pub preload_pages: bool,
+    #[serde(flatten)]
+    pub page_loads: PageLoads,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

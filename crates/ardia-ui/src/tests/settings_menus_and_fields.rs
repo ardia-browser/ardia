@@ -678,6 +678,16 @@ fn leaving_a_submenu_shows_the_row_it_came_from(cx: &mut TestAppContext) {
         press(cx, "right");
         assert_eq!(rows(cx).offset().y, place, "scrolled by {by}");
     }
+    for (key, row) in [("home", "menu-back"), ("end", "menu-item:color29")] {
+        press(cx, key);
+        in_view(cx, row);
+        let place = rows(cx).offset().y;
+        press(cx, "left");
+        in_view(cx, "menu-item:color");
+        press(cx, "right");
+        assert_eq!(rows(cx).offset().y, place, "after {key}");
+        in_view(cx, row);
+    }
     crate::scale::set(1.);
 }
 

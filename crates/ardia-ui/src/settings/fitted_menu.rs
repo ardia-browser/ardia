@@ -421,13 +421,25 @@ struct OpenMenu {
     p: Palette,
     focus: FocusHandle,
     previous: Option<FocusHandle>,
-    scrolls: HashMap<Option<usize>, MenuScroll>,
+    levels: HashMap<Option<usize>, Level>,
+}
+
+#[derive(Default)]
+struct Level {
+    scroll: MenuScroll,
     active: Option<usize>,
 }
 
+impl Level {
+    fn go_to(&mut self, row: usize) {
+        self.active = Some(row);
+        self.scroll.show_row(row);
+    }
+}
+
 impl OpenMenu {
-    fn scroll(&mut self) -> &MenuScroll {
-        self.scrolls.entry(self.submenu).or_default()
+    fn level(&mut self) -> &mut Level {
+        self.levels.entry(self.submenu).or_default()
     }
 }
 
@@ -439,7 +451,7 @@ impl Popup {
     #[cfg(test)]
     pub(crate) fn rows(&self) -> Option<gpui::ScrollHandle> {
         let menu = self.0.as_ref()?;
-        Some(menu.scrolls.get(&menu.submenu)?.rows.clone())
+        Some(menu.levels.get(&menu.submenu)?.scroll.rows.clone())
     }
 
     pub(crate) fn show(
@@ -475,8 +487,7 @@ impl Popup {
                 p,
                 focus: focus.clone(),
                 previous,
-                scrolls: HashMap::new(),
-                active: None,
+                levels: HashMap::new(),
             });
             window.defer(cx, move |window, cx| window.focus(&focus, cx));
             cx.notify();
@@ -489,16 +500,14 @@ impl Popup {
         cx.notify();
         let choice = match event {
             MenuEvent::Active(index) => {
-                menu.active = Some(index);
-                menu.scroll().show_row(index);
+                menu.level().go_to(index);
                 return;
             }
             MenuEvent::Pick(index) => {
                 if menu.submenu.is_some() && index == 0 {
                     let above = &menu.items[..menu.submenu.take().unwrap_or(0)];
                     let row = above.iter().filter(|i| !i.separator).count();
-                    menu.active = Some(row);
-                    menu.scroll().show_row(row);
+                    menu.level().go_to(row);
                     return;
                 }
                 let items = menu
@@ -517,7 +526,6 @@ impl Popup {
                 }
                 if !item.children.is_empty() {
                     menu.submenu = Some(slot);
-                    menu.active = None;
                     return;
                 }
                 Some(item.id.clone())
@@ -542,7 +550,8 @@ impl Render for Popup {
         let Some(menu) = &mut self.0 else {
             return gpui::Empty.into_any_element();
         };
-        let scroll = menu.scroll().clone();
+        let level = menu.level();
+        let (scroll, active) = (level.scroll.clone(), level.active);
         let mut items = Vec::new();
         let rows = match menu.submenu {
             Some(i) => {
@@ -594,7 +603,7 @@ impl Render for Popup {
             pane_left: self.1,
             focus: &menu.focus,
             scroll: &scroll,
-            active: menu.active,
+            active,
             priority: crate::window::overlay_layers::MENU_PRIORITY_BASE,
         };
         render_surface(

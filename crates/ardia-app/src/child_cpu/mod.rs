@@ -70,8 +70,9 @@ pub fn argv_of(procargs: &[u8]) -> Option<Vec<String>> {
 mod tests {
     use super::*;
     use crate::platform::child_counters::{
-        ProcessTimes, ProcessTree, bytes_from_memory_counters, collect_descendants, page_readings,
+        ProcessTimes, ProcessTree, collect_descendants, page_readings,
     };
+    use crate::platform::child_memory::bytes_from_memory_counters;
 
     #[test]
     fn only_page_renderers_are_watched() {

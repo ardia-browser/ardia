@@ -323,7 +323,7 @@ fn publish_slots(data: &Path, slots: &[u8]) -> io::Result<()> {
 
 fn create_pool(data: &Path, name: &str, descriptor: &Descriptor) -> io::Result<Vec<Pipe>> {
     let mut instances = Vec::with_capacity(PIPE_INSTANCES);
-    let first = super::claim_first_instance(
+    let first = super::platform::claim_first_instance(
         || create_instance(name, true, descriptor).map_err(taken_when_busy),
         || pipe_exists(name),
     )

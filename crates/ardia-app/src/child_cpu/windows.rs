@@ -19,10 +19,10 @@ use windows_sys::Win32::System::Threading::{
 
 use crate::busy_tabs::CpuReading;
 use crate::platform::child_counters::{
-    MAX_CHILDREN, ProcessTimes, ProcessTree, bytes_from_memory_counters, collect_descendants,
-    page_readings,
+    MAX_CHILDREN, ProcessTimes, ProcessTree, collect_descendants, page_readings,
 };
 pub use crate::platform::child_cpu_stub::gpu_processes;
+use crate::platform::child_memory::bytes_from_memory_counters;
 
 const MAX_DEPTH: u8 = 3;
 const TICKS_PER_MS: f64 = 10_000.0;

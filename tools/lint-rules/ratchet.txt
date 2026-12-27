@@ -2,7 +2,6 @@ clone-to-compare crates/ardia-state/src/actions/tab_ops.rs 1 only_progress_chang
 clone-to-compare crates/ardia-ui/src/window/active_switch.rs 2 active_tab_only and same_apart_from_active clone state to skip a field; compare fields in place under #12505
 hand-rolled-file-url crates/ardia-omnibox/src/url.rs 1 the omnibox's typed /path input keeps a typed # or ? as the URL's fragment or query, so only its spaces are encoded
 os-split-outside-adapter crates/ardia-app/src/boot.rs 1 native: the engine names profile folders differently on Windows
-os-split-outside-adapter crates/ardia-app/src/child_cpu/counters.rs 1 native: reads Windows memory counters
 os-split-outside-adapter crates/ardia-app/src/cli/mod.rs 2 native: the engine's profile folder and the macOS bundle id
 os-split-outside-adapter crates/ardia-app/src/control_doorbell/transport/mod.rs 2 native: a Unix socket's peer credentials
 os-split-outside-adapter crates/ardia-app/src/control_methods.rs 3 native: Unix open flags and file metadata
@@ -13,12 +12,8 @@ os-split-outside-adapter crates/ardia-app/src/file_arms/mod.rs 1 history: file t
 os-split-outside-adapter crates/ardia-app/src/folder_watch/backend.rs 6 native: Windows watches a folder's parents by itself
 os-split-outside-adapter crates/ardia-app/src/handoff.rs 1 history: window focus alone decides on Linux and Windows; GPUI knows app activity everywhere
 os-split-outside-adapter crates/ardia-app/src/host_window/mod.rs 1 native: reads a window's geometry from Windows
-os-split-outside-adapter crates/ardia-app/src/import/discovery.rs 1 native: other browsers keep their data in other folders per OS
-os-split-outside-adapter crates/ardia-app/src/import/paths.rs 2 native: the home folder and app data variables per OS
 os-split-outside-adapter crates/ardia-app/src/instance/mod.rs 3 native: Linux passes a desktop activation token, macOS a launch window
-os-split-outside-adapter crates/ardia-app/src/ipc.rs 1 native: claims the first Windows pipe instance
 os-split-outside-adapter crates/ardia-app/src/media/pip.rs 1 history: captions in Picture in Picture are macOS only until #13147
-os-split-outside-adapter crates/ardia-app/src/plugins/v3/bridge.rs 7 native: wakes a blocked accept through a Unix pipe
 os-split-outside-adapter crates/ardia-app/src/plugins/v3/host/net/websocket/mod.rs 1 native: Windows can't wait on the socket and the queue together
 os-split-outside-adapter crates/ardia-app/src/popup_host/fake.rs 1 history: the test host repeats the OS question of the real one
 os-split-outside-adapter crates/ardia-app/src/popup_host/mod.rs 2 native: tells the popup policy which OS it runs on

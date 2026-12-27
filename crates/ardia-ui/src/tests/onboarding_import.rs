@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use ardia_state::model::TabLayout;
 use gpui::accesskit::Role;
 use gpui::{TestAppContext, WindowHandle};
 
@@ -478,6 +479,91 @@ fn a_second_import_waits_its_own_time_before_it_shows_its_result(cx: &mut TestAp
     assert_eq!(shown, [false, false, false, true]);
 }
 
+#[gpui::test]
+fn a_file_import_started_while_the_last_one_finishes_shows_its_result(cx: &mut TestAppContext) {
+    for problem in [None, Some("Not a zip file")] {
+        let (host, handle) = welcome(cx);
+        card(cx, handle, Source::Chrome);
+        let import = press_import(cx, &host, handle, "Import from Chrome");
+        let first = if problem.is_some() {
+            "import:safariFile:/exports/Broken.zip"
+        } else {
+            "import:start"
+        };
+        for (command, problem) in [(first, problem), ("import:safariFile:/exports/a.zip", None)] {
+            send(cx, import, command);
+            let mut progress = host.import_progress().expect("a run");
+            progress.finished = true;
+            progress.error = problem.map(str::to_owned);
+            host.set_import_progress(Some(progress));
+            cx.run_until_parked();
+            assert!(!import.read_view(cx, |view, _| view.showing_done()));
+        }
+        cx.executor().advance_clock(DONE_DELAY);
+        cx.run_until_parked();
+        assert!(import.read_view(cx, |view, _| view.showing_done()));
+        send(cx, import, "import:done");
+        handle.with_view(cx, |_, window, _| window.remove_window());
+        cx.run_until_parked();
+    }
+}
+
+#[gpui::test]
+fn a_safari_import_to_try_again_never_reads_as_incomplete(cx: &mut TestAppContext) {
+    for (done, title, again) in [
+        (false, "Bring your stuff from Safari", "Import from Safari"),
+        (true, "Import from Safari incomplete", "Import Again"),
+    ] {
+        let (host, handle) = welcome(cx);
+        let on_a_mac = |cx: &mut TestAppContext| {
+            handle.with_view(cx, |view, _, _| {
+                let safari = |app: &str| app.ends_with("/Safari.app");
+                view.tiles = source_tiles_on(true, safari, &[]);
+            });
+            card(cx, handle, Source::Safari)[0].clone()
+        };
+        assert_eq!(on_a_mac(cx), "Bring your stuff from Safari");
+        let import = press_import(cx, &host, handle, "Import from Safari");
+        let fail = |cx: &mut TestAppContext, done: bool| {
+            send(cx, import, "import:safariFile:/exports/Broken.zip");
+            let mut progress = host.import_progress().expect("a run");
+            if done {
+                progress.stages[0].state = StageState::Done;
+            }
+            progress.fail("Not a zip file".to_owned());
+            host.set_import_progress(Some(progress));
+            cx.run_until_parked();
+            assert!(import.read_view(cx, |view, _| matches!(
+                view.stage(),
+                Stage::Safari { error: Some(_) }
+            )));
+        };
+        fail(cx, done);
+        if !done {
+            assert_eq!(on_a_mac(cx), "Importing from Safari…");
+        }
+        send(cx, import, "import:done");
+        assert_eq!(on_a_mac(cx), title);
+
+        let import = press_import(cx, &host, handle, again);
+        send(cx, import, "import:safariFile:/exports/Safari.zip");
+        let mut progress = host.import_progress().expect("a run");
+        progress.finished = true;
+        host.set_import_progress(Some(progress));
+        cx.run_until_parked();
+        assert_eq!(on_a_mac(cx), "Imported from Safari");
+        send(cx, import, "import:safariFile:/exports/Broken.zip");
+        let mut progress = host.import_progress().expect("a run");
+        progress.fail("Not a zip file".to_owned());
+        host.set_import_progress(Some(progress));
+        cx.run_until_parked();
+        assert_eq!(on_a_mac(cx), "Imported from Safari", "the good one stays");
+        send(cx, import, "import:done");
+        handle.with_view(cx, |_, window, _| window.remove_window());
+        cx.run_until_parked();
+    }
+}
+
 fn no_english(text: &str) {
     let mut rest = text.to_owned();
     for name in ["Google Chrome", "Chrome", "Windows", "Mac", "Cookie"] {
@@ -519,20 +605,20 @@ fn what_welcome_says_after_an_import_is_in_chinese_when_ardia_is(cx: &mut TestAp
                 no_english(&text);
             }
         }
-        handle.with_view(cx, |view, _, cx| {
-            let top = serde_json::json!("top");
-            view.change(patch(&[("tabLayout", top)]), false, cx);
-            for (_, label) in view.outro_shortcuts() {
-                no_english(label);
-            }
-        });
+        for layout in [TabLayout::Sidebar, TabLayout::Top] {
+            let window = host.store().snapshot().main_window_for(None).cloned();
+            host.dispatch(ardia_state::Action::SetTabLayout { window, layout });
+            cx.run_until_parked();
+            let labels = handle.read_view(cx, |view, _| view.outro_shortcuts());
+            labels.iter().for_each(|(_, label)| no_english(label));
+        }
         let settings = patch(&[("appearance", serde_json::json!("auto"))]);
         let choices = crate::onboarding::setup_code::SetupChoices {
             settings,
             ..Default::default()
         };
         for line in crate::onboarding::setup_code::describe(&choices) {
-            no_english(&line);
+            no_english(crate::i18n::tr(&line));
         }
         for platform in [Platform::Mac, Platform::Windows, Platform::Linux] {
             for key in [

@@ -1,6 +1,6 @@
 use gpui::Context;
 
-use crate::host_data::ImportProgress;
+use crate::host_data::{ImportProgress, StageState};
 use crate::i18n::{t, tf};
 use crate::import::{SAFARI, SAFARI_EXPORT, shortfall};
 use crate::onboarding::OnboardingWindowView;
@@ -19,6 +19,12 @@ pub fn import_id(progress: &ImportProgress) -> &str {
         SAFARI_EXPORT => SAFARI,
         id => id,
     }
+}
+
+fn safari_asks_to_try_again(progress: &ImportProgress) -> bool {
+    import_id(progress) == SAFARI
+        && progress.error.is_some()
+        && !progress.stages.iter().any(|s| s.state == StageState::Done)
 }
 
 impl SourceTile {
@@ -81,6 +87,7 @@ impl OnboardingWindowView {
         self.host
             .import_progress()
             .filter(|p| self.import_after.is_none_or(|after| p.run > after))
+            .filter(|p| !safari_asks_to_try_again(p))
     }
 
     pub(crate) fn import_from(&self, tile: &SourceTile) -> Option<ImportProgress> {

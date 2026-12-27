@@ -458,6 +458,7 @@ impl ImportWindowView {
             after_run,
         };
         self.target_menu = false;
+        (self.done_pending, self.done_ready) = (false, false);
         self.host
             .import_command(crate::host::ImportCommand::Run(Box::new(plan)));
         self.refresh_progress();
@@ -702,8 +703,7 @@ impl ImportWindowView {
                 "import:again" => {
                     self.stage = Stage::Choosing;
                     self.progress = None;
-                    self.done_pending = false;
-                    self.done_ready = false;
+                    (self.done_pending, self.done_ready) = (false, false);
                 }
                 "import:cancel" => {
                     if matches!(self.stage, Stage::Started { .. }) && !self.done_ready {

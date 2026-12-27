@@ -182,7 +182,9 @@ const GOALS: &[Witness] = &[
             && split.is_some_and(|v| v.tab_ids().iter().all(|p| !n.s.tabs[p].page.has_page()))
     }),
     ("the pane is a regular tab after the close", |m, n| {
-        pane_left_by_a_close(m, n).is_some_and(|t| !n.s.in_pinned_container(t.id.as_str()))
+        let relaunched = n.trace.iter().any(|step| matches!(**step, Step::Reload));
+        let regular = |t: &Arc<Tab>| !n.s.in_pinned_container(t.id.as_str());
+        !relaunched && pane_left_by_a_close(m, n).is_some_and(regular)
     }),
     ("the pane is pinned after the close", |m, n| {
         pane_left_by_a_close(m, n).is_some_and(|t| n.s.in_pinned_container(t.id.as_str()))

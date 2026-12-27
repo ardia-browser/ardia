@@ -222,6 +222,7 @@
     "chromium-win-autoplay-policy.patch": {"class": "permanent-core", "area": "tabs-and-session", "why": "Autoplay blocking on Windows"},
     "chromium-win-cancelled-sign-out.patch": {"class": "retire-phase-4", "group": "browser-view", "why": "WM_ENDSESSION handling of Chromium's top-level window", "gate": "The shell's own windows handle WM_ENDSESSION"},
     "chromium-win-companion-fullscreen.patch": {"class": "retire-phase-4", "group": "browser-view", "why": "Full screen of a companion BrowserView", "gate": "The shell owns full screen"},
+    "chromium-win-covered-windows.patch": {"class": "retire-phase-4", "group": "browser-view", "why": "Stops drawing fully covered Windows pages and keeps the last frame through resize", "gate": "The shell reports page visibility and retains the last frame across a covered resize", "override": "#14043: Chromium owns the page windows and its DelegatedFrameHost drops the last frame on a covered resize"},
     "chromium-win-data-dir-picks-profile.patch": {"class": "permanent-core", "area": "data-safety", "why": "A test instance never writes into another profile"},
     "chromium-win-devtools-other-clients.patch": {"class": "permanent-core", "area": "automation", "why": "Tells a person's DevTools from the engine's own"},
     "chromium-win-ends-at-once.patch": {"class": "permanent-core", "area": "performance", "why": "The process ends at once on a busy PC"},

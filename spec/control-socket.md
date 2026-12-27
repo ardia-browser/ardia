@@ -57,6 +57,7 @@ UI update still happens.
   Turning control off closes every program's connection, so a client whose request was still running sees the stream
   end rather than a reply and has to treat the outcome as unknown. `tab.sleep` answers `outcomes` per tab: `asleep`,
   `asking` (its page asks before it unloads), `shown`, `already`, `refused` or `gone`; `tab.wake` answers `loading`, `already`, `failed` or `gone`.
+  A pinned copy whose page is awake in another window is `already`: the page stays where it is and isn't loaded again.
 - **A request lives only while its connection and consent do.** While a request runs, `answer_parsed` (`ipc_wire.rs`)
   looks every 100 ms whether its connection is still live and its peer still there (`peer_hung_up`), and abandons the
   request when either is gone (`usage_counts.cli_socket_left_while_served`, which also counts a subscriber found gone
@@ -66,13 +67,13 @@ UI update still happens.
   search that resumes after its client left makes no handles (`still_answering` in `control_ops/history.rs`).
 - **A question leaves with its client.** While a confirmation that a request caused is up, Ardia checks that the client
   is there and control is on (`ask_for_caller` in `control_ops/kit.rs`, `close_in` in `control_ops/windows.rs`). When
-  either goes, the call ends and `windows.close` frees its one-close-per-window claim, so a later close asks again. On
-  macOS `windows.close`'s sheet is taken away too (`close_warnings/macos.rs`); elsewhere it stays until it is answered,
-  and a yes given after that changes nothing.
+  either goes, the call ends and `windows.close` frees its one-close-per-window claim, so a later close asks again. The
+  question of `windows.close` is taken away too (`close_warnings/macos.rs`, `close_warnings/platform.rs`). Where a dialog
+  can't be taken away it stays until it is answered, and a yes given after that changes nothing.
 - **The UI's path, not a shortcut.** Where the UI does more than one store call, the socket does the same:
   `windows.close` goes through the window close guard (it asks first when the user set **Ask before closing a window
-  with multiple tabs**, answers `refused` if they cancel, and keeps the last window to reopen). It shares the UI's
-  one-close-per-window guard (a second close of a window that is already asking or closing answers `refused`), and
+  with multiple tabs**, or while a download that isn't private runs, answers `refused` if they cancel, and keeps the last window to reopen). It shares the UI's
+  one-close-per-window guard (a second close of a window that is already asking, also with the close button's own download question, or closing answers `refused`, as does one whose question would replace a dialog open in that window or wait behind it, a native one included), asks again when the close would take a tab its question didn't count or when a download runs that it didn't name, even if the setting was turned off meanwhile. Pages that ask before they are left are asked before the close, one after the other, and both checks run again after each answer and once the pages that agreed have closed (`control_ops/windows/leaving.rs`). A page moved to another window meanwhile stays open. It
   decides whether a window is the last one at the moment its close commits, counting windows still animating closed as
   present, so two closes at once keep exactly one window to reopen. A close that is cancelled or refused (a tab arrived during the animation, or nobody could see the question) drops
   any last-window marker while a regular window is open, so the marker only ever sits on
@@ -135,6 +136,10 @@ UI update still happens.
   `incognito:Work`) resolves by name, while a real private profile ID stays `no_window`. When `profile` is omitted,
   `apply` uses the window's profile or the default profile, `tabs.list` does not filter by profile, and `workspace`
   includes every non-incognito space.
+- **The tab with the page.** A pinned tab open in several windows has one page; the other windows hold a copy of it.
+  Given a copy, `tabs.navigate`, `navigate`, `activate_tab`, `tabs.setPinnedUrl` and `tabs.returnToPinnedUrl` answer
+  with the tab that has the page, which can be another id than the one sent. `apply`'s `tab.activate` does too
+  (`spec/automation.md`).
 - **Errors** are a `ControlError` (`ipc.rs`): `bad_request` (params don't match the schema, or a value is wrong),
   `unknown_method`, `no_window` (no such window, tab, profile, group, split, bookmark or download the command may use),
   `refused` (Ardia won't do that, with the reason), `failed` (it tried and it didn't happen), `password_manager_plugin`
@@ -282,6 +287,7 @@ changes it today, 🔍 read only, 🗺️ designed below, ⛔ deliberately not e
 | `run` | yes | Runs a menu command in a window or on a tab |
 | `offscreen` | yes | Moves a tab the command opened off-screen |
 | `subscribe` | yes | Events and decide hooks this connection serves: `{events, fullUrls?, idle?, hooks?}` |
+| `input` | yes | Test input for a window, only with `ARDIA_TEST_INPUT=1`: `{ queued, window }`. `drag`, `down`, `up`, `click`, `scroll`, `key`, `keydown` and `keyup` read `"native": true`; `move`, `leave`, `pinch` and `text` ignore it. Those native steps, `insert_text`, `mark_text`, `unmark_text` and `focus_view` are macOS only; on Linux and Windows a request with one is `refused` and none of it is sent |
 | `answer` | yes | Answers a decide hook: `{decide, answer?}`; Ardia acts on the answer |
 
 ### Added here
@@ -300,8 +306,8 @@ changes it today, 🔍 read only, 🗺️ designed below, ⛔ deliberately not e
 | history | `history.search {profile?, query?, since?, until?, limit?, offset?}` (rows `{id, url, title, visits, lastVisit, clipped?}`) | `history.remove {profile?, ids \| urls}`, `history.clear {profile?, since?}` |
 | downloads | `downloads.list {profile?, state?, limit?, offset?}` (live progress for running downloads, optional `failureReason` such as `accessDenied` or `diskFull` for failed downloads), `downloads.settings {profile?}` | `downloads.pause`, `downloads.resume`, `downloads.cancel`, `downloads.keep`, `downloads.open`, `downloads.reveal`, `downloads.remove`, `downloads.clear`, `downloads.setSettings` |
 | settings | `settings.get {keys?}`, `settings.schema` | `settings.set {values}`, `settings.reset {keys}` |
-| search | `search.engines` (`default` is the engine searches use, an extension's when one controls it, with `controlledBy`) | `search.setDefault {id}` (`refused` while an extension controls it, as Settings disables the picker; so is `settings.set {searchEngine}`), `search.add`, `search.update`, `search.remove` |
-| sites | `sites.origins {profile?}`, `sites.get {origin, profile?}`, `sites.zoomLevels {profile?}`, `sites.adBlocker` → `{enabled, allowedSites}` | `sites.set {origin, type, value}`, `sites.reset {origin}`, `sites.setZoom {host, zoom}`, `sites.clearData {site}`, `sites.allowAds {site}` → `{site, trusted, covers, enabled, allowedSites}` and `sites.blockAds {site}` → `{site, removed, trusted, coveredBy?, enabled, allowedSites}`: the built-in uBlock Origin's trusted sites, the list Site Controls' Block Ads & Trackers switch edits (shared by every profile, from the next load). `allowAds` trusts the site and its subdomains, as the switch does (`covers` says so); the site can't be a public suffix (Chromium's list, private section included) or an IP address, so `co.uk`, `github.io` and `s3.amazonaws.com` are refused, while a name under a top-level domain the list doesn't know, like `wiki.intranet.corp`, counts as one site, as Chromium counts it. `blockAds` takes out exactly that entry (`contentBlocker.removeAllowed`): never a broader entry or one uBlock ships with; it answers `removed`, and `trusted` with `coveredBy` when a broader entry still lets the site through, and is refused naming the broader entry when the site itself isn't listed. An Ardia whose host lacks these calls refuses both with `refused` |
+| search | `search.engines` (the engines of the profile last in use; `default` is the engine its searches use, an extension's when one controls it, with `controlledBy`) | `search.setDefault {id}` (`refused` while an extension controls it in that profile, as Settings disables the picker; so is `settings.set {searchEngine}`; both take only engines that `search.engines` lists), `search.add`, `search.update`, `search.remove` |
+| sites | `sites.origins {profile?}`, `sites.get {origin, profile?}` → `{type: {value, isDefault, autoBlocked?}}` (`value` is the saved setting; `autoBlocked` is true while Chromium refuses an `ask` by itself, after several unanswered or dismissed questions, and `sites.set` to `ask`, `allow` or `default` ends that; `popups`, `sound`, `autoplay`, `javascript`, `images` and `cookies` can't be `ask`, so `sites.set` refuses it), `sites.zoomLevels {profile?}`, `sites.adBlocker` → `{enabled, allowedSites}` | `sites.set {origin, type, value}`, `sites.reset {origin}`, `sites.setZoom {host, zoom}`, `sites.clearData {site}`, `sites.allowAds {site}` → `{site, trusted, covers, enabled, allowedSites}` and `sites.blockAds {site}` → `{site, removed, trusted, coveredBy?, enabled, allowedSites}`: the built-in uBlock Origin's trusted sites, the list Site Controls' Block Ads & Trackers switch edits (shared by every profile, from the next load). `allowAds` trusts the site and its subdomains, as the switch does (`covers` says so); the site can't be a public suffix (Chromium's list, private section included) or an IP address, so `co.uk`, `github.io` and `s3.amazonaws.com` are refused, while a name under a top-level domain the list doesn't know, like `wiki.intranet.corp`, counts as one site, as Chromium counts it. `blockAds` takes out exactly that entry (`contentBlocker.removeAllowed`): never a broader entry or one uBlock ships with; it answers `removed`, and `trusted` with `coveredBy` when a broader entry still lets the site through, and is refused naming the broader entry when the site itself isn't listed. An Ardia whose host lacks these calls refuses both with `refused` |
 | extensions | `extensions.list {profile?}` | `extensions.install {profile?, webStore}` (the user adds it on the store page; `folder` is refused), `extensions.configure {id, siteAccess \| incognito \| userScripts}` (exactly one; `specificSites` is refused), `extensions.setEnabled {id, enabled}`, `extensions.setPinned`, `extensions.reload`, `extensions.uninstall` (Ardia asks the user first) |
 | media | `media.list` | `media.control {tab, action, seconds?}` |
 | sync | `sync.status`, `sync.devices {profile?}` | `sync.now`, `sync.setType {type, on}`, `sync.setProfile {profile, on}`, `sync.setOpenTabs {profile, on}`, `sync.addRemoteProfile {syncId}`, `sync.removeRemoteProfile {syncId}`, `sync.sendTab {tab, device}` |

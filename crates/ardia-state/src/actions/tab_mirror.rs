@@ -9,6 +9,7 @@ use list_folders::ListTabs;
 
 mod dedupe;
 mod list_folders;
+mod open_twins;
 mod own_pages;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -35,10 +36,11 @@ impl ListMember {
     }
 
     fn holds(&self, t: &Tab) -> bool {
-        listable(t)
-            && !t.live.peek
-            && !self.pinned_members.contains(&t.id)
-            && !self.in_split.contains(&t.id)
+        self.is_regular_tab(t) && !self.in_split.contains(&t.id)
+    }
+
+    fn is_regular_tab(&self, t: &Tab) -> bool {
+        listable(t) && !t.live.peek && !self.pinned_members.contains(&t.id)
     }
 }
 
@@ -353,7 +355,7 @@ impl Tx<'_> {
                         && !in_list.contains(&u.id)
                         && u.profile_id == t.profile_id
                         && u.pin_key() == key
-                        && !u.page.has_page())
+                        && own_pages::can_take_page_of(u, t))
                     .then(|| u.id.clone())
                 })
             };
@@ -828,6 +830,7 @@ impl Tx<'_> {
         }
         let latest = by_profile(self.s);
         self.link_list_copies(&latest);
+        self.join_folders_to_their_pins();
     }
 
     pub(crate) fn unshare_tabs(&mut self, prev: &BrowserState) {

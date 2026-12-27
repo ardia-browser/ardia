@@ -17,13 +17,16 @@
 # lint starts with the file and struct size rule of scripts/gpui-invariants.test.mjs, which takes seconds; in CI only the
 # Agent check runs it here, since a pull request's own checks run that whole file.
 # check compiles every crate in the workspace, third_party/gpui included, with all its targets.
-# Linux and Windows run check, clippy and test; fmt and bundle run on macOS. On Windows the test groups
+# fmt checks every tracked or new .rs file, whatever --crates says: all workspace members, then the files cargo fmt can't
+# reach (crates outside the workspace, proofs, modules declared in a macro). packages/core-rs has its own check, and the
+# vendored PDF engine in extras/plugins/pdf-viewer/engine keeps its upstream format.
+# Linux and Windows run check, clippy and test; bundle runs on macOS. On Windows the test groups
 # run without scripts/agent/deadline, whose process-tree walk needs ps -A (Git Bash lacks it); the CI job timeout bounds them.
 # attached runs this OS's fake-host harness for GPUI attached to a host loop (Linux under xvfb-run, Windows, macOS).
 # Outside CI, on a Mac whose `xcrun -sdk macosx metal` fails (Command Line Tools only, or no Metal Toolchain), check,
 # clippy, test, attached and dialogs pass `--features <dep>/runtime_shaders` for the selected crates that build GPUI's
 # Metal shaders, so they compile at run time instead. GPUI_CHECKS_RUNTIME_SHADERS=1 or 0 forces it on or off.
-# On a Mac outside CI, clippy and test also select ardia-test-features, so every --touched and --crates run resolves the
+# On a Mac outside CI, clippy, test, attached and dialogs also select ardia-test-features, so each of them resolves the
 # same features as the workspace and reuses its build instead of compiling gpui and Ardia's crates once per selection.
 # CARGO_TARGET_DIR is honoured; bundle writes Ardia.app to $GPUI_CHECKS_OUT (default: a temporary folder).
 set -euo pipefail
@@ -32,6 +35,7 @@ repo="$(cd "$(dirname "$0")/.." && pwd -P)"
 export GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null
 . "$repo/scripts/lib/current-copy.sh"
 . "$repo/scripts/lib/runtime-shaders.sh"
+. "$repo/scripts/lib/rust-format.sh"
 refuse_old_copy "$0"
 cd "$repo"
 all_crates=(ardia-app ardia-app-host ardia-state ardia-sync-merge ardia-sync-protocol ardia-omnibox ardia-content-rules ardia-engine ardia-engine-ipc ardia-ui ardia-theme ardia-telemetry ardia-flight-recorder ardia-profile ardia-shell ardia-import-readers ardia-fs ardia-platform ardia-units ardia-doctor ardia-sync ardia-webkit ardia-storage)
@@ -210,9 +214,7 @@ if [ "$scope" = none ]; then scope=""; fi
 if [ "$scope" = all ]; then tested=("${all_crates[@]}"); else read -r -a tested <<<"$scope" || true; fi
 
 shared_features=()
-if [ "$(uname -s)" = Darwin ] && [ -z "${CI:-}" ] && [ ${#tested[@]} -gt 0 ] && [[ " ${tested[*]} " != *" ardia-test-features "* ]]; then
-  shared_features=(-p ardia-test-features)
-fi
+if [ "$(uname -s)" = Darwin ] && [ -z "${CI:-}" ]; then shared_features=(-p ardia-test-features); fi
 
 for step in check clippy test attached dialogs; do
   if has_step "$step"; then runtime_shaders_needed || true; break; fi
@@ -221,7 +223,7 @@ done
 for step in "${steps[@]}"; do
   echo "==> $step"
   case "$step" in
-    fmt) cargo fmt --check $(package_flags "${all_crates[@]}") ;;
+    fmt) check_format 2024 '*.rs' ':!packages/core-rs' ':!extras/plugins/pdf-viewer/engine' ;;
     check)
       set_shader_flags --workspace
       cargo check --locked --workspace --all-targets ${shader_flags[@]+"${shader_flags[@]}"}
@@ -378,7 +380,7 @@ PY
         MINGW* | MSYS* | CYGWIN*) cargo test --locked -p gpui_platform --test attached_windows ;;
         Darwin)
           set_shader_flags gpui_platform
-          cargo test --locked -p gpui_platform ${shader_flags[@]+"${shader_flags[@]}"} --test attached_macos
+          cargo test --locked -p gpui_platform ${shared_features[@]+"${shared_features[@]}"} ${shader_flags[@]+"${shader_flags[@]}"} --test attached_macos
           ;;
         *) echo "gpui-checks: no attached harness for $(uname -s)" >&2; exit 64 ;;
       esac
@@ -389,7 +391,7 @@ PY
         MINGW* | MSYS* | CYGWIN*) cargo test --locked -p ardia-app --features attached-harness --test refusal_dialog_attached ;;
         Darwin)
           set_shader_flags ardia-app
-          cargo test --locked -p ardia-app ${shader_flags[@]+"${shader_flags[@]}"} --test macos_harnesses -- quit_question_attached
+          cargo test --locked -p ardia-app ${shared_features[@]+"${shared_features[@]}"} ${shader_flags[@]+"${shader_flags[@]}"} --test macos_harnesses -- quit_question_attached
           ;;
         *) echo "gpui-checks: no dialogs harness for $(uname -s)" >&2; exit 64 ;;
       esac

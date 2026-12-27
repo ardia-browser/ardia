@@ -17,9 +17,9 @@ const ENDED: Event = Event::Stop {
     still_loading: false,
 };
 
-fn expected(history: &[Event]) -> (bool, bool) {
+fn expected(history: &[Event]) -> (bool, bool, bool) {
     let Some(start) = history.iter().rposition(|event| *event == Event::Started) else {
-        return (false, false);
+        return (false, false, false);
     };
     let load = &history[start + 1..];
     let filled = load
@@ -41,13 +41,13 @@ fn expected(history: &[Event]) -> (bool, bool) {
     let owes = filled < load.len()
         && !dropped
         && (since_newer(load.len())..filled).any(|at| load[at] == STILL);
-    (!over && dropped, !over && owes)
+    (!over && dropped, !over && owes, !over && !dropped)
 }
 
 fn walk(load: StoppedLoad, history: &mut Vec<Event>, left: usize, seen: &mut usize) {
     *seen += 1;
     assert_eq!(
-        (load.dropped(), load.owes_stop()),
+        (load.dropped(), load.owes_stop(), load.unshown()),
         expected(history),
         "{history:?}"
     );
@@ -111,6 +111,22 @@ fn every_order_of_events_ends_only_a_stopped_load_whose_old_process_let_go() {
     let mut seen = 0;
     walk(StoppedLoad::default(), &mut Vec::new(), 7, &mut seen);
     assert!(seen > 50_000, "walked only {seen} histories");
+}
+
+#[test]
+fn a_stopped_step_that_webkit_forgot_is_dropped_until_the_next_load() {
+    let mut never_started = StoppedLoad::default();
+    never_started.forgotten();
+    let mut started = StoppedLoad::default();
+    started.started();
+    started.stop_pressed();
+    assert!(!started.stop_sent(true));
+    started.forgotten();
+    for mut load in [never_started, started] {
+        assert!(load.dropped() && !load.owes_stop() && !load.unshown());
+        load.started();
+        assert!(!load.dropped() && load.unshown());
+    }
 }
 
 #[test]

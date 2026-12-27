@@ -16,7 +16,7 @@ use ardia_state::windows::WindowKind;
 use ardia_state::{BrowserState, GroupId, ProfileId, TabId, WindowId};
 use serde_json::{Value, json};
 
-use super::{home_window, main_windows, new_group_id, new_tab_id, pinned_members};
+use super::{home_window, keys_in_use, main_windows, new_group_id, new_tab_id, pinned_members};
 use crate::adapters::{CycleContext, PROFILE_OPEN_TABS};
 use crate::profile_scope;
 
@@ -513,15 +513,6 @@ pub fn adapters(cx: &CycleContext, profile: &ProfileId) -> Vec<Box<dyn Adapter>>
     })]
 }
 
-fn keys_in_use(s: &BrowserState) -> HashSet<String> {
-    let mut keys: HashSet<String> = s.tabs.keys().map(|k| k.to_string()).collect();
-    keys.extend(s.tabs.values().map(|t| t.pin_key().to_owned()));
-    for park in s.persisted.parked_pins.values() {
-        keys.extend(park.tabs.iter().map(|p| p.id.clone()));
-    }
-    keys
-}
-
 fn forget_closed_pages(
     s: &BrowserState,
     state: &ScopeState,
@@ -714,6 +705,14 @@ impl OpenTabsAdapter {
                 values.insert(format!("{OPEN_TAB}{key}"), tab_json(&value));
             }
         });
+        let outgoing = super::told_pages::hold_told_pages(
+            &self.cx,
+            (&s, &self.profile),
+            (OPEN_TAB, "t"),
+            &mut values,
+            &|k| cx.base(k),
+            cx.now,
+        );
         let mut referenced: HashSet<String> = HashSet::new();
         let reference = |group: Option<String>,
                          referenced: &mut HashSet<String>,
@@ -763,6 +762,7 @@ impl OpenTabsAdapter {
         Extraction::of(values)
             .ignoring(move |k| !deletes(k))
             .on_published(move |keys| {
+                outgoing.sent(&cycle, &profile, keys);
                 ardia_telemetry::counts::add(
                     "sync_open_tabs_published",
                     keys.iter().filter(|k| k.starts_with(OPEN_TAB)).count() as u64,
@@ -990,7 +990,7 @@ pub fn open_tabs_state(
     Some((next, gone))
 }
 
-fn apply_open_tabs(
+pub(super) fn apply_open_tabs(
     cx: &CycleContext,
     profile: &ProfileId,
     visible: &IndexMap<String, Value>,
@@ -1007,14 +1007,16 @@ fn apply_open_tabs(
                     || *next.windows != *s.windows
                     || *next.groups != *s.groups;
                 let folds = super::folds_of(&next, profile, false, OPEN_GROUP, visible);
-                (edited.then_some(next), Some((gone, seen, folds)))
+                let wrote = edited.then(|| (s.clone(), next.clone()));
+                (edited.then_some(next), Some((gone, seen, folds, wrote)))
             }
             None => (None, None),
         }
     });
-    let Some(Some((gone, seen, folds))) = settled else {
+    let Some(Some((gone, seen, folds, wrote))) = settled else {
         return false;
     };
+    super::told_pages::forget_pages_sync_wrote(cx, profile, OPEN_TAB, wrote);
     super::note_folds(cx, profile, folds);
     with_pages(cx, profile, |pages| pages.seen = seen);
     if !gone.is_empty() {

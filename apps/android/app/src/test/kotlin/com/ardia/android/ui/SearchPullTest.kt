@@ -23,6 +23,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import java.io.File
 import java.time.Duration
@@ -33,6 +34,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -44,12 +46,16 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class SearchPullTest {
-    private class Host(override var keyboardRoom: Int = ROOM) : SearchPullHost {
+    @get:Rule
+    val frames = ComposeFrames()
+
+    private class Host(override var keyboardRoom: Int = ROOM, private val glides: Boolean = false) : SearchPullHost {
         override val density = 1f
         override val height = 874f
         var dismissed = 0
         var wantsKeyboard = true
         var settling: CompletableDeferred<Unit>? = null
+        var gliding: CompletableDeferred<Unit>? = null
 
         override fun hideKeyboard() {
             wantsKeyboard = false
@@ -63,9 +69,17 @@ class SearchPullTest {
             dismissed += 1
         }
 
-        override suspend fun glide(from: Float, to: Float, move: (Float) -> Unit) = move(to)
+        override suspend fun glide(from: Float, to: Float, move: (Float) -> Unit) {
+            if (glides) {
+                move((from + to) / 2)
+                CompletableDeferred<Unit>().also { gliding = it }.await()
+            }
+            move(to)
+        }
 
         override suspend fun keyboardBack(room: Int) = CompletableDeferred<Unit>().also { settling = it }.await()
+
+        override suspend fun keyboardOpens(room: Int) = keyboardBack(room)
     }
 
     private val host = Host()
@@ -161,6 +175,44 @@ class SearchPullTest {
     }
 
     @Test
+    fun thePanelRisesToWhereTheKeyboardWillBeAndHandsOverToIt() {
+        host.keyboardRoom = 0
+        pull.open(ROOM)
+        assertEquals("it rises before the keyboard moves", ROOM, pull.heldRoom)
+        host.keyboardRoom = ROOM
+        host.settling!!.complete(Unit)
+        assertEquals("the keyboard holds it now", 0, pull.heldRoom)
+    }
+
+    @Test
+    fun thePanelComesBackDownWhenNoKeyboardCame() {
+        host.keyboardRoom = 0
+        pull.open(ROOM)
+        host.settling!!.complete(Unit)
+        assertEquals(0, pull.heldRoom)
+    }
+
+    @Test
+    fun aClosedOrFirstSearchDoesNotRiseOnItsOwn() {
+        pull.open(0)
+        assertEquals(0, pull.heldRoom)
+        pull.close()
+        pull.open(ROOM)
+        assertEquals(0, pull.heldRoom)
+    }
+
+    @Test
+    fun theRoomIsKeptPerWindowAndForgottenWhenNoKeyboardCame() {
+        val rooms = KeyboardRoom()
+        val tall = IntSize(1080, 2340)
+        rooms.settled(tall, 900)
+        assertEquals(900, rooms.expected(tall))
+        assertEquals(0, rooms.expected(IntSize(2340, 1080)))
+        rooms.forget(tall)
+        assertEquals(0, rooms.expected(tall))
+    }
+
+    @Test
     fun aShortPullComesBackWithTheKeyboard() {
         val rest = show()
         drag(rest + 12f, 70f)
@@ -215,14 +267,17 @@ class SearchPullTest {
         assertEquals("50 dp is a short pull", 0, dismissed)
     }
 
-    private enum class Step { Down, FarDown, Up, LetGo, Flick, KeyboardSettles, KeyboardIsGone, Closes }
+    private enum class Step { Down, FarDown, Up, LetGo, Flick, KeyboardSettles, KeyboardIsGone, Closes, GlideEnds }
 
     @Test
     fun noOrderOfEventsLeavesThePanelMovedOrTheKeyboardMissing() {
-        fun play(steps: List<Step>) {
-            val host = Host()
+        fun play(steps: List<Step>, opens: Boolean) {
+            val host = Host(if (opens) 0 else ROOM, glides = true)
             val pull = SearchPull(CoroutineScope(Dispatchers.Unconfined), host)
+            if (opens) pull.open(ROOM)
             var closed = false
+            var touched = false
+            var held = false
             for (step in steps) {
                 val before = pull.offset to pull.heldRoom
                 when (step) {
@@ -234,23 +289,31 @@ class SearchPullTest {
                     Step.KeyboardSettles -> if (host.wantsKeyboard) { host.keyboardRoom = ROOM; host.settling?.complete(Unit) }
                     Step.KeyboardIsGone -> if (!host.wantsKeyboard) host.keyboardRoom = 0
                     Step.Closes -> { pull.close(); closed = true }
+                    Step.GlideEnds -> host.gliding?.complete(Unit)
                 }
-                assertTrue("$steps", pull.offset >= 0f)
-                if (closed) assertEquals("$steps", before, pull.offset to pull.heldRoom)
+                assertTrue("$opens $steps", pull.offset >= 0f && pull.heldRoom in 0..ROOM)
+                val moves = step in listOf(Step.Down, Step.FarDown, Step.Up)
+                val letsGo = step in listOf(Step.LetGo, Step.Flick)
+                if (closed || held && !moves && !letsGo) assertEquals("$opens $steps", before, pull.offset to pull.heldRoom)
+                touched = touched || moves || letsGo
+                held = moves || held && !letsGo
                 if (host.dismissed > 0) return
             }
             if (closed) return
-            pull.release(0f)
+            if (touched) pull.release(0f)
             if (host.dismissed > 0) return
-            assertTrue("$steps", host.wantsKeyboard)
-            assertEquals("$steps", 0f, pull.offset)
-            host.settling?.complete(Unit)
-            assertEquals("$steps", 0, pull.heldRoom)
+            repeat(4) {
+                host.gliding?.complete(Unit)
+                host.settling?.complete(Unit)
+            }
+            assertTrue("$opens $steps", host.wantsKeyboard)
+            assertEquals("$opens $steps", 0f, pull.offset)
+            assertEquals("$opens $steps", 0, pull.heldRoom)
         }
         var walks = listOf(emptyList<Step>())
         repeat(LONGEST_WALK) {
             walks = walks.flatMap { walk -> Step.entries.map { walk + it } }
-            walks.forEach(::play)
+            for (walk in walks) for (opens in listOf(false, true)) play(walk, opens)
         }
     }
 

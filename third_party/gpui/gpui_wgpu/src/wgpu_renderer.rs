@@ -286,6 +286,7 @@ pub(crate) enum RendererState {
 }
 
 pub struct WgpuRenderer {
+    prepared: Option<AcquiredFrame>,
     /// Shared GPU context for device recovery coordination (unused on WASM).
     #[allow(dead_code)]
     pub(crate) context: Option<GpuContext>,
@@ -570,6 +571,7 @@ impl WgpuRenderer {
             observed_error_generation: 0,
             last_surface_error: None,
             needs_redraw: false,
+            prepared: None,
         })
     }
 }
@@ -1114,6 +1116,7 @@ impl WgpuRenderer {
             crate::fast::layers::TileCache::clear(&mut core.fast_frame.layers);
         }
 
+        self.prepared = None;
         if let RendererState::Ready { surface, core } = &self.state {
             surface.configure(&core.resources.device, &self.surface_config);
         }
@@ -1157,6 +1160,7 @@ impl WgpuRenderer {
         crate::fast::layers::TileCache::clear(&mut core.fast_frame.layers);
         core.rebuild_pipelines(format, new_alpha_mode);
 
+        self.prepared = None;
         if let RendererState::Ready { surface, core } = &self.state {
             surface.configure(&core.resources.device, &self.surface_config);
         }
@@ -1260,6 +1264,10 @@ impl WgpuRenderer {
             self.failed_frame_count = 0;
         }
 
+        if let Some(frame) = self.prepared.take() {
+            return Some(frame);
+        }
+
         let frame = match surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame) => frame,
             wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
@@ -1310,6 +1318,14 @@ impl WgpuRenderer {
         };
         let AcquiredFrame(frame) = frame;
         core.resources.queue.present(frame);
+    }
+
+    pub fn keep_prepared(&mut self, frame: AcquiredFrame) {
+        self.prepared = Some(frame);
+    }
+
+    pub fn take_prepared(&mut self) -> Option<AcquiredFrame> {
+        self.prepared.take()
     }
 }
 
@@ -2231,6 +2247,7 @@ impl WgpuRenderer {
     /// (e.g. Android `TerminateWindow`) but you intend to re-create the
     /// surface later without losing cached atlas textures.
     pub fn unconfigure_surface(&mut self) {
+        self.prepared = None;
         self.state = match std::mem::replace(&mut self.state, RendererState::Released) {
             RendererState::Ready { core, surface } => {
                 drop(surface);
@@ -2280,6 +2297,7 @@ impl WgpuRenderer {
         }
         crate::fast::composition::clamp_present_mode(self, &surface);
 
+        self.prepared = None;
         let mut core = match std::mem::replace(&mut self.state, RendererState::Released) {
             RendererState::Ready {
                 core,
@@ -2302,6 +2320,7 @@ impl WgpuRenderer {
     pub fn destroy(&mut self) {
         // Release surface-bound GPU resources eagerly so the underlying native
         // window can be destroyed before the renderer itself is dropped.
+        self.prepared = None;
         self.state = RendererState::Released;
     }
 
@@ -2328,6 +2347,7 @@ impl WgpuRenderer {
     where
         W: HasWindowHandle + HasDisplayHandle + std::fmt::Debug + Send + Sync + Clone + 'static,
     {
+        self.prepared = None;
         let gpu_context = self.context.as_ref().expect("recover requires gpu_context");
         let lost = gpu_context
             .borrow()

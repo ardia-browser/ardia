@@ -22,10 +22,6 @@ use crate::maps::ProfileOwner;
 
 mod bridge;
 mod closing;
-#[cfg(any(unix, windows))]
-mod control_socket;
-#[cfg(not(any(unix, windows)))]
-#[path = "coordinator/no_control_socket.rs"]
 mod control_socket;
 mod dispatch;
 mod effects;
@@ -33,7 +29,7 @@ mod engine_removals;
 mod home;
 mod host_commands;
 mod launch;
-mod leaving;
+pub(crate) mod leaving;
 mod links;
 mod new_tab;
 mod plugin_removal;
@@ -192,6 +188,7 @@ pub struct AppCoordinator {
     pub(crate) shutting_down: Arc<AtomicBool>,
     pub(crate) session_ending: AtomicBool,
     pub(crate) quit_attempt: Mutex<Option<QuitAttempt>>,
+    extras_stop: crate::quit_stops::OneStopAtATime,
     download_quit_holds: Mutex<HashMap<u64, DownloadQuitHold>>,
     pub(crate) system_quit: Mutex<crate::system_quit::SystemQuit>,
     quit_cancels_applied: AtomicU64,
@@ -218,6 +215,7 @@ pub struct AppCoordinator {
     theme_bell: Arc<crate::plugins::v3::ThemeBell>,
     pub(crate) plugin_ui: Arc<crate::plugins::v3::ui::ChannelSink>,
     pub(crate) user_scripts: Mutex<Option<Arc<crate::user_scripts::UserScripts>>>,
+    pub(crate) omnibox_cache: Mutex<Option<crate::omnibox_cache::Following>>,
     pub(crate) control_gate: Arc<crate::control_doorbell::ControlGate>,
     control_socket: control_socket::ControlSocket,
     pub(crate) file_arms: Arc<crate::file_arms::FileArms>,
@@ -327,6 +325,7 @@ impl AppCoordinator {
             shutting_down,
             session_ending: AtomicBool::new(false),
             quit_attempt: Mutex::new(None),
+            extras_stop: crate::quit_stops::OneStopAtATime::default(),
             download_quit_holds: Mutex::new(HashMap::new()),
             system_quit: Mutex::new(crate::system_quit::SystemQuit::default()),
             quit_cancels_applied: AtomicU64::new(0),
@@ -351,6 +350,7 @@ impl AppCoordinator {
             theme_bell: Arc::default(),
             plugin_ui: Arc::default(),
             user_scripts: Mutex::new(None),
+            omnibox_cache: Mutex::new(None),
             control_gate: Arc::default(),
             control_socket: Default::default(),
             file_arms: Arc::default(),

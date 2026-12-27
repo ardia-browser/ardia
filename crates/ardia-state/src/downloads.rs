@@ -8,6 +8,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
+mod addresses;
 #[cfg(unix)]
 #[path = "downloads/unix.rs"]
 mod platform;
@@ -433,6 +434,7 @@ pub struct DownloadList {
     pub(crate) loaded_at: Option<f64>,
     pub(crate) engine_removals: BTreeMap<String, String>,
     restored_unheard: HashSet<DownloadId>,
+    cleared_ranges: Vec<addresses::ClearedRange>,
 }
 
 pub fn is_engine_download_id(id: &str) -> bool {
@@ -504,10 +506,11 @@ impl DownloadList {
     }
 
     pub fn adopts_from_engine(&self, download: &Download) -> bool {
+        self.get(download.id.as_str()).is_some() || self.adopts_new_from_engine(download)
+    }
+
+    pub fn adopts_new_from_engine(&self, download: &Download) -> bool {
         let id = download.id.as_str();
-        if self.get(id).is_some() {
-            return true;
-        }
         if self.was_removed(id) || self.has_ended(id) || self.engine_removals.contains_key(id) {
             return false;
         }

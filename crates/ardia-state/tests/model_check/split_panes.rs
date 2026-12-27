@@ -154,9 +154,22 @@ fn pinned_again(s: &BrowserState) -> bool {
     })
 }
 
-fn closes(n: &Node) -> bool {
-    let last = n.trace.last().map(Arc::as_ref);
-    matches!(last, Some(Step::Apply(action)) if closed_by(action).is_some())
+fn pane_left_by_a_close<'a>(m: &Search, n: &'a Node) -> Option<&'a Arc<Tab>> {
+    let mut origins = m.seed.splits.values().flat_map(|v| v.origins.iter());
+    let (pane, origin) = origins.next()?;
+    let window = &m.seed.tabs[pane].window_id;
+    let Step::Apply(last) = n.trace.last()?.as_ref() else {
+        return None;
+    };
+    if !n.s.splits.is_empty() || closed_by(last)?.contains(pane) {
+        return None;
+    }
+    let its_pin = |t: &&Arc<Tab>| {
+        Some(t.pin_key()) == origin.pin_key.as_deref() && n.s.in_pinned_container(t.id.as_str())
+    };
+    let merged = || in_window(&n.s, window).into_iter().find(its_pin);
+    let left = n.s.tabs.get(pane).or_else(merged);
+    left.filter(|t| t.url == HOME && t.window_id == *window)
 }
 
 const GOALS: &[Witness] = &[
@@ -168,13 +181,11 @@ const GOALS: &[Witness] = &[
         pinned_again(&n.s)
             && split.is_some_and(|v| v.tab_ids().iter().all(|p| !n.s.tabs[p].page.has_page()))
     }),
-    ("the pane is a regular tab after the close", |_, n| {
-        let regular = |t: &Arc<Tab>| t.url == HOME && !n.s.in_pinned_container(t.id.as_str());
-        closes(n) && n.s.splits.is_empty() && n.s.tabs.values().any(regular)
+    ("the pane is a regular tab after the close", |m, n| {
+        pane_left_by_a_close(m, n).is_some_and(|t| !n.s.in_pinned_container(t.id.as_str()))
     }),
-    ("the pane is pinned after the close", |_, n| {
-        let pinned = |t: &Arc<Tab>| t.url == HOME && n.s.in_pinned_container(t.id.as_str());
-        closes(n) && n.s.splits.is_empty() && n.s.tabs.values().any(pinned)
+    ("the pane is pinned after the close", |m, n| {
+        pane_left_by_a_close(m, n).is_some_and(|t| n.s.in_pinned_container(t.id.as_str()))
     }),
 ];
 

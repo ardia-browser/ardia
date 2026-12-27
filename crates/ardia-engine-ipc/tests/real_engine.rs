@@ -28,7 +28,10 @@ impl Drop for Profile {
 
 fn full_path(folder: &std::path::Path) -> std::io::Result<PathBuf> {
     let full = std::fs::canonicalize(folder)?;
-    let plain = full.to_str().and_then(|path| path.strip_prefix(r"\\?\"));
+    let plain = full
+        .to_str()
+        .and_then(|path| path.strip_prefix(r"\\?\"))
+        .filter(|path| !path.starts_with(r"UNC\"));
     Ok(plain.map_or(full.clone(), PathBuf::from))
 }
 
@@ -74,10 +77,14 @@ fn the_shell_drives_the_built_engine() {
         println!("skipped: {ENGINE} names no engine");
         return;
     };
-    let data = std::env::temp_dir().join(format!("ardia-real-engine-{}", std::process::id()));
-    let made = std::fs::create_dir_all(&data).and_then(|()| full_path(&data));
+    let temp = full_path(&std::env::temp_dir());
+    assert!(temp.is_ok(), "{temp:?}");
+    let data = temp
+        .unwrap_or_default()
+        .join(format!("ardia-real-engine-{}", std::process::id()));
+    let made = std::fs::create_dir(&data);
     assert!(made.is_ok(), "{made:?}");
-    let data = Profile(made.unwrap_or(data));
+    let data = Profile(data);
     let mut profile = std::ffi::OsString::from("--user-data-dir=");
     profile.push(data.0.join("Chromium"));
     let mut launch = EngineLaunch::new(PathBuf::from(program));

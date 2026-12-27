@@ -230,6 +230,20 @@ advances, and stays empty for good once closed. A surface the host refuses leave
 frames, epoch advances and closes against a reference model. A platform without a host answers with an error (#17722
 lists what is left). `crates/ardia-app/src/external_surface.rs` turns a fenced `SurfaceFrame` into GPUI's type.
 
+`crates/ardia-app/src/page_surfaces.rs` is the shell's half, one `PageSurfaces` per window. After the engine is polled,
+the window hands `sync` its pages, each hidden or shown at a size:
+
+- A shown page is sized in device pixels at the window's scale, then its newest surface goes into its slot. A new size
+  keeps the old surface up until the engine paints the new one.
+- A hidden page keeps its view and surface, so it is on screen again at once. It isn't sized and takes no new surface.
+- A page with no current surface (its engine was replaced or stopped, or its tab closed) loses the old one at once, also
+  while hidden. `native_view` is then `None`, so the shell can draw its snapshot there.
+- A page that leaves the window loses its view. A window that refuses external surfaces is asked once per engine.
+- Only a `CAContext` is shown. A Windows handle or DMA-BUF is refused until it is passed into this process: until then
+  its number means nothing here, or names something else.
+
+The app doesn't call `sync` yet, since it doesn't start the engine process.
+
 Two parts of this API are `unsafe`. A host vouches that `native_view` is a live view its platform can attach, in no other
 hierarchy, for as long as the host lives. A caller of `present` or `show` keeps the frame's file descriptor or handle open
 until the call returns.

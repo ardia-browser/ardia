@@ -529,11 +529,8 @@ fn leaves_its_pin_alone(first: Pinned, again: Pinned, end: End, others: &[Pinned
             assert_eq!(before[0].len(), others.len() + 1, "{why}");
             let saved = histories(&s);
             s.end(end, &why);
-            assert_eq!(pins(&s), before, "{why}");
             assert!(is_open(&s.w, page), "{why}");
-            if again == Pinned::TopApp {
-                continue;
-            }
+            assert_eq!(pins(&s), before, "{why}");
             for (pin, wake) in saved {
                 let now = s.w.state.tabs.get(&pin).map(|t| &t.page.wake);
                 assert_eq!(now, Some(&wake), "{why}: the history of {pin}");
@@ -555,10 +552,42 @@ fn leaves_its_pin_alone(first: Pinned, again: Pinned, end: End, others: &[Pinned
 fn a_pane_on_the_page_of_its_pin_leaves_the_pin_alone() {
     for end in ENDS {
         for first in [Pinned::Row, Pinned::Folder] {
-            for again in PINNED {
+            for again in [Pinned::Row, Pinned::Folder] {
                 for others in [&[][..], &[Pinned::Row], &[Pinned::Folder, Pinned::Row]] {
                     leaves_its_pin_alone(first, again, end, others);
                 }
+            }
+        }
+    }
+}
+
+fn goes_back_into_its_top_app(first: Pinned, end: End, asleep: bool, shared: bool) {
+    let why = format!("{first:?}, {end:?}, asleep: {asleep}, shared: {shared}");
+    let mut s = Split::with_pane_pinned_again(first, Pinned::TopApp, Pane::AtHome);
+    personalize(&mut s);
+    go_to(&mut s.w, &s.pane.clone(), NEXT);
+    if asleep {
+        s.sleep();
+    }
+    s.w.set_setting("shareTabsAcrossWindows", shared);
+    let before = pins(&s);
+    s.end(end, &why);
+    let regular = s.w.state.tabs.values().filter(|t| t.url == NEXT);
+    let regular = regular.filter(|t| !s.w.state.in_pinned_container(t.id.as_str()));
+    assert_eq!(regular.count(), 0, "{why}: the page is doubled");
+    assert!(is_open(&s.w, NEXT), "{why}");
+    assert!(!listed(&s.w).contains(&NEXT), "{why}: listed though open");
+    if !asleep {
+        assert_eq!(pins(&s), before, "{why}");
+    }
+}
+
+#[test]
+fn a_pane_on_the_page_of_its_top_app_goes_back_into_it() {
+    for end in ENDS.into_iter().filter(|end| !end.moves_the_pane()) {
+        for first in [Pinned::Row, Pinned::Folder] {
+            for (asleep, shared) in [(false, false), (false, true), (true, false), (true, true)] {
+                goes_back_into_its_top_app(first, end, asleep, shared);
             }
         }
     }
@@ -568,6 +597,11 @@ fn a_pane_on_the_page_of_its_pin_leaves_the_pin_alone() {
 enum Changed {
     Nothing,
     IndexOnly,
+    TabBehind,
+    MovedAndBack,
+    Address,
+    PinInFront,
+    PinBehind,
     Name,
     Icon,
     Letters,
@@ -578,9 +612,14 @@ enum Changed {
     TopApp,
 }
 
-const CHANGED: [Changed; 10] = [
+const CHANGED: [Changed; 15] = [
     Changed::Nothing,
     Changed::IndexOnly,
+    Changed::TabBehind,
+    Changed::MovedAndBack,
+    Changed::Address,
+    Changed::PinInFront,
+    Changed::PinBehind,
     Changed::Name,
     Changed::Icon,
     Changed::Letters,
@@ -598,17 +637,35 @@ fn pinned_again_at_home(changed: Changed) -> Split {
         _ => Pinned::Row,
     };
     let others: &[Pinned] = match changed {
-        Changed::Place => &[Pinned::Row],
+        Changed::Place | Changed::MovedAndBack => &[Pinned::Row],
         _ => &[],
     };
     let mut s = Split::with_pane_pinned_again_at_home(Pinned::Row, again, others);
     let tab = s.again.clone();
-    if changed == Changed::IndexOnly {
-        let splits = Arc::make_mut(&mut s.w.state.splits);
-        let split = Arc::make_mut(splits.get_mut(&s.split).expect("a split"));
-        split.origins.get_mut(&s.pane).expect("an origin").index += 1;
+    let mut in_two = pins_again(&s).into_iter();
+    let copy = in_two.find(|t| s.w.state.tabs[t].window_id == s.two);
+    let copy = copy.expect("a pin");
+    let splits = Arc::make_mut(&mut s.w.state.splits);
+    let split = Arc::make_mut(splits.get_mut(&s.split).expect("a split"));
+    let origin = split.origins.get_mut(&s.pane).expect("an origin");
+    match changed {
+        Changed::IndexOnly => origin.index += 1,
+        Changed::TabBehind => origin.after = Some(s.front.clone()),
+        Changed::PinInFront => origin.before = Some(copy),
+        Changed::PinBehind => origin.after = Some(copy),
+        Changed::Address => {
+            for pin in pins_again(&s) {
+                edit(&mut s.w, &pin, |t| t.pinned_url = Some(NEXT.into()));
+            }
+        }
+        _ => {}
     }
     match changed {
+        Changed::MovedAndBack => s.w.act(Action::MoveTab {
+            tab,
+            window: s.one.clone(),
+            index: 0,
+        }),
         Changed::Name => s.w.act(Action::RenameTab {
             tab,
             title: Some("Mine".into()),
@@ -657,10 +714,15 @@ fn a_pane_goes_back_into_its_pin_only_when_that_changes_nothing() {
                 let at_home = s.w.state.tabs.values().filter(|t| t.url == HOME);
                 let pinned = |t: &Tab| s.w.state.in_pinned_container(t.id.as_str());
                 let regular = at_home.filter(|t| !pinned(t)).count();
-                let stays_open = usize::from(!matches!(
+                let goes_back = matches!(
                     changed,
-                    Changed::Nothing | Changed::IndexOnly | Changed::TopApp
-                ));
+                    Changed::Nothing
+                        | Changed::IndexOnly
+                        | Changed::TabBehind
+                        | Changed::MovedAndBack
+                        | Changed::TopApp
+                );
+                let stays_open = usize::from(!goes_back);
                 let shown_but_not_loaded = asleep && end == End::CloseInFront;
                 if stays_open == 1 || !shown_but_not_loaded {
                     assert_eq!(regular, stays_open, "{why}");
@@ -693,43 +755,65 @@ fn a_pane_keeps_its_own_name_when_its_pin_closes_in_the_same_step() {
     }
 }
 
-#[test]
-fn a_pin_keeps_its_new_address_when_two_panes_go_back_at_once() {
-    for others in [&[Pinned::Row][..], &[Pinned::Row, Pinned::Row]] {
-        let why = format!("other pins: {others:?}");
-        let mut s = Split::among_others(Pinned::Row, Pinned::Row, Pane::AtHome, others, false);
-        personalize(&mut s);
-        let copies = pins_again(&s);
-        go_to(&mut s.w, &s.pane.clone(), NEXT);
-        let mut tabs = s.w.order(&s.two).into_iter();
-        let second = tabs.find(|t| copies.contains(t)).expect("a pin");
-        show(&mut s.w, &second);
-        let second = s.w.active(&s.two);
-        go_to(&mut s.w, &second, NEXT);
-        s.w.act(Action::DropIntoSplit {
-            tab: second,
-            anchor: s.pane.clone(),
-            side: SplitSide::Right,
+fn back_lists_after_a_remote_close(in_split: bool) -> Vec<Option<String>> {
+    let why = format!("in a split: {in_split}");
+    let mut s = Split::with_pane_pinned_again(Pinned::Row, Pinned::Row, Pane::AtHome);
+    personalize(&mut s);
+    show(&mut s.w, &s.pane.clone());
+    go_to(&mut s.w, &s.pane.clone(), NEXT);
+    if !in_split {
+        let tabs = vec![s.pane.clone()];
+        s.w.act(Action::CloseTabs {
+            tabs,
+            last_closes_window: false,
         });
-        let action = Action::Unsplit {
-            split: s
-                .w
-                .state
-                .split_of(s.pane.as_str())
-                .expect("a split")
-                .id
-                .clone(),
-        };
-        act_and_lose_nothing(&mut s.w, action, &why);
-        let new = pins_again(&s);
-        let all = pins(&s);
-        assert!(!new.is_empty(), "{why}: no pin: {all:?}");
-        for id in new {
-            let pin = &s.w.state.tabs[&id];
-            assert_eq!(pin.pinned_url.as_deref(), Some(NEXT), "{why}: {all:?}");
-            assert_eq!(pin.custom_title.as_deref(), Some("Mine"), "{why}");
-        }
     }
+    let copies = pins_again(&s);
+    for copy in &copies {
+        edit(&mut s.w, copy, |t| {
+            t.url = NEXT.into();
+            t.page = TabPage {
+                wake: Some(format!("restore:history-of-{}", t.window_id)),
+                ..TabPage::ASLEEP
+            };
+        });
+    }
+    let window = &s.one;
+    let mut closed = copies
+        .iter()
+        .filter(|t| s.w.state.tabs[*t].window_id == *window);
+    let closed = closed.next().expect("a pin").clone();
+    let mut tabs = vec![closed.clone()];
+    if in_split {
+        tabs.push(s.beside.clone());
+    }
+    act_and_lose_nothing(&mut s.w, Action::CloseSyncedTabs { tabs }, &why);
+    assert!(pins_again(&s).is_empty(), "{why}: the pin stays closed");
+    if in_split {
+        let pane = &s.w.state.tabs[&s.pane];
+        assert_eq!((pane.url.as_str(), &pane.pin), (NEXT, &None), "{why}");
+        assert!(pane.page.has_page(), "{why}: the page stays open");
+    }
+    let mut entries = s.w.state.closed.tabs.iter();
+    let entry = entries.find(|c| c.tab_id.as_ref() == Some(&closed));
+    let entry = entry.unwrap_or_else(|| panic!("{why}: the pin isn't in Recently Closed"));
+    assert_eq!(entry.tab.url, NEXT, "{why}");
+    let id = entry.id.clone();
+    let window = Some(window.clone());
+    let open: Vec<TabId> = s.w.state.tabs.keys().cloned().collect();
+    s.w.act(Action::RestoreClosed { id, window });
+    let tabs = s.w.state.tabs.values().filter(|t| t.url == NEXT);
+    let reopened = tabs.filter(|t| !open.contains(&t.id));
+    let mut wakes: Vec<_> = reopened.map(|t| t.page.wake.clone()).collect();
+    assert!(!wakes.is_empty(), "{why}: nothing reopened");
+    wakes.sort();
+    wakes
+}
+
+#[test]
+fn a_pin_closed_on_another_device_stays_closed_and_reopens_as_without_a_split() {
+    let without_a_split = back_lists_after_a_remote_close(false);
+    assert_eq!(back_lists_after_a_remote_close(true), without_a_split);
 }
 
 fn edit(w: &mut World, tab: &TabId, change: impl FnOnce(&mut Tab)) {

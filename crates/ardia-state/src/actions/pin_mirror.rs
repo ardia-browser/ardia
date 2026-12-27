@@ -887,7 +887,12 @@ impl Tx<'_> {
             let src = &item.tab;
             let key = src.pin_key().to_owned();
             let same = by_key.unused(&key, &used);
-            let mut found = dropped_copies::copy_to_keep(&w, &same).cloned();
+            let mut found = same
+                .iter()
+                .find(|m| m.page.has_page())
+                .or_else(|| same.iter().find(|m| !pin_home(m).is_empty()))
+                .or_else(|| same.first())
+                .map(|m| Arc::clone(m));
             if found.is_none() && tile {
                 found = mine
                     .iter()

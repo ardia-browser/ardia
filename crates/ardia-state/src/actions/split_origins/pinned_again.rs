@@ -7,62 +7,28 @@ impl Tx<'_> {
         window: &WindowId,
         tab_id: &TabId,
         origin: &PaneOrigin,
+        stays_open: bool,
     ) {
         let Some(pane) = self.s.tabs.get(tab_id).cloned() else {
             return;
         };
-        let pins = if self.leads_to_pins(&pane, origin) {
-            self.pins_made_again(&pane, origin)
+        let pinned_again = self.leads_to_pins(&pane, origin) && self.is_pinned_again(&pane, origin);
+        if stays_open || pinned_again {
+            self.keep_as_regular_tab(&pane);
         } else {
-            Vec::new()
-        };
-        let shows_the_page = |pin: &Arc<Tab>| {
-            same_address(&pin.url, &pane.url) && pin.container_id == pane.container_id
-        };
-        match pins.iter().find(|pin| pin.window_id == pane.window_id) {
-            Some(_) if !pins.iter().all(shows_the_page) => self.keep_as_regular_tab(&pane),
-            Some(pin) => self.go_back_into(&pane, pin),
-            None => self.restore_single_origin(window, tab_id, origin),
-        }
-    }
-
-    fn leave_groups_of(&mut self, pane: &Tab) {
-        let left = groups::leave_groups(&self.s.groups, &HashSet::from([pane.id.clone()]));
-        if left != *self.s.groups {
-            self.set_groups(left);
+            self.restore_single_origin(window, tab_id, origin);
         }
     }
 
     fn keep_as_regular_tab(&mut self, pane: &Tab) {
         if groups::in_pinned_group(&self.s.groups, pane.id.as_str()) {
-            self.leave_groups_of(pane);
+            let left = groups::leave_groups(&self.s.groups, &HashSet::from([pane.id.clone()]));
+            self.set_groups(left);
         }
         if let Some(t) = self.tab_mut(&pane.id) {
             t.pin = None;
             t.pinned_url = None;
             t.pinned_favicon = None;
-        }
-    }
-
-    fn go_back_into(&mut self, pane: &Tab, pin: &Tab) {
-        self.leave_groups_of(pane);
-        self.join_lane(&pin.id, std::slice::from_ref(&pane.id));
-        if let Some(t) = self.tab_mut(&pane.id) {
-            t.pin = pin.pin.clone();
-            t.pin_key = pin_mirror::key_field(pane.id.as_str(), pin.pin_key());
-            t.pinned_url = pin.pinned_url.clone();
-            if !pin.page.has_page() {
-                t.custom_title = pin.custom_title.clone();
-                t.custom_icon = pin.custom_icon.clone();
-                t.tile_letters = pin.tile_letters.clone();
-                t.reopen_at_pinned_url = pin.reopen_at_pinned_url;
-            }
-        }
-        if let Some(w) = self.window_mut(&pane.window_id) {
-            w.tab_ids.retain(|t| *t != pane.id);
-            let pin_at = w.tab_ids.iter().position(|t| *t == pin.id);
-            let behind = pin_at.map_or(w.tab_ids.len(), |i| i + 1);
-            w.tab_ids.insert(behind, pane.id.clone());
         }
     }
 
@@ -77,7 +43,7 @@ impl Tx<'_> {
         still_there.or(outer).unwrap_or(origin.pin.is_some())
     }
 
-    fn pins_made_again(&self, pane: &Tab, origin: &PaneOrigin) -> Vec<Arc<Tab>> {
+    fn is_pinned_again(&self, pane: &Tab, origin: &PaneOrigin) -> bool {
         let key = origin.pin_key.as_deref().unwrap_or(pane.id.as_str());
         let pins = self.s.tabs.values().filter(|t| {
             t.id != pane.id
@@ -85,6 +51,48 @@ impl Tx<'_> {
                 && t.profile_id == pane.profile_id
                 && self.s.in_pinned_container(t.id.as_str())
         });
-        pins.cloned().collect()
+        let (mut in_window, mut on_another_page) = (false, false);
+        for pin in pins {
+            in_window |= pin.window_id == pane.window_id;
+            on_another_page |= !same_address(&pin.url, &pane.url);
+        }
+        in_window && on_another_page
+    }
+
+    pub(super) fn would_change_its_pin(&self, tab_id: &TabId, origin: &PaneOrigin) -> bool {
+        let Some(pane) = self.s.tabs.get(tab_id) else {
+            return false;
+        };
+        let key = origin.pin_key.as_deref().unwrap_or(tab_id.as_str());
+        let mut in_window = self.s.tabs.values().filter(|t| {
+            t.id != pane.id
+                && t.pin_key() == key
+                && t.profile_id == pane.profile_id
+                && t.window_id == pane.window_id
+                && self.s.in_pinned_container(t.id.as_str())
+                && !t.pin.as_ref().is_some_and(TabPin::is_tile)
+        });
+        self.leads_to_pins(pane, origin)
+            && in_window.any(|pin| !self.is_as_remembered(pin, pane, origin))
+    }
+
+    fn is_as_remembered(&self, pin: &Tab, pane: &Tab, origin: &PaneOrigin) -> bool {
+        let looks = |t: &Tab| {
+            let name = (t.custom_title.clone(), t.custom_icon.clone());
+            let choices = (t.reopen_at_pinned_url, t.container_id.clone());
+            (name, t.tile_letters.clone(), choices)
+        };
+        let place = |o: &PaneOrigin| {
+            let next = o.after.clone();
+            let next = next.filter(|t| self.s.in_pinned_container(t.as_str()));
+            let folders: Vec<GroupId> = o.groups.iter().map(|g| g.id.clone()).collect();
+            (folders, o.before.clone(), next)
+        };
+        let now = self.pane_origin_snapshot(&pin.id);
+        now.is_some_and(|now| {
+            now.pinned_url == origin.pinned_url
+                && place(&now) == place(origin)
+                && looks(pin) == looks(pane)
+        })
     }
 }

@@ -223,7 +223,7 @@ impl BrowserWindowView {
         let state = std::sync::Arc::clone(&self.state);
         let engine = window_search_engine(&state, &self.window_id);
         let submitted = self.submit_began(submit_watch::submits(&msg), window, cx);
-        if self.queue_panel_key(&msg, submitted, window) {
+        if self.queue_panel_key(&msg, submitted, window, cx) {
             return;
         }
         let last = self.panel.result.items.len().saturating_sub(1);

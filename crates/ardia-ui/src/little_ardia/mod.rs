@@ -666,7 +666,7 @@ impl LittleArdiaWindowView {
             crate::omnibox::provider_queries::window_search_engine(&state, &self.window_id);
         let now = ardia_state::store::now_ms();
         if let PanelMsg::Key(key) = &msg
-            && self.panel.queue_key(*key)
+            && self.panel.queue_key(*key, cx)
         {
             return;
         }

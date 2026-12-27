@@ -114,6 +114,11 @@ test("a profile uBlock Origin already started in keeps its own storage", async (
   assert.deepEqual(fetched, []);
 });
 
+test("a failed first read of the settings writes nothing from the package", async () => {
+  const { fetched, writes, cached } = await runLoader({ stored: null });
+  assert.deepEqual([fetched, writes, cached], [[], [], []]);
+});
+
 test("a locale that selects a regional list the seed lacks compiles its own lists", async () => {
   assert.deepEqual((await runLoader({ languages: ["de", "en"] })).writes, []);
   const withGerman = storage({ selectedFilterLists: ["user-filters", "ublock-filters", "easylist", "DEU-0"] });

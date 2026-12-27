@@ -8,7 +8,7 @@ UBO_VERSION="1.77.4-5"
 UBO_ASSET_ID="850907705"
 UBO_SHA256="68c7014112b227071e2c754e3fe840d6f6c224b487584227abd6e2a4aba749da"
 UBO_KEY="MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyqQYDhKkM6NlQjOgb11DpHQHsqvK4IMPDIDhvmR47JDGOrf/UyI6+wmx9MfMuqzUBFigip+57UUr+mWoWtI4eNga1zKb8wEphTDmm0Oo0NHInSlN5t8FmUEPjJ0WVf+CiwA3ucf32OAe+1akOLtMAgHqe4jax7k/b69miKDz3gvi7lEPmP+H4XDoQ3dOSgEHyjyP4Nf7QgPPrvK2zkB+8q17T0w2bTApETDDkr45K563pxBqb7i9JmYPP+sXQEB8qDevA5BlPAYBAINFZPOO+SOPpMUguOSA/eb1mjNcfLMGwJs1Zn5ejxqT3RgceqjrN86AgpQvCVeqFtcal/LZFwIDAQAB"
-UBO_PATCH="54"
+UBO_PATCH="55"
 ubo="$vendor/ubo"
 stamp="$UBO_VERSION-$UBO_PATCH"
 py="$(command -v python3 || command -v python)"
@@ -262,9 +262,7 @@ patch("js/cachestorage.js",
             if ( saved.status === 'rejected' ) { throw saved.reason; }
             if ( decoded.some(result => result.status === 'rejected') ) { return; }
             const parts = snapshotKeys.map(key => engines[key]);
-            if ( parts.every(part => part instanceof Object) ) {
-                await api.saveSnapshot(parts);
-            }
+            return parts.every(part => part instanceof Object) && api.saveSnapshot(parts);
         },
 
         select(api) {""")
@@ -1015,7 +1013,7 @@ patch("js/start.js",
       "const ardiaSeedFromPackage = async ( ) => {\n"
       "    try {\n"
       "        const stored = await vAPI.storage.get('version');\n"
-      "        if ( stored instanceof Object && stored.version !== undefined ) { return; }\n"
+      "        if ( stored instanceof Object === false || stored.version !== undefined ) { return; }\n"
       "        const response = await fetch('/ardia-seed/storage.json').catch(( ) => undefined);\n"
       "        if ( response === undefined || response.ok !== true ) { return; }\n"
       "        const seed = await response.json();\n"
@@ -1030,8 +1028,8 @@ patch("js/start.js",
       "            if ( list.content !== 'filters' || list.off !== true ) { continue; }\n"
       "            if ( µb.listMatchesEnvironment(list) && selected.includes(key) === false ) { return; }\n"
       "        }\n"
-      "        await cacheStorage.seedFilteringEngines(seed.storage);\n"
-      "        ubolog(`Storage seeded from the package ${Date.now()-vAPI.T0} ms after launch`);\n"
+      "        const seeded = await cacheStorage.seedFilteringEngines(seed.storage);\n"
+      "        ubolog(`${seeded ? 'Filters seeded' : 'Filters not saved'} from the package ${Date.now()-vAPI.T0} ms after launch`);\n"
       "    } catch (reason) {\n"
       "        ubolog(reason);\n"
       "    }\n"

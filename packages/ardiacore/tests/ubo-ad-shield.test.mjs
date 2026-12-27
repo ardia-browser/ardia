@@ -15,7 +15,7 @@ const SCRIPTS = {
   ardiacore: new URL("../scripts/ubo.sh", import.meta.url),
   gpui: new URL("../../../crates/ardia-app/resources/ubo.sh", import.meta.url),
 };
-const UBO_PATCHES = { ardiacore: "54", gpui: "54" };
+const UBO_PATCHES = { ardiacore: "55", gpui: "55" };
 const BAIT_CLASSES = ["advert-sidebar", "adrectangle"];
 const BAIT_STYLE = "display:block;position:absolute;left:-9999px;top:-9999px;width:300px;height:250px;visibility:visible";
 
@@ -292,8 +292,9 @@ function snapshotRunner(js, name) {
     "let lastVersionInt = 0;\nlet thisVersionInt = 0;",
     between(start, "const onVersionReady = ", "\n};\n"),
     between(start, "const onCacheSettingsReady = ", "\n};\n"),
+    between(start, "const ardiaSeedFromPackage = ", "\n};\n"),
     `const readMagicNumbers = () => ${between(start, "cacheStorage.getMagicNumbers()", "onCacheSettingsReady(bin);\n            })")};`,
-    "return { onVersionReady, readMagicNumbers };",
+    "return { ardiaSeedFromPackage, onVersionReady, readMagicNumbers };",
   ].join("\n");
   const s14e = {
     isSerialized: (data) => typeof data === "string" && data.startsWith("packed:"),
@@ -305,7 +306,7 @@ function snapshotRunner(js, name) {
     for (let i = 0; i < 40; i++) await new Promise((done) => setImmediate(done));
   };
 
-  function launch(disk, { quitAfter = Infinity, faults = {}, version = "2", selfieMagic = 175, onWrite = quiet } = {}) {
+  function launch(disk, { quitAfter = Infinity, faults = {}, version = "2", selfieMagic = 175, onWrite = quiet, seed } = {}) {
     let writes = 0;
     const write = (apply) => {
       if (writes >= quitAfter) return false;
@@ -372,16 +373,19 @@ function snapshotRunner(js, name) {
     });
     const vAPI = {
       app: { version, intFromVersion: Number },
+      T0: 0,
+      webextFlavor: { env: ["chromium"] },
       alarms: { clear: quiet, create: quiet },
       defer: { create: () => timer, once: () => new Promise((done) => setImmediate(done)) },
       net: { unsuspend: quiet },
       Net: { canSuspend: () => false },
-      storage: local,
+      storage: { ...local, get: (key) => faults.firstRead && key === "version" ? Promise.resolve() : local.get(key) },
     };
     const µb = {
       hiddenSettings: { selfieDelayInSeconds: 3, cacheStorageCompressionThreshold: 65536 },
       systemSettings: { compiledMagic: 174, selfieMagic },
       userSettings: {},
+      listMatchesEnvironment: () => false,
       inMemoryFilters: [],
       availableFilterLists: {},
       selectedFilterLists: ["easylist"],
@@ -398,8 +402,10 @@ function snapshotRunner(js, name) {
         await cache.remove([...keys]);
       },
     };
-    const names = ["µb", "vAPI", "io", "cacheStorage", "ubolog", "staticExtFilteringEngine", "staticNetFilteringEngine", "redirectEngine", "staticFilteringReverseLookup", "logger", "broadcast", "filteringBehaviorChanged"];
-    const hooks = new Function(...names, managed)(µb, vAPI, io, cache, quiet, part("ext"), part("net"), { freeze: quiet, invalidateResourcesSelfie: quiet }, { resetLists: quiet }, { writeOne: quiet }, quiet, quiet);
+    const packaged = { "/ardia-seed/storage.json": seed, "/assets/assets.json": { easylist: { content: "filters" } } };
+    const fetchPackaged = async (path) => ({ ok: packaged[path] !== undefined, json: async () => structuredClone(packaged[path]) });
+    const names = ["fetch", "µb", "vAPI", "io", "cacheStorage", "ubolog", "staticExtFilteringEngine", "staticNetFilteringEngine", "redirectEngine", "staticFilteringReverseLookup", "logger", "broadcast", "filteringBehaviorChanged"];
+    const hooks = new Function(...names, managed)(fetchPackaged, µb, vAPI, io, cache, quiet, part("ext"), part("net"), { freeze: quiet, invalidateResourcesSelfie: quiet }, { resetLists: quiet }, { writeOne: quiet }, quiet, quiet);
     const session = {
       cache,
       engine,
@@ -407,6 +413,7 @@ function snapshotRunner(js, name) {
       writes: () => writes,
       saveScheduled: () => saveScheduled,
       async start() {
+        await hooks.ardiaSeedFromPackage();
         await hooks.onVersionReady((await local.get("version")).version ?? "0");
         await hooks.readMagicNumbers();
         session.fromSnapshot = await µb.selfieManager.load();
@@ -631,6 +638,61 @@ async function assertSnapshotStore(js, name) {
   assert.ok(newer.local.get("version") !== "3" || !newer.local.has(SNAPSHOT_POINTER), `${name}: a new build drops the snapshot before it records its version`);
 }
 
+const PACKAGE = {
+  env: ["chromium"],
+  storage: {
+    selectedFilterLists: ["easylist"],
+    compiledMagic: "packed:174",
+    selfieMagic: "packed:175",
+    setting: "packaged",
+    "cache/selfie/staticArdia3Main": `packed:${JSON.stringify({ magic: 175, availableFilterLists: { easylist: {} }, builtFrom: { chosen: ["easylist"], missing: [] } })}`,
+    "cache/selfie/staticArdia3ExtFilteringEngine": `packed:${JSON.stringify({ rev: "packaged" })}`,
+    "cache/selfie/staticArdia3NetFilteringEngine": `packed:${JSON.stringify({ rev: "packaged" })}`,
+    version: "2",
+  },
+};
+
+async function assertPackagedOnce(js, name) {
+  const { run } = snapshotRunner(js, name);
+  const seed = PACKAGE;
+  const start = (session) => session.start();
+  const filtering = (rev) => ({ ext: rev, net: rev });
+  const starts = async (disk, actions, expected, label) => {
+    const session = await run(disk, { seed }, actions);
+    assert.deepEqual([session.done, session.fromSnapshot, session.engine], [true, ...expected], label);
+  };
+
+  const healthy = freshDisk();
+  for (const which of ["first", "second"]) await starts(healthy, start, [true, filtering("packaged")], `${name}: a healthy ${which} start uses the packaged filters`);
+
+  const breakages = [{ overwrite: true }, { overwrite: true, open: "error" }, { overwrite: true, open: "hangs" }, { overwrite: true, transaction: true }];
+  for (const broken of breakages) {
+    const label = `${name}: a packaged save lost to ${JSON.stringify(broken)}`;
+    const healed = freshDisk();
+    const faults = { ...broken };
+    const first = await run(healed, { seed, faults }, async (s) => {
+      await s.start();
+      for (const fault of Object.keys(faults)) delete faults[fault];
+      if (s.saveScheduled()) await s.µb.selfieManager.create();
+    });
+    assert.deepEqual([first.done, first.engine], [true, filtering("r1")], `${label}: the first start builds its own filters`);
+    await starts(healed, start, [true, filtering("r1")], `${label}: uBlock's own save in the same start is the retry`);
+
+    const disk = freshDisk();
+    await run(disk, { seed, faults: broken }, startAndSave);
+    disk.local.set("setting", "mine");
+    await starts(disk, startAndSave, [false, filtering("r1")], `${label}: the second start builds again`);
+    await starts(disk, start, [true, filtering("r1")], `${label}: the third start loads what the second saved`);
+    assert.equal(disk.local.get("setting"), "mine", `${label}: changed settings stay`);
+  }
+
+  const mine = freshDisk();
+  mine.local.set("version", "2").set("setting", "mine");
+  const unread = await run(mine, { seed, faults: { firstRead: true } }, start);
+  assert.deepEqual([unread.done, unread.engine], [true, filtering("r1")], `${name}: a failed first read still filters`);
+  assert.equal(mine.local.get("setting"), "mine", `${name}: a failed first read never replaces the user's settings`);
+}
+
 test("both ubo.sh copies patch the pinned uBlock Origin into valid scripts", { timeout: 240_000 }, async (t) => {
   for (const [name, url] of Object.entries(SCRIPTS)) {
     let built;
@@ -648,6 +710,7 @@ test("both ubo.sh copies patch the pinned uBlock Origin into valid scripts", { t
       assert.match(readFileSync(new URL("js/storage.js", built.ext), "utf8"), /io\.get\('ublock-badlists', \{ favorLocal: true \}\)/, name);
       await assertPackedSelfie(fileURLToPath(new URL("js", built.ext)), name);
       await assertSnapshotStore(fileURLToPath(new URL("js", built.ext)), name);
+      await assertPackagedOnce(fileURLToPath(new URL("js", built.ext)), name);
     } finally {
       built.remove();
     }

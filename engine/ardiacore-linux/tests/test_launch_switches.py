@@ -31,7 +31,6 @@ MACOS_ONLY_LAUNCH_FEATURES = {
     'TabOrganization': 'chrome/browser/ui/tabs/organization absent in Chromium 159.0.8154.112',
     'InterestGroupStorage': 'not confirmed in Chromium 159.0.8154.112 blink/common/features.cc',
     'AttributionReportingCrossAppWeb': 'not confirmed in Chromium 159.0.8154.112 network or attribution_reporting features',
-    'DevToolsAcceptDebuggingConnections': 'Linux turns it off itself; Windows is #11702',
     'SettingsGlowupJourneys': 'the hosted Windows shell turns it off itself (#2326); no gain measured elsewhere (#11701)',
     **dict.fromkeys([
         'AlignWakeUps', 'AutofillAiWalletPrivatePasses', 'BrowsingTopics', 'Compose', 'ImprovedStartupBestEffortDelay',

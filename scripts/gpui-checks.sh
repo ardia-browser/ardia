@@ -18,7 +18,8 @@
 # Agent check runs it here, since a pull request's own checks run that whole file.
 # check compiles every crate in the workspace, third_party/gpui included, with all its targets.
 # fmt checks every tracked or new .rs file, whatever --crates says: all workspace members, then the files cargo fmt can't
-# reach (crates outside the workspace, proofs, modules declared in a macro). packages/core-rs and extras are separate workspaces.
+# reach (crates outside the workspace, proofs, modules declared in a macro). packages/core-rs has its own check, and the
+# vendored PDF engine in extras/plugins/pdf-viewer/engine keeps its upstream format.
 # Linux and Windows run check, clippy and test; bundle runs on macOS. On Windows the test groups
 # run without scripts/agent/deadline, whose process-tree walk needs ps -A (Git Bash lacks it); the CI job timeout bounds them.
 # attached runs this OS's fake-host harness for GPUI attached to a host loop (Linux under xvfb-run, Windows, macOS).
@@ -50,13 +51,19 @@ check_format() {
   cargo fmt --check -- --verbose >"$scratch/log" 2>&1 || status=1
   grep -Ev '^(Formatting|Spent|Using rustfmt config file) ' "$scratch/log" || true
   sed -n "s|^Formatting $repo/||p" "$scratch/log" | sed -e :up -e 's|[^/][^/]*/\.\./||' -e 't up' | LC_ALL=C sort -u >"$scratch/reached"
-  git ls-files --cached --others --exclude-standard -- '*.rs' ':!packages/core-rs' ':!extras' | LC_ALL=C sort -u >"$scratch/files"
+  git ls-files -z --cached --others --exclude-standard -- '*.rs' ':!packages/core-rs' ':!extras/plugins/pdf-viewer/engine' | tr '\0' '\n' | LC_ALL=C sort -u >"$scratch/files"
   LC_ALL=C comm -13 "$scratch/reached" "$scratch/files" >"$scratch/unreached"
   while IFS= read -r file; do
-    [ -f "$file" ] || continue
-    rustfmt --edition 2024 --check <"$file" >"$scratch/diff" 2>&1 || echo "rustfmt failed on $file" >>"$scratch/diff"
+    if [ -f "$file" ]; then
+      cat <"$file" >"$scratch/source"
+    elif [[ "$(git --literal-pathspecs ls-files -t -- "$file")" == "S "* ]]; then
+      git cat-file blob ":$file" >"$scratch/source"
+    else
+      continue
+    fi
+    rustfmt --edition 2024 --check <"$scratch/source" >"$scratch/diff" 2>&1 || echo "rustfmt failed on $file" >>"$scratch/diff"
     [ -s "$scratch/diff" ] || continue
-    sed "s|<stdin>|$repo/$file|" "$scratch/diff"
+    SHOWN="$repo/$file" awk '{ at = index($0, "<stdin>"); if (at) $0 = substr($0, 1, at - 1) ENVIRON["SHOWN"] substr($0, at + 7); print }' "$scratch/diff"
     status=1
   done <"$scratch/unreached"
   rm -rf "$scratch"

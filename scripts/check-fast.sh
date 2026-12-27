@@ -60,7 +60,7 @@ touch "$scratch/fmt-stamp-next"
 
 fmt_check() {
   local status=0
-  rustfmt --edition 2024 --check "$@" >"$scratch/fmt-output" 2>&1 || status=$?
+  rustfmt --edition 2024 --check -- "$@" >"$scratch/fmt-output" 2>&1 || status=$?
   cat "$scratch/fmt-output"
   sed -n 's|^Diff in \(.*\):[0-9]*:$|\1|p' "$scratch/fmt-output" | sed "s|^$root/||" | sort -u >"$fmt_failed"
   mv "$scratch/fmt-stamp-next" "$fmt_stamp"
@@ -69,7 +69,7 @@ fmt_check() {
 
 if [ "$fmt" -eq 1 ]; then
   if [ "$all_files" -eq 1 ]; then
-    git ls-files 'crates/*.rs' 'third_party/*.rs' >"$scratch/fmt-files"
+    git ls-files --cached --others --exclude-standard -- 'crates/*.rs' 'third_party/*.rs' >"$scratch/fmt-files"
   else
     { git diff --name-only HEAD -- 'crates/*.rs' 'third_party/*.rs'; git ls-files --others --exclude-standard -- 'crates/*.rs' 'third_party/*.rs'; } | sort -u >"$scratch/fmt-files"
   fi

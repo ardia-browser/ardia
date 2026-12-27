@@ -135,6 +135,7 @@ struct MockState {
     going_tabs: HashSet<EngineTabId>,
     held_window_closes: HashSet<EngineWindowId>,
     agreed_closes: Vec<(EngineTabId, i32)>,
+    keep_alive: Option<&'static str>,
     unlistable_windows: HashSet<EngineWindowId>,
     video_upscaling: bool,
     pages_pick_display_media: bool,
@@ -493,20 +494,6 @@ impl MockBrowserEngine {
         let engine = Self::new();
         engine.run_with_args(&[]).expect("the mock always starts");
         engine
-    }
-
-    fn install_builtin_services(&self) {
-        let empty_folder = |title: &str| json!({ "id": title, "title": title, "children": [] });
-        let tree = json!({ "bar": empty_folder("Bookmarks Bar"), "other": empty_folder("Other Bookmarks") });
-        self.set_service_handler("ac_bookmarks_tree", move |_, _| Ok(tree.clone()));
-        self.set_service_handler("ac_bookmarks_watch", |_, _| Ok(json!({ "ok": true })));
-        self.set_service_handler("ac_history_query", |_, _| Ok(json!({ "entries": [] })));
-        self.set_service_handler("ac_history_watch", |_, _| Ok(json!({ "ok": true })));
-        self.set_service_handler("ac_downloads_list", |_, _| Ok(json!({ "downloads": [] })));
-        self.set_service_handler("ac_extensions_list", |_, _| Ok(json!({ "extensions": [] })));
-        self.set_service_handler("ac_search_engines_list", |_, _| {
-            Ok(json!({ "engines": [] }))
-        });
     }
 
     pub fn set_service_handler(
@@ -892,10 +879,6 @@ impl MockBrowserEngine {
         self.state.lock().refuses_popup_windows = refuse;
     }
 
-    pub fn refuse_terminate_answers(&self, refuse: bool) {
-        self.state.lock().refuses_terminate_answers = refuse;
-    }
-
     pub fn refuse_prompt_answers(&self, refuse: bool) {
         self.state.lock().refuses_prompt_answers = refuse;
     }
@@ -1215,7 +1198,7 @@ impl BrowserEngine for MockBrowserEngine {
         let state = self.state.lock();
         Ok(match query {
             EngineQuery::ChromiumVersion => json!("0.0.0.0-mock"),
-            EngineQuery::KeepAliveState => json!(if state.started { "mock" } else { "" }),
+            EngineQuery::KeepAliveState => json!(state.keep_alive_state()),
             EngineQuery::PictureInPictureCloses => json!(""),
             EngineQuery::VideoUpscalingState => json!({ "enabled": state.video_upscaling }),
             EngineQuery::DesktopCaptureAudio => json!({ "system": false, "application": false }),

@@ -2368,8 +2368,11 @@ mod tests {
 
         for reported in [true, false] {
             let _scope = crate::control_scope::ControlScope::isolated();
-            let world =
-                crate::tab_lifecycle::tests::World::on(ardia_engine::EngineBackend::Windows, 0);
+            let world = crate::tab_lifecycle::tests::World::on(
+                ardia_engine::EngineBackend::Windows,
+                0,
+                |_| {},
+            );
             let app = &world.app;
             let window = app.store().snapshot().window_order[0].clone();
             world

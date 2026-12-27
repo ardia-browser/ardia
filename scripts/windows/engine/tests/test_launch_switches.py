@@ -354,11 +354,25 @@ class LaunchSwitches(unittest.TestCase):
                 r'AddDefaultEnabledFeatures\(\s*command_line,\s*ardia_win::launch_features::kCanvas2dDeferredFlush\)',
             )
 
+    def test_the_app_starts_in_its_own_profile_unless_told_otherwise(self):
+        startup = function((WIN / 'main.cc').read_text(), 'void AddLaunchSwitches(')
+        self.assertIn('''  if (!command_line->HasSwitch(switches::kProfileDirectory)) {
+    command_line->AppendSwitchASCII(switches::kProfileDirectory, "Default");
+  }''', startup)
+
     def test_a_relaunch_tells_the_app_about_incognito_and_new_window(self):
         relaunched = function((WIN / 'main.cc').read_text(), 'bool Relaunched(')
         self.assertIn('payload.Set("private", command_line.HasSwitch("incognito"));', relaunched)
         self.assertIn('payload.Set("newWindow", command_line.HasSwitch("new-window"));', relaunched)
         self.assertLess(relaunched.index('payload.Set("newWindow"'), relaunched.index('Emit("relaunch", std::move(payload));'))
+
+    def test_a_relaunch_hands_the_app_the_links_only_it_can_open(self):
+        relaunched = function((WIN / 'main.cc').read_text(), 'bool Relaunched(')
+        self.assertEqual(relaunched.count('arguments.push_back('), 1)
+        self.assertEqual(relaunched.count('read_as.push_back('), 1)
+        self.assertNotIn('continue;', relaunched)
+        self.assertRegex(relaunched, r'for \(const std::string& link :\s+ardia::desktop_launch_links::InLaunchOrder\(arguments, read_as\)\) \{\s+urls\.Append\(link\);')
+        self.assertEqual(relaunched.count('urls.Append('), 1)
 
     def test_disk_cache_size_and_feature_switches_preserve_explicit_overrides(self):
         compiler = shutil.which('clang++') or shutil.which('c++')

@@ -1245,6 +1245,17 @@
       "detected": false
     },
     {
+      "id": "engine-service:ac_secure_dns",
+      "source": "native",
+      "guard": "The Settings editor sends a provider from Chromium or one custom DNS over HTTPS address. The engine checks the effective management mode and both local preferences before each write, and requires a listed preset or a bounded HTTPS address without credentials or a fragment accepted by Chromium's DNS parser. Invalid edits leave the active resolver unchanged.",
+      "checks": [
+        "engine/chromium/src/chrome/browser/ardia/ac_secure_dns.cc#ValidAddress",
+        "engine/chromium/src/chrome/browser/ardia/ac_secure_dns.cc#Managed",
+        "crates/ardia-ui/src/settings/secure_dns.rs#secure_dns_requests_obey_mode_management_and_pending_writes"
+      ],
+      "detected": false
+    },
+    {
       "id": "engine-service:ac_zoom_default",
       "source": "socket",
       "guard": "defaultPageZoom reaches the engine only as one of the eleven zoom stops: valid_default_page_zoom takes exactly 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75 or 2 from settings.set, the config file and Settings alike. In the engine, ac_zoom_default refuses a level that isn't a number or falls outside Chromium's 25% to 500% (ZoomLevelArg), and keeps private profiles' site zooms; ac_zoom_set reads reset only as a boolean and puts an explicit level through the same check",
@@ -4296,6 +4307,25 @@
         "crates/ardia-engine-ipc/src/process/unix/handles.rs#every_handle_count_and_buffer_size_ends_with_one_owner_each_or_none",
         "crates/ardia-engine-ipc/src/process/windows/handles.rs#a_pseudo_handle_from_the_engine_is_never_duplicated",
         "crates/ardia-engine-ipc/tests/windows_handles.rs#every_five_step_sequence_takes_each_given_handle_exactly_once"
+      ],
+      "detected": false
+    },
+    {
+      "id": "page:readableAddress",
+      "source": "page",
+      "guard": "A page's address reaches the address field, labels and prompts as letters only through host_idn::display_host, which keeps a host encoded when it mixes scripts, uses characters a TLD doesn't expect or looks like a well-known site, with or without a port. readable_url changes nothing but the host of an http or https address, and only when the result parses to the same address, so what is shown always leads to the stored page. Enter and Copy on an untouched address use the stored one.",
+      "checks": [
+        "crates/ardia-omnibox/src/readable.rs#pub fn readable_url",
+        "crates/ardia-omnibox/src/readable.rs#fn lookalikes_stay_encoded",
+        "crates/ardia-omnibox/src/readable.rs#fn every_readable_address_leads_to_the_stored_page",
+        "crates/ardia-omnibox/src/host_idn.rs#pub fn display_host",
+        "crates/ardia-omnibox/src/host_idn.rs#fn a_port_or_a_path_never_hides_a_lookalike",
+        "crates/ardia-ui/src/primitives/text_input/stands_for.rs#fn outgoing_selection",
+        "crates/ardia-ui/src/tests/readable_address.rs#fn the_menu_copies_the_stored_address_too",
+        "crates/ardia-ui/src/tests/readable_address.rs#fn a_lookalike_stays_encoded_while_it_is_edited",
+        "apps/iphone/ArdiaUI/Sources/ArdiaShell/Model/AppModel.swift#public func editAddress",
+        "apps/iphone/ArdiaUI/Tests/ArdiaShellTests/AddressEditingTests.swift#every page address reaches search through editAddress",
+        "scripts/gpui-invariants/addresses-are-readable.mjs#no label shows a raw address"
       ],
       "detected": false
     }

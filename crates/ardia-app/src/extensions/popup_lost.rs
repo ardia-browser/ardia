@@ -41,7 +41,7 @@ mod tests {
     #[test]
     fn a_popup_whose_end_was_dropped_with_other_events_is_forgotten() {
         let _scope = crate::control_scope::ControlScope::isolated();
-        let world = World::on(EngineBackend::Windows, 0);
+        let world = World::on(EngineBackend::Windows, 0, |_| {});
         let app = &world.app;
         world
             .engine
@@ -80,7 +80,7 @@ mod tests {
     #[test]
     fn a_popup_that_came_and_went_behind_a_flood_is_never_listed() {
         let _scope = crate::control_scope::ControlScope::isolated();
-        let world = World::on(EngineBackend::Windows, 2);
+        let world = World::on(EngineBackend::Windows, 2, |_| {});
         let app = &world.app;
         let url = Some("chrome-extension://alpha/popup.html");
         world.engine.set_extension_popup("alpha", url);
@@ -109,7 +109,7 @@ mod tests {
     #[test]
     fn a_shortcut_right_behind_lost_events_opens_the_popup_again() {
         let _scope = crate::control_scope::ControlScope::isolated();
-        let world = World::on(EngineBackend::Windows, 0);
+        let world = World::on(EngineBackend::Windows, 0, |_| {});
         let app = &world.app;
         let url = Some("chrome-extension://alpha/popup.html");
         world.engine.set_extension_popup("alpha", url);
@@ -163,7 +163,7 @@ mod tests {
     #[test]
     fn a_popup_closed_in_the_round_that_opened_it_is_never_listed() {
         let _scope = crate::control_scope::ControlScope::isolated();
-        let world = World::on(EngineBackend::Windows, 0);
+        let world = World::on(EngineBackend::Windows, 0, |_| {});
         let app = &world.app;
         let url = Some("chrome-extension://alpha/popup.html");
         world.engine.set_extension_popup("alpha", url);

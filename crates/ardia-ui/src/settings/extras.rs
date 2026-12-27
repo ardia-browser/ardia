@@ -86,7 +86,7 @@ impl Extras {
         cx: &mut Context<SettingsWindowView>,
     ) -> Extras {
         let placeholder = format!("{}…", setup_code::SETUP_CODE_PREFIX);
-        let setup_input = cx.new(|cx| TextInput::new(placeholder, cx).tab_to_next());
+        let setup_input = cx.new(|cx| TextInput::exact(placeholder, cx).tab_to_next());
         setup_input.update(cx, |input, cx| input.set_style(style, cx));
         let subscription = cx.subscribe_in(
             &setup_input,
@@ -1537,7 +1537,7 @@ pub fn password_manager_popup(view: &SettingsWindowView, profile: &ProfileId) ->
             div()
                 .debug_selector(|| "popup:passwordManager".into())
                 .child(
-                    PopUp::new("popup:passwordManager", label, &p)
+                    PopUp::new("popup:passwordManager", "Password manager", label, &p)
                         .min_width(MANAGER_POPUP_WIDTH)
                         .native(true)
                         .on_popup(crate::primitives::pop_up_menu::popup_opener(

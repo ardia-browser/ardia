@@ -1213,7 +1213,7 @@ def package_rules(platform, *, push=True):
     if platform == "linux":
         build += (
             "packages/ardiacore/prebuilt-engines-linux*.tsv", "packages/ardiacore/scripts/fetch-engine.sh",
-            "apps/cli/install.sh", "scripts/release/official-plugins.py", "scripts/lib/cargo-path.sh",
+            "apps/cli/install.sh", "scripts/release/official-plugins.py", "scripts/lib/cargo-path.sh", "scripts/lib/git-fetch",
             "scripts/verify-packaged-features*", "scripts/ci/free-disk.sh",
         )
         if push:

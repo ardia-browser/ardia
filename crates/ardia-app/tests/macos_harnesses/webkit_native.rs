@@ -22,12 +22,12 @@ mod macos {
     use ardia_state::TabId;
     use ardia_state::settled::Settled;
     use objc2::rc::Retained;
-    use objc2::runtime::{AnyClass, AnyObject, ClassBuilder, NSObjectProtocol};
+    use objc2::runtime::{AnyClass, AnyObject, ClassBuilder, NSObject, NSObjectProtocol};
     use objc2::{ClassType, MainThreadMarker, MainThreadOnly, class, define_class, msg_send, sel};
     use objc2_app_kit::NSView;
-    use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+    use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize, NSString};
     use objc2_web_kit::{
-        WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView,
+        WKPreferences, WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView,
         WKWebViewConfiguration, WKWebpagePreferences,
     };
     use serde_json::Value;
@@ -49,7 +49,7 @@ mod macos {
 </head><body>
 <p>needle one needle two needle three</p>
 <form action="/login" method="post"><input name="user" value="me"><input type="password" name="pass"></form>
-<img src="/blocked-by-rules.png"><img src="/allowed.png">
+<img src="/blocked-by-rules.png?for=PAGE"><img src="/allowed.png?for=PAGE">
 <script>setTimeout(() => window.open("/popup"), 50);</script>
 </body></html>"#;
 
@@ -193,7 +193,7 @@ new MutationObserver(resume).observe(document.body, { attributeFilter: ["data-re
         let (status, kind, extra, content): (&str, &str, &str, Vec<u8>) = match path.as_str() {
             "/to-other-site" => ("302 Found", "text/plain", other_site.as_str(), Vec::new()),
             "/" | "/again" | "/third" | "/held" | "/restored-waits" | "/restored-closed" => {
-                ("200 OK", "text/html", "", INDEX.as_bytes().to_vec())
+                ("200 OK", "text/html", "", INDEX.replace("PAGE", &path).into_bytes())
             }
             "/hsts" => (
                 "200 OK",
@@ -1171,6 +1171,68 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
         Some((web, window, container))
     }
 
+    fn webkit_feature(preferences: &AnyObject, name: &str) -> Option<bool> {
+        unsafe {
+            let class = preferences.class();
+            let listed: bool = msg_send![class, respondsToSelector: sel!(_features)];
+            let readable: bool =
+                msg_send![preferences, respondsToSelector: sel!(_isEnabledForFeature:)];
+            let settable: bool =
+                msg_send![preferences, respondsToSelector: sel!(_setEnabled:forFeature:)];
+            if !listed || !readable || !settable {
+                return None;
+            }
+            let features: Retained<NSArray<AnyObject>> = msg_send![class, _features];
+            let feature = features.iter().find(|feature| {
+                let key: Retained<NSString> = msg_send![&**feature, key];
+                key.to_string() == name
+            })?;
+            Some(msg_send![preferences, _isEnabledForFeature: &*feature])
+        }
+    }
+
+    fn pages_and_popups_turn_on_webkits_own_protected_video_decoding(run: &mut Run, base: &str) {
+        const DECODING: &str = "VideoRendererUseDecompressionSessionForProtected";
+        let untouched =
+            unsafe { WKPreferences::new(MainThreadMarker::new().expect("main thread")) };
+        run.check(
+            "a missing WebKit setting reads as unavailable, not as off",
+            webkit_feature(&NSObject::new(), DECODING).is_none()
+                && webkit_feature(&untouched, "ArdiaNoSuchFeature").is_none(),
+        );
+
+        ardia_app::webkit::site_answers::note("native-test", base, "popups", Some(true));
+        let seen = Seen::default();
+        let [page_tab, popup_tab] = ["protected-page", "protected-popup"].map(TabId::new);
+        let opened = page::open(spec(&page_tab, format!("{base}/popper"), &seen)).is_some();
+        let adopted = wait(10, || held_offer(&seen).is_some())
+            && held_offer(&seen).is_some_and(|held| {
+                page::adopt_held(&held, spec(&popup_tab, format!("{base}/popup"), &seen)).is_some()
+            });
+        run.check("the page opens and its popup gets a tab", opened && adopted);
+        if webkit_feature(&untouched, DECODING).is_some() {
+            let on = |tab: &TabId| {
+                page::web_of(tab).is_some_and(|web| {
+                    let preferences = unsafe { web.configuration().preferences() };
+                    webkit_feature(&preferences, DECODING) == Some(true)
+                })
+            };
+            run.check(
+                "a page has WebKit's own protected video decoding on",
+                on(&page_tab),
+            );
+            run.check(
+                "a popup has WebKit's own protected video decoding on",
+                on(&popup_tab),
+            );
+        } else {
+            eprintln!("skip WebKit's own protected video decoding (this WebKit doesn't have it)");
+        }
+        page::close(&popup_tab);
+        page::close(&page_tab);
+        ardia_app::webkit::site_answers::note("native-test", base, "popups", None);
+    }
+
     fn worker_opener_follows_native_visibility(run: &mut Run, base: &str) {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let [a, b] = ["worker-a", "worker-b"].map(|id| {
@@ -1899,6 +1961,91 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
             eprintln!("after Stop: stuck={stuck}, {}", load_state(&tab));
         }
         run.check("a lost step isn't repeated after Stop", stuck && stayed);
+        page::close(&tab);
+        if let Some(window) = window {
+            let _: () = unsafe { msg_send![&*window, close] };
+        }
+    }
+
+    fn after_stop_on_a_lost_step_back_and_forward_count_from_the_page_shown(
+        run: &mut Run,
+        base: &str,
+    ) {
+        let seen: Seen = Arc::new(Mutex::new(Vec::new()));
+        let tab = TabId::new("native-lost-step-left");
+        let paths = ["/strict", "/theme", "/again", "/third"];
+        let opened = page::open(spec(&tab, format!("{base}{}", paths[0]), &seen)).is_some();
+        let window = host_in_window(&tab);
+        let settled_on = |path: &str| {
+            !services::page_loading(&tab)
+                && page::web_of(&tab).is_some_and(|web| page::current_url(&web).ends_with(path))
+        };
+        let arrives = |path: &str, go: &dyn Fn()| {
+            let before = page::document_count(&tab);
+            go();
+            wait(60, || {
+                page::document_count(&tab) > before && settled_on(path)
+            })
+        };
+        let mut ready = opened && window.is_some() && wait(60, || settled_on(paths[0]));
+        for path in &paths[1..] {
+            ready &= arrives(path, &|| page::load(&tab, &format!("{base}{path}")));
+        }
+        ready &= arrives(paths[2], &|| page::go_back(&tab));
+        let back: fn(&TabId) = page::go_back;
+        let forward: fn(&TabId) = page::go_forward;
+        let swipe_back: fn(&TabId) = |tab| {
+            let web = page::web_of(tab).expect("an open page");
+            let _: Option<Retained<AnyObject>> = unsafe { msg_send![&*web, goBack] };
+        };
+        let swipe_forward: fn(&TabId) = |tab| {
+            let web = page::web_of(tab).expect("an open page");
+            let _: Option<Retained<AnyObject>> = unsafe { msg_send![&*web, goForward] };
+        };
+        let own_back: fn(&TabId) = |tab| page::evaluate(tab, "history.back()", Box::new(|_| {}));
+        for (name, there, next, lands) in [
+            ("Back, then Back", 1, back, 1),
+            ("Back, then Forward", 1, forward, 3),
+            ("Forward, then Back", 3, back, 1),
+            ("Forward, then Forward", 3, forward, 3),
+            ("Back, then a swipe back", 1, swipe_back, 1),
+            ("Back, then a swipe forward", 1, swipe_forward, 3),
+            ("Forward, then a swipe back", 3, swipe_back, 1),
+            ("Back, then a page's own step back", 1, own_back, 1),
+            ("Forward, then a page's own step back", 3, own_back, 1),
+        ] {
+            let (step, home) = if there == 1 {
+                (back, forward)
+            } else {
+                (forward, back)
+            };
+            ready &= arrives(paths[there], &|| step(&tab));
+            ready &= arrives(paths[2], &|| home(&tab));
+            page::forget_lost_step_waits_for_test();
+            page::hold_lost_step_waits_for_test();
+            lose_kept_pages_at_the_next_decision();
+            step(&tab);
+            let stuck = ready && wait(60, page::saw_lost_step_for_test);
+            page::stop(&tab);
+            page::end_lost_step_waits_for_test();
+            let web = page::web_of(&tab).expect("an open page");
+            let offered = page::can_go_back(&web) && page::can_go_forward(&web);
+            let ended = settled_on(paths[2]);
+            let landed = arrives(paths[lands], &|| next(&tab));
+            if !(stuck && ended && offered && landed) {
+                eprintln!(
+                    "{name}: stuck={stuck}, ended={ended}, offered={offered}, {}",
+                    load_state(&tab)
+                );
+            }
+            run.check(&format!("Stop ends a lost step: {name}"), stuck && ended);
+            run.check(
+                &format!("after that Stop, the next step counts from the page shown: {name}"),
+                stuck && offered && landed,
+            );
+            let home = if lands == 1 { forward } else { back };
+            ready &= landed && arrives(paths[2], &|| home(&tab));
+        }
         page::close(&tab);
         if let Some(window) = window {
             let _: () = unsafe { msg_send![&*window, close] };
@@ -3554,9 +3701,11 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
         a_history_step_over_a_running_load_keeps_its_place(base, server),
         a_history_step_shows_its_page_after_webkit_lost_the_copy_it_kept(base),
         a_lost_history_step_is_not_repeated_after_stop(base),
+        after_stop_on_a_lost_step_back_and_forward_count_from_the_page_shown(base),
         a_peek_page_waits_for_its_first_paint_on_ardias_backdrop(base, server),
         webkit_switch_frame_follows_native_visibility(base),
         worker_opener_follows_native_visibility(base),
+        pages_and_popups_turn_on_webkits_own_protected_video_decoding(base),
     ];
 
     const VIDEO_GROUPS: &[Group] = groups![a_blocked_site_plays_only_what_somebody_asks_for(base)];
@@ -3854,15 +4003,8 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
         );
         run.check(
             "content rules block the listed image",
-            wait(5, || {
-                server
-                    .requests
-                    .lock()
-                    .is_ok_and(|r| r.contains("/allowed.png"))
-            }) && !server
-                .requests
-                .lock()
-                .is_ok_and(|r| r.contains("/blocked-by-rules.png")),
+            wait(5, || requested(&server, "/allowed.png?for=/"))
+                && !requested(&server, "/blocked-by-rules.png?for=/"),
         );
         run.check(
             "a popup without a gesture is blocked",

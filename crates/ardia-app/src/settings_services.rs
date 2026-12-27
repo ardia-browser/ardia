@@ -1,6 +1,7 @@
 mod extensions;
 mod imported;
 mod reads;
+mod secure_dns;
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -552,6 +553,7 @@ impl AppCoordinator {
 
     pub(crate) fn settings_call_in(&self, call: SettingsCall, dir: Option<String>) -> CallReply {
         match &call {
+            SettingsCall::SecureDns(request) => return self.secure_dns(request),
             SettingsCall::ExportBookmarks(profile) => {
                 return self.export_bookmarks_for_settings(profile);
             }
@@ -821,7 +823,8 @@ impl AppCoordinator {
                     .install(&path)
                     .await
                     .map_err(shown_error),
-                SettingsCall::ExportBookmarks(_)
+                SettingsCall::SecureDns(_)
+                | SettingsCall::ExportBookmarks(_)
                 | SettingsCall::ResetAnonymousId
                 | SettingsCall::StopWatch
                 | SettingsCall::ViewMyData

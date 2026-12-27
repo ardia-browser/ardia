@@ -119,6 +119,11 @@ template <typename T> class WebContentsUserData {
 #define WEB_CONTENTS_USER_DATA_KEY_DECL() static const int kUserDataKey = 0
 #define WEB_CONTENTS_USER_DATA_KEY_IMPL(Type) const int Type::kUserDataKey
 ''',
+    'chrome/browser/ardia/ac_cli_visible_tabs.h': r'''
+#pragma once
+#include "content/public/browser/web_contents.h"
+namespace ardia { inline bool HasOwnVisibleCapture(content::WebContents* contents) { return contents && contents->held; } }
+''',
     'content/public/browser/ardia_live_connection.h': r'''
 #pragma once
 #include "content/public/browser/render_frame_host.h"
@@ -178,6 +183,7 @@ namespace content {
 class WebContentsObserver;
 class WebContents {
  public:
+  bool held = false;
   std::map<const void*, std::shared_ptr<void>> user_data;
   std::vector<WebContentsObserver*> observers;
   void Finish(NavigationHandle handle);

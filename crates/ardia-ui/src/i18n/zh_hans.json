@@ -1738,7 +1738,7 @@
  "Retry": "重试",
  "Retry…": "重试…",
  "Return goes to a tab you already have open when it matches what you type. Off, Return opens the page and the open tab is listed below it.": "输入内容与已打开的标签页匹配时，按 Return 会切换到该标签页。关闭后，按 Return 会打开网页，已打开的标签页会列在下方。",
- "Enter goes to a tab you already have open when it matches what you type. Off, Enter opens the page and the open tab is listed below it.": "输入内容与已打开的标签页匹配时，按 Enter 会切换到该标签页。关闭后，按 Enter 会打开网页，已打开的标签页会列在下方。",
+ "Enter goes to a tab you already have open when it matches what you type. When off, Enter opens the page and the open tab is listed below it.": "输入内容与已打开的标签页匹配时，按 Enter 会切换到该标签页。关闭后，按 Enter 会打开网页，已打开的标签页会列在下方。",
  "Revert": "还原",
  "Review Each Step": "逐步查看",
  "Review Requests": "审查请求",

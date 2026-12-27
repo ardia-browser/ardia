@@ -459,7 +459,7 @@ pub const fn switch_to_tab_says(platform: Platform) -> &'static str {
             "Return goes to a tab you already have open when it matches what you type. Off, Return opens the page and the open tab is listed below it."
         }
         Platform::Windows | Platform::Linux => {
-            "Enter goes to a tab you already have open when it matches what you type. Off, Enter opens the page and the open tab is listed below it."
+            "Enter goes to a tab you already have open when it matches what you type. When off, Enter opens the page and the open tab is listed below it."
         }
     }
 }

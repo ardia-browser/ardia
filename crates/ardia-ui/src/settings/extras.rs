@@ -1,4 +1,5 @@
 use crate::primitives::tokens::typography::TextRole;
+mod kept_off;
 #[cfg(unix)]
 #[path = "extras/unix.rs"]
 mod platform;
@@ -40,6 +41,7 @@ use crate::settings::rows::Pane;
 use crate::settings::subpages::{self, Detail};
 use crate::sidebar::motion_clock;
 
+pub use kept_off::{autofill_note, privacy_controlling_extensions};
 pub use platform::read_allowed_browsers;
 
 pub const COMMAND: &str = "settings:extras:";
@@ -1470,55 +1472,6 @@ pub fn kept_off_by_extensions_note(names: &[&str]) -> Option<String> {
             &[("first", first), ("count", &rest.len().to_string())],
         ),
     })
-}
-
-pub fn privacy_controlling_extensions(extensions: &[InstalledExtension]) -> Vec<&str> {
-    extensions
-        .iter()
-        .filter(|ext| ext.enabled && can_change_privacy_settings(ext))
-        .map(|ext| ext.name.as_str())
-        .collect()
-}
-
-fn can_change_privacy_settings(ext: &InstalledExtension) -> bool {
-    match &ext.api_permissions {
-        Some(apis) => apis.iter().any(|api| api == "privacy"),
-        None => ext
-            .permissions
-            .iter()
-            .any(|p| p == ardia_state::extension_rules::PRIVACY_WARNING),
-    }
-}
-
-pub fn kept_off_note(
-    view: &SettingsWindowView,
-    profile: &ProfileId,
-    on: impl Fn(&crate::host::ProfileFlags) -> bool,
-) -> Option<String> {
-    let kept_off = view
-        .host
-        .profile_flags(profile)
-        .is_some_and(|flags| !on(&flags));
-    if !kept_off {
-        return None;
-    }
-    let keepers = view.sub.memo.autofill_keepers.get(
-        view.host.as_ref(),
-        SettingsQuery::Extensions(profile.clone()),
-        |value| {
-            value
-                .as_ref()
-                .map(|value| {
-                    privacy_controlling_extensions(&crate::settings::data::extensions_of(value))
-                        .into_iter()
-                        .map(str::to_owned)
-                        .collect()
-                })
-                .unwrap_or_default()
-        },
-    );
-    let names: Vec<&str> = keepers.iter().map(String::as_str).collect();
-    kept_off_by_extensions_note(&names)
 }
 
 pub fn password_manager_popup(view: &SettingsWindowView, profile: &ProfileId) -> AnyElement {

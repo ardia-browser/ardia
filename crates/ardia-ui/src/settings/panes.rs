@@ -522,24 +522,8 @@ pub fn description(view: &SettingsWindowView, row: &Row) -> Option<SharedString>
             return crate::settings::extras::password_manager_description(view, &profile)
                 .map(SharedString::from);
         }
-        "profiles.offerToSavePasswords" => {
-            let profile = selected_profile(view).unwrap_or_else(|| default_profile(view));
-            crate::settings::extras::handed_over(view, &profile)
-                .or_else(|| {
-                    crate::settings::extras::kept_off_note(view, &profile, |flags| {
-                        flags.passwords_offered
-                    })
-                })
-        }
-        "profiles.addresses" | "profiles.cards" => {
-            let profile = selected_profile(view).unwrap_or_else(|| default_profile(view));
-            crate::settings::extras::kept_off_note(view, &profile, |flags| {
-                if row.id == "profiles.cards" {
-                    flags.cards_autofilled
-                } else {
-                    flags.addresses_autofilled
-                }
-            })
+        "profiles.offerToSavePasswords" | "profiles.addresses" | "profiles.cards" => {
+            crate::settings::extras::autofill_note(view, row.id)
         }
         "tabs.newTabPosition"
             if ardia_state::strip_mode::new_tabs_beside_by_genius(
@@ -2324,18 +2308,6 @@ pub(crate) fn auto_hide_conflicts(view: &SettingsWindowView) -> Option<String> {
             conflict_names(&entry.conflicts)
         )
     })
-}
-
-fn auto_hide_tabs_control(view: &SettingsWindowView, key: &'static str) -> AnyElement {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(space::L))
-        .children(
-            hide_tabs_entry(view).map(|entry| shortcut_key_fields(view, entry, "tabs-shortcut")),
-        )
-        .child(setting_toggle(view, key))
-        .into_any_element()
 }
 
 fn clear_button(

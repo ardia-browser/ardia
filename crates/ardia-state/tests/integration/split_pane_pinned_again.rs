@@ -1,5 +1,6 @@
 use crate::common::{World, check_invariants, lost_for_good, reloaded};
 use ardia_state::actions::{Action, PageUpdate};
+use ardia_state::closed::ClosedTab;
 use ardia_state::ids::{SplitId, TabId, WindowId};
 use ardia_state::model::{TabPage, TabPin};
 use ardia_state::splits::SplitSide;
@@ -351,7 +352,7 @@ fn edit(w: &mut World, tab: &TabId, change: impl FnOnce(&mut Tab)) {
 }
 
 #[test]
-fn a_page_two_panes_of_one_closed_pin_were_on_is_listed_once() {
+fn two_panes_that_go_with_their_closed_pin_share_one_entry_beside_its_own() {
     let mut s = Split::with_pane_pinned_again(Pinned::Row, Pinned::Row, Pane::AtHome);
     let key = s.w.state.tabs[&s.again].pin_key().to_owned();
     let mut in_two = s.w.order(&s.two).into_iter();
@@ -373,10 +374,14 @@ fn a_page_two_panes_of_one_closed_pin_were_on_is_listed_once() {
     show(&mut s.w, &s.front.clone());
     pin(&mut s.w, &again, Pinned::Row);
     let tabs = vec![s.beside.clone(), another, again];
-    act_and_lose_nothing(&mut s.w, Action::CloseSyncedTabs { tabs }, "one page");
-    let entries = listed(&s.w).iter().filter(|url| **url == AWAY).count();
-    assert!(entries <= 1, "{:?}", listed(&s.w));
-    assert!(is_open(&s.w, AWAY) || entries == 1);
+    s.w.act(Action::CloseSyncedTabs { tabs });
+    check_invariants(&s.w.state);
+    assert!(!is_open(&s.w, AWAY), "both panes went with their pin");
+    let entries = s.w.state.closed.tabs.iter();
+    let entries: Vec<_> = entries.filter(|c| c.tab.url == AWAY).collect();
+    let of_the_pin = |c: &&&ClosedTab| c.tab_id.as_ref() == Some(&s.again);
+    assert_eq!(entries.iter().filter(of_the_pin).count(), 1);
+    assert_eq!(entries.len(), 2, "one more for both panes");
 }
 
 #[test]
@@ -398,7 +403,11 @@ fn a_pin_with_the_same_key_in_another_profile_leaves_the_pane_its_pin() {
         t.pinned_url = Some(NEXT.into());
         t.pin_key = Some(pane.to_string());
     });
-    act_and_lose_nothing(&mut w, Action::RemoveFromSplit { tab: beside }, "two profiles");
+    act_and_lose_nothing(
+        &mut w,
+        Action::RemoveFromSplit { tab: beside },
+        "two profiles",
+    );
     assert!(w.state.tabs[&pane].is_pinned(), "nothing took its pin here");
 }
 
@@ -420,7 +429,11 @@ fn a_pane_in_a_pinned_folder_leaves_it_when_its_own_pin_was_pinned_again() {
     edit(&mut w, &pane, |t| t.pin_key = Some("own".into()));
     edit(&mut w, &again, |t| t.pin_key = Some(pane.to_string()));
     w.set_pin(&again, Some(TabPin::Row));
-    act_and_lose_nothing(&mut w, Action::RemoveFromSplit { tab: pane.clone() }, "a folder");
+    act_and_lose_nothing(
+        &mut w,
+        Action::RemoveFromSplit { tab: pane.clone() },
+        "a folder",
+    );
     assert!(!w.state.in_pinned_container(pane.as_str()));
     assert_eq!(w.state.tabs[&pane].url, HOME);
     assert!(w.state.tabs[&again].is_pinned());

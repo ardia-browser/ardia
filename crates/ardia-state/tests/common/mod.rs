@@ -447,13 +447,15 @@ pub fn lost_pages(
         }
     }
     let is_back_in_its_pin = |tab: &Tab| {
-        let split = before.split_of(tab.id.as_str());
-        let Some(origin) = split.and_then(|split| split.origins.get(&tab.id)) else {
+        let Some(split) = before.split_of(tab.id.as_str()) else {
+            return false;
+        };
+        let Some(origin) = split.origins.get(&tab.id) else {
             return false;
         };
         let key = origin.pin_key.as_deref().unwrap_or(tab.id.as_str());
         after.tabs.values().any(|t| {
-            t.pin_key() == key
+            (t.pin_key() == key || split.contains(t.id.as_str()))
                 && t.profile_id == tab.profile_id
                 && t.url == tab.url
                 && after.in_pinned_container(t.id.as_str())

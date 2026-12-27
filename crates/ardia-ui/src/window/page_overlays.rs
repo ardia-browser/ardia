@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ardia_state::omnibox::local_file::is_local_file_url;
+use ardia_state::omnibox::readable::readable_url;
 use ardia_state::omnibox::url::{to_app_url, url_for_display};
 use ardia_state::{Action, BrowserState, TabId, WindowId};
 use ardia_theme::layout::panel;
@@ -1217,7 +1218,8 @@ fn status_bubble(
 }
 
 fn pane_corners(div: gpui::Div, c: &Chrome) -> gpui::Div {
-    let corner = px(c.layout.frame.radius);
+    let corner = px(c.layout.page_corner_radius());
+    let div = div.continuous_corners();
     if c.layout.toolbar > 0.0 {
         div.rounded_bl(corner).rounded_br(corner)
     } else {
@@ -1897,7 +1899,7 @@ fn history_popover(c: &Chrome, menu: &HistoryMenu, fits: usize, left: f32, top: 
             &p,
         )
         .icon_element(render_favicon(&favicon, 16.0, &p))
-        .tooltip((!item.url.is_empty()).then(|| SharedString::from(item.url.clone())))
+        .tooltip((!item.url.is_empty()).then(|| SharedString::from(readable_url(&item.url))))
         .on_click(move |event, window, cx| {
             cx.stop_propagation();
             emit.send(

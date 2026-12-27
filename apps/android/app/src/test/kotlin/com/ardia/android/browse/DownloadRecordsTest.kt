@@ -13,6 +13,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -21,6 +22,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -32,7 +34,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class DownloadRecordsTest {
-    private class Transfer(val name: String, val beforePublish: () -> Unit = {}) {
+    private class Transfer(val name: String, private var bytes: Int = 0, val announced: Long = 0L, val beforePublish: () -> Unit = {}) {
         val reading = CountDownLatch(1)
         val release = CountDownLatch(1)
 
@@ -40,7 +42,7 @@ class DownloadRecordsTest {
             override fun read(): Int {
                 reading.countDown()
                 release.await(10, TimeUnit.SECONDS)
-                return -1
+                return if (bytes-- > 0) 0 else -1
             }
         }
 
@@ -48,7 +50,7 @@ class DownloadRecordsTest {
             url = "https://files.example/$name",
             fileName = name,
             mimeType = "application/octet-stream",
-            contentLength = 0L,
+            contentLength = announced,
             userAgent = null,
             contentDisposition = null,
             referer = null,
@@ -60,10 +62,33 @@ class DownloadRecordsTest {
     private val main = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
     private val scope = CoroutineScope(SupervisorJob() + main)
     private val saved = CopyOnWriteArrayList<DownloadRecord>()
+    private val removed = CopyOnWriteArrayList<Pair<String, List<DownloadState>>>()
+
+    private val failures = AtomicInteger()
+
+    @Volatile
+    private var storeIsFull = false
+
+    @Volatile
+    private var removalFails = false
+
+    private fun failIf(broken: Boolean) {
+        if (!broken) return
+        failures.incrementAndGet()
+        error("the store is busy")
+    }
     private val app = RuntimeEnvironment.getApplication()
     private val system = SystemDownloads(app, maxRunning = 1, freeSpace = { Long.MAX_VALUE })
     private val center = runBlocking(main) {
-        DownloadCenter(scope, system) { record ->
+        DownloadCenter(
+            scope,
+            system,
+            { id ->
+                failIf(removalFails)
+                removed += id to saved.map { it.state }
+            },
+        ) { record ->
+            failIf(storeIsFull)
             if (record.state == DownloadState.RUNNING) delay(100)
             saved += record
         }
@@ -113,6 +138,69 @@ class DownloadRecordsTest {
     }
 
     @Test
+    fun aRetryRemovesTheFailedRowOnceItsOwnRowIsSaved() {
+        val transfer = Transfer("a.bin")
+        val retry = transfer.download(isPrivate = false).copy(retryOf = "failed")
+        runBlocking(main) {
+            assertTrue(center.ask(retry))
+            assertTrue(center.confirm(retry))
+        }
+        waitUntil { removed.isNotEmpty() }
+        assertEquals(listOf("failed" to listOf(DownloadState.RUNNING)), removed.toList())
+        transfer.release.countDown()
+        waitUntil { states("a.bin").size == 2 }
+        assertEquals(1, removed.size)
+    }
+
+    @Test
+    fun aRetryThatCouldNotReplaceTheFailedRowAtFirstDoesSoWithItsNextSave() {
+        for (name in listOf("save.bin", "removal.bin")) {
+            removed.clear()
+            failures.set(0)
+            storeIsFull = name == "save.bin"
+            removalFails = !storeIsFull
+            val transfer = Transfer(name)
+            runBlocking(main) { assertTrue(center.start(transfer.download(isPrivate = false).copy(retryOf = name))) }
+            waitUntil { failures.get() == 1 }
+            assertEquals(emptyList<Any>(), removed.toList())
+            storeIsFull = false
+            removalFails = false
+            transfer.release.countDown()
+            waitUntil { removed.isNotEmpty() }
+            assertEquals(listOf(name), removed.map { it.first })
+            assertEquals(DownloadState.FINISHED, states(name).last())
+        }
+    }
+
+    @Test
+    fun aRetryKeepsTheFailedRowWhenItsOwnRowCannotBeSaved() {
+        storeIsFull = true
+        val transfer = Transfer("a.bin")
+        runBlocking(main) { assertTrue(center.start(transfer.download(isPrivate = false).copy(retryOf = "failed"))) }
+        val id = center.active.value.last().id
+        transfer.release.countDown()
+        waitUntil { !center.isTracking(id) }
+        runBlocking(main) { delay(50) }
+        storeIsFull = false
+        finishAnotherAfter(id)
+        assertEquals(emptyList<Any>(), removed.toList())
+    }
+
+    @Test
+    fun aRetryThatIsDeclinedOrCannotStartKeepsTheFailedRow() {
+        val declined = Transfer("a.bin").download(isPrivate = false).copy(retryOf = "failed")
+        val unsupported = PageDownload("ftp://files.example/b.bin", "b.bin", null, 0L, null, null, null, isPrivate = false, retryOf = "failed")
+        runBlocking(main) {
+            assertTrue(center.ask(declined))
+            assertTrue(center.decline(declined))
+            assertTrue(center.ask(unsupported))
+            assertFalse(center.confirm(unsupported))
+        }
+        finishAnotherAfter()
+        assertEquals(emptyList<Any>(), removed.toList())
+    }
+
+    @Test
     fun aDownloadCancelledWhileItWaitsItsTurnIsSavedAsCancelled() {
         val first = Transfer("first.bin")
         val finishing = start(first)
@@ -146,6 +234,19 @@ class DownloadRecordsTest {
         }
         finishAnotherAfter(id)
         assertEquals(listOf(DownloadState.RUNNING, DownloadState.FINISHED), states("a.bin"))
+    }
+
+    @Test
+    fun aFinishedDownloadIsSavedWithTheSizeOfItsFile() {
+        for (announced in listOf(0L, 5L, 900L)) {
+            val transfer = Transfer("size-$announced.bin", bytes = 5, announced = announced)
+            start(transfer)
+            transfer.release.countDown()
+            waitUntil { states(transfer.name).size == 2 }
+            val done = saved.last()
+            assertEquals(DownloadState.FINISHED, done.state)
+            assertEquals("$announced", 5L to 5L, done.receivedBytes to done.expectedBytes)
+        }
     }
 
     @Test

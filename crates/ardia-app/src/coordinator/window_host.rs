@@ -245,6 +245,18 @@ impl AppCoordinator {
         self.engine_tab_refuses(tab, what, run);
     }
 
+    pub(super) fn focus_page_of(&self, tab: &TabId) -> Option<bool> {
+        if !crate::popup_host::with_bridge(|host| host.page_may_focus(self, tab)) {
+            return None;
+        }
+        log::debug!("focusing the page of {tab}");
+        if crate::webkit::page::has(tab) {
+            return crate::webkit::page::focus(tab);
+        }
+        self.with_engine_tab(tab, "focus", |engine, id| engine.focus(id));
+        None
+    }
+
     pub(super) fn engine_tab_refuses(
         &self,
         tab: &TabId,
@@ -295,14 +307,6 @@ impl AppCoordinator {
 
     pub fn should_focus_browser_window(&self, window: &WindowId) -> bool {
         self.window_presentation(window) == Presentation::Activate
-    }
-
-    pub fn present_window(&self, window: &WindowId) -> Presentation {
-        let presentation = self.window_presentation(window);
-        if presentation == Presentation::ShowInactive {
-            self.show_window_inactive(window);
-        }
-        presentation
     }
 
     pub fn host_alive(&self, window: &WindowId, host: HostedWindow) -> bool {

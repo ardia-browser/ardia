@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use ardia_engine::{BrowserEngine, EngineError, EngineProfileId};
 use ardia_state::actions::{Action, ActionError, Outcome};
-use ardia_state::platform::Platform;
 use ardia_state::profiles::ProfileDataToDelete;
 use ardia_state::windows::ToastKind;
 use ardia_state::{BrowserState, ProfileId};
@@ -17,6 +17,14 @@ use crate::coordinator::{AppCoordinator, ContainerData};
 use crate::reconcile::{canonical_profile_folder, chromium_profile_folder};
 
 pub(crate) const DELETE_PROFILE_DATA: &str = "ac_profile_data_delete";
+const STORES_CHECKED_AFTER: Duration = Duration::from_secs(10);
+const STORE_PAUSES: [Duration; 5] = [
+    Duration::ZERO,
+    Duration::from_millis(500),
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+];
 
 pub(crate) struct DeletedProfile {
     pub note: ProfileDataToDelete,
@@ -96,7 +104,6 @@ impl FolderUse {
         });
         ProfileFolder {
             deletes: DeletedData::decide(
-                Platform::current(),
                 self.name == "Default",
                 shared || self.said_to_stay,
                 self.has_containers,
@@ -284,6 +291,15 @@ impl AppCoordinator {
         let mut removals = Vec::new();
         if whole {
             removals = self.remove_folder(folder);
+            let stores = self.remove_webkit_stores(vec![note.data.clone()]);
+            let left = stores.map(|gone| {
+                if gone {
+                    DataLeft::Nothing
+                } else {
+                    DataLeft::UntilRestart
+                }
+            });
+            removals.push(left.boxed_local());
         } else {
             for (name, engine) in folder.engines {
                 if !folder.shared {
@@ -333,17 +349,79 @@ impl AppCoordinator {
         });
     }
 
+    pub(crate) fn sweep_webkit_stores(&self) {
+        let deleted = self
+            .store()
+            .read(|state| state.persisted.orphaned_profile_data.clone());
+        if deleted.is_empty() || !webkit_stores::EXIST {
+            return;
+        }
+        let me = self.weak();
+        self.spawn(async move {
+            let _ = webkit_stores::wait(STORES_CHECKED_AFTER).await;
+            let Some(removal) = me.upgrade().map(|me| me.remove_webkit_stores(deleted)) else {
+                return;
+            };
+            if !removal.await {
+                log::info!("a deleted profile's WebKit data is tried again at the next launch");
+            }
+        });
+    }
+
+    fn webkit_stores_to_remove(&self, deleted: Vec<String>) -> Vec<String> {
+        let state = self.store().snapshot();
+        let gone = |key: &String| {
+            let folder = chromium_profile_folder(key);
+            let used = self.folder_use(&state, folder, None, false, state.profiles.keys());
+            !state.persisted.deletions_wait
+                && !ProfileId::new(key).is_incognito()
+                && used.compare_on_disk().deletes == DeletedData::Everything
+        };
+        deleted.into_iter().filter(gone).collect()
+    }
+
+    fn remove_webkit_stores(&self, deleted: Vec<String>) -> LocalBoxFuture<'static, bool> {
+        let me = self.weak();
+        async move {
+            let mut left = deleted;
+            for pause in STORE_PAUSES {
+                if !pause.is_zero() && webkit_stores::wait(pause).await.is_err() {
+                    return false;
+                }
+                let Some(asked) = me.upgrade().map(|me| me.webkit_stores_to_remove(left)) else {
+                    return false;
+                };
+                if asked.is_empty() {
+                    return true;
+                }
+                left = match webkit_stores::remove(asked.clone()).await {
+                    Ok(left) => left,
+                    Err(_) => asked,
+                };
+                if left.is_empty() {
+                    return true;
+                }
+            }
+            false
+        }
+        .boxed_local()
+    }
+
     fn remove_container(&self, mut container: ContainerData) -> Removal {
         container.engine_profile = container.engine_profile.filter(|id| {
             self.engine()
                 .is_some_and(|engine| engine.profile_info(*id).is_ok())
         });
-        let data = self
-            .engine()
-            .and_then(|engine| data_folder(engine.as_ref()));
-        let on_disk = data.map(|data| {
-            data.join(&container.folder)
-                .join(container_folder(container.container.as_str()))
+        let on_disk = self.engine().and_then(|engine| {
+            let data = data_folder(engine.as_ref())?;
+            let folder = ardia_engine::desktop::profile_folder_on_disk(
+                &container.folder,
+                engine.backend() == ardia_engine::EngineBackend::Windows,
+            );
+            Some(
+                data.join(folder)
+                    .join(container_folder(container.container.as_str())),
+            )
         });
         let deleted = self.delete_container_data(container);
         async move {
@@ -424,6 +502,9 @@ impl AppCoordinator {
         .boxed_local()
     }
 }
+
+#[cfg_attr(test, path = "deletion/fake_webkit_stores.rs")]
+mod webkit_stores;
 
 #[cfg(test)]
 mod tests;

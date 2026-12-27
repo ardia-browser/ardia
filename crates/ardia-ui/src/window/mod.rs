@@ -1,5 +1,6 @@
 pub(crate) mod active_switch;
 mod agent_mark;
+pub mod app_shortcuts;
 pub mod backdrop;
 pub mod backdrop_fallback;
 pub mod browser_window;
@@ -10,12 +11,16 @@ mod card_change;
 pub mod chrome;
 pub mod chrome_look;
 pub mod client_frame;
+pub mod close_question;
 pub mod command_home;
+mod command_panels;
 pub mod commands;
 mod control_pill_hide;
 pub mod dock_motion;
 pub mod dock_rails;
+mod drawn_pages;
 pub mod extension_new_tab_keys;
+mod extension_shortcut_keys;
 pub mod file_drop;
 pub mod forget;
 pub mod fresh_tab;
@@ -30,6 +35,8 @@ pub mod motion;
 pub mod native_views;
 pub mod new_tab_linger;
 pub mod ntp_reveal;
+mod open_window;
+pub mod opening_display;
 pub mod overlay_layers;
 pub mod overlay_stage;
 pub mod page_full_screen;
@@ -46,6 +53,7 @@ pub mod saved_frame;
 pub mod sidebar_peek;
 pub mod sidebar_press_away;
 pub mod slide_frames;
+pub(crate) mod swipe_done;
 pub mod swipe_overlay;
 pub mod swipe_tracker;
 pub mod switch_hold;
@@ -63,6 +71,7 @@ use gpui::{
     WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowOptions, point, px, size,
 };
 
+use crate::platform::{PlatformCapabilities, PlatformProfile};
 use crate::window::browser_window::BrowserWindowView;
 
 pub const DEFAULT_SIZE: [f32; 2] = [1280.0, 820.0];
@@ -216,18 +225,18 @@ pub fn looks_active_in(window: &gpui::Window, cx: &App) -> bool {
 }
 
 pub const fn chrome_background() -> WindowBackgroundAppearance {
-    crate::platform::chrome_background_for(ardia_state::platform::Platform::current())
+    crate::platform::current_chrome_background()
 }
 
 pub const fn floating_kind() -> gpui::WindowKind {
-    floating_kind_on(ardia_state::shortcuts::Platform::current())
+    crate::platform::current_floating_kind()
 }
 
 pub const fn floating_kind_on(platform: ardia_state::shortcuts::Platform) -> gpui::WindowKind {
     crate::platform::floating_kind_for(platform)
 }
 
-const X11_COMPOSITOR: &str = "X11";
+pub const X11_COMPOSITOR: &str = "X11";
 pub const WAYLAND_COMPOSITOR: &str = "Wayland";
 
 pub fn little_ardia_kind(child_popup: bool, cx: &App) -> gpui::WindowKind {
@@ -253,7 +262,7 @@ pub const fn little_ardia_kind_on(
 
 pub fn offers_keep_on_top_button(cx: &App) -> bool {
     offers_keep_on_top_button_on(
-        ardia_state::shortcuts::Platform::current(),
+        PlatformProfile::current().platform,
         cx.compositor_name() == WAYLAND_COMPOSITOR,
     )
 }
@@ -262,10 +271,7 @@ pub const fn offers_keep_on_top_button_on(
     platform: ardia_state::shortcuts::Platform,
     wayland: bool,
 ) -> bool {
-    match platform {
-        ardia_state::shortcuts::Platform::Mac | ardia_state::shortcuts::Platform::Windows => true,
-        ardia_state::shortcuts::Platform::Linux => !wayland,
-    }
+    PlatformCapabilities::for_os(platform).keeps_windows_on_top(wayland)
 }
 
 pub fn window_options(spec: WindowSpec) -> WindowOptions {

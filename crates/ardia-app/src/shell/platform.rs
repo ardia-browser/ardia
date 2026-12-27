@@ -82,10 +82,11 @@ impl Shell {
         cx: &mut App,
     ) {
         let coordinator = self.coordinator.clone();
+        let no_window_is_open = coordinator.focused_window().is_none();
         self.ask_about_downloads(
             None,
             DownloadsQuestion::new(count, true),
-            true,
+            no_window_is_open,
             cx,
             move |choice: DownloadsChoice| {
                 if choice.leave {
@@ -111,8 +112,8 @@ impl Shell {
         app.answer_dock_click(cx, |_| true, || false);
     }
 
-    pub(super) fn note_app_active(coordinator: &AppCoordinator, active: bool) {
+    pub(super) fn note_app_active(coordinator: &AppCoordinator, active: bool, in_front: bool) {
         crate::calendar::note_app_active(coordinator, active);
-        crate::global_hotkey::note_app_active(coordinator, active);
+        crate::global_hotkey::note_app_active(coordinator, in_front);
     }
 }

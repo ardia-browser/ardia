@@ -38,7 +38,7 @@ use crate::primitives::list::{self, ListRowState, Row, group};
 use crate::primitives::sheets::{dialog_actions, dialog_title};
 use crate::primitives::text_input::{InputEvent, InputStyle, TextInput};
 use crate::primitives::tokens::{SheetSize, space};
-use crate::primitives::virtual_list::{self, Align, VirtualItem, virtual_list};
+use crate::primitives::virtual_list::{self, VirtualItem, virtual_list};
 use crate::window::chrome::Chrome;
 
 type OptionToggle = Box<dyn Fn(bool, &mut App)>;
@@ -314,7 +314,7 @@ impl HistoryUi {
 
     fn reveal_cursor(&self) {
         if let Some(key) = self.cursor_key() {
-            virtual_list::scroll_to(&self.list_key, &key, Align::Nearest);
+            virtual_list::scroll_to(&self.list_key, &key);
         }
     }
 
@@ -724,17 +724,11 @@ fn list_key(ctx: &Ctx, event: &KeyDownEvent, _: &mut Window, cx: &mut App) {
             ui.set_selection(next);
             cx.notify();
         }),
-        "a" if crate::keybindings::primary_modifier_on(
-            ardia_state::shortcuts::Platform::current(),
-            &modifiers,
-        ) =>
-        {
-            ctx.ui.update(cx, |ui, cx| {
-                let next = all_rows(&ui.layout.rows, &ui.selection);
-                ui.set_selection(next);
-                cx.notify();
-            })
-        }
+        "a" if crate::keybindings::primary_held(&modifiers) => ctx.ui.update(cx, |ui, cx| {
+            let next = all_rows(&ui.layout.rows, &ui.selection);
+            ui.set_selection(next);
+            cx.notify();
+        }),
         "backspace" | "delete" => ctx.delete_selected(true, cx),
         _ => return,
     }
@@ -1250,7 +1244,7 @@ fn row_menu(ctx: &Ctx, menu: RowMenu) -> AnyElement {
                         ),
                 ),
         )
-        .with_priority(3)
+        .with_priority(crate::window::overlay_layers::MODAL_PRIORITY)
     });
     let dismiss = ctx.clone();
     div()
@@ -1279,7 +1273,7 @@ fn row_menu(ctx: &Ctx, menu: RowMenu) -> AnyElement {
                             .children(rows),
                     ),
             )
-            .with_priority(2),
+            .with_priority(crate::window::overlay_layers::POPOVER_PRIORITY),
         )
         .children(submenu)
         .into_any_element()
@@ -1369,7 +1363,7 @@ fn clear_dialog(
                         .relative()
                         .child(
                             div().debug_selector(|| "clear-range".into()).child(
-                                PopUp::new("clear-range", dialog.range.title(), &p)
+                                PopUp::new("clear-range", "Time range", dialog.range.title(), &p)
                                     .min_width(RANGE_MIN_WIDTH)
                                     .disabled(busy)
                                     .on_click(move |_, _, cx| open_range_menu(&range_toggle, cx)),

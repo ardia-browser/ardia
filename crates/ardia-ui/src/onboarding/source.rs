@@ -211,14 +211,6 @@ pub fn source_tiles(exists: impl Fn(&str) -> bool, detected: &[String]) -> Vec<S
     )
 }
 
-pub fn found_label() -> &'static str {
-    found_label_on(crate::platform_copy::PLATFORM)
-}
-
-pub fn found_label_on(platform: crate::platform_copy::Platform) -> &'static str {
-    crate::platform_copy::found_on_this_computer(platform)
-}
-
 pub fn source_tiles_on(
     macos: bool,
     exists: impl Fn(&str) -> bool,
@@ -547,7 +539,6 @@ pub struct SourceLayout {
     pub stage: f32,
     pub top: f32,
     pub ardia_y: f32,
-    pub rest_caption_top: f32,
 }
 
 pub fn source_layout(
@@ -588,7 +579,6 @@ pub fn source_layout(
         stage,
         top,
         ardia_y,
-        rest_caption_top: (stage - chosen(Shape::Idle)) / 2.0 + CAPTION_TOP,
     }
 }
 

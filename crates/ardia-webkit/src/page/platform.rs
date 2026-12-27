@@ -27,6 +27,15 @@ pub fn hold_retiring(tab: &TabId) -> Option<NativeViewHandle> {
     None
 }
 
+pub fn leave(tab: &TabId) -> Option<u64> {
+    let _ = tab;
+    None
+}
+
+pub fn close_left(left: u64) {
+    let _ = left;
+}
+
 pub fn retiring_view(tab: &TabId) -> Option<NativeViewHandle> {
     let _ = tab;
     None
@@ -69,12 +78,25 @@ pub fn clear_browsing_data(
     done(true);
 }
 
+pub const HAS_STORES: bool = false;
+
+pub fn remove_stores(profiles: Vec<String>) -> futures::channel::oneshot::Receiver<Vec<String>> {
+    let (done, left) = futures::channel::oneshot::channel();
+    let _ = (profiles, done.send(Vec::new()));
+    left
+}
+
 pub fn view(tab: &TabId) -> Option<NativeViewHandle> {
     let _ = tab;
     None
 }
 
 pub fn shown_in_window(tab: &TabId) -> bool {
+    let _ = tab;
+    false
+}
+
+pub fn is_capturing(tab: &TabId) -> bool {
     let _ = tab;
     false
 }
@@ -180,6 +202,11 @@ pub fn stop_finding(tab: &TabId) {
 pub fn evaluate(tab: &TabId, script: &str, done: Evaluated) {
     let _ = (tab, script);
     done(None);
+}
+
+pub fn run_bookmarklet(tab: &TabId, script: &str) -> bool {
+    let _ = (tab, script);
+    false
 }
 
 pub fn picture(tab: &TabId, scale: f64, done: Pictured) {

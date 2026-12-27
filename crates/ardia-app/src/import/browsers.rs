@@ -16,7 +16,7 @@ const fn chromium(
         bundle_ids,
         data_path: Some(data_path),
         linux_path: None,
-        linux_moved_to: None,
+        linux_also: &[],
         keychain: Some(keychain),
         root_is_profile: false,
         sidebar: ImportSidebar::None,
@@ -25,6 +25,14 @@ const fn chromium(
 
 const fn linux(mut definition: BrowserDefinition, path: &'static str) -> BrowserDefinition {
     definition.linux_path = Some(path);
+    definition
+}
+
+const fn linux_also(
+    mut definition: BrowserDefinition,
+    paths: &'static [&'static str],
+) -> BrowserDefinition {
+    definition.linux_also = paths;
     definition
 }
 
@@ -51,7 +59,7 @@ pub const BROWSERS: [BrowserDefinition; 28] = [
         bundle_ids: &["company.thebrowser.Browser"],
         data_path: Some("Arc/User Data"),
         linux_path: Some(".config/arc"),
-        linux_moved_to: None,
+        linux_also: &[],
         keychain: Some(("Arc Safe Storage", "Arc")),
         root_is_profile: false,
         sidebar: ImportSidebar::Arc,
@@ -73,7 +81,7 @@ pub const BROWSERS: [BrowserDefinition; 28] = [
         bundle_ids: &["com.apple.Safari"],
         data_path: None,
         linux_path: None,
-        linux_moved_to: None,
+        linux_also: &[],
         keychain: None,
         root_is_profile: false,
         sidebar: ImportSidebar::None,
@@ -85,7 +93,12 @@ pub const BROWSERS: [BrowserDefinition; 28] = [
         bundle_ids: &["org.mozilla.firefox"],
         data_path: Some("Firefox"),
         linux_path: Some(".mozilla/firefox"),
-        linux_moved_to: Some(".config/mozilla/firefox"),
+        linux_also: &[
+            ".config/mozilla/firefox",
+            ".var/app/org.mozilla.firefox/.mozilla/firefox",
+            ".var/app/org.mozilla.firefox/config/mozilla/firefox",
+            "snap/firefox/common/.mozilla/firefox",
+        ],
         keychain: None,
         root_is_profile: false,
         sidebar: ImportSidebar::None,
@@ -97,7 +110,11 @@ pub const BROWSERS: [BrowserDefinition; 28] = [
         bundle_ids: &["app.zen-browser.zen"],
         data_path: Some("zen"),
         linux_path: Some(".zen"),
-        linux_moved_to: Some(".config/zen"),
+        linux_also: &[
+            ".config/zen",
+            ".var/app/app.zen_browser.zen/.zen",
+            ".var/app/app.zen_browser.zen/config/zen",
+        ],
         keychain: None,
         root_is_profile: false,
         sidebar: ImportSidebar::Zen,
@@ -214,13 +231,22 @@ pub const BROWSERS: [BrowserDefinition; 28] = [
         "Aside",
         ("Aside Safe Storage", "Aside"),
     ),
-    root_profile(chromium(
-        "opera",
-        "Opera",
-        &["com.operasoftware.Opera"],
-        "com.operasoftware.Opera",
-        ("Opera Safe Storage", "Opera"),
-    )),
+    linux_also(
+        linux(
+            root_profile(chromium(
+                "opera",
+                "Opera",
+                &["com.operasoftware.Opera"],
+                "com.operasoftware.Opera",
+                ("Opera Safe Storage", "Opera"),
+            )),
+            ".config/opera",
+        ),
+        &[
+            ".var/app/com.opera.Opera/config/opera",
+            "snap/opera/current/.config/opera",
+        ],
+    ),
     root_profile(chromium(
         "operaGX",
         "Opera GX",
@@ -312,6 +338,11 @@ pub fn windows_data_path(id: &str) -> Option<&'static str> {
         "brave" => "BraveSoftware/Brave-Browser/User Data",
         "braveBeta" => "BraveSoftware/Brave-Browser-Beta/User Data",
         "braveNightly" => "BraveSoftware/Brave-Browser-Nightly/User Data",
+        "braveOrigin" => "BraveSoftware/Brave-Origin/User Data",
+        "braveOriginBeta" => "BraveSoftware/Brave-Origin-Beta/User Data",
+        "braveOriginNightly" => "BraveSoftware/Brave-Origin-Nightly/User Data",
+        "helium" => "imput/Helium/User Data",
+        "aside" => "Aside/User Data",
         "vivaldi" => "Vivaldi/User Data",
         _ => return None,
     })
@@ -321,6 +352,8 @@ pub fn windows_roaming_path(id: &str) -> Option<&'static str> {
     Some(match id {
         "firefox" => "Mozilla/Firefox",
         "zen" => "zen",
+        "opera" => "Opera Software/Opera Stable",
+        "operaGX" => "Opera Software/Opera GX Stable",
         _ => return None,
     })
 }

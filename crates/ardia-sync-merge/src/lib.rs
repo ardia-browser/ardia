@@ -3,12 +3,14 @@ mod verus_specs;
 
 pub mod apply_batches;
 pub mod canon;
+pub mod clocks;
 pub mod hlc;
 pub mod json;
 pub mod order;
 mod outgoing;
 mod rest;
 pub mod scope;
+pub mod title_rest;
 
 pub use ardia_sync_core as sync_core;
 pub use canon::{canonical, js_json};

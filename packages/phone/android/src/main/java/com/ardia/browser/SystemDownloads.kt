@@ -32,7 +32,7 @@ sealed interface DownloadOutcome {
     val fileName: String
     val isPrivate: Boolean
 
-    data class Finished(override val fileName: String, val uri: Uri?, override val isPrivate: Boolean = false) : DownloadOutcome
+    data class Finished(override val fileName: String, val uri: Uri?, override val isPrivate: Boolean = false, val bytes: Long? = null) : DownloadOutcome
 
     data class Failed(override val fileName: String, val reason: DownloadFailure = DownloadFailure.Network, override val isPrivate: Boolean = false) : DownloadOutcome
 }
@@ -203,6 +203,7 @@ class SystemDownloads(
         val isLive = DownloadRules.liveCheckFor(download, sessions)
         var target: Uri? = null
         var name = requestedName
+        var bytes = 0L
         try {
             val pageMade = download.source != null || DataUrls.isData(download.url)
             val (finalUrl, response) = open(download, isLive, call)
@@ -230,7 +231,7 @@ class SystemDownloads(
                     return DownloadOutcome.Failed(name, DownloadFailure.Storage)
                 }
                 var lastReport = 0L
-                output.use {
+                bytes = output.use {
                     DownloadRules.copy(response.body, output, total, call, isLive, downloadsFolderSpace) { written ->
                         val now = System.nanoTime()
                         if (now - lastReport > REPORT_INTERVAL_NANOS) {
@@ -241,7 +242,7 @@ class SystemDownloads(
                 }
             }
             publishWhileLive(entry, target!!, isLive)
-            return DownloadOutcome.Finished(name, target)
+            return DownloadOutcome.Finished(storedName(target!!) ?: name, target, bytes = bytes)
         } catch (error: DownloadRefused) {
             target?.let(::discard)
             return DownloadOutcome.Failed(name, error.failure)
@@ -302,13 +303,14 @@ class SystemDownloads(
             mimeType?.let { put(MediaStore.MediaColumns.MIME_TYPE, it) }
         }
         val uri = runCatching { resolver.insert(collection, values) }.getOrNull() ?: return null
-        val stored = runCatching {
-            resolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst()) cursor.getString(0) else null
-            }
-        }.getOrNull()
-        return uri to (stored ?: name)
+        return uri to (storedName(uri) ?: name)
     }
+
+    private fun storedName(uri: Uri): String? = runCatching {
+        resolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }.getOrNull()
 
     private fun visibleNames(collection: Uri, requestedName: String): Set<String> {
         val base = requestedName.substringBeforeLast('.')

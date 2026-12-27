@@ -657,8 +657,7 @@ private fun DownloadList(browser: Browser, confirmDeleteAll: Boolean, onConfirme
                             if (record.sourceUrl.isEmpty()) {
                                 browser.notice("Ardia can’t retry this one. Download it again from its page.")
                             } else {
-                                browser.openTab(record.sourceUrl, TabOrigin.TYPED, isPrivate = false, select = false)
-                                scope.launch { runCatching { browser.store.downloads.remove(listOf(record.id)) } }
+                                browser.retryDownload(record)
                             }
                         }) { Text("Retry") }
                     },
@@ -673,7 +672,7 @@ private fun DownloadList(browser: Browser, confirmDeleteAll: Boolean, onConfirme
                     headline = record.fileName,
                     supporting = listOfNotNull(shownHost(record.sourceUrl).ifEmpty { null }, record.receivedBytes.takeIf { it > 0 }?.let { android.text.format.Formatter.formatShortFileSize(context, it) }).joinToString(" · "),
                     trailing = record.finishedMs?.let { DateUtils.getRelativeTimeSpanString(it).toString() },
-                    onClick = { opener.tap(record) },
+                    onClick = { opener.tap(record, done) },
                     onLongClick = { scope.launch { runCatching { browser.store.downloads.remove(listOf(record.id)) } } },
                 )
             }

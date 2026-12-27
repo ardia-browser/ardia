@@ -2,6 +2,8 @@ mod dial;
 pub(super) mod document;
 mod fetch;
 #[cfg(test)]
+mod late_events_tests;
+#[cfg(test)]
 mod redirect_tests;
 pub(crate) mod stream;
 mod websocket;
@@ -22,7 +24,6 @@ use serde_json::Value;
 use super::{PluginCtx, STOPPED, number_arg, options_arg, text_arg};
 use fetch::{fetch_init, run_fetch};
 use stream::open_stream;
-pub use stream::unix_socket_refusal;
 use websocket::open_socket;
 
 pub const MODULE: &str = "ardia/net";
@@ -175,7 +176,7 @@ impl Open {
 
 fn cut(control: &Control) {
     control.canceled.store(true, Ordering::Release);
-    if let Some(stream) = control.stream.lock().as_ref() {
+    if let Some(stream) = control.stream.lock().take() {
         let _ = stream.shutdown(Shutdown::Both);
     }
 }

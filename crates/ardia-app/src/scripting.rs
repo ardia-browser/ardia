@@ -131,14 +131,14 @@ pub fn clean_id(raw: &str) -> Option<String> {
     .then(|| raw.to_owned())
 }
 
-pub fn runs_script(state: &BrowserState, url: &str) -> bool {
-    let resolved =
-        ardia_state::omnibox::url::resolve_input(url, &state.default_search_engine().url);
+pub fn runs_script(state: &BrowserState, profile: &ProfileId, url: &str) -> bool {
+    let search = state.default_search_engine(profile).url;
+    let resolved = ardia_state::omnibox::url::resolve_input(url, &search);
     crate::links::runs_javascript(url) || crate::links::runs_javascript(&resolved)
 }
 
-pub fn refuses_url(state: &BrowserState, url: &str) -> bool {
-    !state.settings.allow_javascript_from_apple_events && runs_script(state, url)
+pub fn refuses_url(state: &BrowserState, profile: &ProfileId, url: &str) -> bool {
+    !state.settings.allow_javascript_from_apple_events && runs_script(state, profile, url)
 }
 
 pub fn script_url_as_chromium_reads_it(url: &str) -> String {
@@ -158,7 +158,11 @@ struct PageUrl {
     script: Option<String>,
 }
 
-fn page_url(state: &BrowserState, url: Option<String>) -> Result<PageUrl, ScriptError> {
+fn page_url(
+    state: &BrowserState,
+    profile: &ProfileId,
+    url: Option<String>,
+) -> Result<PageUrl, ScriptError> {
     let Some(url) = url else {
         return Ok(PageUrl {
             load: None,
@@ -166,10 +170,10 @@ fn page_url(state: &BrowserState, url: Option<String>) -> Result<PageUrl, Script
         });
     };
     let url = clean_text(&url, MAX_URL_BYTES)?;
-    if refuses_url(state, &url) {
+    if refuses_url(state, profile, &url) {
         return Err(ScriptError::JavaScriptOff);
     }
-    Ok(if runs_script(state, &url) {
+    Ok(if runs_script(state, profile, &url) {
         PageUrl {
             load: Some(BLANK_PAGE.to_owned()),
             script: Some(script_url_as_chromium_reads_it(&url)),
@@ -203,7 +207,7 @@ fn ticks(every: Duration, count: usize) -> futures::channel::mpsc::UnboundedRece
 fn blank_page_ready(coordinator: &AppCoordinator, tab: &TabId) -> Option<bool> {
     let state = coordinator.store().snapshot();
     let listed = state.tab(tab.as_str())?;
-    Some(listed.url == BLANK_PAGE && !listed.live.loading && has_page(coordinator, tab))
+    Some(listed.url == BLANK_PAGE && !listed.live.loading && coordinator.has_loaded_page(tab))
 }
 
 pub fn run_on_blank_page(coordinator: &AppCoordinator, tab: TabId, script_url: String) {
@@ -223,7 +227,8 @@ pub fn run_on_blank_page(coordinator: &AppCoordinator, tab: TabId, script_url: S
                 Some(false) => settled = 0,
             }
             if settled >= 2 {
-                if refuses_url(&me.store().snapshot(), &script_url) {
+                let state = me.store().snapshot();
+                if refuses_url(&state, &state.tab_profile(&tab), &script_url) {
                     return;
                 }
                 me.run_bookmarklet_in(&tab, &script_url);
@@ -444,10 +449,6 @@ pub fn new_tab_index(
     })
 }
 
-fn has_page(coordinator: &AppCoordinator, tab: &TabId) -> bool {
-    coordinator.engine_tab(tab).is_some() || crate::webkit::page::has(tab)
-}
-
 fn ready(result: ScriptResult) -> LocalBoxFuture<'static, ScriptResult> {
     futures::future::ready(result).boxed_local()
 }
@@ -470,7 +471,6 @@ fn perform(coordinator: &AppCoordinator, request: ScriptRequest) -> ScriptResult
             incognito,
             profile,
         } => {
-            let PageUrl { load: url, script } = page_url(&state, url)?;
             let profile = match profile {
                 Some(id) if !incognito => {
                     if state.profile(&id).is_none() {
@@ -480,6 +480,9 @@ fn perform(coordinator: &AppCoordinator, request: ScriptRequest) -> ScriptResult
                 }
                 _ => None,
             };
+            let opener = state.new_window_profile();
+            let PageUrl { load: url, script } =
+                page_url(&state, profile.as_ref().unwrap_or(&opener), url)?;
             let outcome = coordinator
                 .dispatch_action(Action::OpenWindow {
                     kind: if incognito {
@@ -501,13 +504,15 @@ fn perform(coordinator: &AppCoordinator, request: ScriptRequest) -> ScriptResult
             Ok(ScriptReply::Window(window))
         }
         ScriptRequest::NewTab { url, window, index } => {
-            let PageUrl { load: url, script } = page_url(&state, url)?;
             if let Some(named) = window.as_deref()
                 && tab_window_named(&state, named).is_none()
             {
                 return Err(ScriptError::failed(NO_WINDOW));
             }
-            let Some(window) = resolve_window(&state, window.as_deref()) else {
+            let destination = resolve_window(&state, window.as_deref());
+            let opener = state.opening_profile(destination.as_ref());
+            let PageUrl { load: url, script } = page_url(&state, &opener, url)?;
+            let Some(window) = destination else {
                 let outcome = coordinator
                     .dispatch_action(Action::OpenWindow {
                         kind: WindowKind::Main,
@@ -544,10 +549,11 @@ fn perform(coordinator: &AppCoordinator, request: ScriptRequest) -> ScriptResult
         ScriptRequest::SetUrl { tab, url } => {
             let (tab, window) = existing_tab(&state, &tab)?;
             let url = clean_text(&url, MAX_URL_BYTES)?;
-            if refuses_url(&state, &url) {
+            let owner = state.tab_profile(&tab);
+            if refuses_url(&state, &owner, &url) {
                 return Err(ScriptError::JavaScriptOff);
             }
-            if runs_script(&state, &url) {
+            if runs_script(&state, &owner, &url) {
                 coordinator.run_bookmarklet_in(&tab, &script_url_as_chromium_reads_it(&url));
             } else {
                 UiHost::send(coordinator, HostCommand::Navigate(window, tab, url));
@@ -573,7 +579,7 @@ fn perform(coordinator: &AppCoordinator, request: ScriptRequest) -> ScriptResult
         }
         ScriptRequest::Reload { tab } => {
             let (tab, window) = existing_tab(&state, &tab)?;
-            if has_page(coordinator, &tab) {
+            if coordinator.has_loaded_page(&tab) {
                 UiHost::send(coordinator, HostCommand::Reload(tab, false));
             } else if let Some(url) = state
                 .tab(tab.as_str())
@@ -587,7 +593,7 @@ fn perform(coordinator: &AppCoordinator, request: ScriptRequest) -> ScriptResult
         }
         ScriptRequest::Back { tab } => {
             let (tab, _) = existing_tab(&state, &tab)?;
-            if !has_page(coordinator, &tab) {
+            if !coordinator.has_loaded_page(&tab) {
                 return Err(ScriptError::failed(NOT_LOADED));
             }
             UiHost::send(coordinator, HostCommand::GoBack(tab));
@@ -596,7 +602,7 @@ fn perform(coordinator: &AppCoordinator, request: ScriptRequest) -> ScriptResult
         }
         ScriptRequest::Forward { tab } => {
             let (tab, _) = existing_tab(&state, &tab)?;
-            if !has_page(coordinator, &tab) {
+            if !coordinator.has_loaded_page(&tab) {
                 return Err(ScriptError::failed(NOT_LOADED));
             }
             UiHost::send(coordinator, HostCommand::GoForward(tab));
@@ -672,7 +678,7 @@ fn execute(
         Ok(code) => code,
         Err(problem) => return ready(Err(problem)),
     };
-    if coordinator.engine_tab(&tab).is_none() && !crate::webkit::page::has(&tab) {
+    if !coordinator.has_loaded_page(&tab) {
         return ready(Err(ScriptError::failed(NOT_LOADED)));
     }
     let read = coordinator.evaluate_page_within(&tab, &execute_body(&code), REPLY_DEADLINE);
@@ -830,8 +836,9 @@ mod tests {
     #[test]
     fn script_urls_are_spotted_however_chromium_would_read_them() {
         let state = BrowserState::from_session(SessionData::fresh(LoadOptions::default()), 1);
+        let profile = state.last_active_profile();
         for url in SCRIPT_URLS {
-            assert!(refuses_url(&state, url), "{url:?} runs script");
+            assert!(refuses_url(&state, &profile, url), "{url:?} runs script");
         }
         for url in [
             "https://javascript.info",
@@ -840,8 +847,72 @@ mod tests {
             "https://a.example/?q=javascript:alert(1)",
             "\u{feff}https://a.example",
         ] {
-            assert!(!refuses_url(&state, url), "{url:?} is not a script");
+            assert!(
+                !refuses_url(&state, &profile, url),
+                "{url:?} is not a script"
+            );
         }
+    }
+
+    #[test]
+    fn words_a_tabs_own_search_engine_turns_into_script_are_refused() {
+        let (app, _, window) = app();
+        let work = app
+            .dispatch_action(Action::CreateProfile {
+                name: "Work".into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap()
+            .profile
+            .unwrap();
+        let other = app
+            .dispatch_action(Action::OpenWindow {
+                kind: WindowKind::Main,
+                profile: Some(work.clone()),
+                url: Some("https://b.example/".into()),
+                frame: None,
+            })
+            .unwrap()
+            .window
+            .unwrap();
+        app.dispatch_action(Action::FocusWindow {
+            window: window.clone(),
+        })
+        .unwrap();
+        app.dispatch_action(Action::UpdateSettings {
+            patch: ardia_state::settings::SettingsPatch::new().set(
+                "extensionSearchEngines",
+                serde_json::json!([{
+                    "profile": work.as_str(), "extensionId": "aaa", "extensionName": "Finder",
+                    "name": "Finder", "keyword": "find", "url": "javascript:find('%s')",
+                    "isDefault": true,
+                }]),
+            ),
+            from_sync: false,
+        })
+        .unwrap();
+        app.pump();
+        let state = app.store().snapshot();
+        assert_ne!(state.last_active_profile(), work);
+        assert!(
+            state
+                .default_search_engine(&work)
+                .url
+                .starts_with("javascript:")
+        );
+
+        let search = |window: &WindowId| {
+            ask(
+                &app,
+                ScriptRequest::SetUrl {
+                    tab: first_tab(&app, window).to_string(),
+                    url: "rust book".into(),
+                },
+            )
+        };
+        assert_eq!(search(&other), Err(ScriptError::JavaScriptOff));
+        assert_eq!(search(&window), Ok(ScriptReply::Done));
     }
 
     #[test]

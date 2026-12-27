@@ -99,7 +99,7 @@ fn measure_probe(window: &WindowId, texts: Vec<(String, f32)>) -> AnyElement {
             let mut font = window.text_style().font();
             font.weight = FontWeight::SEMIBOLD;
             let font_id = window.text_system().resolve_font(&font);
-            let missing = MEASURED.with(|m| m.borrow_mut().missing_in(font_id, &texts));
+            let missing = MEASURED.with(|m| m.borrow_mut().missing_in(font_id, texts));
             if missing.is_empty() {
                 return;
             }
@@ -2402,7 +2402,7 @@ pub fn strip_ring_width(setting: ardia_state::settings::SelectedTopApp) -> f32 {
 
 fn strip_glass_ring(c: &Chrome, tab: &Tab, outline: bool) -> Vec<AnyElement> {
     use crate::sidebar::pinned_grid::{
-        glass_ring, glass_selection, icon_theme, selected_tile_look, sized_glass_hue, top_app_look,
+        glass_hue, glass_ring, glass_selection, icon_theme, selected_tile_look, top_app_look,
     };
     let setting = c.state.settings.shown_selected_top_app();
     let theme = icon_theme(c, tab);
@@ -2415,12 +2415,10 @@ fn strip_glass_ring(c: &Chrome, tab: &Tab, outline: bool) -> Vec<AnyElement> {
         theme,
     );
     let radius = pinned_face_radius();
-    let width = PINNED_CELL - PINNED_FACE_INSET * 2.0;
-    let height = ITEM_HEIGHT - 1.0 - PINNED_FACE_INSET * 2.0;
     let stroke = strip_ring_width(setting);
     let mut out = Vec::new();
     if !outline {
-        out.push(sized_glass_hue(theme, width, height, radius, c.p.dark));
+        out.push(glass_hue(theme, radius, c.p.dark));
     }
     if let Some((color, _)) = look.ring.filter(|_| stroke > 0.0) {
         out.push(

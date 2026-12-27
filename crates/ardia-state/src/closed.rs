@@ -7,12 +7,24 @@ use crate::tabs::TabSnapshot;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 mod cleared;
+mod clearing;
 mod deleted_profile;
 mod forgotten;
+mod history_keys;
+mod left_histories;
+mod shared_list;
 mod whole_closes;
+pub(crate) use whole_closes::settle_closed_tabs;
 
 pub use cleared::ClearedTabs;
+pub use clearing::{RECENTLY_CLOSED_SHOWN, history_keys_to_clear, recently_closed_to_clear};
 pub use forgotten::{Removed, forget_removed_pages};
+pub use history_keys::{HistoryKeys, drop_history_keys_in_use};
+pub use left_histories::{
+    LeftHistory, MAX_CLEARED_HISTORIES, MAX_LEFT_HISTORIES, cleared_histories_of,
+    without_left_histories,
+};
+pub use shared_list::SharedList;
 
 pub const MAX_CLOSED_TABS: usize = 50;
 pub const MAX_CLOSED_WINDOWS: usize = 10;
@@ -476,12 +488,13 @@ impl ClosedEntry<'_> {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ClosedLists {
-    pub tabs: Vec<ClosedTab>,
-    pub windows: Vec<ClosedWindow>,
-    pub groups: Vec<ClosedGroup>,
-    pub deleted_groups: Vec<ClosedGroup>,
-    pub cleaned_tabs: Vec<ClosedTab>,
+    pub tabs: SharedList<ClosedTab>,
+    pub windows: SharedList<ClosedWindow>,
+    pub groups: SharedList<ClosedGroup>,
+    pub deleted_groups: SharedList<ClosedGroup>,
+    pub cleaned_tabs: SharedList<ClosedTab>,
     pub private_cleaned: indexmap::IndexMap<WindowId, Vec<ClosedTab>>,
+    pub left_histories: SharedList<LeftHistory>,
 }
 
 impl ClosedLists {
@@ -525,7 +538,6 @@ impl ClosedLists {
 
     pub fn push_tabs(&mut self, entries: impl IntoIterator<Item = ClosedTab>) {
         self.tabs.extend(entries);
-        whole_closes::trim(&mut self.tabs);
     }
 
     pub fn push_cleaned_batch(
@@ -580,9 +592,9 @@ impl ClosedLists {
 
     pub fn purge_week_old(&mut self, now: Millis) {
         self.deleted_groups
-            .retain(|c| now - c.closed_at < PURGED_AFTER_MS);
+            .retain_rows(|c| now - c.closed_at < PURGED_AFTER_MS);
         self.cleaned_tabs
-            .retain(|c| now - c.closed_at < PURGED_AFTER_MS);
+            .retain_rows(|c| now - c.closed_at < PURGED_AFTER_MS);
         for list in self.private_cleaned.values_mut() {
             list.retain(|c| now - c.closed_at < PURGED_AFTER_MS);
         }
@@ -618,11 +630,11 @@ impl ClosedLists {
             + self.deleted_groups.len()
             + self.cleaned_tabs.len()
             + self.private_cleaned_len();
-        self.tabs.retain(|c| c.id != id);
-        self.windows.retain(|c| c.id != id);
-        self.groups.retain(|c| c.id != id);
-        self.deleted_groups.retain(|c| c.id != id);
-        self.cleaned_tabs.retain(|c| c.id != id);
+        self.tabs.retain_rows(|c| c.id != id);
+        self.windows.retain_rows(|c| c.id != id);
+        self.groups.retain_rows(|c| c.id != id);
+        self.deleted_groups.retain_rows(|c| c.id != id);
+        self.cleaned_tabs.retain_rows(|c| c.id != id);
         for list in self.private_cleaned.values_mut() {
             list.retain(|c| c.id != id);
         }
@@ -819,79 +831,6 @@ pub fn can_undo_clear(state: &crate::state::BrowserState, window: &WindowId) -> 
     })
 }
 
-pub const RECENTLY_CLOSED_SHOWN: usize = 10;
-
-pub fn recently_closed_to_clear(
-    state: &crate::state::BrowserState,
-    window: Option<&WindowId>,
-) -> std::collections::HashSet<EntryId> {
-    use crate::windows::WindowKind;
-    let mut gone = std::collections::HashSet::new();
-    let regular = |kind: WindowKind| kind != WindowKind::LittleArdia && kind.has_tabs();
-    let target = window.and_then(|id| state.windows.get(id)).or_else(|| {
-        state
-            .focus_order
-            .iter()
-            .chain(state.window_order.iter())
-            .filter_map(|id| state.windows.get(id))
-            .find(|w| regular(w.kind))
-    });
-    let Some(w) = target.filter(|w| w.kind != WindowKind::Incognito) else {
-        return gone;
-    };
-    let listed = |profile: Option<&ProfileId>, closed_in: Option<&WindowId>| {
-        state.lists_closed_in(w, profile, closed_in)
-    };
-    let closed = &state.closed;
-    let tabs: Vec<&ClosedTab> = closed
-        .tabs
-        .iter()
-        .filter(|c| {
-            !c.tab.profile_id.is_incognito() && listed(Some(&c.tab.profile_id), Some(&c.window_id))
-        })
-        .collect();
-    let windows: Vec<&ClosedWindow> = closed
-        .windows
-        .iter()
-        .filter(|c| listed(c.window.profile_id.as_ref(), None))
-        .collect();
-    let any_regular_open = state
-        .windows
-        .values()
-        .any(|o| matches!(o.kind, WindowKind::Main | WindowKind::Incognito));
-    let reopens_next = closed
-        .windows
-        .last()
-        .filter(|c| c.last_window && !any_regular_open)
-        .map(|c| c.id.clone());
-    let mut newest: Vec<(Millis, &EntryId)> = tabs
-        .iter()
-        .map(|c| (c.closed_at, &c.id))
-        .chain(windows.iter().map(|c| (c.closed_at, &c.id)))
-        .collect();
-    newest.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-    let shown: std::collections::HashSet<&EntryId> = newest
-        .iter()
-        .take(RECENTLY_CLOSED_SHOWN)
-        .map(|(_, id)| *id)
-        .collect();
-    gone.extend(tabs.iter().map(|c| c.id.clone()));
-    gone.extend(
-        windows
-            .iter()
-            .filter(|c| reopens_next.as_ref() != Some(&c.id) || shown.contains(&c.id))
-            .map(|c| c.id.clone()),
-    );
-    gone.extend(
-        closed
-            .groups
-            .iter()
-            .filter(|g| state.lists_closed_group_in(w, g))
-            .map(|g| g.id.clone()),
-    );
-    gone
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -925,6 +864,30 @@ mod tests {
     }
 
     #[test]
+    fn an_entry_added_in_front_of_older_ones_stays_and_the_oldest_goes() {
+        let closed = |id: &str, batch: Option<&str>| -> ClosedTab {
+            serde_json::from_value(json!({"id": id, "tab": snapshot(), "windowId": "w", "index": 0, "group": null, "closedAt": 7, "closeBatch": batch})).unwrap()
+        };
+        for whole in [1, 3] {
+            let mut lists = ClosedLists::default();
+            let batch = (whole > 1).then_some("b");
+            let first = (0..whole).map(|i| closed(&format!("first{i}"), batch));
+            let rest = (whole..MAX_CLOSED_TABS).map(|i| closed(&format!("c{i}"), None));
+            lists.push_tabs(first.chain(rest));
+            let before = lists.clone();
+            lists.tabs.insert(0, closed("added", None));
+            lists.keep_newest(&before);
+            assert_eq!(lists.tabs[0].id.as_str(), "added");
+            let left = lists
+                .tabs
+                .iter()
+                .filter(|c| c.id.as_str().starts_with("first"));
+            assert_eq!(left.count(), if whole > 1 { whole } else { 0 });
+            assert_eq!(lists.tabs.len(), MAX_CLOSED_TABS + usize::from(whole > 1));
+        }
+    }
+
+    #[test]
     fn lists_stay_bounded_and_pick_the_newest_entry() {
         let mut lists = ClosedLists::default();
         let closed = |id: &str, at: Millis| -> ClosedTab {
@@ -933,6 +896,8 @@ mod tests {
             c
         };
         lists.push_tabs((0..60).map(|i| closed(&format!("c{i}"), i)));
+        let before = lists.clone();
+        lists.keep_newest(&before);
         assert_eq!(lists.tabs.len(), MAX_CLOSED_TABS);
         assert_eq!(lists.tabs[0].id.as_str(), "c10");
         assert_eq!(lists.newest(|_| true).unwrap().id().as_str(), "c59");

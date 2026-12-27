@@ -48,7 +48,7 @@ fn missing_engine() -> PathBuf {
 #[test]
 fn only_the_flag_starts_an_engine_process() {
     let started = OutOfProcessEngine::start_if_requested().unwrap();
-    if std::env::var_os(OUT_OF_PROCESS_ENV).is_some() {
+    if std::env::var_os(OUT_OF_PROCESS_ENV).is_some_and(|flag| flag == "1") {
         assert!(started.is_some(), "the flag started nothing");
         return;
     }

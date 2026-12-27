@@ -5,7 +5,9 @@ mod common;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use ardia_engine_ipc::{EngineClient, EngineHost, EngineLaunch, HostConfig, SupervisorConfig};
+use ardia_engine_ipc::{
+    EngineClient, EngineEpoch, EngineEvent, EngineHost, EngineLaunch, HostConfig, SupervisorConfig,
+};
 use ardia_telemetry::{consent_now, counts, test_client};
 
 const DEADLINE: Duration = Duration::from_secs(10);
@@ -20,7 +22,7 @@ fn config(max_consecutive_restarts: u32) -> HostConfig {
     HostConfig {
         supervisor: SupervisorConfig {
             heartbeat_interval_ms: 20,
-            hang_timeout_ms: 500,
+            hang_timeout_ms: 1_000,
             startup_timeout_ms: 5_000,
             shutdown_grace_ms: 500,
             backoff_base_ms: 10,
@@ -52,12 +54,20 @@ fn wait_until(mut done: impl FnMut() -> bool) -> bool {
     false
 }
 
-fn replaced(host: &EngineHost, signal: libc::c_int) -> bool {
-    let old = host.engine_pid();
-    let sent = old
+fn ready(client: &mut EngineClient, epoch: u64) -> bool {
+    let mut events = Vec::new();
+    wait_until(|| {
+        client.poll_events(&mut events, 64);
+        events
+            .iter()
+            .any(|event| event.epoch == EngineEpoch(epoch) && event.value == EngineEvent::Ready)
+    })
+}
+
+fn signal(host: &EngineHost, signal: libc::c_int) -> bool {
+    host.engine_pid()
         .and_then(|pid| libc::pid_t::try_from(pid).ok())
-        .is_some_and(|pid| unsafe { libc::kill(pid, signal) } == 0);
-    sent && wait_until(|| host.engine_pid().is_some_and(|pid| Some(pid) != old))
+        .is_some_and(|pid| unsafe { libc::kill(pid, signal) } == 0)
 }
 
 fn counted() -> BTreeMap<String, u64> {
@@ -78,23 +88,21 @@ fn expected(fields: &[(&str, u64)]) -> BTreeMap<String, u64> {
 #[test]
 fn a_frozen_engine_and_a_killed_one_are_counted_apart() {
     let _telemetry = test_client::start_isolated(true);
-    let (host, _client) = start(common::engine_launch(), 4);
-    assert!(
-        wait_until(|| host.engine_pid().is_some()),
-        "the engine child never started"
-    );
-    assert!(replaced(&host, libc::SIGKILL), "no engine after the crash");
-    assert!(replaced(&host, libc::SIGSTOP), "no engine after the hang");
+    let (host, mut client) = start(common::engine_launch(), 4);
+    assert!(ready(&mut client, 1), "the engine child never started");
+    assert!(signal(&host, libc::SIGKILL));
+    assert!(ready(&mut client, 2), "no engine after the crash");
+    assert!(signal(&host, libc::SIGSTOP));
+    assert!(ready(&mut client, 3), "no engine after the hang");
     host.shutdown();
-    let mut counted = counted();
-    let restarts = counted.remove("engine_process_restarts");
-    let hung = counted.remove("engine_process_hangs").unwrap_or(0)
-        + counted
-            .remove("engine_process_startup_timeouts")
-            .unwrap_or(0);
-    assert_eq!(hung, 1);
-    assert_eq!(restarts, Some(2));
-    assert_eq!(counted, expected(&[("engine_process_crashes", 1)]));
+    assert_eq!(
+        counted(),
+        expected(&[
+            ("engine_process_crashes", 1),
+            ("engine_process_hangs", 1),
+            ("engine_process_restarts", 2),
+        ])
+    );
 }
 
 #[test]

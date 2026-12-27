@@ -1356,7 +1356,8 @@ impl DesktopShared {
             wants_window: flag("window"),
             popup: payload
                 .get("popup")
-                .map(|popup| serde_json::from_value(popup.clone()).unwrap_or_default()),
+                .filter(|popup| popup.is_object())
+                .and_then(|popup| serde_json::from_value(popup.clone()).ok()),
             click: OfferClick::told(flag("fromClick"), flag("mouseClick")),
             user_gesture: flag("userGesture"),
             target_window,
@@ -5729,6 +5730,30 @@ mod tests {
         let (verb, args, _) = calls[calls.len() - 1].clone();
         assert_eq!(verb, "tab.discard", "and lets go of the offer");
         assert_eq!(args, json!({ "adopt": "offered:14" }));
+    }
+
+    #[test]
+    fn invalid_popup_metadata_keeps_the_normal_window_disposition() {
+        let (engine, host, window, profile) = desktop();
+        let events = engine.subscribe();
+        let source = open(&engine, window, profile, true);
+        for popup in [Value::Null, json!(false), json!({"width": "bad"})] {
+            events.drain();
+            send(
+                &host,
+                "tab.opened",
+                json!({
+                    "adopt": "offered:21", "url": "", "foreground": true, "window": true,
+                    "profile": "", "opener": key_of(&engine, source), "popup": popup, "parent": "0"
+                }),
+            );
+            let Some(EngineEvent::TabOffered { offer }) = events.drain().pop() else {
+                panic!("the window was offered");
+            };
+            assert!(offer.popup.is_none());
+            assert!(offer.wants_window);
+            engine.refuse_offer("offered:21").unwrap();
+        }
     }
 
     #[test]

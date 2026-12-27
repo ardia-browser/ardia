@@ -1,9 +1,12 @@
 use std::cell::{Cell, RefCell};
 
-use ardia_state::{TabId, WindowId};
+mod pointer;
+
 use gpui::{AnyWindowHandle, AppContext as _, AsyncApp};
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::MapWindowPoints;
+pub(crate) use pointer::page_under;
+use pointer::{header_spot, move_window};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetFocus, GetKeyState, GetKeyboardLayout, GetKeyboardState, HKL, IsWindowEnabled, SetFocus,
@@ -15,8 +18,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, EnumChildWindows, GA_ROOT, GW_OWNER, GetAncestor, GetClassNameW, GetWindow,
     HC_ACTION, HHOOK, IsWindow, IsWindowVisible, MSG, PM_REMOVE, PostMessageW,
     RegisterWindowMessageW, SendMessageW, SetWindowsHookExW, UnhookWindowsHookEx, WH_GETMESSAGE,
-    WM_CHAR, WM_DEADCHAR, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONUP, WM_NCDESTROY, WM_NULL,
-    WM_SYSCHAR, WM_SYSDEADCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    WM_CHAR, WM_DEADCHAR, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_NCDESTROY, WM_NULL, WM_SYSCHAR,
+    WM_SYSDEADCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 use windows_sys::core::BOOL;
 
@@ -327,101 +330,6 @@ pub(crate) fn shares_its_window(page: HWND) -> bool {
         EnumChildWindows(root, Some(count_page_view), &raw mut views as LPARAM);
     }
     views > 1
-}
-
-pub(crate) fn page_under(event: &MSG) -> Option<(WindowId, Option<TabId>, f64)> {
-    let owner = hosted_page_owner(event.hwnd)?;
-    if crate::page_inert::is_inert(owner) {
-        return None;
-    }
-    let (handle, mut cx) = watched_by(owner)?;
-    if let Some(little) = handle.downcast::<ardia_ui::little_ardia::LittleArdiaWindowView>() {
-        return little
-            .update(&mut cx, |view, window, _| {
-                (
-                    view.window_id().clone(),
-                    None,
-                    f64::from(window.scale_factor()),
-                )
-            })
-            .ok();
-    }
-    let mut at = POINT {
-        x: i32::from(event.lParam as i16),
-        y: i32::from((event.lParam >> 16) as i16),
-    };
-    unsafe { MapWindowPoints(event.hwnd, owner as HWND, &mut at, 1) };
-    handle
-        .downcast::<ardia_ui::BrowserWindowView>()?
-        .update(&mut cx, |view, window, _| {
-            let scale = window.scale_factor();
-            let [x, y] = [at.x, at.y].map(|at| gpui::px(at as f32 / scale));
-            let tab = view.hosted_page_at(gpui::point(x, y), window)?;
-            Some((view.window_id().clone(), Some(tab), f64::from(scale)))
-        })
-        .ok()?
-}
-
-fn header_spot(
-    app: &crate::coordinator::AppCoordinator,
-    event: &MSG,
-) -> Option<crate::page_window_drag::Spot> {
-    let owner = hosted_page_owner(event.hwnd)?;
-    let modified = MODIFIERS
-        .iter()
-        .any(|&key| unsafe { GetKeyState(i32::from(key)) < 0 });
-    if modified || crate::page_inert::is_inert(owner) {
-        return None;
-    }
-    let (window, mut cx) = watched_by(owner)?;
-    let mut point = POINT {
-        x: i32::from(event.lParam as i16),
-        y: i32::from((event.lParam >> 16) as i16),
-    };
-    unsafe { MapWindowPoints(event.hwnd, owner as HWND, &mut point, 1) };
-    let (tab, any_site, scale) = window
-        .downcast::<ardia_ui::BrowserWindowView>()?
-        .update(&mut cx, |view, window, _| {
-            let scale = window.scale_factor();
-            let position = gpui::point(
-                gpui::px(point.x as f32 / scale),
-                gpui::px(point.y as f32 / scale),
-            );
-            let tab = view.hosted_page_at(position, window)?;
-            let state = view.state();
-            let listed = state.tab(tab.as_str())?;
-            let id = view.window_id().as_str();
-            let web = listed.url.starts_with("https://") || listed.url.starts_with("http://");
-            let any_site = state.settings.drag_window_from_any_site;
-            let admitted = web
-                && !window.is_fullscreen()
-                && state.window(id)?.active_tab() == Some(&tab)
-                && (any_site || state.page_frame_inset_in(id, false) == 0.0);
-            admitted.then(|| (tab, any_site, f64::from(scale)))
-        })
-        .ok()??;
-    if app.devtools_open(&tab) && shares_its_window(event.hwnd) {
-        return None;
-    }
-    Some(crate::page_window_drag::Spot {
-        owner,
-        scale,
-        tab: app.engine_tab(&tab)?,
-        any_site,
-    })
-}
-
-fn move_window(page: HWND, owner: isize) {
-    let Some((window, mut cx)) = watched_by(owner) else {
-        return;
-    };
-    unsafe { SendMessageW(page, WM_LBUTTONUP, 0, OFF_THE_PAGE) };
-    let started = cx.update_window(window, |_, window, _| {
-        ardia_ui::sidebar::header::move_window_natively(window);
-    });
-    if started.is_ok() {
-        log::debug!("a drag from the top of a page moves its window");
-    }
 }
 
 fn docked_devtools_focused(target: HWND) -> bool {
@@ -849,7 +757,7 @@ mod tests {
             wParam: wparam,
             lParam: (scan << 16) | 1,
             time: 0,
-            pt: POINT { x: 0, y: 0 },
+            pt: windows_sys::Win32::Foundation::POINT { x: 0, y: 0 },
         };
         unsafe {
             message_hook(

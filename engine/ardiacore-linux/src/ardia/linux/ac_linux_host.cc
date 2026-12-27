@@ -167,6 +167,7 @@
 #include "chrome/browser/ardia/ac_cli_owned_tabs.h"
 #include "chrome/browser/ardia/ac_cli_tab_interceptors.h"
 #include "chrome/browser/ardia/ac_cli_visible_tabs.h"
+#include "chrome/browser/ardia/ac_ipc_host.h"
 #include "chrome/browser/ardia/public/ac_engine.h"
 #include "chrome/browser/ardia/ac_container_partitions.h"
 #include "chrome/browser/ardia/ac_profile_deletion.h"
@@ -6654,10 +6655,12 @@ void ShellHostView::TabCommand(
   } else if (command == "sleepIfHidden") {
     const auto seconds = ardiacore::ParseLinuxSleepSeconds(values);
     if (!seconds) return std::move(done).Run(false, base::Value("sleepIfHidden requires a hidden time in seconds"));
+    ardiacore::LinuxKeepsPausedForSleepQuestion chrome_reasons_only(command);
     return std::move(done).Run(true, base::Value(ardiacore::SleepLinuxTabIfHidden(contents, *seconds, ardiacore::LinuxTabKeptAwakeNow(contents))));
   } else if (command == "sleepIfUnused") {
     const auto seconds = ardiacore::ParseLinuxSleepSeconds(values);
     if (!seconds) return std::move(done).Run(false, base::Value("sleepIfUnused requires an unused time in seconds"));
+    ardiacore::LinuxKeepsPausedForSleepQuestion chrome_reasons_only(command);
     return std::move(done).Run(true, base::Value(ardiacore::SleepLinuxTabIfUnused(contents, *seconds, ardiacore::LinuxTabKeptAwakeNow(contents))));
   } else if (command == "setFrozen") {
     const auto frozen = ardiacore::ParseLinuxFrozen(values);
@@ -9126,10 +9129,12 @@ void StartLinuxHost() {
   g_ardia_will_create_subresource_url_loader_factory =
       &ardia::MaybeProxyLeanURLLoaderFactory;
   g_ardia_linux_page_host_binder = &ardiacore::RegisterLinuxPageHostBinder;
+  ardiacore::AskBeforeLinuxDiscards();
   ardia::InstallCliNetworkRing();
   ardia::InstallCliVisibleTabs();
   ardia::InstallCliConsoleRing();
   ardia::desktop::Platform().InstallLocationProvider();
+  if (StartIpcHost(base::BindOnce(&chrome::ExitIgnoreUnloadHandlers))) return;
   if (ardiacore::StartLinuxAppHost()) return;
   g_ardia_linux_tab_shown = [](content::WebContents* contents) {
     for (const auto& [id, host] : Hosts()) {

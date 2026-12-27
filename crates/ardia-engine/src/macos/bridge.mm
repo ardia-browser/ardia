@@ -717,8 +717,25 @@ void SetAppDelegateAskingHost(id app, SEL cmd, id delegate) {
     NSLog(@"[ardia-engine] the new app delegate couldn't be made to ask Ardia before a system quit");
 }
 
+IMP gTerminate = nullptr;
+
+void TerminateReportingRepeats(id app, SEL cmd, id sender) {
+  const uint64_t asks = gTerminateAsks;
+  reinterpret_cast<void (*)(id, SEL, id)>(gTerminate)(app, cmd, sender);
+  if (gTerminateAsks == asks) Emit(@{@"event" : @"menuCommand", @"command" : @"terminateRepeated"});
+}
+
+void InstallTerminateHook() {
+  if (!NSApp || gTerminate) return;
+  Class app = [NSApp class];
+  const SEL cmd = @selector(terminate:);
+  gTerminate = class_getMethodImplementation(app, cmd);
+  class_replaceMethod(app, cmd, reinterpret_cast<IMP>(TerminateReportingRepeats), "v@:@");
+}
+
 bool AskBeforeTerminating() {
   InstallReplyToTerminateHook();
+  InstallTerminateHook();
   if (!gSetAppDelegate) {
     Class app = [NSApp class];
     gSetAppDelegate = class_getMethodImplementation(app, @selector(setDelegate:));
@@ -2043,6 +2060,10 @@ static uint64_t OwnerWindowIdent(ArdiaCoreTab *tab) {
   Emit(@{@"event" : @"responsive", @"tab" : @(TabIdent(tab))});
 }
 
+- (void)tabDidShowQuestion:(ArdiaCoreTab *)tab {
+  Emit(@{@"event" : @"questionShown", @"tab" : @(TabIdent(tab))});
+}
+
 - (void)tab:(ArdiaCoreTab *)tab didChangeMediaAccess:(NSDictionary<NSString *, NSNumber *> *)access {
   Emit(@{@"event" : @"mediaAccess", @"tab" : @(TabIdent(tab)), @"access" : access ?: @{}});
 }
@@ -2927,6 +2948,14 @@ NSDictionary<NSString *, TabOp> *TabOps() {
       @"focus" : TAB_VOID([tab focus]),
       @"close" : TAB_VOID([tab close]),
       @"closeNow" : TAB_VOID([tab closeNow]),
+      @"closeAgreed" : ^id(ArdiaCoreTab *tab, NSDictionary *a) {
+        if ([tab respondsToSelector:@selector(closeNowLeavingDocument:)]) {
+          [tab closeNowLeavingDocument:Int(a, @"document")];
+        } else {
+          [tab closeNow];
+        }
+        return nil;
+      },
       @"find" : TAB_VOID([tab find:Str(a, @"text") forward:Flag(a, @"forward")]),
       @"stopFinding" : TAB_VOID([tab stopFinding]),
       @"setMuted" : TAB_VOID(tab.muted = Flag(a, @"muted")),
@@ -3259,12 +3288,6 @@ extern "C" ArdiaBridgeStatus ardia_bridge_profile_async(uint64_t profileId, cons
                             if (offTheRecord) [done finish:@{@"profile" : @(HeldProfileIdent(offTheRecord))}];
                             else [done fail:error ?: @"the private profile didn't open"];
                           }];
-    } else if ([op isEqualToString:@"clearBrowsingData"]) {
-      id since = args[@"sinceMs"];
-      NSDate *date = [since isKindOfClass:NSNumber.class] ? [NSDate dateWithTimeIntervalSince1970:[since doubleValue] / 1000] : nil;
-      [profile clearBrowsingData:Strings(args, @"types")
-                           since:date
-                      completion:^{ [done finish:@{}]; }];
     } else if ([op isEqualToString:@"container_clear"]) {
       [profile clearContainer:Str(args, @"container")
                         types:Strings(args, @"types")

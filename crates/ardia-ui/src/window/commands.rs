@@ -205,8 +205,10 @@ impl BrowserWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !markdown && let Some(toast) = self.panel.copy_highlighted_url(cx) {
-            self.push_toast(toast, window, cx);
+        if !markdown && let Some(copied) = self.panel.copy_highlighted_url(cx) {
+            if let Ok(toast) = copied {
+                self.push_toast(toast, window, cx);
+            }
             return;
         }
         let selected: Vec<&Tab> = self
@@ -217,10 +219,11 @@ impl BrowserWindowView {
             .collect();
         let peek_shown = self.state.shown_peek(self.window_id.as_str()).is_some();
         if selected.len() > 1 && !peek_shown {
-            if let Some(text) = link_text(&selected, markdown) {
+            if let Some(text) = link_text(&selected, markdown)
+                && cx.write_to_clipboard(gpui::ClipboardItem::new_string(text))
+            {
                 ardia_telemetry::counts::count("url_copies");
                 ardia_telemetry::counts::count("url_copies_of_selected_tabs");
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
                 let count = selected.len().to_string();
                 let message = crate::i18n::tf("Copied {count} Links", &[("count", &count)]);
                 let toast = crate::popovers::toast::copied(message, motion_clock::now_ms());
@@ -525,13 +528,13 @@ impl BrowserWindowView {
                 return;
             };
             let _ = view.update_in(cx, |view, window, cx| {
-                view.open_find_on(tab, FindMsg::OpenWith(query), window, cx);
+                view.find_the_selection(tab, query, window, cx);
             });
         })
         .detach();
     }
 
-    fn open_find_on(
+    pub(super) fn open_find_on(
         &mut self,
         tab: TabId,
         find: FindMsg,
@@ -590,7 +593,7 @@ impl BrowserWindowView {
         self.run_command_with_modifiers(id, None, window, cx);
     }
 
-    pub(crate) fn run_command_with_modifiers(
+    pub(super) fn carry_out_command(
         &mut self,
         id: &str,
         shortcut_modifiers: Option<ardia_state::shortcuts::Modifiers>,
@@ -1058,14 +1061,10 @@ impl BrowserWindowView {
                                 .primary(binding)
                                 .map_or(Modifiers::NONE, |shortcut| shortcut.modifiers)
                         });
-                        let modifiers = self.switcher_modifiers;
                         let can_track_release =
                             shortcut_modifiers.is_none() || window.is_window_active();
-                        if !can_track_release
-                            || !(modifiers.control || modifiers.command || modifiers.option)
-                            || !self.host.switcher_keys_held(modifiers)
+                        if self.commit_switcher_opened_after_release(can_track_release, window, cx)
                         {
-                            self.run_command(crate::sidebar::tab_switcher::COMMIT_ID, window, cx);
                             return;
                         }
                         if self.state.settings.tab_switcher_view

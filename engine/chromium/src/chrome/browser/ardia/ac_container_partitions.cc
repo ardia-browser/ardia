@@ -89,10 +89,6 @@ content::StoragePartitionConfig DomainConfig(Profile* profile,
                                                  std::string(), false);
 }
 
-void IgnoreOutcome(base::OnceClosure done, bool) {
-  std::move(done).Run();
-}
-
 using OutcomesCallback = base::OnceCallback<void(std::vector<bool>)>;
 
 void AddOutcome(OutcomesCallback done, std::vector<bool> outcomes, bool added) {
@@ -405,16 +401,6 @@ void ClearContainerPartitionsWithOutcome(
       base::BindOnce(&FindContainersOnDisk, root),
       base::BindOnce(&ClearContainerDomains, profile->GetWeakPtr(),
                      std::move(request), std::move(done)));
-}
-
-void ClearContainerPartitions(Profile* profile,
-                              uint64_t remover_mask,
-                              base::Time begin,
-                              const std::string& domain,
-                              base::OnceClosure done) {
-  ClearContainerPartitionsWithOutcome(
-      profile, remover_mask, begin, domain,
-      base::BindOnce(&IgnoreOutcome, std::move(done)));
 }
 
 void DeleteContainerPartition(Profile* profile,

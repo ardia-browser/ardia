@@ -46,7 +46,9 @@ define_class!(
                 with_safety(self, |s| {
                     s.strict_url = s.pending_block_pages.committed_strict_url(navigation);
                 });
+                compare_with_history(self, web, navigation);
                 self.on_commit(web, self.finish_site_data_navigation(navigation));
+                finish_history_step(self);
             }
 
             #[unsafe(method(webView:didFinishNavigation:))]
@@ -92,6 +94,7 @@ define_class!(
                 self.track_stop(StoppedLoad::settled);
                 with_safety(self, |s| s.pending_block_pages.clear());
                 self.ivars().early_stop.borrow_mut().process_gone();
+                self.ivars().history_step.take();
                 let listed = unsafe { web.backForwardList().currentItem() }.is_some();
                 if listed && !self.ivars().first_load.waiting() {
                     self.ivars().asked_address.take();
@@ -183,14 +186,16 @@ define_class!(
                     });
                 let tab = self.ivars().tab.borrow().clone();
                 let tab_can_go_back = tab
+                    .as_ref()
                     .zip(crate::host::coordinator())
-                    .is_some_and(|(tab,c)|c.can_go_back(&tab));
+                    .is_some_and(|(tab,c)|c.can_go_back(tab));
 crate::context_menu::mac::present(
                     web,
                     menu,
                     element,
                     handler,
                     emit,
+                    tab.as_ref(),
                     tab_can_go_back,
                 );
             }
@@ -371,6 +376,16 @@ crate::context_menu::mac::present(
                 }
             }
 
+            #[unsafe(method(ardiaFinishFullscreenRetire))]
+            fn finish_fullscreen_retire(&self) {
+                run_scheduled_fullscreen_retire(self);
+            }
+
+            #[unsafe(method(ardiaFullscreenRetireTimeout))]
+            fn fullscreen_retire_timeout(&self) {
+                run_fullscreen_retire_timeout(self);
+            }
+
             #[unsafe(method(ardiaShowNextDialog))]
             fn show_next_dialog_now(&self) {
                 show_next_dialog_later(self);
@@ -433,6 +448,12 @@ crate::context_menu::mac::present(
                 handler: &block2::DynBlock<dyn Fn(isize, *mut AnyObject)>,
             ) {
                 answer_challenge(self, challenge, handler.copy());
+            }
+
+            #[unsafe(method(_webView:willGoToBackForwardListItem:inPageCache:))]
+            fn heading_for(&self, _web: &AnyObject, entry: &WKBackForwardListItem, _cached: Bool) {
+                let mut history_step = self.ivars().history_step.borrow_mut();
+                history_step.heading_for(entry.retain());
             }
 
             #[unsafe(method(_webView:didFindMatches:forString:withMatchIndex:))]

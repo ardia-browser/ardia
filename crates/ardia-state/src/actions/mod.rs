@@ -35,6 +35,7 @@ mod folder_looks;
 mod group_moves;
 mod group_ops;
 mod layout_restore;
+mod left_histories;
 mod library;
 mod move_tabs;
 mod new_tab_command;
@@ -376,8 +377,8 @@ impl<'a> Tx<'a> {
         self.s.tabs.get(id).is_some_and(|t| !t.live.peek)
     }
 
-    fn resolve_url(&self, input: &str) -> String {
-        resolve_input(input, &self.s.default_search_engine().url)
+    fn resolve_url(&self, input: &str, profile: &ProfileId) -> String {
+        resolve_input(input, &self.s.default_search_engine(profile).url)
     }
 
     fn history_mut(&mut self, profile: &ProfileId) -> &mut History {
@@ -954,6 +955,8 @@ impl<'a> Tx<'a> {
                 since,
                 until,
             } => self.clear_download_addresses(&engine_profile, since, until),
+            Action::KeepDownloadAddresses(of, since) => self.keep_download_addresses(&of, since),
+            Action::SettleDownloadAddresses(ids) => self.settle_download_addresses(&ids),
             Action::RecordVisit {
                 profile,
                 url,

@@ -351,6 +351,29 @@ void MovingTheLastTabOutRemovesTheWindowAfterTheTabEvents() {
               {.change = Change::kFocusChanged, .window = 6}}));
 }
 
+void AClosingWindowGoesAfterItsLastTab() {
+  Snapshot before = One(5, {1, 2}, 1, 5);
+  before.windows.push_back({.id = 6, .tabs = {3}, .active = 3});
+  Snapshot both_closing = One(6, {3}, 3, 6);
+  windows::KeepClosingWindows(before, {1, 2}, both_closing);
+  EXPECT((windows::Diff(before, both_closing) == std::vector<Event>{
+              {.change = Change::kFocusChanged, .window = 6}}));
+  Snapshot first_gone = One(6, {3}, 3, 6);
+  windows::KeepClosingWindows(both_closing, {2}, first_gone);
+  EXPECT(windows::Diff(both_closing, first_gone).empty());
+  Snapshot all_gone = One(6, {3}, 3, 6);
+  windows::KeepClosingWindows(first_gone, {}, all_gone);
+  EXPECT((windows::Diff(first_gone, all_gone) == std::vector<Event>{
+              {.change = Change::kWindowRemoved, .window = 5}}));
+}
+
+void ATabThatLeavesAClosingWindowDoesNotHoldItOpen() {
+  const Snapshot before = One(5, {1}, 1, 5);
+  Snapshot after = One(6, {1}, 1, 6);
+  windows::KeepClosingWindows(before, {1}, after);
+  EXPECT(after.Find(5) == nullptr);
+}
+
 void LosingFocusEverywhereSaysNone() {
   const std::vector<Event> events = windows::Diff(One(5, {1}, 1, 5), One(5, {1}, 1));
   EXPECT((events == std::vector<Event>{{.change = Change::kFocusChanged, .window = kNoWindow}}));
@@ -437,6 +460,20 @@ void ABackgroundOpenerHostsANewTabOnlyInItsOwnWindow() {
   EXPECT(!OpenerHostsTheNewTab(kNoWindow, kNoWindow));
 }
 
+void ThePageInFrontDecidesWhichWindowHasTheFocus() {
+  for (uint64_t holder : {0, 7, 8}) {
+    for (uint64_t said : {0, 7, 8}) {
+      int focused = 0;
+      for (uint64_t window : {7, 8}) {
+        const bool has = windows::HasFocus(window, holder, said == window);
+        focused += has ? 1 : 0;
+        EXPECT((has == (window == (holder ? holder : said))));
+      }
+      EXPECT((focused == (holder || said ? 1 : 0)));
+    }
+  }
+}
+
 int main() {
   UnlistedTabsFollowTheirParentInCreationOrder();
   AListOrdersItsTabsAndNewTabsGoAfterIt();
@@ -459,6 +496,8 @@ int main() {
   TabsTradedBetweenWindowsReplayEverywhere();
   AMoveAcrossWindowsDetachesThenAttachesOnce();
   MovingTheLastTabOutRemovesTheWindowAfterTheTabEvents();
+  AClosingWindowGoesAfterItsLastTab();
+  ATabThatLeavesAClosingWindowDoesNotHoldItOpen();
   LosingFocusEverywhereSaysNone();
   ATabArrivingFromOutsideIsAttached();
   TheIncreasingRunIsTheLongest();
@@ -467,6 +506,7 @@ int main() {
   AMoveToTheCurrentWindowResolvesItBeforeGrouping();
   ANewUnpinnedTabAtAPinnedIndexLandsAfterThePinnedTabs();
   FocusOnANativeWindowSaysNothingUntilAnArdiaWindowTakesItBack();
+  ThePageInFrontDecidesWhichWindowHasTheFocus();
   if (failures) {
     std::cerr << failures << " of " << checks << " checks failed\n";
     return EXIT_FAILURE;

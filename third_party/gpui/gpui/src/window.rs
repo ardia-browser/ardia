@@ -74,6 +74,9 @@ mod catch_panic_tests;
 mod control_click;
 #[cfg(test)]
 mod drag_frame_tests;
+#[allow(missing_docs, clippy::missing_safety_doc)]
+mod external_surface;
+mod frame_shown;
 #[cfg(test)]
 mod input_frame_tests;
 mod liquid_glass;
@@ -87,6 +90,10 @@ mod visual_effect;
 
 pub use a11y::A11ySubtreeBuilder;
 pub use control_click::ControlClick;
+pub use external_surface::{
+    DmaBufPlane, ExternalSurface, ExternalSurfaceFrame, ExternalSurfaceHandle, ExternalSurfaceSlot,
+    ExternalSurfaceView, PlatformExternalSurface,
+};
 pub use liquid_glass::{PaintGlassSurface, PaintLiquidGlass};
 pub use native_view::NativeViewInputStep;
 use native_view::NativeViewState;
@@ -2778,6 +2785,7 @@ pub struct Window {
     presentation_retry: Option<(Instant, Duration)>,
     pub(crate) hovered: Rc<Cell<bool>>,
     pub(crate) needs_present: Rc<Cell<bool>>,
+    present_hold: frame_shown::PresentHold,
     /// The rendered scene's [`Scene::animation_frame_interval`]. While it is
     /// `Some`, the scene must keep being presented even when nothing is redrawn.
     scene_animation_interval: Rc<Cell<Option<Duration>>>,
@@ -4193,6 +4201,7 @@ impl Window {
             presentation_retry: None,
             hovered,
             needs_present,
+            present_hold: Default::default(),
             scene_animation_interval,
             input_rate_tracker,
             #[cfg(feature = "profiler")]
@@ -6131,6 +6140,11 @@ impl Window {
     }
 
     #[allow(missing_docs)]
+    pub fn live_modifiers(&self) -> Modifiers {
+        self.platform_window.live_modifiers()
+    }
+
+    #[allow(missing_docs)]
     pub fn mouse_down_serial(&self) -> u64 {
         MOUSE_DOWN_SERIAL.with(Cell::get)
     }
@@ -6721,6 +6735,9 @@ impl Window {
 
     #[profiling::function]
     fn present(&mut self) -> bool {
+        if self.holds_present() {
+            return false;
+        }
         #[cfg(feature = "profiler")]
         let _foreground_turn = profiler::journal::foreground_turn();
         #[cfg(feature = "profiler")]
@@ -6730,6 +6747,7 @@ impl Window {
                 .set_native_view_input(&self.native_view_input_steps());
         }
         let submitted = crate::fast::composition::present(self);
+        self.note_present(submitted);
         if submitted {
             self.note_submitted();
         }
@@ -12069,6 +12087,11 @@ impl Window {
     /// [`App::set_prompt_builder`]), not for platform-native prompt dialogs.
     pub fn has_active_prompt(&self) -> bool {
         self.prompt.is_some()
+    }
+
+    #[allow(missing_docs)]
+    pub fn has_open_dialog(&self) -> bool {
+        self.has_active_prompt() || self.platform_window.has_native_dialog()
     }
 
     #[allow(missing_docs)]

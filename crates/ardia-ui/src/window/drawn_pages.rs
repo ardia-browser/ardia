@@ -3,6 +3,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use ardia_engine::ViewToken;
 use ardia_state::{BrowserState, TabId, WindowId};
 use gpui::{App, NativeView, NativeViewId, Subscription, Window};
 
@@ -13,10 +14,10 @@ const LEAVING_GIVE_UP: Duration = Duration::from_millis(500);
 
 #[derive(Clone)]
 struct Pages<I, V> {
-    drawn: Vec<(TabId, I)>,
-    submitted: Vec<(TabId, I)>,
-    may_show: Vec<(TabId, I)>,
-    told: Vec<TabId>,
+    drawn: Vec<(ViewToken, I)>,
+    submitted: Vec<(ViewToken, I)>,
+    may_show: Vec<(ViewToken, I)>,
+    told: Vec<ViewToken>,
     leaving: Vec<(I, V)>,
     checking: bool,
 }
@@ -35,10 +36,10 @@ impl<I, V> Default for Pages<I, V> {
 }
 
 impl<I: Copy + PartialEq, V> Pages<I, V> {
-    fn add(&mut self, tab: TabId, view: I) {
-        self.drawn.push((tab.clone(), view));
+    fn add(&mut self, page: ViewToken, view: I) {
+        self.drawn.push((page, view));
         if !self.may_show(view) {
-            self.may_show.push((tab, view));
+            self.may_show.push((page, view));
         }
     }
 
@@ -48,9 +49,9 @@ impl<I: Copy + PartialEq, V> Pages<I, V> {
 
     fn settle(&mut self) -> Vec<(I, V)> {
         self.may_show = self.submitted.clone();
-        for (tab, view) in &self.drawn {
+        for (page, view) in &self.drawn {
             if !self.may_show.iter().any(|(_, shown)| shown == view) {
-                self.may_show.push((tab.clone(), *view));
+                self.may_show.push((*page, *view));
             }
         }
         let may_show = &self.may_show;
@@ -67,8 +68,8 @@ impl<I: Copy + PartialEq, V> Pages<I, V> {
             .collect()
     }
 
-    fn report(&mut self) -> Option<Vec<TabId>> {
-        let mut shown: Vec<TabId> = self.may_show.iter().map(|(tab, _)| tab.clone()).collect();
+    fn report(&mut self) -> Option<Vec<ViewToken>> {
+        let mut shown: Vec<ViewToken> = self.may_show.iter().map(|(page, _)| *page).collect();
         shown.sort_unstable();
         shown.dedup();
         (self.told != shown).then(|| {
@@ -86,9 +87,15 @@ impl DrawnPages {
         self.0.borrow_mut().drawn.clear();
     }
 
-    pub(super) fn add(&self, tab: Option<&TabId>, view: Option<&NativeView>) {
-        if let Some((tab, view)) = tab.zip(view) {
-            self.0.borrow_mut().add(tab.clone(), view.id());
+    pub(super) fn add(
+        &self,
+        natives: &NativeViews,
+        tab: Option<&TabId>,
+        view: Option<&NativeView>,
+    ) {
+        let page = tab.and_then(|tab| natives.page_token(tab));
+        if let Some((page, view)) = page.zip(view) {
+            self.0.borrow_mut().add(page, view.id());
         }
     }
 
@@ -145,8 +152,8 @@ impl DrawnPages {
         let left = shown.then(|| self.0.borrow_mut().settle());
         drop(left);
         let report = self.0.borrow_mut().report();
-        if let Some(tabs) = report {
-            host.pages_on_screen(id, tabs);
+        if let Some(pages) = report {
+            host.pages_on_screen(id, pages);
         }
         if shown || std::mem::replace(&mut self.0.borrow_mut().checking, true) {
             return;
@@ -195,11 +202,11 @@ mod tests {
         active: Option<usize>,
         waiting: Option<Option<(usize, u32)>>,
         visible: Option<(usize, u32)>,
-        told: Vec<TabId>,
+        told: Vec<ViewToken>,
     }
 
-    fn tab(index: usize) -> TabId {
-        TabId::new(format!("t{index}"))
+    fn page(view: u32) -> ViewToken {
+        ViewToken::from_raw(view.into()).expect("views count from one")
     }
 
     impl Screen {
@@ -215,8 +222,8 @@ mod tests {
             let shown = self
                 .active
                 .and_then(|index| Some((index, self.open[index]?)));
-            if let Some((index, view)) = shown {
-                self.pages.add(tab(index), view);
+            if let Some((_, view)) = shown {
+                self.pages.add(page(view), view);
             }
             shown
         }
@@ -271,15 +278,16 @@ mod tests {
                 return true;
             };
             let kept = self.pages.leaving.iter().any(|(left, ())| *left == view);
-            (self.open[index] == Some(view) || kept) && self.told.contains(&tab(index))
+            (self.open[index] == Some(view) || kept) && self.told.contains(&page(view))
         }
 
         fn ends_clean(mut self) -> bool {
             for step in [Step::Draw, Step::Appear, Step::Check] {
                 self.take(step);
             }
-            let active: Vec<TabId> = self.active.map(tab).into_iter().collect();
-            self.pages.leaving.is_empty() && self.told == active
+            let active = self.active.and_then(|index| self.open[index]);
+            let shown: Vec<ViewToken> = active.map(page).into_iter().collect();
+            self.pages.leaving.is_empty() && self.told == shown
         }
     }
 

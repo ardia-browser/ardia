@@ -137,9 +137,6 @@ ARDIACORE_EXPORT
 @property BOOL addressesAutofilled;
 @property BOOL cardsAutofilled;
 @property BOOL preloadPages;
-- (void)clearBrowsingData:(NSArray<NSString*>*)types
-                    since:(nullable NSDate*)since
-               completion:(nullable void (^)(void))completion;
 - (void)clearContainer:(NSString*)container
                  types:(NSArray<NSString*>*)types
                sinceMs:(double)sinceMs
@@ -293,6 +290,7 @@ ARDIACORE_EXPORT
 - (void)tabDidChangeDiscarded:(ArdiaCoreTab*)tab;
 - (void)tabBecameUnresponsive:(ArdiaCoreTab*)tab;
 - (void)tabBecameResponsive:(ArdiaCoreTab*)tab;
+- (void)tabDidShowQuestion:(ArdiaCoreTab*)tab;
 - (void)tab:(ArdiaCoreTab*)tab didChangeMediaAccess:(NSDictionary<NSString*, NSNumber*>*)access;
 - (nullable NSArray<NSString*>*)tab:(ArdiaCoreTab*)tab
                   answerFileChooser:(NSDictionary<NSString*, id>*)chooser;
@@ -334,6 +332,7 @@ ARDIACORE_EXPORT
 @property(readonly) BOOL initialDocumentAccessed;
 @property(readonly) BOOL committedInitial;
 - (void)closeNow;
+- (void)closeNowLeavingDocument:(int)agreedDocument;
 @property(readonly) BOOL asksBeforeLeaving;
 - (void)askBeforeLeaving:(void (^)(BOOL leave))answer;
 @property(nonatomic) BOOL temporary;

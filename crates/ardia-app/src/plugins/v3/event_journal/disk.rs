@@ -239,10 +239,10 @@ impl EventJournal {
             try_until_settled("plugin journal", move || try_again(&journal, &disk));
     }
 
-    pub fn finish_by(&self, deadline: Instant) {
-        self.flush_until(deadline);
+    pub fn finish_by(&self, deadline: Instant) -> bool {
+        let written = self.flush_until(deadline);
         if !self.disk.owes() {
-            return;
+            return written;
         }
         let mut inner = self.inner.lock();
         let started = self.disk.start(&mut inner);
@@ -250,10 +250,11 @@ impl EventJournal {
         if started {
             send(&inner, op);
             drop(inner);
-            self.flush_until(deadline);
+            self.flush_until(deadline) && !self.disk.owes()
         } else {
             drop(inner);
             self.disk.save_owed_here(op);
+            written && !self.disk.owes()
         }
     }
 }
@@ -316,7 +317,30 @@ fn run_disk_op(op: DiskOp, disk: &Disk, writer: &mut DiskWriter) {
         }
         DiskOp::RetryWipes => {}
         DiskOp::Flush(done) => {
+            writer.reset();
             let _ = done.send(());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_flushed_journal_is_closed_and_written_to_again_later() {
+        let data = tempfile::tempdir().unwrap();
+        let path = data.path().join("journal.jsonl");
+        let (disk, mut writer) = (Disk::default(), DiskWriter::default());
+        for line in ["first", "second"] {
+            let (path, lines) = (path.clone(), vec![line.to_owned()]);
+            run_disk_op(DiskOp::Append { path, lines }, &disk, &mut writer);
+            assert!(writer.file.is_some());
+            let (done, flushed) = mpsc::channel();
+            run_disk_op(DiskOp::Flush(done), &disk, &mut writer);
+            flushed.try_recv().unwrap();
+            assert!(writer.file.is_none(), "the journal stays open after a quit");
+        }
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "first\nsecond\n");
     }
 }

@@ -160,6 +160,7 @@ pub struct BrowserWindowView {
     pub(crate) switcher_took_page_focus: bool,
     pub(crate) thumbnail_visible: std::cell::Cell<bool>,
     pub(crate) switcher_modifiers: ardia_state::shortcuts::Modifiers,
+    pub(crate) switcher_release: switcher_focus::SwitcherRelease,
     pub(crate) panel: CommandPanel,
     pub(crate) find_input: Entity<TextInput>,
     pub(crate) replace_input: Entity<TextInput>,
@@ -562,6 +563,7 @@ impl BrowserWindowView {
                 | HostTopics::MENU_CLOSED
                 | HostTopics::MENU_BAR
                 | HostTopics::PAGE_PRESSED
+                | HostTopics::SWITCHER_KEYS
                 | HostTopics::PEOPLE,
             window,
             cx,
@@ -592,6 +594,7 @@ impl BrowserWindowView {
             switcher_took_page_focus: false,
             thumbnail_visible: std::cell::Cell::new(false),
             switcher_modifiers: ardia_state::shortcuts::Modifiers::NONE,
+            switcher_release: Default::default(),
             panel,
             find_input,
             replace_input,
@@ -909,10 +912,15 @@ impl BrowserWindowView {
         if topics.contains(HostTopics::MENU_CLOSED)
             && switcher_open
             && !self.removed
-            && !self.host.switcher_keys_held(self.switcher_modifiers)
+            && !self
+                .host
+                .switcher_keys_held(self.switcher_modifiers, window.live_modifiers())
         {
             ardia_telemetry::counts::count("tab_switcher_menu_releases");
             self.run_command(crate::sidebar::tab_switcher::COMMIT_ID, window, cx);
+        }
+        if topics.contains(HostTopics::SWITCHER_KEYS) {
+            self.commit_switcher_after_queued_keys(window, cx);
         }
         if topics.contains(HostTopics::MENU_CLOSED) {
             self.retry_page_focus_after_menu(window, cx);
@@ -2420,7 +2428,8 @@ impl BrowserWindowView {
         if !self.panel.is_open() {
             return;
         }
-        let engine = self.state.default_search_engine();
+        let engine =
+            crate::omnibox::provider_queries::window_search_engine(&self.state, &self.window_id);
         let disposition = if alternate {
             crate::omnibox::Disposition::NewTab
         } else {
@@ -2486,7 +2495,8 @@ impl BrowserWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let engine = self.state.default_search_engine();
+        let engine =
+            crate::omnibox::provider_queries::window_search_engine(&self.state, &self.window_id);
         let url = resolve_input(&input, &engine.url);
         if self.open_native_app_url(&input, &url, window, cx) {
             return;
@@ -4704,7 +4714,7 @@ impl BrowserWindowView {
                 _ => self.natives.round(&tab, false, shape, window, cx),
             }
             self.watch_page_focus(&tab, &view, window, cx);
-            self.drawn_pages.add(Some(&tab), Some(&view));
+            self.drawn_pages.add(&self.natives, Some(&tab), Some(&view));
             views.insert(tab, view);
         }
         crate::window::viewports::publish(me, views);
@@ -4897,12 +4907,14 @@ impl BrowserWindowView {
                     .as_ref()
                     .and_then(|outgoing| self.natives.view_of(outgoing, self.gpui_window, cx));
                 if outgoing.is_none() || kept.is_some() {
-                    self.drawn_pages.add(outgoing.as_ref(), kept.as_ref());
+                    self.drawn_pages
+                        .add(&self.natives, outgoing.as_ref(), kept.as_ref());
                     pane.configure(&kept, !is_peek, hold);
                     out.insert(crate::window::switch_hold::held_slot(&tab.id), (kept, None));
                 }
             }
-            self.drawn_pages.add(Some(&tab.id), page.as_ref());
+            self.drawn_pages
+                .add(&self.natives, Some(&tab.id), page.as_ref());
             out.insert(tab.id.clone(), (page, devtools));
         }
         let page_had_focus = page_had_focus || self.picture_left_without_focus(window, cx);
@@ -5336,7 +5348,7 @@ impl Render for BrowserWindowView {
         crate::sidebar::drag::note_frame();
         let glows = crate::ntp::GlowPass::begin();
         let root = self.render_root(window, cx);
-        self.keyboard.follow(&self.focus, &self.host, window, cx);
+        self.follow_who_takes_keys(window, cx);
         crate::pages::downloads::probe_files_after_draw(cx);
         self.follow_glow(glows.end(), window, cx);
         self.resume_switch_redraw_for_late_glide(window, cx);
@@ -6346,34 +6358,12 @@ impl BrowserWindowView {
             .text_color(p.text)
             .on_modifiers_changed(cx.listener(
                 |view, event: &gpui::ModifiersChangedEvent, window, cx| {
-                    let modifiers = event.modifiers;
-                    let held = crate::sidebar::tab_switcher::keys_held_in(
-                        crate::platform::current(cx),
-                        view.switcher_modifiers,
-                        &modifiers,
-                    );
-                    if !held && crate::sidebar::tab_switcher::is_open(view.window_id.as_str()) {
-                        view.handle(
-                            Msg::command(crate::sidebar::tab_switcher::COMMIT_ID),
-                            window,
-                            cx,
-                        );
-                    }
+                    view.switcher_modifiers_changed(event.modifiers, window, cx);
                 },
             ))
-            .capture_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
-                let active = view
-                    .state
-                    .active_tab(view.window_id.as_str())
-                    .map(|tab| tab.id.clone());
-                if let Some(tab) = active
-                    && crate::media::share::picker_key(&view.host, &tab, &event.keystroke.key)
-                {
-                    cx.stop_propagation();
-                    window.refresh();
-                }
-            }))
+            .capture_key_down(cx.listener(Self::share_picker_takes_key))
             .on_key_down(cx.listener(Self::tab_into_toast))
+            .on_key_down(cx.listener(Self::unused_key_runs_extension))
             .on_key_down(cx.listener(Self::key_opens_extension_bar))
             .on_key_up(cx.listener(|view, event: &gpui::KeyUpEvent, _, _| {
                 let key = event.keystroke.key.as_str();

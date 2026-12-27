@@ -18,7 +18,10 @@ pub const APP_MENU_COMMANDS: &[&str] = &[
 ];
 
 pub fn home(command: Command) -> CommandHome {
-    home_on(ardia_state::platform::Platform::current(), command)
+    home_on(
+        ardia_state::platform::PlatformProfile::current().platform,
+        command,
+    )
 }
 
 pub fn home_on(platform: ardia_state::platform::Platform, command: Command) -> CommandHome {
@@ -197,12 +200,34 @@ pub fn opens_its_own_window(command: Command) -> bool {
     )
 }
 
+pub fn acts_on_the_front_window(command: Command) -> bool {
+    use Command::*;
+    matches!(
+        command,
+        Undo | Redo
+            | Cut
+            | Copy
+            | Paste
+            | PasteAndMatchStyle
+            | SelectAll
+            | CloseWindow
+            | ToggleFullScreen
+            | Minimize
+            | Zoom
+            | Hide
+            | HideOthers
+            | ShowAll
+            | FocusNextPane
+            | FocusPreviousPane
+    )
+}
+
 pub fn id_opens_its_own_window(id: &str) -> bool {
     Command::parse_id(id).is_some_and(|(command, _)| opens_its_own_window(command))
 }
 
 pub fn home_of(id: &str) -> Option<CommandHome> {
-    home_of_on(ardia_state::platform::Platform::current(), id)
+    Command::parse_id(id).map(|(command, _)| home(command))
 }
 
 pub fn home_of_on(platform: ardia_state::platform::Platform, id: &str) -> Option<CommandHome> {

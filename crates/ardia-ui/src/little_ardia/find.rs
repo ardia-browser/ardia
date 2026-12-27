@@ -168,6 +168,7 @@ impl LittleArdiaWindowView {
         match find {
             FindMsg::Open | FindMsg::OpenReplace | FindMsg::OpenWith(_) => {
                 if !state.open {
+                    self.close_extension_popup();
                     ardia_telemetry::counts::count("find_opens");
                 }
                 let query = match &find {

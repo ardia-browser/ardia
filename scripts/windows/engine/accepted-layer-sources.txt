@@ -115,6 +115,13 @@ ac_extensions_sync_internal.h
 ac_favicon_touch_throttle.h
 ac_favicons.cc
 ac_history.cc
+ac_ipc_frame.cc
+ac_ipc_frame.h
+ac_ipc_host.cc
+ac_ipc_host.h
+ac_ipc_pipe_win.h
+ac_ipc_router.cc
+ac_ipc_router.h
 ac_load_signals.h
 ac_memory.cc
 ac_memory_saver.cc
@@ -140,6 +147,8 @@ ac_sensitive_args.h
 ac_site_data_clear.cc
 ac_site_settings.cc
 ac_storage_clears.h
+ac_tab_history_files.cc
+ac_tab_history_files.h
 ac_tab_info_shared.cc
 ac_tab_info_shared.h
 ac_tab_restore.cc

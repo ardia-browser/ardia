@@ -63,13 +63,13 @@ pub fn enter_if_requested(end: fn(i32) -> !) {
         }
         return;
     }
-    let requests = until_the_end_of(io::stdin(), move || end(0)).ok();
-    let compile = args
+    let Ok(requests) = until_the_end_of(io::stdin(), move || end(0)) else {
+        std::process::exit(126);
+    };
+    let served = args
         .next()
-        .and_then(|folder| super::compiling::compiler_in(Path::new(&folder)));
-    let served = requests
-        .zip(compile)
-        .is_some_and(|(requests, compile)| serve(requests, io::stdout().lock(), compile).is_ok());
+        .and_then(|folder| super::compiling::compiler_in(Path::new(&folder)))
+        .is_some_and(|compile| serve(requests, io::stdout().lock(), compile).is_ok());
     std::process::exit(if served { 0 } else { 126 });
 }
 
@@ -85,6 +85,10 @@ fn until_the_end_of(
     Ok(reader)
 }
 
+fn whole_milliseconds(left: Duration) -> i32 {
+    i32::try_from(left.as_nanos().div_ceil(1_000_000)).unwrap_or(i32::MAX)
+}
+
 struct Timed<'a, T> {
     pipe: &'a mut T,
     until: Instant,
@@ -95,18 +99,24 @@ impl<'a, T: AsRawFd> Timed<'a, T> {
         Self { pipe, until }
     }
 
+    fn over(&self) -> bool {
+        Instant::now() >= self.until
+    }
+
     fn wait(&self, events: libc::c_short) -> io::Result<()> {
-        let left = self.until.saturating_duration_since(Instant::now());
-        let mut pipe = libc::pollfd {
-            fd: self.pipe.as_raw_fd(),
-            events,
-            revents: 0,
-        };
-        let left = i32::try_from(left.as_millis()).unwrap_or(i32::MAX);
-        match unsafe { libc::poll(&raw mut pipe, 1, left) } {
-            -1 => Err(io::Error::last_os_error()),
-            0 => Err(ErrorKind::TimedOut.into()),
-            _ => Ok(()),
+        loop {
+            let left = self.until.saturating_duration_since(Instant::now());
+            let mut pipe = libc::pollfd {
+                fd: self.pipe.as_raw_fd(),
+                events,
+                revents: 0,
+            };
+            match unsafe { libc::poll(&raw mut pipe, 1, whole_milliseconds(left)) } {
+                -1 => return Err(io::Error::last_os_error()),
+                0 if self.over() => return Err(ErrorKind::TimedOut.into()),
+                0 => {}
+                _ => return Ok(()),
+            }
         }
     }
 }
@@ -121,6 +131,9 @@ impl<T: AsRawFd + Read> Read for Timed<'_, T> {
 impl<T: AsRawFd + Write> Write for Timed<'_, T> {
     fn write(&mut self, from: &[u8]) -> io::Result<usize> {
         self.wait(libc::POLLOUT)?;
+        if self.over() {
+            return Err(ErrorKind::TimedOut.into());
+        }
         self.pipe.write(&from[..from.len().min(PIPE_ROOM)])
     }
 
@@ -698,6 +711,44 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn at_the_limit_a_waiting_answer_still_counts_and_nothing_more_is_sent() {
+        let (mut answers, mut requests) = io::pipe().unwrap();
+        let past = Instant::now();
+        let sent = Timed::new(&mut requests, past).write(b"x");
+        assert_eq!(sent.unwrap_err().kind(), ErrorKind::TimedOut);
+        requests.write_all(&[STORED]).unwrap();
+        let mut answer = [REFUSED];
+        Timed::new(&mut answers, past)
+            .read_exact(&mut answer)
+            .unwrap();
+        assert_eq!(answer, [STORED]);
+        let empty = Timed::new(&mut answers, past).read(&mut answer);
+        assert_eq!(empty.unwrap_err().kind(), ErrorKind::TimedOut);
+    }
+
+    #[test]
+    fn a_limit_never_ends_early_not_even_by_part_of_a_millisecond() {
+        for (left, wanted) in [
+            (0, 0),
+            (1, 1),
+            (900_000, 1),
+            (1_000_000, 1),
+            (1_000_001, 2),
+            (u64::MAX, i32::MAX),
+        ] {
+            assert_eq!(whole_milliseconds(Duration::from_nanos(left)), wanted);
+        }
+        let (mut answers, requests) = io::pipe().unwrap();
+        for left in (50..2_500).step_by(50) {
+            let until = Instant::now() + Duration::from_micros(left);
+            let nothing = Timed::new(&mut answers, until).read(&mut [0]);
+            assert!(Instant::now() >= until, "ended early with {left} us left");
+            assert_eq!(nothing.unwrap_err().kind(), ErrorKind::TimedOut);
+        }
+        drop(requests);
     }
 
     #[test]

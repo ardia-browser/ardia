@@ -397,12 +397,21 @@ fn no_change_reports_a_folder_that_is_not_watched_inside_yet() {
             fs::write(levels[2].join("hooks.json"), "{}").unwrap();
             let expected = root.again();
             let (tx, rx) = mpsc::channel();
+            let told_by = Arc::new(std::sync::OnceLock::<Weak<Shared>>::new());
+            let teller = Arc::clone(&told_by);
             let watcher = FolderWatcher::not_started(
                 by_path,
                 Box::new(move |hits| {
-                    let _ = tx.send(hits);
+                    let Some(shared) = teller.get().and_then(Weak::upgrade) else {
+                        return;
+                    };
+                    let state = shared.state.lock();
+                    let root = state.roots[0].clone();
+                    let inside = state.streams.contains(&root.real) && state.covered();
+                    let _ = tx.send((hits, root, inside));
                 }),
             );
+            told_by.set(Arc::downgrade(&watcher.shared)).ok().unwrap();
             *watcher.shared.roots.lock() = vec![root.clone()];
             watcher.shared.state.lock().roots = vec![root.clone()];
             start_delivering(&watcher.shared).unwrap();
@@ -412,11 +421,16 @@ fn no_change_reports_a_folder_that_is_not_watched_inside_yet() {
             watcher.flush();
             let watched = watcher.shared.state.lock().roots[0].clone();
             assert_eq!(watched, expected, "{what}");
-            let told: Vec<_> = rx.try_iter().flatten().collect();
             let appeared = missing_levels > 0;
+            let told: Vec<_> = rx.try_iter().collect();
+            for (hits, watched, inside) in &told {
+                assert_eq!(watched, &expected, "{what}: told {hits:?} too early");
+                assert!(!appeared || name_only || *inside, "{what}: {hits:?}");
+            }
+            let mut hits = told.iter().flat_map(|(hits, ..)| hits);
             assert!(
-                !appeared || told.contains(&to_s(&root.watched)),
-                "{what}: {told:?}"
+                !appeared || hits.any(|hit| *hit == to_s(&root.watched)),
+                "{what}"
             );
             let_go(watcher);
         }

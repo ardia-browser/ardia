@@ -311,6 +311,15 @@ def launch_helpers(main):
                       function(main, 'void AddDiskCacheSizeSwitch(')])
 
 
+def required_compiler(test):
+    compiler = shutil.which('clang++') or shutil.which('c++')
+    if compiler is None:
+        if 'CI' in os.environ:
+            test.fail('a C++ compiler is required for the launch switches fixture in CI')
+        test.skipTest('requires clang++ or c++')
+    return compiler
+
+
 def build_memory_fixture(directory):
     main = (WIN / 'main.cc').read_text()
     desktop = ROOT.parents[2] / 'engine/ardiacore-desktop/src'
@@ -354,6 +363,20 @@ class LaunchSwitches(unittest.TestCase):
                 r'AddDefaultEnabledFeatures\(\s*command_line,\s*ardia_win::launch_features::kCanvas2dDeferredFlush\)',
             )
 
+    def test_both_windows_launch_paths_turn_off_approval_debugging_unless_asked_for(self):
+        required_compiler(self)
+        feature = 'DevToolsAcceptDebuggingConnections'
+        with tempfile.TemporaryDirectory(prefix='ardia-windows-launch-switches-') as directory:
+            binary = build_memory_fixture(Path(directory))
+            for mode in ('Hosted', 'WebUI'):
+                for args, disabled in [([], 1), ([f'--enable-features={feature}'], 0)]:
+                    with self.subTest(mode=mode, args=args):
+                        switches = subprocess.check_output([binary, mode, *args], text=True).splitlines()
+                        lists = {name: [f for s in switches if s.startswith(f'--{name}-features=')
+                                        for f in s.split('=', 1)[1].split(',')] for name in ('enable', 'disable')}
+                        self.assertEqual(lists['disable'].count(feature), disabled)
+                        self.assertEqual(lists['enable'].count(feature), 1 - disabled)
+
     def test_the_app_starts_in_its_own_profile_unless_told_otherwise(self):
         startup = function((WIN / 'main.cc').read_text(), 'void AddLaunchSwitches(')
         self.assertIn('''  if (!command_line->HasSwitch(switches::kProfileDirectory)) {
@@ -375,11 +398,7 @@ class LaunchSwitches(unittest.TestCase):
         self.assertEqual(relaunched.count('urls.Append('), 1)
 
     def test_disk_cache_size_and_feature_switches_preserve_explicit_overrides(self):
-        compiler = shutil.which('clang++') or shutil.which('c++')
-        if compiler is None:
-            if 'CI' in os.environ:
-                self.fail('a C++ compiler is required for the launch switches fixture in CI')
-            self.skipTest('requires clang++ or c++')
+        compiler = required_compiler(self)
 
         main = (WIN / 'main.cc').read_text()
         extracted = launch_helpers(main) + '\n' + function(main, 'bool BrowserProcess(')

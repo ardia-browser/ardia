@@ -31,7 +31,8 @@ const UK_SPELLINGS: [&str; 28] = [
     "analysed",
 ];
 
-const WIRE_VALUES: [(&str, &str); 2] = [
+const WIRE_VALUES: [(&str, &str); 3] = [
+    ("import/shortfall.rs", "Cancelled"),
     ("onboarding/plugins_step.rs", "Cancelled"),
     ("settings/extras.rs", "Cancelled"),
 ];

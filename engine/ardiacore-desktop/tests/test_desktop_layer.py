@@ -144,6 +144,37 @@ class StandaloneHeaderTests(unittest.TestCase):
                            check=True, timeout=120)
             subprocess.run([str(binary)], check=True, timeout=60)
 
+    def test_a_popup_that_cannot_open_answers_its_own_call_in_every_order(self):
+        def cut(path, start, end):
+            text = path.read_text()
+            at = text.index(start)
+            return text[at:text.index(end, at) + len(end)]
+
+        requests = DESKTOP / 'ac_desktop_extension_requests.cc'
+        parts = {
+            'REQUESTS': cut(requests, 'bool IsExtensionPopupWaiting(', '\n}\n')
+            + cut(requests, 'void AnswerExtensionPopup(', '\n}\n'),
+            'OPEN': cut(DESKTOP / 'ac_desktop_extension_view.cc',
+                        'std::unique_ptr<DesktopExtensionView> DesktopExtensionView::Open(', '\n}\n'),
+            'LINUX': re.sub(r'\n    if \(IsRunningOnWayland\(\)\) \{.*?\n    \}\n', '\n', cut(
+                LINUX / 'ac_linux_app_host.cc', '    Browser* browser = ardia::desktop::ExtensionViewBrowser(',
+                '    if (!view) {\n      reply.SendDict(base::DictValue().Set("tab", base::Value()));\n'
+                '      return;\n    }\n'), flags=re.S),
+            'WINDOWS': cut(WIN / 'host.cc', '  Browser* browser = ardia::desktop::ExtensionViewBrowser(',
+                           '  if (!view) {\n    std::move(reply).Run(base::Value(base::DictValue().Set("tab", '
+                           'base::Value())));\n    return;\n  }\n'),
+        }
+        program = (ROOT / 'tests/extension_view_open_test.cc').read_text()
+        for name, code in parts.items():
+            program = program.replace(f'@@{name}@@', code)
+        with tempfile.TemporaryDirectory(prefix='ardia-extension-open-') as scratch:
+            unit = pathlib.Path(scratch, 'extension_view_open_test.cc')
+            unit.write_text(program)
+            binary = unit.with_suffix('')
+            subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-Wall', '-Wextra', '-Werror',
+                            '-I', str(SOURCE), str(unit), '-o', str(binary)], check=True, timeout=120)
+            subprocess.run([str(binary)], check=True, timeout=60)
+
     def test_a_tab_muted_while_it_plays_keeps_its_media_session_in_every_order(self):
         name = 'chromium-muted-tab-keeps-media-session.patch'
         self.assertIn(f'chromium {name} linux,win', (REPO / 'engine/patches/series').read_text().splitlines())

@@ -3445,10 +3445,6 @@ class LinuxAppHost : public BrowserCollectionObserver,
     Browser* browser = ardia::desktop::ExtensionViewBrowser(
         hosted_, extension_view_browsers_, window_handle, profile, source,
         BrowserOf(FindTab(source)), kind == AppExtensionViewKind::kPopup);
-    if (!browser) {
-      reply.SendDict(base::DictValue().Set("tab", base::Value()));
-      return;
-    }
     ardia::desktop::DesktopExtensionViewOptions options;
     options.popup_request = popup_request;
     if (IsRunningOnWayland()) {

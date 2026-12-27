@@ -1579,10 +1579,6 @@ void Host::FinishOpenExtensionView(
       hosted_, extension_view_browsers_, parent, profile, source,
       BrowserOf(Find(source)),
       kind == ardia::desktop::DesktopExtensionViewKind::kPopup);
-  if (!browser) {
-    std::move(reply).Run(base::Value(base::DictValue().Set("tab", base::Value())));
-    return;
-  }
   ardia::desktop::DesktopExtensionViewOptions options;
   options.popup_request = popup_request;
   std::unique_ptr<ardia::desktop::DesktopExtensionView> view =

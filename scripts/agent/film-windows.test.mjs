@@ -189,7 +189,7 @@ except ValueError as problem:
   };
   assert.match(refusal(() => {}), /no readable manifest\.json/);
   assert.match(refusal((root) => writeFileSync(join(root, "manifest.json"), '{"name": "Probe"}')), /needs manifest_version, name and version/);
-  for (const name of ["Key.PEM", "id_rsa", "store.p12", "notes.env", "build.zip", "LICENSE"]) assert.ok(refusal(withFile(name, "x")).startsWith(`${name} isn't a file type an extension needs`), name);
+  for (const name of ["Key.PEM", "id_rsa", "store.p12", "notes.env", "build.zip", "extension-license"]) assert.ok(refusal(withFile(name, "x")).startsWith(`${name} isn't a file type an extension needs`), name);
   for (const name of ["secrets.json", "client_secret.json", "my-credentials.js", "Service-Account.json", "passwords.txt", "api_key.txt"]) assert.ok(refusal(withFile(name, "x")).startsWith(`${name} looks like it holds a secret`), name);
   const keys = [["-----BEGIN RSA ", "PRIVATE KEY-----"], ['{"private', '_key": "x"}'], ["AKIA", "A".repeat(16)], ["ghp", `_${"a".repeat(36)}`], ["github", `_pat_${"a".repeat(20)}`], ["sk", `_live_${"a".repeat(16)}`], ["xoxb", `-${"1".repeat(10)}`], ["AIza", "a".repeat(35)]];
   for (const key of keys) assert.match(refusal(withFile("config.js", `const x = '${key.join("")}'`)), /config\.js looks like it holds a secret/, key[0]);

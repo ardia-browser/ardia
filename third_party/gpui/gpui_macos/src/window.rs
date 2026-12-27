@@ -81,6 +81,7 @@ pub(crate) mod external_drag_source;
 use external_drag_source::ExternalDragSource;
 mod drawable_budget;
 mod external_drop;
+mod external_surface;
 mod fetch_landing;
 mod fetch_service;
 mod first_frame;
@@ -3724,6 +3725,10 @@ impl PlatformWindow for MacWindow {
         view: NonNull<c_void>,
     ) -> Option<Box<dyn std::any::Any>> {
         unsafe { native_views::attach(&self.0, id, view) }
+    }
+
+    fn new_external_surface(&self) -> anyhow::Result<Rc<dyn gpui::PlatformExternalSurface>> {
+        Ok(Rc::new(external_surface::CaContextHost::new()?))
     }
 
     fn set_focused_native_view(&self, id: Option<gpui::NativeViewId>) {

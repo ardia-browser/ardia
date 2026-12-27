@@ -2,6 +2,8 @@ mod dial;
 pub(super) mod document;
 mod fetch;
 #[cfg(test)]
+mod late_events_tests;
+#[cfg(test)]
 mod redirect_tests;
 pub(crate) mod stream;
 mod websocket;

@@ -1,4 +1,5 @@
 use super::*;
+use crate::clocks::Clocks;
 
 const LEAST_MOVE: Millis = 60_000;
 
@@ -38,18 +39,16 @@ impl ScopeState {
         }
     }
 
-    pub fn follow_computer_clock(&mut self, now: Millis) {
-        self.follow_clock(now, crate::clocks::through_sleep_ms());
+    pub fn follow_computer_clock(&mut self, clocks: Clocks) {
+        self.follow_clock(clocks.wall, clocks.passed);
     }
 
     pub fn take_clock_moves(&mut self) -> Millis {
         std::mem::take(&mut self.runtime.clock.moved)
     }
 
-    pub fn waits_now(&self, now: Millis) -> Millis {
-        self.runtime
-            .clock
-            .now(now, crate::clocks::through_sleep_ms())
+    pub fn waits_now(&self, clocks: Clocks) -> Millis {
+        self.runtime.clock.now(clocks.wall, clocks.passed)
     }
 }
 

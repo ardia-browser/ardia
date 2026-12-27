@@ -35,7 +35,7 @@ impl PopupPolicy for FakePopupHostBridge {
     }
 
     fn native_popovers(&self) -> bool {
-        self.os().is_mac()
+        self.profile == DesktopProfile::MacOs
     }
 }
 

@@ -72,6 +72,7 @@ use ardia_state::sync_api::{
     google_drive_location,
 };
 use ardia_state::sync_engine::Clock;
+use ardia_state::sync_engine::clocks::Clocks;
 use ardia_state::sync_engine::scope::{
     ScopeOptions, ScopeState, SyncScopeArgs, TransportError, compact, put_back, restore_saved,
     sync_scope, take_session_base_writes,
@@ -1798,7 +1799,7 @@ impl SyncEngine {
                     });
             }
             writer.owe_acks(retired.unlinked);
-            links::app_scope_of(&mut meta, scopes, now_ms());
+            links::app_scope_of(&mut meta, scopes, Clocks::read());
             links::freeze_removals(&mut meta, scopes, &state);
         }
         #[cfg(test)]
@@ -1822,7 +1823,7 @@ impl SyncEngine {
             }
             let ready = scopes
                 .get(APP_SCOPE)
-                .is_some_and(|app| app.joined && links::ready_to_pair(&meta, app, now_ms()));
+                .is_some_and(|app| app.joined && links::ready_to_pair(&meta, app, Clocks::read()));
             if ready && !self.quitting.load(Ordering::Acquire) {
                 links::link_profiles(&mut meta, scopes, &self.host);
                 view.refresh();

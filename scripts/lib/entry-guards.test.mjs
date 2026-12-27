@@ -28,6 +28,7 @@ const GUARDED = [
   "scripts/linux/sign-update.mjs",
   "scripts/windows/sign-update.mjs",
   "scripts/ci/windows-reuse.mjs",
+  "scripts/ci/linux-reuse.mjs",
   "scripts/ci/parity-tests.mjs",
   "scripts/ci/promises.mjs",
   "scripts/ci/cache-trust.mjs",

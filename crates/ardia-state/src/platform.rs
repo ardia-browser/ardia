@@ -121,6 +121,18 @@ impl PlatformCapabilities {
     pub const fn save_dialog_picks_its_first_folder(self) -> bool {
         matches!(self.0, Platform::Windows)
     }
+
+    pub const fn engine_uses_windows_profile_layout(self) -> bool {
+        matches!(self.0, Platform::Windows)
+    }
+
+    pub const fn bundle_id_marks_a_release(self) -> bool {
+        self.0.is_mac()
+    }
+
+    pub const fn launch_carries_an_activation_token(self) -> bool {
+        matches!(self.0, Platform::Linux)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -221,6 +233,9 @@ mod tests {
         assert!(mac.capabilities.file_stamps_show_every_change());
         assert!(mac.capabilities.offers_middle_click_autoscroll());
         assert!(!mac.capabilities.save_dialog_picks_its_first_folder());
+        assert!(!mac.capabilities.engine_uses_windows_profile_layout());
+        assert!(mac.capabilities.bundle_id_marks_a_release());
+        assert!(!mac.capabilities.launch_carries_an_activation_token());
         assert_eq!(mac.chrome.chrome_background, ChromeBackground::LiquidGlass);
         assert_eq!(mac.chrome.floating_kind, FloatingWindowKind::Normal);
         assert!(!mac.chrome.inline_delete_profile_dialog);
@@ -247,6 +262,9 @@ mod tests {
         assert!(!windows.capabilities.file_stamps_show_every_change());
         assert!(!windows.capabilities.offers_middle_click_autoscroll());
         assert!(windows.capabilities.save_dialog_picks_its_first_folder());
+        assert!(windows.capabilities.engine_uses_windows_profile_layout());
+        assert!(!windows.capabilities.bundle_id_marks_a_release());
+        assert!(!windows.capabilities.launch_carries_an_activation_token());
         assert!(windows.capabilities.app_saves_frames());
         assert_eq!(windows.chrome.chrome_background, ChromeBackground::Opaque);
         assert_eq!(windows.chrome.floating_kind, FloatingWindowKind::Normal);
@@ -274,6 +292,9 @@ mod tests {
         assert!(linux.capabilities.file_stamps_show_every_change());
         assert!(!linux.capabilities.offers_middle_click_autoscroll());
         assert!(!linux.capabilities.save_dialog_picks_its_first_folder());
+        assert!(!linux.capabilities.engine_uses_windows_profile_layout());
+        assert!(!linux.capabilities.bundle_id_marks_a_release());
+        assert!(linux.capabilities.launch_carries_an_activation_token());
         assert!(linux.capabilities.app_saves_frames());
         assert_eq!(linux.chrome.chrome_background, ChromeBackground::Opaque);
         assert_eq!(linux.chrome.floating_kind, FloatingWindowKind::Floating);

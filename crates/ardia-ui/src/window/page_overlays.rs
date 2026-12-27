@@ -17,7 +17,7 @@ use crate::host::{HostCommand, UiHost};
 use crate::icon_picker::symbols::SymbolWeight;
 use crate::msg::{Emit, Msg};
 use crate::pages::links::{OpenMode, open_mode_for, open_url};
-use crate::primitives::a11y::{Accessible, Role};
+use crate::primitives::a11y::{Accessible, Live, Role};
 use crate::primitives::controls::{
     ButtonKind, MenuRow, PUSH_HEIGHT, PillButton, PushButton, popover, separator, tooltip,
 };
@@ -1800,6 +1800,7 @@ fn control_pill(
     let row = div()
         .id("control-pill-row")
         .a11y(Role::Alert, line.clone())
+        .aria_live(Live::Off)
         .h(px(CONTROL_PILL_HEIGHT))
         .min_w_0()
         .max_w_full()

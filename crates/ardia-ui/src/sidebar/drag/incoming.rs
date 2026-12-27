@@ -1,4 +1,6 @@
 use super::*;
+use std::{rc::Weak as RcWeak, sync::Weak};
+
 use crate::sidebar::{list_motion, strip_drag};
 use ardia_state::windows::BrowserWindow;
 
@@ -9,9 +11,9 @@ pub enum Incoming {
 }
 
 struct Aimed {
-    window: Arc<BrowserWindow>,
-    order: Rc<Vec<TabId>>,
-    pins: Rc<HashMap<TabId, Option<TabPin>>>,
+    window: Weak<BrowserWindow>,
+    order: RcWeak<Vec<TabId>>,
+    pins: RcWeak<HashMap<TabId, Option<TabPin>>>,
     places: (u64, u64),
     y: f32,
     scale: f32,
@@ -44,9 +46,9 @@ pub fn incoming(c: &Chrome) -> Option<Incoming> {
         aimed
             .get(window)
             .filter(|a| {
-                Arc::ptr_eq(&a.window, c.window)
-                    && Rc::ptr_eq(&a.order, &drops.order)
-                    && Rc::ptr_eq(&a.pins, &drops.pins)
+                std::ptr::eq(a.window.as_ptr(), Arc::as_ptr(c.window))
+                    && std::ptr::eq(a.order.as_ptr(), Rc::as_ptr(&drops.order))
+                    && std::ptr::eq(a.pins.as_ptr(), Rc::as_ptr(&drops.pins))
                     && a.places == places
                     && (a.y, a.scale, a.row_height) == (y, scale, row_height)
             })
@@ -55,9 +57,9 @@ pub fn incoming(c: &Chrome) -> Option<Incoming> {
     let (spot, index) = known.unwrap_or_else(|| {
         let (spot, index) = aim(c, &drops, y, row_height);
         let aimed = Aimed {
-            window: Arc::clone(c.window),
-            order: drops.order,
-            pins: drops.pins,
+            window: Arc::downgrade(c.window),
+            order: Rc::downgrade(&drops.order),
+            pins: Rc::downgrade(&drops.pins),
             places,
             y,
             scale,
@@ -98,4 +100,10 @@ fn aim(c: &Chrome, drops: &DropContext, y: f32, row_height: f32) -> (Incoming, O
 #[cfg(test)]
 pub(super) fn kept(window: &ardia_state::WindowId) -> bool {
     AIMED.with_borrow(|aimed| aimed.contains_key(window.as_str()))
+}
+
+#[cfg(test)]
+pub(super) fn forget(window: &ardia_state::WindowId) -> Option<*const BrowserWindow> {
+    let aimed = AIMED.with_borrow_mut(|aimed| aimed.remove(window.as_str()));
+    aimed.map(|a| a.window.as_ptr())
 }

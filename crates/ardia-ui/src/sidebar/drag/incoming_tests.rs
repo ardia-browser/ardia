@@ -1,5 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use ardia_state::actions::GroupPatch;
 use ardia_state::model::{Orientation, TabPin};
@@ -261,6 +262,20 @@ fn two_windows_keep_their_own_target(cx: &mut TestAppContext) {
         );
     }
     strip_drag::note_window_visibility(&left.window, true);
+}
+
+#[gpui::test]
+fn a_remembered_target_keeps_no_window_alive(cx: &mut TestAppContext) {
+    let over = Over::start();
+    let (browser, _) = with_tabs(cx, 20);
+    over.at(&browser, 250.);
+    draw(&browser, cx);
+    let state = browser.state();
+    let window = state.window(browser.window.as_str()).expect("a window");
+    let holders = Arc::strong_count(window);
+    let aimed_at = super::incoming::forget(&browser.window);
+    assert_eq!(aimed_at, Some(Arc::as_ptr(window)));
+    assert_eq!(Arc::strong_count(window), holders);
 }
 
 #[gpui::test]

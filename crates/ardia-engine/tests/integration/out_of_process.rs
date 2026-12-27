@@ -60,9 +60,9 @@ fn only_the_flag_starts_an_engine_process() {
         ])
         .env(OUT_OF_PROCESS_ENV, "1")
         .env(ENGINE_BIN_ENV, missing_engine())
-        .status()
+        .output()
         .unwrap();
-    assert!(flagged.success(), "the flagged shell ended with {flagged}");
+    assert!(flagged.status.success(), "{flagged:?}");
 }
 
 #[test]

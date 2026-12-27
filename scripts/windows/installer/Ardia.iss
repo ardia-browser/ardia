@@ -318,6 +318,12 @@ begin
   ReopenArdia;
 end;
 
+function WaitLimit: Integer;
+begin
+  Result := StrToIntDef(ExpandConstant('{param:waitlimit|30000}'), 30000);
+  if (Result < 0) or (Result > 30000) then Result := 30000;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Waited, Block: Integer;
@@ -329,14 +335,14 @@ begin
     Exit;
   end;
   Waited := 0;
-  while RelaunchAsked and AppBlocksUpdate and (Waited < 30000) do
+  while RelaunchAsked and AppBlocksUpdate and (Waited < WaitLimit) do
   begin
     Sleep(250);
     Waited := Waited + 250;
   end;
   if RelaunchAsked and AppBlocksUpdate then
   begin
-    Log('Ardia was still running, or another program kept its files from being replaced, for 30 s, so the update stops without changing it');
+    Log('Ardia was still running, or another program kept its files from being replaced, for ' + IntToStr(Waited) + ' ms, so the update stops without changing it');
     Result := 'Ardia is still running, or another program is using its files, so this update was not installed. Quit Ardia and update again.';
     ReopenArdia;
     Exit;

@@ -78,10 +78,6 @@ const REVIEWED: &[(&str, &str)] = &[
         "no-telemetry",
     ),
     ("import.rs save_imported_folders thread", "no-telemetry"),
-    (
-        "import_readers/dia_tabs/macos.rs drain thread",
-        "no-telemetry",
-    ),
     ("import_run/mod.rs run_locked thread", "token-captured"),
     ("import_run/unlock.rs unlock_browser thread", "no-telemetry"),
     ("intro_music/macos.rs play thread", "no-telemetry"),
@@ -229,10 +225,6 @@ const REVIEWED: &[(&str, &str)] = &[
     ("telemetry/mod.rs warm_off_main thread", "no-telemetry"),
     ("text_services.rs install_commands executor", "per-event"),
     ("webkit/certs.rs save_transport thread", "no-telemetry"),
-    (
-        "webkit/content_rules/mac.rs compile_lists block",
-        "no-telemetry",
-    ),
     ("webkit/content_rules/mac.rs load block", "no-telemetry"),
     ("webkit/content_rules/mac.rs look_up block", "no-telemetry"),
     (
@@ -256,23 +248,23 @@ const REVIEWED: &[(&str, &str)] = &[
         "no-telemetry",
     ),
     (
-        "webkit/content_rules/mac.rs settings_changed thread",
+        "webkit/content_rules/mac/compiling.rs answer_once block",
         "no-telemetry",
     ),
     (
-        "webkit/content_rules/mac.rs use_user_filters thread",
+        "webkit/content_rules/mac/helper.rs start thread",
         "no-telemetry",
     ),
     (
-        "webkit/content_rules/mac/isolation.rs reject_user thread",
-        "no-telemetry",
-    ),
-    (
-        "webkit/content_rules/mac/isolation.rs step block",
+        "webkit/content_rules/mac/helper.rs until_the_end_of thread",
         "no-telemetry",
     ),
     (
         "webkit/content_rules/mac/isolation.rs step block",
+        "no-telemetry",
+    ),
+    (
+        "webkit/content_rules/mac/saves.rs unfinished_saves thread",
         "no-telemetry",
     ),
     (

@@ -190,7 +190,7 @@ struct Path {
 Path AssetDirectory() { return {}; }
 }
 void NoteForTest(const std::string&) {}
-void MarkStartSettled() { settled = true; }
+void MarkStartSettledBeforeQuit() { settled = true; }
 void QuitApp() {}
 std::wstring LaunchLogPath() { return L"test.log"; }
 """
@@ -277,7 +277,7 @@ class StartupBackground(unittest.TestCase):
         ]:
             self.assertIn('IsBackgroundLaunch()', function(source, signature))
         for signature in ('void RefuseMissingBundle', 'void RefuseIncompleteMigration'):
-            self.assertRegex(function(webui, signature), r'(?s)MarkStartSettled\(\);.*MessageBoxW')
+            self.assertRegex(function(webui, signature), r'(?s)MarkStartSettledBeforeQuit\(\);.*MessageBoxW')
         self.assertRegex(
             main, r'void PostMainMessageLoopRun\(\) override \{\s*OpenRecoveryNotice\(\)\.reset\(\);')
 

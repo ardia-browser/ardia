@@ -330,15 +330,20 @@ async function check({ github, context, core, config }) {
 
 function waitingForTheLimit(github, core, clock) {
   const waiting = waitForTheLimit({ log: core.info, ...clock });
-  return { rest: github.rest, graphql: (query, variables) => waiting(() => github.graphql(query, variables)) };
+  const methodsOf = (group) => new Proxy({}, { get: (_, method) => (params) => waiting(() => github.rest[group][method](params)) });
+  return {
+    rest: new Proxy({}, { get: (_, group) => methodsOf(group) }),
+    graphql: (query, variables) => waiting(() => github.graphql(query, variables)),
+  };
 }
 
-async function run({ github, context, core, config = CONFIG, clock = {} }) {
+async function run({ github: unlimited, context, core, config = CONFIG, clock = {} }) {
+  const github = waitingForTheLimit(unlimited, core, clock);
   if (context.eventName === "pull_request_target" && context.payload.action === "closed") {
     if (context.payload.pull_request.merged) await lock(github, context.repo, context.payload.pull_request.number, core);
     return null;
   }
-  return check({ github: waitingForTheLimit(github, core, clock), context, core, config });
+  return check({ github, context, core, config });
 }
 
 module.exports = {

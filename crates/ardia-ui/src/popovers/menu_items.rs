@@ -276,7 +276,7 @@ fn top_app_unloads(state: &BrowserState, tab: &Tab) -> bool {
 }
 
 fn can_sleep(state: &BrowserState, window: &BrowserWindow, tab: &Tab) -> bool {
-    tab.live.engine_tab_id.is_some()
+    ardia_state::engines::has_loaded_page(state, tab)
         && !tab.url.is_empty()
         && !tab.live.discarded
         && !matches!(tab.page.kind, PageKind::Asleep | PageKind::Frozen { .. })

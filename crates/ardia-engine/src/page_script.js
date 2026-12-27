@@ -353,6 +353,7 @@
         playbackState: sessionState !== "none" ? sessionState : el ? (el.paused || el.ended ? "paused" : "playing") : "none",
         position: onTimeline ? onTimeline.position : (el?.currentTime ?? 0),
         duration: Number.isFinite(duration) ? duration : null,
+        endless: (timeline || el)?.duration === Infinity,
         playbackRate: onTimeline ? onTimeline.playbackRate : (el?.playbackRate ?? 1),
         hasVideo: !!el && el.tagName === "VIDEO" && el.videoWidth > 0,
         actions: [...actions.keys()],
@@ -560,7 +561,7 @@
     m.addEventListener("pause", onRemoved);
     m.addEventListener("emptied", onRemoved);
   };
-  const mediaEvents = ["play", "playing", "pause", "ended", "volumechange", "emptied", "seeked", "ratechange", "loadedmetadata"];
+  const mediaEvents = ["play", "playing", "pause", "ended", "volumechange", "emptied", "seeked", "ratechange", "loadedmetadata", "durationchange"];
   for (const e of mediaEvents) document.addEventListener(e, onMediaEvent, true);
   const detachedMediaWatchers = [];
   const play = HTMLMediaElement.prototype.play;
@@ -668,6 +669,7 @@
     timeline.clock = { position, at: performance.now(), advancing: session.playbackState !== "paused" };
   };
   const seekByCall = (seconds, el, registered, timeline) => {
+    if ((timeline || el)?.duration === Infinity) return null;
     if (registered(seconds >= 0 ? "seekforward" : "seekbackward")) return seconds >= 0 ? ["seekforward", { seekOffset: seconds }] : ["seekbackward", { seekOffset: -seconds }];
     const within = (position, duration) => ({ seekTime: Math.max(0, Math.min(duration || Infinity, position + seconds)) });
     if (registered("seekto")) {
@@ -2625,6 +2627,12 @@
     "translate",
     "top",
     "height",
+    "width",
+    "background-position",
+    "background-position-x",
+    "background-position-y",
+    "background-size",
+    "object-position",
   ]);
   const bandWidth = () => (document.documentElement && document.documentElement.clientWidth) || innerWidth;
   const isBand = (el, width) => {
@@ -2651,11 +2659,27 @@
   let nonBandScrollers = new WeakMap();
   let bandScrollers = new WeakSet();
   let sampledBandElements = new Set();
+  const boxOf = (el) => {
+    const { left, top, width, height } = el.getBoundingClientRect();
+    return [left, top, width, height].map((n) => Math.round(n)).join(" ");
+  };
   const bandAt = (x, width, page, pinnedOnly, sampled) => {
     const layers = [];
     let translucentPinned = false;
+    let underPicture = "";
     for (const el of document.elementsFromPoint(x, BAND_PROBE_Y)) {
-      if (el === document.body || el === document.documentElement) break;
+      if (el === document.body || el === document.documentElement) {
+        for (const root of layers.length ? [] : [document.body, document.documentElement]) {
+          const rs = getComputedStyle(root);
+          const rc = parse(rs.backgroundColor);
+          if (rc && rc.a > 0) break;
+          if (rs.backgroundImage && rs.backgroundImage !== "none") {
+            underPicture = [rs.backgroundImage, rs.backgroundPosition, rs.backgroundSize, boxOf(root), innerHeight].join("|");
+            break;
+          }
+        }
+        break;
+      }
       if (!isBand(el, width)) continue;
       const cs = getComputedStyle(el);
       const opacity = +cs.opacity;
@@ -2665,7 +2689,14 @@
       const painted = !!c && c.a > 0;
       const picture = !painted && (replaced || (!!cs.backgroundImage && cs.backgroundImage !== "none"));
       if (!painted && !picture) continue;
-      if (picture) break;
+      if (picture) {
+        if (!layers.length) {
+          const source = (replaced && (el.currentSrc || el.src)) || (cs.backgroundImage !== "none" && cs.backgroundImage) || el.localName;
+          underPicture = [source, cs.backgroundPosition, cs.backgroundSize, cs.objectPosition, cs.objectFit, boxOf(el), String(cs.backgroundAttachment).includes("fixed") ? `${innerWidth} ${innerHeight}` : ""].join("|");
+        }
+        sampled.add(el);
+        break;
+      }
       const a = c.a * (opacity >= 0 && opacity < 1 ? opacity : 1);
       const pinned = !layers.length && (pinnedOnly || a < 1) && isPinned(el);
       if (pinnedOnly && !layers.length && !pinned) break;
@@ -2676,7 +2707,7 @@
     }
     let color = page;
     for (let i = layers.length - 1; i >= 0; i--) color = blend(layers[i], color);
-    return { color, translucentPinned };
+    return { color, translucentPinned, picture: underPicture };
   };
   const bandColor = () => {
     const width = bandWidth();
@@ -2688,9 +2719,11 @@
     let winner = null;
     let most = 0;
     let translucentPinned = false;
+    const pictures = [];
     for (const x of xs) {
       const sample = bandAt(x, width, page, scrolled, sampled);
       if (sample.translucentPinned) translucentPinned = true;
+      if (sample.picture) pictures.push(sample.picture);
       const key = hex(sample.color);
       const count = (votes.get(key) || 0) + 1;
       votes.set(key, count);
@@ -2706,7 +2739,9 @@
       }
     }
     const root = hex(page);
-    return { color: (votes.get(root) || 0) >= most ? root : winner, root, translucentPinned };
+    const color = (votes.get(root) || 0) >= most ? root : winner;
+    const picture = !scrolled && color === root && pictures.length * 2 > xs.length ? [...new Set(pictures)].join(" ") : "";
+    return { color, root, translucentPinned, picture };
   };
   let lastTheme;
   let hasTranslucentPinned = false;
@@ -2714,13 +2749,13 @@
   const reportTheme = guard(() => {
     if (!document.documentElement || !document.body) return;
     scrolledPastTop = window.scrollY > 0;
-    const { color, root, translucentPinned } = bandColor();
+    const { color, root, translucentPinned, picture } = bandColor();
     hasTranslucentPinned = translucentPinned;
     const source = color === root ? "background" : "header";
-    const key = color + source;
+    const key = color + source + picture;
     if (key === lastTheme) return;
     lastTheme = key;
-    send("theme", { color, source });
+    send("theme", picture ? { color, source, picture: true } : { color, source });
   });
   let themeQueued = false;
   let pageThemeQueued = false;
@@ -2767,23 +2802,34 @@
   };
   const holdsStyles = (node) => !!node && (node.localName === "style" || node.localName === "link");
   let styleObserver = null;
+  const styleLoaded = (e) => e.isTrusted && queueStyleTheme();
+  const watchLoad = (node) => apply(nativeAddListener, node, ["load", styleLoaded]);
   const watchStyles = (node) => {
-    const links = node.localName === "link" ? [node] : node.localName === "head" ? node.querySelectorAll("link") : [];
-    for (const link of links) apply(nativeAddListener, link, ["load", queueStyleTheme, { once: true }]);
+    for (const part of node.localName === "head" ? node.querySelectorAll("style, link") : [node]) watchLoad(part);
     styleObserver.observe(node, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ["media", "href", "rel", "disabled"] });
   };
+  const watchParent = (parent) => {
+    styleObserver.observe(parent, { childList: true });
+    for (const node of parent.children) if (holdsStyles(node)) watchStyles(node);
+  };
+  let pageObserver = null;
+  const watchPage = (el) => pageObserver.observe(el, { attributes: true, attributeOldValue: true, attributeFilter: ["class", "style", "data-theme"] });
+  const pagePart = (r, node) => r.target === document.documentElement && (node.localName === "head" || node.localName === "body");
   const stylesChanged = guard((records) => {
     let touched = false;
     for (const r of records) {
       const inPage = r.target === document.documentElement || r.target === document.body;
       if (holdsStyles(r.target) || (r.type === "characterData" && holdsStyles(r.target.parentNode))) touched = true;
-      if (r.type === "attributes" && r.target.localName === "link") watchStyles(r.target);
       for (const node of r.addedNodes || []) {
-        if (!holdsStyles(node) && !(inPage && node.localName === "head")) continue;
+        if (!holdsStyles(node) && !pagePart(r, node)) continue;
         touched = true;
-        if (inPage || node.localName === "link") watchStyles(node);
+        if (node.localName === "body") {
+          watchPage(node);
+          watchParent(node);
+        } else if (inPage) watchStyles(node);
+        else watchLoad(node);
       }
-      for (const node of r.removedNodes || []) if (holdsStyles(node)) touched = true;
+      for (const node of r.removedNodes || []) if (holdsStyles(node) || pagePart(r, node)) touched = true;
     }
     if (touched) queueStyleTheme();
   });
@@ -2792,18 +2838,13 @@
     document.addEventListener("visibilitychange", (e) => e.isTrusted && !document.hidden && queueStyleTheme());
     styleObserver = new NativeMutationObserver(stylesChanged);
     if (document.head) watchStyles(document.head);
-    for (const parent of [document.documentElement, document.body]) {
-      if (!parent) continue;
-      styleObserver.observe(parent, { childList: true });
-      for (const node of parent.children) if (holdsStyles(node)) watchStyles(node);
-    }
+    for (const parent of [document.documentElement, document.body]) if (parent) watchParent(parent);
   };
   const startTheme = () => {
     reportTheme();
+    pageObserver = new NativeMutationObserver(themeChanged);
     guard(startStyleTheme)();
-    const observer = new NativeMutationObserver(themeChanged);
-    for (const el of [document.documentElement, document.body])
-      if (el) observer.observe(el, { attributes: true, attributeOldValue: true, attributeFilter: ["class", "style", "data-theme"] });
+    for (const el of [document.documentElement, document.body]) if (el) watchPage(el);
     for (const ms of [300, 1000, 3000]) after(() => whenIdle(scheduleTheme), ms);
   };
   const THEME_FIRST_PAINT_WAIT_MS = 100;
@@ -3240,6 +3281,7 @@
   let smallScrollers = new WeakMap();
   let lastWheelAt = -1e9;
   const noteWheel = (e) => {
+    if (!e.isTrusted) return;
     const now = performance.now();
     if (now - lastWheelAt > WHEEL_GESTURE_GAP_MS) smallScrollers = new WeakMap();
     lastWheelAt = now;

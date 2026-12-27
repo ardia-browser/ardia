@@ -155,6 +155,12 @@ pub struct Opening {
     pub return_to: Option<LinkReturn>,
 }
 
+impl Opening {
+    pub fn from_another_app(&self) -> bool {
+        self.from_link || self.summoned
+    }
+}
+
 pub fn link_opened(window: &WindowId, return_to: Option<LinkReturn>, pointer: Option<[f64; 2]>) {
     let open = LinkOpen { return_to, pointer };
     PENDING.with(|p| p.borrow_mut().link_opens.insert(window.clone(), open));
@@ -176,8 +182,12 @@ pub fn forget_opening(window: &WindowId) {
     });
 }
 
+pub fn opened_by_link(window: &WindowId) -> bool {
+    PENDING.with(|p| p.borrow().link_opens.contains_key(window))
+}
+
 pub fn opens_link_over_other_spaces(window: &WindowId, background: bool) -> bool {
-    !background && PENDING.with(|p| p.borrow().link_opens.contains_key(window))
+    !background && opened_by_link(window)
 }
 
 pub fn take_opening(window: &WindowId) -> Opening {
@@ -399,6 +409,7 @@ mod tests {
         assert!(opens_link_over_other_spaces(&id("link"), false));
         assert!(!opens_link_over_other_spaces(&id("link"), true));
         assert!(!opens_link_over_other_spaces(&id("shortcut"), false));
+        assert!(opened_by_link(&id("link")) && !opened_by_link(&id("shortcut")));
         assert_eq!(link_pointer(&id("link")), Some([-640.0, 200.0]));
         for other in ["shortcut", "handed"] {
             assert_eq!(link_pointer(&id(other)), None, "{other}");

@@ -62,7 +62,7 @@ namespace {
 using webui::WindowRegistry;
 
 void RefuseMissingBundle() {
-  MarkStartSettled();
+  MarkStartSettledBeforeQuit();
   const std::string folder = webui::AssetDirectory().AsUTF8Unsafe();
   LOG(ERROR) << "Ardia WebUI shell: the shell UI could not load from "
              << folder << "; quitting";
@@ -179,7 +179,7 @@ class ShellConfig : public content::DefaultWebUIConfig<ShellController> {
 };
 
 void RefuseIncompleteMigration(StartupMigrationResult migration) {
-  MarkStartSettled();
+  MarkStartSettledBeforeQuit();
   const std::string outcome =
       std::string(StartupMigrationOutcomeName(migration.outcome)) +
       (migration.outcome == StartupMigrationOutcome::kExited ||

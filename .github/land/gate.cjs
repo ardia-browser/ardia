@@ -1,3 +1,4 @@
+const { waitForTheLimit } = require("../quota/quota.cjs");
 const uiSurface = require("./ui-surface.cjs");
 
 const GATE = "Land gate";
@@ -227,14 +228,25 @@ function tolerateIpAllowList(github, warn) {
 function watchBudget(github) {
   if (github[BUDGET]) return github;
   const watched = Object.create(github);
-  const budget = { remaining: Infinity, resetAt: "" };
+  const budget = { remaining: Infinity, resetAt: "", refusal: null };
   watched[BUDGET] = budget;
   watched.graphql = async (query, variables) => {
-    const data = await github.graphql(query, variables);
+    const data = await github.graphql(query, variables).catch((error) => {
+      if (limitResetAt(error)) budget.refusal = error;
+      throw error;
+    });
     if (data && data.rateLimit && data.rateLimit.remaining < budget.remaining) Object.assign(budget, data.rateLimit);
     return data;
   };
   return watched;
+}
+
+function budgetLow(github) {
+  return Boolean(github[BUDGET]) && github[BUDGET].remaining < BUDGET_RESERVE;
+}
+
+function budgetRefusal(github) {
+  return github[BUDGET] ? github[BUDGET].refusal : null;
 }
 
 function normalizeContext(node) {
@@ -897,6 +909,7 @@ async function resolveUiSurface(github, repo, pull, uiSurfaceCache) {
       },
     );
   } catch (error) {
+    if (limitResetAt(error)) throw error;
     return { ...pull, uiSurface: { state: "unknown", detail: String((error && error.message) || error).slice(0, 200) } };
   }
   if (!Array.isArray(files)) return { ...pull, uiSurface: { state: "unknown", detail: "its changed files weren't read" } };
@@ -1458,7 +1471,7 @@ async function sweep(github, repo, core, { now = Date.now(), since = now - SWEEP
   github = watchBudget(github);
   const budget = github[BUDGET];
   budget.remaining = Infinity;
-  const low = () => budget.remaining < BUDGET_RESERVE;
+  const low = () => budgetLow(github);
   const changed = [];
   const failed = [];
   let waiting = false;
@@ -1567,50 +1580,62 @@ async function serve({ github, context, core, sha = "", numbers = "", watchdog =
   const started = now();
   const everything = !sha && Boolean(eventTargets(context.eventName, context.payload).sweep);
   const caches = { issueCache: new Map(), visualCache: new Map(), uiSurfaceCache: new Map(), judged: new Map() };
+  let eventAt = everything ? Infinity : started;
   let eventFailure = null;
   let failure = null;
-  if (!everything) {
-    arm();
-    try {
-      await run({ github, context, core, sha, numbers, caches });
-    } catch (error) {
-      eventFailure = error;
-    } finally {
-      disarm();
-    }
-  }
+  let refusal = null;
+  let passed = false;
   const write = (head, known) => gateHead(github, repo, head, known, core, caches);
-  let since = Math.min(started, eventTime(context.payload) || started) - PASS_WINDOW_MS;
+  let since = everything ? started - SWEEP_DAYS * DAY_MS : Math.min(started, eventTime(context.payload) || started) - PASS_WINDOW_MS;
   let full = everything;
   for (;;) {
+    if (now() >= eventAt) {
+      arm();
+      try {
+        await runInFull({ github, context, core, sha, numbers, caches });
+        eventFailure = null;
+        eventAt = Infinity;
+      } catch (error) {
+        eventFailure = error;
+        eventAt = limitResetAt(error, now()) || Infinity;
+        if (core) core.warning(error.message);
+      } finally {
+        disarm();
+      }
+    }
     const at = now();
     let settled = false;
     let resumeAt = 0;
     arm();
     try {
-      const { changed, waiting, resumeAt: paused = 0 } = await sweep(github, repo, core, { now: at, since: full ? at - SWEEP_DAYS * DAY_MS : since, autoMerge: full, write, ...caches });
+      const { changed, waiting, resumeAt: paused = 0 } = await sweep(github, repo, core, { now: at, since, autoMerge: full, write, ...caches });
       settled = !changed.length && !waiting;
-      failure = null;
       resumeAt = paused;
       if (!paused) {
+        failure = null;
+        refusal = null;
+        passed = true;
         since = at - PASS_OVERLAP_MS;
         full = false;
       }
     } catch (error) {
-      failure = error;
+      if (limitResetAt(error)) refusal = error;
+      else failure = error;
       resumeAt = error.resumeAt || limitResetAt(error, now());
       if (core) core.warning(error.message);
     } finally {
       disarm();
     }
     const age = now() - started;
-    if (age >= PASS_LIMIT_MS || (settled && age >= PASS_EVERY_MS)) break;
-    const pause = Math.max(PASS_EVERY_MS, resumeAt - now());
+    const eventOwed = eventAt < Infinity;
+    if (age >= PASS_LIMIT_MS || (settled && !eventOwed && age >= PASS_EVERY_MS)) break;
+    const pause = Math.max(PASS_EVERY_MS, (settled && eventOwed ? eventAt : Math.min(eventAt, resumeAt)) - now());
     if (resumeAt && core) core.warning(`GitHub's API budget for this repository is nearly used up, so the gate leaves the rest to other checks until ${new Date(resumeAt).toISOString().slice(11, 16)} UTC`);
     if (age + pause > PASS_LIMIT_MS) break;
     await sleep(pause);
   }
-  if (eventFailure || failure) throw eventFailure || failure;
+  const unresolved = eventFailure || failure || (!passed && refusal);
+  if (unresolved) throw unresolved;
 }
 
 function eventTime(payload) {
@@ -1679,6 +1704,19 @@ async function run({ github, context, core, sha = "", numbers = "", caches }) {
   await gateHead(github, repo, target.sha, target.numbers, core, caches);
 }
 
+async function runInFull(options) {
+  const github = watchBudget(options.github);
+  github[BUDGET].refusal = null;
+  await run({ ...options, github });
+  const refusal = budgetRefusal(github);
+  if (refusal) throw refusal;
+}
+
+async function runWhenAllowed({ github, context, core, clock = {} }) {
+  const waiting = waitForTheLimit({ log: core.info, ...clock });
+  await waiting(() => runInFull({ github, context, core }));
+}
+
 module.exports = {
   GATE,
   GATE_WORKFLOW,
@@ -1712,6 +1750,10 @@ module.exports = {
   THREAD_PAGE,
   isIpAllowListError,
   tolerateIpAllowList,
+  watchBudget,
+  budgetLow,
+  budgetRefusal,
+  readBatch,
   pullRequestsOf,
   closingIssueNumbers,
   issueFacts,
@@ -1749,9 +1791,12 @@ module.exports = {
   serve,
   labels,
   run,
+  runWhenAllowed,
   QUERIES: { PULL_QUERY, QUEUE_QUERY, LIST_QUERY, FILES_QUERY, THREADS_QUERY, PULL_REVISIONS_QUERY, HEAD_PULLS_QUERY },
   PULL_BATCH,
+  BATCHES_AT_ONCE,
   pullsQuery,
+  BUDGET_FIELDS,
   BUDGET_RESERVE,
   REREAD_MS,
   PASS_EVERY_MS,

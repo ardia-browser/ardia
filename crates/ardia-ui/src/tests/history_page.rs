@@ -9,6 +9,7 @@ use gpui::{Modifiers, MouseButton, TestAppContext};
 use super::support::{Browser, active_profile as profile};
 use crate::host::UiHost;
 use crate::mock::HostCall;
+use crate::window::close_question::CloseQuestion;
 
 fn visit(browser: &Browser, cx: &mut TestAppContext, url: &str, title: &str) {
     let profile = profile(browser);
@@ -136,6 +137,24 @@ fn clear_browsing_data_asks_the_host_for_the_last_hour(cx: &mut TestAppContext) 
         .expect("the host clears data");
     assert!(request.history && request.site_data);
     assert_eq!(request.since, Some(request.started_at - 3_600_000));
+    assert!(browser.bounds(cx, "clear-data-dialog").is_none());
+    assert!(history_urls(&browser).is_empty());
+}
+
+#[gpui::test]
+fn a_failed_clear_says_so_and_can_be_tried_again(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    visit(&browser, cx, "https://recent.example/", "Recent");
+    open_history(&browser, cx);
+    browser.host.fail_data_clears(1);
+    browser.click(cx, "history-clear-data");
+    browser.click(cx, "clear-data-confirm");
+    browser.redraw(cx);
+    assert!(browser.bounds(cx, "clear-data-dialog").is_some());
+    assert!(browser.bounds(cx, "clear-data-error").is_some());
+    assert_eq!(history_urls(&browser).len(), 1);
+    browser.click(cx, "clear-data-confirm");
+    browser.redraw(cx);
     assert!(browser.bounds(cx, "clear-data-dialog").is_none());
     assert!(history_urls(&browser).is_empty());
 }
@@ -684,13 +703,13 @@ fn escape_closes_the_close_prompt_before_clearing_checked_rows(cx: &mut TestAppC
     browser.click(cx, "history-check-1");
     browser.click_with(cx, "history-check-2", Modifiers::shift());
     browser.update(cx, |view, _, cx| {
-        view.confirm_close = true;
+        view.confirm_close = CloseQuestion::begin(Some(view.window_id.clone()));
         cx.notify();
     });
     browser.redraw(cx);
     browser.keys(cx, "escape");
     assert!(
-        !browser.view(cx, |view| view.confirm_close),
+        !browser.view(cx, |view| view.confirm_close.is_some()),
         "the first Escape closes the prompt"
     );
     assert!(
@@ -748,13 +767,13 @@ fn escape_in_the_search_field_closes_the_close_prompt_first(cx: &mut TestAppCont
     browser.open_history_by_keyboard(cx);
     browser.redraw(cx);
     browser.update(cx, |view, _, cx| {
-        view.confirm_close = true;
+        view.confirm_close = CloseQuestion::begin(Some(view.window_id.clone()));
         cx.notify();
     });
     browser.redraw(cx);
     browser.keys(cx, "escape");
     assert!(
-        !browser.view(cx, |view| view.confirm_close),
+        !browser.view(cx, |view| view.confirm_close.is_some()),
         "the first Escape closes the prompt"
     );
     assert!(

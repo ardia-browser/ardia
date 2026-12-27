@@ -14,6 +14,7 @@ const GITHUB_MAC_JOBS = {
   "agent-check.yml": ["run"],
   "engine-pgo.yml": ["train"],
   "ios-release.yml": ["upload"],
+  "mac-keyboard.yml": ["test"],
   "macos-scripts.yml": ["test"],
   "release.yml": ["macos-tests", "sign-package", "appcast-deltas", "gpui-invariants", "gpui-smoke", "gpui-update-smoke", "intel-sign-package", "intel-appcast-deltas"],
 };
@@ -64,9 +65,9 @@ const BLACKSMITH_ALLOWED = {
   "linux.yml": {
     "gpui-x64": ["blacksmith-16vcpu-ubuntu-2404", "blacksmith-8vcpu-ubuntu-2404"],
     "gpui-arm64": "blacksmith-16vcpu-ubuntu-2404-arm",
-    "gpui-verify": "blacksmith-8vcpu-ubuntu-2404",
+    "gpui-verify": "blacksmith-4vcpu-ubuntu-2404",
     "gpui-verify-arm64": "blacksmith-8vcpu-ubuntu-2404-arm",
-    "gpui-install": "blacksmith-8vcpu-ubuntu-2404",
+    "gpui-install": "blacksmith-4vcpu-ubuntu-2404",
   },
   "windows.yml": { "gpui-x64-build": "blacksmith-16vcpu-windows-2025", "gpui-arm64-build": "blacksmith-16vcpu-windows-2025" },
   "release.yml": {
@@ -244,7 +245,7 @@ test("iOS release builds on 6-vCPU Blacksmith and offloads App Store Connect upl
 });
 
 test("the land gate and the bots never run on a paid runner", () => {
-  const cheap = ["land.yml", "vouch-check-pr.yml", "vouch-manage.yml", "stale.yml", "cla.yml", "pr-shepherd.yml", "caches.yml", "conventions.yml", "checks.yml"];
+  const cheap = ["land.yml", "land-tables.yml", "vouch-check-pr.yml", "vouch-manage.yml", "stale.yml", "cla.yml", "pr-shepherd.yml", "caches.yml", "conventions.yml", "checks.yml"];
   for (const name of cheap) assert.equal(BLACKSMITH_ALLOWED[name], undefined, `${name} is allowlisted for Blacksmith`);
 });
 

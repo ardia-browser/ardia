@@ -1,5 +1,5 @@
 use super::parts::tests::{
-    Apply, Device, NOW, Shelf, files, order_of, round_at, split_into, splits,
+    Apply, Device, NOW, Shelf, files, order_of, round_at, round_when, split_into, splits,
 };
 use super::*;
 
@@ -151,6 +151,8 @@ fn a_lost_file_holds_back_changes_for_a_day_at_most_and_other_waiting_files_neve
         let (done, applied) = round_at(&mut device, &shelf, NOW + DAY + 1);
         assert_eq!((done, applied.len()), (true, 1), "{now:?}");
         assert!(device.state.unapplied.is_empty());
+        assert!(!shelf.removed.borrow().is_empty());
+        assert!(!shelf.removed.borrow().contains(&id), "it was never read");
 
         let ordinary = Shelf::whole(&files());
         ordinary.put(&id, now);
@@ -159,23 +161,38 @@ fn a_lost_file_holds_back_changes_for_a_day_at_most_and_other_waiting_files_neve
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Round {
+    Works,
+    Fails,
+    NeverStarts,
+}
+
 #[test]
-fn a_clock_set_back_neither_ends_the_hold_nor_starts_the_day_again() {
+fn a_lost_file_holds_back_changes_for_a_day_of_real_time_whatever_the_clock_does() {
     const HOUR: Millis = 3_600_000;
-    let moves = [HOUR, 11 * HOUR, 23 * HOUR, -HOUR, -DAY, -5 * DAY];
-    let mut ended = 0;
-    for code in 0..(2 * moves.len()).pow(4) {
-        let steps = [0, 1, 2, 3].map(|at| {
-            let step = code / (2 * moves.len()).pow(at) % (2 * moves.len());
-            (moves[step / 2], step % 2 == 1)
-        });
+    let mut steps = Vec::new();
+    for passes in [HOUR, 11 * HOUR, 23 * HOUR] {
+        for jump in [0, -5 * DAY, 5 * DAY] {
+            for round in [Round::Works, Round::Fails, Round::NeverStarts] {
+                steps.push((passes, jump, round));
+            }
+        }
+    }
+    let (mut ended, mut tried) = (0, 0);
+    for code in 0..steps.len().pow(3) {
+        let steps = [0, 1, 2].map(|at| steps[code / steps.len().pow(at) % steps.len()]);
         let (mut device, shelf, _) = with_a_lost_deletion();
         let (mut now, mut passed) = (NOW, 0);
-        for (step, fails) in steps {
-            now += step;
-            passed += step.max(0);
+        for (passes, jump, round) in steps {
+            now += passes + jump;
+            passed += passes;
+            if round == Round::NeverStarts {
+                continue;
+            }
+            let fails = round == Round::Fails;
             shelf.fails.set(fails);
-            assert_eq!(round_at(&mut device, &shelf, now).0, !fails);
+            assert_eq!(round_when(&mut device, &shelf, now, NOW + passed).0, !fails);
             let waits = device.state.waits_for_lost_files();
             assert_eq!(waits, fails || passed <= DAY, "{steps:?} after {passed}");
             if !waits {
@@ -183,19 +200,21 @@ fn a_clock_set_back_neither_ends_the_hold_nor_starts_the_day_again() {
                 break;
             }
         }
+        tried += 1;
     }
-    assert!(ended > 0);
+    assert_eq!(tried, 27 * 27 * 27);
+    assert!(ended > 1_000, "{ended}");
 }
 
 #[test]
-fn a_clock_set_back_keeps_the_hold_and_it_still_ends_after_a_day() {
-    let (mut device, shelf, _) = with_a_lost_deletion();
-    let back = NOW - 5 * DAY;
-    for at in [back, back + ROUND, back + DAY] {
-        assert_eq!(round_at(&mut device, &shelf, at), (true, vec![]));
-        assert!(device.state.waits_for_lost_files());
-    }
-    let (done, applied) = round_at(&mut device, &shelf, back + DAY + 1);
+fn a_lost_file_that_comes_back_and_is_lost_again_does_not_start_the_day_again() {
+    let (mut device, shelf, id) = with_a_lost_deletion();
+    shelf.put(&id, Now::Here);
+    shelf.leaves.set(Some(id));
+    assert!(!round_at(&mut device, &shelf, NOW + DAY / 2).0);
+    assert_eq!(round_at(&mut device, &shelf, NOW + DAY), (true, vec![]));
+    assert!(device.state.waits_for_lost_files());
+    let (done, applied) = round_at(&mut device, &shelf, NOW + DAY + 1);
     assert_eq!((done, applied.len()), (true, 1));
     assert!(!device.state.waits_for_lost_files());
 }

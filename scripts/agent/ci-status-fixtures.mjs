@@ -25,6 +25,8 @@ writeFileSync(
 echo "$*" >> "$FAKE_GH_LOG"
 [ -z "$FAKE_GH_PARENT_LOG" ] || echo "$PPID" >> "$FAKE_GH_PARENT_LOG"
 [ -n "$FAKE_GH_DOWN" ] && { echo "\${FAKE_GH_DOWN_MESSAGE:-HTTP 403: API rate limit exceeded}" >&2; exit 1; }
+[ "$GH_TOKEN" = "expired" ] && { echo "gh: Bad credentials (HTTP 401)" >&2; exit 1; }
+[ -n "$FAKE_GH_LISTS_DOWN" ] && case "$*" in *"actions/runs?status=$FAKE_GH_LISTS_DOWN"*) echo "gh: Server Error (HTTP 502)" >&2; exit 1 ;; esac
 [ -n "$FAKE_GH_SPENT_UNTIL" ] && { printf 'HTTP/2.0 403 Forbidden\\r\\nX-Ratelimit-Remaining: 0\\r\\nX-Ratelimit-Reset: %s\\r\\n\\r\\n{"message":"API rate limit exceeded"}' "$FAKE_GH_SPENT_UNTIL"; echo "gh: API rate limit exceeded (HTTP 403)" >&2; exit 1; }
 [ -n "$FAKE_GH_SLOW" ] && sleep "$FAKE_GH_SLOW"
 case "$*" in "api graphql"*) [ -n "$FAKE_GH_GRAPHQL_DOWN" ] && { echo "gh: API rate limit already exceeded for user ID 1." >&2; exit 1; } ;; esac
@@ -48,8 +50,8 @@ export function writeJson(file, value) {
   renameSync(staging, file);
 }
 
-export function pr(number, { state = "PENDING", checks = [["build", "IN_PROGRESS", null]], threads = [], more = false, moreThreads = false, title = `PR ${number}`, head = `${number}`.padEnd(40, "a"), fork = false, branch = `branch-${number}` } = {}) {
-  const nodes = checks.map(([name, status, conclusion, at = "2026-11-30T20:00:00Z", workflow = "CI"]) => ({
+export function pr(number, { state = "PENDING", checks = [["build", "IN_PROGRESS", null]], threads = [], more = false, moreThreads = false, title = `PR ${number}`, head = `${number}`.padEnd(40, "a"), fork = false, branch = `branch-${number}`, labels = undefined } = {}) {
+  const every = checks.map(([name, status, conclusion, at = "2026-11-30T20:00:00Z", workflow = "CI"]) => ({
     __typename: "CheckRun",
     name,
     status,
@@ -60,7 +62,8 @@ export function pr(number, { state = "PENDING", checks = [["build", "IN_PROGRESS
     checkSuite: { workflowRun: { workflow: { name: workflow } } },
   }));
   const tally = {};
-  for (const node of nodes) {
+  const nodes = every.slice(0, 100);
+  for (const node of every) {
     const key = node.status === "COMPLETED" ? node.conclusion : node.status;
     tally[key] = (tally[key] ?? 0) + 1;
   }
@@ -72,7 +75,8 @@ export function pr(number, { state = "PENDING", checks = [["build", "IN_PROGRESS
     headRefOid: head,
     mergeStateStatus: "UNKNOWN",
     updatedAt: "2026-11-30T20:00:00Z",
-    statusCheckRollup: { state, contexts: { checkRunCountsByState: counts(Object.entries(tally)), statusContextCountsByState: [], pageInfo: { hasNextPage: more }, nodes } },
+    statusCheckRollup: { state, contexts: { checkRunCountsByState: counts(Object.entries(tally)), statusContextCountsByState: [], totalCount: every.length, pageInfo: { hasNextPage: more || every.length > 100 }, nodes }, newest: { nodes: every.slice(-100) } },
+    ...(labels && { labels: { nodes: labels.map((name) => ({ name })) } }),
     reviewThreads: { pageInfo: { hasNextPage: moreThreads }, nodes: threads.map((isResolved) => ({ isResolved })) },
   };
 }

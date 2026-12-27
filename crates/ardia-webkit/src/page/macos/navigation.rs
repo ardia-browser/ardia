@@ -1,6 +1,19 @@
 use super::*;
+use crate::permissions::{PERMISSION_DENY, PERMISSION_GRANT, PERMISSION_PROMPT};
 
 impl PageDelegate {
+    pub(super) fn finish_site_data_navigation(&self, navigation: Option<&WKNavigation>) -> bool {
+        let mut current = self.ivars().site_data_navigation.borrow_mut();
+        let matches = current
+            .as_deref()
+            .zip(navigation)
+            .is_some_and(|(current, finished)| std::ptr::eq(current, finished));
+        if matches {
+            current.take();
+        }
+        matches
+    }
+
     pub(super) fn open_window(
         &self,
         _web: &WKWebView,
@@ -33,7 +46,7 @@ impl PageDelegate {
         configuration: &WKWebViewConfiguration,
         url: String,
         chosen: Disposition,
-        click: Option<u8>,
+        click: Option<crate::NewTabClick>,
     ) -> Option<Retained<WKWebView>> {
         let mtm = MainThreadMarker::new()?;
         let profile = self.ivars().profile.borrow().clone();
@@ -181,6 +194,8 @@ pub(super) fn decide_navigation(
         }
         return;
     }
+    note_history_step(delegate, action);
+    let step = note_question(delegate, action);
     let bound = delegate.ivars().tab.borrow().is_some();
     if let Some(url) = main_frame_url(action)
         && parks_until_adopted(&url, bound)
@@ -232,6 +247,7 @@ pub(super) fn decide_navigation(
             url,
             current,
             owner,
+            step,
         },
         answer,
     );
@@ -249,6 +265,7 @@ struct PageDecision {
     url: String,
     current: Option<String>,
     owner: Option<crate::site_gate::Owner>,
+    step: Option<Retained<WKNavigation>>,
 }
 
 fn settle_page_decision(
@@ -267,14 +284,17 @@ fn settle_page_decision(
             url,
             current,
             owner,
+            step,
             ..
         } = decision;
         let gated = crate::site_gate::gated_host(&url).is_some();
         let gate_url = url.clone();
         let gate_profile = profile.clone();
+        let shown = web.clone();
         let decided: Box<dyn FnOnce()> = Box::new(move || {
             let proceed: crate::site_gate::Proceed = Box::new(move || {
                 answer.give(WKNavigationActionPolicy::Allow);
+                note_allowed(&shown, step.as_deref());
             });
             if !gated {
                 return proceed();
@@ -304,8 +324,25 @@ fn note_page_decision(outcome: FirstLoadOutcome) {
     }
 }
 
-const PERMISSION_GRANT: isize = 1;
-pub(super) const PERMISSION_DENY: isize = 2;
+pub(super) fn answer_permission_query(
+    delegate: &PageDelegate,
+    name: &NSString,
+    origin: &AnyObject,
+    handler: RcBlock<dyn Fn(isize)>,
+) {
+    let (Some(site), Some(coordinator)) = (security_site(origin), crate::host::coordinator())
+    else {
+        return handler.call((PERMISSION_PROMPT,));
+    };
+    let profile = delegate.ivars().profile.borrow().clone();
+    crate::permissions::answer_query(
+        &profile,
+        &site,
+        &name.to_string(),
+        move |decision| handler.call((decision,)),
+        |done| coordinator.load_answers(profile.clone(), site.clone(), done),
+    );
+}
 
 fn security_site(origin: &AnyObject) -> Option<String> {
     unsafe {
@@ -409,7 +446,7 @@ pub(super) fn held_keys(action: &WKNavigationAction) -> u8 {
     })
 }
 
-fn click_of(action: &WKNavigationAction, chosen: Disposition) -> Option<u8> {
+fn click_of(action: &WKNavigationAction, chosen: Disposition) -> Option<crate::NewTabClick> {
     if chosen == Disposition::Popup || !user_initiated(action) {
         return None;
     }
@@ -439,10 +476,18 @@ pub(super) fn user_initiated(action: &WKNavigationAction) -> bool {
     }
 }
 
-fn load_dropped(web: &WKWebView) -> bool {
+pub(super) fn page_delegate(web: &WKWebView) -> Option<Retained<PageDelegate>> {
     unsafe { web.navigationDelegate() }
         .and_then(|delegate| delegate.downcast::<PageDelegate>().ok())
-        .is_some_and(|delegate| delegate.ivars().stopped_load.get().dropped())
+}
+
+fn load_dropped(web: &WKWebView) -> bool {
+    page_delegate(web).is_some_and(|delegate| delegate.ivars().stopped_load.get().dropped())
+}
+
+fn list_lags(web: &WKWebView) -> bool {
+    page_delegate(web)
+        .is_some_and(|delegate| delegate.ivars().history_step.borrow().missed().is_some())
 }
 
 pub fn still_loading(web: &WKWebView) -> bool {
@@ -454,7 +499,7 @@ fn listed_address(web: &WKWebView) -> Option<Retained<NSURL>> {
 }
 
 fn committed_address(web: &WKWebView) -> Option<Retained<NSURL>> {
-    if !load_dropped(web) {
+    if !load_dropped(web) && !list_lags(web) {
         return listed_address(web);
     }
     if !responds(web, sel!(_committedURL)) {
@@ -513,7 +558,7 @@ pub(super) fn snapshot(web: &WKWebView) -> WebKitNavigation {
     }
 }
 
-fn main_frame_url(action: &WKNavigationAction) -> Option<String> {
+pub(super) fn main_frame_url(action: &WKNavigationAction) -> Option<String> {
     let main = unsafe { action.targetFrame() }.is_some_and(|f| unsafe { f.isMainFrame() });
     if !main {
         return None;

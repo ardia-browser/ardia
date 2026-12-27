@@ -757,7 +757,8 @@ fn a_pane_keeps_its_own_name_when_its_pin_closes_in_the_same_step() {
 
 fn back_lists_after_a_remote_close(in_split: bool) -> Vec<Option<String>> {
     let why = format!("in a split: {in_split}");
-    let mut s = Split::with_pane_pinned_again(Pinned::Row, Pinned::Row, Pane::AtHome);
+    let others = &[Pinned::Row];
+    let mut s = Split::among_others(Pinned::Row, Pinned::Row, Pane::AtHome, others, false);
     personalize(&mut s);
     show(&mut s.w, &s.pane.clone());
     go_to(&mut s.w, &s.pane.clone(), NEXT);

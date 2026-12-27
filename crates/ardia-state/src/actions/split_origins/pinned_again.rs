@@ -2,7 +2,21 @@ use super::*;
 use crate::actions::pin_homes::same_address;
 
 impl Tx<'_> {
-    pub(super) fn restore_origin_or_keep_open(
+    pub(super) fn restore_or_keep_open(
+        &mut self,
+        window: &WindowId,
+        entries: &[(TabId, PaneOrigin)],
+    ) {
+        let staying: Vec<bool> = entries
+            .iter()
+            .map(|(tab_id, origin)| self.would_change_its_pin(tab_id, origin))
+            .collect();
+        for ((tab_id, origin), stays_open) in entries.iter().zip(staying) {
+            self.restore_origin_or_keep_open(window, tab_id, origin, stays_open);
+        }
+    }
+
+    fn restore_origin_or_keep_open(
         &mut self,
         window: &WindowId,
         tab_id: &TabId,
@@ -59,7 +73,7 @@ impl Tx<'_> {
         in_window && on_another_page
     }
 
-    pub(super) fn would_change_its_pin(&self, tab_id: &TabId, origin: &PaneOrigin) -> bool {
+    fn would_change_its_pin(&self, tab_id: &TabId, origin: &PaneOrigin) -> bool {
         let Some(pane) = self.s.tabs.get(tab_id) else {
             return false;
         };

@@ -220,6 +220,9 @@ The suite also verifies that backticked repository paths under `crates/`, `scrip
 `spec/`, `infra/`, `extras/`, `assets/`, `tools/`, `.agents/`, `.github/`, `.claude/skills/` and `third_party/gpui/` in
 `AGENTS.md` (root and nested) and `.agents/guides/*.md` exist in the repository (skipping globs including `*`, `?` and
 `[…]`, placeholders, ellipses, fenced code blocks and `scripts/.notary.env`).
+It fails when no other tracked file names a script under `scripts/` (`apps/browser/scripts/conventions/unusedScripts.mjs`):
+delete the script, or write in a guide or README when to run it. Tests and `scripts/gpui-invariants/` are found by folder,
+so they don't count, and neither do files without an extension or data files.
 
 | Rule | What it counts |
 | --- | --- |

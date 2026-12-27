@@ -163,7 +163,8 @@ fn current_epoch(&self) -> EngineEpoch;
 There is no `send_and_wait`, no future to block on and no lock. `submit_command` is a `try_send` into a bounded
 queue; a full queue returns `BackpressureError::Full(command)` at once, with the command handed back, and the UI
 decides (coalesce a resize, show a busy state, retry next frame). A command whose encoding can't fit in one frame
-returns `BackpressureError::TooLarge(command)` before it is queued, instead of being dropped on the host's thread. `poll_events` drains at most `budget` events with
+returns `BackpressureError::TooLarge(command)` before it is queued, instead of being dropped on the host's thread. One
+meant for an engine that was already replaced returns `BackpressureError::EngineReplaced(command)`. `poll_events` drains at most `budget` events with
 `try_recv`, lifecycle events (`Started`, `Lost`) first and then engine events. Replies are correlated by `CommandSeq`,
 never awaited.
 
@@ -174,9 +175,12 @@ whose `Started` it hasn't delivered yet, re-checking the lifecycle channel at on
 order themselves, so this hold is what guarantees `Started` reaches the UI before that epoch's `Ready` or any other
 event. An event whose `Started` never arrives is dropped as stale once a newer engine is announced.
 
-The supervisor only takes commands off the client's queue while an engine is `Starting` or `Running`. During a
-restart backoff they stay queued and go to the replacement once it is spawned. A backoff long enough to fill the queue
-makes `submit_command` return `Full` at once, so a command is never accepted and then dropped for lack of an engine.
+Every command is stamped with the epoch it is meant for: the engine whose `Started` the UI last polled, or the next one
+once it has polled that engine's `Lost`. The first engine is meant until then. The supervisor only takes commands off the
+queue while an engine is `Starting` or `Running`, and forwards only those stamped with that engine's epoch. So a command
+queued for an engine that died never reaches its replacement, and one submitted after the UI saw the loss waits out the
+backoff and does. `PollSummary::refused_commands` counts the queued commands refused since the last poll. A backoff long
+enough to fill the queue makes `submit_command` return `Full` at once.
 
 Submitting `Close { tab }` fences that tab's surfaces. The client remembers the close's `CommandSeq` and drops any
 surface for the tab that is still in flight, until the engine acknowledges that seq or a new epoch begins. A frame the
@@ -269,7 +273,9 @@ any live ─Shutdown─▶ Stopping ─Exited or Tick(grace)─▶ Kill ─▶ S
   only while the UI queue is full, so a UI that starts polling drains the backlog at once instead of one event per
   engine heartbeat.
   Events that don't fit in the backlog are dropped and counted, and the supervisor reports the count as
-  `Overflowed { dropped }` on the lifecycle channel, so the UI knows to resync that engine's state. Killing the
+  `Overflowed { dropped }` on the lifecycle channel. The intake then puts one `Resynced { acked, pages }` in the event
+  stream before anything else it delivers: the newest acknowledged command and every tab's last committed page. It
+  retries on each engine frame, so a heartbeat is enough. An event after a gap never reaches the UI ahead of it. Killing the
   engine's process group ends its intake with EOF, and teardown sets a cancel flag that ends its delivery even when
   the UI never polls again.
 - Backoff doubles from `backoff_base_ms` up to `backoff_max_ms` (shift capped at 16, saturating multiply). After
@@ -303,6 +309,18 @@ from a short-lived thread.
 zombie survives a restart. The engine also exits on EOF from the shell's channel, which covers a shell crash while
 the engine is still responsive.
 
+## Each tab's last page
+
+`Ledger` (`host/ledger.rs`) keeps the last URL each tab committed, apart from the event stream, so a dropped event or one
+the client fences off as stale can't lose it. The intake writes it, even when the backlog is full or already cancelled.
+After a loss the supervisor waits up to 250 ms for the dead engine's intake to read what that engine had already sent.
+`Started { replacing, pages }` then hands the pages to the UI. They stay in the ledger until the next engine commits its
+own, so a replacement that also dies early loses nothing. The ledger takes nothing from an engine that was already
+replaced, and only holds tabs the shell opened and hasn't closed, so an engine can't grow it.
+
+Each page carries `acked`, the newest command its engine had acknowledged when the page committed. The shell takes the
+page only if its own newest load for that tab is no newer than that. Otherwise the load the user asked for wins.
+
 ## Recovery without a dropped frame
 
 The UI never learns about a hang by blocking on it. The sequence on a hang:
@@ -311,7 +329,7 @@ The UI never learns about a hang by blocking on it. The sequence on a hang:
    microseconds.
 2. After `hang_timeout_ms` with no frame, the supervisor thread kills the engine's process group, reaps it, emits
    `Lost { Hung }` and enters `Restarting`.
-3. After the backoff it publishes epoch N+1 and spawns a fresh engine. `Started { replacing: Some(Hung) }` arrives
+3. After the backoff it publishes epoch N+1 and spawns a fresh engine. `Started { replacing: Some(Hung), pages }` arrives
    stamped N+1; the client's fence ratchets and drops everything from N still queued.
 4. The shell replays the visible tabs' state (URL, size, scroll restore token) as ordinary commands. The page area keeps
    showing the last surface (or the cached snapshot) until the new engine's first surface lands.
@@ -342,6 +360,14 @@ Kani harnesses (`crates/ardia-engine-ipc/src/proofs.rs`, run with
 (3 epochs, 2 tabs, 3 frame sequences), fence advances and forgets against a reference model in `cargo test`. CBMC's
 model of the slot's `Vec` passed 6 GB at two steps, so a bounded harness for it would not finish on a shared Mac.
 
+Tab recovery holds a map of strings, so it is walked exhaustively in `cargo test` too:
+
+| Test | Walks |
+|---|---|
+| `every_five_step_sequence_hands_over_only_the_last_page_of_an_open_tab` (`host/ledger.rs`) | loads, closes, refusals, acknowledgements, commits from two epochs and replacements, against a reference model |
+| `every_order_of_commits_and_reads_announces_a_gap_before_anything_after_it` (`host/intake.rs`) | every order of ten commits and reads, with room for one, two or three events |
+| `every_six_turn_sequence_ends_on_the_page_the_user_was_last_on` (`ardia-engine`'s `pages_tests.rs`) | loads, followed links, engine progress, overflows, crashes and polls, each ending in one more crash |
+
 ## Rollout: four strangler-fig PRs
 
 1. **Foundation (this PR).** This RFC; `crates/ardia-engine-ipc` with framing, typed messages, `SurfaceHandle`,
@@ -354,7 +380,8 @@ model of the slot's `Vec` passed 6 GB at two steps, so a bounded harness for it 
 
    The shell half is `crates/ardia-engine/src/out_of_process.rs`. It assigns the tab ids; a tab's first `Navigate`
    creates its page in the engine. It keeps each open tab's newest URL and size, so a full queue delays a change
-   instead of losing it, and it replays every open tab when a replacement engine starts. `poll` runs once per frame.
+   instead of losing it. When a replacement engine starts, it takes the pages handed over and replays every open tab once.
+   `poll` runs once per frame.
    A thread made before the engine starts holds `EngineHost` and runs its blocking teardown. A quitting app must join the
    handle `stop` returns, or a hung engine can outlive it on macOS and Linux. The app doesn't start it yet.
 3. **Surfaces and OS-native supervision.** `CALayerHost`, DXGI shared handles and dmabuf import in GPUI's native view

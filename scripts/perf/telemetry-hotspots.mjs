@@ -15,11 +15,9 @@ macOS sample files, as Markdown for a GitHub issue. Logs are in Telemetry/local 
   --version VERSION  only events from this app version (request lines move between versions)
   --since HOURS      only events from the last HOURS hours
   --sample FILE      output of the macOS sample command, repeatable
-  --dsym PATH        a .dSYM or its DWARF file, repeatable; names frames with atos, so it needs a Mac
+  --dsym PATH        a .dSYM or its DWARF file, repeatable; names frames with atos on a Mac; refused if from another build
   --top N            rows per table, 10 by default
-  --json             print the numbers as JSON instead
-
---version and --since don't apply to sample files. A dSYM whose UUID matches no recorded stack is an error.`;
+  --json             print the numbers as JSON instead`;
 
 const IMAGE_LINE = /^\s*0x([0-9a-f]+) -\s+\S+\s+(\+?).*? <([0-9A-Fa-f-]{36})> (\/.+)$/gm;
 const LEGACY = { LT: "<", GT: ">", RF: "&", BP: "*", LP: "(", RP: ")", C: ",", SP: "@" };
@@ -84,15 +82,12 @@ export function readEvents(texts, { version, since, now = Date.now() } = {}) {
   const events = [];
   const seen = new Set();
   let unreadable = 0;
-  for (const line of texts.flatMap((text) => text.split("\n"))) {
-    if (!line.trim()) continue;
+  for (const line of texts.flatMap((text) => text.split("\n")).filter((text) => text.trim())) {
     let row;
     try { row = JSON.parse(line); } catch { unreadable++; }
     const props = row?.properties;
     if (!EVENTS.has(row?.event) || !props || typeof props !== "object") continue;
-    if (version && props.$app_version !== version) continue;
-    if (since && !(row.at >= now - since * 3600000)) continue;
-    if (row.uuid && seen.has(row.uuid)) continue;
+    if ((version && props.$app_version !== version) || (since && !(row.at >= now - since * 3600000)) || (row.uuid && seen.has(row.uuid))) continue;
     seen.add(row.uuid);
     events.push({ event: row.event, props });
   }
@@ -106,9 +101,7 @@ function dropClusters(rows) {
   const site = (props) => [word(props.activity), word(props.component), Number.isSafeInteger(props.request_line) ? props.request_line : null];
   return [...Map.groupBy(valid, (props) => JSON.stringify(site(props))).values()].map((drops) => {
     const [activity, component, request_line] = site(drops[0]);
-    const over = (field) => drops.filter((props) => props[field] > 1000000 / props.target_hz).length;
-    const cpu = over("work_us");
-    const wait = over("pre_draw_wait_us");
+    const [cpu, wait] = ["work_us", "pre_draw_wait_us"].map((field) => drops.filter((props) => props[field] > 1000000 / props.target_hz).length);
     const bound = [cpu * 2 >= drops.length && "CPU", wait * 2 >= drops.length && "wait"].filter(Boolean).join(" + ") || "neither";
     const field = (name) => ({ min: percentile(drops.map((props) => props[name]), 0), ...spread(drops.map((props) => props[name])) });
     return {
@@ -120,7 +113,7 @@ function dropClusters(rows) {
 
 function launchMarks(rows) {
   const marks = new Set(rows.flatMap((props) => Object.keys(props).filter((key) => /^[a-z0-9_]{1,40}_ms$/.test(key) && Number.isFinite(props[key]))));
-  const of = (mark, cold) => spread(rows.filter((props) => (props.cold === true) === cold).map((props) => props[mark]));
+  const of = (mark, cold) => spread(rows.filter((props) => props.cold === cold).map((props) => props[mark]));
   return [...marks].map((mark) => ({ mark, all: spread(rows.map((props) => props[mark])), cold: of(mark, true), warm: of(mark, false) })).sort((a, b) => a.all.p50 - b.all.p50);
 }
 
@@ -130,10 +123,8 @@ export function parseSample(text) {
     images.set(posix.basename(path.trim()), { base: parseInt(base, 16), own: own === "+", uuid: uuid.toLowerCase() });
   }
   const graph = text.split(/^Call graph:\s*$/m)[1]?.split(/^Total number in stack/m)[0] ?? "";
-  const frames = [];
-  const open = [];
-  let total = 0;
-  let main = false;
+  const [frames, open] = [[], []];
+  let [total, main] = [0, false];
   for (const line of graph.split("\n")) {
     const thread = line.match(/^\s+(\d+) Thread_(.*)$/);
     if (thread) {
@@ -145,16 +136,14 @@ export function parseSample(text) {
     const [, indent, samples, body] = (main && line.match(/^([ +|:!]*)(\d+) (.+)$/)) || [];
     if (!body) continue;
     while (open.length && open.at(-1).depth >= indent.length) open.pop();
-    const parent = open.at(-1);
-    const count = Number(samples);
+    const [parent, count] = [open.at(-1), Number(samples)];
     const [, name, image = ""] = body.match(/^(.*?) {2}\(in ([^)]+)\)/) ?? [null, body.split("  ")[0]];
     const address = parseInt(body.match(/\[0x([0-9a-f]+)/)?.[1], 16);
     const at = images.get(image);
     const frame = { depth: indent.length, parent, count, self: count, name, image, own: at?.own ?? !images.size, place: body.match(/ {2}([\w.+-]+:\d+)\s*$/)?.[1] };
     if (at && address >= at.base) Object.assign(frame, { uuid: at.uuid, offset: address - at.base });
     if (parent) Object.assign(parent, { self: parent.self - count, returns: true });
-    frames.push(frame);
-    open.push(frame);
+    for (const list of [frames, open]) list.push(frame);
   }
   if (!total) throw new Error("a sample file has no main thread in its call graph");
   return { total, frames };
@@ -163,13 +152,14 @@ export function parseSample(text) {
 const lookupOffset = (frame) => (frame.returns ? frame.offset - 1 : frame.offset);
 
 export function symbolicate(frames, dsyms, run) {
-  const names = new Map();
+  const [names, unused] = [new Map(), []];
   for (const dsym of dsyms) {
-    let matched = false;
+    let [matched, otherBuild] = [false, false];
     for (const [, id, arch, file] of run("dwarfdump", ["--uuid", dsym]).matchAll(/^UUID: ([0-9A-Fa-f-]{36}) \(([^)]+)\) (.+)$/gm)) {
       const uuid = id.toLowerCase();
       const offsets = [...new Set(frames.filter((frame) => frame.uuid === uuid).map(lookupOffset))];
       matched ||= offsets.length > 0;
+      otherBuild ||= frames.some((frame) => frame.image === posix.basename(file) && frame.uuid && frame.uuid !== uuid);
       for (let from = 0; from < offsets.length; from += 4000) {
         const chunk = offsets.slice(from, from + 4000);
         const lines = run("atos", ["-arch", arch, "-o", file, "-offset", ...chunk.map(hex)]).split("\n");
@@ -179,27 +169,35 @@ export function symbolicate(frames, dsyms, run) {
         });
       }
     }
-    if (!matched) throw new Error(`${posix.basename(dsym)} is from another build: no recorded stack has its UUID`);
+    if (!matched && otherBuild) throw new Error(`${posix.basename(dsym)} is from another build: no recorded stack has its UUID`);
+    if (!matched) unused.push(posix.basename(dsym));
   }
-  return names;
+  return { names, unused };
 }
 
 function nameFrames(frames, names, demangler) {
   for (const frame of frames) {
     const found = frame.uuid && names.get(frameKey(frame.uuid, lookupOffset(frame)));
     if (found) Object.assign(frame, found);
-    else if (!frame.name || UNNAMED.test(frame.name)) Object.assign(frame, { raw: true, name: frame.uuid ? `${frame.image} + ${hex(frame.offset)}` : frame.name });
+    else frame.raw = !frame.name || UNNAMED.test(frame.name);
   }
-  const unique = [...new Set(frames.filter((frame) => !frame.raw).map((frame) => frame.name))];
-  const short = new Map(demangler(unique).map((name, i) => [unique[i], shortName(name)]));
-  for (const frame of frames) frame.name = short.get(frame.name) ?? frame.name;
+  const unique = [...new Set(frames.flatMap((frame) => (frame.raw ? [] : frame.name)))];
+  const demangled = new Map(demangler(unique).map((name, i) => [unique[i], name]));
+  for (const frame of frames) {
+    const offset = frame.raw && frame.uuid && `${frame.image} + ${hex(frame.offset)}`;
+    frame.full = offset ? `${offset} (build ${frame.uuid})` : demangled.get(frame.name) ?? frame.name;
+    frame.name = offset || shortName(frame.full);
+    frame.key = `${frame.image}\n${frame.full}`;
+  }
+  for (const same of Map.groupBy(frames, (frame) => frame.name).values()) {
+    if (same.some((frame) => frame.full !== same[0].full)) for (const frame of same) frame.name = frame.full;
+  }
 }
 
-function sampleHotspots(samples) {
+function sampleHotspots(samples, top) {
   const total = samples.reduce((sum, sample) => sum + sample.total, 0);
   const functions = new Map();
   for (const frame of samples.flatMap((sample) => sample.frames)) {
-    frame.key = `${frame.image}\n${frame.name}`;
     const entry = functions.get(frame.key) ?? { name: frame.name, image: frame.image, own: frame.own, inclusive: 0, self: 0, places: new Map() };
     functions.set(frame.key, entry);
     let caller = frame.parent;
@@ -212,37 +210,40 @@ function sampleHotspots(samples) {
     ...entry, inclusive_pct: (100 * entry.inclusive) / total, self_pct: (100 * entry.self) / total,
     place: [...places].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null,
   }));
-  const ranked = (field, keep) => rows.filter((row) => row[field] > 0 && keep(row)).sort((a, b) => b[field] - a[field]);
+  const ranked = (field, keep) => rows.filter((row) => row[field] > 0 && keep(row)).sort((a, b) => b[field] - a[field]).slice(0, top);
   return { files: samples.length, samples: total, inclusive: ranked("inclusive", (row) => row.own), self: ranked("self", () => true) };
 }
 
 function freezeClusters(freezes) {
-  const place = ({ props, frame }) => frame?.name ?? `system code (${word(props.cause)})`;
-  return [...Map.groupBy(freezes, place)].map(([name, rows]) => ({
-    name, place: rows.find(({ frame }) => frame?.place)?.frame.place ?? null, count: rows.length, ongoing: rows.filter(({ props }) => props.freeze_ongoing === true).length,
+  const system = ({ props }) => `system code (${word(props.cause)})`;
+  return [...Map.groupBy(freezes, (row) => row.frame?.key ?? system(row)).values()].map((rows) => ({
+    name: rows[0].frame?.name ?? system(rows[0]), place: rows.find(({ frame }) => frame?.place)?.frame.place ?? null, count: rows.length, ongoing: rows.filter(({ props }) => props.freeze_ongoing === true).length,
     freeze_ms: spread(rows.map(({ props }) => props.freeze_ms)), max_ms: percentile(rows.map(({ props }) => props.freeze_ms), 1),
     causes: [...new Set(rows.map(({ props }) => word(props.cause)))].sort(), waits: [...new Set(rows.map(({ props }) => word(props.wait)))].sort(),
   })).sort((a, b) => b.count - a.count || b.max_ms - a.max_ms);
 }
 
-const runTool = (command, args) => execFileSync(command, args, { encoding: "utf8", maxBuffer: 1 << 28 });
-
-export function analyze({ logs = [], samples = [], dsyms = [], version, since, now, top = 10 }, { run = runTool, demangler = (names) => demangle(names, undefined, (name) => name) } = {}) {
+export function analyze({ logs = [], samples = [], dsyms = [], version, since, now, top = 10 }, {
+  run = (command, args) => execFileSync(command, args, { encoding: "utf8", maxBuffer: 1 << 28 }), demangler = (names) => demangle(names, undefined, (name) => name),
+} = {}) {
   const { events, unreadable } = readEvents(logs, { version, since, now });
   const of = (event) => events.filter((row) => row.event === event).map((row) => row.props);
+  const [switches, launches] = [of("profile_switched"), of("perf_launch")];
   const parsed = samples.map(parseSample);
-  const freezes = of("app_freeze").map((props) => ({ props, frame: nativeFrames(freezeFrames(props.freeze_late_frames ?? props.freeze_frames), imageUuids(props.freeze_images)).at(-1) }));
-  const frames = [...parsed.flatMap((sample) => sample.frames), ...freezes.flatMap(({ frame }) => frame ?? [])];
-  nameFrames(frames, symbolicate(frames, dsyms, run), demangler);
-  const switches = of("profile_switched");
-  const hotspots = parsed.length ? sampleHotspots(parsed) : null;
+  const freezes = of("app_freeze").map((props) => {
+    const stacks = [props.freeze_frames, props.freeze_late_frames ?? props.freeze_frames].map((stack) => nativeFrames(freezeFrames(stack), imageUuids(props.freeze_images)));
+    return { props, frames: stacks.flat(), frame: stacks[1].at(-1) };
+  });
+  const frames = [...parsed, ...freezes].flatMap((stack) => stack.frames);
+  const { names, unused } = symbolicate(frames, dsyms, run);
+  nameFrames(frames, names, demangler);
   return {
-    scope: { events: events.length, unreadable_lines: unreadable, version: version ?? null, since_hours: since ?? null, versions: versionsOf(events.map((row) => row.props)) },
+    scope: { events: events.length, unreadable_lines: unreadable, version: version ?? null, since_hours: since ?? null, unused_dsyms: unused, versions: versionsOf(events.map((row) => row.props)) },
     fps_drops: dropClusters(of("app_fps_drop")).slice(0, top),
     freezes: freezeClusters(freezes).slice(0, top),
     profile_switches: [["all", switches], ...Map.groupBy(switches, (props) => word(props.via))].filter(([, rows]) => rows.length).map(([via, rows]) => ({ via, ...spread(rows.map((props) => props.switch_ms)) })),
-    launches: { count: of("perf_launch").length, marks: launchMarks(of("perf_launch")) },
-    sample: hotspots && { ...hotspots, inclusive: hotspots.inclusive.slice(0, top), self: hotspots.self.slice(0, top) },
+    launches: { count: launches.length, unknown: launches.filter((props) => typeof props.cold !== "boolean").length, marks: launchMarks(launches) },
+    sample: parsed.length ? sampleHotspots(parsed, top) : null,
   };
 }
 
@@ -253,13 +254,13 @@ const table = (title, head, rows) => (rows.length ? [`### ${title}`, "", `| ${he
 export function markdown({ scope, fps_drops, freezes, profile_switches, launches, sample }) {
   const two = ({ p50, p95 }, scale, digits) => `${shown(p50, scale, digits)} / ${shown(p95, scale, digits)}`;
   const three = (field, scale, digits) => `${shown(field.min, scale, digits)} / ${two(field, scale, digits)}`;
-  const functions = (title, rows, field) => table(`Main thread, ${title} (${sample.samples} samples)`, ["#", "Function", "Source", "Image", "Samples", "Share"], rows.map((row, i) => [
+  const functions = (title, field) => table(`Main thread, ${title} (${sample?.samples} samples)`, ["#", "Function", "Source", "Image", "Samples", "Share"], (sample?.[field] ?? []).map((row, i) => [
     i + 1, code(row.name), row.place ? code(row.place) : "–", row.image || "–", row[field], `${row[`${field}_pct`].toFixed(1)}%`,
   ]));
   const window = scope.since_hours ? `, last ${scope.since_hours} h` : "";
   const lines = [
     "## Performance hotspots", "",
-    `${scope.events} telemetry events${window}, versions: ${scope.versions.join(", ") || "none"}.${scope.unreadable_lines ? ` ${scope.unreadable_lines} unreadable lines skipped.` : ""}`, "",
+    `${scope.events} telemetry events${window}, versions: ${scope.versions.join(", ") || "none"}.${scope.unreadable_lines ? ` ${scope.unreadable_lines} unreadable lines skipped.` : ""}${scope.unused_dsyms.map((name) => ` ${name} wasn't used: no recorded stack runs through its image.`).join("")}`, "",
     ...table("FPS drops (min / median / p95)", ["#", "Activity", "Requested by", "Drops", "Bound by", "FPS", "Work ms", "Wait before draw ms", "Missed refreshes", "Versions"], fps_drops.map((row, i) => [
       i + 1, row.activity, `${row.component}${row.request_line ? ` line ${row.request_line}` : ""}`, row.count, `${row.bound} (${row.cpu_over_budget} CPU, ${row.wait_over_budget} wait)`,
       three(row.fps, 1, 1), three(row.work_us, 1000, 1), three(row.pre_draw_wait_us, 1000, 1), three(row.missed_refreshes), row.versions.join(", ") || "–",
@@ -269,9 +270,9 @@ export function markdown({ scope, fps_drops, freezes, profile_switches, launches
       i + 1, code(row.name), row.place ? code(row.place) : "–", row.count, row.ongoing, two(row.freeze_ms), shown(row.max_ms), row.causes.join(", "), row.waits.join(", "),
     ])),
     ...table("Profile switches", ["Started from", "Switches", "Median / p95 ms"], profile_switches.map((row) => [row.via, row.count, two(row)])),
-    ...table(`Launches (${launches.count}, median / p95 ms)`, ["Mark", "All", "Cold", "Warm"], launches.marks.map((row) => [row.mark, two(row.all), two(row.cold), two(row.warm)])),
-    ...(sample ? functions("time inside each app function and what it calls", sample.inclusive, "inclusive") : []),
-    ...(sample ? functions("time in the function itself", sample.self, "self") : []),
+    ...table(`Launches (${launches.count}, ${launches.unknown} not known to be cold or warm, median / p95 ms)`, ["Mark", "All", "Cold", "Warm"], launches.marks.map((row) => [row.mark, two(row.all), two(row.cold), two(row.warm)])),
+    ...functions("time inside each app function and what it calls", "inclusive"),
+    ...functions("time in the function itself", "self"),
   ];
   return `${lines.join("\n").trimEnd()}\n`;
 }

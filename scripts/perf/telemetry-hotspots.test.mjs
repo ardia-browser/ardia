@@ -135,8 +135,15 @@ test("profile switches and launches report p50 and p95, launches split into cold
   assert.deepEqual(report.profile_switches, [
     { via: "all", count: 20, p50: 10, p95: 19 }, { via: "swipe", count: 15, p50: 8, p95: 15 }, { via: "switcher", count: 5, p50: 18, p95: 20 },
   ]);
-  assert.equal(report.launches.count, 2);
+  assert.deepEqual([report.launches.count, report.launches.unknown], [2, 0]);
   assert.deepEqual(report.launches.marks.map(({ mark, cold, warm }) => [mark, cold.p50, warm.p50]), [["startup_ms", 100, 40], ["usable_ms", 900, 300]]);
+});
+
+test("a launch not known to be cold or warm counts only in the total", () => {
+  const { launches } = analyze({ logs: [[true, false, null, undefined].map((cold, i) => row("perf_launch", { cold, usable_ms: 100 * (i + 1) })).join("\n")] });
+  assert.deepEqual([launches.count, launches.unknown], [4, 2]);
+  const [{ all, cold, warm }] = launches.marks;
+  assert.deepEqual([all.count, cold, warm], [4, { count: 1, p50: 100, p95: 100 }, { count: 1, p50: 200, p95: 200 }]);
 });
 
 test("Rust, C++ and Objective-C names are shortened without losing which function they are", () => {
@@ -197,6 +204,38 @@ test("a dSYM from another build is refused before atos can give wrong names", ()
   const { calls, run } = tools(NAMES, ENGINE);
   assert.throws(() => symbolicate(parseSample(SAMPLE).frames, ["/symbols/Old.dSYM"], run), /Old\.dSYM is from another build/);
   assert.equal(calls.length, 1);
+});
+
+test("an app dSYM is accepted when Chromium is the innermost frame, or when no stack runs through the app", () => {
+  const analyzed = (properties, uuid) => analyze({ logs: [freeze(properties)], dsyms: ["/symbols/Ardia.app.dSYM"] }, tools(NAMES, uuid));
+  for (const properties of [{ freeze_frames: "C500 A1001" }, { freeze_frames: "A1001", freeze_late_frames: "C500" }]) {
+    const { freezes, scope } = analyzed(properties);
+    assert.deepEqual([freezes[0].name, scope.unused_dsyms], ["Chromium Framework + 0x500", []]);
+    assert.throws(() => analyzed(properties, ENGINE.replaceAll("b", "c")), /from another build/);
+  }
+  const unused = analyzed({ freeze_frames: "C500" });
+  assert.deepEqual(unused.scope.unused_dsyms, ["Ardia.app.dSYM"]);
+  assert.match(markdown(unused), /Ardia\.app\.dSYM wasn't used/);
+});
+
+test("functions that only differ in what the short name leaves out stay apart, and show it", () => {
+  const [a, b] = ["core::ptr::drop_in_place<a::A>", "core::ptr::drop_in_place<b::B>"];
+  const { sample } = analyze({ samples: [SAMPLE], dsyms: ["a.dSYM"] }, tools({ "0x1000": `${a} (in Ardia) (a.rs:1)`, "0x2000": `${b} (in Ardia) (b.rs:2)`, "0x3000": "x::run::<T>::{closure#0} (in Ardia)" }));
+  assert.deepEqual(sample.inclusive.map(({ name, inclusive, place }) => [name, inclusive, place]), [[a, 100, "a.rs:1"], [b, 70, "b.rs:2"], ["x::run::{closure}", 40, null]]);
+  const logs = [[freeze({ freeze_frames: "A1000" }), freeze({ freeze_frames: "A2000" })].join("\n")];
+  const closures = tools({ "0x1000": "x::run::{closure#0} (in Ardia)", "0x2000": "x::run::{closure#1} (in Ardia)" });
+  assert.deepEqual(analyze({ logs, dsyms: ["a.dSYM"] }, closures).freezes.map(({ name, count }) => [name, count]), [["x::run::{closure#0}", 1], ["x::run::{closure#1}", 1]]);
+});
+
+test("the same unnamed offset in two builds is two places, and a named function is one across builds", () => {
+  const builds = [{ name: "Ardia", uuid: APP }, { name: "Ardia", uuid: ENGINE }];
+  const logs = [builds.map((image) => freeze({ freeze_images: [image], freeze_frames: "A3000" })).join("\n")];
+  assert.deepEqual(analyze({ logs }).freezes.map(({ name, count }) => [name, count]), [[`Ardia + 0x3000 (build ${APP})`, 1], [`Ardia + 0x3000 (build ${ENGINE})`, 1]]);
+  const samples = [SAMPLE, SAMPLE.replace(APP.toUpperCase(), ENGINE.toUpperCase())];
+  const inclusive = (options, injected) => analyze({ samples, ...options }, injected).sample.inclusive.map((entry) => entry.inclusive);
+  assert.deepEqual(inclusive({}), [100, 100, 70, 70, 40, 40]);
+  const both = (command, args) => tools(NAMES, args.at(-1) === "new.dSYM" ? ENGINE : APP).run(command, args);
+  assert.deepEqual(inclusive({ dsyms: ["old.dSYM", "new.dSYM"] }, { run: both, demangler: (list) => list }), [200, 140, 80]);
 });
 
 test("freezes group by their innermost app frame, named from the same dSYM", () => {

@@ -205,7 +205,7 @@ Never ship a renderer-sharing default (`--process-per-site`, `--renderer-process
 
 - **Pass `--version`** when reading `request_line`: lines move between versions, so one row can otherwise mix two places in the code.
 - **CPU or wait**: a drop is CPU-bound when `work_us` is over one refresh at its own `target_hz`, and wait-bound when `pre_draw_wait_us` is. A row gets a label when at least half its drops qualify, so it can have both or neither. For a wait-bound row, look at what held the main thread before the draw, not at the component that asked for it.
-- **Name the functions**: add `--sample <file>` (output of `sample <pid> 5 -file <file>`) and `--dsym <Ardia.app.dSYM>` from that version's `Ardia-<version>-symbols.tar.xz`. The dSYM also names the freezes. It must have the UUID of the build that ran; another build's dSYM is refused, because its names would be wrong.
+- **Name the functions**: add `--sample <file>` (output of `sample <pid> 5 -file <file>`) and `--dsym <Ardia.app.dSYM>` from that version's `Ardia-<version>-symbols.tar.xz`. The dSYM also names the freezes. It must have the UUID of the build that ran; another build's dSYM is refused, because its names would be wrong. One whose image no recorded stack runs through is left out, and the report says so. Functions that differ only in their generics, closure number or arguments keep separate rows, and so does an unnamed offset seen in two builds.
 - **What the counts mean**: at most 6 drops a minute are recorded, so counts rank places and don't measure how often they happen. A freeze still running after 10 seconds can be counted twice, once when it is reported live and once when it ends.
 
 ## Security Boundaries and Telemetry

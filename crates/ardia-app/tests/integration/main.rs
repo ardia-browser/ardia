@@ -44,6 +44,7 @@ mod strip_follow;
 mod translate;
 mod typed_redirects;
 mod usage_counts;
+mod wake_shared_copy;
 mod window_stack_props;
 mod windows_after_quit;
 

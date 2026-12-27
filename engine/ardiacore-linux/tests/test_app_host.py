@@ -173,6 +173,7 @@ class LinuxAppHostTests(unittest.TestCase):
                 'const char* Disposition(LinuxLinkOutcome outcome)',
                 'void LinuxPageChannel::Attach(LinuxPageChannelHooks hooks)',
                 'void LinuxPageChannel::Detach()',
+                'void LinuxPageChannel::LetGo()',
                 'bool LinuxPageChannel::PeeksOtherSites() const',
                 'LinuxLinkTabMatch LinuxPageChannel::MatchLinkTab(',
                 'uint64_t LinuxPageChannel::PlainClick() const',
@@ -1148,6 +1149,7 @@ class LinuxPageChannel : public content::WebContentsObserver {
   void SetCurrentFrame(content::RenderFrameHost* f) { receivers_.current = f; }
   void Attach(LinuxPageChannelHooks hooks);
   void Detach();
+  void LetGo();
   void PushOptions();
   void RefreshPageConfig() {}
   void Post(const std::string& kind, const std::string& json);
@@ -1173,6 +1175,7 @@ class LinuxPageChannel : public content::WebContentsObserver {
   uintptr_t surface_;
   ReceiverStub receivers_;
   std::optional<LinuxPageChannelHooks> hooks_;
+  bool let_go_ = false;
   LinuxTrustedInputs trusted_inputs_;
   LinuxNewTabLinks new_tab_links_;
   double activating_input_at_ = -1;
@@ -1255,6 +1258,7 @@ class LinuxAppHost : public TabStripModelObserver {
   std::vector<Browser*> hold_syncs;
   void SyncCliHoldOf(Browser* b) { hold_syncs.push_back(b); }
   void NoteOpenedTab(Browser*, TabStripModel*, content::WebContents*, int, bool) {}
+  void ReleaseTabsInApp(TabStripModel*) {}
   void InvalidateWeakPtrsForTest() { weak_factory_.InvalidateWeakPtrs(); }
   void RegisterTab(Browser* b, content::WebContents* c, const std::string& k, bool shown) {
     b->strip.tabs.push_back(c); core_.tabs[k] = c; hosted_[b]; AttachTab(c, k);
@@ -1413,6 +1417,30 @@ static void TestRemoveMoveDetachReattachAndTeardown() {
   content::WebContents* raw_stopped = stopped_tab.get();
   stopped_tab.reset();
   LinuxPageChannel::Instances().erase(raw_stopped);
+  LinuxPageChannel::Instances().clear();
+}
+static void TestAPageInAnAppWindowHasNoPeekKeysEvenBackFromTheCache() {
+  ResetGlobals();
+  Profile profile; LinuxAppHost host; Browser browser(&profile);
+  content::WebContents tab(&profile);
+  host.RegisterTab(&browser, &tab, "k1", true);
+  const auto asks = [&](const std::string& kind) {
+    tab.frame.calls.clear();
+    SendMsg(tab, kind, "{}");
+    return LastCall(tab.frame, "peekConfig");
+  };
+  for (const char* kind : {"hello", "peekHello"}) assert(asks(kind).find("\"modifier\":\"shift\"") != std::string::npos);
+  tab.frame.calls.clear();
+  LinuxPageChannel::FromWebContents(&tab)->LetGo();
+  assert(LastCall(tab.frame, "peekConfig") == "{}");
+  for (const char* kind : {"hello", "peekHello"}) assert(asks(kind) == "{}" && tab.frame.calls.size() == 1);
+  ClickRelease(tab, kLinuxLinkShift);
+  SendMsg(tab, "peek", "{\"url\":\"https://example.com/late\",\"key\":\"shift\"}");
+  assert(host.sent_events.empty());
+  host.AttachPageChannel(&tab);
+  assert(asks("peekHello").find("\"modifier\":\"shift\"") != std::string::npos);
+  LinuxPageChannel::FromWebContents(&tab)->Detach();
+  assert(asks("peekHello").empty());
   LinuxPageChannel::Instances().clear();
 }
 static void TestDeterministicLifecycleSweep() {
@@ -1652,6 +1680,7 @@ int main() {
   TestAttachConfigAndOptionalHooks();
   TestReplaceTabContentsAcrossHookSwap();
   TestRemoveMoveDetachReattachAndTeardown();
+  TestAPageInAnAppWindowHasNoPeekKeysEvenBackFromTheCache();
   TestDeterministicLifecycleSweep();
   std::puts("ok");
   return 0;

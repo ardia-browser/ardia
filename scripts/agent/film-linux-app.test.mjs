@@ -82,6 +82,7 @@ function lab(t) {
   mkdirSync(join(repo, "scripts/linux"));
   cpSync(script, join(repo, "scripts/agent/film-linux-app"));
   cpSync(join(root, "scripts/agent/deadline"), join(repo, "scripts/agent/deadline"));
+  cpSync(join(root, "scripts/lib/git-fetch"), join(repo, "scripts/lib/git-fetch"));
   const builder = `#!/bin/bash\nset -e\necho "$(cat source) $*" >> "${dir}/builds"\nenv | grep -E 'RUSTFLAGS|CARGO_PROFILE|CARGO_INCREMENTAL' | sort > "${dir}/env" || true\nmkdir -p "${dir}/target"\ncat source > "${dir}/target/built.so"\nif [ -e "${dir}/read" ]; then mkdir -p "${dir}/target/x86_64-unknown-linux-gnu/ci-package"; echo "${dir}/target/built.so: $(cat "${dir}/read")" > "${dir}/target/x86_64-unknown-linux-gnu/ci-package/libardia_app_host.d"; fi\necho "${dir}/target/built.so"\n`;
   writeFileSync(join(repo, "scripts/linux/build-gpui.sh"), builder, { mode: 0o755 });
   const commit = (source) => {

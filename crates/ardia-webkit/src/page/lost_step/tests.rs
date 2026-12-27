@@ -14,13 +14,15 @@ enum Moment {
     Answered,
     DataCame,
     Settled { ours: bool },
+    Stopped,
+    Landed,
     Ended,
-    TimeIsUp,
+    TimeIsUp { stop_waits: bool },
     GoesAgain,
     OldTimer,
 }
 
-const MOMENTS: [Moment; 19] = [
+const MOMENTS: [Moment; 22] = [
     Moment::HeadsFor {
         entry: 0,
         kept: true,
@@ -54,8 +56,11 @@ const MOMENTS: [Moment; 19] = [
     Moment::DataCame,
     Moment::Settled { ours: true },
     Moment::Settled { ours: false },
+    Moment::Stopped,
+    Moment::Landed,
     Moment::Ended,
-    Moment::TimeIsUp,
+    Moment::TimeIsUp { stop_waits: false },
+    Moment::TimeIsUp { stop_waits: true },
     Moment::GoesAgain,
     Moment::OldTimer,
 ];
@@ -67,12 +72,14 @@ enum Reached {
     Start,
     Answer,
     Data,
+    Stop,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct Watched {
     navigation: u8,
     entry: u8,
+    from: u8,
     kept: bool,
     reached: Reached,
 }
@@ -95,6 +102,11 @@ struct Facts {
     ticket: u64,
     lost: Option<u8>,
     second_try: Option<(u8, u8)>,
+    showing: Option<(u8, u8)>,
+}
+
+fn left(entry: u8, kept: bool) -> u8 {
+    entry + if kept { 10 } else { 20 }
 }
 
 fn asks(step: &mut Step, facts: &mut Facts, navigation: u8, entry: u8, sends_a_form: bool) {
@@ -108,6 +120,7 @@ fn asks(step: &mut Step, facts: &mut Facts, navigation: u8, entry: u8, sends_a_f
     facts.watched = watched.map(|(entry, kept)| Watched {
         navigation,
         entry,
+        from: left(entry, kept),
         kept,
         reached: Reached::Question,
     });
@@ -129,9 +142,11 @@ fn happens(step: &mut Step, facts: &mut Facts, moment: Moment) -> bool {
     let is = |ours: bool| move |navigation: &u8| ours && Some(*navigation) == current;
     match moment {
         Moment::HeadsFor { entry, kept } => {
-            step.heading_for(entry, kept);
+            step.heading_for(entry, Some(left(entry, kept)), kept);
             facts.heading = Some((entry, kept));
-            facts.watched = facts.watched.filter(|watched| watched.entry == entry);
+            facts.watched = facts
+                .watched
+                .filter(|w| w.entry == entry && w.reached != Reached::Stop);
             facts.lost = None;
         }
         Moment::Asks {
@@ -181,13 +196,45 @@ fn happens(step: &mut Step, facts: &mut Facts, moment: Moment) -> bool {
             facts.lost = None;
             facts.second_try = None;
         }
-        Moment::TimeIsUp => {
-            let due = [Reached::Permission, Reached::Data];
+        Moment::Stopped => {
+            let wait = step.stopped();
+            let runs = facts.watched.filter(|w| w.reached > Reached::Question);
+            waits(facts, wait, runs.map(|_| PATIENCE_TO_SHOW));
+            facts.watched = runs.map(|watched| Watched {
+                reached: Reached::Stop,
+                ..watched
+            });
+            match runs {
+                Some(watched) if watched.reached != Reached::Stop => {
+                    facts.showing = Some((watched.from, watched.entry));
+                }
+                Some(_) => {}
+                None => {
+                    facts.heading = None;
+                    facts.lost = None;
+                    facts.second_try = None;
+                }
+            }
+        }
+        Moment::Landed => {
+            step.landed();
+            facts.showing = None;
+        }
+        Moment::TimeIsUp { stop_waits } => {
+            let due = [Reached::Permission, Reached::Data, Reached::Stop];
             let stuck = facts.watched.filter(|w| due.contains(&w.reached));
-            assert_eq!(step.is_lost(facts.ticket), stuck.is_some(), "{facts:?}");
+            let ends = |w: &Watched| stop_waits || w.reached == Reached::Stop;
+            let expected = stuck.map(|watched| match ends(&watched) {
+                true => Overdue::EndLoad,
+                false => Overdue::GoAgain,
+            });
+            assert_eq!(step.overdue(facts.ticket, stop_waits), expected);
             if let Some(watched) = stuck {
                 facts.watched = None;
-                facts.lost = Some(watched.entry);
+                facts.lost = (!ends(&watched)).then_some(watched.entry);
+                if stop_waits && watched.reached != Reached::Stop {
+                    facts.showing = Some((watched.from, watched.entry));
+                }
             }
         }
         Moment::GoesAgain => {
@@ -202,7 +249,7 @@ fn happens(step: &mut Step, facts: &mut Facts, moment: Moment) -> bool {
         }
         Moment::OldTimer => {
             if let Some(old) = facts.ticket.checked_sub(1) {
-                assert!(!step.is_lost(old));
+                assert_eq!(step.overdue(old, false), None);
             }
         }
     }
@@ -226,6 +273,11 @@ fn in_every_order_a_lost_step_is_repeated_once_and_only_while_it_is_stuck() {
                 .watched
                 .is_some_and(|watched| watched.reached == Reached::Permission);
             assert_eq!(step.waits_for_start(), unstarted, "{facts:?}");
+            for listed in [0, 1] {
+                let shown = facts.showing.filter(|(_, lost)| *lost == listed);
+                let shown = shown.map(|(shown, _)| shown);
+                assert_eq!(step.shown_instead_of(&listed), shown.as_ref(), "{facts:?}");
+            }
             open.push_back((step, facts, length + 1));
         }
     }
@@ -236,12 +288,12 @@ fn in_every_order_a_lost_step_is_repeated_once_and_only_while_it_is_stuck() {
 fn a_second_try_is_never_repeated_and_the_next_step_is_watched_again() {
     let mut step = Step::default();
     let stuck = |step: &mut Step, navigation: u8| {
-        step.heading_for(7, true);
+        step.heading_for(7, Some(6), true);
         step.asked(navigation, true, |a, b| a == b, |to| *to == 7);
         step.allowed(|asked| *asked == navigation)
     };
     let first = stuck(&mut step, 1).expect("the first try is watched");
-    assert!(step.is_lost(first.ticket));
+    assert_eq!(step.overdue(first.ticket, false), Some(Overdue::GoAgain));
     assert_eq!(step.take_lost(), Some(7));
     assert_eq!(step.take_lost(), None);
     step.went_again(Some(2));

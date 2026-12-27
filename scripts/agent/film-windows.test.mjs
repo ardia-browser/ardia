@@ -110,6 +110,8 @@ print(film.scratch_commit("wait 1\\n", {"before": {}, "after": {"engine": {}} if
   git(root, "init", "-q", "-b", "main", clone);
   for (const folder of [".github/workflows", "scripts/windows", "scripts/agent"]) mkdirSync(join(clone, folder), { recursive: true });
   copyFileSync(script, join(clone, "scripts/agent/film-windows"));
+  mkdirSync(join(clone, "scripts/lib"), { recursive: true });
+  copyFileSync(fileURLToPath(new URL("../lib/git-fetch", import.meta.url)), join(clone, "scripts/lib/git-fetch"));
   git(clone, "remote", "add", "origin", origin);
   git(clone, "add", ".");
   git(clone, "commit", "-qm", "main without a recorder");

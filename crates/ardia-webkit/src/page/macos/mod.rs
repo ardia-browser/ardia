@@ -55,10 +55,8 @@ use paint::PaintMark;
 
 pub(super) mod presentation {
     #[cfg(any(test, feature = "test-hooks"))]
-    pub use super::lost_steps::test_waits::{
-        end_lost_step_waits_for_test, forget_lost_step_waits_for_test,
-        hold_lost_step_waits_for_test, saw_lost_step_for_test,
-    };
+    pub use super::lost_steps::test_waits::*;
+    pub use super::lost_steps::{can_go_back, can_go_forward};
     pub use super::paint::PaintMark;
     pub use super::{
         DIALOG_FIELD_TAG, DIALOG_FIRST_BUTTON, any_web, current_url, drain_on_exit,

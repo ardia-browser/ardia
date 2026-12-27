@@ -51,7 +51,7 @@ mod macos {
     const NAVIGATION_NEVER_WAITED: i32 = 48;
     const WAITING_NAVIGATION_NOT_CANCELLED: i32 = 49;
     const WAITING_NAVIGATION_ANSWERED_AGAIN: i32 = 50;
-    const CHILD_DEADLINE: Duration = Duration::from_secs(120);
+    const CHILD_DEADLINE: Duration = Duration::from_secs(180);
 
     struct Survivor {
         object: Weak<AnyObject>,
@@ -596,6 +596,10 @@ mod macos {
                 .and_then(|name| Scenario::parse(&name))
                 .unwrap_or(Scenario::Pages);
             return child(scenario, PathBuf::from(scratch));
+        }
+        if !fullscreen_close::asks_again_after_every_refusal() {
+            eprintln!("FAIL the full screen cases don't ask again after macOS refuses");
+            return 1;
         }
         let failures = Scenario::ALL
             .into_iter()

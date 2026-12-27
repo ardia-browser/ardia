@@ -100,9 +100,14 @@ impl Tx<'_> {
         self.keep_keys_apart(empty);
     }
 
+    fn stopped_sharing(&self, prev: &BrowserState) -> bool {
+        shares_tabs(prev) && !shares_tabs(self.s)
+    }
+
     fn keep_keys_apart(&mut self, prev: &BrowserState) {
         let same_groups = Arc::ptr_eq(&self.s.groups, &prev.groups);
-        if same_groups && Arc::ptr_eq(&self.s.tabs, &prev.tabs) {
+        let same_tabs = Arc::ptr_eq(&self.s.tabs, &prev.tabs);
+        if same_groups && same_tabs && !self.stopped_sharing(prev) {
             return;
         }
         if !same_groups {
@@ -161,6 +166,9 @@ impl Tx<'_> {
         };
         let mut ids = crate::state::changed_tab_ids(&self.s.tabs, &prev.tabs);
         ids.retain(|id| self.s.tabs.get(id).is_some_and(|t| takes_part(t)));
+        if self.stopped_sharing(prev) {
+            ids.extend(self.s.tabs.values().map(|t| t.id.clone()));
+        }
         if ids.is_empty() && same_groups {
             return;
         }

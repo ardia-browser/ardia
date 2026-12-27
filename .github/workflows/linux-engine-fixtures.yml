@@ -86,6 +86,7 @@ on:
       - "scripts/lib/control-start.mjs"
       - "scripts/lib/engine-fresh.sh"
       - "scripts/lib/engine-newer.py"
+      - "scripts/lib/git-fetch"
       - "scripts/lib/launchservices.sh"
       - "scripts/lib/packages.cjs"
       - "scripts/lib/paths.sh"

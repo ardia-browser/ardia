@@ -1905,6 +1905,77 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
         }
     }
 
+    fn after_stop_on_a_lost_step_back_and_forward_count_from_the_page_shown(
+        run: &mut Run,
+        base: &str,
+    ) {
+        let seen: Seen = Arc::new(Mutex::new(Vec::new()));
+        let tab = TabId::new("native-lost-step-left");
+        let paths = ["/strict", "/theme", "/again", "/third"];
+        let opened = page::open(spec(&tab, format!("{base}{}", paths[0]), &seen)).is_some();
+        let window = host_in_window(&tab);
+        let settled_on = |path: &str| {
+            !services::page_loading(&tab)
+                && page::web_of(&tab).is_some_and(|web| page::current_url(&web).ends_with(path))
+        };
+        let arrives = |path: &str, go: &dyn Fn()| {
+            let before = page::document_count(&tab);
+            go();
+            wait(60, || {
+                page::document_count(&tab) > before && settled_on(path)
+            })
+        };
+        let mut ready = opened && window.is_some() && wait(60, || settled_on(paths[0]));
+        for path in &paths[1..] {
+            ready &= arrives(path, &|| page::load(&tab, &format!("{base}{path}")));
+        }
+        ready &= arrives(paths[2], &|| page::go_back(&tab));
+        let back: fn(&TabId) = page::go_back;
+        let forward: fn(&TabId) = page::go_forward;
+        for (name, there, next, lands) in [
+            ("Back, then Back", 1, back, 1),
+            ("Back, then Forward", 1, forward, 3),
+            ("Forward, then Back", 3, back, 1),
+            ("Forward, then Forward", 3, forward, 3),
+        ] {
+            let (step, home) = if there == 1 {
+                (back, forward)
+            } else {
+                (forward, back)
+            };
+            ready &= arrives(paths[there], &|| step(&tab));
+            ready &= arrives(paths[2], &|| home(&tab));
+            page::forget_lost_step_waits_for_test();
+            page::hold_lost_step_waits_for_test();
+            lose_kept_pages_at_the_next_decision();
+            step(&tab);
+            let stuck = ready && wait(60, page::saw_lost_step_for_test);
+            page::stop(&tab);
+            page::end_lost_step_waits_for_test();
+            let web = page::web_of(&tab).expect("an open page");
+            let offered = page::can_go_back(&web) && page::can_go_forward(&web);
+            let ended = settled_on(paths[2]);
+            let landed = arrives(paths[lands], &|| next(&tab));
+            if !(stuck && ended && offered && landed) {
+                eprintln!(
+                    "{name}: stuck={stuck}, ended={ended}, offered={offered}, {}",
+                    load_state(&tab)
+                );
+            }
+            run.check(&format!("Stop ends a lost step: {name}"), stuck && ended);
+            run.check(
+                &format!("after that Stop, the next step counts from the page shown: {name}"),
+                stuck && offered && landed,
+            );
+            let home = if lands == 1 { forward } else { back };
+            ready &= landed && arrives(paths[2], &|| home(&tab));
+        }
+        page::close(&tab);
+        if let Some(window) = window {
+            let _: () = unsafe { msg_send![&*window, close] };
+        }
+    }
+
     fn a_history_step_over_a_running_load_keeps_its_place(
         run: &mut Run,
         base: &str,
@@ -3554,6 +3625,7 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
         a_history_step_over_a_running_load_keeps_its_place(base, server),
         a_history_step_shows_its_page_after_webkit_lost_the_copy_it_kept(base),
         a_lost_history_step_is_not_repeated_after_stop(base),
+        after_stop_on_a_lost_step_back_and_forward_count_from_the_page_shown(base),
         a_peek_page_waits_for_its_first_paint_on_ardias_backdrop(base, server),
         webkit_switch_frame_follows_native_visibility(base),
         worker_opener_follows_native_visibility(base),

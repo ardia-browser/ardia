@@ -5071,7 +5071,8 @@ mod tests {
             write_clipboard_through_host(None, &text("kept by GPUI")),
             None
         );
-        let through_host = write_clipboard_through_host(Some(host.clone()), &text("https://ardia.dev/"));
+        let through_host =
+            write_clipboard_through_host(Some(host.clone()), &text("https://ardia.dev/"));
         assert_eq!(through_host, Some(true));
         assert_eq!(
             *host.written.borrow(),

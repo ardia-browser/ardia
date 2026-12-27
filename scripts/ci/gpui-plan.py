@@ -1080,7 +1080,8 @@ def plan(packages, paths, full=False, changes=None, land=False, file_only=None, 
     windows_tests_run = windows_tests_run or windows_refresh
     windows_any = windows_lint or windows_tests_run
     run_linux_clippy = linux or clippy_only or checks_script
-    run_lint = linux or windows_lint or macos or lint_only or clippy_only or checks_script
+    rust_source = any(path.endswith(".rs") for path in paths)
+    run_lint = linux or windows_lint or macos or lint_only or clippy_only or checks_script or rust_source
 
     def affected(inputs):
         touched = set().union(*(roots[path] for path in inputs))

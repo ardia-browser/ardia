@@ -298,11 +298,7 @@ pub(crate) fn drop_outlived(
         NativeRepeat::QueuedBeforeAClosing => key_hold(&names).known_only_by_its_window(),
         NativeRepeat::No | NativeRepeat::Yes => key_hold(&names),
     };
-    let kind = if repeats {
-        Press::Repeat
-    } else {
-        Press::New
-    };
+    let kind = if repeats { Press::Repeat } else { Press::New };
     let windows = &cx.windows;
     cx.held_keys
         .outlived_its_window(

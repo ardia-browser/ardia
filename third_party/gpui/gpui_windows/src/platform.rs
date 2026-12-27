@@ -2361,7 +2361,10 @@ unsafe fn username_and_password(credential: &CREDENTIALW) -> Result<(String, Vec
 
 #[cfg(test)]
 mod tests {
-    use std::ffi::{OsStr, OsString};
+    use std::{
+        ffi::{OsStr, OsString},
+        rc::Rc,
+    };
 
     use gpui::{Platform, WindowingRequest};
     use windows::Win32::Foundation::HWND;
@@ -2373,8 +2376,8 @@ mod tests {
     use windows::core::{PCWSTR, PWSTR, w};
 
     use super::{
-        Early, WindowsPlatform, check_device_lost, encode_arguments, take_or_make,
-        username_and_password,
+        Early, WindowsDispatcher, WindowsPlatform, check_device_lost, encode_arguments,
+        take_or_make, username_and_password,
     };
 
     fn hidden_window() -> HWND {
@@ -2426,7 +2429,7 @@ mod tests {
         use gpui::{Bounds, EmptyView, WindowHandle, WindowId, WindowKind, WindowParams, px, size};
         use windows::Win32::Foundation::{LPARAM, RECT, WPARAM};
         use windows::Win32::UI::WindowsAndMessaging::{
-            GetWindowRect, SendMessageW, USER_DEFAULT_SCREEN_DPI, WM_DPICHANGED,
+            GetWindowRect, IsWindow, SendMessageW, USER_DEFAULT_SCREEN_DPI, WM_DPICHANGED,
         };
 
         let platform = WindowsPlatform::new(false).unwrap();
@@ -2451,7 +2454,8 @@ mod tests {
         let handle = WindowHandle::<EmptyView>::new(WindowId::from(1)).into();
         let window = platform.open_window(handle, params).unwrap();
         let hwnd = window.get_raw_handle();
-        let state = &platform.window_from_hwnd(hwnd).unwrap().state;
+        let inner = platform.window_from_hwnd(hwnd).unwrap();
+        let state = &inner.state;
         let area = |scale: f32| {
             let at = |x, y| logical_point(x, y, scale);
             Bounds::from_corners(at(1920., 60.), at(3520., 960.))
@@ -2480,6 +2484,16 @@ mod tests {
                 "{was} to {now}"
             );
         }
+
+        let held = Rc::downgrade(&inner);
+        drop(inner);
+        drop(window);
+        let mut tasks = platform.inner.main_receiver.clone();
+        while let Ok(Some(task)) = tasks.spin_try_pop() {
+            WindowsDispatcher::execute_runnable(task);
+        }
+        assert!(!unsafe { IsWindow(Some(hwnd)) }.as_bool());
+        assert!(held.upgrade().is_none());
     }
 
     #[test]

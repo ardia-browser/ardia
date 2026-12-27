@@ -6,6 +6,11 @@
             <max_memory_usage>2000000000</max_memory_usage>
             <max_result_rows>1000000</max_result_rows>
             <result_overflow_mode>break</result_overflow_mode>
+            <constraints>
+                <max_execution_time><min>1</min><max>180</max></max_execution_time>
+                <max_memory_usage><min>1</min><max>2000000000</max></max_memory_usage>
+                <max_result_rows><min>1</min><max>1000000</max></max_result_rows>
+            </constraints>
         </reader>
         <sandbox>
             <max_execution_time>180</max_execution_time>

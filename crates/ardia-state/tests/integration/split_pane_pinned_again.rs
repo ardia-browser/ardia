@@ -206,7 +206,7 @@ impl Split {
         self.w.state.tabs[&self.pane].url.clone()
     }
 
-    fn end(&mut self, how: End, why: &str) {
+    fn ending(&mut self, how: End) -> Action {
         if how == End::CloseInFront {
             let tab = self.beside.clone();
             self.w.act(Action::ActivateTab { tab });
@@ -216,7 +216,7 @@ impl Split {
             tabs,
             last_closes_window: false,
         };
-        let action = match how {
+        match how {
             End::Close | End::CloseInFront => close(vec![beside]),
             End::CloseOthers => close(vec![beside, self.front.clone()]),
             End::CloseElsewhere => Action::CloseTabsClosedElsewhere { tabs: vec![beside] },
@@ -242,7 +242,11 @@ impl Split {
                 index: self.w.order(&self.one).len(),
             },
             End::Forget => Action::ForgetTabs { tabs: vec![beside] },
-        };
+        }
+    }
+
+    fn end(&mut self, how: End, why: &str) {
+        let action = self.ending(how);
         act_and_lose_nothing(&mut self.w, action, why);
     }
 }
@@ -305,23 +309,36 @@ fn a_blank_pane_leaves_the_page_of_the_tab_pinned_again_alone() {
     }
 }
 
+fn same_page_goes_back(first: Pinned, again: Pinned, end: End, asleep: bool, shared: bool) {
+    let why = format!("{first:?}, again as {again:?}, {end:?}, {asleep}, shared: {shared}");
+    let mut s = Split::with_pane_pinned_again(first, again, Pane::AtHome);
+    go_to(&mut s.w, &s.pane.clone(), NEXT);
+    if asleep {
+        show(&mut s.w, &s.front.clone());
+        s.w.act(Action::SleepTabs {
+            tabs: vec![s.pane.clone(), s.beside.clone()],
+        });
+    }
+    s.w.set_setting("shareTabsAcrossWindows", shared);
+    let ending = s.ending(end);
+    s.w.act(ending);
+    check_invariants(&s.w.state);
+    let regular = s.w.state.tabs.values().filter(|t| t.url == NEXT);
+    let regular = regular.filter(|t| !s.w.state.in_pinned_container(t.id.as_str()));
+    assert_eq!(regular.count(), 0, "{why}: the page is doubled");
+    assert!(is_open(&s.w, NEXT), "{why}");
+    assert!(!listed(&s.w).contains(&NEXT), "{why}: listed though open");
+}
+
 #[test]
 fn a_pane_on_the_same_page_as_its_pin_goes_back_into_it() {
-    let ends = ENDS.into_iter().filter(|end| !end.moves_the_pane());
-    for end in ends {
+    for end in ENDS.into_iter().filter(|end| !end.moves_the_pane()) {
         for first in [Pinned::Row, Pinned::Folder] {
             for again in PINNED {
-                for shared in [false, true] {
-                    let why = format!("{first:?}, again as {again:?}, {end:?}, shared: {shared}");
-                    let mut s = Split::with_pane_pinned_again(first, again, Pane::AtHome);
-                    go_to(&mut s.w, &s.pane.clone(), NEXT);
-                    s.w.set_setting("shareTabsAcrossWindows", shared);
-                    s.end(end, &why);
-                    let regular = s.w.state.tabs.values().filter(|t| t.url == NEXT);
-                    let regular = regular.filter(|t| !s.w.state.in_pinned_container(t.id.as_str()));
-                    assert_eq!(regular.count(), 0, "{why}: the page is doubled");
-                    assert!(is_open(&s.w, NEXT), "{why}");
-                    assert!(!listed(&s.w).contains(&NEXT), "{why}: listed though open");
+                for asleep in [false, true] {
+                    for shared in [false, true] {
+                        same_page_goes_back(first, again, end, asleep, shared);
+                    }
                 }
             }
         }

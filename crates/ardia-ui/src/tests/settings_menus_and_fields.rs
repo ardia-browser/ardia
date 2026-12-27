@@ -420,6 +420,34 @@ fn a_list_scrolled_by_hand_keeps_its_place_however_slowly_the_window_grows(
 }
 
 #[gpui::test]
+fn a_list_scrolled_a_pixel_at_a_time_moves_every_time(cx: &mut TestAppContext) {
+    for step in [0.25, 1.] {
+        let (handle, last) = open_engines(cx, 480.);
+        let start = list_offset(cx, handle);
+        for moved in 1..=8 {
+            scroll_list(cx, handle, px(step));
+            assert_eq!(list_offset(cx, handle), start + px(step * moved as f32));
+        }
+        assert!(!shows_whole(cx, handle, last));
+    }
+}
+
+#[gpui::test]
+fn a_ticked_row_that_growing_brought_back_stays_in_view_when_the_window_shrinks(
+    cx: &mut TestAppContext,
+) {
+    for by in [34., 5000.] {
+        let (handle, last) = open_engines(cx, 480.);
+        scroll_list(cx, handle, px(by));
+        assert!(!shows_whole(cx, handle, last));
+        resize(cx, handle, 1300.);
+        assert!(shows_whole(cx, handle, last) && shows_whole(cx, handle, 0));
+        resize(cx, handle, 480.);
+        assert!(shows_whole(cx, handle, last), "scrolled by {by}");
+    }
+}
+
+#[gpui::test]
 fn a_ticked_row_scrolled_out_below_its_separator_never_pulls_the_list_back(
     cx: &mut TestAppContext,
 ) {

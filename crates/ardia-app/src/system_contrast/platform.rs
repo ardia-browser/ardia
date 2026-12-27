@@ -9,4 +9,6 @@ pub(crate) fn reduce_motion() -> bool {
     false
 }
 
-pub(crate) use crate::platform::observe_contrast as observe;
+pub(crate) fn observe(_: &gpui::App, weak: std::sync::Weak<crate::coordinator::AppCoordinator>) {
+    crate::platform::observe_contrast(weak);
+}

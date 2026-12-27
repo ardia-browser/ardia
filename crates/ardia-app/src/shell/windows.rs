@@ -21,7 +21,12 @@ impl ShellBackend for Shell {
         crate::window_frames::saved_utility_placement(kind, data_dir, true, cx)
     }
 
-    fn install_controls(_: &mut App, _: ShellMode, _: &Arc<AppCoordinator>) {}
+    fn install_controls(cx: &mut App, _: ShellMode, _: &Arc<AppCoordinator>) {
+        cx.on_system_sleep(|_| crate::control_signals::note_sleep(true))
+            .detach();
+        cx.on_system_wake(|_| crate::control_signals::note_sleep(false))
+            .detach();
+    }
     fn observe_browser(&self, _: &WindowId, _: WindowKind, _: AnyWindowHandle, _: &mut App) {}
     fn observe_utility(&self, _: UtilityWindowKind, _: AnyWindowHandle, _: &mut App) {}
     fn restore_minimized(_: &mut Window) {}

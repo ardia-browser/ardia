@@ -168,6 +168,7 @@ struct PlatformCallbacks {
     will_open_app_menu: Cell<Option<Box<dyn FnMut()>>>,
     validate_app_menu_command: Cell<Option<Box<dyn FnMut(&dyn Action) -> bool>>>,
     keyboard_layout_change: Cell<Option<Box<dyn FnMut()>>>,
+    settings_changed: Cell<Option<Box<dyn FnMut()>>>,
     system_sleep: Cell<Option<Box<dyn FnMut()>>>,
     system_wake: Cell<Option<Box<dyn FnMut()>>>,
     power_mode_change: Cell<Option<Box<dyn FnMut()>>>,
@@ -1005,6 +1006,14 @@ impl Platform for WindowsPlatform {
         self.inner.state.callbacks.reopen.set(Some(callback));
     }
 
+    fn on_system_settings_changed(&self, callback: Box<dyn FnMut()>) {
+        self.inner
+            .state
+            .callbacks
+            .settings_changed
+            .set(Some(callback));
+    }
+
     fn on_system_sleep(&self, callback: Box<dyn FnMut()>) {
         self.inner.state.callbacks.system_sleep.set(Some(callback));
     }
@@ -1504,6 +1513,13 @@ impl WindowsPlatformInner {
                 )
             }
             WM_TIMER => crate::fast::app_borrow::handle_timer(self, wparam),
+            WM_SETTINGCHANGE => {
+                self.with_callback(
+                    |callbacks| &callbacks.settings_changed,
+                    |callback| callback(),
+                );
+                Some(0)
+            }
             WM_POWERBROADCAST => self.handle_power_broadcast(wparam, lparam),
             WM_DISPLAYCHANGE => self.handle_display_change(handle),
             WM_QUERYENDSESSION => self.tell_session_end(SessionEnd::Asked, 1),
@@ -2482,6 +2498,24 @@ mod tests {
     fn closing_a_window_that_never_finished_opening_is_not_an_error() {
         let platform = super::WindowsPlatform::new(true).unwrap();
         platform.inner.close_one_window(Default::default());
+    }
+
+    #[test]
+    fn the_platform_receives_settings_broadcasts_without_a_browser_window() {
+        use gpui::Platform as _;
+        use std::{cell::Cell, rc::Rc};
+        use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_SETTINGCHANGE};
+
+        let platform = super::WindowsPlatform::new(true).unwrap();
+        let changes = Rc::new(Cell::new(0));
+        platform.on_system_settings_changed(Box::new({
+            let changes = changes.clone();
+            move || changes.set(changes.get() + 1)
+        }));
+        for expected in 1..=2 {
+            unsafe { SendMessageW(platform.handle, WM_SETTINGCHANGE, None, None) };
+            assert_eq!(changes.get(), expected);
+        }
     }
 
     #[test]

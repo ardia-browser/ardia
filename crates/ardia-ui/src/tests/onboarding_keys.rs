@@ -254,6 +254,37 @@ fn a_search_engine_removed_after_it_was_picked_is_never_saved(cx: &mut TestAppCo
     }
 }
 
+#[gpui::test]
+fn an_engine_picked_before_an_extension_took_over_search_is_never_saved(cx: &mut TestAppContext) {
+    let set = |key: &str, value: serde_json::Value| ardia_state::Action::UpdateSettings {
+        patch: ardia_state::settings::SettingsPatch::new().set(key, value),
+        from_sync: false,
+    };
+    let (host, handle) = onboarding_window(cx);
+    use_own_engine(&host);
+    cx.run_until_parked();
+    show_question(cx, handle, QuestionId::Engine);
+    assert!(press(cx, handle.into(), Role::RadioButton, "Docs"));
+    host.dispatch(set("searchEngine", "duckduckgo".into()));
+    let profile = host.store().snapshot().last_active_profile();
+    let finder = serde_json::json!([{
+        "profile": profile.as_str(), "extensionId": "aaa", "extensionName": "Finder",
+        "name": "Finder", "keyword": "find", "url": "https://find.example/?q=%s",
+        "isDefault": true,
+    }]);
+    host.dispatch(set("extensionSearchEngines", finder));
+    cx.run_until_parked();
+    let shown = handle.read_view(cx, |view, _| view.chosen_engine(&view.context()).name);
+    assert_eq!(shown, "Finder");
+
+    assert!(press(cx, handle.into(), Role::Button, "Continue"));
+    cx.run_until_parked();
+    let current = handle.read_view(cx, |view, _| view.current());
+    assert_ne!(current, Some(QuestionId::Engine));
+    let saved = host.store().snapshot().settings.search_engine.clone();
+    assert_eq!(saved, "duckduckgo");
+}
+
 pub(super) fn use_own_engine(host: &crate::mock::MockUiHost) {
     host.dispatch(ardia_state::Action::UpdateSettings {
         patch: ardia_state::settings::SettingsPatch::new()

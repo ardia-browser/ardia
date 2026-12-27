@@ -844,7 +844,7 @@ impl OnboardingWindowView {
         let ink = self.ink();
         let current = self.chosen_engine(fcx).id;
         let profile = self.profile();
-        let controlled = self.state.controlling_search_extension(&profile).is_some();
+        let controlled = self.extension_controls_search();
         #[expect(
             clippy::needless_collect,
             reason = "the collect ends the borrow of self before the &mut self and cx calls below"
@@ -1341,8 +1341,13 @@ impl OnboardingWindowView {
             ),
             QuestionId::Engine => {
                 let name = self.chosen_engine(&fcx).name;
+                let shown: &[&str] = if self.extension_controls_search() {
+                    &[]
+                } else {
+                    &["searchEngine"]
+                };
                 (
-                    flow::pick(flow, &["searchEngine"], &fcx),
+                    flow::pick(flow, shown, &fcx),
                     vec![format!("Search with {name}")],
                 )
             }

@@ -497,12 +497,18 @@ test("what a scene leaves out is filled in, and an empty window order is rebuilt
 test("every address, title and name that becomes public is shown", (t) => {
   const tabs = [{ ...SCENE.tabs[0], title: "My title", customTitle: "My name for it", pinnedUrl: "https://pinned.example/" }];
   const { shown } = session(t, { ...SCENE, tabs, groups: [{ id: "g", name: "My folder", tabIds: ["t-page"] }], profiles: { work: { name: "My work" } }, settings: { homePage: "https://home.example/" } });
-  assert.deepEqual(shown, ["https://example.com/", "https://home.example/", "https://pinned.example/", '"My folder"', '"My name for it"', '"My title"', '"My work"', '"Personal"']);
+  assert.deepEqual(shown, ["https://example.com/", "https://home.example/", "https://pinned.example/", '"My folder"', '"My name for it"', '"My title"', '"My work"', '"Personal"', '"default"', '"g"', '"homePage"', '"t-page"', '"w-left"', '"work"']);
+});
+
+test("a text anywhere else in the scene is shown too", (t) => {
+  const tabs = [{ ...SCENE.tabs[0], pin: { as: "tile", folder: { id: "f-written", name: "My Top App folder" } }, pinKey: "my-key" }];
+  const settings = { searchName: "My \"own\" search", zoomBySite: { "mine.example": 2 } };
+  assert.deepEqual(session(t, { ...SCENE, tabs, settings }).shown, ["https://example.com/", '"My Top App folder"', String.raw`"My \"own\" search"`, '"Personal"', '"default"', '"f-written"', '"mine.example"', '"my-key"', '"searchName"', '"t-page"', '"w-left"', '"zoomBySite"']);
 });
 
 test("an address without slashes, or without a scheme, is shown too", (t) => {
   const tabs = [{ ...SCENE.tabs[0], url: "mailto:person@internal.example", pinnedUrl: "internal.example/page" }];
-  assert.deepEqual(session(t, { ...SCENE, tabs, settings: { homePage: "tel:123" } }).shown, ["internal.example/page", "mailto:person@internal.example", "tel:123", '"Personal"']);
+  assert.deepEqual(session(t, { ...SCENE, tabs, settings: { homePage: "tel:123" } }).shown, ["internal.example/page", "mailto:person@internal.example", "tel:123", '"Personal"', '"default"', '"homePage"', '"t-page"', '"w-left"']);
 });
 
 test("the versions a scene may have are the ones Ardia's loader reads", () => {

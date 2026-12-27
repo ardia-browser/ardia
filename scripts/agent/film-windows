@@ -42,7 +42,7 @@ It is a JSON file in the form of Ardia's session.json with version, windows and 
 profileOrder, windowOrder, focusedWindowId, groups, splits and settings. crates/ardia-state/tests/fixtures/
 film-scene-written.json is an example. What it leaves out is filled in, and a setting step wins over its settings. Never
 use a real session: the file goes on the public branch too. Fields a real one has and a scene doesn't need, such as when
-a tab was last used, are refused. Read the addresses, titles and names in it that --dry-run prints.
+a tab was last used, are refused. Read its texts, all of which --dry-run prints.
 Before the film starts, each side checks that the running Ardia loaded the chrome.dll of the engine it was given and
 that it lists the extension as on. It stops with the reason when one isn't so.
 
@@ -87,6 +87,7 @@ ROW_TAKES = {
     "splits": {"id", "windowId", "orientation", "slots"},
     "profiles": {"id", "name", "color", "icon"},
 }
+SCENE_WORDS = SCENE_TAKES.union(*ROW_TAKES.values()) | {"createdAt", "size", "tabId", "stack", "stackSizes", "as", "tile", "row", "folder", "horizontal", "vertical", "#E8833A", ""}
 REAL_ID = re.compile(r"[a-z]+-[0-9a-z]{9,}-[0-9a-z]+")
 ADDRESS = re.compile(r"[a-z][a-z0-9+.-]*:\S+", re.IGNORECASE)
 EXTENSION_TYPES = set(".json .js .mjs .html .htm .css .png .jpg .jpeg .gif .webp .svg .ico .wasm .woff .woff2 .ttf .otf .mp3 .ogg .wav .txt .md .map".split())
@@ -398,10 +399,9 @@ def read_session(path):
     public = json.dumps(session).encode()
     if SECRET_CONTENT.search(content) or SECRET_CONTENT.search(public):
         raise ValueError("it looks like it holds a secret, and the film branch is public")
-    named = [row.get(field) for kind in ("tabs", "groups") for row in session[kind] for field in ("title", "customTitle", "name")]
-    named += [profile["name"] for profile in session["profiles"].values()]
     addresses = {tab[field] for tab in session["tabs"] for field in ("url", "pinnedUrl") if tab.get(field)}
-    shown = sorted(addresses | {found for text in texts_in(session) for found in ADDRESS.findall(text)}) + sorted({json.dumps(text) for text in named if text})
+    addresses |= {found for text in texts_in(session) for found in ADDRESS.findall(text)}
+    shown = sorted(addresses) + sorted(json.dumps(text) for text in {*texts_in(session)} - addresses - SCENE_WORDS)
     return public + b"\n", shown
 
 

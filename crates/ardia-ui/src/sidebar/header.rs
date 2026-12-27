@@ -19,7 +19,9 @@ use crate::msg::{MenuTarget, Msg};
 use crate::primitives::a11y::Accessible;
 use crate::primitives::controls::{IconButton, tooltip};
 use crate::primitives::icons::{Icon, icon};
-use crate::window::caption_buttons::strip_slot_empty;
+use crate::window::caption_buttons::{
+    Spot, leading_overhang, placement, platform, round_row, strip_slot_empty,
+};
 use crate::window::chrome::Chrome;
 use crate::window::page_overlays::HistoryDirection;
 
@@ -153,7 +155,7 @@ fn caption_row(c: &Chrome) -> f32 {
     if c.layout.layout == ardia_state::model::EffectiveLayout::ArcSidebar {
         (c.layout.header - sidebar::HEADER).max(0.0)
     } else {
-        crate::window::layout::caption_row_height(true, c.layout.window_frame)
+        crate::window::layout::caption_row_height(Spot::ArcSidebar, c.layout.window_frame)
     }
 }
 
@@ -194,11 +196,7 @@ fn dia_leading_overhang(c: &Chrome) -> f32 {
     {
         return sidebar::INSET - INDICATOR_X;
     }
-    crate::window::caption_buttons::leading_overhang(
-        crate::window::caption_buttons::platform(),
-        crate::window::caption_buttons::Spot::DiaSidebar,
-        c.layout.window_frame,
-    )
+    leading_overhang(platform(), Spot::DiaSidebar, c.layout.window_frame)
 }
 
 fn menu_in_caption_row(c: &Chrome) -> bool {
@@ -207,7 +205,8 @@ fn menu_in_caption_row(c: &Chrome) -> bool {
 
 fn nav_width(c: &Chrome) -> f32 {
     let menu_in_nav = header_menu(c) && !menu_in_caption_row(c);
-    c.layout.sidebar_width - if menu_in_nav { TOOLS_PITCH } else { 0.0 }
+    let menu = if menu_in_nav { TOOLS_PITCH } else { 0.0 };
+    c.layout.sidebar_width - menu - round_row::room(c.layout)
 }
 
 fn header_menu_button(c: &Chrome, center: [f32; 2]) -> Option<AnyElement> {
@@ -601,7 +600,6 @@ fn shows_arc_toggle(c: &Chrome) -> bool {
 }
 
 fn arc_lights_hidden(c: &Chrome) -> bool {
-    use crate::window::caption_buttons::{Spot, placement, platform};
     let platform = platform();
     if platform == Platform::Mac {
         return c.layout.window_frame.full_screen;
@@ -671,10 +669,12 @@ fn arc_nav_layout(c: &Chrome, show_incognito: bool) -> ArcNav {
     let toggle = shows_arc_toggle(c);
     let clear = arc_lights_hidden(c);
     let native = !clear && crate::window::caption_buttons::platform() == Platform::Mac;
-    let at = toggle_x(clear);
+    let at = round_row::toggle_x(c.layout).unwrap_or_else(|| toggle_x(clear));
     let indicator_left = arc_incognito_left(toggle, at, native);
     let (buttons, step, plate) = if show_incognito {
         nav_buttons_fitting_from(width, indicator_left + INDICATOR_ICON_WIDTH + 6.0)
+    } else if let Some(left) = round_row::navigation_left(c.layout, toggle) {
+        nav_buttons_fitting_from(width, left)
     } else if native {
         let left = if toggle {
             at + TOOLS_PLATE / 2.0 + TOOLS_TOGGLE_GAP

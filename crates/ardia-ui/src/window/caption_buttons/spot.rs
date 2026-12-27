@@ -1,11 +1,14 @@
 use ardia_state::model::EffectiveLayout;
 
+use super::WindowFrame;
+use super::round_row;
 use crate::window::layout::ChromeLayout;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Spot {
     ArcSidebar,
     RightArcSidebar,
+    RightArcRow,
     DiaSidebar,
     Strip,
     Bare,
@@ -18,19 +21,25 @@ impl Spot {
             Spot::Strip
         } else if layout.controls.is_none() {
             Self::without_tabs(layout)
-        } else {
-            Self::in_sidebar(
-                layout.layout == EffectiveLayout::ArcSidebar,
+        } else if layout.layout == EffectiveLayout::ArcSidebar {
+            Self::arc(
                 layout.trailing,
+                layout.sidebar_field,
+                layout.sidebar_width,
+                layout.window_frame,
             )
+        } else {
+            Spot::DiaSidebar
         }
     }
 
-    pub fn in_sidebar(arc: bool, trailing: bool) -> Spot {
-        match (arc, trailing) {
-            (true, false) => Spot::ArcSidebar,
-            (true, true) => Spot::RightArcSidebar,
-            (false, _) => Spot::DiaSidebar,
+    pub fn arc(trailing: bool, field: bool, width: f32, frame: WindowFrame) -> Spot {
+        if !trailing {
+            Spot::ArcSidebar
+        } else if field && round_row::fits(width, frame) {
+            Spot::RightArcRow
+        } else {
+            Spot::RightArcSidebar
         }
     }
 
@@ -47,7 +56,10 @@ impl Spot {
     }
 
     pub(super) fn arc_sidebar(self) -> bool {
-        matches!(self, Spot::ArcSidebar | Spot::RightArcSidebar)
+        matches!(
+            self,
+            Spot::ArcSidebar | Spot::RightArcSidebar | Spot::RightArcRow
+        )
     }
 
     pub(super) fn bare(self) -> bool {

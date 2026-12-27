@@ -49,6 +49,7 @@ constexpr char kRenderingFeatures[] =
     "Canvas2dDeferredFlush,VizBufferQueueDiscardOnVisibilityChange";
 constexpr char kRustParserFeatures[] =
     "UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust";
+constexpr char kOriginProcessesFeature[] = "OriginKeyedProcessesByDefault";
 constexpr char kProfileDiskCacheBytes[] = "536870912";
 constexpr char kNvidiaVaapiFeature[] = "VaapiOnNvidiaGPUs";
 constexpr size_t kVersionLimit = 64;
@@ -692,6 +693,9 @@ void InitializeLinuxLaunchConfig() {
                                  kRenderingFeatures, kDisableFeaturesSwitch);
   MergeLinuxFeaturesUnlessListed(command, kEnableFeaturesSwitch,
                                  kRustParserFeatures, kDisableFeaturesSwitch);
+  MergeLinuxFeaturesUnlessListed(command, kEnableFeaturesSwitch,
+                                 kOriginProcessesFeature,
+                                 kDisableFeaturesSwitch);
   if (ProbeNvidiaVaapi(*command, *environment)) {
     EnableNvidiaVaapiProbe(command);
   }

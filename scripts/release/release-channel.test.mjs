@@ -66,6 +66,18 @@ test("the usage and the hand-off name both channels and the stable perf gate", (
   assert.match(text, /\[ "\$channel" = stable \] && \[ "\$rc" = 0 \] && \[ "\$arch" = arm64 \] && echo "Stable: gate it with scripts\/benchmarks\/desktop\/stable-gate\.sh/);
 });
 
+for (const script of ["scripts/release.sh", "scripts/linux/release.sh"]) {
+  test(`${script} starts background steps that end quietly when their reader quits`, () => {
+    const start = readFileSync(join(root, script), "utf8").match(/^start_bg\(\) \{\n[\s\S]*?^\}$/m)?.[0];
+    assert.ok(start, `${script} defines start_bg`);
+    const log = join(testFolder("release-start-bg-"), "step.log");
+    const step = 'yes | head -1 >/dev/null; echo "yes-status ${PIPESTATUS[0]}"';
+    const result = spawnSync("bash", ["-euo", "pipefail", "-c", `bg_pids=()\n${start}\nstart_bg "$1" bash -c "$2"\nwait "$bg_pid"`, "start-bg", log, step], { encoding: "utf8", timeout: 30_000 });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(log, "utf8"), "yes-status 141\n");
+  });
+}
+
 test("codesign prepares the exact notary submission and packaging waits for both stapled outputs", () => {
   const dir = testFolder("release-split-");
   for (const path of ["bin", "scripts/lib", "scripts/release", "engine", "apps/site/src/content/release-notes"]) {

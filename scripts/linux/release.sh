@@ -50,7 +50,7 @@ stage_dir=""
 start_bg() {
   local log="$1"
   shift
-  python3 -I -c 'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' "$@" >"$log" 2>&1 &
+  python3 -I -c 'import os, signal, sys; signal.signal(signal.SIGPIPE, signal.SIG_DFL); os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' "$@" >"$log" 2>&1 &
   bg_pid=$!
   bg_pids+=("$bg_pid")
 }

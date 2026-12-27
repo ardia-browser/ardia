@@ -40,6 +40,7 @@ pub struct MenuRow {
     trailing: Option<SharedString>,
     destructive: bool,
     checked: bool,
+    trailing_check: bool,
     choice: Option<bool>,
     disabled: bool,
     selected: bool,
@@ -85,6 +86,7 @@ impl MenuRow {
             trailing: None,
             destructive: false,
             checked: false,
+            trailing_check: false,
             choice: None,
             disabled: false,
             selected: false,
@@ -172,6 +174,11 @@ impl MenuRow {
         self
     }
 
+    pub fn trailing_check(mut self, trailing_check: bool) -> Self {
+        self.trailing_check = trailing_check;
+        self
+    }
+
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
@@ -205,9 +212,10 @@ impl RenderOnce for MenuRow {
         let title_selector = selector.clone();
         let swatch_selector = selector.clone();
         let check_selector = selector.clone();
+        let trailing_check_selector = selector.clone();
         let image_selector = selector.clone();
         let has_glyph = self.glyph.is_some();
-        let check_in_slot = self.checked && !self.check_column;
+        let check_in_slot = self.checked && !self.check_column && !self.trailing_check;
         let slot = menu_row_reserves_icon_slot(
             self.icon_column,
             has_glyph,
@@ -372,6 +380,25 @@ impl RenderOnce for MenuRow {
                             )
                         }),
                 )
+                .when(self.trailing_check, |this| {
+                    this.child(
+                        div()
+                            .w(px(panel::ICON_SIZE))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .when(self.checked, |this| {
+                                this.child(
+                                    div()
+                                        .debug_selector(move || {
+                                            format!("{trailing_check_selector}:check")
+                                        })
+                                        .child(icon(Icon::Check, panel::ICON_SIZE, p.text)),
+                                )
+                            }),
+                    )
+                })
                 .when(check_in_slot && has_glyph, |this| {
                     this.child(icon(Icon::Check, panel::ICON_SIZE, p.text))
                 })

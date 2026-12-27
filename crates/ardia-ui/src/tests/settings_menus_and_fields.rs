@@ -97,6 +97,60 @@ fn a_settings_menu_is_as_wide_as_its_widest_row(cx: &mut TestAppContext) {
     assert!(title.size.width >= needed, "{title:?} needs {needed:?}");
 }
 
+#[gpui::test]
+fn a_settings_menu_puts_its_check_on_the_right_without_shifting_labels(cx: &mut TestAppContext) {
+    let (_host, handle) = opened(cx, 900., 660.);
+    open_menu(
+        cx,
+        handle,
+        "general.windowsAndTabs",
+        "popup:general.windowsAndTabs",
+    );
+    let menu_before = bounds(cx, handle, "popup-menu:general.windowsAndTabs");
+    let title0 = bounds(cx, handle, "popup-item:general.windowsAndTabs:0:title");
+    let title1 = bounds(cx, handle, "popup-item:general.windowsAndTabs:1:title");
+    let title2 = bounds(cx, handle, "popup-item:general.windowsAndTabs:2:title");
+    let check0 = bounds(cx, handle, "popup-item:general.windowsAndTabs:0:check");
+    assert!(
+        check0.left() >= title0.right(),
+        "check {check0:?} should sit to the right of title {title0:?}"
+    );
+    assert!(
+        (title0.left() - title1.left()).abs() < px(0.5)
+            && (title0.left() - title2.left()).abs() < px(0.5),
+        "titles should align: {title0:?}, {title1:?}, {title2:?}"
+    );
+
+    let item1 = bounds(cx, handle, "popup-item:general.windowsAndTabs:1");
+    let mut view = visual(cx, handle);
+    view.simulate_click(item1.center(), Modifiers::none());
+    view.run_until_parked();
+    open_menu(
+        cx,
+        handle,
+        "general.windowsAndTabs",
+        "popup:general.windowsAndTabs",
+    );
+
+    let menu_after = bounds(cx, handle, "popup-menu:general.windowsAndTabs");
+    let title0_after = bounds(cx, handle, "popup-item:general.windowsAndTabs:0:title");
+    let title1_after = bounds(cx, handle, "popup-item:general.windowsAndTabs:1:title");
+    let check1 = bounds(cx, handle, "popup-item:general.windowsAndTabs:1:check");
+    assert!(
+        check1.left() >= title1_after.right(),
+        "check {check1:?} should sit to the right of title {title1_after:?}"
+    );
+    assert!(
+        (title0_after.left() - title0.left()).abs() < px(0.5)
+            && (title1_after.left() - title1.left()).abs() < px(0.5),
+        "labels should not shift when selection changes"
+    );
+    assert!(
+        (menu_after.size.width - menu_before.size.width).abs() < px(0.5),
+        "menu width should not shift: {menu_before:?} vs {menu_after:?}"
+    );
+}
+
 fn inside_the_pane(
     cx: &mut TestAppContext,
     handle: WindowHandle<SettingsWindowView>,

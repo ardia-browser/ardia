@@ -226,6 +226,9 @@ fn render_surface(
         .get(active)
         .is_some_and(|i| i.submenu == Submenu::Open && !i.state.disabled);
     let back = items.first().is_some_and(|i| i.submenu == Submenu::Back);
+    let trailing_check = items
+        .iter()
+        .any(|item| item.checked && item.swatch.is_none() && item.submenu != Submenu::Open);
     let rows: Vec<AnyElement> = items
         .into_iter()
         .enumerate()
@@ -239,6 +242,9 @@ fn render_surface(
             let row = row
                 .when_some(item.icon, MenuRow::icon)
                 .check_column(item.swatch.is_some())
+                .trailing_check(
+                    trailing_check && item.swatch.is_none() && item.submenu != Submenu::Open,
+                )
                 .swatch(item.swatch.map(crate::primitives::theme_bridge::hsla))
                 .trailing_icon((item.submenu == Submenu::Open).then_some(Icon::ChevronRight))
                 .checked(item.checked)

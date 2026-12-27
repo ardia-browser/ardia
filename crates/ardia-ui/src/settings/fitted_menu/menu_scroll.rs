@@ -14,8 +14,8 @@ pub(crate) struct MenuScroll {
 
 impl MenuScroll {
     fn drawn(&self, row: usize) -> Option<(Pixels, Pixels)> {
-        let bottom = self.rows.bounds_for_item(row)?.bottom() + self.rows.offset().y;
-        Some((bottom - px(ardia_theme::layout::panel::ROW_HEIGHT), bottom))
+        let (row, offset) = (self.rows.bounds_for_item(row)?, self.rows.offset().y);
+        Some((row.top() + offset, row.bottom() + offset))
     }
 
     fn fits(&self, (top, bottom): (Pixels, Pixels), room: Pixels) -> bool {
@@ -26,13 +26,6 @@ impl MenuScroll {
     pub(crate) fn show_row(&self, row: usize) {
         self.scrolled_away.set(false);
         self.rows.scroll_to_item(row);
-    }
-
-    pub(super) fn reveal(&self, row: usize) {
-        let room = self.rows.bounds().size.height;
-        if self.drawn(row).is_none_or(|place| !self.fits(place, room)) {
-            self.show_row(row);
-        }
     }
 
     pub(super) fn follow(&self, row: usize, room: Pixels) {

@@ -433,6 +433,40 @@ fn a_list_scrolled_a_pixel_at_a_time_moves_every_time(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_list_moves_with_every_small_scroll_at_every_display_and_interface_scale(
+    cx: &mut TestAppContext,
+) {
+    let (host, handle) = opened(cx, 900., 480.);
+    let last = many_engines(&host, cx);
+    open_menu(
+        cx,
+        handle,
+        "general.searchEngine",
+        "popup:general.searchEngine",
+    );
+    for display in [1., 1.25, 1.5, 1.75, 2.] {
+        cx.simulate_window_scale_factor_change(handle.into(), display);
+        for percent in (80..=150).step_by(5) {
+            set(
+                &host,
+                cx,
+                "interfaceScale",
+                (f64::from(percent) / 100.).into(),
+            );
+            scroll_list(cx, handle, px(-5000.));
+            let start = list_offset(cx, handle);
+            for moved in 1..=8 {
+                scroll_list(cx, handle, px(0.25));
+                let gone = list_offset(cx, handle) - start - px(0.25 * moved as f32);
+                assert!(gone.abs() < px(0.01), "{percent}% on {display}: {gone:?}");
+            }
+            assert!(!shows_whole(cx, handle, last));
+        }
+    }
+    crate::scale::set(1.);
+}
+
+#[gpui::test]
 fn a_ticked_row_that_growing_brought_back_stays_in_view_when_the_window_shrinks(
     cx: &mut TestAppContext,
 ) {
@@ -513,6 +547,30 @@ fn a_ticked_row_in_plain_view_keeps_its_place_without_its_separator(cx: &mut Tes
     }
 }
 
+#[gpui::test]
+fn the_up_key_leaves_the_list_alone_when_the_next_row_is_in_plain_view(cx: &mut TestAppContext) {
+    let (host, handle) = opened(cx, 900., 480.);
+    open_menu_ticked_below_a_separator(cx, &host, handle, (1, 40));
+    let list = menu_rows(cx, handle).bounds();
+    let row = bounds(cx, handle, "menu-item:row1");
+    let above = bounds(cx, handle, "menu-item:row0");
+    assert_eq!(
+        row.top() - above.bottom(),
+        px(10.5),
+        "room for the separator"
+    );
+    visual(cx, handle).simulate_keystrokes("down");
+    scroll_at(cx, handle, list.center(), list.top() - row.top());
+    let place = menu_rows(cx, handle).offset().y;
+    assert_eq!(bounds(cx, handle, "menu-item:row1").top(), list.top());
+    visual(cx, handle).simulate_keystrokes("up");
+    cx.run_until_parked();
+    assert_eq!(menu_rows(cx, handle).offset().y, place);
+    visual(cx, handle).simulate_keystrokes("up");
+    cx.run_until_parked();
+    assert_eq!(menu_rows(cx, handle).offset().y, px(0.), "row 0 was hidden");
+}
+
 fn the_separator_alone_never_pulls_the_list_back(cx: &mut TestAppContext, scale: f64, gap: Pixels) {
     let (host, handle) = opened(cx, 900., 480.);
     set(&host, cx, "interfaceScale", scale.into());
@@ -527,7 +585,8 @@ fn the_separator_alone_never_pulls_the_list_back(cx: &mut TestAppContext, scale:
     scroll_at(cx, handle, room.center(), hidden);
     let place = rows.offset().y;
     let whole = rows.bounds_for_item(20).expect("drawn");
-    assert!(whole.top() + place < room.bottom(), "the separator shows");
+    let line = whole.top() + place - crate::scale::px(ardia_theme::layout::panel::SEPARATOR_GAP);
+    assert!(line < room.bottom(), "the separator shows");
     assert_eq!(
         bounds(cx, handle, "menu-item:row20").top(),
         room.bottom() + gap

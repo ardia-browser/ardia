@@ -191,7 +191,7 @@ pub struct SettingsWindowView {
     pub(crate) sync_status: SyncStatus,
     pub(crate) sync: sync_sheets::SyncUi,
     pub(crate) scale_menu: bool,
-    pub(crate) menu_viewport: gpui::Size<gpui::Pixels>,
+    pub(crate) menu_viewport: (gpui::Size<gpui::Pixels>, f32),
     pub(crate) menu_anchors: std::rc::Rc<
         std::cell::RefCell<std::collections::HashMap<SharedString, gpui::Bounds<gpui::Pixels>>>,
     >,
@@ -421,7 +421,7 @@ impl SettingsWindowView {
             sync_status,
             sync: sync_sheets::SyncUi::default(),
             scale_menu: false,
-            menu_viewport: gpui::size(px(SETTINGS_SIZE[0]), px(SETTINGS_SIZE[1])),
+            menu_viewport: (gpui::size(px(SETTINGS_SIZE[0]), px(SETTINGS_SIZE[1])), 1.),
             menu_anchors: Default::default(),
             menu_focus: cx.focus_handle(),
             menu_scroll: fitted_menu::MenuScroll::default(),
@@ -2651,7 +2651,7 @@ impl SettingsWindowView {
         self.sync_new_tab_url(cx);
         self.sub.memo.frame = Default::default();
         self.note_blocker_outage();
-        self.menu_viewport = window.viewport_size();
+        self.menu_viewport = (window.viewport_size(), window.scale_factor());
         extras::pairing_probe::ensure_pairing_probe(self, cx);
         div()
             .id("settings-window")

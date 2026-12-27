@@ -103,7 +103,7 @@ pub fn fitted_menu(
     mut items: Vec<FittedItem>,
 ) -> AnyElement {
     let p = view.look.p;
-    let viewport = view.menu_viewport;
+    let (viewport, dots) = view.menu_viewport;
     let trigger = view
         .menu_anchors
         .borrow()
@@ -124,6 +124,7 @@ pub fn fitted_menu(
         Surface {
             p,
             viewport,
+            dots,
             trigger,
             narrowest: px(width).max(trigger.size.width),
             pane_left: crate::settings::NAV_WIDTH,
@@ -155,6 +156,7 @@ enum MenuEvent {
 struct Surface<'a> {
     p: Palette,
     viewport: Size<Pixels>,
+    dots: f32,
     trigger: Bounds<Pixels>,
     narrowest: Pixels,
     pane_left: f32,
@@ -174,6 +176,7 @@ fn render_surface(
     let Surface {
         p,
         viewport,
+        dots,
         trigger,
         narrowest,
         pane_left,
@@ -214,8 +217,9 @@ fn render_surface(
         .unwrap_or(0);
     let active = active.unwrap_or(start).min(count.saturating_sub(1));
     let rows_room =
-        (place.max_height - 2.0 * f32::from(px(ardia_theme::layout::panel::LIST_PADDING))).max(0.0);
-    scroll.follow(active, gpui::px(rows_room));
+        place.max_height - 2.0 * f32::from(px(ardia_theme::layout::panel::LIST_PADDING));
+    let rows_room = gpui::px((rows_room.max(0.) * dots - 0.5).ceil() / dots);
+    scroll.follow(active, rows_room);
     let by_hand = scroll.clone();
     let enter_submenu = items
         .get(active)
@@ -242,10 +246,17 @@ fn render_surface(
                 .selected(index == active)
                 .on_click(move |_, window, cx| pick(MenuEvent::Pick(index), window, cx));
             if index > 0 && item.separated {
+                let line = div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .top(-px(SEPARATOR_HEIGHT));
                 div()
+                    .relative()
+                    .mt(px(SEPARATOR_HEIGHT))
                     .flex()
                     .flex_col()
-                    .child(separator(&p))
+                    .child(line.child(separator(&p)))
                     .child(row)
                     .into_any_element()
             } else {
@@ -365,7 +376,7 @@ fn render_surface(
                                             .id(rows_id)
                                             .flex()
                                             .flex_col()
-                                            .max_h(gpui::px(rows_room))
+                                            .max_h(rows_room)
                                             .overflow_y_scroll()
                                             .track_scroll(&scroll.rows)
                                             .on_scroll(move |_, _, _| {
@@ -482,7 +493,7 @@ impl Popup {
                     let row = above.iter().filter(|i| !i.separator).count();
                     menu.active = Some(row);
                     menu.scroll = std::mem::take(&mut menu.parent_scroll);
-                    menu.scroll.reveal(row);
+                    menu.scroll.show_row(row);
                     return;
                 }
                 let items = menu
@@ -572,6 +583,7 @@ impl Render for Popup {
         let surface = Surface {
             p: menu.p,
             viewport: window.viewport_size(),
+            dots: window.scale_factor(),
             trigger: menu.trigger,
             narrowest: px(256.),
             pane_left: self.1,

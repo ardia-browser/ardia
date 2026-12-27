@@ -97,18 +97,27 @@ pub fn place_utility(handle: NativeWindowHandle, kind: UtilityWindowKind, focus:
     true
 }
 
-pub fn rescale_utility(handle: NativeWindowHandle, kind: UtilityWindowKind, was: f32, now: f32) {
+pub fn rescale_utility(
+    window: &mut gpui::Window,
+    kind: UtilityWindowKind,
+    was: f32,
+    now: f32,
+    _: &gpui::App,
+) -> bool {
     let Some((_, minimum)) = window_frames::aux_sizes(kind) else {
-        return;
+        return false;
+    };
+    let Some(handle) = utility_native(window) else {
+        return false;
     };
     let native = handle.0.cast::<AnyObject>();
     if native.is_null() || !on_main_thread() || was.is_nan() || was <= 0.0 || was == now {
-        return;
+        return false;
     }
     unsafe {
         let style: usize = msg_send![native, styleMask];
         if style & FULL_SCREEN_MASK != 0 {
-            return;
+            return false;
         }
         let frame: NSRect = msg_send![native, frame];
         let content: NSRect = msg_send![native, contentRectForFrameRect: frame];
@@ -121,6 +130,7 @@ pub fn rescale_utility(handle: NativeWindowHandle, kind: UtilityWindowKind, was:
         size_keeping_top(native, scaled);
         apply_min_size(native, minimum);
     }
+    true
 }
 
 fn restore_and_watch_aux(native: *mut AnyObject, kind: UtilityWindowKind) {

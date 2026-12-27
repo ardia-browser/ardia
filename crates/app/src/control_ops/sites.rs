@@ -360,7 +360,7 @@ fn site_params() -> Value {
     )
 }
 
-const SETTING_TYPES: [&str; 23] = [
+const SETTING_TYPES: [&str; 24] = [
     "popups",
     "camera",
     "microphone",
@@ -370,6 +370,7 @@ const SETTING_TYPES: [&str; 23] = [
     "autoplay",
     "autoPictureInPicture",
     "javascript",
+    "javascriptOptimizer",
     "images",
     "clipboard",
     "automaticDownloads",
@@ -482,6 +483,7 @@ mod tests {
             "sound",
             "autoplay",
             "javascript",
+            "javascriptOptimizer",
             "images",
             "cookies",
         ] {

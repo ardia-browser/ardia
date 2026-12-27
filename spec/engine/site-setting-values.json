@@ -10,6 +10,7 @@
     "autoplay": { "type": "AUTOPLAY", "takes": ["allow", "block"] },
     "autoPictureInPicture": { "type": "AUTO_PICTURE_IN_PICTURE", "takes": ["allow", "block", "ask"] },
     "javascript": { "type": "JAVASCRIPT", "takes": ["allow", "block"] },
+    "javascriptOptimizer": { "type": "JAVASCRIPT_OPTIMIZER", "takes": ["allow", "block"] },
     "images": { "type": "IMAGES", "takes": ["allow", "block"] },
     "clipboard": { "type": "CLIPBOARD_READ_WRITE", "takes": ["allow", "block", "ask"] },
     "automaticDownloads": { "type": "AUTOMATIC_DOWNLOADS", "takes": ["allow", "block", "ask"] },

@@ -49,6 +49,7 @@ constexpr SettingType kTypes[] = {
     {"autoplay", ContentSettingsType::AUTOPLAY},
     {"autoPictureInPicture", ContentSettingsType::AUTO_PICTURE_IN_PICTURE},
     {"javascript", ContentSettingsType::JAVASCRIPT},
+    {"javascriptOptimizer", ContentSettingsType::JAVASCRIPT_OPTIMIZER},
     {"images", ContentSettingsType::IMAGES},
     {"clipboard", ContentSettingsType::CLIPBOARD_READ_WRITE},
     {"automaticDownloads", ContentSettingsType::AUTOMATIC_DOWNLOADS},

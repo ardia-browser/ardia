@@ -791,7 +791,7 @@
     "productionLines": 771
   },
   "crates/ui/src/settings/data.rs": {
-    "productionLines": 959,
+    "productionLines": 880,
     "structBools": {
       "InstalledExtension": 6
     }

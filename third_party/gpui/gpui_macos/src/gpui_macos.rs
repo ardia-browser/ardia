@@ -135,6 +135,14 @@ pub fn wait_for_last_frame(window: &dyn gpui::PlatformWindow) -> anyhow::Result<
 }
 
 #[doc(hidden)]
+#[cfg(feature = "test-support")]
+pub fn take_last_frame(
+    window: &dyn gpui::PlatformWindow,
+) -> anyhow::Result<impl FnOnce() -> anyhow::Result<()> + use<>> {
+    window::take_last_frame(window)
+}
+
+#[doc(hidden)]
 pub fn read_pasteboard_with_name(name: &str) -> Option<gpui::ClipboardItem> {
     pasteboard::Pasteboard::with_name(name).read()
 }

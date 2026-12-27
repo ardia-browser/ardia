@@ -6518,10 +6518,12 @@ mod macos {
         let stall = gpui_macos::stall_gpu_queue(&*window).expect("a stalled GPU queue");
         let moving = Rc::new(Cell::new(true));
         let link_frames = Rc::new(RefCell::new(Vec::new()));
+        let submitted = Rc::new(RefCell::new(Vec::new()));
         let waker = window.frame_waker().unwrap();
         window.on_request_frame(Box::new({
             let window = Rc::downgrade(&window);
             let (moving, link_frames, waker) = (moving.clone(), link_frames.clone(), waker.clone());
+            let submitted = submitted.clone();
             move |options| {
                 let window = window.upgrade().unwrap();
                 let step = link_frames.borrow().len();
@@ -6529,6 +6531,11 @@ mod macos {
                 scene.traffic_lights = Some((point(px(18. + step as f32), px(26.)), 1.));
                 gpui_macos::wait_for_drawable(&*window).expect("a drawable to draw into");
                 let drew = window.draw(&scene);
+                if drew {
+                    submitted.borrow_mut().push(
+                        gpui_macos::take_last_frame(&*window).expect("a drawn frame is submitted"),
+                    );
+                }
                 if options.target_presented_at.is_some() {
                     link_frames
                         .borrow_mut()
@@ -6585,6 +6592,11 @@ mod macos {
             "the newest frame reaches the screen: {}",
             window.debug_state()
         );
+        let submitted = submitted.take();
+        assert!(submitted.len() >= 6);
+        for rendered in submitted {
+            rendered().expect("every submitted frame renders");
+        }
         assert!(renderer(&*window, "deferred_presents_presented") > presented);
         assert!(
             link_frames

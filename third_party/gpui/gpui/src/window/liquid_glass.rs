@@ -157,7 +157,7 @@ impl Window {
             && !self.next_frame.scene.is_capturing()
             && self.next_frame.scene.allows_glass_surface();
         if !above {
-            return self.with_opacity(surface.alpha, true, |window| {
+            let paint = |window: &mut Self| {
                 window.paint_liquid_glass(PaintLiquidGlass {
                     id: surface.id,
                     bounds: surface.bounds,
@@ -169,7 +169,12 @@ impl Window {
                     triangle: None,
                 });
                 paint(window)
-            });
+            };
+            return if self.composites_glass_surfaces() {
+                self.with_undimmed_content(|window| window.with_opacity(Some(alpha), true, paint))
+            } else {
+                self.with_opacity(surface.alpha, true, paint)
+            };
         }
         let id = match surface.id {
             Some(id) => id & !IMPLICIT_ID,

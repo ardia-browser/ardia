@@ -5149,12 +5149,19 @@ pub(crate) fn stall_gpu_queue(window: &dyn PlatformWindow) -> Result<renderer::G
 
 #[cfg(feature = "test-support")]
 pub(crate) fn wait_for_last_frame(window: &dyn PlatformWindow) -> Result<()> {
+    take_last_frame(window)?()
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn take_last_frame(
+    window: &dyn PlatformWindow,
+) -> Result<impl FnOnce() -> Result<()> + use<>> {
     let frame = test_window_state(window)?
         .lock()
         .renderer
         .take_last_command_buffer()
         .ok_or_else(|| anyhow::anyhow!("the window did not submit a Metal frame"))?;
-    renderer::wait_until_rendered(&frame)
+    Ok(move || renderer::wait_until_rendered(&frame))
 }
 
 #[inline]

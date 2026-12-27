@@ -10,7 +10,7 @@ pub use engine_offer::{OfferedEngine, offered_engine};
 pub use quiet::{QuietPart, quiet_note};
 use request::take_preferred_source;
 pub use request::{PreferredSource, drop_untaken_request, request_source};
-pub use shortfall::{Shortfall, shortfall};
+pub use shortfall::{CANCELLED, Shortfall, shortfall};
 
 use crate::primitives::tokens::typography::TextRole;
 use std::sync::Arc;

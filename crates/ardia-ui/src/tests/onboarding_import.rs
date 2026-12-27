@@ -14,7 +14,7 @@ use crate::host_data::{
     StageState,
 };
 use crate::i18n::{Locale, with_locale};
-use crate::import::{DONE_DELAY, ImportWindowView, Stage};
+use crate::import::{CANCELLED, DONE_DELAY, ImportWindowView, Stage};
 use crate::mock::{HostCall, MockUiHost};
 use crate::onboarding::OnboardingWindowView;
 use crate::onboarding::flow::{QuestionId, Source, patch};
@@ -564,6 +564,37 @@ fn a_safari_import_to_try_again_never_reads_as_incomplete(cx: &mut TestAppContex
     }
 }
 
+#[gpui::test]
+fn a_cancelled_safari_import_reads_as_incomplete(cx: &mut TestAppContext) {
+    let (host, handle) = welcome(cx);
+    let on_a_mac = |cx: &mut TestAppContext| {
+        handle.with_view(cx, |view, _, _| {
+            let safari = |app: &str| app.ends_with("/Safari.app");
+            view.tiles = source_tiles_on(true, safari, &[]);
+        });
+        card(cx, handle, Source::Safari)[0].clone()
+    };
+    for (button, cancelled, title) in [
+        ("Import from Safari", true, "Import from Safari incomplete"),
+        ("Import Again", false, "Imported from Safari"),
+        ("Import Again", true, "Import from Safari incomplete"),
+    ] {
+        on_a_mac(cx);
+        let import = press_import(cx, &host, handle, button);
+        send(cx, import, "import:safariFile:/exports/Safari.zip");
+        let mut progress = host.import_progress().expect("a run");
+        if cancelled {
+            progress.fail(CANCELLED.to_owned());
+        } else {
+            progress.finished = true;
+        }
+        host.set_import_progress(Some(progress));
+        send(cx, import, "import:cancel");
+        assert!(import_window(cx).is_none(), "the window closed");
+        assert_eq!(on_a_mac(cx), title);
+    }
+}
+
 fn no_english(text: &str) {
     let mut rest = text.to_owned();
     for name in ["Google Chrome", "Chrome", "Windows", "Mac", "Cookie"] {
@@ -645,7 +676,7 @@ fn the_card_says_incomplete_exactly_when_the_import_window_shows_a_shortfall(
     for (history, error, note, complete) in [
         (StageState::Done, None, None, true),
         (failed.clone(), None, None, false),
-        (failed, Some("Cancelled"), None, false),
+        (failed, Some(CANCELLED), None, false),
         (StageState::Done, Some("disk full"), None, false),
         (StageState::Done, None, Some("2 cards stayed."), false),
     ] {

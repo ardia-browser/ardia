@@ -2,7 +2,7 @@ use gpui::Context;
 
 use crate::host_data::{ImportProgress, StageState};
 use crate::i18n::{t, tf};
-use crate::import::{SAFARI, SAFARI_EXPORT, shortfall};
+use crate::import::{CANCELLED, SAFARI, SAFARI_EXPORT, shortfall};
 use crate::onboarding::OnboardingWindowView;
 
 use super::{Candidate, GROUPS, SourceTile};
@@ -23,7 +23,7 @@ pub fn import_id(progress: &ImportProgress) -> &str {
 
 fn safari_asks_to_try_again(progress: &ImportProgress) -> bool {
     import_id(progress) == SAFARI
-        && progress.error.is_some()
+        && progress.error.as_ref().is_some_and(|e| e != CANCELLED)
         && !progress.stages.iter().any(|s| s.state == StageState::Done)
 }
 

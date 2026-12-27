@@ -1,6 +1,8 @@
 use super::kind_look;
 use crate::host_data::{ImportProgress, StageState};
 
+pub const CANCELLED: &str = "Cancelled";
+
 #[derive(Debug, Default, PartialEq)]
 pub struct Shortfall {
     pub failed: Vec<String>,

@@ -58,13 +58,13 @@ int main() {
   };
   const std::optional<int> none;
   for (const Case& test : std::vector<Case>{
-           {in_full, none, 1, {}, 1},         {in_full, none, kCurrent, {}, 1},
+           {in_full, none, 1, {}, 1},         {in_full, none, kCurrent, {}, kCurrent},
            {in_full, none, 2, empty, 2},      {in_empty, none, kCurrent, empty, kCurrent},
            {in_full, none, 9, {}, 9},         {in_full, none, 404, {}, 404},
            {nowhere, none, kCurrent, {}, kCurrent}, {in_full, 10, none, {}, none},
            {in_full, 10, 1, {}, none},        {in_full, 11, 1, {}, none},
            {in_full, 11, kCurrent, {}, none}, {in_full, 30, 1, elsewhere, 1},
-           {in_full, 30, kCurrent, elsewhere, 1}, {in_full, 10, 2, empty, 2},
+           {in_full, 30, kCurrent, elsewhere, kCurrent}, {in_full, 10, 2, empty, 2},
            {in_empty, 10, kCurrent, empty, kCurrent}, {in_full, 90, 1, {}, 1},
            {in_full, 404, 1, {}, 1},          {in_full, 10, 9, {}, 9},
            {in_full, 90, 9, {}, 9},           {nowhere, 10, kCurrent, {}, kCurrent}}) {

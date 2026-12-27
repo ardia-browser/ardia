@@ -1029,7 +1029,7 @@ new file mode 100644
 index 0000000..a991627
 --- /dev/null
 +++ b/chrome/browser/extensions/ardia_app_windows.cc
-@@ -0,0 +1,1601 @@
+@@ -0,0 +1,1600 @@
 +#include "chrome/browser/extensions/ardia_app_windows.h"
 +
 +#include <algorithm>
@@ -2588,7 +2588,6 @@ index 0000000..a991627
 +  if (TabsOf(*seen).empty()) {
 +    return "The specified window has no web tab.";
 +  }
-+  window_id = seen;
 +  const std::optional<int> home = tab_id ? WindowOfTab(*tab_id) : std::nullopt;
 +  if (!home || !CanSee(function, *home)) {
 +    return std::nullopt;

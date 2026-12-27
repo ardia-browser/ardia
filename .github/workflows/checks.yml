@@ -28,6 +28,7 @@ on:
       - "scripts/**"
       - "extras/**"
       - "spec/privacy.md"
+      - "spec/code-map.json"
       - "spec/engine/build.md"
       - "spec/engine/build-windows.md"
       - "spec/engine/desktop-tab-ops.json"
@@ -193,6 +194,7 @@ jobs:
               "repo": [
                 "packages/**",
                 "spec/privacy.md",
+                "spec/code-map.json",
                 "spec/engine/build.md",
                 "spec/engine/build-windows.md",
                 "spec/engine/desktop-tab-ops.json",

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { accessSync, constants, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -193,6 +194,91 @@ test("both sides build with the same flags, and files the before build left olde
   const fresh = (path) => answer(`print(json.dumps(pathlib.Path(${JSON.stringify(join(films.repo, path))}).stat().st_mtime > 1600000000))`);
   assert.deepEqual([fresh("source"), fresh("scripts/linux/build-gpui.sh")], [true, false]);
   assert.equal(existsSync(join(films.dir, "first/film-linux-app", films.name(films.head))), false, "after is never kept");
+});
+
+test("only a kept engine that someone built by hand on a branch here is handed to the run", () => {
+  const found = (run = {}, artifacts = [{ name: "engine-dev-linux-x64", expired: false }]) => {
+    const said = { path: ".github/workflows/engine-ci.yml", event: "workflow_dispatch", head_branch: "fix", head_repository: { full_name: "ardia-browser/ardia" }, ...run };
+    const ran = python(`said, artifacts = json.loads(${JSON.stringify(JSON.stringify([said, artifacts]))})
+film.output = lambda *command: ("${SHA}" if command[0] == "git" else json.dumps(said if command[-1].endswith("/runs/9") else {"artifacts": artifacts}))
+film.find = lambda sha: "7/kept"
+sys.argv = ["film-linux-app", "find", "--before", "main", "--engine", "9"]
+sys.exit(film.main())`);
+    assert.equal(ran.status === 0, ran.stdout !== "", "a refused engine prints nothing");
+    return ran.stdout || ran.stderr;
+  };
+  assert.equal(found(), "--download 7/kept --download 9/engine-dev-linux-x64\n");
+  const byHand = /isn't an Engine CI run that someone started by hand on a branch/;
+  for (const run of [{ event: "pull_request" }, { path: ".github/workflows/linux.yml" }, { head_branch: "main" }, { head_repository: { full_name: "someone/ardia" } }]) assert.match(found(run), byHand, JSON.stringify(run));
+  assert.match(found({ head_repository: null }), /couldn't read run 9/);
+  for (const artifacts of [[], [{ name: "engine-dev-linux-x64", expired: true }], [{ name: "engine-dev-win-x64", expired: false }]]) assert.match(found({}, artifacts), /has no engine-dev-linux-x64/);
+});
+
+test("the after side gets the engine only when it is whole and built from this checkout's engine sources", (t) => {
+  const films = lab(t);
+  const folder = join(films.dir, "downloads/9/engine-dev-linux-x64");
+  const archive = join(folder, "ArdiaCore-abc-linux-x64.tar.xz");
+  const pack = (...browsers) => {
+    const tree = mkdtempSync(join(films.dir, "tree-"));
+    for (const browser of browsers) {
+      mkdirSync(join(tree, browser), { recursive: true });
+      writeFileSync(join(tree, browser, "chrome"), "browser", { mode: 0o755 });
+      writeFileSync(join(tree, browser, "resources.pak"), "pak");
+    }
+    rmSync(folder, { recursive: true, force: true });
+    mkdirSync(folder, { recursive: true });
+    execFileSync("python3", ["-I", "-c", "import sys, tarfile\nwith tarfile.open(sys.argv[1], 'w:xz') as t: t.add(sys.argv[2], 'top')", archive, tree]);
+    writeFileSync(`${archive}.sha256`, `${createHash("sha256").update(readFileSync(archive)).digest("hex")}  ArdiaCore-abc-linux-x64.tar.xz\n`);
+    writeFileSync(join(folder, "ArdiaCore-abc-linux-x64-symbols.tar.xz"), "symbols");
+    writeFileSync(join(folder, "engine-key"), "key-of-this-checkout\n");
+  };
+  mkdirSync(join(films.repo, "engine"));
+  writeFileSync(join(films.repo, "engine/engine-key.sh"), '#!/bin/bash\n[ "$*" = "--platform linux HEAD" ] && echo key-of-this-checkout\n', { mode: 0o755 });
+  const after = () => films.run(["after", "--engine", "9", "--out", films.out]);
+  assert.match(after().stderr, /pass --download 9\/engine-dev-linux-x64/);
+  pack("ardiacore-linux-x64");
+  for (const again of [1, 2]) {
+    const ran = after();
+    assert.equal(ran.status, 0, ran.stderr);
+    assert.match(ran.stdout, new RegExp(`engine key-of-this- of run 9, chrome SHA-256 ${createHash("sha256").update("browser").digest("hex")}`), `film ${again}`);
+    assert.equal(readFileSync(join(films.out, "engine/resources.pak"), "utf8"), "pak");
+    assert.doesNotThrow(() => accessSync(join(films.out, "engine/chrome"), constants.X_OK));
+    assert.equal(existsSync(join(films.out, "engine-unpacked")), false);
+    assert.equal(films.library(films.out), "head");
+  }
+  const builds = films.built().length;
+  const refusals = [
+    [() => writeFileSync(archive, "cut short"), /doesn't match its checksum/],
+    [() => writeFileSync(`${archive}.sha256`, ""), /doesn't match its checksum/],
+    [() => rmSync(`${archive}.sha256`), /No such file/],
+    [() => writeFileSync(join(folder, "engine-key"), "key-of-another-commit\n"), /this checkout's engine sources make/],
+    [() => cpSync(archive, join(folder, "ArdiaCore-two-linux-x64.tar.xz")), /brought 2 engine archives/],
+    [() => pack("one", "two"), /holds 2 browsers/],
+    [() => pack(), /holds 0 browsers/],
+  ];
+  for (const [harm, why] of refusals) {
+    pack("ardiacore-linux-x64");
+    harm();
+    const refused = after();
+    assert.equal(refused.status, 1, String(why));
+    assert.match(refused.stderr, why);
+  }
+  assert.equal(films.built().length, builds, "a refused engine stops the film before anything compiles");
+});
+
+test("only the Linux tool takes an engine, and only where it is used", () => {
+  const refuses = (tool, ...args) => spawnSync("python3", ["-I", "-B", join(root, "scripts/agent", tool), ...args, "--engine", "9"], { encoding: "utf8", timeout: 60_000 }).stderr;
+  assert.match(refuses("film-linux-app", "before", "--before", SHA, "--out", "x"), /unrecognized arguments: --engine/);
+  assert.match(refuses("film-macos-app", "after", "--out", "x"), /unrecognized arguments: --engine/);
+});
+
+test("the engine's name and workflow are the ones Engine CI uses", () => {
+  const path = answer("print(json.dumps(film.ENGINE_WORKFLOW))");
+  const uploads = Object.values(YAML.parse(readFileSync(join(root, path), "utf8")).jobs).flatMap(({ steps = [] }) => steps).filter((one) => one.uses?.startsWith("actions/upload-artifact@"));
+  const byHand = uploads.find((one) => one.with.name === "engine-dev-${{ matrix.platform }}");
+  assert.equal(answer("print(json.dumps(film.ENGINE))"), "engine-dev-linux-x64");
+  assert.match(byHand.if, /github\.event_name == 'workflow_dispatch'/);
+  assert.equal(byHand.with["retention-days"], 3);
 });
 
 test("--help names the runner and system that before and after accept", () => {

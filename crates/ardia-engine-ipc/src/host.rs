@@ -1,8 +1,8 @@
 use std::collections::VecDeque;
 use std::io::{self, Write};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError, sync_channel};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -17,6 +17,12 @@ use crate::process::{EngineChannel, EngineLaunch, EngineProcess};
 use crate::supervisor::{
     KillReason, Supervisor, SupervisorAction, SupervisorConfig, SupervisorInput, SupervisorState,
 };
+
+mod intake;
+mod ledger;
+
+use intake::{Intake, deliver_loop};
+use ledger::{Ledger, locked};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HostConfig {
@@ -43,6 +49,7 @@ impl Default for HostConfig {
 
 const MAX_PENDING_LIFECYCLE: usize = 256;
 const DELIVERY_RETRY: Duration = Duration::from_millis(1);
+const LAST_WORDS: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Copy)]
 struct Clock {
@@ -168,6 +175,17 @@ struct Generation {
     seen_frame_ms: u64,
     dropped: Arc<AtomicU64>,
     cancelled: Arc<AtomicBool>,
+    reader: Option<JoinHandle<()>>,
+}
+
+impl Generation {
+    fn read_its_last_words(&self) {
+        let deadline = Instant::now() + LAST_WORDS;
+        while self.reader.as_ref().is_some_and(|it| !it.is_finished()) && Instant::now() < deadline
+        {
+            thread::park_timeout(DELIVERY_RETRY);
+        }
+    }
 }
 
 struct Driver {
@@ -178,6 +196,8 @@ struct Driver {
     commands: Receiver<OutboundCommand>,
     events: SyncSender<Stamped<EngineEvent>>,
     published_epoch: Arc<AtomicU64>,
+    refused: Arc<AtomicU64>,
+    ledger: Arc<Mutex<Ledger>>,
     shared: Arc<Shared>,
     generation: Option<Generation>,
     stalled: Option<Vec<u8>>,
@@ -200,6 +220,8 @@ impl Driver {
             commands: side.commands,
             events: side.events,
             published_epoch: side.published_epoch,
+            refused: side.refused,
+            ledger: Arc::default(),
             shared,
             generation: None,
             stalled: None,
@@ -256,6 +278,13 @@ impl Driver {
     }
 
     fn forward_command(&mut self, outbound: OutboundCommand) {
+        let running = self.generation.as_ref().map(|it| it.epoch);
+        if running != Some(outbound.epoch) {
+            locked(&self.ledger).refused(&outbound.command);
+            self.refused.fetch_add(1, Ordering::AcqRel);
+            return;
+        }
+        locked(&self.ledger).sent(&outbound.command);
         match (ShellMessage::Command {
             seq: outbound.seq.0,
             command: outbound.command,
@@ -329,6 +358,9 @@ impl Driver {
                 health::count_loss(reason, ended.is_some(), self.supervisor.state());
                 if let Some(mut generation) = ended {
                     self.teardown(&mut generation);
+                    if loss_reason(reason).is_some() {
+                        generation.read_its_last_words();
+                    }
                 }
                 self.stalled = None;
                 if let Some(reason) = loss_reason(reason) {
@@ -361,7 +393,8 @@ impl Driver {
                     .engine_pid
                     .store(process.id(), Ordering::Release);
                 let replacing = self.last_loss.take();
-                self.emit(epoch, EngineEvent::Started { replacing });
+                let pages = locked(&self.ledger).hand_over_to(epoch);
+                self.emit(epoch, EngineEvent::Started { replacing, pages });
                 let generation = self.wire(epoch, process, channel);
                 self.generation = Some(generation);
             }
@@ -408,15 +441,19 @@ impl Driver {
             last_frame_ms: Arc::clone(&last_frame_ms),
             dropped: Arc::clone(&dropped),
             clock: self.clock,
+            ledger: Arc::clone(&self.ledger),
+            resync_owed: false,
+            delivering: true,
         };
         let reader_name = format!("ardia-engine-reader-{}", epoch.get());
-        if let Err(error) = thread::Builder::new().name(reader_name).spawn({
+        let reader = thread::Builder::new().name(reader_name).spawn({
             let live = LiveThread::enter(&self.shared.io_threads);
             move || {
                 let _live = live;
                 read_loop(reader, intake);
             }
-        }) {
+        });
+        if let Err(error) = &reader {
             log::error!(
                 "engine ipc: starting the reader for epoch {} failed: {error}",
                 epoch.get()
@@ -445,6 +482,7 @@ impl Driver {
             seen_frame_ms: 0,
             dropped,
             cancelled,
+            reader: reader.ok(),
         }
     }
 
@@ -511,33 +549,7 @@ fn write_loop(inbox: Receiver<Vec<u8>>, mut writer: Box<dyn Write + Send>) {
     }
 }
 
-struct Intake {
-    epoch: EngineEpoch,
-    backlog: SyncSender<Stamped<EngineEvent>>,
-    last_frame_ms: Arc<AtomicU64>,
-    dropped: Arc<AtomicU64>,
-    clock: Clock,
-}
-
-impl Intake {
-    fn mark_alive(&self) {
-        self.last_frame_ms
-            .store(self.clock.now_ms().max(1), Ordering::Release);
-    }
-
-    fn hold(&self, event: Stamped<EngineEvent>) -> bool {
-        match self.backlog.try_send(event) {
-            Ok(()) => true,
-            Err(TrySendError::Full(_)) => {
-                self.dropped.fetch_add(1, Ordering::AcqRel);
-                true
-            }
-            Err(TrySendError::Disconnected(_)) => false,
-        }
-    }
-}
-
-fn read_loop(reader: Box<dyn io::Read + Send>, intake: Intake) {
+fn read_loop(reader: Box<dyn io::Read + Send>, mut intake: Intake) {
     let epoch = intake.epoch;
     let mut frames = FrameReader::new(reader);
     loop {
@@ -567,33 +579,6 @@ fn read_loop(reader: Box<dyn io::Read + Send>, intake: Intake) {
                 continue;
             }
         };
-        intake.mark_alive();
-        if let Some(value) = stamped.value.into_event(epoch)
-            && !intake.hold(Stamped { epoch, value })
-        {
-            return;
-        }
-    }
-}
-
-fn deliver_loop(
-    pending: Receiver<Stamped<EngineEvent>>,
-    events: SyncSender<Stamped<EngineEvent>>,
-    cancelled: Arc<AtomicBool>,
-) {
-    while let Ok(mut next) = pending.recv() {
-        loop {
-            if cancelled.load(Ordering::Acquire) {
-                return;
-            }
-            match events.try_send(next) {
-                Ok(()) => break,
-                Err(TrySendError::Disconnected(_)) => return,
-                Err(TrySendError::Full(back)) => {
-                    next = back;
-                    thread::park_timeout(DELIVERY_RETRY);
-                }
-            }
-        }
+        intake.accept(stamped.value);
     }
 }

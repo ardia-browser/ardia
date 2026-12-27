@@ -367,6 +367,34 @@ void AClosingWindowGoesAfterItsLastTab() {
               {.change = Change::kWindowRemoved, .window = 5}}));
 }
 
+void ARemovalAnswersAfterTheWindowsLastTabIsGone() {
+  using windows::Removal;
+  using windows::RemovalState;
+  const auto state = [](const Snapshot& live, const Snapshot& announced,
+                        bool expired) {
+    return RemovalState(live.Find(5) != nullptr, announced.Find(5) != nullptr,
+                        expired);
+  };
+  const Snapshot open = One(5, {1, 2}, 1, 5);
+  const Snapshot live = One(6, {3}, 3, 6);
+  EXPECT(state(open, open, false) == Removal::kWaiting);
+  Snapshot announced = live;
+  windows::KeepClosingWindows(open, {1, 2}, announced);
+  EXPECT(state(live, announced, false) == Removal::kWaiting);
+  Snapshot one_left = live;
+  windows::KeepClosingWindows(announced, {2}, one_left);
+  EXPECT(state(live, one_left, false) == Removal::kWaiting);
+  EXPECT(state(live, one_left, true) == Removal::kDone);
+  Snapshot none_left = live;
+  windows::KeepClosingWindows(one_left, {}, none_left);
+  EXPECT(state(live, none_left, false) == Removal::kDone);
+  for (bool said : {false, true}) {
+    EXPECT(RemovalState(true, said, false) == Removal::kWaiting);
+    EXPECT(RemovalState(true, said, true) == Removal::kRefused);
+    EXPECT(RemovalState(false, said, true) == Removal::kDone);
+  }
+}
+
 void ATabThatLeavesAClosingWindowDoesNotHoldItOpen() {
   const Snapshot before = One(5, {1}, 1, 5);
   Snapshot after = One(6, {1}, 1, 6);
@@ -497,6 +525,7 @@ int main() {
   AMoveAcrossWindowsDetachesThenAttachesOnce();
   MovingTheLastTabOutRemovesTheWindowAfterTheTabEvents();
   AClosingWindowGoesAfterItsLastTab();
+  ARemovalAnswersAfterTheWindowsLastTabIsGone();
   ATabThatLeavesAClosingWindowDoesNotHoldItOpen();
   LosingFocusEverywhereSaysNone();
   ATabArrivingFromOutsideIsAttached();

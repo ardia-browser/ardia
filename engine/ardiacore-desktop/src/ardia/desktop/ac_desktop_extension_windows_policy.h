@@ -312,6 +312,15 @@ inline void KeepClosingWindows(const Snapshot& before,
   }
 }
 
+enum class Removal { kWaiting, kDone, kRefused };
+
+inline Removal RemovalState(bool open, bool announced, bool expired) {
+  if (!open && (!announced || expired)) {
+    return Removal::kDone;
+  }
+  return expired ? Removal::kRefused : Removal::kWaiting;
+}
+
 inline std::vector<Event> Diff(const Snapshot& before,
                                const Snapshot& after,
                                const std::set<int>& arrived = {}) {

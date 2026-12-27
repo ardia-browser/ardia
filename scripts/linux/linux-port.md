@@ -2232,7 +2232,8 @@ Linux reads calendars from Evolution Data Server, which GNOME Online Accounts, G
     window events in Firefox's order.
   - `tabs.move`, `windows.create`, `windows.update` (`focused`, `state`) and `windows.remove` come back to the app
     as request events. Each call answers once a snapshot lists its id in `done`, except `windows.remove`, which is
-    never listed there and answers once its window leaves the registry. A request the app refuses fails with the
+    never listed there and answers once extensions have been told that the window's last tab and then the window are
+    gone. A page that takes longer than the 3 s doesn't turn that into an error. A request the app refuses fails with the
     app's `extensionRequestFailed` message; one that gets no answer fails after 3 s.
   - `windows.create` answers once the tabs it opened have an engine tab, so the answer lists them. A tab that never
     gets one, or a window that never gets the focus or the state asked for, holds the answer for 2 s, and then it lists

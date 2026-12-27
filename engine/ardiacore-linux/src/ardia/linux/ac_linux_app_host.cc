@@ -2921,12 +2921,16 @@ class LinuxAppHost : public BrowserCollectionObserver,
     hosted.corners = PageCornersArg(args, *placement);
     hosted.placement_seq = seq;
     hosted.placement_shown_now = shown_now;
-    if (!WaylandPageAttachedTo(browser, window_handle)) {
+    ui::BaseWindow* window = browser->GetWindow();
+    const bool attached = WaylandPageAttachedTo(browser, window_handle);
+    if (!attached && !(window && window->IsVisible())) {
       return ErrorDict("the page is not attached to this window yet");
     }
-    return ApplyPlacement(browser, hosted, window_handle)
-               ? OkDict()
-               : ErrorDict("the page could not be placed");
+    const bool placed = ApplyPlacement(browser, hosted, window_handle);
+    if (!attached) {
+      return ErrorDict("the page has its size but is not attached to this window yet");
+    }
+    return placed ? OkDict() : ErrorDict("the page could not be placed");
   }
 
   bool ApplyPlacement(Browser* browser,

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import land from "../.github/land/gate.cjs";
 import design from "../tools/lint-rules/design-system.cjs";
+import splitBaselines from "../tools/lint-rules/split-baselines.cjs";
 import { execFileSync } from "node:child_process";
 import { existsSync, globSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -3912,9 +3913,9 @@ function checkRustStructure(paths, ceilings, source = read) {
       check(productionLines, path, lines, lineLimit);
     }
   }
-  assert.deepEqual(changes, [], "split growing files or structs so they stay within scripts/gpui-structure-baseline.json");
+  assert.deepEqual(changes, [], "split growing files or structs so they stay within their file in scripts/gpui-invariants/structure-baselines");
   const gone = [...Object.keys(productionLines).filter((path) => !paths.includes(path)), ...Object.keys(structBools).filter((name) => !structs.has(name))];
-  assert.deepEqual(gone, [], "delete the scripts/gpui-structure-baseline.json entries of files and structs that no longer exist");
+  assert.deepEqual(gone, [], "delete the scripts/gpui-invariants/structure-baselines entries of files and structs that no longer exist");
 }
 
 const crateRustPaths = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "crates/*.rs"], { cwd: root, encoding: "utf8" })
@@ -4088,7 +4089,7 @@ test("a caught GPU call catches every kind of error, since any other kind ends t
 });
 
 test("Rust files stay within 600 production lines and structs within three bool fields", () => {
-  checkRustStructure(crateRustPaths, JSON.parse(read("scripts/gpui-structure-baseline.json")));
+  checkRustStructure(crateRustPaths, splitBaselines.readStructure(root));
 });
 
 function viewsByAppearance(sources) {
@@ -4162,6 +4163,26 @@ test("the Rust ratchet catches new and growing files and structs at their exact 
   check(`${lines}struct Flags;`, ceilings);
   assert.throws(() => check(lines, ceilings), /lib\.rs::Flags/);
   assert.throws(() => check(flags + " }", { ...clean, productionLines: { "crates/demo/src/deleted.rs": 700 } }), /deleted\.rs/);
+  const folder = mkdtempSync(join(tmpdir(), "structure-baselines-"));
+  try {
+    const other = "crates/other/src/lib.rs";
+    for (const [file, baseline] of [[path, { productionLines: 602, structBools: { Flags: 4 } }], [other, { productionLines: 601 }]]) {
+      const target = join(folder, splitBaselines.STRUCTURE, `${file}.json`);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, JSON.stringify(baseline));
+    }
+    const split = splitBaselines.readStructure(folder);
+    const both = (one, two, paths = [path, other]) => checkRustStructure(paths, split, (file) => file === path ? one : two);
+    const more = "fn one_more() {}\n";
+    both(large + more, lines + more);
+    both(large, lines);
+    assert.throws(() => both(large, lines + more + more), /crates\/other\/src\/lib\.rs 602 exceeds 601/, "room in one file is not room in another");
+    assert.throws(() => both(large + more + more, lines), /crates\/demo\/src\/lib\.rs 603 exceeds 602/);
+    assert.throws(() => both(large.replace("d: bool", "d: bool, e: bool"), lines), /Flags 5 exceeds 4/);
+    assert.throws(() => both(large, lines, [path]), /crates\/other\/src\/lib\.rs/);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });
 
 test("the Rust ratchet only exempts out-of-line modules that require test", () => {

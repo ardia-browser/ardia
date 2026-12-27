@@ -16,14 +16,18 @@ pub(crate) struct UnseenPresses {
     raw_since_dispatch: u32,
 }
 
-pub(crate) fn select(xcb: &XCBConnection, root: xproto::Window) -> anyhow::Result<()> {
+pub(crate) fn select(
+    xcb: &XCBConnection,
+    root: xproto::Window,
+    also: xinput::XIEventMask,
+) -> anyhow::Result<()> {
     check_reply(
-        || "X11 XiSelectEvents for raw button presses failed.",
+        || "X11 XiSelectEvents for raw events failed.",
         xcb.xinput_xi_select_events(
             root,
             &[xinput::EventMask {
                 deviceid: XINPUT_ALL_DEVICE_GROUPS,
-                mask: vec![xinput::XIEventMask::RAW_BUTTON_PRESS],
+                mask: vec![xinput::XIEventMask::RAW_BUTTON_PRESS | also],
             }],
         ),
     )

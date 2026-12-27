@@ -21,12 +21,32 @@ const DESKTOP_HOSTS_ONLY_OPS = new Map([
     "engine.setDefaultSearchEngine",
     "syncs Chromium's own page context menu search, which the Linux and Windows hosts show; macOS builds its own menu",
   ],
+  [
+    "window.extensionShortcut",
+    "offers a key the app didn't use to extensions; on macOS the engine owns the window and sees every key itself",
+  ],
+  [
+    "window.extensionWindow",
+    "tells an extension which Browsers make up an Ardia window; on macOS a Chromium window already is one",
+  ],
+  [
+    "window.extensionWindowClosing",
+    "says an Ardia window closes as a whole before its tabs do; on macOS Chromium closes the window itself",
+  ],
+  [
+    "window.extensionRequestFailed",
+    "refuses a tab or window request the engine sent the app; on macOS Chromium carries those out itself",
+  ],
+  [
+    "profile.clearBrowsingData",
+    "macOS calls the ac_browsing_data_clear service behind it directly",
+  ],
 ]);
 const EXTENSION_VIEW_ONLY_OPS = new Set(["setPopupMaxHeight"]);
 const ALLOWED_DESKTOP_VERBS = new Set(["tab.op", "tab.call", "tab.close", "tab.show"]);
 const ALLOWED_MACOS_DISPATCHES = new Set(["TabOps", "tabAsync", "ffi", "alias"]);
 const OUT_OF_SCOPE_TAB_HANDLERS = {
-  macTabOps: new Set(["info", "pageWindowDragDocumentCurrent", "popupFeatures"]),
+  macTabOps: new Set(["closeAgreed", "info", "pageWindowDragDocumentCurrent", "popupFeatures"]),
   macTabAsync: new Set(["captureFrame", "pageWindowDragHit"]),
   sharedTabCalls: new Set(["setFrozen"]),
   winMethods: new Set([
@@ -158,7 +178,7 @@ const inferRustScope = (body) => {
   if (body.includes("\"profile.op\"") || body.includes("WireTarget::Profile") || /\bProfile\(/.test(body)) {
     return "profile";
   }
-  if (body.includes("\"window.op\"") || body.includes("open_by_op(") || body.includes("wire_window_profile_sync")) {
+  if (body.includes("\"window.op\"") || body.includes("open_by_op(") || body.includes("window_query(") || body.includes("window_op_payload(") || body.includes("wire_window_profile_sync")) {
     return "window";
   }
   if (body.includes("\"tab.op\"") || body.includes("tab_query(") || body.includes("WireTarget::Tab") || /\bTab\(/.test(body)) {
@@ -204,6 +224,8 @@ export function extractDeclaredOps() {
   for (const file of [
     "crates/ardia-engine/src/desktop_ops.rs",
     "crates/ardia-engine/src/desktop.rs",
+    "crates/ardia-engine/src/desktop/extension_requests.rs",
+    "crates/ardia-engine/src/desktop/clipboard.rs",
     "crates/ardia-engine/src/wire_engine/mod.rs",
   ]) {
     const code = production(read(file));
@@ -366,7 +388,8 @@ function extractRustRouting() {
     }
   }
   const linuxOnlyRustOps = new Set();
-  for (const fn of extractFnBlocks(desktopCode)) {
+  const clipboardCode = production(read("crates/ardia-engine/src/desktop/clipboard.rs"));
+  for (const fn of [...extractFnBlocks(desktopCode), ...extractFnBlocks(clipboardCode)]) {
     if (!/self\.backend\(\)\s*!=\s*EngineBackend::Linux[\s\S]*?EngineError::Unsupported/.test(fn.body)) {
       continue;
     }
@@ -457,6 +480,17 @@ const CONTAINER_PROFILE_OPS = new Set(["container_clear", "container_delete"]);
 const isTabCallOnlyOp = (op, routing) =>
   TAB_CALL_ONLY_TAB_OPS.has(op) || routing.tabMethodMap.has(op) || routing.directTabCallMap.has(op);
 
+function extensionWindowOps(windowOpBody) {
+  if (!windowOpBody.includes("extension_windows_.HandleWindowOp(")) return new Map();
+  const source = stripComments(read("engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_extension_windows.cc"));
+  const handler = braceBlock(
+    source,
+    /DesktopExtensionWindows::HandleWindowOp\([^)]*\)\s*\{/,
+    "DesktopExtensionWindows::HandleWindowOp",
+  );
+  return parseIfOps(handler, "op");
+}
+
 function extractLinuxHandledOps(routing, shared) {
   const apiMatch = read("engine/ardiacore-linux/src/ardia/linux/public/ardia_engine_api.h").match(
     /#define\s+ARDIA_ENGINE_API_VERSION\s+(\d+)/,
@@ -482,15 +516,7 @@ function extractLinuxHandledOps(routing, shared) {
   const engineOps = parseIfOps(engineOpBody, "op");
   const windowOpBody = braceBlock(host, /void DispatchWindowOp\([^)]*\)\s*\{/, "Linux DispatchWindowOp");
   const windowOps = parseIfOps(windowOpBody, "op");
-  if (windowOpBody.includes("extension_windows_.HandleWindowOp(")) {
-    const extensionWindows = stripComments(read("engine/ardiacore-linux/src/ardia/linux/ac_linux_extension_windows.cc"));
-    const handler = braceBlock(
-      extensionWindows,
-      /ExtensionWindows::HandleWindowOp\([^)]*\)\s*\{/,
-      "Linux ExtensionWindows::HandleWindowOp",
-    );
-    for (const [op, meta] of parseIfOps(handler, "op")) windowOps.set(op, meta);
-  }
+  for (const [op, meta] of extensionWindowOps(windowOpBody)) windowOps.set(op, meta);
   const profileBody = braceBlock(host, /void DispatchProfileOp\([^)]*\)\s*\{/, "Linux DispatchProfileOp");
   const tabOpBody = braceBlock(host, /void DispatchTabOp\([^)]*\)\s*\{/, "Linux DispatchTabOp");
   const tabCallBody = braceBlock(host, /void DispatchTabCall\([^)]*\)\s*\{/, "Linux DispatchTabCall");
@@ -711,6 +737,7 @@ function extractWindowsHandledOps(routing, shared) {
         "Windows WindowOp",
       );
       for (const op of parseIfOps(body, "op").keys()) handled.add(`window.${op}`);
+      for (const op of extensionWindowOps(body).keys()) handled.add(`window.${op}`);
       if (body.includes("DispatchDesktopWindowOp(")) {
         for (const op of shared.windowOps.keys()) handled.add(`window.${op}`);
       }

@@ -7,8 +7,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: perf-gate-${{ github.run_id }}
-  cancel-in-progress: false
+  group: perf-gate-${{ startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main' && github.ref || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   test:

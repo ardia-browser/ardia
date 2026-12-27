@@ -138,6 +138,37 @@ pub fn is_windows_default(http: Option<&str>, https: Option<&str>) -> bool {
         .all(|choice| choice.is_some_and(|id| id.eq_ignore_ascii_case(WINDOWS_PROG_ID)))
 }
 
+pub fn confirm_default_while(
+    is_default: impl Fn() -> bool,
+    waiting: &dyn Fn() -> bool,
+    wait: impl Fn(std::time::Duration),
+) -> bool {
+    const CONFIRM_WAIT: std::time::Duration = std::time::Duration::from_secs(300);
+    const CONFIRM_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
+    let started = std::time::Instant::now();
+    while started.elapsed() < CONFIRM_WAIT {
+        if is_default() {
+            return true;
+        }
+        if !waiting() {
+            return false;
+        }
+        wait(CONFIRM_EVERY);
+    }
+    false
+}
+
+pub fn windows_choice(
+    shell: Option<String>,
+    registry: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    shell.or_else(|| {
+        ["UserChoiceLatest\\ProgId", "UserChoiceLatest", "UserChoice"]
+            .into_iter()
+            .find_map(|key| registry(key).filter(|id| !id.is_empty()))
+    })
+}
+
 pub(crate) fn login_status_from_probe() -> LoginStatus {
     match crate::system_probe::login_item() {
         crate::system_probe::LoginItem::Enabled => LoginStatus::Enabled,
@@ -207,6 +238,29 @@ mod tests {
         assert!(is_windows_default(Some("ArdiaHTM"), Some("ardiahtm")));
         assert!(!is_windows_default(Some("ArdiaHTM"), Some("ChromeHTML")));
         assert!(!is_windows_default(None, Some("ArdiaHTM")));
+    }
+
+    #[test]
+    fn without_a_shell_answer_the_newest_windows_choice_beats_the_old_one() {
+        let chosen = |latest: Option<&str>, old: &str| {
+            windows_choice(None, |key| match key {
+                "UserChoiceLatest\\ProgId" => latest.map(str::to_owned),
+                "UserChoice" => Some(old.to_owned()),
+                _ => None,
+            })
+        };
+        assert_eq!(
+            chosen(Some("ArdiaHTM"), "MSEdgeHTM").as_deref(),
+            Some("ArdiaHTM")
+        );
+        assert_eq!(
+            chosen(Some("BraveHTML"), "ArdiaHTM").as_deref(),
+            Some("BraveHTML")
+        );
+        assert_eq!(chosen(None, "ArdiaHTM").as_deref(), Some("ArdiaHTM"));
+        assert_eq!(chosen(Some(""), "ArdiaHTM").as_deref(), Some("ArdiaHTM"));
+        let shell = windows_choice(Some("BraveHTML".into()), |_| Some("ArdiaHTM".into()));
+        assert_eq!(shell.as_deref(), Some("BraveHTML"));
     }
 
     #[test]

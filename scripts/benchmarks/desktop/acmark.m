@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import <ApplicationServices/ApplicationServices.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
 #import <libproc.h>
@@ -32,6 +33,7 @@ static NSMutableSet<NSNumber *> *gShownWindows;
 static os_unfair_lock gHookLock = OS_UNFAIR_LOCK_INIT;
 static _Atomic(IMP) gSetDevice;
 static _Atomic(IMP) gNextDrawable;
+static _Atomic(IMP) gSetContents;
 static _Atomic(IMP) gDrawablePresent;
 static _Atomic(BOOL) gDrawablePresentReady;
 static _Atomic(IMP) gPresentDrawable;
@@ -132,6 +134,21 @@ static id<CAMetalDrawable> MarkedNextDrawable(CAMetalLayer *layer, SEL selector)
   return drawable;
 }
 
+static void MarkedSetContents(CAMetalLayer *layer, SEL selector, id contents) {
+  IMP original = atomic_load_explicit(&gSetContents, memory_order_acquire);
+  if (original) ((void (*)(CAMetalLayer *, SEL, id))original)(layer, selector, contents);
+  if ([contents isKindOfClass:NSClassFromString(@"IOSurface")]) MarkPresentedLayer(layer);
+}
+
+static void HookSetContents(void) {
+  Method method = class_getInstanceMethod(CAMetalLayer.class, @selector(setContents:));
+  if (!method) return;
+  atomic_store_explicit(&gSetContents, method_getImplementation(method), memory_order_release);
+  if (!class_addMethod(CAMetalLayer.class, @selector(setContents:), (IMP)MarkedSetContents, method_getTypeEncoding(method))) {
+    method_setImplementation(method, (IMP)MarkedSetContents);
+  }
+}
+
 #define TURN_CAPACITY 65536
 static os_unfair_lock gTurnLock = OS_UNFAIR_LOCK_INIT;
 static double gTurnStart[TURN_CAPACITY];
@@ -223,6 +240,7 @@ static void MarkPremain(void) {
 static void MarkMetalFrames(void) {
   gShownWindows = [NSMutableSet set];
   HookDrawableClass(NSClassFromString(@"CAMetalDrawable"));
+  HookSetContents();
   Method setDevice = class_getInstanceMethod(CAMetalLayer.class, @selector(setDevice:));
   if (setDevice) {
     atomic_store_explicit(&gSetDevice, method_getImplementation(setDevice), memory_order_release);
@@ -235,13 +253,25 @@ static void MarkMetalFrames(void) {
   }
 }
 
+static void MatchHiddenLaunchPolicy(void) {
+  const char *background = getenv("ARDIA_BACKGROUND");
+  if (!background || strcmp(background, "1")) return;
+  const ProcessSerialNumber own = {0, kCurrentProcess};
+  OSStatus status = TransformProcessType(&own, kProcessTransformToBackgroundApplication);
+  if (status != noErr && NSRunningApplication.currentApplication.activationPolicy != NSApplicationActivationPolicyProhibited) {
+    fprintf(stderr, "acmark: failed to start the benchmark as a background app (%d)\n", (int)status);
+    _exit(1);
+  }
+}
+
 __attribute__((constructor)) static void Start(void) {
   const char *dir = getenv("ARDIA_DATA_DIR");
   if (!dir) return;
   if (![NSBundle.mainBundle.bundlePath hasSuffix:@".app"] || [NSBundle.mainBundle.bundlePath containsString:@"Helper"]) return;
   gOut = fopen([NSString stringWithFormat:@"%s/bench-marks.jsonl", dir].UTF8String, "a");
+  if (gOut) MarkPremain();
+  MatchHiddenLaunchPolicy();
   if (!gOut) return;
-  MarkPremain();
   if (getenv("AC_MARK_METAL")) MarkMetalFrames();
   if (getenv("AC_BENCH_TURNS")) RecordTurns(dir);
   if (getenv("AC_BENCH_KEYLOG")) {

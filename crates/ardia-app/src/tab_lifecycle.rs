@@ -6,7 +6,7 @@ mod memory_pressure;
 mod menu_sleep;
 mod power_reading;
 pub mod pressure_budget;
-mod typed_text;
+mod unsaved_work;
 mod woken;
 
 use std::collections::{HashMap, HashSet};
@@ -617,6 +617,7 @@ pub struct LifecycleBook {
     pending_system: Option<SystemState>,
     pending_busy: Option<BusyWarning>,
     tick_queued: bool,
+    pub(crate) slice_clock: pressure_budget::SliceClock,
     memory_saver_sent: Option<Value>,
     memory_saver_retry_at: Option<Millis>,
     pub(crate) battery_saver: Option<bool>,
@@ -1721,15 +1722,14 @@ impl AppCoordinator {
         let hidden_seconds = rules.hidden_ms as f64 / 1000.0;
         let mut kept_pids = HashSet::new();
         let mut slept_batch = Vec::new();
-        let slice_started = Instant::now();
+        let mut slice = self.bridge.lock().lifecycle.slice_clock.start();
         let slice_limit = asking.len();
         let mut processed = 0usize;
         let mut yielded_early = false;
         for tab in asking {
-            let elapsed_ms = u64::try_from(slice_started.elapsed().as_millis()).unwrap_or(u64::MAX);
             if !pressure_budget::PressureSlicePolicy::can_continue_slice(
                 rules.pressure,
-                elapsed_ms,
+                slice.elapsed_ms(),
                 processed,
                 slice_limit,
             ) {
@@ -1836,14 +1836,13 @@ impl AppCoordinator {
             }
         }
         let mut slept = Vec::new();
-        let slice_started = Instant::now();
+        let mut slice = self.bridge.lock().lifecycle.slice_clock.start();
         let mut processed = 0usize;
         let mut yielded_slice = false;
         for tab in plan.sleep.into_iter().take(budget) {
-            let elapsed_ms = u64::try_from(slice_started.elapsed().as_millis()).unwrap_or(u64::MAX);
             if !pressure_budget::PressureSlicePolicy::can_continue_with_budget(
                 slice_budget_ms,
-                elapsed_ms,
+                slice.elapsed_ms(),
                 processed,
                 budget,
             ) {
@@ -1962,20 +1961,7 @@ impl AppCoordinator {
             }
         };
         let slept = kept_by.is_none();
-        let from_menu = self.bridge.lock().lifecycle.menu_sleeps.settle(
-            &listed.id,
-            kept_by,
-            ardia_state::store::now_ms(),
-        );
-        if let Some(menu_sleep::MenuSleep { consent, .. }) = from_menu {
-            if let Some(reason) = kept_by {
-                ardia_telemetry::counts::add_for(consent.as_ref(), "menu_sleeps_kept_awake", 1);
-                note_menu_sleep_kept_reason(consent.as_ref(), reason.field());
-            }
-            if past_automatic {
-                ardia_telemetry::counts::add_for(consent.as_ref(), "menu_sleeps_past_automatic", 1);
-            }
-        }
+        self.settle_menu_sleep(&listed.id, kept_by, past_automatic);
         if slept {
             self.suspend_media_for_discard(&listed.id);
         } else {
@@ -2682,10 +2668,14 @@ pub(crate) mod tests {
 
     impl World {
         pub(crate) fn new(count: usize) -> World {
-            Self::on(ardia_engine::EngineBackend::Mock, count)
+            Self::on(ardia_engine::EngineBackend::Mock, count, |_| {})
         }
 
-        pub(crate) fn on(backend: ardia_engine::EngineBackend, count: usize) -> World {
+        pub(crate) fn on(
+            backend: ardia_engine::EngineBackend,
+            count: usize,
+            prepare: impl FnOnce(&AppCoordinator),
+        ) -> World {
             use ardia_state::BrowserStore;
             use ardia_state::actions::NewTab;
             use ardia_state::ids::IdGen;
@@ -2701,6 +2691,7 @@ pub(crate) mod tests {
                 std::sync::Arc::new(ardia_engine::MockBrowserEngine::started().reporting(backend));
             let shared: std::sync::Arc<dyn BrowserEngine> = engine.clone();
             let app = AppCoordinator::new(store, shared, crate::CoordinatorConfig::default());
+            prepare(&app);
             app.start();
             let window = app.store().snapshot().window_order[0].clone();
             app.dispatch_quietly(Action::NewTab {
@@ -4302,6 +4293,22 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_first_power_reading_adds_no_pass_to_a_tab_switch() {
+        let world = World::new(1);
+        let hub = world.follow(UNREAD);
+        world.pump();
+        let before = world.app.reconcile_runs();
+        let tab = world.hidden[0].clone();
+        world.app.dispatch_quietly(Action::ActivateTab { tab });
+        world.pump();
+        assert_eq!(world.app.reconcile_runs(), before + 1);
+        hub.refresh_with(|| SAVING);
+        assert_eq!(world.app.queued_jobs(), 1);
+        assert_eq!(world.saver(), Some(true));
+        assert_eq!(world.app.reconcile_runs(), before + 1);
+    }
+
+    #[test]
     fn a_power_reading_that_came_before_anyone_listened_is_not_lost() {
         let world = World::new(0);
         world.pump();
@@ -4502,6 +4509,40 @@ pub(crate) mod tests {
         );
         assert!(!world.asleep(&world.hidden[4]));
         assert!(!world.asleep(&world.front));
+    }
+
+    #[test]
+    fn a_sweep_that_runs_out_of_time_stops_and_goes_on_after_a_short_break() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let world = World::new(10);
+        let system = SystemState {
+            physical_memory: 8 << 30,
+            ..SystemState::default()
+        };
+        {
+            let book = &mut world.app.bridge.lock().lifecycle;
+            book.system = Some(system);
+            book.slice_clock = pressure_budget::SliceClock::EachStepTakes(1);
+        }
+        let now = ardia_state::store::now_ms() + 16 * 60 * MINUTE_MS;
+        for (index, tab) in world.hidden.iter().enumerate() {
+            world.seen(tab, now - (200 - index as Millis) * MINUTE_MS);
+        }
+        let mut at = now;
+        for (asleep, pause) in [
+            (2, BACKLOG_SWEEP_MS),
+            (4, BACKLOG_SWEEP_MS),
+            (5, SWEEP_EVERY_MS),
+        ] {
+            let state = world.app.store().snapshot();
+            let rules = sleep_rules(&state.settings, Some(&system)).unwrap();
+            world.app.sweep_if_due(&state, at, false);
+            let slept = world.hidden.iter().filter(|id| world.asleep(id)).count();
+            assert_eq!(slept, asleep, "two tabs fit into the 2 ms a batch may take");
+            let next = world.app.bridge.lock().lifecycle.next_sweep_at(&rules);
+            assert_eq!(next, Some(at + pause));
+            at += pause;
+        }
     }
 
     #[test]

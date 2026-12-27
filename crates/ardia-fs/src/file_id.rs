@@ -34,6 +34,18 @@ pub fn entry(path: &Path) -> std::io::Result<(Metadata, Option<FileId>)> {
     platform::entry(path)
 }
 
+pub fn same_target(a: &Path, b: &Path) -> Option<bool> {
+    match (platform::target(a), platform::target(b)) {
+        (Ok(a), Ok(b)) => Some(a == b),
+        (Ok(_), Err(problem)) | (Err(problem), Ok(_))
+            if problem.kind() == std::io::ErrorKind::NotFound =>
+        {
+            Some(false)
+        }
+        _ => None,
+    }
+}
+
 #[cfg(any(test, feature = "test-hooks"))]
 pub fn give_the_same_times(files: [&Path; 2]) {
     let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
@@ -74,5 +86,20 @@ mod tests {
         assert!(meta.is_dir() && id.is_some());
         let missing = entry(&folder.path().join("missing")).unwrap_err();
         assert_eq!(missing.kind(), std::io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn a_target_is_the_same_only_as_itself_and_two_missing_ones_are_unknown() {
+        let folder = tempfile::tempdir().unwrap();
+        let [one, other, missing, gone] =
+            ["one", "other", "missing", "gone"].map(|name| folder.path().join(name));
+        std::fs::create_dir(&one).unwrap();
+        std::fs::create_dir(&other).unwrap();
+        let again = other.join("..").join("one");
+        assert_eq!(same_target(&one, &again), Some(true));
+        assert_eq!(same_target(&one, &other), Some(false));
+        assert_eq!(same_target(&one, &missing), Some(false));
+        assert_eq!(same_target(&missing, &one), Some(false));
+        assert_eq!(same_target(&missing, &gone), None);
     }
 }

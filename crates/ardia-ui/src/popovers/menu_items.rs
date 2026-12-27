@@ -276,7 +276,7 @@ fn top_app_unloads(state: &BrowserState, tab: &Tab) -> bool {
 }
 
 fn can_sleep(state: &BrowserState, window: &BrowserWindow, tab: &Tab) -> bool {
-    tab.live.engine_tab_id.is_some()
+    ardia_state::engines::has_loaded_page(state, tab)
         && !tab.url.is_empty()
         && !tab.live.discarded
         && !matches!(tab.page.kind, PageKind::Asleep | PageKind::Frozen { .. })
@@ -1765,7 +1765,7 @@ pub fn browser_layout_items(state: &BrowserState, window: &BrowserWindow) -> Vec
     let mut shown = vec![
         MenuItem::new("layout:autoHide", "Auto-Hide Tabs")
             .icon(Icon::Eye)
-            .checked(!state.sidebar_shown(window.id.as_str()) && in_sidebar)
+            .checked(state.auto_hides_tabs(window.id.as_str()))
             .shortcut(hint(state, "toggleSidebar"))
             .msg(store(Action::ToggleSidebar {
                 window: window.id.clone(),

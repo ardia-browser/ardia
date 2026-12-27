@@ -35,8 +35,7 @@ on:
       - "crates/ardia-app/resources/ubo.sh"
       - "crates/ardia-mobile/src/lib.rs"
       - "engine/engine-key.sh"
-      - "engine/patches/chromium-mac-frame-adjustment-skips-space-query.patch"
-      - "engine/patches/chromium-mac-known-screens-off-main.patch"
+      - "engine/patches/chromium-mac-*.patch"
       - "packages/core-rs/scripts/build-xcframework.sh"
       - "packages/mobile-core/android/core.properties"
       - "packages/mobile-core/android/uniffi.toml"
@@ -96,6 +95,7 @@ jobs:
             /scripts/lint-pipefail-readers.mjs
             /extras/raycast-ardia/src/scripts.test.ts
             /scripts/**/*.test.mjs
+            /scripts/gpui-invariants/*.mjs
             /engine/*.test.mjs
             /packages/ardiacore/tests/*.test.mjs
             /apps/site/src/**/*.test.ts

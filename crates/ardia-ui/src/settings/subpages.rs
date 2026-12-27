@@ -968,6 +968,7 @@ fn site_page(view: &SettingsWindowView, profile: &ProfileId, origin: &str) -> An
             .map_or(current, |(_, label)| label);
         let items = data::SITE_VALUES
             .iter()
+            .filter(|(v, _)| *v != "ask" || setting.can_ask)
             .map(|(v, title)| MenuItem {
                 label: SharedString::new_static(title),
                 checked: *v == current,

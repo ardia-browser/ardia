@@ -546,25 +546,25 @@ pub fn card_input(id: Option<&str>, name: &str, month: Option<u32>, year: Option
     input
 }
 
-pub const SITE_SETTINGS: [(&str, &str); 18] = [
-    ("popups", "Pop-ups and redirects"),
-    ("camera", "Camera"),
-    ("microphone", "Microphone"),
-    ("location", "Location"),
-    ("notifications", "Notifications"),
-    ("sound", "Sound"),
-    ("autoplay", "Autoplay"),
-    ("autoPictureInPicture", "Automatic Picture in Picture"),
-    ("javascript", "JavaScript"),
-    ("images", "Images"),
-    ("clipboard", "Clipboard"),
-    ("automaticDownloads", "Automatic downloads"),
-    ("cookies", "Cookies"),
-    ("midi", "MIDI devices"),
-    ("windowManagement", "Window management"),
-    ("localFonts", "Fonts"),
-    ("storageAccess", "Embedded content"),
-    ("fileSystem", "File editing"),
+pub const SITE_SETTINGS: [(&str, &str, bool); 18] = [
+    ("popups", "Pop-ups and redirects", false),
+    ("camera", "Camera", true),
+    ("microphone", "Microphone", true),
+    ("location", "Location", true),
+    ("notifications", "Notifications", true),
+    ("sound", "Sound", false),
+    ("autoplay", "Autoplay", false),
+    ("autoPictureInPicture", "Automatic Picture in Picture", true),
+    ("javascript", "JavaScript", false),
+    ("images", "Images", false),
+    ("clipboard", "Clipboard", true),
+    ("automaticDownloads", "Automatic downloads", true),
+    ("cookies", "Cookies", false),
+    ("midi", "MIDI devices", true),
+    ("windowManagement", "Window management", true),
+    ("localFonts", "Fonts", true),
+    ("storageAccess", "Embedded content", true),
+    ("fileSystem", "File editing", true),
 ];
 
 pub const SITE_VALUES: [(&str, &str); 4] = [
@@ -580,22 +580,21 @@ pub struct SiteSetting {
     pub label: &'static str,
     pub value: String,
     pub is_default: bool,
+    pub can_ask: bool,
 }
 
 pub fn site_settings_of(value: &Value) -> Vec<SiteSetting> {
     SITE_SETTINGS
         .iter()
-        .filter_map(|(kind, label)| {
-            let entry = value.get(*kind)?;
+        .filter_map(|&(kind, label, can_ask)| {
+            let entry = value.get(kind)?;
             let value = text(entry, "value");
-            if value.is_empty() {
-                return None;
-            }
-            Some(SiteSetting {
+            (!value.is_empty()).then(|| SiteSetting {
                 kind,
                 label,
                 value,
                 is_default: flag(entry, "isDefault"),
+                can_ask,
             })
         })
         .collect()

@@ -9,7 +9,7 @@ use super::support::{
     send_settings_command as send, shown,
 };
 use crate::UiHost;
-use crate::mock::MockUiHost;
+use crate::mock::{HostCall, MockUiHost};
 use crate::msg::Msg;
 use crate::primitives::text_input::TextInput;
 use crate::settings::SettingsWindowView;
@@ -514,6 +514,50 @@ fn site_pages_set_permissions_and_clear_data(cx: &mut TestAppContext) {
             "Cleared 2 cookies and site data.".to_owned()
         ))
     );
+}
+
+#[gpui::test]
+fn a_sites_menu_offers_ask_only_where_the_engine_takes_it(cx: &mut TestAppContext) {
+    let (host, handle) = settings(cx);
+    let profile = profile(&host);
+    let site = "https://maps.example";
+    host.set_settings_value(
+        SettingsQuery::SiteOrigins(profile.clone()),
+        json!({"origins": [site]}),
+    );
+    click(cx, handle.into(), "settings-pane:Profiles");
+    click(cx, handle.into(), "setting:profiles.siteSettings");
+    click(cx, handle.into(), "site:https://maps.example");
+    let without_ask = ["Default", "Allow", "Block"];
+    let with_ask = ["Default", "Allow", "Block", "Ask"];
+    for (kind, popup, expected) in [
+        ("popups", "popup:siteSetting:popups", &without_ask[..]),
+        ("sound", "popup:siteSetting:sound", &without_ask),
+        ("autoplay", "popup:siteSetting:autoplay", &without_ask),
+        ("javascript", "popup:siteSetting:javascript", &without_ask),
+        ("images", "popup:siteSetting:images", &without_ask),
+        ("cookies", "popup:siteSetting:cookies", &without_ask),
+        ("camera", "popup:siteSetting:camera", &with_ask),
+        ("clipboard", "popup:siteSetting:clipboard", &with_ask),
+    ] {
+        host.set_settings_value(
+            SettingsQuery::Site(profile.clone(), site.into()),
+            json!({kind: {"value": "allow", "isDefault": true}}),
+        );
+        handle.update(cx, |_, _, cx| cx.notify()).unwrap();
+        host.take_calls();
+        host.set_menu_pick(Some(None));
+        click(cx, handle.into(), popup);
+        let offered: Vec<Vec<String>> = host
+            .take_calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                HostCall::ShowMenu(items) => Some(items.into_iter().map(|i| i.title).collect()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(offered, [expected], "{kind}");
+    }
 }
 
 #[gpui::test]

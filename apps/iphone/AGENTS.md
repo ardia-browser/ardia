@@ -51,10 +51,12 @@ errors, iOS 26 minimum, iPhone and iPad.
     `BarStrip` lives there too: on the closed Duo the page, start and deck bars put their side buttons in the status
     strip, and only the deck goes back to one row while its keyboard is up, so no button rides up under the clock (#14744).
     iPad uses the same layouts, chosen by window size and never by device: `wide` from 600 pt both ways, else the phone
-    layout. From 1000 pt wide (`DuoMetrics.docksSidebar`) the sidebar sits beside the page instead of over it.
+    layout. From 800 pt wide (`DuoMetrics.docksSidebar`) the sidebar sits beside the page, unless Keep Sidebar Open is off in its
+    More menu; then, and in narrower windows, it slides over the page and closes after one tap.
     Sites load their desktop version on iPad (`SiteEntry.desktopByDefault`), and in the wide layout Page Menu and Share
     are popovers on their toolbar buttons (`ShellState.toolbarPopover`), sheets everywhere else.
     `WindowControlsClearance` adds the top safe area that iPadOS's window controls need, so read insets as usual.
+    Only the wide layout's toolbar goes up beside them (`DuoMetrics.cardTop(besideControls:)`).
     Close Tab is never disabled (`BrowserKeyCommands.takesKey`): iPadOS would give `⌘W` to its own Close Window.
   - `ArdiaSearch`: the search stage, field, rows and voice.
   - `ArdiaStart`, `ArdiaDeck`, `ArdiaLibrary`, `ArdiaPageMenu`, `ArdiaSettings`, `ArdiaOnboarding`: one screen each.

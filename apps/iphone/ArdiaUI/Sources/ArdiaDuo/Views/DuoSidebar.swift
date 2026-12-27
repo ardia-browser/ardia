@@ -12,9 +12,11 @@ struct DuoSidebar: View {
 
   let variant: Variant
   var docked = false
+  var canDock = false
   var headerTop = DuoMetrics.sidebarHeaderTop
   let close: () -> Void
   @Environment(AppModel.self) private var model
+  @Environment(\.keepSidebarOpen) private var keepOpen
   @Environment(\.spaceDirectory) private var spaces
   @Environment(\.tabCleanup) private var tabCleanup
   @Environment(\.tabGrouping) private var tabGrouping
@@ -225,6 +227,10 @@ struct DuoSidebar: View {
         Button(TabCleanupCopy.closeDuplicates(duplicates), systemImage: "square.on.square") { tabCleanup.closeDuplicateTabs() }
       }
       Divider()
+      if variant == .overlay {
+        Toggle("Keep Sidebar Open", systemImage: "sidebar.left", isOn: keepsOpen)
+          .disabled(!canDock)
+      }
       Button("Settings", systemImage: "gearshape") { present(.settings(page: nil)) }
     } label: {
       Image(systemName: "ellipsis")
@@ -234,6 +240,13 @@ struct DuoSidebar: View {
     }
     .menuOrder(.fixed)
     .accessibilityLabel("More")
+  }
+
+  private var keepsOpen: Binding<Bool> {
+    Binding(get: { keepOpen.wrappedValue }, set: { keep in
+      sidebar.staysHidden = false
+      keepOpen.wrappedValue = keep
+    })
   }
 
   private var tiles: some View {

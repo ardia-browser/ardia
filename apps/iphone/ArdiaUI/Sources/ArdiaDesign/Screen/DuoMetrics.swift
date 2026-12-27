@@ -14,7 +14,8 @@ nonisolated public enum DuoMetrics {
   public static let toolbarButton: CGFloat = 45
   public static let toolbarGap: CGFloat = 7
   public static let toolbarGlyph: CGFloat = 18
-  public static let toolbarClearance: CGFloat = toolbarTop * 2 + toolbarButton
+  public static let windowControlsHeight: CGFloat = 43
+  public static let toolbarTopBesideControls: CGFloat = 4
   public static let addressHeight: CGFloat = 44
   public static let addressLead: CGFloat = 16
   public static let addressTrail: CGFloat = 20
@@ -24,7 +25,7 @@ nonisolated public enum DuoMetrics {
   public static let sidebarGlyph: CGFloat = 17
   public static let sidebarWidth: CGFloat = 260
   public static let sidebarRadius: CGFloat = Radius.card
-  public static let sidebarDockMinimum: CGFloat = 1000
+  public static let sidebarDockMinimum: CGFloat = 800
   public static let sidebarPadding: CGFloat = 10
   public static let sidebarHeaderHeight: CGFloat = 50
   public static let sidebarHeaderTop: CGFloat = 25
@@ -94,11 +95,17 @@ nonisolated public enum DuoMetrics {
     max(cardBottom, safeBottom - cardIntoHomeIndicator)
   }
 
-  public static func wideCardFrame(screen: CGSize, insets: EdgeInsets, bordered: Bool = true) -> CGRect {
+  public static func cardTop(besideControls corner: CGSize) -> CGFloat? {
+    guard corner.width >= hitTarget else { return nil }
+    return corner.height - (windowControlsHeight + toolbarButton) / 2 - toolbarTopBesideControls
+  }
+
+  public static func wideCardFrame(screen: CGSize, insets: EdgeInsets, bordered: Bool = true, top: CGFloat? = nil) -> CGRect {
     guard bordered else {
-      return CGRect(x: insets.leading, y: insets.top, width: screen.width - insets.leading - insets.trailing, height: screen.height - insets.top)
+      let y = top ?? insets.top
+      return CGRect(x: insets.leading, y: y, width: screen.width - insets.leading - insets.trailing, height: screen.height - y)
     }
-    let y = cardTop(safeTop: insets.top)
+    let y = top ?? cardTop(safeTop: insets.top)
     return CGRect(
       x: cardInset + insets.leading,
       y: y,
@@ -117,8 +124,11 @@ nonisolated public enum DuoMetrics {
     )
   }
 
-  public static func toolbarFrame(card: CGRect) -> CGRect {
-    CGRect(x: card.minX, y: card.minY + toolbarTop, width: card.width, height: toolbarButton)
+  public static func toolbarClearance(top: CGFloat = toolbarTop) -> CGFloat { top * 2 + toolbarButton }
+
+  public static func toolbarFrame(card: CGRect, top: CGFloat = toolbarTop, clearing leading: CGFloat = 0) -> CGRect {
+    let x = max(card.minX, leading)
+    return CGRect(x: x, y: card.minY + top, width: card.maxX - x, height: toolbarButton)
   }
 
   public struct ToolbarLayout: Hashable, Sendable {
@@ -241,5 +251,6 @@ nonisolated public enum DuoInk {
 }
 
 nonisolated extension EnvironmentValues {
+  @Entry public var keepSidebarOpen = Binding.constant(true)
   @Entry public var duoPageEdge = DuoMetrics.CardEdge(bordered: true, radius: DuoMetrics.cardRadius)
 }

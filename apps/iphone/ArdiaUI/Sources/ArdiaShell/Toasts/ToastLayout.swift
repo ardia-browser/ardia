@@ -27,7 +27,7 @@ nonisolated public struct ToastPlacement: Hashable, Sendable {
   ) -> ToastPlacement {
     let insets = BarInsets(screen: screen, model: model)
     let safeSide = max(safeArea.leading, safeArea.trailing)
-    let wide = screen.width >= DuoMetrics.sidebarDockMinimum
+    let wide = screen.width >= ToastTokens.wideMinimum
     let side = max(insets.sideInset(safeSide: safeSide), wide ? (screen.width - ToastTokens.wideMaxWidth) / 2 : 0)
     let corner = ToastTokens.corner(displayCorner: insets.displayCorner?.radius ?? 0, sideInset: insets.edge)
     if keyboardWasUpOnArrival, keyboardHeight > 0 {

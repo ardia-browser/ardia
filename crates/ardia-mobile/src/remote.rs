@@ -225,6 +225,7 @@ pub enum SettingKey {
     ReaderTheme,
     PageBorder,
     PageCornerRadius,
+    KeepSidebarOpen,
     GlassClarity,
     AutoPictureInPicture,
     KeepsPlaying,

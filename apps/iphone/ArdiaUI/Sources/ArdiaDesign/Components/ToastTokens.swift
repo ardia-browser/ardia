@@ -2,6 +2,7 @@ import CoreGraphics
 
 nonisolated public enum ToastTokens {
   public static let minHeight: CGFloat = 52
+  public static let wideMinimum: CGFloat = 1000
   public static let wideMaxWidth: CGFloat = 560
   public static let padding: CGFloat = 12
   public static let spacing: CGFloat = 10

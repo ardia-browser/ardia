@@ -9,6 +9,7 @@ struct DuoBrowsing: View {
   let entry: DuoEntry
   @Environment(AppModel.self) private var model
   @Environment(\.screenLayout) private var layout
+  @Environment(\.keepSidebarOpen) private var keepOpen
   @Environment(\.duoPageEdge) private var pageEdge
   @Environment(\.colorScheme) private var scheme
   @Environment(\.scenePhase) private var scenePhase
@@ -16,6 +17,7 @@ struct DuoBrowsing: View {
   @State private var sidebar = DuoSidebarState.shared
   @State private var liveOwner = UUID()
   @State private var isDocked = false
+  @State private var controls = CGSize.zero
   private let session = WebSession.shared
 
   var body: some View {
@@ -23,15 +25,19 @@ struct DuoBrowsing: View {
       let insets = proxy.safeAreaInsets
       let screen = CGSize(width: proxy.size.width + insets.leading + insets.trailing, height: proxy.size.height + insets.top + insets.bottom)
       let fold = layout.fold
-      let docked = DuoMetrics.docksSidebar(screen: screen, layout: layout)
+      let canDock = DuoMetrics.docksSidebar(screen: screen, layout: layout)
+      let docked = canDock && keepOpen.wrappedValue
       let covered = sidebar.isShown && fold == nil && !docked
       let edge = fold == nil ? pageEdge : DuoMetrics.splitCardEdge
+      let raisedTop = fold == nil ? DuoMetrics.cardTop(besideControls: controls) : nil
+      let toolbarTop = raisedTop == nil ? DuoMetrics.toolbarTop : DuoMetrics.toolbarTopBesideControls
+      let topInset = DuoMetrics.toolbarClearance(top: toolbarTop)
       let card = fold.map { DuoMetrics.splitCardFrame(width: screen.width, insets: insets, fold: $0) }
-        ?? DuoMetrics.wideCardFrame(screen: screen, insets: docked && sidebar.isShown ? DuoMetrics.besideSidebar(insets) : insets, bordered: edge.bordered)
-      let toolbar = DuoMetrics.toolbarFrame(card: card)
+        ?? DuoMetrics.wideCardFrame(screen: screen, insets: docked && sidebar.isShown ? DuoMetrics.besideSidebar(insets) : insets, bordered: edge.bordered, top: raisedTop)
+      let toolbar = DuoMetrics.toolbarFrame(card: card, top: toolbarTop, clearing: raisedTop == nil ? 0 : controls.width)
       ZStack(alignment: .topLeading) {
         SpaceGradient(look: model.spaceLook, incognito: incognito, dark: scheme == .dark)
-        DuoPageCard(core: shownTab, session: session, edge: edge, bottomInset: max(card.maxY - (screen.height - insets.bottom), 0))
+        DuoPageCard(core: shownTab, session: session, edge: edge, topInset: topInset, bottomInset: max(card.maxY - (screen.height - insets.bottom), 0))
           .placed(card)
           .accessibilityHidden(covered)
         DuoToolbar(
@@ -46,7 +52,7 @@ struct DuoBrowsing: View {
         zapBar(card: card, bottomInset: max(card.maxY - (screen.height - insets.bottom), 0))
           .accessibilityHidden(covered)
         if let peek = session.peek, let shownTab, peek.sourceID == shownTab.id {
-          peekStage(peek, card: card, edge: edge, bottomInset: max(card.maxY - (screen.height - insets.bottom), 0))
+          peekStage(peek, card: card, edge: edge, topInset: topInset, bottomInset: max(card.maxY - (screen.height - insets.bottom), 0))
             .accessibilityHidden(covered)
         }
         if let fold {
@@ -54,7 +60,7 @@ struct DuoBrowsing: View {
             .padding(.bottom, insets.bottom)
             .placed(DuoMetrics.splitPanelFrame(screen: screen, fold: fold))
         } else {
-          overlay(frame: DuoMetrics.sidebarFrame(screen: screen, insets: insets), screen: screen, docked: docked, headerTop: DuoMetrics.sidebarHeaderTop(safeTop: insets.top))
+          overlay(frame: DuoMetrics.sidebarFrame(screen: screen, insets: insets), screen: screen, docked: docked, canDock: canDock, headerTop: DuoMetrics.sidebarHeaderTop(safeTop: insets.top))
         }
         summary(screen: screen, insets: insets)
         if let shownTab {
@@ -71,6 +77,11 @@ struct DuoBrowsing: View {
       }
     }
     .ignoresSafeArea(.keyboard)
+    .background {
+      Color.clear
+        .ignoresSafeArea()
+        .onGeometryChange(for: CGSize.self) { $0.containerCornerInsets.topLeading } action: { controls = $0 }
+    }
     .onAppear {
       session.attach(model)
       arrive()
@@ -101,7 +112,7 @@ struct DuoBrowsing: View {
 
   private var shownPage: WebTab? { shownTab.flatMap { session.existingTab($0.id) } }
 
-  private func peekStage(_ peek: PagePeek, card: CGRect, edge: DuoMetrics.CardEdge, bottomInset: CGFloat) -> some View {
+  private func peekStage(_ peek: PagePeek, card: CGRect, edge: DuoMetrics.CardEdge, topInset: CGFloat, bottomInset: CGFloat) -> some View {
     let margin = PeekMetrics.duoMargin
     return PeekStage(
       peek: peek,
@@ -110,7 +121,7 @@ struct DuoBrowsing: View {
       card: PeekMetrics.cardFrame(region: card, insets: EdgeInsets(top: 0, leading: 0, bottom: bottomInset, trailing: 0), margin: margin),
       corner: PeekMetrics.corner(outer: edge.radius, margin: margin),
       tabCorner: edge.radius,
-      tabTopInset: DuoMetrics.toolbarClearance,
+      tabTopInset: topInset,
       tabBottomInset: 0
     )
     .id(peek.id)
@@ -180,7 +191,7 @@ struct DuoBrowsing: View {
   }
 
   @ViewBuilder
-  private func overlay(frame: CGRect, screen: CGSize, docked: Bool, headerTop: CGFloat) -> some View {
+  private func overlay(frame: CGRect, screen: CGSize, docked: Bool, canDock: Bool, headerTop: CGFloat) -> some View {
     let shown = sidebar.isShown
     if !docked {
       Button {
@@ -196,7 +207,7 @@ struct DuoBrowsing: View {
       .accessibilityLabel("Hide Sidebar")
       .accessibilityHidden(!shown)
     }
-    DuoSidebar(variant: .overlay, docked: docked, headerTop: headerTop, close: { choose(false) })
+    DuoSidebar(variant: .overlay, docked: docked, canDock: canDock, headerTop: headerTop, close: { choose(false) })
       .placed(frame)
       .offset(x: shown || reduceMotion ? 0 : -frame.maxX)
       .opacity(shown ? 1 : 0)
@@ -238,6 +249,7 @@ struct DuoPageCard: View {
   let core: CoreTab?
   let session: WebSession
   let edge: DuoMetrics.CardEdge
+  let topInset: CGFloat
   let bottomInset: CGFloat
   @Environment(\.colorScheme) private var scheme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -264,7 +276,7 @@ struct DuoPageCard: View {
     let page = tab.state
     return ZStack {
       if tab.webView != nil {
-        WebPageView(tab: tab, topInset: DuoMetrics.toolbarClearance, bottomInset: 0)
+        WebPageView(tab: tab, topInset: topInset, bottomInset: 0)
           .id(page.isLoaded ? "loaded" : "unloaded")
       }
       if !page.hasPainted || page.isFloatingVideo || !page.isOnScreen, let image = session.snapshots.snapshot(for: core.id) {
@@ -273,7 +285,7 @@ struct DuoPageCard: View {
       }
       if let failure = page.failure {
         PageFailureView(failure: failure, isRetrying: page.isRetrying, retry: { tab.reload() }, visitAnyway: { tab.visitDespiteCertificate() })
-          .padding(.top, DuoMetrics.toolbarClearance)
+          .padding(.top, topInset)
           .padding(.bottom, bottomInset)
           .background(ColorRoles.canvasSurface.color)
       }
@@ -282,7 +294,7 @@ struct DuoPageCard: View {
           withAnimation(reduceMotion ? Motion.fade : Motion.depart.animation) { tab.answerSave(offer, save: choice ?? false) }
         }
         .frame(maxHeight: .infinity, alignment: .top)
-        .padding(.top, DuoMetrics.toolbarClearance + Spacing.tight)
+        .padding(.top, topInset + Spacing.tight)
         .transition(.opacity.combined(with: .offset(y: -18)))
       }
     }

@@ -87,6 +87,7 @@ fn capture(reply: serde_json::Value) -> End {
     let Some(PagePicture { png, bitmap }) = decoded(text, Some(BitmapTurn::wait())) else {
         return End::NoRoom;
     };
+    let running = std::sync::Arc::new(());
     let copy = ImageCopy {
         image: CapturedImage {
             width: 1024,
@@ -95,6 +96,7 @@ fn capture(reply: serde_json::Value) -> End {
             copied: false,
         },
         bitmap,
+        wanted: std::sync::Arc::downgrade(&running),
         answer: Reply::channel().0,
     };
     let mut end = End::Refused;

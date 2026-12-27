@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::Weak;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use anyhow::Context as _;
@@ -27,6 +27,7 @@ pub struct Run {
     pub window: WindowId,
     pub consent: crate::counted::Token,
     pub source: Option<super::save::CaptureSource>,
+    wanted: Arc<()>,
 }
 
 #[derive(Default)]
@@ -66,6 +67,7 @@ impl FullPages {
                 window: window.clone(),
                 consent,
                 source,
+                wanted: Arc::default(),
             },
         );
         let progress = self.progress.entry(window.clone()).or_default();
@@ -79,6 +81,13 @@ impl FullPages {
 
     pub fn is_current(&self, tab: &TabId, attempt: u64) -> bool {
         self.runs.get(tab).is_some_and(|run| run.attempt == attempt)
+    }
+
+    pub fn wanted(&self, attempt: u64) -> Weak<()> {
+        self.runs
+            .values()
+            .find(|run| run.attempt == attempt)
+            .map_or_else(Weak::new, |run| Arc::downgrade(&run.wanted))
     }
 
     pub fn note_sticky(&mut self, window: &WindowId, toast: u64) {
@@ -417,7 +426,7 @@ pub(crate) fn picture_text(mut reply: Value) -> Option<String> {
     }
 }
 
-static TURN_TAKEN: Mutex<bool> = Mutex::new(false);
+pub(crate) static TURN_TAKEN: Mutex<bool> = Mutex::new(false);
 static TURN_FREED: Condvar = Condvar::new();
 
 #[derive(Debug, PartialEq)]
@@ -782,7 +791,8 @@ mod tests {
             let Some(picture) = self.picture.take() else {
                 return;
             };
-            let mut reply = crate::capture::copy_png_here(self.app, picture, true);
+            let wanted = self.app.bridge.lock().capture.pages.wanted(self.attempt);
+            let mut reply = crate::capture::copy_png_here(self.app, picture, true, wanted);
             let Some(crate::ShellEffect::CopyImage(copy)) = self.app.take_effects().pop() else {
                 panic!("the picture is copied");
             };

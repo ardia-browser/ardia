@@ -773,7 +773,7 @@ mod launch_session_counts {
         )
         .expect("encoded");
         let picture = crate::capture::PagePicture { png, bitmap: None };
-        crate::capture::copy_png_here(app, picture, reaches)
+        crate::capture::copy_png_here(app, picture, reaches, Default::default())
             .block()
             .expect("kept in the instance");
         assert!(

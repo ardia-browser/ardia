@@ -994,6 +994,7 @@ impl Clipboard {
             selection,
             |format| self.image_format_atom(format),
             self.inner.atoms.UTF8_STRING,
+            self.inner.server.conn.maximum_request_bytes(),
         )?;
         self.inner.write(data, selection, wait)
     }
@@ -1280,6 +1281,7 @@ fn clipboard_data(
     selection: ClipboardKind,
     image_format_atom: impl Fn(ImageFormat) -> Atom,
     text_format: Atom,
+    maximum_request_bytes: usize,
 ) -> Result<Vec<ClipboardData>> {
     let mut data = Vec::new();
     let text = item.text();
@@ -1287,8 +1289,14 @@ fn clipboard_data(
         && let Some(image) = clipboard_image(item)
     {
         let mut bytes = Vec::new();
-        match bytes.try_reserve_exact(image.bytes.len()) {
-            Err(error) if text.is_none() => return Err(Error::unknown(error.to_string())),
+        let room = if property_fits(image.bytes.len(), maximum_request_bytes) {
+            let reserved = bytes.try_reserve_exact(image.bytes.len());
+            reserved.map_err(|error| error.to_string())
+        } else {
+            Err("the X server can't hand over an image this large".to_owned())
+        };
+        match room {
+            Err(error) if text.is_none() => return Err(Error::unknown(error)),
             Err(error) => log::warn!("Copied the text without its image: {error}"),
             Ok(()) => {
                 bytes.extend_from_slice(&image.bytes);
@@ -1315,8 +1323,8 @@ mod tests {
     };
 
     use super::{
-        ClipboardData, ClipboardKind, Error, Inner, WaitConfig, XContext, clipboard_data,
-        serve_requests,
+        Clipboard, ClipboardData, ClipboardKind, Error, Inner, WaitConfig, XContext,
+        clipboard_data, serve_requests,
     };
     use gpui::{ClipboardItem, Image, ImageFormat};
     use x11rb::{
@@ -1334,7 +1342,7 @@ mod tests {
             ImageFormat::Png => PNG,
             _ => JPEG,
         };
-        clipboard_data(item, selection, image_format_atom, UTF8)
+        clipboard_data(item, selection, image_format_atom, UTF8, usize::MAX)
             .unwrap()
             .into_iter()
             .map(|data| (data.format, data.bytes))
@@ -1379,6 +1387,30 @@ mod tests {
             let text = transfer(selection, owner.atoms.UTF8_STRING, b"next".to_vec()).unwrap();
             assert_eq!(text.bytes, b"next");
         }
+        let clipboard = std::mem::ManuallyDrop::new(Clipboard {
+            inner: owner.clone(),
+        });
+        let offers = |item: &ClipboardItem, format| {
+            clipboard.set(item, ClipboardKind::Clipboard, WaitConfig::None)?;
+            owner.server.conn.sync().unwrap();
+            owner.read_single(&reader, ClipboardKind::Clipboard, format)
+        };
+        let largest = owner.server.conn.maximum_request_bytes() - 28;
+        let picture = |bytes| Image::from_bytes(ImageFormat::Png, vec![0; bytes]);
+        let whole = offers(
+            &ClipboardItem::new_image(&picture(largest)),
+            owner.atoms.PNG__MIME,
+        );
+        assert_eq!(whole.unwrap().bytes.len(), largest);
+        let mixed = ClipboardItem {
+            entries: vec![picture(largest + 1).into(), "beside it".to_owned().into()],
+        };
+        let text = offers(&mixed, owner.atoms.UTF8_STRING).unwrap();
+        assert_eq!(text.bytes, b"beside it");
+        let alone = ClipboardItem::new_image(&picture(largest + 1));
+        assert!(offers(&alone, owner.atoms.PNG__MIME).is_err());
+        let kept = owner.read_single(&reader, ClipboardKind::Clipboard, owner.atoms.UTF8_STRING);
+        assert_eq!(kept.unwrap().bytes, b"beside it", "nothing was replaced");
         owner
             .server
             .conn
@@ -1441,12 +1473,15 @@ mod tests {
         let sizes = std::fs::read_to_string("/proc/self/statm").unwrap();
         let pages: u64 = sizes.split(' ').next().unwrap().parse().unwrap();
         let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as u64;
-        let little = libc::rlimit {
-            rlim_cur: pages * page + (128 << 20),
-            rlim_max: libc::RLIM_INFINITY,
+        let mut little = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
         };
+        assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_AS, &mut little) }, 0);
+        little.rlim_cur = pages * page + (128 << 20);
         assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_AS, &little) }, 0);
-        let data = |item| clipboard_data(item, ClipboardKind::Clipboard, |_| PNG, UTF8);
+        let kind = ClipboardKind::Clipboard;
+        let data = |item| clipboard_data(item, kind, |_| PNG, UTF8, usize::MAX);
         assert!(data(&alone).is_err());
         assert_eq!(
             offered(&mixed, ClipboardKind::Clipboard),

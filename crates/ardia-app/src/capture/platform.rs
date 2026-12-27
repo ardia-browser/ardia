@@ -30,9 +30,10 @@ impl PageCapture for AppCopies {
         app: &AppCoordinator,
         picture: PagePicture,
         _: (f64, f64),
-        _: u64,
+        job: u64,
     ) -> Reply<CapturedImage> {
-        copy_png_here(app, picture, self.reaches_system_clipboard(app))
+        let wanted = app.bridge.lock().capture.pages.wanted(job);
+        copy_png_here(app, picture, self.reaches_system_clipboard(app), wanted)
     }
 
     fn reaches_system_clipboard(&self, app: &AppCoordinator) -> bool {
@@ -149,6 +150,34 @@ mod tests {
                 assert_eq!(copied.entries()[0], gpui::ClipboardEntry::Image(first));
             }
         }
+    }
+
+    #[gpui::test]
+    fn a_capture_given_up_while_its_copy_waits_leaves_the_clipboard_alone(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let _alone = crate::capture::tests::ONE_BITMAP.lock();
+        let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
+        let world = World::new(1);
+        let others = world.app.poll_parked();
+        let (window, mut shell) = capturing(&world, &crate::capture::tests::png_of(4, 3), true);
+        let copied_since = gpui::ClipboardItem::new_string("copied since".to_owned());
+        cx.write_to_clipboard(copied_since.clone());
+        world.app.capture_document_committed(&world.front);
+        let copies: Vec<_> = world
+            .app
+            .take_effects()
+            .into_iter()
+            .filter(|effect| matches!(effect, crate::ShellEffect::CopyImage(_)))
+            .collect();
+        assert_eq!(copies.len(), 1, "the copy was already on its way");
+        for effect in copies {
+            cx.update(|cx| shell.apply(effect, cx));
+        }
+        assert_eq!(cx.read_from_clipboard(), Some(copied_since));
+        assert_eq!(world.app.poll_parked(), others);
+        assert!(told(&world, &window).is_empty());
+        assert!(!*crate::capture::full_page::TURN_TAKEN.lock());
     }
 
     #[gpui::test]

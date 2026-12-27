@@ -6,7 +6,7 @@ mod visible_page;
 
 use crate::platform::capture::PAGES;
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use ardia_engine::{BrowserEngine, CaptureFrame, CapturedImage, Reply, Responder};
@@ -87,6 +87,7 @@ pub struct PagePicture {
 pub struct ImageCopy {
     pub(crate) image: CapturedImage,
     pub(crate) bitmap: Option<full_page::PageBitmap>,
+    pub(crate) wanted: Weak<()>,
     pub(crate) answer: Responder<CapturedImage>,
 }
 
@@ -98,6 +99,9 @@ impl PartialEq for ImageCopy {
 
 impl ImageCopy {
     pub(crate) fn write(mut self, write: impl FnOnce(gpui::ClipboardItem) -> bool) {
+        if self.wanted.strong_count() == 0 {
+            return;
+        }
         let (bitmap, _turn) = self.bitmap.map(|made| (made.image, made.turn)).unzip();
         let png = full_page::room_for(self.image.png.len());
         self.image.copied = png.is_ok_and(|mut png| {
@@ -118,6 +122,7 @@ pub fn copy_png_here(
     app: &AppCoordinator,
     PagePicture { png, bitmap }: PagePicture,
     reaches_clipboard: bool,
+    wanted: Weak<()>,
 ) -> Reply<CapturedImage> {
     let Some((width, height)) = png_size(&png) else {
         return Reply::err(ardia_engine::EngineError::bad_argument(
@@ -135,6 +140,7 @@ pub fn copy_png_here(
         app.effect(crate::coordinator::ShellEffect::CopyImage(ImageCopy {
             image,
             bitmap,
+            wanted,
             answer,
         }));
         reply
@@ -374,6 +380,8 @@ impl AppCoordinator {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::sync::Arc;
+
     use ardia_state::WindowId;
 
     pub(crate) static ONE_BITMAP: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
@@ -404,12 +412,14 @@ pub(crate) mod tests {
         let world = World::new(1);
         let _ = world.app.take_effects();
         let png = png_of(4, 3);
-        let copy = |png: &[u8], reaches| {
+        let running = Arc::new(());
+        let copy = |png: &[u8], reaches: bool| {
             let png = png.to_vec();
             super::copy_png_here(
                 &world.app,
                 super::PagePicture { png, bitmap: None },
                 reaches,
+                Arc::downgrade(&running),
             )
         };
         let kept = copy(&png, false).block().expect("kept in the instance");

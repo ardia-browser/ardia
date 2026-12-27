@@ -959,8 +959,8 @@ mod tests {
     fn unlocking_an_import_reads_exactly_as_written_on_each_platform() {
         let mac_detail = "macOS may ask whether Ardia can use “Chrome Safe Storage” from your keychain: it's the key Chrome encrypts passwords, cookies, cards and open tabs with. Click Allow. Your data stays on this Mac.";
         let windows = (
-            "Some data is encrypted. Windows opens it for your user account, so Ardia brings it in securely without asking for a password.",
-            "Ardia reads the key Chrome keeps in its Local State, sealed to your Windows account: it's the key Chrome encrypts passwords, cookies, cards and open tabs with. Your data stays on this PC.",
+            "Some data is encrypted. Where Windows can open it for your user account, Ardia brings it in without asking you for a password.",
+            "Ardia reads the key Chrome keeps in its Local State, sealed to your Windows account. Your data stays on this PC.",
         );
         let linux = (
             "Some data is encrypted, so your keyring may ask you to unlock it to bring the data securely into Ardia.",

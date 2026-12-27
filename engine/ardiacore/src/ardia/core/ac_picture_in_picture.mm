@@ -35,6 +35,7 @@
 #include "ui/gfx/native_ui_types.h"
 #include "ui/views/cocoa/native_widget_mac_ns_window_host.h"
 #include "ardia/core/ac_browser.h"
+#include "ardia/core/ac_hooks.h"
 #include "ardia/core/ac_host_visibility.h"
 #include "ardia/core/ac_invisible_window.h"
 #include "ardia/core/ac_launch_switches.h"
@@ -311,6 +312,7 @@ std::string PictureInPictureCloseRecord() {
 }
 
 void StartPictureInPictureObserver() {
+  g_ardia_app_hidden = []() -> bool { return NSApp.isHidden; };
   static base::NoDestructor<PictureInPictureObserver> observer;
   PictureInPictureWindowManager::GetInstance()->AddObserver(observer.get());
   if (Background()) {

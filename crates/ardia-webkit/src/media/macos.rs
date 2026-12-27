@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::Once;
 
 use block2::RcBlock;
@@ -73,6 +73,10 @@ fn user_in() -> bool {
     !unsafe { ardia_pip_user_in_another_app() }
 }
 
+pub fn app_hidden() -> bool {
+    APP_HIDDEN.get()
+}
+
 pub fn on_tab(tab: &TabId) -> bool {
     let Some(web) = crate::page::web_of(tab) else {
         return false;
@@ -111,6 +115,7 @@ fn owner_window(window: *mut AnyObject) -> Option<usize> {
 type SightChanged = std::rc::Rc<dyn Fn(bool)>;
 
 thread_local! {
+    static APP_HIDDEN: Cell<bool> = Cell::new(objc2_app_kit::NSRunningApplication::currentApplication().isHidden());
     static SIGHTS: RefCell<crate::media::WindowSights> = RefCell::new(crate::media::WindowSights::default());
     static CHANGED: RefCell<Option<SightChanged>> = const { RefCell::new(None) };
 }
@@ -196,8 +201,9 @@ pub fn watch(changed: impl Fn(bool) + 'static) {
                 ("NSWindowDidDeminiaturizeNotification", Scope::Window),
                 ("NSWindowWillCloseNotification", Scope::Closing),
                 ("NSWindowDidBecomeKeyNotification", Scope::Key),
+                ("NSApplicationWillHideNotification", Scope::WillHide),
                 ("NSApplicationDidHideNotification", Scope::App),
-                ("NSApplicationDidUnhideNotification", Scope::App),
+                ("NSApplicationDidUnhideNotification", Scope::DidUnhide),
                 ("NSApplicationDidResignActiveNotification", Scope::App),
                 (
                     "NSApplicationDidBecomeActiveNotification",
@@ -212,6 +218,11 @@ pub fn watch(changed: impl Fn(bool) + 'static) {
                         msg_send![note, object]
                     };
                     match scope {
+                        Scope::WillHide => return APP_HIDDEN.set(true),
+                        Scope::DidUnhide => {
+                            APP_HIDDEN.set(false);
+                            note_every_window();
+                        }
                         Scope::Window => note_window(object),
                         Scope::Closing => {
                             SIGHTS.with(|sights| sights.borrow_mut().forget(object as usize))
@@ -236,6 +247,8 @@ pub fn watch(changed: impl Fn(bool) + 'static) {
 
 #[derive(Clone, Copy)]
 enum Scope {
+    WillHide,
+    DidUnhide,
     Window,
     Closing,
     Key,

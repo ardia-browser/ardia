@@ -26,6 +26,8 @@ const scratch = (t) => {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   return root;
 };
+const TRUSTED = "trusted engine-dev-win-x64 extension.tar.gz";
+const windows = process.platform === "win32";
 const MANIFEST = JSON.stringify({ manifest_version: 3, name: "Probe", version: "1.0" });
 const parse = (scenario) => {
   const code = `
@@ -93,15 +95,15 @@ test("filming a branch runs main's workflow and driver, never the branch's own",
   };
   const files = [".github/workflows/film-windows.yml", "scripts/windows/film-gpui.ps1"];
   const write = (text) => files.forEach((file) => writeFileSync(join(clone, file), text));
-  const commit = () => ran("python3", ["-c", `
+  const commit = (...asked) => ran("python3", ["-c", `
 import importlib.machinery, importlib.util, os, sys
 sys.dont_write_bytecode = True
 os.environ.update({f"GIT_{who}_{what}": "t@example.com" for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL")})
 loader = importlib.machinery.SourceFileLoader("film", "scripts/agent/film-windows")
 film = importlib.util.module_from_spec(importlib.util.spec_from_loader("film", loader))
 loader.exec_module(film)
-print(film.scratch_commit("wait 1\\n", {"before": {}, "after": {}}, b"\\x1f\\x8b\\r\\n\\x00\\xff"))
-`], clone);
+print(film.scratch_commit("wait 1\\n", {"before": {}, "after": {"engine": {}} if "engine" in sys.argv else {}}, b"" if "engine" in sys.argv else b"\\x1f\\x8b\\r\\n\\x00\\xff"))
+`, ...asked], clone);
   git(root, "init", "-q", "--bare", "-b", "main", origin);
   git(root, "init", "-q", "-b", "main", clone);
   for (const folder of [".github/workflows", "scripts/windows", "scripts/agent"]) mkdirSync(join(clone, folder), { recursive: true });
@@ -111,7 +113,13 @@ print(film.scratch_commit("wait 1\\n", {"before": {}, "after": {}}, b"\\x1f\\x8b
   git(clone, "commit", "-qm", "main without a recorder");
   git(clone, "push", "-q", "origin", "main");
   assert.match(commit().stderr, /main has no \.github\/workflows\/film-windows\.yml yet/);
-  write("trusted");
+  write("an older recorder");
+  git(clone, "add", ".");
+  git(clone, "commit", "-qm", "main with an older recorder");
+  git(clone, "push", "-q", "origin", "main");
+  assert.match(commit().stderr, /can't take another extension yet.*nothing was pushed/);
+  assert.match(commit("engine").stderr, /can't take another engine yet.*nothing was pushed/);
+  write(TRUSTED);
   git(clone, "add", ".");
   git(clone, "commit", "-qm", "main");
   git(clone, "push", "-q", "origin", "main");
@@ -121,7 +129,7 @@ print(film.scratch_commit("wait 1\\n", {"before": {}, "after": {}}, b"\\x1f\\x8b
   const made = commit();
   assert.equal(made.status, 0, made.stderr);
   const filmed = made.stdout.trim();
-  for (const file of files) assert.equal(git(clone, "show", `${filmed}:${file}`), "trusted");
+  for (const file of files) assert.equal(git(clone, "show", `${filmed}:${file}`), TRUSTED);
   assert.equal(git(clone, "show", `${filmed}:film-windows/scenario.txt`), "wait 1");
   assert.equal(spawnSync("git", ["show", `${filmed}:film-windows/extension.tar.gz`], { cwd: clone }).stdout.toString("hex"), "1f8b0d0a00ff", "the extension arrives byte for byte");
   assert.equal(git(clone, "rev-parse", `${filmed}^`), git(clone, "rev-parse", "main"));
@@ -155,7 +163,7 @@ test("the engine's name is the one Engine CI uploads and the film workflow downl
   assert.ok(workflow.includes(`gh run download $build.engine.run --name ${name} `));
 });
 
-test("an unpacked extension is packed whole, without its hidden files", (t) => {
+test("an unpacked extension is packed whole, without its hidden files", { skip: windows && "refused on Windows" }, (t) => {
   const root = scratch(t);
   mkdirSync(join(root, "js"));
   mkdirSync(join(root, ".git"));
@@ -169,24 +177,31 @@ print(json.dumps({entry.name: archive.extractfile(entry).read().decode() for ent
   assert.deepEqual(JSON.parse(packed.stdout), { "js/a b.js": "1\r\n", "manifest.json": MANIFEST });
 });
 
-test("a folder that can't be a public test extension is refused before anything is pushed", (t) => {
-  const refusal = (make) => {
-    const root = scratch(t);
-    make(root);
-    const done = python(`
+const refusalIn = (t) => (make, before = "") => {
+  const root = scratch(t);
+  make(root);
+  const done = python(`
 film.LARGEST_EXTENSION = 200
+${before}
 try:
     film.pack_extension(pathlib.Path(sys.argv[1]))
 except ValueError as problem:
     print(problem)
 `, root);
-    assert.equal(done.status, 0, done.stderr);
-    return done.stdout;
-  };
-  const withFile = (name, text) => (root) => {
-    writeFileSync(join(root, "manifest.json"), MANIFEST);
-    writeFileSync(join(root, name), text);
-  };
+  assert.equal(done.status, 0, done.stderr);
+  return done.stdout;
+};
+const withFile = (name, text) => (root) => {
+  writeFileSync(join(root, "manifest.json"), MANIFEST);
+  writeFileSync(join(root, name), text);
+};
+const withLink = (root) => {
+  withFile("a.js", "")(root);
+  symlinkSync(tmpdir(), join(root, "linked"), "junction");
+};
+
+test("a folder that can't be a public test extension is refused before anything is pushed", { skip: windows && "refused on Windows" }, (t) => {
+  const refusal = refusalIn(t);
   assert.match(refusal(() => {}), /no readable manifest\.json/);
   assert.match(refusal((root) => writeFileSync(join(root, "manifest.json"), '{"name": "Probe"}')), /needs manifest_version, name and version/);
   for (const name of ["Key.PEM", "id_rsa", "store.p12", "notes.env", "build.zip", "extension-license"]) assert.ok(refusal(withFile(name, "x")).startsWith(`${name} isn't a file type an extension needs`), name);
@@ -195,10 +210,53 @@ except ValueError as problem:
   for (const key of keys) assert.match(refusal(withFile("config.js", `const x = '${key.join("")}'`)), /config\.js looks like it holds a secret/, key[0]);
   assert.equal(refusal(withFile("tokenizer.js", "const key = 'k'")), "", "plain code passes");
   assert.match(refusal(withFile("big.js", "x".repeat(200))), /larger than/);
+  assert.match(refusal(withLink), /linked is a link/);
   assert.match(refusal((root) => {
     withFile("a.js", "")(root);
-    symlinkSync(tmpdir(), join(root, "linked"), "junction");
-  }), /linked is a link/);
+    symlinkSync(join(root, "a.js"), join(root, "b.js"));
+  }), /b\.js is a link/);
+  for (const pipe of ["manifest.json", "a.js"]) {
+    assert.match(refusal((root) => assert.equal(spawnSync("mkfifo", [join(root, pipe)]).status, 0)), new RegExp(`${pipe} is a special file`));
+  }
+});
+
+test("a file swapped for a link after the folder was listed is never followed", { skip: windows && "refused on Windows" }, (t) => {
+  const swap = `
+opened = film.os.open
+def swapped(name, flags, *rest, **where):
+    if name == "a.js":
+        film.os.unlink(name, dir_fd=where["dir_fd"])
+        film.os.symlink("/etc/hosts", name, dir_fd=where["dir_fd"])
+    return opened(name, flags, *rest, **where)
+film.os.open = swapped`;
+  assert.match(refusalIn(t)(withFile("a.js", ""), swap), /a\.js is a link/);
+});
+
+test("a system that can't read a folder without following its junctions refuses every extension", (t) => {
+  assert.match(refusalIn(t)(withLink, windows ? "" : "del film.os.fwalk"), /needs macOS or Linux/);
+});
+
+test("names that Windows can't hold side by side are refused", () => {
+  const problem = (...names) => python(`
+try:
+    film.check_windows_names(sys.argv[1:])
+except ValueError as problem:
+    print(problem)
+`, ...names).stdout.trim();
+  assert.equal(problem("a.js", "js/a.js", "js/b.js", "console.js", "com.js", "nul1.js"), "");
+  assert.equal(problem("A.js", "a.js"), "a.js and A.js are the same name on Windows");
+  assert.equal(problem("JS/a.js", "js/b.js"), "js and JS are the same name on Windows");
+  for (const name of ["aux.js", "js/NUL.txt", "com1.min.js", "lpt9/a.js", "con .js", "dir./a.js", "dir /a.js", "a:b.js", "a?.js"]) assert.equal(problem(name), `${name} can't be a file name on Windows`);
+});
+
+test("only the step that downloads gets the token, and it takes an engine only from its own run and commit", () => {
+  assert.equal(workflow.split("GH_TOKEN").length, 2);
+  const [download, film] = [workflow.indexOf("- name: Ardia and its engine"), workflow.indexOf("- name: Film\n")];
+  assert.ok(download < workflow.indexOf("GH_TOKEN") && workflow.indexOf("GH_TOKEN") < film);
+  const fetched = workflow.indexOf("gh run download $build.engine.run");
+  for (const rule of ['$run.path -ne ".github/workflows/engine-ci.yml"', '$run.event -ne "workflow_dispatch"', "$run.head_repository.full_name -ne $env:GH_REPO", "$run.head_sha -ne $build.engine.sha"]) {
+    assert.ok(workflow.includes(rule) && workflow.indexOf(rule) < fetched, rule);
+  }
 });
 
 test("the files that become public are named before anything is pushed", () => {

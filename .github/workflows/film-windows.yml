@@ -19,8 +19,6 @@ jobs:
         side: [before, after]
     env:
       SIDE: ${{ matrix.side }}
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -43,6 +41,9 @@ jobs:
           echo "/c/ProgramData/chocolatey/bin" >> "$GITHUB_PATH"
       - name: Ardia and its engine
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           $ErrorActionPreference = "Stop"
           $plan = Get-Content -Raw film-windows/plan.json | ConvertFrom-Json
@@ -54,6 +55,10 @@ jobs:
           $tar = Join-Path $env:SystemRoot "System32\tar.exe"
           $engine = "$env:RUNNER_TEMP/engine"
           if ($build.engine) {
+            $run = gh api "repos/$env:GH_REPO/actions/runs/$($build.engine.run)" | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0) { throw "couldn't read run $($build.engine.run)" }
+            if ($run.path -ne ".github/workflows/engine-ci.yml" -or $run.event -ne "workflow_dispatch" -or $run.head_repository.full_name -ne $env:GH_REPO) { throw "run $($build.engine.run) isn't an Engine CI run someone started by hand here" }
+            if ($run.head_sha -ne $build.engine.sha) { throw "run $($build.engine.run) built $($run.head_sha), not $($build.engine.sha)" }
             gh run download $build.engine.run --name engine-dev-win-x64 --dir "$env:RUNNER_TEMP/engine-artifact"
             if ($LASTEXITCODE -ne 0) { throw "run $($build.engine.run) has no engine-dev-win-x64" }
             $zip = @(Get-ChildItem "$env:RUNNER_TEMP/engine-artifact" -Recurse -Filter *.zip)

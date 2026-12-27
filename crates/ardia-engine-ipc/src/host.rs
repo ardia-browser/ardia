@@ -286,7 +286,7 @@ impl Driver {
         let alive = last_frame_ms > generation.seen_frame_ms;
         generation.seen_frame_ms = last_frame_ms;
         let dropped = generation.dropped.swap(0, Ordering::AcqRel);
-        let exited = generation.process.has_exited().unwrap_or(true);
+        let exited = generation.process.has_exited();
         if dropped > 0 {
             self.emit(epoch, EngineEvent::Overflowed { dropped });
         }

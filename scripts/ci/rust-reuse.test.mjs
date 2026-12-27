@@ -161,12 +161,32 @@ test("the lookup runs only for a label's first attempt with a readable scope, an
   assert.equal(permissions.checks, "read");
 });
 
-test("a pull request checkout that fails costs the lookup, not the run", () => {
-  const checkout = steps.find((step) => step.uses?.startsWith("actions/checkout@"));
-  assert.equal(checkout.if, undefined);
-  const tolerated = (event_name) => evaluate(checkout["continue-on-error"], { github: { event_name } });
-  assert.deepEqual([tolerated("pull_request"), tolerated("push")], [true, false]);
-  for (const script of ["check-reuse", "rust-reuse"]) assert.ok(checkout.with["sparse-checkout"].split("\n").includes(`/scripts/ci/${script}.mjs`), script);
+test("a pull request runs the default branch's reuse scripts, never its own, and a push keeps its own commit for the path filter", () => {
+  const checkouts = (event_name) => steps.filter((step) => step.uses?.startsWith("actions/checkout@") && evaluate(step.if ?? "true", { github: { event_name } }));
+  const [pinned, ...others] = checkouts("pull_request");
+  assert.deepEqual(others, []);
+  assert.equal(pinned.with.ref, "${{ github.event.repository.default_branch }}");
+  assert.deepEqual([pinned.with.repository, pinned.with.path, pinned.with["persist-credentials"]], [undefined, undefined, false]);
+  assert.deepEqual(pinned.with["sparse-checkout"].trim().split("\n"), ["/scripts/ci/check-reuse.mjs", "/scripts/ci/rust-reuse.mjs"]);
+  assert.equal(pinned["continue-on-error"], true, "a failed checkout costs the lookup, not the run");
+  assert.ok(steps.indexOf(pinned) < steps.findIndex((step) => step.run?.includes("rust-reuse.mjs")));
+  const [pushed, ...rest] = checkouts("push");
+  assert.deepEqual([rest, pushed.with.ref, pushed["continue-on-error"]], [[], undefined, undefined]);
+});
+
+test("without the scripts on the default branch the steps fail, save nothing and every job runs", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "rust-reuse-missing-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const output = join(dir, "output");
+  writeFileSync(output, "");
+  for (const step of steps.filter((step) => step.run?.includes("rust-reuse.mjs"))) {
+    const result = spawnSync("bash", ["-ec", step.run], { cwd: dir, encoding: "utf8", env: { ...process.env, GITHUB_OUTPUT: output, SCOPE: JSON.stringify(DIRECT) } });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /Cannot find module/);
+    assert.equal(step["continue-on-error"], true);
+  }
+  assert.equal(readFileSync(output, "utf8"), "");
+  assert.deepEqual(started({}, DIRECT), ALL);
 });
 
 test("every job has its own check, and every path filter that can start it decides whether it can be reused", () => {

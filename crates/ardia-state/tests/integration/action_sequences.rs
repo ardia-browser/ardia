@@ -1477,7 +1477,8 @@ fn sharing_top_apps(profiles: usize) -> World {
 fn shared_top_apps(s: &BrowserState) -> BTreeSet<(&ProfileId, &str)> {
     let is_tile = |pin: &Option<TabPin>| pin.as_ref().is_some_and(TabPin::is_tile);
     let shares = |profile: &ProfileId| s.profiles.get(profile).is_some_and(|p| p.share_top_apps);
-    let shown = s.tabs.values().filter(|t| is_tile(&t.pin));
+    let main = |t: &&Arc<Tab>| s.windows[&t.window_id].kind == WindowKind::Main;
+    let shown = s.tabs.values().filter(main).filter(|t| is_tile(&t.pin));
     let aside = s.persisted.parked_pins.iter().flat_map(|(profile, park)| {
         let tiles = park.tabs.iter().filter(|t| is_tile(&t.snapshot.pin));
         tiles.map(move |t| (profile, t.id.as_str()))
@@ -1490,9 +1491,9 @@ fn shared_top_apps(s: &BrowserState) -> BTreeSet<(&ProfileId, &str)> {
 }
 
 #[test]
-fn shared_top_apps_stay_when_a_tab_arrives_or_a_window_shows_another_profile() {
+fn shared_top_apps_stay_when_a_tab_arrives_or_one_moves_to_another_profile() {
     let mut runner = TestRunner::deterministic();
-    let step = (op(), any::<u8>(), any::<u8>(), 0u8..3);
+    let step = (op(), any::<u8>(), any::<u8>(), 0u8..6);
     let sequences = proptest::collection::vec(step, 1..60);
     let mut checked = 0;
     for n in 0..400 {
@@ -1503,14 +1504,37 @@ fn shared_top_apps_stay_when_a_tab_arrives_or_a_window_shows_another_profile() {
                 let _ = w.try_act(action);
             }
             let p = pools(&w.state);
-            let (Some(window), Some(profile)) =
-                (pick(&p.windows, *window), pick(&p.profiles, *profile))
+            let mut main = p.windows;
+            main.retain(|id| w.state.windows[id].kind == WindowKind::Main);
+            let (Some(window), Some(profile)) = (pick(&main, *window), pick(&p.profiles, *profile))
             else {
                 continue;
             };
-            let (url, background) = (Some("https://behind.test/".to_owned()), *kind > 0);
+            let target = profile.clone();
+            let leads_to_a_sharing_profile = w.state.profiles[&profile].share_top_apps;
+            let (url, background) = (Some("https://behind.test/".to_owned()), kind % 3 > 0);
+            let shown = w.state.windows[&window].tab_ids.iter();
+            let is_tile = |id: &&TabId| {
+                let pin = &w.state.tabs[*id].pin;
+                pin.as_ref().is_some_and(TabPin::is_tile)
+            };
+            let tile = shown.filter(is_tile).take(1).cloned().collect();
             let action = if *kind == 0 {
                 Action::SwitchProfile { window, profile }
+            } else if *kind == 5 {
+                Action::DropTabsInProfile {
+                    tabs: tile,
+                    profile,
+                    before: None,
+                    lane: ProfileLane::Tile,
+                }
+            } else if *kind > 2 {
+                Action::MoveTabsToProfile {
+                    tabs: tile,
+                    profile,
+                    before: None,
+                    background,
+                }
             } else {
                 let tab = NewTab {
                     url,
@@ -1525,13 +1549,29 @@ fn shared_top_apps_stay_when_a_tab_arrives_or_a_window_shows_another_profile() {
                 continue;
             }
             checked += 1;
+            let moves_out = kind > &2 && !leads_to_a_sharing_profile;
+            if moves_out {
+                continue;
+            }
             let (had, has) = (shared_top_apps(&before), shared_top_apps(&w.state));
             let gone: Vec<_> = had.difference(&has).collect();
             assert!(
                 gone.is_empty(),
                 "sequence {n}: {action:?} unpinned {gone:?}"
             );
-            let lost = lost_for_good(&before, &action, &w.state, w.now);
+            let joined_the_same_pin = |id: &TabId| {
+                let was = &before.tabs[id];
+                let mut there = w.state.tabs.values().filter(|t| t.profile_id == target);
+                *kind > 2
+                    && was.url == was.pin_home()
+                    && there.any(|t| {
+                        t.is_pinned()
+                            && t.pin_key() == was.pin_key()
+                            && t.pin_home() == was.pin_home()
+                    })
+            };
+            let mut lost = lost_for_good(&before, &action, &w.state, w.now);
+            lost.retain(|id| !joined_the_same_pin(id));
             assert!(lost.is_empty(), "sequence {n}: {action:?} lost {lost:?}");
         }
     }

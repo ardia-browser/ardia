@@ -4,6 +4,8 @@ use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 
+use ardia_platform::process::{end_with_the_parent, spawn_ending_with_this_process};
+
 use super::{COMMAND_BUFFER_BYTES, EngineChannel};
 
 pub(super) struct Tree;
@@ -17,8 +19,7 @@ pub(super) fn spawn(mut command: Command) -> io::Result<(Child, Tree, EngineChan
         .stdout(Stdio::inherit())
         .process_group(0);
     let reader = parent.try_clone()?;
-    let child = command.spawn()?;
-    drop(command);
+    let child = spawn_ending_with_this_process(command)?;
     Ok((
         child,
         Tree,
@@ -30,6 +31,7 @@ pub(super) fn spawn(mut command: Command) -> io::Result<(Child, Tree, EngineChan
 }
 
 pub fn engine_side_channel() -> io::Result<EngineChannel> {
+    end_with_the_parent()?;
     let socket = UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
     let reader = socket.try_clone()?;
     Ok(EngineChannel {
@@ -58,7 +60,7 @@ fn bound_buffer(socket: &impl AsRawFd, option: libc::c_int) -> io::Result<()> {
 }
 
 impl Tree {
-    pub(super) fn signal(&self, child: &mut Child, reaped: bool) -> io::Result<()> {
+    pub(super) fn signal(&self, child: &mut Child) -> io::Result<()> {
         let Ok(group) = libc::pid_t::try_from(child.id()) else {
             return child.kill();
         };
@@ -69,10 +71,6 @@ impl Tree {
         if error.raw_os_error() == Some(libc::ESRCH) {
             return Ok(());
         }
-        match child.kill() {
-            Ok(()) => Ok(()),
-            Err(_) if reaped => Ok(()),
-            Err(_) => Err(error),
-        }
+        child.kill().map_err(|_| error)
     }
 }

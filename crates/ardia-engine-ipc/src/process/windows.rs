@@ -45,15 +45,11 @@ pub fn engine_side_channel() -> io::Result<EngineChannel> {
 }
 
 impl Tree {
-    pub(super) fn signal(&self, child: &mut Child, reaped: bool) -> io::Result<()> {
+    pub(super) fn signal(&self, child: &mut Child) -> io::Result<()> {
         if self.0.terminate() {
             return Ok(());
         }
-        match child.kill() {
-            Ok(()) => Ok(()),
-            Err(_) if reaped => Ok(()),
-            Err(error) => Err(error),
-        }
+        child.kill()
     }
 }
 

@@ -406,7 +406,9 @@ fn no_change_reports_a_folder_that_is_not_watched_inside_yet() {
                         return;
                     };
                     let state = shared.state.lock();
-                    let root = state.roots[0].clone();
+                    let Some(root) = state.roots.first().cloned() else {
+                        return;
+                    };
                     let inside = state.streams.contains(&root.real) && state.covered();
                     let _ = tx.send((hits, root, inside));
                 }),

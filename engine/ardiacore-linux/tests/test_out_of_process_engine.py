@@ -15,8 +15,9 @@ import os, signal, subprocess, sys
 fault = os.environ.get('FAULT', '')
 passing = os.open(os.devnull, os.O_RDONLY)
 channel = os.dup(0)
-renderer = subprocess.Popen([sys.executable, '-c', 'import sys; sys.stdin.read()', '--type=renderer'],
-                            stdin=subprocess.PIPE, pass_fds=[channel] if fault == 'child' else [])
+renderer = subprocess.Popen([sys.executable, '-c', 'import sys; print(flush=True); sys.stdin.read()', '--type=renderer'],
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, pass_fds=[channel] if fault == 'child' else [])
+renderer.stdout.readline()
 if fault != '0':
     os.dup2(os.open(os.devnull, os.O_RDWR), 0)
 if fault in ('1', '2'):

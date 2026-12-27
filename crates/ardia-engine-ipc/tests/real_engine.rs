@@ -26,6 +26,12 @@ impl Drop for Profile {
     }
 }
 
+fn full_path(folder: &std::path::Path) -> std::io::Result<PathBuf> {
+    let full = std::fs::canonicalize(folder)?;
+    let plain = full.to_str().and_then(|path| path.strip_prefix(r"\\?\"));
+    Ok(plain.map_or(full.clone(), PathBuf::from))
+}
+
 fn serve_a_page() -> String {
     let listener = TcpListener::bind("127.0.0.1:0");
     assert!(listener.is_ok(), "{:?}", listener.as_ref().err());
@@ -69,9 +75,9 @@ fn the_shell_drives_the_built_engine() {
         return;
     };
     let data = std::env::temp_dir().join(format!("ardia-real-engine-{}", std::process::id()));
-    let made = std::fs::create_dir_all(&data);
+    let made = std::fs::create_dir_all(&data).and_then(|()| full_path(&data));
     assert!(made.is_ok(), "{made:?}");
-    let data = Profile(data);
+    let data = Profile(made.unwrap_or(data));
     let mut profile = std::ffi::OsString::from("--user-data-dir=");
     profile.push(data.0.join("Chromium"));
     let mut launch = EngineLaunch::new(PathBuf::from(program));
@@ -79,6 +85,9 @@ fn the_shell_drives_the_built_engine() {
     launch
         .envs
         .push(("ARDIA_DATA_DIR".into(), data.0.clone().into()));
+    launch
+        .envs
+        .push(("ARDIA_TRACE".into(), "realEngine".into()));
 
     let started = EngineHost::start(
         launch,

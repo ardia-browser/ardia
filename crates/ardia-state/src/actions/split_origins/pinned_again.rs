@@ -57,17 +57,11 @@ impl Tx<'_> {
             t.tile_letters = pin.tile_letters.clone();
             t.reopen_at_pinned_url = pin.reopen_at_pinned_url;
         }
-        let pin_is_shown = self
-            .s
-            .windows
-            .get(&pin.window_id)
-            .is_some_and(|w| pin_mirror::dropped_copies::outlives_its_pin(w, pin));
-        let behind = pane.page.is_asleep() || pin_is_shown;
         if let Some(w) = self.window_mut(&pane.window_id) {
             w.tab_ids.retain(|t| *t != pane.id);
             let pin_at = w.tab_ids.iter().position(|t| *t == pin.id);
-            let at = pin_at.map_or(0, |i| i + usize::from(behind));
-            w.tab_ids.insert(at, pane.id.clone());
+            let behind = pin_at.map_or(w.tab_ids.len(), |i| i + 1);
+            w.tab_ids.insert(behind, pane.id.clone());
         }
     }
 

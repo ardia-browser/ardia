@@ -1,11 +1,19 @@
 use super::*;
 use crate::actions::pin_homes::same_address;
 
-pub(in crate::actions) fn outlives_its_pin(w: &BrowserWindow, t: &Tab) -> bool {
+pub(super) fn outlives_its_pin(w: &BrowserWindow, t: &Tab) -> bool {
     let shown = w.active_tab_ids.values().any(|active| *active == t.id);
     let off_screen_copy =
         matches!(t.page.kind, PageKind::Frozen { .. }) && t.profile_id != w.profile_id;
     t.page.has_page() || (shown && !off_screen_copy)
+}
+
+pub(super) fn copy_to_keep<'a>(w: &BrowserWindow, copies: &[&'a Arc<Tab>]) -> Option<&'a Arc<Tab>> {
+    let first = |keeps: &dyn Fn(&Tab) -> bool| copies.iter().find(|t| keeps(t)).copied();
+    first(&|t| t.page.has_page())
+        .or_else(|| first(&|t| outlives_its_pin(w, t)))
+        .or_else(|| first(&|t| !pin_home(t).is_empty()))
+        .or_else(|| copies.first().copied())
 }
 
 fn is_page(url: &str) -> bool {

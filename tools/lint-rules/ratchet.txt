@@ -11,8 +11,6 @@ os-split-outside-adapter crates/ardia-app/src/folder_watch/backend.rs 6 native: 
 os-split-outside-adapter crates/ardia-app/src/handoff.rs 1 history: window focus alone decides on Linux and Windows; GPUI knows app activity everywhere
 os-split-outside-adapter crates/ardia-app/src/media/pip.rs 1 history: captions in Picture in Picture are macOS only until #13147
 os-split-outside-adapter crates/ardia-app/src/race_lab/mod.rs 1 history: a test helper kept from Windows
-os-split-outside-adapter crates/ardia-app/src/windows_updates.rs 13 native: Windows file handles, paths and process flags; the Unix half serves its tests
-os-split-outside-adapter crates/ardia-app/src/windows_updates/at_quit.rs 6 native: starts the Windows installer while Ardia or Windows ends; the other half serves its tests
 os-split-outside-adapter crates/ardia-state/src/commands/availability.rs 2 history: the table of commands each OS can't run; new per-OS commands go here
 os-split-outside-adapter crates/ardia-state/src/shortcuts.rs 6 history: the shared table of keys and key names per OS; new per-OS keys go here
 os-split-outside-adapter crates/ardia-state/src/shortcuts/text_fields.rs 1 native: Option types characters on macOS

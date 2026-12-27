@@ -1851,6 +1851,9 @@ impl WindowsPlatform {
 impl Drop for WindowsPlatform {
     fn drop(&mut self) {
         drop(self.early_devices.borrow_mut().take());
+        if let Some(helper) = &self.drop_target_helper {
+            helper.finish_prewarm();
+        }
         if self.is_attached() {
             self.retire_attached_windows();
             ATTACHED_PLATFORM.with(|attached| {
@@ -2425,6 +2428,44 @@ mod tests {
         assert_eq!(made_again.err().unwrap().to_string(), "made again");
     }
 
+    fn platform_with_its_threads_done() -> WindowsPlatform {
+        let platform = WindowsPlatform::new_attached(|| {}).unwrap();
+        drop(platform.early_devices.borrow_mut().take());
+        let helper = platform.drop_target_helper.as_ref().unwrap();
+        helper.finish_prewarm();
+        platform
+    }
+
+    #[test]
+    fn a_dropped_platform_leaves_no_drag_and_drop_thread_behind() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+            mpsc::channel,
+        };
+
+        let platform = platform_with_its_threads_done();
+        let (start, started) = channel();
+        let (hurry, hurried) = channel::<()>();
+        let finished = Arc::new(AtomicBool::new(false));
+        let helper = platform.drop_target_helper.clone().unwrap();
+        helper.prewarm_on(std::thread::spawn({
+            let finished = finished.clone();
+            move || {
+                start.send(()).unwrap();
+                let _ = hurried.recv_timeout(std::time::Duration::from_millis(500));
+                finished.store(true, Ordering::Release);
+            }
+        }));
+        started.recv().unwrap();
+        drop(platform);
+        assert!(
+            finished.load(Ordering::Acquire),
+            "a process that ends now would hang in Windows' cleanup"
+        );
+        drop((hurry, helper));
+    }
+
     #[test]
     fn a_dropped_platform_leaves_no_graphics_thread_behind() {
         use std::sync::{
@@ -2433,7 +2474,7 @@ mod tests {
             mpsc::channel,
         };
 
-        let platform = WindowsPlatform::new_attached(|| {}).unwrap();
+        let platform = platform_with_its_threads_done();
         let (start, started) = channel();
         let (hurry, hurried) = channel::<()>();
         let finished = Arc::new(AtomicBool::new(false));
@@ -2441,7 +2482,7 @@ mod tests {
             let finished = finished.clone();
             move || {
                 start.send(())?;
-                let _ = hurried.recv_timeout(std::time::Duration::from_millis(200));
+                let _ = hurried.recv_timeout(std::time::Duration::from_millis(500));
                 finished.store(true, Ordering::Release);
                 anyhow::bail!("no device")
             }

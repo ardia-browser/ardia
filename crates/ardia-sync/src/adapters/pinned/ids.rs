@@ -1,14 +1,15 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use ardia_state::actions::same_address;
-use ardia_state::groups::{MAX_GROUP_DEPTH, TabGroup};
+use ardia_state::groups::TabGroup;
 use ardia_state::sync_engine::IndexMap;
 use ardia_state::sync_engine::scope::ApplyRecords;
 use ardia_state::tabs::{Tab, app_new_tab_address};
 use ardia_state::{BrowserState, ProfileId};
 use serde_json::Value;
 
+use super::tree::Tree;
 use super::{
     PIN_GROUP, PIN_HOME, PIN_NEST_GROUP, PIN_NEST_TAB, PIN_TAB, new_group_id, new_tab_id,
     synced_home,
@@ -17,6 +18,7 @@ use super::{
 pub(super) struct Ids<'a> {
     visible: &'a IndexMap<String, Value>,
     records: &'a ApplyRecords<'a>,
+    tree: Tree<'a>,
     pub(super) tab_of_key: HashMap<String, String>,
     pub(super) group_of_key: HashMap<String, String>,
     pub(super) key_of_local: [HashMap<String, String>; 2],
@@ -27,6 +29,7 @@ impl<'a> Ids<'a> {
         Ids {
             visible,
             records,
+            tree: tree_of(visible),
             tab_of_key: HashMap::new(),
             group_of_key: HashMap::new(),
             key_of_local: Default::default(),
@@ -66,7 +69,7 @@ impl<'a> Ids<'a> {
     }
 
     pub(super) fn name_of(&self, folder: &str) -> Option<&str> {
-        let is_nested = self.chain_from(Some(folder)).len() > 1;
+        let is_nested = self.tree.parent(folder).is_some();
         let order = if is_nested {
             [PIN_NEST_GROUP, PIN_GROUP]
         } else {
@@ -83,36 +86,13 @@ impl<'a> Ids<'a> {
             && !self.shares_a_page(s, held, key)
     }
 
-    pub(super) fn chain_from<'b>(&'b self, folder: Option<&'b str>) -> Vec<&'b str> {
-        let folders = [PIN_GROUP, PIN_NEST_GROUP];
-        let is_live = |key: &&str| {
-            let mut names = folders.iter().map(|prefix| format!("{prefix}{key}"));
-            names.any(|name| self.visible.contains_key(&name))
-        };
-        let mut chain: Vec<&str> = Vec::new();
-        let mut at = folder.filter(is_live);
-        while let Some(key) = at {
-            if let Some(start) = chain.iter().position(|seen| *seen == key) {
-                let top = chain[start..].iter().min().copied();
-                let top = chain.iter().position(|seen| Some(*seen) == top);
-                chain.truncate(top.map_or(0, |top| top + 1));
-                break;
-            }
-            if chain.len() > MAX_GROUP_DEPTH {
-                break;
-            }
-            chain.push(key);
-            at = self.arrives_with(&[PIN_NEST_GROUP], key, "p");
-            at = at.filter(is_live);
-        }
-        chain
-    }
-
     pub(super) fn folders_around(&self, page: &str) -> Vec<&str> {
-        let outer = self.chain_from(self.arrives_with(&[PIN_TAB], page, "g"));
-        let inner = self.chain_from(self.arrives_with(&[PIN_NEST_TAB], page, "g"));
-        let has_one_root = inner.last() == outer.last();
-        if has_one_root { inner } else { outer }
+        let outer = self.arrives_with(&[PIN_TAB], page, "g");
+        let inner = self.arrives_with(&[PIN_NEST_TAB], page, "g");
+        let root = |folder: Option<&str>| folder.and_then(|folder| self.tree.root(folder));
+        let has_one_root = root(inner).is_some() && root(inner) == root(outer);
+        let folder = if has_one_root { inner } else { outer };
+        folder.map_or_else(Vec::new, |folder| self.tree.shown_around(folder))
     }
 
     fn shares_a_page(&self, s: &BrowserState, held: &TabGroup, key: &str) -> bool {
@@ -151,6 +131,23 @@ impl<'a> Ids<'a> {
             .get(id)
             .map_or(id, String::as_str)
     }
+}
+
+fn tree_of(visible: &IndexMap<String, Value>) -> Tree<'_> {
+    let mut parents: HashMap<&str, Option<&str>> = HashMap::new();
+    for (name, look) in visible {
+        if let Some(key) = name.strip_prefix(PIN_GROUP) {
+            parents.entry(key).or_default();
+        } else if let Some(key) = name.strip_prefix(PIN_NEST_GROUP) {
+            let parent = look.get("p").and_then(Value::as_str);
+            parents.insert(key, parent.filter(|parent| *parent != key));
+        }
+    }
+    let live: HashSet<&str> = parents.keys().copied().collect();
+    for parent in parents.values_mut() {
+        *parent = parent.filter(|parent| live.contains(parent));
+    }
+    Tree::of(&parents, |key| key)
 }
 
 pub(super) fn tid(ids: &mut Ids, s: &BrowserState, profile: &ProfileId, key: &str) -> String {

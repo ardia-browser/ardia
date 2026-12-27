@@ -538,6 +538,10 @@ test("--run prints every skipped test, and in CI fails on one that skips for a r
   assert.equal(skipExpected("needs a browser. Download failed (the Linux workflow installs them)", "linux"), false);
   assert.equal(skipExpected("needs codesign", "linux"), true);
   assert.equal(skipExpected("needs codesign", "darwin"), false, "a Mac has it");
+  assert.equal(skipExpected("needs Linux and its X server", "darwin"), true);
+  assert.equal(skipExpected("needs Linux and its X server", "win32"), true);
+  assert.equal(skipExpected("needs Linux and its X server", "linux"), false, "Linux has it");
+  assert.equal(skipExpected("needs Xvfb", "linux"), false, "a Linux job without it stops running the test unnoticed");
   assert.equal(skipExpected("needs a Mac, whose host features it compares, with cargo and a filled registry cache", "darwin"), true, "no job fills that cache");
 });
 

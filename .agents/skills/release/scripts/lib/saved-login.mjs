@@ -46,11 +46,13 @@ export async function keychainProblem(instance, options) {
   return commandLineProblem(commandLine, why);
 }
 
-const browserGone = (step) => (error) => { throw Object.assign(new Error(`${step}: ${error.message}`), { browserGone: true }); };
+const giveUp = (step, why) => Object.assign(new Error(`${step}: ${why}`), { final: true });
+const browserGone = (step) => (error) => { throw giveUp(step, error.message); };
+const inTime = (step, stop, ...work) => Promise.race([...work, ...(stop ? [stop.then(() => { throw giveUp(step, "stopped, to leave time for the other checks"); })] : [])]);
 
 class Visit {
-  constructor(page, browser, { pause = sleep, onStep = () => {} }) {
-    Object.assign(this, { page, browser, pause, onStep });
+  constructor(page, browser, { pause = sleep, onStep = () => {}, stop } = {}) {
+    Object.assign(this, { page, browser, pause, onStep, stop });
   }
   beat() {
     this.beating ??= (async () => {
@@ -60,7 +62,7 @@ class Visit {
     return this.beating;
   }
   async spend(budget, step) {
-    await this.beat().catch(browserGone(step));
+    await inTime(step, this.stop, this.beat().catch(browserGone(step)));
     budget.left -= 1;
   }
   async reply(step, work, budget = { left: ANSWERS.reply }, most = ANSWERS.reply) {
@@ -70,9 +72,9 @@ class Visit {
     let settled = null;
     const answer = work.then((value) => { settled = { value }; }, (error) => { settled = { error }; });
     while (!settled && budget.left > last) {
-      const beat = this.beat().then(() => true);
+      const beat = this.beat().then(() => true, browserGone(step));
       beat.catch(() => {});
-      const passed = await Promise.race([answer, beat]).catch(browserGone(step));
+      const passed = await inTime(step, this.stop, answer, beat);
       if (passed) budget.left -= 1;
     }
     if (!settled) throw new Error(`${step}: the ${this.page ? "page" : "engine"} gave no answer while the browser answered ${given} times`);
@@ -83,7 +85,7 @@ class Visit {
   eval(step, expression, budget) { return this.reply(step, this.page.eval(expression, NO_LIMIT_OF_ITS_OWN), budget); }
   async until(step, answers, expression) {
     for (const budget = { left: answers }; budget.left > 0;) {
-      const value = await this.eval(step, expression, budget).catch((error) => { if (error.browserGone) throw error; return null; });
+      const value = await this.eval(step, expression, budget).catch((error) => { if (error.final) throw error; return null; });
       if (value) return value;
       if (budget.left > 0) await this.spend(budget, step);
     }
@@ -91,15 +93,27 @@ class Visit {
   }
 }
 
+async function opened(opening, waited) {
+  try {
+    return await waited;
+  } catch (error) {
+    opening.then((late) => late?.close(), () => {});
+    throw error;
+  }
+}
+
 async function tabAt(instance, url, options, work) {
   const step = "finding the login page";
   options.onStep?.(step);
-  const browser = await instance.browser().catch(browserGone(step));
+  const opening = instance.browser();
+  const browser = await opened(opening, inTime(step, options.stop, opening.catch(browserGone(step))));
   try {
     let page = null;
     for (const budget = { left: ANSWERS.reply }; !page && budget.left > 0;) {
-      page = await instance.page((target) => target.url === url, { timeout: 0 }).catch(() => null);
-      if (!page) await new Visit(null, browser, options).spend(budget, step);
+      const visit = new Visit(null, browser, options);
+      const looking = instance.page((target) => target.url === url, { timeout: 0 }).catch(() => null);
+      page = await opened(looking, visit.reply(step, looking, budget));
+      if (!page) await visit.spend(budget, step);
     }
     if (!page) throw new Error("the login page isn't open");
     try {
@@ -171,6 +185,10 @@ export const filledLogin = (instance, url, { answers = ANSWERS.form, ...options 
   else seen.page = (await visit.eval("looking at the login page", SHOWN).catch(() => null)) ?? "no answer";
   return { login, seen };
 });
+
+export const PHASE_MS = 300_000;
+export const LOGINS_END_MS = PHASE_MS - 75_000;
+export const NEW_TAB_END_MS = PHASE_MS - 50_000;
 
 export async function tryLogin(instance, login, { save = false, ...options } = {}) {
   try {

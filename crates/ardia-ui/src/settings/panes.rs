@@ -3480,7 +3480,7 @@ pub fn plan(settings: &Settings, system: &rows::System, pane: Pane) -> Vec<Plann
     page_plan(settings, system, pane, None)
 }
 
-fn page_plan(
+pub(super) fn page_plan(
     settings: &Settings,
     system: &rows::System,
     pane: Pane,

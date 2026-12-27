@@ -12,6 +12,7 @@ const TEST_PROGRESS = new URL("./root-test-progress.mjs", import.meta.url).href;
 const TEST_PART = new URL("./root-test-part.mjs", import.meta.url).href;
 const KNOWN_ISSUES = new URL("./known-issues.json", import.meta.url);
 const NEEDS_A_MAC = /\b(?:macos|mac|appkit|mach-o|plutil|plistbuddy|lipo|codesign|bsd stat)\b|\/applications\b/i;
+const NEEDS_LINUX = /^needs Linux\b/;
 const RUN_BY_ANOTHER_WORKFLOW = [
   /^needs [\w, -]+ \(the Linux workflow installs them\)$/,
   /^runs only as root$/,
@@ -537,7 +538,7 @@ export function partitionFiles(files, totalShards, penalty = 0) {
 }
 
 export function skipExpected(reason, platform = process.platform) {
-  return (platform !== "darwin" && NEEDS_A_MAC.test(reason)) || [...RUN_BY_ANOTHER_WORKFLOW, ...RUN_BY_NO_JOB_YET].some((known) => known.test(reason));
+  return (platform !== "darwin" && NEEDS_A_MAC.test(reason)) || (platform !== "linux" && NEEDS_LINUX.test(reason)) || [...RUN_BY_ANOTHER_WORKFLOW, ...RUN_BY_NO_JOB_YET].some((known) => known.test(reason));
 }
 
 export function macSkipLeftOut(file, source, reason, platform = process.platform) {

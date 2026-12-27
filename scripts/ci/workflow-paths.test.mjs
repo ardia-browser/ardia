@@ -1050,6 +1050,98 @@ test("sticky disk readers discard overlays before post actions and only writers 
   }
 });
 
+test("mobile-core Linux jobs each keep their caches on their own sticky disk, which only main commits", () => {
+  const { env: shared, jobs } = YAML.parse(workflow("mobile-core.yml"));
+  const gpui = YAML.parse(workflow("gpui.yml"));
+  for (const name of ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "GIT_CONFIG_KEY_1", "GIT_CONFIG_VALUE_1"]) assert.equal(shared[name], gpui.env[name], name);
+  const main = "github.event_name == 'push' && github.ref == 'refs/heads/main'";
+  const pinned = gpui.jobs.lint.steps.find((step) => step.id === "sticky_reader").uses;
+  const keys = new Set();
+  for (const id of ["rust", "android"]) {
+    const { env, steps } = jobs[id];
+    const [reader, writer, ...others] = steps.filter((step) => step.uses?.startsWith("useblacksmith/stickydisk@"));
+    assert.equal(others.length, 0);
+    for (const mount of [reader, writer]) {
+      assert.equal(mount.uses, pinned);
+      assert.equal(mount.with.key, reader.with.key);
+      assert.equal(mount.with.path, env.STICKY_ROOT);
+    }
+    keys.add(reader.with.key);
+    assert.equal(reader.id, "sticky_reader");
+    assert.equal(reader.if, "github.event_name != 'push' || github.ref != 'refs/heads/main'");
+    assert.equal(reader.with.commit, "false");
+    assert.equal(writer.if, main);
+    assert.equal(writer.with.commit, "true");
+    for (const [name, folder] of [["CARGO_TARGET_DIR", "target"], ["CARGO_HOME", "cargo"], ["RUSTUP_HOME", "rustup"]]) assert.equal(env[name], `${env.STICKY_ROOT}/${folder}`);
+    const prepare = steps.indexOf(writer) + 1;
+    assert.match(steps[prepare].run, /^scripts\/ci\/gpui-linux-sticky\.sh prepare "\$STICKY_ROOT" "\$\{\{ steps\.sticky_reader\.outcome \}\}"/);
+    const setup = steps.findIndex((step) => step.id === "env");
+    assert.ok(prepare < setup);
+    assert.equal(steps[setup].with.restore_cargo_cache, "false");
+    assert.equal(steps[setup].with.cache_toolchain, "false");
+    assert.equal(steps[setup].with.times_file, `${env.CARGO_TARGET_DIR}/gpui-source-times.json`);
+    assert.ok(!steps.some((step) => step.uses === "./.github/actions/rust-cache-save"));
+    const [record, prune, discard] = steps.slice(-3);
+    assert.match(record.run, /gpui-cache-times\.py record "\$GITHUB_SHA" "\$CARGO_TARGET_DIR\/gpui-source-times\.json"/);
+    assert.equal(record.if, id === "android" ? `${main} && ${steps[setup].if}` : main);
+    assert.match(prune.run, /gpui-tests\.py prune-sticky "\$STICKY_ROOT"/);
+    assert.equal(prune.if, main);
+    assert.equal(discard.run, 'scripts/ci/gpui-linux-sticky.sh discard "$STICKY_ROOT"');
+    assert.equal(discard.if, "always() && steps.sticky_reader.outcome == 'success'");
+  }
+  assert.equal(keys.size, 2, "jobs that run at the same time never share a disk");
+});
+
+test("the Android job keeps Gradle on its sticky disk and trims only a copy for the cache", (t) => {
+  const { steps } = YAML.parse(workflow("mobile-core.yml")).jobs.android;
+  const at = (find) => steps.findIndex(find);
+  const prepare = at((step) => step.id === "sticky");
+  const restore = at((step) => step.id === "gradle");
+  assert.ok(prepare < restore);
+  assert.equal(steps[restore].with["lookup-only"], "${{ steps.sticky.outputs.gradle_ready == 'true' }}");
+  const settle = steps.find((step) => step.id === "settle");
+  assert.equal(settle.if, "always() && steps.sticky.outcome == 'success'", "a daemon left running would keep the disk busy in pull requests too");
+  const stuck = spawnSync("bash", ["--norc", "-e", "-c", `pgrep() { echo 999; }\nkill() { echo "kill $1"; }\ntimeout() { return 1; }\n${settle.run}`], {
+    encoding: "utf8", env: { PATH: process.env.PATH, GITHUB_EVENT_NAME: "pull_request", GITHUB_REF: "refs/pull/1/merge" },
+  });
+  assert.equal(stuck.status, 1, stuck.stderr);
+  assert.match(stuck.stdout, /Gradle daemon 999 is still running[\s\S]*kill 999\n[\s\S]*Kotlin daemon 999 is still running/, "a stuck Gradle daemon doesn't keep the Kotlin daemon from being stopped");
+  const copy = at((step) => step.name === "Copy the Gradle home for the cache to trim");
+  const save = at((step) => step.uses?.startsWith("actions/cache/save@") && step.with.key === "${{ steps.gradle-key.outputs.save_key }}");
+  const remove = at((step) => step.name === "Remove the trimmed Gradle copy");
+  assert.ok(copy < save && save < remove);
+  assert.equal(steps[copy].if, steps[save].if.replace(" }}", " && steps.settle.outputs.oversized != 'true' }}"));
+
+  const dir = mkdtempSync(join(tmpdir(), "mobile-gradle-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const home = join(dir, "home");
+  const disk = join(dir, "disk");
+  mkdirSync(join(home, ".gradle/leftover"), { recursive: true });
+  const output = join(dir, "output");
+  const run = (script) => {
+    writeFileSync(output, "");
+    const result = spawnSync("bash", ["--norc", "-eo", "pipefail", "-c", script], {
+      encoding: "utf8",
+      env: { PATH: process.env.PATH, HOME: home, STICKY_ROOT: disk, CARGO_TARGET_DIR: join(disk, "target"), CARGO_HOME: join(disk, "cargo"), RUSTUP_HOME: join(disk, "rustup"), GITHUB_OUTPUT: output },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return readFileSync(output, "utf8").trim();
+  };
+  const mount = steps[prepare].run.split("\n").slice(1).join("\n");
+  assert.equal(run(mount), "gradle_ready=false");
+  const transform = join(disk, "gradle/caches/9.9.1/transforms/a");
+  mkdirSync(join(disk, "gradle/caches/modules-2/files-2.1"), { recursive: true });
+  mkdirSync(join(disk, "gradle/wrapper/dists"), { recursive: true });
+  mkdirSync(dirname(transform), { recursive: true });
+  writeFileSync(transform, "kept");
+  assert.equal(run(mount), "gradle_ready=true");
+  if (process.platform === "linux") {
+    run(`${steps[copy].run}\nrm -rf ~/.gradle/caches/*/transforms\n[ ! -e ~/.gradle/caches/9.9.1/transforms ]\n${steps[remove].run}`);
+    assert.ok(!existsSync(join(disk, "gradle-save")));
+  }
+  assert.equal(readFileSync(join(home, ".gradle/caches/9.9.1/transforms/a"), "utf8"), "kept");
+});
+
 test("Linux readers overlap unmount with upload and propagate the worker result", (t) => {
   const { steps } = YAML.parse(workflow("gpui.yml")).jobs.linux;
   const start = steps.findIndex(step => step.run?.includes("gpui-linux-sticky.sh start-discard"));
@@ -5224,7 +5316,7 @@ test("Mobile core coalesces main pushes, scopes ios_native without negations, sp
 
   const rustEnv = doc.jobs.rust.steps.find((step) => step.id === "env");
   assert.equal(rustEnv.with.lock_hash, "${{ needs.changes.outputs.mobile_lock_hash }}");
-  assert.equal(rustEnv.with.cache_window_hours, "12");
+  assert.equal(rustEnv.with.restore_cargo_cache, "false");
 
   const rustDeny = doc.jobs.rust.steps.find((step) => step.name === "Install cargo-deny");
   assert.match(rustDeny.run, /--retry 5 --retry-all-errors --max-time 60/);
@@ -5340,7 +5432,7 @@ test("Mobile core coalesces main pushes, scopes ios_native without negations, sp
   assert.equal(androidPrebuilt.with.lock_hash, "${{ needs.changes.outputs.mobile_lock_hash }}");
   const androidRustEnv = androidSteps.find((step) => step.id === "env");
   assert.equal(androidRustEnv.with.lock_hash, "${{ needs.changes.outputs.mobile_lock_hash }}");
-  assert.equal(androidRustEnv.with.cache_window_hours, "24");
+  assert.equal(androidRustEnv.with.restore_cargo_cache, "false");
   const androidPrewarm = androidSteps.find((step) => step.run?.includes(":app:mergeExtDexDebug"));
   assert.ok(androidPrewarm);
   assert.ok(androidPrewarm.run.includes('CARGO_BUILD_JOBS="$half"'));
@@ -5406,7 +5498,8 @@ test("Mobile core coalesces main pushes, scopes ios_native without negations, sp
 
   const settle = androidSteps.findIndex((step) => step.name === "Wait for the Gradle daemon to exit");
   assert.ok(settle > androidSteps.findIndex((step) => step.name === "Build the app and test the bindings"));
-  assert.equal(androidSteps[settle + 1].name, "Trim volatile Gradle files before cache save");
+  assert.equal(androidSteps[settle + 1].name, "Copy the Gradle home for the cache to trim");
+  assert.equal(androidSteps[settle + 2].name, "Trim volatile Gradle files before cache save");
   assert.match(androidSteps[settle].run, /pgrep -f org\.gradle\.launcher\.daemon\.bootstrap\.GradleDaemon/);
 
   for (const [label, steps] of [["mobile-core.yml", androidSteps], ["android-release.yml", androidRelease.steps]]) {

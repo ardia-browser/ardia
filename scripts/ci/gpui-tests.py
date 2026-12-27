@@ -210,29 +210,6 @@ WINDOWS_BESIDE_HARNESSES_WEIGHTS = {
 WINDOWS_SINGLETON_WEIGHTS = {
     **WINDOWS_BESIDE_HARNESSES_WEIGHTS,
 }
-CONTENT_BLOCKER_WAITS = tuple((f"content_blocker::tests::{name}", weight) for name, weight in (
-    ("a_start_that_fails_or_hangs_", 680),
-    ("an_engine_that_cannot_say_has_", 680),
-    ("a_blocker_lost_after_", 340),
-    ("a_blocker_started_again_with_no_page_", 340),
-    ("a_blocker_that_is_still_there_", 340),
-    ("a_closed_profile_is_loaded_again_before_", 340),
-    ("a_failed_second_load_", 340),
-    ("a_further_profile_started_again_", 340),
-    ("a_late_word_about_the_blocker_", 340),
-    ("a_new_window_after_the_last_one_closed_", 340),
-    ("a_private_window_brings_the_blocker_back_", 340),
-    ("a_profile_that_still_has_a_page_", 340),
-    ("a_question_", 340),
-    ("a_running_blocker_started_again_", 340),
-    ("a_tab_keeps_its_history_when_its_profile_", 340),
-    ("an_engine_that_cannot_say_starts_", 340),
-    ("an_engine_that_keeps_its_profiles_", 340),
-    ("the_blockers_own_page_", 340),
-    ("adopted_pages::a_page_the_engine_opened_waits_", 1380),
-    ("adopted_pages::a_page_the_engine_opened_joins_and_loads_", 680),
-    ("adopted_pages::", 340),
-))
 FIXED_WAITS = (
     ("control_events::tests::engine_hooks_and_decide_requests_", 510),
     ("control_events::tests::a_hook_route_", 340),
@@ -251,7 +228,7 @@ FIXED_WAITS = (
 )
 LIBTEST_WAITING_LANES = 2
 LIBTEST_WAITING_TESTS = (
-    *(name for name, _ in (*CONTENT_BLOCKER_WAITS, *FIXED_WAITS)),
+    *(name for name, _ in FIXED_WAITS),
     "shutdown_exit::a_",
     "shutdown_exit::stalled_sync_",
     "drain_store_stuck::",
@@ -334,7 +311,6 @@ LIBTEST_SINGLETON_WEIGHTS = (
     ("model_check::panes::panes", 170),
     ("fast::tests::oracle::incremental_", 150),
     ("tests::nested_fold::nested_folds_of_400_tabs_", 150),
-    *CONTENT_BLOCKER_WAITS,
     *FIXED_WAITS,
     ("race_lab::control_writes::", 120),
     ("model_check::profiles::profiles", 100),
@@ -395,6 +371,11 @@ LINUX_TESTS_MANIFEST = "manifest.json"
 LINUX_TESTS_ARCHIVE = "linux-tests.tar.zst"
 LINUX_ZSTD_WINDOW = "--long=27"
 STICKY_PRUNE_CUTOFF_SECONDS = 43200
+STICKY_DOWNLOADS = (
+    "cargo/registry/cache/*/*", "cargo/registry/src/*/*", "cargo/git/checkouts/*/*",
+    "cargo-registry/cache/*/*", "cargo-registry/src/*/*", "cargo-git/checkouts/*/*",
+    "gradle/caches/modules-2/files-2.1/*/*/*",
+)
 CLIPPY_INCREMENTAL_UNITS = (
     ("ardia_app-", 2), ("ardia_ui-", 1), ("integration-", 2), ("macos_harnesses-", 1),
     ("ardia_engine-", 2), ("ardia_state-", 1), ("ardia_webkit-", 2),
@@ -1103,6 +1084,26 @@ def evict_sticky_entries(root, profiles, budget, protected=()):
                 path.unlink()
 
 
+def evict_sticky_downloads(root, budget):
+    entries = []
+    for pattern in STICKY_DOWNLOADS:
+        for path in root.glob(pattern):
+            if path.resolve() != path:
+                continue
+            files = [path] if path.is_file() else [Path(folder, name) for folder, _, names in os.walk(path) for name in names]
+            stats = [file.lstat() for file in files]
+            entries.append((max((entry.st_atime for entry in stats), default=0), sum(entry.st_size for entry in stats), path))
+    kept = sum(size for _, size, _ in entries)
+    for _, size, path in sorted(entries):
+        if kept <= budget // 4 or shutil.disk_usage(root).used <= budget:
+            return
+        if path.is_dir():
+            shutil.rmtree(path)
+        else:
+            path.unlink()
+        kept -= size
+
+
 def sticky_package_graph(messages, targets, artifact):
     targets = (targets,) if isinstance(targets, Path) else tuple(targets)
     active = build_artifacts(messages)
@@ -1138,14 +1139,14 @@ def prune_sticky(root, *, budget=20 * 2**30, package_messages=()):
         if not target.is_dir() or target.is_symlink():
             continue
         triples = [path for path in sticky_children(target)
-                   if path in package_bases or "-unknown-linux-" in path.name or "-pc-windows-" in path.name]
+                   if path in package_bases or any(part in path.name for part in ("-unknown-linux-", "-linux-android", "-pc-windows-"))]
         for base in [target, *triples]:
             if not base.is_dir():
                 continue
             doc = base / "doc"
             if doc.is_dir() and not doc.is_symlink():
                 shutil.rmtree(doc)
-            for name in ("debug", "release", "ci-package"):
+            for name in ("debug", "release", "ci-package", "mobile-ci"):
                 profile = base / name
                 if not profile.is_dir() or profile.is_symlink():
                     continue
@@ -1163,9 +1164,10 @@ def prune_sticky(root, *, budget=20 * 2**30, package_messages=()):
         prune_orphaned_build_units(profile, cutoff)
     if root.is_mount() and shutil.disk_usage(root).used > budget:
         print(f"==> trimming sticky disk to {budget / 2**30:.1f} GiB", flush=True)
+        evict_sticky_downloads(root, budget)
         evict_sticky_entries(root, profiles, budget, protected)
         if shutil.disk_usage(root).used > budget:
-            print("::warning::Sticky disk exceeds budget after Cargo eviction", flush=True)
+            print("::warning::Sticky disk exceeds budget after eviction", flush=True)
     subprocess.run(["df", "-h", root], check=True, timeout=60)
     if profiles:
         subprocess.run(["du", "-h", "-d", "1", *profiles], check=True, timeout=bounded(COMMAND_TIMEOUT, "du"))

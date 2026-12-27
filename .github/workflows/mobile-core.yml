@@ -67,6 +67,11 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
+  GIT_CONFIG_COUNT: "2"
+  GIT_CONFIG_KEY_0: http.lowSpeedLimit
+  GIT_CONFIG_VALUE_0: "1000"
+  GIT_CONFIG_KEY_1: http.lowSpeedTime
+  GIT_CONFIG_VALUE_1: "30"
   CARGO_TERM_COLOR: always
   MOBILE_CRATES: -p ardia-mobile -p ardia-browsing-core -p ardia-content-rules -p ardia-mobile-store -p ardia-mobile-sync -p ardia-omnibox -p ardia-sync-merge -p ardia-sync-protocol -p ardia-uniffi-bindgen
 
@@ -313,6 +318,10 @@ jobs:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
+      STICKY_ROOT: /home/runner/.mobile-core-cache/lint
+      CARGO_TARGET_DIR: /home/runner/.mobile-core-cache/lint/target
+      CARGO_HOME: /home/runner/.mobile-core-cache/lint/cargo
+      RUSTUP_HOME: /home/runner/.mobile-core-cache/lint/rustup
     defaults:
       run:
         shell: bash
@@ -336,11 +345,32 @@ jobs:
       - uses: ./.github/actions/tune-runner
         with:
           eatmydata: "true"
+      - name: Mount lint sticky disk (read-only)
+        id: sticky_reader
+        if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+        uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
+        with:
+          key: mobile-core-lint-linux-v1
+          path: /home/runner/.mobile-core-cache/lint
+          commit: "false"
+      - name: Mount lint sticky disk (read-write)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
+        with:
+          key: mobile-core-lint-linux-v1
+          path: /home/runner/.mobile-core-cache/lint
+          commit: "true"
+      - name: Prepare sticky disk writes
+        run: |
+          scripts/ci/gpui-linux-sticky.sh prepare "$STICKY_ROOT" "${{ steps.sticky_reader.outcome }}"
+          mkdir -p "$CARGO_TARGET_DIR" "$CARGO_HOME/bin" "$RUSTUP_HOME"
       - id: env
         uses: ./.github/actions/rust-env
         with:
           cache_prefix: mobile-core-linux-v2
-          cache_window_hours: "12"
+          cache_toolchain: "false"
+          restore_cargo_cache: "false"
+          times_file: /home/runner/.mobile-core-cache/lint/target/gpui-source-times.json
           lock_hash: ${{ needs.changes.outputs.mobile_lock_hash }}
           components: clippy rustfmt
           nextest: "true"
@@ -377,12 +407,28 @@ jobs:
           for manifest in crates/ardia-mobile/Cargo.toml crates/ardia-uniffi-bindgen/Cargo.toml; do
             cargo deny --manifest-path "$manifest" --exclude-dev check advisories bans licenses sources
           done
-      - uses: ./.github/actions/rust-cache-save
-        with:
-          key_prefix: ${{ steps.env.outputs.key_prefix }}
-          lock: ${{ steps.env.outputs.lock }}
-          save: ${{ steps.env.outputs.save }}
-          main_scope: ${{ steps.env.outputs.main_scope }}
+      - name: Record lint sticky disk timestamps and lock
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env: &sticky-lock
+          LOCK: ${{ steps.env.outputs.lock }}
+        run: &record-sticky-cache |
+          : "${LOCK:?Missing sticky disk lock hash}"
+          python3 -I scripts/ci/gpui-cache-times.py record "$GITHUB_SHA" "$CARGO_TARGET_DIR/gpui-source-times.json"
+          printf '%s\n' "$LOCK" > "$CARGO_TARGET_DIR/gpui-lock-hash"
+      - &bound-sticky-disk
+        name: Bound sticky disk usage
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          if [ -d "$RUSTUP_HOME/toolchains" ]; then
+            find "$RUSTUP_HOME/toolchains" -mindepth 1 -maxdepth 1 ! -name "${channel:?}-*" -exec rm -rf {} +
+          fi
+          python3 -I scripts/ci/gpui-tests.py prune-sticky "$STICKY_ROOT"
+      - &discard-sticky-writes
+        name: Discard local sticky disk writes
+        if: always() && steps.sticky_reader.outcome == 'success'
+        run: scripts/ci/gpui-linux-sticky.sh discard "$STICKY_ROOT"
 
   xcframework:
     needs: changes
@@ -725,6 +771,10 @@ jobs:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
       ARDIA_MOBILE_PROFILE: mobile-ci
+      STICKY_ROOT: /home/runner/.mobile-core-cache/android
+      CARGO_TARGET_DIR: /home/runner/.mobile-core-cache/android/target
+      CARGO_HOME: /home/runner/.mobile-core-cache/android/cargo
+      RUSTUP_HOME: /home/runner/.mobile-core-cache/android/rustup
       GRADLE_OPTS: -Xmx512m -XX:+UseParallelGC
       GRADLE_DAEMON_JVMARGS: -Xmx3g -XX:MaxMetaspaceSize=768m -XX:+UseParallelGC -Dfile.encoding=UTF-8
     steps:
@@ -786,12 +836,39 @@ jobs:
         uses: ./.github/actions/android-core
         with:
           lock_hash: ${{ needs.changes.outputs.mobile_lock_hash }}
+      - name: Mount Android sticky disk (read-only)
+        id: sticky_reader
+        if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+        uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
+        with:
+          key: mobile-core-android-linux-v1
+          path: /home/runner/.mobile-core-cache/android
+          commit: "false"
+      - name: Mount Android sticky disk (read-write)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
+        with:
+          key: mobile-core-android-linux-v1
+          path: /home/runner/.mobile-core-cache/android
+          commit: "true"
+      - name: Prepare sticky disk writes
+        id: sticky
+        run: |
+          scripts/ci/gpui-linux-sticky.sh prepare "$STICKY_ROOT" "${{ steps.sticky_reader.outcome }}"
+          mkdir -p "$CARGO_TARGET_DIR" "$CARGO_HOME/bin" "$RUSTUP_HOME" "$STICKY_ROOT/gradle"
+          rm -rf "$HOME/.gradle"
+          ln -s "$STICKY_ROOT/gradle" "$HOME/.gradle"
+          gradle_ready=false
+          if [ -d "$HOME/.gradle/caches/modules-2/files-2.1" ] && [ -d "$HOME/.gradle/wrapper/dists" ]; then gradle_ready=true; fi
+          echo "gradle_ready=$gradle_ready" >> "$GITHUB_OUTPUT"
       - id: env
         if: steps.prebuilt.outputs.cache-hit != 'true'
         uses: ./.github/actions/rust-env
         with:
           cache_prefix: mobile-core-android-v2
-          cache_window_hours: "24"
+          cache_toolchain: "false"
+          restore_cargo_cache: "false"
+          times_file: /home/runner/.mobile-core-cache/android/target/gpui-source-times.json
           lock_hash: ${{ needs.changes.outputs.mobile_lock_hash }}
           target: aarch64-linux-android
           use_lld: "true"
@@ -810,6 +887,7 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
           key: ${{ steps.gradle-key.outputs.save_key }}
+          lookup-only: ${{ steps.sticky.outputs.gradle_ready == 'true' }}
           restore-keys: |
             ${{ steps.gradle-key.outputs.prefix }}
             mobile-core-gradle-v3-
@@ -932,14 +1010,32 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - name: Wait for the Gradle daemon to exit
-        if: ${{ success() && steps.prebuilt.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        id: settle
+        if: always() && steps.sticky.outcome == 'success'
         run: |
           set -euo pipefail
+          rc=0
           for pid in $(pgrep -f org.gradle.launcher.daemon.bootstrap.GradleDaemon || true); do
-            timeout 60 tail --pid="$pid" -f /dev/null || { echo "::error::Gradle daemon $pid is still running after 60 seconds"; exit 1; }
+            timeout 60 tail --pid="$pid" -f /dev/null || { echo "::error::Gradle daemon $pid is still running after 60 seconds"; rc=1; }
           done
+          for pid in $(pgrep -f org.jetbrains.kotlin.daemon.KotlinCompileDaemon || true); do
+            kill "$pid" 2>/dev/null || true
+            timeout 60 tail --pid="$pid" -f /dev/null || { echo "::error::Kotlin daemon $pid is still running after 60 seconds"; rc=1; }
+          done
+          if [ "$rc" != 0 ]; then exit "$rc"; fi
+          if [ "$GITHUB_EVENT_NAME $GITHUB_REF" = "push refs/heads/main" ]; then
+            size=$(du -sk "$STICKY_ROOT/gradle" | cut -f1)
+            echo "Gradle home: $((size / 1024)) MiB"
+            if [ "$size" -gt $((6 * 1024 * 1024)) ]; then echo "oversized=true" >> "$GITHUB_OUTPUT"; fi
+          fi
+      - name: Copy the Gradle home for the cache to trim
+        if: ${{ success() && (!startsWith(steps.gradle.outputs.cache-matched-key, steps.gradle-key.outputs.prefix) || steps.gradle-bc-check.outputs.present != 'true') && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.settle.outputs.oversized != 'true' }}
+        run: |
+          rm -rf "$STICKY_ROOT/gradle-save"
+          cp -al "$STICKY_ROOT/gradle" "$STICKY_ROOT/gradle-save"
+          ln -sfn "$STICKY_ROOT/gradle-save" "$HOME/.gradle"
       - name: Trim volatile Gradle files before cache save
-        if: ${{ success() && (!startsWith(steps.gradle.outputs.cache-matched-key, steps.gradle-key.outputs.prefix) || steps.gradle-bc-check.outputs.present != 'true') && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        if: ${{ success() && (!startsWith(steps.gradle.outputs.cache-matched-key, steps.gradle-key.outputs.prefix) || steps.gradle-bc-check.outputs.present != 'true' || steps.settle.outputs.oversized == 'true') && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         run: |
           set -euo pipefail
           gradle_ver="$(sed -nE 's@^distributionUrl=.*gradle-([0-9][^/]*)-(bin|all)\.zip$@\1@p' apps/android/gradle/wrapper/gradle-wrapper.properties)"
@@ -1001,13 +1097,17 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
           key: ${{ steps.gradle-key.outputs.save_key }}
-      - if: steps.prebuilt.outputs.cache-hit != 'true'
-        uses: ./.github/actions/rust-cache-save
-        with:
-          key_prefix: ${{ steps.env.outputs.key_prefix }}
-          lock: ${{ steps.env.outputs.lock }}
-          save: ${{ steps.env.outputs.save }}
-          main_scope: ${{ steps.env.outputs.main_scope }}
+      - name: Remove the trimmed Gradle copy
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          ln -sfn "$STICKY_ROOT/gradle" "$HOME/.gradle"
+          rm -rf "$STICKY_ROOT/gradle-save"
+      - name: Record Android sticky disk timestamps and lock
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.prebuilt.outputs.cache-hit != 'true'
+        env: *sticky-lock
+        run: *record-sticky-cache
+      - *bound-sticky-disk
+      - *discard-sticky-writes
 
   android-engine:
     needs: changes

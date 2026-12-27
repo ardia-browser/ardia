@@ -85,7 +85,9 @@ struct RetryClearsUpTests {
   }
 
   private static func fail(_ url: URL, from local: URL, isPrivate: Bool, in center: DownloadCenter) async throws -> String {
-    let download = await WKWebView().startDownload(using: URLRequest(url: local))
+    let window = try PageWindow()
+    defer { window.close() }
+    let download = try await window.show(WKWebView()).startDownload(using: URLRequest(url: local))
     center.track(download, isPrivate: isPrivate)
     download.delegate = nil
     let response = URLResponse(url: url, mimeType: "application/zip", expectedContentLength: 9, textEncodingName: nil)
@@ -136,7 +138,9 @@ struct RetryClearsUpTests {
     let first = try runtime.validateExternalUrl(site.absoluteString, source: .typed)
     #expect(model.openPage(first, isPrivate: isPrivate))
     let earlier = try #require(model.selectedTab)
-    web.show(earlier)
+    let window = try PageWindow()
+    defer { window.close() }
+    try window.show(web.show(earlier))
     try await StopBeforeStartTests.until("the first page") { web.existingTab(earlier.id)?.lastCommittedURL != nil }
     #expect(model.openPage(first, isPrivate: isPrivate))
     let neighbour = try #require(model.selectedTab?.id)
@@ -155,7 +159,7 @@ struct RetryClearsUpTests {
       for id in [earlier.id, neighbour] { model.closeTab(id: id) }
       web.sync(with: model.tabs)
     }
-    let tab = web.show(retried)
+    let tab = try window.show(web.show(retried))
 
     let starts = answer == .download
     if answer == .showsAPage {
@@ -230,7 +234,9 @@ struct NewTabDownloadTests {
     let page = try runtime.validateExternalUrl(site.absoluteString, source: .typed)
     #expect(model.openPage(page, isPrivate: isPrivate))
     let opener = try #require(model.selectedTab)
-    let openerTab = web.show(opener)
+    let window = try PageWindow()
+    defer { window.close() }
+    let openerTab = try window.show(web.show(opener))
     try await StopBeforeStartTests.until("the first page") { openerTab.lastCommittedURL != nil && !openerTab.state.isLoading }
     #expect(model.openPage(page, isPrivate: isPrivate))
     let neighbour = try #require(model.selectedTab?.id)
@@ -247,7 +253,7 @@ struct NewTabDownloadTests {
     let known = [opener.id, neighbour]
     try await StopBeforeStartTests.until("the new tab") { model.tabs.tabs.contains { !known.contains($0.id) } }
     let opened = try #require(model.tabs.tabs.first { !known.contains($0.id) })
-    let tab = web.show(opened)
+    let tab = try window.show(web.show(opened))
     #expect((model.tabs.selectedId == opened.id) == (way != .linkInBackground))
 
     if answer == .showsAPage {

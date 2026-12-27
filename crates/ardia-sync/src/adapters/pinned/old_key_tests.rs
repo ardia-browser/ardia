@@ -654,9 +654,12 @@ fn for_every_small_tree_of_folders_place_name_and_address_are_those_sync_shows()
 }
 
 #[test]
-fn a_page_counts_for_every_folder_down_to_the_deepest_allowed_and_a_longer_chain_ends_there() {
+fn in_a_chain_of_any_length_a_page_counts_for_the_folders_sync_shows_it_in() {
+    let m = mac("pc-deep");
+    open_win(&m.store, &default_profile(), Some(OTHER));
+    let s = (*m.store.snapshot()).clone();
     let levels = MAX_GROUP_DEPTH + 1;
-    for (folders, want) in [(levels, levels), (3000, levels)] {
+    for folders in [levels - 1, levels, levels + 1, levels + 7, 2000] {
         let mut records = vec![(
             format!("{PIN_GROUP}level-0"),
             json!({"n": "Level 0", "pos": "a1"}),
@@ -668,25 +671,21 @@ fn a_page_counts_for_every_folder_down_to_the_deepest_allowed_and_a_longer_chain
         }
         let page = json!({"u": DOCS, "ti": "Docs", "pos": "a0", "g": "level-0"});
         records.push((format!("{PIN_TAB}page"), page));
-        let deepest = format!("level-{}", folders - 1);
-        let member = json!({"g": deepest, "pos": "a0"});
+        let member = json!({"g": format!("level-{}", folders - 1), "pos": "a0"});
         records.push((format!("{PIN_NEST_TAB}page"), member));
-        let ring = json!({"n": "Ring", "p": "ring", "pos": "a1"});
-        records.push((format!("{PIN_NEST_GROUP}ring"), ring));
+        let changed: Vec<String> = records.iter().map(|r| r.0.clone()).collect();
+        let after = synced(&s, &records, &changed);
+        let holds = |g: &&Arc<TabGroup>| g.tab_ids.iter().any(|t| t.as_str() == "page");
+        let shown = after.groups.values().filter(holds);
+        let shown: BTreeSet<&str> = shown.map(|g| g.pin_key()).collect();
         let scope = scope_of(&records);
         let held = || false;
         let known = ApplyRecords::new(&scope, 2, 0, true, &held);
         let visible = scope.visible("pin");
         let ids = Ids::new(&visible, &known);
-        assert_eq!(ids.chain_from(Some(&deepest)).len(), want, "{folders}");
-        assert_eq!(ids.chain_from(Some("ring")), ["ring"]);
-        let around = ids.folders_around("page");
-        assert!(around.contains(&"level-0"), "{folders}");
-        assert_eq!(
-            around.contains(&deepest.as_str()),
-            folders == levels,
-            "{folders}"
-        );
+        let counted: BTreeSet<&str> = ids.folders_around("page").into_iter().collect();
+        assert_eq!(counted, shown, "{folders} folders");
+        assert_eq!(counted.len(), folders.min(levels), "{folders} folders");
     }
 }
 

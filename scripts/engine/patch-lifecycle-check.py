@@ -3,8 +3,8 @@
 
   patch-lifecycle-check.py               every patch in engine/patches/series and scripts/windows/engine/series-win has
                                          one valid entry, and no entry names a patch that is gone
-  patch-lifecycle-check.py --base REV    also refuse more retire-phase-4 patches than REV has, unless each added entry
-                                         carries "override": "#<issue>: <reason>"
+  patch-lifecycle-check.py --base REV    also refuse more retire-phase-4 patches than REV has. A new one is fine when
+                                         another goes; each one beyond that needs "override": "#<issue>: <reason>"
   patch-lifecycle-check.py --report      print the counts by class and OS and the files each retire-phase-4 patch changes
 
 Classes and their fields are in spec/engine/headless-patch-retirement.md. Exits 1 with one line per problem.

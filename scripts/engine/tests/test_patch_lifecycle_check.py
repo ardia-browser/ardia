@@ -130,6 +130,16 @@ class PatchLifecycleCheck(unittest.TestCase):
         self.patches["a.patch"] = dict(WINDOWING)
         self.assert_refused("grew from 1 to 3: a.patch", "--base", "HEAD")
 
+    def test_a_swap_and_an_override_can_be_combined_but_one_more_fails(self):
+        self.commit()
+        self.series(["chromium a.patch", "chromium c.patch", "chromium d.patch"], ["chromium w.patch"])
+        del self.patches["b.patch"]
+        self.patches["c.patch"] = dict(WINDOWING)
+        self.patches["d.patch"] = {**WINDOWING, "override": "#12: a crash no shell change can fix"}
+        self.assertEqual(self.run_check("--base", "HEAD")[0], 0)
+        self.patches["a.patch"] = dict(WINDOWING)
+        self.assert_refused("grew from 1 to 3: a.patch, c.patch", "--base", "HEAD")
+
     def test_shrinking_and_replacing_pass(self):
         self.commit()
         self.series(["chromium a.patch", "chromium c.patch"], ["chromium w.patch"])

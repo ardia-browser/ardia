@@ -70,7 +70,8 @@ The Conventions workflow runs `scripts/engine/patch-lifecycle-check.py`. It refu
 - a patch in either series with no entry in the manifest;
 - an entry whose patch is in no series;
 - an entry with an unknown class, or with a missing, extra or empty field;
-- more `retire-phase-4` patches than the base branch has. Replacing one with another is fine.
+- more `retire-phase-4` patches than the base branch has. Replacing one with another is fine, and each one beyond that
+  needs an `override`.
 
 Every entry has `class` and `why`. The other fields depend on the class:
 

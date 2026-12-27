@@ -41,8 +41,30 @@ crate_edition() {
   echo 2015
 }
 
-check_format() {
+check_files() {
   local edition="$1" root scratch file status=0
+  root="$(pwd -P)"
+  scratch="$(mktemp -d "${TMPDIR:-/tmp}/rust-files.XXXXXX")"
+  while IFS= read -r -d '' file; do
+    if [ -f "$file" ]; then
+      cat <"$file" >"$scratch/source"
+    elif [[ "$(git --literal-pathspecs ls-files -t -- "$file")" == "S "* ]]; then
+      git cat-file blob ":./$file" >"$scratch/source"
+    else
+      continue
+    fi
+    rustfmt --edition "${edition:-$(crate_edition "$file")}" --check <"$scratch/source" >"$scratch/diff" 2>&1 || echo "rustfmt failed on $file" >>"$scratch/diff"
+    [ -s "$scratch/diff" ] || continue
+    SHOWN="$root/$file" awk '{ at = index($0, "<stdin>"); if (at) $0 = substr($0, 1, at - 1) ENVIRON["SHOWN"] substr($0, at + 7); print }' "$scratch/diff"
+    printf '%s\0' "$file" >>"${failed_files:-/dev/null}"
+    status=1
+  done
+  rm -rf "$scratch"
+  return $status
+}
+
+check_format() {
+  local edition="$1" root scratch status=0
   shift
   root="$(pwd -P)"
   scratch="$(mktemp -d "${TMPDIR:-/tmp}/rust-fmt.XXXXXX")"
@@ -55,19 +77,7 @@ check_format() {
     /^([^\n]+)\n/ and delete $seen{$1} for @files;
     $seen{$_}++ or print "$_\0" for @files;
   ' >"$scratch/unreached" || status=1
-  while IFS= read -r -d '' file; do
-    if [ -f "$file" ]; then
-      cat <"$file" >"$scratch/source"
-    elif [[ "$(git --literal-pathspecs ls-files -t -- "$file")" == "S "* ]]; then
-      git cat-file blob ":./$file" >"$scratch/source"
-    else
-      continue
-    fi
-    rustfmt --edition "${edition:-$(crate_edition "$file")}" --check <"$scratch/source" >"$scratch/diff" 2>&1 || echo "rustfmt failed on $file" >>"$scratch/diff"
-    [ -s "$scratch/diff" ] || continue
-    SHOWN="$root/$file" awk '{ at = index($0, "<stdin>"); if (at) $0 = substr($0, 1, at - 1) ENVIRON["SHOWN"] substr($0, at + 7); print }' "$scratch/diff"
-    status=1
-  done <"$scratch/unreached"
+  check_files "$edition" <"$scratch/unreached" || status=1
   rm -rf "$scratch"
   return $status
 }

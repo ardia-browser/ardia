@@ -10,5 +10,5 @@ test("scripts never put a checkout path into a sed expression (#17883)", () => {
   for (const line of ["sed 's|^$root/||'", 'without_root "$root"', 'sed "s/a/b/" "$root/file"']) assert.doesNotMatch(line, PATH_IN_SED);
   const files = execFileSync("git", ["ls-files", "-z", "--", "*.sh", "scripts/agent/*", ".github/*.yml"], { cwd: root, encoding: "utf8" }).split("\0").filter(Boolean);
   const found = files.filter((path) => !path.endsWith(".mjs") && read(path).split("\n").some((line) => PATH_IN_SED.test(line)));
-  assert.deepEqual(found, ["scripts/mobile/build-android-core.sh"], "a path holding the delimiter breaks sed: use without_root from scripts/lib/rust-format.sh");
+  assert.deepEqual(found, [], "a path holding the delimiter breaks sed: use without_root from scripts/lib/rust-format.sh");
 });

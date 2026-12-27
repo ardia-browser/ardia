@@ -86,8 +86,9 @@ export function ownedCandidate(listeners, before, commandOf, binary) {
   const candidates = listeners.length === 1 ? listeners : listeners.filter((_, i) => commandIsBinary(commands[i], binary));
   if (candidates.length !== 1) throw new Error(`port has ${listeners.length} listeners: ${listeners.join(", ")}`);
   const [pid] = candidates;
-  const command = commandOf(pid) ?? "";
+  const command = commandOf(pid);
   if (before.has(pid)) throw new Error(`port listener ${pid} predates the launch`);
+  if (command == null) return null;
   if (!commandIsBinary(command, binary)) throw new Error(`port listener ${pid} is not ${binary}: ${command}`);
   return pid;
 }
@@ -383,14 +384,15 @@ export async function launch(app, opts = {}) {
   const launchedAt = Date.now();
   opts.beforeOpen?.(launchedAt);
   await new Promise((done, fail) => execFile("open", openArgs, { timeout: 30000 }, (error) => (error ? fail(error) : done())));
-  let owned = null;
+  let owned = null, unnamed = null;
   try {
     for (const end = Date.now() + (opts.startTimeout ?? 60000); !owned && Date.now() < end; await sleep(100)) {
       opts.track?.();
       let info;
-      const pid = ownedCandidate(listenerPids(port), before, (p) => (info = processInfo(p))?.command, binary);
+      const pid = ownedCandidate(listenerPids(port), before, (p) => { info = processInfo(p); unnamed = info ? null : p; return info?.command; }, binary);
       if (pid && info) owned = { pid, started: info.started };
     }
+    if (!owned && unnamed) throw new Error(`pid ${unnamed} listens on DevTools port ${port}, but ps didn't say within ${(opts.startTimeout ?? 60000) / 1000} s whether it is the app (log: ${log})`);
     if (!owned) throw new Error(`the app didn't listen on DevTools port ${port} within ${(opts.startTimeout ?? 60000) / 1000} s (log: ${log})`);
     opts.track?.();
   } catch (e) {

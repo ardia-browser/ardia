@@ -271,7 +271,8 @@ The bullets below that name the React Native app describe what it did, for an up
   four crashes. When Windows asks before a sign-out, the app saves and then renames `launch-starts.txt` to
   `launch-starts-before-sign-out.txt` (`launch_rescue::SignOut`): the guard reads a missing file as 0, so that start
   doesn't count. If the sign-out is cancelled, the file gets its name back, unless the guard has written a new one
-  because the start has finished meanwhile (#14549). Nothing in `Recovery` is changed or deleted. The other three files
+  because the start has finished meanwhile (#14549). Nothing in `Recovery` is changed or deleted, so a set-aside session older
+  than the daily copy that would open isn't brought back: Ardia has saved since (#15861). The other three files
   are caches or looks that Ardia rebuilds, so they stay there. Chromium's profile (bookmarks, history, passwords,
   cookies) isn't touched. #2097's recording (the app gone about 4 s after its window appears, at every launch after
   onboarding) is that shape; the launch log now kept in `Logs` says what ended it.
@@ -330,9 +331,9 @@ The bullets below that name the React Native app describe what it did, for an up
   log says `launch links: <n> held until the app listens` and `<n> sent to the app`; telemetry counts them as
   `launch_command_line_links` in the hourly `usage_counts`.
 - Ardia is a browser Windows knows about once installed: the installer writes the per-user registration Chromium's
-  own `ShellUtil` would, unsuffixed (`ArdiaHTM` is Chromium's ProgID for this install mode): the ProgID, whose open
+  own `ShellUtil` would, unsuffixed (`ArdiaHTM` and, for PDFs, `ArdiaPDF` are Chromium's ProgIDs for this install mode): the ProgIDs, whose open
   command is `"<app>\Ardia.exe" --single-argument %1` (the form the first-launch and relaunch paths read as one
-  address), `StartMenuInternet\Ardia` with Capabilities for http, https and `.htm .html .shtml .svg .webp .xht .xhtml`,
+  address), `StartMenuInternet\Ardia` with Capabilities for http, https and `.htm .html .pdf .shtml .svg .webp .xht .xhtml`,
   `RegisteredApplications\Ardia`, and `OpenWithProgids` entries, all in HKCU, all removed by the uninstaller. The
   installer does it, not the engine: Chromium registers itself only from its own installer or its settings page, and
   Ardia ships neither. `installer-check.ps1` checks every key after install and that none is left after uninstall.

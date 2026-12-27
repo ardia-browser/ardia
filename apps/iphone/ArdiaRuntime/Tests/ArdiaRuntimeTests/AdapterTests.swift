@@ -62,6 +62,8 @@ struct AdapterTests {
     let renamed = try #require(source.snapshot.tabs.first { $0.id == second.id })
     #expect(renamed.title == "Bücher")
     #expect(renamed.host == "bücher.example")
+    #expect(runtime.readableUrl("https://xn--bcher-kva.example/a?b") == "https://bücher.example/a?b")
+    #expect(runtime.readableUrl("https://xn--80ak6aa92e.com/") == "https://xn--80ak6aa92e.com/")
     #expect(source.perform(.close(ids: [first.id])))
     #expect(!source.snapshot.tabs.contains { $0.id == first.id })
     #expect(source.snapshot.canReopen)

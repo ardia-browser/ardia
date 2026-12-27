@@ -50,6 +50,8 @@ pub trait HostWindowBridge: Send + Sync {
 
     fn is_visible(&self, coordinator: &AppCoordinator, window: &WindowId) -> bool;
 
+    fn is_shown_on_screen(&self, coordinator: &AppCoordinator, window: &WindowId) -> bool;
+
     fn set_frame(
         &self,
         coordinator: &AppCoordinator,
@@ -65,6 +67,8 @@ pub trait HostWindowBridge: Send + Sync {
     ) -> Result<WindowGeometry, FrameOpError>;
 
     fn is_key_window(&self, coordinator: &AppCoordinator, window: &WindowId) -> Option<bool>;
+
+    fn behind_an_engine_window(&self, coordinator: &AppCoordinator, window: &WindowId) -> bool;
 
     fn key_window_occlusion(&self) -> Option<KeyWindowOcclusion>;
 
@@ -103,6 +107,10 @@ impl HostWindowBridge for NativeHostWindowBridge {
         backend::is_visible(coordinator, window)
     }
 
+    fn is_shown_on_screen(&self, coordinator: &AppCoordinator, window: &WindowId) -> bool {
+        backend::is_shown_on_screen(coordinator, window)
+    }
+
     fn set_frame(
         &self,
         coordinator: &AppCoordinator,
@@ -123,6 +131,10 @@ impl HostWindowBridge for NativeHostWindowBridge {
 
     fn is_key_window(&self, coordinator: &AppCoordinator, window: &WindowId) -> Option<bool> {
         backend::is_key_window(coordinator, window)
+    }
+
+    fn behind_an_engine_window(&self, coordinator: &AppCoordinator, window: &WindowId) -> bool {
+        backend::behind_an_engine_window(coordinator, window)
     }
 
     fn key_window_occlusion(&self) -> Option<KeyWindowOcclusion> {
@@ -235,6 +247,10 @@ pub fn is_visible(coordinator: &AppCoordinator, window: &WindowId) -> bool {
     with_bridge(|bridge| bridge.is_visible(coordinator, window))
 }
 
+pub fn is_shown_on_screen(coordinator: &AppCoordinator, window: &WindowId) -> bool {
+    with_bridge(|bridge| bridge.is_shown_on_screen(coordinator, window))
+}
+
 pub fn set_frame(
     coordinator: &AppCoordinator,
     window: &WindowId,
@@ -253,6 +269,10 @@ pub fn set_zoomed(
 
 pub fn is_key_window(coordinator: &AppCoordinator, window: &WindowId) -> Option<bool> {
     with_bridge(|bridge| bridge.is_key_window(coordinator, window))
+}
+
+pub fn behind_an_engine_window(coordinator: &AppCoordinator, window: &WindowId) -> bool {
+    with_bridge(|bridge| bridge.behind_an_engine_window(coordinator, window))
 }
 
 pub fn key_window_occlusion() -> Option<KeyWindowOcclusion> {

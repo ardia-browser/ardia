@@ -8,7 +8,7 @@ pub struct HostedWindow {
     pub view: usize,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub enum ShellEffect {
     OpenBrowserWindow {
         window: WindowId,
@@ -19,6 +19,9 @@ pub enum ShellEffect {
         window: WindowId,
     },
     FocusWindow {
+        window: WindowId,
+    },
+    FocusWindowBehindWebApp {
         window: WindowId,
     },
     FocusWindowWithToken {
@@ -65,7 +68,7 @@ pub enum ShellEffect {
     InstallMenu,
     Copy(String),
     CopyDiagnostics(String),
-    CopyImage(Vec<u8>),
+    CopyImage(crate::capture::ImageCopy),
     Quit,
     WindowsRanOut,
     SyntheticInput {

@@ -10,7 +10,7 @@ use std::thread::{self, JoinHandle};
 
 use ardia_engine_ipc::{
     BackpressureError, Command, CommandSeq, EngineClient, EngineEvent as ProcessEvent, EngineHost,
-    EngineLaunch, HostConfig, LossReason, SurfaceFrame,
+    EngineLaunch, HostConfig, LossReason, SurfaceFrame, TabPage, TeardownError,
 };
 
 use crate::{EngineError, EngineEvent, EngineResult, EngineTabId, TabCommand};
@@ -31,7 +31,7 @@ pub enum EngineLink {
 pub struct OutOfProcessEngine {
     client: EngineClient,
     keeper: SyncSender<EngineHost>,
-    teardown: JoinHandle<()>,
+    teardown: JoinHandle<Result<(), TeardownError>>,
     link: EngineLink,
     pages: Pages,
     last_tab: u64,
@@ -63,7 +63,7 @@ impl OutOfProcessEngine {
         let (keeper, kept) = sync_channel::<EngineHost>(1);
         let teardown = thread::Builder::new()
             .name("ardia-engine-teardown".into())
-            .spawn(move || drop(kept.iter().last()))
+            .spawn(move || EngineHost::shutdown_when_released(kept).outcome())
             .map_err(not_loaded)?;
         let (host, client) = EngineHost::start(launch, config).map_err(not_loaded)?;
         keeper
@@ -147,7 +147,7 @@ impl OutOfProcessEngine {
             .filter(|_| self.link != EngineLink::Stopped && self.pages.contains(tab))
     }
 
-    pub fn stop(self) -> JoinHandle<()> {
+    pub fn stop(self) -> JoinHandle<Result<(), TeardownError>> {
         let Self {
             keeper, teardown, ..
         } = self;
@@ -176,8 +176,11 @@ impl OutOfProcessEngine {
 
     fn accept(&mut self, event: ProcessEvent, out: &mut Vec<EngineEvent>) {
         match event {
-            ProcessEvent::Started { .. } => {
+            ProcessEvent::Started { pages, .. } => {
                 self.link = EngineLink::Connected;
+                for page in &pages {
+                    self.recover(page);
+                }
                 self.pages.replay();
             }
             ProcessEvent::Lost { reason } => self.link = EngineLink::Lost(reason),
@@ -187,6 +190,10 @@ impl OutOfProcessEngine {
                     count: dropped,
                     resync: true,
                 });
+            }
+            ProcessEvent::Resynced { acked, pages } => {
+                self.pages.acknowledged(CommandSeq(acked));
+                out.extend(pages.iter().filter_map(|page| self.recover(page)));
             }
             ProcessEvent::CommandAck { seq } => self.pages.acknowledged(CommandSeq(seq)),
             ProcessEvent::NavigationCommitted { tab, url } => {
@@ -200,13 +207,29 @@ impl OutOfProcessEngine {
         }
     }
 
+    fn recover(&mut self, page: &TabPage) -> Option<EngineEvent> {
+        let tab = EngineTabId::from_raw(page.tab)?;
+        let acked = Some(CommandSeq(page.acked));
+        self.pages
+            .committed_after(acked, tab, &page.url)
+            .then(|| EngineEvent::UrlChanged {
+                tab,
+                url: page.url.to_string(),
+            })
+    }
+
     fn flush(&mut self) {
         if self.link != EngineLink::Connected {
             return;
         }
         let client = &mut self.client;
         match self.pages.flush(|command| client.submit_command(command)) {
-            Ok(()) | Err(BackpressureError::Full(_) | BackpressureError::TooLarge(_)) => {}
+            Ok(())
+            | Err(
+                BackpressureError::Full(_)
+                | BackpressureError::TooLarge(_)
+                | BackpressureError::EngineReplaced(_),
+            ) => {}
             Err(BackpressureError::Disconnected(_)) => self.link = EngineLink::Stopped,
         }
     }
@@ -249,7 +272,7 @@ mod tests {
             let mut engine = OutOfProcessEngine {
                 client,
                 keeper: sync_channel(1).0,
-                teardown: thread::spawn(|| {}),
+                teardown: thread::spawn(|| Ok(())),
                 link: EngineLink::Connected,
                 pages: Pages::default(),
                 last_tab: 0,

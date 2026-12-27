@@ -75,7 +75,7 @@ struct RetryClearsUpTests {
   enum Place: Sendable { case normal, incognito, onlyIncognitoTab }
   enum Answer: CaseIterable, Sendable { case download, cancel, pageCrashes, showsAPage }
 
-  private static func until(_ what: String, _ isTrue: () async throws -> Bool) async throws {
+  static func until(_ what: String, _ isTrue: () async throws -> Bool) async throws {
     let deadline = Date.now.addingTimeInterval(30)
     while Date.now < deadline {
       if try await isTrue() { return }
@@ -199,7 +199,11 @@ struct RetryClearsUpTests {
     web.closeAllPages()
     await runtime.close()
   }
+}
 
+@Suite("A download that opens in a new tab leaves no empty tab behind", .serialized, .loadsPages, .timeLimit(.minutes(2)))
+struct NewTabDownloadTests {
+  typealias Answer = RetryClearsUpTests.Answer
   enum Way: Sendable { case link, linkInBackground, address }
 
   @Test("A link or address that is a download leaves no tab once it is answered", arguments: [(Way.link, false), (.link, true), (.linkInBackground, false), (.address, false)])
@@ -260,7 +264,7 @@ struct RetryClearsUpTests {
     }
     let closes = answer == .download || answer == .cancel
     if closes {
-      try await Self.until("the tab to close") { !model.tabs.tabs.contains { $0.id == opened.id } }
+      try await RetryClearsUpTests.until("the tab to close") { !model.tabs.tabs.contains { $0.id == opened.id } }
       if way != .address { #expect(model.tabs.selectedId == opener.id) }
     } else {
       try await Task.sleep(for: .milliseconds(300))
@@ -277,7 +281,10 @@ struct RetryClearsUpTests {
     web.closeAllPages()
     await runtime.close()
   }
+}
 
+@Suite("A tab with something to go back to stays after a download", .serialized, .loadsPages, .timeLimit(.minutes(2)))
+struct TabsThatStayTests {
   @Test("A tab with a page behind it, and the only Incognito tab, stay after a download")
   func tabsThatStay() async throws {
     for isPrivate in [false, true] {
@@ -295,13 +302,16 @@ struct RetryClearsUpTests {
       let site = try #require(URL(string: "http://127.0.0.1:\(port)/")), file = site.appending(path: "photos.zip")
       #expect(model.openPage(try runtime.validateExternalUrl((isPrivate ? file : site).absoluteString, source: .typed), isPrivate: isPrivate))
       let opened = try #require(model.selectedTab), tab = web.show(opened)
+      let window = try PageWindow()
+      defer { window.close() }
+      try window.show(tab)
       if !isPrivate {
         try await StopBeforeStartTests.until("the page") { tab.lastCommittedURL == site && !tab.state.isLoading }
         tab.load(file)
       }
       try await StopBeforeStartTests.until("the question") { !tab.state.requests.isEmpty }
       try #require(tab.state.requests.first).answer(.accepted)
-      try await Self.until("the download") { center.items.contains { $0.phase == .running } }
+      try await RetryClearsUpTests.until("the download") { center.items.contains { $0.phase == .running } }
       try await Task.sleep(for: .milliseconds(300))
       #expect(model.tabs.tabs.map(\.id) == [opened.id])
       web.closeAllPages()
@@ -325,6 +335,9 @@ struct RetryClearsUpTests {
     before.attach(model)
     #expect(model.openPage(try runtime.validateExternalUrl(site.absoluteString, source: .typed)))
     let opened = try #require(model.selectedTab), first = before.show(opened)
+    let window = try PageWindow()
+    defer { window.close() }
+    try window.show(first)
     try await StopBeforeStartTests.until("the page") { first.lastCommittedURL == site && !first.state.isLoading }
     #expect(first.saveState() != nil)
     await sessions.flushed()
@@ -333,10 +346,11 @@ struct RetryClearsUpTests {
     let after = WebSession(snapshots: TabSnapshotStore(directory: nil), downloads: center, sessions: sessions)
     after.attach(model)
     let tab = after.show(opened)
+    try window.show(tab)
     try await StopBeforeStartTests.until("the question") { !tab.state.requests.isEmpty }
     #expect(tab.lastCommittedURL == nil)
     try #require(tab.state.requests.first).answer(.accepted)
-    try await Self.until("the download") { center.items.contains { $0.phase == .running } }
+    try await RetryClearsUpTests.until("the download") { center.items.contains { $0.phase == .running } }
     try await Task.sleep(for: .milliseconds(300))
     #expect(model.tabs.tabs.map(\.id) == [opened.id])
     before.closeAllPages()

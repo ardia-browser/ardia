@@ -3,7 +3,12 @@ pub mod area;
 pub mod claims;
 pub mod extract;
 mod homes;
+mod ids;
+#[cfg(test)]
+mod old_key_tests;
 pub mod open_tabs;
+#[cfg(test)]
+mod shared_key_tests;
 pub mod small;
 mod told_pages;
 

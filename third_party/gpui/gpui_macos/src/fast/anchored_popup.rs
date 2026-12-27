@@ -548,7 +548,9 @@ extern "C" fn close_popup(this: &AnyObject, _: Sel) {
         if let Some(popup) = popup {
             let parent = popup.parent;
             if was_key && is_grabbing_popup(parent) && msg_send![parent, isVisible] {
-                let _: () = msg_send![parent, makeKeyWindow];
+                crate::window::keyboard_holder::give_keyboard(
+                    &*parent.cast::<objc2_app_kit::NSWindow>(),
+                );
             }
         }
     }

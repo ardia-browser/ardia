@@ -215,6 +215,13 @@ pub(super) fn auto_hide_tabs_control(view: &SettingsWindowView, key: &'static st
         .children(
             hide_tabs_entry(view).map(|entry| shortcut_key_fields(view, entry, "tabs-shortcut")),
         )
-        .child(setting_toggle(view, key))
+        .child(toggle_in(
+            view,
+            key,
+            shown_auto_hide_tabs(&view.state),
+            false,
+            Some(crate::press_telemetry::dead_click::SETTINGS_TOGGLE),
+            |hides| Msg::Store(Action::SetAutoHideTabs { hides }),
+        ))
         .into_any_element()
 }

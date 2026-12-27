@@ -13,7 +13,8 @@ if (!usedFile) {
 const bundleId = execFileSync("/usr/libexec/PlistBuddy", ["-c", "Print :CFBundleIdentifier", `${app}/Contents/Info.plist`]).toString().trim();
 const docs = path.join(home, "Library/Application Support", bundleId);
 const created = JSON.parse(fs.readFileSync(createdFile, "utf8")).read ?? {};
-setTimeout(() => { console.log("FAIL  the GPUI app read the data  (no result in 300 s)"); process.exit(3); }, 300_000).unref();
+let doing = "starting it", instance = null;
+setTimeout(() => { console.log(`FAIL  the GPUI app read the data  (no result in 300 s; the last step was ${doing})`); instance?.kill("SIGKILL"); process.exit(3); }, 300_000).unref();
 if (listenerPids(port).length) { console.error(`gpui-carryover: port ${port} is taken`); process.exit(4); }
 
 const loginPages = { Work: `${origin}/work.html`, Personal: `${origin}/page1.html` };
@@ -39,7 +40,6 @@ const before = Object.fromEntries(topDocuments().filter((name) => !harnessFiles.
 line(!!before["session.json"], "the previous build left a session in the installed copy's folder", docs);
 
 const report = { before, pages: {} };
-let instance = null;
 try {
   instance = await launch(app, {
     data: docs, port, log: path.join(path.dirname(path.resolve(out)), "gpui.app.log"),
@@ -51,12 +51,14 @@ try {
   process.exit(1);
 }
 line(true, "the GPUI app starts on the installed copy's folder, without ARDIA_DATA_DIR", `pid ${instance.pid}`);
+doing = "asking for its mock keychain";
 const unconfirmed = await keychainProblem(instance);
 line(!unconfirmed, "the GPUI app uses the mock keychain", unconfirmed);
 if (unconfirmed) {
   instance.kill("SIGKILL");
   process.exit(1);
 }
+doing = "waiting for its tabs and reading their cookies";
 await sleep(8000);
 
 async function pageValue(urlPart, expression) {
@@ -83,7 +85,8 @@ if (report.targets.some((url) => url.includes("work.html"))) {
 
 const triedProfiles = Object.keys(loginPages).filter((profile) => profile === "Personal" || report.targets.includes(loginPages[profile]));
 const tried = {};
-for (const profile of triedProfiles) if (savedLogins[profile]) tried[profile] = await tryLogin(instance, savedLogins[profile]);
+for (const profile of triedProfiles) if (savedLogins[profile]) tried[profile] = await tryLogin(instance, savedLogins[profile], { onStep: (step) => { doing = `${step} (${profile})`; } });
+doing = "opening a new tab, quitting it and reading its files";
 
 const browser = await fetch(`http://127.0.0.1:${port}/json/version`).then((r) => r.json(), () => ({}));
 let gpuiEra = null;

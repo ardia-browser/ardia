@@ -189,7 +189,7 @@
     "crates/ardia-ui/src/settings/profiles.rs": 1185,
     "crates/ardia-ui/src/settings/rows.rs": 1445,
     "crates/ardia-ui/src/settings/subpages.rs": 3913,
-    "crates/ardia-ui/src/settings/sync_sheets.rs": 2202,
+    "crates/ardia-ui/src/settings/sync_sheets.rs": 2167,
     "crates/ardia-ui/src/shell_widgets.rs": 1617,
     "crates/ardia-ui/src/sidebar/drag_motion.rs": 741,
     "crates/ardia-ui/src/sidebar/drag.rs": 4566,

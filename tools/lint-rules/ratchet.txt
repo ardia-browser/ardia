@@ -47,7 +47,6 @@ os-split-outside-adapter crates/ardia-ui/src/settings/mod.rs 6 history: passes t
 os-split-outside-adapter crates/ardia-ui/src/settings/panes.rs 9 history: the shortcut list gets its menu order only from the macOS menu bar; the rest passes the current OS along
 os-split-outside-adapter crates/ardia-ui/src/settings/platform_rows.rs 4 history: which rows show per OS; capabilities in ardia_state::platform fit
 os-split-outside-adapter crates/ardia-ui/src/settings/rows.rs 1 history: the MacOnly condition; a capability in ardia_state::platform fits
-os-split-outside-adapter crates/ardia-ui/src/settings/sync_sheets.rs 18 history: wording per OS; ask ardia_state::platform_copy for the finished text
 os-split-outside-adapter crates/ardia-ui/src/settings/sync_sheets/menus.rs 2 history: which copy and share rows show; a capability in ardia_state::platform fits
 os-split-outside-adapter crates/ardia-ui/src/sidebar/app_menu.rs 1 native: macOS has a menu bar instead of this button
 os-split-outside-adapter crates/ardia-ui/src/sidebar/mod.rs 1 history: which toolbar buttons show; a capability in ardia_state::platform fits

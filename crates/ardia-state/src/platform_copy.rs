@@ -198,6 +198,61 @@ pub const fn synced_folder_examples(platform: Platform) -> &'static str {
     }
 }
 
+pub fn choose_sync_folder_detail(platform: Platform) -> String {
+    format!(
+        "Pick any folder that syncs across your devices, {}.",
+        synced_folder_examples(platform)
+    )
+}
+
+pub const fn sync_qr_note(platform: Platform) -> &'static str {
+    match platform {
+        Platform::Mac => {
+            "Click Show Code. On your iPhone, open Ardia, tap Sync With Computer, and scan the code. For another Mac, you can also scan it with your iPhone’s camera and paste the words there with Universal Clipboard."
+        }
+        Platform::Windows | Platform::Linux => {
+            "Click Show Code. On your phone, open Ardia and scan the code. For another computer, enter the 24 words there instead."
+        }
+    }
+}
+
+pub fn sync_connect_subtitle(platform: Platform) -> String {
+    format!(
+        "On your other {}, open Ardia › Settings › General › Sync and choose the same sync folder. Then click Enter Recovery Phrase and enter the 24 words of your recovery phrase.",
+        computer(platform)
+    )
+}
+
+pub fn sync_stop_subtitle(platform: Platform) -> String {
+    format!(
+        "Syncing will stop on this device. To sync with your other devices again, you’ll need one that is still syncing, or the recovery phrase from your Recovery Kit. You can also set up sync from scratch in an empty folder. Everything on this {} stays as it is.",
+        computer(platform)
+    )
+}
+
+pub fn sync_delete_subtitle(platform: Platform) -> String {
+    format!(
+        "Would you also like to permanently delete your synced data from the sync folder? This will stop syncing on all your other devices too. To sync again, you’ll need to set up each device from scratch. Your data on each {} stays.",
+        computer(platform)
+    )
+}
+
+pub fn current_choose_sync_folder_detail() -> String {
+    choose_sync_folder_detail(PLATFORM)
+}
+
+pub fn current_sync_connect_subtitle() -> String {
+    sync_connect_subtitle(PLATFORM)
+}
+
+pub fn current_sync_stop_subtitle() -> String {
+    sync_stop_subtitle(PLATFORM)
+}
+
+pub fn current_sync_delete_subtitle() -> String {
+    sync_delete_subtitle(PLATFORM)
+}
+
 pub const fn recovery_kit_intro(platform: Platform) -> &'static str {
     match platform {
         Platform::Mac => {
@@ -334,6 +389,7 @@ pub const AUTO_UPDATE_TITLE: &str = auto_update_title(PLATFORM);
 pub const AUTO_UPDATE_EXPLAINS: &str = auto_update_explains(PLATFORM);
 pub const ALT_KEY_LABEL: &str = alt_key_label(PLATFORM);
 pub const OPEN_AT_LOGIN_APPROVAL: &str = open_at_login_approval(PLATFORM);
+pub const SYNC_QR_NOTE: &str = sync_qr_note(PLATFORM);
 pub const OS_NAME: &str = os_name(PLATFORM);
 pub const RECOVERY_KIT_INTRO: &str = recovery_kit_intro(PLATFORM);
 pub const RECOVERY_KIT_MOVING_TITLE: &str = recovery_kit_moving_title(PLATFORM);
@@ -393,6 +449,11 @@ mod tests {
                 os_name(platform),
                 kept_on_this_computer(platform),
                 synced_folder_examples(platform),
+                sync_qr_note(platform),
+                &choose_sync_folder_detail(platform),
+                &sync_connect_subtitle(platform),
+                &sync_stop_subtitle(platform),
+                &sync_delete_subtitle(platform),
                 recovery_kit_intro(platform),
                 recovery_kit_moving_title(platform),
                 recovery_kit_moving_text(platform),
@@ -450,6 +511,70 @@ mod tests {
         assert_eq!(file_manager(Platform::Mac), "Finder");
         assert_eq!(kept_on_this_computer(Platform::Mac), "Kept on this Mac");
         assert!(synced_folder_examples(Platform::Mac).contains("iCloud Drive"));
+    }
+
+    #[test]
+    fn the_sync_sheets_read_exactly_as_written_on_each_platform() {
+        for (platform, written) in [
+            (
+                Platform::Mac,
+                [
+                    "Pick any folder that syncs across your devices, like one in iCloud Drive or Dropbox.",
+                    "Click Show Code. On your iPhone, open Ardia, tap Sync With Computer, and scan the code. For another Mac, you can also scan it with your iPhone’s camera and paste the words there with Universal Clipboard.",
+                    "On your other Mac, open Ardia › Settings › General › Sync and choose the same sync folder. Then click Enter Recovery Phrase and enter the 24 words of your recovery phrase.",
+                    "Syncing will stop on this device. To sync with your other devices again, you’ll need one that is still syncing, or the recovery phrase from your Recovery Kit. You can also set up sync from scratch in an empty folder. Everything on this Mac stays as it is.",
+                    "Would you also like to permanently delete your synced data from the sync folder? This will stop syncing on all your other devices too. To sync again, you’ll need to set up each device from scratch. Your data on each Mac stays.",
+                ],
+            ),
+            (
+                Platform::Windows,
+                [
+                    "Pick any folder that syncs across your devices, like OneDrive, Dropbox, Google Drive, or Syncthing.",
+                    "Click Show Code. On your phone, open Ardia and scan the code. For another computer, enter the 24 words there instead.",
+                    "On your other PC, open Ardia › Settings › General › Sync and choose the same sync folder. Then click Enter Recovery Phrase and enter the 24 words of your recovery phrase.",
+                    "Syncing will stop on this device. To sync with your other devices again, you’ll need one that is still syncing, or the recovery phrase from your Recovery Kit. You can also set up sync from scratch in an empty folder. Everything on this PC stays as it is.",
+                    "Would you also like to permanently delete your synced data from the sync folder? This will stop syncing on all your other devices too. To sync again, you’ll need to set up each device from scratch. Your data on each PC stays.",
+                ],
+            ),
+            (
+                Platform::Linux,
+                [
+                    "Pick any folder that syncs across your devices, like OneDrive, Dropbox, Google Drive, or Syncthing.",
+                    "Click Show Code. On your phone, open Ardia and scan the code. For another computer, enter the 24 words there instead.",
+                    "On your other computer, open Ardia › Settings › General › Sync and choose the same sync folder. Then click Enter Recovery Phrase and enter the 24 words of your recovery phrase.",
+                    "Syncing will stop on this device. To sync with your other devices again, you’ll need one that is still syncing, or the recovery phrase from your Recovery Kit. You can also set up sync from scratch in an empty folder. Everything on this computer stays as it is.",
+                    "Would you also like to permanently delete your synced data from the sync folder? This will stop syncing on all your other devices too. To sync again, you’ll need to set up each device from scratch. Your data on each computer stays.",
+                ],
+            ),
+        ] {
+            assert_eq!(
+                [
+                    choose_sync_folder_detail(platform),
+                    sync_qr_note(platform).to_owned(),
+                    sync_connect_subtitle(platform),
+                    sync_stop_subtitle(platform),
+                    sync_delete_subtitle(platform),
+                ],
+                written,
+                "{platform:?}"
+            );
+        }
+        let platform = Platform::current();
+        assert_eq!(SYNC_QR_NOTE, sync_qr_note(platform));
+        assert_eq!(
+            [
+                current_choose_sync_folder_detail(),
+                current_sync_connect_subtitle(),
+                current_sync_stop_subtitle(),
+                current_sync_delete_subtitle(),
+            ],
+            [
+                choose_sync_folder_detail(platform),
+                sync_connect_subtitle(platform),
+                sync_stop_subtitle(platform),
+                sync_delete_subtitle(platform),
+            ]
+        );
     }
 
     #[test]

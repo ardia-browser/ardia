@@ -1,21 +1,10 @@
 #include "ardia/desktop/ac_desktop_extension_view_policy.h"
 
-#include <algorithm>
-#include <cassert>
-#include <functional>
-#include <map>
-#include <memory>
-#include <string>
 #include <tuple>
-#include <utility>
-#include <vector>
+
+#include "extension_view_stand_ins.h"
 
 namespace base {
-using OnceClosure = std::function<void()>;
-template <class F, class... Args>
-std::function<void()> BindOnce(F function, Args... args) {
-  return [=] { std::invoke(function, args...); };
-}
 template <class F, class... Args>
 std::function<void()> BindRepeating(F, Args...) { return [] {}; }
 struct ScopedClosureRunner {
@@ -31,59 +20,7 @@ struct DictValue {
 };
 }
 
-struct GURL {
-  bool SchemeIs(const char*) const { return true; }
-  std::string host() const { return "alpha"; }
-};
-struct Profile {
-  bool incognito = false;
-  bool IsOffTheRecord() const { return incognito; }
-};
-struct Browser {
-  Profile* profile;
-  Profile* GetProfile() const { return profile; }
-  bool IsDeleteScheduled() const { return false; }
-};
-using BrowserWindowInterface = Browser;
-
-bool extension_enabled = true;
-bool host_made = true;
-
-namespace extensions {
-constexpr char kExtensionScheme[] = "chrome-extension";
-struct ExtensionHost {};
-struct ExtensionViewHost : ExtensionHost { void CreateRendererSoon() {} };
-struct Extension { std::string id() const { return "alpha"; } };
-struct ExtensionRegistry {
-  static ExtensionRegistry* Get(Profile*) { static ExtensionRegistry all; return &all; }
-  const ExtensionRegistry& enabled_extensions() const { return *this; }
-  const Extension* GetByID(const std::string&) const {
-    static const Extension alpha;
-    return extension_enabled ? &alpha : nullptr;
-  }
-};
-namespace util {
-bool IsIncognitoEnabled(const std::string&, Profile*) { return false; }
-}
-struct ExtensionViewHostFactory {
-  template <class... Args>
-  static std::unique_ptr<ExtensionViewHost> CreatePopupHost(const Args&...) {
-    return host_made ? std::make_unique<ExtensionViewHost>() : nullptr;
-  }
-  template <class... Args>
-  static std::unique_ptr<ExtensionViewHost> CreateSidePanelHost(const Args&...) {
-    return nullptr;
-  }
-};
-}
-
-std::vector<std::string> heard;
-
 namespace ardia::desktop {
-struct ShowPopupCallback : std::function<void(extensions::ExtensionHost*)> {
-  using function::function;
-  void Run(extensions::ExtensionHost* shown) const { (*this)(shown); }
-};
 using Resized = std::function<void()>;
 enum class DesktopExtensionViewKind { kPopup, kSidePanel };
 struct DesktopExtensionViewOptions {
@@ -169,10 +106,8 @@ enum Exit { kNoBrowser, kExtensionOff, kNotInIncognito, kNoHost, kOtherBrowser, 
 enum Event { kFailed, kTimedOut, kNewerCall, kShown };
 
 int Call(Browser* browser, const std::string& name) {
-  ardia::desktop::ShowPopupCallback replaced;
-  ardia::desktop::ShowPopupCallback answer = [name](extensions::ExtensionHost* shown) {
-    heard.push_back(name + (shown ? " shown" : " failed"));
-  };
+  ShowPopupCallback replaced;
+  ShowPopupCallback answer = Hear(name);
   const int request =
       *ardia::desktop::Requests().Begin("tab", browser, 1, "alpha", answer, replaced);
   if (replaced) replaced(nullptr);

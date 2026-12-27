@@ -362,9 +362,7 @@ std::optional<bool> OpenActionPopup(BrowserWindowInterface& browser,
   return true;
 }
 
-}
-
-content::WebContents* OpenExtensionView(Browser* browser,
+content::WebContents* MakeExtensionView(Browser* browser,
                                         const GURL& url,
                                         ExtensionViewKind kind) {
   if (!browser || browser->IsDeleteScheduled() ||
@@ -405,6 +403,19 @@ content::WebContents* OpenExtensionView(Browser* browser,
     }
   }
   hosted->Start();
+  return contents;
+}
+
+}
+
+content::WebContents* OpenExtensionView(Browser* browser,
+                                        const GURL& url,
+                                        ExtensionViewKind kind) {
+  content::WebContents* contents = MakeExtensionView(browser, url, kind);
+  if (!contents && kind == ExtensionViewKind::kPopup && Pending() &&
+      Pending()->Matches(browser, std::string(url.host()))) {
+    FailPending("its popup couldn't be made");
+  }
   return contents;
 }
 

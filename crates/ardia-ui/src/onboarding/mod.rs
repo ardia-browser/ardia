@@ -890,10 +890,12 @@ impl OnboardingWindowView {
             self.importing = Some(source);
             self.import_after = last.map(|p| p.run);
             let tile = self.tiles.iter().find(|t| t.source == source);
-            let id = tile.map_or(source.key(), source::SourceTile::id);
-            let name = tile
-                .filter(|t| t.found)
-                .map_or(source.name(), |t| t.name.as_str());
+            let again = tile.and_then(|t| self.import_from(t));
+            let (id, name) = match (&again, tile) {
+                (Some(run), _) => (source::import_id(run), run.source.as_str()),
+                (None, Some(t)) if t.found => (t.id(), t.name.as_str()),
+                _ => (source.key(), source.name()),
+            };
             crate::import::request_source(id, name, cx);
         }
         self.host.open_utility_window(UtilityWindowKind::Import);

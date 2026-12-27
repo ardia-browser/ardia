@@ -223,7 +223,10 @@ fn an_import_that_was_already_running_is_never_shown_as_welcomes_own(cx: &mut Te
     send(cx, import, "import:source:chrome");
     send(cx, import, "import:start");
     let shown = |cx: &mut TestAppContext| {
-        handle.read_view(cx, |view, _| view.import_from("chrome").map(|p| p.run))
+        handle.read_view(cx, |view, _| {
+            let chrome = view.tiles.iter().find(|t| t.source == Source::Chrome)?;
+            view.import_from(chrome).map(|p| p.run)
+        })
     };
     for run in [1, 2] {
         for (source, label) in [
@@ -403,6 +406,76 @@ fn a_result_shows_only_on_the_browser_it_came_from(cx: &mut TestAppContext) {
         handle.with_view(cx, |_, window, _| window.remove_window());
         cx.run_until_parked();
     }
+}
+
+#[gpui::test]
+fn a_result_shows_on_a_browser_whose_app_is_gone(cx: &mut TestAppContext) {
+    let (host, handle) = welcome(cx);
+    host.set_import_browsers(Some(vec![
+        browser("chrome", "Google Chrome"),
+        browser("firefox", "Firefox"),
+        browser("edge", "Microsoft Edge"),
+    ]));
+    cx.run_until_parked();
+    let on_a_mac = |cx: &mut TestAppContext, source: Source| {
+        handle.with_view(cx, |view, _, _| {
+            let chrome = |app: &str| app == "/Applications/Google Chrome.app";
+            view.tiles = source_tiles_on(true, chrome, &[]);
+        });
+        card(cx, handle, source)
+    };
+    on_a_mac(cx, Source::Chrome);
+    let import = press_import(cx, &host, handle, "Import from Chrome");
+    for (id, tile, busy, name) in [
+        ("firefox", Source::Firefox, "Firefox", "Firefox"),
+        ("edge", Source::Brave, "Brave or Edge", "Microsoft Edge"),
+    ] {
+        on_a_mac(cx, tile);
+        let offer = format!("Import from {busy}");
+        assert!(!press(cx, handle.into(), Role::Button, &offer), "{offer}");
+        send(cx, import, "import:again");
+        send(cx, import, &format!("import:source:{id}"));
+        send(cx, import, "import:start");
+        assert_eq!(on_a_mac(cx, tile)[0], format!("Importing from {busy}…"));
+        finish(cx, &host, StageState::Failed("locked".into()));
+        let shown = PARTLY.map(|text| text.replace("Google Chrome", name));
+        assert_eq!(on_a_mac(cx, tile), shown);
+        assert_eq!(
+            on_a_mac(cx, Source::Chrome)[0],
+            "Bring your stuff from Chrome"
+        );
+        on_a_mac(cx, tile);
+        press_import(cx, &host, handle, "Import Again");
+        assert_eq!(first_step(cx, import).as_deref(), Some(id));
+        assert_eq!(on_a_mac(cx, tile), shown, "not started again");
+    }
+}
+
+#[gpui::test]
+fn a_second_import_waits_its_own_time_before_it_shows_its_result(cx: &mut TestAppContext) {
+    let (host, handle) = welcome(cx);
+    card(cx, handle, Source::Chrome);
+    let mut import = press_import(cx, &host, handle, "Import from Chrome");
+    let mut shown = Vec::new();
+    for again in [true, false] {
+        send(cx, import, "import:start");
+        let mut progress = host.import_progress().expect("a run");
+        progress.finished = true;
+        host.set_import_progress(Some(progress));
+        for _ in 0..2 {
+            cx.run_until_parked();
+            shown.push(import.read_view(cx, |view, _| view.showing_done()));
+            cx.executor().advance_clock(DONE_DELAY / 2);
+            if again {
+                card(cx, handle, Source::Chrome);
+                import = press_import(cx, &host, handle, "Import Again");
+                break;
+            }
+        }
+    }
+    cx.run_until_parked();
+    shown.push(import.read_view(cx, |view, _| view.showing_done()));
+    assert_eq!(shown, [false, false, false, true]);
 }
 
 fn no_english(text: &str) {

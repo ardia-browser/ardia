@@ -730,16 +730,13 @@ impl OnboardingWindowView {
             .and_then(|s| self.tiles.iter().find(|t| t.source == s).cloned());
         let fresh = source == Some(Source::Fresh);
         let found = found_tiles(&self.tiles);
-        let can_import = tile.as_ref().is_some_and(|t| t.found);
-        let imported = tile
-            .as_ref()
-            .filter(|_| can_import)
-            .and_then(|t| imported(&self.import_from(t.id())?));
+        let imported = tile.as_ref().and_then(|t| imported(&self.import_from(t)?));
         let done = imported.is_some();
         let busy = tile.as_ref().is_some_and(|t| match self.started_import() {
-            Some(run) => !run.finished && import_id(&run) == t.id(),
+            Some(run) => !run.finished && t.came_from(&run),
             None => !done && self.importing == Some(t.source),
         });
+        let can_import = done || busy || tile.as_ref().is_some_and(|t| t.found);
         let list_shown = tile.is_none() && !fresh && !found.is_empty();
         let preset = tile
             .as_ref()

@@ -327,13 +327,14 @@ impl ImportWindowView {
             cx.notify();
             return;
         }
-        let finished = self.progress.as_ref().is_some_and(|p| p.finished);
-        if finished && !self.done_pending {
+        let finished = |view: &Self| Some(view.progress.as_ref().filter(|p| p.finished)?.run);
+        let run = finished(self);
+        if run.is_some() && !self.done_pending {
             self.done_pending = true;
             cx.spawn(async move |view, cx| {
                 cx.background_executor().timer(DONE_DELAY).await;
                 let _ = view.update(cx, |view, cx| {
-                    view.done_ready = view.done_pending;
+                    view.done_ready |= finished(view) == run;
                     cx.notify();
                 });
             })

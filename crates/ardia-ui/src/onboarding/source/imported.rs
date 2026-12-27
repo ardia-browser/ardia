@@ -5,6 +5,8 @@ use crate::i18n::{t, tf};
 use crate::import::{SAFARI, SAFARI_EXPORT, shortfall};
 use crate::onboarding::OnboardingWindowView;
 
+use super::{Candidate, GROUPS, SourceTile};
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Imported {
     pub title: String,
@@ -16,6 +18,18 @@ pub fn import_id(progress: &ImportProgress) -> &str {
     match progress.source_id.as_str() {
         SAFARI_EXPORT => SAFARI,
         id => id,
+    }
+}
+
+impl SourceTile {
+    pub(crate) fn came_from(&self, progress: &ImportProgress) -> bool {
+        let id = import_id(progress);
+        let named = |c: &Candidate| c.import_id.unwrap_or(c.source.key()) == id;
+        self.id() == id
+            || !self.found
+                && GROUPS
+                    .iter()
+                    .any(|group| group[0].source == self.source && group.iter().any(named))
     }
 }
 
@@ -69,10 +83,16 @@ impl OnboardingWindowView {
             .filter(|p| self.import_after.is_none_or(|after| p.run > after))
     }
 
-    pub(crate) fn import_from(&self, id: &str) -> Option<ImportProgress> {
+    pub(crate) fn import_from(&self, tile: &SourceTile) -> Option<ImportProgress> {
         self.started_import()
-            .filter(|p| import_id(p) == id)
-            .or_else(|| self.import_results.get(id).cloned())
+            .filter(|p| tile.came_from(p))
+            .or_else(|| {
+                let results = self.import_results.values();
+                results
+                    .filter(|p| tile.came_from(p))
+                    .max_by_key(|p| p.run)
+                    .cloned()
+            })
     }
 
     pub(in crate::onboarding) fn keep_import_result(&mut self) {

@@ -2428,8 +2428,15 @@ fn onboarding_imports_watch_only_their_own_run_and_keep_completed_results(cx: &m
         o
     }
 
+    let safari = crate::onboarding::source::SourceTile {
+        source: Source::Safari,
+        name: "Safari".to_owned(),
+        found: true,
+        app: None,
+        import_id: None,
+    };
     let mut o = start_safari(cx);
-    let init = o.read(|v| (v.importing, v.import_from("safari").is_some()));
+    let init = o.read(|v| (v.importing, v.import_from(&safari).is_some()));
     assert_eq!(init, (Some(Source::Safari), false));
     let pref =
         o.cx.update(|cx| cx.try_global::<PreferredSource>().cloned());
@@ -2444,12 +2451,12 @@ fn onboarding_imports_watch_only_their_own_run_and_keep_completed_results(cx: &m
     let o = start_safari(cx);
     let ok = Some(import_run(8, "Safari", true));
     o.host.set_import_progress(ok);
-    assert_eq!(o.read(|v| v.import_from("safari").map(|p| p.run)), Some(8));
+    assert_eq!(o.read(|v| v.import_from(&safari).map(|p| p.run)), Some(8));
     o.cx.run_until_parked();
     let other = Some(import_run(9, "Arc", false));
     o.host.set_import_progress(other);
     let shown = o.read(|v| {
-        v.import_from("safari")
+        v.import_from(&safari)
             .map(|p| (p.run, p.source.clone(), p.succeeded()))
     });
     assert_eq!(shown, Some((8, "Safari".to_owned(), true)));

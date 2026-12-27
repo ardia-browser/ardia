@@ -410,3 +410,33 @@ fn a_split_of_the_other_window_stays_open_when_the_folder_is_pinned() {
         assert_eq!(scene.w.state.tabs[pane].window_id, scene.windows[1]);
     }
 }
+
+#[test]
+fn a_renamed_new_tab_page_looks_the_same_in_every_window_when_its_folder_is_pinned() {
+    for from in [0, 1] {
+        let mut scene = after_all(Scene::with_a_pinned_folder(), &[(Step::Unpin, OUTER, 0)]);
+        let blank_in = |scene: &Scene, window: usize| -> TabId {
+            let tabs = &scene.folders(window)[0].tab_ids;
+            let is_blank = |t: &&TabId| scene.w.state.tabs[*t].url.is_empty();
+            tabs.iter().find(is_blank).expect("a New Tab page").clone()
+        };
+        let tab = blank_in(&scene, from);
+        let kept = blank_in(&scene, 1 - from);
+        scene.w.act(Action::RenameTab {
+            tab: tab.clone(),
+            title: Some("Plans".into()),
+        });
+        scene.w.act(Action::SetTabIcon {
+            tab,
+            icon: Some("symbol:star.fill".into()),
+        });
+        let scene = after_all(scene, &[(Step::Pin, OUTER, from)]);
+        assert_eq!(blank_in(&scene, 1 - from), kept, "the page there stays");
+        for window in [0, 1] {
+            let tab = &scene.w.state.tabs[&blank_in(&scene, window)];
+            assert_eq!(tab.custom_title.as_deref(), Some("Plans"), "{window}");
+            let icon = tab.custom_icon.as_deref();
+            assert_eq!(icon, Some("symbol:star.fill"), "{window}");
+        }
+    }
+}

@@ -71,6 +71,19 @@ impl Tx<'_> {
         }
     }
 
+    fn take_pin_settings(&mut self, tab: &TabId, pin: &TabId) {
+        let Some(from) = self.s.tabs.get(pin).cloned() else {
+            return;
+        };
+        let _ = self.edit_tab(tab, Topics::TABS, false, |t| {
+            t.container_id = from.container_id.clone();
+            t.custom_title = from.custom_title.clone();
+            t.custom_icon = from.custom_icon.clone();
+            t.tile_letters = from.tile_letters.clone();
+            t.reopen_at_pinned_url = from.reopen_at_pinned_url;
+        });
+    }
+
     fn join_folder_to_pin(&mut self, open: &GroupId, pin: &GroupId) {
         let (Some(folder), Some(pinned)) = (self.s.groups.get(open), self.s.groups.get(pin)) else {
             return;
@@ -87,6 +100,7 @@ impl Tx<'_> {
         let mut gone: Vec<TabId> = Vec::new();
         for blank in blanks {
             if let Some(place) = places.next() {
+                self.take_pin_settings(&blank, &place);
                 self.swap_places(&place, &blank);
                 gone.push(place);
             } else if !shown.contains(&blank) {

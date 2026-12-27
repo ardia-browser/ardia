@@ -76,6 +76,9 @@ pub enum Action {
     ToggleSidebar {
         window: WindowId,
     },
+    SetAutoHideTabs {
+        hides: bool,
+    },
     SetSidebarPeeking {
         window: WindowId,
         peeking: bool,
@@ -151,6 +154,11 @@ pub enum Action {
         index: usize,
     },
     MoveTabs {
+        tabs: Vec<TabId>,
+        window: WindowId,
+        before: Option<TabId>,
+    },
+    MoveTabsBehind {
         tabs: Vec<TabId>,
         window: WindowId,
         before: Option<TabId>,
@@ -577,6 +585,8 @@ pub enum Action {
         since: Option<Millis>,
         until: Option<Millis>,
     },
+    KeepDownloadAddresses(String, Option<Millis>),
+    SettleDownloadAddresses(Vec<String>),
     RecordVisit {
         profile: ProfileId,
         url: String,

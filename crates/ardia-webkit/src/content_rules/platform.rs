@@ -1,5 +1,7 @@
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
+use ardia_state::settled::Settled;
 use serde_json::Value;
 
 pub fn start(data_dir: Option<&Path>, resources: Option<PathBuf>) {
@@ -29,4 +31,8 @@ pub fn state() -> Value {
 
 pub fn loads_waiting() -> usize {
     0
+}
+
+pub fn unfinished_saves() -> impl FnOnce(Instant) -> Settled + Send + 'static {
+    |_| Settled::DONE
 }

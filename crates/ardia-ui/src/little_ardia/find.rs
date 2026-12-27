@@ -27,8 +27,9 @@ pub struct LittleFind {
 impl LittleFind {
     pub fn new(cx: &mut Context<LittleArdiaWindowView>) -> Self {
         LittleFind {
-            input: cx.new(|cx| TextInput::new(crate::content::find_bar::FIND_PLACEHOLDER, cx)),
-            replace: cx.new(|cx| TextInput::new(crate::content::find_bar::REPLACE_PLACEHOLDER, cx)),
+            input: cx.new(|cx| TextInput::exact(crate::content::find_bar::FIND_PLACEHOLDER, cx)),
+            replace: cx
+                .new(|cx| TextInput::exact(crate::content::find_bar::REPLACE_PLACEHOLDER, cx)),
             memory: FindMemory::default(),
         }
     }
@@ -168,6 +169,7 @@ impl LittleArdiaWindowView {
         match find {
             FindMsg::Open | FindMsg::OpenReplace | FindMsg::OpenWith(_) => {
                 if !state.open {
+                    self.close_extension_popup();
                     ardia_telemetry::counts::count("find_opens");
                 }
                 let query = match &find {

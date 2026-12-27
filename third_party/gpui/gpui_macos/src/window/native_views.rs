@@ -2450,7 +2450,7 @@ fn fit_full_size_sublayers(layer: &AnyObject) {
     }
 }
 
-fn install_full_size_sublayer_fit(layer: &AnyObject) -> bool {
+pub(super) fn install_full_size_sublayer_fit(layer: &AnyObject) -> bool {
     let manager = widget_layer_fit_manager();
     let current: *mut AnyObject = unsafe { msg_send![layer, layoutManager] };
     if current.is_null() {
@@ -3318,6 +3318,12 @@ pub(super) unsafe fn route_send_event(
             return call_super();
         };
         reclaim_root_input_before_key_down(&window_state, this, event);
+        let interrupt = || {
+            pass_input_to_gpui(&window_state, PlatformInput::KeySequenceInterrupted);
+        };
+        if crate::fast::input_mode_key::taken_from_native_text(this, event, interrupt) {
+            return;
+        }
         if let Some(key_down) = key_down_for_native_view(&window_state, this, event) {
             let key_code: u16 = msg_send![event, keyCode];
             if native_editor_accepts_option(this, &key_down) {
@@ -3762,9 +3768,11 @@ fn offer_key_down_before_native_view(
     else {
         return false;
     };
-    let handled = callback(key_down);
-    window_state.lock().native_views.key_down_before_callback = Some(callback);
-    handled
+    super::gesture_present::answer_key(window_state, || {
+        let handled = callback(key_down);
+        window_state.lock().native_views.key_down_before_callback = Some(callback);
+        handled
+    })
 }
 
 /// Dispatches a key press that no native view used, and returns whether GPUI used it.
@@ -3772,11 +3780,16 @@ fn offer_key_down_before_native_view(
 /// This skips the input method handling a key press gets when the GPUI view
 /// has keyboard input, because the native view has already done its own.
 fn pass_key_down_to_gpui(window_state: &Rc<Mutex<MacWindowState>>, key_down: KeyDownEvent) -> bool {
-    pass_input_to_gpui(window_state, PlatformInput::KeyDown(key_down))
+    super::gesture_present::answer_key(window_state, || {
+        pass_input_to_gpui(window_state, PlatformInput::KeyDown(key_down))
+    })
 }
 
 /// Dispatches input in GPUI, and returns whether GPUI used it.
-fn pass_input_to_gpui(window_state: &Rc<Mutex<MacWindowState>>, input: PlatformInput) -> bool {
+pub(super) fn pass_input_to_gpui(
+    window_state: &Rc<Mutex<MacWindowState>>,
+    input: PlatformInput,
+) -> bool {
     let Some(mut callback) = window_state.lock().event_callback.take() else {
         return false;
     };

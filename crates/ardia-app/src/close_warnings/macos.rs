@@ -34,7 +34,10 @@ impl AppCoordinator {
                     .and_then(|engine| engine.native_window_handle(engine_window).ok())
             });
         let sheet = parent.is_some();
-        if sheet_only && !sheet {
+        let behind = parent
+            .as_ref()
+            .is_some_and(crate::host_window::backend::shows_sheet);
+        if sheet_only && (!sheet || behind) {
             ask.had_none();
             let _ = answer.send(WarningAnswer::default());
             return;

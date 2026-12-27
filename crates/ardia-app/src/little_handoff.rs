@@ -155,6 +155,12 @@ pub struct Opening {
     pub return_to: Option<LinkReturn>,
 }
 
+impl Opening {
+    pub fn from_another_app(&self) -> bool {
+        self.from_link || self.summoned
+    }
+}
+
 pub fn link_opened(window: &WindowId, return_to: Option<LinkReturn>, pointer: Option<[f64; 2]>) {
     let open = LinkOpen { return_to, pointer };
     PENDING.with(|p| p.borrow_mut().link_opens.insert(window.clone(), open));

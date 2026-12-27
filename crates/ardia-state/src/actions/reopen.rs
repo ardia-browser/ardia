@@ -157,7 +157,13 @@ impl Tx<'_> {
                 t.unseen = false;
             }
             let id = match original {
-                Some(original) => self.rename_tab_id(&new, original),
+                Some(original) => {
+                    let id = self.rename_tab_id(&new, original);
+                    if let Some(t) = self.tab_mut(&id) {
+                        t.pin_key = entry.pin_key.clone();
+                    }
+                    id
+                }
                 None => new,
             };
             restored.push(id);
@@ -450,11 +456,7 @@ impl Tx<'_> {
                 }
                 None if info.auto_ungroup && !info.pinned => {}
                 None => {
-                    let gid = if self.s.groups.contains_key(&info.id) {
-                        self.ids.group()
-                    } else {
-                        info.id.clone()
-                    };
+                    let gid = TabGroup::reopened_id(&self.s.groups, &info.id, self.ids);
                     let profile = self.s.tabs[&id].profile_id.clone();
                     let mut group = TabGroup::new(
                         gid.clone(),
@@ -467,6 +469,7 @@ impl Tx<'_> {
                     group.icon = info.icon.clone();
                     group.color = info.color;
                     group.pinned = info.pinned;
+                    info.rejoin_open_copies(&mut group, &self.s.groups, self.ids);
                     Arc::make_mut(&mut self.s.groups).insert(gid, Arc::new(group));
                     self.out.changes.note(Topics::GROUPS, false);
                 }
@@ -784,13 +787,21 @@ impl Tx<'_> {
 
     pub(super) fn clear_recently_closed(&mut self, window: Option<&WindowId>) -> usize {
         let gone = crate::closed::recently_closed_to_clear(self.s, window);
-        if gone.is_empty() {
+        let mut keys = crate::closed::history_keys_to_clear(self.s, window);
+        let rows = self.s.closed.left_histories.iter();
+        let waiting: HashSet<(&ProfileId, &str)> = rows
+            .filter(|row| row.cleared)
+            .map(|row| (&row.profile_id, row.key.as_str()))
+            .collect();
+        keys.retain(|(profile, key)| !waiting.contains(&(profile, key.as_str())));
+        if gone.is_empty() && keys.is_empty() {
             return 0;
         }
         let closed = self.closed_mut();
         closed.tabs.retain(|c| !gone.contains(&c.id));
         closed.windows.retain(|c| !gone.contains(&c.id));
         closed.groups.retain(|c| !gone.contains(&c.id));
+        closed.push_left_histories(keys, true);
         gone.len()
     }
 }

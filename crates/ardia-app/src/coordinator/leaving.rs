@@ -16,19 +16,21 @@ const ANSWER_LIMIT: Duration = Duration::from_secs(2);
 
 #[derive(Debug)]
 pub struct OpenQuestion {
+    document: Option<i32>,
     reply: Reply<bool>,
     pub(crate) shown: bool,
 }
 
-pub(super) enum Answer {
+pub(crate) enum Answer {
     Leaves,
     Stays,
     Silent(SilentPage),
 }
 
-pub(super) struct SilentPage {
+pub(crate) struct SilentPage {
     tab: TabId,
     page: EngineTabId,
+    document: Option<i32>,
     reply: Reply<bool>,
 }
 
@@ -40,15 +42,21 @@ fn answer(reply: ardia_engine::EngineResult<bool>) -> Answer {
     }
 }
 
-pub(super) async fn ask_page(
+pub(crate) fn document_of(engine: &Arc<dyn BrowserEngine>, page: EngineTabId) -> Option<i32> {
+    Some(engine.tab_info(page).ok()?.committed_document_count)
+}
+
+pub(crate) async fn ask_page(
     me: &Weak<AppCoordinator>,
     engine: &Arc<dyn BrowserEngine>,
     tab: &TabId,
     page: EngineTabId,
+    gone: &(impl Future<Output = ()> + Clone),
 ) -> Answer {
     let Some(app) = me.upgrade() else {
         return Answer::Leaves;
     };
+    let document = document_of(engine, page);
     let mut reply = app
         .take_open_question(page)
         .unwrap_or_else(|| engine.ask_before_leaving(page));
@@ -58,18 +66,26 @@ pub(super) async fn ask_page(
     if let Either::Left((given, _)) = select(&mut reply, limit).await {
         return answer(given);
     }
-    if question_shown(me, page) {
-        return answer(reply.await);
+    if question_shown(me, page)
+        && let Either::Left((given, _)) = select(&mut reply, std::pin::pin!(gone.clone())).await
+    {
+        return answer(given);
     }
     let tab = tab.clone();
-    Answer::Silent(SilentPage { tab, page, reply })
+    Answer::Silent(SilentPage {
+        tab,
+        page,
+        document,
+        reply,
+    })
 }
 
-pub(super) async fn end_silent_pages(
+pub(crate) async fn end_silent_pages(
     me: &Weak<AppCoordinator>,
     engine: &Arc<dyn BrowserEngine>,
     silent: &mut Vec<SilentPage>,
     staying: &mut Vec<TabId>,
+    gone: &(impl Future<Output = ()> + Clone),
     closes: impl Fn(&AppCoordinator, &[TabId]) -> Vec<TabId>,
 ) -> Vec<(TabId, EngineTabId)> {
     let ends = |app: &AppCoordinator, closing: &[TabId], page: &SilentPage| {
@@ -83,13 +99,13 @@ pub(super) async fn end_silent_pages(
         }
         drop(app);
         let tasks = engine.call_service("ac_tasks_list", "", "{}").await;
-        let answered = answered_late(me, silent).await;
+        let answered = answered_late(me, silent, gone).await;
         let Some(app) = me.upgrade() else {
             break;
         };
         if let Some((page, leaves)) = answered {
             if leaves {
-                app.page_leaves(page.page);
+                app.page_leaves(page.page, page.document);
                 leaving.push((page.tab, page.page));
             } else {
                 app.page_stays(&page.tab, page.page);
@@ -114,12 +130,17 @@ pub(super) async fn end_silent_pages(
 async fn answered_late(
     me: &Weak<AppCoordinator>,
     silent: &mut Vec<SilentPage>,
+    gone: &(impl Future<Output = ()> + Clone),
 ) -> Option<(SilentPage, bool)> {
     for index in 0..silent.len() {
         let page = &mut silent[index];
         let mut given = page.reply.try_take();
         if given.is_none() && question_shown(me, page.page) {
-            given = Some((&mut page.reply).await);
+            let gone = std::pin::pin!(gone.clone());
+            given = match select(&mut page.reply, gone).await {
+                Either::Left((given, _)) => Some(given),
+                Either::Right(_) => None,
+            };
         }
         if let Some(given) = given {
             return Some((silent.remove(index), given.unwrap_or(true)));
@@ -147,7 +168,8 @@ impl AppCoordinator {
                 .iter()
                 .filter_map(|tab| bridge.tabs.by_left(tab))
                 .map(|page| {
-                    let agreed = bridge.leave_states.get(page) == Some(&LeaveState::Confirmed);
+                    let agreed =
+                        (bridge.leave_states.get(page)).is_some_and(|state| state.may_close());
                     (*page, agreed)
                 })
                 .collect();
@@ -176,13 +198,43 @@ impl AppCoordinator {
         }
     }
 
-    pub(super) fn keep_open_questions(&self, pages: Vec<SilentPage>) {
-        for SilentPage { tab, page, reply } in pages {
+    pub(crate) fn keep_open_questions(&self, pages: Vec<SilentPage>) {
+        for silent in pages {
+            let SilentPage {
+                tab,
+                page,
+                document,
+                reply,
+            } = silent;
             let shown = self.leave_question_shown(page);
             self.page_stays(&tab, page);
-            let question = OpenQuestion { reply, shown };
+            let question = OpenQuestion {
+                document,
+                reply,
+                shown,
+            };
             self.bridge.lock().open_questions.insert(page, question);
         }
+    }
+
+    pub(crate) fn take_silent_page(&self, tab: &TabId, page: EngineTabId) -> Option<SilentPage> {
+        let mut bridge = self.bridge.lock();
+        let question = bridge.open_questions.remove(&page)?;
+        let OpenQuestion {
+            document,
+            reply,
+            shown,
+        } = question;
+        if shown {
+            bridge.leave_states.insert(page, LeaveState::Prompting);
+        }
+        let tab = tab.clone();
+        Some(SilentPage {
+            tab,
+            page,
+            document,
+            reply,
+        })
     }
 
     fn take_open_question(&self, page: EngineTabId) -> Option<Reply<bool>> {
@@ -197,7 +249,7 @@ impl AppCoordinator {
         Some(open.reply)
     }
 
-    fn leave_question_shown(&self, page: EngineTabId) -> bool {
+    pub(crate) fn leave_question_shown(&self, page: EngineTabId) -> bool {
         let coming = self.event_in_flight(&EngineEvent::ActivationRequested {
             tab: page,
             reason: "page".into(),
@@ -239,6 +291,11 @@ use crate::platform::ending::end_child as end_process;
 #[cfg(test)]
 thread_local! {
     static ENDED: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+pub(crate) fn ended() -> Vec<u32> {
+    ENDED.with_borrow(Clone::clone)
 }
 
 #[cfg(test)]

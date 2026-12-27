@@ -16,7 +16,6 @@ use crate::menu_bridge::native;
 use crate::policy::reserved_chords;
 use crate::shell::{self, ShellMode};
 pub use crate::spawn::pty::enter_if_requested as enter_pty_if_requested;
-pub use crate::webkit::content_rules::enter_if_requested as enter_content_rules_if_requested;
 
 #[path = "../held_keys/macos.rs"]
 pub mod held_keys;
@@ -26,6 +25,10 @@ pub mod hosted_input;
 
 #[path = "../note_center.rs"]
 pub mod note_center;
+
+pub fn enter_content_rules_if_requested() {
+    crate::webkit::content_rules::enter_if_requested(crate::platform::ending::end_process);
+}
 
 pub(crate) fn configure_prewarm() {
     crate::update_prewarm::configure(cli::prewarm_env_at_launch());

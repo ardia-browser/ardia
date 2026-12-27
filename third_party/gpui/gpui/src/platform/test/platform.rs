@@ -33,6 +33,8 @@ pub(crate) struct TestPlatform {
 
     pub(crate) active_window: RefCell<Option<TestWindow>>,
     displays: RefCell<Vec<TestDisplay>>,
+    pub(crate) clipboard_refuses: Cell<bool>,
+    pub(crate) windows_to_refuse: Cell<usize>,
     pub(crate) pointer_position: Cell<Option<(crate::DisplayId, crate::Point<crate::Pixels>)>>,
     displays_changed_callback: RefCell<Option<Box<dyn FnMut()>>>,
     pub(crate) active_cursor: Mutex<CursorStyle>,
@@ -100,6 +102,7 @@ impl ScreenCaptureStream for TestScreenCaptureStream {
 
 #[cfg(any(test, feature = "test-support"))]
 struct TestPrompt {
+    window: AnyWindowHandle,
     msg: String,
     detail: Option<String>,
     answers: Vec<String>,
@@ -263,6 +266,8 @@ impl TestPlatform {
             screen_capture_sources: Default::default(),
             active_cursor: Default::default(),
             displays: RefCell::new(vec![TestDisplay::new()]),
+            clipboard_refuses: Cell::new(false),
+            windows_to_refuse: Cell::new(0),
             pointer_position: Cell::new(None),
             displays_changed_callback: Default::default(),
             active_window: Default::default(),
@@ -364,6 +369,15 @@ impl TestPlatform {
     }
 
     #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn has_prompt_in(&self, window: AnyWindowHandle) -> bool {
+        self.prompts
+            .borrow()
+            .multiple_choice
+            .iter()
+            .any(|prompt| prompt.window == window && !prompt.tx.is_canceled())
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_screen_capture_sources(&self, sources: Vec<TestScreenCaptureSource>) {
         *self.screen_capture_sources.borrow_mut() = sources;
     }
@@ -373,6 +387,7 @@ impl TestPlatform {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn prompt(
         &self,
+        window: AnyWindowHandle,
         msg: &str,
         detail: Option<&str>,
         answers: &[PromptButton],
@@ -383,6 +398,7 @@ impl TestPlatform {
             .borrow_mut()
             .multiple_choice
             .push_back(TestPrompt {
+                window,
                 msg: msg.to_string(),
                 detail: detail.map(|s| s.to_string()),
                 answers,
@@ -391,12 +407,18 @@ impl TestPlatform {
         rx
     }
 
+    #[cfg(not(any(test, feature = "test-support")))]
+    pub(crate) fn has_prompt_in(&self, _window: AnyWindowHandle) -> bool {
+        false
+    }
+
     /// Benchmarks have no API to answer a prompt, so this doesn't retain it
     /// for later inspection; dropping the sender immediately cancels the
     /// returned receiver instead of leaving it pending indefinitely.
     #[cfg(not(any(test, feature = "test-support")))]
     pub(crate) fn prompt(
         &self,
+        _window: AnyWindowHandle,
         _msg: &str,
         _detail: Option<&str>,
         _answers: &[PromptButton],
@@ -627,6 +649,10 @@ impl Platform for TestPlatform {
         handle: AnyWindowHandle,
         params: WindowParams,
     ) -> anyhow::Result<Box<dyn crate::PlatformWindow>> {
+        if let Some(left) = self.windows_to_refuse.get().checked_sub(1) {
+            self.windows_to_refuse.set(left);
+            anyhow::bail!("the platform refused the window");
+        }
         #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
         let mut renderer = match self.headless_renderer_factory.as_ref() {
             Some(factory) => factory()?,
@@ -821,8 +847,12 @@ impl Platform for TestPlatform {
         self.current_clipboard_item.lock().clone()
     }
 
-    fn write_to_clipboard(&self, item: ClipboardItem) {
+    fn write_to_clipboard(&self, item: ClipboardItem) -> bool {
+        if self.clipboard_refuses.get() {
+            return false;
+        }
         *self.current_clipboard_item.lock() = Some(item);
+        true
     }
 
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]

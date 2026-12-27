@@ -1,54 +1,26 @@
 import assert from "node:assert/strict";
 import land from "../.github/land/gate.cjs";
 import design from "../tools/lint-rules/design-system.cjs";
+import splitBaselines from "../tools/lint-rules/split-baselines.cjs";
 import { execFileSync } from "node:child_process";
 import { existsSync, globSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
-import { fileURLToPath } from "node:url";
 import baseline from "./gpui-invariants-baseline.json" with { type: "json" };
 import windowReaders from "./gpui-window-readers.json" with { type: "json" };
 import appThreadTests from "./gpui-app-thread-tests.json" with { type: "json" };
 import "./lib/scratch-git.mjs";
+import {
+  app, block, counted, engine, files, functionBody, maskLiterals, matches, production, quoted,
+  read, readCache, root, rust, rustFnQualifiers, rustFns, state, sync, telemetry, testModule, ui, wallClock, webkit,
+  withoutComments,
+} from "./lib/gpui-source.mjs";
+import { checkRustStructure, closingBrace, outOfLineTestRoots, overOnMain, structBodyStart, topLevelArgs } from "./lib/rust-structure.mjs";
 
-const root = fileURLToPath(new URL("../", import.meta.url));
-const readCache = new Map();
-const read = (path) => {
-  let text = readCache.get(path);
-  if (text === undefined) {
-    text = readFileSync(join(root, path), "utf8");
-    readCache.set(path, text);
-  }
-  return text;
-};
-const matches = (text, pattern) => [...text.matchAll(pattern)].map((match) => match[1]);
-const quoted = (text) => matches(text, /"([^"\n]+)"/g);
-const withoutCommentsCache = new Map();
-const withoutComments = (text) => {
-  let clean = withoutCommentsCache.get(text);
-  if (clean === undefined) {
-    clean = text.replace(/\bb?r(#*)"[\s\S]*?"\1|"(?:\\[\s\S]|[^"\\])*"|'(?:\\.|[^'\\\n])*'|`(?:\\[\s\S]|[^`\\])*`|\/\/[^\n]*|\/\*[\s\S]*?\*\//g,
-      (token) => token.startsWith("/") ? token.replace(/[^\n]/g, " ") : token);
-    withoutCommentsCache.set(text, clean);
-  }
-  return clean;
-};
-
-function files(dir, filter) {
-  return readdirSync(join(root, dir), { withFileTypes: true }).flatMap((entry) => {
-    const path = `${dir}/${entry.name}`;
-    if (entry.isDirectory() && !["node_modules", "tests", "race_lab", "fixtures"].includes(entry.name)) return files(path, filter);
-    return entry.isFile() && filter(path) ? [path] : [];
-  }).sort();
-}
-
-function block(text, pattern, name) {
-  const match = pattern.exec(text);
-  assert.ok(match?.[1]?.trim(), `cannot read ${name}`);
-  return match[1];
-}
+const checks = new URL("./gpui-invariants/", import.meta.url);
+for (const name of readdirSync(checks).filter((file) => file.endsWith(".mjs")).sort()) await import(new URL(name, checks));
 
 function requireParity(wanted, actual, exceptions = {}) {
   assert.ok(wanted.length, "the source declares at least one item");
@@ -56,46 +28,6 @@ function requireParity(wanted, actual, exceptions = {}) {
   assert.deepEqual([...missing].filter((key) => !exceptions[key]).sort(), [], "missing GPUI equivalents");
   assert.deepEqual(Object.keys(exceptions).filter((key) => !missing.has(key)), [], "remove unused parity exemptions");
 }
-
-const rustCache = new Map();
-const rust = (dir) => {
-  let list = rustCache.get(dir);
-  if (list === undefined) {
-    list = files(dir, (path) => /\.rs$/.test(path) && !/(?:^|\/)[^/]*tests?\.rs$/.test(path));
-    rustCache.set(dir, list);
-  }
-  return list;
-};
-const sync = "crates/ardia-sync/src";
-const app = "crates/ardia-app/src";
-const webkit = "crates/ardia-webkit/src";
-const counted = "crates/ardia-telemetry/src/counted.rs";
-const ui = "crates/ardia-ui/src";
-const state = "crates/ardia-state/src";
-const testModule = /^[ \t]*#\[cfg\((?:test|all\([^)]*\btest\b[^)]*\))\)\]\s*\n[ \t]*(?:pub(?:\([^)]*\))?\s+)?mod \w+\s*\{/gm;
-const productionCache = new Map();
-const production = (text) => {
-  const cached = productionCache.get(text);
-  if (cached !== undefined) return cached;
-  const code = withoutComments(text);
-  const literal = /\bb?r(#*)"[\s\S]*?"\1|"(?:\\[\s\S]|[^"\\])*"|'(?:\\.|[^'\\\n])'/g;
-  const blank = code.replace(literal, (token) => token.replace(/[^\n]/g, " "));
-  let kept = "";
-  let from = 0;
-  for (const match of blank.matchAll(testModule)) {
-    if (match.index < from) continue;
-    let at = match.index + match[0].length - 1;
-    for (let depth = 0; at < blank.length; at++) {
-      if (blank[at] === "{") depth++;
-      else if (blank[at] === "}" && --depth === 0) break;
-    }
-    kept += code.slice(from, match.index) + code.slice(match.index, at + 1).replace(/[^\n]/g, "");
-    from = at + 1;
-  }
-  const result = kept + code.slice(from);
-  productionCache.set(text, result);
-  return result;
-};
 
 const generatedPathsWatched = (source) => {
   const generated = new Set();
@@ -496,7 +428,7 @@ test("automatic clean-up waits for the coordinator to apply pending engine repor
   const start = block(cleanup, /pub fn start\([^{]+\{([\s\S]*?)\n\}/, "start");
   assert.match(start, /start_on\(app,/);
   const startOn = block(cleanup, /fn start_on\([^{]+\{([\s\S]*?)\n\}/, "start_on");
-  assert.match(startOn, /coordinator\.post\(move \|app\| shared\.sweep\(&\|tabs\| app\.without_typed_text\(tabs\)\)\)/);
+  assert.match(startOn, /coordinator\.post\(move \|app\| shared\.sweep\(&\|tabs\| app\.without_unsaved_work\(tabs\)\)\)/);
   const run = block(cleanup, /fn run\([^{]+\{([\s\S]*?)\n    \}/, "timer loop");
   assert.doesNotMatch(run, /\.sweep\(/, "the timer thread only dispatches the sweep");
   const pump = block(production(read(`${app}/coordinator/pump.rs`)), /pub fn pump\(&self\) -> PumpReport \{([\s\S]*?)\n    \}/, "pump");
@@ -529,7 +461,7 @@ test("every close Ardia dispatches says who picked the tab, and an automatic one
     "plugins/v3/host/browser.rs": 1,
     "scripting.rs": 1,
     "shared_folders/bindings/rounds.rs": 1,
-    "undo_reopen/mod.rs": 2,
+    "undo_reopen/mod.rs": 3,
     "webkit/tabs.rs": 1,
   };
   const close = /\bAction::(?:CloseTabs|CloseGroup|CloseSyncedTabs|CloseTabsClosedElsewhere|ForgetTabs|CleanUpTabs)\s*\{(?!\s*\.\.)/g;
@@ -556,10 +488,10 @@ test("every clean-up asks the engine which pages hold typed text before it close
     if (built) cleanUps[path] = built.length;
   }
   assert.deepEqual(cleanUps, { [`${app}/auto_clean_up.rs`]: 1, [`${ui}/sidebar/clean_up_upsell.rs`]: 1 },
-    "clean up through clean_up_upsell::clean_up_now, which leaves Chromium tabs with typed text open; leave warnings are #16032 and WebKit tabs #15957");
+    "clean up through clean_up_upsell::clean_up_now, which leaves Chromium tabs open that hold typed text, the answer to a sent form or a running download; leave warnings are #16032");
   const body = (path, name) => rustFns(production(read(path))).find((fn) => fn.name === name)?.body ?? "";
   assert.match(body(`${ui}/sidebar/clean_up_upsell.rs`, "clean_up_now"), /host\.tabs_safe_to_clean_up\([\s\S]*Action::CleanUpTabs/);
-  assert.match(body(`${app}/coordinator/ui_host.rs`, "tabs_safe_to_clean_up"), /self\.without_typed_text\(tabs\)/);
+  assert.match(body(`${app}/coordinator/ui_host.rs`, "tabs_safe_to_clean_up"), /self\.without_unsaved_work\(tabs\)/);
   assert.match(body(`${app}/auto_clean_up.rs`, "sweep"), /safe_to_close\([\s\S]*self\.clean_up_window\(/);
 });
 
@@ -1754,7 +1686,6 @@ test("app and UI files that spawn threads keep their thread::sleep budget", () =
     "context_menu_share.rs": 1,
     "control_events.rs": 2,
     "control_holds.rs": 1,
-    "import_readers/dia_tabs/macos.rs": 1,
     "intro_music/macos.rs": 2,
     "ipc/unix/mod.rs": 1,
     "native_messaging/macos.rs": 1,
@@ -1769,13 +1700,32 @@ test("app and UI files that spawn threads keep their thread::sleep budget", () =
   }, "use counted::schedule_under or counted::sleep_under instead of a sleeping thread");
 });
 
-const wallClock = /\bInstant\s*::\s*now\b|\.elapsed\s*\(\s*\)|\bSystemTime\s*::\s*now\b|\bthread\s*::\s*sleep\s*\(/;
-
 test("the wall-clock pattern catches sleeps, elapsed reads and Instant::now", () => {
   for (const line of ["std::thread::sleep(t);", "let a = Instant::now();", "x.elapsed()", "SystemTime::now()", "s.get_or_insert_with(Instant::now)"]) {
     assert.match(line, wallClock, line);
   }
   assert.doesNotMatch("let a = motion_clock::now(); motion_clock::since(a);", wallClock);
+});
+
+test("the Mac gives its shortcuts back only when it hears that Ardia became active (#17244)", () => {
+  const source = production(read(`${app}/global_hotkey/macos.rs`));
+  assert.doesNotMatch(functionBody(source, "refresh"), /\bactive_now\b|\bapp_active\b|\bapp_in_front\b/, "nothing would tell Ardia to take them again");
+  assert.match(functionBody(source, "refresh"), /let active = HOT_KEY\.with\(\|h\| h\.borrow\(\)\.active\) == Some\(true\);/);
+  const watched = functionBody(source, "watch_activation");
+  assert.match(watched, /DidBecomeActiveNotification",\s*Some\(true\)/);
+  assert.match(watched, /DidResignActiveNotification",\s*Some\(false\)/);
+});
+
+test("work that stops after a few milliseconds reads the clock a test can hold still", () => {
+  const timed = rust(app).filter((path) => !path.endsWith("/pressure_budget.rs")).flatMap((path) =>
+    rustFns(production(read(path)))
+      .filter(({ body }) => /\bcan_continue_(?:slice|with_budget)\b|\bPRESSURE_SLICE_BUDGET_MS\b/.test(body))
+      .map(({ name, body }) => ({ name, body })));
+  assert.deepEqual(timed.map(({ name }) => name).sort(), ["sleep_unused_tabs_with_slice", "sweep", "unload_idle_profile"]);
+  for (const { name, body } of timed) {
+    assert.match(body, /\.slice_clock\.start\(\)/, `${name}: time the batch with lifecycle.slice_clock`);
+    assert.doesNotMatch(body, wallClock, `${name}: a busy machine decides how far this gets`);
+  }
 });
 
 test("hosted input waits for events without fixed sleeps", () => {
@@ -1841,7 +1791,9 @@ test("every macOS harness check that stands alone can be run by name", () => {
     assert.deepEqual(lists.filter((list) => !picked.includes(list)), [], `${name}: add the list to run_only, so --only can repeat its checks`);
     assert.deepEqual(lists.filter((list) => !runs(list)), [], `${name}: the full run leaves out this list`);
   };
-  reached("webkit_native", app, "groups", (list) => new RegExp(`\\bin ${list} \\{\\s*group\\(`).test(everything));
+  const parts = matches(app, /\bconst GROUP_PARTS: [^=]+= &\[([\s\S]*?)\];/g).join("");
+  const runsParts = /\bin GROUP_PARTS\b[^{]*\{\s*group\(/.test(everything);
+  reached("webkit_native", app, "groups", (list) => new RegExp(`\\bin ${list} \\{\\s*group\\(`).test(everything) || (runsParts && new RegExp(`\\b${list}\\b`).test(parts)));
   assert.deepEqual(matches(everything, /\b(\w+)\(\s*&mut run(?:,\s*&(?:base|server))*,?\s*\)/g).filter((name) => name !== "group"), [],
     "webkit_native: run the check from a groups! list, so --only can repeat it");
   const attached = withoutComments(read("third_party/gpui/gpui_platform/tests/attached_macos.rs"));
@@ -1941,6 +1893,18 @@ test("every Stop on a WebKit page is kept until the load starts or goes through 
   assert.match(functionBody(sources["navigation.rs"], "decide_navigation"),
     /^\{\s*if refuse_stopped_load\(delegate, action\) \{\s*if let Some\(url\) = main_frame_url\(action\) \{\s*sent_by_browser\(delegate, &url\);\s*\}\s*handler\.call\(\(\s*WKNavigationActionPolicy::Cancel\b[^;]*;\s*if still_loading\(web\) \{\s*stop_load\(/,
     "refuse a stopped load first of all, forget its address, so the page can't use it to skip the content rules, and stop an older load that is still running");
+});
+
+test("Back and Forward over a running load keep a WebKit tab's place in history (#17284)", () => {
+  const page = (file) => maskLiterals(production(read(`crates/ardia-webkit/src/page/macos/${file}`)));
+  const [gate, delegate, navigation] = ["gate.rs", "delegate.rs", "navigation.rs"].map(page);
+  assert.match(functionBody(gate, "step"), /\bunshown\(\) \{\s*stop_load\([^]*\bgoBack\(\)/, "stop a load that hasn't shown before stepping");
+  assert.match(delegate, /fn heading_for\([^{]*\{[^}]*\bhistory_step\b[^;]*\.heading_for\(/, "swipes and pages step without Ardia: WebKit names the entry");
+  assert.match(functionBody(navigation, "decide_navigation"), /\bnote_history_step\(delegate, action\)/);
+  assert.match(functionBody(delegate, "committed"), /\bcompare_with_history\([^]*\bself\.on_commit\([^]*\bfinish_history_step\(self\)/, "compare the page with the list before reporting its address, and repair the list after");
+  assert.match(functionBody(navigation, "committed_address"), /!load_dropped\(web\) && !list_lags\(web\)/, "a list that lags names the wrong page");
+  assert.match(functionBody(delegate, "terminated"), /\bhistory_step\.take\(\)/);
+  assert.match(functionBody(gate, "finish_history_step"), /\bif missed && !delegate\.ivars\(\)\.first_load\.waiting\(\) \{[^}]*queue_delegate_step\(/, "a repair never overtakes a newer request");
 });
 
 test("a new WebKit page sends its first request, restored or not, only through the content-rules gate", () => {
@@ -2078,7 +2042,7 @@ test("a Stop on a WebKit tab whose restored load hasn't started waits for that s
     return [...code.matchAll(call)].map((found) => innermost(fns, found.index)?.name);
   }).sort();
   assert.deepEqual(callers(/\bstopLoading\b/g), ["retire", "stop_load"], "stop a load through stop_load");
-  assert.deepEqual(callers(/(?<!\bfn )\bstop_load\(/g), ["decide_navigation", "flush", "pass_on_held_stop", "stop"],
+  assert.deepEqual(callers(/(?<!\bfn )\bstop_load\(/g), ["decide_navigation", "flush", "pass_on_held_stop", "step", "stop"],
     "WebKit ignores stopLoading before a load starts: stop a tab through commands::stop");
   const body = (file, name) => functionBody(maskLiterals(production(read(`${folder}/${file}`))), name);
   assert.match(body("commands.rs", "stop"), /if\s*!hold_stop_until_start\([^)]*\)\s*\{\s*stop_load\(/,
@@ -2169,8 +2133,6 @@ test("a WebKit notification worker page loads only behind the content-rules gate
     "load the held worker page only after the host takes it");
 });
 
-const engine = "crates/ardia-engine/src";
-const telemetry = "crates/ardia-telemetry/src";
 const SUBSECOND_POLL_MS = 1000;
 const timerDuration = String.raw`(?:std::time::)?Duration::from_(millis|secs|micros)\(\s*([\d_]+)\s*\)`;
 const durationConst = new RegExp(String.raw`\bconst\s+(\w+)\s*:\s*(?:std::time::)?Duration\s*=\s*${timerDuration}`, "g");
@@ -2481,39 +2443,6 @@ function unsettledStripClicks(code) {
   return [...code.matchAll(stripClick)]
     .filter((click) => !settles.test(code.slice(0, click.index).replace(/[\w.]*$/, "")))
     .map((click) => click[0]);
-}
-
-function attributesBefore(text) {
-  const attributes = [];
-  let rest = text.trimEnd();
-  while (rest.endsWith("]")) {
-    let depth = 0;
-    let at = rest.length - 1;
-    for (; at >= 0; at -= 1) {
-      if (rest[at] === "]") depth += 1;
-      if (rest[at] === "[" && (depth -= 1) === 0) break;
-    }
-    if (at < 1 || rest[at - 1] !== "#") break;
-    attributes.push(rest.slice(at - 1).replace(/\s+/g, " "));
-    rest = rest.slice(0, at - 1).trimEnd();
-  }
-  return attributes;
-}
-
-const rustFnQualifiers = String.raw`(?:pub(?:\([^)]*\))?\s+)?(?:const\s+)?(?:async\s+)?(?:unsafe\s+)?(?:extern\s+(?:"[^"]*"\s+)?)?`;
-const rustFnDeclaration = new RegExp(String.raw`^\s*${rustFnQualifiers}fn\s+(\w+)`);
-
-function rustFns(code) {
-  const lines = code.split("\n");
-  const starts = lines.flatMap((line, at) => {
-    const named = rustFnDeclaration.exec(line);
-    return named ? [{ name: named[1], at }] : [];
-  });
-  return starts.map(({ name, at }, index) => {
-    const attributes = attributesBefore(lines.slice(index ? starts[index - 1].at + 1 : 0, at).join("\n"));
-    const body = lines.slice(at, index + 1 < starts.length ? starts[index + 1].at : lines.length).join("\n");
-    return { name, body, test: attributes.some((attribute) => /^#\[(?:gpui::)?test\b/.test(attribute)) };
-  });
 }
 
 test("site permission writes invalidate cached frame autoplay decisions", () => {
@@ -3008,6 +2937,22 @@ test("the click chain rule rejects the raw double-click reads it targets", () =>
   }
 });
 
+const nativeCaption = /\bWindowControlArea::(?:Drag\b|\*|\{[^}]*\bDrag\b)/;
+
+test("no surface in the UI is a native Windows caption, whose double-click maximizes the window", () => {
+  const offenders = rust(ui).filter((path) => nativeCaption.test(production(read(path))));
+  assert.deepEqual(offenders, [], "move the window with sidebar::header::frame_window_drag or window_drag instead of WindowControlArea::Drag (#7879)");
+});
+
+test("the native caption rule rejects the control areas it targets", () => {
+  for (const code of [".window_control_area(WindowControlArea::Drag)", ".window_control_area(gpui::WindowControlArea::Drag)", "use gpui::WindowControlArea::{Close, Drag};", "use gpui::WindowControlArea::*;"]) {
+    assert.ok(nativeCaption.test(code), code);
+  }
+  for (const code of ["Some(WindowControlArea::Close)", "WindowControlArea::Max", "frame_window_drag(div())"]) {
+    assert.ok(!nativeCaption.test(code), code);
+  }
+});
+
 test("native traffic lights scale both center coordinates before subtracting the fixed radius", () => {
   const source = maskLiterals(production(read(`${ui}/primitives/theme_bridge.rs`)));
   const body = functionBody(source, "traffic_light_origin")?.replace(/\s+/g, "");
@@ -3036,6 +2981,10 @@ test("a server decoration alone never decides who supplies Linux window buttons"
     assert.ok(body, name);
     assert.doesNotMatch(body, /\bDecorations::Server\b|\.window_decorations\s*\(/, `${name} must follow the shared WindowFrame policy`);
   }
+  const strip = functionBody(maskLiterals(production(read(`${ui}/primitives/sheets.rs`))), "needs_own_drag_strip");
+  assert.ok(strip, "needs_own_drag_strip");
+  assert.match(strip, /\btitled_by_desktop\(/, "the window drag strip follows the shared title bar policy");
+  assert.doesNotMatch(strip, /\bDecorations::|\.window_decorations\s*\(/, "the window drag strip must not decide from the raw decorations");
 });
 
 test("every UI window that draws caption buttons redraws when the desktop's button layout changes", () => {
@@ -3202,19 +3151,8 @@ test("sidebar and toolbar rows reserve width or clip horizontal overflow", () =>
 
 const opaqueWhite = new RegExp(String.raw`^(?:(?:(?:::)?gpui::)?(?:(?:Hsla::)?white\(\)|rgb\(\s*0x[fF]{6}\s*\)|rgba\(\s*0x[fF]{8}\s*\))|(?:(?:crate::primitives::theme_bridge::)?hsla\(\s*)?(?:(?:ardia_theme::)?RgbaColor::WHITE)(?:\s*,?\s*\))?)(?:\.into\(\))?$`);
 const surfaceCalls = /\.(?:bg|attach|set_background)\s*\(/g;
-const rustLiterals = /\bb?r(#*)"[\s\S]*?"\1|b?"(?:\\[\s\S]|[^"\\])*"|b?'(?:\\.|[^'\\\n])'/g;
 const letHeads = /\blet\s+(?:mut\s+)?(\w+)\s*(?::[^=;]*)?=(?![=>])/g;
 const assignments = /(?<![\w.:])(\w+)\s*=(?![=>])/g;
-
-const maskLiteralsCache = new Map();
-const maskLiterals = (code) => {
-  let masked = maskLiteralsCache.get(code);
-  if (masked === undefined) {
-    masked = code.replace(rustLiterals, (token) => token.replace(/[^\n]/g, " "));
-    maskLiteralsCache.set(code, masked);
-  }
-  return masked;
-};
 
 function checkTargetOs(paths, limits, source = read) {
   const counts = new Map();
@@ -3350,22 +3288,6 @@ test("desktop chrome symbols have bundled SVGs without system symbols", () => {
   assert.deepEqual(missing, [], "add missing chrome symbols to primitives/icons.rs");
 });
 
-function topLevelArgs(call, raw = call) {
-  const args = [];
-  let depth = 0;
-  let from = 1;
-  for (let at = 1; at < call.length - 1; at++) {
-    if ("([{".includes(call[at])) depth++;
-    else if (")]}".includes(call[at])) depth--;
-    else if (call[at] === "," && depth === 0) {
-      args.push(raw.slice(from, at).trim());
-      from = at + 1;
-    }
-  }
-  args.push(raw.slice(from, call.length - 1).trim());
-  return args;
-}
-
 function valueAt(code, from) {
   let depth = 0;
   for (let at = from; at < code.length; at++) {
@@ -3374,14 +3296,6 @@ function valueAt(code, from) {
     else if (code[at] === ";" && depth === 0) return code.slice(from, at).trim();
   }
   return code.slice(from).trim();
-}
-
-function closingBrace(text, open) {
-  for (let depth = 0, at = open; at < text.length; at++) {
-    if (text[at] === "{") depth++;
-    else if (text[at] === "}" && --depth === 0) return at;
-  }
-  return text.length;
 }
 
 function lastExpression(block) {
@@ -3453,7 +3367,6 @@ function unthemedSurfaces(source) {
     return [];
   });
 }
-
 
 const paperSurfaces = {
   [`${ui}/ntp/extras.rs::postage_stamp`]: { hits: 1, why: "a stamp printed on the release notes page, which is light paper in both appearances" },
@@ -3558,17 +3471,6 @@ test("the hover overlay corner rule rejects the square scrim it targets", () => 
   assert.deepEqual(squareHoverOverlays("#[cfg(test)]\nmod tests {\n    fn t() { div().absolute().inset_0().hover(|s| s.bg(p.row)); }\n}"), []);
 });
 
-function functionBody(code, name) {
-  const start = new RegExp(`\\bfn ${name}\\b`).exec(code);
-  if (!start) return null;
-  const open = code.indexOf("{", start.index);
-  for (let at = open, depth = 0; at < code.length; at++) {
-    if (code[at] === "{") depth++;
-    else if (code[at] === "}" && --depth === 0) return code.slice(open, at + 1);
-  }
-  return null;
-}
-
 const floatingCards = { [`${ui}/sidebar/mod.rs`]: "floating_sidebar" };
 
 function driftingFloatingCard(source, name) {
@@ -3652,7 +3554,7 @@ test("smoke scripts never launch in the foreground or touch live profiles or the
 function localPaths(source, path) {
   const repo = /(?:^|[\s"'=`(])((?:\.\/)?(?:scripts|\.github\/(?:workflows|release|actions)|\.claude\/skills)\/[\w./-]+\.(?:mjs|cjs|js|sh|ps1|py|swift|ya?ml|json|plist|html|png|svg|icns))(?=[\s"'\x60;),:|]|$)/gm;
   const paths = matches(source, repo);
-  for (const action of matches(source, /\buses:\s*\.\/([^\s#"']+)/g)) {
+  for (const action of matches(source, /\buses:\s*\.\/(?:\.agent-check-tools\/)?([^\s#"']+)/g)) {
     if (!action.endsWith(".yml") && !action.endsWith(".yaml")) {
       paths.push(existsSync(join(root, action, "action.yaml")) ? `${action}/action.yaml` : `${action}/action.yml`);
     } else {
@@ -3905,93 +3807,6 @@ test("background mode belongs to the shell open command", () => {
   assert.deepEqual(unsafeLaunches('open -g -n \\\n  --env "ARDIA_BACKGROUND=1" "$bundle"'), []);
 });
 
-function requiresTest(predicate, negated = false) {
-  if (predicate === "test") return !negated;
-  const call = /^(all|any|not)\s*(\(.*\))$/.exec(predicate);
-  if (!call) return false;
-  const args = topLevelArgs(call[2]).filter(Boolean);
-  if (call[1] === "not") return requiresTest(args[0], !negated);
-  const required = (arg) => requiresTest(arg, negated);
-  return (call[1] === "all") !== negated ? args.some(required) : args.length > 0 && args.every(required);
-}
-
-function outOfLineTestRoots(path, text, code) {
-  const dir = /\/(?:lib|main|mod)\.rs$/.test(path) ? posix.dirname(path) : path.slice(0, -3);
-  const roots = [];
-  const parents = [];
-  for (const match of code.matchAll(/\b(?:pub(?:\([^)]*\))?\s+)?mod\s+(?:r#)?(\w+)\s*([;{])/g)) {
-    while (parents.at(-1)?.end < match.index) parents.pop();
-    const parent = parents.at(-1);
-    const attributes = attributesBefore(text.slice(0, match.index));
-    const gated = parent?.gated || attributes.some((attribute) => {
-      const cfg = /^#\[\s*cfg\s*\((.*)\)\s*\]$/.exec(attribute);
-      return cfg && requiresTest(maskLiterals(cfg[1]).replace(/,\s*$/, "").trim());
-    });
-    const file = attributes.join(" ").match(/#\[\s*path\s*=\s*"([^"]+)"\s*\]/)?.[1];
-    const base = parent?.dir ?? (file ? posix.dirname(path) : dir);
-    const target = posix.join(base, file ?? match[1]);
-    if (match[2] === "{") {
-      parents.push({ dir: target, gated, end: closingBrace(code, match.index + match[0].length - 1) });
-    } else if (gated) {
-      roots.push(target.replace(/(?:\/mod)?\.rs$/, ""));
-    }
-  }
-  return roots;
-}
-
-function structBodyStart(code, from) {
-  let angle = 0;
-  for (let at = from; at < code.length; at++) {
-    const ch = code[at];
-    if (ch === "<") angle++;
-    else if (ch === ">") angle = Math.max(0, angle - 1);
-    else if (angle === 0 && ch === "{") return at;
-    else if (angle === 0 && ch === ";") return -1;
-  }
-  return -1;
-}
-
-function checkRustStructure(paths, ceilings, source = read) {
-  const changes = [];
-  const testRoots = [];
-  const lineLimit = 600;
-  const oversized = new Map();
-  const productionLines = { ...ceilings.productionLines };
-  const structBools = { ...ceilings.structBools };
-  const structs = new Set();
-  function check(remaining, key, count, limit) {
-    if (count <= limit) return;
-    const allowed = remaining[key] ?? limit;
-    if (count > allowed) changes.push(`${key} ${count} exceeds ${allowed}`);
-  }
-  for (const path of paths) {
-    const text = source(path);
-    const uncommented = withoutComments(text);
-    const code = maskLiterals(uncommented);
-    if (!/\/(?:tests|race_lab|fixtures)\/|[/_]tests?\.rs$/.test(path) && !/^\s*#!\[cfg\(test\)\]/.test(text)) {
-      const lines = production(text).split("\n").filter((line) => line.trim()).length;
-      if (lines > lineLimit) oversized.set(path, lines);
-      testRoots.push(...outOfLineTestRoots(path, uncommented, code));
-    }
-    for (const match of code.matchAll(/\bstruct\s+((?:r#)?\w+)/g)) {
-      structs.add(`${path}::${match[1]}`);
-      const open = structBodyStart(code, match.index + match[0].length);
-      if (open < 0) continue;
-      const fields = topLevelArgs(code.slice(open, closingBrace(code, open) + 1));
-      const bools = fields.filter((field) => /\b\w+\s*:\s*bool$/.test(field)).length;
-      check(structBools, `${path}::${match[1]}`, bools, 3);
-    }
-  }
-  for (const [path, lines] of oversized) {
-    if (!testRoots.some((root) => path === `${root}.rs` || path.startsWith(`${root}/`))) {
-      check(productionLines, path, lines, lineLimit);
-    }
-  }
-  assert.deepEqual(changes, [], "split growing files or structs so they stay within scripts/gpui-structure-baseline.json");
-  const gone = [...Object.keys(productionLines).filter((path) => !paths.includes(path)), ...Object.keys(structBools).filter((name) => !structs.has(name))];
-  assert.deepEqual(gone, [], "delete the scripts/gpui-structure-baseline.json entries of files and structs that no longer exist");
-}
-
 const crateRustPaths = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "crates/*.rs"], { cwd: root, encoding: "utf8" })
   .split("\0").filter((path) => path && existsSync(join(root, path))).sort();
 
@@ -4162,8 +3977,9 @@ test("a caught GPU call catches every kind of error, since any other kind ends t
   }
 });
 
-test("Rust files stay within 600 production lines and structs within three bool fields", () => {
-  checkRustStructure(crateRustPaths, JSON.parse(read("scripts/gpui-structure-baseline.json")));
+test("Rust files stay within 600 production lines and structs within three bool fields", (t) => {
+  const already = checkRustStructure(crateRustPaths, splitBaselines.readStructure(root), read, overOnMain());
+  for (const over of already) t.diagnostic(`main is already over, not this change: ${over}`);
 });
 
 function viewsByAppearance(sources) {
@@ -4237,6 +4053,26 @@ test("the Rust ratchet catches new and growing files and structs at their exact 
   check(`${lines}struct Flags;`, ceilings);
   assert.throws(() => check(lines, ceilings), /lib\.rs::Flags/);
   assert.throws(() => check(flags + " }", { ...clean, productionLines: { "crates/demo/src/deleted.rs": 700 } }), /deleted\.rs/);
+  const folder = mkdtempSync(join(tmpdir(), "structure-baselines-"));
+  try {
+    const other = "crates/other/src/lib.rs";
+    for (const [file, baseline] of [[path, { productionLines: 602, structBools: { Flags: 4 } }], [other, { productionLines: 601 }]]) {
+      const target = join(folder, splitBaselines.STRUCTURE, `${file}.json`);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, JSON.stringify(baseline));
+    }
+    const split = splitBaselines.readStructure(folder);
+    const both = (one, two, paths = [path, other]) => checkRustStructure(paths, split, (file) => file === path ? one : two);
+    const more = "fn one_more() {}\n";
+    both(large + more, lines + more);
+    both(large, lines);
+    assert.throws(() => both(large, lines + more + more), /crates\/other\/src\/lib\.rs 602 exceeds 601/, "room in one file is not room in another");
+    assert.throws(() => both(large + more + more, lines), /crates\/demo\/src\/lib\.rs 603 exceeds 602/);
+    assert.throws(() => both(large.replace("d: bool", "d: bool, e: bool"), lines), /Flags 5 exceeds 4/);
+    assert.throws(() => both(large, lines, [path]), /crates\/other\/src\/lib\.rs/);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });
 
 test("the Rust ratchet only exempts out-of-line modules that require test", () => {
@@ -4854,14 +4690,16 @@ test("Wayland external links forward the launch token to the routed surface", ()
 test("the Wayland smoke gets its keyboard acknowledgement only after GPUI dispatches modifiers to the focused window", () => {
   const source = withoutComments(read(waylandClient));
   const modifiers = source.slice(source.indexOf("wl_keyboard::Event::Modifiers"), source.indexOf("wl_keyboard::Event::Key {"));
-  assert.match(modifiers, /update_keyboard_modifiers\([\s\S]*if let Some\(focused_window\) = focused_window \{\s*focused_window\.handle_input\(input\);\s*log::debug!\(target: "gpui_wayland_keyboard", "focused keyboard received modifiers"\);/);
+  assert.match(modifiers, /state\.keymap\.set_modifiers\([\s\S]*this\.handle_modifiers_changed\(\);/);
+  assert.match(functionBody(source, "handle_modifiers_changed"), /if let Some\(focused_window\) = focused_window \{\s*focused_window\.handle_input\(input\);\s*log::debug!\(target: "gpui_wayland_keyboard", "focused keyboard received modifiers"\);/);
+  assert.equal(source.match(/"focused keyboard received modifiers"/g).length, 1);
 });
 
 function sharedSeatDeviceBreaks(source) {
   const code = withoutComments(source.split(/#\[cfg\(test\)\]\s*mod tests \{/)[0]).replace(/\s+/g, " ");
   const helper = code.match(/\bfn seat_selection_devices\([^)]*\) -> SeatSelectionDevices \{(.*?)\n?\} (?:fn|pub|impl|struct|enum|type|const|static)\b/)?.[1] ?? "";
   const rest = code.replace(helper, "");
-  const write = code.match(/\bpub\(crate\) fn write_to_clipboard\(&self, item: gpui::ClipboardItem\) \{(.*?)pub\(crate\) fn read_from_primary/)?.[1] ?? "";
+  const write = code.match(/\bpub\(crate\) fn write_to_clipboard\(&self, item: gpui::ClipboardItem\) -> bool \{(.*?)pub\(crate\) fn read_from_primary/)?.[1] ?? "";
   const rules = {
     "GPUI asks for a seat's data or primary selection device only in seat_selection_devices":
       !/\.get_data_device\(|primary_selection_manager[^;]*\.get_device\(|manager\.get_device\(/.test(rest) && /\.get_data_device\(/.test(helper),
@@ -4872,8 +4710,8 @@ function sharedSeatDeviceBreaks(source) {
     "GPUI offers a drag to the platform only while it has a data device to start it on":
       /\bpub fn can_start_external_drag\(&self\) -> bool \{ self\.0\.upgrade\(\)\.is_some_and\(\|client\| \{ let state = client\.borrow\(\); state\.globals\.data_device_manager\.is_some\(\) && state\.data_device\.is_some\(\) \}\) \}/.test(code),
     "a copy on a shared display goes to the host that owns the data device":
-      write.indexOf("if write_clipboard_through_host(host, &item) { return; }") >= 0 &&
-      write.indexOf("if write_clipboard_through_host(host, &item) { return; }") < write.indexOf(".set_selection("),
+      write.indexOf("if let Some(written) = write_clipboard_through_host(host, &item) { return written; }") >= 0 &&
+      write.indexOf("if let Some(written) = write_clipboard_through_host(host, &item) { return written; }") < write.indexOf(".set_selection("),
   };
   return Object.entries(rules).filter(([, kept]) => !kept).map(([rule]) => rule);
 }
@@ -4883,7 +4721,7 @@ const sharedSeatReverts = [
   ["seat_selection_devices makes no device on a display GPUI shares with Chromium", /if shares_host_display \{\s*return \(None, None\);\s*\}\s*/],
   ["GPUI says it shares the display when it attaches to Chromium's", /seat_selection_devices\(\s*host\.is_some\(\),/, "seat_selection_devices(\n            false,"],
   ["GPUI offers a drag to the platform only while it has a data device to start it on", /&& state\.data_device\.is_some\(\)/, ""],
-  ["a copy on a shared display goes to the host that owns the data device", /if write_clipboard_through_host\(host, &item\) \{\s*return;\s*\}\s*/],
+  ["a copy on a shared display goes to the host that owns the data device", /if let Some\(written\) = write_clipboard_through_host\(host, &item\) \{\s*return written;\s*\}\s*/],
 ];
 
 test("Wayland tab drags start on the host device while the pointer is grabbed", () => {
@@ -4895,6 +4733,31 @@ test("Wayland tab drags start on the host device while the pointer is grabbed", 
 
 test("GPUI on Chromium's shared Wayland display leaves the seat one data device, Chromium's, and copies through it", () => {
   assert.deepEqual(sharedSeatDeviceBreaks(read(waylandClient)), [], "mutter keeps only a client's last wl_data_device and Hyprland only its first, so a second device in the shared connection starves one side of every selection (#8794, #7658)");
+});
+
+function unheardCopies(source) {
+  const code = maskLiterals(production(source));
+  const fns = braceSpans(code, /\bfn\s+(\w+)\b/g);
+  return [...code.matchAll(/(?<=[;{}]\s*)\bcx\s*\.write_to_clipboard\(/g)].flatMap(({ index }) => {
+    const name = innermost(fns, index)?.name;
+    const claims = /\bdelete_selection\(|\btoast::copied\(|\btoast_copied_url\(|\bcopied_link_message\(|\.copied = Some\(/;
+    return name && claims.test(functionBody(code, name) ?? "") ? [name] : [];
+  });
+}
+
+test("nothing deletes text or says Copied without asking whether the clipboard took it (#17359)", () => {
+  const offenders = [ui, app].flatMap(rust).flatMap((path) => unheardCopies(read(path)).map((name) => `${path}::${name}`));
+  assert.deepEqual(offenders, [], "another app can hold the clipboard: write_to_clipboard says whether the text is there");
+  const input = production(read(`${ui}/primitives/text_input.rs`));
+  assert.match(functionBody(input, "cut"), /^\{\s*if self\.copy_selection\(cx\) \{\s*self\.delete_selection\(cx\);\s*\}\s*\}$/);
+  assert.match(functionBody(input, "copy_selection"), /let copied = cx\.write_to_clipboard\([^]*\bcopied\s*\}/);
+  const native = read("third_party/gpui/gpui_windows/src/clipboard.rs").split("mod native_tests {")[1] ?? "";
+  const tests = native.match(/#\[test\]/g) ?? [];
+  assert.ok(tests.length > 0);
+  assert.equal((native.match(/#\[test\]\s*#\[ignore = /g) ?? []).length, tests.length, "a test that writes the real clipboard wipes what the person copied");
+  assert.deepEqual(unheardCopies("fn cut(cx: &mut App) { let text = text(); cx.write_to_clipboard(text); self.delete_selection(cx); }"), ["cut"]);
+  assert.deepEqual(unheardCopies("fn copy(cx: &mut App) {\n    cx.write_to_clipboard(text);\n    show(toast::copied(message, now));\n}"), ["copy"]);
+  assert.deepEqual(unheardCopies("fn copy(cx: &mut App) { if !cx.write_to_clipboard(text) { return; } show(toast::copied(message, now)); }"), []);
 });
 
 test("the shared seat device rule rejects every guard it targets when that guard is reverted", () => {
@@ -4981,9 +4844,9 @@ test("the window classes match the packaged desktop entries and the Chromium hos
 
 test("Import looks in every Firefox and Zen folder that Ardia's Flatpak may read, and in no other (#16832)", () => {
   const granted = matches(block(read("scripts/linux/linux_formats.py"), /^FLATPAK_IMPORT_FOLDERS = \(([\s\S]*?)^\)/m, "FLATPAK_IMPORT_FOLDERS"), /'([^']+)'/g);
-  const folders = matches(read(`${app}/import/browsers.rs`), /"((?:\.|snap\/)[^"]*(?:firefox|zen))"/g);
+  const folders = matches(read(`${app}/import/browsers.rs`), /"((?:\.|snap\/)[^"]*(?:firefox|zen|opera))"/g);
   const grants = folders.map((folder) => folder.startsWith(".config/") ? folder.replace(".config/", "xdg-config/") : `~/${folder}`);
-  assert.deepEqual(grants.sort(), granted.filter((folder) => /(?:firefox|zen)$/.test(folder)).sort(), "add a folder to browsers.rs and to FLATPAK_IMPORT_FOLDERS together: Import finds nothing in one that only one of them has");
+  assert.deepEqual(grants.sort(), granted.filter((folder) => /(?:firefox|zen|opera)$/.test(folder)).sort(), "add a folder to browsers.rs and to FLATPAK_IMPORT_FOLDERS together: Import finds nothing in one that only one of them has");
 });
 
 test("the window app id rule rejects a hardcoded, missing or bundle app id", () => {
@@ -5638,17 +5501,19 @@ test("Windows launcher transactions never require ktmw32.dll at app startup", ()
   const direct = /\b(?:Create|Commit|Rollback)Transaction\s*\(/;
   assert.deepEqual(rust(app).filter((path) => direct.test(maskLiterals(production(read(path))))), [],
     "resolve optional transaction functions at runtime so the Windows app has no static KTM import");
-  const source = production(read(`${app}/plugins/programs/os.rs`));
+  const source = production(read(`${app}/plugins/os_fs/windows/in_place.rs`));
   assert.match(source, /load_with_flags\(\s*"ktmw32\.dll"\s*,\s*LOAD_LIBRARY_SEARCH_SYSTEM32\s*,?\s*\)/);
 });
 
 test("a Windows launcher update checks and writes the same file inside one transaction", () => {
-  const code = maskLiterals(production(read(`${app}/plugins/programs/os.rs`)));
+  const code = maskLiterals(production(read(`${app}/plugins/programs/os/platform/windows.rs`)));
   const publish = rustFns(code).filter(({ name }) => name === "replace_launcher");
   assert.ok(publish.some(({ body }) => /\breplace_checked\s*\(/.test(body)));
   const checked = functionBody(code, "replace_checked");
-  assert.match(checked, /CreateFileTransactedW\b[\s\S]*file\.read_exact\b[\s\S]*file\.write_all\b[\s\S]*commit_transaction\s*\(/);
-  assert.doesNotMatch(checked, /\b(?:write_atomic(?:_if)?|rename(?:_entry)?|replace)\s*\(/);
+  assert.match(checked, /file\.read_exact\b[\s\S]*\brewrite\s*\([^)]*\bis_expected\b/);
+  const rewrite = functionBody(maskLiterals(production(read(`${app}/plugins/os_fs/windows/in_place.rs`))), "rewrite");
+  assert.match(rewrite, /CreateFileTransactedW\b[\s\S]*is_expected\(&mut file\)[\s\S]*file\.write_all\b[\s\S]*functions\.commit\)\s*\(/);
+  for (const body of [checked, rewrite]) assert.doesNotMatch(body, /\b(?:write_atomic(?:_if)?|rename(?:_entry)?|replace)\s*\(/);
 });
 
 test("Unix pointer creation is exclusive and rollback verifies the displaced link before cleanup", () => {
@@ -6106,6 +5971,11 @@ test("folder_watch only attaches RecursiveMode::Recursive through streams::watch
   assert.match(restart, /super::streams::watches\(&state\.roots\)/, "backend::restart must plan watches through streams::watches");
   assert.match(restart, /watcher\.watch\(&watch\.path,\s*recursive_mode\(watch\.mode\)\)/, "backend::restart must translate WatchMode via recursive_mode");
   assert.doesNotMatch(restart, /\bRecursiveMode::Recursive\b/, "backend::restart must never hardcode RecursiveMode::Recursive");
+  const pollers = rust(app).filter((path) => /\b(?:RecommendedWatcher|recommended_watcher|ReadDirectoryChangesWatcher::new)\b/.test(production(read(path))));
+  assert.deepEqual(pollers, [`${app}/folder_watch/linux.rs`], "notify's Windows watcher wakes ten times a second per watcher, so Windows folders go through folder_watch/windows.rs");
+  const port = production(read(`${app}/folder_watch/windows.rs`));
+  assert.match(functionBody(port, "next"), /GetQueuedCompletionStatus\([^;]*\bINFINITE,?\s*\)/, "the Windows folder watcher sleeps until Windows reports a change");
+  assert.match(functionBody(port, "completed"), /folder\.close\(\);[\s\S]*\bdrop\(folders\);/, "a folder whose watch failed is closed before the lock is released, so whoever stops watching it can rename its parent right away");
   const streams = production(read(`${app}/folder_watch/streams.rs`));
   const streamMode = functionBody(streams, "stream_mode");
   assert.ok(streamMode, "streams::stream_mode exists");
@@ -6630,21 +6500,7 @@ test("every new Little Ardia, from a link too, is brought to the Space being loo
 test("a summoned Little Ardia takes the keyboard when macOS gives it to a window on another display", () => {
   const links = production(read(`${app}/link_activation/mac/mod.rs`));
   assert.match(functionBody(links, "did_become_active"), /if summoned \{\s*show_hidden\(\);\s*give_opened_the_key\(\);\s*\}/);
-  assert.match(functionBody(links, "give_opened_the_key"), /order\.opened[^]*?let visible: bool = [^;]*isVisible\][^;]*;\s*let key: bool = [^;]*isKeyWindow\][^;]*;\s*if visible && !key \{[^}]*makeKeyWindow\]/);
-});
-
-test("Little Ardia and its search choose their display in one place, and every platform says where the pointer is", () => {
-  const little = functionBody(production(read(`${ui}/lib.rs`)), "open_little_ardia_window");
-  const search = functionBody(production(read(`${ui}/little_search.rs`)), "options");
-  for (const [name, body] of [["Little Ardia", little], ["its search", search]]) {
-    assert.match(body, /\bOpeningDisplay::choose\(/, `${name} asks window::opening_display`);
-    assert.match(body, /\bdisplay\.place\(&mut options\)/, `${name} takes the chosen display`);
-  }
-  assert.match(production(read(`${app}/shell/mod.rs`)), /from_link: crate::little_handoff::opened_by_link\(&window\),/);
-  const gpui = "third_party/gpui";
-  for (const path of ["gpui_windows/src/platform.rs", "gpui_linux/src/linux/platform.rs", "gpui_macos/src/platform.rs"]) {
-    assert.match(production(read(`${gpui}/${path}`)), /\bfn pointer_position\(&self\)/, `${path} answers cx.pointer_position()`);
-  }
+  assert.match(functionBody(links, "give_opened_the_key"), /order\.opened[^]*?let visible: bool = [^;]*isVisible\][^;]*;\s*let key: bool = [^;]*isKeyWindow\][^;]*;\s*if visible && !key \{[^}]*\bgive_keyboard\(/);
 });
 
 test("Search with Little Ardia is never larger than its display, and its panel follows the window (#17252)", () => {
@@ -6725,8 +6581,8 @@ test("WebKit parses content rule lists in the helper process, never on the app's
     }
     if (!/fn compile_here\([^{]*\{\s*unsafe \{\s*store\.compileContentRuleList/.test(compiling)) found.push("compile_here holds the one call");
     if ([...compiling.matchAll(/\bcompile_here\(/g)].length !== 4) found.push("a new caller of compile_here");
-    if (!/fn compile_in_the_app\([^{]*\{[\s\S]*?Start::GiveUp => answer\(Err\(Failure::GaveUp\)\),[\s\S]*?Start::Mark\(marker\) => \{[\s\S]*?save_marker\(Some\(marker\), move \|\| \{\s*on_main\([\s\S]*?compile_here\(/.test(compiling)) found.push("a compile in the app is marked on disk before it starts");
-    if ([...text(`${folder}/content_rules/mac.rs`).matchAll(/save_marker\(Some/g)].length) found.push("the marker is written although the helper may compile");
+    if (!/fn compile_in_the_app\([^{]*\{[\s\S]*?Start::GiveUp => answer\(Err\(Failure::GaveUp\)\),[\s\S]*?Start::Mark\(marker\) => \{[\s\S]*?save_marker\(marker, move \|\| \{\s*on_main\([\s\S]*?compile_here\(/.test(compiling)) found.push("a compile in the app is marked on disk before it starts");
+    if ([...text(`${folder}/content_rules/mac.rs`).matchAll(/\bsave_marker\(/g)].length) found.push("the marker is written although the helper may compile");
     if (!/let Some\(helper\) = &self\.helper else \{\s*return compile_in_the_app\(/.test(compiling)) found.push("without a folder to share, the app compiles");
     if (!/Outcome::Unavailable\(json\) => \{\s*compile_in_the_app\(/.test(compiling)) found.push("without a helper, the app compiles");
     if (/Outcome::(Stored\(\w+\)|Refused\(\w+\)|Ended) => compile_(here|in_the_app)\(/.test(compiling)) found.push("a list the helper answered compiles again in the app");
@@ -6737,6 +6593,8 @@ test("WebKit parses content rule lists in the helper process, never on the app's
     const loading = text(`${folder}/content_rules/mac.rs`);
     if (!/fn finish_loading\([^{]*\{\s*if made\.is_some\(\) \{\s*rules_loaded\(&wanted\);\s*\}/.test(loading) || [...(loading + compiling).matchAll(/\brules_loaded\(/g)].length !== 2) found.push("rules that loaded, compiled or cached, clear a marker from an earlier start, and nothing else does");
     if (!/\nfn compile\(rulesets: Vec<String>, wanted: String\) \{\s*if with\(\|b\| b\.desired_key != wanted\) \{\s*with\(\|b\| b\.loading_key = None\);\s*reselect\(\);\s*return;/.test(loading)) found.push("rules compile only under the key of the filters in use");
+    if (!/let Ok\(requests\) = until_the_end_of\(io::stdin\(\), move \|\| end\(0\)\) else \{\s*std::process::exit\(126\);\s*\};\s*let served = args/.test(text(`${folder}/content_rules/mac/helper.rs`))) found.push("the helper watches for the end of Ardia before it opens the store");
+    if (!/self\.wait\(libc::POLLOUT\)\?;\s*if self\.over\(\) \{\s*return Err\(ErrorKind::TimedOut\.into\(\)\);\s*\}\s*self\.pipe\.write\(/.test(text(`${folder}/content_rules/mac/helper.rs`))) found.push("the clock is read right before each write, so nothing is sent after the limit");
     const main = text("crates/ardia-app/src/main.rs");
     if (!/fn main\(\) \{\s*ardia_app::enter_pty_if_requested\(\);\s*ardia_app::enter_content_rules_if_requested\(\);\s*let code = ardia_app::run\(/.test(main)) found.push("the helper starts before Ardia does");
     return found;
@@ -6751,7 +6609,7 @@ test("WebKit parses content rule lists in the helper process, never on the app's
     [`${folder}/content_rules/mac.rs`, production(read(`${folder}/content_rules/mac.rs`)).replace("rules_loaded(&wanted);", "")],
     [`${folder}/content_rules/mac.rs`, production(read(`${folder}/content_rules/mac.rs`)).replace("if with(|b| b.desired_key != wanted) {", "if false {")],
     [compiling, source.replace("compile_in_the_app(store, key, name, json, answer);\n        }", "answer(Err(problem));\n        }")],
-    [compiling, source.replace("save_marker(Some(marker), move || {", "std::thread::spawn(move || {")],
+    [compiling, source.replace("save_marker(marker, move || {", "std::thread::spawn(move || {")],
     [`${folder}/content_rules/mac/isolation.rs`, production(read(`${folder}/content_rules/mac/isolation.rs`)).replace("Err(Failure::Ended) => return self.step_again(),", "Err(Failure::Ended) => false,")],
     [`${folder}/content_rules/mac.rs`, `${production(read(`${folder}/content_rules/mac.rs`))}\nfn again() { store.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(None, None, None); }\n`],
     ["crates/ardia-app/src/main.rs", production(read("crates/ardia-app/src/main.rs")).replace("    ardia_app::enter_content_rules_if_requested();\n", "")],
@@ -6842,7 +6700,6 @@ test("every window Ardia opens and tracks feeds its presented frames to the watc
   assert.ok(opened >= 9, "every tracked window builder is checked");
   assert.doesNotMatch(production(read("crates/ardia-profile/src/record/frames.rs")), /expect::presented/, "frames reach the watchdog only through window_health::watch_frames, so profiled windows aren't counted twice");
 });
-
 
 function lastCallArgument(code, open) {
   let depth = 0;
@@ -7017,6 +6874,40 @@ function checkReturnedChoicesAtQuit(source) {
   assert.match(quit, /\.and\(returned_choices\)/, "a sync choice refused twice must count as a failed save at quit (#14051)");
 }
 
+function checkBlockerRulesAtQuit(source) {
+  const code = production(source);
+  const drain = functionBody(code, "drain_profile_writers_by") ?? "";
+  const taken = drain.search(/let blocker_rules = crate::webkit::content_rules::unfinished_saves\(\);/);
+  assert.ok(taken >= 0 && taken < drain.search(/thread::Builder/), "the quit takes the blocker's unfinished saves on the main thread, before the thread that waits for them starts (#17256)");
+  const quit = functionBody(code, "persist_and_stop_by") ?? "";
+  const waits = quit.search(/blocker_rules_saved_by\(deadline\)/);
+  assert.ok(waits > quit.search(/save_returned_choices_by\(/) && waits > quit.search(/\.close_files_by\(/), "a quit waits for the blocker's saves last, so they can't use up the time kept for the sync choices and the folder (#17256)");
+  assert.match(quit, /\.and\(blocker_rules\)/, "a blocker save that was refused twice counts as a failed save at quit (#17256)");
+}
+
+test("save_in_order writes the blocker's files only on its own thread, as background-arguments.yml says", () => {
+  const written = (source) => {
+    const body = functionBody(production(source), "save_in_order") ?? "";
+    const thread = body.search(/std::thread::spawn\(move \|\| \{/);
+    const calls = [...body.matchAll(/\b(?:write|run|then)\(/g)].map((call) => call.index);
+    return thread >= 0 && calls.length === 3 && calls.every((call) => call > thread);
+  };
+  const source = read("crates/ardia-webkit/src/content_rules/mac/saves.rs");
+  assert.ok(written(source));
+  assert.ok(!written(source.replace("std::thread::spawn(move || {", "(move || {")));
+});
+
+test("a quit waits for the blocker's rule files (#17256)", () => {
+  const source = read(`${app}/boot/shutdown.rs`);
+  checkBlockerRulesAtQuit(source);
+  for (const [from, to] of [["blocker_rules_saved_by(deadline)", "Settled::DONE"], [".and(blocker_rules)", ""], ["crate::webkit::content_rules::unfinished_saves()", "|_| Settled::DONE"]]) {
+    assert.throws(() => checkBlockerRulesAtQuit(source.replace(from, to)), assert.AssertionError, from);
+  }
+  const wait = "    let blocker_rules = during(Step::BlockerRules, || blocker_rules_saved_by(deadline));\n";
+  const sooner = source.replace(wait, "").replace("    let returned_choices = during(", `${wait}    let returned_choices = during(`);
+  assert.throws(() => checkBlockerRulesAtQuit(sooner), assert.AssertionError, "before the sync choices");
+});
+
 test("a quit tries refused sync choices once more before the folder closes (#14051)", () => {
   const source = read(`${app}/boot/shutdown.rs`);
   checkReturnedChoicesAtQuit(source);
@@ -7033,7 +6924,7 @@ test("every desktop launch starts profiling and attached loops report their turn
     ? read(path).replace("crate::instance::claim(", "crate::instance::peek(")
     : read(path)), assert.AssertionError);
   assert.throws(() => checkProfiledLaunches((path) => path === `${app}/boot/shutdown.rs`
-    ? read(path).replace(/(\s*crate::profiling::stop\(\);)([\s\S]*?stop_extras\(\);)/, "$2$1")
+    ? read(path).replace(/(\s*crate::profiling::stop\(\);)([\s\S]*?stop_extras_here\(deadline\);)/, "$2$1")
     : read(path)), assert.AssertionError);
   assert.throws(() => checkProfiledLaunches((path) => path === "third_party/gpui/gpui_windows/src/events.rs"
     ? read(path).replace("gpui::main_loop::modal_loop_entered();", "gpui::main_loop::main_loop_waiting();")
@@ -7094,7 +6985,11 @@ test("a desktop engine serves page views exactly when its host answers the nativ
   }
   for (const path of refocusers) {
     const owner = path.replace(/\/page_focus\.rs$/, "/mod.rs");
-    assert.match(withoutComments(read(owner)), /self\.keyboard\.follow\(&self\.focus, &self\.host, window, cx\)/,
+    const drawn = functionBody(withoutComments(read(owner)), "render") ?? "";
+    const followed = /self\.follow_who_takes_keys\(window, cx\);/.test(drawn)
+      ? functionBody(withoutComments(read(owner.replace(/\.rs$/, "/key_follow.rs"))), "follow_who_takes_keys") ?? ""
+      : drawn;
+    assert.match(followed, /self\.keyboard\.follow\(&self\.focus, &self\.host, window, cx\)/,
       `${owner}: a window that hands a viewless page the keyboard must claim it back when one of its own controls takes focus, or typing goes to the page (#12968)`);
   }
   assert.match(withoutComments(read("crates/ardia-ui/src/window/keyboard_claim.rs")), /fn focus_field\([\s\S]*?take_keyboard_from_page\([\s\S]*?focus_input\(/);
@@ -7148,6 +7043,41 @@ test("a Windows window releases its AccessKit adapter as WM_DESTROY begins", () 
     .replace("        let activation_handler = A11yActivationHandler {\n            callback: callbacks.activation,", "        let kept = accesskit_windows::Adapter::new(accesskit_windows::HWND(self.0.hwnd.0), is_focused, A11yActionHandler(Box::new(|_| {})));\n        std::mem::forget(kept);\n        let activation_handler = A11yActivationHandler {\n            callback: callbacks.activation,"))), assert.AssertionError);
   assert.throws(() => checkWindowsA11yReleasedOnDestroy(inWindow((text) => text
     .replace("pub(crate) struct A11yActivationHandler {", "pub(crate) struct KeptAdapter {\n    adapter: accesskit_windows::Adapter,\n}\n\npub(crate) struct A11yActivationHandler {"))), assert.AssertionError);
+});
+
+function checkNativeQuestionsAndFailedSetup(source) {
+  const gpui = "third_party/gpui";
+  const windows = production(source(`${gpui}/gpui_windows/src/window.rs`));
+  assert.match(functionBody(windows, "prompt") ?? "", /config\.pszWindowTitle = app_name\b/,
+    "a native question on Windows is titled with the app's name, not with its level");
+  const guard = windows.indexOf("let mut setup = WindowSetup::blocking(owner);");
+  const create = windows.indexOf("CreateWindowExW(");
+  const owned = windows.indexOf("setup.window = Some(hwnd);");
+  const registered = windows.indexOf("register_drag_drop(&this)?");
+  assert.ok(guard >= 0 && guard < create && create < owned && owned < registered,
+    "a Windows window that fails to set up must be destroyed and its parent enabled again (#7616)");
+  assert.match(windows, /parent_hwnd: setup\.parent,/,
+    "closing a dialog may only free the window that this dialog blocked");
+  assert.doesNotMatch(functionBody(production(source(`${gpui}/gpui_windows/src/platform.rs`)), "close_one_window") ?? "", /unwrap\(/,
+    "a window destroyed before it finished opening was never tracked");
+  assert.match(production(source(`${gpui}/gpui_linux/src/linux/x11/window.rs`)), /if setup_result\.is_err\(\) \{\s*if let Some\(parent\) = &parent_window \{\s*parent\.remove_child\(x_window\);/,
+    "an X11 dialog that fails to set up must stop blocking its parent");
+  assert.match(production(source(`${gpui}/gpui_linux/src/linux/wayland/window.rs`)), /Err\(error\) => \{\s*if let Some\(parent\) = &parent \{\s*parent\.state\.borrow_mut\(\)\.children\.remove\(&surface\.id\(\)\);/,
+    "a Wayland dialog that fails to set up must stop blocking its parent");
+}
+
+test("native questions name the app and a window that fails to open frees its parent", () => {
+  checkNativeQuestionsAndFailedSetup(read);
+  for (const [line, without] of [
+    ["config.pszWindowTitle = app_name", "config.pszWindowTitle = level_name"],
+    ["setup.window = Some(hwnd);", ""],
+    ["parent_hwnd: setup.parent,", "parent_hwnd: owner,"],
+    ["lock.retain(|window| window.as_raw() != target_window);", "lock.remove(lock.iter().position(|window| window.as_raw() == target_window).unwrap());"],
+    ["parent.remove_child(x_window);", ""],
+    ["parent.state.borrow_mut().children.remove(&surface.id());", ""],
+  ]) {
+    assert.throws(() => checkNativeQuestionsAndFailedSetup((path) => read(path).replace(line, without)), assert.AssertionError);
+  }
 });
 
 function checkLostDeviceReleasedBeforeRebuild(source) {
@@ -7297,7 +7227,7 @@ test("typed text reaches a suggestion endpoint only as a SuggestRequest", () => 
   assert.deepEqual(callers, [`${app}/ntp_extras.rs`], "one function talks to the engine's suggestion service");
   assert.match(production(read(callers[0])), /pub fn fetch_search_suggestions\(\s*&self,\s*profile: &ProfileId,\s*request: SuggestRequest,/);
   const type = production(read("crates/ardia-omnibox/src/suggest_request.rs"));
-  assert.match(type, /pub struct SuggestRequest\(String\);/, "the address stays private to the module that checks it");
+  assert.match(type, /pub struct SuggestRequest \{\s*url: String,\s*cookies: bool,\s*\}/, "the address, and whether cookies go with it, stay private to the module that checks it");
   assert.doesNotMatch(type, /pub(?:\([^)]*\))?\s+fn new\b|impl\s+(?:From|FromStr|TryFrom|Deserialize)/, "nothing outside the module builds one from an address");
   assert.doesNotMatch(type, /\bDeserialize\b/);
 });
@@ -7392,7 +7322,7 @@ test("nothing between the engine and the first window waits for the control pipe
   assert.doesNotMatch(decide, /save_launch|\.save\(|schedule_under/, "deciding on Safe Mode writes nothing");
   const start = plugins.split("pub fn start_in_background(")[1]?.split("\n}\n")[0] ?? "";
   assert.match(start, /thread_under\([\s\S]*if !begin_launch\(&manager, decision\) \{\s*return;\s*\}\s*manager\.start\(\)/, "the launch is saved on the start thread, before any plugin starts");
-  const shutdown = production(read(`${app}/plugins/v3/manager_ops.rs`)).split("pub fn shutdown(")[1]?.split("\n    }\n")[0] ?? "";
+  const shutdown = production(read(`${app}/plugins/v3/manager_ops.rs`)).split("fn close_by(")[1]?.split("\n    }\n")[0] ?? "";
   assert.match(shutdown, /self\.clear_launches_by\(deadline\)/, "quitting waits for that save only within its own budget");
   const visible = production(read(`${app}/coordinator/launch.rs`)).split("fn start_plugins_v3(")[1]?.split("\n    }\n")[0] ?? "";
   assert.match(visible, /manager\.hold_until_launch_is_saved\(\);[\s\S]*\.replace\(Arc::clone\(&manager\)\)/, "no plugin can start before the launch is saved, however early the app reaches the manager (#13770)");
@@ -7642,7 +7572,7 @@ test("a Wayland drag stays with its window until the button is released (#17098)
   assert.doesNotMatch(leave, /pointer_left\(\)/);
   assert.match(client, /state\.button_pressed = Some\(button\);\s*if let Some\(window\) = &state\.mouse_focused_window \{\s*window\.keep_pointer\(true\);/, "a press takes the pointer over the window's pages");
   assert.equal([...client.matchAll(/\.keep_pointer\(false\)/g)].length, 3, "a release, an exit and a fresh Enter each give the pages their input back");
-  assert.match(window, /if !keeps_pointer \{\s*apply_input_region\(/, "a frame drawn during a drag leaves the pages out of the pointer's way");
+  assert.match(window, /let taken = page_input\.keeps_pointer \|\| native_views\.is_pointer_locked\(\);[\s\S]{0,400}?apply_input_region\([^;]*\.filter\(\|_\| !taken\),?\s*\);/, "a frame drawn during a drag leaves the pages out of the pointer's way");
   assert.match(client, /if state\.held_pointer\.ignores_button\(\s*button_state == wl_pointer::ButtonState::Released\s*&& linux_button_to_gpui\(button\) == state\.button_pressed,\s*\) => \{\}/, "over a page, only the release of the button that drags ends the drag");
   assert.match(client, /state\.page_pointer = page;\s*state\.dragged_over_page\(local\);/, "a drag that enters a page notes where, so a release there isn't sent to where the pointer left the window");
   assert.match(client, /wl_pointer::Event::Motion \{[^}]*\} if state\.held_pointer\.over_page\(\) => \{\s*state\.dragged_over_page\(/, "and so does each move over it");
@@ -7667,4 +7597,27 @@ test("Linux and Windows tell the window which page the pointer is over (#17098)"
   assert.match(production(read("third_party/gpui/gpui_windows/src/events.rs")), /fn handle_mouse_move_msg\([\s\S]{0,300}?self\.pointer_over_page\(HWND::default\(\)\);/, "Windows: a move over the window itself ends the page's hover before the move is dispatched");
   const handle = production(read("crates/ardia-ui/src/content/pane_handle.rs"));
   assert.match(handle, /NativeViewPointerEvent/, "a page there takes the mouse moves itself, so a hover watch that only hears MouseMoveEvent never fires over it");
+});
+
+test("a page is cut only for an overlay on screen, and covered before the overlay goes (#17280)", () => {
+  const cuts = "crates/ardia-ui/src/content/page_cuts.rs";
+  const code = production(read(cuts));
+  const why = "on Windows a page is a window above the app's own, so a hole without its overlay shows the blank card";
+  assert.match(code, /on_next_frame\([\s\S]*?frame_on_screen\(\)[\s\S]*?\.tick\(on_screen\)/, why);
+  assert.match(code, /hold_present_while\([\s\S]*?page_holes_closed\(/, why);
+  const callers = files("crates", (path) => path.endsWith(".rs")).filter((path) => /host\.page_slots\(/.test(production(read(path))));
+  assert.deepEqual(callers, [cuts], "send page holes through page_cuts, which waits for the overlay");
+  const gpui = "third_party/gpui/gpui_windows/src";
+  const presents = files(gpui, (path) => path.endsWith(".rs")).filter((path) => /note_presented\(\);/.test(production(read(path))));
+  assert.deepEqual(presents.sort(), [`${gpui}/directx_renderer.rs`, `${gpui}/fast/composition.rs`], "each way of presenting the window marks its frame");
+});
+
+test("a tab's history is in memory from the moment its write is queued until the file has it (#17007)", () => {
+  const lists = "crates/ardia-webkit/src/page_safety/saved_lists.rs";
+  const code = production(read(lists));
+  const queued = files("crates/ardia-webkit/src", (path) => path.endsWith(".rs")).filter((path) => /queue_history\(HistoryJob::Write\(/.test(production(read(path))));
+  assert.deepEqual(queued, [lists], "queue a tab's history with saved_lists::queue_save, or a tab that wakes before the write reads an older file");
+  assert.match(functionBody(code, "queue_save") ?? "", /unwritten\.keep\([\s\S]*queue_history\(HistoryJob::Write\(save\)\)/, "the list is kept before its write is queued");
+  assert.match(functionBody(code, "saved_history") ?? "", /writes\.unwritten\.list\([\s\S]*opened_file::open\(/, "memory is asked before the file");
+  assert.match(functionBody(production(read("crates/ardia-webkit/src/page_safety.rs")), "clear_history") ?? "", /writes\.unwritten\.clear\(&folder, cutoff, generation\);/, "clearing browsing data drops the lists in memory, too");
 });

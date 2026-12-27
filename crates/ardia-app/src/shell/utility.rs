@@ -64,6 +64,9 @@ impl Shell {
             return;
         }
         self.show_utility(kind, true, cx);
+        if kind == UtilityWindowKind::Import {
+            ardia_ui::import::drop_untaken_request(cx);
+        }
     }
 
     pub(super) fn intro_closed(&mut self, was_active: bool, cx: &mut App) {
@@ -125,7 +128,7 @@ impl Shell {
             },
             UtilityWindowKind::Onboarding => ardia_ui::open_onboarding_picker(ui, activates, cx),
             UtilityWindowKind::Intro => ardia_ui::open_intro_window(ui, cx),
-            UtilityWindowKind::PluginInspector => ardia_ui::open_plugin_inspector_window(cx),
+            UtilityWindowKind::PluginInspector => ardia_ui::open_plugin_inspector_window(ui, cx),
         };
         if let Some(opening) = opening {
             opening.opened(opened.as_ref().map_or(0, |h| h.window_id().as_u64()));

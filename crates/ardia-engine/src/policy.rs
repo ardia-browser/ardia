@@ -12,6 +12,18 @@ pub enum NewBrowserWindow {
     Use(EngineWindowId),
 }
 
+pub(crate) fn window_for_new_browser(
+    policy: &dyn HostPolicy,
+    profile: Option<EngineProfileId>,
+    kind: NewBrowserKind,
+    placed: bool,
+) -> NewBrowserWindow {
+    match policy.new_browser_window(profile, kind) {
+        NewBrowserWindow::Use(_) if placed => NewBrowserWindow::Create,
+        answer => answer,
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FilePanelAsk {
     pub save: bool,
@@ -145,6 +157,11 @@ pub trait HostPolicy: Send + Sync {
         tab.is_some()
     }
 
+    fn swipe_back(&self, tab: EngineTabId, go: bool) -> bool {
+        let _ = (tab, go);
+        false
+    }
+
     fn context_menu_items(
         &self,
         tab: EngineTabId,
@@ -255,6 +272,7 @@ pub fn decide(
         "handleKey" => policy.handle_key(window?, &key_event(question)?),
         "extensionActionPopup" => listening() && policy.takes_extension_popup(tab, &payload),
         "extensionActionShortcut" => listening() && policy.takes_extension_shortcut(tab, &payload),
+        "swipeBack" => policy.swipe_back(tab?, question.get("go")?.as_bool()?),
         "holdsTerminate" => policy.holds_terminate(),
         "validateMenuItem" => policy.menu_item_enabled(
             question.get("command")?.as_str()?,
@@ -315,10 +333,51 @@ pub fn answer(
         .or_else(|| answer_json(policy, question))
 }
 
+impl crate::EngineBackend {
+    pub const fn asks_about_downloads_before_quitting(self) -> bool {
+        match self {
+            Self::Linux | Self::Windows => false,
+            Self::Mac | Self::Mock => true,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_back_swipe_is_offered_and_run_only_for_a_tab_the_app_takes_it_for() {
+        struct Swipes(std::sync::Mutex<Vec<(u64, bool)>>);
+        impl HostPolicy for Swipes {
+            fn swipe_back(&self, tab: EngineTabId, go: bool) -> bool {
+                self.0.lock().unwrap().push((tab.get(), go));
+                tab.get() == 3
+            }
+        }
+        let policy = Swipes(std::sync::Mutex::new(Vec::new()));
+        let ask = |question: Value| answer(&policy, &|| true, &question);
+        assert_eq!(
+            ask(json!({"question": "swipeBack", "tab": 3, "go": false})),
+            Some(json!(true))
+        );
+        assert_eq!(
+            ask(json!({"question": "swipeBack", "tab": 4, "go": true})),
+            Some(json!(false))
+        );
+        assert_eq!(ask(json!({"question": "swipeBack", "go": true})), None);
+        assert_eq!(ask(json!({"question": "swipeBack", "tab": 3})), None);
+        assert_eq!(*policy.0.lock().unwrap(), [(3, false), (4, true)]);
+        assert_eq!(
+            answer(
+                &DefaultPolicy::new(),
+                &|| true,
+                &json!({"question": "swipeBack", "tab": 3, "go": true})
+            ),
+            Some(json!(false))
+        );
+    }
 
     #[test]
     fn default_policy_creates_normal_and_popup_windows_only() {
@@ -394,5 +453,33 @@ mod tests {
             "t",
             Modifiers::COMMAND | Modifiers::CAPS_LOCK
         )));
+    }
+
+    #[test]
+    fn a_window_asked_for_at_a_place_never_joins_an_open_one() {
+        struct Joins(EngineWindowId);
+        impl HostPolicy for Joins {
+            fn new_browser_window(
+                &self,
+                _: Option<EngineProfileId>,
+                kind: NewBrowserKind,
+            ) -> NewBrowserWindow {
+                match kind {
+                    NewBrowserKind::Normal => NewBrowserWindow::Use(self.0),
+                    _ => NewBrowserWindow::Refuse,
+                }
+            }
+        }
+        let open = EngineWindowId::from_raw(7).expect("a window");
+        let answer = |kind, placed| window_for_new_browser(&Joins(open), None, kind, placed);
+        assert_eq!(
+            answer(NewBrowserKind::Normal, false),
+            NewBrowserWindow::Use(open)
+        );
+        assert_eq!(
+            answer(NewBrowserKind::Normal, true),
+            NewBrowserWindow::Create
+        );
+        assert_eq!(answer(NewBrowserKind::App, true), NewBrowserWindow::Refuse);
     }
 }

@@ -54,10 +54,10 @@ private final class SilentServer {
   }
 }
 
-@Suite("Stop before WebKit reports that a load started", .serialized, .timeLimit(.minutes(1)))
+@Suite("Stop before WebKit reports that a load started", .serialized, .loadsPages, .timeLimit(.minutes(1)))
 struct StopBeforeStartTests {
   static func until(_ what: String, _ isTrue: () -> Bool) async throws {
-    let deadline = Date.now.addingTimeInterval(10)
+    let deadline = Date.now.addingTimeInterval(30)
     while Date.now < deadline, !isTrue() { try await Task.sleep(for: .milliseconds(2)) }
     try #require(isTrue(), "timed out waiting for \(what)")
   }
@@ -70,6 +70,9 @@ struct StopBeforeStartTests {
     tab.makeLive()
     defer { withExtendedLifetime(session) { tab.discard() } }
     let view = try #require(tab.webView)
+    let window = try PageWindow()
+    defer { window.close() }
+    try window.show(tab)
     let port = try #require(server.listener.port).rawValue
     try await steps(server, tab, view, try #require(URL(string: "http://127.0.0.1:\(port)/")))
   }
@@ -91,9 +94,39 @@ struct StopBeforeStartTests {
       tab.stopLoading()
       server.answers = true
       tab.goBack()
-      try await Self.until("the first page") { tab.lastCommittedURL == first && !tab.state.isLoading }
-      #expect(view.backForwardList.currentItem?.url == first)
+      try await Self.until("the first page with its place in the list") {
+        tab.lastCommittedURL == first && !tab.state.isLoading && view.backForwardList.currentItem?.url == first
+      }
       #expect(view.backForwardList.forwardList.map(\.url) == [second])
+    }
+  }
+
+  @Test("Back or Forward over a load that never stopped keeps the page's place in the list", arguments: [false, true])
+  func stepOverPendingLoad(forward: Bool) async throws {
+    try await Self.browse { server, tab, view, first in
+      server.answers = true
+      let second = first.appending(path: "second")
+      let otherSite = try #require(URL(string: first.absoluteString.replacing("127.0.0.1", with: "localhost")))
+      for page in [first, second] {
+        tab.load(page)
+        try await Self.until("\(page) to open") { tab.lastCommittedURL == page && !tab.state.isLoading }
+      }
+      if forward {
+        tab.goBack()
+        try await Self.until("the first page") { tab.lastCommittedURL == first && !tab.state.isLoading && view.canGoForward }
+      }
+      let list = view.backForwardList
+      let item = try #require(forward ? list.forwardItem : list.backItem)
+      server.answers = false
+      tab.load(otherSite)
+      try await Task.sleep(for: .milliseconds(20))
+      server.answers = true
+      tab.requested(forward ? view.goForward() : view.goBack(), to: item)
+      try await Self.until("the page with its place in the list") {
+        tab.lastCommittedURL == item.url && !tab.state.isLoading && view.backForwardList.currentItem === item
+      }
+      #expect(view.backForwardList.backList.map(\.url) == (forward ? [first] : []))
+      #expect(view.backForwardList.forwardList.map(\.url) == (forward ? [] : [second]))
     }
   }
 

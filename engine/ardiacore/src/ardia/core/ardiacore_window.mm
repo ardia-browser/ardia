@@ -118,10 +118,18 @@
 - (ArdiaCoreTab*)openExtensionView:(NSString*)url
                         profile:(ArdiaCoreProfile*)profile
                            kind:(NSString*)kind {
+  return [self openExtensionView:url profile:profile kind:kind request:0];
+}
+
+- (ArdiaCoreTab*)openExtensionView:(NSString*)url
+                        profile:(ArdiaCoreProfile*)profile
+                           kind:(NSString*)kind
+                        request:(int)request {
   content::WebContents* contents = ardiacore::OpenExtensionView(
       _host->ExistingBrowserFor(profile.chromeProfile), GURL(base::SysNSStringToUTF8(url)),
       [kind isEqualToString:@"sidePanel"] ? ardiacore::ExtensionViewKind::kSidePanel
-                                          : ardiacore::ExtensionViewKind::kPopup);
+                                          : ardiacore::ExtensionViewKind::kPopup,
+      request);
   return contents ? ardiacore::TabBridge::GetOrCreate(contents)->tab() : nil;
 }
 

@@ -209,6 +209,10 @@ ARDIACORE_EXPORT
 - (nullable ArdiaCoreTab*)openExtensionView:(NSString*)url
                                  profile:(ArdiaCoreProfile*)profile
                                     kind:(NSString*)kind;
+- (nullable ArdiaCoreTab*)openExtensionView:(NSString*)url
+                                 profile:(ArdiaCoreProfile*)profile
+                                    kind:(NSString*)kind
+                                 request:(int)request;
 @property(nonatomic, nullable) ArdiaCoreProfile* activeProfile;
 - (void)activateTab:(ArdiaCoreTab*)tab;
 - (NSArray<ArdiaCoreTab*>*)tabsForProfile:(ArdiaCoreProfile*)profile;

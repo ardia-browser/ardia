@@ -912,7 +912,7 @@ impl BrowserEngine for MacEngine {
         tab_id(self.window_profile_call(
             window,
             profile,
-            &json!({ "op": "openExtensionView", "url": url, "profile": profile, "kind": json!(kind)["kind"] }),
+            &json!({ "op": "openExtensionView", "url": url, "profile": profile, "kind": json!(kind)["kind"], "request": json!(kind)["request"] }),
         )?)
     }
 

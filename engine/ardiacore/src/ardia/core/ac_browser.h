@@ -228,7 +228,8 @@ bool HostExtensionSidePanel(content::WebContents* contents,
                             bool open);
 
 bool HostExtensionActionPopup(content::WebContents* contents,
-                              const std::string& extension_id);
+                              const std::string& extension_id,
+                              int request);
 
 bool HostExtensionActionShortcut(content::WebContents* contents,
                                  const std::string& extension_id);

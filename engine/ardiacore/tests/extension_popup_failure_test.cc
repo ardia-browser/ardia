@@ -61,7 +61,11 @@ struct WindowHost {
   bool internal() const { return false; }
 };
 struct TabBridge { static void GetOrCreate(content::WebContents*) {} };
-bool HostExtensionActionPopup(content::WebContents*, const std::string&) { return true; }
+int asked = 0;
+bool HostExtensionActionPopup(content::WebContents*, const std::string&, int request) {
+  asked = request;
+  return true;
+}
 
 namespace {
 struct HostedView {
@@ -86,13 +90,14 @@ enum Exit { kClosing, kNoTab, kNotAnExtension, kExtensionOff, kNotInIncognito, k
 enum Event { kFailed, kTimedOut, kNewerCall };
 constexpr Exit kExits[] = {kClosing, kNoTab, kNotAnExtension, kExtensionOff, kNotInIncognito, kNoHost};
 
-void Call(Browser& browser, const std::string& extension) {
+int Call(Browser& browser, const std::string& extension, const std::string& name) {
   std::string error;
-  ShowPopupCallback answer = Hear(extension);
+  ShowPopupCallback answer = Hear(name);
   assert(ardiacore::OpenActionPopup(browser, {extension}, answer, &error) == true);
+  return ardiacore::asked;
 }
 
-bool Open(Browser* browser, Exit exit, ExtensionViewKind kind = ExtensionViewKind::kPopup) {
+bool Open(Browser* browser, Exit exit, int request, ExtensionViewKind kind = ExtensionViewKind::kPopup) {
   if (browser) {
     browser->closing = exit == kClosing;
     browser->has_tab = exit != kNoTab;
@@ -100,13 +105,14 @@ bool Open(Browser* browser, Exit exit, ExtensionViewKind kind = ExtensionViewKin
   }
   extension_enabled = exit != kExtensionOff;
   host_made = exit != kNoHost;
-  const bool opened = ardiacore::OpenExtensionView(browser, GURL{exit != kNotAnExtension}, kind);
+  const bool opened = ardiacore::OpenExtensionView(browser, GURL{exit != kNotAnExtension}, kind, request);
   if (browser) browser->has_tab = true;
   return opened;
 }
 
 void Reset() {
   ardiacore::Pending().reset();
+  ardiacore::Views().clear();
   heard.clear();
 }
 
@@ -114,42 +120,66 @@ int main() {
   using Heard = std::vector<std::string>;
   Profile profile;
   Browser window{&profile};
-  Browser other{&profile};
   for (Exit exit : kExits) {
     std::vector<Event> order{kFailed, kTimedOut, kNewerCall};
     do {
       Reset();
-      Call(window, "alpha");
+      const int first = Call(window, "alpha", "first");
       for (Event event : order) {
         if (event == kFailed) {
-          assert(!Open(&window, exit));
+          assert(!Open(&window, exit, first));
         } else if (event == kNewerCall) {
-          Call(window, "beta");
-        } else if (time_out && ardiacore::Pending()->extension_id() == "alpha") {
+          Call(window, "alpha", "second");
+        } else if (time_out && ardiacore::Pending()->request() == first) {
           const auto run = time_out;
           run();
         }
-        assert(heard == Heard{"alpha failed"});
+        assert(heard == Heard{"first failed"});
       }
-      assert(ardiacore::Pending()->extension_id() == "beta");
+      assert(ardiacore::Pending());
     } while (std::next_permutation(order.begin(), order.end()));
 
-    Reset();
-    Call(other, "alpha");
-    assert(!Open(&window, exit) && heard.empty() && ardiacore::Pending());
+    for (bool another_between : {false, true}) {
+      for (Exit first_exit : {exit, kNone}) {
+        for (Exit last_exit : {exit, kNone}) {
+          for (bool last_comes_first : {false, true}) {
+            Reset();
+            const int first = Call(window, "alpha", "first");
+            Heard expected{"first failed"};
+            if (another_between) {
+              Call(window, "beta", "between");
+              expected.push_back("between failed");
+            }
+            const int last = Call(window, "alpha", "last");
+            assert(heard == expected);
+            if (!last_comes_first) {
+              assert(Open(&window, first_exit, first) == (first_exit == kNone));
+              assert(heard == expected && ardiacore::Pending());
+            }
+            assert(Open(&window, last_exit, last) == (last_exit == kNone));
+            expected.push_back(last_exit == kNone ? "last shown" : "last failed");
+            assert(heard == expected && !ardiacore::Pending());
+            if (last_comes_first) Open(&window, first_exit, first);
+            assert(heard == expected);
+          }
+        }
+      }
+    }
 
     Reset();
-    Call(window, "alpha");
-    assert(!Open(&window, exit, ExtensionViewKind::kSidePanel) && heard.empty() && ardiacore::Pending());
-    assert(!Open(nullptr, exit) && heard.empty() && ardiacore::Pending());
+    const int request = Call(window, "alpha", "call");
+    assert(!Open(&window, exit, request, ExtensionViewKind::kSidePanel) && !Open(&window, exit, 0));
+    assert(heard.empty() && ardiacore::Pending());
     ardiacore::Pending()->OnBrowserClosed(&window);
     std::exchange(posted, {}).front()();
-    assert(heard == Heard{"alpha failed"} && !ardiacore::Pending());
+    assert(heard == Heard{"call failed"} && !ardiacore::Pending());
+    assert(!Open(&window, exit, request) && heard.size() == 1);
 
-    assert(!Open(&window, exit) && heard.size() == 1);
+    Call(window, "alpha", "call");
+    assert(!Open(nullptr, exit, ardiacore::asked) && heard.size() == 2);
   }
   Reset();
-  Call(window, "alpha");
-  assert(Open(&window, kNone) && heard == Heard{"alpha shown"} && !ardiacore::Pending());
+  Call(window, "alpha", "call");
+  assert(Open(&window, kNone, 0) && heard == Heard{"call shown"} && !ardiacore::Pending());
   ardiacore::Views().clear();
 }

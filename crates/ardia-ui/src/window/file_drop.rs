@@ -117,6 +117,14 @@ pub fn root_drop(
     window_drop(FileDrop::new_tabs(window, None, !private), emit)
 }
 
+fn drop_profile(window: &Window, cx: &App) -> Option<ardia_state::ProfileId> {
+    let root = window.root::<crate::BrowserWindowView>()??;
+    let view = root.read(cx);
+    let state = view.host.store().snapshot();
+    let profile = &state.window(view.window_id.as_str())?.profile_id;
+    (!profile.is_incognito()).then(|| profile.clone())
+}
+
 pub fn open_dropped_files(
     paths: &[PathBuf],
     to: FileDrop,
@@ -127,6 +135,7 @@ pub fn open_dropped_files(
     if paths.is_empty() {
         return;
     }
+    let profile = drop_profile(window, cx);
     let paths = paths.to_vec();
     let emit = emit.clone();
     window
@@ -136,7 +145,15 @@ pub fn open_dropped_files(
                 .spawn(async move { sort_dropped_files(&paths) })
                 .await;
             if let Some(msg) = to.message(dropped) {
-                cx.update(|window, cx| emit.send(msg, window, cx)).ok();
+                cx.update(|window, cx| {
+                    if matches!(msg, Msg::DropFiles(_))
+                        && (profile.is_none() || profile != drop_profile(window, cx))
+                    {
+                        return;
+                    }
+                    emit.send(msg, window, cx);
+                })
+                .ok();
             }
         })
         .detach();

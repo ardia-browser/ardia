@@ -248,7 +248,7 @@ impl Tx<'_> {
         }
         entries.sort_by_key(|(_, origin)| std::cmp::Reverse(origin.index));
         for (tab_id, origin) in &entries {
-            self.restore_single_origin(window, tab_id, origin);
+            self.restore_origin_or_keep_open(window, tab_id, origin);
         }
         let holding: Vec<GroupId> = self
             .s
@@ -286,9 +286,6 @@ impl Tx<'_> {
         let Some(tab) = self.s.tabs.get(tab_id).cloned() else {
             return;
         };
-        if self.stays_a_regular_tab(&tab, origin) {
-            return;
-        }
         if let Some(home) = origin.groups.last()
             && self
                 .s

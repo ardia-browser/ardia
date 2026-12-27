@@ -2,10 +2,23 @@ use super::*;
 use crate::actions::pin_homes::same_address;
 
 impl Tx<'_> {
-    pub(super) fn stays_a_regular_tab(&mut self, pane: &Tab, origin: &PaneOrigin) -> bool {
-        if !self.leads_to_pins(pane, origin) || !self.is_pinned_again(pane, origin) {
-            return false;
+    pub(super) fn restore_origin_or_keep_open(
+        &mut self,
+        window: &WindowId,
+        tab_id: &TabId,
+        origin: &PaneOrigin,
+    ) {
+        let Some(pane) = self.s.tabs.get(tab_id).cloned() else {
+            return;
+        };
+        if self.leads_to_pins(&pane, origin) && self.is_pinned_again(&pane, origin) {
+            self.keep_as_regular_tab(&pane);
+        } else {
+            self.restore_single_origin(window, tab_id, origin);
         }
+    }
+
+    fn keep_as_regular_tab(&mut self, pane: &Tab) {
         if groups::in_pinned_group(&self.s.groups, pane.id.as_str()) {
             let left = groups::leave_groups(&self.s.groups, &HashSet::from([pane.id.clone()]));
             self.set_groups(left);
@@ -16,7 +29,6 @@ impl Tx<'_> {
             t.pinned_favicon = None;
             t.pin_key = None;
         }
-        true
     }
 
     fn leads_to_pins(&self, pane: &Tab, origin: &PaneOrigin) -> bool {

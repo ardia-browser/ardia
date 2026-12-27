@@ -8,7 +8,7 @@ use gpui::{
 };
 use state::TabId;
 
-use crate::window::chrome::{Chrome, TabHoverCard};
+use crate::window::chrome::Chrome;
 
 pub const SHOW_DEBOUNCE_MS: u64 = 500;
 pub const LEAVE_DEBOUNCE_MS: u64 = 160;
@@ -469,15 +469,7 @@ pub fn overlay(c: &Chrome, strip_bottom: f32) -> Option<AnyElement> {
         c.layout.width,
     );
     let top = strip_bottom + CARD_GAP;
-    let body = TabHoverCard::new(
-        tab,
-        c.favicon(tab),
-        crate::sidebar::strip_layout::FAVICON,
-        c.state.settings.show_full_url_in_tab_hover_menu,
-        &super::peek_backdrop::hover_card_look(c.look).p,
-        c.state,
-    )
-    .body();
+    let body = c.tab_hover_card(tab, crate::sidebar::strip_layout::FAVICON);
     let panel_frame = crate::sidebar::peek_backdrop::measured_panel(
         with(key, |s| s.card),
         [left, top],

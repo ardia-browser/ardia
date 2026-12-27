@@ -185,6 +185,18 @@ impl<'a> Chrome<'a> {
         })
     }
 
+    pub fn tab_hover_card(&self, tab: &Tab, icon_side: f32) -> gpui::Div {
+        TabHoverCard::new(
+            tab,
+            self.favicon(tab),
+            icon_side,
+            self.shows_extension_new_tab_page(Some(tab)),
+            &crate::sidebar::peek_backdrop::hover_card_look(self.look).p,
+            self.state,
+        )
+        .body()
+    }
+
     pub fn is_selected(&self, tab: &TabId) -> bool {
         self.window.chrome.selection.contains(tab)
     }
@@ -365,18 +377,23 @@ fn pinned_line(url: &str) -> String {
 }
 
 impl TabHoverCard {
-    pub fn new(
+    fn new(
         tab: &Tab,
         favicon: Favicon,
         icon_side: f32,
-        full_url: bool,
+        extension_new_tab: bool,
         p: &Palette,
         state: &BrowserState,
     ) -> Self {
+        let full_url = state.settings.show_full_url_in_tab_hover_menu;
         TabHoverCard {
             title: tab_title(tab),
             away: crate::sidebar::away_title::away_title(tab),
-            address: crate::sidebar::hover_card::card_address(&tab.url, full_url),
+            address: if extension_new_tab {
+                String::new()
+            } else {
+                crate::sidebar::hover_card::card_address(&tab.url, full_url)
+            },
             pinned_line: crate::sidebar::hover_card::away_from_pin(tab)
                 .then_some(tab.pinned_url.as_deref())
                 .flatten()
@@ -477,6 +494,7 @@ impl TabHoverCard {
                 this.child(
                     crate::primitives::tokens::typography::TextRole::Caption
                         .apply(div())
+                        .debug_selector(|| "hover-card-address".into())
                         .mt(px(SPACE_XS))
                         .text_color(address)
                         .when(full_url, |d| d.line_clamp(2))
@@ -594,7 +612,9 @@ mod tests {
             std::sync::Arc::make_mut(&mut state.tabs)
                 .insert(tab.id.clone(), std::sync::Arc::new(tab.clone()));
             for full_url in [false, true] {
-                let stock = TabHoverCard::new(&tab, Favicon::NewTab, 16.0, full_url, &p, &state);
+                std::sync::Arc::make_mut(&mut state.settings).show_full_url_in_tab_hover_menu =
+                    full_url;
+                let stock = TabHoverCard::new(&tab, Favicon::NewTab, 16.0, false, &p, &state);
                 let plain = TabHoverCard::of_page(
                     CardPage {
                         url,

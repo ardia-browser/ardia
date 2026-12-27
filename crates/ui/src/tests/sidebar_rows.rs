@@ -872,6 +872,40 @@ fn the_strip_hover_card_shows_the_host_unless_the_full_url_is_chosen() {
 }
 
 #[gpui::test]
+fn hover_cards_hide_the_address_only_for_an_extension_new_tab(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let url = "chrome-extension://abcdefghijklmnopabcdefghijklmnop/newtab.html";
+    for (layout, target, card) in [
+        ("sidebar", "tab-row", "tab-hover-card"),
+        ("top", "strip-tab", "strip-hover-card"),
+    ] {
+        let (b, [home, direct]) = H::open_tabs(cx, [url, url]);
+        b.host.set_extension_new_tab_page(Some(url.to_owned()));
+        b.host.open_extension_new_tab_page_in(home.clone());
+        b.set1(cx, "tabLayout", layout);
+        for full in [false, true] {
+            b.set1(cx, "showFullUrlInTabHoverMenu", full);
+            b.settle_rows(cx);
+            b.settle_strip(cx);
+            for (tab, address) in [(&direct, true), (&home, false)] {
+                let at = b.box_of(cx, target, tab).center();
+                let mut v = b.visual(cx);
+                hover_wait(&mut v, at, 2., 1000);
+                assert!(v.debug_bounds(card).is_some(), "{card} opened");
+                assert_eq!(
+                    v.debug_bounds("hover-card-address").is_some(),
+                    address,
+                    "{card} for {tab:?}, full address {full}"
+                );
+                mv(&mut v, point(px(600.), px(400.)), None);
+                advance(&mut v, 1000);
+            }
+        }
+        b.remove_window(cx);
+    }
+}
+
+#[gpui::test]
 fn the_strip_hover_card_cuts_its_hole_in_the_native_page_below_the_strip(cx: &mut TestAppContext) {
     let b = H(Browser::open_with(cx, |host| host.enable_page_slots()));
     let first = b.active();

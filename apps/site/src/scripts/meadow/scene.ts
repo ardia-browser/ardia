@@ -875,8 +875,9 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
   const ensureCellTable = (dpr: number) => {
     if (cellTablesOff) return null;
     const { width, height } = canvas;
+    const trusted = cellTablesProven && Math.max(width, height) <= maxTableSize;
     if (cellTable && cellTable.canvasWidth === width && cellTable.canvasHeight === height && cellTable.dpr === dpr) {
-      return cellTable.verified ? cellTable : null;
+      return cellTable.verified || trusted ? cellTable : null;
     }
     releaseCellTable();
     const cellSize = STROKE_CELL_PX * dpr;
@@ -897,8 +898,8 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     someSlots = new Uint16Array(strokeSlots.length);
     strokeTiles = new Uint16Array(0);
     refresh.forget();
-    cellTable = { canvasWidth: width, canvasHeight: height, dpr, columns, rows, shape, stroke, framebuffer, strokeColor, strokeRelief, depth, strokeFramebuffer, verified: cellTablesProven };
-    return cellTablesProven ? cellTable : null;
+    cellTable = { canvasWidth: width, canvasHeight: height, dpr, columns, rows, shape, stroke, framebuffer, strokeColor, strokeRelief, depth, strokeFramebuffer, verified: false };
+    return trusted ? cellTable : null;
   };
 
   const verifyTables = () => {

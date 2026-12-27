@@ -3,6 +3,9 @@ use std::cell::Cell;
 use crate::busy_tabs::CpuReading;
 use crate::platform::child_cpu as platform;
 
+#[cfg(any(windows, test))]
+pub(crate) mod memory_counters;
+
 pub use platform::{gpu_processes, sample};
 
 thread_local! {
@@ -68,11 +71,11 @@ pub fn argv_of(procargs: &[u8]) -> Option<Vec<String>> {
 
 #[cfg(test)]
 mod tests {
+    use super::memory_counters::bytes_from_memory_counters;
     use super::*;
     use crate::platform::child_counters::{
         ProcessTimes, ProcessTree, collect_descendants, page_readings,
     };
-    use crate::platform::child_memory::bytes_from_memory_counters;
 
     #[test]
     fn only_page_renderers_are_watched() {

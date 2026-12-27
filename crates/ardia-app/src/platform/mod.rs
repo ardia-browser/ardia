@@ -33,9 +33,6 @@ pub(crate) mod calendar;
 pub(crate) mod capture;
 #[path = "../child_cpu/stub.rs"]
 pub(crate) mod child_cpu_stub;
-#[cfg(any(windows, test))]
-#[path = "../child_cpu/memory_counters.rs"]
-pub(crate) mod child_memory;
 #[path = "../close_warnings/platform.rs"]
 pub(crate) mod close_warnings;
 #[path = "../context_menu_share/platform.rs"]

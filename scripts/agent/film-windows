@@ -78,6 +78,7 @@ EXTENSION = "extension.tar.gz"
 LARGEST_EXTENSION = 20_000_000
 SESSION = "session.json"
 LARGEST_SESSION = 200_000
+SCENE_VERSIONS = range(2, 13)
 SCENE_TAKES = {"version", "windows", "tabs", "profiles", "profileOrder", "windowOrder", "focusedWindowId", "groups", "splits", "settings"}
 ROW_TAKES = {
     "windows": {"id", "kind", "profileId", "frame", "sidebarOpen", "tabIds", "activeTabIds"},
@@ -87,7 +88,7 @@ ROW_TAKES = {
     "profiles": {"id", "name", "color", "icon"},
 }
 REAL_ID = re.compile(r"[a-z]+-[0-9a-z]{9,}-[0-9a-z]+")
-ADDRESS = re.compile(r"[a-z][a-z0-9+.-]*://\S+", re.IGNORECASE)
+ADDRESS = re.compile(r"[a-z][a-z0-9+.-]*:\S+", re.IGNORECASE)
 EXTENSION_TYPES = set(".json .js .mjs .html .htm .css .png .jpg .jpeg .gif .webp .svg .ico .wasm .woff .woff2 .ttf .otf .mp3 .ogg .wav .txt .md .map".split())
 SECRET_NAME = re.compile(r"secret|credential|passw(or)?d|service[-_ ]?account|private[-_ ]?key|api[-_ ]?key|id_(rsa|dsa|ecdsa|ed25519)", re.IGNORECASE)
 WINDOWS_CANT_HOLD = re.compile(r'^(con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³]) *(\.|$)|[<>:"\\|?*\x00-\x1f]|[. ]$', re.IGNORECASE)
@@ -323,7 +324,11 @@ def complete_scene(scene):
     refuse_other_fields("it", scene, SCENE_TAKES)
     if missing := sorted({"version", "windows", "tabs"} - scene.keys()):
         raise ValueError(f"it needs {', '.join(missing)}")
+    if type(scene["version"]) is not int or scene["version"] not in SCENE_VERSIONS:
+        raise ValueError(f"its version has to be a number from {SCENE_VERSIONS[0]} to {SCENE_VERSIONS[-1]}, the ones Ardia reads")
     profiles = {"default": {"name": "Personal"}, **scene.get("profiles", {})}
+    if renamed := next((key for key, profile in profiles.items() if profile.get("id", key) != key), None):
+        raise ValueError(f"the profile {renamed} has another id inside it")
     rows = {"profiles": [{"id": key, **profile} for key, profile in profiles.items()], **{kind: scene.get(kind, []) for kind in ("windows", "tabs", "groups", "splits")}}
     for kind, takes in ROW_TAKES.items():
         for row in rows[kind]:
@@ -395,7 +400,8 @@ def read_session(path):
         raise ValueError("it looks like it holds a secret, and the film branch is public")
     named = [row.get(field) for kind in ("tabs", "groups") for row in session[kind] for field in ("title", "customTitle", "name")]
     named += [profile["name"] for profile in session["profiles"].values()]
-    shown = sorted({found for text in texts_in(session) for found in ADDRESS.findall(text)}) + sorted({json.dumps(text) for text in named if text})
+    addresses = {tab[field] for tab in session["tabs"] for field in ("url", "pinnedUrl") if tab.get(field)}
+    shown = sorted(addresses | {found for text in texts_in(session) for found in ADDRESS.findall(text)}) + sorted({json.dumps(text) for text in named if text})
     return public + b"\n", shown
 
 

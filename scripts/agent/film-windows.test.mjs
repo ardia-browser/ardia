@@ -500,6 +500,18 @@ test("every address, title and name that becomes public is shown", (t) => {
   assert.deepEqual(shown, ["https://example.com/", "https://home.example/", "https://pinned.example/", '"My folder"', '"My name for it"', '"My title"', '"My work"', '"Personal"']);
 });
 
+test("an address without slashes, or without a scheme, is shown too", (t) => {
+  const tabs = [{ ...SCENE.tabs[0], url: "mailto:person@internal.example", pinnedUrl: "internal.example/page" }];
+  assert.deepEqual(session(t, { ...SCENE, tabs, settings: { homePage: "tel:123" } }).shown, ["internal.example/page", "mailto:person@internal.example", "tel:123", '"Personal"']);
+});
+
+test("the versions a scene may have are the ones Ardia's loader reads", () => {
+  const rules = readFileSync(new URL("../../crates/ardia-state/src/persistence/migrations.rs", import.meta.url), "utf8");
+  const bound = (name) => Number(rules.match(new RegExp(`pub const ${name}: u64 = (\\d+);`))[1]);
+  const [oldest, newest] = JSON.parse(python("print(json.dumps([film.SCENE_VERSIONS[0], film.SCENE_VERSIONS[-1]]))").stdout);
+  assert.deepEqual([oldest, newest], [bound("OLDEST_SESSION_VERSION"), bound("SESSION_VERSION")]);
+});
+
 test("a real session is refused, also when only its rows give it away", (t) => {
   const real = fixture("session-v12");
   assert.match(session(t, real), /^it has cleanedTabs, closedGroups, .*like a real session/);
@@ -558,6 +570,8 @@ test("a scene that Ardia would drop a part of is refused, with the reason", (t) 
     [/^it isn't a scene Ardia can start from/, { ...SCENE, groups: [{ id: "g", tabIds: ["t-gone"] }] }],
     [/^it isn't a scene Ardia can start from/, { ...SCENE, groups: [{ id: "g", tabIds: [] }] }],
     [/^s needs an orientation, horizontal or vertical, and two or three tabs of its window/, { ...SCENE, splits: [{ id: "s", windowId: "w-left", orientation: "horizontal", slots: [{ size: 1, tabId: "t-page" }] }] }],
+    ...[1, 13, "12", 12.5, true].map((version) => [/^its version has to be a number from 2 to 12/, { ...SCENE, version }]),
+    [/^the profile work has another id inside it/, { ...SCENE, profiles: { work: { id: "other", name: "Work" } } }],
     [/^w-empty needs a tab/, { ...SCENE, windows: [...SCENE.windows, { id: "w-empty" }] }],
     ...[
       [/^g holds a pinned tab, or a tab of another window or profile/, [{ tabIds: ["t-other"] }, { tabIds: ["t-pinned"] }, { tabIds: ["t-page", "t-work"] }].map((row) => ({ groups: [{ id: "g", windowId: "w-left", ...row }] }))],
@@ -594,11 +608,13 @@ test("the workflow hands the scene to the driver, which lays it over its own fir
 test("the driver writes the whole scene, and a setting step wins over the scene's settings", { skip: noPwsh }, (t) => {
   const file = join(scratch(t), "scene.json");
   const scene = fixture("film-scene");
+  delete scene.windows[0].frame;
+  const windows = scene.windows.map((window, i) => ({ incognito: false, sidebarOpen: true, ...(i ? {} : { frame: [8, 8, 1008, 688] }), ...window }));
   writeFileSync(file, JSON.stringify({ ...scene, settings: { ...scene.settings, peekModifier: "alt" } }));
   const body = driver.slice(driver.indexOf("$settings = @{"), driver.indexOf("if (-not (Test-Path -LiteralPath $sessionFile))"));
   const made = `$Session = '${file}'; $screen = @{ Width = 1024; Height = 768 }; $strip = 64; $steps = @(, @("setting", 'peekModifier "shift"')); ${body}; $seed | ConvertTo-Json -Depth 20 -Compress`;
   const done = spawnSync("pwsh", ["-NoProfile", "-Command", made], { encoding: "utf8" });
   const { settings, ...seed } = JSON.parse(done.stdout);
-  for (const [key, value] of Object.entries(scene)) if (key !== "settings") assert.deepEqual(seed[key], value, key);
+  for (const [key, value] of Object.entries({ ...scene, windows })) if (key !== "settings") assert.deepEqual(seed[key], value, key);
   assert.deepEqual([settings.peekModifier, settings.shareTabsAcrossWindows, settings.cliControl], ["shift", true, true]);
 });

@@ -143,7 +143,9 @@ $seed = @{
   windows = @(@{ id = "film-w1"; profileId = "default"; incognito = $false; sidebarOpen = $true; frame = @(8, 8, ($screen.Width - 16), ($screen.Height - $strip - 16)); createdAt = 1; tabIds = @(); activeTabIds = @{} })
   tabs = @(); groups = @(); splits = @(); closedTabs = @(); closedWindows = @(); closedGroups = @(); cleanedTabs = @(); settings = $settings
 }
+$first = $seed.windows[0]
 foreach ($name in $scene.Keys | Where-Object { $_ -ne "settings" }) { $seed[$name] = $scene[$name] }
+foreach ($window in $seed.windows) { foreach ($name in $first.Keys) { if (-not $window.ContainsKey($name)) { $window[$name] = $first[$name] } } }
 if (-not (Test-Path -LiteralPath $sessionFile)) { [System.IO.File]::WriteAllText($sessionFile, ($seed | ConvertTo-Json -Depth 20), $utf8) }
 
 function Connect-Control {

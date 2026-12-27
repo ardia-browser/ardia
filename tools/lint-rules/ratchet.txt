@@ -4,7 +4,6 @@ hand-rolled-file-url crates/ardia-omnibox/src/url.rs 1 the omnibox's typed /path
 os-split-outside-adapter crates/ardia-app/src/boot.rs 1 native: the engine names profile folders differently on Windows
 os-split-outside-adapter crates/ardia-app/src/child_cpu/counters.rs 1 native: reads Windows memory counters
 os-split-outside-adapter crates/ardia-app/src/cli/mod.rs 2 native: the engine's profile folder and the macOS bundle id
-os-split-outside-adapter crates/ardia-app/src/control_approvals.rs 14 native: reads device, inode, owner and mode through Unix file metadata
 os-split-outside-adapter crates/ardia-app/src/control_doorbell/transport/mod.rs 2 native: a Unix socket's peer credentials
 os-split-outside-adapter crates/ardia-app/src/control_methods.rs 3 native: Unix open flags and file metadata
 os-split-outside-adapter crates/ardia-app/src/coordinator/pump.rs 1 history: only the Windows updater waits for a visible window; delete the gate once another OS does

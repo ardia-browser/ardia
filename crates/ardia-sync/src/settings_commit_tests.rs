@@ -666,7 +666,7 @@ fn going_back_to_the_saved_state_keeps_a_computers_wait_for_its_turn() {
         on.save();
         let writes = |through_sleep: fn() -> i64| {
             let mut options = ScopeOptions {
-                through_sleep,
+                through_sleep: &through_sleep,
                 ..ScopeOptions::default()
             };
             let now = 1_790_010_000_000;
@@ -682,4 +682,45 @@ fn going_back_to_the_saved_state_keeps_a_computers_wait_for_its_turn() {
         assert!(!writes(|| 119_999));
         assert!(writes(|| 120_000), "{reloads} reloads");
     }
+}
+
+#[test]
+fn a_clock_correction_survives_going_back_to_the_saved_state_and_a_relaunch() {
+    const DAY: i64 = 86_400_000;
+    let _quiet = ardia_telemetry::test_client::quiet_unless_counting();
+    let (data, _folder, fs, on) = set_up(RealFs.read_cap());
+    let now = ardia_state::store::now_ms();
+    let began = |engine: &SyncEngine| engine.inner.lock().scopes["waits"].damaged["file"];
+    let near = |at: i64, expected: i64| assert!((at - expected).abs() < 60_000, "{at} {expected}");
+    let mut state = ScopeState::default();
+    state.damaged.insert("file".to_owned(), now);
+    on.inner.lock().scopes.insert("waits".to_owned(), state);
+    on.doc.lock().setup_at = Some(now);
+    on.save();
+    for (round, saves) in [(1, false), (2, true), (3, false)] {
+        let corrected = now + round * 5 * DAY;
+        let follow = |at: i64| {
+            let mut inner = on.inner.lock();
+            inner.scopes["waits"].follow_computer_clock(at);
+            inner.scopes["waits"].take_clock_moves()
+        };
+        follow(corrected - 5 * DAY);
+        let moved = follow(corrected);
+        near(moved, 5 * DAY);
+        let setup = on.doc.lock().setup_at.unwrap() + moved;
+        on.doc.lock().setup_at = Some(setup);
+        if saves {
+            on.save();
+        }
+        for _ in 0..3 {
+            on.reload_from_head();
+            near(began(&on), corrected);
+            near(on.doc.lock().setup_at.unwrap(), corrected);
+        }
+    }
+    on.save();
+    drop(on);
+    let relaunched = engine(data.path(), fs);
+    near(began(&relaunched), now + 15 * DAY);
+    near(relaunched.doc.lock().setup_at.unwrap(), now + 15 * DAY);
 }

@@ -205,9 +205,8 @@ pub fn shared_data_chain(
     }
 }
 
-fn pairing_overdue(doc: &SyncDoc, now: i64) -> bool {
-    doc.setup_at.is_some_and(|at| now - at > PAIRING_WAIT_MS)
-}
+mod setup_wait;
+use setup_wait::{follow_clock, move_setup, pairing_overdue};
 
 pub fn app_scope_of(doc: &mut SyncDoc, scopes: &mut Scopes, now: i64) {
     if !scopes.contains_key(APP_SCOPE) {
@@ -217,11 +216,11 @@ pub fn app_scope_of(doc: &mut SyncDoc, scopes: &mut Scopes, now: i64) {
         };
         scopes.insert(APP_SCOPE.to_owned(), state);
     }
-    if doc.joining
-        && pairing_overdue(doc, now)
-        && let Some(app) = scopes.get_mut(APP_SCOPE)
-    {
-        app.await_remote = None;
+    if let Some(app) = scopes.get_mut(APP_SCOPE) {
+        follow_clock(doc, app, now);
+        if doc.joining && pairing_overdue(doc, app, now) {
+            app.await_remote = None;
+        }
     }
     if scopes
         .get(APP_SCOPE)
@@ -235,14 +234,14 @@ pub fn ready_to_pair(doc: &SyncDoc, app: &ScopeState, now: i64) -> bool {
     if app.waits_for_lost_files() {
         return false;
     }
-    if !doc.joining || pairing_overdue(doc, now) {
+    if !doc.joining || pairing_overdue(doc, app, now) {
         return true;
     }
     let synced = app
         .visible(PROFILE)
         .values()
         .any(|v| profile_record(Some(v)).is_some());
-    synced && !holds_back(app, now, PAIRING_WAIT_MS)
+    synced && !holds_back(app, app.waits_now(now), PAIRING_WAIT_MS)
 }
 
 fn new_sync_id() -> String {
@@ -926,7 +925,8 @@ pub fn mark_removed(
     true
 }
 
-pub fn settle_removals(doc: &mut SyncDoc, app: &ScopeState, state: &BrowserState) {
+pub fn settle_after_app(doc: &mut SyncDoc, app: &mut ScopeState, state: &BrowserState) {
+    move_setup(doc, app);
     if !app.joined {
         return;
     }
@@ -1065,3 +1065,7 @@ fn settle_device_removals(doc: &mut SyncDoc, app: &ScopeState) {
         (!left.is_empty()).then(|| json!(left)),
     );
 }
+
+#[cfg(test)]
+#[path = "links_clock_tests.rs"]
+mod clock_tests;

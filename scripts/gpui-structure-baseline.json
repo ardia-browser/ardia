@@ -106,7 +106,7 @@
     "crates/ardia-state/src/shared_folders.rs": 2137,
     "crates/ardia-state/src/shortcuts.rs": 706,
     "crates/ardia-state/src/splits.rs": 645,
-    "crates/ardia-state/src/state.rs": 1334,
+    "crates/ardia-state/src/state.rs": 1271,
     "crates/ardia-state/src/store.rs": 991,
     "crates/ardia-sync-merge/src/apply_batches.rs": 1099,
     "crates/ardia-sync-merge/src/scope.rs": 2108,

@@ -1,6 +1,14 @@
+use ardia_state::BrowserState;
 use ardia_state::omnibox::engines::SearchEngine;
 
 use super::{OnboardingWindowView, flow};
+
+pub(super) fn engines_in(state: &BrowserState, window: Option<&str>) -> Vec<SearchEngine> {
+    let profile = window
+        .and_then(|id| state.window(id))
+        .map_or_else(|| state.last_active_profile(), |w| w.profile_id.clone());
+    state.search_engines(&profile)
+}
 
 impl OnboardingWindowView {
     pub(crate) fn chosen_engine(&self, fcx: &flow::Context) -> SearchEngine {

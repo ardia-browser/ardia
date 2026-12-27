@@ -39,6 +39,28 @@ pub fn imported(progress: &ImportProgress) -> Option<Imported> {
     })
 }
 
+pub(super) fn card_words(busy: bool, name: &str, imported: Option<&Imported>) -> [String; 3] {
+    if let Some(card) = imported {
+        return [
+            card.title.clone(),
+            card.text.clone(),
+            t("Import Again").to_owned(),
+        ];
+    }
+    let (title, text) = if busy {
+        (
+            format!("Importing from {name}…"),
+            "It runs in its own window. Carry on here.",
+        )
+    } else {
+        (
+            format!("Bring your stuff from {name}"),
+            "Bookmarks, history, passwords and tabs.",
+        )
+    };
+    [title, text.to_owned(), format!("Import from {name}")]
+}
+
 impl OnboardingWindowView {
     pub(crate) fn started_import(&self) -> Option<ImportProgress> {
         self.importing?;

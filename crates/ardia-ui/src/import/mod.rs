@@ -1,5 +1,6 @@
 pub mod engine_offer;
 mod quiet;
+mod request;
 mod shortcuts;
 mod shortfall;
 pub mod steps;
@@ -7,6 +8,8 @@ mod window_events;
 
 pub use engine_offer::{OfferedEngine, offered_engine};
 pub use quiet::{QuietPart, quiet_note};
+use request::take_preferred_source;
+pub use request::{PreferredSource, drop_untaken_request, request_source};
 pub use shortfall::{Shortfall, shortfall};
 
 use crate::primitives::tokens::typography::TextRole;
@@ -813,33 +816,6 @@ impl gpui::Global for FirstSetupOpen {}
 
 pub fn first_setup_open(cx: &gpui::App) -> bool {
     cx.try_global::<FirstSetupOpen>().is_some_and(|open| open.0)
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PreferredSource {
-    pub id: String,
-    pub name: String,
-}
-
-impl gpui::Global for PreferredSource {}
-
-pub fn request_source(browser_id: &str, name: &str, cx: &mut App) {
-    cx.set_global(PreferredSource {
-        id: browser_id.to_owned(),
-        name: name.to_owned(),
-    });
-}
-
-fn take_preferred_source(cx: &mut App) -> Option<PreferredSource> {
-    let wanted = cx.try_global::<PreferredSource>().cloned()?;
-    cx.remove_global::<PreferredSource>();
-    Some(wanted)
-}
-
-pub fn drop_untaken_request(cx: &mut App) {
-    if take_preferred_source(cx).is_some() {
-        cx.set_global(ImportWindowOpen(false));
-    }
 }
 
 pub fn starting_source<'a>(

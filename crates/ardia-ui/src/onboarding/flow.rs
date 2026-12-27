@@ -442,12 +442,9 @@ impl Context {
                 serde_json::to_value(layout).unwrap_or(Value::Null),
             );
         }
-        let profile = window
-            .and_then(|id| state.window(id))
-            .map_or_else(|| state.last_active_profile(), |w| w.profile_id.clone());
         Context {
             settings,
-            engines: state.search_engines(&profile),
+            engines: super::chosen_engine::engines_in(state, window),
             chosen: state.settings_meta.chosen.clone(),
             inferred: state.settings_meta.inferred.clone(),
             glass: true,

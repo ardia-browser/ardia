@@ -4,6 +4,7 @@ mod imported;
 mod picker;
 mod transfer;
 
+use imported::card_words;
 pub use imported::{Imported, import_id, imported};
 pub use picker::list_height;
 use picker::{mark_frame, pick_position};
@@ -808,13 +809,7 @@ impl OnboardingWindowView {
             imported,
         }) = &caption
         {
-            let title = if let Some(card) = imported {
-                card.title.clone()
-            } else if *busy {
-                format!("Importing from {name}…")
-            } else {
-                format!("Bring your stuff from {name}")
-            };
+            let [title, text, button] = card_words(*busy, name, imported.as_ref());
             motion.titles.show(
                 Some((
                     title.clone(),
@@ -822,18 +817,7 @@ impl OnboardingWindowView {
                 )),
                 now,
             );
-            let text = if let Some(card) = imported {
-                &card.text
-            } else if *busy {
-                "It runs in its own window. Carry on here."
-            } else {
-                "Bookmarks, history, passwords and tabs."
-            };
-            motion.texts.show(Some((text.into(), text.into())), now);
-            let button = match imported {
-                Some(_) => crate::i18n::t("Import Again").to_owned(),
-                None => format!("Import from {name}"),
-            };
+            motion.texts.show(Some((text.clone(), text)), now);
             motion
                 .buttons
                 .show((!busy).then(|| (button.clone(), button)), now);

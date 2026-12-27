@@ -1125,7 +1125,7 @@ extension WebTab: WKNavigationDelegate {
         session.prepareNavigation?(webView, request.url?.host(), isPrivate)
       }
       if isMainFrame {
-        preferences.preferredContentMode = desktopSite(for: request.url) ? .desktop : .mobile
+        preferences.preferredContentMode = desktopSite(for: request.url) ? (SiteEntry.desktopByDefault ? .recommended : .desktop) : .mobile
         let staysOnPage = navigationAction.navigationType != .reload && navigationAction.request.httpMethod == "GET"
         let isJump = staysOnPage && isMoveInPage(to: request.url, in: webView)
         if !isJump, !request.isRedirect || loadStart.isWaiting {

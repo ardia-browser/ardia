@@ -24,6 +24,7 @@ struct DuoSidebar: View {
   @State private var loadedPinsSpaceID: String?
   @State private var chosenIncognito: Bool?
   @State private var sidebar = DuoSidebarState.shared
+  @State private var hoveredTab: String?
   @State private var groupEditor: DuoGroupEditor?
   @State private var groupName = ""
 
@@ -403,7 +404,7 @@ struct DuoSidebar: View {
       .accessibilityLabel(title)
       .accessibilityValue(tab.isPrivate ? "Incognito, \(DuoTabTitle.host(tab.url) ?? "")" : DuoTabTitle.host(tab.url) ?? "")
       .accessibilityAddTraits(selected ? .isSelected : [])
-      if selected {
+      if selected || hoveredTab == tab.id {
         Button("Close Tab", systemImage: "xmark") { model.closeTab(id: tab.id) }
           .labelStyle(.iconOnly)
           .font(.system(size: DuoMetrics.sidebarCloseGlyph, weight: .semibold))
@@ -420,6 +421,9 @@ struct DuoSidebar: View {
       }
     }
     .frame(height: DuoMetrics.sidebarRowPitch)
+    .onHover { inside in
+      if inside { hoveredTab = tab.id } else if hoveredTab == tab.id { hoveredTab = nil }
+    }
     .contextMenu {
       groupMenu(tab, group: group, groups: groups)
       Button("Close Tab", systemImage: "xmark", role: .destructive) { model.closeTab(id: tab.id) }

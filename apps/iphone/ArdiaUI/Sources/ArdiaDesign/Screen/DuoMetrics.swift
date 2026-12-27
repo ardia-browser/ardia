@@ -57,6 +57,8 @@ nonisolated public enum DuoMetrics {
   public static let commandTop: CGFloat = 127
   public static let commandMaxHeight: CGFloat = 484
   public static let commandMaxWidth: CGFloat = 820
+  public static let popoverWidth: CGFloat = 390
+  public static let popoverHeight: CGFloat = 480
   public static let commandAboveKeyboard: CGFloat = 24
   public static let commandRestScale: CGFloat = 0.96
   public static let pageDim: Double = 0.12

@@ -16,6 +16,7 @@ public struct RootView: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.deckTransition) private var deckTransition
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.screenLayout) private var screenLayout
   @State private var restored = false
   @State private var container = ContainerGeometry(screen: .zero, insets: EdgeInsets())
 
@@ -74,6 +75,7 @@ public struct RootView: View {
     .environment(\.haptics, model.haptics)
     .environment(\.searchMorphNamespace, searchMorph)
     .environment(\.presentationNamespace, presentationMorph)
+    .environment(\.shellFeatures, features)
     .sheet(item: sheetBinding, onDismiss: { model.send(.sheetDismissed, by: .app) }) { route in
       features.sheet(route)
         .modifier(ZoomFromSource(source: model.presentationSource(for: .sheet(route)), namespace: presentationMorph))
@@ -189,7 +191,7 @@ public struct RootView: View {
 
   private var sheetBinding: Binding<SheetRoute?> {
     Binding(
-      get: { model.shell.sheet },
+      get: { model.shell.toolbarPopover(in: screenLayout) == nil ? model.shell.sheet : nil },
       set: { route in if route == nil { model.send(.dismissSheet) } }
     )
   }

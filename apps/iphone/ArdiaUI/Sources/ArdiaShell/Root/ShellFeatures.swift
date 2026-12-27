@@ -1,5 +1,9 @@
 import SwiftUI
 
+extension EnvironmentValues {
+  @Entry public var shellFeatures = ShellFeatures.placeholders
+}
+
 public struct ShellFeatures {
   public var start: () -> AnyView
   public var browsing: () -> AnyView

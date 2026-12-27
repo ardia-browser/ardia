@@ -16,11 +16,13 @@ struct DuoToolbar: View {
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.barPreferences) private var barPreferences
   @Environment(\.colorScheme) private var appScheme
+  @Environment(\.screenLayout) private var layout
 
   var body: some View {
     let tab = core.map { session.tab(for: $0) }
     let page = tab?.state
     let incognito = core?.isPrivate ?? model.isIncognito
+    let popover = model.shell.toolbarPopover(in: layout)
     GlassEffectContainer(spacing: DuoMetrics.toolbarGap) {
       HStack(spacing: DuoMetrics.toolbarGap) {
         round("Back", symbol: "chevron.left", enabled: page?.canGoBack ?? false, incognito: incognito) { tab?.goBack() }
@@ -43,10 +45,12 @@ struct DuoToolbar: View {
           guard let url = page?.shareableURL else { return }
           model.send(.present(.share(url: url.absoluteString)))
         }
+        .modifier(ToolbarPopover(route: popover == .pageMenu ? nil : popover, scheme: appScheme, typeSize: dynamicTypeSize))
         round("Page Menu", symbol: "ellipsis", enabled: tab != nil, incognito: incognito) {
           model.present(.pageMenu, from: .pageMenu)
         }
         .presentationSource(.pageMenu)
+        .modifier(ToolbarPopover(route: popover == .pageMenu ? popover : nil, scheme: appScheme, typeSize: dynamicTypeSize))
       }
       .padding(.horizontal, DuoMetrics.toolbarInset)
       .frame(maxHeight: .infinity)
@@ -89,6 +93,26 @@ struct DuoToolbar: View {
     .disabled(!enabled)
     .clarityGlass(GlassTokens.glass(clarity: clarity, interactive: enabled, tint: tint(incognito: incognito), incognito: incognito), clarity: clarity, in: .circle)
     .accessibilityLabel(label)
+  }
+}
+
+private struct ToolbarPopover: ViewModifier {
+  let route: SheetRoute?
+  let scheme: ColorScheme
+  let typeSize: DynamicTypeSize
+  @Environment(AppModel.self) private var model
+  @Environment(\.shellFeatures) private var features
+
+  func body(content: Content) -> some View {
+    content.popover(item: Binding(get: { route }, set: { if $0 == nil { model.send(.dismissSheet) } })) { route in
+      features.sheet(route)
+        .frame(width: DuoMetrics.popoverWidth)
+        .frame(minHeight: route == .pageMenu ? nil : DuoMetrics.popoverHeight)
+        .privacyCover(model)
+        .environment(\.colorScheme, scheme)
+        .dynamicTypeSize(typeSize)
+        .onDisappear { model.send(.sheetDismissed, by: .app) }
+    }
   }
 }
 

@@ -1733,7 +1733,15 @@ if (ARGS.includes("--expired")) {
     assert.deepEqual(unusedIn(sample), ["scripts/orphan.mjs"]);
     assert.deepEqual(unusedIn({ ...sample, "README.md": "Run `scripts/orphan.mjs`." }), []);
     assert.deepEqual(unusedIn({ ...sample, "spec/a.md": "" }), ["scripts/documented.mjs", "scripts/orphan.mjs"]);
-    const files = [...new Set(git(["ls-files", "-z", "--cached", "--others", "--exclude-standard"]).toString().split("\0"))].filter((path) => path && existsSync(REPO + path) && lstatSync(REPO + path).isFile());
+    const twins = { "scripts/a/tool.sh": "usage: tool.sh, or scripts/a/tool.sh\n", "scripts/b/tool.sh": "" };
+    const twinsWith = (path, text) => unusedIn({ ...twins, [path]: text });
+    assert.deepEqual(twinsWith("README.md", "Run `scripts/a/tool.sh`."), ["scripts/b/tool.sh"], "a path names one of two scripts that share a file name");
+    assert.deepEqual(twinsWith("README.md", "Run a/tool.sh, not other/tool.sh."), ["scripts/b/tool.sh"]);
+    assert.deepEqual(twinsWith("scripts/b/run.test.sh", "./tool.sh; tool.sh"), ["scripts/a/tool.sh"], "a script's neighbour comes first");
+    assert.deepEqual(twinsWith("scripts/c/run.test.sh", '"$here/../b/tool.sh"'), ["scripts/a/tool.sh"]);
+    assert.deepEqual(twinsWith("scripts/c/run.test.sh", '"$root/scripts/a/tool.sh"'), ["scripts/b/tool.sh"]);
+    assert.deepEqual(twinsWith("scripts/c/run.test.sh", '"$here/tool.sh"'), [], "a folder known only at run time could be either");
+    const files = [...new Set(git(["ls-files", "-z"]).toString().split("\0"))].filter((path) => path && existsSync(REPO + path) && lstatSync(REPO + path).isFile());
     assert.deepEqual(unusedScripts(files, (path) => readFileSync(REPO + path, "utf8")), [], "nothing in the repository names these: delete them, or say in a guide or README when to run them");
   });
   test("NOTICE names existing repository paths, a wrapped one included", () => {

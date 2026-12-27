@@ -334,14 +334,11 @@
     },
     "appIconTintWithTheme": {
       "macos": "implemented",
-      "windows": "tracked:#13145",
+      "windows": "implemented",
       "linux": "tracked:#13145",
       "iphone": "implemented",
       "android": "implemented",
-      "mobileBasis": "alternate-app-icon-tint",
-      "needs": [
-        "stub:ardia-app.app_icon_choice#icon_theme"
-      ]
+      "mobileBasis": "alternate-app-icon-tint"
     },
     "appLinksFirst": {
       "macos": "implemented",
@@ -831,7 +828,7 @@
     },
     "mouseGestures": {
       "macos": "implemented",
-      "windows": "tracked:#12409",
+      "windows": "implemented",
       "linux": "tracked:#12409",
       "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
       "android": "desktop-only:desktop-pointer-and-keyboard-ux",
@@ -1350,14 +1347,11 @@
     },
     "swipeBetweenTabs": {
       "macos": "implemented",
-      "windows": "tracked:#12394",
+      "windows": "implemented",
       "linux": "tracked:#12394",
       "iphone": "implemented",
       "android": "implemented",
-      "mobileBasis": "built-in-bar-tab-swipe",
-      "needs": [
-        "stub:ardia-app.page_swipe#system_swipe_enabled"
-      ]
+      "mobileBasis": "built-in-bar-tab-swipe"
     },
     "switchToExistingTab": {
       "macos": "implemented",
@@ -1593,7 +1587,7 @@
     },
     "capture": {
       "macos": "implemented",
-      "windows": "tracked:#12460",
+      "windows": "implemented",
       "linux": "tracked:#12460",
       "iphone": "desktop-only:desktop-workflow-command",
       "android": "desktop-only:desktop-workflow-command",
@@ -1610,7 +1604,7 @@
     },
     "captureVisiblePage": {
       "macos": "implemented",
-      "windows": "tracked:#12460",
+      "windows": "implemented",
       "linux": "tracked:#12460",
       "iphone": "desktop-only:desktop-workflow-command",
       "android": "desktop-only:desktop-workflow-command",

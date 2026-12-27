@@ -1015,8 +1015,10 @@ certificates show as in Chrome (ungoogled's `disable-fedcm-by-default` and `Remo
 Helium also adds fingerprinting noise (canvas, audio, hardware concurrency), a Global Privacy Control pref (off by
 default) and flags for ECH and QUIC v2, and turns `InfiniteTabsFreezing` on by default. Sites get the whole
 `Accept-Language` list, as in Chrome: Helium 0.23.4 no longer shortens it (imputnet/helium#3151).
-HTTPS-First in its balanced mode turns itself on by default (`HttpsFirstBalancedModeAutoEnable`): Helium's
-`prefer-https-by-default` did that until Chromium 157 made it the default. Inox's prefs, Safe Browsing compiled out (`safe_browsing_mode=0`), MV2 and no
+HTTPS-First starts in its strict mode: step 3 registers `https_only_mode_enabled` as true, so Chromium asks before
+every site without HTTPS except localhost. A profile that turns Settings › Warn before every insecure site off gets
+the balanced mode, which was the default before. The default is registered rather than set at launch because Chromium
+forgets every "Continue to site" answer when the pref changes. Inox's prefs, Safe Browsing compiled out (`safe_browsing_mode=0`), MV2 and no
 field trials are as before.
 
 **Ungoogled patches Helium leaves out that we carry**, as `chromium-ungoogled-*` patches (BSD-3-Clause, as we

@@ -19,12 +19,8 @@ inline void SetHttpsOnlyMode(Profile* profile, bool on) {
     return;
   }
   PrefService* service = profile->GetPrefs();
-  if (on) {
-    service->SetBoolean(prefs::kHttpsOnlyModeEnabled, true);
-    return;
-  }
-  service->ClearPref(prefs::kHttpsFirstBalancedMode);
-  service->ClearPref(prefs::kHttpsOnlyModeEnabled);
+  service->SetBoolean(prefs::kHttpsFirstBalancedMode, !on);
+  service->SetBoolean(prefs::kHttpsOnlyModeEnabled, on);
 }
 
 }

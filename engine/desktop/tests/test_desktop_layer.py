@@ -2782,7 +2782,7 @@ int main() {
   regular.prefs.RegisterBool(password_manager::prefs::kCredentialsEnableService, true);
   regular.prefs.RegisterBool(autofill::prefs::kAutofillProfileEnabled, true);
   regular.prefs.RegisterBool(autofill::prefs::kAutofillCreditCardEnabled, false);
-  regular.prefs.RegisterBool(prefs::kHttpsOnlyModeEnabled, false);
+  regular.prefs.RegisterBool(prefs::kHttpsOnlyModeEnabled, true);
   regular.prefs.RegisterBool(prefs::kHttpsFirstBalancedMode, false);
   manager.loaded[regular.path] = &regular;
 
@@ -2811,7 +2811,7 @@ int main() {
     assert(info.FindBool("addressesAutofilled") == true);
     assert(info.FindBool("cardsAutofilled") == false);
     assert(info.FindBool("preloadPages") == false);
-    assert(info.FindBool("httpsOnly") == false);
+    assert(info.FindBool("httpsOnly") == true);
   }
 
   for (const auto& [flag, expect_on] : std::vector<std::pair<const char*, bool>>{
@@ -2841,7 +2841,6 @@ int main() {
   }
 
   {
-    regular.prefs.SetBoolean(prefs::kHttpsFirstBalancedMode, false);
     base::DictValue off;
     off.Set("op", "setFlag");
     off.Set("profile", "");
@@ -2849,8 +2848,7 @@ int main() {
     off.Set("on", false);
     assert(run(off).FindBool("ok") == true);
     assert(!ardia::HttpsOnlyMode(&regular));
-    assert(!regular.prefs.HasPrefPath(prefs::kHttpsOnlyModeEnabled));
-    assert(!regular.prefs.HasPrefPath(prefs::kHttpsFirstBalancedMode));
+    assert(regular.prefs.GetBoolean(prefs::kHttpsFirstBalancedMode));
   }
 
   {
@@ -2891,7 +2889,7 @@ int main() {
     otr.path = base::FilePath("/data/Default");
     otr.off_the_record = true;
     otr.prefs.RegisterBool(password_manager::prefs::kCredentialsEnableService, true);
-    otr.prefs.RegisterBool(prefs::kHttpsOnlyModeEnabled, false);
+    otr.prefs.RegisterBool(prefs::kHttpsOnlyModeEnabled, true);
     regular.otr = &otr;
     const base::DictValue live_otr = run(req);
     assert(live_otr.FindBool("offTheRecord") == true);

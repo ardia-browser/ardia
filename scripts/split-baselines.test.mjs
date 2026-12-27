@@ -101,3 +101,11 @@ test("the split baselines are in use and the old single files stay gone", () => 
     for (const folder of ["tools/lint-rules", "scripts"]) assert.ok(!existsSync(join(root, folder, old)), `nothing reads ${folder}/${old}; move its entries into ${RATCHET}/ or ${STRUCTURE}/`);
   }
 });
+
+test("git keeps a baseline file whatever its source file is called", () => {
+  const sources = ["crates/one/src/report.rs", "crates/one/src/build/mod.rs", "crates/one/src/output/dist/coverage/lib.rs"];
+  const paths = sources.flatMap((path) => [held(path), `${STRUCTURE}/${path}.json`]);
+  const { status, stdout, stderr } = spawnSync("git", ["-C", root, "check-ignore", "--no-index", ...paths], { encoding: "utf8" });
+  assert.equal(stdout, "", "an ignored baseline passes here and is missing in CI");
+  assert.equal(status, 1, stderr);
+});

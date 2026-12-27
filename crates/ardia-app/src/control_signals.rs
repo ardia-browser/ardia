@@ -93,20 +93,29 @@ fn check_health_in_every_scope() {
 }
 
 pub fn note_app_active(active: bool) {
+    if let Some(name) = activation_event(&APP_ACTIVE, active, check_health_in_every_scope) {
+        crate::control_events::emit_in_every_scope(name, json!({}));
+    }
+}
+
+fn activation_event(
+    state: &AtomicU8,
+    active: bool,
+    check_health: impl FnOnce(),
+) -> Option<&'static str> {
     let next = if active { ACTIVE } else { INACTIVE };
-    let before = APP_ACTIVE.swap(next, Ordering::AcqRel);
+    let before = state.swap(next, Ordering::AcqRel);
+    if before == next {
+        return None;
+    }
     if active {
-        check_health_in_every_scope();
+        check_health();
     }
-    if before == UNKNOWN || before == next {
-        return;
-    }
-    let name = if active {
+    (before != UNKNOWN).then_some(if active {
         "app.activated"
     } else {
         "app.deactivated"
-    };
-    crate::control_events::emit_in_every_scope(name, json!({}));
+    })
 }
 
 pub fn note_sleep(asleep: bool) {
@@ -229,6 +238,27 @@ pub fn start() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn focus_samples_only_emit_changes_and_check_health_once_per_activation() {
+        for mask in 0u16..256 {
+            let state = AtomicU8::new(UNKNOWN);
+            let mut last = None;
+            for i in 0..8 {
+                let active = mask & (1 << i) != 0;
+                let mut checked = false;
+                let event = activation_event(&state, active, || checked = true);
+                assert_eq!(checked, active && last != Some(true));
+                let expected = match (last, active) {
+                    (Some(true), false) => Some("app.deactivated"),
+                    (Some(false), true) => Some("app.activated"),
+                    _ => None,
+                };
+                assert_eq!(event, expected);
+                last = Some(active);
+            }
+        }
+    }
 
     #[test]
     fn idle_thresholds_flip_once_each_way() {

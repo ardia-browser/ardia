@@ -3801,7 +3801,7 @@ pub struct DivInspectorState {
     pub base_style: Box<StyleRefinement>,
     /// Inspects the bounds of the element.
     pub bounds: Bounds<Pixels>,
-    /// Size of the children of the element, or `bounds.size` if it has no children.
+    #[allow(missing_docs)]
     pub content_size: Size<Pixels>,
 }
 
@@ -4767,7 +4767,12 @@ impl Element for Div {
             *handle.last_origin.borrow_mut() = bounds.origin - window.element_offset();
         }
         let content_size = if child_layout_ids.is_empty() {
-            bounds.size
+            if let Some(scroll_handle) = interactivity.tracked_scroll_handle.as_ref() {
+                let mut state = scroll_handle.0.borrow_mut();
+                state.bounds_are_uniform = false;
+                state.child_bounds.clear();
+            }
+            Size::default()
         } else if let Some(lazy) = extra
             .scroll_cull
             .as_mut()
@@ -6356,6 +6361,9 @@ impl Interactivity {
                                 let is_activation_key = (stroke.key.eq("enter")
                                     || stroke.key.eq("space"))
                                     && !stroke.modifiers.modified();
+                                if is_activation_key && event.is_held {
+                                    return;
+                                }
                                 *pending_keyboard_down.borrow_mut() =
                                     is_activation_key.then_some(window.focus_generation);
                             }
@@ -6797,6 +6805,7 @@ impl Interactivity {
                         !window.last_input_was_touch() && group_hitbox_id.is_hovered(window)
                     } else if let Some(element_state) = element_state {
                         !window.last_input_was_touch()
+                            && !window.last_input_was_keyboard()
                             && element_state
                                 .hover_state
                                 .as_ref()
@@ -6816,6 +6825,7 @@ impl Interactivity {
                     !window.last_input_was_touch() && hitbox.is_hovered(window)
                 } else if let Some(element_state) = element_state {
                     !window.last_input_was_touch()
+                        && !window.last_input_was_keyboard()
                         && element_state
                             .hover_state
                             .as_ref()
@@ -8493,8 +8503,8 @@ mod tests {
     use super::*;
     use crate::{
         AnyWindowHandle, AppContext as _, Context, GestureTuning, InputEvent, IntoElement,
-        Keystroke, MouseMoveEvent, TestAppContext, TouchEvent, TouchId, canvas,
-        util::FluentBuilder as _,
+        Keystroke, MouseMoveEvent, ScrollDelta, TestAppContext, TouchEvent, TouchId,
+        VisualTestContext, canvas, util::FluentBuilder as _,
     };
     use std::{cell::Cell, rc::Weak};
 
@@ -8832,6 +8842,58 @@ mod tests {
         cx.update_window(any_window, |_, window, cx| window.draw(cx).clear(cx))
             .unwrap();
         assert_eq!(*hover_transitions.borrow(), [true, false]);
+    }
+
+    #[gpui::test]
+    fn group_drag_over_applies_to_elements_without_other_interactivity(cx: &mut TestAppContext) {
+        struct DraggedItem;
+        struct View;
+
+        impl Render for View {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .size_full()
+                    .child(
+                        div()
+                            .id("source")
+                            .size(px(20.))
+                            .on_drag(DraggedItem, |_, _, _, cx| cx.new(|_| crate::Empty)),
+                    )
+                    .child(
+                        div().size(px(50.)).group("target").child(
+                            div()
+                                .size(px(10.))
+                                .bg(crate::red())
+                                .group_drag_over::<DraggedItem>("target", |style| {
+                                    style.bg(crate::blue())
+                                }),
+                        ),
+                    )
+            }
+        }
+
+        fn paints(cx: &mut crate::VisualTestContext, color: crate::Hsla) -> bool {
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+                window
+                    .painted_quads()
+                    .iter()
+                    .any(|quad| quad.background == color.into())
+            })
+        }
+
+        let (_, cx) = cx.add_window_view(|_, _| View);
+        let left = crate::MouseButton::Left;
+        cx.simulate_mouse_down(point(px(5.), px(5.)), left, crate::Modifiers::none());
+        cx.simulate_mouse_move(point(px(15.), px(15.)), left, crate::Modifiers::none());
+        assert!(cx.update(|_, cx| cx.has_active_drag()));
+        assert!(paints(cx, crate::red()) && !paints(cx, crate::blue()));
+        cx.simulate_mouse_move(point(px(40.), px(60.)), left, crate::Modifiers::none());
+        assert!(paints(cx, crate::blue()) && !paints(cx, crate::red()));
+
+        cx.simulate_mouse_move(point(px(200.), px(200.)), left, crate::Modifiers::none());
+        assert!(paints(cx, crate::red()) && !paints(cx, crate::blue()));
     }
 
     #[gpui::test]
@@ -9919,13 +9981,26 @@ mod tests {
     }
 
     fn key_down(cx: &mut TestAppContext, window: AnyWindowHandle, key: &str) {
+        dispatch_key_down(cx, window, key, false);
+    }
+
+    fn key_repeat(cx: &mut TestAppContext, window: AnyWindowHandle, key: &str) {
+        dispatch_key_down(cx, window, key, true);
+    }
+
+    fn dispatch_key_down(
+        cx: &mut TestAppContext,
+        window: AnyWindowHandle,
+        key: &str,
+        is_held: bool,
+    ) {
         let os = cx.read(|cx| cx.platform_info().os);
         let keystroke = Keystroke::parse_with_os(key, os).unwrap();
         cx.update_window(window, |_, window, cx| {
             window.dispatch_event(
                 KeyDownEvent {
                     keystroke,
-                    is_held: false,
+                    is_held,
                     prefer_character_input: false,
                 }
                 .to_platform_input(),
@@ -9974,6 +10049,45 @@ mod tests {
 
         // ...so neither element is clicked: "a" never saw the up, and "b"
         // never saw the down.
+        assert!(clicks.borrow().is_empty(), "clicks: {:?}", clicks.borrow());
+    }
+
+    #[test]
+    fn keyboard_activation_ignores_repeats_after_focus_change() {
+        let (mut cx, window, clicks, focus_a, focus_b) = setup_keyboard_activation_test();
+
+        focus_and_draw(&mut cx, window, &focus_a);
+        key_down(&mut cx, window, "enter");
+        focus_and_draw(&mut cx, window, &focus_b);
+        key_repeat(&mut cx, window, "enter");
+        key_up(&mut cx, window, "enter");
+
+        assert!(clicks.borrow().is_empty(), "clicks: {:?}", clicks.borrow());
+    }
+
+    #[test]
+    fn keyboard_activation_survives_its_own_repeats() {
+        let (mut cx, window, clicks, focus_a, _focus_b) = setup_keyboard_activation_test();
+
+        focus_and_draw(&mut cx, window, &focus_a);
+        key_down(&mut cx, window, "space");
+        key_repeat(&mut cx, window, "space");
+        key_repeat(&mut cx, window, "space");
+        key_up(&mut cx, window, "space");
+
+        assert_eq!(*clicks.borrow(), vec!["a"]);
+    }
+
+    #[test]
+    fn keyboard_activation_cleared_by_repeats_of_another_key() {
+        let (mut cx, window, clicks, focus_a, _focus_b) = setup_keyboard_activation_test();
+
+        focus_and_draw(&mut cx, window, &focus_a);
+        key_down(&mut cx, window, "a");
+        key_down(&mut cx, window, "enter");
+        key_repeat(&mut cx, window, "a");
+        key_up(&mut cx, window, "enter");
+
         assert!(clicks.borrow().is_empty(), "clicks: {:?}", clicks.borrow());
     }
 
@@ -10135,6 +10249,91 @@ mod tests {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             self.0.take().unwrap()
         }
+    }
+
+    #[gpui::test]
+    fn empty_scroll_container_does_not_scroll_by_its_padding(cx: &mut TestAppContext) {
+        struct Viewport {
+            handle: ScrollHandle,
+            has_child: bool,
+        }
+
+        impl Render for Viewport {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .id("viewport")
+                    .size(px(100.))
+                    .p(px(12.))
+                    .overflow_scroll()
+                    .track_scroll(&self.handle)
+                    .when(self.has_child, |viewport| {
+                        viewport.child(div().flex_none().size(px(200.)))
+                    })
+            }
+        }
+
+        let handle = ScrollHandle::new();
+        let (view, cx) = cx.add_window_view(|_, _| Viewport {
+            handle: handle.clone(),
+            has_child: true,
+        });
+        let scroll = ScrollEvent {
+            position: point(px(50.), px(50.)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-20.))),
+            ..Default::default()
+        };
+        cx.simulate_event(scroll.clone());
+        assert_eq!(handle.offset().y, px(-20.));
+        assert_eq!(handle.children_count(), 1);
+
+        view.update(cx, |view, cx| {
+            view.has_child = false;
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(handle.children_count(), 0);
+        assert_eq!(handle.bounds_for_item(0), None);
+        assert_eq!(handle.max_offset(), Point::default());
+        assert_eq!(handle.offset(), Point::default());
+
+        cx.simulate_event(scroll);
+        assert_eq!(handle.offset(), Point::default());
+    }
+
+    #[gpui::test]
+    fn images_do_not_scroll_by_their_padding(cx: &mut TestAppContext) {
+        fn check(cx: &mut VisualTestContext, build: impl FnOnce(&ScrollHandle) -> AnyElement) {
+            let handle = ScrollHandle::new();
+            handle.set_offset(point(px(-20.), px(-20.)));
+            cx.draw(Point::default(), size(px(100.), px(100.)), |_, cx| {
+                ScrollView::wrap(build(&handle), cx)
+            });
+            assert_eq!(handle.bounds().size, size(px(100.), px(100.)));
+            assert_eq!(handle.max_offset(), Point::default());
+            assert_eq!(handle.offset(), Point::default());
+        }
+
+        let cx = cx.add_empty_window();
+        check(cx, |handle| {
+            crate::img(Arc::new(crate::RenderImage::new(vec![image::Frame::new(
+                image::RgbaImage::new(1, 1),
+            )])))
+            .id("image")
+            .size_full()
+            .p(px(12.))
+            .overflow_scroll()
+            .track_scroll(handle)
+            .into_any_element()
+        });
+        check(cx, |handle| {
+            crate::svg()
+                .id("svg")
+                .size_full()
+                .p(px(12.))
+                .overflow_scroll()
+                .track_scroll(handle)
+                .into_any_element()
+        });
     }
 
     #[gpui::test]

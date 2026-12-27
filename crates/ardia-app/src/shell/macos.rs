@@ -1,6 +1,7 @@
 use super::{
     AnyWindowHandle, App, AppCoordinator, Arc, DownloadsChoice, DownloadsQuestion, Shell,
     ShellBackend, ShellMode, ShownWindow, UtilityWindowKind, WindowId, WindowKind,
+    floats_over_the_app,
 };
 
 #[path = "menu.rs"]
@@ -26,20 +27,21 @@ pub(super) fn install_shift_layer(cx: &mut App) {
 }
 
 impl ShellBackend for Shell {
+    const QUIT_WORDS: (&str, &str) = ("Quit", "quit");
     const SHOW_ONBOARDING_INTRO: bool = true;
+    const NEW_WINDOWS_ASK_FOR_THE_FRONT: bool = false;
+    const QUIT_QUESTIONS_ARE_APP_WIDE: bool = true;
 
-    fn install_controls(cx: &mut App, mode: ShellMode) {
+    fn install_identity(_: &mut App) {}
+
+    fn install_controls(cx: &mut App, mode: ShellMode, coordinator: &Arc<AppCoordinator>) {
         if mode == ShellMode::Standalone {
             menu::bind_menu_keys(cx);
         }
-    }
-
-    fn install_scripting(cx: &mut App, coordinator: &Arc<AppCoordinator>) {
         crate::scripting::mac::install(cx, coordinator.clone());
-    }
-
-    fn window_closed(coordinator: &AppCoordinator, closed: gpui::WindowId) {
-        coordinator.unregister_settings_window(closed);
+        let app = coordinator.clone();
+        cx.on_window_closed(move |_, closed| app.unregister_settings_window(closed))
+            .detach();
     }
 
     fn observe_browser(
@@ -83,7 +85,11 @@ impl ShellBackend for Shell {
         }
     }
 
-    fn utility_placement(kind: UtilityWindowKind) -> Option<ardia_ui::UtilityPlacement> {
+    fn utility_placement(
+        kind: UtilityWindowKind,
+        _: Option<&std::path::Path>,
+        _: &App,
+    ) -> Option<ardia_ui::UtilityPlacement> {
         if let Some(saved) = crate::window_frames::saved_utility_placement(kind) {
             return Some(saved);
         }
@@ -101,8 +107,10 @@ impl ShellBackend for Shell {
             log::warn!("the question for quit {attempt} couldn't close: {problem}");
         }
     }
+}
 
-    fn ask_without_a_window(
+impl Shell {
+    pub(super) fn ask_without_a_window(
         coordinator: &AppCoordinator,
         question: DownloadsQuestion,
         _: bool,
@@ -180,10 +188,14 @@ impl ShellBackend for Shell {
             && !flag(unsafe { msg_send![ns_window, isMiniaturized] })
             && flag(unsafe { msg_send![ns_window, isOnActiveSpace] })
     }
-}
 
-impl Shell {
-    pub(super) fn note_app_active(_: &AppCoordinator, _: bool) {}
+    pub(super) fn answer_dock_click(app: &AppCoordinator, cx: &mut App) {
+        app.answer_dock_click(cx, Self::shown_on_this_space, || {
+            Self::shown_windows().iter().any(floats_over_the_app)
+        });
+    }
+
+    pub(super) fn note_app_active(_: &AppCoordinator, _: bool, _: bool) {}
 
     pub(super) fn ask_about_quitting_with_downloads(
         &mut self,
@@ -193,7 +205,8 @@ impl Shell {
     ) {
         use ardia_engine::macos::dialogs::Alert;
         let question = DownloadsQuestion::new(count, true);
-        let parent = cx.active_window().and_then(|handle| {
+        let active = cx.active_window();
+        let parent = active.and_then(|handle| {
             handle
                 .update(cx, |_, window, _| {
                     crate::host_window::backend::sheet_parent(window)
@@ -209,9 +222,12 @@ impl Shell {
         )
         .dismissable_as(&crate::close_warnings::quit_question_tag(attempt))
         .show(parent.as_ref());
+        let asking = self.quit_asks_in(active.filter(|_| parent.is_some()));
         let coordinator = self.coordinator.clone();
         self.coordinator.spawn(async move {
-            match reply.await {
+            let answer = reply.await;
+            drop(asking);
+            match answer {
                 Ok(response) if response.dismissed => {
                     ardia_telemetry::counts::count("quit_questions_dismissed");
                     log::info!("the downloads question closed because its quit ended");

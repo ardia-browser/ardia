@@ -220,7 +220,7 @@ impl Companion {
         host: &dyn Host,
         now: Millis,
     ) -> Result<CycleOutput, CompanionError> {
-        let now = input.now.unwrap_or(now);
+        let (now, passed) = (input.now.unwrap_or(now), host.passed_ms());
         let c = self.state_mut()?;
         let history_removed = removals_of(c);
         let visits_due = due_of(c);
@@ -244,6 +244,7 @@ impl Companion {
             clock: clock::clock(&c.device, c.clock.as_deref(), now),
             device: c.device.clone(),
             now,
+            passed,
             retiring: input.retiring,
             published: 0,
             changed: 0,
@@ -251,10 +252,16 @@ impl Companion {
             recovered: false,
         };
         c.ghosts.retain(|g| float(now) - g.since.0 < GHOST_MS);
+        let scopes_before = c.scopes.len();
+        let seen_before = seen_by_device(c);
         let work = take_work(c);
         let outcome = scopes_run(c, &work, input, &mut run);
         put_work(c, &work);
-        outcome?;
+        if let Err(err) = outcome {
+            self.clear_view();
+            return Err(err.into());
+        }
+        let scopes_changed = c.scopes.len() != scopes_before || seen_by_device(c) != seen_before;
         c.clock = Some(run.clock.last());
         forget_old_sends(c, float(now));
         let received = if input.retiring {
@@ -273,8 +280,10 @@ impl Companion {
             pending: run.pending,
             saved: false,
         };
-        out.saved = self.save(run.published > 0 || run.changed > 0 || run.recovered, host);
+        let dirty = run.published > 0 || run.changed > 0 || run.recovered;
+        out.saved = self.save(dirty, host);
         if !input.retiring
+            && (dirty || scopes_changed || !self.has_view())
             && let Some(c) = self.state()
         {
             let view = build_view(&c.scopes, &c.device);
@@ -291,4 +300,17 @@ impl Companion {
         self.view_is_new(js_json(&serde_json::to_value(&view).unwrap_or(Value::Null)));
         Ok(view)
     }
+}
+
+fn seen_by_device(c: &CompanionState) -> std::collections::BTreeMap<String, i64> {
+    let mut out = std::collections::BTreeMap::new();
+    for scope in c.scopes.values() {
+        for (device, at) in &scope.seen {
+            let clamped = (*at).max(0);
+            out.entry(device.clone())
+                .and_modify(|prev: &mut i64| *prev = (*prev).max(clamped))
+                .or_insert(clamped);
+        }
+    }
+    out
 }

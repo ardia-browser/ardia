@@ -7,8 +7,8 @@ use crate::primitives::a11y::Accessible;
 use crate::scale::px;
 use ardia_state::commands::Command;
 use ardia_state::model::TabLayout;
+use ardia_state::platform::{Platform, PlatformProfile};
 use ardia_state::settings::{DEFAULT_PAGE_ZOOM_STOPS, OnLaunch, Settings, SettingsPatch};
-use ardia_state::shortcuts::Platform;
 use ardia_state::{Action, ProfileId};
 use ardia_theme::SidebarTextSize;
 use gpui::{AnyElement, IntoElement, ParentElement, SharedString, Styled, div, prelude::*};
@@ -32,6 +32,8 @@ use crate::settings::rows::{self, Act, Control, Custom, Pane, Row, rows_for};
 use crate::settings::shortcut_rows::{command_rows, expanded_rows, menu_anchor};
 
 mod app_icon;
+#[cfg_attr(target_os = "macos", path = "panes/macos.rs")]
+mod platform;
 mod shortcut_names;
 
 use crate::settings::subpages::Preferences;
@@ -142,13 +144,6 @@ pub fn body_text() -> gpui::Div {
 
 pub fn caption_text() -> gpui::Div {
     TextRole::Caption.apply(div())
-}
-
-pub fn small_text() -> gpui::Div {
-    use crate::primitives::tokens::{line_height, type_size};
-    div()
-        .text_size(px(type_size::small()))
-        .line_height(px(line_height::body()))
 }
 
 pub fn snap(value: f64, min: f64, max: f64, step: f64) -> f64 {
@@ -428,7 +423,7 @@ pub(super) fn shortcut_map(view: &SettingsWindowView) -> Rc<ardia_state::shortcu
             SameArc(view.state.settings.clone()),
             SameArc(view.state.profile_order.clone()),
         ),
-        |_| view.state.shortcut_map(Platform::current()),
+        |_| view.state.current_shortcut_map(),
     )
 }
 
@@ -448,10 +443,10 @@ fn command_variant_title(id: &str) -> String {
         .unwrap_or_default()
 }
 
-fn custom_switcher_query(map: &ardia_state::shortcuts::ShortcutMap, platform: Platform) -> String {
+fn custom_switcher_query(map: &ardia_state::shortcuts::ShortcutMap) -> String {
     use ardia_state::ctrl_tab_keys as keys;
     match keys::ctrl_tab_custom_target(map) {
-        Some(keys::CtrlTabCustomTarget::Combo(combo)) => combo.format(platform),
+        Some(keys::CtrlTabCustomTarget::Combo(combo)) => combo.current_format(),
         Some(keys::CtrlTabCustomTarget::Command(id)) => command_variant_title(id),
         None => String::new(),
     }
@@ -459,16 +454,15 @@ fn custom_switcher_query(map: &ardia_state::shortcuts::ShortcutMap, platform: Pl
 
 fn custom_ctrl_tab_note(view: &SettingsWindowView) -> Option<AnyElement> {
     use ardia_state::ctrl_tab_keys as keys;
-    let platform = Platform::current();
     let map = shortcut_map(view);
     if keys::ctrl_tab_keys(&map) != keys::CtrlTabKeys::Custom {
         return None;
     }
     let p = view.look.p;
-    let query = custom_switcher_query(&map, platform);
+    let query = custom_switcher_query(&map);
     let restored = keys::ctrl_tab_combos(&map)
         .map(|combos| keys::ctrl_tab_overrides(&view.state.settings.shortcuts, combos, &map));
-    let switch_key = switch_tabs_key(platform);
+    let switch_key = switch_tabs_key(PlatformProfile::current().platform);
     let mut use_ctrl_tab = PushButton::new("ctrl-tab-use", format!("Use {switch_key}"), &p);
     use_ctrl_tab = match restored {
         Some(shortcuts) => {
@@ -551,11 +545,10 @@ pub fn description(view: &SettingsWindowView, row: &Row) -> Option<SharedString>
             if let Some(warning) = auto_hide_conflicts(view) {
                 return Some(warning.into());
             }
-            let platform = Platform::current();
             let keys = shortcut_map(view)
                 .primary("toggleSidebar")
                 .map(|shortcut| {
-                    crate::i18n::tf(" {keys} toggles.", &[("keys", &shortcut.format(platform))])
+                    crate::i18n::tf(" {keys} toggles.", &[("keys", &shortcut.current_format())])
                 })
                 .unwrap_or_default();
             Some(crate::i18n::tf(
@@ -570,13 +563,12 @@ pub fn description(view: &SettingsWindowView, row: &Row) -> Option<SharedString>
             ))
         }
         "appearance.minimalismMode" => {
-            let platform = Platform::current();
             let keys = view
                 .state
-                .shortcut_map(platform)
+                .current_shortcut_map()
                 .primary("toggleMinimalism")
                 .map(|shortcut| {
-                    crate::i18n::tf(" {keys} toggles it.", &[("keys", &shortcut.format(platform))])
+                    crate::i18n::tf(" {keys} toggles it.", &[("keys", &shortcut.current_format())])
                 })
                 .unwrap_or_default();
             Some(crate::i18n::tf(
@@ -639,11 +631,9 @@ pub fn description(view: &SettingsWindowView, row: &Row) -> Option<SharedString>
         "general.engineMode" if view.host.engine_mode_switching() => {
             Some(crate::settings::engines::mode_footer(view))
         }
-        "general.openAtLogin" if view.login.is_some_and(|login| login.needs_approval) => Some(
-            crate::platform_copy::PlatformCopy::current()
-                .open_at_login_approval
-                .to_owned(),
-        ),
+        "general.openAtLogin" if view.login.is_some_and(|login| login.needs_approval) => {
+            Some(crate::platform_copy::OPEN_AT_LOGIN_APPROVAL.to_owned())
+        }
         "profiles.icon"
         | "profiles.syncThisProfile"
         | "profiles.clearBrowsingData"
@@ -1162,10 +1152,10 @@ fn toggle(
 }
 
 pub fn toggle_label(key: &str) -> SharedString {
-    toggle_label_on(ardia_state::shortcuts::Platform::current(), key).into()
+    toggle_label_on(PlatformProfile::current().platform, key).into()
 }
 
-pub fn toggle_label_on(platform: ardia_state::shortcuts::Platform, key: &str) -> String {
+pub fn toggle_label_on(platform: Platform, key: &str) -> String {
     let title = match key {
         "shareDiagnostics" => crate::settings::data::SHARING_TOGGLE,
         "sidebarTextContrast" => "Higher contrast sidebar text",
@@ -1958,90 +1948,7 @@ type MenuLayout = (
 
 fn menu_layout() -> &'static MenuLayout {
     static LAYOUT: OnceLock<MenuLayout> = OnceLock::new();
-    LAYOUT.get_or_init(build_menu_paths)
-}
-
-#[cfg(target_os = "macos")]
-fn build_menu_paths() -> MenuLayout {
-    use crate::settings::shortcut_rows::listed_per_variant;
-    use ardia_engine::macos::menu::{Menu, MenuContext, MenuItem, dia_menu_bar};
-    fn shortcut_id(id: &str, arg: Option<&str>) -> String {
-        match (id, arg) {
-            ("quit", _) => "std:quit:".to_owned(),
-            (id, Some(arg)) if listed_per_variant(id) => format!("{id}:{arg}"),
-            _ => id.to_owned(),
-        }
-    }
-
-    fn walk(
-        menu: &Menu,
-        hidden: bool,
-        path: &mut Vec<String>,
-        out: &mut HashMap<String, Vec<String>>,
-    ) {
-        path.push(menu.title.clone());
-        for item in &menu.items {
-            match item {
-                MenuItem::Command(command)
-                    if (command.hidden == hidden && command.arg.is_none())
-                        || (!hidden && listed_per_variant(&command.command)) =>
-                {
-                    let id = shortcut_id(&command.command, command.arg.as_deref());
-                    out.entry(id).or_insert_with(|| path.clone());
-                }
-                MenuItem::Standard(standard)
-                    if !hidden && !standard.hidden && !standard.alternate =>
-                {
-                    out.entry(format!("std:{}", standard.action))
-                        .or_insert_with(|| path.clone());
-                }
-                MenuItem::Submenu(menu) => walk(menu, hidden, path, out),
-                _ => {}
-            }
-        }
-        path.pop();
-    }
-    let bar = dia_menu_bar(&MenuContext {
-        app_name: "Ardia".to_owned(),
-        ..MenuContext::default()
-    });
-    let mut out = HashMap::new();
-    for hidden in [false, true] {
-        for menu in &bar.menus {
-            walk(menu, hidden, &mut Vec::new(), &mut out);
-        }
-    }
-    let order = bar.menus.iter().map(|menu| menu.title.clone()).collect();
-    let mut positions = HashMap::new();
-    fn standards(items: &[MenuItem], positions: &mut HashMap<String, usize>, at: &mut usize) {
-        for item in items {
-            match item {
-                MenuItem::Command(command) => {
-                    let id = shortcut_id(&command.command, command.arg.as_deref());
-                    positions.entry(id).or_insert(*at);
-                    *at += 1;
-                }
-                MenuItem::Standard(standard) => {
-                    positions
-                        .entry(format!("std:{}", standard.action))
-                        .or_insert(*at);
-                    *at += 1;
-                }
-                MenuItem::Submenu(menu) => standards(&menu.items, positions, at),
-                MenuItem::Separator => {}
-            }
-        }
-    }
-    let mut at = 0;
-    for menu in &bar.menus {
-        standards(&menu.items, &mut positions, &mut at);
-    }
-    (out, order, positions)
-}
-
-#[cfg(not(target_os = "macos"))]
-fn build_menu_paths() -> MenuLayout {
-    (HashMap::new(), Vec::new(), HashMap::new())
+    LAYOUT.get_or_init(platform::build_menu_paths)
 }
 
 #[derive(Clone)]
@@ -2135,11 +2042,10 @@ fn shortcut_sections(
     filter: ShortcutFilter,
     layer: &ardia_state::shortcuts::ShiftLayer,
 ) -> ShortcutSections {
-    let platform = Platform::current();
     let filter_query = query.trim().to_lowercase();
     let words: Vec<&str> = filter_query.split_whitespace().collect();
-    let combo = ardia_state::shortcuts::Shortcut::parse_search(query, platform);
-    let combo_keys = combo.map(|combo| (combo, combo.format(platform)));
+    let combo = ardia_state::shortcuts::Shortcut::current_search(query);
+    let combo_keys = combo.map(|combo| (combo, combo.current_format()));
     let mut found_by_keyword = false;
     let indices: Vec<usize> = resolved
         .iter()
@@ -2242,7 +2148,7 @@ fn other_keys(
 }
 
 fn resolve_shortcuts(view: &SettingsWindowView) -> Vec<ResolvedShortcut> {
-    let platform = Platform::current();
+    let platform = PlatformProfile::current().platform;
     let sources = ardia_state::shortcuts::default_sources(platform, &view.state.profile_order);
     let overrides = &view.state.settings.shortcuts;
     let map = crate::keybindings::resolve_bindings_on(&sources, overrides, &view.shift_layer);
@@ -3072,8 +2978,7 @@ fn custom_control(view: &SettingsWindowView, row: &'static Row, which: Custom) -
         Custom::TabCorners => tab_corners(view, row),
         Custom::CtrlTab => {
             let (label, command) = if ctrl_tab_is_custom(view) {
-                let platform = Platform::current();
-                let query = custom_switcher_query(&view.state.shortcut_map(platform), platform);
+                let query = custom_switcher_query(&view.state.current_shortcut_map());
                 (
                     "Show shortcut",
                     SharedString::from(format!("{}{query}", super::KEYS_COMMAND)),
@@ -3859,7 +3764,7 @@ pub(crate) fn key_hit_list(view: &SettingsWindowView) -> Rc<Listed<KeyHit>> {
 const RESULT_ROW_ESTIMATE: f32 = 38.0;
 
 fn resolve_key_hits(view: &SettingsWindowView) -> Vec<KeyHit> {
-    let platform = Platform::current();
+    let platform = PlatformProfile::current().platform;
     let Some(combo) = ardia_state::shortcuts::Shortcut::parse_search(&view.query, platform) else {
         return Vec::new();
     };

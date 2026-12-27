@@ -1,9 +1,12 @@
-use std::ffi::c_char;
+use std::ffi::{c_char, c_void};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 
 use serde_json::json;
 
-use super::{call_json, ensure_bridge_host, ffi, status_error, submit_async};
+use super::{
+    HOST_INSTALLED, bridge_host, call_json, ensure_bridge_host, ffi, status_error, submit_async,
+};
 use crate::abi::c_string;
 use crate::error::{EngineError, EngineResult};
 use crate::reply::{Completion, Reply};
@@ -129,6 +132,19 @@ pub fn install_app_events(urls: bool, reopen: bool) -> EngineResult<()> {
     checked(unsafe { ffi::ardia_bridge_install_app_events(urls, reopen) })
 }
 
+#[doc(hidden)]
+pub fn install_bridge_host_for_test(
+    event: unsafe extern "C" fn(*mut c_void, *const c_char),
+) -> EngineResult<()> {
+    let host = ffi::BridgeHost {
+        event,
+        ..bridge_host()
+    };
+    checked(unsafe { ffi::ardia_bridge_install(&host) })?;
+    HOST_INSTALLED.store(true, Ordering::Release);
+    Ok(())
+}
+
 pub fn ask_before_terminating() -> EngineResult<()> {
     super::ensure_bridge_host()?;
     checked(unsafe { ffi::ardia_bridge_ask_before_terminating() })
@@ -176,6 +192,14 @@ pub fn set_handoff(
                 .map_or(std::ptr::null(), |title| title.as_ptr()),
         )
     })
+}
+
+impl crate::ClipboardText for super::MacEngine {
+    fn read_clipboard_text(&self, _only_private: bool) -> Reply<String> {
+        Reply::err(EngineError::Unsupported("read the clipboard"))
+    }
+
+    fn write_private_clipboard_text(&self, _text: &str) {}
 }
 
 #[cfg(test)]

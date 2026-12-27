@@ -5,7 +5,7 @@ import Testing
 import WebKit
 @testable import ArdiaRuntime
 
-@Suite("Night Shade starts from the site's own state", .serialized, .timeLimit(.minutes(2)))
+@Suite("Night Shade starts from the site's own state", .serialized, .loadsPages, .timeLimit(.minutes(5)))
 struct NightShadeStartTests {
   let defaults: UserDefaults
   let sites: SiteStore
@@ -16,7 +16,7 @@ struct NightShadeStartTests {
   }
 
   func controller(global: SiteNightShade = .always, webView: WKWebView) -> NightShadeController {
-    NightShadeController(sites: sites, globalMode: { global }, webViews: { [(webView, false)] }, defaults: defaults)
+    NightShadeController(sites: sites, globalMode: { global }, webViews: { [(webView, webView.url?.host(), false)] }, defaults: defaults)
   }
 
   func webView() -> WKWebView {
@@ -40,13 +40,7 @@ struct NightShadeStartTests {
   func load(background: String, host: String, nonce: String, into webView: WKWebView) async throws {
     webView.loadHTMLString(Self.page(background: background, nonce: nonce), baseURL: URL(string: "https://\(host)/"))
     let ready = "window.__nonce === \"\(nonce)\" && document.readyState === \"complete\""
-    let deadline = Date.now.addingTimeInterval(20)
-    while Date.now < deadline {
-      if (try? await webView.evaluateJavaScript(ready)) as? Bool == true { return }
-      try await Task.sleep(for: .milliseconds(25))
-    }
-    Issue.record("timed out waiting for page \(nonce) on \(host)")
-    throw CancellationError()
+    try await waitForPage("page \(nonce) on \(host)") { (try? await webView.evaluateJavaScript(ready)) as? Bool == true }
   }
 
   func flag(_ name: String, in webView: WKWebView) async throws -> Bool? {

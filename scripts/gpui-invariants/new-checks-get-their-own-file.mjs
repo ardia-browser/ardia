@@ -4,12 +4,11 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { changeBase, gitIn } from "../lib/change-base.mjs";
 import { root } from "../lib/gpui-source.mjs";
+import { codeOnly } from "../lib/js-code.mjs";
 
 const OLD_FILE = "scripts/gpui-invariants.test.mjs";
 const FOLDER = "scripts/gpui-invariants";
 const git = gitIn(root);
-const quoted = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\[\s\S]|\$\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}|[^`\\])*`|(?<=(?:^|[=(,:;!&|?{}[\n]|=>|\breturn)\s*)\/(?![*/])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])+\/\w*/g;
-const codeOnly = (source) => source.replace(quoted, (token) => token[0] + token.slice(1, -1).replace(/[^\n]/g, " ") + token.at(-1));
 const checks = (source) => {
   const code = codeOnly(source);
   return [...code.matchAll(/(?<![.\w])test(?:\.\w+)?\(\s*(["'`])( *)\1/g)].map((call) => {

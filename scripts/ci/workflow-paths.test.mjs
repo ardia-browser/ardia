@@ -5294,7 +5294,12 @@ test("Mobile core coalesces main pushes, scopes ios_native without negations, sp
   assert.equal(uiSteps[uiTestIdx].run, 'swift test --disable-index-store -j "$(sysctl -n hw.ncpu)" --package-path apps/iphone/ArdiaUI --scratch-path .ci/ardia-ui');
   const simStep = xcSteps[simTestIdx];
   const joinIdx = xcSteps.findIndex((step) => step.wait?.includes("cas"));
-  assert.deepEqual(xcSteps[joinIdx].wait, ["cas", "spm"]);
+  assert.deepEqual(xcSteps[joinIdx].wait, ["cas", "packages"]);
+  const packages = xcSteps.findIndex((step) => step.id === "packages");
+  assert.deepEqual(xcSteps[packages - 1].wait, ["spm"], "the fetch reads whether the restore hit");
+  assert.equal(xcSteps[packages].if, "steps.spm.outputs.cache-hit != 'true'");
+  assert.ok(xcSteps[packages].background && packages < xcSteps.indexOf(xcRustEnv), "packages are fetched while Rust compiles");
+  assert.doesNotMatch(xcSteps[packages].run, /-project apps\/|> *packages\//, "the fetch works on a copy, so its stand-in framework never reaches the build");
   const sourcesJoin = xcSteps.findIndex((step) => step.wait?.includes("rust-sources"));
   assert.deepEqual(xcSteps.flatMap((step) => step.wait ?? []).sort(), xcSteps.filter((step) => step.background).map((step) => step.id).sort());
   assert.equal(xcExpand.id, "rust-sources");
@@ -5304,12 +5309,12 @@ test("Mobile core coalesces main pushes, scopes ios_native without negations, sp
   assert.equal(xcSteps[xcTimes].if, xcExpand.if);
   assert.ok(xcSteps.indexOf(xcRustEnv) < sourcesJoin && sourcesJoin < xcTimes);
   assert.ok(xcTimes < xcSteps.findIndex((step) => step.name === "Build the XCFramework"));
-  const readsRestores = xcSteps.findIndex((step) => /steps\.(?:cas|spm)\.|\.ci\/(?:cas|spm)\b|\$SCRATCH/.test(JSON.stringify([step.if, step.env, step.run, step.with?.key])));
+  const readsRestores = xcSteps.findIndex((step) => step.id !== "packages" && /steps\.(?:cas|spm)\.|\.ci\/(?:cas|spm)\b|\$SCRATCH/.test(JSON.stringify([step.if, step.env, step.run, step.with?.key])));
   assert.ok(xcSteps.indexOf(casRestore) < xcSteps.indexOf(xcRustEnv) && xcSteps.indexOf(xcRustEnv) < joinIdx);
   assert.equal(readsRestores, simTestIdx);
   assert.equal(joinIdx, simTestIdx - 1);
   assert.equal(simStep.env.RUN_MOBILE_CORE_TESTS, "${{ needs.changes.outputs.mobile_core_changed }}");
-  assert.ok(simStep.run.includes("ARDIA_SKIP_CONTENT_RULES=1 xcodebuild build"));
+  assert.ok(simStep.run.includes('ARDIA_SKIP_CONTENT_RULES=1 timed "iPhone app build" xcodebuild build'));
   assert.ok(simStep.run.includes('xcrun simctl bootstatus "$SIM_DEVICE" -b'));
   assert.ok(simStep.run.includes('xcrun simctl shutdown "$SIM_DEVICE"'));
   assert.equal((simStep.run.match(/COMPILATION_CACHE_LIMIT_SIZE=3G/g) ?? []).length, 2);
@@ -5549,7 +5554,7 @@ test("Mobile core seeds an isolated runtime SwiftPM directory on cold and warm c
     sysctl() { echo 4; }
     SCRATCH=.ci
     RUNNER_TEMP=tmp
-    mkdir -p "$SCRATCH/spm-iphone" "$SCRATCH/spm-runtime"
+    mkdir -p "$RUNNER_TEMP" "$SCRATCH/spm-iphone" "$SCRATCH/spm-runtime"
     xcodebuild() { test "$1" = -resolvePackageDependencies; }
     ${prepare}
     test -d tmp/spm-runtime
@@ -5732,7 +5737,7 @@ test("every sparse checkout holding a script that sources scripts/lib/cargo-path
   assert.deepEqual(sparseCheckoutsMissingCargoPath(allWorkflows(), dir), [], "add scripts/lib (cone) or /scripts/lib/cargo-path.sh (no-cone) to the sparse-checkout");
 });
 
-test("every path filter naming a script that sources scripts/lib/cargo-path.sh also watches the helper", () => {
+test("every path filter naming a script that sources the cargo helper also watches the helper", () => {
   assert.deepEqual(pathListsMissingCargoPath(allWorkflows()), [], `add "${CARGO_PATH}" next to the script in the paths or filters`);
 });
 
@@ -6029,14 +6034,15 @@ test("mobile-core cas-key produces daily prefix and zero-padded 4-hour UTC windo
   assert.equal(nextDay.window, "00");
 });
 
-test("mobile-core compiles the simulator tests while the simulator boots and beside the app build, and fails when any part fails", (t) => {
+test("mobile-core compiles the simulator tests while the simulator boots and beside the app build, and fails when any part fails or a runtime test didn't run", (t) => {
   const simStep = YAML.parse(workflow("mobile-core.yml")).jobs.xcframework.steps.find(
     (step) => step.name === "Simulator tests and app build",
   );
   const dir = mkdtempSync(join(tmpdir(), "mobile-sim-lanes-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, "packages/mobile-core"), { recursive: true });
-  mkdirSync(join(dir, "apps/iphone/ArdiaRuntime"), { recursive: true });
+  mkdirSync(join(dir, "apps/iphone/ArdiaRuntime/Tests"), { recursive: true });
+  writeFileSync(join(dir, "apps/iphone/ArdiaRuntime/Tests/ProbeTests.swift"), "@Test func a() {}\n@MainActor @Test(arguments: [1]) func b(n: Int) {}\n");
   mkdirSync(join(dir, ".ci/spm/checkouts"), { recursive: true });
 
   const runCase = (env) => {
@@ -6053,12 +6059,15 @@ test("mobile-core compiles the simulator tests while the simulator boots and bes
       '  for arg in "$@"; do',
       '    if [ "$prev" = -scheme ]; then scheme="$arg"; fi',
       '    if [ "$prev" = -jobs ]; then jobs="$arg"; fi',
+      '    if [ "$prev" = -xctestrun ]; then case "$arg" in "$RUNNER_TEMP"/runtime/Build/Products/ArdiaRuntime*) scheme=ArdiaRuntime ;; esac; fi',
       '    prev="$arg"',
       '  done',
       '  printf "start:%s:%s:j=%s:skip=%s\\n" "$1" "$scheme" "$jobs" "${ARDIA_SKIP_CONTENT_RULES:-0}" >> "$EVENTS"',
+      '  printf "nice:%s:%s:%s\\n" "$1" "$scheme" "$(sh -c "ps -o nice= -p \\$\\$" | tr -d " ")" >> "$EVENTS"',
       '  sleep 0.05',
       '  printf "end:%s:%s\\n" "$1" "$scheme" >> "$EVENTS"',
-      '  if [ "${FAIL:-}" = "$1:$scheme" ]; then echo "failed $scheme"; return 1; fi',
+      '  if [ "${FAIL:-}" = "$1:$scheme" ]; then echo "Probe.swift:1:1: error: failed $scheme"; for line in $(seq 300); do echo "$line"; done; return 1; fi',
+      '  if [ "$1" = test-without-building ]; then echo "✔ Test run with ${RAN:-2} tests in 1 suite passed after 0.1 seconds."; fi',
       '}',
     ].join("\n");
     const res = spawnSync("bash", ["--norc", "-c", `${stub}\n${simStep.run}`], {
@@ -6085,17 +6094,26 @@ test("mobile-core compiles the simulator tests while the simulator boots and bes
   assert.equal(full.res.status, 0, full.res.stdout + full.res.stderr);
   assert.ok(full.events.includes("xcrun:simctl bootstatus SIM-1 -b"));
   assert.ok(full.events.includes("xcrun:simctl shutdown SIM-1"));
-  assert.ok(full.events.includes("start:build:Ardia:j=3:skip=1"));
+  assert.ok(full.events.includes("start:build:Ardia:j=2:skip=1"));
   const shutdown = full.events.indexOf("xcrun:simctl shutdown SIM-1");
-  for (const scheme of ["ArdiaMobileCore", "ArdiaRuntime"]) {
+  for (const [scheme, jobs, testJobs] of [["ArdiaMobileCore", 3, 3], ["ArdiaRuntime", 6, ""]]) {
     const built = full.events.indexOf(`end:build-for-testing:${scheme}`);
-    const booted = full.events.lastIndexOf("xcrun:simctl bootstatus SIM-1 -b", full.events.indexOf(`start:test-without-building:${scheme}:j=3:skip=0`));
-    const tested = full.events.indexOf(`start:test-without-building:${scheme}:j=3:skip=0`);
-    assert.ok(full.events.includes(`start:build-for-testing:${scheme}:j=3:skip=0`));
+    const booted = full.events.lastIndexOf("xcrun:simctl bootstatus SIM-1 -b", full.events.indexOf(`start:test-without-building:${scheme}:j=${testJobs}:skip=0`));
+    const tested = full.events.indexOf(`start:test-without-building:${scheme}:j=${testJobs}:skip=0`);
+    assert.ok(full.events.includes(`start:build-for-testing:${scheme}:j=${jobs}:skip=0`));
     assert.ok(built >= 0 && built < booted && booted < tested && tested < shutdown, `${scheme}: ${full.events}`);
   }
-  assert.ok(full.events.indexOf("end:test-without-building:ArdiaMobileCore") < full.events.indexOf("start:test-without-building:ArdiaRuntime:j=3:skip=0"), "the suites never share the simulator");
-  assert.ok(full.events.indexOf("start:build-for-testing:ArdiaRuntime:j=3:skip=0") < full.events.indexOf("start:test-without-building:ArdiaMobileCore:j=3:skip=0"), "the runtime tests compile beside the core suite");
+  assert.ok(full.events.indexOf("end:test-without-building:ArdiaMobileCore") < full.events.indexOf("start:test-without-building:ArdiaRuntime:j=:skip=0"), "the suites never share the simulator");
+  assert.ok(full.events.indexOf("start:build-for-testing:ArdiaRuntime:j=6:skip=0") < full.events.indexOf("start:test-without-building:ArdiaMobileCore:j=3:skip=0"), "the runtime tests compile beside the core suite");
+
+  const nice = (run) => Number(full.events.find((event) => event.startsWith(`nice:${run}:`)).split(":").at(-1));
+  assert.ok(nice("build:Ardia") > nice("build-for-testing:ArdiaRuntime"), "the app build yields to the tests, which finish last");
+  assert.match(full.res.stdout, /ArdiaRuntime: 2 of 2 tests passed/);
+  assert.match(full.res.stdout, /ArdiaRuntime tests: \d+s, from \d+s to \d+s \(exit 0\)/);
+
+  const lost = runCase({ RAN: "1" });
+  assert.notEqual(lost.res.status, 0, "a runtime test that never ran fails the job");
+  assert.match(lost.res.stdout, /ArdiaRuntime declares 2 tests but 1 passed/);
 
   const swiftOnly = runCase({ RUN_MOBILE_CORE_TESTS: "false" });
   assert.equal(swiftOnly.res.status, 0, swiftOnly.res.stdout + swiftOnly.res.stderr);
@@ -6106,6 +6124,7 @@ test("mobile-core compiles the simulator tests while the simulator boots and bes
     for (const action of ["build-for-testing", "test-without-building"]) {
       const failSim = runCase({ FAIL: `${action}:${scheme}` });
       assert.notEqual(failSim.res.status, 0, `${action} ${scheme}`);
+      assert.match(failSim.res.stdout, new RegExp(`Probe\\.swift:1:1: error: failed ${scheme}`), "an error far above the end of the log is shown");
       assert.ok(failSim.events.includes("xcrun:simctl shutdown SIM-1"));
       assert.ok(failSim.events.includes("end:build:Ardia"));
     }

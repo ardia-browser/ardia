@@ -280,6 +280,9 @@ era's `gate.sh` ran the same gate; it, `smoke.sh` and `ratchet.mjs` now live on 
 8. **The GPUI app on either side.** native-bench tells the GPUI app by `ArdiaMacApp = gpui` in its Info.plist
    (`gpui-driver.mjs`) and drives it through its control socket instead of the JS bench channel, so the same rows
    mean the same user-visible thing on both apps:
+   - For hidden launches (`ARDIA_BACKGROUND=1`), acmark puts both processes in background mode after the pre-main
+     mark and before AppKit starts. Older builds could briefly launch as ordinary apps until #16523. That changes
+     the time macOS takes to show the first window. Visible energy runs keep their own activation policy.
    - Its data folder gets `cliControl` on, an approval for the node running the bench
      (`ArdiaControlApprovals.json`, the key the app shows for that binary) and an Air Traffic rule that opens links
      containing `bench-window` in a new window. It launches with `ARDIA_TEST_INPUT=1`, which only lets the socket's

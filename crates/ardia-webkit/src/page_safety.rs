@@ -16,7 +16,9 @@ mod saved_lists;
 use crate::page_events::PageEvent;
 use crate::page_text::{self as text, Interstitial};
 use crate::{certs, downloads};
-use saved_lists::{HistorySave, SavedList, Unwritten, saved_history};
+use saved_lists::{
+    HistorySave, SavedList, Unwritten, history_generation, history_marker, saved_history,
+};
 
 type Answered = Box<dyn FnOnce(isize, Option<String>)>;
 type Cancelled = Box<dyn FnOnce()>;
@@ -2860,14 +2862,6 @@ fn remove_history(
     empty_own_trash(&parent, &name)
 }
 
-fn history_marker(folder: &std::path::Path, kind: &str) -> PathBuf {
-    let name = folder
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    folder.with_file_name(format!("{name}.{kind}"))
-}
-
 const MAX_COPIED_HISTORY_BYTES: usize = 32 * 1024 * 1024;
 const COPIED_HISTORY_WAITS: std::time::Duration = std::time::Duration::from_secs(60);
 
@@ -3056,13 +3050,6 @@ struct HistoryWrites {
 fn history_writes() -> &'static SafetyMutex<HistoryWrites> {
     static WRITES: SafetyOnce<SafetyMutex<HistoryWrites>> = SafetyOnce::new();
     WRITES.get_or_init(|| SafetyMutex::new(HistoryWrites::default()))
-}
-
-fn history_generation(folder: &std::path::Path) -> u64 {
-    history_writes()
-        .lock()
-        .map(|w| w.generations.get(folder).copied().unwrap_or(0))
-        .unwrap_or(0)
 }
 
 fn forget_open_history(profile: &str) {

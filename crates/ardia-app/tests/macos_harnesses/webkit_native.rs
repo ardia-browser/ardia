@@ -22,12 +22,12 @@ mod macos {
     use ardia_state::TabId;
     use ardia_state::settled::Settled;
     use objc2::rc::Retained;
-    use objc2::runtime::{AnyClass, AnyObject, ClassBuilder, NSObjectProtocol};
+    use objc2::runtime::{AnyClass, AnyObject, ClassBuilder, NSObject, NSObjectProtocol};
     use objc2::{ClassType, MainThreadMarker, MainThreadOnly, class, define_class, msg_send, sel};
     use objc2_app_kit::NSView;
-    use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+    use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize, NSString};
     use objc2_web_kit::{
-        WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView,
+        WKPreferences, WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView,
         WKWebViewConfiguration, WKWebpagePreferences,
     };
     use serde_json::Value;
@@ -1169,6 +1169,68 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
         container.addSubview(&web);
         let window = offscreen_window_showing(&container)?;
         Some((web, window, container))
+    }
+
+    fn webkit_feature(preferences: &AnyObject, name: &str) -> Option<bool> {
+        unsafe {
+            let class = preferences.class();
+            let listed: bool = msg_send![class, respondsToSelector: sel!(_features)];
+            let readable: bool =
+                msg_send![preferences, respondsToSelector: sel!(_isEnabledForFeature:)];
+            let settable: bool =
+                msg_send![preferences, respondsToSelector: sel!(_setEnabled:forFeature:)];
+            if !listed || !readable || !settable {
+                return None;
+            }
+            let features: Retained<NSArray<AnyObject>> = msg_send![class, _features];
+            let feature = features.iter().find(|feature| {
+                let key: Retained<NSString> = msg_send![&**feature, key];
+                key.to_string() == name
+            })?;
+            Some(msg_send![preferences, _isEnabledForFeature: &*feature])
+        }
+    }
+
+    fn pages_and_popups_turn_on_webkits_own_protected_video_decoding(run: &mut Run, base: &str) {
+        const DECODING: &str = "VideoRendererUseDecompressionSessionForProtected";
+        let untouched =
+            unsafe { WKPreferences::new(MainThreadMarker::new().expect("main thread")) };
+        run.check(
+            "a missing WebKit setting reads as unavailable, not as off",
+            webkit_feature(&NSObject::new(), DECODING).is_none()
+                && webkit_feature(&untouched, "ArdiaNoSuchFeature").is_none(),
+        );
+
+        ardia_app::webkit::site_answers::note("native-test", base, "popups", Some(true));
+        let seen = Seen::default();
+        let [page_tab, popup_tab] = ["protected-page", "protected-popup"].map(TabId::new);
+        let opened = page::open(spec(&page_tab, format!("{base}/popper"), &seen)).is_some();
+        let adopted = wait(10, || held_offer(&seen).is_some())
+            && held_offer(&seen).is_some_and(|held| {
+                page::adopt_held(&held, spec(&popup_tab, format!("{base}/popup"), &seen)).is_some()
+            });
+        run.check("the page opens and its popup gets a tab", opened && adopted);
+        if webkit_feature(&untouched, DECODING).is_some() {
+            let on = |tab: &TabId| {
+                page::web_of(tab).is_some_and(|web| {
+                    let preferences = unsafe { web.configuration().preferences() };
+                    webkit_feature(&preferences, DECODING) == Some(true)
+                })
+            };
+            run.check(
+                "a page has WebKit's own protected video decoding on",
+                on(&page_tab),
+            );
+            run.check(
+                "a popup has WebKit's own protected video decoding on",
+                on(&popup_tab),
+            );
+        } else {
+            eprintln!("skip WebKit's own protected video decoding (this WebKit doesn't have it)");
+        }
+        page::close(&popup_tab);
+        page::close(&page_tab);
+        ardia_app::webkit::site_answers::note("native-test", base, "popups", None);
     }
 
     fn worker_opener_follows_native_visibility(run: &mut Run, base: &str) {
@@ -3629,6 +3691,7 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
         a_peek_page_waits_for_its_first_paint_on_ardias_backdrop(base, server),
         webkit_switch_frame_follows_native_visibility(base),
         worker_opener_follows_native_visibility(base),
+        pages_and_popups_turn_on_webkits_own_protected_video_decoding(base),
     ];
 
     const VIDEO_GROUPS: &[Group] = groups![a_blocked_site_plays_only_what_somebody_asks_for(base)];

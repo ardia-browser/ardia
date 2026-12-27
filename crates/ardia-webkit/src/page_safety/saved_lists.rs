@@ -179,6 +179,21 @@ pub(super) fn write_dated(path: &Path, data: &[u8], saved: SystemTime) -> std::i
     Ok(())
 }
 
+pub(super) fn history_marker(folder: &Path, kind: &str) -> PathBuf {
+    let name = folder
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    folder.with_file_name(format!("{name}.{kind}"))
+}
+
+pub(super) fn history_generation(folder: &Path) -> u64 {
+    history_writes()
+        .lock()
+        .map(|w| w.generations.get(folder).copied().unwrap_or(0))
+        .unwrap_or(0)
+}
+
 pub(super) fn restorable_snapshot(folder: &Path, saved: &serde_json::Value) -> bool {
     let epoch = std::fs::read_to_string(history_marker(folder, "cleared")).ok();
     saved.get("version").and_then(serde_json::Value::as_i64) == Some(1)

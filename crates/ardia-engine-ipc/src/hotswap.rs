@@ -204,9 +204,6 @@ impl HotSwap {
     pub fn step(&mut self, now_ms: u64, input: HotSwapInput) -> HotSwapAction {
         let (active, other) = self.engines();
         match input {
-            HotSwapInput::Visible(tabs) => self.show(now_ms, tabs),
-            HotSwapInput::Ready { epoch } if other == Some(epoch) => self.ready(now_ms, epoch),
-            HotSwapInput::Surface(frame) if other == Some(frame.epoch) => self.paint(now_ms, frame),
             HotSwapInput::Lost { epoch } if other == Some(epoch) => {
                 self.drop_other(AbortReason::StandbyLost)
             }
@@ -214,9 +211,10 @@ impl HotSwap {
                 self.lose_active()
             }
             HotSwapInput::Cancel if !self.is_draining() => self.drop_other(AbortReason::Cancelled),
-            HotSwapInput::Tick if self.deadline_ms().is_some_and(|at| now_ms >= at) => {
-                self.drop_other(AbortReason::TimedOut)
-            }
+            _ if self.is_overdue(now_ms) => self.drop_other(AbortReason::TimedOut),
+            HotSwapInput::Visible(tabs) => self.show(now_ms, tabs),
+            HotSwapInput::Ready { epoch } if other == Some(epoch) => self.ready(now_ms, epoch),
+            HotSwapInput::Surface(frame) if other == Some(frame.epoch) => self.paint(now_ms, frame),
             _ => HotSwapAction::None,
         }
     }
@@ -225,12 +223,12 @@ impl HotSwap {
         matches!(self.state, HotSwapState::DrainingOld { .. })
     }
 
-    fn deadline_ms(&self) -> Option<u64> {
+    fn is_overdue(&self, now_ms: u64) -> bool {
         match self.state {
-            HotSwapState::Steady { .. } => None,
+            HotSwapState::Steady { .. } => false,
             HotSwapState::WarmingStandby { deadline_ms, .. }
             | HotSwapState::CutoverPending { deadline_ms, .. }
-            | HotSwapState::DrainingOld { deadline_ms, .. } => Some(deadline_ms),
+            | HotSwapState::DrainingOld { deadline_ms, .. } => now_ms >= deadline_ms,
         }
     }
 
@@ -357,15 +355,15 @@ mod model {
         TabSet::new(ids).unwrap_or(TabSet::EMPTY)
     }
 
-    pub fn surface(epoch: EngineEpoch, tab: u64, width: u32) -> HotSwapInput {
+    pub fn surface(epoch: EngineEpoch, tab: u64, size: (u32, u32)) -> HotSwapInput {
         HotSwapInput::Surface(SurfaceFrame {
             epoch,
             tab,
             frame_seq: 1,
             handle: SurfaceHandle::MacOsCaContext {
                 context_id: 7,
-                width,
-                height: 600,
+                width: size.0,
+                height: size.1,
                 scale_bits: 0,
             },
         })
@@ -403,7 +401,7 @@ mod model {
                         *painted &= tabs.contains(tab);
                     }
                 }
-                HotSwapInput::Surface(frame) if frame.handle.size().0 > 0 => {
+                HotSwapInput::Surface(frame) if !matches!(frame.handle.size(), (0, _) | (_, 0)) => {
                     if let HotSwapState::CutoverPending { standby, .. } = self.swap.state
                         && standby == frame.epoch
                     {
@@ -419,6 +417,7 @@ mod model {
         pub fn apply(&mut self, event: Event) -> HotSwapAction {
             let active = self.swap.active();
             let issued = self.swap.last_issued();
+            let overdue = self.swap.is_overdue(self.now_ms);
             let was_steady = matches!(self.swap.state, HotSwapState::Steady { .. });
             let mut may_change_active = false;
             let action = match event {
@@ -453,9 +452,10 @@ mod model {
                     self.live |= bit(epoch);
                 }
                 HotSwapAction::ReplayTabs(epoch, tabs) => {
-                    assert!(self.live & bit(epoch) != 0 && !tabs.is_empty());
+                    assert!(!overdue && self.live & bit(epoch) != 0 && !tabs.is_empty());
                 }
                 HotSwapAction::CutOverTo(epoch) => {
+                    assert!(!overdue);
                     assert!(epoch == self.swap.active() && self.live & bit(epoch) != 0);
                     for (tab, painted) in (0..).zip(self.painted) {
                         assert!(painted || !self.visible.contains(tab));
@@ -527,7 +527,7 @@ mod proofs {
             4 => Event::Step(surface(
                 epoch,
                 kani::any_where(|tab: &u64| *tab <= 2),
-                kani::any(),
+                (kani::any(), kani::any()),
             )),
             5 => Event::Step(HotSwapInput::Lost { epoch }),
             6 => Event::Step(HotSwapInput::Cancel),
@@ -568,6 +568,7 @@ mod tests {
     use super::*;
     use std::collections::HashSet;
 
+    const SIZE: (u32, u32) = (800, 600);
     const DEPTH: usize = 10;
     const ONE: EngineEpoch = EngineEpoch(1);
     const TWO: EngineEpoch = EngineEpoch(2);
@@ -586,14 +587,15 @@ mod tests {
             HotSwapInput::Visible(tabs(&[1])),
             HotSwapInput::Visible(tabs(&[2])),
             HotSwapInput::Visible(tabs(&[1, 2])),
-            surface(last_issued, 1, 0),
+            surface(last_issued, 1, (0, 600)),
+            surface(last_issued, 1, (800, 0)),
         ];
         for epoch in (1..=last_issued.0 + 1).map(EngineEpoch) {
             inputs.extend([
                 HotSwapInput::Ready { epoch },
                 HotSwapInput::Lost { epoch },
-                surface(epoch, 1, 800),
-                surface(epoch, 2, 800),
+                surface(epoch, 1, SIZE),
+                surface(epoch, 2, SIZE),
             ]);
         }
         let mut events: Vec<Event> = inputs.into_iter().map(Event::Step).collect();
@@ -663,16 +665,16 @@ mod tests {
             HotSwapAction::ReplayTabs(TWO, both)
         );
         for early in [
-            surface(ONE, 2, 800),
-            surface(TWO, 1, 800),
-            surface(TWO, 2, 0),
-            surface(TWO, 9, 800),
+            surface(ONE, 2, SIZE),
+            surface(TWO, 1, SIZE),
+            surface(TWO, 2, (800, 0)),
+            surface(TWO, 9, SIZE),
         ] {
             assert_eq!(swap.step(1, early), HotSwapAction::None);
             assert_eq!(swap.active(), ONE);
         }
         assert_eq!(
-            swap.step(1, surface(TWO, 2, 800)),
+            swap.step(1, surface(TWO, 2, SIZE)),
             HotSwapAction::CutOverTo(TWO)
         );
         assert_eq!(swap.live_epochs(), [Some(TWO), Some(ONE)]);
@@ -688,7 +690,7 @@ mod tests {
         let mut swap = HotSwap::new(CONFIG, ONE);
         assert!(swap.request(0, tabs(&[1, 2])).is_ok());
         swap.step(0, HotSwapInput::Ready { epoch: TWO });
-        swap.step(0, surface(TWO, 1, 800));
+        swap.step(0, surface(TWO, 1, SIZE));
         assert_eq!(
             swap.step(0, HotSwapInput::Visible(tabs(&[1, 3]))),
             HotSwapAction::ReplayTabs(TWO, tabs(&[3]))
@@ -713,8 +715,31 @@ mod tests {
             Ok(HotSwapAction::SpawnStandby(THREE))
         );
         swap.step(3, HotSwapInput::Ready { epoch: THREE });
-        assert_eq!(swap.step(3, surface(TWO, 1, 800)), HotSwapAction::None);
+        assert_eq!(swap.step(3, surface(TWO, 1, SIZE)), HotSwapAction::None);
         assert_eq!(swap.active(), ONE);
+    }
+
+    #[test]
+    fn progress_that_arrives_after_the_deadline_aborts_even_before_a_tick() {
+        for late in [
+            HotSwapInput::Visible(TabSet::EMPTY),
+            surface(TWO, 1, SIZE),
+            HotSwapInput::Tick,
+        ] {
+            let mut swap = HotSwap::new(CONFIG, ONE);
+            assert!(swap.request(0, tabs(&[1])).is_ok());
+            swap.step(1, HotSwapInput::Ready { epoch: TWO });
+            assert_eq!(
+                swap.step(1 + MAX_WAIT_MS, late),
+                HotSwapAction::KillAndFinish(TWO, HotSwapOutcome::Aborted(AbortReason::TimedOut))
+            );
+        }
+        let mut swap = HotSwap::new(CONFIG, ONE);
+        assert!(swap.request(0, tabs(&[1])).is_ok());
+        assert_eq!(
+            swap.step(MAX_WAIT_MS, HotSwapInput::Ready { epoch: TWO }),
+            HotSwapAction::KillAndFinish(TWO, HotSwapOutcome::Aborted(AbortReason::TimedOut))
+        );
     }
 
     #[test]

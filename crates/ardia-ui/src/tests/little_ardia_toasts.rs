@@ -177,9 +177,11 @@ fn a_little_ardia_message_tab_reaches_as_its_fade_ends_stays(cx: &mut TestAppCon
             .handle
             .read_view(cx, |view, _| view.toast_leaving_since(1))
     };
-    while leaving(cx).is_none() {
+    let fading = (0..1_000).any(|_| {
         little.pass(cx, 16);
-    }
+        leaving(cx).is_some()
+    });
+    assert!(fading, "the message starts to fade");
     motion_clock::advance(Duration::from_millis(LEAVE_MS as u64));
     cx.update_window(little.handle.into(), |_, window, cx| {
         window.refresh();

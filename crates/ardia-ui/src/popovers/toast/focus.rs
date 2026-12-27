@@ -33,7 +33,9 @@ pub struct ToastFocus {
 impl ToastFocus {
     pub fn new(cx: &App) -> Self {
         Self {
-            slots: std::array::from_fn(|_| (None, [cx.focus_handle(), cx.focus_handle()])),
+            slots: std::array::from_fn(|_| {
+                (None, [(); 2].map(|()| cx.focus_handle().tab_stop(true)))
+            }),
         }
     }
 

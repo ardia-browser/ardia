@@ -1518,6 +1518,41 @@ fn tab_reaches_the_buttons_of_every_two_button_toast(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn tab_reaches_a_message_from_the_browsers_own_buttons(cx: &mut TestAppContext) {
+    use crate::platform::Platform;
+    let _clock = SteppedClock::start();
+    for (platform, key, chip) in [
+        (Platform::Windows, "tab", 0),
+        (Platform::Windows, "shift-tab", 1),
+        (Platform::Linux, "tab", 0),
+        (Platform::Linux, "shift-tab", 1),
+    ] {
+        let b = H(Browser::open_on(cx, platform));
+        b.redraw(cx);
+        b.update(cx, |v, window, cx| window.focus(&v.focus, cx));
+        cx.run_until_parked();
+        assert!(b.tab_to_app_menu(cx, key), "{platform:?}: {key}");
+        for id in [1, 2] {
+            let now = motion_clock::now_ms();
+            let mut toast = mk_toast(id, format!("toast {id}"), now, Some(60_000));
+            toast.action = Some(format!("busyTab:{id}"));
+            b.push_toast(cx, toast);
+        }
+        arrive(&b, cx);
+        let on =
+            |cx: &mut TestAppContext| b.update(cx, |v, window, _| v.toast_focus.focused(window));
+        assert_eq!(on(cx), None, "{platform:?}: the messages take nothing");
+        let reached = (0..40).any(|_| {
+            b.keys(cx, key);
+            on(cx).is_some()
+        });
+        assert!(reached, "{platform:?}: {key} walks past the messages");
+        assert_eq!(on(cx), Some((Some(2), chip)), "{platform:?}: {key}");
+        assert_eq!(b.view(cx, |v| v.ui().toast_hold.focused), Some(2));
+    }
+}
+
+#[gpui::test]
 fn a_toast_tab_reaches_stays_from_the_same_key_press_on(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
     let b = H::open(cx);
@@ -1552,10 +1587,12 @@ fn a_toast_tab_reaches_as_its_fade_ends_stays(cx: &mut TestAppContext) {
     b.push_toast(cx, toast);
     arrive(&b, cx);
     b.update(cx, |v, window, cx| window.focus(&v.focus, cx));
-    while b.view(cx, |v| v.toast_leaving_since(1)).is_none() {
+    let fading = (0..1_000).any(|_| {
         advance(cx, 16);
         b.redraw(cx);
-    }
+        b.view(cx, |v| v.toast_leaving_since(1)).is_some()
+    });
+    assert!(fading, "the message starts to fade");
     motion_clock::advance(Duration::from_millis(LEAVE_MS as u64));
     cx.update_window(b.handle.into(), |_, window, cx| {
         window.refresh();

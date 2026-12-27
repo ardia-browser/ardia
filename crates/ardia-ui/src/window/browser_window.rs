@@ -1427,6 +1427,12 @@ impl BrowserWindowView {
             } else {
                 window.focus_next(cx);
             }
+            if self.toast_focus.focused(window).is_some() {
+                window.focus(&self.focus, cx);
+                self.toast_focus
+                    .step(back, &self.state, &self.window_id, &self.focus, window, cx);
+                self.toast_focus_changed(window, cx);
+            }
         }
     }
 

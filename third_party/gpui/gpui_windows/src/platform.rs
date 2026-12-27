@@ -2421,6 +2421,68 @@ mod tests {
     }
 
     #[test]
+    fn a_scaling_change_without_a_move_keeps_the_window_on_the_same_pixels() {
+        use crate::util::logical_point;
+        use gpui::{Bounds, EmptyView, WindowHandle, WindowId, WindowKind, WindowParams, px, size};
+        use windows::Win32::Foundation::{LPARAM, RECT, WPARAM};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetWindowRect, SendMessageW, USER_DEFAULT_SCREEN_DPI, WM_DPICHANGED,
+        };
+
+        let platform = WindowsPlatform::new(false).unwrap();
+        platform.attach_gpu().unwrap();
+        let params = WindowParams {
+            bounds: Bounds::new(gpui::point(px(100.), px(100.)), size(px(800.), px(450.))),
+            restore_position: false,
+            titlebar: None,
+            kind: WindowKind::Normal,
+            is_movable: true,
+            app_owns_titlebar_drag: false,
+            is_resizable: true,
+            is_minimizable: true,
+            focus: false,
+            show: false,
+            icon: None,
+            display_id: None,
+            app_id: None,
+            window_min_size: None,
+            host_window: None,
+        };
+        let handle = WindowHandle::<EmptyView>::new(WindowId::from(1)).into();
+        let window = platform.open_window(handle, params).unwrap();
+        let hwnd = window.get_raw_handle();
+        let state = &platform.window_from_hwnd(hwnd).unwrap().state;
+        let area = |scale: f32| {
+            let at = |x, y| logical_point(x, y, scale);
+            Bounds::from_corners(at(1920., 60.), at(3520., 960.))
+        };
+        for (was, now) in [(1., 2.), (1., 1.25), (2., 1.)] {
+            state.scale_factor.set(was);
+            state.origin.set(area(was).origin);
+            state.fullscreen_restore_bounds.set(area(was));
+            let mut rect = RECT::default();
+            let dpi = (now * USER_DEFAULT_SCREEN_DPI as f32) as usize;
+            unsafe {
+                GetWindowRect(hwnd, &mut rect).unwrap();
+                let rect = LPARAM(&raw const rect as isize);
+                SendMessageW(
+                    hwnd,
+                    WM_DPICHANGED,
+                    Some(WPARAM(dpi | dpi << 16)),
+                    Some(rect),
+                );
+            }
+            assert_eq!(window.scale_factor(), now);
+            assert_eq!(window.bounds().origin, area(now).origin, "{was} to {now}");
+            assert_eq!(
+                state.fullscreen_restore_bounds.get(),
+                area(now),
+                "{was} to {now}"
+            );
+        }
+    }
+
+    #[test]
     fn vsync_dispatch_accepts_a_window_closed_after_taking_its_request() {
         use crate::fast::frame_schedule::{FrameRequest, take_request};
 

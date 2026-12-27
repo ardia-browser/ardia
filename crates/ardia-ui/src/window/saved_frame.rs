@@ -941,6 +941,18 @@ mod tests {
         cx.simulate_display_scale(first, 1.);
         let live = browser.update(cx, |_, window, _| window.scale_factor());
         assert_eq!(resize(1010., cx), Some(live.into()));
+        let host: Arc<dyn UiHost> = browser.host.clone();
+        let id = browser.host.open_window(WindowKind::Main, None);
+        let id = id.expect("a window");
+        let older = Frame::new(40.0, 60.0, 1100.0, 700.0);
+        note(&host, &id, (older, true));
+        assert!(flush(&id));
+        show(&host, &id, false, cx);
+        assert!(flush(&id));
+        let state = browser.state();
+        let saved = state.window(id.as_str()).expect("open");
+        assert_eq!(saved.frame, Some(older.at_scale(Some(1.))));
+        assert!(saved.maximized);
     }
 
     #[gpui::test]

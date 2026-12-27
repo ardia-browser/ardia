@@ -42,7 +42,9 @@ fn wait_until(mut done: impl FnMut() -> bool) -> bool {
 }
 
 fn missing_engine() -> PathBuf {
-    std::env::temp_dir().join("ardia-engine-that-was-never-installed")
+    std::env::current_exe()
+        .unwrap()
+        .with_file_name("ardia-engine-that-was-never-installed")
 }
 
 #[test]

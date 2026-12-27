@@ -125,7 +125,7 @@ impl OutOfProcessEngine {
             },
         );
         self.flush();
-        Ok(())
+        self.running()
     }
 
     pub fn poll(&mut self, out: &mut Vec<EngineEvent>) -> EngineLink {
@@ -159,7 +159,7 @@ impl OutOfProcessEngine {
         self.running()?;
         self.pages.load(tab, url)?;
         self.flush();
-        Ok(())
+        self.running()
     }
 
     fn known(&self, tab: EngineTabId) -> EngineResult<()> {
@@ -230,6 +230,35 @@ mod tests {
                 expected,
                 "{value:?}"
             );
+        }
+    }
+
+    #[test]
+    fn the_call_that_finds_the_host_gone_is_refused() {
+        let calls: [fn(&mut OutOfProcessEngine, EngineTabId) -> EngineResult<()>; 3] = [
+            |engine, _| engine.open_tab("https://ardia.dev/").map(|_| ()),
+            |engine, tab| engine.load(tab, "https://ardia.dev/".into()),
+            |engine, tab| engine.resize(tab, 640, 480, 2.0),
+        ];
+        for call in calls {
+            let started = EngineHost::start(EngineLaunch::new(""), HostConfig::default());
+            let (Ok((host, client)), Some(tab)) = (started, EngineTabId::from_raw(9)) else {
+                unreachable!("the host starts without its engine");
+            };
+            host.shutdown();
+            let mut engine = OutOfProcessEngine {
+                client,
+                keeper: sync_channel(1).0,
+                teardown: thread::spawn(|| {}),
+                link: EngineLink::Connected,
+                pages: Pages::default(),
+                last_tab: 0,
+            };
+            assert_eq!(engine.pages.load(tab, "https://ardia.dev/".into()), Ok(()));
+            assert!(matches!(
+                call(&mut engine, tab),
+                Err(EngineError::NotLoaded(_))
+            ));
         }
     }
 

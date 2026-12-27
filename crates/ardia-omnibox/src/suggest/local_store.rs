@@ -21,10 +21,10 @@ const STAMP: &str = "SELECT user_version || ' ' || coalesce((SELECT group_concat
 const HISTORY: &str = "INSERT INTO pages VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7) ON CONFLICT(url) DO UPDATE SET title = CASE WHEN is_bookmark OR excluded.title = '' THEN title ELSE excluded.title END, visit_count = excluded.visit_count, typed_count = excluded.typed_count, last_visit_ms = excluded.last_visit_ms, favicon_url = coalesce(excluded.favicon_url, favicon_url)";
 const BOOKMARK: &str = "INSERT INTO pages VALUES (?1, ?2, 0, 0, 0, 1, ?6, ?7) ON CONFLICT(url) DO UPDATE SET title = excluded.title, is_bookmark = 1, favicon_url = coalesce(excluded.favicon_url, favicon_url)";
 const UNMARK: &str = "UPDATE pages SET is_bookmark = 0 WHERE is_bookmark = 1 RETURNING url";
-const SWEEP: &str =
-    "DELETE FROM pages WHERE is_bookmark = 0 AND visit_count = 0 AND typed_count = 0 RETURNING url";
+const SWEEP: &str = "DELETE FROM pages WHERE is_bookmark = 0 AND visit_count = 0 RETURNING url";
 const EVICT: &str = "DELETE FROM pages WHERE url IN (SELECT url FROM pages WHERE is_bookmark = 0 ORDER BY typed_count > 0 OR visit_count > 2, last_visit_ms, url LIMIT max(0, (SELECT count(*) FROM pages) - ?1)) RETURNING url";
-const UNVISIT: &str = "UPDATE pages SET visit_count = 0, typed_count = 0, last_visit_ms = 0, favicon_url = NULL WHERE is_bookmark = 1 AND";
+const UNVISIT: &str = "UPDATE pages SET visit_count = 0, typed_count = 0, last_visit_ms = 0, favicon_url = NULL WHERE";
+const SINCE: &str = "visit_count > 0 AND (last_visit_ms >= ?1 OR last_visit_ms = 0)";
 const TRUNCATE_LOG: &str = "PRAGMA wal_checkpoint(TRUNCATE)";
 
 #[derive(Debug, thiserror::Error)]
@@ -74,8 +74,7 @@ impl StorablePage {
 pub struct SyncTicket(u64);
 
 fn web_url(text: &str) -> Option<String> {
-    let text = Some(text).filter(|text| is_clean_url(text))?;
-    let parsed = url::Url::parse(text).ok()?;
+    let parsed = url::Url::parse(text).ok().filter(|_| is_clean_url(text))?;
     let plain = matches!(parsed.scheme(), "http" | "https")
         && parsed.username().is_empty()
         && parsed.password().is_none();
@@ -83,10 +82,13 @@ fn web_url(text: &str) -> Option<String> {
 }
 
 fn cleaned(page: &LocalPage) -> Option<LocalPage> {
+    let visit_count = page.visit_count.max(page.typed_count);
+    let visited = Millis::from(visit_count > 0);
     Some(LocalPage {
+        visit_count,
         url: web_url(&page.url)?,
         title: clean_label(&page.title, MAX_INDEXED_TITLE),
-        last_visit_ms: page.last_visit_ms.max(0),
+        last_visit_ms: page.last_visit_ms.max(0) * visited,
         favicon_url: page.favicon_url.as_deref().and_then(web_url),
         ..*page
     })
@@ -117,6 +119,15 @@ impl Indexed {
     }
 }
 
+static STORES: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Copy, PartialEq)]
+enum Change {
+    History,
+    Bookmarks,
+    Deletion,
+}
+
 pub struct LocalStore {
     path: PathBuf,
     disk: Mutex<Connection>,
@@ -139,7 +150,7 @@ impl LocalStore {
             path,
             disk: Mutex::new(conn),
             pages: RwLock::new(pages),
-            deletions: AtomicU64::new(0),
+            deletions: AtomicU64::new(STORES.fetch_add(1 << 32, Ordering::SeqCst)),
         })
     }
 
@@ -160,21 +171,16 @@ impl LocalStore {
     }
 
     pub fn record_history(&self, asked: SyncTicket, history: &[StorablePage]) -> Result<()> {
-        self.write(false, &|tx| {
-            if self.sync_ticket().0 != asked.0 {
-                return Err(LocalStoreError::Refused("read before a deletion"));
-            }
+        self.write(Change::History, &|tx| {
+            refuse_if(self.sync_ticket().0 != asked.0, "read before a deletion")?;
             put(tx, HISTORY, history)
         })
     }
 
     pub fn replace_bookmarks(&self, bookmarks: &[StorablePage]) -> Result<()> {
-        let kept = bookmarks.get(..MOST_BOOKMARKS).unwrap_or(bookmarks);
-        self.write(false, &|tx| {
-            let mut touched = urls(tx, UNMARK, [])?;
-            touched.extend(put(tx, BOOKMARK, kept)?);
-            touched.extend(urls(tx, SWEEP, [])?);
-            Ok(touched)
+        refuse_if(bookmarks.len() > MOST_BOOKMARKS, "too many bookmarks")?;
+        self.write(Change::Bookmarks, &|tx| {
+            Ok([urls(tx, UNMARK, [])?, put(tx, BOOKMARK, bookmarks)?].concat())
         })
     }
 
@@ -189,50 +195,49 @@ impl LocalStore {
     }
 
     pub fn delete_since(&self, from: Millis) -> Result<()> {
-        self.forget(
-            "visit_count > 0 AND (last_visit_ms >= ?1 OR last_visit_ms = 0)",
-            from,
-        )
+        self.forget(SINCE, from)
     }
 
     pub fn clear_all(&self) -> Result<()> {
-        self.write(true, &|tx| urls(tx, "DELETE FROM pages RETURNING url", []))
+        let clear = "DELETE FROM pages RETURNING url";
+        self.write(Change::Deletion, &|tx| urls(tx, clear, []))
     }
 
     fn forget(&self, which: &str, value: impl ToSql) -> Result<()> {
-        let unvisit = format!("{UNVISIT} ({which}) RETURNING url");
-        let delete = format!("DELETE FROM pages WHERE is_bookmark = 0 AND ({which}) RETURNING url");
-        self.write(true, &|tx| {
-            let mut touched = urls(tx, &unvisit, [&value])?;
-            touched.extend(urls(tx, &delete, [&value])?);
-            Ok(touched)
-        })
+        let unvisit = format!("{UNVISIT} {which} RETURNING url");
+        self.write(Change::Deletion, &|tx| urls(tx, &unvisit, [&value]))
     }
 
-    fn write(&self, erase: bool, work: Work<'_>) -> Result<()> {
+    fn write(&self, change: Change, work: Work<'_>) -> Result<()> {
         let mut disk = self.disk.lock();
-        if erase {
+        let written = commit(&mut disk, change, work);
+        if change == Change::Deletion {
             self.deletions.fetch_add(1, Ordering::SeqCst);
         }
-        let written = commit(&mut disk, erase, work);
-        let mut pages = self.pages.write();
-        if erase && written.is_err() {
-            (*disk, *pages) = load(Path::new(":memory:"))?;
+        if change != Change::History && written.is_err() {
+            self.pages.write().clear();
+            *disk = load(Path::new(":memory:"))?.0;
             discard(&self.path)?;
         }
-        for (url, row) in written? {
-            match row {
-                Some(row) => pages.insert(url, row),
-                None => pages.remove(&url),
-            };
+        let rows = written?;
+        let mut pages = self.pages.write();
+        for (url, row) in rows {
+            pages.remove(&url);
+            pages.extend(row.map(|row| (url, row)));
         }
         Ok(())
     }
 }
 
-fn commit(conn: &mut Connection, erase: bool, work: Work<'_>) -> Result<Refreshed> {
+fn refuse_if(refused: bool, why: &'static str) -> Result<()> {
+    let refusal = LocalStoreError::Refused(why);
+    (!refused).then_some(()).ok_or(refusal)
+}
+
+fn commit(conn: &mut Connection, change: Change, work: Work<'_>) -> Result<Refreshed> {
     let tx = conn.transaction()?;
     let mut touched = work(&tx)?;
+    touched.extend(urls(&tx, SWEEP, [])?);
     touched.extend(urls(&tx, EVICT, [MOST_PAGES as i64])?);
     let mut rows = Vec::with_capacity(touched.len());
     let mut select = tx.prepare_cached("SELECT * FROM pages WHERE url = ?1")?;
@@ -242,11 +247,8 @@ fn commit(conn: &mut Connection, erase: bool, work: Work<'_>) -> Result<Refreshe
     }
     drop(select);
     tx.commit()?;
-    if erase && conn.query_row(TRUNCATE_LOG, [], |row| row.get(0))? {
-        return Err(LocalStoreError::Refused(
-            "the log still holds deleted pages",
-        ));
-    }
+    let in_use = change != Change::History && conn.query_row(TRUNCATE_LOG, [], |row| row.get(0))?;
+    refuse_if(in_use, "the log is still in use")?;
     Ok(rows)
 }
 
@@ -282,8 +284,9 @@ fn page_of(row: &Row<'_>) -> Result<LocalPage> {
         is_bookmark: row.get(5)?,
         favicon_url: row.get(6)?,
     };
-    let filed = row.get::<_, String>(7)? == site_of(&page.url);
-    let ours = filed && cleaned(&page).as_ref() == Some(&page);
+    let raw: (i64, String) = (row.get(5)?, row.get(7)?);
+    let same = raw == (page.is_bookmark.into(), site_of(&page.url));
+    let ours = same && cleaned(&page).as_ref() == Some(&page);
     ours.then_some(page).ok_or(LocalStoreError::Unusable)
 }
 
@@ -297,33 +300,31 @@ fn load(path: &Path) -> Result<(Connection, BTreeMap<String, Indexed>)> {
     } else if stamp != format!("1 {SCHEMA}") {
         return Err(LocalStoreError::Unusable);
     }
-    let mut pages = BTreeMap::new();
+    urls(&tx, EVICT, [MOST_PAGES as i64])?;
     let mut select = tx.prepare("SELECT * FROM pages")?;
-    for page in select.query_and_then([], page_of)? {
-        let page = page?;
-        pages.insert(page.url.clone(), Indexed::new(page));
-    }
+    let kept = select.query_and_then([], page_of)?.take(MOST_PAGES);
+    let kept = kept.map(|page| page.map(|page| (page.url.clone(), Indexed::new(page))));
+    let pages = kept.collect::<Result<_>>()?;
     drop(select);
     tx.commit()?;
     Ok((conn, pages))
 }
 
 fn is_unusable(error: &LocalStoreError) -> bool {
-    let damage = |code| matches!(code, ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase);
-    match error {
-        LocalStoreError::Unusable => true,
-        LocalStoreError::Sqlite(error) => error.sqlite_error_code().is_none_or(damage),
-        LocalStoreError::File(_) | LocalStoreError::Refused(_) => false,
-    }
+    let LocalStoreError::Sqlite(error) = error else {
+        return matches!(error, LocalStoreError::Unusable);
+    };
+    let code = error.sqlite_error_code();
+    code.is_none_or(|code| matches!(code, ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase))
 }
 
 fn discard(path: &Path) -> Result<()> {
     for suffix in ["", "-wal", "-shm", "-journal"] {
         let mut file = path.as_os_str().to_owned();
         file.push(suffix);
-        if fs::exists(&file)? {
-            fs::remove_file(file)?;
-        }
+        fs::exists(&file)?
+            .then(|| fs::remove_file(file))
+            .transpose()?;
     }
     Ok(())
 }

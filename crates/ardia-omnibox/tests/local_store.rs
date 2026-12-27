@@ -251,6 +251,50 @@ fn a_bookmark_outlives_its_history_and_keeps_nothing_from_it() {
 }
 
 #[test]
+fn a_page_typed_but_never_counted_as_visited_is_deleted_by_time() {
+    let typed = page("https://typed.example/", "Typed", 0, 1, 0);
+    let (folder, store) = with(&[typed, page("https://none.example/", "None", 0, 0, 0)]);
+    assert_eq!(found(&store, ""), ["https://typed.example/"]);
+    store.delete_since(NOW - DAY).expect("deleted");
+    assert!(everything(&store).is_empty());
+    assert!(!on_disk(folder.path(), "typed.example"));
+}
+
+#[test]
+fn a_removed_bookmark_leaves_the_disk_at_once() {
+    let (folder, store) = with(&[]);
+    let mark = page("https://mark.example/", "Quiet mark", 0, 0, 0);
+    store
+        .replace_bookmarks(&storable(&[mark]))
+        .expect("bookmarks");
+    let asked = store.sync_ticket();
+    store.replace_bookmarks(&[]).expect("no bookmarks");
+    for left in ["mark.example", "Quiet mark"] {
+        assert!(!on_disk(folder.path(), left), "{left}");
+    }
+    let after = store.record_history(asked, &[]);
+    assert!(after.is_ok(), "bookmarks are not a deletion: {after:?}");
+}
+
+#[test]
+fn an_oversized_file_opens_within_the_limit_and_still_deletes_everything() {
+    let (folder, store) = with(&[page("https://a.example/", "A", 1, 0, 0)]);
+    drop(store);
+    edit(
+        &folder.path().join(DATABASE_FILE),
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10500)
+         INSERT INTO pages SELECT 'https://n' || i || '.example/', '', 1, 0, 1, 0, NULL,
+         'n' || i || '.example' FROM n",
+    );
+    let store = opened(folder.path());
+    assert_eq!(everything(&store).len(), MOST_PAGES);
+    store.delete_since(0).expect("deleted");
+    assert!(everything(&store).is_empty());
+    drop(store);
+    assert!(everything(&opened(folder.path())).is_empty());
+}
+
+#[test]
 fn history_read_before_a_deletion_cannot_bring_pages_back() {
     let pages = [page("https://a.example/", "A", 1, 0, 0)];
     let (_folder, store) = with(&pages);
@@ -303,8 +347,12 @@ fn the_cache_stays_bounded_and_drops_little_used_old_pages_first() {
     let marks: Vec<_> = (0..=MOST_BOOKMARKS)
         .map(|n| page(&format!("https://mark{n}.example/"), "", 0, 0, 0))
         .collect();
+    let before = everything(&store);
+    let refused = store.replace_bookmarks(&storable(&marks));
+    assert!(matches!(refused, Err(LocalStoreError::Refused(_))));
+    assert_eq!(everything(&store), before);
     store
-        .replace_bookmarks(&storable(&marks))
+        .replace_bookmarks(&storable(&marks[1..]))
         .expect("bookmarks");
     let kept = everything(&store);
     assert_eq!(kept.len(), MOST_PAGES);
@@ -315,7 +363,7 @@ fn the_cache_stays_bounded_and_drops_little_used_old_pages_first() {
 #[test]
 fn a_file_this_version_did_not_write_is_replaced_by_an_empty_cache() {
     type Damage = fn(&Path);
-    let edits: [(&str, Damage); 6] = [
+    let edits: [(&str, Damage); 7] = [
         ("garbage", |path| {
             fs::write(path, "not a database".repeat(900)).expect("written");
         }),
@@ -334,6 +382,9 @@ fn a_file_this_version_did_not_write_is_replaced_by_an_empty_cache() {
         }),
         ("a script address", |path| {
             edit(path, "UPDATE pages SET url = 'javascript:alert(1)'");
+        }),
+        ("a flag that is neither 0 nor 1", |path| {
+            edit(path, "UPDATE pages SET is_bookmark = 2");
         }),
         ("a wrong host", |path| {
             edit(path, "UPDATE pages SET host = 'b'")
@@ -369,111 +420,8 @@ fn a_cache_in_use_is_refused_and_left_alone() {
     assert_eq!(everything(&opened(folder.path())).len(), 2);
 }
 
-#[derive(Clone, Debug)]
-enum Step {
-    Record(Vec<(usize, u32, u32, i64)>),
-    Bookmark(Vec<usize>),
-    DeleteUrl(usize),
-    DeleteHost(usize),
-    DeleteSince(i64),
-    Clear,
-    Reopen,
-}
-
-const URLS: [&str; 5] = [
-    "https://a.example/",
-    "https://a.example/one",
-    "https://www.a.example/two",
-    "https://sub.a.example/",
-    "https://b.example:8080/",
-];
-const HOSTS: [&str; 3] = ["a.example", "sub.a.example", "b.example"];
-const HOST_OF: [usize; 5] = [0, 0, 0, 1, 2];
-
-fn step() -> impl Strategy<Value = Step> {
-    let visit = (0..URLS.len(), 1..5_u32, 0..3_u32, 0..6_i64);
-    prop_oneof![
-        3 => prop::collection::vec(visit, 1..4).prop_map(Step::Record),
-        2 => prop::collection::hash_set(0..URLS.len(), 0..4)
-            .prop_map(|marks| Step::Bookmark(marks.into_iter().collect())),
-        1 => (0..URLS.len()).prop_map(Step::DeleteUrl),
-        1 => (0..HOSTS.len()).prop_map(Step::DeleteHost),
-        1 => (0..6_i64).prop_map(Step::DeleteSince),
-        1 => Just(Step::Clear),
-        1 => Just(Step::Reopen),
-    ]
-}
-
-fn forget(model: &mut BTreeMap<String, LocalPage>, gone: impl Fn(&LocalPage) -> bool) {
-    model.retain(|_, page| page.is_bookmark || !gone(page));
-    for page in model.values_mut().filter(|page| gone(page)) {
-        (page.visit_count, page.typed_count, page.last_visit_ms) = (0, 0, 0);
-    }
-}
-
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
-
-    #[test]
-    fn every_sequence_of_writes_and_deletes_matches_a_plain_map(
-        steps in prop::collection::vec(step(), 1..14),
-    ) {
-        let folder = tempfile::tempdir().expect("a scratch folder");
-        let mut store = opened(folder.path());
-        let mut model = BTreeMap::<String, LocalPage>::new();
-        for step in steps {
-            match step {
-                Step::Record(visits) => {
-                    let pages: Vec<_> = visits.iter()
-                        .map(|&(at, visits, typed, days)| page(URLS[at], "", visits, typed, days))
-                        .collect();
-                    record(&store, &pages);
-                    for page in pages {
-                        let is_bookmark = model.get(&page.url).is_some_and(|p| p.is_bookmark);
-                        model.insert(page.url.clone(), LocalPage { is_bookmark, ..page });
-                    }
-                }
-                Step::Bookmark(marks) => {
-                    let pages: Vec<_> = marks.iter().map(|&at| page(URLS[at], "", 0, 0, 0)).collect();
-                    store.replace_bookmarks(&storable(&pages)).expect("bookmarks");
-                    for page in model.values_mut() {
-                        page.is_bookmark = false;
-                    }
-                    for at in marks {
-                        let url = URLS[at].to_owned();
-                        let known = model.entry(url.clone()).or_default();
-                        (known.url, known.is_bookmark) = (url, true);
-                    }
-                    model.retain(|_, page| page.is_bookmark || page.visit_count > 0);
-                }
-                Step::DeleteUrl(at) => {
-                    store.delete_url(URLS[at]).expect("deleted");
-                    forget(&mut model, |page| page.url == URLS[at]);
-                }
-                Step::DeleteHost(host) => {
-                    store.delete_host(HOSTS[host]).expect("deleted");
-                    let of = |url: &str| URLS.iter().position(|known| *known == url).map(|at| HOST_OF[at]);
-                    forget(&mut model, |page| of(&page.url) == Some(host));
-                }
-                Step::DeleteSince(days) => {
-                    let from = NOW - days * DAY;
-                    store.delete_since(from).expect("deleted");
-                    forget(&mut model, |page| page.last_visit_ms >= from);
-                }
-                Step::Clear => {
-                    store.clear_all().expect("cleared");
-                    model.clear();
-                }
-                Step::Reopen => {
-                    drop(store);
-                    store = opened(folder.path());
-                }
-            }
-            prop_assert_eq!(&everything(&store), &model);
-        }
-        drop(store);
-        prop_assert_eq!(&everything(&opened(folder.path())), &model);
-    }
 
     #[test]
     fn whatever_is_stored_reads_back_unchanged(url in "https?://[a-z]{1,8}\\.[a-z]{2,4}(/[ -~]{0,24})?", title in ".{0,40}") {

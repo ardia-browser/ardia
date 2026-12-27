@@ -199,6 +199,15 @@ Never ship a renderer-sharing default (`--process-per-site`, `--renderer-process
 
 `scripts/tripwire/` records every blocking call the main thread enters in a test or a packaged app, without a rebuild: see [its README](../../scripts/tripwire/README.md).
 
+## Finding what to optimize
+
+`node scripts/perf/telemetry-hotspots.mjs <log.jsonl>...` turns telemetry logs (`Telemetry/local/<day>.jsonl` in the data folder) into Markdown for an issue: FPS drops by activity, component and request line, freezes by their innermost Ardia or Chromium frame, profile switches and launch marks. Free text in a log never reaches the report.
+
+- **Pass `--version`** when reading `request_line`: lines move between versions, so one row can otherwise mix two places in the code.
+- **CPU or wait**: a drop is CPU-bound when `work_us` is over one refresh at its own `target_hz`, and wait-bound when `pre_draw_wait_us` is. A row gets a label when at least half its drops qualify, so it can have both or neither. For a wait-bound row, look at what held the main thread before the draw, not at the component that asked for it.
+- **Name the functions**: add `--sample <file>` (output of `sample <pid> 5 -file <file>`) and `--dsym <Ardia.app.dSYM>` from that version's `Ardia-<version>-symbols.tar.xz`. The dSYM also names the freezes. It must have the UUID of the build that ran; another build's dSYM is refused, because its names would be wrong.
+- **What the counts mean**: at most 6 drops a minute are recorded, so counts rank places and don't measure how often they happen. A freeze still running after 10 seconds can be counted twice, once when it is reported live and once when it ends.
+
 ## Security Boundaries and Telemetry
 
 - **Boundary tests**: any code accepting data from a page, frame, device, app, plugin, or control socket gets a row in `apps/browser/src/boundaries.json` and runs shared hostile inputs checked at the sink.

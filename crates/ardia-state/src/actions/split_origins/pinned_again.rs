@@ -51,7 +51,6 @@ impl Tx<'_> {
             t.pin = pin.pin.clone();
             t.pin_key = pin_mirror::key_field(pane.id.as_str(), pin.pin_key());
             t.pinned_url = pin.pinned_url.clone();
-            t.pinned_favicon = pin.pinned_favicon.clone();
             t.custom_title = pin.custom_title.clone();
             t.custom_icon = pin.custom_icon.clone();
             t.tile_letters = pin.tile_letters.clone();

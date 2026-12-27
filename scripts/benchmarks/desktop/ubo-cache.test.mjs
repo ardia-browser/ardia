@@ -95,14 +95,16 @@ test("a snapshot lost while the storage settles is waited for again, and never c
   const lost = { local: [], indexedDB: [], generations: [null, null, null] };
   let left = [];
   t.mock.method(globalThis, "fetch", async () => ({ json: async () => [{ url: `chrome-extension://${UBO_ID}/background.html`, webSocketDebuggerUrl: "ws://bench" }] }));
-  t.mock.property(globalThis, "WebSocket", class {
+  const { WebSocket } = globalThis;
+  t.after(() => { globalThis.WebSocket = WebSocket; });
+  globalThis.WebSocket = class {
     constructor() { setImmediate(() => this.onopen()); }
     send() {
       const value = left.length > 1 ? left.shift() : left[0];
       setImmediate(() => this.onmessage({ data: JSON.stringify({ result: { result: { value } } }) }));
     }
     close() {}
-  });
+  };
   const wait = (replies, deadlineMs) => {
     left = [...replies];
     return waitForUboEngine({ port: 1, dataDir: "/nowhere", deadlineMs, quietMs: 0, pollMs: 1 });

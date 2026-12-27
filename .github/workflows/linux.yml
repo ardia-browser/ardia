@@ -2,7 +2,7 @@ name: Linux
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
     paths: &linux
       - "crates/**"
       - "third_party/gpui/**"
@@ -106,12 +106,12 @@ env:
   GIT_CONFIG_VALUE_1: "30"
 
 concurrency:
-  group: linux-gpui-${{ inputs.cpu || 'x64' }}-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.version == '' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main')) && github.ref || github.run_id }}${{ github.event.pull_request.draft && '-draft' || '' }}${{ inputs.drm && '-drm' || '' }}${{ inputs.build == 'app' && '-app' || '' }}
+  group: linux-gpui-${{ inputs.cpu || 'x64' }}-${{ github.workflow }}-${{ (github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') || github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.version == '' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main')) && github.ref || github.run_id }}${{ github.event.pull_request.draft && '-draft' || '' }}${{ inputs.drm && '-drm' || '' }}${{ inputs.build == 'app' && '-app' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.version == '' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main') }}
 
 jobs:
   gate:
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (github.event.action != 'labeled' || github.event.label.name == 'full-ci')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -138,7 +138,7 @@ jobs:
   identity:
     name: identity${{ github.event.pull_request.draft && ' (draft)' || '' }}
     needs: gate
-    if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

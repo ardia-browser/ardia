@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use ardia_state::ProfileId;
 
-use crate::import_readers::arc_extras::Destination;
+use crate::import_readers::arc_extras::{Destination, LeftBehind};
 
 pub struct ArcHomes<'a> {
     pub spaces: &'a HashMap<String, ProfileId>,
@@ -22,9 +22,9 @@ impl ArcHomes<'_> {
         self.cleared(to.space_name.as_ref().and(to.space_id.as_deref()))
     }
 
-    pub(super) fn missed(&self, left_behind: &[Option<String>]) -> usize {
-        let cleared = |space: &&Option<String>| self.cleared(space.as_deref());
-        left_behind.len() - left_behind.iter().filter(cleared).count()
+    pub(super) fn missed(&self, left_behind: &LeftBehind) -> usize {
+        let missed = |(space, _): &(&Option<String>, &usize)| !self.cleared(space.as_deref());
+        left_behind.iter().filter(missed).map(|(_, n)| n).sum()
     }
 }
 

@@ -32,6 +32,8 @@ const PREFERENCES_BYTES: u64 = 4 << 20;
 const APPLE_EPOCH_SECONDS: f64 = 978_307_200.0;
 const MAXIMUM_MILLIS: f64 = 9.0e15;
 
+pub type LeftBehind = HashMap<Option<String>, usize>;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DestinationKind {
     Space,
@@ -63,7 +65,7 @@ pub struct LinkRule {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Routing {
     pub rules: Vec<LinkRule>,
-    pub skipped: Vec<Option<String>>,
+    pub skipped: LeftBehind,
     pub fallback: Option<Destination>,
 }
 
@@ -89,7 +91,7 @@ pub struct ArchivedTab {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Archive {
     pub tabs: Vec<ArchivedTab>,
-    pub dropped: Vec<Option<String>>,
+    pub dropped: LeftBehind,
     pub clean_up_after_minutes: Option<u32>,
 }
 
@@ -201,12 +203,16 @@ pub fn routing(data: &[u8], spaces: &HashMap<String, String>) -> Result<Routing,
     for candidate in candidates.iter().take(MAXIMUM_RULES) {
         match rule_of(candidate, spaces) {
             Some(rule) => out.rules.push(rule),
-            None => out.skipped.push(rule_space(candidate, spaces)),
+            None => {
+                *out.skipped
+                    .entry(rule_space(candidate, spaces))
+                    .or_default() += 1
+            }
         }
     }
-    let over = candidates.iter().skip(MAXIMUM_RULES);
-    out.skipped
-        .extend(over.map(|rule| rule_space(rule, spaces)));
+    for rule in candidates.iter().skip(MAXIMUM_RULES) {
+        *out.skipped.entry(rule_space(rule, spaces)).or_default() += 1;
+    }
     Ok(out)
 }
 
@@ -285,11 +291,11 @@ pub fn archive(
         .flatten()
         .filter(|v| v.is_object())
         .collect();
-    out.dropped = entries
-        .iter()
-        .skip(MAXIMUM_ARCHIVE_ITEMS)
-        .map(|e| archived_space(e, spaces))
-        .collect();
+    for entry in entries.iter().skip(MAXIMUM_ARCHIVE_ITEMS) {
+        *out.dropped
+            .entry(archived_space(entry, spaces))
+            .or_default() += 1;
+    }
     out.tabs = entries
         .iter()
         .take(MAXIMUM_ARCHIVE_ITEMS)
@@ -298,8 +304,9 @@ pub fn archive(
     out.tabs
         .sort_by(|a, b| b.archived_at.total_cmp(&a.archived_at));
     if out.tabs.len() > MAXIMUM_ARCHIVED {
-        let over = out.tabs.drain(MAXIMUM_ARCHIVED..);
-        out.dropped.extend(over.map(|tab| tab.space_id));
+        for tab in out.tabs.drain(MAXIMUM_ARCHIVED..) {
+            *out.dropped.entry(tab.space_id).or_default() += 1;
+        }
     }
     Ok(out)
 }
@@ -646,7 +653,7 @@ mod tests {
         assert_eq!(r.rules[1].to.space_name.as_deref(), Some("Work"));
         assert_eq!(r.rules[3].to.kind, DestinationKind::LittleArc);
         assert_eq!(r.rules[4].to.space_name, None);
-        assert_eq!(r.skipped.len(), 4);
+        assert_eq!(r.skipped.values().sum::<usize>(), 4);
         assert!(r.changes_fallback());
     }
 
@@ -662,10 +669,8 @@ mod tests {
         let ok = r#"{"id": "R-1", "destination": {"space": {"_0": {"mostRecent": {}}}}, "sourceComponents": [{"componentType": {"urlMatch": {"_0": {"contains": {}}, "_1": "a.example"}}}]}"#;
         let many = vec![ok; MAXIMUM_RULES + 5].join(",");
         let capped = routing(format!(r#"{{"rules": [{many}]}}"#).as_bytes(), &spaces()).unwrap();
-        assert_eq!(
-            (capped.rules.len(), capped.skipped.len()),
-            (MAXIMUM_RULES, 5)
-        );
+        assert_eq!(capped.rules.len(), MAXIMUM_RULES);
+        assert_eq!(capped.skipped, HashMap::from([(None, 5)]));
     }
 
     #[test]
@@ -704,12 +709,13 @@ mod tests {
         let rule =
             |id: &str| json!({ "destination": { "space": { "_0": { "space": { "_0": id } } } } });
         let mut rules = vec![rule("S-WORK"); MAXIMUM_RULES];
-        rules.extend([rule("S-PERSONAL"), rule("S-GONE"), json!({})]);
+        rules.extend([rule("S-PERSONAL"), rule("S-GONE")]);
+        rules.resize(MAXIMUM_RULES + 20_000, json!({}));
         let read = routing(json!({ "rules": rules }).to_string().as_bytes(), &spaces()).unwrap();
-        assert_eq!(read.skipped[0], known("S-WORK"));
+        let work = (known("S-WORK"), MAXIMUM_RULES);
         assert_eq!(
-            read.skipped[MAXIMUM_RULES..],
-            [known("S-PERSONAL"), None, None]
+            read.skipped,
+            HashMap::from([work, (known("S-PERSONAL"), 1), (None, 19_999)])
         );
 
         let tab = |id: &str, at: usize| {
@@ -722,13 +728,18 @@ mod tests {
         let mut items: Vec<Value> = (1..=MAXIMUM_ARCHIVED).map(|at| tab("S-WORK", at)).collect();
         items.push(tab("S-PERSONAL", 0));
         items.resize(MAXIMUM_ARCHIVE_ITEMS, json!({}));
-        items.extend([tab("S-UNTITLED", 1), tab("S-GONE", 1), json!({})]);
+        items.extend([tab("S-UNTITLED", 1), tab("S-GONE", 1)]);
+        items.resize(MAXIMUM_ARCHIVE_ITEMS + 20_000, json!({}));
         let data = json!({ "items": items }).to_string();
         let read = archive(Some(data.as_bytes()), None, &spaces()).unwrap();
         assert_eq!(read.tabs.len(), MAXIMUM_ARCHIVED);
         assert_eq!(
             read.dropped,
-            [known("S-UNTITLED"), None, None, known("S-PERSONAL")]
+            HashMap::from([
+                (known("S-UNTITLED"), 1),
+                (known("S-PERSONAL"), 1),
+                (None, 19_999)
+            ])
         );
     }
 

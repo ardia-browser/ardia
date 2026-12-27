@@ -2,8 +2,9 @@ use super::*;
 use crate::import_readers::arc_extras::{ARCHIVE_FILE, MAXIMUM_ARCHIVED, ROUTING_FILE};
 use crate::import_run::cases::{apply, coordinator};
 use crate::import_run::{ARC_SIDEBAR_UNREAD, ReadProfile, read_plan};
-use ardia_state::Action;
+use ardia_state::air_traffic::{LinkCondition, MAX_RULES, OpenAs, Rule, Target};
 use ardia_state::closed::MAX_CLEANED;
+use ardia_state::{Action, RuleId};
 use ardia_ui::host_data::StageState;
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -366,7 +367,9 @@ fn left_behind(what: &str, space: &str) -> (&'static str, String) {
     let rule = |id, parts| json!({ "id": id, "destination": to, "sourceComponents": parts });
     let matches = json!([{ "componentType": url }]);
     let (file, text) = match what {
-        "rule" => (ROUTING_FILE, json!({ "rules": [rule("R", matches)] })),
+        "rule" | "rule when Ardia's list is full" => {
+            (ROUTING_FILE, json!({ "rules": [rule("R", matches)] }))
+        }
         "rule with an odd id" => (ROUTING_FILE, json!({ "rules": [rule("R 1", matches)] })),
         "unreadable rule" => (ROUTING_FILE, json!({ "rules": [rule("R", json!([]))] })),
         "links from apps" | "links from apps, already chosen" => (
@@ -405,6 +408,9 @@ fn notes_name_only_what_was_picked_and_did_not_come_over() {
         ("rule", "S-WORK", "......"),
         ("rule", "S-PERSONAL", "......"),
         ("rule", "S-GONE", "NNNNNN"),
+        ("rule when Ardia's list is full", "S-WORK", ".N.N.."),
+        ("rule when Ardia's list is full", "S-PERSONAL", "NNNNNN"),
+        ("rule when Ardia's list is full", "S-GONE", "NNNNNN"),
         ("rule with an odd id", "S-WORK", ".N.N.."),
         ("rule with an odd id", "S-PERSONAL", "NNNNNN"),
         ("rule with an odd id", "S-GONE", "NNNNNN"),
@@ -456,6 +462,25 @@ fn notes_name_only_what_was_picked_and_did_not_come_over() {
             if what.ends_with("already chosen") {
                 let mut config = (*app.store().snapshot().air_traffic).clone();
                 config.fallback_chosen = true;
+                app.dispatch_action(Action::SetAirTraffic { config })
+                    .unwrap();
+            }
+            if what.ends_with("list is full") {
+                let mut config = (*app.store().snapshot().air_traffic).clone();
+                let target = Target {
+                    profile_id: None,
+                    open: OpenAs::Tab,
+                    group_key: None,
+                };
+                config.rules = (0..MAX_RULES)
+                    .map(|at| Rule {
+                        id: RuleId::new(format!("r{at}")),
+                        enabled: true,
+                        from: None,
+                        when: LinkCondition::Any,
+                        target: target.clone(),
+                    })
+                    .collect();
                 app.dispatch_action(Action::SetAirTraffic { config })
                     .unwrap();
             }

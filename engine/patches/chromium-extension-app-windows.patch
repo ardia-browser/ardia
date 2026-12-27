@@ -35,7 +35,7 @@ index 46fc48e..5f5ba47 100644
  
    if (!browser->GetWindow()->IsActive()) {
 diff --git a/chrome/browser/extensions/api/side_panel/side_panel_api.cc b/chrome/browser/extensions/api/side_panel/side_panel_api.cc
-index 99e9cc3..91cbeef 100644
+index 99e9cc3..2628804 100644
 --- a/chrome/browser/extensions/api/side_panel/side_panel_api.cc
 +++ b/chrome/browser/extensions/api/side_panel/side_panel_api.cc
 @@ -8,10 +8,14 @@
@@ -53,32 +53,36 @@ index 99e9cc3..91cbeef 100644
  
  namespace extensions {
  
-@@ -89,6 +93,11 @@ ExtensionFunction::ResponseAction SidePanelOpenFunction::RunFunction() {
+@@ -88,6 +92,13 @@ ExtensionFunction::ResponseAction SidePanelOpenFunction::RunFunction() {
+         Error("At least one of `tabId` and `windowId` must be provided"));
    }
  
-   if (params->options.window_id) {
 +#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
-+    if (ardia_app_windows::HasNoWebTab(this, *params->options.window_id)) {
-+      return RespondNow(Error("The specified window has no web tab."));
-+    }
++  if (std::optional<std::string> refusal = ardia_app_windows::RefuseSidePanel(
++          this, params->options.tab_id, params->options.window_id)) {
++    return RespondNow(Error(std::move(*refusal)));
++  }
 +#endif
++
+   if (params->options.window_id) {
      // Resolve the window ID. This handles e.g. the `WINDOW_ID_CURRENT` constant
      // by converting it to the concrete window ID. See crbug.com/466946001.
-     std::string error;
-@@ -155,6 +164,11 @@ ExtensionFunction::ResponseAction SidePanelCloseFunction::RunFunction() {
-         params->options.window_id, include_incognito_information());
-   } else {
-     CHECK(params->options.window_id);
+@@ -147,6 +158,13 @@ ExtensionFunction::ResponseAction SidePanelCloseFunction::RunFunction() {
+         Error("At least one of `tabId` and `windowId` must be provided"));
+   }
+ 
 +#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
-+    if (ardia_app_windows::HasNoWebTab(this, *params->options.window_id)) {
-+      return RespondNow(Error("The specified window has no web tab."));
-+    }
++  if (std::optional<std::string> refusal = ardia_app_windows::RefuseSidePanel(
++          this, params->options.tab_id, params->options.window_id)) {
++    return RespondNow(Error(std::move(*refusal)));
++  }
 +#endif
-     close_panel_result = service->CloseSidePanelForWindow(
-         *extension(), browser_context(), *params->options.window_id,
-         include_incognito_information());
++
+   SidePanelService* service = GetService();
+   base::expected<bool, std::string> close_panel_result;
+   if (params->options.tab_id) {
 diff --git a/chrome/browser/extensions/api/tabs/tabs_api.cc b/chrome/browser/extensions/api/tabs/tabs_api.cc
-index a62d1e8..7839556 100644
+index aabe403..a9672ce 100644
 --- a/chrome/browser/extensions/api/tabs/tabs_api.cc
 +++ b/chrome/browser/extensions/api/tabs/tabs_api.cc
 @@ -3,6 +3,14 @@
@@ -430,6 +434,31 @@ index a62d1e8..7839556 100644
  bool TabsMoveFunction::MoveTab(int tab_id,
                                 int* new_index,
                                 base::ListValue& tab_values,
+@@ -2188,6 +2457,11 @@ ExtensionFunction::ResponseAction TabsGroupFunction::Run() {
+         params->options.create_properties->window_id) {
+       window_id = *params->options.create_properties->window_id;
+     }
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
++    if (ardia_app_windows::HasNoWebTab(this, window_id)) {
++      return RespondNow(Error("The target window has no web tab."));
++    }
++#endif
+     target_window = ExtensionTabUtil::GetControllerFromWindowID(
+         ChromeExtensionFunctionDetails(this), window_id, &error);
+     if (!target_window) {
+@@ -2645,6 +2919,12 @@ bool TabsCaptureVisibleTabFunction::ClientAllowsTransparency() {
+ content::WebContents* TabsCaptureVisibleTabFunction::GetWebContentsForID(
+     int window_id,
+     std::string* error) {
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
++  if (ardia_app_windows::HasNoWebTab(this, window_id)) {
++    *error = "No active web contents to capture";
++    return nullptr;
++  }
++#endif
+   WindowController* window_controller =
+       ExtensionTabUtil::GetControllerFromWindowID(chrome_details_, window_id,
+                                                   error);
 diff --git a/chrome/browser/extensions/api/tabs/tabs_api.h b/chrome/browser/extensions/api/tabs/tabs_api.h
 index b2c4973..38e84f4 100644
 --- a/chrome/browser/extensions/api/tabs/tabs_api.h
@@ -997,10 +1026,10 @@ index 719c121..7a613fa 100644
        profile_->IsSameOrParent(window_controller->profile())) {
 diff --git a/chrome/browser/extensions/ardia_app_windows.cc b/chrome/browser/extensions/ardia_app_windows.cc
 new file mode 100644
-index 0000000..f5e57ee
+index 0000000..971617e
 --- /dev/null
 +++ b/chrome/browser/extensions/ardia_app_windows.cc
-@@ -0,0 +1,1577 @@
+@@ -0,0 +1,1598 @@
 +#include "chrome/browser/extensions/ardia_app_windows.h"
 +
 +#include <algorithm>
@@ -2547,6 +2576,27 @@ index 0000000..f5e57ee
 +  return seen && TabsOf(*seen).empty();
 +}
 +
++std::optional<std::string> RefuseSidePanel(ExtensionFunction* function,
++                                           const std::optional<int>& tab_id,
++                                           std::optional<int>& window_id) {
++  if (!window_id) {
++    return std::nullopt;
++  }
++  if (HasNoWebTab(function, *window_id)) {
++    return "The specified window has no web tab.";
++  }
++  const std::optional<int> seen = SeenWindowId(function, *window_id);
++  const std::optional<int> home = tab_id ? WindowOfTab(*tab_id) : std::nullopt;
++  if (!seen || !home || !CanSee(function, *home)) {
++    return std::nullopt;
++  }
++  if (*home != *seen) {
++    return "The specified tab does not belong to the specified window.";
++  }
++  window_id.reset();
++  return std::nullopt;
++}
++
 +bool OpenerHostsNewTab(ExtensionFunction* function,
 +                       int window_id,
 +                       content::WebContents& opener) {
@@ -2580,10 +2630,10 @@ index 0000000..f5e57ee
 +}
 diff --git a/chrome/browser/extensions/ardia_app_windows.h b/chrome/browser/extensions/ardia_app_windows.h
 new file mode 100644
-index 0000000..1183e6d
+index 0000000..537e874
 --- /dev/null
 +++ b/chrome/browser/extensions/ardia_app_windows.h
-@@ -0,0 +1,157 @@
+@@ -0,0 +1,160 @@
 +#ifndef CHROME_BROWSER_EXTENSIONS_ARDIA_APP_WINDOWS_H_
 +#define CHROME_BROWSER_EXTENSIONS_ARDIA_APP_WINDOWS_H_
 +
@@ -2730,6 +2780,9 @@ index 0000000..1183e6d
 +BrowserWindowInterface* OpenEmptyWindowAnchor(ExtensionFunction* function,
 +                                              int window_id);
 +bool HasNoWebTab(ExtensionFunction* function, int window_id);
++std::optional<std::string> RefuseSidePanel(ExtensionFunction* function,
++                                           const std::optional<int>& tab_id,
++                                           std::optional<int>& window_id);
 +std::optional<Placement> TakePlacement(content::WebContents* contents);
 +base::DictValue WindowValue(int window_id,
 +                            const Extension* extension,

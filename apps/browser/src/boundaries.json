@@ -4309,6 +4309,25 @@
         "crates/ardia-engine-ipc/tests/windows_handles.rs#every_five_step_sequence_takes_each_given_handle_exactly_once"
       ],
       "detected": false
+    },
+    {
+      "id": "page:readableAddress",
+      "source": "page",
+      "guard": "A page's address reaches the address field, labels and prompts as letters only through host_idn::display_host, which keeps a host encoded when it mixes scripts, uses characters a TLD doesn't expect or looks like a well-known site, with or without a port. readable_url changes nothing but the host of an http or https address, and only when the result parses to the same address, so what is shown always leads to the stored page. Enter and Copy on an untouched address use the stored one.",
+      "checks": [
+        "crates/ardia-omnibox/src/readable.rs#pub fn readable_url",
+        "crates/ardia-omnibox/src/readable.rs#fn lookalikes_stay_encoded",
+        "crates/ardia-omnibox/src/readable.rs#fn every_readable_address_leads_to_the_stored_page",
+        "crates/ardia-omnibox/src/host_idn.rs#pub fn display_host",
+        "crates/ardia-omnibox/src/host_idn.rs#fn a_port_or_a_path_never_hides_a_lookalike",
+        "crates/ardia-ui/src/primitives/text_input/stands_for.rs#fn outgoing_selection",
+        "crates/ardia-ui/src/tests/readable_address.rs#fn the_menu_copies_the_stored_address_too",
+        "crates/ardia-ui/src/tests/readable_address.rs#fn a_lookalike_stays_encoded_while_it_is_edited",
+        "apps/iphone/ArdiaUI/Sources/ArdiaShell/Model/AppModel.swift#public func editAddress",
+        "apps/iphone/ArdiaUI/Tests/ArdiaShellTests/AddressEditingTests.swift#every page address reaches search through editAddress",
+        "scripts/gpui-invariants/addresses-are-readable.mjs#no label shows a raw address"
+      ],
+      "detected": false
     }
   ]
 }

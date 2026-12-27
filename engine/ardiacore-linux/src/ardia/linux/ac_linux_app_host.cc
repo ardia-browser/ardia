@@ -3895,11 +3895,38 @@ class LinuxAppHost : public BrowserCollectionObserver,
     }
   }
 
+  void ReleaseTabsInApp(TabStripModel* model) {
+    core_.ReleaseTabsInApp(
+        model, base::BindRepeating(&LinuxAppHost::LetGoOfMovedTab,
+                                   base::Unretained(this)));
+  }
+
+  void LetGoOfMovedTab(content::WebContents* contents, const std::string& key) {
+    if (auto* channel = LinuxPageChannel::FromWebContents(contents)) {
+      channel->LetGo();
+    }
+    for (auto& [browser, hosted] : hosted_) {
+      if (hosted.owner_key == key) {
+        hosted.owner_key.clear();
+      }
+    }
+    auto left = std::ranges::find_if(hosted_, [&key](const auto& entry) {
+      return entry.second.shown == key;
+    });
+    if (left != hosted_.end()) {
+      extension_windows_.TabHidden(contents);
+      HidePage(left->first, left->second, false);
+    }
+  }
+
   void OnTabStripModelChanged(TabStripModel* tab_strip_model,
                               const TabStripModelChange& change,
                               const TabStripSelectionChange& selection) override {
     Browser* browser = OwnerOf(tab_strip_model);
     if (!browser) {
+      if (change.type() == TabStripModelChange::kInserted) {
+        ReleaseTabsInApp(tab_strip_model);
+      }
       return;
     }
     if (change.type() == TabStripModelChange::kReplaced) {
@@ -3946,6 +3973,8 @@ class LinuxAppHost : public BrowserCollectionObserver,
   void OnBrowserCreated(BrowserWindowInterface* browser) override {
     if (core_.HandleBrowserCreated(browser, this)) {
       ParkBrowser(static_cast<Browser*>(browser));
+    } else {
+      ReleaseTabsInApp(browser->GetTabStripModel());
     }
   }
 

@@ -24,4 +24,4 @@ rule:
           kind: function_item
           has:
             field: name
-            regex: '(^started$|reload|busy_tab_ticks)'
+            regex: '(^on$|reload|busy_tab_ticks)'

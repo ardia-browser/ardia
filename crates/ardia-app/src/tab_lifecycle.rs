@@ -2686,23 +2686,19 @@ pub(crate) mod tests {
 
     impl World {
         pub(crate) fn new(count: usize) -> World {
-            Self::on(ardia_engine::EngineBackend::Mock, count)
+            Self::on(ardia_engine::EngineBackend::Mock, count, |_| {})
         }
 
         fn without_worker(count: usize) -> World {
-            Self::started(ardia_engine::EngineBackend::Mock, count, |app| {
+            Self::on(ardia_engine::EngineBackend::Mock, count, |app| {
                 app.bridge.lock().lifecycle.boot(Instant::now());
             })
         }
 
-        pub(crate) fn on(backend: ardia_engine::EngineBackend, count: usize) -> World {
-            Self::started(backend, count, |_| {})
-        }
-
-        fn started(
+        pub(crate) fn on(
             backend: ardia_engine::EngineBackend,
             count: usize,
-            before_start: impl FnOnce(&AppCoordinator),
+            prepare: impl FnOnce(&AppCoordinator),
         ) -> World {
             use ardia_state::BrowserStore;
             use ardia_state::actions::NewTab;
@@ -2719,7 +2715,7 @@ pub(crate) mod tests {
                 std::sync::Arc::new(ardia_engine::MockBrowserEngine::started().reporting(backend));
             let shared: std::sync::Arc<dyn BrowserEngine> = engine.clone();
             let app = AppCoordinator::new(store, shared, crate::CoordinatorConfig::default());
-            before_start(&app);
+            prepare(&app);
             app.start();
             let window = app.store().snapshot().window_order[0].clone();
             app.dispatch_quietly(Action::NewTab {

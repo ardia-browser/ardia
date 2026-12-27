@@ -660,24 +660,24 @@ fn a_web_app_link_checks_what_is_in_front_when_the_window_comes_forward(
     );
     app.open_home_window_now(None);
     let window = app.store().snapshot().window_order[0].clone();
-    let effect = crate::ShellEffect::FocusWindowBehindWebApp {
+    let effect = || crate::ShellEffect::FocusWindowBehindWebApp {
         window: window.clone(),
     };
     let mut shell = super::Shell::new(app.clone(), super::ShellMode::Standalone);
     bridge.set_behind_an_engine_window(true);
-    cx.update(|cx| shell.apply(effect.clone(), cx));
+    cx.update(|cx| shell.apply(effect(), cx));
     assert_eq!(shell.pending_focus, None, "no window to bring forward yet");
 
     let browser: gpui::AnyWindowHandle = cx.add_window(|_, _| gpui::Empty).into();
     let other: gpui::AnyWindowHandle = cx.add_window(|_, _| gpui::Empty).into();
-    app.register_gpui_window(window, browser);
+    app.register_gpui_window(window.clone(), browser);
     other
         .update(cx, |_, window, _| window.activate_window())
         .unwrap();
     for (behind, expected) in [(false, other), (true, browser)] {
         bridge.set_behind_an_engine_window(behind);
         cx.update(|cx| {
-            shell.apply(effect.clone(), cx);
+            shell.apply(effect(), cx);
             assert_eq!(cx.active_window(), Some(expected), "behind: {behind}");
         });
     }

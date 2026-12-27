@@ -432,7 +432,7 @@ impl Tx<'_> {
         if !private && tabs.iter().any(|t| !t.url.is_empty()) {
             let descendants = groups::descendants(&self.s.groups, g.id.as_str());
             let subtree = std::iter::once(&g.id).chain(&descendants);
-            let extra = TabGroup::closed_chromium_ids(&self.s.groups, subtree);
+            let extra = TabGroup::closed_ids(&self.s.groups, subtree);
             let nested = descendants
                 .iter()
                 .filter_map(|id| self.s.groups.get(id))
@@ -601,13 +601,17 @@ impl Tx<'_> {
                 .zip(made.iter().cloned()),
         );
         let mut groups = (*self.s.groups).clone();
-        let mut restore_token = TabGroup::chromium_id_restorer(&groups, &entry.extra);
-        let gid = TabGroup::reopened_id(&groups, &entry.group.id, self.ids);
+        let mut restore_token = TabGroup::id_restorer(&groups, &entry.extra, self.ids);
         let parent = entry.group.parent_id.clone().filter(|p| {
             groups
                 .get(p)
                 .is_some_and(|g| g.window_id == window && g.profile_id == profile)
         });
+        let pinned = parent
+            .as_ref()
+            .and_then(|p| groups.get(p))
+            .map_or(entry.group.pinned, |g| g.pinned);
+        let gid = TabGroup::reopened_id(&groups, &entry.group.id, self.ids);
         let mut root = TabGroup::new(
             gid.clone(),
             window.clone(),
@@ -618,12 +622,8 @@ impl Tx<'_> {
         root.name = entry.group.name.clone();
         root.icon = entry.group.icon.clone();
         root.color = entry.group.color;
-        restore_token(&mut root, &entry.group.id);
-        let pinned = parent
-            .as_ref()
-            .and_then(|p| groups.get(p))
-            .map_or(entry.group.pinned, |g| g.pinned);
         root.pinned = pinned;
+        restore_token(&mut root, &entry.group.id);
         let parent_span: Option<(usize, usize)> = parent.as_ref().and_then(|parent_id| {
             let existing = self.s.groups.get(parent_id)?;
             let w = self.s.windows.get(&window)?;
@@ -673,9 +673,9 @@ impl Tx<'_> {
             child.name = n.name.clone();
             child.icon = n.icon.clone();
             child.color = n.color;
-            restore_token(&mut child, &n.id);
             child.collapsed = n.collapsed;
             child.pinned = pinned;
+            restore_token(&mut child, &n.id);
             child.parent_id = Some(parent);
             renamed.push((n.id.clone(), id.clone()));
             groups.insert(id, Arc::new(child));
@@ -743,6 +743,7 @@ impl Tx<'_> {
         let pinned = patch.pinned.filter(|_| g.parent_id.is_none());
         patch.apply_to(g);
         let window = g.window_id.clone();
+        self.share_look(&group);
         let tree: Vec<GroupId> = std::iter::once(group.clone())
             .chain(groups::descendants(&self.s.groups, group.as_str()))
             .collect();

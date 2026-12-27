@@ -2,9 +2,10 @@ use crate::common::{World, check_invariants, reloaded};
 use ardia_state::actions::{Action, GroupPatch, ProfilePatch};
 use ardia_state::ids::{GroupId, ProfileId, TabId, WindowId};
 use ardia_state::model::{Orientation, TabPin};
+use ardia_state::splits::SplitSide;
 use ardia_state::sync_writes;
 use ardia_state::tabs::Tab;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 const MAIL: &str = "https://mail.example/";
@@ -292,5 +293,110 @@ fn copies_of_one_pin_keep_sharing_their_key() {
         let [a, b] = t.keys();
         assert_eq!(a, b);
         check_invariants(&t.w.state);
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Left {
+    Blank,
+    BlankInAFolder,
+    SplitPane,
+}
+
+fn keys_held_twice(w: &World) -> Vec<String> {
+    let mut held: BTreeMap<&str, usize> = BTreeMap::new();
+    for tab in w.state.tabs.values().filter(|t| t.pin.is_none()) {
+        *held.entry(tab.pin_key()).or_default() += 1;
+    }
+    let twice = held.into_iter().filter(|(_, tabs)| *tabs > 1);
+    twice.map(|(key, _)| key.to_owned()).collect()
+}
+
+#[test]
+fn every_tab_has_its_own_key_once_sharing_is_turned_off() {
+    for left in [Left::Blank, Left::BlankInAFolder, Left::SplitPane] {
+        for front in [0, 1] {
+            let mut w = World::new();
+            let first = w.open();
+            let blank = w.active(&first);
+            let app = w.open_tab(&first, "https://app.example/");
+            w.set_pin(&app, Some(TabPin::TILE));
+            let page = w.open_tab(&first, MAIL);
+            if matches!(left, Left::SplitPane) {
+                let other = w.open_tab(&first, "https://other.example/");
+                w.act(Action::SplitTabs {
+                    tabs: vec![page.clone(), other],
+                    orientation: Orientation::Horizontal,
+                });
+                w.act(Action::DropPinnedRows {
+                    tabs: vec![page.clone()],
+                    before: None,
+                });
+            }
+            let windows = [first, w.open()];
+            let shared = match left {
+                Left::Blank | Left::BlankInAFolder => blank.to_string(),
+                Left::SplitPane => page.to_string(),
+            };
+            w.set_setting("shareTabsAcrossWindows", true);
+            match left {
+                Left::Blank | Left::BlankInAFolder => {
+                    let made = w.act(Action::CreateGroup {
+                        tabs: vec![blank],
+                        name: "Later".into(),
+                    });
+                    let group = made.group.expect("a folder");
+                    for pinned in [true, false] {
+                        let patch = GroupPatch {
+                            pinned: Some(pinned),
+                            ..GroupPatch::default()
+                        };
+                        let group = group.clone();
+                        w.act(Action::UpdateGroup { group, patch });
+                    }
+                    if matches!(left, Left::Blank) {
+                        w.act(Action::Ungroup { group });
+                    }
+                }
+                Left::SplitPane => {
+                    let mut listed = w.order(&windows[1]).into_iter();
+                    let copy = listed.find(|id| w.state.tabs[id].pin_key() == page.as_str());
+                    let anchor = w.active(&windows[1]);
+                    w.act(Action::DropIntoSplit {
+                        tab: copy.expect("a copy"),
+                        anchor,
+                        side: SplitSide::Left,
+                    });
+                }
+            }
+            let case = format!("{left:?} with window {front} in front");
+            let tabs = w.state.tabs.values();
+            let tabs: Vec<_> = tabs.map(|t| (&t.window_id, &t.id, t.pin_key())).collect();
+            assert!(keys_held_twice(&w).contains(&shared), "{case}: {tabs:?}");
+            check_invariants(&w.state);
+            w.act(Action::FocusWindow {
+                window: windows[front].clone(),
+            });
+            let pages = |w: &World| -> BTreeSet<TabId> {
+                let with_page = w.state.tabs.values().filter(|t| t.page.has_page());
+                with_page.map(|t| t.id.clone()).collect()
+            };
+            let before = pages(&w);
+            w.set_setting("shareTabsAcrossWindows", false);
+            assert_eq!(keys_held_twice(&w), Vec::<String>::new(), "{case}");
+            assert_eq!(pages(&w), before, "{case}: every page stays open");
+            let mut pins: BTreeMap<&str, usize> = BTreeMap::new();
+            for pin in w.state.tabs.values().filter(|t| t.pin.is_some()) {
+                *pins.entry(pin.pin_key()).or_default() += 1;
+            }
+            assert_eq!(pins[app.as_str()], 2, "{case}: {pins:?}");
+            assert!(pins.values().all(|copies| *copies == 2), "{case}: {pins:?}");
+            check_invariants(&w.state);
+            let saved = reloaded(&w.state, w.now);
+            check_invariants(&saved);
+            w.set_setting("shareTabsAcrossWindows", true);
+            assert!(before.is_subset(&pages(&w)), "{case}: shared again");
+            check_invariants(&w.state);
+        }
     }
 }

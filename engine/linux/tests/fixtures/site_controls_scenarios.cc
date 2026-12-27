@@ -622,12 +622,14 @@ void FollowDefault() {
                        .Set("lists", TextList({"easylist", "easyprivacy"}))
                        .Set("imported", TextList({"https://lists.example/mine.txt"}))
                        .Set("whitelist", TextList({"chrome-extension-scheme", "news.example", off}))
-                       .Set("autoUpdate", base::Value(false)));
+                       .Set("autoUpdate", base::Value(false))
+                       .Set("phishingListAdded", base::Value(true)));
   std::optional<BlockerSettings> settings = ParseBlockerSettings(read);
   assert(settings);
   assert((settings->lists == std::vector<std::string>{"easylist", "easyprivacy"}));
   assert((settings->whitelist == std::vector<std::string>{"chrome-extension-scheme", "news.example", off}));
   assert(!settings->auto_update);
+  assert(settings->phishing_list_added);
   assert((settings->imported == std::vector<std::string>{"https://lists.example/mine.txt"}));
 
   BlockerRequest follow;
@@ -639,6 +641,7 @@ void FollowDefault() {
   const base::DictValue* args = request.FindDict("args");
   assert(args && args->Find("lists") && args->Find("lists")->GetList().size() == 2);
   assert(args->Find("whitelist")->GetList().size() == 3 && !BoolOf(*args, "autoUpdate"));
+  assert(BoolOf(*args, "phishingListAdded"));
   assert(args->Find("imported")->GetList().size() == 1 && args->Find("imported")->GetList()[0].GetString() == "https://lists.example/mine.txt");
   BlockerRequest read_request;
   read_request.op = BlockerOp::kSettings;
@@ -657,6 +660,7 @@ void FollowDefault() {
   assert(kept && (kept->lists == std::vector<std::string>{"easylist", "https://example.com/filters.txt"}));
   assert((kept->imported == std::vector<std::string>{"https://example.com/filters.txt", "HTTP://B.test/x"}));
   assert((kept->whitelist == std::vector<std::string>{"news.example"}));
+  assert(!kept->phishing_list_added);
   assert(!AsFailure(CompleteBlockerCall(read_request, &imported, nullptr, "1.75.0")));
   base::Value not_lists(base::DictValue().Set("lists", base::Value(3)).Set("whitelist", TextList({})).Set("autoUpdate", base::Value(true)));
   assert(AsFailure(CompleteBlockerCall(read_request, &not_lists, nullptr, "1.75.0")));

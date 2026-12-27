@@ -8,7 +8,7 @@ UBO_VERSION="1.77.4-5"
 UBO_ASSET_ID="850907705"
 UBO_SHA256="68c7014112b227071e2c754e3fe840d6f6c224b487584227abd6e2a4aba749da"
 UBO_KEY="MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyqQYDhKkM6NlQjOgb11DpHQHsqvK4IMPDIDhvmR47JDGOrf/UyI6+wmx9MfMuqzUBFigip+57UUr+mWoWtI4eNga1zKb8wEphTDmm0Oo0NHInSlN5t8FmUEPjJ0WVf+CiwA3ucf32OAe+1akOLtMAgHqe4jax7k/b69miKDz3gvi7lEPmP+H4XDoQ3dOSgEHyjyP4Nf7QgPPrvK2zkB+8q17T0w2bTApETDDkr45K563pxBqb7i9JmYPP+sXQEB8qDevA5BlPAYBAINFZPOO+SOPpMUguOSA/eb1mjNcfLMGwJs1Zn5ejxqT3RgceqjrN86AgpQvCVeqFtcal/LZFwIDAQAB"
-UBO_PATCH="59"
+UBO_PATCH="60"
 ubo="$vendor/ubo"
 stamp="$UBO_VERSION-$UBO_PATCH"
 py="$(command -v python3 || command -v python)"
@@ -882,6 +882,55 @@ patch("js/start.js",
       "µb.isReadyPromise = (async function start() {\n"
       "    try {\n"
       "        await ardiaSeedFromPackage();\n")
+patch("js/storage.js",
+      "    const launchTimer = vAPI.defer.create(fetchDelay => {\n"
+      "        next = 0;\n"
+      "        io.updateStart({ fetchDelay, auto: true });\n"
+      "    });\n",
+      "    const launchTimer = vAPI.defer.create(async fetchDelay => {\n"
+      "        next = 0;\n"
+      "        µb.ardiaListToAdd = await µb.ardiaPhishingListDue();\n"
+      "        if ( µb.ardiaListToAdd && (await io.metadata())[µb.ardiaListToAdd]?.cached ) {\n"
+      "            if ( µb.ardiaAddList() ) { µb.loadFilterLists(); }\n"
+      "        }\n"
+      "        io.updateStart({ fetchDelay, auto: true });\n"
+      "    });\n"
+      "\n"
+      "    µb.ardiaPhishingListDue = async function() {\n"
+      "        if ( this.userSettings.autoUpdate === false ) { return; }\n"
+      "        const stored = await vAPI.storage.get('ardiaPhishingListAdded');\n"
+      "        if ( stored instanceof Object === false || stored.ardiaPhishingListAdded ) { return; }\n"
+      "        if ( this.selectedFilterLists.includes('curben-phishing') === false ) { return 'curben-phishing'; }\n"
+      "        vAPI.storage.set({ ardiaPhishingListAdded: true });\n"
+      "    };\n"
+      "\n"
+      "    µb.ardiaAddList = function() {\n"
+      "        if ( this.userSettings.autoUpdate === false ) { return false; }\n"
+      "        this.selectedFilterLists = Array.from(new Set([ this.ardiaListToAdd, ...this.selectedFilterLists ]));\n"
+      "        this.ardiaListToAdd = undefined;\n"
+      "        vAPI.storage.set({ selectedFilterLists: this.selectedFilterLists, ardiaPhishingListAdded: true });\n"
+      "        return true;\n"
+      "    };\n"
+      "\n"
+      "    chrome.storage.onChanged.addListener(changes => {\n"
+      "        if ( changes.ardiaPhishingListAdded?.newValue ) { µb.ardiaListToAdd = undefined; }\n"
+      "    });\n")
+patch("js/storage.js",
+      "                this.selectedFilterLists.indexOf(details.assetKey) === -1 ||\n"
+      "                this.badLists.get(details.assetKey)\n",
+      "                this.selectedFilterLists.indexOf(details.assetKey) === -1 &&\n"
+      "                    this.ardiaListToAdd !== details.assetKey ||\n"
+      "                this.badLists.get(details.assetKey)\n")
+patch("js/storage.js",
+      "        const cached = typeof details.content === 'string' && details.content !== '';\n"
+      "        if ( Object.hasOwn(this.availableFilterLists, details.assetKey) ) {\n",
+      "        const cached = typeof details.content === 'string' && details.content !== '';\n"
+      "        if ( cached && this.ardiaListToAdd === details.assetKey ) { this.ardiaAddList(); }\n"
+      "        if ( Object.hasOwn(this.availableFilterLists, details.assetKey) ) {\n")
+patch("js/storage.js",
+      "    if ( topic === 'after-assets-updated' ) {\n",
+      "    if ( topic === 'after-assets-updated' ) {\n"
+      "        this.ardiaListToAdd = undefined;\n")
 patch("js/hntrie.js",
       "        const buf32 = this.buf32.subarray(0, this.buf32[CHAR1_SLOT] + 3 >>> 2);\n",
       "        const buf32 = this.buf32.slice(0, this.buf32[CHAR1_SLOT] + 3 >>> 2);\n")

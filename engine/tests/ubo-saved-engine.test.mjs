@@ -416,6 +416,7 @@ async function updatingProfile(source, disk, replies) {
   });
   context.vAPI.storage.get = async () => ({ "user-filters": "" });
   context.vAPI.webextFlavor = { soup: new Set() };
+  context.chrome = { storage: { onChanged: { addListener() {} } } };
   vm.runInContext(`
     ${source.assets.replace(/^import .*$/gm, "").replace("export default assets;", "io = assets;")}
     ${shippedFunction(source.storage, "µb.getCompiledFilterList = async function(assetKey) {")}

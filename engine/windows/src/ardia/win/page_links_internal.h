@@ -20,6 +20,7 @@ namespace ardia_win::links {
 
 inline constexpr char kWorld[] = "ardia-links";
 inline constexpr char kBinding[] = "ardiaPeekSend";
+inline constexpr char kExtensionIconClear[] = R"({"kind":"faviconLinks","data":{"url":""}})";
 inline constexpr char kOtherSiteKey[] = "site";
 inline constexpr int kAlt = 1;
 inline constexpr int kShift = 2;

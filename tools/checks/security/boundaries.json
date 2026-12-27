@@ -663,12 +663,13 @@
     {
       "id": "desktop-page:icon-links",
       "source": "page",
-      "guard": "Primary-frame icon link changes are limited to HTTP, HTTPS, inline images or an explicit clear. Chromium and WebKit page channels cap messages at 64 KiB. WebKit accepts up to 16 addresses. Inline icons use the bounded data URI decoder. Remote refreshes use the same URL, private profile and download limits as initial loads.",
+      "guard": "Primary-frame icon link changes are limited to HTTP, HTTPS, inline images or an explicit clear. The observer on extension pages reports only removal of the last icon. Chromium and WebKit page channels cap messages at 64 KiB. WebKit accepts up to 16 addresses. Inline icons use the bounded data URI decoder. Remote refreshes use the same URL, private profile and download limits as initial loads.",
       "detected": false,
       "checks": [
         "crates/engine/src/bridge_event.rs#fn favicon_link_reports_require_a_primary_frame_and_an_image_address_or_clear",
         "engine/linux/tests/page_messages_test.cc#clear favicon",
         "tools/checks/invariants.test.mjs#a loaded document reports icon removal",
+        "tools/checks/invariants/extension-tab-icons.mjs#only the last removed extension icon reports a clear",
         "crates/webkit/src/page/tests.rs#fn helpers_follow_webkit_tab",
         "crates/ui/src/primitives/favicon.rs#fn data_uris_decode_once_and_reject_garbage",
         "crates/app/tests/integration/pages_and_prompts.rs#fn remote_favicons_load_once_and_skip_private_windows"

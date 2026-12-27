@@ -393,8 +393,11 @@ void LinuxPageChannel::Post(const std::string& kind, const std::string& json) {
   const bool asks_for_keys = type == LinuxPageMessageKind::kHello || type == LinuxPageMessageKind::kPeekHello;
   if (!type || (!hooks_ && !(let_go_ && asks_for_keys) && *type != LinuxPageMessageKind::kNowPlaying &&
                 *type != LinuxPageMessageKind::kFaviconLinks)) return;
+  const bool extension_clear = *type == LinuxPageMessageKind::kFaviconLinks &&
+      json == R"({"url":""})" && frame.GetLastCommittedURL().SchemeIs("chrome-extension");
   const LinuxPageSender sender{frame.IsInPrimaryMainFrame(), frame.GetPage().IsPrimary(),
-                               frame.IsActive() && frame.IsRenderFrameLive() && Scriptable(&frame)};
+                               frame.IsActive() && frame.IsRenderFrameLive() &&
+                                   (Scriptable(&frame) || extension_clear)};
   if (!LinuxPageSenderAccepted(*type, sender)) return;
   auto* budget = LinuxPageDocumentBudget::GetOrCreateForCurrentDocument(&frame);
   LinuxPageMessageBudget& bucket = *type == LinuxPageMessageKind::kNowPlaying ? budget->now_playing

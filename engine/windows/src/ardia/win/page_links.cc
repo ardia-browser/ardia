@@ -140,7 +140,7 @@ bool Web(const GURL& url) {
   return url.is_valid() && url.SchemeIsHTTPOrHTTPS();
 }
 
-bool ScriptableDocument(content::RenderFrameHost* frame) {
+bool AcceptsMessage(content::RenderFrameHost* frame, std::string_view payload) {
   if (!frame || !frame->IsActive() || !frame->IsRenderFrameLive() ||
       frame->IsErrorDocument()) {
     return false;
@@ -153,7 +153,9 @@ bool ScriptableDocument(content::RenderFrameHost* frame) {
     return false;
   }
   const GURL& url = frame->GetLastCommittedURL();
-  return url.SchemeIsHTTPOrHTTPS() || url.SchemeIsFile();
+  return url.SchemeIsHTTPOrHTTPS() || url.SchemeIsFile() ||
+         (frame->IsInPrimaryMainFrame() && url.SchemeIs("chrome-extension") &&
+          payload == kExtensionIconClear);
 }
 
 base::DictValue PointValue(gfx::PointF point) {
@@ -286,7 +288,7 @@ void PageLinks::Heard(content::RenderFrameHost* frame,
     NoteReportForTest(std::string(), std::string(), "too large");
     return;
   }
-  if (!ScriptableDocument(frame)) {
+  if (!AcceptsMessage(frame, payload)) {
     NoteReportForTest({}, {}, "from a frame without an active web or file document");
     return;
   }

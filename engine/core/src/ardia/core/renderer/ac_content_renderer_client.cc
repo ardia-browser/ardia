@@ -141,10 +141,15 @@ class ACPageObserver : public content::RenderFrameObserver,
   }
 
   void RunAtDocumentStart() {
-    if (!CanInstallPageScript() || !IsWebDocument()) {
+    if (!CanInstallPageScript()) {
       return;
     }
     blink::WebLocalFrame* frame = render_frame()->GetWebFrame();
+    if (!IsWebDocument() &&
+        !(frame->IsOutermostMainFrame() &&
+          frame->GetDocument().Url().ProtocolIs("chrome-extension"))) {
+      return;
+    }
     v8::HandleScope handle_scope(frame->GetAgentGroupScheduler()->Isolate());
     base::WeakPtr<ACPageObserver> alive = weak_factory_.GetWeakPtr();
     v8::Local<v8::Context> context = frame->MainWorldScriptContext();
@@ -198,6 +203,7 @@ class ACPageObserver : public content::RenderFrameObserver,
                              1, &post)
                          .ToLocal(&receive);
     if (!alive || !ran || !receive->IsFunction() ||
+        (!installed_for_web_ && frame->IsOutermostMainFrame()) ||
         frame->MainWorldScriptContext() != context) {
       return;
     }
@@ -461,6 +467,10 @@ class ACPageObserver : public content::RenderFrameObserver,
       return;
     }
     blink::WebDocument document = render_frame()->GetWebFrame()->GetDocument();
+    if (!evaluation && document.Url().ProtocolIs("chrome-extension") &&
+        (kind != "faviconLinks" || json != R"({"url":""})")) {
+      return;
+    }
     switch (prerender_posts_.Take(document.Token(), document.IsPrerendering(),
                                   kind, json)) {
       case PrerenderPosts<blink::DocumentToken>::Verdict::kSend:

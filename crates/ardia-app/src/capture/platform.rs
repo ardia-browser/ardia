@@ -35,5 +35,5 @@ impl PageCapture for AppCopies {
         desktop_copy_reaches_clipboard(app.hidden_instance(), crate::boot::native_wayland_host())
     }
 
-    fn forward_current_scroll(&self, _: &AppCoordinator, _: &TabId) {}
+    fn forward_current_scroll(&self, _: &AppCoordinator, _: &TabId, _: (f32, f32), _: (f32, f32)) {}
 }

@@ -46,7 +46,13 @@ impl PageCapture for EngineCopies {
         true
     }
 
-    fn forward_current_scroll(&self, app: &AppCoordinator, tab: &TabId) {
+    fn forward_current_scroll(
+        &self,
+        app: &AppCoordinator,
+        tab: &TabId,
+        _: (f32, f32),
+        _: (f32, f32),
+    ) {
         forward_current_scroll(app, tab);
     }
 }

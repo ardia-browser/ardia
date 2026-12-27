@@ -29,7 +29,8 @@ mod build_tests;
 pub(crate) mod bundle_icon;
 #[path = "../calendar/platform.rs"]
 pub(crate) mod calendar;
-#[path = "../capture/platform.rs"]
+#[cfg_attr(windows, path = "../capture/windows.rs")]
+#[cfg_attr(not(windows), path = "../capture/platform.rs")]
 pub(crate) mod capture;
 #[path = "../child_cpu/stub.rs"]
 pub(crate) mod child_cpu_stub;

@@ -19,7 +19,7 @@ impl Availability {
             TogglePageEngine => Self::MacOnly("Opening pages in WebKit works only on macOS"),
             ToggleJavaScriptFromAppleEvents => Self::MacOnly("Apple Events exist only on macOS"),
             Capture | CaptureVisiblePage => {
-                Self::MacOnly("Capturing what a page shows works only on macOS for now")
+                Self::NotOnLinux("Capturing what a page shows is unavailable on Linux")
             }
             Cast => Self::MacOnly("Casting works only on macOS for now"),
             Share => Self::NotOnLinux("Linux has no share dialog that every desktop supports"),
@@ -74,8 +74,6 @@ mod tests {
     fn each_platform_refuses_exactly_the_commands_it_cannot_run() {
         use Command::*;
         let mac_only = [
-            Capture,
-            CaptureVisiblePage,
             ToggleJavaScriptFromAppleEvents,
             Cast,
             TogglePageEngine,
@@ -93,7 +91,11 @@ mod tests {
                 .iter()
                 .copied()
                 .filter(|command| !platform.is_mac() && mac_only.contains(command))
-                .chain((platform == Platform::Linux).then_some(Share))
+                .chain(
+                    [Share, Capture, CaptureVisiblePage]
+                        .into_iter()
+                        .filter(|_| platform == Platform::Linux),
+                )
                 .chain(VIDEO_TOUR_URL.is_none().then_some(VideoTour))
                 .collect();
             expected.sort_by_key(|command| *command as usize);

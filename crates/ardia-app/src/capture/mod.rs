@@ -36,6 +36,33 @@ const SETTLED_SCROLL: Duration = Duration::from_millis(150);
 
 pub(crate) trait PageCapture: Sync {
     fn takes_frames(&self) -> bool;
+    fn take_frame(
+        &self,
+        app: &AppCoordinator,
+        tab: ardia_engine::EngineTabId,
+        _job: u64,
+    ) -> Reply<Option<CaptureFrame>> {
+        match app.engine() {
+            Some(engine) => engine.capture_frame(tab),
+            None => Reply::err(ardia_engine::EngineError::Unsupported(
+                "capture pages without an engine",
+            )),
+        }
+    }
+    fn cut_frame(
+        &self,
+        app: &AppCoordinator,
+        frame: u64,
+        _picture: &Arc<RenderImage>,
+        area: ardia_engine::CaptureArea,
+    ) -> Reply<CapturedImage> {
+        match app.engine() {
+            Some(engine) => engine.copy_capture(frame, area),
+            None => Reply::err(ardia_engine::EngineError::Unsupported(
+                "capture pages without an engine",
+            )),
+        }
+    }
     fn begin_copy(
         &self,
         engine: &dyn BrowserEngine,
@@ -51,7 +78,13 @@ pub(crate) trait PageCapture: Sync {
         job: u64,
     ) -> Reply<CapturedImage>;
     fn reaches_system_clipboard(&self, app: &AppCoordinator) -> bool;
-    fn forward_current_scroll(&self, app: &AppCoordinator, tab: &TabId);
+    fn forward_current_scroll(
+        &self,
+        app: &AppCoordinator,
+        tab: &TabId,
+        at: (f32, f32),
+        delta: (f32, f32),
+    );
 }
 
 pub fn desktop_copy_reaches_clipboard(hidden: bool, native_wayland_host: bool) -> bool {
@@ -107,6 +140,20 @@ fn picture_of(frame: CaptureFrame) -> Option<sessions::Taken> {
 }
 
 impl AppCoordinator {
+    pub(crate) fn capture_command_in(&self, command: ardia_ui::host::CaptureCommand) {
+        use ardia_ui::host::CaptureCommand;
+        match command {
+            CaptureCommand::End(window) => self.end_capture_in(&window),
+            CaptureCommand::Scrolled { window, at, delta } => {
+                self.capture_scrolled_in(&window, at, delta)
+            }
+            CaptureCommand::Refresh(window) => self.refresh_capture_in(&window),
+            CaptureCommand::Lookup { window, ask, point } => {
+                self.capture_lookup_in(&window, ask, point);
+            }
+        }
+    }
+
     pub(crate) fn hidden_instance(&self) -> bool {
         self.config.background || crate::screen_capture::background()
     }
@@ -149,11 +196,11 @@ impl AppCoordinator {
         let Some((tab, attempt)) = self.bridge.lock().capture.ask_frame(window) else {
             return;
         };
-        let (Some(engine), Some(engine_tab)) = (self.engine(), self.engine_tab(&tab)) else {
+        let Some(engine_tab) = self.engine_tab(&tab) else {
             self.capture_frame_arrived(window.clone(), attempt, None);
             return;
         };
-        let reply = engine.capture_frame(engine_tab);
+        let reply = PAGES.take_frame(self, engine_tab, attempt);
         let me = self.weak();
         let window = window.clone();
         self.spawn(async move {
@@ -217,7 +264,7 @@ impl AppCoordinator {
             window,
             source,
             ended.consent,
-            ended.frame,
+            ended.frame.zip(ended.picture),
             area,
             copied_field,
         );
@@ -229,19 +276,20 @@ impl AppCoordinator {
         window: &WindowId,
         source: Option<save::CaptureSource>,
         consent: crate::counted::Token,
-        frame: Option<u64>,
+        taken: Option<(u64, Arc<RenderImage>)>,
         area: Option<ardia_engine::CaptureArea>,
         copied_field: &'static str,
     ) {
-        let (Some(engine), Some(frame), Some(area)) = (self.engine(), frame, area) else {
-            if let (Some(engine), Some(frame)) = (self.engine(), frame) {
+        let (Some((frame, picture)), Some(area)) = (&taken, area) else {
+            if let (Some(engine), Some((frame, _))) = (self.engine(), taken) {
                 engine.release_capture(frame);
             }
             ardia_telemetry::counts::add_for(consent.as_ref(), FAILED, 1);
             self.capture_toast(window, NOT_CAPTURED.to_owned(), FAILED_SYMBOL, None);
             return;
         };
-        let reply = engine.copy_capture(frame, area);
+        let frame = *frame;
+        let reply = PAGES.cut_frame(self, frame, picture, area);
         let me = self.weak();
         let window = window.clone();
         self.spawn(async move {
@@ -258,7 +306,12 @@ impl AppCoordinator {
                     let save = me.keep_capture(&window, source, image.png);
                     me.capture_toast(
                         &window,
-                        format!("{COPIED}\n{} × {}", image.width, image.height),
+                        format!(
+                            "{}\n{} × {}",
+                            copied_message(PAGES.reaches_system_clipboard(&me)),
+                            image.width,
+                            image.height
+                        ),
                         COPIED_SYMBOL,
                         save,
                     );
@@ -272,11 +325,11 @@ impl AppCoordinator {
         });
     }
 
-    pub(crate) fn capture_scrolled_in(&self, window: &WindowId) {
+    pub(crate) fn capture_scrolled_in(&self, window: &WindowId, at: (f32, f32), delta: (f32, f32)) {
         let Some(tab) = self.bridge.lock().capture.tab_of(window) else {
             return;
         };
-        PAGES.forward_current_scroll(self, &tab);
+        PAGES.forward_current_scroll(self, &tab, at, delta);
         let settle = self.bridge.lock().capture.note_scroll(window);
         self.take_capture_frame(window);
         let window = window.clone();

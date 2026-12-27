@@ -639,7 +639,7 @@ mod tests {
             &state,
             &active
         ));
-        assert!(!may_copy_screenshot_on(
+        assert!(may_copy_screenshot_on(
             ardia_state::platform::Platform::Windows,
             &state,
             &active

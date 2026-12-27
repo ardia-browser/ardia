@@ -378,7 +378,7 @@ impl Row {
     }
 }
 
-use super::platform_rows::{ADDRESS_BAR_ACTION, AUTO_UPDATE_EXPLAINS, MAC_ONLY};
+use super::platform_rows::{ADDRESS_BAR_ACTION, APP_LINKS, AUTO_UPDATE_EXPLAINS, MIDDLE_CLICK};
 pub use super::platform_rows::{
     APP_ICON_PLACES, AUTO_UPDATE_TITLE, DesktopCapabilities, keys_for, shown_keys,
 };
@@ -943,7 +943,7 @@ pub const ROWS: &[Row] = &[
     row("tabs.openLinksInApps", Tabs, "Links", "Open links in installed apps", Toggle("openLinksInApps"))
         .says("Links to a site you installed as an app open in that app.")
         .keys("installed app pwa web app open links target blank new tab external links site installed")
-        .when(MAC_ONLY, ""),
+        .when(APP_LINKS, ""),
     little_ardia::OPENS_NEW_TAB_LINKS,
     little_ardia::SHORTCUT_FROM_ANY_APP,
     little_ardia::STAYS_ON_TOP,
@@ -1174,7 +1174,7 @@ pub const ROWS: &[Row] = &[
     row("shortcuts.middleClickAutoscroll", Shortcuts, "Clicks", "Middle-click autoscroll", Toggle("middleClickAutoscroll"))
         .explains("Press the middle button on a page, then move the pointer to scroll. Click to stop. Takes effect after you quit and reopen Ardia.")
         .keys("autoscroll auto scroll middle click middle button wheel click scroll pan panning windows linux firefox")
-        .when(MAC_ONLY, ""),
+        .when(MIDDLE_CLICK, ""),
     row("advanced.commandScrollZoom", Advanced, "Browsing", "Zoom pages with ⌘-scroll", Toggle("commandScrollZoom"))
         .says("Sites that use ⌘-scroll themselves, like maps, still get it.")
         .keys("scroll wheel mouse wheel command scroll cmd scroll ctrl scroll mouse zoom wheel zoom accidental zoom page zoom pinch bettermouse"),

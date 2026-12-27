@@ -1,11 +1,7 @@
 clone-to-compare crates/ardia-state/src/actions/tab_ops.rs 1 only_progress_changed clones a Tab per progress tick; compare fields in place under #12505
 hand-rolled-file-url crates/ardia-omnibox/src/url.rs 1 the omnibox's typed /path input keeps a typed # or ? as the URL's fragment or query, so only its spaces are encoded
-os-split-outside-adapter crates/ardia-app/src/control_doorbell/transport/mod.rs 2 native: a Unix socket's peer credentials
 os-split-outside-adapter crates/ardia-app/src/control_methods.rs 3 native: Unix open flags and file metadata
-os-split-outside-adapter crates/ardia-app/src/file_arms/mod.rs 1 history: file transfers are offered only on macOS though the Unix code runs on Linux
 os-split-outside-adapter crates/ardia-app/src/folder_watch/backend.rs 6 native: Windows watches a folder's parents by itself
-os-split-outside-adapter crates/ardia-app/src/handoff.rs 1 history: window focus alone decides on Linux and Windows; GPUI knows app activity everywhere
-os-split-outside-adapter crates/ardia-app/src/race_lab/mod.rs 1 history: a test helper kept from Windows
 os-split-outside-adapter crates/ardia-state/src/commands/availability.rs 2 history: the table of commands each OS can't run; new per-OS commands go here
 os-split-outside-adapter crates/ardia-state/src/shortcuts.rs 6 history: the shared table of keys and key names per OS; new per-OS keys go here
 os-split-outside-adapter crates/ardia-state/src/shortcuts/text_fields.rs 1 native: Option types characters on macOS
@@ -37,12 +33,8 @@ os-split-outside-adapter crates/ardia-ui/src/popovers/pin_prompts.rs 1 native: w
 os-split-outside-adapter crates/ardia-ui/src/primitives/text_input.rs 2 history: text editing keys per OS; belongs with the key table in ardia_state::shortcuts
 os-split-outside-adapter crates/ardia-ui/src/settings/delete_profile.rs 1 history: wording per OS; ask ardia_state::platform_copy for the finished text
 os-split-outside-adapter crates/ardia-ui/src/settings/destination.rs 1 history: caption settings are found only on macOS until #13147
-os-split-outside-adapter crates/ardia-ui/src/settings/extras.rs 6 native: Unix file owner, mode and open flags
 os-split-outside-adapter crates/ardia-ui/src/settings/mod.rs 6 history: passes the current OS to a shared shortcut function; one entry point without it is enough
-os-split-outside-adapter crates/ardia-ui/src/settings/panes.rs 9 history: the shortcut list gets its menu order only from the macOS menu bar; the rest passes the current OS along
-os-split-outside-adapter crates/ardia-ui/src/settings/platform_rows.rs 4 history: which rows show per OS; capabilities in ardia_state::platform fit
 os-split-outside-adapter crates/ardia-ui/src/settings/rows.rs 1 history: the MacOnly condition; a capability in ardia_state::platform fits
-os-split-outside-adapter crates/ardia-ui/src/settings/sync_sheets.rs 18 history: wording per OS; ask ardia_state::platform_copy for the finished text
 os-split-outside-adapter crates/ardia-ui/src/settings/sync_sheets/menus.rs 2 history: which copy and share rows show; a capability in ardia_state::platform fits
 os-split-outside-adapter crates/ardia-ui/src/sidebar/app_menu.rs 1 native: macOS has a menu bar instead of this button
 os-split-outside-adapter crates/ardia-ui/src/sidebar/mod.rs 1 history: which toolbar buttons show; a capability in ardia_state::platform fits

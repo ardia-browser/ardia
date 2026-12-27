@@ -1150,6 +1150,32 @@ fn a_quit_that_waits_for_an_answer_brings_its_question_forward() {
 }
 
 #[test]
+fn ardia_asks_about_downloads_itself_where_the_engine_does_not() {
+    use ardia_engine::EngineBackend;
+
+    for (backend, ardia_asks) in [(EngineBackend::Linux, true), (EngineBackend::Mac, false)] {
+        let (app, _) = plain_app_on(backend);
+        open_window(&app, WindowKind::Main, None, None);
+        app.pump();
+        downloading(&app, "chromium-download-1");
+        app.take_effects();
+        app.request_quit();
+        assert_eq!(app.is_shutting_down(), !ardia_asks, "{backend:?}");
+        if !ardia_asks {
+            assert_eq!(download_questions(&app), [], "{backend:?}: the engine asks");
+            continue;
+        }
+        assert_eq!(download_questions(&app), [(1, true)]);
+        app.quit_with_downloads_declined(current_attempt(&app));
+        assert!(!quits(&app) && !app.is_shutting_down(), "Cancel stays");
+        app.request_quit();
+        assert_eq!(download_questions(&app), [(1, true)], "it asks again");
+        app.quit_with_downloads_confirmed(current_attempt(&app));
+        assert!(quits(&app) && app.is_shutting_down(), "Quit quits");
+    }
+}
+
+#[test]
 fn a_relaunch_belongs_to_the_quit_that_asked_for_it() {
     let (app, _) = plain_app();
     app.request_quit_to_relaunch();

@@ -245,7 +245,10 @@ impl AppCoordinator {
     pub(crate) fn continue_quit(&self, attempt: u64) {
         let downloading = self.downloads_in_progress();
         let windowless = self.bridge.lock().windows.is_empty();
-        let engine_wont_ask = windowless || self.webkit_downloads_in_progress() > 0;
+        let engine_asks = self
+            .engine()
+            .is_none_or(|engine| engine.backend().asks_about_downloads_before_quitting());
+        let engine_wont_ask = windowless || !engine_asks || self.webkit_downloads_in_progress() > 0;
         if downloading > 0 && engine_wont_ask && !self.config.background && !self.is_shutting_down()
         {
             self.effect(ShellEffect::ConfirmQuitWithDownloads {

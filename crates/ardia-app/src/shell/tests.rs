@@ -1544,3 +1544,47 @@ fn a_quit_shows_the_downloads_question_in_the_window_that_asks(cx: &mut gpui::Te
         assert!(shell.quit_question.upgrade().is_none(), "it is answered");
     }
 }
+
+#[gpui::test]
+fn a_quit_question_that_cannot_show_keeps_an_open_window_and_its_download(
+    cx: &mut gpui::TestAppContext,
+) {
+    use std::sync::Arc;
+
+    use crate::ShellEffect;
+    use ardia_engine::MockBrowserEngine;
+
+    if <super::Shell as super::ShellBackend>::QUIT_QUESTIONS_ARE_APP_WIDE {
+        return;
+    }
+    let _scope = crate::control_scope::ControlScope::isolated();
+    for window_is_open in [true, false] {
+        let app = crate::AppCoordinator::new(
+            Arc::new(crate::test_fixtures::fresh_store(
+                ardia_state::ids::IdGen::with_launch("unshown-question"),
+            )),
+            Arc::new(MockBrowserEngine::started()),
+            crate::CoordinatorConfig::default(),
+        );
+        if window_is_open {
+            app.dispatch_quietly(ardia_state::Action::OpenWindow {
+                kind: ardia_state::windows::WindowKind::Main,
+                profile: None,
+                url: None,
+                frame: None,
+            });
+        }
+        let attempt = app.claim_quit_attempt(false).expect("a new quit");
+        let mut shell = super::Shell::new(app.clone(), super::ShellMode::Standalone);
+        cx.update(|cx| {
+            shell.apply(
+                ShellEffect::ConfirmQuitWithDownloads { count: 1, attempt },
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        assert!(!cx.has_pending_prompt(), "there's nowhere to ask");
+        assert_eq!(app.is_shutting_down(), !window_is_open);
+        assert_eq!(app.quit_attempt_is_live(attempt), !window_is_open);
+    }
+}

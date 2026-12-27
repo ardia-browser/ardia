@@ -90,19 +90,34 @@ fn expected(
 fn every_mix_of_files_opens_the_session_it_should() {
     let every = [No, Empty, Whole, InPart, Damaged];
     let (mut opened_a_copy, mut stayed_empty) = (0, 0);
-    for index in 0..5_usize.pow(4) * 2 {
+    let mixes = 5_usize.pow(4) * 2;
+    for index in 0..mixes * 4 {
+        let forms = index / mixes;
+        let index = index % mixes;
+        let form = |copy: Option<String>, which: usize| {
+            let tables = (forms >> which) & 1 == 1;
+            copy.map(|copy| if tables { in_tables(copy) } else { copy })
+        };
         let pick = |place: u32| every[index / 5_usize.pow(place) % 5];
         let (session, recovery, newer, older) = (pick(0), pick(1), pick(2), pick(3));
         let taken = index >= 5_usize.pow(4);
         let case = format!(
-            "session {session:?}, recovery {recovery:?}, newer copy {newer:?}, older copy {older:?}, taken by the guard {taken}"
+            "session {session:?}, recovery {recovery:?}, newer copy {newer:?}, older copy {older:?}, taken by the guard {taken}, tables {forms}"
         );
         let folder = tempfile::tempdir().unwrap();
         let dir = DataDir::new(folder.path());
         put(&dir, SESSION, session_of("session", session));
         put(&dir, RECOVERY_SESSION, session_of("recovery", recovery));
-        put(&dir, "session-backup-1.json", copy_of("older", older, 2));
-        put(&dir, "session-backup-2.json", copy_of("newer", newer, 1));
+        put(
+            &dir,
+            "session-backup-1.json",
+            form(copy_of("older", older, 2), 0),
+        );
+        put(
+            &dir,
+            "session-backup-2.json",
+            form(copy_of("newer", newer, 1), 1),
+        );
         let options = LoadOptions {
             guard_took_session: taken,
             ..LoadOptions::default()
@@ -182,6 +197,45 @@ fn a_missing_session_passes_over_copies_without_tabs_and_pins() {
             "with no other copy, the newest empty one opens: {:?}",
             report.source
         );
+    }
+}
+
+fn as_tables(mut session: Value) -> Value {
+    for key in ["windows", "tabs", "groups", "splits"] {
+        let rows = session[key].as_array().unwrap().clone();
+        let table = rows
+            .into_iter()
+            .map(|row| (row["id"].to_string().replace('"', ""), row));
+        session[key] = Value::Object(table.collect());
+    }
+    session
+}
+
+fn in_tables(copy: String) -> String {
+    let Ok(mut doc) = serde_json::from_str::<Value>(&copy) else {
+        return copy;
+    };
+    doc["session"] = as_tables(doc["session"].take());
+    doc.to_string()
+}
+
+#[test]
+fn copies_that_keep_their_rows_in_tables_count_like_any_other() {
+    let empty = whole(&[""]);
+    let [older, newer] = ["older", "newer"].map(|name| whole(&[&page(name)]));
+    for (first, second, opened) in [
+        (as_tables(older.clone()), empty.clone(), "older"),
+        (older.clone(), as_tables(empty), "older"),
+        (older.clone(), as_tables(newer.clone()), "newer"),
+        (as_tables(older), newer, "newer"),
+    ] {
+        let folder = tempfile::tempdir().unwrap();
+        let dir = DataDir::new(folder.path());
+        put_backup(&dir, "session-backup-1.json", NOW - 2, &first);
+        put_backup(&dir, "session-backup-2.json", NOW - 1, &second);
+        let (data, report, _) = load_plain(&dir);
+        assert_eq!(data.tabs[&TabId::new("t1")].url, page(opened), "{report:?}");
+        assert_eq!(report.dropped_rows, 0);
     }
 }
 

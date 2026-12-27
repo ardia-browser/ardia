@@ -2,8 +2,10 @@ use super::{Backup, DAILY_BACKUP, LoadOptions, MIGRATION_BACKUP, SessionSource, 
 use crate::BrowserState;
 use crate::model::Millis;
 use crate::persistence::DataDir;
+use crate::persistence::migrations::table_rows;
 use crate::tabs::{app_new_tab_address, is_new_tab_url};
 use serde_json::{Map, Value};
+use std::borrow::Cow;
 
 pub(super) const LISTS_OF_CLOSED_PAGES: [&str; 5] = [
     "closedTabs",
@@ -13,8 +15,15 @@ pub(super) const LISTS_OF_CLOSED_PAGES: [&str; 5] = [
     "cleanedTabs",
 ];
 
+fn rows<'a>(session: &'a Map<String, Value>, key: &str) -> Cow<'a, [Value]> {
+    match session.get(key) {
+        Some(Value::Array(list)) => Cow::Borrowed(list),
+        Some(Value::Object(table)) => Cow::Owned(table_rows(table)),
+        _ => Cow::Borrowed(&[]),
+    }
+}
+
 pub(super) fn holds_pages(session: &Map<String, Value>) -> bool {
-    let open = session.get("tabs").and_then(Value::as_array);
     let shows_a_page = |tab: &Value| {
         let url = tab.get("url").and_then(Value::as_str).unwrap_or_default();
         !is_new_tab_url(&app_new_tab_address(url.to_owned()))
@@ -22,7 +31,7 @@ pub(super) fn holds_pages(session: &Map<String, Value>) -> bool {
     };
     let parked = session.get("parkedPins").and_then(Value::as_object);
     let mut parked = parked.into_iter().flat_map(Map::values);
-    open.is_some_and(|tabs| tabs.iter().any(shows_a_page))
+    rows(session, "tabs").iter().any(shows_a_page)
         || parked.any(|park| {
             let tabs = park.get("tabs").and_then(Value::as_array);
             tabs.is_some_and(|tabs| !tabs.is_empty())

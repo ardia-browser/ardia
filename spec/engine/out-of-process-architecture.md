@@ -258,6 +258,12 @@ model of the slot's `Vec` passed 6 GB at two steps, so a bounded harness for it 
    top-level windows and speaks the protocol on its stdio channel (`engine/ardiacore`, Engine CI). The shell gains
    `ARDIA_ENGINE_OUT_OF_PROCESS=1`, which starts `EngineHost` and routes the existing `crates/ardia-engine` command
    table through `EngineClient` for navigation, tab lifecycle and resize. In-process stays the default.
+
+   The shell half is `crates/ardia-engine/src/out_of_process.rs`. It assigns the tab ids; a tab's first `Navigate`
+   creates its page in the engine. It keeps each open tab's newest URL and size, so a full queue delays a change
+   instead of losing it, and it replays every open tab when a replacement engine starts. `poll` runs once per frame.
+   Stopping or dropping it moves `EngineHost`'s blocking teardown to its own thread. A quitting app must join the
+   handle `stop` returns, or a hung engine can outlive it on macOS and Linux. The app doesn't start it yet.
 3. **Surfaces and OS-native supervision.** `CALayerHost`, DXGI shared handles and dmabuf import in GPUI's native view
    layer; `SCM_RIGHTS` and named-pipe handle passing; `kqueue`, `pidfd` and Job-Object-close exit watching; parent-death
    handling in the engine; consent-gated restart and hang counts in `ardia-telemetry`.

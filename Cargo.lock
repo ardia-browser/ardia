@@ -442,6 +442,7 @@ dependencies = [
 name = "ardia-engine"
 version = "0.3.0"
 dependencies = [
+ "ardia-engine-ipc",
  "ardia-profile",
  "base64 0.22.1",
  "cc",

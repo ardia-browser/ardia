@@ -1,7 +1,7 @@
 use super::*;
 use crate::actions::pin_homes::same_address;
 
-pub(super) fn outlives_its_pin(w: &BrowserWindow, t: &Tab) -> bool {
+pub(in crate::actions) fn outlives_its_pin(w: &BrowserWindow, t: &Tab) -> bool {
     let shown = w.active_tab_ids.values().any(|active| *active == t.id);
     let off_screen_copy =
         matches!(t.page.kind, PageKind::Frozen { .. }) && t.profile_id != w.profile_id;

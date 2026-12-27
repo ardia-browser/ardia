@@ -4,7 +4,7 @@ use ardia_state::closed::ClosedTab;
 use ardia_state::ids::{SplitId, TabId, WindowId};
 use ardia_state::model::{TabPage, TabPin};
 use ardia_state::splits::SplitSide;
-use ardia_state::tabs::Tab;
+use ardia_state::tabs::{PinnedFavicon, Tab};
 use std::sync::Arc;
 
 const HOME: &str = "https://home.example/";
@@ -13,6 +13,7 @@ const LATER: &str = "https://home.example/later";
 const AWAY: &str = "https://away.example/";
 const BESIDE: &str = "https://beside.example/";
 const FRONT: &str = "https://front.example/";
+const OTHER: &str = "https://other.example/";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Pinned {
@@ -142,13 +143,34 @@ struct Split {
 
 impl Split {
     fn with_pane_pinned_again(first: Pinned, again: Pinned, pane_page: Pane) -> Self {
+        Self::among_others(first, again, pane_page, &[], false)
+    }
+
+    fn among_others(
+        first: Pinned,
+        again: Pinned,
+        pane_page: Pane,
+        others: &[Pinned],
+        grouped: bool,
+    ) -> Self {
         let mut w = World::new();
         let one = w.open();
         let pinned = w.open_tab(&one, HOME);
         pin(&mut w, &pinned, first);
+        for how in others {
+            let other = w.open_tab(&one, OTHER);
+            pin(&mut w, &other, *how);
+        }
         let two = w.open();
         let beside = w.open_tab(&two, BESIDE);
         let front = w.open_tab(&two, FRONT);
+        if grouped {
+            w.act(Action::GroupTabs {
+                tabs: vec![beside.clone(), front.clone()],
+                name: "Work".into(),
+                pinned: false,
+            });
+        }
         w.open_tab(&one, FRONT);
         w.act(Action::SleepTabs {
             tabs: vec![pinned.clone()],
@@ -203,6 +225,13 @@ impl Split {
             front,
             split,
         }
+    }
+
+    fn sleep(&mut self) {
+        show(&mut self.w, &self.front.clone());
+        self.w.act(Action::SleepTabs {
+            tabs: vec![self.pane.clone(), self.beside.clone()],
+        });
     }
 
     fn page(&self) -> String {
@@ -317,10 +346,7 @@ fn same_page_goes_back(first: Pinned, again: Pinned, end: End, asleep: bool, sha
     let mut s = Split::with_pane_pinned_again(first, again, Pane::AtHome);
     go_to(&mut s.w, &s.pane.clone(), NEXT);
     if asleep {
-        show(&mut s.w, &s.front.clone());
-        s.w.act(Action::SleepTabs {
-            tabs: vec![s.pane.clone(), s.beside.clone()],
-        });
+        s.sleep();
     }
     s.w.set_setting("shareTabsAcrossWindows", shared);
     s.end(end, &why);
@@ -343,6 +369,180 @@ fn a_pane_on_the_same_page_as_its_pin_goes_back_into_it() {
                 }
             }
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Half {
+    Loaded,
+    Asleep,
+    NotLoadedYet,
+    NotLoadedYetNorItsPin,
+}
+
+const HALVES: [Half; 4] = [
+    Half::Loaded,
+    Half::Asleep,
+    Half::NotLoadedYet,
+    Half::NotLoadedYetNorItsPin,
+];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Around {
+    TwoWindows,
+    TwoWindowsAndMovedOn,
+    OneWindow,
+}
+
+const AROUND: [Around; 3] = [
+    Around::TwoWindows,
+    Around::TwoWindowsAndMovedOn,
+    Around::OneWindow,
+];
+
+fn pins(s: &Split) -> Vec<Vec<String>> {
+    let details = |id: &TabId| {
+        let tab = &s.w.state.tabs[id];
+        let folder = s.w.state.group_of(id.as_str());
+        let folder = folder.map(|g| (g.pin_key().to_owned(), g.name.clone()));
+        let looks = (&tab.custom_title, &tab.custom_icon, &tab.tile_letters);
+        let page = (&tab.pinned_url, &tab.pinned_favicon, &tab.container_id);
+        let place = (tab.pin_key(), &tab.pin, folder);
+        format!(
+            "{place:?} {looks:?} {page:?} {:?}",
+            tab.reopen_at_pinned_url
+        )
+    };
+    let pinned = |id: &TabId| s.w.state.in_pinned_container(id.as_str());
+    let in_window = |w: &WindowId| {
+        let order = s.w.order(w);
+        order.iter().filter(|id| pinned(id)).map(details).collect()
+    };
+    let windows = [&s.one, &s.two].into_iter();
+    let open = windows.filter(|w| s.w.state.windows.contains_key(*w));
+    open.map(in_window).collect()
+}
+
+fn personalize(s: &mut Split) {
+    let tab = s.again.clone();
+    s.w.act(Action::RenameTab {
+        tab: tab.clone(),
+        title: Some("Mine".into()),
+    });
+    s.w.act(Action::SetTabIcon {
+        tab: tab.clone(),
+        icon: Some("symbol:star.fill".into()),
+    });
+    s.w.act(Action::SetTileLetters {
+        tab: tab.clone(),
+        letters: Some("Mi".into()),
+    });
+    s.w.act(Action::ToggleReopenAtPinnedUrl { tab });
+    let key = s.w.state.tabs[&s.again].pin_key().to_owned();
+    let tiles =
+        s.w.state
+            .tabs
+            .values()
+            .filter(|t| t.pin == Some(TabPin::TILE));
+    let copies = tiles.filter(|t| t.pin_key() == key);
+    let copies: Vec<TabId> = copies.map(|t| t.id.clone()).collect();
+    for copy in copies {
+        edit(&mut s.w, &copy, |t| {
+            t.pinned_favicon = Some(Arc::new(PinnedFavicon {
+                host: "home.example".into(),
+                icon: Some("https://home.example/icon.png".into()),
+            }));
+        });
+    }
+}
+
+fn pins_again(s: &Split) -> Vec<TabId> {
+    let key = s.w.state.tabs[&s.again].pin_key();
+    let tabs = s.w.state.tabs.values().filter(|t| t.pin_key() == key);
+    let pins = tabs.filter(|t| s.w.state.in_pinned_container(t.id.as_str()));
+    pins.map(|t| t.id.clone()).collect()
+}
+
+fn goes_back_without_changes(first: Pinned, again: Pinned, end: End, others: &[Pinned]) {
+    for (half, around) in HALVES.iter().flat_map(|h| AROUND.map(|a| (*h, a))) {
+        for grouped in [false, true] {
+            let why = format!("{first:?}, again as {again:?}, {end:?}, {others:?}, {half:?}");
+            let why = format!("{why}, {around:?}, in a group: {grouped}");
+            let mut s = Split::among_others(first, again, Pane::AtHome, others, grouped);
+            personalize(&mut s);
+            let copies = pins_again(&s);
+            let page = match around {
+                Around::TwoWindowsAndMovedOn => LATER,
+                _ => NEXT,
+            };
+            go_to(&mut s.w, &s.pane.clone(), page);
+            for copy in &copies {
+                edit(&mut s.w, copy, |t| t.url = page.into());
+            }
+            if around == Around::OneWindow {
+                let window = s.one.clone();
+                s.w.act(Action::CloseWindow { window });
+            }
+            match half {
+                Half::Loaded => {}
+                Half::Asleep => s.sleep(),
+                Half::NotLoadedYet => edit(&mut s.w, &s.pane.clone(), |t| t.page = TabPage::IDLE),
+                Half::NotLoadedYetNorItsPin => {
+                    let mut tabs = s.w.order(&s.two).into_iter();
+                    let pin = tabs.find(|t| copies.contains(t)).expect("a pin");
+                    s.w.act(Action::ActivateTab { tab: pin.clone() });
+                    for tab in [pin, s.pane.clone()] {
+                        edit(&mut s.w, &tab, |t| t.page = TabPage::IDLE);
+                    }
+                }
+            }
+            let before = pins(&s);
+            let same = before.iter().all(|window| *window == before[0]);
+            assert!(same, "{why}: the windows differ before");
+            assert_eq!(before[0].len(), others.len() + 1, "{why}");
+            s.end(end, &why);
+            assert_eq!(pins(&s), before, "{why}");
+            assert!(is_open(&s.w, page), "{why}");
+            let regular = s.w.state.tabs.values().filter(|t| t.url == page);
+            let regular = regular.filter(|t| !s.w.state.in_pinned_container(t.id.as_str()));
+            assert_eq!(regular.count(), 0, "{why}: the page is doubled");
+        }
+    }
+}
+
+#[test]
+fn a_pin_keeps_its_address_name_and_place_when_a_pane_goes_back_into_it() {
+    for end in ENDS.into_iter().filter(|end| !end.moves_the_pane()) {
+        for first in [Pinned::Row, Pinned::Folder] {
+            for again in PINNED {
+                for others in [&[][..], &[Pinned::Row], &[Pinned::Folder, Pinned::Row]] {
+                    goes_back_without_changes(first, again, end, others);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_pin_keeps_its_container_when_a_pane_shows_its_page_in_another_one() {
+    for end in ENDS.into_iter().filter(|end| !end.moves_the_pane()) {
+        let why = format!("{end:?}");
+        let mut s = Split::with_pane_pinned_again(Pinned::Row, Pinned::Row, Pane::AtHome);
+        go_to(&mut s.w, &s.pane.clone(), NEXT);
+        let profile = s.w.default_profile();
+        let container = s.w.state.profiles[&profile].containers[0].id.clone();
+        s.w.act(Action::MoveTabToContainer {
+            tab: s.again.clone(),
+            container: Some(container),
+        });
+        let before = pins(&s);
+        s.end(end, &why);
+        assert_eq!(pins(&s), before, "{why}");
+        assert!(
+            s.w.state.tabs.contains_key(&s.pane),
+            "{why}: the pane is gone"
+        );
+        assert!(!s.w.state.in_pinned_container(s.pane.as_str()), "{why}");
     }
 }
 

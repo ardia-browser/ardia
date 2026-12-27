@@ -722,11 +722,9 @@ fn a_pane_goes_back_into_its_pin_only_when_that_changes_nothing() {
                         | Changed::MovedAndBack
                         | Changed::TopApp
                 );
-                let stays_open = usize::from(!goes_back);
-                let shown_but_not_loaded = asleep && end == End::CloseInFront;
-                if stays_open == 1 || !shown_but_not_loaded {
-                    assert_eq!(regular, stays_open, "{why}");
-                }
+                let left_on_screen = asleep && one_window && end == End::CloseInFront;
+                let stays_open = usize::from(!goes_back || left_on_screen);
+                assert_eq!(regular, stays_open, "{why}");
             }
         }
     }

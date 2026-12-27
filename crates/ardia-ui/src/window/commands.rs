@@ -510,9 +510,7 @@ impl BrowserWindowView {
         {
             return;
         }
-        let frame = source
-            .frame
-            .map(|frame| torn_off_place(frame, at, window, cx));
+        let frame = torn_off_place(source.frame, at, window, cx);
         self.host.dispatch(Action::TearOffTabs { tabs, frame });
         self.on_store(ardia_state::Topics::ALL, window, cx);
     }

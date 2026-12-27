@@ -2,28 +2,33 @@ use ardia_state::model::Frame;
 use ardia_state::window_fit::under_pointer;
 use gpui::{App, Window, WindowBounds};
 
-use crate::window::saved_frame::{connected, scale_of};
+use crate::window::saved_frame::{connected, fit_rect, scale_of};
 
 const TORN_OFF_GRAB: (f64, f64) = (90.0, 70.0);
 
-pub(super) fn torn_off_place(from: Frame, at: (f32, f32), window: &Window, cx: &App) -> Frame {
-    torn_off_under_pointer(from, at, window, cx)
-        .unwrap_or_else(|| torn_off_frame(from, at, crate::scale::current()))
+pub(super) fn torn_off_place(
+    from: Option<Frame>,
+    at: (f32, f32),
+    window: &Window,
+    cx: &App,
+) -> Option<Frame> {
+    torn_off_under_pointer(at, window, cx)
+        .or_else(|| from.map(|from| torn_off_frame(from, at, crate::scale::current())))
 }
 
-fn torn_off_under_pointer(from: Frame, at: (f32, f32), window: &Window, cx: &App) -> Option<Frame> {
+fn torn_off_under_pointer(at: (f32, f32), window: &Window, cx: &App) -> Option<Frame> {
     let was = scale_of(window, cx)?;
     let interface = f64::from(crate::scale::current());
-    let source = match window.window_bounds() {
-        WindowBounds::Windowed(bounds) => bounds,
-        _ => window.bounds(),
-    };
-    let origin = [source.origin.x, source.origin.y].map(|start| f32::from(start).into());
+    let normal = window.window_bounds();
+    let mut source = normal.get_bounds();
+    if !matches!(normal, WindowBounds::Windowed(_)) {
+        source.origin = window.bounds().origin;
+    }
     let at = [at.0, at.1].map(|along| f64::from(along) * interface);
     let grab = [TORN_OFF_GRAB.0, TORN_OFF_GRAB.1].map(|along| along * interface);
     let displays: Vec<_> = connected(cx).map(|(_, display)| display).collect();
-    let ([x, y], now) = under_pointer(origin, was, at, grab, &displays)?;
-    Some(Frame::new(x.round(), y.round(), from.width, from.height).at_scale(Some(now)))
+    let (place, now) = under_pointer(fit_rect(source), was, at, grab, &displays)?;
+    Some(Frame::new(place.x, place.y, place.w, place.h).at_scale(Some(now)))
 }
 
 fn torn_off_frame(from: Frame, at: (f32, f32), scale: f32) -> Frame {

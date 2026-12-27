@@ -182,7 +182,7 @@ fn fit_among(
     }
 }
 
-fn fit_rect(bounds: Bounds<Pixels>) -> Rect {
+pub(super) fn fit_rect(bounds: Bounds<Pixels>) -> Rect {
     Rect {
         x: f32::from(bounds.origin.x).into(),
         y: f32::from(bounds.origin.y).into(),
@@ -827,29 +827,62 @@ mod tests {
         let browser = crate::tests::support::Browser::open(cx);
         let tab = browser.new_tab(cx, "https://example.com/dropped");
         let first = cx.update(|cx| cx.primary_display().expect("a display").id());
-        let second = DisplayId::new(65537);
-        let doubled = Bounds::new(point(px(960.), px(0.)), size(px(1920.), px(1080.)));
-        cx.simulate_display_beside(second, doubled);
+        let [right, left] = [65537, 65538].map(DisplayId::new);
+        for (screen, x) in [(right, 960.), (left, -1920.)] {
+            let doubled = Bounds::new(point(px(x), px(0.)), size(px(1920.), px(1080.)));
+            cx.simulate_display_beside(screen, doubled);
+            cx.simulate_display_scale(screen, 2.);
+        }
         cx.simulate_display_scale(first, 1.);
-        cx.simulate_display_scale(second, 2.);
         let source = Bounds::new(point(px(1050.), px(50.)), size(px(800.), px(450.)));
         let live = browser.update(cx, |_, window, _| window.bounds());
-        for (bounds, corner) in [
-            (WindowBounds::Windowed(source), source.origin),
-            (WindowBounds::Maximized(source), live.origin),
+        let saved = placement(WindowBounds::Windowed(source), Some(2.)).map(|(frame, _)| frame);
+        let place = |x, y, scale| Frame::new(x, y, 800., 450.).at_scale(Some(scale));
+        for (frame, bounds, corner, drop, torn_place, screen) in [
+            (
+                saved,
+                WindowBounds::Windowed(source),
+                source.origin,
+                (600., 120.),
+                place(1110., 170., 1.),
+                first,
+            ),
+            (
+                saved,
+                WindowBounds::Maximized(source),
+                live.origin,
+                (600., 120.),
+                place(1110., 170., 1.),
+                first,
+            ),
+            (
+                saved,
+                WindowBounds::Windowed(source),
+                source.origin,
+                (-220., 125.),
+                place(-800., 55., 2.),
+                left,
+            ),
+            (
+                None,
+                WindowBounds::Windowed(source),
+                source.origin,
+                (600., 120.),
+                place(1110., 170., 1.),
+                first,
+            ),
         ] {
             cx.simulate_unconfirmed_window_bounds(browser.handle.into(), bounds);
             browser.act(
                 cx,
                 Action::SetWindowFrame {
                     window: browser.window.clone(),
-                    frame: placement(bounds, Some(2.)).map(|(frame, _)| frame),
+                    frame,
                     maximized: false,
                     fitted: false,
                 },
             );
-            let (x, y) = (f32::from(corner.x), f32::from(corner.y));
-            let at = (750. - x, 120. - y);
+            let at = (drop.0 - f32::from(corner.x), drop.1 - f32::from(corner.y));
             browser.update(cx, |view, window, cx| {
                 view.tear_off(vec![tab.clone()], at, window, cx);
             });
@@ -857,17 +890,18 @@ mod tests {
             let torn = state.windows.values().find(|w| w.tab_ids.contains(&tab));
             let torn = torn.expect("a new window");
             assert_ne!(torn.id, browser.window);
-            let place = Frame::new(1410.0, 170.0, 800.0, 450.0).at_scale(Some(1.0));
-            assert_eq!(torn.frame, Some(place), "{bounds:?}");
-            let mut options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    point(px(1410.), px(170.)),
-                    source.size,
-                ))),
-                ..WindowOptions::default()
-            };
-            cx.update(|cx| restore(&mut options, torn, Opening::New, cx));
-            assert_eq!(options.display_id, Some(first), "{bounds:?}");
+            assert_eq!(torn.frame, Some(torn_place), "{frame:?} {bounds:?}");
+            for opening in [Opening::New, Opening::Restored] {
+                let asked =
+                    cx.update(|cx| crate::window::frame_bounds(Some(&torn_place), [0.; 2], cx));
+                let mut options = WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(asked)),
+                    ..WindowOptions::default()
+                };
+                cx.update(|cx| restore(&mut options, torn, opening, cx));
+                assert_eq!(options.display_id, Some(screen), "{bounds:?} {opening:?}");
+                assert_eq!(options.window_bounds, Some(WindowBounds::Windowed(asked)));
+            }
             browser.act(
                 cx,
                 Action::MoveTabs {

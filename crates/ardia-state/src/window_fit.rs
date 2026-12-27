@@ -167,20 +167,22 @@ pub fn fit_resized(
 }
 
 pub fn under_pointer(
-    from: [f64; 2],
+    from: Rect,
     was: f64,
     at: [f64; 2],
     grab: [f64; 2],
     displays: &[Display],
-) -> Option<([f64; 2], f64)> {
-    let [x, y] = [0, 1].map(|axis| ((from[axis] + at[axis]) * was).round());
+) -> Option<(Rect, f64)> {
+    let [x, y] = [from.x + at[0], from.y + at[1]].map(|along| (along * was).round());
     let spans = |at: f64, start: f64, side: f64| at >= start.round() && at < (start + side).round();
-    let now = displays.iter().find_map(|display| {
-        let by = display.scale?;
+    let (visible, now) = displays.iter().find_map(|display| {
+        let by = display.scale.filter(|_| display.visible.usable())?;
         let screen = display.bounds.times(by);
-        (spans(x, screen.x, screen.w) && spans(y, screen.y, screen.h)).then_some(by)
+        (spans(x, screen.x, screen.w) && spans(y, screen.y, screen.h))
+            .then_some((display.visible, by))
     })?;
-    Some(([x / now - grab[0], y / now - grab[1]], now))
+    let (x, y) = ((x / now - grab[0]).round(), (y / now - grab[1]).round());
+    Some((placed(Rect { x, y, ..from }, true, visible), now))
 }
 
 pub fn shifted_from(source: Rect, shift: [f64; 2], visible: Rect) -> Rect {
@@ -502,44 +504,60 @@ mod tests {
     #[test]
     fn a_dropped_tab_opens_under_the_pointer_in_every_arrangement() {
         let grab = [90.0, 70.0];
-        let mut checked = 0usize;
+        let [mut checked, mut moved] = [0usize; 2];
         for layout in arrangements() {
             let displays: Vec<Display> = layout.iter().map(|monitor| monitor.listed()).collect();
             for (source, home) in layout.iter().zip(&displays) {
-                let from = [home.visible.x + 90.0, home.visible.y + 50.0];
+                let from = rect(home.visible.x + 90.0, home.visible.y + 50.0, 800.0, 450.0);
                 let was = f64::from(source.scale);
                 for (target, monitor) in layout.iter().enumerate() {
                     let Rect { x, y, w, h } = monitor.area;
+                    let visible = displays[target].visible;
                     for (across, down) in [0.0, 0.05, 0.3, 0.6, 0.95]
                         .into_iter()
                         .flat_map(|across| [0.0, 0.1, 0.5, 0.9].map(|down| (across, down)))
                     {
                         let pointer = [(x + w * across).round(), (y + h * down).round()];
-                        let at = [pointer[0] / was - from[0], pointer[1] / was - from[1]];
+                        let at = [pointer[0] / was - from.x, pointer[1] / was - from.y];
                         let what = || format!("{pointer:?} from {source:?} on {layout:?}");
-                        let ([left, top], now) =
+                        let (opened, now) =
                             under_pointer(from, was, at, grab, &displays).expect("a display");
-                        let held = [(left + grab[0]) * now, (top + grab[1]) * now];
-                        assert!(
-                            (0..2).all(|axis| (held[axis] - pointer[axis]).abs() < 0.01),
-                            "{held:?} {}",
-                            what()
-                        );
-                        let opened = rect(left, top, 800.0, 450.0);
-                        let pixels = opened.times(monitor.scale.into());
-                        if pixels.overlap(monitor.area) * 2.0 <= pixels.w * pixels.h {
-                            continue;
-                        }
+                        assert_eq!(now, f64::from(monitor.scale), "{}", what());
+                        assert!(inside(visible, opened), "{opened:?} {}", what());
                         let (index, placed) =
                             fit_on_displays(opened, Some(now), &displays, Some(0)).expect("one");
                         assert_eq!(index, target, "{}", what());
-                        assert!(inside(displays[target].visible, placed), "{}", what());
+                        assert!(close(placed, opened), "{placed:?} {}", what());
+                        let wanted = [0, 1].map(|axis| pointer[axis] / now - grab[axis]);
+                        let wanted = rect(wanted[0], wanted[1], from.w, from.h);
+                        if visible.holds(wanted) {
+                            let off = [opened.x - wanted.x, opened.y - wanted.y];
+                            assert!(off.iter().all(|by| by.abs() <= 0.5), "{off:?} {}", what());
+                        } else {
+                            moved += 1;
+                        }
                         checked += 1;
                     }
                 }
             }
         }
-        assert!(checked > 100_000, "{checked}");
+        assert!(checked > 100_000 && moved > 0, "{checked} {moved}");
+    }
+
+    #[test]
+    fn a_tab_dropped_near_an_edge_stays_on_the_monitor_under_the_pointer() {
+        let [main, left] = [(0.0, 1920.0, 1.0), (-3840.0, 3840.0, 2.0)].map(|(x, w, scale)| {
+            let area = rect(x, 0.0, w, w * 9.0 / 16.0);
+            Monitor { area, scale }.listed()
+        });
+        let from = rect(100.0, 100.0, 800.0, 450.0);
+        for displays in [[main, left], [left, main]] {
+            let (opened, now) =
+                under_pointer(from, 1.0, [-540.0, 150.0], [90.0, 70.0], &displays).expect("one");
+            assert_eq!((opened, now), (rect(-800.0, 55.0, 800.0, 450.0), 2.0));
+            let again = fit_on_displays(opened, Some(now), &displays, Some(0));
+            assert_eq!(again.map(|(index, _)| displays[index]), Some(left));
+        }
     }
 
     #[test]
@@ -548,17 +566,22 @@ mod tests {
             area: rect(0.0, 0.0, 1920.0, 1080.0),
             scale: 1.0,
         };
-        let place = |at, scale| {
-            let display = Display {
-                scale,
-                ..screen.listed()
-            };
-            under_pointer([0.0, 0.0], 1.0, at, [90.0, 70.0], &[display])
+        let from = rect(0.0, 0.0, 800.0, 450.0);
+        let place = |at, display| under_pointer(from, 1.0, at, [90.0, 70.0], &[display]);
+        let listed = screen.listed();
+        let unscaled = Display {
+            scale: None,
+            ..listed
         };
-        let held = Some(([10.0, 30.0], 1.0));
-        assert_eq!(place([100.0, 100.0], Some(1.0)), held);
-        assert_eq!(place([1920.0, 100.0], Some(1.0)), None);
-        assert_eq!(place([100.0, 100.0], None), None);
+        let covered = Display {
+            visible: rect(0.0, 0.0, f64::NAN, 0.0),
+            ..listed
+        };
+        let held = Some((rect(10.0, 30.0, 800.0, 450.0), 1.0));
+        assert_eq!(place([100.0, 100.0], listed), held);
+        assert_eq!(place([1920.0, 100.0], listed), None);
+        assert_eq!(place([100.0, 100.0], unscaled), None);
+        assert_eq!(place([100.0, 100.0], covered), None);
     }
 
     #[test]

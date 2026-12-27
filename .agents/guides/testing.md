@@ -536,3 +536,5 @@ the installer it ships.
 
 `crates/ardia-engine/tests/kept_panels.mm` opens real windows and file panels, because AppKit only drops a sheet that is really
 on screen. It runs on CI and is skipped elsewhere: set `ARDIA_TEST_DESKTOP=1` on a Mac nobody is using to run it.
+The full screen cases of the `webkit_exit_teardown` harness follow the same rule. They close a page at each moment of WebKit's
+own full screen, one child process per moment, because a failure there is a crash inside WebKit.

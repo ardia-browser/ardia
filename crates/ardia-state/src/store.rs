@@ -303,14 +303,13 @@ impl BrowserStore {
         let persister = BackgroundThread::spawn("ardia-state-save", move || {
             persist_loop(&worker, files, pin_guard)
         })?;
-        Ok((
-            BrowserStore {
-                shared,
-                persister: Some(persister),
-                clock: Box::new(now_ms),
-            },
-            report,
-        ))
+        let store = BrowserStore {
+            shared,
+            persister: Some(persister),
+            clock: Box::new(now_ms),
+        };
+        store.save_a_restored_copy(&dir, &report);
+        Ok((store, report))
     }
 
     pub fn ids(&self) -> &IdGen {
@@ -909,6 +908,7 @@ mod download_progress;
 mod flush;
 mod noted_deletion;
 mod published;
+mod restored_copy;
 mod retries;
 mod save;
 mod session_saves;

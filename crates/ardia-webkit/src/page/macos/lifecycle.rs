@@ -406,8 +406,9 @@ pub fn is_capturing(tab: &TabId) -> bool {
 
 pub(super) fn end_page(web: &WKWebView) {
     forget_plain_escape(web);
-    unsafe {
-        if responds(web, sel!(_close)) {
+    if responds(web, sel!(_close)) {
+        outlive_fullscreen_controllers(web);
+        unsafe {
             let _: () = msg_send![web, _close];
         }
     }

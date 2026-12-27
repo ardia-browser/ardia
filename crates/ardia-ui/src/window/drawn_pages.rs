@@ -168,7 +168,7 @@ impl DrawnPages {
             return;
         }
         let (pages, host, id) = (self.clone(), Arc::clone(host), id.clone());
-        window.on_next_frame(move |window, _| {
+        window.watch_next_frame(move |window, _| {
             pages.0.borrow_mut().checking = false;
             pages.check(&host, &id, window);
         });

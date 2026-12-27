@@ -372,6 +372,7 @@ pub struct Bridge {
     pub(crate) chromium_groups: crate::chromium_groups::ChromiumGroups,
     pub window_profiles: HashMap<WindowId, ProfileId>,
     pub profile_switch_refocus: HashMap<WindowId, (ProfileId, TabId)>,
+    pub(crate) swipe_tail: crate::reconcile::swipe_tail::SwipeTail,
     pub default_page_zoom: HashMap<(EngineProfileId, u64), u64>,
     pub followed_page_zoom: Option<u64>,
     pub tab_icons: HashMap<TabId, TabIcon>,

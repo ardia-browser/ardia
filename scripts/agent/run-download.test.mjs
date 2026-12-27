@@ -172,9 +172,10 @@ test("a failed artifact download is tried once more, and only once", notWindows,
   assert.match(once.stderr, /\(error downloading agent-check: connection reset\); trying once more/);
   assert.equal(once.out, "whole\n");
   const never = fetchArtifact("sleep 300");
-  assert.equal(never.status, 0, "the command itself passed");
+  assert.equal(never.status, 1, never.stderr);
   assert.equal(never.downloads.length, 2);
-  assert.match(never.stderr, /the run passed but its artifact didn't download: gh run download 5150 -n agent-check-/);
+  assert.match(never.stderr, /get it later with: gh run download 5150 -n agent-check-/);
+  assert.match(never.stderr, /the CI run itself passed, but its artifact isn't in place: \S+\n$/);
   assert.equal(never.out, false);
 });
 
@@ -198,7 +199,8 @@ test("an artifact that downloads at once isn't fetched again, and one that doesn
   assert.deepEqual([good.downloads.length, good.out], [1, "whole\n"]);
   assert.doesNotMatch(good.stderr, /trying once more/);
   const missing = fetchArtifact('echo "no valid artifacts found to download" >&2; exit 1');
-  assert.equal(missing.downloads.length, 1);
+  assert.deepEqual([missing.status, missing.downloads.length], [1, 1]);
+  assert.match(missing.stderr, /GitHub has no artifact of this run/);
 });
 
 test("--no-download leaves the artifact on CI and prints what --download takes", notWindows, () => {

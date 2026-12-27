@@ -25,6 +25,9 @@ GitHub's five Macs are left to these jobs, which `GITHUB_MAC_JOBS` in `scripts/c
 - `ios-release.yml` `upload` and `engine-pgo.yml` `train` for Mac engines.
 - `macos-scripts.yml` `test`, a few minutes on a pull request that changes a Mac-only script test or a script it names
   (#10104). A free Linux job decides first, so other pull requests take no Mac.
+- `mac-keyboard.yml` `test`, about ten minutes on a pull request that changes keyboard or activation code in Ardia's Mac windows (#18152).
+  Its tests ask macOS which window has the keyboard. On Blacksmith's macOS 27 Macs a test app can't come to the front, so
+  no window has it there. A free Linux job looks at the changed lines first, so other changes to those files take no Mac.
 
 ## When a release needs the machines
 

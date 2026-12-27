@@ -39,7 +39,7 @@ export const KNOWN_WAYS = [
   "a compiler command with -o <binary>, then <binary> itself later in the same script",
   "launch and launch_cc, while the wrapper's own body runs what it is given or built",
   "a Python or Rust test already run this way that names the C++ file and starts a compiler",
-  `cargo test or cargo nextest run -p <crate> without --no-run, or ${CARGO_RUNNER} macos, linux or windows, for a C++ file a crate's test names`,
+  `cargo test or cargo nextest run -p <crate> without --no-run or --test, or ${CARGO_RUNNER} macos, linux or windows, for a C++ file a crate's test names`,
 ];
 
 const STARTS_A_PROCESS = /\bsubprocess\.(?:run|Popen|check_call|check_output)\b|\bCommand::new\b/;
@@ -387,7 +387,7 @@ function platformsTestingCrate(crate, commands, read) {
       return passed.filter((subcommand) => ["macos", "linux", "windows"].includes(subcommand));
     }
     const args = words(command);
-    const runs = CARGO_TEST.test(command) && !/--(?:no-run|doc)\b/.test(command);
+    const runs = CARGO_TEST.test(command) && !/\s--(?:no-run|doc|test)(?=[\s=]|$)/.test(command.split(/\s--(?=\s|$)/)[0]);
     return runs && args.some((word, at) => word === name && args[at - 1] === "-p") ? ["any"] : [];
   }));
 }

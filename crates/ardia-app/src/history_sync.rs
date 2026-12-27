@@ -4,7 +4,7 @@ use std::time::Duration;
 #[cfg(test)]
 use std::time::Instant;
 
-use ardia_engine::{EngineError, EngineResult, ServiceEvent, Services};
+use ardia_engine::{EngineError, EngineResult, Reply, ServiceEvent, Services};
 use ardia_state::actions::Action;
 use ardia_state::history::{History, HistoryEntry, MAX_ENTRIES, MAX_VISIT_TIMES, same_entry};
 use ardia_state::store::ReplaceLibraryOutcome;
@@ -56,14 +56,13 @@ impl WireHistoryRow {
     }
 }
 
-pub fn engine_entries(answer: &Value) -> Vec<HistoryEntry> {
+fn rows_of(answer: &Value) -> impl Iterator<Item = Option<HistoryEntry>> + '_ {
     answer
         .get("entries")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .take(MAX_ENTRIES)
-        .filter_map(|row| {
+        .map(|row| {
             WireHistoryRow {
                 u: row.get("u")?.as_str()?.to_owned(),
                 t: row
@@ -82,20 +81,47 @@ pub fn engine_entries(answer: &Value) -> Vec<HistoryEntry> {
             }
             .into_entry()
         })
-        .collect()
 }
 
-fn decode_history(raw: &str) -> EngineResult<Vec<HistoryEntry>> {
-    match serde_json::from_str::<WireHistoryReply>(raw) {
-        Ok(reply) => Ok(reply
-            .entries
-            .into_iter()
-            .take(MAX_ENTRIES)
-            .filter_map(WireHistoryRow::into_entry)
-            .collect()),
-        Err(_) => ardia_engine::services::parse_service_reply("ac_history_query", Some(raw))
-            .map(|answer| engine_entries(&answer)),
+struct EngineHistory {
+    entries: Vec<HistoryEntry>,
+    unread: Option<i64>,
+}
+
+impl EngineHistory {
+    fn decode(raw: &str, asked: u32) -> EngineResult<Self> {
+        let rows: Vec<Option<HistoryEntry>> = match serde_json::from_str::<WireHistoryReply>(raw) {
+            Ok(reply) => reply
+                .entries
+                .into_iter()
+                .map(WireHistoryRow::into_entry)
+                .collect(),
+            Err(_) => ardia_engine::services::parse_service_reply("ac_history_query", Some(raw))
+                .map(|answer| rows_of(&answer).collect())?,
+        };
+        let cut_short = rows.len() >= asked as usize;
+        let entries: Vec<HistoryEntry> = rows.into_iter().flatten().collect();
+        let visited = entries.iter().map(|entry| entry.last_visit);
+        let oldest = visited.filter(|at| *at > 0).min().unwrap_or(i64::MAX);
+        Ok(Self {
+            unread: cut_short.then_some(oldest),
+            entries,
+        })
     }
+
+    fn built(self, expected: Option<&History>, since: i64) -> Arc<History> {
+        let kept = expected.into_iter().flat_map(History::entries);
+        let list = merged_history(self.entries, kept);
+        let mut history = History::loaded(MAX_ENTRIES, list, self.unread, since);
+        if let Some(expected) = expected {
+            history.carry_left_out(expected);
+        }
+        Arc::new(history)
+    }
+}
+
+fn synced_since() -> i64 {
+    ardia_state::store::now_ms().saturating_sub(ardia_sync::adapters::history::HISTORY_KEPT_MS)
 }
 
 fn merge_history_entry(existing: &mut HistoryEntry, incoming: HistoryEntry) {
@@ -182,13 +208,38 @@ fn owner_of(state: &BrowserState, event_folder: &str) -> Option<ProfileId> {
     owners_of(state, event_folder).into_iter().next()
 }
 
+#[cfg(test)]
 fn build_history(raw: Vec<u8>, expected: Option<&History>) -> EngineResult<Arc<History>> {
-    let entries = decode_history(&String::from_utf8_lossy(&raw))?;
-    drop(raw);
-    let kept = expected.into_iter().flat_map(History::entries);
-    Ok(Arc::new(History::from_entries(merged_history(
-        entries, kept,
-    ))))
+    let read = EngineHistory::decode(&String::from_utf8_lossy(&raw), MAX_ENTRIES as u32)?;
+    Ok(read.built(expected, synced_since()))
+}
+
+async fn read_history(
+    app: &Weak<AppCoordinator>,
+    first: Reply<Vec<u8>>,
+    ask: impl Fn(u32) -> Option<Reply<Vec<u8>>>,
+) -> EngineResult<EngineHistory> {
+    let decoded = async |answer: Reply<Vec<u8>>, asked| {
+        let raw = answer.await?;
+        history_worker(app, move || {
+            EngineHistory::decode(&String::from_utf8_lossy(&raw), asked)
+        })
+        .await?
+    };
+    let mut asked = MAX_ENTRIES as u32;
+    let mut read = decoded(first, asked).await?;
+    while asked < u32::MAX && read.unread.is_some_and(|at| at >= synced_since()) {
+        asked = asked.saturating_mul(4);
+        let Some(answer) = ask(asked) else { break };
+        match decoded(answer, asked).await {
+            Ok(more) => read = more,
+            Err(problem) => {
+                log::warn!("the rest of the history couldn't be read: {problem}");
+                break;
+            }
+        }
+    }
+    Ok(read)
 }
 
 fn merge_delta(
@@ -197,13 +248,16 @@ fn merge_delta(
     current: &History,
 ) -> Option<Arc<History>> {
     let empty = History::default();
-    let delta = current.changed_since(expected.unwrap_or(&empty))?;
-    if !load::can_rebase(delta.removed.len(), delta.changed.len()) {
+    let expected_or_empty = expected.unwrap_or(&empty);
+    let delta = current.changed_since(expected_or_empty)?;
+    if !load::can_rebase(delta.removed.len(), delta.changed.len())
+        || !current.keeps_left_out_since(expected_or_empty)
+    {
         return None;
     }
     let history = Arc::make_mut(&mut built);
     for entry in delta.changed {
-        let merged = if let Some(existing) = history.get(&entry.url) {
+        let merged = if let Some(existing) = history.seen(&entry.url) {
             let mut merged = existing.clone();
             merge_history_entry(&mut merged, entry.clone());
             if entry.last_visit == existing.last_visit
@@ -405,10 +459,14 @@ impl HistoryLoad {
                 }
                 let built = match base.filter(|h| !h.is_empty()) {
                     None => previous.clone(),
-                    Some(base) => Arc::new(History::from_entries(merged_history(
-                        previous.entries().cloned().collect(),
-                        base.entries(),
-                    ))),
+                    Some(base) => {
+                        let entries = previous.entries().cloned().collect();
+                        let mut joined =
+                            History::from_entries(merged_history(entries, base.entries()));
+                        joined.carry_left_out(&previous);
+                        joined.carry_left_out(&base);
+                        Arc::new(joined)
+                    }
                 };
                 (previous, built)
             })
@@ -510,20 +568,28 @@ impl AppCoordinator {
             let watch = Services::new(engine.as_ref(), &profile_dir)
                 .history()
                 .watch();
-            let query = Services::new(engine.as_ref(), &profile_dir)
-                .history()
-                .query_raw(MAX_ENTRIES as u32, MAX_VISIT_TIMES as u32);
+            let query = move |rows| {
+                Services::new(engine.as_ref(), &profile_dir)
+                    .history()
+                    .query_raw(rows, MAX_VISIT_TIMES as u32)
+            };
+            let first = query(MAX_ENTRIES as u32);
             let me = self.weak();
             self.spawn(async move {
                 let _ = watch.await;
-                let answer = query.await;
+                let ask = |rows| {
+                    let current = me.upgrade().is_some_and(|me| load.current(&me));
+                    current.then(|| query(rows))
+                };
+                let answer = read_history(&me, first, ask).await;
                 if !me.upgrade().is_some_and(|me| load.current(&me)) {
                     return;
                 }
                 let result = match answer {
-                    Ok(raw) => {
-                        load.apply(&me, move |base| build_history(raw, base), expected)
-                            .await
+                    Ok(read) => {
+                        let built =
+                            move |base: Option<&History>| Ok(read.built(base, synced_since()));
+                        load.apply(&me, built, expected).await
                     }
                     Err(problem) => Err(problem),
                 };
@@ -652,11 +718,11 @@ mod tests {
             { "u": "file:///tmp/x.html", "t": "", "n": 1, "v": [7] },
             { "t": "no url" }
         ]});
-        let entries = engine_entries(&answer);
+        let entries: Vec<_> = rows_of(&answer).flatten().collect();
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].last_visit, 30);
         assert_eq!(entries[0].visits, 3);
-        assert!(engine_entries(&json!({})).is_empty());
+        assert_eq!(rows_of(&json!({})).count(), 0);
     }
 
     #[test]
@@ -666,22 +732,20 @@ mod tests {
             {"u":"https://b.example", "v":(0..70).collect::<Vec<_>>()},
             {"u":"chrome://settings"}, {}
         ]});
-        let entries = decode_history(&answer.to_string()).unwrap();
-        assert_eq!(entries, engine_entries(&answer));
+        let decode = |raw: &str| EngineHistory::decode(raw, 9).map(|read| read.entries);
+        let entries = decode(&answer.to_string()).unwrap();
+        assert_eq!(entries, rows_of(&answer).flatten().collect::<Vec<_>>());
         assert_eq!(entries[0].visits, u32::MAX);
         assert_eq!(entries[0].visit_times, [1, 20]);
         assert_eq!(entries[1].visit_times.len(), MAX_VISIT_TIMES);
         let mixed =
             json!({"entries":[null, {"u":"https://a.example", "t":1, "v":[3, null, "4", 5]}]});
-        assert_eq!(
-            decode_history(&mixed.to_string()).unwrap()[0].visit_times,
-            [3, 5]
-        );
+        assert_eq!(decode(&mixed.to_string()).unwrap()[0].visit_times, [3, 5]);
         assert!(matches!(
-            decode_history(r#"{"error":"no history"}"#),
+            decode(r#"{"error":"no history"}"#),
             Err(EngineError::Service { .. })
         ));
-        assert!(matches!(decode_history("{"), Err(EngineError::BadReply(_))));
+        assert!(matches!(decode("{"), Err(EngineError::BadReply(_))));
     }
 
     fn history_app() -> (Arc<AppCoordinator>, ProfileId, ProfileId) {
@@ -1147,6 +1211,92 @@ mod tests {
         assert!(replacement.current(&app));
         assert!(!app.history_ready(&first));
         assert_eq!(store.revision(), before);
+    }
+
+    fn rows(count: usize, newest: i64, apart: i64) -> Vec<Value> {
+        let row =
+            |at| json!({ "u": format!("https://p{at}.example/"), "v": [newest - at * apart] });
+        (0..count as i64).map(row).collect()
+    }
+
+    fn page(at: usize) -> String {
+        format!("https://p{at}.example/")
+    }
+
+    fn reads(
+        stored: usize,
+        apart: i64,
+        more: impl Fn(Reply<Vec<u8>>) -> Option<Reply<Vec<u8>>>,
+    ) -> (Vec<u32>, Arc<History>) {
+        let (app, ..) = history_app();
+        let all = rows(stored, ardia_state::store::now_ms(), apart);
+        let asked = parking_lot::Mutex::new(vec![MAX_ENTRIES as u32]);
+        let answer = |rows: u32| {
+            let taken: Vec<&Value> = all.iter().take(rows as usize).collect();
+            Reply::ok(json!({ "entries": taken }).to_string().into_bytes())
+        };
+        let ask = |rows| {
+            asked.lock().push(rows);
+            more(answer(rows))
+        };
+        let read = block_on(read_history(&app.weak(), answer(MAX_ENTRIES as u32), ask));
+        let history = read.unwrap().built(None, synced_since());
+        (asked.into_inner(), history)
+    }
+
+    #[test]
+    fn a_history_over_the_limit_is_read_as_far_back_as_sync_goes() {
+        let twice = [MAX_ENTRIES as u32, 4 * MAX_ENTRIES as u32];
+        let (asked, history) = reads(MAX_ENTRIES + 3, 1_000, Some);
+        assert_eq!((&asked[..], history.len()), (&twice[..], MAX_ENTRIES));
+        for at in MAX_ENTRIES..MAX_ENTRIES + 3 {
+            assert!(history.dropped(&page(at)).is_some());
+        }
+        assert!(!history.leaves_out("https://deleted.example/", || Some(1)));
+        let failed = |_| Some(Reply::err(EngineError::Cancelled));
+        for (asked, history) in [
+            reads(MAX_ENTRIES + 3, 1_000, failed),
+            reads(MAX_ENTRIES + 3, 1_000, |_| None),
+        ] {
+            assert_eq!((&asked[..], history.len()), (&twice[..], MAX_ENTRIES));
+            assert!(history.leaves_out(&page(MAX_ENTRIES), || Some(1)));
+        }
+    }
+
+    #[test]
+    fn a_history_with_only_old_pages_over_the_limit_is_read_once() {
+        let once = vec![MAX_ENTRIES as u32];
+        let (asked, history) = reads(MAX_ENTRIES + 3, 100_000, Some);
+        assert_eq!((&asked, history.len()), (&once, MAX_ENTRIES));
+        assert!(history.leaves_out(&page(MAX_ENTRIES + 1), || Some(1)));
+        let (asked, history) = reads(5, 1_000, Some);
+        assert_eq!((asked, history.len()), (once, 5));
+        assert!(!history.leaves_out(&page(9), || Some(1)));
+    }
+
+    #[test]
+    fn a_cut_short_answer_without_a_web_page_accounts_for_nothing() {
+        let raw = r#"{"entries":[{"u":"chrome://settings"},{"u":"file:///a"}]}"#;
+        let built = |asked| {
+            let read = EngineHistory::decode(raw, asked).unwrap();
+            read.built(None, 0)
+        };
+        assert!(built(2).leaves_out(&page(1), || Some(9)));
+        assert!(!built(3).leaves_out(&page(1), || Some(9)));
+    }
+
+    #[test]
+    fn a_page_deleted_from_the_record_during_a_load_starts_a_fresh_one() {
+        let mut base = History::within(1, []);
+        for at in 1..4 {
+            base.record_visit(&format!("https://p{at}.example/"), "", None, at);
+        }
+        let mut current = base.clone();
+        current.update_visit_metadata("https://p3.example/", "Three", None);
+        let built = Arc::new(base.clone());
+        assert!(merge_delta(built.clone(), Some(&base), &current).is_some());
+        assert!(current.remove("https://p1.example/"));
+        assert!(merge_delta(built, Some(&base), &current).is_none());
     }
 
     #[test]

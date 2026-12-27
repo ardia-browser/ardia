@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use ardia_state::history::{History, HistoryEntry, MAX_ENTRIES, MAX_VISIT_TIMES};
+use ardia_state::history::{History, HistoryEntry, MAX_VISIT_TIMES};
 use ardia_state::sync_engine::IndexMap;
 
 type Updates = IndexMap<String, Option<HistoryEntry>>;
@@ -29,7 +29,7 @@ fn merged_entry(now: &HistoryEntry, update: &HistoryEntry) -> HistoryEntry {
 }
 
 pub(super) fn merged_history(current: &History, updates: &Updates) -> Option<History> {
-    if current.len() + updates.len() > MAX_ENTRIES {
+    if current.len() + updates.len() > current.limit() {
         let next = rebuilt(current, updates);
         return (next != *current).then_some(next);
     }
@@ -37,7 +37,7 @@ pub(super) fn merged_history(current: &History, updates: &Updates) -> Option<His
     let mut changed = false;
     let mut others = Vec::new();
     for (url, update) in updates {
-        let same = current.get(url).filter(|entry| entry.url == *url);
+        let same = current.seen(url).filter(|entry| entry.url == *url);
         match (same, update) {
             (Some(_), None) => {
                 next.remove(url);
@@ -56,7 +56,7 @@ pub(super) fn merged_history(current: &History, updates: &Updates) -> Option<His
     }
     for update in others {
         let older_kept = next
-            .get(&update.url)
+            .seen(&update.url)
             .is_some_and(|kept| kept.last_visit < update.last_visit);
         if !older_kept {
             next.upsert(update.clone());
@@ -68,7 +68,7 @@ pub(super) fn merged_history(current: &History, updates: &Updates) -> Option<His
 
 fn rebuilt(current: &History, updates: &Updates) -> History {
     let mut by_url: IndexMap<String, HistoryEntry> = current
-        .entries()
+        .all_seen()
         .filter(|entry| !matches!(updates.get(&entry.url), Some(None)))
         .map(|entry| (entry.url.clone(), entry.clone()))
         .collect();
@@ -81,12 +81,16 @@ fn rebuilt(current: &History, updates: &Updates) -> History {
     }
     let mut list: Vec<HistoryEntry> = by_url.into_values().collect();
     list.sort_by_key(|entry| std::cmp::Reverse(entry.last_visit));
-    History::from_entries(list)
+    let mut next = History::within(current.limit(), list);
+    next.carry_unread(current);
+    next
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ardia_state::history::MAX_ENTRIES;
+    use std::collections::BTreeMap;
 
     struct Steps(u64);
 
@@ -122,7 +126,13 @@ mod tests {
         for seed in 1..=20_000u64 {
             let mut steps = Steps(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
             let rows: Vec<HistoryEntry> = (0..steps.below(9)).map(|_| steps.entry()).collect();
-            let current = History::from_entries(rows);
+            let limit = [2, 4, 100][steps.below(3) as usize];
+            let mut current = History::within(limit, rows);
+            let makes_room = steps.below(3) == 0;
+            let gone = current.entries().next().filter(|_| makes_room).cloned();
+            if let Some(page) = gone {
+                current.remove(&page.url);
+            }
             let mut updates = Updates::new();
             for _ in 0..steps.below(7) {
                 let entry = steps.entry();
@@ -135,8 +145,13 @@ mod tests {
                 .count();
             let full = rebuilt(&current, &updates);
             let merged = merged_history(&current, &updates);
-            assert_eq!(merged.is_some(), full != current, "seed {seed}");
-            assert!(merged.is_none_or(|merged| merged == full), "seed {seed}");
+            let pages = |history: &History| -> BTreeMap<String, HistoryEntry> {
+                let seen = history.all_seen().cloned();
+                seen.map(|page| (page.url.clone(), page)).collect()
+            };
+            let next = merged.as_ref().unwrap_or(&current);
+            assert_eq!(pages(next), pages(&full), "seed {seed}");
+            assert!(merged.is_none_or(|merged| merged != current), "seed {seed}");
         }
         assert!(clashes > 1_000, "{clashes}");
     }

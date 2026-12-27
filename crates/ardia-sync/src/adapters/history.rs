@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use ardia_state::closed::{Removed, forget_removed_pages};
-use ardia_state::history::{History, HistoryEntry, MAX_ENTRIES, MAX_VISIT_TIMES};
+use ardia_state::history::{History, HistoryEntry, MAX_VISIT_TIMES};
 use ardia_state::sync_engine::scope::{Adapter, ApplyRecords, ExtractContext, Extraction};
 use ardia_state::sync_engine::{IndexMap, IndexSet};
 use ardia_state::{BrowserState, ProfileId};
@@ -20,6 +20,10 @@ pub use ardia_sync_protocol::tabs::is_web_page_url;
 use ardia_sync_protocol::tabs::is_web_url;
 
 mod extract;
+#[cfg(test)]
+mod limit_model_tests;
+#[cfg(test)]
+mod limit_tests;
 mod merge;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -127,20 +131,14 @@ pub fn adapter(cx: &CycleContext, profile: &ProfileId) -> Box<dyn Adapter> {
     )))
 }
 
-fn floor_of(history: &History) -> Option<i64> {
-    (history.len() >= MAX_ENTRIES)
-        .then(|| history.entries().map(|e| e.last_visit).min().unwrap_or(0))
-}
-
 pub fn extract_values(
     history: &History,
     now: i64,
     base: &dyn Fn(&str) -> Option<Value>,
-) -> (IndexMap<String, Value>, HashSet<String>, Option<i64>) {
-    let (values, older) = extract_entries(history, now, |key, entry| {
+) -> (IndexMap<String, Value>, HashSet<String>) {
+    extract_entries(history, now, |key, entry| {
         visit_of(entry, history_value(base(key).as_ref())).to_value()
-    });
-    (values, older, floor_of(history))
+    })
 }
 
 fn extract_entries(
@@ -298,7 +296,7 @@ pub fn plan_apply(
         if visible.contains_key(key) && value.is_none() {
             return None;
         }
-        let old = history.get(url);
+        let old = history.seen(url);
         match value {
             Some(v) => {
                 let have = old.map(|o| o.visit_times.clone()).unwrap_or_default();
@@ -534,7 +532,7 @@ mod tests {
             entry("file:///Users/ann/Taxes.pdf", "T", &[now]),
             entry("https://old.com/", "O", &[now - HISTORY_KEPT_MS - 5]),
         ]);
-        let (values, older, _) = extract_values(&h, now, &|_| None);
+        let (values, older) = extract_values(&h, now, &|_| None);
         assert_eq!(
             values.get("h:https://a.com/"),
             Some(&json!({ "t": "A", "n": 2, "vt": [now - 10, now - 5] }))
@@ -542,7 +540,7 @@ mod tests {
         assert_eq!(values.len(), 1);
         assert!(older.contains("h:https://old.com/"));
         let known = json!({ "t": "A", "n": 9, "vt": [now - 20, now - 10, now - 5] });
-        let (values, _, _) = extract_values(&h, now, &|_| Some(known.clone()));
+        let (values, _) = extract_values(&h, now, &|_| Some(known.clone()));
         assert_eq!(values["h:https://a.com/"], known);
         assert!(expired("h:x", &json!({ "t": "", "n": 1, "vt": [1] }), now));
         assert!(!expired(

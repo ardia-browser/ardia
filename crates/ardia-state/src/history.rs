@@ -129,9 +129,23 @@ impl HistoryEntry {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct History {
     entries: Rows,
+    dropped: Rows,
+    unread: Option<Millis>,
+    limit: usize,
+}
+
+impl Default for History {
+    fn default() -> Self {
+        Self {
+            entries: Rows::default(),
+            dropped: Rows::default(),
+            unread: None,
+            limit: MAX_ENTRIES,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -142,14 +156,35 @@ pub struct HistoryDelta<'a> {
 
 impl History {
     pub fn from_entries(entries: impl IntoIterator<Item = HistoryEntry>) -> Self {
+        Self::within(MAX_ENTRIES, entries)
+    }
+
+    pub fn within(limit: usize, entries: impl IntoIterator<Item = HistoryEntry>) -> Self {
         let entries = entries.into_iter();
         let mut history = History {
-            entries: Rows::with_capacity(entries.size_hint().0.min(MAX_ENTRIES)),
+            entries: Rows::with_capacity(entries.size_hint().0.min(limit)),
+            limit,
+            ..History::default()
         };
         for entry in entries {
             history.entries.insert(entry);
         }
         history.trim();
+        history
+    }
+
+    pub fn loaded(
+        limit: usize,
+        mut newest_first: Vec<HistoryEntry>,
+        unread: Option<Millis>,
+        synced_since: Millis,
+    ) -> Self {
+        let synced = newest_first.partition_point(|entry| entry.last_visit >= synced_since);
+        let kept = synced.max(limit).min(newest_first.len());
+        let older = newest_first.get(kept).map(|entry| entry.last_visit);
+        newest_first.truncate(kept);
+        let mut history = Self::within(limit, newest_first);
+        history.unread = unread.max(older);
         history
     }
 
@@ -161,8 +196,52 @@ impl History {
         self.len() == 0
     }
 
+    pub fn limit(&self) -> usize {
+        self.limit
+    }
+
     pub fn get(&self, url: &str) -> Option<&HistoryEntry> {
         self.entries.get(url)
+    }
+
+    pub fn dropped(&self, url: &str) -> Option<&HistoryEntry> {
+        self.dropped.get(url)
+    }
+
+    pub fn leaves_out(&self, url: &str, last_visit: impl FnOnce() -> Option<Millis>) -> bool {
+        self.dropped(url).is_some()
+            || self
+                .unread
+                .is_some_and(|newest| last_visit().is_some_and(|at| at <= newest))
+    }
+
+    pub fn seen(&self, url: &str) -> Option<&HistoryEntry> {
+        self.get(url).or_else(|| self.dropped(url))
+    }
+
+    pub fn all_seen(&self) -> impl Iterator<Item = &HistoryEntry> {
+        self.entries().chain(self.dropped.values())
+    }
+
+    pub fn carry_unread(&mut self, from: &History) {
+        self.unread = self.unread.max(from.unread);
+    }
+
+    pub fn carry_left_out(&mut self, from: &History) {
+        self.carry_unread(from);
+        for page in from.dropped.values() {
+            if self.seen(&page.url).is_none() {
+                self.dropped.insert(page.clone());
+            }
+        }
+    }
+
+    pub fn keeps_left_out_since(&self, old: &History) -> bool {
+        self.unread == old.unread
+            && self
+                .dropped
+                .changed_since(&old.dropped)
+                .is_some_and(|delta| delta.removed.iter().all(|url| self.seen(url).is_some()))
     }
 
     pub fn changed_since<'a>(&'a self, old: &'a History) -> Option<HistoryDelta<'a>> {
@@ -170,6 +249,7 @@ impl History {
     }
 
     pub fn upsert(&mut self, entry: HistoryEntry) {
+        self.dropped.remove(&entry.url);
         self.entries.insert(entry);
         self.trim();
     }
@@ -177,6 +257,9 @@ impl History {
     pub fn record_visit(&mut self, url: &str, title: &str, favicon: Option<&str>, at: Millis) {
         if url.is_empty() || crate::omnibox::url::is_javascript_url(url) {
             return;
+        }
+        if let Some(page) = self.dropped.take(url) {
+            self.entries.insert(page);
         }
         let entry = if let Some(entry) = self.entries.get_mut_if(url, |_| true) {
             url.clone_into(&mut entry.url);
@@ -230,14 +313,19 @@ impl History {
     }
 
     pub fn remove(&mut self, url: &str) -> bool {
-        self.entries.remove(url)
+        let dropped = self.dropped.remove(url);
+        self.entries.remove(url) || dropped
     }
 
     pub fn remove_between(&mut self, from: Millis, to: Millis) -> usize {
         let before = self.len();
         let keep = |e: &HistoryEntry| e.last_visit < from || e.last_visit >= to;
+        self.dropped.retain(keep);
+        if from == Millis::MIN && self.unread.is_some_and(|newest| newest < to) {
+            self.unread = None;
+        }
         if !self.entries().any(keep) {
-            self.clear();
+            self.entries = Rows::default();
             return before;
         }
         self.entries.retain(keep);
@@ -245,16 +333,21 @@ impl History {
     }
 
     pub fn clear(&mut self) {
-        self.entries = Rows::default();
+        *self = History {
+            limit: self.limit,
+            ..History::default()
+        };
     }
 
     fn trim(&mut self) {
         let len = self.entries.len();
-        if len <= MAX_ENTRIES {
+        if len <= self.limit {
             return;
         }
-        if len == MAX_ENTRIES + 1 {
-            self.entries.remove_oldest();
+        if len == self.limit + 1 {
+            if let Some(oldest) = self.entries.remove_oldest() {
+                self.dropped.insert(oldest);
+            }
             return;
         }
         let mut order: Vec<(Millis, usize)> = self
@@ -266,13 +359,21 @@ impl History {
         let cmp = |(va, ia): &(Millis, usize), (vb, ib): &(Millis, usize)| {
             vb.cmp(va).then_with(|| ia.cmp(ib))
         };
-        let (_, &mut (cut_visit, cut_idx), _) = order.select_nth_unstable_by(MAX_ENTRIES, cmp);
+        let (_, &mut (cut_visit, cut_idx), _) = order.select_nth_unstable_by(self.limit, cmp);
         let mut idx = 0usize;
+        let mut over = Vec::with_capacity(len - self.limit);
         self.entries.retain(|e| {
             let i = idx;
             idx += 1;
-            e.last_visit > cut_visit || (e.last_visit == cut_visit && i < cut_idx)
+            let keep = e.last_visit > cut_visit || (e.last_visit == cut_visit && i < cut_idx);
+            if !keep {
+                over.push(e.clone());
+            }
+            keep
         });
+        for page in over {
+            self.dropped.insert(page);
+        }
     }
 
     pub fn entries(&self) -> impl Iterator<Item = &HistoryEntry> {
@@ -431,6 +532,118 @@ mod tests {
         assert_eq!(original.title, "First");
         assert_eq!(original.favicon.as_deref(), Some("one"));
         assert_eq!(updated.visit_times, original.visit_times);
+    }
+
+    fn visited(page: usize, at: Millis) -> HistoryEntry {
+        HistoryEntry {
+            url: format!("https://p{page}.example/"),
+            title: "Page".into(),
+            favicon: None,
+            visits: 1,
+            last_visit: at,
+            visit_times: vec![at],
+        }
+    }
+
+    fn dropped_of(history: &History) -> Vec<usize> {
+        let left_out = |page: &usize| history.dropped(&visited(*page, 0).url).is_some();
+        (0..8).filter(left_out).collect()
+    }
+
+    #[test]
+    fn a_page_over_the_limit_is_on_record_until_it_returns_or_is_deleted() {
+        let pages = |from: usize| (from..6).map(|page| visited(page, page as Millis));
+        let mut history = History::within(3, pages(0));
+        assert_eq!((history.len(), dropped_of(&history)), (3, vec![0, 1, 2]));
+        history.record_visit("https://p0.example", "", None, 10);
+        assert_eq!(dropped_of(&history), [1, 2, 3]);
+        assert!(history.remove("https://p1.example/"));
+        assert_eq!((history.len(), dropped_of(&history)), (3, vec![2, 3]));
+        assert_eq!(history.remove_between(2, 3), 0);
+        assert_eq!(dropped_of(&history), [3]);
+        assert_eq!(history.remove_between(4, 11), 3);
+        assert_eq!((history.len(), dropped_of(&history)), (0, vec![3]));
+        history.clear();
+        assert_eq!(history, History::within(3, []));
+    }
+
+    #[test]
+    fn a_dropped_page_that_returns_keeps_its_earlier_visits() {
+        let full = History::within(2, [5, 6, 7].map(|at| visited(at as usize, at)));
+        for (at, times) in [(1, [5, 1]), (9, [5, 9])] {
+            let mut history = full.clone();
+            history.record_visit("https://p5.example/", "", None, at);
+            let page = history.seen("https://p5.example/").unwrap();
+            assert_eq!((page.visits, page.last_visit), (2, at.max(5)));
+            assert_eq!(
+                (page.title.as_str(), &page.visit_times[..]),
+                ("Page", &times[..])
+            );
+            assert_eq!(history.dropped(&page.url).is_some(), at == 1);
+        }
+    }
+
+    #[test]
+    fn a_loaded_history_records_what_it_did_not_list_or_read() {
+        let newest_first = || (0..6).rev().map(|page| visited(page, page as Millis));
+        let load = |unread, since| History::loaded(2, newest_first().collect(), unread, since);
+        let left_out = |history: &History| {
+            let known =
+                |page: &usize| history.leaves_out("https://x.example/", || Some(*page as Millis));
+            (
+                dropped_of(history),
+                (0..6).filter(known).collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(left_out(&load(None, 0)), (vec![0, 1, 2, 3], vec![]));
+        assert_eq!(left_out(&load(None, 2)), (vec![2, 3], vec![0, 1]));
+        assert_eq!(left_out(&load(None, 9)), (vec![], vec![0, 1, 2, 3]));
+        assert_eq!(left_out(&load(Some(0), 0)), (vec![0, 1, 2, 3], vec![0]));
+        let mut cleared = load(None, 9);
+        cleared.remove_between(3, 9);
+        assert_eq!(left_out(&cleared).1, [0, 1, 2, 3]);
+        cleared.remove_between(Millis::MIN, 9);
+        assert_eq!(left_out(&cleared), (vec![], vec![]));
+    }
+
+    #[test]
+    fn a_rebuilt_history_keeps_the_record_but_not_pages_it_lists() {
+        let old = History::within(2, (0..5).map(|page| visited(page, page as Millis)));
+        let mut next = History::within(2, [visited(1, 9), visited(6, 8)]);
+        next.carry_left_out(&old);
+        assert_eq!(dropped_of(&next), [0, 2]);
+        assert_eq!((next.len(), next.all_seen().count()), (2, 4));
+        assert_eq!(next.seen("https://p1.example/").unwrap().last_visit, 9);
+    }
+
+    #[test]
+    fn a_page_deleted_from_the_record_is_noticed_and_one_visited_again_is_not() {
+        let before = History::within(2, (0..6).map(|page| visited(page, page as Millis)));
+        let after = |change: &dyn Fn(&mut History)| {
+            let mut next = before.clone();
+            change(&mut next);
+            next.keeps_left_out_since(&before)
+        };
+        assert!(after(&|_| {}));
+        assert!(after(&|next| next.record_visit(
+            "https://p7.example/",
+            "",
+            None,
+            9
+        )));
+        assert!(after(&|next| next.record_visit(
+            "https://p0.example/",
+            "",
+            None,
+            9
+        )));
+        assert!(!after(&|next| {
+            next.remove("https://p0.example/");
+        }));
+        assert!(!after(&|next| {
+            next.remove("https://p0.example/");
+            next.record_visit("https://p7.example/", "", None, 9);
+        }));
     }
 
     #[test]

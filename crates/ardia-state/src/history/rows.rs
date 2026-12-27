@@ -260,17 +260,17 @@ impl Rows {
         self.slot_mut(at).insert(entry)
     }
 
-    fn remove_at(&mut self, at: usize) {
+    fn remove_at(&mut self, at: usize) -> Option<HistoryEntry> {
         let hash = self.hash.hash_one(key_at(&self.blocks, at));
         Arc::make_mut(&mut self.index[shard(hash)])
             .find_entry(hash, |&slot| slot == at)
             .expect("history index contains the live slot")
             .remove();
-        *self.slot_mut(at) = None;
         self.len -= 1;
+        self.slot_mut(at).take()
     }
 
-    pub fn remove_oldest(&mut self) {
+    pub fn remove_oldest(&mut self) -> Option<HistoryEntry> {
         let victim = self
             .blocks
             .iter()
@@ -280,19 +280,21 @@ impl Rows {
                 Some((last_visit, Reverse(b * BLOCK + usize::from(at))))
             })
             .min();
-        if let Some((_, Reverse(at))) = victim {
-            self.remove_at(at);
-            self.compact_if_sparse();
-        }
+        let (_, Reverse(at)) = victim?;
+        let oldest = self.remove_at(at);
+        self.compact_if_sparse();
+        oldest
     }
 
     pub fn remove(&mut self, url: &str) -> bool {
-        let Some(at) = self.position(url) else {
-            return false;
-        };
-        self.remove_at(at);
+        self.take(url).is_some()
+    }
+
+    pub fn take(&mut self, url: &str) -> Option<HistoryEntry> {
+        let at = self.position(url)?;
+        let taken = self.remove_at(at);
         self.compact_if_sparse();
-        true
+        taken
     }
 
     pub fn retain(&mut self, mut keep: impl FnMut(&HistoryEntry) -> bool) {

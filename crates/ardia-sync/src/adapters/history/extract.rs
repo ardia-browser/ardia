@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use ardia_state::ProfileId;
-use ardia_state::history::{History, HistoryEntry, MAX_ENTRIES};
+use ardia_state::history::{History, HistoryEntry};
 use ardia_state::sync_engine::scope::{ExtractContext, Extraction};
 use ardia_state::sync_engine::{IndexMap, canonical};
 use ardia_sync_protocol::history::history_since_ms;
@@ -10,8 +10,7 @@ use parking_lot::Mutex;
 use serde_json::Value;
 
 use super::{
-    HISTORY, extract_entries, floor_of, history_value, is_web_url, local_value, merged_visit,
-    record_id,
+    HISTORY, extract_entries, history_value, is_web_url, local_value, merged_visit, record_id,
 };
 use crate::adapters::AdapterMemory;
 
@@ -40,7 +39,7 @@ fn entry_value(
     key: &str,
     entry: &HistoryEntry,
     cx: &ExtractContext,
-    outside: &impl Fn(i64) -> bool,
+    since: i64,
     ignored: &mut HashSet<String>,
 ) -> Value {
     let local = local_value(entry);
@@ -49,31 +48,33 @@ fn entry_value(
     };
     let value = local.to_value();
     if canonical(&value) == base {
-        if outside(local.last_visit()) && cx.state().base.contains_key(key) {
+        if local.last_visit() < since && cx.state().base.contains_key(key) {
             ignored.insert(key.to_owned());
         }
         return value;
     }
     let known = history_value(serde_json::from_str(base).ok().as_ref());
-    if known.as_ref().is_some_and(|v| outside(v.last_visit())) && cx.state().base.contains_key(key)
-    {
+    if known.as_ref().is_some_and(|v| v.last_visit() < since) && cx.state().base.contains_key(key) {
         ignored.insert(key.to_owned());
     }
     merged_visit(local, known).to_value()
 }
 
+fn left_here_only(key: &str, history: &History, since: i64, cx: &ExtractContext) -> bool {
+    let known = || history_value(cx.base(key).as_ref()).map(|v| v.last_visit());
+    history.leaves_out(record_id(HISTORY, key), known) || known().is_some_and(|last| last < since)
+}
+
 pub(super) fn extract_full(history: &History, now: i64, cx: &ExtractContext) -> Extraction {
     let since = history_since_ms(now);
-    let floor = floor_of(history);
-    let outside = |last| last < since || floor.is_some_and(|f| last <= f);
     let mut ignored = HashSet::new();
     let (values, older) = extract_entries(history, now, |key, entry| {
-        entry_value(key, entry, cx, &outside, &mut ignored)
+        entry_value(key, entry, cx, since, &mut ignored)
     });
     for key in cx.base_keys(HISTORY) {
         if !values.contains_key(&key)
             && !older.contains(&key)
-            && history_value(cx.base(&key).as_ref()).is_some_and(|v| outside(v.last_visit()))
+            && left_here_only(&key, history, since, cx)
         {
             ignored.insert(key);
         }
@@ -95,23 +96,18 @@ fn try_incremental(
     if state.extracted(HISTORY) != Some((prev.source, writes, true)) {
         return None;
     }
-    if prev.day != day
-        || now < prev.now
-        || prev.history.len() >= MAX_ENTRIES
-        || history.len() >= MAX_ENTRIES
-    {
+    if prev.day != day || now < prev.now || !history.keeps_left_out_since(&prev.history) {
         return None;
     }
     let delta = history.changed_since(&prev.history)?;
     if delta.changed.iter().any(|entry| {
         prev.history
-            .get(&entry.url)
+            .seen(&entry.url)
             .is_some_and(|old| old.url != entry.url)
     }) {
         return None;
     }
     let since = history_since_ms(now);
-    let outside = |last| last < since;
     let mut values = IndexMap::with_capacity(delta.changed.len());
     let mut older = HashSet::new();
     let mut ignored = HashSet::new();
@@ -124,7 +120,7 @@ fn try_incremental(
             older.insert(key);
             continue;
         }
-        let visit = entry_value(&key, entry, cx, &outside, &mut ignored);
+        let visit = entry_value(&key, entry, cx, since, &mut ignored);
         values.insert(key, visit);
     }
     let mut removed = Vec::with_capacity(delta.removed.len());
@@ -136,7 +132,7 @@ fn try_incremental(
         if values.contains_key(&key) || older.contains(&key) {
             continue;
         }
-        if history_value(cx.base(&key).as_ref()).is_some_and(|v| outside(v.last_visit())) {
+        if left_here_only(&key, history, since, cx) {
             ignored.insert(key);
         } else {
             removed.push(key);

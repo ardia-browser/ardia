@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use ardia_state::sync_engine::scope::{
     Adapter, Listing, LogFile, Op, ScopeOptions, ScopeState, SyncScopeArgs, Transport,
@@ -61,6 +62,24 @@ impl MemoryTransport {
             .entry(scope.to_owned())
             .or_default()
             .insert(id, log_payload(&file));
+    }
+
+    pub fn files_written(&self) -> u64 {
+        *self.next.lock()
+    }
+
+    pub fn logged_after(&self, written: u64) -> Vec<(String, Value)> {
+        let last = format!("F{written:025}");
+        let files = self.files.lock();
+        let fresh = files
+            .values()
+            .flatten()
+            .filter(|(id, _)| id.as_str() > last.as_str());
+        let logs = fresh.filter_map(|(_, payload)| match parse_sync_file(payload) {
+            Some(SyncFile::Log(log)) => Some(log.ops),
+            _ => None,
+        });
+        logs.flatten().map(|op| (op.k, op.v)).collect()
     }
 
     pub fn all_ops(&self) -> Vec<(String, Value)> {
@@ -136,7 +155,8 @@ pub fn run_cycle_with_clock(
     mut adapters: Vec<Box<dyn Adapter>>,
     now: &dyn Fn() -> i64,
 ) {
-    let mut clock = Clock::new(device, None);
+    let started = now();
+    let mut clock = Clock::with_clock(device, None, Arc::new(move || started));
     for record in state.records.values() {
         clock.observe(&record.h);
     }

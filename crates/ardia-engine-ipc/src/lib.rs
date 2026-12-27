@@ -5,6 +5,7 @@ pub mod engine;
 pub mod epoch;
 pub mod frame;
 pub mod host;
+pub mod hotswap;
 pub mod message;
 pub mod process;
 pub mod supervisor;

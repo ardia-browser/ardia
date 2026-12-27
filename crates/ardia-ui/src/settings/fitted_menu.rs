@@ -176,7 +176,11 @@ fn render_surface(
         active,
         priority,
     } = surface;
-    let left = px(pane_left + ardia_theme::tokens::space::L);
+    let left = if trigger.left() < px(pane_left) {
+        px(MENU_MARGIN)
+    } else {
+        px(pane_left + ardia_theme::tokens::space::L)
+    };
     trigger.origin.x = trigger.left().max(left + narrowest - trigger.size.width);
     let widest = trigger.right().min(viewport.width - px(MENU_MARGIN)) - left;
     let separators = items

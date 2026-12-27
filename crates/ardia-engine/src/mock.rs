@@ -673,10 +673,6 @@ impl MockBrowserEngine {
         };
     }
 
-    pub fn set_extension_views_unsupported(&self, unsupported: bool) {
-        self.state.lock().no_extension_views = unsupported;
-    }
-
     pub fn set_side_panel_on_action_click(&self, extension_id: &str, opens: bool) {
         let mut state = self.state.lock();
         if opens {

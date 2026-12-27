@@ -9,6 +9,10 @@ impl MockBrowserEngine {
             .store(presents, std::sync::atomic::Ordering::Relaxed);
     }
 
+    pub fn set_extension_views_unsupported(&self, unsupported: bool) {
+        self.state.lock().no_extension_views = unsupported;
+    }
+
     pub fn set_ended_popup(&self, popup: ExtensionViewKind) {
         self.state.lock().ended_popup = Some(popup);
     }

@@ -74,7 +74,11 @@ impl PlatformTextSystem for ShapedLines {
     }
 }
 
-fn shaped_in_simplified_chinese(shown: Pane, prepare: impl FnOnce(&MockUiHost)) -> Vec<String> {
+fn shaped_in_language(
+    language: &str,
+    shown: Pane,
+    prepare: impl FnOnce(&MockUiHost),
+) -> Vec<String> {
     let shaped = Arc::new(ShapedLines {
         noop: NoopTextSystem::new(),
         lines: Mutex::default(),
@@ -83,7 +87,7 @@ fn shaped_in_simplified_chinese(shown: Pane, prepare: impl FnOnce(&MockUiHost)) 
         TestAppContext::build_with_text_system(TestDispatcher::new(0), None, shaped.clone());
     pane(&mut cx, shown, |host| {
         host.dispatch(Action::UpdateSettings {
-            patch: SettingsPatch::new().set("language", "zh-Hans"),
+            patch: SettingsPatch::new().set("language", language),
             from_sync: false,
         });
         prepare(host);
@@ -111,7 +115,7 @@ fn assert_reads(lines: &[String], chinese: &[&str], english: &[&str]) {
 
 #[test]
 fn the_shortcuts_command_list_reads_in_simplified_chinese() {
-    let lines = shaped_in_simplified_chinese(Pane::Shortcuts, |_| {});
+    let lines = shaped_in_language("zh-Hans", Pane::Shortcuts, |_| {});
     assert_reads(
         &lines,
         &[
@@ -136,7 +140,7 @@ fn the_shortcuts_command_list_reads_in_simplified_chinese() {
 
 #[test]
 fn the_automation_pane_reads_in_simplified_chinese() {
-    let lines = shaped_in_simplified_chinese(Pane::Automations, |host| {
+    let lines = shaped_in_language("zh-Hans", Pane::Automations, |host| {
         let profile = host.store().snapshot().profile_order[0].clone();
         let mut live = LiveState::default();
         live.github_sessions.insert(
@@ -178,6 +182,80 @@ fn the_automation_pane_reads_in_simplified_chinese() {
         lines
             .iter()
             .any(|line| line.contains("octocat") && line.chars().any(crate::i18n::is_cjk)),
+        "the GitHub account line is not translated:\n{}",
+        lines.join("\n")
+    );
+}
+
+#[test]
+fn the_shortcuts_command_list_reads_in_polish() {
+    let lines = shaped_in_language("pl", Pane::Shortcuts, |_| {});
+    assert_reads(
+        &lines,
+        &[
+            "Nowa karta",
+            "Nowe okno",
+            "Otwórz ponownie zamkniętą kartę",
+            "Otwórz pasek poleceń",
+            "—",
+            "Przechodzi do ostatnich kart z podglądem stron.",
+        ],
+        &[
+            "New Tab",
+            "New Window",
+            "Reopen Closed Tab",
+            "Open Command Bar",
+            "None",
+            "Also ",
+            "Goes to your recent tabs",
+        ],
+    );
+}
+
+#[test]
+fn the_automation_pane_reads_in_polish() {
+    let lines = shaped_in_language("pl", Pane::Automations, |host| {
+        let profile = host.store().snapshot().profile_order[0].clone();
+        let mut live = LiveState::default();
+        live.github_sessions.insert(
+            profile.as_str().to_owned(),
+            GithubSessionStatus::SignedIn {
+                login: "octocat".into(),
+            },
+        );
+        host.set_live(live);
+    });
+    assert_reads(
+        &lines,
+        &[
+            "Kalendarz",
+            "Foldery na żywo",
+            "Brak folderów na żywo",
+            "Połączone konta",
+            "Kierowanie linków",
+            "Brak reguł",
+            "Przetestuj link",
+            "Wklej link, np. github.com/ardia",
+        ],
+        &[
+            "Calendar",
+            "Live folders",
+            "No live folders yet",
+            "Connected accounts",
+            "Signed in on github.com",
+            "Link routing",
+            "Rules",
+            "No rules yet",
+            "Test a link",
+            "Links no rule catches",
+            "Apps that open links",
+            "Paste a link",
+        ],
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("octocat") && !line.contains("Signed in on")),
         "the GitHub account line is not translated:\n{}",
         lines.join("\n")
     );

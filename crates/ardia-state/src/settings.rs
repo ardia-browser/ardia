@@ -55,7 +55,7 @@ string_enum!(LiveFolderIcon { Folder = "folder", Service = "service" } default F
 string_enum!(EngineMode { Automatic = "automatic", Chromium = "chromium", Webkit = "webkit" } default Automatic);
 string_enum!(ReaderTextSize { Small = "small", Medium = "medium", Large = "large", Larger = "larger", Largest = "largest" } default Medium);
 string_enum!(ReaderFont { Serif = "serif", Sans = "sans" } default Serif);
-string_enum!(Language { System = "system", English = "en", SimplifiedChinese = "zh-Hans" } default System);
+string_enum!(Language { System = "system", English = "en", SimplifiedChinese = "zh-Hans", Polish = "pl" } default System);
 
 impl SelectedTabGlowSetting {
     pub const fn glow(self) -> ardia_theme::SelectedTabGlow {
@@ -1426,5 +1426,21 @@ mod tests {
         assert!(Settings::info("tabLayout").unwrap().synced);
         assert!(!Settings::info("sidebarWidth").unwrap().synced);
         assert_eq!(Settings::info("nope"), None);
+    }
+
+    #[test]
+    fn polish_is_a_persisted_language_setting() {
+        assert_eq!(Language::Polish.key(), "pl");
+        assert_eq!(Language::from_key("pl"), Some(Language::Polish));
+        let mut settings = Settings::default();
+        let mut meta = SettingsMeta::default();
+        let applied = settings.apply(
+            &mut meta,
+            &SettingsPatch::new().set("language", "pl"),
+            false,
+            false,
+        );
+        assert_eq!(applied.keys, vec!["language"]);
+        assert_eq!(settings.language, Language::Polish);
     }
 }

@@ -15,8 +15,8 @@ use ardia_state::windows::{
 use ardia_state::{Action, DownloadId, NewTab, TabId};
 use ardia_theme::{ProfileColor, layout, tokens};
 use gpui::{
-    App, BackdropAppearance, Bounds, Context, Corners, Modifiers, MouseButton, MouseDownEvent,
-    Pixels, TestAppContext, Window, point, px,
+    App, AppContext as _, BackdropAppearance, Bounds, Context, Corners, Modifiers, MouseButton,
+    MouseDownEvent, Pixels, TestAppContext, Window, point, px,
 };
 
 use super::support::{Browser, OpenWindow, SteppedClock, handle_of};
@@ -1514,6 +1514,31 @@ fn tab_reaches_the_buttons_of_every_two_button_toast(cx: &mut TestAppContext) {
     for stop in ring.iter().rev() {
         b.keys(cx, "shift-tab");
         assert_eq!(on(cx), Some(*stop), "three toasts, back again");
+    }
+}
+
+#[gpui::test]
+fn a_toast_tab_reaches_stays_from_the_same_key_press_on(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let b = H::open(cx);
+    for id in [1, 2] {
+        let now = motion_clock::now_ms();
+        let mut toast = mk_toast(id, format!("toast {id}"), now, Some(60_000));
+        toast.action = Some(format!("busyTab:{id}"));
+        b.push_toast(cx, toast);
+    }
+    arrive(&b, cx);
+    b.update(cx, |v, window, cx| window.focus(&v.focus, cx));
+    for held in [2, 2, 1] {
+        let hold = cx
+            .update_window(b.handle.into(), |view, window, cx| {
+                window.dispatch_keystroke(gpui::Keystroke::parse("tab").expect("a key"), cx);
+                let view = view.downcast::<BrowserWindowView>().expect("the window");
+                view.read(cx).ui().toast_hold.focused
+            })
+            .expect("the window is open");
+        assert_eq!(hold, Some(held), "before the next frame");
+        cx.run_until_parked();
     }
 }
 

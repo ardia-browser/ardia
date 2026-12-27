@@ -3,7 +3,9 @@ use std::time::Duration;
 
 use ardia_state::windows::{Toast, ToastKind};
 use ardia_state::{Action, TabId};
-use gpui::{Focusable as _, Modifiers, TestAppContext, VisualTestContext, WindowHandle};
+use gpui::{
+    AppContext as _, Focusable as _, Modifiers, TestAppContext, VisualTestContext, WindowHandle,
+};
 
 use super::little_ardia_counts::little_ardia;
 use super::support::{OpenWindow, SteppedClock};
@@ -144,6 +146,26 @@ fn tab_reaches_the_buttons_of_every_message_in_little_ardia(cx: &mut TestAppCont
     little.key(cx, "escape");
     little.pass(cx, 5_000 + 2 * LEAVE_MS as u64);
     assert!(little.left(cx).is_empty(), "it leaves once focus has left");
+}
+
+#[gpui::test]
+fn a_little_ardia_message_tab_reaches_stays_from_the_same_key_press_on(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let little = Little::open(cx, false, &[1, 2]);
+    assert!(little.on_root(cx));
+    for held in [2, 2, 1] {
+        let kept = cx
+            .update_window(little.handle.into(), |view, window, cx| {
+                window.dispatch_keystroke(gpui::Keystroke::parse("tab").expect("a key"), cx);
+                let view = view
+                    .downcast::<LittleArdiaWindowView>()
+                    .expect("the window");
+                view.read(cx).toast_kept_by_focus()
+            })
+            .expect("the window is open");
+        assert_eq!(kept, Some(held), "before the next frame");
+        cx.run_until_parked();
+    }
 }
 
 #[gpui::test]

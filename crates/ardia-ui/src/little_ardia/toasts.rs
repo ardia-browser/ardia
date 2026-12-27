@@ -24,7 +24,9 @@ impl LittleArdiaWindowView {
     ) {
         if let Some(back) = crate::popovers::toast::plain_tab(event) {
             let (state, own, root) = (&self.state, &self.window_id, &self.focus);
-            self.toast_focus.step(back, state, own, root, window, cx);
+            if self.toast_focus.step(back, state, own, root, window, cx) {
+                self.toast_focus_changed(window, cx);
+            }
         }
     }
 
@@ -71,6 +73,11 @@ impl LittleArdiaWindowView {
             Self::toast_left,
             cx,
         );
+    }
+
+    #[cfg(test)]
+    pub(crate) fn toast_kept_by_focus(&self) -> Option<u64> {
+        self.toast_hold.focused
     }
 
     #[cfg(test)]

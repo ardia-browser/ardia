@@ -1413,6 +1413,7 @@ impl BrowserWindowView {
         };
         let (state, own, root) = (&self.state, &self.window_id, &self.focus);
         if self.toast_focus.step(back, state, own, root, window, cx) {
+            self.toast_focus_changed(window, cx);
             return;
         }
         let on_root_or_stop = window

@@ -9,6 +9,7 @@ public final class DuoSidebarState {
   public private(set) var isShown = false
   public private(set) var isOnScreen = false
   public private(set) var openings = 0
+  public var staysHidden = false
 
   public init() {}
 

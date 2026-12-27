@@ -35,6 +35,7 @@ public final class WebTab: NSObject {
   private var insets = UIEdgeInsets.zero
   private var heldInsets: UIEdgeInsets?
   private var steadyOffsetY: CGFloat?
+  private var insetsSettled = true
   private var applyingInsets = false
   private var pendingState: Data?
   private var refusedSite: UntrustedSite?
@@ -653,11 +654,13 @@ public final class WebTab: NSObject {
       wantedTop: wanted.top,
       previousContentInsetTop: previousContentInsetTop,
       newContentInsetTop: contentInset.top,
+      settling: !insetsSettled,
       interacting: Self.interacting(with: scroll)
     ) {
       scroll.contentOffset.y = restored
     }
-    if abs(scroll.adjustedContentInset.top - wanted.top) <= 0.5 {
+    insetsSettled = abs(scroll.adjustedContentInset.top - wanted.top) <= 0.5
+    if insetsSettled {
       steadyOffsetY = scroll.contentOffset.y
     }
   }
@@ -751,6 +754,7 @@ public final class WebTab: NSObject {
     stoppedLoad.settled()
     loadStart = LoadStart()
     steadyOffsetY = nil
+    insetsSettled = true
     heldInsets = nil
     committedGeneration = 0
     state.hasPainted = false
@@ -1483,6 +1487,7 @@ extension WebTab: UIScrollViewDelegate {
       scrollTracker.reanchor(offset: scrollMetrics(for: scrollView).offset)
       return
     }
+    insetsSettled = true
     let velocity = scrollView.isTracking ? -Double(scrollView.panGestureRecognizer.velocity(in: scrollView).y) : 0
     updateScrollDirection(in: scrollView, velocity: velocity)
   }

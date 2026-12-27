@@ -15,6 +15,7 @@ struct DuoBrowsing: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var sidebar = DuoSidebarState.shared
   @State private var liveOwner = UUID()
+  @State private var isDocked = false
   private let session = WebSession.shared
 
   var body: some View {
@@ -22,36 +23,38 @@ struct DuoBrowsing: View {
       let insets = proxy.safeAreaInsets
       let screen = CGSize(width: proxy.size.width + insets.leading + insets.trailing, height: proxy.size.height + insets.top + insets.bottom)
       let fold = layout.fold
+      let docked = DuoMetrics.docksSidebar(screen: screen, layout: layout)
+      let covered = sidebar.isShown && fold == nil && !docked
       let edge = fold == nil ? pageEdge : DuoMetrics.splitCardEdge
       let card = fold.map { DuoMetrics.splitCardFrame(width: screen.width, insets: insets, fold: $0) }
-        ?? DuoMetrics.wideCardFrame(screen: screen, insets: insets, bordered: edge.bordered)
+        ?? DuoMetrics.wideCardFrame(screen: screen, insets: docked && sidebar.isShown ? DuoMetrics.besideSidebar(insets) : insets, bordered: edge.bordered)
       let toolbar = DuoMetrics.toolbarFrame(card: card)
       ZStack(alignment: .topLeading) {
         SpaceGradient(look: model.spaceLook, incognito: incognito, dark: scheme == .dark)
         DuoPageCard(core: shownTab, session: session, edge: edge, bottomInset: max(card.maxY - (screen.height - insets.bottom), 0))
           .placed(card)
-          .accessibilityHidden(sidebar.isShown && fold == nil)
+          .accessibilityHidden(covered)
         DuoToolbar(
           core: shownTab,
           session: session,
           width: toolbar.width,
           showsAddress: fold == nil,
           sidebarShown: sidebar.isShown,
-          toggleSidebar: { show(!sidebar.isShown) }
+          toggleSidebar: { choose(!sidebar.isShown) }
         )
         .placed(toolbar)
         zapBar(card: card, bottomInset: max(card.maxY - (screen.height - insets.bottom), 0))
-          .accessibilityHidden(sidebar.isShown && fold == nil)
+          .accessibilityHidden(covered)
         if let peek = session.peek, let shownTab, peek.sourceID == shownTab.id {
           peekStage(peek, card: card, edge: edge, bottomInset: max(card.maxY - (screen.height - insets.bottom), 0))
-            .accessibilityHidden(sidebar.isShown && fold == nil)
+            .accessibilityHidden(covered)
         }
         if let fold {
           DuoSidebar(variant: .panel, close: {})
             .padding(.bottom, insets.bottom)
             .placed(DuoMetrics.splitPanelFrame(screen: screen, fold: fold))
         } else {
-          overlay(frame: DuoMetrics.sidebarFrame(screen: screen, insets: insets), screen: screen)
+          overlay(frame: DuoMetrics.sidebarFrame(screen: screen, insets: insets), screen: screen, docked: docked, headerTop: DuoMetrics.sidebarHeaderTop(safeTop: insets.top))
         }
         summary(screen: screen, insets: insets)
         if let shownTab {
@@ -62,6 +65,10 @@ struct DuoBrowsing: View {
       .frame(width: screen.width, height: screen.height, alignment: .topLeading)
       .incognitoGlassScheme(incognito)
       .ignoresSafeArea()
+      .onChange(of: docked, initial: true) { was, docked in
+        isDocked = docked
+        if docked { show(!sidebar.staysHidden) } else if was { show(false) }
+      }
     }
     .ignoresSafeArea(.keyboard)
     .onAppear {
@@ -77,10 +84,10 @@ struct DuoBrowsing: View {
       if let peek = session.peek, peek.sourceID != id { session.closePeek() }
     }
     .onChange(of: model.shell.search != nil) { _, searching in
-      if searching { show(false) }
+      if searching, !isDocked { show(false) }
     }
     .onChange(of: layout.fold == nil) { _, _ in show(false) }
-    .onChange(of: model.pageReveals) { _, _ in show(false) }
+    .onChange(of: model.pageReveals) { _, _ in if !isDocked { show(false) } }
     .onChange(of: scenePhase) { _, phase in
       if phase == .background { session.sceneDidEnterBackground() }
     }
@@ -166,22 +173,29 @@ struct DuoBrowsing: View {
     }
   }
 
+  private func choose(_ shown: Bool) {
+    if isDocked { sidebar.staysHidden = !shown }
+    show(shown)
+  }
+
   @ViewBuilder
-  private func overlay(frame: CGRect, screen: CGSize) -> some View {
+  private func overlay(frame: CGRect, screen: CGSize, docked: Bool, headerTop: CGFloat) -> some View {
     let shown = sidebar.isShown
-    Button {
-      show(false)
-    } label: {
-      DuoInk.pageDim
-        .frame(width: screen.width, height: screen.height)
-        .contentShape(.rect)
+    if !docked {
+      Button {
+        show(false)
+      } label: {
+        DuoInk.pageDim
+          .frame(width: screen.width, height: screen.height)
+          .contentShape(.rect)
+      }
+      .buttonStyle(ScrimDismissStyle())
+      .opacity(shown ? 1 : 0)
+      .allowsHitTesting(shown)
+      .accessibilityLabel("Hide Sidebar")
+      .accessibilityHidden(!shown)
     }
-    .buttonStyle(ScrimDismissStyle())
-    .opacity(shown ? 1 : 0)
-    .allowsHitTesting(shown)
-    .accessibilityLabel("Hide Sidebar")
-    .accessibilityHidden(!shown)
-    DuoSidebar(variant: .overlay, close: { show(false) })
+    DuoSidebar(variant: .overlay, docked: docked, headerTop: headerTop, close: { choose(false) })
       .placed(frame)
       .offset(x: shown || reduceMotion ? 0 : -frame.maxX)
       .opacity(shown ? 1 : 0)

@@ -18,6 +18,14 @@ public struct ScreenLayoutReader: ViewModifier {
       ScreenProbe(space: $space)
         .ignoresSafeArea(.keyboard)
     }
+    #if os(iOS)
+    .background {
+      WindowControlsClearance()
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+    #endif
   }
 }
 

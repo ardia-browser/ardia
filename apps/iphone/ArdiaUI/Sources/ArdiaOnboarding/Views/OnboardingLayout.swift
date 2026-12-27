@@ -22,6 +22,7 @@ nonisolated enum OnboardingLayout {
   static let cardRadius: CGFloat = Radius.card
   static let sketchScale: CGFloat = 1.22
   static let minPage: CGFloat = 560
+  static let wideColumn: CGFloat = 560
   static let scrollsAboveFontScale: CGFloat = 1.35
   static let primaryHeight: CGFloat = 63.33
   static let primaryRadius: CGFloat = Radius.card

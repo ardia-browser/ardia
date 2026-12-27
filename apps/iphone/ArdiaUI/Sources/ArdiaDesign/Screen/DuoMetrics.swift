@@ -24,6 +24,7 @@ nonisolated public enum DuoMetrics {
   public static let sidebarGlyph: CGFloat = 17
   public static let sidebarWidth: CGFloat = 260
   public static let sidebarRadius: CGFloat = Radius.card
+  public static let sidebarDockMinimum: CGFloat = 1000
   public static let sidebarPadding: CGFloat = 10
   public static let sidebarHeaderHeight: CGFloat = 50
   public static let sidebarHeaderTop: CGFloat = 25
@@ -55,6 +56,7 @@ nonisolated public enum DuoMetrics {
   public static let panelTop: CGFloat = 16
   public static let commandTop: CGFloat = 127
   public static let commandMaxHeight: CGFloat = 484
+  public static let commandMaxWidth: CGFloat = 820
   public static let commandAboveKeyboard: CGFloat = 24
   public static let commandRestScale: CGFloat = 0.96
   public static let pageDim: Double = 0.12
@@ -145,6 +147,18 @@ nonisolated public enum DuoMetrics {
     )
   }
 
+  public static func docksSidebar(screen: CGSize, layout: ScreenLayout) -> Bool {
+    layout == .wide && screen.width >= sidebarDockMinimum
+  }
+
+  public static func besideSidebar(_ insets: EdgeInsets) -> EdgeInsets {
+    EdgeInsets(top: insets.top, leading: insets.leading + sidebarWidth, bottom: insets.bottom, trailing: insets.trailing)
+  }
+
+  public static func sidebarHeaderTop(safeTop: CGFloat) -> CGFloat {
+    max(sidebarHeaderTop, safeTop - cardInset)
+  }
+
   public static func splitPanelFrame(screen: CGSize, fold: ScreenLayout.Fold) -> CGRect {
     CGRect(x: 0, y: fold.bottom, width: screen.width, height: max(screen.height - fold.bottom, 0))
   }
@@ -173,10 +187,11 @@ nonisolated public enum DuoMetrics {
 
   public static func commandBarPlacement(availableWidth: CGFloat, safeTop: CGFloat, keyboardTop: CGFloat, stageTop: CGFloat = 0) -> CommandBarPlacement {
     let top = cardTop(safeTop: safeTop) + commandTop - stageTop
+    let width = min(max(availableWidth - Spacing.page * 2, 0), commandMaxWidth)
     return CommandBarPlacement(
       top: top,
-      left: Spacing.page,
-      width: max(availableWidth - Spacing.page * 2, 0),
+      left: max((availableWidth - width) / 2, Spacing.page),
+      width: width,
       maxHeight: max(min(commandMaxHeight, keyboardTop - top - commandAboveKeyboard), 0)
     )
   }

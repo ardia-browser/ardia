@@ -32,11 +32,11 @@ struct DuoToolbar: View {
         }
         Spacer(minLength: DuoMetrics.toolbarGap)
         if showsAddress {
-          DuoAddressField(page: page, incognito: incognito, leading: sidebarToggle, layout: .toolbar, tint: tint(incognito: incognito), edit: editAddress)
-            .frame(maxWidth: DuoMetrics.toolbarLayout(width: width).addressMaxWidth)
-            .opacity(sidebarShown ? 0 : 1)
-            .allowsHitTesting(!sidebarShown)
-            .accessibilityHidden(sidebarShown)
+          if !sidebarShown {
+            DuoAddressField(page: page, incognito: incognito, leading: sidebarToggle, layout: .toolbar, tint: tint(incognito: incognito), edit: editAddress)
+              .frame(maxWidth: DuoMetrics.toolbarLayout(width: width).addressMaxWidth)
+              .transition(.opacity)
+          }
           Spacer(minLength: DuoMetrics.toolbarGap)
         }
         round("Share", symbol: "square.and.arrow.up", enabled: page?.shareableURL != nil, incognito: incognito) {
@@ -56,7 +56,7 @@ struct DuoToolbar: View {
   }
 
   private var sidebarToggle: some View {
-    Button(sidebarShown ? "Hide Sidebar" : "Show Sidebar", systemImage: "sidebar.left", action: toggleSidebar)
+    Button("Show Sidebar", systemImage: "sidebar.left", action: toggleSidebar)
       .labelStyle(.iconOnly)
       .font(.system(size: DuoMetrics.sidebarGlyph, weight: .medium))
       .frame(width: DuoMetrics.addressSidebarButton, height: DuoMetrics.addressHeight)

@@ -11,6 +11,8 @@ struct DuoSidebar: View {
   }
 
   let variant: Variant
+  var docked = false
+  var headerTop = DuoMetrics.sidebarHeaderTop
   let close: () -> Void
   @Environment(AppModel.self) private var model
   @Environment(\.spaceDirectory) private var spaces
@@ -64,7 +66,7 @@ struct DuoSidebar: View {
       .scrollIndicators(.hidden)
     }
     .background {
-      if variant == .overlay {
+      if variant == .overlay, !docked {
         RoundedRectangle(cornerRadius: DuoMetrics.sidebarRadius, style: .continuous)
           .fill(.background)
           .shadow(color: DuoInk.sidebarShadow(dark: scheme == .dark), radius: DuoInk.sidebarShadowRadius)
@@ -129,7 +131,7 @@ struct DuoSidebar: View {
     .frame(height: DuoMetrics.sidebarHeaderHeight)
     .padding(.leading, DuoMetrics.sidebarPadding + DuoMetrics.sidebarHeaderLead)
     .padding(.trailing, DuoMetrics.sidebarPadding)
-    .padding(.top, variant == .overlay ? DuoMetrics.sidebarHeaderTop : DuoMetrics.panelTop)
+    .padding(.top, variant == .overlay ? headerTop : DuoMetrics.panelTop)
   }
 
   @ViewBuilder
@@ -375,7 +377,7 @@ struct DuoSidebar: View {
     let title = DuoTabTitle.title(tab)
     return HStack(spacing: 0) {
       Button {
-        close()
+        closeOverlay()
         if !selected { model.selectTab(id: tab.id) } else if model.shell.surface != .browsing { model.send(.showSelectedTab(hasPage: tab.hasPage)) }
       } label: {
         HStack(spacing: DuoMetrics.sidebarRowGap) {
@@ -426,7 +428,7 @@ struct DuoSidebar: View {
 
   private var newTabRow: some View {
     Button {
-      close()
+      closeOverlay()
       model.send(.openSearch(SearchSession(anchor: nil, incognito: incognito)))
     } label: {
       HStack(spacing: DuoMetrics.sidebarRowGap) {
@@ -445,8 +447,12 @@ struct DuoSidebar: View {
     .accessibilityInputLabels(DuoTabTitle.newTabNames(incognito: incognito))
   }
 
+  private func closeOverlay() {
+    if !docked { close() }
+  }
+
   private func editAddress() {
-    close()
+    closeOverlay()
     guard let selected = model.selectedTab, selected.hasPage else {
       model.send(.openSearch(SearchSession(anchor: nil, incognito: incognito)))
       return
@@ -456,7 +462,7 @@ struct DuoSidebar: View {
   }
 
   private func openPinned(_ link: PinnedLink) {
-    close()
+    closeOverlay()
     guard model.openPinned(link) else {
       model.haptics.play(.error)
       return
@@ -466,7 +472,7 @@ struct DuoSidebar: View {
 
   private func present(_ route: SheetRoute) {
     model.isIncognito = incognito
-    close()
+    closeOverlay()
     model.send(.present(route))
   }
 

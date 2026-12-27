@@ -10,11 +10,13 @@ public struct StartRoot: View {
   @Environment(\.spaceDirectory) private var spaceDirectory
   @Environment(\.glassClarity) private var clarity
   @Environment(\.screenSpace) private var screenSpace
+  @Environment(\.screenLayout) private var screenLayout
   @State private var dropTargeted = false
   @State private var autoOpenedNewTab = false
 
   private var syncEnabled: Bool { model.isSyncEnabled() }
   private let reopenClosedTab: (() -> Void)?
+  private static let wideColumn: CGFloat = 560
 
   public init(reopenClosedTab: (() -> Void)? = nil) {
     self.reopenClosedTab = reopenClosedTab
@@ -34,7 +36,8 @@ public struct StartRoot: View {
       let safe = proxy.safeAreaInsets
       let strip = BarStrip(hinge: screenSpace.hinge, safeLeading: safe.leading, safeTrailing: safe.trailing, control: BarInsets.control)
       let rowSides = insets.sideInsets(safeLeading: safe.leading, safeTrailing: safe.trailing)
-      let sides = strip?.sides(edge: insets.edge) ?? EdgeInsets(top: 0, leading: rowSides.leading, bottom: 0, trailing: rowSides.trailing)
+      let column = screenLayout == .wide ? max((proxy.size.width - Self.wideColumn) / 2, 0) : 0
+      let sides = strip?.sides(edge: insets.edge) ?? EdgeInsets(top: 0, leading: max(rowSides.leading, column), bottom: 0, trailing: max(rowSides.trailing, column))
       ZStack(alignment: .bottom) {
         backdrop
         mark

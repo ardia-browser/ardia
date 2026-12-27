@@ -54,20 +54,22 @@ int main() {
     ExtensionFunction& caller;
     std::optional<int> tab, window;
     std::optional<std::string> refusal;
-    bool settled;
+    std::optional<int> goes_on_with;
   };
   const std::optional<int> none;
   for (const Case& test : std::vector<Case>{
-           {in_full, none, 1, {}, false},      {in_full, none, 2, empty, false},
-           {in_empty, none, kCurrent, empty, false}, {in_empty, 10, kCurrent, empty, false},
-           {in_full, 10, none, {}, false},     {in_full, 10, 1, {}, true},
-           {in_full, 11, 1, {}, true},         {in_full, 11, kCurrent, {}, true},
-           {in_full, 30, 1, elsewhere, false}, {in_full, 30, kCurrent, elsewhere, false},
-           {in_full, 10, 2, empty, false},     {in_full, 90, 1, {}, false},
-           {in_full, 404, 1, {}, false},       {in_full, 10, 9, {}, false},
-           {in_full, 90, 9, {}, false},        {nowhere, 10, kCurrent, {}, false}}) {
+           {in_full, none, 1, {}, 1},         {in_full, none, kCurrent, {}, 1},
+           {in_full, none, 2, empty, 2},      {in_empty, none, kCurrent, empty, kCurrent},
+           {in_full, none, 9, {}, 9},         {in_full, none, 404, {}, 404},
+           {nowhere, none, kCurrent, {}, kCurrent}, {in_full, 10, none, {}, none},
+           {in_full, 10, 1, {}, none},        {in_full, 11, 1, {}, none},
+           {in_full, 11, kCurrent, {}, none}, {in_full, 30, 1, elsewhere, 1},
+           {in_full, 30, kCurrent, elsewhere, 1}, {in_full, 10, 2, empty, 2},
+           {in_empty, 10, kCurrent, empty, kCurrent}, {in_full, 90, 1, {}, 1},
+           {in_full, 404, 1, {}, 1},          {in_full, 10, 9, {}, 9},
+           {in_full, 90, 9, {}, 9},           {nowhere, 10, kCurrent, {}, kCurrent}}) {
     std::optional<int> window = test.window;
-    assert(RefuseSidePanel(&test.caller, test.tab, window) == test.refusal);
-    assert(window == (test.settled ? none : test.window));
+    assert(RefusePanelClose(&test.caller, test.tab, window) == test.refusal);
+    assert(window == test.goes_on_with);
   }
 }

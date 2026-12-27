@@ -50,6 +50,7 @@ export const CONVENTIONS_OWNED_TESTS = new Set([
   "scripts/ci/apt-update.test.mjs",
   "scripts/ci/mobile-tests-run.test.mjs",
   "scripts/ci/test-files-run.test.mjs",
+  "scripts/code-map.test.mjs",
   "scripts/design-tokens-check.test.mjs",
   "scripts/parity-check.test.mjs",
   "scripts/telemetry-schema-check.test.mjs",

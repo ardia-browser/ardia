@@ -3285,3 +3285,26 @@ fn replay_background_move_19488() {
         MoveBehind(67, 20, None),
     ]);
 }
+
+#[test]
+fn move_tabs_behind_keeps_the_active_page_shown() {
+    let ops = vec![
+        Op::OpenWindow(0, false),
+        Op::Settings(123),
+        Op::RemovePane(0),
+        Op::RemovePane(0),
+        Op::Duplicate(29),
+        Op::DropPinnedRows(vec![54], None),
+        Op::CloseElsewhere(vec![21], false),
+        Op::SplitPane(161, 0),
+        Op::Move(43, 104, 0),
+        Op::NewTab(19, true, None, false),
+        Op::Cycle(48, true),
+        Op::DropTabsInProfile(vec![38], 0, Some(0), Lane::List(None)),
+        Op::DropPinnedRows(vec![64], None),
+        Op::RestoreLayout(8, 71, false),
+        Op::Duplicate(63),
+        Op::MoveBehind(150, 73, None),
+    ];
+    keeps_the_state_consistent(&ops).unwrap();
+}

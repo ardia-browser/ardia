@@ -2849,7 +2849,7 @@ pub(crate) mod tests {
         let consent = ardia_telemetry::consent_now();
         let world = World::new(3);
         let [pinned, busy, idle] = [&world.hidden[0], &world.hidden[1], &world.hidden[2]];
-        let now = ardia_state::store::now_ms() + 16 * 60 * MINUTE_MS;
+        let now = lifecycle_now() + 16 * 60 * MINUTE_MS;
         world.seen(pinned, now - 5 * 60 * MINUTE_MS);
         world.seen(busy, now - 4 * 60 * MINUTE_MS);
         world.seen(idle, now - 3 * 60 * MINUTE_MS);
@@ -2916,7 +2916,7 @@ pub(crate) mod tests {
             .tab(side.as_str())
             .map(|tab| tab.window_id.clone())
             .expect("the hidden tab's window");
-        let now = ardia_state::store::now_ms() + 16 * 60 * MINUTE_MS;
+        let now = lifecycle_now() + 16 * 60 * MINUTE_MS;
         world.seen(&side, now - 3 * 60 * MINUTE_MS);
         world.unused_after("1h");
         let hidden_awake = |world: &World| {
@@ -2983,7 +2983,7 @@ pub(crate) mod tests {
         let world = World::new(12);
         world.unused_after("1h");
         world.engine.set_sleeps_unused_natively(false);
-        let now = ardia_state::store::now_ms() + 16 * 60 * MINUTE_MS;
+        let now = lifecycle_now() + 16 * 60 * MINUTE_MS;
         for (index, tab) in world.hidden.iter().enumerate() {
             world.seen(tab, now - (200 - index as Millis) * MINUTE_MS);
             if index < 8 {
@@ -3018,7 +3018,7 @@ pub(crate) mod tests {
         let _started = crate::telemetry::test_client::start(true);
         let world = World::new(5);
         world.unused_after("1h");
-        let now = ardia_state::store::now_ms() + 16 * 60 * MINUTE_MS;
+        let now = lifecycle_now() + 16 * 60 * MINUTE_MS;
         for (index, tab) in world.hidden.iter().enumerate() {
             world.seen(tab, now - (200 - index as Millis) * MINUTE_MS);
             if index < 4 {
@@ -3041,7 +3041,7 @@ pub(crate) mod tests {
         let consent = ardia_telemetry::consent_now();
         let world = World::new(2);
         let [kept, idle] = [&world.hidden[0], &world.hidden[1]];
-        let now = ardia_state::store::now_ms() + 16 * 60 * MINUTE_MS;
+        let now = lifecycle_now() + 16 * 60 * MINUTE_MS;
         world.engine.set_sleeps_unused_natively(false);
         world
             .engine
@@ -3066,7 +3066,7 @@ pub(crate) mod tests {
     fn a_budget_refusal_for_soft_keeps_doesnt_hold_back_sleep_tabs_unused_for() {
         let _started = crate::telemetry::test_client::start(true);
         let world = World::new(2);
-        let now = ardia_state::store::now_ms() + 16 * 60 * MINUTE_MS;
+        let now = lifecycle_now() + 16 * 60 * MINUTE_MS;
         for tab in &world.hidden {
             world
                 .engine
@@ -3096,7 +3096,7 @@ pub(crate) mod tests {
         let started = crate::telemetry::test_client::start(true);
         let consent = ardia_telemetry::consent_now();
         let world = World::new(2);
-        let now = ardia_state::store::now_ms() + 16 * 60 * MINUTE_MS;
+        let now = lifecycle_now() + 16 * 60 * MINUTE_MS;
         let [receiver, plain] = [&world.hidden[0], &world.hidden[1]];
         world.seen(receiver, now - 3 * 60 * MINUTE_MS);
         world.seen(plain, now - 2 * 60 * MINUTE_MS);
@@ -3138,7 +3138,7 @@ pub(crate) mod tests {
         let started = crate::telemetry::test_client::start(true);
         let consent = ardia_telemetry::consent_now();
         let world = World::new(2);
-        let now = ardia_state::store::now_ms() + 16 * 60 * MINUTE_MS;
+        let now = lifecycle_now() + 16 * 60 * MINUTE_MS;
         let [first, second] = [&world.hidden[0], &world.hidden[1]];
         world.seen(first, now - 3 * 60 * MINUTE_MS);
         world.seen(second, now - 2 * 60 * MINUTE_MS);
@@ -3191,7 +3191,7 @@ pub(crate) mod tests {
         let started = crate::telemetry::test_client::start(true);
         let world = World::new(1);
         let tab = &world.hidden[0];
-        let now = ardia_state::store::now_ms() + 16 * 60 * MINUTE_MS;
+        let now = lifecycle_now() + 16 * 60 * MINUTE_MS;
         world.seen(tab, now - 3 * 60 * MINUTE_MS);
         started
             .client
@@ -4483,7 +4483,7 @@ pub(crate) mod tests {
             ..SystemState::default()
         };
         world.app.bridge.lock().lifecycle.system = Some(system);
-        let now = ardia_state::store::now_ms() + 16 * 60 * MINUTE_MS;
+        let now = lifecycle_now() + 16 * 60 * MINUTE_MS;
         for (index, tab) in world.hidden.iter().enumerate() {
             world.seen(tab, now - (200 - index as Millis) * MINUTE_MS);
         }
@@ -4522,7 +4522,7 @@ pub(crate) mod tests {
             book.system = Some(system);
             book.slice_clock = pressure_budget::SliceClock::EachStepTakes(1);
         }
-        let now = ardia_state::store::now_ms() + 16 * 60 * MINUTE_MS;
+        let now = lifecycle_now() + 16 * 60 * MINUTE_MS;
         for (index, tab) in world.hidden.iter().enumerate() {
             world.seen(tab, now - (200 - index as Millis) * MINUTE_MS);
         }
@@ -4549,7 +4549,7 @@ pub(crate) mod tests {
 
         let _scope = crate::control_scope::ControlScope::isolated();
         let world = World::new(7);
-        let now = ardia_state::store::now_ms() + 60 * MINUTE_MS;
+        let now = lifecycle_now() + 60 * MINUTE_MS;
         for tab in &world.hidden {
             world.seen(tab, now);
         }
@@ -4590,7 +4590,7 @@ pub(crate) mod tests {
     fn the_memory_budget_counts_the_whole_footprint_and_rechecks_it_before_sleeping_the_heavy_tab()
     {
         let world = World::new(7);
-        let now = ardia_state::store::now_ms() + 16 * 60 * MINUTE_MS;
+        let now = lifecycle_now() + 16 * 60 * MINUTE_MS;
         let mut rows = Vec::new();
         for (index, tab) in world.hidden.iter().enumerate() {
             world.seen(
@@ -4674,7 +4674,7 @@ pub(crate) mod tests {
     #[test]
     fn budget_sweep_asks_heaviest_tab_first_even_after_a_cleared_engine_veto() {
         let world = World::new(11);
-        let now = ardia_state::store::now_ms() + 16 * 60 * MINUTE_MS;
+        let now = lifecycle_now() + 16 * 60 * MINUTE_MS;
         let mut rows = Vec::new();
         for (index, tab) in world.hidden.iter().enumerate() {
             world.seen(tab, now - (300 - index as Millis * 10) * MINUTE_MS);
@@ -4709,7 +4709,7 @@ pub(crate) mod tests {
     fn a_fully_vetoed_batch_returns_to_the_regular_sweep_interval() {
         let _started = crate::telemetry::test_client::start(true);
         let world = World::new(17);
-        let now = ardia_state::store::now_ms() + 16 * 60 * MINUTE_MS;
+        let now = lifecycle_now() + 16 * 60 * MINUTE_MS;
         let system = SystemState {
             physical_memory: 8 << 30,
             ..SystemState::default()
@@ -5001,7 +5001,7 @@ pub(crate) mod tests {
         {
             let mut bridge = world.app.bridge.lock();
             bridge.lifecycle.memory_saver_sent = None;
-            bridge.lifecycle.memory_saver_retry_at = Some(ardia_state::store::now_ms() - 1_000);
+            bridge.lifecycle.memory_saver_retry_at = Some(lifecycle_now() - 1_000);
         }
         let under_test = spawn_lifecycle_loop_for_test(&world.app);
         let deadline = Instant::now() + Duration::from_secs(3);
@@ -5009,7 +5009,7 @@ pub(crate) mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert_eq!(under_test.ticks(), 1);
-        let now = ardia_state::store::now_ms();
+        let now = lifecycle_now();
         {
             let mut bridge = world.app.bridge.lock();
             let mut loaded = HashSet::new();
@@ -5055,7 +5055,7 @@ pub(crate) mod tests {
         assert!(
             !world.app.bridge.lock().lifecycle.profiles.idle.due(
                 &work_folder,
-                ardia_state::store::now_ms(),
+                lifecycle_now(),
                 delay
             ),
             "a profile shown during the tick gap must still count as recently used"
@@ -5066,7 +5066,7 @@ pub(crate) mod tests {
     #[test]
     fn lifecycle_loop_does_not_spin_when_memory_saver_retry_returns_early() {
         let world = World::new(1);
-        let now = ardia_state::store::now_ms();
+        let now = lifecycle_now();
         {
             let mut bridge = world.app.bridge.lock();
             bridge.profiles = Default::default();
@@ -5189,7 +5189,7 @@ pub(crate) mod tests {
                 },
             });
         }
-        let now = ardia_state::store::now_ms();
+        let now = lifecycle_now();
         let state = world.app.store().snapshot();
         world.app.note_seen_since_wake(&wake, &state, now);
         assert_eq!(
@@ -5303,7 +5303,7 @@ pub(crate) mod tests {
         let wake = private_wake(&world);
         fail_front_folder_lookup(&world);
         world.app.bridge.lock().lifecycle.memory_saver_sent = None;
-        let before = ardia_state::store::now_ms();
+        let before = lifecycle_now();
         world.app.push_memory_saver();
         let retry_at = world
             .app
@@ -5336,7 +5336,7 @@ pub(crate) mod tests {
                 },
             });
         }
-        let now = ardia_state::store::now_ms();
+        let now = lifecycle_now();
         world
             .app
             .lifecycle_tick_at(crate::system_state::current_for(false), None, now);
@@ -5376,7 +5376,7 @@ pub(crate) mod tests {
                 },
             });
         }
-        let now = ardia_state::store::now_ms();
+        let now = lifecycle_now();
         world
             .app
             .lifecycle_tick_at(crate::system_state::current_for(false), None, now);
@@ -5756,7 +5756,7 @@ pub(crate) mod tests {
     #[test]
     fn unused_sweep_schedules_yielded_continuation_when_slice_budget_exhausts() {
         let world = World::new(3);
-        let now = ardia_state::store::now_ms() + 16 * 60 * MINUTE_MS;
+        let now = lifecycle_now() + 16 * 60 * MINUTE_MS;
         for (index, tab) in world.hidden.iter().enumerate() {
             world.seen(tab, now - (5 - index as Millis) * 60 * MINUTE_MS);
         }

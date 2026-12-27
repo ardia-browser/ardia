@@ -39,7 +39,10 @@ fn pins_keep_their_address_when_a_pane_goes_back(before: &BrowserState, after: &
     for pin in before.tabs.values().filter(|t| pinned(before, t)) {
         let same = |t: &Tab| t.pin_key() == pin.pin_key() && t.profile_id == pin.profile_id;
         for now in after.tabs.values().filter(|t| same(t) && pinned(after, t)) {
-            assert_eq!(now.pinned_url, pin.pinned_url, "a pane that left its split moved a pin");
+            assert_eq!(
+                now.pinned_url, pin.pinned_url,
+                "a pane that left its split moved a pin"
+            );
         }
     }
 }

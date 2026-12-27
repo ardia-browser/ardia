@@ -603,7 +603,10 @@ fn a_pane_left_beside_its_loaded_pin_keeps_its_own_name() {
                     tab: s.pane.clone(),
                 });
                 go_to(&mut s.w, &s.pane.clone(), NEXT);
-                assert!(s.w.state.tabs[&pin].page.has_page(), "{why}: the pin sleeps");
+                assert!(
+                    s.w.state.tabs[&pin].page.has_page(),
+                    "{why}: the pin sleeps"
+                );
                 let before = pins(&s);
                 let mut action = s.ending(end);
                 if let (true, Action::CloseTabs { tabs, .. }) = (with_the_pin, &mut action) {
@@ -614,7 +617,11 @@ fn a_pane_left_beside_its_loaded_pin_keeps_its_own_name() {
                 let pane = &s.w.state.tabs[&s.pane];
                 if !s.w.state.in_pinned_container(s.pane.as_str()) {
                     assert_eq!(pane.custom_title.as_deref(), name, "{why}");
-                    assert_eq!((&pane.custom_icon, &pane.tile_letters), (&None, &None), "{why}");
+                    assert_eq!(
+                        (&pane.custom_icon, &pane.tile_letters),
+                        (&None, &None),
+                        "{why}"
+                    );
                 }
             }
         }

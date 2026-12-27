@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -10,6 +10,23 @@ import "../lib/scratch-git.mjs";
 const script = fileURLToPath(new URL("./film-windows", import.meta.url));
 const driver = readFileSync(new URL("../windows/film-gpui.ps1", import.meta.url), "utf8");
 const workflow = readFileSync(new URL("../../.github/workflows/film-windows.yml", import.meta.url), "utf8");
+const engineCi = readFileSync(new URL("../../.github/workflows/engine-ci.yml", import.meta.url), "utf8");
+const python = (body, ...args) => {
+  const code = `
+import importlib.machinery, importlib.util, json, pathlib, sys
+sys.dont_write_bytecode = True
+loader = importlib.machinery.SourceFileLoader("film", ${JSON.stringify(script)})
+film = importlib.util.module_from_spec(importlib.util.spec_from_loader("film", loader))
+loader.exec_module(film)
+${body}`;
+  return spawnSync("python3", ["-c", code, ...args], { encoding: "utf8" });
+};
+const scratch = (t) => {
+  const root = mkdtempSync(join(tmpdir(), "film-windows-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  return root;
+};
+const MANIFEST = JSON.stringify({ manifest_version: 3, name: "Probe", version: "1.0" });
 const parse = (scenario) => {
   const code = `
 import importlib.machinery, importlib.util, json, sys
@@ -66,8 +83,7 @@ test("each side runs the engine its own commit pins, read before the engine is f
 });
 
 test("filming a branch runs main's workflow and driver, never the branch's own", (t) => {
-  const root = mkdtempSync(join(tmpdir(), "film-windows-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = scratch(t);
   const [origin, clone] = [join(root, "origin.git"), join(root, "clone")];
   const ran = (command, args, cwd) => spawnSync(command, args, { cwd, encoding: "utf8" });
   const git = (cwd, ...args) => {
@@ -84,7 +100,7 @@ os.environ.update({f"GIT_{who}_{what}": "t@example.com" for who in ("AUTHOR", "C
 loader = importlib.machinery.SourceFileLoader("film", "scripts/agent/film-windows")
 film = importlib.util.module_from_spec(importlib.util.spec_from_loader("film", loader))
 loader.exec_module(film)
-print(film.scratch_commit("wait 1\\n", {"before": {}, "after": {}}))
+print(film.scratch_commit("wait 1\\n", {"before": {}, "after": {}}, b"\\x1f\\x8b\\r\\n\\x00\\xff"))
 `], clone);
   git(root, "init", "-q", "--bare", "-b", "main", origin);
   git(root, "init", "-q", "-b", "main", clone);
@@ -104,13 +120,98 @@ print(film.scratch_commit("wait 1\\n", {"before": {}, "after": {}}))
   git(clone, "commit", "-qam", "pr");
   const made = commit();
   assert.equal(made.status, 0, made.stderr);
-  const scratch = made.stdout.trim();
-  for (const file of files) assert.equal(git(clone, "show", `${scratch}:${file}`), "trusted");
-  assert.equal(git(clone, "show", `${scratch}:film-windows/scenario.txt`), "wait 1");
-  assert.equal(git(clone, "rev-parse", `${scratch}^`), git(clone, "rev-parse", "main"));
+  const filmed = made.stdout.trim();
+  for (const file of files) assert.equal(git(clone, "show", `${filmed}:${file}`), "trusted");
+  assert.equal(git(clone, "show", `${filmed}:film-windows/scenario.txt`), "wait 1");
+  assert.equal(spawnSync("git", ["show", `${filmed}:film-windows/extension.tar.gz`], { cwd: clone }).stdout.toString("hex"), "1f8b0d0a00ff", "the extension arrives byte for byte");
+  assert.equal(git(clone, "rev-parse", `${filmed}^`), git(clone, "rev-parse", "main"));
 });
 
 test("help names every step", () => {
   const help = spawnSync("python3", [script, "--help"], { encoding: "utf8" }).stdout;
   for (const verb of parse()) assert.match(help, new RegExp(`\\b${verb}\\b`), verb);
+});
+
+const engineOf = (run, artifacts) => python(`
+answers = json.loads(sys.argv[1])
+film.api = lambda path: answers["artifacts" if "/artifacts" in path else "run"]
+print(json.dumps(film.engine_of(7)))
+`, JSON.stringify({ run: { id: 7, head_sha: "abc", path: ".github/workflows/engine-ci.yml", event: "workflow_dispatch", head_repository: { full_name: "ardia-browser/ardia" }, ...run }, artifacts: { artifacts } }));
+
+test("an engine comes only from an Engine CI run started by hand here that still has one", () => {
+  assert.deepEqual(JSON.parse(engineOf({}, [{ expired: false }]).stdout), { run: 7, sha: "abc" });
+  for (const run of [{ path: ".github/workflows/windows.yml" }, { event: "pull_request" }, { head_repository: { full_name: "someone/ardia" } }]) {
+    const refused = engineOf(run, [{ expired: false }]);
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /isn't an Engine CI run someone started by hand/);
+  }
+  for (const gone of [[], [{ expired: true }]]) assert.match(engineOf({}, gone).stderr, /run 7 has no engine-dev-win-x64/);
+});
+
+test("the engine's name is the one Engine CI uploads and the film workflow downloads", () => {
+  const name = JSON.parse(python("print(json.dumps(film.ENGINE))").stdout);
+  assert.match(engineCi, /name: engine-dev-\$\{\{ matrix\.platform \}\}/);
+  assert.equal(name, "engine-dev-win-x64");
+  assert.ok(workflow.includes(`gh run download $build.engine.run --name ${name} `));
+});
+
+test("an unpacked extension is packed whole, without its hidden files", (t) => {
+  const root = scratch(t);
+  mkdirSync(join(root, "js"));
+  mkdirSync(join(root, ".git"));
+  for (const [name, text] of [["manifest.json", MANIFEST], ["js/a b.js", "1\r\n"], [".env", "secret"], [".git/config", "secret"]]) writeFileSync(join(root, name), text);
+  const packed = python(`
+import io, tarfile
+archive = tarfile.open(fileobj=io.BytesIO(film.pack_extension(pathlib.Path(sys.argv[1]))))
+print(json.dumps({entry.name: archive.extractfile(entry).read().decode() for entry in archive}))
+`, root);
+  assert.equal(packed.status, 0, packed.stderr);
+  assert.deepEqual(JSON.parse(packed.stdout), { "js/a b.js": "1\r\n", "manifest.json": MANIFEST });
+});
+
+test("a folder that can't be a public test extension is refused before anything is pushed", (t) => {
+  const refusal = (make) => {
+    const root = scratch(t);
+    make(root);
+    const done = python(`
+film.LARGEST_EXTENSION = 200
+try:
+    film.pack_extension(pathlib.Path(sys.argv[1]))
+except ValueError as problem:
+    print(problem)
+`, root);
+    assert.equal(done.status, 0, done.stderr);
+    return done.stdout;
+  };
+  const withFile = (name, text) => (root) => {
+    writeFileSync(join(root, "manifest.json"), MANIFEST);
+    writeFileSync(join(root, name), text);
+  };
+  assert.match(refusal(() => {}), /no readable manifest\.json/);
+  assert.match(refusal((root) => writeFileSync(join(root, "manifest.json"), '{"name": "Probe"}')), /needs manifest_version, name and version/);
+  assert.match(refusal(withFile("Key.PEM", "x")), /Key\.PEM looks like a private key/);
+  assert.match(refusal(withFile("big.js", "x".repeat(200))), /larger than/);
+  assert.match(refusal((root) => {
+    withFile("a.js", "")(root);
+    symlinkSync(tmpdir(), join(root, "linked"), "junction");
+  }), /linked is a link/);
+});
+
+test("the film starts only after the running Ardia showed the engine and the extension it was given", () => {
+  const order = ["if ($EngineHash) { Confirm-Engine }", "if ($Extension) { Confirm-Extension }", '"ffmpeg", "'].map((part) => driver.indexOf(part));
+  assert.ok(order[0] > 0 && order[0] < order[1] && order[1] < order[2], order.join());
+  const engine = driver.slice(driver.indexOf("function Confirm-Engine"), driver.indexOf("function Get-UnpackedId"));
+  assert.match(engine, /\$script:proc\.Modules/, "it asks the running process, not the folder");
+  assert.match(engine, /if \(\$hash -ne \$EngineHash\) \{ throw /);
+  assert.match(driver, /\$ownTempWithoutShortNames = Join-Path \(\[Environment\]::GetFolderPath\("LocalApplicationData"\)\) "Temp"/, "the engine loads no extension from a short path, and Ardia turns control off in a folder others can write to");
+  assert.match(workflow, /"ENGINE_HASH=\$\(\(Get-FileHash -LiteralPath "\$engine\/chrome\.dll"/);
+  assert.match(workflow, /-EngineHash \$env:ENGINE_HASH -Extension "\$env:EXTENSION"/);
+  assert.match(workflow, /assemble-gpui\.ps1 -Engine \$engine /);
+});
+
+test("the driver works out an extension's id from its key as Chromium does", { skip: spawnSync("pwsh", ["-v"]).error && "needs pwsh" }, () => {
+  const settings = fileURLToPath(new URL("../../crates/ardia-app/resources/extensions/ublock-lite-settings", import.meta.url));
+  const made = driver.slice(driver.indexOf("function Get-UnpackedId"), driver.indexOf("function Confirm-Extension"));
+  const done = spawnSync("pwsh", ["-NoProfile", "-Command", `${made}; Get-UnpackedId '${settings}'`], { encoding: "utf8" });
+  assert.equal(done.stdout.trim(), "bnjeokpoejhioagiokhkhmdogkhbnbki", done.stderr);
 });

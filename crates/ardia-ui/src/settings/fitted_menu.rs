@@ -170,14 +170,27 @@ pub(crate) struct MenuScroll {
 }
 
 impl MenuScroll {
+    fn drawn(&self, row: usize) -> Option<(Pixels, Pixels)> {
+        let bottom = self.rows.bounds_for_item(row)?.bottom() + self.rows.offset().y;
+        Some((bottom - px(ardia_theme::layout::panel::ROW_HEIGHT), bottom))
+    }
+
+    fn reveal(&self, row: usize) {
+        let list = self.rows.bounds();
+        let rounding = gpui::px(1.);
+        if self.drawn(row).is_none_or(|(top, bottom)| {
+            top + rounding < list.top() || bottom - rounding > list.bottom()
+        }) {
+            self.rows.scroll_to_item(row);
+        }
+    }
+
     fn loses(&self, row: usize, room: Pixels) -> bool {
         let before = self.room.replace(room);
-        let Some(row) = self.rows.bounds_for_item(row) else {
+        let Some((top, bottom)) = self.drawn(row) else {
             return true;
         };
         let list = self.rows.bounds();
-        let bottom = row.bottom() + self.rows.offset().y;
-        let top = bottom - px(ardia_theme::layout::panel::ROW_HEIGHT);
         let rounding = gpui::px(1.);
         room != before && top + rounding < list.bottom() && bottom - rounding > list.top()
     }
@@ -499,7 +512,7 @@ impl Popup {
                     let row = above.iter().filter(|i| !i.separator).count();
                     menu.active = Some(row);
                     menu.scroll = std::mem::take(&mut menu.parent_scroll);
-                    menu.scroll.rows.scroll_to_item(row);
+                    menu.scroll.reveal(row);
                     return;
                 }
                 let items = menu

@@ -475,8 +475,8 @@ fn leaving_a_submenu_shows_the_row_it_came_from(cx: &mut TestAppContext) {
             items.extend([
                 NativeMenuItem::separator(),
                 row("color".into()).children(colors),
-                row("last".into()),
             ]);
+            items.extend((20..40).map(|n| row(format!("row{n}"))));
             drop(crate::settings::fitted_menu::Popup::show(
                 &popup, &*host, items, trigger, p, window, cx,
             ));
@@ -501,16 +501,30 @@ fn leaving_a_submenu_shows_the_row_it_came_from(cx: &mut TestAppContext) {
         cx.simulate_keystrokes(handle.into(), keys);
         cx.run_until_parked();
     };
-    press(cx, "end up");
-    let place = rows(cx).offset().y;
-    assert!(place < px(0.), "the menu scrolls");
-    for open in ["right", "enter"] {
-        press(cx, open);
-        in_view(cx, "menu-item:color29");
-        press(cx, "left");
-        in_view(cx, "menu-item:color");
-        assert_eq!(rows(cx).offset().y, place);
-    }
+    let there_and_back = |cx: &mut TestAppContext| {
+        let place = rows(cx).offset().y;
+        assert!(place < px(0.), "the menu scrolls");
+        for open in ["right", "enter"] {
+            press(cx, open);
+            in_view(cx, "menu-item:color29");
+            press(cx, "left");
+            in_view(cx, "menu-item:color");
+            assert_eq!(rows(cx).offset().y, place);
+        }
+    };
+    press(cx, &["down"; 20].join(" "));
+    there_and_back(cx);
+    let list = rows(cx).bounds();
+    let above = list.top() - bounds(cx, handle, "menu-item:color").top();
+    visual(cx, handle).simulate_event(gpui::ScrollEvent {
+        position: list.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), above)),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    let top = bounds(cx, handle, "menu-item:color").top();
+    assert_eq!(top, list.top(), "its dividing line is out of view");
+    there_and_back(cx);
     press(cx, "enter");
     in_view(cx, "menu-item:color29");
     crate::scale::set(1.);

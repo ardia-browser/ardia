@@ -16,9 +16,9 @@ pub(super) fn spawn(mut command: Command) -> io::Result<(Child, Tree, EngineChan
         .stdin(Stdio::from(OwnedFd::from(child_end)))
         .stdout(Stdio::inherit())
         .process_group(0);
+    let reader = parent.try_clone()?;
     let child = command.spawn()?;
     drop(command);
-    let reader = parent.try_clone()?;
     Ok((
         child,
         Tree,

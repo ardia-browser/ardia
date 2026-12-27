@@ -23,7 +23,7 @@ index 46fc48e..5f5ba47 100644
        // does not support this operation.
        return RespondNow(Error(kNoActiveWindowFound));
      }
-+#if BUILDFLAG(IS_LINUX)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
 +    tabs::TabInterface* active_tab =
 +        TabListInterface::From(browser)->GetActiveTab();
 +    if (active_tab && ExtensionTabUtil::GetWindowIdOfTab(

@@ -31,6 +31,8 @@ function answer(body, options) {
   return JSON.parse(ran.stdout.trim().split("\n").at(-1));
 }
 
+const FILE = answer("print(json.dumps(film.APP.file))");
+
 function scratch(t) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "film-macos-app-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -197,14 +199,14 @@ test("an app that is cut short, altered or filed under another name is built aga
   const films = lab(t);
   const downloaded = keepFirst(films);
   const manifest = readFileSync(join(downloaded, "manifest.json"), "utf8");
-  const archive = readFileSync(join(downloaded, "Ardia.app.tar"));
+  const archive = readFileSync(join(downloaded, FILE));
   const damage = [
-    () => writeFileSync(join(downloaded, "Ardia.app.tar"), archive.subarray(1)),
-    () => rmSync(join(downloaded, "Ardia.app.tar")),
+    () => writeFileSync(join(downloaded, FILE), archive.subarray(1)),
+    () => rmSync(join(downloaded, FILE)),
     () => writeFileSync(join(downloaded, "manifest.json"), manifest.replace(films.base, films.head)),
   ];
   damage.forEach((harm, index) => {
-    writeFileSync(join(downloaded, "Ardia.app.tar"), archive);
+    writeFileSync(join(downloaded, FILE), archive);
     writeFileSync(join(downloaded, "manifest.json"), manifest);
     harm();
     const again = films.before({ runner: `damaged-${index}` });
@@ -408,4 +410,30 @@ test("the parts an app is checked for are the ones the build script goes on with
   const said = [...builder.matchAll(/warning: [^\n]*(?:could not be (?:built|prepared|compiled))[^\n]*/g)].map(([line]) => line);
   assert.equal(said.length, 4, `a new part that may be left out needs a line in film-macos-app's BUILT_WITHOUT: ${said.join("\n")}`);
   for (const part of ["Resources/ContentRules/", "Resources/HSTS/", "Resources/Extensions", "libardia_translate.dylib libardia_popovers.dylib"]) assert.ok(builder.includes(part), part);
+});
+
+test("an app is packed with zstd where there is one, and a machine that can't read it builds again", (t) => {
+  const dir = scratch(t);
+  const [bare, zstd] = ["bare", "zstd"].map((name) => join(dir, name));
+  for (const folder of [bare, zstd]) mkdirSync(folder);
+  for (const tool of "awk bash cat chmod cp cut date dirname env git grep head kill ln mkdir mktemp mv node perl ps python3 readlink rm sed seq sh sleep sort tail tar touch tr uname wc".split(" ")) {
+    symlinkSync(execFileSync("bash", ["-c", `type -P ${tool}`], { encoding: "utf8" }).trim(), join(bare, tool));
+  }
+  writeFileSync(join(zstd, "zstd"), `#!/bin/sh\ncase " $* " in *" -d "*) exec tail -c +5 ;; esac\nprintf '\\050\\265\\057\\375'\nexec cat\n`, { mode: 0o755 });
+  const [without, having] = [{ PATH: bare }, { PATH: `${zstd}:${bare}` }];
+  const file = (env) => answer("print(json.dumps(film.APP.file))", { env });
+  assert.deepEqual([file(without), file(having)], ["Ardia.app.tar", "Ardia.app.tar.zst"]);
+  const films = lab(t);
+  const before = (runner, env) => {
+    const ran = films.before({ runner, env });
+    assert.equal(ran.status, 0, ran.stderr);
+    assert.equal(films.app(), "base");
+    return ran.stdout;
+  };
+  assert.match(before("first", having), /before: built and kept/);
+  const folder = join(films.dir, "first/film-macos-app", films.name);
+  assert.deepEqual([...readFileSync(join(folder, file(having))).subarray(0, 4)], [0x28, 0xb5, 0x2f, 0xfd], "zstd's own first bytes");
+  cpSync(folder, join(films.dir, "downloads/9", films.name), { recursive: true });
+  assert.match(before("without", without), /before: built and kept/);
+  assert.match(before("having", having), /before: reused/);
 });

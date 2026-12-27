@@ -17,6 +17,7 @@ import zipfile
 
 CI = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(CI))
+sys.path.insert(0, str(CI.parent))
 sys.path.insert(0, str(CI.parents[1] / "lib"))
 
 from scratch_git import SCRATCH_GIT_CONFIG  # noqa: E402
@@ -1747,7 +1748,7 @@ esac
         self.assertNotIn("filter: blob:none", checks)
         self.assertNotIn("sparse-checkout:", checks)
         for cmd in (
-            "python3 -m unittest discover -s scripts/engine/ci/tests -v",
+            "python3 -I scripts/engine/ci/parallel_tests.py scripts/engine/ci/tests",
             "python3 -m unittest discover -s scripts/engine/pgo -v",
             "node --test .github/vouch/engine.test.cjs",
             "python3 -I scripts/engine/ci/paths_check.py",

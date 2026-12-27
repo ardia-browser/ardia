@@ -14,12 +14,10 @@ pub(crate) fn set_default_from_settings() -> DefaultRequest {
 }
 
 pub mod desktop {
-    use std::io::{ErrorKind, Read};
-    use std::os::fd::AsRawFd;
-    use std::os::unix::process::CommandExt;
-    use std::process::{ChildStdout, Command, Stdio};
+    use std::process::Command;
     use std::time::{Duration, Instant};
 
+    use crate::platform::spawn_answer::{Keeps, answer};
     use crate::system_setup::{
         LoginStatus, SystemCalls, desktop_id, links_open_in, says_yes,
         xdg_settings_has_no_backend_for,
@@ -45,16 +43,16 @@ pub mod desktop {
     }
 
     fn xdg_settings(args: &[&str]) -> Option<Vec<u8>> {
-        answer(xdg_settings_command(args, &current_desktop()))
+        ask(xdg_settings_command(args, &current_desktop()))
     }
 
     fn desktop_link_handler(scheme: &str) -> Option<Vec<u8>> {
         let mut command = Command::new("xdg-mime");
         command.args(["query", "default", scheme]);
-        answer(command)
+        ask(command)
     }
 
-    fn answer(command: Command) -> Option<Vec<u8>> {
+    fn ask(command: Command) -> Option<Vec<u8>> {
         run(command, true, out_of_time())
     }
 
@@ -66,61 +64,25 @@ pub mod desktop {
     pub(super) fn run(
         mut command: Command,
         keeps_output: bool,
-        mut expired: impl FnMut() -> bool,
+        expired: impl FnMut() -> bool,
     ) -> Option<Vec<u8>> {
         let program = command.get_program().to_string_lossy().into_owned();
-        command
-            .stdin(Stdio::null())
-            .stdout(if keeps_output {
-                Stdio::piped()
-            } else {
-                Stdio::null()
-            })
-            .stderr(Stdio::null())
-            .process_group(0);
-        let mut child = crate::spawn::spawn(&mut command)
-            .inspect_err(|problem| log::warn!("[system] {program} didn't start: {problem}"))
-            .ok()?;
-        let mut pipe = child.stdout.take().filter(never_waits);
-        let mut out = Vec::new();
-        loop {
-            let ended = child.try_wait();
-            if let Some(pipe) = &mut pipe {
-                take_ready(pipe, &mut out);
-            }
-            match ended {
-                Ok(Some(status)) => return status.success().then_some(out),
-                Ok(None) if !expired() => std::thread::sleep(Duration::from_millis(20)),
-                _ => {
-                    unsafe {
-                        libc::killpg(child.id() as libc::pid_t, libc::SIGKILL);
-                    }
-                    let _ = child.wait();
-                    log::warn!("[system] {program} didn't answer in time");
-                    return None;
-                }
-            }
-        }
-    }
-
-    fn never_waits(pipe: &ChildStdout) -> bool {
-        let fd = pipe.as_raw_fd();
-        let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-        flags >= 0 && unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } >= 0
-    }
-
-    fn take_ready(pipe: &mut ChildStdout, out: &mut Vec<u8>) {
-        let mut buffer = [0; 4096];
-        for _ in 0..ANSWER_LIMIT / buffer.len() {
-            match pipe.read(&mut buffer) {
-                Ok(0) => return,
-                Ok(read) => {
-                    out.extend_from_slice(&buffer[..read.min(ANSWER_LIMIT - out.len())]);
-                }
-                Err(error) if error.kind() == ErrorKind::Interrupted => {}
-                Err(_) => return,
-            }
-        }
+        let answer = answer(
+            &mut command,
+            Keeps {
+                stdout: keeps_output.then_some(ANSWER_LIMIT),
+                stderr: None,
+                stops_children: true,
+            },
+            expired,
+        )
+        .inspect_err(|problem| log::warn!("[system] {program} didn't start: {problem}"))
+        .ok()?;
+        let Some(answer) = answer else {
+            log::warn!("[system] {program} didn't answer in time");
+            return None;
+        };
+        answer.status.success().then_some(answer.stdout)
     }
 
     fn own_id() -> String {
@@ -147,7 +109,7 @@ pub mod desktop {
             xdg_settings(&["check", "default-web-browser", &id]).is_some_and(|out| says_yes(&out))
                 && (!xdg_settings_has_no_backend_for(&current_desktop())
                     || links_open_in(&id, &WEB_SCHEMES.map(desktop_link_handler), |resolver| {
-                        answer(Command::new(resolver))
+                        ask(Command::new(resolver))
                     }))
         }
 
@@ -174,7 +136,7 @@ pub mod desktop {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::process::Command;
     use std::time::{Duration, Instant};
 
@@ -197,14 +159,14 @@ mod tests {
         assert!(removed("").is_empty());
     }
 
-    struct Holder(libc::pid_t);
+    pub(crate) struct Holder(libc::pid_t);
 
     impl Holder {
-        fn named(text: &str) -> Self {
+        pub(crate) fn named(text: &str) -> Self {
             Self(text.trim().parse().expect("the helper names its child"))
         }
 
-        fn runs(&self) -> bool {
+        pub(crate) fn runs(&self) -> bool {
             crate::posix::read_lossy(format!("/proc/{}/stat", self.0)).is_some_and(|stat| {
                 let (_, state) = stat.rsplit_once(')').unwrap();
                 !state.starts_with(" Z")

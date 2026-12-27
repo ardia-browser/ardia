@@ -81,10 +81,39 @@ test("each artifact goes to its own folder, from this repository", notWindows, (
     env: env({ AGENT_DOWNLOAD_LIST: "11/bins 22/bins", GITHUB_REPOSITORY: "o/r", RUNNER_TEMP: "/runner" }),
   });
   assert.equal(status, 0, stderr);
-  assert.deepEqual(readFileSync(ghLog, "utf8").trim().split("\n"), [
+  assert.deepEqual(readFileSync(ghLog, "utf8").trim().split("\n").toSorted(), [
     "run download 11 -R o/r -n bins -D /runner/agent-downloads/11/bins",
     "run download 22 -R o/r -n bins -D /runner/agent-downloads/22/bins",
   ]);
+});
+
+test("artifacts download at the same time, and the step fails once all are done if one of them failed", notWindows, () => {
+  const dir = join(scratch, "together");
+  mkdirSync(dir);
+  writeFileSync(
+    join(dir, "gh"),
+    `#!/bin/bash
+touch "${dir}/started-$3"
+for _ in $(seq 1 200); do [ -e "${dir}/started-11" ] && [ -e "${dir}/started-22" ] && break; sleep 0.05; done
+[ -e "${dir}/started-11" ] && [ -e "${dir}/started-22" ] || exit 9
+[ "$3" != "$FAILS" ] || exit 1
+sleep 0.3
+echo "$3" >> "${dir}/done"
+`,
+    { mode: 0o755 },
+  );
+  const fetched = (FAILS, first = "bins") => {
+    for (const name of ["started-11", "started-22", "done"]) rmSync(join(dir, name), { force: true });
+    const { status } = spawnSync("bash", ["--norc", "-eo", "pipefail", "-c", download.run], {
+      encoding: "utf8",
+      env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, FAILS, AGENT_DOWNLOAD_LIST: `11/${first} 22/bins`, GITHUB_REPOSITORY: "o/r", RUNNER_TEMP: "/runner" },
+    });
+    return [status, readFileSync(join(dir, "done"), "utf8").trim().split("\n").toSorted().join(" ")];
+  };
+  assert.deepEqual(fetched("none"), [0, "11 22"]);
+  assert.deepEqual(fetched("11"), [1, "22"], "the first one fails");
+  assert.deepEqual(fetched("22"), [1, "11"], "the last one fails");
+  assert.deepEqual(fetched("11", "film-macos-app-arm64-x"), [0, "22"], "a kept app that is gone is built again instead");
 });
 
 const repo = join(scratch, "repo");

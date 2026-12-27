@@ -1,6 +1,10 @@
+mod secret;
+
 use ardia_state::ProfileId;
 use ardia_state::extension_rules::{ExtensionInstallSource, is_extension_id, web_store_detail_url};
 use serde_json::Value;
+
+pub use secret::Secret;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum SettingsQuery {
@@ -33,15 +37,6 @@ impl SettingsQuery {
             | SettingsQuery::HiddenElements(p) => p,
             SettingsQuery::SavedInstallId | SettingsQuery::ControlApprovals => return None,
         })
-    }
-}
-
-#[derive(Clone, PartialEq, Eq)]
-pub struct Secret(pub String);
-
-impl std::fmt::Debug for Secret {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Secret(…)")
     }
 }
 
@@ -129,6 +124,7 @@ pub enum SettingsCall {
     StopWatch,
     ViewMyData,
     RevokeApproval(String),
+    Recheck(Vec<SettingsQuery>),
     AddExtensionFromLink(ProfileId, String),
     ChooseUnpackedExtension(ProfileId),
     InstallUnpackedExtension {
@@ -182,7 +178,8 @@ impl SettingsCall {
             SettingsCall::ResetAnonymousId
             | SettingsCall::StopWatch
             | SettingsCall::ViewMyData
-            | SettingsCall::RevokeApproval(_) => return None,
+            | SettingsCall::RevokeApproval(_)
+            | SettingsCall::Recheck(_) => return None,
         })
     }
 
@@ -238,7 +235,8 @@ impl SettingsCall {
             | SettingsCall::ResetAnonymousId
             | SettingsCall::StopWatch
             | SettingsCall::ViewMyData
-            | SettingsCall::RevokeApproval(_) => Vec::new(),
+            | SettingsCall::RevokeApproval(_)
+            | SettingsCall::Recheck(_) => Vec::new(),
         }
     }
 }

@@ -240,14 +240,19 @@ function sha256Of(path) {
   return hash.digest("hex");
 }
 
+export function unpackApp(given, dir) {
+  const app = join(dir, "Ardia.app");
+  if (/\.tar(\.zst)?$/.test(given)) run("tar", ["-xf", given, "-C", dir]);
+  else if (given.endsWith(".zip")) run("ditto", ["-x", "-k", given, dir]);
+  else run("ditto", [given, app]);
+  if (!existsSync(join(app, "Contents/Info.plist"))) throw new UsageError(`${given} holds no Ardia.app`);
+  return app;
+}
+
 function prepareApp(side, given, wanted, work) {
   const dir = join(work, side);
   mkdirSync(dir);
-  const app = join(dir, "Ardia.app");
-  if (given.endsWith(".tar")) run("tar", ["-xf", given, "-C", dir]);
-  else if (given.endsWith(".zip")) run("ditto", ["-x", "-k", given, dir]);
-  else run("ditto", [given, app]);
-  if (!existsSync(join(app, "Contents/Info.plist"))) throw new UsageError(`--${side}: ${given} holds no Ardia.app`);
+  const app = unpackApp(given, dir);
   const engine = () => engineId(run("xcrun", ["dwarfdump", "--uuid", join(app, FRAMEWORK, "Chromium Framework")]));
   const own = engine();
   if (!wanted) return { app, engine: own, from: "its own" };

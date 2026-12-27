@@ -54,6 +54,7 @@ BUNDLE = "Ardia.app"
 FRAMEWORK = "Chromium Framework.framework"
 ENGINE_OF_RUN = {}
 ENGINES = "packages/ardiacore/prebuilt-engines.tsv"
+PACKED = ("--use-compress-program", "zstd -9 -T0") if shutil.which("zstd") else ()
 BUILT_WITHOUT = {
     "WebKit's content rules": "Resources/ContentRules/rulesets.json",
     "WebKit's list of secure hosts": "Resources/HSTS/*",
@@ -120,7 +121,7 @@ def missing(bundle):
 
 
 def keep(bundle, archive):
-    film.output("tar", "-cf", archive, "-C", bundle.parent, bundle.name)
+    film.output("tar", *PACKED, "-cf", archive, "-C", bundle.parent, bundle.name)
 
 
 def place(built, out):
@@ -139,7 +140,7 @@ film.APP = film.App(
     system=("Darwin", "arm64", "macos", "27"),
     help=HELP,
     recipe=(SHARED, __file__),
-    file="Ardia.app.tar",
+    file="Ardia.app.tar.zst" if PACKED else "Ardia.app.tar",
     read="debug/ardia.d",
     checkout=in_place,
     build=build,

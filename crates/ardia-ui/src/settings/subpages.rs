@@ -211,6 +211,7 @@ pub fn prepare_detail(
     view.sub.import_status = None;
     view.sub.export_status = None;
     view.sub.site_status = None;
+    view.recheck(detail);
     if detail == Some(&Detail::Passwords) {
         let search = view
             .sub

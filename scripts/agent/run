@@ -1074,7 +1074,7 @@ logs="${TMPDIR:-/tmp}/ardia-agent-run-logs"
 digest_flags=()
 [[ "$conclusion" == success ]] || digest_flags=(--failed)
 mkdir -p "$logs"
-raw="$logs/$run_id.raw.log" kept="$logs/$run_id.log"
+raw="$logs/$run_id.$nonce.raw.log" kept="$logs/$run_id.log"
 keep_raw() { mv -f "$raw" "$kept" || kept=$raw; }
 limit_pause=60 unseen=""
 wait_out_limit() {

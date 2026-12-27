@@ -476,6 +476,51 @@ fn a_reveal_for_a_closed_sheet_never_fills_the_reopened_one(cx: &mut TestAppCont
     assert_eq!(revealed, None);
 }
 
+fn rechecks(host: &crate::mock::MockUiHost) -> Vec<Vec<SettingsQuery>> {
+    let calls = host.settings_calls().into_iter();
+    calls
+        .filter_map(|call| match call {
+            SettingsCall::Recheck(queries) => Some(queries),
+            _ => None,
+        })
+        .collect()
+}
+
+#[gpui::test]
+fn a_page_reads_its_values_again_when_it_opens_and_when_the_window_comes_back(
+    cx: &mut TestAppContext,
+) {
+    let (host, handle) = settings(cx);
+    let p = profile(&host);
+    let origin = "https://maps.example".to_owned();
+    host.set_settings_value(
+        SettingsQuery::SiteOrigins(p.clone()),
+        json!({"origins": [origin]}),
+    );
+    let sites = vec![
+        SettingsQuery::SiteOrigins(p.clone()),
+        SettingsQuery::Zooms(p.clone()),
+    ];
+    let site = vec![
+        SettingsQuery::Site(p.clone(), origin),
+        SettingsQuery::Zooms(p),
+    ];
+    click(cx, handle.into(), "settings-pane:Profiles");
+    assert!(rechecks(&host).is_empty());
+    click(cx, handle.into(), "setting:profiles.siteSettings");
+    click(cx, handle.into(), "site:https://maps.example");
+    click(cx, handle.into(), "settings-back");
+    assert_eq!(rechecks(&host), [sites.clone(), site.clone(), sites]);
+    click(cx, handle.into(), "site:https://maps.example");
+    let opened = rechecks(&host).len();
+    let mut visual = gpui::VisualTestContext::from_window(handle.into(), cx);
+    visual.deactivate_window();
+    assert_eq!(rechecks(&host).len(), opened);
+    visual.update(|window, _| window.activate_window());
+    visual.run_until_parked();
+    assert_eq!(rechecks(&host)[opened..], [site]);
+}
+
 #[gpui::test]
 fn site_pages_set_permissions_and_clear_data(cx: &mut TestAppContext) {
     let (host, handle) = settings(cx);

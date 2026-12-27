@@ -76,6 +76,13 @@ test("unhooking any test the Windows engine inputs workflow launches is reported
   }
 });
 
+test("unhooking Engine CI's parallel run of its helper tests is reported", () => {
+  const workflow = ".github/workflows/engine-ci.yml";
+  const own = [...repo.files].filter((path) => /^scripts\/engine\/ci\/tests\/test_\w+\.py$/.test(path)).sort();
+  assert.ok(own.length >= 6);
+  assert.deepEqual(newOrphans(changed(workflow, (text) => text.replace("python3 -I scripts/engine/ci/parallel_tests.py scripts/engine/ci/tests", "true"))).sort(), own);
+});
+
 test("a launcher that drops the Python command it is given is reported", () => {
   const dropped = changed(".github/workflows/windows-engine-inputs.yml", (text) => text.replace('"$@" >"$logs', 'echo "$@" >"$logs'));
   assert.ok(newOrphans(dropped).includes("scripts/windows/engine/series_win_test.py"));
@@ -154,6 +161,13 @@ test("a test file runs only when a command names it, discovers it or enters its 
   assert.ok(!runs("true # python3 scripts/tool/test_tool.py"));
   assert.ok(!runs("python3 scripts/tool/test_tool.py", "import unittest\n"), "a file with no unittest.main() runs no test on its own");
   assert.ok(runs("python3 -m unittest scripts/tool/test_tool.py", "import unittest\n"));
+  const parallel = "scripts/engine/ci/parallel_tests.py";
+  assert.ok(runs(`python3 -I ${parallel} scripts/tool >"$log" 2>&1 &`, "import unittest\n"));
+  assert.ok(runs(`cd scripts && python3 engine/ci/parallel_tests.py tool --workers 2`, "import unittest\n"));
+  assert.ok(!runs(`python3 -I ${parallel} scripts`), "it runs the files of one folder");
+  assert.ok(!runs(`python3 -I ${parallel}`));
+  assert.ok(!runs(`echo python3 -I ${parallel} scripts/tool`));
+  assert.ok(!runs("python3 -I scripts/other/parallel_tests.py scripts/tool"), "another script of that name isn't known to run them");
 });
 
 test("a Python test runs in a loop only while the loop reaches its file", () => {

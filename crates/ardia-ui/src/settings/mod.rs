@@ -361,6 +361,7 @@ impl SettingsWindowView {
                     this.close_menus_left_open(window, cx);
                 } else {
                     this.refresh_system(cx);
+                    this.recheck(this.sub.detail.as_ref());
                 }
                 this.sync(Topics::ALL, window, cx)
             }),

@@ -3765,21 +3765,18 @@ class ExtensionWindowsWiringTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
     def test_the_window_checks_know_the_current_window_and_other_profiles(self):
         checks = ('bool CanSee(', 'std::optional<int> SeenWindowId(', 'std::vector<content::WebContents*> TabsOf(',
-                  'std::optional<int> WindowOfTab(', 'bool HasNoWebTab(', 'std::optional<std::string> RefusePanelClose(')
+                  'bool HasNoWebTab(')
         code = '\n'.join(patch_function(self.patch, f'+{check}') + '\n+}' for check in checks)
         run_with_real_code('extension_window_checks_test.cc', {'CHECKS': re.sub(r'(?m)^\+', '', code)})
 
     def test_a_call_for_a_window_without_a_web_tab_fails_before_it_acts(self):
         guard = r'\+#if BUILDFLAG\(IS_LINUX\) \|\| BUILDFLAG\(IS_WIN\)\n'
-        opens = (guard + r'\+  if \(params->options\.window_id &&\n'
-                 r'\+      ardia_app_windows::HasNoWebTab\(this, \*params->options\.window_id\)\) \{\n'
-                 r'\+    return RespondNow\(Error\("[^"]+"\)\);\n\+  \}\n\+#endif\n\+\n')
-        closes = (guard + r'\+  if \(std::optional<std::string> refusal = ardia_app_windows::RefusePanelClose\(\n'
-                  r'\+          this, params->options\.tab_id, params->options\.window_id\)\) \{\n'
-                  r'\+    return RespondNow\(Error\(std::move\(\*refusal\)\)\);\n\+  \}\n\+#endif\n\+\n')
-        self.assertRegex(self.patch, opens + r'   if \(params->options\.window_id\) \{\n     // Resolve the window ID')
-        self.assertRegex(self.patch, closes + r'   SidePanelService\* service = GetService\(\);\n'
-                                             r'   base::expected<bool, std::string> close_panel_result;')
+        refuses = (guard + r'\+  if \(params->options\.window_id &&\n'
+                   r'\+      ardia_app_windows::HasNoWebTab\(this, \*params->options\.window_id\)\) \{\n'
+                   r'\+    return RespondNow\(Error\("[^"]+"\)\);\n\+  \}\n\+#endif\n\+\n')
+        self.assertRegex(self.patch, refuses + r'   if \(params->options\.window_id\) \{\n     // Resolve the window ID')
+        self.assertRegex(self.patch, refuses + r'   SidePanelService\* service = GetService\(\);\n'
+                                               r'   base::expected<bool, std::string> close_panel_result;')
         lacks = r'\+ +if \(ardia_app_windows::HasNoWebTab\(this, window_id\)\) \{\n'
         self.assertRegex(self.patch, guard + lacks + r'\+    \*error = "[^"]+";\n\+    return nullptr;\n\+  \}\n\+#endif\n'
                                      r'   WindowController\* window_controller =\n[^\n]+chrome_details_, window_id,')

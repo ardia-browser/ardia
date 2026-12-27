@@ -387,7 +387,7 @@ fn a_list_scrolled_away_from_its_ticked_row_keeps_its_place_when_the_window_chan
 }
 
 #[gpui::test]
-fn a_ticked_row_scrolled_half_out_stays_there_until_the_window_changes(cx: &mut TestAppContext) {
+fn a_ticked_row_scrolled_half_out_stays_there_when_the_window_changes(cx: &mut TestAppContext) {
     let (handle, last) = open_engines(cx, 480.);
     let row = bounds(cx, handle, engine_row(last));
     scroll_list(cx, handle, row.size.height / 2.);
@@ -397,7 +397,26 @@ fn a_ticked_row_scrolled_half_out_stays_there_until_the_window_changes(cx: &mut 
     cx.run_until_parked();
     assert_eq!(list_offset(cx, handle), place);
     resize(cx, handle, 440.);
-    assert!(shows_whole(cx, handle, last));
+    assert_eq!(list_offset(cx, handle), place);
+}
+
+#[gpui::test]
+fn a_list_scrolled_by_hand_keeps_its_place_however_slowly_the_window_grows(
+    cx: &mut TestAppContext,
+) {
+    for heights in [&[491.][..], &[490., 491.]] {
+        let (handle, last) = open_engines(cx, 480.);
+        scroll_list(cx, handle, px(34.));
+        let place = list_offset(cx, handle);
+        assert!(!shows_whole(cx, handle, last));
+        for height in heights {
+            resize(cx, handle, *height);
+            assert_eq!(list_offset(cx, handle), place, "at {height} of {heights:?}");
+        }
+        scroll_list(cx, handle, px(-5000.));
+        resize(cx, handle, 440.);
+        assert!(shows_whole(cx, handle, last), "after {heights:?}");
+    }
 }
 
 #[gpui::test]
@@ -657,13 +676,15 @@ fn two_long_shortcut_fields_wrap_in_a_narrow_settings_window(cx: &mut TestAppCon
 
 #[gpui::test]
 fn long_shortcut_fields_go_below_the_title_when_the_row_has_no_room(cx: &mut TestAppContext) {
-    let fields = shortcut_fields(cx, (720., 1.5), "⌃⌥⇧⌘⌫", ALL);
-    let handle = cx.windows()[0].downcast().expect("Settings");
-    let detail = bounds(cx, handle, "shortcut-row:newTab:detail");
-    for field in fields {
-        assert!(field.top() >= detail.bottom(), "{field:?} {detail:?}");
-        let two_lines = field.size.height > crate::scale::px(40.);
-        assert!(two_lines || PLATFORM == Platform::Mac, "{field:?}");
+    for keys in ["⌃⌥⇧⌘⌫", "🌐⌃⌥⇧⌘⌫"] {
+        let fields = shortcut_fields(cx, (720., 1.5), keys, ALL);
+        let handle = cx.windows().last().and_then(|window| window.downcast());
+        let detail = bounds(cx, handle.expect("Settings"), "shortcut-row:newTab:detail");
+        for field in fields {
+            assert!(field.top() >= detail.bottom(), "{field:?} {detail:?}");
+            let two_lines = field.size.height > crate::scale::px(40.);
+            assert!(two_lines || PLATFORM == Platform::Mac, "{field:?}");
+        }
     }
     crate::scale::set(1.);
 }

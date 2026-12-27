@@ -1,10 +1,8 @@
-use std::cell::Cell;
-
 use futures::channel::oneshot;
 
 use gpui::{
     AnyElement, App, Bounds, Context, Entity, FocusHandle, IntoElement, ParentElement, Pixels,
-    Render, ScrollHandle, SharedString, Size, Styled, Window, div, prelude::*,
+    Render, SharedString, Size, Styled, Window, div, prelude::*,
 };
 
 use crate::host::{NativeMenuItem, UiHost};
@@ -15,6 +13,9 @@ use crate::primitives::icons::Icon;
 use crate::scale::px;
 use crate::settings::SettingsWindowView;
 use crate::settings::panes::place_menu;
+
+mod menu_scroll;
+pub(crate) use menu_scroll::MenuScroll;
 
 pub const MENU_MARGIN: f32 = ardia_theme::tokens::space::M;
 pub const MENU_GAP: f32 = ardia_theme::tokens::space::XXS;
@@ -163,44 +164,6 @@ struct Surface<'a> {
     priority: usize,
 }
 
-#[derive(Default)]
-pub(crate) struct MenuScroll {
-    pub(crate) rows: ScrollHandle,
-    laid_out: Cell<(Pixels, Pixels)>,
-}
-
-impl MenuScroll {
-    fn drawn(&self, row: usize) -> Option<(Pixels, Pixels)> {
-        let bottom = self.rows.bounds_for_item(row)?.bottom() + self.rows.offset().y;
-        Some((bottom - px(ardia_theme::layout::panel::ROW_HEIGHT), bottom))
-    }
-
-    fn fits(&self, (top, bottom): (Pixels, Pixels), room: Pixels) -> bool {
-        let list = self.rows.bounds().top();
-        top + gpui::px(1.) >= list && bottom <= list + room
-    }
-
-    fn reveal(&self, row: usize) {
-        let room = self.rows.bounds().size.height;
-        if self.drawn(row).is_none_or(|place| !self.fits(place, room)) {
-            self.rows.scroll_to_item(row);
-        }
-    }
-
-    fn loses(&self, row: usize, room: Pixels) -> bool {
-        let row_height = px(ardia_theme::layout::panel::ROW_HEIGHT);
-        let (room_before, height_before) = self.laid_out.replace((room, row_height));
-        let Some((top, bottom)) = self.drawn(row) else {
-            return true;
-        };
-        let list = self.rows.bounds();
-        let rounding = gpui::px(1.);
-        let seen = top + rounding < list.bottom() && bottom - rounding > list.top();
-        let rescaled = row_height != height_before;
-        seen && (rescaled || room != room_before && !self.fits((top, bottom), room))
-    }
-}
-
 fn render_surface(
     surface: Surface<'_>,
     id: SharedString,
@@ -252,9 +215,8 @@ fn render_surface(
     let active = active.unwrap_or(start).min(count.saturating_sub(1));
     let rows_room =
         (place.max_height - 2.0 * f32::from(px(ardia_theme::layout::panel::LIST_PADDING))).max(0.0);
-    if scroll.loses(active, gpui::px(rows_room)) {
-        scroll.rows.scroll_to_item(active);
-    }
+    scroll.follow(active, gpui::px(rows_room));
+    let by_hand = scroll.clone();
     let enter_submenu = items
         .get(active)
         .is_some_and(|i| i.submenu == Submenu::Open && !i.state.disabled);
@@ -406,6 +368,9 @@ fn render_surface(
                                             .max_h(gpui::px(rows_room))
                                             .overflow_y_scroll()
                                             .track_scroll(&scroll.rows)
+                                            .on_scroll(move |_, _, _| {
+                                                by_hand.scrolled_by_hand(active)
+                                            })
                                             .children(rows),
                                     ),
                             )
@@ -455,7 +420,7 @@ impl Popup {
     }
 
     #[cfg(test)]
-    pub(crate) fn rows(&self) -> Option<ScrollHandle> {
+    pub(crate) fn rows(&self) -> Option<gpui::ScrollHandle> {
         self.0.as_ref().map(|menu| menu.scroll.rows.clone())
     }
 
@@ -508,7 +473,7 @@ impl Popup {
         let choice = match event {
             MenuEvent::Active(index) => {
                 menu.active = Some(index);
-                menu.scroll.rows.scroll_to_item(index);
+                menu.scroll.show_row(index);
                 return;
             }
             MenuEvent::Pick(index) => {

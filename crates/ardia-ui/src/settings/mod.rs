@@ -1819,7 +1819,7 @@ impl SettingsWindowView {
             other if other.starts_with(panes::MENU_ACTIVE_COMMAND) => {
                 if let Ok(index) = other[panes::MENU_ACTIVE_COMMAND.len()..].parse::<usize>() {
                     self.menu_active = Some(index);
-                    self.menu_scroll.rows.scroll_to_item(index);
+                    self.menu_scroll.show_row(index);
                     cx.notify();
                 }
             }

@@ -151,15 +151,10 @@ fn main() {
     let mut confirmed = 0;
     for in_front in [false, true, false, true] {
         IN_FRONT.store(in_front, Ordering::Relaxed);
-        let expected: &[&str] = if in_front {
-            &["question"]
-        } else {
-            &["window", "question"]
-        };
         assert_eq!(
             asked_when_activated(),
-            expected,
-            "a background app needs its window to ask, and the question always asks last"
+            ["window", "question"],
+            "the window comes to the front, and the question always asks last"
         );
         if macos_put_it_in_front() {
             let holder = app.keyWindow().expect("an app in front has a key window");

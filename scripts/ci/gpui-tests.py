@@ -1403,21 +1403,39 @@ def timed_lines(stream):
         yield line
 
 
+@contextmanager
+def interrupts_held():
+    previous = signal.getsignal(signal.SIGINT)
+    if threading.current_thread() is not threading.main_thread() or not callable(previous):
+        yield
+        return
+    held = []
+    signal.signal(signal.SIGINT, lambda *interrupt: held.append(interrupt))
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, previous)
+        if held:
+            previous(*held[0])
+
+
 def stream_cargo(command, consume, cancelled):
     limit = bounded(COMMAND_TIMEOUT, "cargo")
     output = []
     expired = threading.Event()
-    process = subprocess.Popen(command, text=True, stdout=subprocess.PIPE, start_new_session=True)
+    process = None
 
     def timeout():
         expired.set()
         kill_test_tree(process)
 
     timer = threading.Timer(limit, timeout)
-    with ACTIVE_PROCESSES_LOCK:
-        ACTIVE_PROCESSES.add(process)
     try:
-        timer.start()
+        with interrupts_held():
+            process = subprocess.Popen(command, text=True, stdout=subprocess.PIPE, start_new_session=True)
+            with ACTIVE_PROCESSES_LOCK:
+                ACTIVE_PROCESSES.add(process)
+            timer.start()
         if cancelled is not None and cancelled.is_set():
             raise CancelledError()
         for line in timed_lines(process.stdout):
@@ -1433,10 +1451,11 @@ def stream_cargo(command, consume, cancelled):
     finally:
         timer.cancel()
         join_thread(timer)
-        with ACTIVE_PROCESSES_LOCK:
-            ACTIVE_PROCESSES.discard(process)
-        if process.poll() is None:
-            kill_test_tree(process)
+        if process is not None:
+            with ACTIVE_PROCESSES_LOCK:
+                ACTIVE_PROCESSES.discard(process)
+            if process.poll() is None:
+                kill_test_tree(process)
 
 
 BIN_EXE_KINDS = frozenset(("test", "bench"))
@@ -1588,13 +1607,16 @@ def build_all_tests(
     return harnesses, standard
 
 
+def taskkill_trees(processes):
+    pids = [part for process in processes for part in ("/PID", str(process.pid))]
+    subprocess.run(["taskkill", *pids, "/T", "/F"], check=True, timeout=10, stdout=subprocess.DEVNULL)
+
+
 def kill_test_tree(process):
     if os.name == "nt":
         try:
-            subprocess.run(
-                ["taskkill", "/PID", str(process.pid), "/T", "/F"],
-                check=True, timeout=10, stdout=subprocess.DEVNULL,
-            )
+            if process.poll() is None:
+                taskkill_trees([process])
         except (OSError, subprocess.SubprocessError):
             process.kill()
     else:
@@ -1784,20 +1806,22 @@ def heartbeat(interval=HEARTBEAT_SECONDS, clock=time.monotonic):
         except Exception:
             sys.excepthook(*sys.exc_info())
 
-    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="gpui-tests-heartbeat") as pool:
-        beating = None
+    with WorkerPool(max_workers=1, thread_name_prefix="gpui-tests-heartbeat") as pool:
         try:
-            beating = pool.submit(beat)
+            pool.submit(beat)
             yield
         finally:
             stop.set()
-            if beating is not None:
-                wait_until_done(beating)
 
 
 def stop_active_processes():
     with ACTIVE_PROCESSES_LOCK:
         active = list(ACTIVE_PROCESSES)
+    if os.name == "nt" and len(active) > 1:
+        try:
+            taskkill_trees(active)
+        except (OSError, subprocess.SubprocessError):
+            pass
     for process in active:
         try:
             kill_test_tree(process)
@@ -1805,18 +1829,58 @@ def stop_active_processes():
             pass
 
 
+class WorkerPool(ThreadPoolExecutor):
+    def __init__(self, **options):
+        super().__init__(**options)
+        self.jobs = []
+
+    def submit(self, task, /, *args, **options):
+        with interrupts_held():
+            job = super().submit(task, *args, **options)
+            self.jobs.append(job)
+        return job
+
+    def cancel(self):
+        self.shutdown(wait=False, cancel_futures=True)
+
+    def wait_for_jobs(self, *, stopping=False):
+        while running := [job for job in self.jobs if not job.done()]:
+            if stopping:
+                stop_active_processes()
+            concurrent.futures.wait(running, timeout=SIGNAL_CHECK_SECONDS)
+
+    def stop(self):
+        self.cancel()
+        self.wait_for_jobs(stopping=True)
+
+    def __exit__(self, kind, error, trace):
+        try:
+            if kind is KeyboardInterrupt:
+                self.stop()
+            elif kind is not None:
+                self.cancel()
+            self.wait_for_jobs()
+        except KeyboardInterrupt:
+            self.stop()
+            raise
+        finally:
+            super().__exit__(kind, error, trace)
+
+
 @contextmanager
 def tracked_child(command, label, **options):
     group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
-    process = subprocess.Popen(command, **options, **group)
-    with ACTIVE_PROCESSES_LOCK:
-        ACTIVE_PROCESSES.add(process)
-        RUNNING[process] = (label, time.monotonic())
+    process = None
     try:
+        with interrupts_held():
+            process = subprocess.Popen(command, **options, **group)
+            with ACTIVE_PROCESSES_LOCK:
+                ACTIVE_PROCESSES.add(process)
+                RUNNING[process] = (label, time.monotonic())
         yield process
     finally:
         try:
-            if process.poll() is None:
+            if process is not None and process.poll() is None:
                 kill_test_tree(process)
         finally:
             with ACTIVE_PROCESSES_LOCK:
@@ -2514,10 +2578,8 @@ def join_thread(thread):
 def pool_results(pool, futures):
     try:
         return [wait_for_result(future) for future in futures]
-    except BaseException as error:
-        pool.shutdown(wait=False, cancel_futures=True)
-        if isinstance(error, KeyboardInterrupt):
-            stop_active_processes()
+    except BaseException:
+        pool.cancel()
         raise
 
 
@@ -2536,29 +2598,21 @@ def run_lanes(lanes, *, beside=None, reserved=0):
     lanes = [lane for lane in lanes if lane]
     if not lanes and beside is None:
         return None
-    with ThreadPoolExecutor(max_workers=len(lanes) + 1) as pool:
+    with WorkerPool(max_workers=len(lanes) + 1) as pool:
         futures = [pool.submit(run_lane, lane) for lane in lanes]
         beside_future = pool.submit(beside, *futures[:reserved]) if beside is not None else None
         errors = []
         result = None
-        try:
-            for future in futures:
-                try:
-                    print(wait_for_result(future), end="", flush=True)
-                except (OSError, ValueError, subprocess.SubprocessError) as error:
-                    errors.append(error)
-            if beside_future is not None:
-                try:
-                    result = wait_for_result(beside_future)
-                except (OSError, ValueError, subprocess.SubprocessError) as error:
-                    errors.append(error)
-        except KeyboardInterrupt:
-            for future in futures:
-                future.cancel()
-            if beside_future is not None:
-                beside_future.cancel()
-            stop_active_processes()
-            raise
+        for future in futures:
+            try:
+                print(wait_for_result(future), end="", flush=True)
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                errors.append(error)
+        if beside_future is not None:
+            try:
+                result = wait_for_result(beside_future)
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                errors.append(error)
     if errors:
         raise ValueError("\n".join(str(error) for error in errors))
     return result
@@ -2752,7 +2806,7 @@ def list_binaries_parallel(binaries, *, cancelled=None):
 
     if len(binaries) <= 1:
         return [list_one(entry) for entry in binaries]
-    with ThreadPoolExecutor(max_workers=min(len(binaries), os.cpu_count() or 4)) as pool:
+    with WorkerPool(max_workers=min(len(binaries), os.cpu_count() or 4)) as pool:
         return pool_results(pool, [pool.submit(list_one, entry) for entry in binaries])
 
 
@@ -2972,20 +3026,15 @@ def run_libtest_jobs(jobs, *, workers, race_limit, race_first=True, run_job=None
             stop_active_processes()
 
     lanes = [(lane, False) for lane in [None] * workers + list(reserved_lanes)] + [(None, True)] * queue.waiting_lanes
-    futures = []
-    with ThreadPoolExecutor(max_workers=len(lanes)) as pool:
+    with WorkerPool(max_workers=len(lanes)) as pool:
         try:
             for lane, waiting in lanes:
-                futures.append(pool.submit(work, lane, waiting))
-            for future in futures:
-                wait_until_done(future)
+                pool.submit(work, lane, waiting)
+            pool.wait_for_jobs()
         except KeyboardInterrupt:
             with queue.ready:
                 queue.pending.clear()
                 queue.ready.notify_all()
-            stop_active_processes()
-            for future in futures:
-                wait_until_done(future)
             raise
     if queue.failures:
         raise ValueError("\n".join(queue.failures))
@@ -3074,16 +3123,14 @@ def pack_with_doctests(pack, files, archive, base, flags, packages, root, *, foc
         print(pack(files, archive, base), end="", flush=True)
         return 0, 0
     kwargs = {"focused": True} if focused else {}
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        packed = pool.submit(pack, files, archive, base)
+    with WorkerPool(max_workers=1) as pool:
         try:
+            packed = pool.submit(pack, files, archive, base)
             counts = run_doctests(flags, packages, root=root, **kwargs)
             print(wait_for_result(packed), end="", flush=True)
         except BaseException:
             cancel()
-            while not packed.done():
-                stop_active_processes()
-                concurrent.futures.wait([packed], timeout=SIGNAL_CHECK_SECONDS)
+            pool.stop()
             raise
         return counts
 
@@ -3352,7 +3399,7 @@ def linux_staging(out_dir, target_base, allowed):
     if not strip_bin:
         yield None, pack_linux_tests, lambda: None
         return
-    with tempfile.TemporaryDirectory(prefix="gpui-stage-", dir=out_dir) as tmp, ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4)) as pool:
+    with tempfile.TemporaryDirectory(prefix="gpui-stage-", dir=out_dir) as tmp, WorkerPool(max_workers=min(8, os.cpu_count() or 4)) as pool:
         stage = Path(tmp)
         pending = {}
 
@@ -3371,14 +3418,7 @@ def linux_staging(out_dir, target_base, allowed):
             pool_results(pool, [pending[path] for path in files])
             return pack_linux_tests(files, archive, root, stage=stage)
 
-        def cancel():
-            pool.shutdown(wait=False, cancel_futures=True)
-
-        try:
-            yield linked, pack, cancel
-        except BaseException:
-            cancel()
-            raise
+        yield linked, pack, pool.cancel
 
 
 def pack_test_archive(files, archive, root, zstd_flags, *, stage=None):
@@ -3751,8 +3791,19 @@ def run_gpui_windows_checks(standard):
         )
         print(f"+ {exe.name} {selector} {' '.join(options)}\n{output}", end="", flush=True)
         summaries = [tuple(map(int, row)) for row in SUMMARY.findall(output)]
-        if returncode or len(summaries) != 1 or summaries[0][0] != count:
+        if returncode or len(summaries) != 1:
             raise ValueError(f"gpui_windows {name}: exit {returncode}, wanted {count} passed, read {summaries}")
+        passed = summaries[0][0]
+        if not passed:
+            raise ValueError(
+                f"gpui_windows {name}: no test ran for {selector}. Check its selector and ignore options in GPUI_WINDOWS_CHECKS "
+                f"in scripts/ci/gpui-tests.py: a test may have moved, been renamed, or gained or lost #[ignore]"
+            )
+        if passed != count:
+            raise ValueError(
+                f"gpui_windows {name}: {passed} tests passed, but GPUI_WINDOWS_CHECKS in scripts/ci/gpui-tests.py expects {count}. "
+                f"If you added or removed a test under {selector}, set its count there to {passed}"
+            )
         ran.append(name)
     return ran
 
@@ -3765,9 +3816,11 @@ def run_windows_tests(jobs, workers, on_the_desktop):
     queue.add(beside)
     errors = []
     passed, result = set(), None
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        running = pool.submit(run_libtest_jobs, queue, workers=lanes, race_limit=WINDOWS_RACE_LAB_THREADS) if beside else None
+    with WorkerPool(max_workers=1) as pool:
+        running = None
         try:
+            if beside:
+                running = pool.submit(run_libtest_jobs, queue, workers=lanes, race_limit=WINDOWS_RACE_LAB_THREADS)
             try:
                 if first:
                     passed |= run_libtest_jobs(first, workers=max(1, workers - lanes), race_limit=WINDOWS_RACE_LAB_THREADS)
@@ -3783,7 +3836,7 @@ def run_windows_tests(jobs, workers, on_the_desktop):
             with queue.ready:
                 queue.pending.clear()
                 queue.ready.notify_all()
-            stop_active_processes()
+            pool.stop()
             raise
     if len(errors) == 1:
         raise errors[0]
@@ -4166,16 +4219,17 @@ def run_macos(packages, output, *, run_visual=False, run_attached=False, all_tes
     targets = expected_macos_harnesses(packages, run_visual=run_visual, run_attached=run_attached)
     cpus = os.cpu_count() or 4
     webkit_lanes = len(MACOS_OWN_LANE_HARNESSES) - 1 + len(MACOS_WEBKIT_NATIVE_PARTS)
-    with ThreadPoolExecutor(max_workers=min(3, max(1, cpus // 2))) as pool, \
-            ThreadPoolExecutor(max_workers=min(webkit_lanes, max(1, cpus // 2))) as webkit, \
-            ThreadPoolExecutor(max_workers=min(2, cpus)) as workers, ThreadPoolExecutor(max_workers=1) as listing, \
-            ThreadPoolExecutor(max_workers=1) as native:
+    with WorkerPool(max_workers=min(3, max(1, cpus // 2))) as pool, \
+            WorkerPool(max_workers=min(webkit_lanes, max(1, cpus // 2))) as webkit, \
+            WorkerPool(max_workers=min(2, cpus)) as workers, WorkerPool(max_workers=1) as listing, \
+            WorkerPool(max_workers=1) as native:
         streaming = MacosTests(pool, webkit, listing, workers, native, packages, targets, filter_inventory=focused_only)
         try:
             run_macos_tests(packages, output, streaming, all_tests=all_tests, **options)
         except BaseException:
             streaming.cancelled.set()
-            stop_active_processes()
+            for started in (native, listing, workers, webkit, pool):
+                started.stop()
             if streaming.errors:
                 raise streaming.errors[0] from None
             raise

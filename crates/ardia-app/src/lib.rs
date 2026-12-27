@@ -151,6 +151,7 @@ pub mod new_tab_links;
 pub mod new_tab_pages;
 pub mod notifications;
 pub mod ntp_extras;
+mod omnibox_cache;
 pub mod onboarding_doc;
 pub mod onboarding_launch;
 pub use ardia_import_readers::opened_file;

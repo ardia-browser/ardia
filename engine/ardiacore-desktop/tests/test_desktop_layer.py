@@ -1211,6 +1211,63 @@ int main() {
 }
 """)
 
+    def test_an_offered_tab_says_whether_a_person_opened_it(self):
+        patches = REPO / 'engine/patches'
+        self.assertIn('chromium chromium-new-tab-user-gesture.patch linux,win', (patches / 'series').read_text().splitlines())
+        patch = (patches / 'chromium-new-tab-user-gesture.patch').read_text()
+        self.assertIn('+          params->user_gesture && params->original_user_gesture);', patch)
+        extension = (patches / 'chromium-extension-tab-opener.patch').read_text()
+        self.assertIn('   navigate_params.user_gesture = false;', extension)
+        core = (DESKTOP / 'ac_desktop_host_core.cc').read_text()
+        self.assertIn('  g_ardia_new_tab_navigation = &OpenedByUser::Note;', core)
+        build = core[core.index('DesktopOpenedTab DesktopHostCore::BuildOpenedTab('):]
+        self.assertRegex(build[:build.index('\n}\n')],
+                         r'Set\("userGesture",\s*OpenedByUser::FromWebContents\(contents\) != nullptr\);')
+
+    @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
+    def test_only_the_last_navigation_decides_whether_a_person_opened_the_tab(self):
+        core = (DESKTOP / 'ac_desktop_host_core.cc').read_text()
+        opened = core[core.index('class OpenedByUser :'):core.index('WEB_CONTENTS_USER_DATA_KEY_IMPL(OpenedByUser);')]
+        self.compile_and_run(r"""
+#include <cassert>
+#include <map>
+#include <memory>
+#define WEB_CONTENTS_USER_DATA_KEY_DECL() static_assert(true)
+namespace content {
+struct Data { virtual ~Data() = default; };
+struct WebContents {
+  std::map<const void*, std::unique_ptr<Data>> data;
+  void RemoveUserData(const void* key) { data.erase(key); }
+};
+template <typename T>
+class WebContentsUserData : public Data {
+ public:
+  explicit WebContentsUserData(WebContents&) {}
+  static const void* UserDataKey() { static const int key = 0; return &key; }
+  static void CreateForWebContents(WebContents* contents) {
+    if (!FromWebContents(contents)) contents->data[UserDataKey()].reset(new T(contents));
+  }
+  static T* FromWebContents(WebContents* contents) {
+    auto found = contents->data.find(UserDataKey());
+    return found == contents->data.end() ? nullptr : static_cast<T*>(found->second.get());
+  }
+};
+}
+""" + opened + r"""
+int main() {
+  content::WebContents clicked, by_itself;
+  assert(!OpenedByUser::FromWebContents(&clicked));
+  OpenedByUser::Note(&clicked, true);
+  OpenedByUser::Note(&by_itself, false);
+  assert(OpenedByUser::FromWebContents(&clicked));
+  assert(!OpenedByUser::FromWebContents(&by_itself));
+  OpenedByUser::Note(&clicked, true);
+  assert(OpenedByUser::FromWebContents(&clicked));
+  OpenedByUser::Note(&clicked, false);
+  assert(!OpenedByUser::FromWebContents(&clicked));
+}
+""")
+
     @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
     def test_tab_offer_omits_an_opener_with_a_different_profile(self):
         core = (DESKTOP / 'ac_desktop_host_core.cc').read_text()
@@ -3651,6 +3708,19 @@ class ExtensionWindowsWiringTests(unittest.TestCase):
                         refresh.index('policy::Diff(announced_, after, arrived_);'))
         removed = text[text.index('ardia_closing ='):]
         self.assertLess(removed.index('DispatchTabRemovedEvent('), removed.index('ardia_app_windows::TabGone(web_contents);'))
+
+    def test_a_removal_answers_after_the_events_and_a_slow_page_is_no_error(self):
+        refresh = patch_function(self.patch, '+  void Refresh() {')
+        self.assertLess(refresh.index('announced_ = std::move(after);'), refresh.index('Dispatch(event, '))
+        self.assertLess(refresh.index('Dispatch(event, '), refresh.index('FinishRemovals();'))
+        self.assertEqual(self.patch.count('FinishRemovals();'), 1)
+        asked = patch_function(self.patch, '+  policy::Removal RemovalOf(')
+        for source in ('Current().Find(request.window_id)', 'announced_.Find(request.window_id)'):
+            self.assertIn(source, asked)
+        for caller, expired in (('+  void FinishRemovals() {', 'false'), ('+  void ExpireRequest(', 'true')):
+            body = self.patch[self.patch.index(caller):]
+            body = body[:body.index('\n+  }\n+\n')]
+            self.assertRegex(body, r'RemovalOf\([^)]*, %s\) == policy::Removal::kDone' % expired)
 
     def test_window_bounds_are_dips_on_the_screen(self):
         self.assertIn('delegate_->WindowBounds(', self.host)

@@ -4104,7 +4104,11 @@
         "crates/ardia-omnibox/tests/local_store.rs#fn a_file_this_version_did_not_write_is_replaced_by_an_empty_cache(",
         "crates/ardia-omnibox/tests/local_store.rs#fn a_deleted_page_is_gone_from_memory_disk_and_the_next_launch(",
         "crates/ardia-omnibox/tests/local_store.rs#fn history_read_before_a_deletion_cannot_bring_pages_back(",
-        "crates/ardia-omnibox/src/suggest/local_store/tests.rs#fn a_delete_the_disk_refuses_removes_the_file("
+        "crates/ardia-omnibox/src/suggest/local_store/tests.rs#fn a_delete_the_disk_refuses_removes_the_file(",
+        "crates/ardia-omnibox/src/suggest/local_store/tests.rs#fn nothing_is_stored_while_a_refused_delete_is_still_on_disk(",
+        "crates/ardia-app/src/omnibox_cache/tests.rs#fn a_private_window_reads_the_saved_pages_and_adds_none(",
+        "crates/ardia-app/src/omnibox_cache/tests.rs#fn a_wipe_inside_chromium_empties_the_file_even_if_the_app_still_has_the_pages(",
+        "crates/ardia-app/src/omnibox_cache/tests.rs#fn every_way_to_delete_a_page_reaches_the_disk_and_the_next_launch("
       ],
       "detected": false
     },
@@ -4191,6 +4195,18 @@
       "checks": [
         "packages/phone/android/src/main/java/com/ardia/phone/PagePayloads.kt#pageTitle"
       ]
+    },
+    {
+      "id": "native:default-browser-settings",
+      "source": "native",
+      "guard": "Settings checks eligibility on a worker before probing or changing the default. Linux and Windows skip isolated instances. Linux requires a desktop entry and an executable xdg-settings outside Flatpak. Windows bounds registry strings to 64 KiB, checks both URL associations and matches the registered command to the current executable. Only a fixed Default Apps URI is opened.",
+      "checks": [
+        "crates/ardia-app/src/system_probe/linux.rs#browser_installed",
+        "crates/ardia-app/src/system_probe/windows.rs#query_string",
+        "crates/ardia-app/src/system_probe/windows_login.rs#windows_browser_registered",
+        "crates/ardia-app/src/system_setup/windows.rs#open_default_apps"
+      ],
+      "detected": false
     },
     {
       "id": "native:open-at-login",

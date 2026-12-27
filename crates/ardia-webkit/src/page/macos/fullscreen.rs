@@ -206,7 +206,9 @@ pub fn focus_fullscreen_window(
             ) {
                 return false;
             }
-            let _: () = msg_send![&*fs_window, makeKeyAndOrderFront: std::ptr::null::<AnyObject>()];
+            ardia_engine::macos::platform::show_in_front_with_keyboard(
+                ardia_engine::NativeWindowHandle(std::ptr::from_ref(&*fs_window).cast_mut().cast()),
+            );
             ardia_telemetry::counts::count("webkit_fullscreen_focus_restored_on_activate");
             true
         }

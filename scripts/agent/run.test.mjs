@@ -1294,6 +1294,43 @@ test("a Rust or film command on a Mac without a Rust cache is sent with a warnin
   }
 });
 
+test("testing gpui_windows without gpui_platform on Windows is sent with a warning that names the command to use", (t) => {
+  const pick = runnerPicker(t);
+  const warning = /run: warning: tests of gpui_windows alone end at once with STATUS_ENTRYPOINT_NOT_FOUND.*cargo test -p gpui_windows -p gpui_platform --features gpui_windows\/test-support --lib/;
+  const alone = [
+    ["windows", "cargo", "test", "-p", "gpui_windows", "-p", "ardia-ui", "--lib"],
+    ["windows-latest", "cargo", "+nightly", "test", "--package=gpui_windows"],
+    ["windows-arm", "cargo", "nextest", "run", "--lib", "-pgpui_windows"],
+    ["windows", "bash", "-c", "cargo test -p 'gpui_windows' --lib window_frame && cargo test -p ardia-app --lib"],
+    ["windows", "bash", "-c", "cargo test -p gpui_platform; cargo test --package gpui_windows"],
+    ["windows", "bash", "-c", "cargo test \\\n  -p gpui_windows --lib"],
+  ];
+  for (const [runner, ...command] of alone) assert.match(pick(["--ci", "--runner", runner, "--", ...command]).stderr, warning, command.join(" "));
+  const fine = [
+    ["cargo", "test", "-p", "gpui_windows", "-p", "gpui_platform", "--features", "gpui_windows/test-support", "--lib"],
+    ["cargo", "test", "-p", "gpui_windows", "-p", "ardia-app"],
+    ["bash", "-c", "cargo test -p gpui_windows \\\n  -p gpui_platform --lib"],
+    ["cargo", "test", "--no-run", "-p", "gpui_windows"],
+    ["cargo", "test", "-p", "ardia-ui", "gpui_windows"],
+    ["cargo", "clippy", "-p", "gpui_windows"],
+    ["scripts/gpui-checks.sh", "--crates", "gpui_windows", "test"],
+  ];
+  for (const command of fine) assert.doesNotMatch(pick(["--ci", "--runner", "windows", "--", ...command]).stderr, /warning/, command.join(" "));
+  assert.doesNotMatch(pick(["--ci", "--runner", "ubuntu", "--", ...alone[0].slice(1)]).stderr, /warning/);
+});
+
+test("the crates that keep the gpui_windows warning quiet all bring gpui_platform in, which turns the manifest on", () => {
+  const listed = readFileSync(join(here, "run"), "utf8").match(/brings_the_manifest="\$package_flag\(([a-z_|-]+)\)/)[1].split("|");
+  assert.ok(listed.includes("gpui_platform"));
+  const manifest = (crate) => [`crates/${crate}/Cargo.toml`, `third_party/gpui/${crate}/Cargo.toml`].map((path) => join(here, "../..", path)).find(existsSync);
+  assert.match(readFileSync(manifest("gpui_platform"), "utf8"), /^gpui = \{[^}]*"windows-manifest"/m);
+  for (const crate of listed.filter((name) => name !== "gpui_platform")) {
+    const sections = readFileSync(manifest(crate), "utf8").split(/^(?=\[)/m);
+    const always = sections.filter((section) => /^\[(dev-)?dependencies\]/.test(section)).join("");
+    assert.match(always, /^gpui_platform(\.workspace = true| = \{(?![^}]*optional = true))/m, crate);
+  }
+});
+
 test("a pinned --runner macos-26 or macos-15 goes to CI even with a free slot here, and never to --local or another Mac", { skip: !canLock && "needs lockf or flock" }, () => {
   for (const runner of ["macos-26", "macos-15"]) {
     const older = dispatchOf(["--wait", "1", "--runner", runner, "--", "bash", "-c", "echo RAN_HERE"]);
@@ -1436,8 +1473,9 @@ test("the Agent check workflow sends the artifact of a failed command, but not o
   assert.match(stepWith(/^      - name: Run\n/), /^        id: command$/m);
   assert.match(stepWith(/^      - name: Pack the artifact\n/), /^        id: pack\n        if: \$\{\{ !cancelled\(\) && inputs\.artifact != '' && steps\.command\.outcome != 'skipped' \}\}$/m);
   assert.match(stepWith(/actions\/upload-artifact@[^]*name: agent-check-/), /if: \$\{\{ !cancelled\(\) && steps\.pack\.outcome == 'success' \}\}/);
-  assert.match(stepWith(/actions\/upload-artifact@[^]*name: \$\{\{ steps\.film\.outputs\.name \}\}/), /if: \$\{\{ !cancelled\(\) && steps\.film\.outputs\.name != '' \}\}/);
-  assert.equal(workflowSteps.filter((step) => /actions\/upload-artifact@/.test(step)).length, 2, "only the command's artifact and a film's before build are uploaded");
+  assert.match(stepWith(/actions\/upload-artifact@[^]*name: \$\{\{ steps\.film\.outputs\.before-name \}\}/), /if: \$\{\{ !cancelled\(\) && steps\.film\.outputs\.before-name != '' \}\}/);
+  assert.match(stepWith(/actions\/upload-artifact@[^]*name: \$\{\{ steps\.film\.outputs\.after-name \}\}/), /if: \$\{\{ !cancelled\(\) && steps\.film\.outputs\.after-name != '' \}\}/);
+  assert.equal(workflowSteps.filter((step) => /actions\/upload-artifact@/.test(step)).length, 3, "only the command's artifact and a film's two builds are uploaded");
   assert.match(workflowText, /^permissions:\n  contents: read\n\njobs:/m);
 });
 

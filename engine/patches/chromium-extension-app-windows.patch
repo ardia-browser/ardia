@@ -924,7 +924,7 @@ new file mode 100644
 index 0000000..64fdc13
 --- /dev/null
 +++ b/chrome/browser/extensions/ardia_app_windows.cc
-@@ -0,0 +1,1567 @@
+@@ -0,0 +1,1571 @@
 +#include "chrome/browser/extensions/ardia_app_windows.h"
 +
 +#include <algorithm>
@@ -1245,14 +1245,12 @@ index 0000000..64fdc13
 +  }
 +
 +  std::string Track(RequestDone done,
-+                    uint64_t app_window,
 +                    int window_id,
 +                    bool removal,
 +                    Profile* profile) {
 +    const std::string id = "ext-" + base::NumberToString(++last_request_);
 +    Request& request = requests_[id];
 +    request.done = std::move(done);
-+    request.app_window = app_window;
 +    request.window_id = window_id;
 +    request.removal = removal;
 +    request.profile = profile ? profile->GetWeakPtr() : base::WeakPtr<Profile>();
@@ -1285,7 +1283,14 @@ index 0000000..64fdc13
 +    std::move(request.done).Run(std::move(error), window_id);
 +  }
 +
-+  void ExpireRequest(const std::string& id) { Finish(id, kNotApplied, 0); }
++  void ExpireRequest(const std::string& id) {
++    auto found = requests_.find(id);
++    const bool removed =
++        found != requests_.end() && found->second.removal &&
++        RemovalOf(found->second, true) == policy::Removal::kDone;
++    Finish(id,
++           removed ? std::nullopt : std::optional<std::string>(kNotApplied), 0);
++  }
 +
 +  int WindowIn(uint64_t app_window, const Profile* profile) {
 +    for (const WindowRecord& window : Current().windows) {
@@ -1299,14 +1304,8 @@ index 0000000..64fdc13
 +  void FinishRemovals() {
 +    std::vector<std::string> gone;
 +    for (const auto& [id, request] : requests_) {
-+      if (!request.removal) {
-+        continue;
-+      }
-+      bool open = false;
-+      for (const WindowRecord& window : Current().windows) {
-+        open = open || window.app_window == request.app_window;
-+      }
-+      if (!open) {
++      if (request.removal &&
++          RemovalOf(request, false) == policy::Removal::kDone) {
 +        gone.push_back(id);
 +      }
 +    }
@@ -1945,11 +1944,16 @@ index 0000000..64fdc13
 +
 +  struct Request {
 +    RequestDone done;
-+    uint64_t app_window = 0;
 +    int window_id = policy::kNoWindow;
 +    bool removal = false;
 +    base::WeakPtr<Profile> profile;
 +  };
++
++  policy::Removal RemovalOf(const Request& request, bool expired) {
++    return policy::RemovalState(
++        Current().Find(request.window_id) != nullptr,
++        announced_.Find(request.window_id) != nullptr, expired);
++  }
 +
 +  raw_ptr<Host> host_ = nullptr;
 +  std::map<std::string, Request> requests_;
@@ -2334,7 +2338,7 @@ index 0000000..64fdc13
 +  const int before = policy::BeforeTab(target->tabs, tabs, index);
 +  const uint64_t app_window = target->app_window;
 +  const std::string request =
-+      registry.Track(std::move(done), app_window, window_id, false, nullptr);
++      registry.Track(std::move(done), window_id, false, nullptr);
 +  if (!registry.host()->SendMoveTabs(request, tabs, app_window, before)) {
 +    registry.Drop(request);
 +    *error = kNotReached;
@@ -2365,7 +2369,7 @@ index 0000000..64fdc13
 +    }
 +  }
 +  const std::string request = registry.Track(
-+      std::move(done), 0, policy::kNoWindow, false, profile);
++      std::move(done), policy::kNoWindow, false, profile);
 +  if (!registry.host()->SendCreateWindow(request, tabs, urls, focused, state,
 +                                         profile)) {
 +    registry.Drop(request);
@@ -2389,7 +2393,7 @@ index 0000000..64fdc13
 +  }
 +  const uint64_t app_window = window->app_window;
 +  const std::string request =
-+      registry.Track(std::move(done), app_window, window_id, false, nullptr);
++      registry.Track(std::move(done), window_id, false, nullptr);
 +  if (!registry.host()->SendUpdateWindow(request, app_window, focused,
 +                                         std::move(state))) {
 +    registry.Drop(request);
@@ -2410,7 +2414,7 @@ index 0000000..64fdc13
 +  const uint64_t app_window = window->app_window;
 +  Profile* profile = window->profile.get();
 +  const std::string request =
-+      registry.Track(std::move(done), app_window, window_id, true, nullptr);
++      registry.Track(std::move(done), window_id, true, nullptr);
 +  if (!registry.host()->SendRemoveWindow(request, app_window, profile)) {
 +    registry.Drop(request);
 +    *error = kNotReached;

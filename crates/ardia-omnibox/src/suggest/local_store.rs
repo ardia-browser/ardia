@@ -8,7 +8,7 @@ use parking_lot::{Mutex, RwLock};
 use rusqlite::{Connection, ErrorCode, Params, Row, ToSql, Transaction, params};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::{cmp::Reverse, fs, io};
 
 pub const DATABASE_FILE: &str = "omnibox-cache.sqlite";
@@ -74,7 +74,8 @@ impl StorablePage {
 pub struct SyncTicket(u64);
 
 fn web_url(text: &str) -> Option<String> {
-    let parsed = url::Url::parse(text).ok().filter(|_| is_clean_url(text))?;
+    let text = Some(text).filter(|text| text.len() <= MAX_INDEXED_SHOWN && is_clean_url(text))?;
+    let parsed = url::Url::parse(text).ok()?;
     let plain = matches!(parsed.scheme(), "http" | "https")
         && parsed.username().is_empty()
         && parsed.password().is_none();
@@ -133,6 +134,7 @@ pub struct LocalStore {
     disk: Mutex<Connection>,
     pages: RwLock<BTreeMap<String, Indexed>>,
     deletions: AtomicU64,
+    still_on_disk: AtomicBool,
 }
 
 impl LocalStore {
@@ -151,6 +153,7 @@ impl LocalStore {
             disk: Mutex::new(conn),
             pages: RwLock::new(pages),
             deletions: AtomicU64::new(STORES.fetch_add(1 << 32, Ordering::SeqCst)),
+            still_on_disk: AtomicBool::new(false),
         })
     }
 
@@ -174,6 +177,25 @@ impl LocalStore {
         self.write(Change::History, &|tx| {
             refuse_if(self.sync_ticket().0 != asked.0, "read before a deletion")?;
             put(tx, HISTORY, history)
+        })
+    }
+
+    pub fn replace_history(&self, history: &[StorablePage]) -> Result<()> {
+        let unvisit = format!("{UNVISIT} url = ?1 RETURNING url");
+        self.write(Change::Deletion, &|tx| {
+            let mut changed: BTreeMap<_, _> = history.iter().map(|new| (&new.0.url, new)).collect();
+            let mut touched = Vec::new();
+            for (url, Indexed { page, .. }) in self.pages.read().iter() {
+                let new = changed.get(url).map(|new| &new.0);
+                if new == Some(page) {
+                    changed.remove(url);
+                } else if new.is_none() && page.visit_count > 0 {
+                    touched.extend(urls(tx, &unvisit, [url])?);
+                }
+            }
+            let changed: Vec<_> = changed.into_values().cloned().collect();
+            touched.extend(put(tx, HISTORY, &changed)?);
+            Ok(touched)
         })
     }
 
@@ -210,20 +232,30 @@ impl LocalStore {
 
     fn write(&self, change: Change, work: Work<'_>) -> Result<()> {
         let mut disk = self.disk.lock();
-        let written = commit(&mut disk, change, work);
+        let ready = self.discard_refused();
+        let written = ready.and_then(|()| commit(&mut disk, change, work));
         if change == Change::Deletion {
             self.deletions.fetch_add(1, Ordering::SeqCst);
         }
         if change != Change::History && written.is_err() {
             self.pages.write().clear();
+            self.still_on_disk.store(true, Ordering::SeqCst);
             *disk = load(Path::new(":memory:"))?.0;
-            discard(&self.path)?;
+            self.discard_refused()?;
         }
         let rows = written?;
         let mut pages = self.pages.write();
         for (url, row) in rows {
             pages.remove(&url);
             pages.extend(row.map(|row| (url, row)));
+        }
+        Ok(())
+    }
+
+    fn discard_refused(&self) -> Result<()> {
+        if self.still_on_disk.load(Ordering::SeqCst) {
+            discard(&self.path)?;
+            self.still_on_disk.store(false, Ordering::SeqCst);
         }
         Ok(())
     }

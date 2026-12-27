@@ -394,7 +394,8 @@ gone from the source.
 **A CI script waits for its threads through futures, never `Thread.join`.** Up to Python 3.12 (Ubuntu 24.04's `python3`), a
 Ctrl-C that lands in `Thread.join(timeout)` marks the running thread as ended ([python/cpython#90882](https://github.com/python/cpython/issues/90882)),
 so later joins and Python's own exit skip it, and a thread that is still printing crashes the exit with `_enter_buffered_busy`
-(#17946). Run a thread that prints in a `ThreadPoolExecutor` and wait with `wait_until_done` in `gpui-tests.py`.
+(#17946). In `gpui-tests.py`, start every worker through a `WorkerPool`: it holds back a Ctrl-C while a worker starts, then
+stops children until every job has ended (#17986).
 
 **What a label reruns.** Adding `land` or `full-ci` starts `gpui.yml` again, and `scripts/ci/gpui-reuse.mjs` skips each job
 whose newest run on the same head passed. `GPUI crates` accepts that skip, and still compares the Mac report with the Linux

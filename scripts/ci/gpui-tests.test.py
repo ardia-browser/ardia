@@ -1,4 +1,5 @@
 import contextlib
+import faulthandler
 from fnmatch import fnmatchcase
 import importlib.util
 import io
@@ -38,13 +39,19 @@ codes = []
 running = []
 stripped = []
 interrupted = threading.Event()
+begun = threading.Event()
+MODE = sys.argv[3]
+STARTS_WORKERS_FROM_A_WORKER = sys.argv[2] in ("strips", "windows")
 
 
 def workers_ended():
-    return {thread.name for thread in threading.enumerate()} <= {"MainThread", "interrupt"}
+    return not any(thread.name.startswith(("ThreadPoolExecutor", "gpui-tests-heartbeat")) for thread in threading.enumerate())
 
 
 def child(*_, **__):
+    begun.set()
+    if MODE == "late":
+        time.sleep(0.5)
     with gpui.tracked_child([sys.executable, "-c", "import time; time.sleep(15)"], "child") as process:
         try:
             if process.wait():
@@ -56,6 +63,19 @@ def child(*_, **__):
 
 def lanes():
     gpui.run_lanes([[child]])
+
+
+def two_lanes():
+    gpui.run_lanes([[child], [child]])
+
+
+def windows():
+    gpui.run_libtest_job = child
+    names = list(gpui.WINDOWS_BESIDE_HARNESSES_WEIGHTS)
+    try:
+        gpui.run_windows_tests([gpui.LibtestJob("a", "b", Path("b"), Path("."), names, weight=1)], 2, lambda: None)
+    finally:
+        codes.extend([] if begun.is_set() else [True])
 
 
 def beside():
@@ -70,10 +90,7 @@ def libtests():
             time.sleep(1)
 
     job = gpui.LibtestJob("a", "b", Path("b"), Path("."), ("first",), weight=1)
-    try:
-        gpui.run_libtest_jobs([job], workers=1, race_limit=1, run_job=lingering)
-    finally:
-        codes.append(workers_ended())
+    gpui.run_libtest_jobs([job], workers=1, race_limit=1, run_job=lingering)
 
 
 def heartbeat():
@@ -84,12 +101,10 @@ def heartbeat():
         return []
 
     gpui.heartbeat_lines = lingering
-    try:
-        with gpui.heartbeat(interval=0.01):
-            while not stripped:
-                time.sleep(0.01)
-    finally:
-        codes.append(workers_ended())
+    codes.append(True)
+    with gpui.heartbeat(interval=0.01):
+        while not stripped:
+            time.sleep(0.01)
 
 
 def pack(doctests=lambda *_, **__: (0, 0)):
@@ -190,19 +205,47 @@ def interrupt():
     interrupted.set()
 
 
+def interrupt_a_starting_worker(start=threading.Thread.start):
+    def interrupted_start(thread):
+        start(thread)
+        if threading.current_thread() is threading.main_thread() and thread.name.startswith(("ThreadPoolExecutor", "gpui-tests")):
+            threading.Thread.start = start
+            while not (STARTS_WORKERS_FROM_A_WORKER or (begun.is_set() if MODE == "late" else gpui.ACTIVE_PROCESSES or stripped)):
+                time.sleep(0.01)
+            interrupted.set()
+            signal.raise_signal(signal.SIGINT)
+
+    threading.Thread.start = interrupted_start
+
+
+def interrupt_a_starting_child(popen=gpui.subprocess.Popen):
+    def interrupted_popen(*args, **options):
+        gpui.subprocess.Popen = popen
+        running.append(popen(*args, **options))
+        signal.raise_signal(signal.SIGINT)
+        return running[0]
+
+    gpui.subprocess.Popen = interrupted_popen
+
+
 signal.signal(signal.SIGINT, signal.default_int_handler)
-if not sys.argv[2].startswith("failed"):
+if MODE == "child":
+    interrupt_a_starting_child()
+elif MODE != "running":
+    interrupt_a_starting_worker()
+elif not sys.argv[2].startswith("failed"):
     threading.Thread(target=interrupt, name="interrupt", daemon=True).start()
 try:
     {
-        "lanes": lanes, "beside": beside, "libtests": libtests, "heartbeat": heartbeat, "pack": pack, "stage": stage, "listing": listing, "strips": strips,
+        "lanes": lanes, "two lanes": two_lanes, "windows": windows, "beside": beside, "libtests": libtests, "heartbeat": heartbeat, "pack": pack, "stage": stage, "listing": listing, "strips": strips,
         "failed doctests": lambda: pack(failed_doctests), "failed build": failed_build,
         "cargo": cargo, "captured": captured, "captured beside": lambda: gpui.run_lanes([], beside=captured),
         "macos listed": lambda: macos("listed"), "macos attached": lambda: macos("attached"),
     }[sys.argv[2]]()
     print("not interrupted")
 except BaseException as error:
-    print(type(error).__name__, "children stopped" if codes and all(codes) else f"children exited {codes}")
+    ended = "" if workers_ended() else ", a worker still running"
+    print(type(error).__name__, "children stopped" if codes and all(codes) and not ended else f"children exited {codes}{ended}")
 """
 
 
@@ -1074,7 +1117,7 @@ class DiscoveryTest(unittest.TestCase):
         for target, test in (
             ("integration", "platform::coordinator::platform::the_desktop_quit_command_waits_for_confirmation_and_can_be_retried"),
             ("integration", "platform::coordinator::platform::an_app_icon_picked_just_before_quitting_holds_the_drain_until_it_is_on_disk"),
-            ("ardia_app", "platform::browser_settings::settings_is_offered_login_item_on_linux_and_windows_but_not_default_browser"),
+            ("ardia_app", "platform::browser_settings::settings_is_offered_the_default_browser_and_login_item_on_linux_and_windows"),
             ("ardia_app", "platform::build_tests::a_build_without_a_bundle_reports_the_ardia_version_and_its_channel"),
             ("ardia_app", "platform::backend::notification_tests::a_hosted_background_launch_uses_silent_notifiers"),
             ("ardia_app", "platform::synthetic_input::tests::mixed_scrolls_stay_on_the_platform_input_path"),
@@ -1127,6 +1170,7 @@ class DiscoveryTest(unittest.TestCase):
             "platform::folder_watch::test_backend::a_change_handler_can_rewatch_and_flush_without_waiting_on_itself",
             "platform::coordinator_platform::tests::booting_applies_the_app_icon_only_when_a_saved_pick_changes_it",
             "platform::backend::system_state::this_windows_pc_reports_its_memory",
+            "platform::backend::system_probe::settings_reads_the_installed_browser_and_its_unnamed_open_command",
             "platform::doorbell_prompt::tests::the_desktop_prompt_offers_the_mac_choices_with_the_last_one_as_cancel",
             "platform::native_shell::tests::windows::a_failed_com_start_never_leaves_an_apartment_it_never_entered",
             "platform::native_shell::helpers::tests::a_helper_no_thread_could_watch_is_reaped_where_it_was_started",
@@ -2554,6 +2598,7 @@ class RunnerTest(unittest.TestCase):
                 process = popen.return_value
                 process.pid = 123
                 process.wait.side_effect = [subprocess.TimeoutExpired(str(exe), gpui.HARNESS_TIMEOUT), 1]
+                process.poll.side_effect = [None, 1]
                 with self.assertRaises(subprocess.TimeoutExpired):
                     gpui.run_harness_binary(exe, self.scratch, capture_output=True)
                 self.assertEqual(popen.call_args.kwargs["creationflags"], 512)
@@ -2565,6 +2610,24 @@ class RunnerTest(unittest.TestCase):
                 self.assertEqual(process.wait.call_args_list[0].kwargs["timeout"], gpui.HARNESS_TIMEOUT)
                 self.assertEqual(process.wait.call_count, 2)
                 self.assertIn(f"TIMEOUT after {gpui.HARNESS_TIMEOUT}s: harness {exe.name}", progress.getvalue())
+
+    def test_windows_stops_every_child_with_one_taskkill_and_names_only_the_ones_left(self):
+        def child(pid):
+            return SimpleNamespace(pid=pid, code=None, poll=lambda: child.codes.get(pid), wait=lambda timeout: 1, kill=lambda: None)
+
+        for left in ((), ("2",)):
+            with self.subTest(left=left):
+                child.codes = {}
+                calls = []
+
+                def taskkill(command, **_):
+                    calls.append(command[1:-2])
+                    child.codes.update({int(pid): 1 for pid in command[2:-2:2] if len(calls) > 1 or pid not in left})
+
+                with patch.object(gpui.os, "name", "nt"), patch.object(subprocess, "run", side_effect=taskkill), \
+                        patch.object(gpui, "ACTIVE_PROCESSES", [child(1), child(2), child(3)]):
+                    gpui.stop_active_processes()
+                self.assertEqual(calls, [["/PID", "1", "/PID", "2", "/PID", "3"], *(["/PID", pid] for pid in left)])
 
     def test_deadline_caps_each_timeout_and_names_what_it_stopped(self):
         now = [100.0]
@@ -6457,7 +6520,11 @@ class WindowsArchiveTest(unittest.TestCase):
         self.assertEqual(commands, [[str(exe), selector, *options] for _, selector, options, _ in gpui.GPUI_WINDOWS_CHECKS])
         short = lambda command, **options: (0, "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out;\n")
         with patch.object(gpui, "run_logged", side_effect=short), contextlib.redirect_stdout(io.StringIO()), \
-                self.assertRaisesRegex(ValueError, "window icon: exit 0, wanted 7 passed"):
+                self.assertRaisesRegex(ValueError, r"window icon: 6 tests passed, but GPUI_WINDOWS_CHECKS in scripts/ci/gpui-tests\.py expects 7\. .* under window_icon::, set its count there to 6$"):
+            gpui.run_gpui_windows_checks(standard)
+        none = lambda command, **options: (0, "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out;\n")
+        with patch.object(gpui, "run_logged", side_effect=none), contextlib.redirect_stdout(io.StringIO()), \
+                self.assertRaisesRegex(ValueError, r"no test ran for \S+\. Check its selector and ignore options in GPUI_WINDOWS_CHECKS in scripts/ci/gpui-tests\.py: .* #\[ignore\]$"):
             gpui.run_gpui_windows_checks(standard)
         failed = lambda command, **options: (101, "test result: FAILED. 6 passed; 1 failed;\n")
         with patch.object(gpui, "run_logged", side_effect=failed), contextlib.redirect_stdout(io.StringIO()), \
@@ -8377,19 +8444,17 @@ unused = { path = "unused", optional = true }
         self.assertIn("all 2 listed tests passed exactly once across 2 shards", out.getvalue())
 
 
-    def test_an_interrupt_that_does_not_wake_the_main_thread_still_stops_every_wait(self):
-        cases = ("lanes", "beside", "libtests", "heartbeat", "pack", "failed doctests", "stage", "listing", "macos listed", "macos attached", "strips",
-                 "failed build", "cargo", "captured", "captured beside")
+    def check_interrupts(self, cases):
         running = {
-            case: subprocess.Popen(
-                [sys.executable, "-IBc", MISSED_INTERRUPT, gpui.__file__, case],
+            (case, mode): subprocess.Popen(
+                [sys.executable, "-IBc", MISSED_INTERRUPT, gpui.__file__, case, mode],
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
             )
-            for case in cases
+            for case, mode in cases
         }
         try:
-            for case, process in running.items():
-                with self.subTest(case=case):
+            for (case, mode), process in running.items():
+                with self.subTest(case=case, mode=mode):
                     output, _ = process.communicate(timeout=60)
                     error = "ValueError" if case.startswith("failed") else "KeyboardInterrupt"
                     self.assertEqual(output.splitlines()[-1:], [f"{error} children stopped"], output)
@@ -8397,6 +8462,51 @@ unused = { path = "unused", optional = true }
             for process in running.values():
                 process.kill()
                 process.communicate()
+
+    def test_an_interrupt_that_does_not_wake_the_main_thread_still_stops_every_wait(self):
+        self.check_interrupts((case, "running") for case in (
+            "lanes", "beside", "libtests", "heartbeat", "pack", "failed doctests", "stage", "listing", "macos listed",
+            "macos attached", "strips", "failed build", "cargo", "captured", "captured beside", "windows",
+        ))
+
+    def test_an_interrupt_while_a_worker_starts_stops_every_child_and_waits_for_every_worker(self):
+        self.check_interrupts((case, "starting") for case in (
+            "lanes", "two lanes", "beside", "libtests", "heartbeat", "pack", "stage", "strips", "listing", "macos listed",
+            "macos attached", "windows",
+        ))
+
+    def test_a_child_that_starts_just_after_an_interrupt_is_stopped_too(self):
+        self.check_interrupts((case, "late") for case in (
+            "lanes", "two lanes", "beside", "libtests", "pack", "stage", "listing", "macos listed", "macos attached", "windows",
+        ))
+
+    def test_an_interrupt_while_a_child_starts_stops_that_child(self):
+        self.check_interrupts((case, "child") for case in ("captured", "cargo"))
+
+    def test_every_worker_starts_through_the_pool_that_holds_interrupts_back(self):
+        source = Path(gpui.__file__).read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r".*ThreadPoolExecutor.*", source), [
+            "from concurrent.futures import CancelledError, ThreadPoolExecutor", "class WorkerPool(ThreadPoolExecutor):",
+        ])
+
+    def test_an_interrupt_is_held_only_for_the_block_and_only_on_the_main_thread(self):
+        seen = []
+        with patch.object(gpui.signal, "signal") as install, \
+                patch.object(gpui.signal, "getsignal", return_value=lambda *interrupt: seen.append(interrupt)) as found:
+            with gpui.interrupts_held():
+                install.call_args.args[1](2, None)
+                self.assertEqual(seen, [])
+            self.assertEqual(seen, [(2, None)])
+            self.assertIs(install.call_args.args[1], found.return_value)
+            install.reset_mock()
+            for handler in (gpui.signal.SIG_IGN, gpui.signal.SIG_DFL, None):
+                found.return_value = handler
+                with gpui.interrupts_held():
+                    pass
+            with gpui.ThreadPoolExecutor(max_workers=1) as pool:
+                found.return_value = print
+                pool.submit(lambda: gpui.interrupts_held().__enter__()).result(20)
+            install.assert_not_called()
 
     def test_only_threads_that_never_print_run_outside_a_pool(self):
         source = Path(gpui.__file__).read_text(encoding="utf-8")
@@ -8569,20 +8679,73 @@ unused = { path = "unused", optional = true }
         with patch.dict(os.environ, {}, clear=False), \
                 patch.object(shutil, "which", return_value="/usr/bin/rustup"):
             os.environ.pop("RUSTUP_TOOLCHAIN", None)
-            with patch.object(subprocess, "run", side_effect=[fake_list, ok_probe]) as run:
+            with patch.object(sys.modules[__name__], "run_tool", side_effect=[fake_list, ok_probe]) as run:
                 ensure_rust_toolchain()
             self.assertEqual(os.environ.get("RUSTUP_TOOLCHAIN"), "stable-x86_64-unknown-linux-gnu")
             self.assertEqual(run.call_count, 2)
             os.environ.pop("RUSTUP_TOOLCHAIN", None)
-            with patch.object(subprocess, "run", side_effect=[fake_list, fail_probe, ok_probe]) as run:
+            with patch.object(sys.modules[__name__], "run_tool", side_effect=[fake_list, fail_probe, ok_probe]) as run:
                 ensure_rust_toolchain()
             self.assertNotIn("RUSTUP_TOOLCHAIN", os.environ)
             self.assertEqual(run.call_args_list[2].args[0], ["rustc", "--version"])
             pinned = SimpleNamespace(returncode=0, stdout="1.100.0-x86_64-unknown-linux-gnu (default)\n")
-            with patch.object(subprocess, "run", return_value=pinned) as run:
+            with patch.object(sys.modules[__name__], "run_tool", return_value=pinned) as run:
                 ensure_rust_toolchain()
             self.assertNotIn("RUSTUP_TOOLCHAIN", os.environ)
             self.assertEqual(run.call_count, 1)
+
+    def test_a_stuck_tool_at_startup_is_stopped_with_its_children_and_named(self):
+        script = self.root / "stuck.py"
+        script.write_text(
+            "import subprocess, sys, time\n"
+            "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+            "open(sys.argv[1], 'w').write(str(child.pid))\n"
+            "time.sleep(60)\n",
+        )
+        started = time.monotonic()
+        with self.assertRaises(SystemExit) as stopped:
+            run_tool([sys.executable, str(script), str(self.root / "pid")], 5)
+        self.assertLess(time.monotonic() - started, 30)
+        self.assertRegex(str(stopped.exception), r"stuck\.py.*took over 5s, so no test ran")
+        child = int((self.root / "pid").read_text())
+        self.assertNotIn(child, {pid for pid, _, command in gpui.process_table() if "defunct" not in command})
+
+    def test_every_tool_called_before_the_tests_has_a_time_limit(self):
+        source = Path(__file__).read_text(encoding="utf-8")
+        body = source[source.index("\ndef ensure_rust_toolchain("):source.index("\ndef iter_test_ids(")]
+        self.assertNotIn("subprocess", body)
+        self.assertEqual(len(re.findall(r"run_tool\(", body)), 3)
+
+    def test_a_test_that_hangs_names_the_line_and_ends_its_worker_and_its_children(self):
+        pid = self.root / "pid"
+        worker = subprocess.run(
+            [sys.executable, "-IB", __file__, "--worker"], input="StuckTest.test_waits\n", capture_output=True, text=True,
+            env={**os.environ, "GPUI_TESTS_STUCK_SECONDS": "5", "GPUI_TESTS_STUCK_PID": str(pid)}, timeout=60,
+        )
+        self.assertEqual(worker.returncode, 1)
+        self.assertEqual(worker.stdout, "")
+        self.assertIn("in test_waits", worker.stderr)
+        child = int(pid.read_text())
+        self.assertNotIn(child, {row for row, _, command in gpui.process_table() if "defunct" not in command})
+
+
+class StuckTest(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get("GPUI_TESTS_STUCK_PID"), "only for the test of the time limit")
+    def test_waits(self):
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
+        Path(os.environ["GPUI_TESTS_STUCK_PID"]).write_text(str(child.pid))
+        child.wait()
+
+
+def run_tool(command, limit, **options):
+    with tempfile.TemporaryFile() as output, gpui.tracked_child(
+        command, command[0], stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.DEVNULL, **options,
+    ) as process:
+        try:
+            code = process.wait(timeout=limit)
+        except subprocess.TimeoutExpired:
+            raise SystemExit(f"gpui-tests.test.py: `{shlex.join(command)}` took over {limit}s, so no test ran") from None
+        return SimpleNamespace(returncode=code, stdout=gpui.read_log(output))
 
 
 def ensure_rust_toolchain():
@@ -8591,7 +8754,7 @@ def ensure_rust_toolchain():
     rustup = shutil.which("rustup")
     if not rustup:
         return
-    listed = subprocess.run([rustup, "toolchain", "list"], text=True, capture_output=True)
+    listed = run_tool([rustup, "toolchain", "list"], 60)
     if listed.returncode != 0:
         return
     toolchains = [line.strip() for line in listed.stdout.splitlines() if line.strip()]
@@ -8607,17 +8770,15 @@ def ensure_rust_toolchain():
     if not candidate and toolchains:
         candidate = toolchains[0].split()[0]
     if candidate:
-        probe = subprocess.run(
-            ["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"],
-            cwd=gpui.REPO,
-            env={**os.environ, "RUSTUP_TOOLCHAIN": candidate},
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+        probe = run_tool(
+            ["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"], 60,
+            cwd=gpui.REPO, env={**os.environ, "RUSTUP_TOOLCHAIN": candidate},
         )
         if probe.returncode == 0:
             os.environ["RUSTUP_TOOLCHAIN"] = candidate
             return
-    subprocess.run(["rustc", "--version"], cwd=gpui.REPO, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if shutil.which("rustc"):
+        run_tool(["rustc", "--version"], 300, cwd=gpui.REPO)
 
 
 def iter_test_ids(suite):
@@ -8628,9 +8789,29 @@ def iter_test_ids(suite):
             yield f"{item.__class__.__name__}.{item._testMethodName}"
 
 
+def end_stuck_worker(traces):
+    faulthandler.dump_traceback(file=traces)
+    traces.flush()
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        children = {}
+        for pid, parent, _ in gpui.process_table():
+            children.setdefault(parent, set()).add(pid)
+        left, stopped = [os.getpid()], set()
+        while left:
+            started = children.get(left.pop(), set()) - stopped
+            stopped |= started
+            left.extend(started)
+        for pid in stopped - {os.getpid()}:
+            with contextlib.suppress(OSError):
+                os.kill(pid, 9)
+    os._exit(1)
+
+
 def run_worker():
     protocol = os.fdopen(os.dup(1), "w", buffering=1, encoding="utf-8")
     stderr_capture = tempfile.TemporaryFile(mode="w+b")
+    traces = os.fdopen(os.dup(2), "w")
+    limit = gpui.timeout_seconds("GPUI_TESTS_STUCK_SECONDS", 600)
     with open(os.devnull, "wb") as sink:
         os.dup2(sink.fileno(), 1)
     os.dup2(stderr_capture.fileno(), 2)
@@ -8644,7 +8825,13 @@ def run_worker():
         stderr_capture.truncate(0)
         suite = unittest.defaultTestLoader.loadTestsFromName(test_id, module)
         result = unittest.TestResult()
+        stuck = threading.Timer(limit, end_stuck_worker, [traces])
+        stuck.daemon = True
+        stuck.start()
+        faulthandler.dump_traceback_later(limit + 60, exit=True, file=traces)
         suite.run(result)
+        faulthandler.cancel_dump_traceback_later()
+        stuck.cancel()
         sys.stderr.flush()
         if result.errors or result.failures:
             status = "error" if result.errors else "fail"

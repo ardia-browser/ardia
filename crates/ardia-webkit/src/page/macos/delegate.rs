@@ -337,10 +337,7 @@ crate::context_menu::mac::present(
                             let _: () =
                                 msg_send![&**window, deminiaturize: std::ptr::null::<AnyObject>()];
                         }
-                        let _: () = msg_send![
-                            &**window,
-                            makeKeyAndOrderFront: std::ptr::null::<AnyObject>()
-                        ];
+                        ardia_engine::macos::platform::show_in_front_with_keyboard(ardia_engine::NativeWindowHandle(std::ptr::from_ref(&**window).cast_mut().cast()));
                     }
                 }
                 self.emit(WebKitEvent::ActivateForPictureInPicture { from_other_app });

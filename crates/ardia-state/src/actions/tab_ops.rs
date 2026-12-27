@@ -436,9 +436,23 @@ impl Tx<'_> {
             {
                 self.close_window(&from, false);
             }
-            self.activate(id);
+            if !self.arrives_behind(&tab.profile_id, id, window) {
+                self.activate(id);
+            }
         }
         Ok(())
+    }
+
+    fn arrives_behind(&mut self, profile: &ProfileId, id: &TabId, window: &WindowId) -> bool {
+        if !self.moves_behind || self.s.active_tab(window.as_str()).is_none() {
+            return false;
+        }
+        if let Some(w) = self.window_mut(window) {
+            w.active_tab_ids
+                .entry(profile.clone())
+                .or_insert_with(|| id.clone());
+        }
+        true
     }
 
     pub(super) fn navigate(&mut self, id: &TabId, input: &str) -> Result<(), ActionError> {

@@ -37,6 +37,7 @@
 #                    org, so these can queue. A command that builds Rust there gets a warning, since it compiles cold.
 #   --runner windows|windows-latest|windows-arm  run it under Git Bash with the MSVC Rust toolchain on Blacksmith's Windows
 #                    Server 2025 (x64), GitHub's windows-latest (x64) or windows-11-arm (Arm64); these always go to CI.
+#                    Testing gpui_windows without gpui_platform gets a warning, since that test program can't start.
 #                    Use windows-latest for what needs the desktop, such as film-flow. Windows clippy and tests, then
 #                    attached-window captures:
 #                    scripts/agent/run --runner windows -- scripts/gpui-checks.sh --touched clippy test
@@ -49,6 +50,13 @@
 #                    ~/ardia/target/agent-run-<slot>, seeded from that Mac's warm origin/main snapshot when it is
 #                    still empty (scripts/agent/warm-main --seed). Its stdout and stderr stream back, and the worktree and ref are
 #                    removed when it ends; a run left behind by a dropped connection keeps going and is swept after a day.
+#   --warm           with --host: keep one checkout (~/.cache/ardia-warm-check) and one build folder
+#                    (~/ardia/target/agent-run-warm-check) on that Mac between runs, and write only the files that differ
+#                    from the last run there, so cargo rebuilds only what changed. Runs with --warm take turns on that Mac, a
+#                    run stops itself at --timeout even when the connection dropped, and its SSH calls share one
+#                    connection that stays open for 10 minutes. Every --host run there deletes the build folder when it
+#                    is too large, unused for a day or the disk is short (scripts/agent/build-folders --warm-check).
+#                    It can't take --artifact or --fail-on-revert. scripts/agent/remote-check uses it.
 #   --artifact PATH  a repository-relative file or folder the command makes; a CI run sends it back to the same path
 #                    when it passes, a --host run (rsync) whatever its status if the command made or changed it;
 #                    target/… is read from that slot's CARGO_TARGET_DIR only when the command passes and wrote it.
@@ -68,7 +76,8 @@
 #                    --test NAME or another target, since doctests can't be built on their own.
 #                    It goes to CI, or to --host, and can't take --local or --artifact:
 #                    scripts/agent/run --fail-on-revert crates/ardia-fs/src/lib.rs -- cargo test -p ardia-app --lib replaced
-#   --timeout SECS   how long to wait for the CI or --host run (default 5400). Run this with run_in_background.
+#   --timeout SECS   how long to wait for the CI or --host run (default 5400). Run this with run_in_background. CI itself
+#                    stops a command after 60 minutes; the default leaves it time to queue and to return its --artifact.
 # agent-check/<nonce> is public, so before anything is pushed there a run stops with 65 when a file named PRIVATE is
 # anywhere in the worktree (ignored or not) or in a folder above it up to the main checkout, or when a commit that isn't
 # on origin has a message line starting with "Private:". It names the file or commit, and no option skips this: use a
@@ -97,13 +106,14 @@ say() { printf 'run: %s\n' "$*" >&2; }
 here="$(cd "$(dirname "$0")" && pwd -P)"
 . "$here/../lib/current-copy.sh"
 refuse_old_copy "$0"
-check=0 wait="" as="${AC_LOCKED_AS:-}" mode=auto artifact="" runner=macos runner_given=0 timeout=5400 host="" downloads="" no_download=0 reverts=()
+check=0 wait="" as="${AC_LOCKED_AS:-}" mode=auto artifact="" runner=macos runner_given=0 timeout=5400 host="" downloads="" no_download=0 warm=0 reverts=()
 while [[ $# -gt 0 && "$1" != "--" ]]; do
   case "$1" in
     -h | --help) help ;;
     --check) check=1; shift ;;
     --local) mode=local; shift ;;
     --ci) mode=ci; shift ;;
+    --warm) warm=1; shift ;;
     --no-download) no_download=1; shift ;;
     --wait | --as | --artifact | --runner | --timeout | --host | --download | --fail-on-revert)
       [[ $# -ge 2 ]] || { say "$1 needs a value"; usage; }
@@ -152,6 +162,10 @@ fi
 if [[ -n "$host" ]]; then
   [[ $mode == auto ]] || { say "--host can't go with --local or --ci"; usage; }
   mode=host
+fi
+if ((warm == 1)) && [[ -z "$host" || -n "$artifact" || ${#reverts[@]} -gt 0 ]]; then
+  say "--warm keeps a checkout on another Mac, so it needs --host and can't take --artifact or --fail-on-revert"
+  usage
 fi
 [[ -z "$wait" ]] && { [[ $mode == local || $mode == host ]] && wait=500 || wait=60; }
 [[ "$wait$timeout" =~ ^[0-9]+$ ]] || { say "--wait and --timeout take whole numbers"; usage; }
@@ -386,6 +400,24 @@ if [[ $runner == macos-26 || $runner == macos-15 ]]; then
   [[ -z "$rust_build" ]] || say "warning: $runner has no Rust build cache, so what $rust_build compiles there starts cold and takes 15 minutes or more, against about 5 on --runner macos. Use --runner macos unless the command needs $runner itself; sending it anyway"
 fi
 
+tests_gpui_windows_alone() {
+  local text="$*" continued=$'\\\n' part
+  text=${text//"$continued"/ }
+  text=${text//[\"\']/ }
+  local tests='(^|[[:space:]/])cargo([[:space:]]+\+[^[:space:]]+)?[[:space:]]+(test|t|nextest)([[:space:]]|$)'
+  local package_flag='(^|[[:space:]])(-p[[:space:]=]*|--package[[:space:]=]+)'
+  local picks_windows="${package_flag}gpui_windows([[:space:]]|$)"
+  local brings_the_manifest="$package_flag(gpui_platform|gpui|ardia-app|ardia-app-host)([[:space:]]|$)"
+  while IFS= read -r part; do
+    [[ "$part" =~ $tests && "$part" =~ $picks_windows ]] || continue
+    [[ "$part" =~ $brings_the_manifest || "$part" =~ (^|[[:space:]])--no-run([[:space:]]|$) ]] || return 0
+  done <<<"${text//[;&|()]/$'\n'}"
+  return 1
+}
+if [[ $runner == windows* ]] && tests_gpui_windows_alone "$@"; then
+  say "warning: tests of gpui_windows alone end at once with STATUS_ENTRYPOINT_NOT_FOUND, because gpui_platform turns on the manifest they need. Use cargo test -p gpui_windows -p gpui_platform --features gpui_windows/test-support --lib; sending it anyway"
+fi
+
 index=$(mktemp "${TMPDIR:-/tmp}/agent-run-index.XXXXXX") || exit 1
 cleanup_index() { rm -f "$index"; }
 trap cleanup_index EXIT
@@ -531,8 +563,8 @@ least_loaded_mac() {
   return 1
 }
 remote_start() {
-  printf 'run=%q repo=%q commit=%q nonce=%q artifact=%q wait=%q as=%q who=%q check=%q timeout=%q command_line=%q warm_seed=%q\n' \
-    "$remote_run" "$remote_repo" "$commit" "$nonce" "$artifact" "$wait" "$as" "$who" "$check" "$timeout" "$command_line" "${ARDIA_WARM_SEED:-1}"
+  printf 'run=%q repo=%q commit=%q nonce=%q artifact=%q wait=%q as=%q who=%q check=%q timeout=%q command_line=%q warm_seed=%q warm=%q\n' \
+    "$remote_run" "$remote_repo" "$commit" "$nonce" "$artifact" "$wait" "$as" "$who" "$check" "$timeout" "$command_line" "${ARDIA_WARM_SEED:-1}" "$warm"
   cat <<'REMOTE'
 {
   trap '' HUP PIPE INT TERM
@@ -552,12 +584,16 @@ remote_start() {
     case $stamp in '' | *[!0-9]*) continue ;; esac
     [ $((now - stamp)) -gt 86400 ] && git -C "$repo" update-ref -d "$ref"
   done
-  if ! git -C "$repo" -c core.hooksPath=/dev/null worktree add -q --detach "$run/tree" "$commit" >&2; then
+  checked_out() {
+    [ "$warm" = 1 ] || { git -C "$repo" -c core.hooksPath=/dev/null worktree add -q --detach "$run/tree" "$commit"; return; }
+    git -C "$repo" worktree add -q --no-checkout --detach "$run/tree" "$commit" && git -C "$run/tree" checkout -q "$commit" -- scripts/agent scripts/lib
+  }
+  if ! checked_out >&2; then
     git -C "$repo" update-ref -d "refs/agent-check/$nonce" 2>/dev/null
     echo checkout >"$run/status"
     exit 0
   fi
-  export run repo nonce artifact wait as who check command_line warm_seed
+  export run repo commit nonce artifact wait as who check command_line warm_seed warm timeout
   : >"$run/out"
   : >"$run/err"
   cat >"$run/job" <<'JOB'
@@ -570,11 +606,37 @@ set -m
 if [ -e "$run/stop" ]; then
   status=143
 else
-  AC_LOCKED_STARTED="$run/started" scripts/agent/locked cargo ${lane[@]+"${lane[@]}"} --wait "$wait" ${as:+--as "$as"} -- \
+  hold=()
+  if [ "$warm" = 1 ]; then
+    export kept="$HOME/.cache/ardia-warm-check"
+    mkdir -p "$kept"
+    if command -v lockf >/dev/null 2>&1; then hold=(lockf -k -t "$wait" "$kept/lock"); else hold=(flock -E 75 -w "$wait" "$kept/lock"); fi
+  fi
+  AC_LOCKED_STARTED="$run/started" ${hold[@]+"${hold[@]}"} scripts/agent/locked cargo ${lane[@]+"${lane[@]}"} --wait "$wait" ${as:+--as "$as"} -- \
     bash "$run/in-slot" "$@" &
-  echo $! >"$run/pid"
-  wait $!
+  job=$!
+  echo "$job" >"$run/pid"
+  watch=""
+  if [ "$warm" = 1 ]; then
+    {
+      while [ "$SECONDS" -lt "$timeout" ]; do sleep 1; done
+      : >"$run/expired"
+      kill -TERM -- "-$job"
+      sleep 10
+      kill -KILL -- "-$job"
+    } 2>/dev/null &
+    watch=$!
+  fi
+  wait "$job"
   status=$?
+  if [ "$warm" = 1 ] && { [ -e "$run/expired" ] || [ -e "$run/stop" ]; }; then
+    for _ in {1..120}; do
+      kill -0 -- "-$job" 2>/dev/null || break
+      sleep 0.1
+    done
+  fi
+  if [ -e "$run/expired" ]; then status=expired; fi
+  [ -z "$watch" ] || kill -TERM -- "-$watch" 2>/dev/null
 fi
 if [ -n "$artifact" ] && { [ -e "$run/tree/$artifact" ] || [ -L "$run/tree/$artifact" ]; } &&
   [ -n "$(git -C "$run/tree" status --porcelain --ignored --untracked-files=all -- "$artifact" 2>/dev/null)" ]; then
@@ -587,12 +649,28 @@ echo "$status" >"$run/status.part" && mv "$run/status.part" "$run/status"
 JOB
   cat >"$run/in-slot" <<'SLOT'
 export CARGO_TARGET_DIR="$repo/target/agent-run-${AC_LOCKED_CARGO_SLOT:-slot}"
-if ! (set -o pipefail && git ls-files -z | xargs -0 touch -h); then
+if [ "$warm" = 1 ]; then
+  export CARGO_TARGET_DIR="$repo/target/agent-run-warm-check"
+  if [ ! -e "$kept/tree/.git" ] || ! git -C "$kept/tree" rev-parse -q --verify HEAD >/dev/null 2>&1; then
+    rm -rf "$kept/tree"
+    git -C "$repo" worktree add -q -f --no-checkout --detach "$kept/tree" "$commit" || exit 70
+  fi
+  cd "$kept/tree" && rm -f "$(git rev-parse --git-path index.lock)" || exit 70
+  git update-index -q --refresh >/dev/null
+  if ! git -c core.hooksPath=/dev/null checkout -q -f --detach "$commit" || ! git clean -q -f -d; then
+    echo "run: couldn't bring the kept checkout in $kept/tree to this snapshot" >&2
+    exit 70
+  fi
+elif ! (set -o pipefail && git ls-files -z | xargs -0 touch -h); then
   echo "run: couldn't mark this checkout's sources as new, so cargo could reuse another run's build from $CARGO_TARGET_DIR; stopping" >&2
   exit 70
 fi
 [ "$warm_seed" != 0 ] && [ -f scripts/lib/warm-seed.sh ] && . scripts/lib/warm-seed.sh && ARDIA_WARM_SEED=1 ardia_warm_prepare "$CARGO_TARGET_DIR"
-[ -x scripts/agent/build-folders ] && scripts/agent/build-folders --prune "$CARGO_TARGET_DIR"
+cap_warm_check() { [ ! -d "$repo/target/agent-run-warm-check" ] || scripts/agent/build-folders --warm-check >&2; }
+if [ "$warm" = 0 ] && [ -x scripts/agent/build-folders ]; then
+  scripts/agent/build-folders --prune "$CARGO_TARGET_DIR"
+  cap_warm_check
+fi
 [ -f scripts/lib/warm-seed.sh ] && . scripts/lib/warm-seed.sh && ardia_mark_disposable "$CARGO_TARGET_DIR"
 : >"$run/began"
 case $artifact in
@@ -607,6 +685,7 @@ esac
 "$@"
 status=$?
 declare -F ardia_mark_disposable >/dev/null && ardia_mark_disposable "$CARGO_TARGET_DIR"
+[ "$warm" = 0 ] || cap_warm_check
 case $artifact in
   target/?*)
     built="$CARGO_TARGET_DIR/${artifact#target/}"
@@ -639,7 +718,7 @@ SLOT
     fi
     rm -f "$run/chunk"
   }
-  end=$((SECONDS + timeout))
+  end=$((SECONDS + timeout + warm * 20))
   ticks=0
   while [ ! -e "$run/status" ] && [ "$SECONDS" -lt "$end" ]; do
     pump
@@ -720,8 +799,18 @@ host_refuses() {
 run_on_host() {
   local target=$1 push_error reply state code started fetch
   host_status=75
+  local receiver=()
+  if ((warm == 1)); then
+    receiver=("--receive-pack=git -c transfer.hideRefs=refs/ -c transfer.hideRefs=!refs/heads/main -c transfer.hideRefs=!refs/remotes/origin/main -c transfer.hideRefs=!refs/agent-check receive-pack")
+    local warm_note=", or the checkout that --warm runs share,"
+    . "$here/../lib/shared-ssh.sh"
+    share_ssh "$target" || { host_why="couldn't reach $target"; return 1; }
+    ssh_options=("${shared_ssh[@]}" "${ssh_options[@]}")
+  fi
   host_refuses "$target" && return 1
-  if ! push_error=$(GIT_SSH_COMMAND="ssh ${ssh_options[*]}" git push -q --no-verify "$target:$remote_repo" "$commit:refs/agent-check/$nonce" 2>&1); then
+  local quoted_options
+  printf -v quoted_options ' %q' "${ssh_options[@]}"
+  if ! push_error=$(GIT_SSH_COMMAND="ssh$quoted_options" git push -q --no-verify ${receiver[@]+"${receiver[@]}"} "$target:$remote_repo" "$commit:refs/agent-check/$nonce" 2>&1); then
     host_why="couldn't push the snapshot to $target:$remote_repo (${push_error%%$'\n'*})"
     return 1
   fi
@@ -746,6 +835,10 @@ run_on_host() {
         host_why="couldn't check the snapshot out in $target:$remote_repo"
         return 1
       fi
+      if [[ "$code" == expired ]]; then
+        say "it didn't end within ${timeout}s, so it was stopped on $target"
+        exit 75
+      fi
       [[ "$code" =~ ^[0-9]+$ ]] || code=1
       ;;
     running)
@@ -767,7 +860,7 @@ run_on_host() {
   esac
   if [[ "$started" != started ]]; then
     host_status=$code
-    if ((code == 75)); then host_why="every cargo slot on $target stayed busy for ${wait}s"; else host_why="it didn't start on $target (exit $code)"; fi
+    if ((code == 75)); then host_why="every cargo slot on $target${warm_note:-} stayed busy for ${wait}s"; else host_why="it didn't start on $target (exit $code)"; fi
     return 1
   fi
   if [[ "$fetch" == artifact ]]; then

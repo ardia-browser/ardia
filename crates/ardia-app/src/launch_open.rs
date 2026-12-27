@@ -565,7 +565,7 @@ impl AppCoordinator {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::Arc;
 
     use ardia_engine::{BrowserEngine, MockBrowserEngine};
@@ -1096,6 +1096,14 @@ mod tests {
     }
 
     fn app_with_hooks(dir: &std::path::Path, hooks: serde_json::Value) -> Arc<AppCoordinator> {
+        app_with_hooks_on(dir, hooks, Arc::new(MockBrowserEngine::started()))
+    }
+
+    pub(crate) fn app_with_hooks_on(
+        dir: &std::path::Path,
+        hooks: serde_json::Value,
+        engine: Arc<dyn BrowserEngine>,
+    ) -> Arc<AppCoordinator> {
         std::fs::create_dir_all(dir.join("config")).expect("config dir");
         std::fs::write(dir.join("config/hooks.json"), hooks.to_string()).expect("hooks");
         let mut approvals = ardia_state::automation_rules::Approvals::default();
@@ -1112,7 +1120,6 @@ mod tests {
         let store = Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("launch-hooks"),
         ));
-        let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
         let app = AppCoordinator::new(
             store,
             engine,

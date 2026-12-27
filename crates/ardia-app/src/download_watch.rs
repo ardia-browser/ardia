@@ -404,22 +404,23 @@ impl AppCoordinator {
                         let mut download = state_download(Some(dir.clone()), &item);
                         let row = known.get(item.id.as_str()).copied();
                         keep_known_tab(row, &mut download);
-                        if row.is_some_and(|row| {
-                            relisted_unchanged(row, &download)
-                                && (!first || me.first_listing_agrees(row, &item))
-                        }) {
-                            continue;
-                        }
                         if known_before.as_ref().is_some_and(|known_before| {
                             let row_before = known_before.get(item.id.as_str()).copied();
                             changed_during_list(&before, &after, [row_before, row], &item.id)
                         }) {
                             continue;
                         }
+                        if row.is_some_and(|row| {
+                            relisted_unchanged(row, &download)
+                                && (!first || me.first_listing_agrees(row, &item))
+                        }) {
+                            continue;
+                        }
                         let shown = me.store().snapshot().downloads.clone();
-                        let adopted = match row {
-                            Some(_) => shown.adopts_from_engine(&download),
-                            None => shown.adopts_new_from_engine(&download),
+                        let adopted = if row.is_none() && std::sync::Arc::ptr_eq(&after, &shown) {
+                            shown.adopts_new_from_engine(&download)
+                        } else {
+                            shown.adopts_from_engine(&download)
                         };
                         if !adopted {
                             hidden += 1;
@@ -465,10 +466,11 @@ impl AppCoordinator {
 
 impl AppCoordinator {
     fn first_listing_agrees(&self, row: &Download, item: &DownloadItem) -> bool {
+        if !row.extra.is_empty() {
+            return false;
+        }
         let noted = self.note_download_item(item.clone());
-        row.extra.is_empty()
-            && (noted.path == item.path
-                || (noted.path == row.path && noted.filename == row.filename))
+        noted.path == item.path || (noted.path == row.path && noted.filename == row.filename)
     }
 
     fn retry_engine_removals(
@@ -1065,11 +1067,14 @@ mod tests {
         }
     }
 
+    type WhileListing = std::sync::Arc<parking_lot::Mutex<Option<Box<dyn FnOnce() + Send>>>>;
+
     struct Listing {
         app: std::sync::Arc<AppCoordinator>,
         engine: std::sync::Arc<dyn ardia_engine::BrowserEngine>,
         dir: String,
         answer: std::sync::Arc<parking_lot::Mutex<Value>>,
+        while_listing: WhileListing,
         dispatches: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     }
 
@@ -1086,8 +1091,15 @@ mod tests {
             });
             let answer = std::sync::Arc::new(parking_lot::Mutex::new(json!({ "downloads": [] })));
             let given = answer.clone();
+            let while_listing = WhileListing::default();
+            let meanwhile = while_listing.clone();
             let mock = ardia_engine::MockBrowserEngine::started();
-            mock.set_service_handler("ac_downloads_list", move |_, _| Ok(given.lock().clone()));
+            mock.set_service_handler("ac_downloads_list", move |_, _| {
+                if let Some(change) = meanwhile.lock().take() {
+                    change();
+                }
+                Ok(given.lock().clone())
+            });
             let engine: std::sync::Arc<dyn ardia_engine::BrowserEngine> = std::sync::Arc::new(mock);
             let config = crate::CoordinatorConfig::default();
             let app = AppCoordinator::new(std::sync::Arc::new(store), engine.clone(), config);
@@ -1100,6 +1112,7 @@ mod tests {
                 engine,
                 dir,
                 answer,
+                while_listing,
                 dispatches,
             }
         }
@@ -1228,6 +1241,45 @@ mod tests {
         let there = list.get(&moved).expect("kept");
         assert_eq!(there.path, "/home/me/Moved/there.bin");
         assert_eq!(scene.ask(&items, true), 1, "the row already points there");
+    }
+
+    #[test]
+    fn the_mover_hears_nothing_about_a_row_that_changed_while_the_engine_listed() {
+        let scene = Listing::new();
+        let Some(mover) = scene.app.download_mover() else {
+            return;
+        };
+        let id = fresh_id();
+        let items = [listed_row(&id, 0.0, "finished")];
+        scene.save_as_listed(&items);
+        let mut changed = scene.list();
+        let mut row = changed.get(&id).expect("saved").clone();
+        row.url = String::new();
+        changed.upsert(row);
+        assert_ne!(changed.get(&id), scene.list().get(&id));
+        let app = scene.app.clone();
+        *scene.while_listing.lock() = Some(Box::new(move || {
+            let mut state = (*app.store().snapshot()).clone();
+            state.downloads = std::sync::Arc::new(changed);
+            app.store().replace(state);
+        }));
+        assert_eq!(scene.ask(&items, true), 1, "only the listing itself");
+        let path = format!("/home/me/Downloads/{id}.bin");
+        let refusal = mover.move_download(&path, "/not/approved").reason();
+        assert_eq!(refusal, "notADownload");
+    }
+
+    #[test]
+    fn a_transfer_listed_twice_ends_as_its_last_report_says() {
+        let scene = Listing::new();
+        let id = fresh_id();
+        let [ended, running] = ["finished", "downloading"].map(|at| listed_row(&id, 0.0, at));
+        let mut list = DownloadList::default();
+        list.note_engine_listed(&scene.dir, f64::MAX);
+        scene.restart_with(&list);
+        scene.ask(&[ended, running], true);
+        let list = scene.list();
+        assert!(!list.get(&id).expect("adopted while it ran").is_active());
     }
 
     #[test]

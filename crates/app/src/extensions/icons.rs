@@ -1,12 +1,15 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
+use std::time::Instant;
 
 use engine::ExtensionActionStates;
 use serde_json::Value;
-use state::TabId;
+use state::{ProfileId, TabId};
 use ui::host_data::ExtensionItem;
+use ui::primitives::favicon::readers::{self, IconKey};
 
 use super::{AppCoordinator, flag, image_of, merge_actions, parse_list, text};
+use crate::favicons::IconRequest;
 
 pub(super) fn rows(reply: &Value) -> &[Value] {
     reply
@@ -72,6 +75,70 @@ impl TabActions {
 }
 
 impl AppCoordinator {
+    pub(crate) fn extension_icon_key(
+        &self,
+        profile: &ProfileId,
+        id: &str,
+        icon: Option<&str>,
+    ) -> Option<String> {
+        let owner = profile.suggestion_source();
+        readers::track(IconKey::ExtensionList(owner.clone()));
+        let linked = icon.and_then(|icon| crate::extension_package::linked_icon_path(id, icon));
+        let mut bridge = self.bridge.lock();
+        let (_, allowed) = bridge
+            .extension_lists
+            .get(&owner)?
+            .iter()
+            .find(|(item, _)| item.id == id && item.enabled)?;
+        if profile.is_incognito() && !allowed {
+            return None;
+        }
+        let source = bridge.new_tab_pages.icons.get(&owner)?.get(id)?;
+        let revision = bridge.extension_lists_revision;
+        let key = format!(
+            "extension|{profile}|{revision}|{id}|{}",
+            linked.as_deref().unwrap_or_default()
+        );
+        if bridge.icons.get(&key).is_some() {
+            return Some(key);
+        }
+        let source = source.clone();
+        let reader = IconKey::Remote(key.clone().into());
+        readers::track(reader.clone());
+        match bridge.icons.begin(&key, Instant::now()) {
+            IconRequest::Started => {}
+            IconRequest::Busy => {
+                readers::defer(reader);
+                return None;
+            }
+            IconRequest::Waiting | IconRequest::FailedRecently => return None,
+        }
+        drop(bridge);
+        self.post(move |app| {
+            let prepared = crate::counted::prepare_in_background(
+                app.background_executor.get(),
+                "ardia-extension-icon",
+                move || source.load(linked.as_deref()),
+            );
+            let me = app.weak();
+            app.spawn(async move {
+                let entry = prepared.await.ok().flatten();
+                let Some(me) = me.upgrade() else { return };
+                let mut bridge = me.bridge.lock();
+                let stale = bridge.extension_lists_revision != revision;
+                let changed = stale || entry.is_some();
+                if stale {
+                    bridge.icons.abandon(&key);
+                } else {
+                    bridge.icons.settle(&key, entry, Instant::now());
+                }
+                drop(bridge);
+                me.notify_icon_readers(changed.then_some(&key));
+            });
+        });
+        None
+    }
+
     pub(super) fn tab_action_states(
         &self,
         tab: &TabId,

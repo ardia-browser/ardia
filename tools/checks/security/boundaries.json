@@ -650,6 +650,17 @@
       ]
     },
     {
+      "id": "desktop-page:extension-tab-icons",
+      "source": "page",
+      "guard": "Only enabled extensions in the tab's profile can supply package icons. Private tabs require extension permission. A linked file must belong to the same extension. Ardia checks the decoded relative path, refuses symlinks below the package folder and reads at most 512 KiB on a worker. Images use the bounded favicon decoder. A cleared link can use only the declared extension icon.",
+      "detected": false,
+      "checks": [
+        "crates/app/src/extension_package.rs#fn linked_tab_icons_stay_in_their_own_extension_and_obey_the_image_limit",
+        "crates/app/src/extensions.rs#fn extension_tabs_follow_the_page_link_and_clear_to_the_manifest",
+        "crates/ui/src/primitives/favicon.rs#fn a_cleared_tab_never_restores_an_old_icon_from_page_history"
+      ]
+    },
+    {
       "id": "desktop-page:icon-links",
       "source": "page",
       "guard": "Primary-frame icon link changes are limited to HTTP, HTTPS, inline images or an explicit clear. Chromium and WebKit page channels cap messages at 64 KiB. WebKit accepts up to 16 addresses. Inline icons use the bounded data URI decoder. Remote refreshes use the same URL, private profile and download limits as initial loads.",

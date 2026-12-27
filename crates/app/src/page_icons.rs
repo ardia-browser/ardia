@@ -183,6 +183,21 @@ impl PageIcon {
 }
 
 impl ui::primitives::favicon::SiteIcons for AppCoordinator {
+    fn extension_favicon(
+        &self,
+        profile: &ProfileId,
+        id: &str,
+        icon: Option<&str>,
+    ) -> Option<ui::primitives::favicon::Favicon> {
+        use ui::primitives::favicon::Favicon;
+        let key = self.extension_icon_key(profile, id, icon)?;
+        let image = self.bridge.lock().icons.get(&key)?.image.clone();
+        Some(match self.favicon_inker(&key) {
+            Some(inker) => Favicon::Template { image, inker },
+            None => Favicon::Image(image),
+        })
+    }
+
     fn page_favicon_at(
         &self,
         profile: &ProfileId,

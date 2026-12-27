@@ -653,6 +653,7 @@ impl AppCoordinator {
                     return;
                 }
                 bridge.extension_lists.insert(profile.clone(), items);
+                bridge.new_tab_pages.icons.remove(&profile);
                 bridge.extension_lists_revision = bridge.extension_lists_revision.wrapping_add(1);
                 bridge.clear_profile_action_states(&current_state, &profile);
             }
@@ -3152,6 +3153,105 @@ mod tests {
             std::thread::yield_now();
         }
         app.poll_parked();
+    }
+
+    #[gpui::test]
+    fn extension_tabs_follow_the_page_link_and_clear_to_the_manifest(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::favicons::{
+            prepare,
+            tests::{data_url, png},
+        };
+        use futures::{FutureExt as _, StreamExt as _};
+        use gpui::AppContext as _;
+        use ui::primitives::favicon::readers;
+        use ui::primitives::favicon::{Favicon, resolve_listed_favicon, tab_favicon_of};
+
+        let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let dir = crate::test_folders::tempdir().unwrap();
+        let manifest = png(32, 32, |_, _| [243, 100, 20, 255]);
+        let linked = png(32, 32, |_, _| [30, 160, 90, 255]);
+        let toolbar = png(32, 32, |_, _| [197, 21, 196, 255]);
+        for (name, bytes) in [
+            ("main.png", &manifest),
+            ("page.png", &linked),
+            ("action.png", &toolbar),
+        ] {
+            std::fs::write(dir.path().join(name), bytes).unwrap();
+        }
+        std::fs::write(
+            dir.path().join("manifest.json"),
+            r#"{
+            "icons": {"32": "main.png"},
+            "action": {"default_icon": "action.png"}
+        }"#,
+        )
+        .unwrap();
+        let id = "abcdefghijklmnopabcdefghijklmnop";
+        let profile = ProfileId::default_profile();
+        let page = format!("chrome-extension://{id}/newtab.html");
+        let mut tab = state::tabs::Tab::new(
+            TabId::from("extension-icon"),
+            WindowId::from("window"),
+            profile.clone(),
+            &page,
+            0,
+        );
+        tab.live.favicon_navigation = tab.page.navigation_seq();
+        let world = crate::tab_lifecycle::tests::World::new(0);
+        let app = &world.app;
+        let listed = json!({"extensions": [{
+            "id": id, "enabled": true, "path": dir.path(), "icon": data_url(&toolbar),
+        }]});
+        world
+            .engine
+            .set_service_handler("ac_extensions_list", move |_, _| Ok(listed.clone()));
+        app.reload_extensions(&profile);
+        let shown =
+            |tab: &state::tabs::Tab| resolve_listed_favicon(tab, tab_favicon_of(tab), app.as_ref());
+        let view = cx.new(|_| ());
+        let mut expect_icon = |tab: &state::tabs::Tab, bytes: &[u8]| {
+            let expected = prepare(bytes).unwrap();
+            let render = |cx: &mut gpui::TestAppContext| {
+                view.update(cx, |_, cx| {
+                    let _reading = readers::begin(cx);
+                    shown(tab)
+                })
+            };
+            let mut current = render(cx);
+            let mut updates = cx.notifications(&view);
+            drive_until(app, || {
+                let changes = app.pump().icon_changes;
+                if !changes.is_empty() {
+                    cx.update(|cx| readers::notify(&changes, cx));
+                    if updates.next().now_or_never() == Some(Some(())) {
+                        current = render(cx);
+                    }
+                }
+                matches!(&current, Favicon::Image(image) if image.as_bytes(0) == expected.image.as_bytes(0))
+            });
+            assert_eq!(app.resting_icon_theme(tab, None), Some(expected.theme));
+        };
+        tab.favicon = Some(format!("chrome-extension://{id}/%70age.png?version=1#logo"));
+        expect_icon(&tab, &linked);
+        app.bridge.lock().remember_page_icon(
+            crate::page_icons::page_icon_key(&profile, &page),
+            prepare(&linked),
+        );
+        tab.favicon = None;
+        assert!(tab.favicon_cleared());
+        expect_icon(&tab, &manifest);
+        tab.favicon = Some(format!("chrome-extension://{id}/missing.png"));
+        expect_icon(&tab, &manifest);
+        tab.favicon = None;
+        tab.profile_id = ProfileId::incognito(&tab.window_id, &profile);
+        assert_eq!(shown(&tab), tab_favicon_of(&tab));
+        app.bridge.lock().extension_lists.get_mut(&profile).unwrap()[0].1 = true;
+        expect_icon(&tab, &manifest);
+        app.bridge.lock().forget_extension_load(&profile);
+        assert_eq!(shown(&tab), tab_favicon_of(&tab));
     }
 
     #[test]

@@ -3,12 +3,14 @@ use std::sync::{Arc, Weak};
 
 use serde_json::Value;
 use state::actions::{Action, PageUpdate};
-use state::new_tab_extensions::{ListWait, NewTabCandidate, NewTabChoice, new_tab_place};
+use state::new_tab_extensions::{ListWait, NewTabChoice, new_tab_place};
 use state::new_tab_home::NewTabHome;
 use state::{ProfileId, TabId, WindowId};
+use ui::primitives::favicon::readers::{self, IconKey};
 
 use super::{
-    LateHome, NewTabPages, PendingHomeOrigin, read_new_tab_candidates, shows_bare_new_tab,
+    ExtensionManifests, LateHome, NewTabPages, PendingHomeOrigin, extension_manifests,
+    shows_bare_new_tab,
 };
 use crate::control_decide::{Opening, OpeningAsk, passing_gate};
 use crate::coordinator::{AppCoordinator, HomeOverNewTab};
@@ -294,8 +296,21 @@ impl AppCoordinator {
         let expected_gen = self.bridge.lock().profile_generation(profile);
         let me = self.weak();
         let profile = profile.clone();
+        let manifests = listed.map(|reply| {
+            crate::counted::prepare_in_background(
+                self.background_executor.get(),
+                "new-tab-extensions",
+                move || {
+                    let dir = (!profile_dir.is_empty()).then(|| std::path::Path::new(&profile_dir));
+                    extension_manifests(&reply, dir)
+                },
+            )
+        });
         self.spawn(async move {
-            let list = read_new_tab_candidates(listed, profile_dir).await;
+            let list = match manifests {
+                Some(receive) => receive.await.ok(),
+                None => None,
+            };
             let Some(me) = me.upgrade() else {
                 return;
             };
@@ -314,7 +329,7 @@ impl AppCoordinator {
     fn new_tab_list_arrived(
         &self,
         profile: ProfileId,
-        list: Option<Vec<NewTabCandidate>>,
+        list: Option<ExtensionManifests>,
         request: &Arc<()>,
     ) {
         let now = self.clock_now();
@@ -324,10 +339,24 @@ impl AppCoordinator {
                 return;
             }
             match list {
-                Some(list) => bridge.new_tab_pages.book.set_list(profile, list, now),
+                Some(list) => {
+                    bridge.page_icons_revision = bridge.page_icons_revision.wrapping_add(1);
+                    bridge
+                        .new_tab_pages
+                        .icons
+                        .insert(profile.clone(), list.icons);
+                    bridge
+                        .new_tab_pages
+                        .book
+                        .set_list(profile.clone(), list.candidates, now)
+                }
                 None => (Vec::new(), bridge.new_tab_pages.book.drain_expired(now)),
             }
         };
+        let key = IconKey::ExtensionList(profile);
+        if readers::is_tracked(&key) {
+            self.icons_changed([key]);
+        }
         for late in expired {
             self.clear_extension_wait(&late.origin.tab);
         }

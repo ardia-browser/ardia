@@ -257,3 +257,63 @@ fn a_half_goes_back_to_its_folder_when_the_split_ends() {
     }
     assert!(wrong.is_empty(), "not back: {wrong:#?}");
 }
+
+#[test]
+fn closing_a_regular_tab_split_with_a_pinned_tab_removes_it_once() {
+    for anchor_also_closing in [false, true] {
+        let mut w = World::new();
+        let one = w.open();
+        let a = w.open_tab(&one, "https://home.example/");
+        w.set_pin(&a, Some(TabPin::Row));
+        let b = w.open_tab(&one, "https://away.example/");
+        w.act(Action::DropIntoSplit {
+            tab: b.clone(),
+            anchor: a.clone(),
+            side: SplitSide::Right,
+        });
+        w.set_pin(&a, None);
+        let tabs = if anchor_also_closing {
+            vec![a.clone(), b.clone()]
+        } else {
+            vec![b.clone()]
+        };
+        w.act(Action::CloseTabs {
+            tabs,
+            last_closes_window: false,
+        });
+        check_invariants(&w.state);
+        assert!(
+            !w.state.tabs.contains_key(&b),
+            "anchor_also_closing={anchor_also_closing}: b stayed open"
+        );
+        let closed_b = w
+            .state
+            .closed
+            .tabs
+            .iter()
+            .filter(|c| c.tab.url == "https://away.example/")
+            .count();
+        assert_eq!(
+            closed_b, 1,
+            "anchor_also_closing={anchor_also_closing}: closed count"
+        );
+    }
+
+    let mut w = World::new();
+    let one = w.open();
+    let a = w.open_tab(&one, "https://home.example/");
+    w.set_pin(&a, Some(TabPin::Row));
+    let b = w.open_tab(&one, "https://away.example/");
+    w.act(Action::DropIntoSplit {
+        tab: b.clone(),
+        anchor: a.clone(),
+        side: SplitSide::Right,
+    });
+    w.act(Action::CloseTabs {
+        tabs: vec![b.clone()],
+        last_closes_window: false,
+    });
+    check_invariants(&w.state);
+    assert!(w.state.in_pinned_container(b.as_str()));
+    assert!(w.state.tabs[&b].is_unloaded());
+}

@@ -765,7 +765,11 @@ impl Tx<'_> {
         let left_top_apps = self.pinned_panes(&pinned);
         self.forget_returns_to(&left_top_apps);
         self.close_pinned(&pinned);
-        let gone: HashSet<&TabId> = regular.iter().collect();
+        let detached_regular: Vec<TabId> = pinned
+            .into_iter()
+            .filter(|id| self.s.tabs.contains_key(id) && !self.s.in_pinned_container(id.as_str()))
+            .collect();
+        let gone: HashSet<&TabId> = regular.iter().chain(&detached_regular).collect();
         let mut emptied = Vec::new();
         for w in self.s.windows.values() {
             let view: Vec<&TabId> = w
@@ -828,6 +832,9 @@ impl Tx<'_> {
             }
         }
         self.remove_tabs(&regular, record);
+        if !detached_regular.is_empty() {
+            self.remove_tabs(&detached_regular, false);
+        }
         self.forget_returns_to(&left_top_apps);
         if switched > 0 {
             self.out

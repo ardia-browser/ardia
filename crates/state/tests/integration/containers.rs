@@ -1,7 +1,7 @@
 use crate::common::{World, check_invariants};
 use state::actions::{Action, ActionError};
 use state::profiles::ColorChoice;
-use state::{ContainerId, ProfileId, TabId};
+use state::{ContainerId, ProfileId, TabId, WindowId};
 
 fn first_container(w: &World, profile: &ProfileId, name: &str) -> ContainerId {
     w.state.profiles[profile]
@@ -11,6 +11,42 @@ fn first_container(w: &World, profile: &ProfileId, name: &str) -> ContainerId {
         .expect("a default container")
         .id
         .clone()
+}
+
+fn create(profile: &ProfileId, name: &str, icon: Option<&str>) -> Action {
+    Action::CreateContainer {
+        profile: profile.clone(),
+        name: name.into(),
+        color: ColorChoice::default(),
+        icon: icon.map(str::to_owned),
+    }
+}
+
+fn rename(profile: &ProfileId, container: &ContainerId, name: &str) -> Action {
+    Action::UpdateContainer {
+        profile: profile.clone(),
+        container: container.clone(),
+        name: name.into(),
+        color: ColorChoice::default(),
+        icon: None,
+    }
+}
+
+fn delete(profile: &ProfileId, container: &ContainerId) -> Action {
+    Action::DeleteContainer {
+        profile: profile.clone(),
+        container: container.clone(),
+    }
+}
+
+fn open_in(profile: &ProfileId, container: &ContainerId, window: Option<WindowId>) -> Action {
+    Action::OpenInContainer {
+        profile: profile.clone(),
+        container: Some(container.clone()),
+        window,
+        url: None,
+        new_window: false,
+    }
 }
 
 fn assign(w: &mut World, tab: &TabId, container: &ContainerId) {
@@ -46,12 +82,7 @@ fn the_default_profile_and_a_created_profile_both_start_with_four_containers() {
 fn creating_a_container_adds_it_with_a_trimmed_name() {
     let mut w = World::new();
     let home = w.default_profile();
-    w.act(Action::CreateContainer {
-        profile: home.clone(),
-        name: "  Travel  ".into(),
-        color: ColorChoice::default(),
-        icon: Some("airplane".into()),
-    });
+    w.act(create(&home, "  Travel  ", Some("airplane")));
     let containers = &w.state.profiles[&home].containers;
     assert_eq!(containers.len(), 5);
     let travel = containers.last().unwrap();
@@ -64,13 +95,7 @@ fn updating_a_container_changes_its_name_color_and_icon() {
     let mut w = World::new();
     let home = w.default_profile();
     let work = first_container(&w, &home, "Work");
-    w.act(Action::UpdateContainer {
-        profile: home.clone(),
-        container: work.clone(),
-        name: "Office".into(),
-        color: ColorChoice::default(),
-        icon: None,
-    });
+    w.act(rename(&home, &work, "Office"));
     let updated = w.state.profiles[&home].container(&work).unwrap();
     assert_eq!(updated.name, "Office");
     assert_eq!(updated.color, ColorChoice::default());
@@ -86,10 +111,7 @@ fn deleting_a_container_leaves_its_tabs_open_on_the_default_data() {
     let tab = w.open_tab(&window, "https://a.example");
     assign(&mut w, &tab, &work);
     assert_eq!(w.state.tabs[&tab].container_id, Some(work.clone()));
-    w.act(Action::DeleteContainer {
-        profile: home.clone(),
-        container: work.clone(),
-    });
+    w.act(delete(&home, &work));
     assert_eq!(w.state.tabs[&tab].container_id, None);
     assert!(w.state.profiles[&home].container(&work).is_none());
     assert!(w.state.profiles.contains_key(&home));
@@ -109,10 +131,7 @@ fn a_closed_tab_reopens_outside_a_container_deleted_while_it_was_closed() {
         tabs: vec![tab],
         last_closes_window: false,
     });
-    w.act(Action::DeleteContainer {
-        profile: home,
-        container: work,
-    });
+    w.act(delete(&home, &work));
     let reopened = w
         .act(Action::ReopenClosed {
             window: Some(window),
@@ -131,20 +150,13 @@ fn open_in_container_creates_a_tab_in_that_container() {
     let home = w.default_profile();
     let banking = first_container(&w, &home, "Banking");
     let before = w.order(&window).len();
-    w.act(Action::OpenInContainer {
-        profile: home,
-        container: Some(banking.clone()),
-        window: None,
-        url: None,
-        new_window: false,
-    });
+    let opened = w.act(open_in(&home, &banking, None)).tab.unwrap();
     let tabs = w
         .state
         .tabs
         .values()
-        .filter(|t| t.container_id.as_ref() == Some(&banking))
-        .count();
-    assert_eq!(tabs, 1);
+        .filter(|tab| tab.container_id.as_ref() == Some(&banking));
+    assert!(tabs.map(|t| &t.id).eq([&opened]));
     assert_eq!(w.order(&window).len(), before + 1);
 }
 
@@ -173,22 +185,21 @@ fn a_tab_opened_from_an_opener_in_another_profile_gets_no_container() {
         window: window.clone(),
         profile: side.clone(),
     });
-    w.act(Action::NewTab {
-        window: window.clone(),
-        tab: state::NewTab {
-            url: Some("https://b.example".into()),
-            opener: Some(opener),
-            require_profile: Some(side.clone()),
-            ..state::NewTab::default()
-        },
-    });
-    let crossed: Vec<_> = w
-        .state
-        .tabs
-        .values()
-        .filter(|t| t.profile_id == side && t.url == "https://b.example")
-        .collect();
-    assert!(crossed.iter().all(|t| t.container_id.is_none()));
+    let new_tab = state::NewTab {
+        url: Some("https://b.example".into()),
+        opener: Some(opener),
+        require_profile: Some(side.clone()),
+        ..Default::default()
+    };
+    let child = w
+        .act(Action::NewTab {
+            window,
+            tab: new_tab,
+        })
+        .tab
+        .unwrap();
+    assert_eq!(w.state.tabs[&child].profile_id, side);
+    assert_eq!(w.state.tabs[&child].container_id, None);
 }
 
 #[test]
@@ -197,21 +208,9 @@ fn empty_and_whitespace_only_container_names_are_rejected() {
     let home = w.default_profile();
     let work = first_container(&w, &home, "Work");
     for name in ["", "   \t"] {
-        let created = w.try_act(Action::CreateContainer {
-            profile: home.clone(),
-            name: name.into(),
-            color: ColorChoice::default(),
-            icon: None,
-        });
-        assert!(matches!(created, Err(ActionError::Invalid(_))));
-        let updated = w.try_act(Action::UpdateContainer {
-            profile: home.clone(),
-            container: work.clone(),
-            name: name.into(),
-            color: ColorChoice::default(),
-            icon: None,
-        });
-        assert!(matches!(updated, Err(ActionError::Invalid(_))));
+        for action in [create(&home, name, None), rename(&home, &work, name)] {
+            assert!(matches!(w.try_act(action), Err(ActionError::Invalid(_))));
+        }
     }
     assert_eq!(w.state.profiles[&home].containers.len(), 4);
     assert_eq!(
@@ -221,62 +220,37 @@ fn empty_and_whitespace_only_container_names_are_rejected() {
 }
 
 #[test]
-fn unknown_containers_are_rejected_without_changing_anything() {
-    let mut w = World::new();
-    let window = w.open();
-    let home = w.default_profile();
-    let tab = w.open_tab(&window, "https://a.example");
-    let ghost = ContainerId::new("ghost");
-    let attempts = [
-        Action::UpdateContainer {
-            profile: home.clone(),
-            container: ghost.clone(),
-            name: "X".into(),
-            color: ColorChoice::default(),
-            icon: None,
-        },
-        Action::DeleteContainer {
-            profile: home.clone(),
-            container: ghost.clone(),
-        },
-        Action::OpenInContainer {
-            profile: home.clone(),
-            container: Some(ghost.clone()),
-            window: None,
-            url: None,
-            new_window: false,
-        },
-        Action::MoveTabToContainer {
-            tab: tab.clone(),
-            container: Some(ghost),
-        },
-    ];
-    let tabs_before = w.state.tabs.len();
-    for attempt in attempts {
-        assert!(matches!(
-            w.try_act(attempt),
-            Err(ActionError::NoContainer(_))
-        ));
-    }
-    assert_eq!(w.state.tabs.len(), tabs_before);
-    assert_eq!(w.state.tabs[&tab].container_id, None);
-    assert_eq!(w.state.profiles[&home].containers.len(), 4);
-}
-
-#[test]
-fn a_container_from_another_profile_cannot_be_applied_to_a_tab() {
+fn missing_and_foreign_containers_cannot_be_opened_edited_or_assigned() {
     let mut w = World::new();
     let window = w.open();
     let home = w.default_profile();
     let side = w.create_profile("Side");
-    let foreign = first_container(&w, &side, "Work");
     let tab = w.open_tab(&window, "https://a.example");
     assert_eq!(w.state.tabs[&tab].profile_id, home);
-    let result = w.try_act(Action::MoveTabToContainer {
-        tab,
-        container: Some(foreign),
-    });
-    assert!(matches!(result, Err(ActionError::NoContainer(_))));
+    let before = w.state.clone();
+    for id in [
+        ContainerId::new("ghost"),
+        first_container(&w, &side, "Work"),
+    ] {
+        for action in [
+            rename(&home, &id, "X"),
+            delete(&home, &id),
+            open_in(&home, &id, None),
+            Action::MoveTabToContainer {
+                tab: tab.clone(),
+                container: Some(id),
+            },
+        ] {
+            assert!(matches!(
+                w.try_act(action),
+                Err(ActionError::NoContainer(_))
+            ));
+            assert_eq!(w.state.profiles, before.profiles);
+            assert_eq!(w.state.tabs.len(), before.tabs.len());
+            assert_eq!(w.state.tabs[&tab].container_id, None);
+            assert!(w.state.persisted.data_to_delete.is_empty());
+        }
+    }
 }
 
 #[test]
@@ -366,25 +340,11 @@ fn containers_follow_the_identity_and_a_move_leaves_the_source_intact() {
     w.set_setting("spacesEnabled", true);
     w.set_setting("containersEnabled", true);
     share(&mut w, &side, &home);
-    w.act(Action::CreateContainer {
-        profile: side.clone(),
-        name: "School".into(),
-        color: ColorChoice::default(),
-        icon: None,
-    });
+    w.act(create(&side, "School", None));
     let school = first_container(&w, &home, "School");
     assert_eq!(first_container(&w, &side, "School"), school);
     let window = w.open();
-    let tab = w
-        .act(Action::OpenInContainer {
-            profile: side.clone(),
-            container: Some(school.clone()),
-            window: Some(window),
-            url: None,
-            new_window: false,
-        })
-        .tab
-        .unwrap();
+    let tab = w.act(open_in(&side, &school, Some(window))).tab.unwrap();
     w.act(state::new_tab_home::NewTabHome::opening(tab.clone()));
     assert!(w.state.tabs[&tab].live.new_tab_home.is_some());
     share(&mut w, &side, &other);
@@ -427,10 +387,7 @@ fn deleting_a_shared_container_queues_only_its_partition_once() {
         let window = w.open();
         let tab = w.active(&window);
         assign(&mut w, &tab, &work);
-        w.act(Action::DeleteContainer {
-            profile: side.clone(),
-            container: work.clone(),
-        });
+        w.act(delete(&side, &work));
         assert!(w.state.tabs[&tab].container_id.is_none());
         w.set_setting("spacesEnabled", true);
         for id in [&home, &side] {

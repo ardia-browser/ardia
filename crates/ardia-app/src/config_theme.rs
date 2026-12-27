@@ -406,6 +406,20 @@ impl ConfigTheme {
             }
         }
         for path in linked {
+            let mut link = path.clone();
+            let mut seen = std::collections::HashSet::new();
+            while let Ok(target) = std::fs::read_link(&link) {
+                if !seen.insert(link.clone()) {
+                    break;
+                }
+                paths.push(link.clone());
+                link = if target.is_absolute() {
+                    target
+                } else {
+                    link.parent()
+                        .map_or(target.clone(), |parent| parent.join(target))
+                };
+            }
             if let Ok(real) = std::fs::canonicalize(&path) {
                 paths.push(real);
             } else if let Ok(target) = std::fs::read_link(&path) {
@@ -657,7 +671,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_linked_config_is_watched_without_the_folder_it_is_in() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::collections::HashSet;
 
         let root = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(root.path()).unwrap();
@@ -666,24 +680,40 @@ mod tests {
         std::fs::create_dir_all(&config).unwrap();
         std::fs::create_dir_all(store.join("package/share")).unwrap();
         let real = store.join("ardia-config.json");
+        let intermediate = store.join("current.json");
         let shown = |path: &Path| path.to_string_lossy().into_owned();
-        std::os::unix::fs::symlink(&real, config.join(CONFIG_FILE)).unwrap();
-        let read = Arc::new(AtomicUsize::new(0));
+        std::os::unix::fs::symlink(&intermediate, config.join(CONFIG_FILE)).unwrap();
+        std::os::unix::fs::symlink(&real, &intermediate).unwrap();
+        let seen_values = Arc::new(Mutex::new(HashSet::new()));
         let theme = Arc::new(ConfigTheme::new(config, || {}));
-        let reads = Arc::clone(&read);
-        theme.on_settings(move |_| {
-            reads.fetch_add(1, Ordering::SeqCst);
+        let values = Arc::clone(&seen_values);
+        theme.on_settings(move |doc| {
+            if let Some(Value::String(value)) = doc.get("touch") {
+                values.lock().insert(value.clone());
+            }
             Vec::new()
         });
         let watched = || theme.watch_paths(&ThemeName::Own);
         assert!(watched().contains(&shown(&real)));
+        assert!(watched().contains(&shown(&intermediate)));
         assert!(!watched().contains(&shown(&store)));
         theme.watch();
         let seen = |what: &str, write: &dyn Fn(&str)| {
-            let before = read.load(Ordering::SeqCst);
+            let expected = Arc::new(Mutex::new(None));
+            let values = Arc::clone(&seen_values);
+            let expected_for_write = Arc::clone(&expected);
             crate::folder_watch::write_until_seen(
-                |touch| write(&json!({ "touch": format!("{what} {touch}") }).to_string()),
-                || read.load(Ordering::SeqCst) > before,
+                |touch| {
+                    let value = format!("{what} {touch}");
+                    *expected_for_write.lock() = Some(value.clone());
+                    write(&json!({ "touch": value }).to_string());
+                },
+                || {
+                    expected
+                        .lock()
+                        .as_ref()
+                        .is_some_and(|value| values.lock().contains(value))
+                },
                 what,
             );
         };
@@ -695,14 +725,27 @@ mod tests {
         seen("an edit in place", &|text| {
             std::fs::write(&real, text).unwrap();
         });
-        for _ in 0..2 {
-            seen("a replaced target", &|text| {
-                let next = store.join("next.json");
-                std::fs::write(&next, text).unwrap();
-                std::fs::rename(&next, &real).unwrap();
-            });
-        }
+        seen("an intermediate link replacement", &|text| {
+            let next = store.join("next.json");
+            std::fs::write(&next, text).unwrap();
+            std::fs::remove_file(&intermediate).unwrap();
+            std::os::unix::fs::symlink(&next, &intermediate).unwrap();
+        });
+        assert!(watched().contains(&shown(&next_target(&intermediate))));
+        seen("an edit through the replaced link", &|text| {
+            std::fs::write(&next_target(&intermediate), text).unwrap();
+        });
         theme.stop();
+    }
+
+    #[cfg(unix)]
+    fn next_target(path: &Path) -> PathBuf {
+        let target = std::fs::read_link(path).unwrap();
+        if target.is_absolute() {
+            target
+        } else {
+            path.parent().unwrap().join(target)
+        }
     }
 
     #[test]

@@ -86,6 +86,13 @@ fn existing_ancestor(path: &Path) -> (PathBuf, PathBuf) {
             _ => break,
         }
     }
+    if std::fs::symlink_metadata(at).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
+        if let Some(parent) = at.parent() {
+            let stream = std::fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
+            let rest = at.strip_prefix(parent).unwrap_or(Path::new(""));
+            return (stream.clone(), stream.join(rest));
+        }
+    }
     let stream = std::fs::canonicalize(at)
         .ok()
         .filter(|path| !ardia_platform::OsKind::current().is_mac() || path.to_str().is_some())

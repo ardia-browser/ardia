@@ -1,6 +1,8 @@
+pub mod choices;
 pub mod controls;
 pub mod menus;
 pub mod model;
+mod origin;
 pub mod parts;
 pub mod prompts;
 pub mod render;
@@ -35,7 +37,6 @@ pub enum SiteMsg {
     ZoomHover(bool),
     ZoomChanged(TabId),
     ZoomCommand(TabId),
-    SelectionChanged,
     OpenIn(TabId, Option<ardia_state::model::PageEngine>),
     TogglePageEngine(TabId),
     ToggleAdaptiveDarkMode(TabId),
@@ -267,8 +268,7 @@ impl SiteUi {
             SiteMsg::ToggleAdaptiveDarkMode(_)
             | SiteMsg::ZoomHover(_)
             | SiteMsg::ZoomChanged(_)
-            | SiteMsg::ZoomCommand(_)
-            | SiteMsg::SelectionChanged => return SiteStep::Window(msg),
+            | SiteMsg::ZoomCommand(_) => return SiteStep::Window(msg),
         }
         SiteStep::Done
     }
@@ -316,7 +316,6 @@ impl BrowserWindowView {
             SiteMsg::ZoomCommand(tab) => {
                 self.zoom_changed_by_user(tab, SitePanelAnimation::InstantEntry, window, cx);
             }
-            SiteMsg::SelectionChanged => self.selection_changed(cx),
             _ => {}
         }
     }
@@ -341,7 +340,10 @@ impl BrowserWindowView {
                 if query.is_empty() {
                     return;
                 }
-                let url = self.state.default_search_engine().search_url(&query);
+                let url = self
+                    .state
+                    .default_search_engine(&self.state.tab_profile(&tab))
+                    .search_url(&query);
                 let mode = selection_open_mode(*platform, *shift, *alt);
                 crate::pages::bookmarks::open::open_url(&self.host, &self.window_id, &url, mode);
                 return;

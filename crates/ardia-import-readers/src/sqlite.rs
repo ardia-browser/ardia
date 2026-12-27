@@ -2,6 +2,14 @@ use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use ardia_fs::fs_modes::{NO_FOLLOW, OpenFlags as _, UnixMode as _};
+
+#[cfg_attr(unix, path = "sqlite/unix.rs")]
+#[cfg_attr(windows, path = "sqlite/windows.rs")]
+mod platform;
+
+use platform::private_dir;
+
 #[repr(C)]
 struct RawDb {
     _private: [u8; 0],
@@ -81,12 +89,12 @@ unsafe extern "C" {
     ) -> c_int;
 }
 
-#[cfg(test)]
-pub(crate) fn write_database(path: &Path, sql: &str) {
+#[cfg(any(test, feature = "test-hooks"))]
+pub fn write_database(path: &Path, sql: &str) {
     write_database_then(path, sql, || {});
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-hooks"))]
 pub(crate) fn write_database_then(path: &Path, sql: &str, while_open: impl FnOnce()) {
     const SQLITE_OPEN_CREATE: c_int = 0x0000_0004;
     let name = CString::new(path.to_string_lossy().as_bytes()).unwrap();
@@ -196,6 +204,11 @@ thread_local! {
 }
 
 #[cfg(feature = "test-hooks")]
+pub fn staging_root() -> Option<PathBuf> {
+    STAGING_ROOT.with(|slot| slot.borrow().clone())
+}
+
+#[cfg(feature = "test-hooks")]
 pub fn with_staging_root<R>(root: &Path, run: impl FnOnce() -> R) -> R {
     struct Reset(Option<PathBuf>);
     impl Drop for Reset {
@@ -224,15 +237,27 @@ pub(crate) fn with_progress_hook<R>(
     run()
 }
 
-unsafe extern "C" fn cancel_progress(arg: *mut c_void) -> c_int {
-    let cancel = unsafe { &*(arg.cast::<AtomicBool>()) };
+unsafe extern "C" fn keep_going(arg: *mut c_void) -> c_int {
+    super::pulse::beat();
+    let cancel = unsafe { arg.cast::<AtomicBool>().as_ref() };
     #[cfg(test)]
     PROGRESS_HOOK.with(|slot| {
-        if let Some(hook) = slot.borrow_mut().as_mut() {
+        if let (Some(hook), Some(cancel)) = (slot.borrow_mut().as_mut(), cancel) {
             hook(cancel);
         }
     });
-    c_int::from(cancel.load(Ordering::Acquire))
+    c_int::from(is_stopped(cancel))
+}
+
+fn is_stopped(cancel: Option<&AtomicBool>) -> bool {
+    super::pulse::stopped() || cancel.is_some_and(|c| c.load(Ordering::Acquire))
+}
+
+fn watch_progress(db: *mut RawDb, cancel: Option<&AtomicBool>) {
+    let arg = cancel
+        .map_or(std::ptr::null(), std::ptr::from_ref)
+        .cast_mut();
+    unsafe { sqlite3_progress_handler(db, PROGRESS_STEP_OPS, Some(keep_going), arg.cast()) };
 }
 
 fn bounded_copy_chunks(
@@ -243,12 +268,6 @@ fn bounded_copy_chunks(
     mut on_chunk: impl FnMut(usize),
 ) -> std::io::Result<()> {
     use std::io::{Read, Write};
-    if cancel.is_some_and(|c| c.load(Ordering::Acquire)) {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::Interrupted,
-            "cancelled",
-        ));
-    }
     let (mut file, meta) = super::open_regular(source)?;
     let too_large = || std::io::Error::new(std::io::ErrorKind::InvalidData, "too large");
     if meta.len() > limit {
@@ -258,11 +277,8 @@ fn bounded_copy_chunks(
     let mut buf = vec![0u8; COPY_CHUNK_BYTES];
     let mut copied = 0u64;
     loop {
-        if cancel.is_some_and(|c| c.load(Ordering::Acquire)) {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::Interrupted,
-                "cancelled",
-            ));
+        if is_stopped(cancel) {
+            return Err(std::io::ErrorKind::Interrupted.into());
         }
         let n = file.read(&mut buf)?;
         if n == 0 {
@@ -273,81 +289,24 @@ fn bounded_copy_chunks(
             return Err(too_large());
         }
         out.write_all(&buf[..n])?;
+        super::pulse::beat();
         on_chunk(n);
     }
     Ok(())
 }
 
 fn private_file(path: &Path) -> std::io::Result<std::fs::File> {
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
-    }
-    options.open(path)
-}
-
-#[cfg(not(windows))]
-fn private_dir(path: &Path) -> std::io::Result<()> {
-    let mut builder = std::fs::DirBuilder::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-    }
-    builder.create(path)
-}
-
-pub const OWNER_ONLY_SDDL: &str = "D:P(A;OICI;FA;;;OW)";
-
-#[cfg(windows)]
-fn private_dir(path: &Path) -> std::io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
-
-    use windows_sys::Win32::Foundation::{HLOCAL, LocalFree};
-    use windows_sys::Win32::Security::Authorization::{
-        ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
-    };
-    use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
-    use windows_sys::Win32::Storage::FileSystem::CreateDirectoryW;
-
-    let sddl: Vec<u16> = OWNER_ONLY_SDDL
-        .encode_utf16()
-        .chain(std::iter::once(0))
-        .collect();
-    let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
-    let converted = unsafe {
-        ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            sddl.as_ptr(),
-            SDDL_REVISION_1,
-            &mut descriptor,
-            std::ptr::null_mut(),
-        )
-    };
-    if converted == 0 || descriptor.is_null() {
-        return Err(std::io::Error::last_os_error());
-    }
-    let attributes = SECURITY_ATTRIBUTES {
-        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
-        lpSecurityDescriptor: descriptor,
-        bInheritHandle: 0,
-    };
-    let wide: Vec<u16> = path
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-    let made = unsafe { CreateDirectoryW(wide.as_ptr(), &attributes) };
-    let problem = std::io::Error::last_os_error();
-    unsafe { LocalFree(descriptor as HLOCAL) };
-    if made == 0 { Err(problem) } else { Ok(()) }
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .unix_mode(0o600)
+        .open_flags(NO_FOLLOW)
+        .open(path)
 }
 
 fn staging_parent() -> PathBuf {
     #[cfg(feature = "test-hooks")]
-    if let Some(root) = STAGING_ROOT.with(|slot| slot.borrow().clone()) {
+    if let Some(root) = staging_root() {
         return root;
     }
     std::env::temp_dir()
@@ -408,6 +367,7 @@ impl Snapshot {
             unsafe { sqlite3_close(db) };
             return Err(unopened());
         }
+        watch_progress(db, None);
         let snapshot = Snapshot { db, dir: None };
         let pragma = CString::new("PRAGMA temp_store=MEMORY").map_err(|_| unopened())?;
         let set = unsafe {
@@ -539,6 +499,7 @@ impl Snapshot {
             return Err(format!("Couldn't open {name}: {message}"));
         }
         unsafe { sqlite3_busy_timeout(db, 2000) };
+        watch_progress(db, None);
         Ok(Snapshot { db, dir: Some(dir) })
     }
 
@@ -609,25 +570,17 @@ impl Snapshot {
         struct ProgressGuard(*mut RawDb);
         impl Drop for ProgressGuard {
             fn drop(&mut self) {
-                unsafe {
-                    sqlite3_progress_handler(self.0, 0, None, std::ptr::null_mut());
-                }
+                watch_progress(self.0, None);
             }
         }
         let _progress = cancel.map(|cancel| {
-            unsafe {
-                sqlite3_progress_handler(
-                    self.db,
-                    PROGRESS_STEP_OPS,
-                    Some(cancel_progress),
-                    (cancel as *const AtomicBool).cast::<c_void>().cast_mut(),
-                );
-            }
+            watch_progress(self.db, Some(cancel));
             ProgressGuard(self.db)
         });
         let result = loop {
             match unsafe { sqlite3_step(stmt) } {
                 SQLITE_ROW => {
+                    super::pulse::beat();
                     if !each(&Row {
                         stmt,
                         names: &names,
@@ -946,6 +899,41 @@ mod tests {
         assert_eq!(wal_error, "The import was cancelled");
         assert!(wal_chunks < 5);
         assert!(!wal_staging.exists());
+    }
+
+    #[test]
+    fn a_timed_read_beats_through_a_copy_and_a_long_sort_and_stops_when_abandoned() {
+        use crate::pulse::Pulse;
+        use std::sync::Arc;
+
+        let dir = tempfile::tempdir().unwrap();
+        let staging = dir.path().join("staging-timed");
+        let source = fixture("home/Library/Safari/History.db");
+        let pulse = Arc::new(Pulse::default());
+        pulse.during(|| {
+            let db = Snapshot::copying_to(&source, staging.clone(), None, |_| {}).unwrap();
+            let copied = pulse.beats();
+            assert!(copied > 0, "the copy beats");
+            let sort = "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 50000) \
+                        SELECT x FROM n ORDER BY (x * 2654435761) % 50000";
+            let mut before_a_row = 0;
+            db.query(sort, |_| {
+                before_a_row = pulse.beats() - copied;
+                false
+            })
+            .unwrap();
+            assert!(before_a_row > 20, "{before_a_row} beats while sorting");
+
+            pulse.stop();
+            assert!(db.query(sort, |_| true).is_err());
+        });
+        assert!(!staging.exists());
+
+        let late = Arc::new(Pulse::default());
+        let abandoned = late
+            .during(|| Snapshot::copying_to(&source, staging.clone(), None, |_| late.stop()).err());
+        assert!(abandoned.is_some());
+        assert!(!staging.exists(), "an abandoned copy is cleaned up");
     }
 
     #[test]

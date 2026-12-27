@@ -6,8 +6,11 @@ use crate::extension_windows::tests::{
     act, engine_tab, extension_calls, new_tab, new_window, settle, sidebar_engine_tabs, world_on,
 };
 use ardia_engine::mock::MockCall;
-use ardia_engine::{EngineBackend, EngineEvent, MockBrowserEngine, TabOffer, WindowCommand};
-use ardia_state::model::TabPin;
+use ardia_engine::{
+    BrowserEngine, EngineBackend, EngineEvent, MockBrowserEngine, Rect, TabOffer, WindowCommand,
+};
+use ardia_state::model::{Frame, TabPin};
+use ardia_ui::host::Opening;
 
 fn world(presents: bool) -> (Arc<AppCoordinator>, Arc<MockBrowserEngine>, WindowId) {
     world_on(presents, EngineBackend::Mock)
@@ -89,6 +92,7 @@ fn create(
         focused: true,
         state: ExtensionWindowState::Normal,
         popup,
+        place: None,
         profile: None,
         incognito: false,
     }
@@ -149,6 +153,46 @@ fn a_move_reorders_or_crosses_windows_and_its_target_snapshot_carries_it_last() 
         );
     }
     assert!(failures_since(&engine, 0).is_empty());
+}
+
+#[test]
+fn a_moved_tab_leaves_the_page_shown_in_its_new_window() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let (app, engine, first) = world(true);
+    let shown = |window: &WindowId| {
+        let state = app.store().snapshot();
+        state.active_tab(window.as_str()).map(|tab| tab.id.clone())
+    };
+    let behind = new_tab(&app, &first, "https://behind.test/");
+    let front = new_tab(&app, &first, "https://front.test/");
+    let second = new_window(&app, "https://second.test/");
+    let reading = shown(&second).unwrap();
+    assert_eq!(shown(&first), Some(front.clone()));
+    let second_ew = app.engine_window(&second).unwrap();
+
+    for (request, moved) in [("b1", &behind), ("b2", &front)] {
+        let tab = engine_tab(&app, moved);
+        ask(
+            &app,
+            &engine,
+            move_tabs(request, vec![tab], second_ew, None),
+        );
+        assert_eq!(tab_ids(&app, &second).last(), Some(moved));
+        assert_eq!(shown(&second), Some(reading.clone()), "{request}");
+    }
+    let left = shown(&first).expect("the first window shows its next tab");
+    assert!(tab_ids(&app, &first).contains(&left));
+    assert!(failures_since(&engine, 0).is_empty());
+
+    act(
+        &app,
+        Action::MoveTabs {
+            tabs: vec![left.clone()],
+            window: second.clone(),
+            before: None,
+        },
+    );
+    assert_eq!(shown(&second), Some(left), "a move by hand shows the tab");
 }
 
 #[test]
@@ -509,6 +553,7 @@ fn a_new_window_asked_unfocused_leaves_focus_where_it_was() {
             focused: false,
             state: ExtensionWindowState::Normal,
             popup: false,
+            place: None,
             profile: None,
             incognito: false,
         },
@@ -530,6 +575,7 @@ fn a_new_window_asked_unfocused_leaves_focus_where_it_was() {
             focused: false,
             state: ExtensionWindowState::Normal,
             popup: false,
+            place: None,
             profile: None,
             incognito: false,
         },
@@ -540,6 +586,75 @@ fn a_new_window_asked_unfocused_leaves_focus_where_it_was() {
             .any(|effect| matches!(effect, crate::coordinator::ShellEffect::FocusWindow { .. })),
         "another app keeps focus"
     );
+}
+
+#[test]
+fn a_new_window_opens_at_the_bounds_an_extension_asked_for() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let asked = |x, y, width, height| {
+        Some(WindowPlace {
+            bounds: Rect::new(x, y, width, height),
+            display: Some(7),
+        })
+    };
+    for (place, expected) in [
+        (None, None),
+        (
+            asked(300.0, 200.0, 900.0, 700.0),
+            Some(Frame::new(300.0, 200.0, 900.0, 700.0)),
+        ),
+        (
+            asked(-40.0, 0.0, 420.0, 360.0),
+            Some(Frame::new(-40.0, 0.0, 500.0, 400.0)),
+        ),
+    ] {
+        for from in ["a url", "nothing", "a tab", "tabs of two windows"] {
+            let (app, engine, first) = world(true);
+            let a = new_tab(&app, &first, "https://a.test/");
+            let second = new_window(&app, "https://b.test/");
+            let b = tab_ids(&app, &second)[0].clone();
+            let (tabs, urls) = match from {
+                "a url" => (Vec::new(), vec!["https://new.test/".to_owned()]),
+                "nothing" => (Vec::new(), Vec::new()),
+                "a tab" => (vec![engine_tab(&app, &a)], Vec::new()),
+                _ => (vec![engine_tab(&app, &a), engine_tab(&app, &b)], Vec::new()),
+            };
+            let known = windows(&app);
+            let since = engine.calls().len();
+            ask(
+                &app,
+                &engine,
+                ExtensionWindowRequest::CreateWindow {
+                    request: "c1".into(),
+                    tabs,
+                    urls,
+                    focused: true,
+                    state: ExtensionWindowState::Normal,
+                    popup: false,
+                    place,
+                    profile: None,
+                    incognito: false,
+                },
+            );
+            assert!(failures_since(&engine, since).is_empty(), "{from}");
+            let made = windows(&app)
+                .into_iter()
+                .find(|window| !known.contains(window))
+                .expect("a new window");
+            let state = app.store().snapshot();
+            assert_eq!(
+                state.window(made.as_str()).unwrap().frame,
+                expected,
+                "{from}"
+            );
+            let exact = Opening::ExactPlace(Some(gpui::DisplayId::new(7)));
+            assert_eq!(
+                app.opening_of(&made) == exact,
+                place.is_some(),
+                "{from}: only a window with a place of its own keeps it, on the screen it names"
+            );
+        }
+    }
 }
 
 #[test]
@@ -561,6 +676,7 @@ fn an_unfocused_create_that_empties_the_focused_window_still_answers() {
             focused: false,
             state: ExtensionWindowState::Normal,
             popup: false,
+            place: None,
             profile: None,
             incognito: false,
         },
@@ -594,6 +710,7 @@ fn a_new_window_asked_maximized_answers_once_it_is() {
             focused: true,
             state: ExtensionWindowState::Maximized,
             popup: false,
+            place: None,
             profile: None,
             incognito: false,
         },
@@ -683,6 +800,40 @@ fn a_remove_closes_the_window_as_the_user_would() {
 }
 
 #[test]
+fn a_remove_never_asks_the_question_that_closing_the_window_by_hand_asks() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let warnings = crate::close_warnings::WarningCaptureGuard::new();
+    let (app, engine, _) = world(true);
+    let second = new_window(&app, "https://b.test/");
+    new_tab(&app, &second, "https://c.test/");
+    let window = app.engine_window(&second).unwrap();
+    let is_open = || app.store().snapshot().window(second.as_str()).is_some();
+
+    let by_hand = Action::CloseWindow {
+        window: second.clone(),
+    };
+    app.dispatch_action(by_hand).unwrap();
+    settle(&app);
+    let question = warnings.take_reply().expect("closing it by hand asks");
+    let cancel = crate::close_warnings::WarningAnswer::default();
+    question.send(cancel).unwrap();
+    app.poll_parked();
+    settle(&app);
+    assert!(is_open(), "cancelling keeps it");
+
+    let since = engine.calls().len();
+    let remove = ExtensionWindowRequest::RemoveWindow {
+        request: "r1".into(),
+        window,
+        profile: None,
+    };
+    ask(&app, &engine, remove);
+    assert!(warnings.take_reply().is_none(), "an extension's close asks");
+    assert!(!is_open());
+    assert!(failures_since(&engine, since).is_empty());
+}
+
+#[test]
 fn a_remove_for_one_profile_leaves_a_window_that_holds_another() {
     let _scope = crate::control_scope::ControlScope::isolated();
     let (app, engine, _) = world(true);
@@ -749,6 +900,7 @@ fn an_incognito_create_naming_its_own_profile_opens_an_incognito_window() {
             focused: true,
             state: ExtensionWindowState::Normal,
             popup: false,
+            place: None,
             profile: Some(own),
             incognito: true,
         },
@@ -764,6 +916,96 @@ fn an_incognito_create_naming_its_own_profile_opens_an_incognito_window() {
         Some(WindowKind::Incognito)
     );
     assert!(failures_since(&engine, since).is_empty());
+}
+
+fn create_private(request: &str, profile: EngineProfileId) -> ExtensionWindowRequest {
+    ExtensionWindowRequest::CreateWindow {
+        request: request.into(),
+        tabs: Vec::new(),
+        urls: Vec::new(),
+        focused: true,
+        state: ExtensionWindowState::Normal,
+        popup: false,
+        place: None,
+        profile: Some(profile),
+        incognito: true,
+    }
+}
+
+fn add_profile(app: &AppCoordinator, name: &str) -> ProfileId {
+    app.dispatch_action(Action::CreateProfile {
+        name: name.into(),
+        color: None,
+        icon: None,
+    })
+    .unwrap()
+    .profile
+    .expect("a profile")
+}
+
+fn private_profile_in(engine: &MockBrowserEngine, folder: &str) -> EngineProfileId {
+    let original = engine.load_profile(folder).block().unwrap();
+    engine.off_the_record_profile(original).block().unwrap()
+}
+
+fn private_profile_of(
+    app: &AppCoordinator,
+    engine: &MockBrowserEngine,
+    profile: &ProfileId,
+) -> EngineProfileId {
+    let folder = app.store().snapshot().engine_profile(profile);
+    private_profile_in(engine, &crate::reconcile::chromium_profile_folder(&folder))
+}
+
+#[test]
+fn no_private_window_opens_without_a_known_profile() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let (app, engine, _) = world(true);
+    let gone = add_profile(&app, "Gone");
+    let deleted = private_profile_of(&app, &engine, &gone);
+    act(&app, Action::DeleteProfile { profile: gone });
+    let unlisted = private_profile_in(&engine, "Elsewhere");
+    let silent = EngineProfileId::from_raw(987_654).unwrap();
+    let before = windows(&app);
+    let since = engine.calls().len();
+    for (request, profile) in [("c1", deleted), ("c2", unlisted), ("c3", silent)] {
+        ask(&app, &engine, create_private(request, profile));
+    }
+    assert_eq!(windows(&app), before);
+    assert_eq!(
+        failures_since(&engine, since),
+        ["c1", "c2", "c3"].map(|request| (request.to_owned(), UNKNOWN_PROFILE.to_owned()))
+    );
+}
+
+#[test]
+fn a_private_window_stays_with_the_profiles_that_share_its_data() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let (app, engine, _) = world(true);
+    let work = add_profile(&app, "Work");
+    let home = add_profile(&app, "Home");
+    act(
+        &app,
+        Action::ShareProfileData {
+            profile: home.clone(),
+            with: work.clone(),
+        },
+    );
+    let shared = private_profile_of(&app, &engine, &home);
+    let last_active = app.store().snapshot().last_active_profile();
+    assert!(![&work, &home].contains(&&last_active));
+    let before = windows(&app);
+    let since = engine.calls().len();
+    ask(&app, &engine, create_private("c1", shared));
+    assert!(failures_since(&engine, since).is_empty());
+    let state = app.store().snapshot();
+    let opened: Vec<_> = windows(&app)
+        .into_iter()
+        .filter(|window| !before.contains(window))
+        .filter_map(|window| state.window(window.as_str()).cloned())
+        .map(|window| (window.kind, window.profile_id.incognito_original()))
+        .collect();
+    assert_eq!(opened, [(WindowKind::Incognito, work)]);
 }
 
 #[test]

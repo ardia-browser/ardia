@@ -92,7 +92,7 @@ pub(crate) fn handles_command_on(platform: crate::platform::Platform, id: &str) 
             | "searchWithLittleArdia"
             | "toggleKeepOnTop"
     ) || id.starts_with("switchProfile:")
-        || (matches!(id, "std:undo:" | "std:redo:")
+        || (matches!(id, "std:quit:" | "std:undo:" | "std:redo:")
             && home_of_on(platform, id) == Some(CommandHome::App))
         || ardia_state::commands::Command::parse_id(id).is_some_and(|(command, arg)| {
             crate::settings::SettingsDestination::from_command(command, arg, None).is_some()
@@ -110,6 +110,7 @@ pub struct LittleArdiaWindowView {
     pub(crate) find: find::LittleFind,
     pub(crate) site: crate::site::SiteUi,
     prompts_drawn: bool,
+    install_on_screen: Option<String>,
     focus: FocusHandle,
     rename: Entity<TextInput>,
     pub(crate) natives: NativeViews,
@@ -227,6 +228,7 @@ impl LittleArdiaWindowView {
             find: little_find,
             site: crate::site::SiteUi::new(),
             prompts_drawn: false,
+            install_on_screen: None,
             focus,
             rename,
             natives: NativeViews::default(),
@@ -398,7 +400,16 @@ impl LittleArdiaWindowView {
         crate::sidebar::strip_drag::note_window_floating(&self.window_id, false);
         self.natives.release_all(self.gpui_window, cx);
         self.popup_natives.release_all(self.gpui_window, cx);
+        self.hold_page_for_install(None);
         self.host.unregister_gpui_window(self.window_id.clone());
+    }
+
+    fn hold_page_for_install(&mut self, request: Option<String>) {
+        let held = request.is_some();
+        if self.install_on_screen.is_some() != held {
+            self.host.set_page_inert(self.window_id.clone(), held);
+        }
+        self.install_on_screen = request;
     }
 
     fn show_panel(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -467,7 +478,8 @@ impl LittleArdiaWindowView {
     }
 
     fn submit(&mut self, kind: SubmitKind, window: &mut Window, cx: &mut Context<Self>) {
-        let engine = self.state.default_search_engine();
+        let engine =
+            crate::omnibox::provider_queries::window_search_engine(&self.state, &self.window_id);
         let outcome = self.panel.submit_in_place(kind, &engine, cx);
         self.run_panel_outcome(outcome, window, cx);
     }
@@ -476,7 +488,9 @@ impl LittleArdiaWindowView {
         match outcome {
             Outcome::Stay => {}
             Outcome::Close => self.dismiss_open_panel(window, cx),
-            Outcome::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            Outcome::Copy(text) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+            }
             Outcome::Remove(url) => {
                 if let Some(profile) = self
                     .state
@@ -648,7 +662,8 @@ impl LittleArdiaWindowView {
             return;
         }
         let state = Arc::clone(&self.state);
-        let engine = state.default_search_engine();
+        let engine =
+            crate::omnibox::provider_queries::window_search_engine(&state, &self.window_id);
         let now = ardia_state::store::now_ms();
         if let PanelMsg::Key(key) = &msg
             && self.panel.queue_key(*key)
@@ -728,7 +743,10 @@ impl LittleArdiaWindowView {
             Msg::OpenCommandPanel { .. } => self.open_panel(window, cx),
             Msg::SubmitPanel { .. } => self.submit(SubmitKind::Plain, window, cx),
             Msg::PickSuggestion(index) => {
-                let engine = self.state.default_search_engine();
+                let engine = crate::omnibox::provider_queries::window_search_engine(
+                    &self.state,
+                    &self.window_id,
+                );
                 let outcome = self
                     .panel
                     .choose(Some(index), Disposition::Current, &engine, cx);
@@ -869,20 +887,24 @@ impl LittleArdiaWindowView {
             }
             "littleArdia:copyLink" => self.copy_link(cx),
             "littleArdia:profileMenu" => {}
-            "std:undo:" | "std:redo:" | "searchWithLittleArdia" | "toggleKeepOnTop" => {
-                self.host.run_app_command(self.window_id.clone(), id)
-            }
-            "copyUrl" => {
-                if let Some(toast) = self.panel.copy_highlighted_url(cx) {
+            "std:quit:"
+            | "std:undo:"
+            | "std:redo:"
+            | "searchWithLittleArdia"
+            | "toggleKeepOnTop" => self.host.run_app_command(self.window_id.clone(), id),
+            "copyUrl" => match self.panel.copy_highlighted_url(cx) {
+                Some(Ok(toast)) => {
                     ardia_telemetry::counts::count("little_ardia_url_copies");
                     self.host.dispatch(Action::PushToast {
                         window: self.window_id.clone(),
                         toast,
                     });
-                } else {
+                }
+                Some(Err(_)) => {}
+                None => {
                     self.copy_url(cx);
                 }
-            }
+            },
             "reload" | "forceReload" => {
                 if let Some(tab) = tab {
                     self.host
@@ -1191,6 +1213,8 @@ impl LittleArdiaWindowView {
         let Some(browser) = state.window(self.window_id.as_str()).cloned() else {
             return div().id("little-ardia").into_any_element();
         };
+        let install = self.host.extension_install(&self.window_id);
+        self.hold_page_for_install(install.as_ref().map(|install| install.request_id.clone()));
         let (width, height) = crate::scale::logical_size(window.viewport_size());
         let inset = state.settings.page_frame_inset(false, false);
         let (card, _) = little_ardia_layout(width, height, inset);
@@ -1594,7 +1618,7 @@ impl LittleArdiaWindowView {
                             emit.send(Msg::CloseOverlays, window, cx);
                         },
                     ))
-                    .with_priority(1),
+                    .with_priority(overlay_layers::OVERLAY_CATCHER_PRIORITY),
                 )
                 .child(crate::popovers::context_menu::context_menu(
                     &chrome, &target, at,
@@ -1639,6 +1663,14 @@ impl LittleArdiaWindowView {
             })
             .when_some(panel_layer, |this, layer| {
                 this.child(deferred(layer).with_priority(panel_priority))
+            })
+            .when_some(install, |this, install| {
+                this.child(
+                    deferred(crate::popovers::extension_dialogs::install_dialog(
+                        &chrome, &install,
+                    ))
+                    .with_priority(overlay_layers::MODAL_PRIORITY),
+                )
             })
             .map(|root| crate::window::client_frame::decorate(root, window))
             .into_any_element()

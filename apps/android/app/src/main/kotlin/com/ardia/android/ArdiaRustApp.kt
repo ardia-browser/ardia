@@ -28,6 +28,7 @@ import com.ardia.mobile.SettingKey
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -58,11 +59,16 @@ class ArdiaRustApp : Application(), SyncOwner {
     internal val pendingIntent = MutableStateFlow<Intent?>(null)
     internal var launchSearchDecided = false
 
-    internal fun opensSearchOnLaunch(browser: Browser): Boolean {
-        if (launchSearchDecided) return false
-        launchSearchDecided = true
+    internal suspend fun opensSearchOnLaunch(browser: Browser, drawn: Flow<Boolean>): Boolean {
+        if (wouldOpenSearch(browser)) {
+            combine(drawn, pendingIntent) { isDrawn, _ -> isDrawn || !wouldOpenSearch(browser) }.first { it }
+        }
+        return wouldOpenSearch(browser).also { launchSearchDecided = true }
+    }
+
+    private fun wouldOpenSearch(browser: Browser): Boolean {
         val action = pendingIntent.value?.action
-        return (action == null || action == Intent.ACTION_MAIN) && !browser.hasSomethingOpen &&
+        return !launchSearchDecided && (action == null || action == Intent.ACTION_MAIN) && !browser.hasSomethingOpen &&
             browser.store.flag(SettingKey.AUTO_OPEN_KEYBOARD) && browser.store.flag(SettingKey.FINISHED_ONBOARDING)
     }
 
@@ -141,7 +147,7 @@ class ArdiaRustApp : Application(), SyncOwner {
         val store = browser.store
         NativeTelemetry.start(this, store, scope)
         browser.blocking.startBackgroundWork()
-        browser.reading.warmUp(this)
+        browser.reading.warmUp(this, store)
         if (store.expoUpgrade.expoDataLeftBehind) {
             browser.notice("Ardia couldn’t import your previous browser data. The original files are still on this phone.")
         }
@@ -156,7 +162,10 @@ class ArdiaRustApp : Application(), SyncOwner {
         scope.launch {
             sync.received.collect { notices -> browser.notice(if (notices.size == 1) "Tab from ${notices[0].device}" else "${notices.size} tabs from your devices") }
         }
-        scope.launch { store.maintain() }
+        scope.launch {
+            store.maintain()
+            browser.pictures.deleteUnowned(store.tabs)
+        }
         browser.runAutoArchive()
         browser.engine.prepareNewWebView()
         AppUpdates.start(this, scope, browser::openSettings)
@@ -191,6 +200,7 @@ class ArdiaRustApp : Application(), SyncOwner {
         FaviconCache.trimImages(level)
         val ready = launchState.value as? Launch.Ready ?: return
         ready.browser.pictures.trimImages(level)
+        ready.browser.pictures.trimPrivate(level)
         scope.launch(Dispatchers.IO) { ready.browser.store.core.trimMemory() }
         if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) ready.browser.engine.discardBackgroundPages()
     }

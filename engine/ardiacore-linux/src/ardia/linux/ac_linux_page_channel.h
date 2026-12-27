@@ -78,11 +78,14 @@ class LinuxPageChannel : public content::WebContentsObserver,
   static LinuxPageChannel* GetOrCreate(content::WebContents* contents);
   void Attach(LinuxPageChannelHooks hooks);
   void Detach();
+  void LetGo();
   base::ListValue SnapshotEvents();
   void PushOptions();
   void RefreshPageConfig();
   LinuxLinkTabMatch MatchLinkTab(std::string_view first_url, std::string_view current_url, bool hidden, int tries,
                                  bool in_place);
+  uint64_t PlainClick() const;
+  static bool TakePlainClick(uint64_t click);
   void Post(const std::string& kind, const std::string& json) override;
   void NotePageScript(const blink::DocumentToken& document, int32_t script_id) override;
   base::CallbackListSubscription AddPageVideoListener(base::RepeatingClosure listener);
@@ -123,6 +126,7 @@ class LinuxPageChannel : public content::WebContentsObserver,
 
   content::RenderFrameHostReceiverSet<ardia::linux_page::mojom::PageHost> receivers_;
   std::optional<LinuxPageChannelHooks> hooks_;
+  bool let_go_ = false;
   const uintptr_t surface_;
   std::set<content::RenderWidgetHost*> widgets_;
   bool shell_ = false;
@@ -149,6 +153,7 @@ void WatchLinuxShellInput(content::WebContents* shell);
 void SetLinuxInputActivityListener(base::RepeatingClosure listener);
 void NoteLinuxDragEnded(base::FunctionRef<bool(content::WebContents*)> in_window);
 bool SetLinuxPageOption(const std::string& route, const base::DictValue& input, std::string* error);
+base::DictValue ConfigureLinuxPageLinks(const base::DictValue& args);
 void RunLinuxPageEvaluation(content::RenderFrameHost* frame, const std::string& code,
                             base::OnceCallback<void(bool refused, std::optional<std::string> result)> done);
 

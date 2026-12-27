@@ -260,7 +260,7 @@ impl LaunchProgress {
                 }),
             };
             let profile = ask.profile.clone();
-            app.decide_opening_then(ask, move |_, verdict| {
+            app.decide_outside_opening_then(ask, move |_, verdict| {
                 let _ = send.send(verdict);
             });
             profile
@@ -368,7 +368,10 @@ impl AppCoordinator {
             }
         };
         let urls = launch_urls(OPEN_WINDOW, params, false)?;
-        let search = self.store().snapshot().default_search_engine().url;
+        let state = self.store().snapshot();
+        let search = state
+            .default_search_engine(&state.last_active_profile())
+            .url;
         let targets: Vec<String> = urls
             .iter()
             .filter_map(|input| launch_window_target(input, &search))
@@ -484,7 +487,10 @@ impl AppCoordinator {
             log::info!("a launch asked for a window while Ardia quits");
             return;
         }
-        let search = self.store().snapshot().default_search_engine().url;
+        let state = self.store().snapshot();
+        let search = state
+            .default_search_engine(&state.last_active_profile())
+            .url;
         let targets: Vec<String> = urls
             .iter()
             .filter_map(|input| launch_window_target(input, &search))
@@ -559,7 +565,7 @@ impl AppCoordinator {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::Arc;
 
     use ardia_engine::{BrowserEngine, MockBrowserEngine};
@@ -780,10 +786,10 @@ mod tests {
             crate::ipc::wire::answer_line(request.to_string().as_bytes(), &weak)
         });
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-        while app.queued_jobs() == 0 && std::time::Instant::now() < deadline {
-            std::thread::yield_now();
+        while !app.links_wait_on_hooks() && std::time::Instant::now() < deadline {
+            settle(&app);
+            std::thread::sleep(std::time::Duration::from_millis(2));
         }
-        settle(&app);
         assert!(app.links_wait_on_hooks());
         runner.answer(&app, "https://a.test/", json!({"cancel":true}));
         assert_eq!(
@@ -1090,6 +1096,14 @@ mod tests {
     }
 
     fn app_with_hooks(dir: &std::path::Path, hooks: serde_json::Value) -> Arc<AppCoordinator> {
+        app_with_hooks_on(dir, hooks, Arc::new(MockBrowserEngine::started()))
+    }
+
+    pub(crate) fn app_with_hooks_on(
+        dir: &std::path::Path,
+        hooks: serde_json::Value,
+        engine: Arc<dyn BrowserEngine>,
+    ) -> Arc<AppCoordinator> {
         std::fs::create_dir_all(dir.join("config")).expect("config dir");
         std::fs::write(dir.join("config/hooks.json"), hooks.to_string()).expect("hooks");
         let mut approvals = ardia_state::automation_rules::Approvals::default();
@@ -1106,7 +1120,6 @@ mod tests {
         let store = Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("launch-hooks"),
         ));
-        let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
         let app = AppCoordinator::new(
             store,
             engine,

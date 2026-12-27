@@ -9,7 +9,7 @@ use super::support::{
     send_settings_command as send, shown,
 };
 use crate::UiHost;
-use crate::mock::MockUiHost;
+use crate::mock::{HostCall, MockUiHost};
 use crate::msg::Msg;
 use crate::primitives::text_input::TextInput;
 use crate::settings::SettingsWindowView;
@@ -476,6 +476,51 @@ fn a_reveal_for_a_closed_sheet_never_fills_the_reopened_one(cx: &mut TestAppCont
     assert_eq!(revealed, None);
 }
 
+fn rechecks(host: &crate::mock::MockUiHost) -> Vec<Vec<SettingsQuery>> {
+    let calls = host.settings_calls().into_iter();
+    calls
+        .filter_map(|call| match call {
+            SettingsCall::Recheck(queries) => Some(queries),
+            _ => None,
+        })
+        .collect()
+}
+
+#[gpui::test]
+fn a_page_reads_its_values_again_when_it_opens_and_when_the_window_comes_back(
+    cx: &mut TestAppContext,
+) {
+    let (host, handle) = settings(cx);
+    let p = profile(&host);
+    let origin = "https://maps.example".to_owned();
+    host.set_settings_value(
+        SettingsQuery::SiteOrigins(p.clone()),
+        json!({"origins": [origin]}),
+    );
+    let sites = vec![
+        SettingsQuery::SiteOrigins(p.clone()),
+        SettingsQuery::Zooms(p.clone()),
+    ];
+    let site = vec![
+        SettingsQuery::Site(p.clone(), origin),
+        SettingsQuery::Zooms(p),
+    ];
+    click(cx, handle.into(), "settings-pane:Profiles");
+    assert!(rechecks(&host).is_empty());
+    click(cx, handle.into(), "setting:profiles.siteSettings");
+    click(cx, handle.into(), "site:https://maps.example");
+    click(cx, handle.into(), "settings-back");
+    assert_eq!(rechecks(&host), [sites.clone(), site.clone(), sites]);
+    click(cx, handle.into(), "site:https://maps.example");
+    let opened = rechecks(&host).len();
+    let mut visual = gpui::VisualTestContext::from_window(handle.into(), cx);
+    visual.deactivate_window();
+    assert_eq!(rechecks(&host).len(), opened);
+    visual.update(|window, _| window.activate_window());
+    visual.run_until_parked();
+    assert_eq!(rechecks(&host)[opened..], [site]);
+}
+
 #[gpui::test]
 fn site_pages_set_permissions_and_clear_data(cx: &mut TestAppContext) {
     let (host, handle) = settings(cx);
@@ -514,6 +559,51 @@ fn site_pages_set_permissions_and_clear_data(cx: &mut TestAppContext) {
             "Cleared 2 cookies and site data.".to_owned()
         ))
     );
+}
+
+#[gpui::test]
+fn a_site_menu_offers_ask_only_where_the_engine_takes_it(cx: &mut TestAppContext) {
+    let (host, handle) = settings(cx);
+    let profile = profile(&host);
+    host.set_settings_value(
+        SettingsQuery::SiteOrigins(profile.clone()),
+        json!({"origins": ["https://maps.example"]}),
+    );
+    host.set_settings_value(
+        SettingsQuery::Site(profile, "https://maps.example".into()),
+        json!({
+            "popups": {"value": "block", "isDefault": true},
+            "camera": {"value": "ask", "isDefault": true},
+            "autoPictureInPicture": {"value": "ask", "isDefault": true},
+            "cookies": {"value": "allow", "isDefault": false},
+        }),
+    );
+    host.set_menu_pick(Some(None));
+    click(cx, handle.into(), "settings-pane:Profiles");
+    click(cx, handle.into(), "setting:profiles.siteSettings");
+    click(cx, handle.into(), "site:https://maps.example");
+    let with_ask = vec!["Default", "Allow", "Block", "Ask"];
+    let without = vec!["Default", "Allow", "Block"];
+    for (popup, offered) in [
+        ("popup:siteSetting:popups", &without),
+        ("popup:siteSetting:camera", &with_ask),
+        ("popup:siteSetting:autoPictureInPicture", &with_ask),
+        ("popup:siteSetting:cookies", &without),
+    ] {
+        host.take_calls();
+        click(cx, handle.into(), popup);
+        let menus: Vec<Vec<String>> = host
+            .take_calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                HostCall::ShowMenu(items) => {
+                    Some(items.iter().map(|item| item.title.to_string()).collect())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(menus, std::slice::from_ref(offered), "{popup}");
+    }
 }
 
 #[gpui::test]
@@ -593,8 +683,16 @@ fn custom_site_searches_add_edit_delete_without_changing_default_engines(cx: &mu
         snap.settings.custom_site_searches[0].brand_color.as_deref(),
         Some("#6366F1")
     );
-    assert_eq!(snap.default_search_engine().id, "google");
-    assert!(!snap.search_engines().iter().any(|e| e.keyword == "prshv"));
+    assert_eq!(
+        snap.default_search_engine(&snap.last_active_profile()).id,
+        "google"
+    );
+    assert!(
+        !snap
+            .search_engines(&snap.last_active_profile())
+            .iter()
+            .any(|e| e.keyword == "prshv")
+    );
 
     let id = snap.settings.custom_site_searches[0].id.clone();
     send(cx, handle, &format!("settings:sub:siteSearch:edit:{id}"));
@@ -655,13 +753,38 @@ fn address_editor(cx: &mut TestAppContext) -> (Arc<MockUiHost>, WindowHandle<Set
     (host, handle)
 }
 
-fn type_a_name(
+fn type_in_the_first_field(
     cx: &mut TestAppContext,
     handle: WindowHandle<SettingsWindowView>,
     name: &'static str,
 ) {
     let fields = handle.read_view(cx, |view, _| view.sub.fields.clone());
     cx.update(|cx| fields[0].update(cx, |input, cx| input.set_text(name, false, cx)));
+}
+
+fn replacing(cx: &mut TestAppContext, handle: WindowHandle<SettingsWindowView>) -> Vec<bool> {
+    handle.read_view(cx, |view, cx| {
+        let fields = view.sub.fields.iter();
+        fields
+            .map(|field| field.read(cx).substitutions().replacement)
+            .collect()
+    })
+}
+
+#[gpui::test]
+fn text_replacements_reach_names_and_streets_but_no_card_login_or_address(cx: &mut TestAppContext) {
+    let services = std::sync::Arc::new(super::people::SmartServices);
+    cx.update(|cx| crate::primitives::text_editing::TextServices::install(services, cx));
+    let (_, street) = address_editor(cx);
+    let streets = replacing(cx, street);
+    assert!(streets.len() > 5 && streets.iter().all(|on| *on));
+    let (_, card) = saved_cards(cx);
+    let cards = replacing(cx, card);
+    assert!(!cards.is_empty() && cards.iter().all(|on| !on));
+    let site = card.read_view(cx, |view, cx| view.site_input.read(cx).substitutions());
+    assert!(!site.replacement);
+    let name = card.read_view(cx, |view, cx| view.rename_input.read(cx).substitutions());
+    assert!(name.replacement);
 }
 
 fn open_address(
@@ -714,7 +837,7 @@ fn the_address_buttons_stay_in_the_dialog_and_the_focused_row_in_view(cx: &mut T
         let (host, handle) = address_editor(cx);
         let visual = gpui::VisualTestContext::from_window(handle.into(), cx);
         visual.simulate_resize(gpui::size(gpui::px(width), gpui::px(height)));
-        type_a_name(cx, handle, "Ada");
+        type_in_the_first_field(cx, handle, "Ada");
         host.refuse_settings("SaveAddress", "the change wasn't saved");
         for refused in [false, true] {
             if refused {
@@ -746,7 +869,7 @@ fn the_focused_address_row_stays_in_view_when_a_refused_save_shows_its_message(
         let (host, handle) = address_editor(cx);
         let visual = gpui::VisualTestContext::from_window(handle.into(), cx);
         visual.simulate_resize(gpui::size(gpui::px(width), gpui::px(height)));
-        type_a_name(cx, handle, "Ada");
+        type_in_the_first_field(cx, handle, "Ada");
         let fields = handle.read_view(cx, |view, _| view.sub.fields.clone());
         focus_address_row(cx, handle, &fields[row]);
         assert_address_row_in_view(cx, handle, row);
@@ -764,7 +887,7 @@ fn the_focused_address_row_stays_in_view_when_a_refused_save_shows_its_message(
 #[gpui::test]
 fn an_address_that_was_not_saved_keeps_the_editor_and_what_was_typed(cx: &mut TestAppContext) {
     let (host, handle) = address_editor(cx);
-    type_a_name(cx, handle, "Ada");
+    type_in_the_first_field(cx, handle, "Ada");
     host.refuse_settings("SaveAddress", "the change wasn't saved");
     send(cx, handle, "settings:sub:sheetSave");
     assert_eq!(
@@ -782,10 +905,10 @@ fn an_address_that_was_not_saved_keeps_the_editor_and_what_was_typed(cx: &mut Te
 #[gpui::test]
 fn text_typed_while_an_address_saves_stays_and_updates_the_same_address(cx: &mut TestAppContext) {
     let (host, handle) = address_editor(cx);
-    type_a_name(cx, handle, "Ada");
+    type_in_the_first_field(cx, handle, "Ada");
     host.hold_settings();
     send(cx, handle, "settings:sub:sheetSave");
-    type_a_name(cx, handle, "Ada Lane");
+    type_in_the_first_field(cx, handle, "Ada Lane");
     host.answer_held_settings(0, Ok(json!({"id": "a1"})));
     cx.run_until_parked();
     assert_eq!(
@@ -817,11 +940,56 @@ fn text_typed_while_an_address_saves_stays_and_updates_the_same_address(cx: &mut
 }
 
 #[gpui::test]
+fn a_late_id_reset_never_opens_or_replaces_a_sheet(cx: &mut TestAppContext) {
+    let sheet = |cx: &mut TestAppContext, handle: WindowHandle<SettingsWindowView>| {
+        handle.read_view(cx, |view, _| view.sub.sheet.clone())
+    };
+    let name = |id: &str| crate::report::identity::anonymous_identity(id).name;
+    for reopened in [false, true] {
+        let (host, handle) = settings(cx);
+        host.set_settings_value(SettingsQuery::SavedInstallId, json!({"installId": "abc"}));
+        send(
+            cx,
+            handle,
+            crate::settings::general_subpages::OPEN_CRASH_DETAILS,
+        );
+        click(cx, handle.into(), "identity-reset");
+        host.hold_settings();
+        click(cx, handle.into(), "reset-confirm");
+        send(cx, handle, "settings:sub:sheetClose");
+        if reopened {
+            click(cx, handle.into(), "identity-reset");
+        }
+        let before = sheet(cx, handle);
+        assert_eq!(before, reopened.then_some(Sheet::ResetId { done: None }));
+        host.answer_held_settings(0, Ok(json!({"installId": "late"})));
+        cx.run_until_parked();
+        assert_eq!(sheet(cx, handle), before);
+    }
+
+    let (host, handle) = settings(cx);
+    send(
+        cx,
+        handle,
+        crate::settings::general_subpages::OPEN_CRASH_DETAILS,
+    );
+    send(cx, handle, "settings:sub:crash:resetSheet");
+    host.hold_settings();
+    send(cx, handle, "settings:sub:crash:reset");
+    send(cx, handle, "settings:sub:crash:reset");
+    host.answer_held_settings(1, Ok(json!({"installId": "second"})));
+    host.answer_held_settings(0, Ok(json!({"installId": "first"})));
+    cx.run_until_parked();
+    let done = Some(name("second"));
+    assert_eq!(sheet(cx, handle), Some(Sheet::ResetId { done }));
+}
+
+#[gpui::test]
 fn a_late_answer_never_touches_another_address_editor(cx: &mut TestAppContext) {
     for navigates_away in [false, true] {
         for answer in [Ok(json!({"id": "a1"})), Err("late".to_owned())] {
             let (host, handle) = address_editor(cx);
-            type_a_name(cx, handle, "Ada");
+            type_in_the_first_field(cx, handle, "Ada");
             host.hold_settings();
             send(cx, handle, "settings:sub:sheetSave");
             if navigates_away {
@@ -831,7 +999,7 @@ fn a_late_answer_never_touches_another_address_editor(cx: &mut TestAppContext) {
                 send(cx, handle, "settings:sub:sheetClose");
             }
             click_collection_add(cx, handle);
-            type_a_name(cx, handle, "Grace");
+            type_in_the_first_field(cx, handle, "Grace");
             let typing = Some((false, false, "Grace".to_owned()));
             assert_eq!(open_address(cx, handle), typing);
             host.answer_held_settings(0, answer);
@@ -912,7 +1080,7 @@ fn a_save_still_counts_after_the_card_number_was_shown(cx: &mut TestAppContext) 
         let (host, handle) = saved_cards(cx);
         host.hold_settings();
         send(cx, handle, "settings:sub:cardReveal");
-        type_a_name(cx, handle, "Ada Lane");
+        type_in_the_first_field(cx, handle, "Ada Lane");
         send(cx, handle, "settings:sub:sheetSave");
         let shown = Ok(json!({"number": "4111111111111111"}));
         let answer = match saved {
@@ -966,16 +1134,40 @@ fn a_card_number_is_never_saved_as_the_name(cx: &mut TestAppContext) {
     };
     for name in ["4111 1111 1111 1111", "Ada 4111-1111-1111-1111"] {
         let (host, handle) = saved_cards(cx);
-        type_a_name(cx, handle, name);
+        type_in_the_first_field(cx, handle, name);
         send(cx, handle, "settings:sub:sheetSave");
         assert_eq!(saves(&host), 0);
         assert_eq!(
             open_card(cx, handle),
             Some(("c1".to_owned(), true, vec![name.to_owned()]))
         );
-        type_a_name(cx, handle, "Ada Lane 3");
+        type_in_the_first_field(cx, handle, "Ada Lane 3");
         send(cx, handle, "settings:sub:sheetSave");
         assert_eq!(saves(&host), 1);
+    }
+}
+
+#[gpui::test]
+fn a_card_blames_its_number_only_when_the_number_is_wrong(cx: &mut TestAppContext) {
+    let (host, handle) = saved_cards(cx);
+    let not_confirmed =
+        "Couldn't confirm that the change was saved. It may still appear in the list in a moment.";
+    for (refusal, message) in [
+        ("invalid number", "That isn't a valid card number."),
+        ("the profile isn't open", not_confirmed),
+        ("Chrome didn't save the change", not_confirmed),
+    ] {
+        send(cx, handle, "settings:sub:card:new");
+        type_in_the_first_field(cx, handle, "4111111111111111");
+        host.hold_settings();
+        send(cx, handle, "settings:sub:sheetSave");
+        host.answer_held_settings(0, Err(refusal.to_owned()));
+        cx.run_until_parked();
+        let shown = handle.read_view(cx, |view, _| match &view.sub.sheet {
+            Some(Sheet::Card { error, .. }) => error.clone(),
+            _ => None,
+        });
+        assert_eq!(shown.as_deref(), Some(message), "{refusal}");
     }
 }
 
@@ -983,7 +1175,7 @@ fn a_card_number_is_never_saved_as_the_name(cx: &mut TestAppContext) {
 fn a_refused_card_name_is_announced(cx: &mut TestAppContext) {
     let (_host, handle) = saved_cards(cx);
     handle.with_view(cx, |_, window, _| window.activate_a11y_for_tests());
-    type_a_name(cx, handle, "4111 1111 1111 1111");
+    type_in_the_first_field(cx, handle, "4111 1111 1111 1111");
     send(cx, handle, "settings:sub:sheetSave");
     handle.with_view(cx, |_, window, _| window.refresh());
     cx.run_until_parked();
@@ -1027,7 +1219,7 @@ fn a_late_answer_never_touches_another_card_editor(cx: &mut TestAppContext) {
             send(cx, handle, &format!("settings:sub:{command}"));
             send(cx, handle, "settings:sub:sheetClose");
             send(cx, handle, "settings:sub:card:c2");
-            type_a_name(cx, handle, "Grace Hopper");
+            type_in_the_first_field(cx, handle, "Grace Hopper");
             host.answer_held_settings(0, answer);
             cx.run_until_parked();
             assert_eq!(
@@ -1041,46 +1233,60 @@ fn a_late_answer_never_touches_another_card_editor(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_late_password_answer_never_touches_another_editor(cx: &mut TestAppContext) {
-    for close in ["sheetClose", "pwCancelEdit"] {
-        for answer in [Ok(json!({})), Err("late".to_owned())] {
-            let (host, handle, profile) = open_unlocked_password_sheet(cx);
-            host.set_settings_value(
-                SettingsQuery::Passwords(profile),
-                json!({"passwords": [
-                    {"origin": "https://github.com", "username": "ada"},
-                    {"origin": "https://example.com", "username": "grace"},
-                ]}),
-            );
-            for _ in 0..2 {
-                host.reply_to_settings("RevealPassword", json!({"password": "made-up"}));
-            }
-            send(cx, handle, "settings:sub:password:0");
-            send(cx, handle, "settings:sub:pwEdit");
-            host.hold_settings();
-            send(cx, handle, "settings:sub:sheetSave");
-            send(cx, handle, &format!("settings:sub:{close}"));
-            assert!(handle.read_view(cx, |view, _| view.sub.sheet.is_none()));
-            send(cx, handle, "settings:sub:password:1");
-            host.answer_held_settings(1, Ok(json!({"password": "made-up"})));
-            cx.run_until_parked();
-            send(cx, handle, "settings:sub:pwEdit");
-            type_a_name(cx, handle, "grace hopper");
-            host.answer_held_settings(0, answer);
-            cx.run_until_parked();
-            let open = handle.read_view(cx, |view, cx| match &view.sub.sheet {
-                Some(Sheet::Password { saved, error, .. }) => Some((
-                    saved.username.clone(),
-                    error.is_some(),
-                    view.sub.fields[0].read(cx).text().to_string(),
-                )),
-                _ => None,
-            });
-            assert_eq!(
-                open,
-                Some(("grace".to_owned(), false, "grace hopper".to_owned())),
-                "{close}"
-            );
+    for answer in [Ok(json!({})), Err("late".to_owned())] {
+        let (host, handle, profile) = open_unlocked_password_sheet(cx);
+        host.set_settings_value(
+            SettingsQuery::Passwords(profile),
+            json!({"passwords": [
+                {"origin": "https://github.com", "username": "ada"},
+                {"origin": "https://example.com", "username": "grace"},
+            ]}),
+        );
+        for _ in 0..2 {
+            host.reply_to_settings("RevealPassword", json!({"password": "made-up"}));
         }
+        send(cx, handle, "settings:sub:password:0");
+        send(cx, handle, "settings:sub:pwEdit");
+        host.hold_settings();
+        send(cx, handle, "settings:sub:sheetSave");
+        send(cx, handle, "settings:sub:pwCancelEdit");
+        let kept = handle.read_view(cx, |view, cx| match &view.sub.sheet {
+            Some(Sheet::Password { editing, busy, .. }) => Some((
+                *editing,
+                *busy,
+                view.sub
+                    .fields
+                    .iter()
+                    .map(|field| field.read(cx).text().to_string())
+                    .collect::<Vec<_>>(),
+            )),
+            _ => None,
+        });
+        assert_eq!(
+            kept,
+            Some((true, true, vec!["ada".to_owned(), "made-up".to_owned()]))
+        );
+        send(cx, handle, "settings:sub:sheetClose");
+        assert!(handle.read_view(cx, |view, _| view.sub.sheet.is_none()));
+        send(cx, handle, "settings:sub:password:1");
+        host.answer_held_settings(1, Ok(json!({"password": "made-up"})));
+        cx.run_until_parked();
+        send(cx, handle, "settings:sub:pwEdit");
+        type_in_the_first_field(cx, handle, "grace hopper");
+        host.answer_held_settings(0, answer);
+        cx.run_until_parked();
+        let open = handle.read_view(cx, |view, cx| match &view.sub.sheet {
+            Some(Sheet::Password { saved, error, .. }) => Some((
+                saved.username.clone(),
+                error.is_some(),
+                view.sub.fields[0].read(cx).text().to_string(),
+            )),
+            _ => None,
+        });
+        assert_eq!(
+            open,
+            Some(("grace".to_owned(), false, "grace hopper".to_owned()))
+        );
     }
 }
 
@@ -1435,8 +1641,46 @@ fn search_controls_target_the_profile_that_owns_the_extension(cx: &mut TestAppCo
     click(cx, handle.into(), "settings-pane:Profiles");
     handle.with_view(cx, |view, _, cx| view.reveal("profiles.searchEngine", cx));
     cx.run_until_parked();
+    let disabled = |host: &MockUiHost| {
+        host.settings_calls()
+            .iter()
+            .any(|call| matches!(call, SettingsCall::SetExtensionEnabled { .. }))
+    };
+    let select = |cx: &mut TestAppContext, profile: &ardia_state::ProfileId| {
+        handle.with_view(cx, |view, _, cx| {
+            view.profile = Some(profile.clone());
+            cx.notify();
+        });
+        cx.run_until_parked();
+    };
+
+    let row_offered = |cx: &mut TestAppContext| {
+        handle.with_view(cx, |view, _, _| {
+            let offers = |rows: Vec<&crate::settings::rows::Row>| {
+                rows.iter().any(|row| row.id == "general.searchControlled")
+            };
+            let on_page = offers(crate::settings::panes::shown_rows(view, Pane::General));
+            view.query = "extension is controlling this setting".to_owned();
+            let found = offers(crate::settings::panes::result_rows(view));
+            view.query.clear();
+            (on_page, found)
+        })
+    };
+
+    select(cx, &profile(&host));
+    assert_ne!(shown_profile(cx, handle), Some(owner.clone()));
+    assert_eq!(row_offered(cx), (false, false));
+    assert!(!shown(
+        cx,
+        handle.into(),
+        "setting:general.searchControlled"
+    ));
+    send(cx, handle, "settings:sub:searchController:disable");
+    assert!(!disabled(&host));
+
+    select(cx, &owner);
+    assert_eq!(row_offered(cx), (true, true));
     assert!(shown(cx, handle.into(), "setting:general.searchControlled"));
-    assert_ne!(profile(&host), owner);
     send(cx, handle, "settings:sub:searchController:disable");
     let profile = owner;
     assert!(

@@ -12,11 +12,13 @@ pub mod edge_peek;
 pub mod empty_field;
 pub mod folders;
 pub mod footer;
+mod footer_corner;
 pub mod group_list;
 pub mod header;
 pub mod header_room;
 pub mod hover_card;
 pub mod icon_picker;
+mod library;
 pub mod list_motion;
 pub mod live_folders;
 pub mod member_icon;
@@ -32,6 +34,7 @@ pub mod peek_backdrop;
 pub mod pinned_grid;
 pub mod pinned_split;
 pub mod resize;
+mod row_hit;
 pub mod row_look;
 pub mod scroll_edge;
 pub mod scroll_hold;
@@ -64,7 +67,6 @@ use crate::content::toolbar::{sidebar_field_accessories, sidebar_field_extension
 use crate::scale::px;
 use crate::window::place_at::PlaceAt;
 use ardia_state::ProfileId;
-use ardia_state::windows::WindowKind;
 use ardia_theme::layout::sidebar;
 use gpui::{
     AnyElement, App, Bounds, Element, GlobalElementId, InspectorElementId, IntoElement, LayoutId,
@@ -82,6 +84,7 @@ use crate::sidebar::scroll_edge::{
 use crate::window::chrome::Chrome;
 use crate::window::layout::{ARC_FIELD_GAP, ARC_FIELD_ROW, Rect};
 pub use empty_field::{EmptyFieldButtons, empty_field_buttons};
+use near_pages::paging_index;
 use page_snapshots::CachedPageSnapshot;
 pub use slots::sidebar_body;
 use slots::{rows, tile_grid};
@@ -96,7 +99,6 @@ pub const DOCK_SHARE: f32 = 0.4;
 pub const DOCK_SLACK: f32 = 12.0;
 pub const DOCKED_ROW_PAD: f32 = ardia_theme::tokens::space::S;
 pub const DOCKED_LIST_PAD: f32 = ardia_theme::tokens::space::XXXL;
-pub const TILES_TO_LIST: f32 = 6.0;
 pub const DOCKED_TILES_GAP: f32 = ardia_theme::tokens::space::S;
 pub const FIELD_BORDER: f32 = ardia_theme::tokens::hairline::PANEL;
 pub const FIELD_PLACEHOLDER: &str = "Search or enter address";
@@ -132,7 +134,7 @@ pub fn grid_height(count: usize, inner_width: f32, balanced: bool) -> f32 {
     }
     let (columns, _) = pinned_grid::pin_grid(count, inner_width, balanced);
     let rows = count.div_ceil(columns.max(1)) as f32;
-    rows * sidebar::pinned_tile_height() + (rows - 1.0) * sidebar::PINNED_TILE_GAP
+    rows * sidebar::pinned_tile_height() + (rows - 1.0) * sidebar::pinned_tile_gap()
 }
 
 pub fn tiles_fit_dock(
@@ -224,6 +226,7 @@ struct PageSnapKey {
     header: u32,
     edge_lift: u32,
     folding: Option<u32>,
+    pinned: live_folders::PinnedMark,
     docked: bool,
     player_height: u32,
     top_apps_anchored: bool,
@@ -475,7 +478,7 @@ fn address_field(c: &Chrome) -> AnyElement {
                     == ardia_state::settings::AddressBarButtons::Always;
                 let actions_hovered = crate::window::hover_hold::address_field_buttons_hovered(c);
                 let extras = empty_field_buttons(
-                    ardia_state::shortcuts::Platform::current(),
+                    crate::platform::PlatformProfile::current().platform,
                     c.state.settings.show_bookmarks,
                 );
                 let has_accessories =
@@ -653,7 +656,7 @@ fn field_load(c: &Chrome, tab: &ardia_state::tabs::Tab) -> AnyElement {
             tab,
             width,
             ARC_FIELD_ROW,
-            crate::content::toolbar::field_load_color_on(c, c.p.card),
+            crate::content::toolbar::field_load_colors_on(c, c.p.card),
             row_look::chrome_radius(),
         ))
         .into_any_element()
@@ -916,16 +919,12 @@ fn native_rows(
             profile.as_str(),
         ))
         .children(active_glide)
+        .when(tiles_above == Some(false), |this| {
+            let gap = sidebar::gap_under_scrolling_pins(pinned_rows);
+            this.child(div().flex_none().h(px(gap)))
+        })
         .when(pinned_rows, |this| {
-            this.child(
-                div()
-                    .when(tiles_above == Some(false), |this| {
-                        this.mt(px(TILES_TO_LIST))
-                    })
-                    .flex()
-                    .flex_col()
-                    .children(pinned),
-            )
+            this.child(div().flex().flex_col().children(pinned))
         })
         .when(!pinned_end_inside, |this| this.child(drag::pinned_tail(c)))
         .when(show_divider, |this| {
@@ -937,7 +936,9 @@ fn native_rows(
             };
             this.child(
                 div()
-                    .when(lift, |this| this.mt(px(-DOCKED_TILES_GAP)))
+                    .when(lift, |this| {
+                        this.mt(px(-DOCKED_TILES_GAP.min(sidebar::pinned_to_list())))
+                    })
                     .when(!lift && align > 0.0, |this| this.mt(px(-align)))
                     .child(clear_divider::clear_divider(c, profile, clearable)),
             )
@@ -950,7 +951,7 @@ fn native_rows(
                 .gap(px(sidebar::row_gap()))
                 .child(list_motion::section_edge_probe(
                     c.window.id.as_str(),
-                    c.window.profile_id.as_str(),
+                    profile.as_str(),
                     list_motion::SectionEdge::ListTop,
                 ))
                 .when(inline_new_tab && new_tab_shown && new_tab_at_top, |this| {
@@ -1269,7 +1270,7 @@ fn page(
                 tile_grid(c, profile, inner, drag::GridPlace::Fixed)
             };
             this.child(grid)
-                .child(div().flex_none().h(px(TILES_TO_LIST)))
+                .child(div().flex_none().h(px(sidebar::pinned_to_list())))
         })
         .child(edge_slot(
             top_line,
@@ -1450,16 +1451,6 @@ pub(crate) fn page_active<'a>(
         .filter(|tab| tab.window_id == window.id)
 }
 
-fn paging_index(c: &Chrome) -> Option<usize> {
-    if c.window.kind == WindowKind::Incognito {
-        return None;
-    }
-    c.state
-        .profile_order
-        .iter()
-        .position(|id| *id == c.window.profile_id)
-}
-
 fn color_bits(color: gpui::Hsla) -> [u32; 4] {
     [
         color.h.to_bits(),
@@ -1572,6 +1563,7 @@ impl Element for CachedSlidingPage {
             gpui::AvailableSpace::Definite(bounds.size.height),
         );
         let assets_before = window.pending_asset_loads();
+        live_folders::take_drawn();
         element.layout_as_root(available, window, cx);
         if a11y_active {
             element.prepaint_at(bounds.origin, window, cx);
@@ -1587,8 +1579,11 @@ impl Element for CachedSlidingPage {
                 })
             })
         });
-        page_snapshots::stage_places(&self.slot_key, places);
+        let drawn = live_folders::take_drawn();
+        page_snapshots::stage(&self.slot_key, places, drawn.hovered);
         let cacheable = !dropped_deferred
+            && !drawn.moving
+            && !live_folders::folding(window, cx)
             && crate::primitives::virtual_list::settle_generation() == settle_before
             && window.pending_asset_loads() == assets_before
             && !motion_busy(window_key);
@@ -1728,7 +1723,7 @@ fn pages(
     let slots: Vec<Option<usize>> = match index {
         Some(index) => {
             let visible = visible_slots(position, order.len());
-            if visible.is_empty() {
+            if visible.is_empty() && position > pager::LIBRARY_POSITION {
                 vec![Some(index)]
             } else {
                 visible.into_iter().map(Some).collect()
@@ -1789,7 +1784,7 @@ fn pages(
             && !motion_busy(c.window.id.as_str())
             && !crate::sidebar::drag::active(c)
             && !crate::sidebar::hover_card::has_overlay(c.window.id.as_str())
-            && !crate::sidebar::live_folders::has_folders(c, &profile);
+            && !live_folders::requires_live_render(c, &profile);
         let docked = docked_for(&slot_key);
         let player_height = if can_snapshot {
             crate::media::sidebar_player::player_height(chrome, &profile, docked)
@@ -1821,6 +1816,7 @@ fn pages(
                 header: c.layout.header.to_bits(),
                 edge_lift: edge_lift(c).to_bits(),
                 folding,
+                pinned: live_folders::PinnedMark::now(c, &profile),
                 docked,
                 player_height: player_height.to_bits(),
                 top_apps_anchored,
@@ -1912,6 +1908,7 @@ fn pages(
         .mt(px(-GLOW_ROOM))
         .when(index.is_some(), |this| this.overflow_hidden())
         .children(children)
+        .children(library::page(c, position))
         .children(shared_player)
         .children(anchored_profile.map(|profile| {
             let inner = sidebar_inner_width(c);
@@ -1952,7 +1949,7 @@ pub(crate) fn swipe_handler(
     let window_id = c.window.id.clone();
     let order = c.state.profile_order.clone();
     let current = c.window.profile_id.clone();
-    let index = index.filter(|_| order.len() > 1);
+    let index = index.filter(|_| order.len() > 1 || library::available(c));
     let redraw = crate::window::panes::redraw_here_keeping_parts();
     let state = std::sync::Arc::clone(c.state);
     move |event, window, cx| {
@@ -2008,14 +2005,15 @@ pub(crate) fn swipe_handler(
                 outcome.target
             }
             None => {
-                let step_target = |step: i32| {
-                    let next = index as i64 + i64::from(step);
-                    usize::try_from(next).ok().filter(|n| *n < order.len())
-                };
-                with_pager(window_id.as_str(), |pager| {
-                    pager.wheel(dx, dy, lines, now, |step| step_target(step).is_some())
-                })
-                .and_then(step_target)
+                let (target, sliding) = with_pager(window_id.as_str(), |pager| {
+                    let target = pager.wheel_turn((dx, dy), lines, order.len(), now);
+                    (target, pager.animating())
+                });
+                if sliding {
+                    redraw.run(window, cx);
+                    crate::window::root_wake::wake(window_id.as_str(), cx);
+                }
+                target
             }
         };
         let Some(target) = target.filter(|target| *target != index) else {

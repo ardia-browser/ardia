@@ -2,7 +2,6 @@ pub use ardia_state::platform::{
     ChromeBackground, ChromeProfile, FloatingWindowKind, InputBehavior, Platform,
     PlatformCapabilities, PlatformProfile,
 };
-pub use ardia_state::platform_copy::PlatformCopy;
 use gpui::{App, Global, WindowBackgroundAppearance, WindowKind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -33,10 +32,6 @@ pub fn capabilities(cx: &App) -> PlatformCapabilities {
     profile(cx).capabilities
 }
 
-pub fn copy(cx: &App) -> PlatformCopy {
-    PlatformCopy::for_os(current(cx))
-}
-
 pub const fn chrome_background_for(platform: Platform) -> WindowBackgroundAppearance {
     match PlatformProfile::for_os(platform).chrome.chrome_background {
         ChromeBackground::LiquidGlass => WindowBackgroundAppearance::LiquidGlass,
@@ -44,11 +39,35 @@ pub const fn chrome_background_for(platform: Platform) -> WindowBackgroundAppear
     }
 }
 
+pub const fn current_chrome_background() -> WindowBackgroundAppearance {
+    chrome_background_for(Platform::current())
+}
+
 pub const fn floating_kind_for(platform: Platform) -> WindowKind {
     match PlatformProfile::for_os(platform).chrome.floating_kind {
         FloatingWindowKind::Floating => WindowKind::Floating,
         FloatingWindowKind::Normal => WindowKind::Normal,
     }
+}
+
+pub const fn current_floating_kind() -> WindowKind {
+    floating_kind_for(Platform::current())
+}
+
+#[cfg(target_os = "macos")]
+pub fn set_native_titlebar_visibility(window: &gpui::Window, visible: bool) {
+    window.set_native_titlebar_visibility(visible);
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn set_native_titlebar_visibility(_window: &gpui::Window, _visible: bool) {}
+
+#[cfg(target_os = "macos")]
+pub use ardia_engine::macos::platform::install_background_guard_if_requested;
+
+#[cfg(not(target_os = "macos"))]
+pub fn install_background_guard_if_requested() -> ardia_engine::EngineResult<bool> {
+    Ok(false)
 }
 
 #[cfg(test)]
@@ -64,7 +83,6 @@ mod tests {
             assert_eq!(cx.read(current), os);
             assert_eq!(cx.read(profile), PlatformProfile::for_os(os));
             assert_eq!(cx.read(capabilities), PlatformCapabilities::for_os(os));
-            assert_eq!(cx.read(copy), PlatformCopy::for_os(os));
         }
     }
 

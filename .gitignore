@@ -58,7 +58,12 @@ apps/browser/sim-out/
 /packages/core-rs/target/
 
 /target
+proptest-regressions/
 
 *.db
 report.*.json
 apps/site/public/demo/*.wasm
+!/tools/lint-rules/ratchet/**/
+!/tools/lint-rules/ratchet/**/*.txt
+!/scripts/gpui-invariants/structure-baselines/**/
+!/scripts/gpui-invariants/structure-baselines/**/*.json

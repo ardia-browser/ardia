@@ -2,25 +2,40 @@ use crate::engines::{MAX_SUGGEST_QUERY, SearchEngine};
 use crate::providers::{
     ProviderConfig, QUERY_SLOT, fill_provider_template, remote_request_allowed,
 };
-use crate::url::{search_url_for, split_authority, web_tail};
+use crate::url::{has_known_scheme, search_url_for, split_authority, trim_typed, web_tail};
 
 const MAX_SUGGEST_URL: usize = 2048;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SuggestRequest(String);
+pub struct SuggestRequest {
+    url: String,
+    cookies: bool,
+}
 
 impl SuggestRequest {
-    fn new(url: String) -> Option<Self> {
-        (url.len() <= MAX_SUGGEST_URL).then_some(Self(url))
+    fn new(url: String, cookies: bool) -> Option<Self> {
+        (url.len() <= MAX_SUGGEST_URL).then_some(Self { url, cookies })
     }
 
     pub fn url(&self) -> &str {
-        &self.0
+        &self.url
     }
 
     pub fn into_url(self) -> String {
-        self.0
+        self.url
     }
+
+    pub fn sends_cookies(&self) -> bool {
+        self.cookies
+    }
+}
+
+pub fn text_to_suggest_for(typed: &str) -> Option<&str> {
+    let typed = trim_typed(typed);
+    typed
+        .strip_prefix('?')
+        .map(trim_typed)
+        .or_else(|| (!has_known_scheme(typed)).then_some(typed))
 }
 
 fn host_is_fixed(template: &str, query_slot: &str) -> bool {
@@ -33,6 +48,13 @@ fn host_is_fixed(template: &str, query_slot: &str) -> bool {
     })
 }
 
+fn query_is_sent(template: &str, query_slot: &str) -> bool {
+    template
+        .split(query_slot)
+        .next()
+        .is_some_and(|before_query| !before_query.contains('#'))
+}
+
 impl SearchEngine {
     pub fn suggest_request(&self, query: &str) -> Option<SuggestRequest> {
         let trimmed = query.trim();
@@ -41,31 +63,63 @@ impl SearchEngine {
                 && !trimmed.is_empty()
                 && trimmed.chars().count() <= MAX_SUGGEST_QUERY
                 && host_is_fixed(template, "%s")
+                && query_is_sent(template, "%s")
         })?;
-        SuggestRequest::new(search_url_for(template, trimmed))
+        SuggestRequest::new(search_url_for(template, trimmed), self.extension.is_none())
     }
 }
 
 impl ProviderConfig {
     pub fn suggest_request(&self, query: &str) -> Option<SuggestRequest> {
-        let template = self
-            .suggest
-            .as_deref()
-            .filter(|template| host_is_fixed(template, QUERY_SLOT))?;
+        let template = self.suggest.as_deref().filter(|template| {
+            host_is_fixed(template, QUERY_SLOT) && query_is_sent(template, QUERY_SLOT)
+        })?;
         let url = fill_provider_template(template, query)?;
         remote_request_allowed(&url)
-            .then(|| SuggestRequest::new(url))
+            .then(|| SuggestRequest::new(url, false))
             .flatten()
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::text_to_suggest_for;
     use crate::engines::{
         CustomSearchEngine, ExtensionSearchEngine, SearchEngine, all_engines, built_in_engines,
     };
     use crate::providers::provider_configs;
     use serde_json::json;
+
+    #[test]
+    fn an_address_with_a_scheme_is_kept_back_unless_it_is_searched_for() {
+        for typed in [
+            "https://router.lan/admin",
+            "  HTTPS://router.lan",
+            "\u{feff}https://router.lan",
+            "https://user\u{ff20}router.lan",
+            "https://not an address",
+            "https:",
+            "mailto:me@example.com",
+            "javascript:alert(1)",
+            "app://open",
+        ] {
+            assert_eq!(text_to_suggest_for(typed), None, "{typed}");
+        }
+        for (typed, asked) in [
+            ("sky", "sky"),
+            (" why is the sky blue ", "why is the sky blue"),
+            ("example.com", "example.com"),
+            ("note: buy milk", "note: buy milk"),
+            ("what is https://", "what is https://"),
+            ("?sky", "sky"),
+            ("?https://example.com", "https://example.com"),
+            (" ? https://example.com ", "https://example.com"),
+            ("?", ""),
+            ("", ""),
+        ] {
+            assert_eq!(text_to_suggest_for(typed), Some(asked), "{typed}");
+        }
+    }
 
     const HOSTILE_QUERIES: [&str; 9] = [
         "typed",
@@ -127,6 +181,41 @@ mod tests {
         ] {
             assert_stays_home(&extension(template));
         }
+    }
+
+    #[test]
+    fn only_a_built_in_engine_gets_its_cookies() {
+        for engine in built_in_engines() {
+            if let Some(request) = engine.suggest_request("typed") {
+                assert!(request.sends_cookies(), "{}", engine.id);
+            }
+        }
+        let added = extension("https://ext.example/suggest?q=%s").suggest_request("typed");
+        assert!(!added.expect("a request").sends_cookies());
+        let config = provider_configs(&json!([
+            { "global": true, "suggest": "https://suggest.example.com/?q={query}" }
+        ]));
+        let provided = config[0].suggest_request("typed");
+        assert!(!provided.expect("a request").sends_cookies());
+    }
+
+    #[test]
+    fn an_endpoint_that_would_never_get_the_typed_words_is_never_asked() {
+        for template in [
+            "https://ext.example/action#%s",
+            "https://ext.example/action?a=1#q=%s",
+            "https://ext.example/action#",
+        ] {
+            assert_eq!(
+                extension(template).suggest_request("typed"),
+                None,
+                "{template}"
+            );
+        }
+        let config = provider_configs(&json!([
+            { "global": true, "suggest": "https://suggest.example.com/action#{query}" }
+        ]));
+        assert_eq!(config[0].suggest_request("typed"), None);
     }
 
     #[test]

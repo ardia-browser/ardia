@@ -31,6 +31,7 @@
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_registry.h"
 #include "third_party/blink/public/common/input/web_gesture_event.h"
 #include "third_party/blink/public/common/input/web_input_event.h"
+#include "third_party/blink/public/common/input/web_keyboard_event.h"
 #include "third_party/blink/public/common/input/web_mouse_event.h"
 #include "ui/aura/client/drag_drop_client.h"
 #include "ui/aura/client/screen_position_client.h"
@@ -159,6 +160,12 @@ std::set<LinuxPageChannel*>& Channels() {
   return *channels;
 }
 
+void PushOptionsToChannels() {
+  for (LinuxPageChannel* channel : std::set<LinuxPageChannel*>(Channels())) {
+    if (Channels().contains(channel)) channel->PushOptions();
+  }
+}
+
 double Now() {
   return (base::TimeTicks::Now() - base::TimeTicks()).InSecondsF();
 }
@@ -252,6 +259,7 @@ void LinuxPageChannel::Bind(content::RenderFrameHost* frame,
 
 void LinuxPageChannel::Attach(LinuxPageChannelHooks hooks) {
   hooks_ = std::move(hooks);
+  let_go_ = false;
   ForgetDocument();
   PushOptions();
   FollowLinuxAutoplay(&GetWebContents(), base::BindRepeating(&LinuxPageChannel::RefreshPageConfig,
@@ -269,9 +277,18 @@ void LinuxPageChannel::Detach() {
   const bool peeked_other_sites = PeeksOtherSites();
   hooks_.reset();
   ForgetDocument();
+  Gate().Forget(surface_);
   if (!peeked_other_sites || GetWebContents().IsBeingDestroyed()) return;
   if (content::RenderFrameHost* main = GetWebContents().GetPrimaryMainFrame())
     Call(main, "peekConfig", Json(base::Value(Options().PeekConfig())));
+}
+
+void LinuxPageChannel::LetGo() {
+  Detach();
+  let_go_ = true;
+  GetWebContents().ForEachRenderFrameHost([&](content::RenderFrameHost* frame) {
+    if (frame->GetPage().IsPrimary()) Greet(*frame);
+  });
 }
 
 bool LinuxPageChannel::PeeksOtherSites() const {
@@ -291,6 +308,14 @@ LinuxLinkTabMatch LinuxPageChannel::MatchLinkTab(std::string_view first_url, std
   attempt.in_place = in_place;
   attempt.now = now;
   return MatchLinuxLinkTab(new_tab_links_, attempt);
+}
+
+uint64_t LinuxPageChannel::PlainClick() const {
+  return Gate().PlainClick(surface_, Now());
+}
+
+bool LinuxPageChannel::TakePlainClick(uint64_t click) {
+  return Gate().TakePlainClick(click);
 }
 
 void LinuxPageChannel::ForgetDocument() {
@@ -323,6 +348,7 @@ void LinuxPageChannel::Call(content::RenderFrameHost* frame, const std::string& 
 }
 
 void LinuxPageChannel::Greet(content::RenderFrameHost& frame) {
+  if (let_go_) return Call(&frame, "peekConfig", Json(base::Value(base::DictValue())));
   const bool block_autoplay =
       LinuxAutoplayBlocked(frame.GetOutermostMainFrame()->GetLastCommittedURL(), frame.GetBrowserContext());
   const bool main = frame.IsInPrimaryMainFrame();
@@ -360,7 +386,8 @@ void LinuxPageChannel::Post(const std::string& kind, const std::string& json) {
   content::RenderFrameHost& frame = receivers_.CurrentTargetFrame();
   if (!LinuxPageMessageEnvelopeFits(kind, json)) return;
   const auto type = LinuxPageMessageKindOf(kind);
-  if (!type || (!hooks_ && *type != LinuxPageMessageKind::kNowPlaying &&
+  const bool asks_for_keys = type == LinuxPageMessageKind::kHello || type == LinuxPageMessageKind::kPeekHello;
+  if (!type || (!hooks_ && !(let_go_ && asks_for_keys) && *type != LinuxPageMessageKind::kNowPlaying &&
                 *type != LinuxPageMessageKind::kFaviconLinks)) return;
   const LinuxPageSender sender{frame.IsInPrimaryMainFrame(), frame.GetPage().IsPrimary(),
                                frame.IsActive() && frame.IsRenderFrameLive() && Scriptable(&frame)};
@@ -401,9 +428,10 @@ void LinuxPageChannel::Accept(content::RenderFrameHost& frame, LinuxPageMessage 
       message_document_ = frame.GetWeakDocumentPtr();
       if (scroll) scroll_ = *message.data.GetDict().FindString("state");
       else selection_ = message.data.Clone();
-      auto emit = hooks_->emit;
-      emit.Run("pageMessage", base::Value(base::DictValue()
-          .Set("kind", scroll ? "scroll" : "selection").Set("data", std::move(message.data))));
+      if (auto emit = hooks_->emit) {
+        emit.Run("pageMessage", base::Value(base::DictValue()
+            .Set("kind", scroll ? "scroll" : "selection").Set("data", std::move(message.data))));
+      }
       return;
     }
     case LinuxPageMessageKind::kLinkDrop:
@@ -415,13 +443,14 @@ void LinuxPageChannel::Accept(content::RenderFrameHost& frame, LinuxPageMessage 
     case LinuxPageMessageKind::kFaviconLinks: {
       if (auto* tab = ardia::desktop::DesktopTabObserver::FromWebContents(&GetWebContents())) {
         tab->Send("favicon", std::move(message.data).TakeDict());
-      } else if (hooks_) {
+      } else if (hooks_ && hooks_->emit) {
         auto emit = hooks_->emit;
         emit.Run("favicon", std::move(message.data));
       }
       return;
     }
     case LinuxPageMessageKind::kTheme: {
+      if (!hooks_->theme) return;
       std::optional<LinuxTheme::Sample> sample;
       if (const base::DictValue* dict = message.data.GetIfDict())
         sample = LinuxTheme::Sample(*dict->FindString("color"), *dict->FindString("source"));
@@ -482,7 +511,7 @@ void LinuxPageChannel::Peek(content::RenderFrameHost& frame, const base::DictVal
     return;
   }
   auto emit = hooks_->emit;
-  const bool sent = emit.Run("openWindow", base::Value(std::move(open)));
+  const bool sent = emit && emit.Run("openWindow", base::Value(std::move(open)));
   if (site && !sent && weak && document.AsRenderFrameHostIfValid() == &frame) Follow(frame, asked, "page not shown");
 }
 
@@ -506,9 +535,10 @@ void LinuxPageChannel::LinkDrop(const std::string& spec) {
   if (!hooks_ || !url.is_valid() || !url.SchemeIsHTTPOrHTTPS()) return;
   const bool visible = hooks_->visible && hooks_->visible.Run();
   if (!hooks_ || !Gate().AcceptLinkDrop(surface_, visible, Now()).empty()) return;
-  auto emit = hooks_->emit;
-  emit.Run("openWindow", base::Value(base::DictValue()
-      .Set("url", url.spec()).Set("disposition", "foreground").Set("userGesture", true)));
+  if (auto emit = hooks_->emit) {
+    emit.Run("openWindow", base::Value(base::DictValue()
+        .Set("url", url.spec()).Set("disposition", "foreground").Set("userGesture", true)));
+  }
 }
 
 void LinuxPageChannel::Watch(content::RenderWidgetHost* widget) {
@@ -560,6 +590,8 @@ void LinuxPageChannel::OnInputEvent(const content::RenderWidgetHost& widget, con
                                     input::InputEventSource source) {
   const auto type = event.GetType();
   if (!shell_ && ActivatingInput(type)) activating_input_at_ = Now();
+  if (!shell_ && (type == blink::WebInputEvent::Type::kRawKeyDown || type == blink::WebInputEvent::Type::kKeyDown))
+    Gate().NoteKey(static_cast<const blink::WebKeyboardEvent&>(event).windows_key_code);
   if (UserActivity(type) && Activity().Note(Now()) && ActivityListener())
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, ActivityListener());
   if (shell_ && blink::WebInputEvent::IsMouseEventType(type)) {
@@ -749,12 +781,13 @@ bool SetLinuxPageOption(const std::string& route, const base::DictValue& input, 
     else if (route == "webView.setSplitLinkModifier") changed = Options().SetSplit(*modifier);
     else return *error = "Unknown page option", false;
   }
-  if (changed) {
-    for (LinuxPageChannel* channel : std::set<LinuxPageChannel*>(Channels())) {
-      if (Channels().contains(channel)) channel->PushOptions();
-    }
-  }
+  if (changed) PushOptionsToChannels();
   return true;
+}
+
+base::DictValue ConfigureLinuxPageLinks(const base::DictValue& args) {
+  if (Options().ApplyLinkKeys(args)) PushOptionsToChannels();
+  return Options().LinkKeysConfig();
 }
 
 void RunLinuxPageEvaluation(content::RenderFrameHost* frame, const std::string& code,

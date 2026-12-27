@@ -9,6 +9,7 @@ import json
 import os
 import pathlib
 import platform
+import queue
 import re
 import shutil
 import signal
@@ -16,11 +17,13 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import urllib.request
 import xml.etree.ElementTree as ElementTree
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import interruptible
 import runtime_files
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -171,7 +174,6 @@ DEB_GPU_LOADED_AT_RUNTIME = ('libegl1', 'libgl1', 'libgl1-mesa-dri', 'libvulkan1
 DEB_CLI_INSTALLER = ('curl',)
 DEB_UPDATER = ('openssl',)
 DEB_RECOMMENDS = ('polkitd | policykit-1', 'pkexec | policykit-1')
-BROWSER_ALTERNATIVES = ('x-www-browser', 'gnome-www-browser')
 RPM_GPU_LOADED_AT_RUNTIME = ('libEGL.so.1()(64bit)', 'libGL.so.1()(64bit)')
 RPM_VULKAN_LOADER = 'libvulkan.so.1'
 RPM_REQUIRES = ('libgtk-3.so.0()(64bit)', 'libsecret-1.so.0()(64bit)', 'liberation-fonts', 'xdg-utils',
@@ -253,6 +255,7 @@ FLATPAK_FINISH_ARGS = (
     '--talk-name=org.freedesktop.FileManager1',
     '--talk-name=org.freedesktop.ScreenSaver',
     '--system-talk-name=org.freedesktop.UPower',
+    '--system-talk-name=org.freedesktop.GeoClue2',
     '--own-name=org.mpris.MediaPlayer2.chromium.*',
 )
 FLATPAK_IMPORT_FOLDERS = (
@@ -261,9 +264,11 @@ FLATPAK_IMPORT_FOLDERS = (
     'xdg-config/vivaldi', 'xdg-config/vivaldi-snapshot', 'xdg-config/opera', 'xdg-config/net.imput.helium',
     'xdg-config/mozilla/firefox', 'xdg-config/zen', '~/.mozilla/firefox', '~/.librewolf', '~/.zen',
     '~/.var/app/com.google.Chrome/config/google-chrome', '~/.var/app/org.chromium.Chromium/config/chromium',
-    '~/.var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser', '~/.var/app/org.mozilla.firefox/.mozilla/firefox',
+    '~/.var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser', '~/.var/app/com.opera.Opera/config/opera',
+    '~/.var/app/org.mozilla.firefox/.mozilla/firefox',
     '~/.var/app/org.mozilla.firefox/config/mozilla/firefox', '~/.var/app/app.zen_browser.zen/.zen',
     '~/.var/app/app.zen_browser.zen/config/zen', '~/snap/chromium/common/chromium', '~/snap/firefox/common/.mozilla/firefox',
+    '~/snap/opera/current/.config/opera',
 )
 
 
@@ -274,7 +279,7 @@ def deb_version(version):
 
 
 MAIN_DESKTOP_ENTRY = ('[Desktop Entry]\nType=Application\nName=Ardia\nExec=ardia %U\nIcon=ardia\nTerminal=false\n'
-                      'Categories=Network;WebBrowser;\nMimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;\n'
+                      'Categories=Network;WebBrowser;\nMimeType=text/html;application/pdf;x-scheme-handler/http;x-scheme-handler/https;\n'
                       'StartupWMClass=ardia\n')
 WINDOW_CLASSES = {'ardia-little': 'Little Ardia', 'ardia-settings': 'Ardia Settings', 'ardia-import': 'Ardia Import'}
 
@@ -879,6 +884,38 @@ def process_running(pid):
         return False
 
 
+def read_lines(stream, lines):
+    end = None
+    try:
+        with stream:
+            for line in stream:
+                lines.put(line)
+    except BaseException as error:
+        end = error
+    lines.put(end)
+
+
+def timed_lines(stream):
+    lines = queue.SimpleQueue()
+    threading.Thread(target=read_lines, args=(stream, lines), daemon=True).start()
+    while True:
+        try:
+            line = lines.get(timeout=0.2)
+        except queue.Empty:
+            continue
+        if line is None:
+            return
+        if isinstance(line, BaseException):
+            raise line
+        yield line
+
+
+def wait_for_exit(process):
+    while process.poll() is None:
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            process.wait(timeout=0.2)
+
+
 def stop_flatpak_builder(builder, timeout=10):
     tree = process_tree(builder.pid)
     for signal_number in (signal.SIGTERM, signal.SIGKILL):
@@ -895,7 +932,7 @@ def stop_flatpak_builder(builder, timeout=10):
                 pass
         if builder.returncode is not None and not any(map(process_running, tree[1:])):
             return
-    builder.wait()
+    wait_for_exit(builder)
 
 
 def run_flatpak_builder(command):
@@ -903,18 +940,15 @@ def run_flatpak_builder(command):
     lines = []
     builder = subprocess.Popen(command, stdout=subprocess.PIPE, text=True)
     try:
-        for line in builder.stdout:
+        for line in timed_lines(builder.stdout):
             lines.append(line)
             if FLATPAK_BUILDER_PROGRESS.match(line):
                 print(f'flatpak-builder: {line.rstrip()}', file=sys.stderr, flush=True)
-        builder.wait()
+        wait_for_exit(builder)
     except BaseException:
         stop_flatpak_builder(builder)
-        sys.stderr.write(''.join(lines))
-        sys.stderr.flush()
+        interruptible.write(sys.stderr, ''.join(lines))
         raise
-    finally:
-        builder.stdout.close()
     output = ''.join(lines)
     if builder.returncode != 0:
         sys.stderr.write(output)
@@ -1171,4 +1205,4 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    interruptible.run(main)

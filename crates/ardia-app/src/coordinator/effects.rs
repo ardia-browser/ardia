@@ -21,6 +21,9 @@ pub enum ShellEffect {
     FocusWindow {
         window: WindowId,
     },
+    FocusWindowBehindWebApp {
+        window: WindowId,
+    },
     FocusWindowWithToken {
         window: WindowId,
         token: String,
@@ -58,9 +61,13 @@ pub enum ShellEffect {
     DismissQuitQuestion {
         attempt: u64,
     },
+    ComeForwardToAsk {
+        window: Option<WindowId>,
+    },
     PluginPageMenu(TabId),
     InstallMenu,
     Copy(String),
+    CopyDiagnostics(String),
     CopyImage(Vec<u8>),
     Quit,
     WindowsRanOut,
@@ -78,10 +85,16 @@ pub enum ShellEffect {
         window: WindowId,
         generation: u64,
     },
+    InterruptHoverCards {
+        window: WindowId,
+    },
     RunPageShortcut {
         window: WindowId,
         command: String,
         hold: u64,
+        pressed: Vec<String>,
+        is_repeat: bool,
+        key_hold: gpui::KeyHold,
     },
     AskControlPeer {
         question: crate::control_doorbell::Question,

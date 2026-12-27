@@ -63,7 +63,10 @@ impl Gallery {
     }
 
     fn switches(&self, p: &Palette, cx: &Context<Self>) -> Div {
-        let native = cfg!(target_os = "macos") && p.glass;
+        let native = crate::platform::PlatformProfile::current()
+            .capabilities
+            .native_glass_switches()
+            && p.glass;
         let switches = [
             ("Standard", ToggleLook::Form),
             ("Compact", ToggleLook::NativeForm),
@@ -74,14 +77,7 @@ impl Gallery {
             .enumerate()
             .filter(|(_, (_, look))| !native || *look != ToggleLook::Panel)
             .map(|(index, (label, look))| {
-                let metrics = look.metrics();
-                let dimensions = (metrics.width, metrics.height);
-                #[cfg(target_os = "macos")]
-                let dimensions = if p.glass {
-                    look.glass_switch().dimensions()
-                } else {
-                    dimensions
-                };
+                let dimensions = look.shown_dimensions(p.glass);
                 let pair = |disabled: bool| {
                     row().gap(px(space::XL)).children((0..2).map(|side| {
                         let active = if disabled {

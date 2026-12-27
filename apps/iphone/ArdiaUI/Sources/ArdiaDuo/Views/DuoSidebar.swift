@@ -72,14 +72,17 @@ struct DuoSidebar: View {
     }
     .accessibilityElement(children: .contain)
     .accessibilityLabel(variant == .overlay ? "Sidebar" : "Tabs")
-    .alert(groupEditor?.title ?? "", isPresented: groupEditorShown, presenting: groupEditor) { editor in
-      TextField(TabGroupCopy.name, text: $groupName)
-      Button(editor.confirm) { commit(editor) }
-      Button(TabGroupCopy.cancel, role: .cancel) { groupEditor = nil }
+    .asks {
+      $0.alert(groupEditor?.title ?? "", isPresented: groupEditorShown, presenting: groupEditor) { editor in
+        TextField(TabGroupCopy.name, text: $groupName)
+        Button(editor.confirm) { commit(editor) }
+        Button(TabGroupCopy.cancel, role: .cancel) { groupEditor = nil }
+      }
     }
     .task(id: PinsLoad(spaceID: spaces?.currentSpaceID, opening: sidebar.openings)) { await loadPins() }
     .onChange(of: sidebar.openings) { resetIncognito() }
     .onChange(of: model.selectedTab?.id) { resetIncognito() }
+    .hidesInAppSwitcher(whileShowingIncognito: incognito && (variant == .panel || sidebar.isOnScreen))
   }
 
   private var visiblePins: [OmniboxPin] {
@@ -440,7 +443,8 @@ struct DuoSidebar: View {
       .contentShape(.rect)
     }
     .buttonStyle(.ardiaRow)
-    .accessibilityLabel(DuoTabTitle.newTab)
+    .accessibilityLabel(DuoTabTitle.newTabLabel(incognito: incognito))
+    .accessibilityInputLabels(DuoTabTitle.newTabNames(incognito: incognito))
   }
 
   private func editAddress() {
@@ -463,6 +467,7 @@ struct DuoSidebar: View {
   }
 
   private func present(_ route: SheetRoute) {
+    model.isIncognito = incognito
     close()
     model.send(.present(route))
   }

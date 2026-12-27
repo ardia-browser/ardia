@@ -16,8 +16,6 @@ mod wakes;
 
 use std::cell::{Cell, RefCell};
 use std::fmt;
-#[cfg(not(windows))]
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -38,6 +36,21 @@ thread_local! {
     static OFFERS_WEBKIT: Cell<bool> = const { Cell::new(false) };
     pub(crate) static WEBKIT_PAGES: RefCell<std::collections::HashMap<TabId, String>> =
         RefCell::new(std::collections::HashMap::new());
+    static WEBKIT_REPLIES: RefCell<Vec<(TabId, serde_json::Value)>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+pub(crate) fn note_webkit_reply(tab: &TabId, detail: &serde_json::Value) {
+    WEBKIT_REPLIES.with(|replies| replies.borrow_mut().push((tab.clone(), detail.clone())));
+}
+
+pub(crate) fn take_webkit_permissions(origin: &str) -> Vec<(TabId, String)> {
+    WEBKIT_REPLIES
+        .with(RefCell::take)
+        .into_iter()
+        .filter(|(_, detail)| detail["type"] == "permission" && detail["origin"] == origin)
+        .map(|(tab, detail)| (tab, detail["value"].as_str().unwrap_or_default().to_owned()))
+        .collect()
 }
 
 thread_local! {
@@ -245,11 +258,6 @@ impl Lab {
         };
         lab.settle();
         lab
-    }
-
-    #[cfg(not(windows))]
-    pub fn data_dir(&self) -> Option<PathBuf> {
-        self._data.as_ref().map(|d| d.path().to_path_buf())
     }
 
     pub fn origin(&self, name: &str) -> String {

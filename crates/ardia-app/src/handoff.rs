@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use ardia_state::TabId;
+use ardia_state::platform::PlatformProfile;
 use ardia_ui::host_data::HostTopics;
 use ardia_ui::window::page_overlays::HandoffCard;
 use futures::channel::oneshot;
@@ -303,18 +304,18 @@ impl AppCoordinator {
         }
     }
 
-    pub(crate) fn person_pressed_page(&self, tab: &TabId) {
+    pub(crate) fn agent_just_pressed(&self, tab: &TabId) -> bool {
         let now = self.clock_now();
-        let collapsed = {
-            let mut bridge = self.bridge.lock();
-            let echo = bridge
-                .handoffs
-                .input(tab)
-                .and_then(|input| input.at)
-                .is_some_and(|at| now.saturating_duration_since(at) < AGENT_ECHO);
-            !echo && bridge.handoffs.collapse(tab, None)
-        };
-        if collapsed {
+        self.bridge
+            .lock()
+            .handoffs
+            .input(tab)
+            .and_then(|input| input.at)
+            .is_some_and(|at| now.saturating_duration_since(at) < AGENT_ECHO)
+    }
+
+    pub(crate) fn person_pressed_page(&self, tab: &TabId) {
+        if !self.agent_just_pressed(tab) && self.bridge.lock().handoffs.collapse(tab, None) {
             ardia_telemetry::counts::count("cli_handoff_page_collapses");
             self.signal.emit(HostTopics::PAGE);
         }
@@ -415,7 +416,10 @@ impl AppCoordinator {
             return false;
         };
         let keyed = self.platform_window() == Some(window);
-        keyed && (!ardia_platform::OsKind::current().is_mac() || self.web_notifier().app_active())
+        let asks_notifier = PlatformProfile::current()
+            .capabilities
+            .notifier_knows_app_activity();
+        keyed && (!asks_notifier || self.web_notifier().app_active())
     }
 
     fn post_handoff_notice(&self, tab: &TabId, id: &str, asked: u64) {
@@ -838,6 +842,7 @@ mod tests {
                 history_deleted_profiles: Vec::new(),
                 groups: Vec::new(),
                 closed_cast_dialogs: Vec::new(),
+                forgotten_tabs: Vec::new(),
                 splits: Vec::new(),
                 cosmetic_only: false,
                 in_memory: false,

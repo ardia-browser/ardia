@@ -32,7 +32,7 @@ else
   family=dnf
   cp /tls/ca.pem /etc/pki/ca-trust/source/anchors/ardia-rpm-test.pem
   update-ca-trust || fail "update-ca-trust"
-  install_file() { dnf install -y -q "$@"; }
+  install_file() { install_with_dnf install -y -q "$@"; }
   install_from_repository() { dnf -y --refresh --disablerepo='*' --enablerepo=ardia install ardia; }
   remove() { dnf remove -y -q "$@"; }
   upgrade() { dnf -y --refresh --disablerepo='*' --enablerepo=ardia upgrade ardia; }
@@ -83,16 +83,24 @@ if [ "$family" = zypper ]; then
     [[ ${recommends[$i]} =~ ^\(([^\ ]+)\ or\  ]] && recommends[i]=${BASH_REMATCH[1]}
   done
 fi
-install "${requires[@]}" >/tmp/deps.log 2>&1 || { cat /tmp/deps.log; fail "the dependencies do not resolve on $family"; }
+unresolved() {
+  cat /tmp/deps.log
+  case "$install_failure" in
+    network) fail "$family could not download from the distribution's repositories, so the dependencies were not checked" ;;
+    disk) fail "$family ran out of disk space, so the dependencies were not checked" ;;
+    *) fail "$1" ;;
+  esac
+}
+install "${requires[@]}" >/tmp/deps.log 2>&1 || unresolved "the dependencies do not resolve on $family"
 if [ ${#recommends[@]} -gt 0 ] && ! install "${recommends[@]}" >/tmp/deps.log 2>&1; then
+  case "$family $install_failure" in *' disk'|'dnf network') unresolved ;; esac
   for rec in "${recommends[@]}"; do
     if ! install "$rec" >/tmp/deps.log 2>&1; then
-      if [ "$family" = dnf ] && [ "$(uname -m)" = aarch64 ] && [ "$rec" = "(libvulkan_lvp or mesa-vulkan-drivers)" ]; then
+      if [ "$family" = dnf ] && [ "$(uname -m)" = aarch64 ] && [ "$rec" = "(libvulkan_lvp or mesa-vulkan-drivers)" ] && [ "$install_failure" = dependencies ]; then
         echo "note $rec is unavailable on this aarch64 distro; continuing without optional Vulkan ICD"
         continue
       fi
-      cat /tmp/deps.log
-      fail "the recommended dependency $rec does not resolve on $family"
+      unresolved "the recommended dependency $rec does not resolve on $family"
     fi
   done
 fi
@@ -203,6 +211,7 @@ for entry in /usr/share/applications/ardia*.desktop; do
   desktop-file-validate "$entry" || fail "$entry does not validate"
   grep -q "^Exec=/usr/bin/ardia\( \|$\)" "$entry" || fail "$entry does not run /usr/bin/ardia"
 done
+grep -q "^MimeType=.*application/pdf;" /usr/share/applications/ardia.desktop || fail "the desktop entry does not take PDFs"
 test -f /usr/share/icons/hicolor/256x256/apps/ardia.png || fail "no icon"
 grep -q dev.ardia.linux.reauthenticate /usr/share/polkit-1/actions/dev.ardia.linux.policy || fail "no polkit policy"
 ! grep -q dev.ardia.linux.update /usr/share/polkit-1/actions/dev.ardia.linux.policy || fail "the polkit policy offers the self-update action"

@@ -1,9 +1,9 @@
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ardia_crypto::RustCrypto;
 use ardia_ui::host::UpdateChannel;
@@ -17,9 +17,10 @@ use crate::desktop_update_worker::{SignedAsset, download_signed, prune_entries};
 pub use crate::linux_update_kind::manifest_name;
 use crate::linux_update_kind::{
     self as kind, CPU, HELPER_NAME, InstallKind, MARKER_NAME, MAX_MARKER_BYTES, PackageManager,
-    RpmRepositories,
+    RpmRepositories, folder_name, is_folder_name,
 };
 use crate::net::Transport;
+use crate::platform::spawn_answer::{Keeps, answer};
 use crate::updater::lifecycle::{self, DesktopBackend, UpdateInstaller};
 use crate::windows_updates::{Failure, RELEASE_FEED, fetch_capped};
 
@@ -49,7 +50,7 @@ pub const HELPER_REASONS: [&str; 10] = [
     "timeout",
 ];
 const DISCARDING_REASONS: [&str; 4] = ["signature", "checksum", "manifest", "notNewer"];
-const MAX_HELPER_OUTPUT: u64 = 4096;
+const MAX_HELPER_OUTPUT: usize = 4096;
 const MAX_REPOSITORY_FILE_BYTES: u64 = 64 * 1024;
 const PARTIAL_SUFFIX: &str = ".partial";
 
@@ -197,6 +198,9 @@ pub fn check(
         .filter(|xml| crate::update_cadence::feed_complete(xml))
         .ok_or(Failure::Refused(UpdateError::Manifest))?;
     let listed = listed_versions(xml, channel);
+    if listed.is_empty() {
+        return Ok(Checked::OtherFeed);
+    }
     let newer_than_latest = listed
         .first()
         .is_some_and(|(latest, _)| *latest < installed);
@@ -239,10 +243,11 @@ pub fn check(
             package,
         }));
     }
-    if newer.len() > VERSIONS_TRIED {
-        return Err(Failure::Refused(UpdateError::Manifest));
+    match newer.len() {
+        0 => Ok(Checked::UpToDate { newer_than_latest }),
+        1..=VERSIONS_TRIED => Ok(Checked::Missing),
+        _ => Err(Failure::Refused(UpdateError::Manifest)),
     }
-    Ok(Checked::UpToDate { newer_than_latest })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -288,10 +293,10 @@ fn write_whole(folder: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
     written
 }
 
-fn version_folder(root: &Path, version: &str) -> std::io::Result<PathBuf> {
+fn release_folder(root: &Path, offer: &Offer) -> std::io::Result<PathBuf> {
     use std::os::unix::fs::DirBuilderExt;
     std::fs::create_dir_all(root)?;
-    let folder = root.join(version);
+    let folder = root.join(folder_name(&offer.version, &offer.manifest));
     match std::fs::DirBuilder::new().mode(0o700).create(&folder) {
         Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => return Err(error),
         _ => {}
@@ -334,7 +339,7 @@ pub fn download_with_progress(
 ) -> Result<Ready, Failure> {
     let io = |error: std::io::Error| Failure::Download(error.to_string());
     let package = offer.package.ok_or(Failure::Refused(UpdateError::Kind))?;
-    let folder = version_folder(root, &offer.version).map_err(io)?;
+    let folder = release_folder(root, offer).map_err(io)?;
     write_whole(&folder, &manifest_name(&offer.version), &offer.manifest).map_err(io)?;
     write_whole(&folder, &signature_name(&offer.version), &offer.signature).map_err(io)?;
     let name = package.kind.package_name_for(&offer.version, CPU);
@@ -348,9 +353,7 @@ pub fn download_with_progress(
         let asset = SignedAsset::new(&url, package.size, &package.sha256, feed.follows_redirects);
         download_signed(transport, &asset, &partial, &path, progress)?;
     }
-    prune_entries(root, Some(&folder), true, |name| {
-        Version::parse(name).is_ok()
-    });
+    prune_entries(root, Some(&folder), true, is_folder_name);
     Ok(Ready {
         offer: offer.clone(),
         kind: package.kind,
@@ -367,78 +370,25 @@ pub struct HelperRun {
 }
 
 pub fn run_helper(command: &mut Command, deadline: Duration) -> HelperRun {
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    let Ok(mut child) = crate::spawn::spawn(command) else {
+    let deadline = Instant::now() + deadline;
+    let keeps = Keeps {
+        stdout: Some(MAX_HELPER_OUTPUT),
+        stderr: None,
+        stops_children: false,
+    };
+    let Ok(answer) = answer(command, keeps, || Instant::now() >= deadline) else {
         return HelperRun::default();
     };
-    let reader = child.stdout.take().map(|stdout| {
-        let carried = crate::counted::carried();
-        std::thread::spawn(move || {
-            let _counting = carried.enter();
-            let mut stdout = stdout;
-            let mut kept = String::new();
-            let _ = (&mut stdout)
-                .take(MAX_HELPER_OUTPUT)
-                .read_to_string(&mut kept);
-            let _ = std::io::copy(&mut stdout, &mut std::io::sink());
-            kept
-        })
-    });
-    let pid = child.id() as libc::pid_t;
-    let (exited_tx, exited) = std::sync::mpsc::channel();
-    let carried = crate::counted::carried();
-    std::thread::spawn(move || {
-        let _counting = carried.enter();
-        wait_without_reaping(pid);
-        exited_tx.send(()).ok();
-    });
-    let exit = exited
-        .recv_timeout(deadline)
-        .ok()
-        .and_then(|()| child.wait().ok());
-    let (exit, timed_out) = match exit {
-        Some(status) => (Some(status), false),
-        None if child.kill().is_ok() => {
-            let _ = child.wait();
-            (None, true)
-        }
-        None => (child.wait().ok(), false),
-    };
-    let output = reader
-        .filter(|_| !timed_out)
-        .and_then(|reader| reader.join().ok())
-        .unwrap_or_default();
     HelperRun {
         launched: true,
-        timed_out,
-        exit: exit.and_then(|status| status.code()),
-        last_line: output
-            .lines()
-            .rev()
-            .find(|line| !line.is_empty())
-            .unwrap_or("")
+        timed_out: answer.is_none(),
+        exit: answer.as_ref().and_then(|answer| answer.status.code()),
+        last_line: answer
+            .as_ref()
+            .and_then(|answer| std::str::from_utf8(&answer.stdout).ok())
+            .and_then(|output| output.lines().rev().find(|line| !line.is_empty()))
+            .unwrap_or_default()
             .to_owned(),
-    }
-}
-
-fn wait_without_reaping(pid: libc::pid_t) {
-    loop {
-        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-        let waited = unsafe {
-            libc::waitid(
-                libc::P_PID,
-                pid as libc::id_t,
-                &mut info,
-                libc::WEXITED | libc::WNOWAIT,
-            )
-        };
-        if waited == 0 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted
-        {
-            return;
-        }
     }
 }
 
@@ -678,10 +628,6 @@ impl UpdateInstaller for LinuxInstaller {
     fn staged_offer(ready: &Ready) -> &Offer {
         &ready.offer
     }
-
-    fn same_release(staged: &Offer, offered: &Offer) -> bool {
-        staged.version == offered.version
-    }
 }
 
 impl DesktopBackend<LinuxInstaller> {
@@ -739,4 +685,4 @@ impl DesktopBackend<LinuxInstaller> {
 
 #[cfg(test)]
 #[path = "linux_updates_tests.rs"]
-mod tests;
+pub(crate) mod tests;

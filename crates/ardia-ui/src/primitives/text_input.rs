@@ -27,6 +27,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 pub use super::text_input_event::{Edit, InputEvent, SubmitKind};
 mod limits;
+mod replacements;
 mod selection_drag;
 
 actions!(
@@ -234,7 +235,7 @@ pub fn focus_input(input: &Entity<TextInput>, window: &mut Window, cx: &mut App)
 const DOUBLE_CLICK: Duration = Duration::from_millis(450);
 
 pub fn bindings() -> Vec<KeyBinding> {
-    bindings_for(ardia_state::platform::Platform::current())
+    bindings_for(crate::platform::PlatformProfile::current().platform)
 }
 
 pub fn bindings_for(platform: ardia_state::platform::Platform) -> Vec<KeyBinding> {
@@ -256,7 +257,7 @@ pub fn bindings_for(platform: ardia_state::platform::Platform) -> Vec<KeyBinding
         KeyBinding::new("shift-up", SelectUp, context),
         KeyBinding::new("shift-down", SelectDown, context),
     ];
-    if platform.is_mac() {
+    if crate::platform::PlatformCapabilities::for_os(platform).mac_text_field_keys() {
         list.extend([
             KeyBinding::new("alt-backspace", DeleteWordLeft, context),
             KeyBinding::new("cmd-backspace", DeleteToStart, context),
@@ -477,6 +478,7 @@ struct TextInputOptions {
     max_len: Option<usize>,
     accepts: Option<fn(&str) -> bool>,
     substitutions: Substitutions,
+    replaces_words: replacements::ReplacesWords,
 }
 
 #[derive(Default)]
@@ -1200,22 +1202,6 @@ impl TextInput {
         None
     }
 
-    fn replacement_before(&self, typed: &str, cx: &App) -> Option<(Range<usize>, String)> {
-        if !self.options.substitutions.replacement
-            || self.options.secure
-            || self.inline.marked().is_some()
-            || !self.selection.is_empty()
-            || !editing::ends_word(typed)
-        {
-            return None;
-        }
-        let word = editing::word_before(&self.text, self.selection.start)?;
-        let key = &self.text[word.clone()];
-        let table = TextServices::get(cx)?.text_replacements();
-        let (_, to) = table.iter().find(|(from, _)| from == key)?;
-        Some((word, format!("{to}{typed}")))
-    }
-
     pub fn folding_pasted_lines(mut self) -> Self {
         self.options.folds_pasted_lines = true;
         self
@@ -1451,10 +1437,6 @@ impl TextInput {
             self.inline = InlineText::None;
             cx.notify();
         }
-    }
-
-    pub fn is_secure(&self) -> bool {
-        self.options.secure
     }
 
     fn shown_offset(&self, offset: usize) -> usize {
@@ -2223,12 +2205,12 @@ impl TextInput {
         {
             Some(selected) => {
                 let selected = selected.to_owned();
-                SmartPasteMemory::remember(
-                    (self.granularity == Step::Word).then(|| selected.clone()),
-                    cx,
-                );
-                cx.write_to_clipboard(ClipboardItem::new_string(selected));
-                true
+                let word = (self.granularity == Step::Word).then(|| selected.clone());
+                let copied = cx.write_to_clipboard(ClipboardItem::new_string(selected));
+                if copied {
+                    SmartPasteMemory::remember(word, cx);
+                }
+                copied
             }
             None => false,
         }
@@ -2421,14 +2403,14 @@ impl TextInput {
         cx.emit(InputEvent::Down);
     }
 
-    fn accept(&mut self, _: &AcceptCompletion, window: &mut Window, cx: &mut Context<Self>) {
+    fn accept(&mut self, _: &AcceptCompletion, _: &mut Window, cx: &mut Context<Self>) {
         if self.accept_completion(cx) {
             return;
         }
         if self.wraps() {
             self.edit(self.selection.clone(), "\t", false, cx);
         } else if self.options.tab_to_next {
-            window.focus_next(cx);
+            cx.propagate();
         } else {
             cx.emit(InputEvent::Tab);
         }
@@ -3239,8 +3221,9 @@ impl EntityInputHandler for TextInput {
             Some(EditKind::Typing)
         };
         if kind == Some(EditKind::Typing) && range_utf16.is_none() {
-            if let Some((range, text)) = self.replacement_before(new_text, cx) {
-                self.edit_as(Some(EditKind::Discrete), range, &text, false, cx);
+            if let Some((range, text)) = self.replacement_before(new_text, cx)
+                && self.edit_as(Some(EditKind::Discrete), range, &text, false, cx)
+            {
                 return;
             }
             if let Some((range, text)) = self.typed_substitution(new_text) {
@@ -3640,6 +3623,7 @@ struct InputShape {
     text: SharedString,
     placeholder: bool,
     font: gpui::Font,
+    font_id: gpui::FontId,
     font_size: Pixels,
     color: Hsla,
     scale: f32,
@@ -3677,6 +3661,7 @@ impl InputLine {
         };
         let mut font = window.text_style().font();
         font.weight = style.weight;
+        let font_id = window.text_system().resolve_font(&font);
         let font_size = px(style.font_size);
         let scale = window.scale_factor();
         let wrap_width = input
@@ -3693,6 +3678,7 @@ impl InputLine {
             && shape.placeholder == placeholder
             && shape.text == self.displayed
             && shape.font == font
+            && shape.font_id == font_id
             && shape.font_size == font_size
             && shape.color == color
             && shape.scale == scale
@@ -3724,6 +3710,7 @@ impl InputLine {
                 && let Some(prev) = &input.viewport.shape
                 && prev.placeholder == placeholder
                 && prev.font == font
+                && prev.font_id == font_id
                 && prev.font_size == font_size
                 && prev.color == color
                 && prev.scale == scale
@@ -3821,6 +3808,7 @@ impl InputLine {
             text,
             placeholder,
             font,
+            font_id,
             font_size,
             color,
             scale,
@@ -4154,7 +4142,8 @@ impl Element for InputLine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{TestAppContext, VisualTestContext};
+    use crate::primitives::steady_weight::tests::WeightedWidths;
+    use gpui::{TestAppContext, TestDispatcher, VisualTestContext};
 
     const CHAR: f32 = 7.8;
     const FIELD_WIDTH: f32 = 82.;
@@ -4257,6 +4246,35 @@ mod tests {
             cx.run_until_parked();
             assert!(!Rc::ptr_eq(&edited, &shape(cx)));
         }
+    }
+
+    #[test]
+    fn text_is_shaped_again_when_its_font_resolves_to_another_face() {
+        let fonts = WeightedWidths::new();
+        let mut cx =
+            TestAppContext::build_with_text_system(TestDispatcher::new(0), None, fonts.clone());
+        for (multiline, text) in [(false, ""), (false, "one"), (true, "one\ntwo")] {
+            let (input, cx) = field(&mut cx, multiline);
+            type_text(&input, cx, text);
+            let shape = |cx: &mut VisualTestContext| {
+                cx.update(|window, _| window.refresh());
+                cx.run_until_parked();
+                input.read_with(cx, |input, _| input.viewport.shape.clone().unwrap())
+            };
+            let before = shape(cx);
+            assert!(Rc::ptr_eq(&before, &shape(cx)));
+            fonts.move_every_face();
+            cx.update(|_, cx| cx.text_system().add_fonts(Vec::new()).unwrap());
+            let after = shape(cx);
+            assert!(before.font == after.font && before.font_id != after.font_id);
+            if let (Some(before), Some(after)) = (&before.wrapped, &after.wrapped) {
+                assert_eq!(after.paragraphs.len(), 2);
+                for (before, after) in before.paragraphs.iter().zip(&after.paragraphs) {
+                    assert!(!Rc::ptr_eq(&before.line, &after.line));
+                }
+            }
+        }
+        cx.quit();
     }
 
     type Answers =
@@ -5314,10 +5332,29 @@ mod tests {
     }
 
     #[gpui::test]
+    fn cut_keeps_the_text_when_the_clipboard_refuses_it(cx: &mut TestAppContext) {
+        let (input, cx) = mac_field(cx, false);
+        cx.simulate_input("hello world");
+        cx.write_to_clipboard(ClipboardItem::new_string("before".to_owned()));
+        let copied = |cx: &VisualTestContext| cx.read_from_clipboard().and_then(|c| c.text());
+
+        cx.simulate_clipboard_refusing_writes(true);
+        cx.simulate_keystrokes("cmd-a cmd-x");
+        assert_eq!(text_of(&input, cx), "hello world");
+        input.read_with(cx, |i, _| assert_eq!(i.selection, 0..11, "still selected"));
+        assert_eq!(copied(cx).as_deref(), Some("before"));
+
+        cx.simulate_clipboard_refusing_writes(false);
+        cx.simulate_keystrokes("cmd-x");
+        assert_eq!(text_of(&input, cx), "");
+        assert_eq!(copied(cx).as_deref(), Some("hello world"));
+    }
+
+    #[gpui::test]
     fn a_secure_field_never_copies_and_holds_secure_input_while_focused(cx: &mut TestAppContext) {
         let services = FakeServices::new(None);
         cx.update(|cx| TextServices::install(services.clone(), cx));
-        let (input, cx) = field(cx, false);
+        let (input, cx) = mac_field(cx, false);
         input.update(cx, |i, cx| i.set_secure(true, cx));
         cx.update(|window, _| window.activate_window());
         cx.simulate_input("hunter2");
@@ -6432,6 +6469,29 @@ mod tests {
             text_of(&input, cx),
             "say \u{201C}hi\u{201D} \u{2014} it\u{2019}s omw"
         );
+        input.update(cx, |i, cx| i.set_text("", false, cx));
+        cx.simulate_input("omw.com omw/a omw, ");
+        assert_eq!(text_of(&input, cx), "omw.com omw/a On my way!, ");
+        input.update(cx, |i, cx| {
+            i.set_text("", false, cx);
+            i.options.max_len = Some(6);
+        });
+        cx.simulate_input("omw go");
+        assert_eq!(text_of(&input, cx), "omw go", "no room to replace");
+        input.update(cx, |i, cx| {
+            i.set_text("", false, cx);
+            i.options.max_len = None;
+            i.keep_words();
+        });
+        cx.simulate_input("omw ");
+        assert_eq!(text_of(&input, cx), "omw ");
+        input.update(cx, |i, cx| {
+            i.set_text("", false, cx);
+            i.options.substitutions.replacement = true;
+            i.set_secure(true, cx);
+        });
+        cx.simulate_input("omw ");
+        assert_eq!(text_of(&input, cx), "omw ", "a password stays as typed");
     }
 
     #[gpui::test]

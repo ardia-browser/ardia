@@ -1,6 +1,7 @@
 import ArdiaCoreKit
 import ArdiaSettings
 import ArdiaShell
+import ArdiaTestSupport
 import ArdiaWeb
 import Foundation
 import Synchronization
@@ -23,19 +24,139 @@ nonisolated final class ListServer: Sendable {
   }
 }
 
+final class Meanwhile {
+  var beforeChange: (FilterListFiles.Change) async -> Void = { _ in }
+  var beforeAnswer: () async -> Void = {}
+
+  func change(_ change: FilterListFiles.Change) async { await beforeChange(change) }
+
+  func answer() async { await beforeAnswer() }
+}
+
 @Suite("Custom filter lists on disk", .timeLimit(.minutes(1)))
 struct CustomFilterListsTests {
   let scratch: Scratch
   let defaults: UserDefaults
-  let suite = "ardia.tests.lists.\(UUID().uuidString)"
 
   init() throws {
     scratch = try Scratch()
-    defaults = try #require(UserDefaults(suiteName: suite))
+    defaults = ScratchDefaults()
   }
 
   func lists(_ server: ListServer) -> CustomFilterLists {
     CustomFilterLists(directory: scratch.root.appending(path: "Lists"), defaults: defaults) { try server.fetch($0) }
+  }
+
+  func lists(_ server: ListServer, _ meanwhile: Meanwhile) -> CustomFilterLists {
+    let files = FilterListFiles(directory: scratch.root.appending(path: "Lists")) { await meanwhile.change($0) }
+    return CustomFilterLists(files: files, legacyDirectory: nil, defaults: defaults) { url in
+      await meanwhile.answer()
+      return try server.fetch(url)
+    }
+  }
+
+  func file(_ id: String) -> URL { scratch.root.appending(path: "Lists").appending(path: id + ".txt") }
+
+  func exists(_ id: String) -> Bool { FileManager.default.fileExists(atPath: file(id).path(percentEncoded: false)) }
+
+  @Test("A list removed and added again at once keeps its file when the delete comes last")
+  func addedAgainAtOnce() async throws {
+    let address = "https://lists.example.com/a.txt"
+    let server = ListServer(answers: [address: .success(Data("||ads.example^\n".utf8))])
+    let meanwhile = Meanwhile()
+    let store = lists(server, meanwhile)
+    let id = try await store.add(address, known: []).get()
+    var again: Result<String, FilterListRefusal>?
+    meanwhile.beforeChange = { change in
+      guard change == .delete else { return }
+      again = await store.add(address, known: [])
+    }
+    store.remove(id)
+    await store.lastRemoval?.value
+    #expect(again == .success(id))
+    let reopened = lists(server)
+    await reopened.load()
+    #expect(reopened.ruleTexts[id] == "||ads.example^\n")
+    scratch.remove()
+  }
+
+  @Test("A list removed while its update is saved leaves nothing behind", arguments: [true, false])
+  func removedDuringUpdate(whileWriting: Bool) async throws {
+    let address = "https://lists.example.com/a.txt"
+    let server = ListServer(answers: [address: .success(Data("||ads.example^\n".utf8))])
+    let meanwhile = Meanwhile()
+    let store = lists(server, meanwhile)
+    let id = try await store.add(address, known: []).get()
+    #expect(exists(id))
+    let remove = {
+      store.remove(id)
+      await store.lastRemoval?.value
+    }
+    if whileWriting {
+      meanwhile.beforeChange = { change in if change != .delete { await remove() } }
+    } else {
+      meanwhile.beforeAnswer = remove
+    }
+    await store.refresh()
+    #expect(store.ids.isEmpty)
+    #expect(store.ruleTexts.isEmpty)
+    #expect(store.updated.isEmpty)
+    #expect(store.failures.isEmpty)
+    #expect(!exists(id))
+    scratch.remove()
+  }
+
+  @Test("A list removed during a failing update shows no failure, and one removed before its turn isn't downloaded")
+  func removedDuringFailingUpdate() async throws {
+    let addresses = ["https://lists.example.com/a.txt", "https://lists.example.com/b.txt"]
+    let text = Result<Data, URLError>.success(Data("||ads.example^\n".utf8))
+    for address in addresses {
+      _ = try await lists(ListServer(answers: [address: text])).add(address, known: []).get()
+    }
+    let meanwhile = Meanwhile()
+    let gone = ListServer(answers: [:])
+    let store = lists(gone, meanwhile)
+    #expect(store.ids.count == 2)
+    meanwhile.beforeAnswer = { store.removeAll() }
+    await store.refresh()
+    await store.lastRemoval?.value
+    #expect(gone.calls.withLock { $0 } == 1)
+    #expect(store.failures.isEmpty)
+    scratch.remove()
+  }
+
+  @Test("The newest change of a file wins in whatever order they land")
+  func everyOrder() throws {
+    let changes: [FilterListFiles.Change] = [.write("a"), .delete, .write("b")]
+    for wanted in 0..<27 {
+      let picked = [wanted / 9, wanted / 3 % 3, wanted % 3].map { changes[$0] }
+      for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+        let id = "\(wanted)-\(order.map(String.init).joined())"
+        let files = FilterListFiles(directory: scratch.root.appending(path: "Lists"))
+        let turns = picked.map { _ in files.take(id) }
+        for at in order { files.apply(picked[at], at: turns[at]) }
+        let left = try? String(contentsOf: file(id), encoding: .utf8)
+        let last: String? = if case .write(let text) = picked[2] { text } else { nil }
+        #expect(left == last)
+        #expect(files.isLatest(turns[2]) && !files.isLatest(turns[0]))
+      }
+    }
+    scratch.remove()
+  }
+
+  @Test("A write that fails doesn't stop an older delete")
+  func failedWrite() throws {
+    let folder = scratch.root.appending(path: "Lists")
+    let files = FilterListFiles(directory: folder)
+    #expect(files.apply(.write("a"), at: files.take("list")))
+    let (delete, write) = (files.take("list"), files.take("list"))
+    let path = folder.path(percentEncoded: false)
+    try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: path)
+    #expect(!files.apply(.write("b"), at: write))
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: path)
+    files.apply(.delete, at: delete)
+    #expect(!exists("list"))
+    scratch.remove()
   }
 
   @Test("Adding a list downloads, validates, saves and survives a relaunch")
@@ -51,7 +172,6 @@ struct CustomFilterListsTests {
     #expect(reopened.ruleTexts[added]?.contains("||ads.example^") == true)
     reopened.remove(added)
     #expect(lists(server).ids.isEmpty)
-    defaults.removePersistentDomain(forName: suite)
     scratch.remove()
   }
 
@@ -74,7 +194,6 @@ struct CustomFilterListsTests {
     #expect(await store.add("https://lists.example.com/ok", known: []) == .failure(.alreadyAdded))
     #expect(await store.add("https://lists.example.com/ok", known: [id]) == .failure(.alreadyAdded))
     #expect(store.ids == [id])
-    defaults.removePersistentDomain(forName: suite)
     scratch.remove()
   }
 
@@ -86,7 +205,6 @@ struct CustomFilterListsTests {
     await gone.refresh()
     #expect(gone.ruleTexts[id] == "||a.example^")
     #expect(gone.failures[id] == .cannotFindHost)
-    defaults.removePersistentDomain(forName: suite)
     scratch.remove()
   }
 
@@ -95,7 +213,6 @@ struct CustomFilterListsTests {
     let entries = [CustomListEntry(id: "custom-000000000000", url: try #require(URL(string: "https://a.example/x")), title: "x")]
     defaults.set(try JSONEncoder().encode(entries), forKey: CustomFilterLists.defaultsKey)
     #expect(lists(ListServer(answers: [:])).ids.isEmpty)
-    defaults.removePersistentDomain(forName: suite)
     scratch.remove()
   }
 }
@@ -140,14 +257,13 @@ struct PageMenuGapTests {
     try client.settings.set(key: .blockingCookieBanners, value: .bool(false))
 
     let customDir = scratch.root.appending(path: "custom-lists", directoryHint: .isDirectory)
-    let suiteName = "cold-launch-\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suiteName))
-    defer { defaults.removePersistentDomain(forName: suiteName) }
+    let defaults = ScratchDefaults()
     let listURL = try #require(URL(string: "https://lists.example.test/custom.txt"))
     let listId = CustomFilterList.id(for: listURL)
     let entry = CustomListEntry(id: listId, url: listURL, title: "Custom")
     defaults.set(try JSONEncoder().encode([entry]), forKey: CustomFilterLists.defaultsKey)
-    #expect(await CustomFilterLists.write("||custom-ad.example^\n", id: listId, directory: customDir))
+    let files = FilterListFiles(directory: customDir)
+    #expect(files.apply(.write("||custom-ad.example^\n"), at: files.take(listId)))
     try client.settings.set(key: .filterSelection, value: SettingsBridge.hostsValue([listId]))
 
     let sync = SyncCoordinator(runtime: runtime, paths: scratch.paths, deviceName: "Test")
@@ -211,8 +327,7 @@ struct PageMenuGapTests {
 
   @Test("Translation remembers the language and the first confirmation")
   func translationPreferences() throws {
-    let suite = "ardia.tests.translate.\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suite))
+    let defaults = ScratchDefaults()
     let preferences = TranslationPreferences(runtime: nil, defaults: defaults)
     #expect(!preferences.confirmed)
     preferences.confirm()
@@ -221,17 +336,15 @@ struct PageMenuGapTests {
     let reopened = TranslationPreferences(runtime: nil, defaults: defaults)
     #expect(reopened.confirmed)
     #expect(reopened.target == "fr")
-    defaults.removePersistentDomain(forName: suite)
   }
 
   @Test("Night Shade resolves per site over the global mode and installs once")
   func nightShade() throws {
-    let suite = "ardia.tests.shade.\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suite))
+    let defaults = ScratchDefaults()
     let sites = SiteStore(defaults: defaults)
     var global = SiteNightShade.automatic
     let webView = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
-    let controller = NightShadeController(sites: sites, globalMode: { global }, webViews: { [(webView, false)] }, defaults: defaults)
+    let controller = NightShadeController(sites: sites, globalMode: { global }, webViews: { [(webView, nil, false)] }, defaults: defaults)
     #expect(controller.isOn(for: "a.example", isPrivate: false, dark: true))
     #expect(!controller.isOn(for: "a.example", isPrivate: false, dark: false))
     controller.setSite(false, host: "a.example", isPrivate: false)
@@ -251,10 +364,9 @@ struct PageMenuGapTests {
     controller.installAll()
     let scripts = webView.configuration.userContentController.userScripts.filter { $0.source.contains("__ardiaNightShade") }
     #expect(scripts.count == 1)
-    #expect(NightShadeScript.source(nil).contains("invert(0.87)"))
+    #expect(NightShadeScript.source(nil).contains("html{filter:invert(1) hue-rotate(180deg) contrast(0.7241) brightness(1.16)!important"))
     #expect(NightShadeScript.source(nil).contains("if (wanted() && !knownDark)"))
     #expect(NightShadeScript.apply(.always) == "window.__ardiaNightShade && window.__ardiaNightShade(\"always\")")
-    defaults.removePersistentDomain(forName: suite)
   }
 
   @Test("Blocking category toggles filter bundled lists and fall back to built-in rules")

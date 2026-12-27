@@ -28,6 +28,7 @@
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "chrome/browser/ardia/ac_engine.h"
+#include "chrome/browser/ardia/ac_private_profile.h"
 #include "chrome/browser/ardia/ac_profile_deletion.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/extensions/component_loader.h"
@@ -1242,7 +1243,12 @@ void DispatchDesktopProfileOp(const base::DictValue& args,
         std::move(done).Run(ErrorDict("profile not loaded"));
         return;
       }
-      HoldDesktopNavigationsForRulesets(target, extension_id);
+      base::DictValue answer = OkDict();
+      answer.Set("held", HoldDesktopNavigationsForRulesets(
+                             target, extension_id,
+                             args.FindBool("renew").value_or(false)));
+      std::move(done).Run(std::move(answer));
+      return;
     } else if (op == "releaseNavigationHold") {
       ReleaseDesktopNavigationHold(target, StringArg(args, "reason"));
     } else {
@@ -1488,7 +1494,7 @@ void DesktopPrivateSessions::Open(const std::string& name,
     std::move(opened).Run(current);
     return;
   }
-  Profile* fresh = original->GetPrimaryOTRProfile(true);
+  Profile* fresh = ardia::OpenPrivateProfile(original);
   if (!fresh) {
     std::move(opened).Run(nullptr);
     return;

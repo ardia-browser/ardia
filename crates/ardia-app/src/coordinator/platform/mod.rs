@@ -129,6 +129,10 @@ pub(crate) fn pip_window_is_key() -> bool {
     false
 }
 
+pub(crate) fn document_pip_just_pressed() -> bool {
+    false
+}
+
 pub(crate) fn set_meadow_alpha(_: f64) {}
 
 pub(crate) fn close_meadow() {}
@@ -136,6 +140,10 @@ pub(crate) fn close_meadow() {}
 pub(crate) fn cover_screen(_: &gpui::Window) {}
 
 pub(crate) fn app_active() -> bool {
+    true
+}
+
+pub(crate) fn ardia_or_its_web_app_in_front() -> bool {
     true
 }
 
@@ -158,6 +166,10 @@ pub(crate) fn window_sight(
     _: &gpui::Window,
 ) -> ardia_ui::window::lost_screen::Sighting {
     Default::default()
+}
+
+pub(crate) fn space_switches() -> u64 {
+    0
 }
 
 pub(crate) fn settings_pane_shown(_: Option<&'static str>) {}

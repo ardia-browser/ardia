@@ -126,14 +126,20 @@ unsafe extern "C" fn host_decide(_: *mut c_void, json: *const c_char) -> i32 {
     })
 }
 
-unsafe extern "C" fn host_new_window(_: *mut c_void, profile: u64, kind: *const c_char) -> u64 {
+unsafe extern "C" fn host_new_window(
+    _: *mut c_void,
+    profile: u64,
+    kind: *const c_char,
+    placed: bool,
+) -> u64 {
     shielded(0, || {
         let Some(shared) = HOST.current() else {
             return 0;
         };
         let kind = NewBrowserKind::parse(&text_of(kind).unwrap_or_default());
         let policy = shared.policy.read().clone();
-        match policy.new_browser_window(EngineProfileId::from_raw(profile), kind) {
+        let profile = EngineProfileId::from_raw(profile);
+        match crate::policy::window_for_new_browser(&*policy, profile, kind, placed) {
             NewBrowserWindow::Refuse => 0,
             NewBrowserWindow::Create => ffi::CREATE_WINDOW,
             NewBrowserWindow::Use(window) => window.get(),
@@ -456,15 +462,6 @@ pub fn missing_classes() -> Vec<String> {
         Ok(check) => check.missing,
         Err(error) => vec![error],
     }
-}
-
-#[allow(clippy::missing_safety_doc)]
-pub unsafe fn retain_view(view: *mut c_void) -> Option<NativeView> {
-    if view.is_null() {
-        return None;
-    }
-    unsafe { ffi::ardia_bridge_retain(view) };
-    Some(unsafe { NativeView::adopt_retained(NativeViewHandle(view), ownership()) })
 }
 
 #[allow(clippy::missing_safety_doc)]
@@ -1334,6 +1331,11 @@ impl BrowserEngine for MacEngine {
         }
     }
 
+    fn close_agreed(&self, tab: EngineTabId, document: i32) -> EngineResult<()> {
+        let request = json!({ "op": "closeAgreed", "document": document });
+        self.tab_call(tab, &request, false).map(|_| ())
+    }
+
     fn tab_action(&self, tab: EngineTabId, action: TabAction) -> EngineResult<bool> {
         typed(self.tab_call(tab, &action, false)?)
     }
@@ -1394,6 +1396,10 @@ impl BrowserEngine for MacEngine {
         )?)
     }
 
+    fn run_extension_shortcut(&self, _: EngineTabId, _: PressedKey) -> EngineResult<bool> {
+        Ok(false)
+    }
+
     fn side_panel_url(&self, tab: EngineTabId, extension_id: &str) -> EngineResult<Option<String>> {
         typed(self.tab_call(
             tab,
@@ -1403,14 +1409,9 @@ impl BrowserEngine for MacEngine {
     }
 
     fn page_window_drag_document_current(&self, tab: EngineTabId, press: f64) -> bool {
-        self.tab_call(
-            tab,
-            &json!({ "op": "pageWindowDragDocumentCurrent", "press": press }),
-            false,
-        )
-        .ok()
-        .and_then(|value| value.as_bool())
-        .unwrap_or(false)
+        let ask = json!({ "op": "pageWindowDragDocumentCurrent", "press": press });
+        self.tab_call(tab, &ask, false)
+            .is_ok_and(|current| current.as_bool() == Some(true))
     }
 
     fn page_window_drag_hit(&self, tab: EngineTabId, press: f64, code: &str) -> Reply<bool> {
@@ -2415,7 +2416,7 @@ mod tests {
         });
         *HOST.shared.write() = Some(shared);
         let popup = CString::new("popup").unwrap();
-        let answer = unsafe { host_new_window(std::ptr::null_mut(), 1, popup.as_ptr()) };
+        let answer = unsafe { host_new_window(std::ptr::null_mut(), 1, popup.as_ptr(), false) };
         *HOST.shared.write() = None;
         assert_eq!(answer, ffi::CREATE_WINDOW);
     }
@@ -2429,7 +2430,7 @@ mod tests {
             host_event(std::ptr::null_mut(), std::ptr::null());
             assert_eq!(host_decide(std::ptr::null_mut(), garbage.as_ptr()), -1);
             assert_eq!(
-                host_new_window(std::ptr::null_mut(), 1, std::ptr::null()),
+                host_new_window(std::ptr::null_mut(), 1, std::ptr::null(), false),
                 0
             );
             let answer = host_answer(std::ptr::null_mut(), garbage.as_ptr());

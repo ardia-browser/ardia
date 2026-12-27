@@ -47,6 +47,7 @@ chromium chromium-linux-settings-overrides.patch linux,win
 chromium chromium-linux-native-messaging-hosts.patch linux
 chromium chromium-linux-extension-keybindings.patch linux,win
 chromium chromium-webstore-direct.patch
+chromium chromium-extension-content-verification.patch
 chromium chromium-extension-updates.patch
 chromium chromium-component-updater-security-only.patch
 chromium chromium-linux-widevine-component.patch linux

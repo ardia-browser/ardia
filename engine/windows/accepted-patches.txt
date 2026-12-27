@@ -32,6 +32,7 @@ chromium-action-popup-hook.patch
 chromium-linux-settings-overrides.patch
 chromium-linux-extension-keybindings.patch
 chromium-webstore-direct.patch
+chromium-extension-content-verification.patch
 chromium-extension-updates.patch
 chromium-component-updater-security-only.patch
 chromium-no-clear-data-on-exit-flag.patch

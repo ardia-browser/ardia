@@ -38,6 +38,11 @@ MACOS_ONLY_LAUNCH_FEATURES = {
         'SegmentationPlatform', 'ShoppingList', 'TabHoverCardImages',
     ], 'no idle or launch gain measured on Linux or Windows (#11701)'),
 }
+MACOS_ONLY_LAUNCH_SWITCHES = {
+    '--user-data-dir': 'set outside the parts of startup compared here',
+    '--profile-directory': 'set outside the parts of startup compared here',
+    '--enable-smooth-scrolling': 'effect on Linux and Windows not measured (#11701)',
+}
 
 FIXTURE = r'''
 #pragma once
@@ -652,8 +657,12 @@ fn main() {
             self.assertEqual(shared & macos_only, set())
             macos_only -= expected
         self.assertEqual(macos_only, set())
+        expected = {switch for switch in mac if switch.startswith('--')
+                    and not switch.startswith(('--disable-features=', '--enable-features='))}
         for platform, switches in outputs.items():
             with self.subTest(platform=platform):
+                missing = {switch.split('=', 1)[0] for switch in expected - set(switches)}
+                self.assertEqual(missing, set(MACOS_ONLY_LAUNCH_SWITCHES))
                 self.assertEqual(switches.count('--disable-stack-profiler'), 1)
 
     def test_launch_defaults_yield_to_an_explicit_opposite_switch(self):

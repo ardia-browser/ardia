@@ -74,7 +74,7 @@ impl PopupHostBridge for NativePopupHostBridge {
         if unsafe { GetCursorPos(&mut point) == 0 || ScreenToClient(hwnd, &mut point) == 0 } {
             return None;
         }
-        crate::popup_host::slot_distance(frame, (point.x, point.y), scale)
+        crate::popup_host::page_slot::slot_distance(frame, (point.x, point.y), scale)
     }
 }
 

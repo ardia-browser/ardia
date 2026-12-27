@@ -16,6 +16,8 @@ use crate::AppCoordinator;
 mod conformance;
 #[cfg(test)]
 mod fake;
+#[cfg(any(windows, test))]
+pub(crate) mod page_slot;
 
 pub(crate) type MenuAnswer = Box<dyn FnOnce(Option<String>) + Send>;
 pub(crate) type MenuBounds = Option<gpui::Bounds<gpui::Pixels>>;
@@ -52,7 +54,7 @@ pub struct NativePopupHostBridge;
 
 impl PopupPolicy for NativePopupHostBridge {
     fn os(&self) -> OsKind {
-        OsKind::current()
+        crate::platform::DESKTOP_OS.unwrap_or(OsKind::Linux)
     }
 
     fn native_popovers(&self) -> bool {
@@ -334,16 +336,6 @@ impl AppCoordinator {
             }
         });
     }
-}
-
-#[cfg(any(windows, test))]
-pub(crate) fn slot_distance(frame: Rect, point: (i32, i32), scale: f64) -> Option<f64> {
-    crate::page_overlays::distance_from_bottom(
-        (f64::from(point.0), f64::from(point.1)),
-        (frame.x, frame.y, frame.width, frame.height),
-        true,
-    )
-    .map(|distance| distance / scale)
 }
 
 pub fn plain_escape(escape: bool, repeat: bool, modified: impl FnOnce() -> bool) -> bool {

@@ -1,4 +1,6 @@
 mod handshake;
+#[cfg(any(not(unix), test))]
+mod outgoing_wait;
 #[cfg(unix)]
 #[path = "unix.rs"]
 mod readiness;
@@ -154,31 +156,6 @@ fn send_outgoing<S: Read + Write>(
                 return Some(close_or_error(control, id, &error));
             }
         }
-    }
-}
-
-#[cfg(any(not(unix), test))]
-fn wait_outgoing_slice(
-    outgoing: &Receiver<Outgoing>,
-    outbox: &mut Outbox,
-    timeout: std::time::Duration,
-    want_write: bool,
-) {
-    let slice = if want_write {
-        timeout.min(std::time::Duration::from_millis(10))
-    } else {
-        timeout
-    };
-    if outbox.buffered.is_some() {
-        std::thread::park_timeout(slice);
-        return;
-    }
-    match outgoing.recv_timeout(slice) {
-        Ok(next) => outbox.buffered = Some(next),
-        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-            outbox.buffered = Some(Outgoing::Close);
-        }
-        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
     }
 }
 

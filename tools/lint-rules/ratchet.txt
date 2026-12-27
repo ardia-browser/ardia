@@ -1,8 +1,6 @@
 clone-to-compare crates/ardia-state/src/actions/tab_ops.rs 1 only_progress_changed clones a Tab per progress tick; compare fields in place under #12505
 clone-to-compare crates/ardia-ui/src/window/active_switch.rs 2 active_tab_only and same_apart_from_active clone state to skip a field; compare fields in place under #12505
 hand-rolled-file-url crates/ardia-omnibox/src/url.rs 1 the omnibox's typed /path input keeps a typed # or ? as the URL's fragment or query, so only its spaces are encoded
-os-split-outside-adapter crates/ardia-app/src/boot.rs 1 native: the engine names profile folders differently on Windows
-os-split-outside-adapter crates/ardia-app/src/cli/mod.rs 2 native: the engine's profile folder and the macOS bundle id
 os-split-outside-adapter crates/ardia-app/src/control_doorbell/transport/mod.rs 2 native: a Unix socket's peer credentials
 os-split-outside-adapter crates/ardia-app/src/control_methods.rs 3 native: Unix open flags and file metadata
 os-split-outside-adapter crates/ardia-app/src/coordinator/pump.rs 1 history: only the Windows updater waits for a visible window; delete the gate once another OS does
@@ -11,12 +9,7 @@ os-split-outside-adapter crates/ardia-app/src/coordinator/ui_host.rs 1 native: t
 os-split-outside-adapter crates/ardia-app/src/file_arms/mod.rs 1 history: file transfers are offered only on macOS though the Unix code runs on Linux
 os-split-outside-adapter crates/ardia-app/src/folder_watch/backend.rs 6 native: Windows watches a folder's parents by itself
 os-split-outside-adapter crates/ardia-app/src/handoff.rs 1 history: window focus alone decides on Linux and Windows; GPUI knows app activity everywhere
-os-split-outside-adapter crates/ardia-app/src/host_window/mod.rs 1 native: reads a window's geometry from Windows
-os-split-outside-adapter crates/ardia-app/src/instance/mod.rs 3 native: Linux passes a desktop activation token, macOS a launch window
 os-split-outside-adapter crates/ardia-app/src/media/pip.rs 1 history: captions in Picture in Picture are macOS only until #13147
-os-split-outside-adapter crates/ardia-app/src/plugins/v3/host/net/websocket/mod.rs 1 native: Windows can't wait on the socket and the queue together
-os-split-outside-adapter crates/ardia-app/src/popup_host/fake.rs 1 history: the test host repeats the OS question of the real one
-os-split-outside-adapter crates/ardia-app/src/popup_host/mod.rs 2 native: tells the popup policy which OS it runs on
 os-split-outside-adapter crates/ardia-app/src/race_lab/mod.rs 1 history: a test helper kept from Windows
 os-split-outside-adapter crates/ardia-app/src/windows_updates.rs 13 native: Windows file handles, paths and process flags; the Unix half serves its tests
 os-split-outside-adapter crates/ardia-app/src/windows_updates/at_quit.rs 6 native: starts the Windows installer while Ardia or Windows ends; the other half serves its tests

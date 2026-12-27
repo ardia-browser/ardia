@@ -35,7 +35,7 @@ use crate::primitives::favicon::render_favicon;
 use crate::primitives::icons::Icon;
 use crate::primitives::list;
 use crate::primitives::text_input::TextInput;
-use crate::primitives::virtual_list::{self, VirtualItem, virtual_list};
+use crate::primitives::virtual_list::{self, VirtualItem, band, outside_band, virtual_list};
 use crate::window::chrome::Chrome;
 
 pub const MENU_WIDTH: f32 = 240.0;
@@ -1260,14 +1260,14 @@ fn rows_view(ctx: &PageCtx, tree: &BookmarkTree, view: &ListView) -> AnyElement 
                 .track_scroll(&scroll)
                 .p(px(space::S))
                 .child(
-                    virtual_list(key, &scroll)
+                    virtual_list(key.clone(), &scroll)
                         .items_with(listing.revision, listed.len(), |index| {
                             VirtualItem::new(item_key(&listed[index]), model::ROW)
                         })
                         .small_list_rows(0)
                         .keep(state.selection.current.as_ref().map(item_key))
-                        .render(|index, _| {
-                            let row = row_data(
+                        .render(|index, item| {
+                            match row_data(
                                 tree,
                                 &listed[index],
                                 index,
@@ -1275,11 +1275,11 @@ fn rows_view(ctx: &PageCtx, tree: &BookmarkTree, view: &ListView) -> AnyElement 
                                 &state.selection,
                                 state.drop.as_ref(),
                                 view.searching,
-                            );
-                            match row {
+                            ) {
                                 Some(row) => {
                                     let current = state.selection.current.as_ref() == Some(&row.id);
-                                    bookmark_row(ctx, &row, listed, width, current)
+                                    let far = outside_band(band(&key, &item.key), 0.0, model::ROW);
+                                    bookmark_row(ctx, &row, listed, width, current, far)
                                 }
                                 None => div().flex_none().h(px(model::ROW)).into_any_element(),
                             }
@@ -1295,6 +1295,7 @@ fn bookmark_row(
     listed: &Rc<Vec<BookmarkId>>,
     width: f32,
     current: bool,
+    far: bool,
 ) -> AnyElement {
     let p = ctx.p;
     let index = row.index;
@@ -1423,7 +1424,7 @@ fn bookmark_row(
             div()
                 .flex_none()
                 .size(px(more_size.box_size))
-                .when(state.selected || state.hovered, |slot| {
+                .when(!far && (state.selected || state.hovered), |slot| {
                     slot.child(
                         IconButton::new(("bookmark-more", index), Icon::Ellipsis, &p)
                             .selector(format!("bookmark-more-{index}"))

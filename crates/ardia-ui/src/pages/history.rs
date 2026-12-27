@@ -721,8 +721,7 @@ fn list_key(ctx: &Ctx, event: &KeyDownEvent, _: &mut Window, cx: &mut App) {
             });
         }
         "space" => ctx.ui.update(cx, |ui, cx| {
-            let next = toggled_cursor(&ui.layout.rows, &ui.selection);
-            ui.set_selection(next);
+            ui.set_selection(toggled_cursor(&ui.layout.rows, &ui.selection));
             cx.notify();
         }),
         "a" if crate::keybindings::primary_modifier_on(
@@ -748,8 +747,7 @@ fn dismiss_selection(ctx: &Ctx, cx: &mut App) {
         return;
     }
     ctx.ui.update(cx, |ui, cx| {
-        let next = cleared(&ui.selection);
-        ui.set_selection(next);
+        ui.set_selection(cleared(&ui.selection));
         cx.notify();
     });
 }

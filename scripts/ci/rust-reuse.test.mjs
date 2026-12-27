@@ -40,13 +40,13 @@ const noted = (scope) => {
   const [, title, message] = record(scope).match(/^::notice title=([^:]+)::(.*)$/);
   return [{ title, message }];
 };
-const suite = (id, scope, results = {}, { land = false, notes = noted(scope), age = 60_000, workflow = "Rust", event = "pull_request", total } = {}) => {
+const suite = (id, scope, results = {}, { land = false, notes = noted(scope), age = 60_000, workflow = "Rust", file = { path: ".github/workflows/rust.yml" }, event = "pull_request", total } = {}) => {
   const planned = started({}, scope, { land });
   const nodes = [{ name: "gate", conclusion: "SKIPPED" }, { name: SCOPE_JOB, conclusion: "SUCCESS" }];
   for (const job of ALL) nodes.push({ name: JOBS[job].check, conclusion: job in results ? results[job] : planned.includes(job) ? "SUCCESS" : "SKIPPED" });
   return {
     createdAt: new Date(NOW - age).toISOString(),
-    workflowRun: { databaseId: id, event, workflow: { name: workflow } },
+    workflowRun: { databaseId: id, event, file, workflow: { name: workflow } },
     checkRuns: { totalCount: total ?? nodes.length, nodes },
     ready: { nodes: [{ annotations: { nodes: notes } }] },
     draft: { nodes: [] },
@@ -135,6 +135,17 @@ test("a run counts only for this pull request's commit, base and last day", () =
     assert.deepEqual(runsOf(suites, options), [], why);
     assert.deepEqual(runsAfter(suites, DIRECT, options), ALL, why);
   }
+});
+
+test("a run named Rust from another workflow file, or from an unknown one, reuses nothing", () => {
+  assert.match(QUERY, /workflowRun \{[^}]*file \{ path \}/);
+  for (const file of [{ path: ".github/workflows/kani.yml" }, { path: "" }, {}, null, undefined]) {
+    const posing = suite(20, DIRECT, {}, { file: file ?? null });
+    if (file === undefined) delete posing.workflowRun.file;
+    assert.deepEqual(runsAfter([posing], DIRECT), ALL, JSON.stringify(file));
+    assert.deepEqual(runsAfter([suite(10, DIRECT), posing], DIRECT), ALL, `${JSON.stringify(file)} after a real run`);
+  }
+  assert.deepEqual(runsAfter([suite(10, DIRECT), suite(20, DIRECT, {}, { workflow: "Kani", file: { path: ".github/workflows/kani.yml" } })], DIRECT), [], "a workflow with its own name changes nothing");
 });
 
 test("the lookup runs only for a label's first attempt with a readable scope, and every pull request run records its own", () => {
@@ -279,6 +290,9 @@ test("the script asks GitHub once and runs everything when the answer is an erro
   const found = run(answer);
   assert.equal(found.calls, "api graphql\n");
   assert.deepEqual(started(found.outputs, CORE), LAND_ONLY);
+  const posing = structuredClone(green);
+  posing.workflowRun.file.path = ".github/workflows/kani.yml";
+  assert.deepEqual(run(JSON.stringify({ data: { repository: repositoryOf([posing]) } })).outputs, {}, "the script checks the workflow file too");
   const noCommit = JSON.stringify({ data: { repository: { pullRequest: null, object: null } } });
   for (const [body, options] of [["", { status: 1 }], [answer, { status: 1 }], [answer, { status: "killed" }], ["not json"], [noCommit], [answer, { scope: "" }], [answer, { scope: "null" }]]) {
     const failed = run(body, options);

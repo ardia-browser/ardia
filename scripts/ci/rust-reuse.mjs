@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { earlierRuns as earlierRunsOf, jobFingerprints, lookUp, notice, orRunEverything, queryFor, reusableJobs, saveOutputs } from "./check-reuse.mjs";
 export { MAX_AGE_MS } from "./check-reuse.mjs";
 
-const SOURCE = { workflow: "Rust", scopeJob: "Rust check scope", title: "Rust job scopes" };
+const SOURCE = { workflow: "Rust", workflowPath: ".github/workflows/rust.yml", scopeJob: "Rust check scope", title: "Rust job scopes" };
 
 export const JOBS = {
   core_linux: { id: "core-linux", check: "core-rs (ubuntu-latest)", reads: ["core_linux"] },

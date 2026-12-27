@@ -386,8 +386,15 @@ impl TabHoverCard {
         state: &BrowserState,
     ) -> Self {
         let full_url = state.settings.show_full_url_in_tab_hover_menu;
+        let untitled_extension_new_tab = extension_new_tab
+            && tab.custom_title.as_deref().is_none_or(str::is_empty)
+            && (tab.title.trim().is_empty() || tab.title == tab.url);
         TabHoverCard {
-            title: tab_title(tab),
+            title: if untitled_extension_new_tab {
+                crate::i18n::t("New Tab").into()
+            } else {
+                tab_title(tab)
+            },
             away: crate::sidebar::away_title::away_title(tab),
             address: if extension_new_tab {
                 String::new()
@@ -586,6 +593,40 @@ mod tests {
             card.pinned_line.clone(),
             card.sleeping,
         )
+    }
+
+    #[test]
+    fn only_untitled_extension_new_tab_hover_cards_fall_back_to_new_tab() {
+        let state = fresh_state();
+        let p = palette();
+        let url = "chrome-extension://abcdefghijklmnopabcdefghijklmnop/newtab.html";
+        let mut tab = Tab::new(
+            TabId::new("t"),
+            WindowId::new("w"),
+            ProfileId::default_profile(),
+            url,
+            0,
+        );
+        let title =
+            |tab: &Tab, home| TabHoverCard::new(tab, Favicon::NewTab, 16.0, home, &p, &state).title;
+        crate::i18n::with_locale(crate::i18n::Locale::SimplifiedChinese, || {
+            assert_eq!(&*title(&tab, true), "新建标签页");
+        });
+        let fallback = crate::i18n::t("New Tab");
+        for (page, custom, expected) in [
+            ("", None, fallback),
+            ("   ", None, fallback),
+            (url, None, fallback),
+            (url, Some(""), fallback),
+            ("Dashboard", None, "Dashboard"),
+            (url, Some("My dashboard"), "My dashboard"),
+            ("", Some(url), url),
+        ] {
+            tab.title = page.into();
+            tab.custom_title = custom.map(str::to_owned);
+            assert_eq!(&*title(&tab, true), expected, "{page:?}, {custom:?}");
+            assert_eq!(title(&tab, false), tab_title(&tab));
+        }
     }
 
     #[test]

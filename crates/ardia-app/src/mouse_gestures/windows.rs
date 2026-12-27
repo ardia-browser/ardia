@@ -1,7 +1,8 @@
 use std::cell::Cell;
 use std::sync::{Arc, Weak};
 
-use serde_json::Value;
+mod windows_trail;
+
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::System::SystemServices::MK_RBUTTON;
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
@@ -13,11 +14,12 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     KillTimer, MSG, SM_SWAPBUTTON, SendMessageW, SetTimer, WM_MOUSEMOVE, WM_RBUTTONDBLCLK,
     WM_RBUTTONDOWN, WM_RBUTTONUP,
 };
+pub(crate) use windows_trail::trail_report;
 
 use crate::coordinator::AppCoordinator;
 use crate::mouse_gestures::{
-    GestureAction, Point, RELEASE_WATCH_SECONDS, Release, Site, Tracker, coordinator, enabled,
-    tracker,
+    GestureAction, Point, RELEASE_WATCH_SECONDS, Release, Site, Tracker, Verdict, coordinator,
+    enabled, tracker,
 };
 use crate::platform::pointer_hook::keys_held;
 use crate::pointer::PointerKeys;
@@ -41,10 +43,7 @@ pub fn driving<R>(run: impl FnOnce() -> R) -> R {
 
 pub fn cancel() {
     tracker(Tracker::cancel);
-}
-
-pub(crate) fn trail_report() -> Value {
-    Value::Null
+    windows_trail::close();
 }
 
 pub fn shut_down() {
@@ -54,6 +53,7 @@ pub fn shut_down() {
 
 fn finish() -> Option<Press> {
     let press = PRESS.take()?;
+    windows_trail::close();
     unsafe {
         KillTimer(std::ptr::null_mut(), press.timer);
         if GetCapture() == press.event.hwnd {
@@ -151,7 +151,9 @@ fn moved(event: &MSG) -> bool {
     if unsafe { GetCapture() } != press.event.hwnd {
         cancel();
     }
-    tracker(|t| t.drag(point(event, press.scale)));
+    if let Verdict::Draw { points, title } = tracker(|t| t.drag(point(event, press.scale))) {
+        windows_trail::draw(press.event.hwnd, press.scale, &points, title);
+    }
     true
 }
 
@@ -374,6 +376,7 @@ mod tests {
             };
             match step {
                 Step::Press => {
+                    x = 100;
                     assert!(began(&page.event(WM_RBUTTONDOWN, HELD, x), true, |_| page.site()));
                     now = Expected {
                         held: true,
@@ -419,12 +422,49 @@ mod tests {
                     now.held = false;
                 }
             }
+            let visible = now.held && now.drawn && !now.spoiled;
+            let trail = trail_report();
+            assert_eq!(!trail.is_null(), visible, "{steps:?}");
+            if visible {
+                assert_eq!(trail["title"], "Back");
+                assert_eq!(trail["parent"], page.0 as usize);
+                assert_eq!(trail["visible"], true);
+                assert_eq!(trail["canBecomeKey"], false);
+                assert_eq!(trail["ignoresMouseEvents"], true);
+                assert_eq!(unsafe { GetCapture() }, page.0);
+            }
             assert_eq!(PRESS.get().is_some(), now.held, "{steps:?}");
             assert_eq!(tracker(|t| t.is_tracking()), now.held, "{steps:?}");
             assert!(now.held || unsafe { GetCapture() }.is_null(), "{steps:?}");
             assert_eq!((MENUS.get(), runs), (now.menus, now.runs), "{steps:?}");
         }
         shut_down();
+        assert!(trail_report().is_null());
+    }
+
+    #[test]
+    fn only_a_recognized_direction_has_a_badge_and_shutdown_removes_both_panels() {
+        ControlScope::fresh().run(|| {
+            let page = Page::open();
+            assert!(began(&page.event(WM_RBUTTONDOWN, HELD, 100), true, |_| {
+                page.site()
+            }));
+            let mut up = page.event(WM_MOUSEMOVE, HELD, 100);
+            up.lParam = (40 << 16) | 100;
+            assert!(moved(&up));
+            let started = trail_report();
+            assert_eq!(started["points"], 2);
+            assert!(started["title"].is_null());
+            up.lParam = (40 << 16) | 160;
+            assert!(moved(&up));
+            let turned = trail_report();
+            assert_eq!(turned["window"], started["window"]);
+            assert_eq!(turned["title"], "Next Tab");
+            let window = turned["window"].as_u64().unwrap() as HWND;
+            shut_down();
+            assert!(trail_report().is_null());
+            assert_eq!(unsafe { IsWindow(window) }, 0);
+        });
     }
 
     #[test]

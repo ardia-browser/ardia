@@ -106,9 +106,10 @@ Ardia never creates the folder. `ardia config init` does, or the user does.
   On macOS, Tinted and Clear icon styles and development builds keep their own icons.
 - `slidingTabHighlight` (`true`) slides the selected tab's highlight to the tab you switch to, in the sidebar and in
   tabs across the top. Off, it appears there at once. Reduce Motion always turns it off.
-- `mouseGestures` (`false`) turns on Edge-style mouse gestures on the Mac: hold the right button over a page and draw
-  (← Back, → Forward, ↑↓ Reload, ↓→ Close Tab, ←↑ Reopen Closed Tab, →↑ New Tab, ↑← Previous Tab, ↑→ Next Tab). A
-  right-click that doesn't draw still opens the page's menu, on release.
+- `mouseGestures` defaults to `false`. On macOS and Windows, turn it on and hold the right mouse button over a page
+  to draw a gesture. A line follows the pointer and a badge names the action that will run when you release.
+  Draw ← for Back, → for Forward, ↑↓ for Reload, ↓→ for Close Tab, ←↑ for Reopen Closed Tab, →↑ for New Tab,
+  ↑← for Previous Tab or ↑→ for Next Tab. A right-click without a gesture still opens the page's menu on release.
 - `middleClickAutoscroll` (`false`) turns on Chromium's middle-click autoscroll on the Mac, as Chrome has on Windows
   and Linux: press the middle button on a page, then move the pointer to scroll. The engine reads it only at launch,
   so a change takes effect after Ardia quits and reopens.

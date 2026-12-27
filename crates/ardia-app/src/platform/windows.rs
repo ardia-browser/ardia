@@ -77,6 +77,8 @@ pub(crate) mod update_worker;
 #[path = "../premain/uptime.rs"]
 pub(crate) mod uptime;
 
+pub(crate) mod windows_canvas;
+
 pub(crate) use crate::platform::boot as launch;
 
 pub(crate) const DESKTOP_OS: Option<ardia_platform::OsKind> = Some(ardia_platform::OsKind::Windows);

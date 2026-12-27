@@ -327,7 +327,9 @@ fn group_warning(state: &BrowserState, next: &BrowserState, group: &str) -> Opti
     let closes = if count == 1 { "closes" } else { "close" };
     let mut message = format!("This group's {} {closes} with it.", plural(count, "tab"));
     let kept = newest(next);
+    let is_page = |t: &TabId| state.tab(t.as_str()).is_some_and(|t| !t.url.is_empty());
     if kept != newest(state)
+        && g.tab_ids.iter().all(is_page)
         && let Some(offer) =
             kept.and_then(|kept| way_back::offer(next, &g.window_id, kept.as_str()))
     {
@@ -971,7 +973,6 @@ mod tests {
         let page = "https://a.example";
         for (urls, private, kept) in [
             (&["", ""][..], false, false),
-            (&["", page][..], false, true),
             (&[page, page][..], false, true),
             (&[page, page][..], true, false),
         ] {
@@ -1008,6 +1009,27 @@ mod tests {
             w.act(close);
             assert_eq!(w.state.closed.groups.len(), 1 + usize::from(kept));
         }
+    }
+
+    #[test]
+    fn a_group_with_an_empty_tab_names_no_way_back_as_its_page_may_stay() {
+        let mut w = World::new();
+        let window = w.window(&["", "https://a.example"]);
+        let tabs = w.tabs(&window);
+        let group = w.act(Action::CreateGroup {
+            tabs: tabs.clone(),
+            name: "Work".into(),
+        });
+        let close = Action::CloseGroup {
+            group: group.group.expect("group"),
+        };
+        let message = w.warning(&close).expect("groups ask").message;
+        assert_eq!(message, "This group's 2 tabs close with it.");
+        w.act(Action::RemoveFromGroups {
+            tabs: vec![tabs[1].clone()],
+        });
+        w.act(close);
+        assert!(w.state.closed.groups.is_empty(), "nothing is left to keep");
     }
 
     #[test]

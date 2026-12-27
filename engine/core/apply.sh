@@ -828,7 +828,7 @@ hook(["int (*g_ardia_tab_shown_by_host)(content::WebContents*) = nullptr;\n",
       "      g_ardia_tab_shown_by_host(active) == 0) {\n"], edit, HOOKS)
 PY
 
-hook "$src/chrome/browser/ui/tabs/tab_dialog_manager.cc" "TabDialogManager's visibility" <<'PY'
+hook "$src/chrome/browser/ui/tabs/tab_dialog_manager.cc" "TabDialogManager's visibility and parent" <<'PY'
 old = """  return GetWidgetVisibility(tab_interface_->IsVisible(), is_minimized,
                              params_->should_show_callback);
 """
@@ -852,11 +852,27 @@ bg_new = """void TabDialogManager::TabWillEnterBackground(TabInterface* tab_inte
   }
   if (widget_) {
 """
+parent_old = """  return base::WrapUnique(views::DialogDelegate::CreateDialogWidget(
+      delegate, gfx::NativeWindow(), host->GetNativeView()));
+"""
+parent_new = """  // Ardia: ArdiaCore (the dialog host's view, whose widget has the window's live level)
+  gfx::NativeView parent = host->GetNativeView();
+  if (auto* dialog_host = tab_interface_->GetBrowserWindowInterface()
+                              ->GetWebContentsModalDialogHostForTab(tab_interface_)) {
+    if (gfx::NativeView view = dialog_host->GetHostView()) {
+      parent = view;
+    }
+  }
+  return base::WrapUnique(views::DialogDelegate::CreateDialogWidget(
+      delegate, gfx::NativeWindow(), parent));
+"""
 def edit(s):
-    assert s.count(old) == 1 and s.count(bg_old) == 1
-    return s.replace(old, new).replace(bg_old, bg_new)
+    for text in (old, bg_old, parent_old):
+        assert s.count(text) == 1, text
+    return s.replace(old, new).replace(bg_old, bg_new).replace(parent_old, parent_new)
 hook(["          ? g_ardia_tab_shown_by_host(tab_interface_->GetContents())\n",
-      "      g_ardia_tab_shown_by_host(tab_interface_->GetContents()) == 1) {\n"], edit, HOOKS)
+      "      g_ardia_tab_shown_by_host(tab_interface_->GetContents()) == 1) {\n",
+      "    if (gfx::NativeView view = dialog_host->GetHostView()) {\n"], edit, HOOKS)
 PY
 
 hook "$src/chrome/browser/ui/views/extensions/extension_keybinding_registry_views.cc" "extension commands' reserved keys" <<'PY'

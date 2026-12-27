@@ -424,6 +424,7 @@ pub struct Bridge {
     pub(crate) app_windows: HashMap<WindowId, ardia_platform::HostWindowHandle>,
     pub gpui_requested: HashSet<WindowId>,
     pub(crate) placed_windows: HashSet<WindowId>,
+    pub(crate) exact_places: HashMap<WindowId, Option<u64>>,
     pub cast_routes: Vec<CastRoute>,
     pub extension_lists: HashMap<ProfileId, Vec<(ExtensionItem, bool)>>,
     pub extension_lists_revision: u64,

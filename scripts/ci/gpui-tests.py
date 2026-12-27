@@ -143,6 +143,7 @@ MACOS_HARNESS_PARTS = {
 }
 WINDOWS_RACE_LAB_PREFIX = "race_lab::"
 WINDOWS_RACE_LAB_THREADS = 2
+WINDOWS_EARLY_WORKERS = 2
 MACOS_ENGINE_PROBES = "ardia-engine/integration/macos::"
 MACOS_ENGINE_PROBE_WEIGHTS = (
     ("macos::kept_panels::", 1400),
@@ -415,7 +416,7 @@ HASHED_EXECUTABLE = re.compile(r"^(.+)-([0-9a-f]{16})(\.exe)?$")
 GPUI_WINDOWS_CHECKS = (
     ("window icon", "window_icon::", (), 7),
     ("foreign window shade", "foreign_window_shade::", ("--test-threads=1",), 11),
-    ("window frame", "window_frame::", ("--test-threads=1",), 14),
+    ("window frame", "window_frame::", ("--test-threads=1",), 15),
     ("taskbar icon", "taskbar_icon::", ("--test-threads=1",), 7),
     ("file dialogs", "dialog::tests::", ("--include-ignored", "--test-threads=1"), 14),
     ("real clipboard", "clipboard::native_tests::", ("--ignored", "--test-threads=1"), 4),
@@ -1432,7 +1433,7 @@ def stream_cargo(command, consume, cancelled):
     timer = threading.Timer(limit, timeout)
     try:
         with interrupts_held():
-            process = subprocess.Popen(command, text=True, stdout=subprocess.PIPE, start_new_session=True)
+            process = subprocess.Popen(command, stdout=subprocess.PIPE, start_new_session=True, **UTF8_OUTPUT)
             with ACTIVE_PROCESSES_LOCK:
                 ACTIVE_PROCESSES.add(process)
             timer.start()
@@ -1622,7 +1623,7 @@ def kill_test_tree(process):
     else:
         try:
             os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
             pass
     process.wait(timeout=10)
 
@@ -2860,9 +2861,12 @@ def unix_libtest_jobs(standard, packages, *, macos, selectors=None, cancelled=No
     return jobs, expected, ignored
 
 
-def windows_libtest_jobs(standard, packages, *, focused=False, portable_packages=()):
-    found = windows_selectors(packages, portable_packages) if focused else {}
-    selectors = {pkg: targets for pkg, targets in found.items() if targets is not None}
+def windows_libtest_jobs(
+    standard, packages, *, focused=False, portable_packages=(), discovered=None, cancelled=None, partial=False,
+):
+    if discovered is None:
+        discovered = windows_selectors(packages, portable_packages) if focused else {}
+    selectors = {pkg: targets for pkg, targets in discovered.items() if targets is not None}
     allowed = set(packages)
     custom = {(pkg, target) for pkg in packages for target in manifest_custom_harnesses(pkg)}
     jobs, expected, ignored = [], set(), set()
@@ -2873,7 +2877,7 @@ def windows_libtest_jobs(standard, packages, *, focused=False, portable_packages
         if pkg in allowed and not ("test" in kinds and (pkg, target) in custom)
     ]
     runnable = len(selected)
-    listings = list_binaries_parallel([(exe, manifest_dir) for _, _, _, exe, manifest_dir in selected])
+    listings = list_binaries_parallel([(exe, manifest_dir) for _, _, _, exe, manifest_dir in selected], cancelled=cancelled)
     for (pkg, target, kinds, exe, manifest_dir), (skipped, names) in zip(selected, listings):
         if pkg in selectors:
             names = [name for name in names if is_selected(selectors[pkg], target, name)]
@@ -2897,7 +2901,7 @@ def windows_libtest_jobs(standard, packages, *, focused=False, portable_packages
             for name in singletons
         ]
         jobs += [LibtestJob(pkg, target, exe, manifest_dir, chunk) for chunk in libtest_chunks(rest, LIBTEST_CHUNK_TESTS)]
-    if not expected and (not focused or "gpui_windows" in allowed):
+    if not expected and not partial and (not focused or "gpui_windows" in allowed):
         raise ValueError(
             f"windows: zero tests listed across {runnable} test binaries of {', '.join(sorted(allowed))}"
         )
@@ -3440,7 +3444,8 @@ def pack_windows_tests(files, archive, root=REPO):
 
 
 def keep_windows_tests(files, archive, root=REPO):
-    archive.unlink(missing_ok=True)
+    if archive is not None:
+        archive.unlink(missing_ok=True)
     return f"==> kept {len(files)} files in {target_root(root)} for the tests of this job\n"
 
 
@@ -3603,10 +3608,15 @@ def windows_selectors(packages, portable_packages=(), *, root=REPO):
     return focused_selectors(packages, "windows", WINDOWS_ONLY_TEST_CRATES | set(portable_packages), root=root)
 
 
-def build_focused_windows_tests(packages, harnesses, *, unify_packages=(), portable_packages=(), root=REPO, **options):
+def build_focused_windows_tests(
+    packages, harnesses, *, unify_packages=(), portable_packages=(), root=REPO, selectors=None, **options,
+):
     workspace = workspace_packages()
     manifest_names = workspace_manifest_names(workspace)
-    selectors = windows_selectors(packages, portable_packages, root=root)
+    if selectors is None:
+        selectors = windows_selectors(packages, portable_packages, root=root)
+    if options.get("on_executable") is not None:
+        options["package_bins"] = workspace_bins(workspace)
     standard = []
     executables = {}
     allowed = set(packages)
@@ -3665,7 +3675,7 @@ def portable_windows_tests(standard, packages, root):
 
 def build_windows_tests(
     packages,
-    out_dir,
+    out_dir=None,
     *,
     run_harnesses=False,
     root=REPO,
@@ -3674,6 +3684,7 @@ def build_windows_tests(
     full_windows=False,
     portable_packages=(),
     in_place=False,
+    streaming=None,
 ):
     if in_place and run_harnesses != "focused":
         raise ValueError("only focused Windows tests run in the target directory that built them")
@@ -3690,6 +3701,8 @@ def build_windows_tests(
         runtime_packages=runtime_pkgs if unify else None,
         active_artifacts=active,
     )
+    if streaming is not None:
+        options.update(on_executable=streaming.linked, cancelled=streaming.cancelled, selectors=streaming.selectors)
     if focused:
         executables, standard, pkg_flags = build_focused_windows_tests(
             packages, harnesses, unify_packages=unify, portable_packages=portable_packages, root=root, **options,
@@ -3709,12 +3722,16 @@ def build_windows_tests(
     runtime -= dead_harnesses
     runtime.discard(target_root(root) / "debug" / "ardia.exe")
     files = runtime_files(runtime | {exe for exe, _ in executables.values()} | {entry[3] for entry in standard})
-    out_dir.mkdir(parents=True, exist_ok=True)
-    archive = out_dir / WINDOWS_TESTS_ARCHIVE
+    archive = None
+    if streaming is None:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        archive = out_dir / WINDOWS_TESTS_ARCHIVE
     doctests = pack_with_doctests(
         keep_windows_tests if in_place else pack_windows_tests, files, archive, root, pkg_flags, doc_packages, root,
         focused=focused and not portable_packages,
     )
+    if streaming is not None:
+        streaming.finish(executables, standard)
     if prune_stale:
         active.update(path for path in files if path.suffix == ".exe")
         focused_packages = set(runtime_pkgs) if focused else set()
@@ -3735,6 +3752,8 @@ def build_windows_tests(
             prune_compiler_outputs(target_root(root) / "debug", test_artifacts=active)
         except OSError as error:
             print(f"==> stopped Windows compiler output pruning: {error}", flush=True)
+    if streaming is not None:
+        return doctests
     manifest = windows_tests_manifest(packages, harnesses, executables, standard, doctests, root, doctests_ran=bool(doc_packages))
     manifest["portable_packages"] = sorted(portable_packages)
     manifest["in_place"] = in_place
@@ -3744,6 +3763,7 @@ def build_windows_tests(
         f"{doctests[0]} doctests passed",
         flush=True,
     )
+    return doctests
 
 
 def load_windows_tests(directory, packages, harnesses, root=REPO, *, require_doctests=True, portable_packages=()):
@@ -3781,13 +3801,14 @@ def gpui_windows_lib(standard):
     return found[0]
 
 
-def run_gpui_windows_checks(standard):
+def run_gpui_windows_checks(standard, *, cancelled=None):
     exe, folder = gpui_windows_lib(standard)
     ran = []
     for name, selector, options, count in GPUI_WINDOWS_CHECKS:
         command = [str(exe), selector, *options]
         returncode, output = run_logged(
             command, cwd=folder, env=libtest_env(folder), timeout=LIBTEST_CHUNK_TIMEOUT, label=f"gpui_windows {name}",
+            cancelled=cancelled,
         )
         print(f"+ {exe.name} {selector} {' '.join(options)}\n{output}", end="", flush=True)
         summaries = [tuple(map(int, row)) for row in SUMMARY.findall(output)]
@@ -3808,8 +3829,12 @@ def run_gpui_windows_checks(standard):
     return ran
 
 
+def runs_beside_harnesses(job):
+    return WINDOWS_BESIDE_HARNESSES_WEIGHTS.keys() >= set(job.names)
+
+
 def run_windows_tests(jobs, workers, on_the_desktop):
-    beside = [job for job in jobs if WINDOWS_BESIDE_HARNESSES_WEIGHTS.keys() >= set(job.names)]
+    beside = [job for job in jobs if runs_beside_harnesses(job)]
     first = [job for job in jobs if job not in beside]
     lanes = min(len(beside), max(1, workers // 2))
     queue = LibtestQueue(WINDOWS_RACE_LAB_THREADS)
@@ -3881,6 +3906,153 @@ def run_windows(packages, output, *, run_harnesses=False, archive=None, gpui_win
     finish_portable(
         "windows", output, harnesses, expected, ignored, passed, doctest_count, ignored_doctests,
         extra={"shard": [1, 1], "listed": sorted(expected), "checks": checks},
+    )
+
+
+class StreamedTests:
+    def __init__(self):
+        self.cancelled = threading.Event()
+        self.errors = []
+
+    def run(self, task, *args):
+        try:
+            if self.cancelled.is_set():
+                if self.errors:
+                    raise self.errors[0]
+                raise CancelledError()
+            return task(*args)
+        except BaseException as error:
+            if not self.cancelled.is_set():
+                self.errors.append(error)
+                self.cancelled.set()
+                stop_active_processes()
+            raise
+
+
+class WindowsTests(StreamedTests):
+    def __init__(self, desktop, listing, workers, packages, harnesses, selectors, *, checks=False):
+        super().__init__()
+        self.desktop = desktop
+        self.listing = listing
+        self.workers = workers
+        self.packages = packages
+        self.harnesses = harnesses
+        self.selectors = selectors
+        self.checks = checks
+        self.checked = None
+        self.executables = {}
+        self.lane = []
+        self.early = []
+        self.listed = {}
+        self.expected = set()
+        self.ignored = set()
+        self.queue = LibtestQueue(WINDOWS_RACE_LAB_THREADS, cancelled=self.cancelled)
+
+    def run_harness(self, pair):
+        print(harness_job(self.executables, pair, cancelled=self.cancelled)(), end="", flush=True)
+
+    def run_checks(self, entry):
+        return run_gpui_windows_checks([entry], cancelled=self.cancelled)
+
+    def on_the_desktop(self, task, *args):
+        future = self.desktop.submit(self.run, task, *args)
+        self.lane.append(future)
+        return future
+
+    def start(self, entry):
+        listing = windows_libtest_jobs(
+            [entry], [entry[0]], focused=True, discovered=self.selectors, cancelled=self.cancelled, partial=True,
+        )
+        sweeps = [job for job in listing[0] if runs_beside_harnesses(job)]
+        self.queue.add(sweeps)
+        for _ in sweeps[:WINDOWS_EARLY_WORKERS]:
+            self.early.append(self.workers.submit(self.run, self.queue.work))
+        return listing
+
+    def linked(self, pair, executable, kinds=("test",)):
+        if "test" in kinds and pair == WINDOWS_FOCUSED_ATTACHED:
+            pair, executable = WINDOWS_ATTACHED, (executable[0], package_dir(WINDOWS_ATTACHED[0]))
+        package, target = pair
+        if "test" in kinds and pair in self.harnesses:
+            if pair not in self.executables:
+                self.executables[pair] = executable
+                self.on_the_desktop(self.run_harness, pair)
+            elif self.executables[pair] != executable:
+                raise ValueError(f"conflicting harness binaries for {pair}")
+            return
+        if package not in self.packages or not focused_target(self.selectors[package], target):
+            return
+        entry = (package, target, kinds, *executable)
+        if entry in self.listed or ("test" in kinds and target in manifest_custom_harnesses(package)):
+            return
+        self.listed[entry] = self.listing.submit(self.run, self.start, entry)
+        if self.checks and self.checked is None and package == "gpui_windows" and "lib" in kinds:
+            self.checked = self.on_the_desktop(self.run_checks, entry)
+
+    def work(self, released):
+        self.queue.work()
+        wait_for_result(released)
+        self.queue.work()
+
+    def finish(self, executables, standard):
+        for pair in self.harnesses:
+            self.linked(pair, executables[pair])
+        for package, target, kinds, exe, folder in standard:
+            self.linked((package, target), (exe, folder), kinds)
+        if self.listed.keys() != set(standard):
+            raise ValueError(f"windows: the streamed and built test binaries differ: {self.listed.keys() ^ set(standard)}")
+        if self.checks:
+            gpui_windows_lib(standard)
+        jobs = []
+        for future in self.listed.values():
+            found, expected, ignored = wait_for_result(future)
+            jobs += found
+            self.expected |= expected
+            self.ignored |= ignored
+        if not self.expected and "gpui_windows" in self.packages:
+            raise ValueError(f"windows: zero tests listed across {len(standard)} test binaries of {', '.join(sorted(self.packages))}")
+        released = self.on_the_desktop(self.queue.add, [job for job in jobs if not runs_beside_harnesses(job)])
+        spare = max(1, (os.cpu_count() or 4) - WINDOWS_EARLY_WORKERS)
+        print(
+            f"==> windows: {len(self.expected)} tests in {len(jobs)} libtest chunks on {spare + WINDOWS_EARLY_WORKERS} workers",
+            flush=True,
+        )
+        with WorkerPool(max_workers=spare) as burst:
+            lanes = [self.workers.submit(self.run, self.work, released) for _ in range(WINDOWS_EARLY_WORKERS)]
+            lanes += [burst.submit(self.run, self.work, released) for _ in range(spare)]
+            for future in (*self.lane, *lanes, *self.early):
+                wait_for_result(future)
+        if self.errors:
+            raise self.errors[0]
+        passed = self.queue.passed
+        if passed != self.expected:
+            raise ValueError(f"windows: missing {sorted(self.expected - passed)}, unexpected {sorted(passed - self.expected)}")
+
+
+def run_windows_in_place(packages, output, *, run_harnesses="focused", gpui_windows_checks=False, portable_packages=(), **build):
+    harnesses = windows_harnesses(run_harnesses, packages)
+    selectors = windows_selectors(packages, portable_packages)
+    with WorkerPool(max_workers=1) as desktop, WorkerPool(max_workers=2) as listing, \
+            WorkerPool(max_workers=WINDOWS_EARLY_WORKERS) as workers:
+        streaming = WindowsTests(desktop, listing, workers, packages, harnesses, selectors, checks=gpui_windows_checks)
+        try:
+            doctests = build_windows_tests(
+                packages, run_harnesses=run_harnesses, portable_packages=portable_packages, in_place=True,
+                streaming=streaming, **build,
+            )
+        except BaseException:
+            streaming.cancelled.set()
+            for started in (desktop, listing, workers):
+                started.stop()
+            if streaming.errors:
+                raise streaming.errors[0] from None
+            raise
+    finish_portable(
+        "windows", output, harnesses, streaming.expected, streaming.ignored, streaming.queue.passed, *doctests,
+        extra={
+            "shard": [1, 1], "listed": sorted(streaming.expected),
+            "checks": wait_for_result(streaming.checked) if streaming.checked else [],
+        },
     )
 
 
@@ -4032,8 +4204,9 @@ def can_overlap_attached(job, kinds):
     return all(job.identity(name).startswith(MACOS_ATTACHED_COMPATIBLE_MODULES) for name in job.names)
 
 
-class MacosTests:
+class MacosTests(StreamedTests):
     def __init__(self, pool, webkit, listing, workers, native, packages, targets, *, filter_inventory=False):
+        super().__init__()
         self.native = native
         self.webkit = webkit
         self.pool = pool
@@ -4042,8 +4215,6 @@ class MacosTests:
         self.packages = packages
         self.targets = targets
         self.filter_inventory = filter_inventory
-        self.cancelled = threading.Event()
-        self.errors = []
         self.executables = {}
         self.attached = None
         self.deferred = [] if MACOS_ATTACHED_HARNESSES.intersection(targets) else None
@@ -4054,20 +4225,6 @@ class MacosTests:
         self.binaries = {}
         self.queue = LibtestQueue(1, cancelled=self.cancelled)
         self.early = []
-
-    def run(self, task, *args):
-        try:
-            if self.cancelled.is_set():
-                if self.errors:
-                    raise self.errors[0]
-                raise CancelledError()
-            return task(*args)
-        except BaseException as error:
-            if not self.cancelled.is_set():
-                self.errors.append(error)
-                self.cancelled.set()
-                stop_active_processes()
-            raise
 
     def guard_lane(self, lane):
         return [lambda job=job: self.run(job) for job in lane]
@@ -4443,7 +4600,9 @@ def main():
     windows_cmd.add_argument("--crates", required=True)
     windows_cmd.add_argument("--harnesses", nargs="?", const="all", choices=("all", "focused", "mixed", "platform"))
     windows_cmd.add_argument("--portable-crates", default="")
-    windows_cmd.add_argument("--archive", type=Path)
+    windows_source = windows_cmd.add_mutually_exclusive_group()
+    windows_source.add_argument("--archive", type=Path)
+    windows_source.add_argument("--in-place", action="store_true")
     windows_cmd.add_argument("--gpui-windows-checks", action="store_true")
 
     windows_build_cmd = subparsers.add_parser("windows-build")
@@ -4451,10 +4610,11 @@ def main():
     windows_build_cmd.add_argument("--crates", required=True)
     windows_build_cmd.add_argument("--harnesses", nargs="?", const="all", choices=("all", "focused", "mixed", "platform"))
     windows_build_cmd.add_argument("--portable-crates", default="")
-    windows_build_cmd.add_argument("--unify-crates", default="")
-    windows_build_cmd.add_argument("--prune-stale-executables", action="store_true")
-    windows_build_cmd.add_argument("--full-windows", action="store_true")
     windows_build_cmd.add_argument("--in-place", action="store_true")
+    for command in (windows_cmd, windows_build_cmd):
+        command.add_argument("--unify-crates", default="")
+        command.add_argument("--prune-stale-executables", action="store_true")
+        command.add_argument("--full-windows", action="store_true")
 
     selectors_cmd = subparsers.add_parser("macos-selectors")
     selectors_cmd.add_argument("output", type=Path)
@@ -4537,7 +4697,20 @@ def dispatch(args):
             unify_packages=[c for c in args.unify_crates.split(",") if c] or None,
             prune_stale=args.prune_stale_executables,
         )
+    elif args.command == "windows" and args.in_place:
+        run_windows_in_place(
+            [c for c in args.crates.split(",") if c],
+            args.report.resolve(),
+            portable_packages=[c for c in args.portable_crates.split(",") if c],
+            run_harnesses=args.harnesses,
+            gpui_windows_checks=args.gpui_windows_checks,
+            unify_packages=[c for c in args.unify_crates.split(",") if c] or None,
+            prune_stale=args.prune_stale_executables,
+            full_windows=args.full_windows,
+        )
     elif args.command == "windows":
+        if args.unify_crates or args.prune_stale_executables or args.full_windows:
+            raise ValueError("--unify-crates, --prune-stale-executables and --full-windows need --in-place")
         run_windows(
             [c for c in args.crates.split(",") if c],
             args.report.resolve(),

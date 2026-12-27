@@ -448,6 +448,58 @@ fn only_the_mac_shell_keeps_running_once_the_last_window_closes(cx: &mut gpui::T
 }
 
 #[gpui::test]
+fn a_window_an_extension_places_partly_off_the_screen_opens_exactly_there(
+    cx: &mut gpui::TestAppContext,
+) {
+    use ardia_engine::commands::{ExtensionWindowRequest, ExtensionWindowState, WindowPlace};
+    use ardia_engine::{EngineBackend, EngineEvent, Rect};
+    use ardia_state::windows::WindowKind;
+
+    use crate::extension_windows::tests::{settle, world_on};
+
+    if !ardia_ui::window::saved_frame::APP_SAVES_FRAMES {
+        return;
+    }
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
+    let _scope = crate::control_scope::ControlScope::isolated();
+    cx.update(ardia_ui::bind_global_keybindings);
+    let (app, engine, first) = world_on(true, EngineBackend::Mock);
+    let mut shell = super::Shell::new(app.clone(), super::ShellMode::Standalone);
+    engine.emit(EngineEvent::ExtensionWindowRequest(
+        ExtensionWindowRequest::CreateWindow {
+            request: "c1".into(),
+            tabs: Vec::new(),
+            urls: vec!["https://placed.test/".into()],
+            focused: true,
+            state: ExtensionWindowState::Normal,
+            popup: false,
+            place: Some(WindowPlace {
+                bounds: Rect::new(-100.0, 80.0, 900.0, 500.0),
+                display: None,
+            }),
+            profile: None,
+            incognito: false,
+        },
+    ));
+    settle(&app);
+    let state = app.store().snapshot();
+    let placed = state.window_order.iter().find(|window| **window != first);
+    let placed = placed.expect("a new window").clone();
+    cx.update(|cx| shell.open_browser_window(placed.clone(), WindowKind::Main, None, cx));
+    let handle = app.gpui_window(&placed).expect("the window opens");
+    let bounds = handle
+        .update(cx, |_, window, _| window.window_bounds().get_bounds())
+        .expect("the window is open");
+    let sides = [
+        bounds.origin.x,
+        bounds.origin.y,
+        bounds.size.width,
+        bounds.size.height,
+    ];
+    assert_eq!(sides.map(f32::from), [-100.0, 80.0, 900.0, 500.0]);
+}
+
+#[gpui::test]
 fn a_relaunch_in_the_same_pump_as_the_last_window_closing_opens_a_window(
     cx: &mut gpui::TestAppContext,
 ) {

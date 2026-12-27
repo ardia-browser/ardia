@@ -1763,15 +1763,33 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
             *mut AnyObject,
             *mut AnyObject,
         );
-        unsafe extern "C" {
-            fn notify_post(name: *const std::ffi::c_char) -> u32;
-        }
-        if LOSES_KEPT_PAGES.swap(false, std::sync::atomic::Ordering::AcqRel) {
-            unsafe { notify_post(c"org.WebKit.lowMemory".as_ptr()) };
-        }
         let own = OWN_DECISION.get().expect("the page's own decision");
         let own: Decide = unsafe { std::mem::transmute(*own) };
-        unsafe { own(page, name, web, action, preferences, handler) };
+        if !LOSES_KEPT_PAGES.swap(false, std::sync::atomic::Ordering::AcqRel) {
+            return unsafe { own(page, name, web, action, preferences, handler) };
+        }
+        let handler: Retained<AnyObject> = unsafe { msg_send![handler, copy] };
+        let kept = [page, web, action, preferences]
+            .map(|one| unsafe { Retained::retain(one) }.expect("an argument of the decision"));
+        let decide: block2::RcBlock<dyn Fn()> = block2::RcBlock::new(move || {
+            let [page, web, action, preferences] =
+                kept.each_ref().map(|one| Retained::as_ptr(one).cast_mut());
+            let handler = Retained::as_ptr(&handler).cast_mut();
+            unsafe { own(page, name, web, action, preferences, handler) };
+        });
+        unsafe {
+            let setup: Retained<AnyObject> = msg_send![web, configuration];
+            let store: Retained<AnyObject> = msg_send![&*setup, websiteDataStore];
+            let all: Retained<AnyObject> =
+                msg_send![class!(WKWebsiteDataStore), allWebsiteDataTypes];
+            let ever: Retained<AnyObject> = msg_send![class!(NSDate), distantPast];
+            let _: () = msg_send![
+                &*store,
+                removeDataOfTypes: &*all,
+                modifiedSince: &*ever,
+                completionHandler: &*decide
+            ];
+        }
     }
 
     fn lose_kept_pages_at_the_next_decision() {
@@ -1803,13 +1821,13 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
         let arrives = |path: &str, go: &dyn Fn()| {
             let before = page::document_count(&tab);
             go();
-            wait(10, || {
+            wait(60, || {
                 page::document_count(&tab) > before && settled_on(path)
             })
         };
         let ready = opened
             && window.is_some()
-            && wait(20, || settled_on(first))
+            && wait(60, || settled_on(first))
             && arrives(second, &|| page::load(&tab, &format!("{base}{second}")));
         let steps: [(&str, bool, StepBy); 6] = [
             ("Back", false, |tab, _| page::go_back(tab)),
@@ -1832,15 +1850,17 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
             let path = if forward { second } else { first };
             let web = page::web_of(&tab).expect("an open page");
             let target = history_entry(&web, if forward { 1 } else { -1 });
-            pump(Duration::from_millis(300));
+            page::forget_lost_step_waits_for_test();
             lose_kept_pages_at_the_next_decision();
             let came = placed && arrives(path, &|| step(&tab, &web));
+            let lost = page::saw_lost_step_for_test();
             let entry = history_entry(&web, 0);
             placed = came
+                && lost
                 && target.is_some()
                 && entry.as_ref().map(Retained::as_ptr) == target.as_ref().map(Retained::as_ptr);
             if !placed {
-                eprintln!("{name}: came={came}, {}", load_state(&tab));
+                eprintln!("{name}: lost={lost}, came={came}, {}", load_state(&tab));
             }
             run.check(
                 &format!("{name} shows its page after WebKit lost the copy it kept"),
@@ -1862,17 +1882,18 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
             !services::page_loading(&tab)
                 && page::web_of(&tab).is_some_and(|web| page::current_url(&web).ends_with(path))
         };
-        let first = opened && window.is_some() && wait(20, || settled_on("/strict"));
+        let first = opened && window.is_some() && wait(60, || settled_on("/strict"));
         page::load(&tab, &format!("{base}/theme"));
-        let ready = first && wait(10, || settled_on("/theme"));
-        pump(Duration::from_millis(300));
+        let ready = first && wait(60, || settled_on("/theme"));
         let shown = page::document_count(&tab);
+        page::forget_lost_step_waits_for_test();
+        page::hold_lost_step_waits_for_test();
         lose_kept_pages_at_the_next_decision();
         page::go_back(&tab);
-        pump(Duration::from_millis(500));
-        let stuck = ready && services::page_loading(&tab);
+        let stuck = ready && wait(60, page::saw_lost_step_for_test);
         page::stop(&tab);
-        pump(Duration::from_secs(5));
+        page::end_lost_step_waits_for_test();
+        pump(Duration::from_secs(2));
         let stayed = page::document_count(&tab) == shown;
         if !stuck || !stayed {
             eprintln!("after Stop: stuck={stuck}, {}", load_state(&tab));

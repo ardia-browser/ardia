@@ -1270,14 +1270,16 @@ test("gpui.yml builds and runs the Windows tests on one Blacksmith desktop with 
   assert.equal(build.env.PORTABLE_CRATES, "${{ needs.plan.outputs.windows_portable_crates_csv }}");
   assert.equal(build.env.CARGO_INCREMENTAL, "1");
   for (const id of ["windows", "windows-shards"]) assert.equal(jobs[id], undefined, id);
-  const compile = build.steps.findIndex((step) => step.run?.includes("gpui-tests.py windows-build"));
   const tests = build.steps.findIndex((step) => step.name === "Tests and harnesses");
   const stage = build.steps.findIndex((step) => step.run?.includes("stage-windows-incremental"));
   const save = build.steps.findIndex((step) => step.uses === "./.github/actions/rust-cache-save");
-  assert.ok(compile >= 0 && compile < tests && tests < stage && stage < save);
-  assert.match(build.steps[compile].run, /mv target\/windows-incremental target\/debug\/incremental[\s\S]*extra=\(--in-place\)[\s\S]*gpui-tests\.py windows-build "\$RUNNER_TEMP\/gpui-windows-tests" --crates "\$GPUI_CRATES" --harnesses "\$HARNESSES" --portable-crates "\$PORTABLE_CRATES"/);
+  assert.ok(tests >= 0 && tests < stage && stage < save);
+  assert.equal(build.steps.filter((step) => /gpui-tests\.py (?:windows-build|"\$\{args\[@\]\}")/.test(step.run ?? "")).length, 1, "one step builds the tests and runs them while Cargo compiles");
+  const captures = build.steps[tests + 1];
+  assert.deepEqual([captures.if, captures.with.name], ["always()", "gpui-attached-windows-captures"]);
   const { run, env } = build.steps[tests];
-  assert.match(run, /--crates "\$GPUI_CRATES" --harnesses "\$HARNESSES" --archive "\$RUNNER_TEMP\/gpui-windows-tests" --portable-crates "\$PORTABLE_CRATES"/);
+  assert.match(run, /mv target\/windows-incremental target\/debug\/incremental[\s\S]*args=\(windows "\$REPORT" --in-place --crates "\$GPUI_CRATES" --harnesses "\$HARNESSES" --portable-crates "\$PORTABLE_CRATES"\)/);
+  assert.match(run, /\[ -n "\$UNIFY_CRATES" \] && args\+=\(--unify-crates "\$UNIFY_CRATES"\)/);
   assert.match(run, /\[ "\$WINDOWS_CHECKS" = true \] && args\+=\(--gpui-windows-checks\)/);
   assert.match(run, /python -I scripts\/ci\/gpui-tests\.py verify-windows "\$REPORT"\n$/);
   assert.equal(env.WINDOWS_CHECKS, "${{ contains(format(',{0},', needs.plan.outputs.windows_test_crates_csv), ',gpui_windows,') }}");
@@ -1323,9 +1325,8 @@ test("native macOS and Windows discover focused tests after source checkout duri
     assert.ok(start < scan && scan < restore);
     assert.equal(steps[scan].if, "needs.plan.outputs.windows_tests == 'focused' || needs.plan.outputs.windows_tests == 'mixed'");
     assert.match(steps[scan].run, /sources\.status[\s\S]*== 0[\s\S]*gpui-tests\.py windows-selectors .*--crates "\$GPUI_CRATES" --portable-crates "\$PORTABLE_CRATES"[\s\S]*nohup .*&\s*$/);
-    const build = steps.find((step) => step.run?.includes("gpui-tests.py windows-build"));
     const tests = steps.find((step) => step.name === "Tests and harnesses");
-    for (const step of [build, tests]) assert.equal(step.env.GPUI_WINDOWS_SELECTORS, "${{ steps.selectors.outputs.path }}", step.name);
+    assert.equal(tests.env.GPUI_WINDOWS_SELECTORS, "${{ steps.selectors.outputs.path }}");
   }
 });
 
@@ -1336,7 +1337,7 @@ test("GPUI macOS and Windows prune every Cargo cache save, including focused tes
     const tests = steps.find((step) => step.env?.PRUNE_STALE);
     const save = steps.find((step) => step.uses === "./.github/actions/rust-cache-save");
     assert.equal(tests.env.PRUNE_STALE, "${{ steps.env.outputs.save == 'true' && '--prune-stale-executables' || '' }}");
-    assert.match(tests.run, /(?:args|extra)\+=\("\$PRUNE_STALE"\)/);
+    assert.match(tests.run, /args\+=\("\$PRUNE_STALE"\)/);
     assert.equal(save.with.save, name === "macos"
       ? "${{ steps.env.outputs.save == 'true' && steps.incremental.outputs.staged == 'true' }}"
       : "${{ steps.env.outputs.save }}");
@@ -1344,7 +1345,7 @@ test("GPUI macOS and Windows prune every Cargo cache save, including focused tes
       assert.equal(tests.env.FULL_WINDOWS, "${{ needs.plan.outputs.full }}");
       assert.equal(tests.env.UNIFY_CRATES, "${{ (needs.plan.outputs.full == 'true' || steps.env.outputs.main_lock_hit == 'true' || steps.env.outputs.fallback_lock_hit == 'true' || (github.event_name == 'push' && needs.plan.outputs.windows_tests == 'focused')) && needs.plan.outputs.windows_unify_crates_csv || '' }}");
       assert.doesNotMatch(tests.env.UNIFY_CRATES, /needs\.plan\.outputs\.full != 'true'/);
-      assert.match(tests.run, /\[ "\$FULL_WINDOWS" = true \] && extra\+=\(--full-windows\)/);
+      assert.match(tests.run, /\[ "\$FULL_WINDOWS" = true \] && args\+=\(--full-windows\)/);
     }
     assert.ok(steps.indexOf(tests) < steps.indexOf(save));
   }
@@ -3522,7 +3523,7 @@ test("desktop builds expand sources during setup and join before reusing timesta
     const restore = steps.findIndex((step) => step.id === "env" || step.name === "Prepare sticky disk, dev packages and Rust toolchains");
     const finish = steps.findIndex((step) => step.run?.includes("gpui-cache-times.py restore"));
     const build = steps.findIndex((step) => ["Build binaries", "Build and archive Linux tests", "Rustfmt, pattern lint, and Clippy", "Check workspace"].includes(step.name)
-      || step.name === "Native tests" || step.name === "macOS Clippy" || step.id === "verify-cache" || step.run?.includes("gpui-tests.py windows-build"));
+      || step.name === "Native tests" || step.name === "macOS Clippy" || step.id === "verify-cache" || step.name === "Tests and harnesses");
     assert.ok(start >= 0 && start < restore && restore < finish && finish < build);
     if (job !== pack) assert.equal(steps[restore].with.restore_times, "false");
     assert.equal(steps[finish].if, steps[start].if);

@@ -183,7 +183,7 @@ pub(crate) fn start_on(
     let weak = app.weak();
     start_timer(app.store(), clock, move |shared| {
         if let Some(coordinator) = weak.upgrade() {
-            coordinator.post(move |app| shared.sweep(&|tabs| app.without_typed_text(tabs)));
+            coordinator.post(move |app| shared.sweep(&|tabs| app.without_unsaved_work(tabs)));
         }
     })
 }
@@ -462,14 +462,19 @@ mod tests {
     }
 
     #[test]
-    fn a_tab_with_typed_text_outlives_every_clean_up() {
+    fn a_tab_with_typed_text_a_form_answer_or_a_download_outlives_every_clean_up() {
         use ardia_ui::sidebar::clean_up_upsell::{UNDO_PREFIX, can_undo, clean_up_now};
 
         let _scope = crate::control_scope::ControlScope::isolated();
-        let world = crate::tab_lifecycle::tests::World::new(10);
+        let world = crate::tab_lifecycle::tests::World::new(16);
         let store = world.app.store();
         let window = store.snapshot().tabs[&world.front].window_id.clone();
         for (tab, (codes, hidden_hours)) in world.hidden.iter().zip([
+            (vec![100, 7], 2),
+            (vec![100, 7], 8 * 24),
+            (vec![100, 101, 7, 6, 24], 2),
+            (vec![102, 7], 2),
+            (vec![102, 7, 24], 2),
             (vec![7, 26], 2),
             (vec![7, 26, 101], 2),
             (vec![7, 26, 101], 8 * 24),
@@ -480,6 +485,7 @@ mod tests {
             (vec![7, 101], 8 * 24),
             (vec![7, 104], 2),
             (vec![7, 13], 2),
+            (vec![7, 6, 24], 2),
         ]) {
             let engine_tab = world.engine_tab(tab);
             world.engine.set_soft_keeps(engine_tab, codes);
@@ -487,7 +493,7 @@ mod tests {
                 .engine
                 .set_hidden_seconds(engine_tab, f64::from(hidden_hours) * 3600.0);
         }
-        let (kept, old) = world.hidden.split_at(6);
+        let (kept, old) = world.hidden.split_at(11);
         let listed = |tab: &TabId| store.snapshot().tabs.contains_key(tab);
         let clean_up_after = |minutes: f64| {
             store

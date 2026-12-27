@@ -225,7 +225,7 @@ def run(command, log=None, limit=600, input=None, **options):
             process.communicate(input, timeout=limit)
         except BaseException as problem:
             running = running_in(process.pid)
-            with contextlib.suppress(ProcessLookupError):
+            with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(process.pid, signal.SIGKILL)
             process.wait()
             if not isinstance(problem, subprocess.TimeoutExpired):

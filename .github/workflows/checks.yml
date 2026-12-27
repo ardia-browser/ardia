@@ -39,6 +39,7 @@ on:
       - "apps/site/src/content/release-notes/**"
       - "infra/site/**"
       - "telemetry/schema.toml"
+      - "infra/telemetry/clickhouse/start.sh"
       - "infra/telemetry/collector/config.yaml"
       - "infra/docs/**"
       - "infra/dashboard/**"
@@ -233,6 +234,7 @@ jobs:
                 "apps/site/src/content/release-notes/**",
                 "infra/site/**",
                 "telemetry/schema.toml",
+                "infra/telemetry/clickhouse/start.sh",
                 "infra/telemetry/collector/config.yaml",
                 "infra/docs/**",
                 "infra/dashboard/**",

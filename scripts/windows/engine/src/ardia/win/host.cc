@@ -16,6 +16,7 @@
 #include "ardia/desktop/ac_desktop_engine_api.h"
 #include "ardia/desktop/ac_desktop_engine_ops.h"
 #include "ardia/desktop/ac_desktop_extension_view_policy.h"
+#include "ardia/desktop/ac_desktop_extension_windows_policy.h"
 #include "ardia/desktop/ac_desktop_page_keys.h"
 #include "ardia/desktop/ac_desktop_ruleset_hold.h"
 #include "ardia/desktop/ac_desktop_swipe_back.h"
@@ -2496,6 +2497,28 @@ gfx::Rect Host::WindowBounds(uint64_t app_window, const gfx::Size&) const {
   }
   return display::win::GetScreenWin()->ScreenToDIPRect(window,
                                                        gfx::Rect(place));
+}
+
+ardia::desktop::AppPlace Host::PlaceInApp(const gfx::Rect& bounds) const {
+  const auto* screen = display::win::GetScreenWin();
+  const gfx::Rect place = screen->DIPToScreenRect(nullptr, bounds);
+  const RECT asked = place.ToRECT();
+  HMONITOR monitor = ::MonitorFromRect(&asked, MONITOR_DEFAULTTONEAREST);
+  const int padding =
+      screen->GetSystemMetricsForMonitor(monitor, SM_CXPADDEDBORDER);
+  const int side =
+      screen->GetSystemMetricsForMonitor(monitor, SM_CXSIZEFRAME) + padding;
+  const int bottom =
+      screen->GetSystemMetricsForMonitor(monitor, SM_CYSIZEFRAME) + padding;
+  const auto inside = ardia::desktop_extension_windows::InsideBorder(
+      {place.x(), place.y(), place.width(), place.height()}, 2 * side, bottom);
+  const gfx::Rect frame(inside.x, inside.y, inside.width, inside.height);
+  const RECT opens = frame.ToRECT();
+  monitor = ::MonitorFromRect(&opens, MONITOR_DEFAULTTONEAREST);
+  const float scale = screen->GetScaleFactorForMonitor(monitor);
+  return {.frame = gfx::ScaleToRoundedRect(frame, 1.0f / scale),
+          .display =
+              static_cast<uint64_t>(reinterpret_cast<uintptr_t>(monitor))};
 }
 
 uint64_t Host::WindowWithFocus() const {

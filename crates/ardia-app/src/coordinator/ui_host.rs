@@ -40,7 +40,7 @@ impl UiHost for AppCoordinator {
     }
 
     fn tabs_safe_to_clean_up(&self, tabs: Vec<TabId>) -> Vec<TabId> {
-        self.without_typed_text(tabs)
+        self.without_unsaved_work(tabs)
     }
 
     fn conditional_dispatch(&self) -> ardia_ui::host::ConditionalDispatch {

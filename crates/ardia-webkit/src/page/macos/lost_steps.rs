@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(not(any(test, feature = "test-hooks")))]
+use crate::content_rules::on_main_after as look_later;
 use crate::page::lost_step::{PATIENCE_TO_START, Wait};
 
 fn is(asked: &Retained<WKNavigation>, navigation: Option<&WKNavigation>) -> bool {
@@ -72,13 +74,70 @@ fn watch_lost_step(delegate: &PageDelegate, wait: Option<Wait>) {
     let tab = delegate.ivars().tab.borrow().clone();
     if let (Some(tab), Some(Wait { ticket, seconds })) = (tab, wait) {
         let generation = delegate.ivars().generation.get();
-        crate::content_rules::on_main_after(seconds, move || {
+        look_later(seconds, move || {
             if let Some(delegate) = delegate_of(&tab)
                 && delegate.ivars().generation.get() == generation
             {
                 look_again(&delegate, ticket);
             }
         });
+    }
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+fn look_later(seconds: f64, look: impl FnOnce() + Send + 'static) {
+    if let Some(look) = test_waits::note(seconds, Box::new(look)) {
+        crate::content_rules::on_main_after(seconds, look);
+    }
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+pub mod test_waits {
+    use std::cell::RefCell;
+
+    type Look = Box<dyn FnOnce() + Send>;
+
+    #[derive(Default)]
+    struct Waits {
+        seen: Vec<f64>,
+        held: Option<Vec<crate::counted::Counted<Look>>>,
+    }
+
+    thread_local! {
+        static WAITS: RefCell<Waits> = RefCell::default();
+    }
+
+    pub(super) fn note(seconds: f64, look: Look) -> Option<Look> {
+        WAITS.with_borrow_mut(|waits| {
+            waits.seen.push(seconds);
+            match &mut waits.held {
+                Some(held) => {
+                    held.push(crate::counted::Counted::new(look));
+                    None
+                }
+                None => Some(look),
+            }
+        })
+    }
+
+    pub fn forget_lost_step_waits_for_test() {
+        WAITS.with_borrow_mut(|waits| waits.seen.clear());
+    }
+
+    pub fn saw_lost_step_for_test() -> bool {
+        let to_show = crate::page::lost_step::PATIENCE_TO_SHOW;
+        WAITS.with_borrow(|waits| waits.seen.contains(&to_show))
+    }
+
+    pub fn hold_lost_step_waits_for_test() {
+        WAITS.with_borrow_mut(|waits| waits.held = Some(Vec::new()));
+    }
+
+    pub fn end_lost_step_waits_for_test() {
+        let held = WAITS.with_borrow_mut(|waits| waits.held.take());
+        for look in held.into_iter().flatten() {
+            look.run(|look| look());
+        }
     }
 }
 

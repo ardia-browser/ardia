@@ -627,11 +627,16 @@ The Engine series workflow (`.github/workflows/engine-series.yml`, gated like th
 platforms. It runs on every change to `engine/patches`, `engine/chromium`, the layers' `apply.sh`, `copies.tsv` and
 the files it copies (`scripts/engine/tests` checks the list), and `scripts/engine`. It passes `--offsets warn
 --strict-since` the commit the change starts from: a pull request's base, or a push's previous head, which must be
-fetchable or the run fails. A patch the change edits must land exactly, and the 67 patches that already land at an
-offset on 158 are listed as warnings. `series-zero-fuzz.py --refresh-offsets` rewrites those hunks' headers and nothing
-else, after which every hunk lands exactly on at least one platform. It then checks both platforms again and keeps the
-rewrite only if the series still produces the same files on each, so no hunk moves to another identical context. That moves both engine keys, so it goes in with
-the next engine build; after that the workflow can drop `--offsets warn`.
+fetchable or the run fails. A patch the change edits must land exactly. So must every hunk that landed exactly before
+the change: growing, moving or removing a patch shifts the later patches of the same file, and those are refreshed in
+the same change (#18239). To tell, the check exports `engine/`, `scripts/engine/` and the files the layers'
+`copies.tsv` name from the starting commit and runs that commit's own checker, only when an unedited patch lands at an
+offset. Offsets from before the change are listed as warnings. If the starting commit's series doesn't apply cleanly,
+the check prints why and only lists what the change shifts. `series-zero-fuzz.py --refresh-offsets` rewrites those
+hunks' headers and nothing else, after which every hunk lands exactly on at least one platform. It then checks both
+platforms again and keeps the rewrite only if the series still produces the same files on each, so no hunk moves to
+another identical context. That changes the engine key of every platform that applies a rewritten patch, so it goes in
+with a change that already does.
 
 **Re-pack the base on every Chromium or Helium move** (a new `CHROMIUM_VERSION` in `env.sh` or a new commit in
 `helium-pins.ini`) and **on every change to a step-3 input**, after the builders' trees have run step 3 with it. Until

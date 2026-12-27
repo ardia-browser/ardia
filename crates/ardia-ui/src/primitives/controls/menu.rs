@@ -25,6 +25,14 @@ enum MenuIcon {
     Image(Arc<gpui::Image>),
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum CheckSlot {
+    #[default]
+    Inline,
+    Leading,
+    Trailing,
+}
+
 #[derive(IntoElement)]
 pub struct MenuRow {
     id: ElementId,
@@ -35,12 +43,11 @@ pub struct MenuRow {
     trailing_icon: Option<Icon>,
     swatch: Option<Hsla>,
     icon_column: bool,
-    check_column: bool,
+    check_slot: CheckSlot,
     title: SharedString,
     trailing: Option<SharedString>,
     destructive: bool,
     checked: bool,
-    trailing_check: bool,
     choice: Option<bool>,
     disabled: bool,
     selected: bool,
@@ -81,12 +88,11 @@ impl MenuRow {
             trailing_icon: None,
             swatch: None,
             icon_column: false,
-            check_column: false,
+            check_slot: CheckSlot::Inline,
             title: title.into(),
             trailing: None,
             destructive: false,
             checked: false,
-            trailing_check: false,
             choice: None,
             disabled: false,
             selected: false,
@@ -140,7 +146,11 @@ impl MenuRow {
     }
 
     pub fn check_column(mut self, check_column: bool) -> Self {
-        self.check_column = check_column;
+        if check_column {
+            self.check_slot = CheckSlot::Leading;
+        } else if self.check_slot == CheckSlot::Leading {
+            self.check_slot = CheckSlot::Inline;
+        }
         self
     }
 
@@ -175,7 +185,11 @@ impl MenuRow {
     }
 
     pub fn trailing_check(mut self, trailing_check: bool) -> Self {
-        self.trailing_check = trailing_check;
+        if trailing_check {
+            self.check_slot = CheckSlot::Trailing;
+        } else if self.check_slot == CheckSlot::Trailing {
+            self.check_slot = CheckSlot::Inline;
+        }
         self
     }
 
@@ -215,7 +229,9 @@ impl RenderOnce for MenuRow {
         let trailing_check_selector = selector.clone();
         let image_selector = selector.clone();
         let has_glyph = self.glyph.is_some();
-        let check_in_slot = self.checked && !self.check_column && !self.trailing_check;
+        let leading_check = self.check_slot == CheckSlot::Leading;
+        let trailing_check = self.check_slot == CheckSlot::Trailing;
+        let check_in_slot = self.checked && self.check_slot == CheckSlot::Inline;
         let slot = menu_row_reserves_icon_slot(
             self.icon_column,
             has_glyph,
@@ -275,14 +291,14 @@ impl RenderOnce for MenuRow {
                         handler(event, window, cx);
                     })
                 })
-                .when(self.check_column || slot, |this| {
+                .when(leading_check || slot, |this| {
                     this.child(
                         div()
                             .flex_none()
                             .flex()
                             .items_center()
                             .gap(px(MENU_ROW_CHECK_GAP))
-                            .when(self.check_column, |this| {
+                            .when(leading_check, |this| {
                                 this.child(
                                     div()
                                         .w(px(panel::ICON_SIZE))
@@ -380,7 +396,7 @@ impl RenderOnce for MenuRow {
                             )
                         }),
                 )
-                .when(self.trailing_check, |this| {
+                .when(trailing_check, |this| {
                     this.child(
                         div()
                             .w(px(panel::ICON_SIZE))

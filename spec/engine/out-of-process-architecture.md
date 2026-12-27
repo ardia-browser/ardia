@@ -48,8 +48,8 @@ ardia (shell process, Rust, GPUI)                   ardia-engine (Chromium brows
 - The **engine** is Chromium's browser process started headless (no native top-level windows of its own). It owns
   navigation, networking, the renderer and GPU processes, extensions and the page compositor. It never opens a window
   the user sees; every page surface is handed to the shell.
-- One engine per profile directory. Multiple windows share it. Incognito stays an off-the-record profile inside the
-  same engine, as today.
+- One engine per profile directory. Multiple windows share it. Each Incognito session gets its own
+  engine from `EnginePool` ([engine-pool.md](engine-pool.md)), which nothing uses yet.
 
 ### Boot under 80 ms
 

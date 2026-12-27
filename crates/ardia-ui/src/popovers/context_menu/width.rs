@@ -91,12 +91,15 @@ pub(super) fn needed_width(entry: &MenuEntry, columns: MenuColumns, window: &Win
 
 pub(super) fn level_width(entries: &[MenuEntry], room: f32, window: &Window) -> f32 {
     let columns = MenuColumns::of(entries);
-    entries
-        .iter()
-        .map(|entry| needed_width(entry, columns, window))
-        .fold(0.0, f32::max)
-        .clamp(MENU_WIDTH, MAX_WIDTH)
-        .min(room.max(MENU_WIDTH))
+    let widest = MAX_WIDTH.min(room.max(MENU_WIDTH));
+    let mut width = MENU_WIDTH;
+    for entry in entries {
+        if width >= widest {
+            break;
+        }
+        width = width.max(needed_width(entry, columns, window));
+    }
+    width.min(widest)
 }
 
 pub(super) fn submenu_lefts(anchor_x: f32, viewport: f32, scale: f32, widths: &[f32]) -> Vec<f32> {

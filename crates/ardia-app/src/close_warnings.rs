@@ -4,6 +4,7 @@ use ardia_state::actions::Action;
 use ardia_state::group_names::{Member, group_label};
 use ardia_state::groups;
 use ardia_state::ids::IdGen;
+use ardia_state::platform::PlatformProfile;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::WindowKind;
 use ardia_state::{BrowserState, DownloadId, ProfileId, TabId, WindowId};
@@ -15,7 +16,6 @@ use crate::coordinator::AppCoordinator;
 mod dialog_test;
 mod membership;
 mod needed;
-mod way_back;
 use crate::platform::close_warnings as platform;
 
 pub use dialog_test::{read_pick, test_answer};
@@ -320,26 +320,27 @@ pub fn group_title(state: &BrowserState, group: &groups::TabGroup) -> String {
     group_label(&group.name, &members)
 }
 
-fn group_warning(state: &BrowserState, next: &BrowserState, group: &str) -> Option<Warning> {
+fn group_warning(state: &BrowserState, group: &str) -> Option<Warning> {
     let g = state.groups.get(group)?;
-    let newest = |s: &BrowserState| s.closed.groups.last().map(|closed| closed.id.clone());
+    let private = state
+        .window(g.window_id.as_str())
+        .is_some_and(|w| w.kind == WindowKind::Incognito);
     let count = g.tab_ids.len();
     let closes = if count == 1 { "closes" } else { "close" };
-    let mut message = format!("This group's {} {closes} with it.", plural(count, "tab"));
-    let kept = newest(next);
-    let is_page = |t: &TabId| state.tab(t.as_str()).is_some_and(|t| !t.url.is_empty());
-    if kept != newest(state)
-        && g.tab_ids.iter().all(is_page)
-        && let Some(offer) =
-            kept.and_then(|kept| way_back::offer(next, &g.window_id, kept.as_str()))
-    {
-        message.push_str(&offer);
-    }
+    let menu = PlatformProfile::current().capabilities.closed_groups_menu();
+    let back = if private || !menu {
+        ""
+    } else {
+        " History \u{203a} Recently Closed Groups brings it back."
+    };
     Some(Warning {
         kind: WarningKind::ClosingTabGroup,
         window: Some(g.window_id.clone()),
         title: format!("Close \u{201c}{}\u{201d}?", group_title(state, g)),
-        message,
+        message: format!(
+            "This group's {} {closes} with it.{back}",
+            plural(count, "tab")
+        ),
         confirm: "Close Group".to_owned(),
         suppression: ASK_AGAIN,
         closing: membership::group_members(&g.tab_ids),
@@ -402,7 +403,7 @@ fn question_for(state: &BrowserState, next: &BrowserState, action: &Action) -> O
     match action {
         Action::CloseWindow { window } => window_warning(state, next, window),
         Action::CloseTabs { tabs, .. } => last_tab_warning(state, next, tabs),
-        Action::CloseGroup { group } => group_warning(state, next, group.as_str()),
+        Action::CloseGroup { group } => group_warning(state, group.as_str()),
         Action::MoveTabsToProfile { tabs, profile, .. }
         | Action::DropTabsInProfile { tabs, profile, .. } => move_warning(state, tabs, profile),
         Action::MoveGroupToProfile { group, profile, .. } => {
@@ -654,14 +655,10 @@ impl AppCoordinator {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use super::*;
     use ardia_state::NewTab;
     use ardia_state::ids::IdGen;
     use ardia_state::persistence::session::{LoadOptions, SessionData};
-    use ardia_state::platform::PlatformProfile;
-    use ardia_state::shortcuts::Shortcut as Keys;
 
     struct World {
         state: BrowserState,
@@ -948,7 +945,7 @@ mod tests {
         let back = if PlatformProfile::current().capabilities.closed_groups_menu() {
             " History \u{203a} Recently Closed Groups brings it back."
         } else {
-            " Reopen Closed Tab brings it back."
+            ""
         };
         assert_eq!(
             asked.message,
@@ -964,153 +961,25 @@ mod tests {
             format!("This group's 1 tab closes with it.{back}")
         );
         assert_eq!(asked.confirm, "Close Group");
+        let window = w.act(Action::OpenWindow {
+            kind: WindowKind::Incognito,
+            profile: None,
+            url: Some("https://c.example".to_owned()),
+            frame: None,
+        });
+        let tabs = w.tabs(&window.window.expect("a private window"));
+        let made = w.act(Action::CreateGroup {
+            tabs,
+            name: "Hidden".into(),
+        });
+        let private = made.group.expect("a private group");
+        let asked = w.warning(&Action::CloseGroup { group: private });
+        assert_eq!(
+            asked.expect("a private group asks").message,
+            "This group's 1 tab closes with it."
+        );
         w.set("warnBeforeClosingTabGroup", false);
         assert_eq!(w.warning(&Action::CloseGroup { group }), None);
-    }
-
-    #[test]
-    fn a_closing_group_names_a_way_back_only_when_it_is_kept() {
-        let page = "https://a.example";
-        for (urls, private, kept) in [
-            (&["", ""][..], false, false),
-            (&[page, page][..], false, true),
-            (&[page, page][..], true, false),
-        ] {
-            let mut w = World::new();
-            let earlier = w.window(&[page, page]);
-            let tabs = w.tabs(&earlier);
-            let group = w.act(Action::CreateGroup {
-                tabs: vec![tabs[0].clone()],
-                name: "Earlier".into(),
-            });
-            w.act(Action::CloseGroup {
-                group: group.group.expect("group"),
-            });
-            assert_eq!(w.state.closed.groups.len(), 1);
-            let window = w.window(urls);
-            if private {
-                let mut one = (*w.state.windows[&window]).clone();
-                one.kind = WindowKind::Incognito;
-                Arc::make_mut(&mut w.state.windows).insert(window.clone(), Arc::new(one));
-            }
-            let group = w.act(Action::CreateGroup {
-                tabs: w.tabs(&window),
-                name: "Work".into(),
-            });
-            let close = Action::CloseGroup {
-                group: group.group.expect("group"),
-            };
-            let message = w.warning(&close).expect("groups ask").message;
-            assert_eq!(
-                message.contains("brings it back"),
-                kept,
-                "{urls:?}: {message}"
-            );
-            w.act(close);
-            assert_eq!(w.state.closed.groups.len(), 1 + usize::from(kept));
-        }
-    }
-
-    #[test]
-    fn a_group_with_an_empty_tab_names_no_way_back_as_its_page_may_stay() {
-        let mut w = World::new();
-        let window = w.window(&["", "https://a.example"]);
-        let tabs = w.tabs(&window);
-        let group = w.act(Action::CreateGroup {
-            tabs: tabs.clone(),
-            name: "Work".into(),
-        });
-        let close = Action::CloseGroup {
-            group: group.group.expect("group"),
-        };
-        let message = w.warning(&close).expect("groups ask").message;
-        assert_eq!(message, "This group's 2 tabs close with it.");
-        w.act(Action::RemoveFromGroups {
-            tabs: vec![tabs[1].clone()],
-        });
-        w.act(close);
-        assert!(w.state.closed.groups.is_empty(), "nothing is left to keep");
-    }
-
-    #[test]
-    fn a_group_question_names_no_command_that_brings_back_something_else() {
-        let mut w = World::new();
-        let window = w.window(&["https://a.example", "https://b.example"]);
-        let other = w.window(&["https://c.example"]);
-        let group = w.act(Action::CreateGroup {
-            tabs: w.tabs(&window),
-            name: "Work".into(),
-        });
-        let close = Action::CloseGroup {
-            group: group.group.expect("group"),
-        };
-        let message = w.warning(&close).expect("groups ask").message;
-        assert!(message.contains("brings it back"), "{message}");
-        let before_the_clock_went_back = ardia_state::store::now_ms() + 60_000;
-        w.state
-            .apply(
-                Action::CloseWindow { window: other },
-                before_the_clock_went_back,
-                &w.ids,
-            )
-            .expect("action");
-        let menu = PlatformProfile::current().capabilities.closed_groups_menu();
-        let message = w.warning(&close).expect("groups ask").message;
-        assert_eq!(message.contains("brings it back"), menu, "{message}");
-    }
-
-    #[test]
-    fn a_group_question_names_no_menu_that_leaves_the_group_out() {
-        let mut w = World::new();
-        let window = w.window(&["https://a.example"]);
-        let grouped = |w: &mut World, tabs| {
-            let made = w.act(Action::CreateGroup {
-                tabs,
-                name: "Work".into(),
-            });
-            Action::CloseGroup {
-                group: made.group.expect("group"),
-            }
-        };
-        let tabs = w.tabs(&window);
-        let close = grouped(&mut w, tabs);
-        let before_the_clock_went_back = ardia_state::store::now_ms() + 60_000;
-        for _ in 0..crate::menu_bridge::RECENTLY_CLOSED_GROUPS_SHOWN {
-            let other = w.window(&["https://b.example", ""]);
-            let tabs = vec![w.tabs(&other)[0].clone()];
-            let later = grouped(&mut w, tabs);
-            w.state
-                .apply(later, before_the_clock_went_back, &w.ids)
-                .expect("action");
-        }
-        let menu = PlatformProfile::current().capabilities.closed_groups_menu();
-        let message = w.warning(&close).expect("groups ask").message;
-        assert_eq!(message.contains("brings it back"), !menu, "{message}");
-    }
-
-    #[test]
-    fn a_group_question_reads_the_same_whatever_the_reopen_shortcut_is() {
-        let mut w = World::new();
-        let window = w.window(&["https://a.example", "https://b.example"]);
-        let group = w.act(Action::CreateGroup {
-            tabs: w.tabs(&window),
-            name: "Work".into(),
-        });
-        let close = Action::CloseGroup {
-            group: group.group.expect("group"),
-        };
-        let default = w.warning(&close).expect("groups ask").message;
-        assert!(default.ends_with(" brings it back."), "{default}");
-        let other = Keys::parse_glyphs("\u{21e7}\u{2318}Y").expect("keys");
-        let mut hints = vec![ardia_ui::keybindings::hint(&w.state, "reopenClosedTab")];
-        for keys in [Some(&other), None] {
-            let settings = Arc::make_mut(&mut w.state.settings);
-            ardia_state::shortcuts::set_override(&mut settings.shortcuts, "reopenClosedTab", keys);
-            let hint = ardia_ui::keybindings::hint(&w.state, "reopenClosedTab");
-            assert!(!hints.contains(&hint), "{hint:?}");
-            hints.push(hint);
-            assert_eq!(w.warning(&close).expect("groups ask").message, default);
-        }
     }
 
     #[test]

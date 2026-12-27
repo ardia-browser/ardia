@@ -492,7 +492,9 @@ fn goes_back_without_changes(first: Pinned, again: Pinned, end: End, others: &[P
                     let pin = tabs.find(|t| copies.contains(t)).expect("a pin");
                     s.w.act(Action::ActivateTab { tab: pin });
                     for tab in copies.iter().chain([&s.pane]) {
-                        edit(&mut s.w, tab, |t| t.page = TabPage::IDLE);
+                        if s.w.state.tabs.contains_key(tab) {
+                            edit(&mut s.w, tab, |t| t.page = TabPage::IDLE);
+                        }
                     }
                 }
             }

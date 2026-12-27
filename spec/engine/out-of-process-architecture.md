@@ -198,7 +198,7 @@ any live ─Shutdown─▶ Stopping ─Exited or Tick(grace)─▶ Kill ─▶ S
 - Epochs never wrap: `EngineEpoch::next` is checked, and exhaustion is `Failed`.
 - `Stopped` and `Failed` are terminal: no input spawns again.
 
-The OS adapter (`process.rs`) makes teardown total:
+The OS adapters (`process/unix.rs`, `process/windows.rs`) make teardown total:
 
 | OS | Phase 1 | Phase 3 |
 |---|---|---|

@@ -2,6 +2,8 @@ use super::{Backup, DAILY_BACKUP, LoadOptions, MIGRATION_BACKUP, SessionSource, 
 use crate::BrowserState;
 use crate::model::Millis;
 use crate::persistence::DataDir;
+use crate::tabs::{app_new_tab_address, is_new_tab_url};
+use serde_json::{Map, Value};
 
 pub(super) const LISTS_OF_CLOSED_PAGES: [&str; 5] = [
     "closedTabs",
@@ -10,6 +12,22 @@ pub(super) const LISTS_OF_CLOSED_PAGES: [&str; 5] = [
     "deletedGroups",
     "cleanedTabs",
 ];
+
+pub(super) fn holds_pages(session: &Map<String, Value>) -> bool {
+    let open = session.get("tabs").and_then(Value::as_array);
+    let shows_a_page = |tab: &Value| {
+        let url = tab.get("url").and_then(Value::as_str).unwrap_or_default();
+        !is_new_tab_url(&app_new_tab_address(url.to_owned()))
+            || tab.get("pin").is_some_and(|pin| !pin.is_null())
+    };
+    let parked = session.get("parkedPins").and_then(Value::as_object);
+    let mut parked = parked.into_iter().flat_map(Map::values);
+    open.is_some_and(|tabs| tabs.iter().any(shows_a_page))
+        || parked.any(|park| {
+            let tabs = park.get("tabs").and_then(Value::as_array);
+            tabs.is_some_and(|tabs| !tabs.is_empty())
+        })
+}
 
 pub(crate) fn opened_copy_is_from(
     dir: &DataDir,

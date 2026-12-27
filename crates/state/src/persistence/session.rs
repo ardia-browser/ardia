@@ -23,7 +23,7 @@ mod unchanged;
 pub(crate) mod unlisted;
 
 pub use load_options::LoadOptions;
-use missing::LISTS_OF_CLOSED_PAGES;
+use missing::{LISTS_OF_CLOSED_PAGES, holds_pages};
 
 pub const SESSION: &str = "session.json";
 const RECOVERY_SESSION: &str = "session-recovery.json";
@@ -640,8 +640,10 @@ pub fn load<T>(
         }
         let only_copies_are_left = missing && partial.is_none();
         if only_copies_are_left || report.problem.is_some() || report.newer_build {
+            let mut best = partial.as_ref().map(|_| (true, false));
             for backup in backups(dir, &[DAILY_BACKUP, MIGRATION_BACKUP], now) {
                 let mut doc = backup.doc;
+                let worth_opening = !missing || holds_pages(&doc);
                 if missing {
                     doc.retain(|key, _| !LISTS_OF_CLOSED_PAGES.contains(&key.as_str()));
                 }
@@ -650,12 +652,13 @@ pub fn load<T>(
                     name: backup.name,
                     age_days: ((now - backup.at) / BACKUP_EVERY_MS).max(0),
                 };
-                if lost == 0 {
+                let rank = (worth_opening, lost == 0);
+                if best.is_none_or(|best| rank > best) {
+                    best = Some(rank);
                     partial = Some((value, source, lost, realigned));
-                    break;
                 }
-                if partial.is_none() {
-                    partial = Some((value, source, lost, realigned));
+                if rank == (true, true) {
+                    break;
                 }
             }
         }

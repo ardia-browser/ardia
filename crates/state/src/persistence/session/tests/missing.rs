@@ -4,19 +4,24 @@ use crate::BrowserState;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Saved {
     No,
+    Empty,
     Whole,
     InPart,
     Damaged,
 }
 
-use Saved::{Damaged, InPart, No, Whole};
+use Saved::{Damaged, Empty, InPart, No, Whole};
 
 fn page(name: &str) -> String {
     format!("https://{name}.test/")
 }
 
 fn session_of(name: &str, saved: Saved) -> Option<String> {
-    let mut doc = whole(&[&page(name)]);
+    let mut doc = if saved == Empty {
+        whole(&[""])
+    } else {
+        whole(&[&page(name)])
+    };
     doc["closedTabs"] = json!([{
         "id": "c1", "windowId": "w1", "index": 1, "closedAt": 3,
         "tab": {"url": page("closed"), "title": "Closed", "profileId": "default"}
@@ -27,7 +32,7 @@ fn session_of(name: &str, saved: Saved) -> Option<String> {
     }
     match saved {
         No => None,
-        Whole | InPart => Some(doc.to_string()),
+        Empty | Whole | InPart => Some(doc.to_string()),
         Damaged => Some("{\"version\": 12, \"tabs\": ".to_owned()),
     }
 }
@@ -50,10 +55,10 @@ fn expected(
     older: Saved,
     taken: bool,
 ) -> Option<&'static str> {
-    if matches!(session, Whole | InPart) {
+    if matches!(session, Empty | Whole | InPart) {
         return Some("session");
     }
-    if recovery == Whole {
+    if matches!(recovery, Empty | Whole) {
         return Some("recovery");
     }
     let missing = session == No;
@@ -61,25 +66,34 @@ fn expected(
         return Some("recovery");
     }
     let copies = [("newer", newer), ("older", older)];
-    let first = |wanted: Saved| {
-        let found = copies.iter().find(|(_, saved)| *saved == wanted);
+    let another_has_pages = copies
+        .iter()
+        .any(|(_, saved)| matches!(saved, Whole | InPart));
+    let passed_over = missing && another_has_pages;
+    let first = |wanted: &[Saved]| {
+        let found = copies.iter().find(|(_, saved)| wanted.contains(saved));
         found.map(|(name, _)| *name)
+    };
+    let complete: &[Saved] = if passed_over {
+        &[Whole]
+    } else {
+        &[Empty, Whole]
     };
     if missing && taken {
         return None;
     }
     let in_part = (recovery == InPart).then_some("recovery");
-    first(Whole).or(in_part).or_else(|| first(InPart))
+    first(complete).or(in_part).or_else(|| first(&[InPart]))
 }
 
 #[test]
 fn every_mix_of_files_opens_the_session_it_should() {
-    let every = [No, Whole, InPart, Damaged];
+    let every = [No, Empty, Whole, InPart, Damaged];
     let (mut opened_a_copy, mut stayed_empty) = (0, 0);
-    for index in 0..4_usize.pow(4) * 2 {
-        let pick = |place: u32| every[index / 4_usize.pow(place) % 4];
+    for index in 0..5_usize.pow(4) * 2 {
+        let pick = |place: u32| every[index / 5_usize.pow(place) % 5];
         let (session, recovery, newer, older) = (pick(0), pick(1), pick(2), pick(3));
-        let taken = index >= 4_usize.pow(4);
+        let taken = index >= 5_usize.pow(4);
         let case = format!(
             "session {session:?}, recovery {recovery:?}, newer copy {newer:?}, older copy {older:?}, taken by the guard {taken}"
         );
@@ -96,7 +110,32 @@ fn every_mix_of_files_opens_the_session_it_should() {
         let loaded = load(&dir, options, NOW, |data| (data, 0));
         let expected = expected(session, recovery, newer, older, taken);
         let opened = loaded.value.tabs.values().next().map(|tab| tab.url.clone());
-        assert_eq!(opened, expected.map(page), "{case}");
+        let kind = |name: &str| match name {
+            "session" => session,
+            "recovery" => recovery,
+            "newer" => newer,
+            _ => older,
+        };
+        let shown = |name| match kind(name) {
+            Empty => String::new(),
+            _ => page(name),
+        };
+        assert_eq!(opened, expected.map(shown), "{case}");
+        let backup = |name: &str| match &loaded.report.source {
+            SessionSource::Backup { name: from, .. } => from == name,
+            _ => false,
+        };
+        assert!(
+            match expected {
+                None => loaded.report.source == SessionSource::Fresh,
+                Some("session") => loaded.report.source == SessionSource::Primary,
+                Some("recovery") => backup(RECOVERY_SESSION),
+                Some("newer") => backup("session-backup-2.json"),
+                Some(_) => backup("session-backup-1.json"),
+            },
+            "{case}: {:?}",
+            loaded.report.source
+        );
         assert_eq!(
             loaded.report.source == SessionSource::Fresh,
             expected.is_none(),
@@ -114,6 +153,60 @@ fn every_mix_of_files_opens_the_session_it_should() {
         stayed_empty += usize::from(expected.is_none());
     }
     assert!(opened_a_copy > 0 && stayed_empty > 0);
+}
+
+#[test]
+fn a_missing_session_passes_over_copies_without_tabs_and_pins() {
+    let mut new_tab = whole(&["chrome://newtab/"]);
+    new_tab["settings"]["pageFrame"] = json!(8);
+    let mut no_tab = whole(&[]);
+    no_tab["windows"] = json!([]);
+    for empty in [new_tab, no_tab] {
+        let folder = tempfile::tempdir().unwrap();
+        let dir = DataDir::new(folder.path());
+        put(&dir, "session-backup-1.json", copy_of("kept", Whole, 9));
+        for day in 2..=6 {
+            let name = format!("{DAILY_BACKUP}{day}.json");
+            put_backup(&dir, &name, NOW - (8 - day) * BACKUP_EVERY_MS, &empty);
+        }
+        let (data, report, _) = load_plain(&dir);
+        assert_eq!(data.tabs[&TabId::new("t1")].url, page("kept"));
+        assert!(
+            matches!(&report.source, SessionSource::Backup { name, .. } if name == "session-backup-1.json")
+        );
+
+        dir.remove("session-backup-1.json").unwrap();
+        let (_, report, _) = load_plain(&dir);
+        assert!(
+            matches!(&report.source, SessionSource::Backup { name, .. } if name == "session-backup-6.json"),
+            "with no other copy, the newest empty one opens: {:?}",
+            report.source
+        );
+    }
+}
+
+#[test]
+fn a_copy_with_only_pins_counts_as_one_with_pages() {
+    let mut parked = whole(&[]);
+    parked["windows"] = json!([]);
+    parked["parkedPins"] = json!({"default": {
+        "tabs": [{"id": "p1", "url": page("pinned"), "title": "", "profileId": "default"}],
+        "groups": []
+    }});
+    let mut pinned = whole(&[""]);
+    pinned["tabs"][0]["pin"] = json!({"as": "row"});
+    for only_pins in [parked, pinned] {
+        let folder = tempfile::tempdir().unwrap();
+        let dir = DataDir::new(folder.path());
+        put(&dir, "session-backup-1.json", copy_of("older", Whole, 3));
+        put_backup(&dir, "session-backup-2.json", NOW - 1, &only_pins);
+        let (_, report, _) = load_plain(&dir);
+        assert!(
+            matches!(&report.source, SessionSource::Backup { name, .. } if name == "session-backup-2.json"),
+            "{:?}",
+            report.source
+        );
+    }
 }
 
 #[test]

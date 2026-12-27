@@ -33,6 +33,12 @@ use crate::window::layout::{ChromeLayout, Rect};
 use crate::window::motion::{Curve, Motion};
 use crate::window::place_at::PlaceAt;
 
+mod status;
+pub use status::{
+    STATUS_FLIP_BAND, STATUS_HEIGHT, STATUS_HIDE, STATUS_HIDE_DEBOUNCE, STATUS_MIN_WIDTH,
+    STATUS_SHOW, status_at_top,
+};
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PageOverlay {
     pub status: Option<String>,
@@ -230,16 +236,6 @@ pub enum PaneOverlayMsg {
 
 pub const HISTORY_MAX: usize = 15;
 pub const HISTORY_MENU_WIDTH: f32 = 300.0;
-pub const STATUS_HEIGHT: f32 = 22.0;
-pub const STATUS_MIN_WIDTH: f32 = 160.0;
-pub const STATUS_FLIP_BAND: f64 = 48.0;
-
-pub fn status_at_top(from_bottom: Option<f64>) -> bool {
-    from_bottom.is_some_and(|distance| distance < STATUS_FLIP_BAND)
-}
-pub const STATUS_SHOW: Duration = crate::primitives::tokens::duration::FAST;
-pub const STATUS_HIDE: Duration = crate::primitives::tokens::duration::SLOW;
-pub const STATUS_HIDE_DEBOUNCE: Duration = Duration::from_millis(180);
 pub const LOADING_SHOW_AFTER: Duration = crate::content::load_fill::LASTING_AFTER;
 pub const LOADING_LONG_DEADLINE: Duration = Duration::from_secs(10);
 pub const LOADING_GLOW_WIDTH: f32 = 280.0;
@@ -647,9 +643,11 @@ impl StatusPresence {
         let appear = self.appear.get_or_insert(Motion::rest(0.0));
         match status.filter(|text| !text.is_empty()) {
             Some(text) => {
-                self.hide_at = None;
-                self.at_top = at_top;
-                if self.text.as_deref() != Some(text) {
+                let changed = self.text.as_deref() != Some(text);
+                if self.hide_at.take().is_some() || appear.target() < 1.0 || changed {
+                    self.at_top = at_top;
+                }
+                if changed {
                     self.text = Some(text.to_owned());
                     if at_top {
                         ardia_telemetry::counts::count("status_bubble_top_shows");

@@ -570,6 +570,70 @@ fn a_page_that_was_already_drawing_is_shown_at_once(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_link_status_follows_the_pointer_within_one_link(cx: &mut TestAppContext) {
+    use crate::window::page_overlays::{
+        PageOverlay, STATUS_HIDE, STATUS_HIDE_DEBOUNCE, STATUS_SHOW,
+    };
+
+    let (browser, tab, _) = two_pages(cx);
+    let page = browser.drawn(cx, "page");
+    let move_to = |cx: &mut TestAppContext, distance| {
+        let at = gpui::point(
+            page.left() + gpui::px(40.),
+            page.bottom() - gpui::px(distance),
+        );
+        browser
+            .visual(cx)
+            .simulate_mouse_move(at, None, gpui::Modifiers::none());
+        browser.bounds(cx, "status-bubble")
+    };
+    let show = |cx: &mut TestAppContext, link: &str, status_at_top| {
+        browser.host.set_page_overlay(
+            tab.clone(),
+            PageOverlay {
+                status: Some(link.into()),
+                status_at_top,
+                ..Default::default()
+            },
+        );
+        browser.redraw(cx);
+    };
+
+    assert!(move_to(cx, 64.).is_none());
+    show(cx, "https://a.test/", false);
+    elapse_without_frame(cx, STATUS_SHOW);
+    let bottom = browser.drawn(cx, "status-bubble").top();
+    assert!(bottom > page.center().y);
+    let top = move_to(cx, 18.).unwrap().top();
+    assert!(
+        top < page.center().y,
+        "preview stayed at {top:?} in {page:?}"
+    );
+    assert_eq!(move_to(cx, 47.).unwrap().top(), top);
+    assert_eq!(move_to(cx, 48.).unwrap().top(), bottom);
+    assert_eq!(move_to(cx, 64.).unwrap().top(), bottom);
+    show(cx, "https://b.test/", true);
+    assert_eq!(browser.drawn(cx, "status-bubble").top(), top);
+    assert_eq!(move_to(cx, 64.).unwrap().top(), bottom);
+
+    browser
+        .host
+        .set_page_overlay(tab.clone(), PageOverlay::default());
+    browser.redraw(cx);
+    assert_eq!(move_to(cx, 18.).unwrap().top(), bottom);
+    show(cx, "https://b.test/", true);
+    assert_eq!(browser.drawn(cx, "status-bubble").top(), top);
+    browser.host.set_page_overlay(tab, PageOverlay::default());
+    browser.redraw(cx);
+    for duration in [STATUS_HIDE_DEBOUNCE, STATUS_HIDE] {
+        elapse_without_frame(cx, duration);
+        browser.redraw(cx);
+    }
+    assert!(move_to(cx, 64.).is_none());
+    crate::sidebar::motion_clock::run_freely();
+}
+
+#[gpui::test]
 fn a_link_status_bubble_leaves_with_its_tab(cx: &mut TestAppContext) {
     let (browser, first, second) = two_pages(cx);
     browser.host.set_page_overlay(

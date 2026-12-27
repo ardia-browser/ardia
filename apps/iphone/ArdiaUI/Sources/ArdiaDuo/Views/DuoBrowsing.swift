@@ -67,7 +67,7 @@ struct DuoBrowsing: View {
       .ignoresSafeArea()
       .onChange(of: docked, initial: true) { was, docked in
         isDocked = docked
-        if docked { show(!sidebar.staysHidden) } else if was { show(false) }
+        if docked { show(entry == .deck || !sidebar.staysHidden) } else if was { show(false) }
       }
     }
     .ignoresSafeArea(.keyboard)
@@ -155,6 +155,7 @@ struct DuoBrowsing: View {
 
   private func arrive() {
     guard entry == .deck else { return }
+    sidebar.staysHidden = false
     if layout.fold == nil { show(true) }
     if DuoSidebarState.handsDeckBack(surface: model.shell.surface, selected: model.selectedTab) {
       model.send(.closeDeck(selectedHasPage: true), by: .app)

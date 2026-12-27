@@ -177,11 +177,19 @@ struct SiteStoreTests {
   }
 
   @Test func `the page menu and share sheet open from the toolbar only beside a wide page`() {
+    var start = ShellState(surface: .start)
+    start.handle(.present(.pageMenu))
+    #expect(start.sheet == .pageMenu)
+    #expect(start.toolbarPopover(in: .wide) == nil)
     var shell = ShellState(surface: .browsing)
     #expect(shell.toolbarPopover(in: .wide) == nil)
     shell.handle(.present(.pageMenu))
     #expect(shell.toolbarPopover(in: .wide) == .pageMenu)
     #expect(shell.toolbarPopover(in: .phone) == nil)
+    shell.handle(.dismissSheet)
+    shell.handle(.sheetDismissed)
+    shell.handle(.present(.share(url: "https://example.com")))
+    #expect(shell.toolbarPopover(in: .wide) == .share(url: "https://example.com"))
     shell.handle(.dismissSheet)
     shell.handle(.sheetDismissed)
     shell.handle(.present(.settings(page: nil)))

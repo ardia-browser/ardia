@@ -55,6 +55,7 @@ errors, iOS 26 minimum, iPhone and iPad.
     Sites load their desktop version on iPad (`SiteEntry.desktopByDefault`), and in the wide layout Page Menu and Share
     are popovers on their toolbar buttons (`ShellState.toolbarPopover`), sheets everywhere else.
     `WindowControlsClearance` adds the top safe area that iPadOS's window controls need, so read insets as usual.
+    Close Tab is never disabled (`BrowserKeyCommands.takesKey`): iPadOS would give `⌘W` to its own Close Window.
   - `ArdiaSearch`: the search stage, field, rows and voice.
   - `ArdiaStart`, `ArdiaDeck`, `ArdiaLibrary`, `ArdiaPageMenu`, `ArdiaSettings`, `ArdiaOnboarding`: one screen each.
   - Feature modules depend only on `ArdiaDesign` and `ArdiaShell`. Only three more edges exist: `ArdiaBrowsing` and

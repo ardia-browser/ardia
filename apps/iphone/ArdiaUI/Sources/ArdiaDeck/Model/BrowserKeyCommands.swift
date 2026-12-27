@@ -50,6 +50,10 @@ public struct BrowserKeyCommands {
     }
   }
 
+  public func takesKey(_ command: BrowserKeyCommand) -> Bool {
+    command == .closeTab || isEnabled(command)
+  }
+
   public func perform(_ command: BrowserKeyCommand) {
     guard isEnabled(command) else { return }
     app.personActed()

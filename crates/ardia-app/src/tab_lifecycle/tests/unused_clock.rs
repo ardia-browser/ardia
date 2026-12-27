@@ -6,7 +6,6 @@ const WINDOW_MS: Millis = HOUR_MS;
 const RETRY_STEP_MS: Millis = 3 * UNUSED_SWEEP_MS;
 const ENGINE_LAG_MS: Millis = 2_000;
 const RECENTLY_VISIBLE: i32 = 7;
-const NEVER_LETS_GO: i32 = 25;
 const STEADY: SystemState = SystemState {
     on_battery: false,
     battery_level: Some(1.0),
@@ -39,6 +38,8 @@ const STEPS: [Step; 8] = [
 
 struct Model {
     world: World,
+    awake: BrowserState,
+    window_ms: Millis,
     launched: (Millis, Instant),
     passed: Millis,
     clock_moved: Millis,
@@ -50,7 +51,7 @@ struct Model {
 
 impl Model {
     fn new() -> Self {
-        let world = World::new(1);
+        let world = World::without_worker(1);
         world
             .engine
             .set_service_handler("ac_memory_saver", |_, _| Ok(json!({})));
@@ -58,6 +59,8 @@ impl Model {
         world.unused_after("1h");
         world.pump();
         Self {
+            awake: (*world.app.store().snapshot()).clone(),
+            window_ms: WINDOW_MS,
             world,
             launched: (100_000 * HOUR_MS + 10_000, Instant::now()),
             passed: 0,
@@ -77,9 +80,12 @@ impl Model {
     fn restart(&mut self) {
         (self.passed, self.clock_moved, self.wakeups) = (0, 0, 0);
         self.keeps = None;
+        self.world.app.store().replace(self.awake.clone());
         {
             let mut bridge = self.world.app.bridge.lock();
-            bridge.lifecycle.forget_tab(&self.world.hidden[0]);
+            let tab = &self.world.hidden[0];
+            bridge.lifecycle.forget_tab(tab);
+            bridge.runtime_mut(tab).applied_mut().asleep = false;
             bridge.lifecycle.unused_slot = None;
         }
         self.visit();
@@ -125,8 +131,8 @@ impl Model {
         let page = self.world.engine_tab(&self.world.hidden[0]);
         let engine = &self.world.engine;
         engine.set_hidden_seconds(page, self.engine_hidden_ms() as f64 / 1000.0);
-        let keep = self.keeps.unwrap_or(NEVER_LETS_GO);
-        engine.set_soft_keeps(page, vec![keep, RECENTLY_VISIBLE]);
+        let keeps = self.keeps.into_iter().chain([RECENTLY_VISIBLE]);
+        engine.set_soft_keeps(page, keeps.collect());
         engine.take_calls();
         let app = &self.world.app;
         app.lifecycle_tick_at(STEADY, None, self.now());
@@ -164,8 +170,16 @@ impl Model {
             self.wakeups += 1;
             assert_eq!(self.tick(), 1, "a wakeup that asks nothing, {path:?}");
             let hidden = self.passed - self.hidden_at;
-            assert!(hidden >= WINDOW_MS, "asked after {hidden} ms, {path:?}");
-            if self.keeps.is_none() && self.engine_hidden_ms() >= WINDOW_MS {
+            assert!(
+                hidden >= self.window_ms,
+                "asked after {hidden} ms, {path:?}"
+            );
+            let lets_go = self.keeps.is_none() && self.engine_hidden_ms() >= self.window_ms;
+            let tab = &self.world.hidden[0];
+            assert_eq!(self.world.asleep(tab), lets_go, "{path:?}");
+            if lets_go {
+                let bridge = self.world.app.bridge.lock();
+                assert!(!bridge.lifecycle.unused_refused.contains_key(tab));
                 return Some(self.passed);
             }
         }
@@ -185,6 +199,18 @@ impl Model {
             .max(self.hidden_at + WINDOW_MS + ENGINE_LAG_MS);
         let slept = self.run_until(could_sleep + RETRY_STEP_MS, path);
         assert!(slept.is_some(), "still awake a retry step later, {path:?}");
+    }
+
+    fn sleeps_on_time_after_the_setting_goes_to_four_hours(&mut self, first: i32) {
+        self.restart();
+        self.keeps = Some(first);
+        self.run_until(WINDOW_MS + MINUTE_MS, &[]);
+        assert_eq!(self.wakeups, 1, "refused once at the old setting");
+        self.world.unused_after("4h");
+        self.window_ms = 4 * HOUR_MS;
+        self.keeps = None;
+        let slept = self.run_until(self.window_ms + 2 * UNUSED_SWEEP_MS, &[]);
+        assert!(slept.is_some(), "a new full wait after code {first}");
     }
 
     fn wakeups_in_a_day(&mut self, code: i32) -> u32 {
@@ -208,7 +234,14 @@ fn every_order_of_clock_changes_visits_and_refusals_sleeps_the_tab_on_time() {
 fn a_tab_the_engine_keeps_all_day_wakes_the_app_less_than_every_ten_minutes() {
     let mut model = Model::new();
     let wakeups = [6, 26, 104, RECENTLY_VISIBLE].map(|code| model.wakeups_in_a_day(code));
-    assert_eq!(wakeups, [98, 97, 97, 25]);
+    assert_eq!(wakeups, [98, 97, 97, 46]);
+}
+
+#[test]
+fn a_refusal_at_an_older_setting_never_starts_a_new_full_wait() {
+    for first in [26, RECENTLY_VISIBLE] {
+        Model::new().sleeps_on_time_after_the_setting_goes_to_four_hours(first);
+    }
 }
 
 #[test]
@@ -231,31 +264,38 @@ fn a_page_opened_before_the_clock_went_back_still_counts_from_its_opening() {
 
 #[test]
 fn a_refusal_for_being_seen_moves_neither_sweeps_wait_to_a_full_one() {
-    let world = World::new(2);
+    let (calm, critical) = (MemoryPressure::Normal, MemoryPressure::Critical);
+    check_the_wait_after_a_refusal(calm, HOUR_MS, UNUSED_SWEEP_MS);
+    check_the_wait_after_a_refusal(critical, 2 * MINUTE_MS, 2 * MINUTE_MS);
+}
+
+fn check_the_wait_after_a_refusal(then: MemoryPressure, hidden_ms: Millis, wait: Millis) {
+    let world = World::without_worker(2);
     let tab = &world.hidden[0];
     world.engine.set_sleeps_unused_natively(false);
     world.unused_after("4h");
     let now = lifecycle_now() + 16 * HOUR_MS;
     let page = world.engine_tab(tab);
     world.engine.set_soft_keeps(page, vec![RECENTLY_VISIBLE]);
-    let rules = SleepRules {
+    let rules = |pressure, hidden_ms| SleepRules {
         tabs: 0,
-        hidden_ms: HOUR_MS,
-        pressure: MemoryPressure::Normal,
+        hidden_ms,
+        pressure,
         per_tick: 4,
         every_ms: MINUTE_MS,
     };
-    let sweep = |at: Millis| {
+    let sweep = |rules: &SleepRules, at: Millis| {
         let state = world.app.store().snapshot();
         let awake = world.app.awake_engine_tabs(&state);
-        world.app.sweep(&state, &awake, &rules, at, None);
+        world.app.sweep(&state, &awake, rules, at, None);
     };
-    sweep(now);
+    sweep(&rules(MemoryPressure::Normal, HOUR_MS), now);
     assert!(!world.asleep(tab));
     assert!(!world.app.sleep_unused_tabs(now).contains(tab));
     world.engine.set_soft_keeps(page, Vec::new());
-    sweep(now + UNUSED_SWEEP_MS - 1);
+    let rules = rules(then, hidden_ms);
+    sweep(&rules, now + wait - 1);
     assert!(!world.asleep(tab));
-    sweep(now + UNUSED_SWEEP_MS);
-    assert!(world.asleep(tab));
+    sweep(&rules, now + wait);
+    assert!(world.asleep(tab), "asked again after {wait} ms");
 }

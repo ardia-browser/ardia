@@ -121,6 +121,7 @@ pub struct TabSleepFacts {
     pub picture_in_picture: bool,
     pub loading: bool,
     pub ask_again_at: Millis,
+    pub seen_refused_at: Option<Millis>,
     pub reopened_soon: bool,
 }
 
@@ -217,7 +218,12 @@ pub fn sleep_veto(tab: &TabSleepFacts, now: Millis, rules: &SleepRules) -> Optio
     if now - tab.last_seen_at < seen_window_ms(rules) {
         return Some(SleepVeto::RecentlySeen);
     }
-    if tab.ask_again_at > now {
+    let seen_retry_ms = rules.hidden_ms.min(UNUSED_SWEEP_MS);
+    if tab.ask_again_at > now
+        || tab
+            .seen_refused_at
+            .is_some_and(|at| now - at < seen_retry_ms)
+    {
         return Some(SleepVeto::KeptRecently);
     }
     if tab.loading {
@@ -632,6 +638,7 @@ pub struct LifecycleBook {
     switches: HashMap<TabId, u32>,
     front: HashMap<WindowId, TabId>,
     ask_again_at: HashMap<TabId, Millis>,
+    seen_refused_at: HashMap<TabId, Millis>,
     kept_at: HashMap<TabId, Millis>,
     last_sweep_at: Option<Millis>,
     sweep_backlog: bool,
@@ -642,7 +649,7 @@ pub struct LifecycleBook {
     last_ui_interaction: Option<Instant>,
     slept_at: HashMap<TabId, (Millis, Option<Consent>)>,
     reopened_soon: HashMap<TabId, (Millis, Option<Consent>)>,
-    unused_refused: HashMap<TabId, (Millis, Millis)>,
+    unused_refused: HashMap<TabId, hidden_time::UnusedRefusal>,
     unused_slot: Option<Millis>,
     on_screen: HashSet<TabId>,
     pub(crate) menu_sleeps: MenuSleeps,
@@ -854,6 +861,7 @@ impl LifecycleBook {
         self.switches.remove(tab);
         self.front.retain(|_, front| front != tab);
         self.ask_again_at.remove(tab);
+        self.seen_refused_at.remove(tab);
         self.kept_at.remove(tab);
         self.menu_sleeps.forget(tab);
         self.history_pages.forget(tab);
@@ -884,6 +892,8 @@ impl LifecycleBook {
         self.front
             .retain(|window, tab| state.window(window.as_str()).is_some() && listed(tab));
         self.ask_again_at.retain(|tab, at| listed(tab) && *at > now);
+        self.seen_refused_at
+            .retain(|tab, at| listed(tab) && now - *at < UNUSED_SWEEP_MS);
         self.kept_at
             .retain(|tab, at| listed(tab) && now - *at < KEPT_RECENTLY_MS);
         self.menu_sleeps.retain(now, listed);
@@ -1778,8 +1788,7 @@ impl AppCoordinator {
                     }
                     if matches!(&answer, Ok(kept_by) if engine_veto(kept_by) == Some(SleepVeto::RecentlySeen))
                     {
-                        let retry_ms = rules.hidden_ms.min(UNUSED_SWEEP_MS);
-                        book.ask_again_at.insert(tab, now + retry_ms);
+                        book.seen_refused_at.insert(tab, now);
                     } else {
                         if let Some(veto) = answer.ok().as_deref().and_then(engine_veto) {
                             book.note_veto(&tab, veto, consent.as_ref());
@@ -1899,7 +1908,7 @@ impl AppCoordinator {
                 self.bridge
                     .lock()
                     .lifecycle
-                    .note_unused_refusal(tab, None, now);
+                    .note_unused_refusal(tab, None, after_ms, now);
                 continue;
             };
             let past_soft_keeps = slept_past_soft_keeps(&kept_by);
@@ -1910,7 +1919,7 @@ impl AppCoordinator {
                 if let Some(veto) = veto {
                     book.note_veto(&tab, veto, consent.as_ref());
                 }
-                book.note_unused_refusal(tab, veto, now);
+                book.note_unused_refusal(tab, veto, after_ms, now);
                 continue;
             }
             {
@@ -2006,6 +2015,7 @@ pub(crate) mod tests {
             picture_in_picture: false,
             loading: false,
             ask_again_at: 0,
+            seen_refused_at: None,
             cli_session: false,
             reopened_soon: false,
         }
@@ -2674,7 +2684,21 @@ pub(crate) mod tests {
             Self::on(ardia_engine::EngineBackend::Mock, count)
         }
 
+        fn without_worker(count: usize) -> World {
+            Self::started(ardia_engine::EngineBackend::Mock, count, |app| {
+                app.bridge.lock().lifecycle.boot(Instant::now());
+            })
+        }
+
         pub(crate) fn on(backend: ardia_engine::EngineBackend, count: usize) -> World {
+            Self::started(backend, count, |_| {})
+        }
+
+        fn started(
+            backend: ardia_engine::EngineBackend,
+            count: usize,
+            before_start: impl FnOnce(&AppCoordinator),
+        ) -> World {
             use ardia_state::BrowserStore;
             use ardia_state::actions::NewTab;
             use ardia_state::ids::IdGen;
@@ -2690,6 +2714,7 @@ pub(crate) mod tests {
                 std::sync::Arc::new(ardia_engine::MockBrowserEngine::started().reporting(backend));
             let shared: std::sync::Arc<dyn BrowserEngine> = engine.clone();
             let app = AppCoordinator::new(store, shared, crate::CoordinatorConfig::default());
+            before_start(&app);
             app.start();
             let window = app.store().snapshot().window_order[0].clone();
             app.dispatch_quietly(Action::NewTab {

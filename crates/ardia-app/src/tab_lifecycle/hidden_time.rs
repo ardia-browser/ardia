@@ -19,6 +19,13 @@ pub(super) fn steady_time((wall, started): (Millis, Instant), at: Instant) -> Mi
     wall.saturating_add(at.saturating_duration_since(started).as_millis() as Millis)
 }
 
+#[derive(Debug)]
+pub(super) struct UnusedRefusal {
+    ask_again_at: Millis,
+    refusals: Millis,
+    seen_window: Option<Millis>,
+}
+
 fn unused_retry_ms(veto: Option<SleepVeto>, refusals: Millis) -> Millis {
     match veto {
         Some(SleepVeto::RecentlyAudible) if refusals == 0 => RECENTLY_AUDIBLE_MS,
@@ -38,15 +45,35 @@ impl LifecycleBook {
     }
 
     pub(super) fn unused_ask_again(&self, tab: &TabId) -> Millis {
-        self.unused_refused.get(tab).map_or(0, |(at, _)| *at)
+        self.unused_refused
+            .get(tab)
+            .map_or(0, |refused| refused.ask_again_at)
     }
 
-    pub(super) fn note_unused_refusal(&mut self, tab: TabId, veto: Option<SleepVeto>, now: Millis) {
-        if veto == Some(SleepVeto::RecentlySeen) && self.unused_refused.contains_key(&tab) {
-            self.seen_at.insert(tab.clone(), now);
+    pub(super) fn note_unused_refusal(
+        &mut self,
+        tab: TabId,
+        veto: Option<SleepVeto>,
+        window_ms: Millis,
+        now: Millis,
+    ) {
+        let seen_window = (veto == Some(SleepVeto::RecentlySeen)).then_some(window_ms);
+        let last = self.unused_refused.remove(&tab);
+        let same = last.filter(|last| last.seen_window == seen_window);
+        if seen_window.is_some()
+            && same
+                .as_ref()
+                .is_some_and(|last| now - last.ask_again_at < UNUSED_SWEEP_MS)
+        {
+            self.seen_at.insert(tab, now);
+            return;
         }
-        let (ask_again_at, refusals) = self.unused_refused.entry(tab).or_default();
-        *ask_again_at = now.saturating_add(unused_retry_ms(veto, *refusals));
-        *refusals = refusals.saturating_add(1);
+        let refusals = same.map_or(0, |last| last.refusals);
+        let refused = UnusedRefusal {
+            ask_again_at: now.saturating_add(unused_retry_ms(veto, refusals)),
+            refusals: refusals.saturating_add(1),
+            seen_window,
+        };
+        self.unused_refused.insert(tab, refused);
     }
 }

@@ -32,6 +32,7 @@ impl AppCoordinator {
             picture_in_picture: bridge.media.book.pip_open.contains(&tab.id),
             loading: tab.live.loading,
             ask_again_at: book.ask_again_at.get(&tab.id).copied().unwrap_or(0),
+            seen_refused_at: book.seen_refused_at.get(&tab.id).copied(),
             reopened_soon: book.reopened_soon_active(&tab.id, now),
         }
     }
@@ -71,6 +72,7 @@ impl AppCoordinator {
         let bridge = self.bridge.lock();
         let mut facts = Self::sleep_facts_locked(&bridge, state, tab, shown, now);
         facts.ask_again_at = bridge.lifecycle.unused_ask_again(&tab.id);
+        facts.seen_refused_at = None;
         facts
     }
 
@@ -88,6 +90,7 @@ impl AppCoordinator {
             .map(|tab| {
                 let mut facts = Self::sleep_facts_locked(&bridge, state, tab, shown, now);
                 facts.ask_again_at = bridge.lifecycle.unused_ask_again(&tab.id);
+                facts.seen_refused_at = None;
                 facts
             })
             .collect()

@@ -206,6 +206,13 @@ impl DirectManipulationEventHandler {
             delta: ScrollDelta::Pixels(delta),
             modifiers: current_modifiers(),
             touch_phase,
+            gesture_phase: match touch_phase {
+                _ if momentum_phase != ScrollPhase::None => ScrollPhase::None,
+                TouchPhase::Started => ScrollPhase::Began,
+                TouchPhase::Moved => ScrollPhase::Changed,
+                TouchPhase::Ended => ScrollPhase::Ended,
+                TouchPhase::Cancelled => ScrollPhase::Cancelled,
+            },
             source: ScrollSource::Pointer,
             momentum_phase,
             ..Default::default()
@@ -341,7 +348,11 @@ impl IDirectManipulationViewportEventHandler_Impl for DirectManipulationEventHan
         // We allow Scroll -> Pinch (a pinch can start with a small pan) but not the reverse.
         if !float_equals(scale, 1.0) {
             if self.gesture_kind.get() != GestureKind::Pinch {
-                self.end_gesture();
+                if self.gesture_kind.get() == GestureKind::Scroll {
+                    self.push_scroll(Point::default(), TouchPhase::Cancelled, ScrollPhase::None);
+                } else {
+                    self.end_gesture();
+                }
                 self.gesture_kind.set(GestureKind::Pinch);
                 self.push_pinch(0.0, TouchPhase::Started);
             }
@@ -485,6 +496,14 @@ mod tests {
             .map(|event| match event {
                 PlatformInput::Scroll(event) => match event.delta {
                     ScrollDelta::Pixels(delta) => {
+                        let phase = match (event.touch_phase, event.momentum_phase) {
+                            (Started, Touching) => Began,
+                            (Moved, Touching) => Changed,
+                            (Ended, Touching) => Settled,
+                            (Moved, Began | Changed | Settled) => Touching,
+                            pair => panic!("unexpected pan phase {pair:?}"),
+                        };
+                        assert_eq!(event.gesture_phase, phase);
                         (event.touch_phase, event.momentum_phase, f32::from(delta.x))
                     }
                     ScrollDelta::Lines(_) => panic!("a touchpad pan scrolls by pixels"),

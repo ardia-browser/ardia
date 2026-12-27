@@ -1159,7 +1159,7 @@ fn a_shortcut_held_in_a_page_stops_with_the_window_it_closed(cx: &mut gpui::Test
     let app = crate::AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
     let ran = Ran::default();
     let mut shell = super::Shell::new(app.clone(), super::ShellMode::Standalone);
-    let windows: Vec<(ardia_state::WindowId, gpui::AnyWindowHandle)> = (0..3)
+    let windows: Vec<(ardia_state::WindowId, gpui::AnyWindowHandle)> = (0..5)
         .map(|at| {
             let handle = cx.add_window(|_, cx| Browser(at, ran.clone(), cx.focus_handle()));
             handle
@@ -1218,11 +1218,6 @@ fn a_shortcut_held_in_a_page_stops_with_the_window_it_closed(cx: &mut gpui::Test
         [(0, true), (0, false)],
         "it repeats in its own window, and each one says so for itself"
     );
-    assert_eq!(
-        run(cx, vec![seeming(0), shortcut(0, false), seeming(1)]),
-        [(0, true), (0, false), (1, true)],
-        "a press that only seems to repeat says so, and still arrives everywhere"
-    );
     close(cx, 0);
     gpui::note_window_closed(w());
     assert_eq!(run(cx, vec![shortcut(1, true)]), none);
@@ -1244,6 +1239,21 @@ fn a_shortcut_held_in_a_page_stops_with_the_window_it_closed(cx: &mut gpui::Test
     gpui::note_keys_still_held(&[]);
     gpui::note_window_closed(Vec::new());
     assert_eq!(run(cx, vec![shortcut(2, false)]), [(2, false)]);
+
+    let queued = vec![seeming(3), shortcut(3, false), seeming(3), seeming(4)];
+    assert_eq!(
+        run(cx, queued),
+        [(3, true), (3, false), (3, true), (4, true)],
+        "a press that only seems to repeat says so for itself and always arrives"
+    );
+    close(cx, 3);
+    gpui::note_window_closed(w());
+    assert_eq!(
+        run(cx, vec![shortcut(4, true)]),
+        [(4, true)],
+        "it started a hold of its own in its window"
+    );
+    gpui::note_keys_still_held(&[]);
 }
 
 thread_local! {

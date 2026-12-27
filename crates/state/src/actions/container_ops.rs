@@ -14,6 +14,36 @@ fn container_icon(icon: Option<String>) -> Option<String> {
         .filter(|icon| !icon.is_empty())
 }
 
+impl BrowserState {
+    fn check_container(
+        &self,
+        profile: &ProfileId,
+        container: Option<&ContainerId>,
+    ) -> Result<(), ActionError> {
+        let owner = self
+            .profiles
+            .get(profile)
+            .ok_or_else(|| ActionError::NoProfile(profile.to_string()))?;
+        if let Some(id) = container
+            && owner.container(id).is_none()
+        {
+            return Err(ActionError::NoContainer(id.to_string()));
+        }
+        Ok(())
+    }
+
+    pub fn container_members(
+        &self,
+        profile: &ProfileId,
+        id: &ContainerId,
+    ) -> Result<Vec<ProfileId>, ActionError> {
+        self.check_container(profile, Some(id))?;
+        let mut members = crate::profile_circles::shared_with(self, profile);
+        members.retain(|p| self.profiles[p].container(id).is_some());
+        Ok(members)
+    }
+}
+
 impl Tx<'_> {
     pub(super) fn join_container_lists(&mut self) {
         for group in crate::profile_circles::data_groups(self.s) {
@@ -77,7 +107,7 @@ impl Tx<'_> {
         profile: &ProfileId,
         container: Option<ContainerId>,
     ) -> Option<ContainerId> {
-        container.filter(|id| self.check_container(profile, Some(id)).is_ok())
+        container.filter(|id| self.s.check_container(profile, Some(id)).is_ok())
     }
 
     pub(super) fn settle_containers(&mut self, prev: &BrowserState) {
@@ -86,48 +116,15 @@ impl Tx<'_> {
         }
         for id in crate::state::changed_tab_ids(&self.s.tabs, &prev.tabs) {
             if let Some(tab) = self.s.tabs.get(&id)
-                && tab.container_id.is_some()
+                && let Some(container) = &tab.container_id
                 && self
-                    .check_container(&tab.profile_id, tab.container_id.as_ref())
+                    .s
+                    .check_container(&tab.profile_id, Some(container))
                     .is_err()
             {
                 self.set_tab_container(&id, None);
             }
         }
-    }
-
-    fn check_container(
-        &self,
-        profile: &ProfileId,
-        container: Option<&ContainerId>,
-    ) -> Result<(), ActionError> {
-        let owner = self
-            .s
-            .profiles
-            .get(profile)
-            .ok_or_else(|| ActionError::NoProfile(profile.to_string()))?;
-        if let Some(id) = container
-            && owner.container(id).is_none()
-        {
-            return Err(ActionError::NoContainer(id.to_string()));
-        }
-        Ok(())
-    }
-
-    fn container_profiles(
-        &self,
-        profile: &ProfileId,
-        existing: Option<&ContainerId>,
-    ) -> Result<Vec<ProfileId>, ActionError> {
-        self.check_container(profile, existing)?;
-        if existing.is_none() && !self.s.settings.spaces_enabled {
-            return Ok(vec![profile.clone()]);
-        }
-        let mut members = crate::profile_circles::shared_with(self.s, profile);
-        if let Some(id) = existing {
-            members.retain(|p| self.s.profiles[p].container(id).is_some());
-        }
-        Ok(members)
     }
 
     pub(super) fn save_container(
@@ -139,7 +136,13 @@ impl Tx<'_> {
         icon: Option<String>,
     ) -> Result<(), ActionError> {
         let name = container_name(name)?;
-        let members = self.container_profiles(profile, existing.as_ref())?;
+        let members = match &existing {
+            Some(id) => self.s.container_members(profile, id)?,
+            None if self.s.settings.spaces_enabled => {
+                crate::profile_circles::shared_with(self.s, profile)
+            }
+            None => vec![profile.clone()],
+        };
         let value = Container {
             id: existing.unwrap_or_else(|| self.ids.container()),
             name,
@@ -162,7 +165,7 @@ impl Tx<'_> {
         profile: &ProfileId,
         container: &ContainerId,
     ) -> Result<(), ActionError> {
-        let affected = self.container_profiles(profile, Some(container))?;
+        let affected = self.s.container_members(profile, container)?;
         let note = self
             .s
             .container_to_delete(profile, container)
@@ -214,7 +217,7 @@ impl Tx<'_> {
         url: Option<String>,
         new_window: bool,
     ) -> Result<(), ActionError> {
-        self.check_container(profile, container.as_ref())?;
+        self.s.check_container(profile, container.as_ref())?;
         let asked = window.filter(|id| {
             self.s
                 .window(id.as_str())
@@ -258,7 +261,8 @@ impl Tx<'_> {
         container: Option<ContainerId>,
     ) -> Result<(), ActionError> {
         let current = self.require_tab(tab)?;
-        self.check_container(&current.profile_id, container.as_ref())?;
+        self.s
+            .check_container(&current.profile_id, container.as_ref())?;
         self.assign_containers(container, |t| {
             t.profile_id == current.profile_id && t.pin_key() == current.pin_key()
         });

@@ -98,6 +98,22 @@ fn moving_a_profile_to_other_data_forgets_the_engines_its_extensions_added() {
 }
 
 #[test]
+fn moving_a_space_drops_extension_engines_only_when_the_folder_changes() {
+    use state::profile_circles::Destination::Existing;
+    let (mut w, work) = world_with_finder_in_work();
+    w.set_setting("spacesEnabled", true);
+    let side = w.create_profile("Side");
+    w.act(Action::MoveSpace(side.clone(), Existing(work.clone())));
+    w.act(Action::MoveSpace(work.clone(), Existing(side)));
+    assert_eq!(w.state.default_search_engine(&work).name, "Finder");
+    w.act(Action::MoveSpace(
+        work.clone(),
+        Existing(w.default_profile()),
+    ));
+    assert_eq!(w.state.default_search_engine(&work).id, "google");
+}
+
+#[test]
 fn picking_an_extensions_engine_keeps_other_profiles_on_their_last_choice() {
     let (mut w, work) = world_with_finder_in_work();
     let personal = w.default_profile();

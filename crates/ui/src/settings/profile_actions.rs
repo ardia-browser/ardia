@@ -103,7 +103,7 @@ impl SettingsWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(owner) = data_of(&self.state, &profile) else {
+        let Some(owner) = data_of(&self.state, &profile).map(str::to_owned) else {
             return;
         };
         let name = local_name(&self.state, &owner);
@@ -139,7 +139,7 @@ impl SettingsWindowView {
             }
             let state = host.store().snapshot();
             if !state.settings.spaces_enabled
-                || data_of(&state, &profile).as_ref() != Some(&owner)
+                || data_of(&state, &profile) != Some(&owner)
                 || shared_with(&state, &profile) != spaces
                 || delete && !can_delete_profile(&state, &profile)
             {
@@ -195,7 +195,7 @@ impl SettingsWindowView {
                 return;
             }
             ProfileEdit::LocalName(profile, owner) => {
-                if data_of(&state, &profile).as_ref() != Some(&owner) {
+                if data_of(&state, &profile) != Some(&owner) {
                     return;
                 }
                 owner

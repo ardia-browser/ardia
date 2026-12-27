@@ -37,27 +37,28 @@ impl crate::SyncEngine {
             Some(&cx.view),
         )?;
         let scope = &inner.scopes[SCOPE];
-        cx.configured = Arc::new(
-            scope
-                .records
-                .iter()
-                .filter_map(|(key, row)| {
-                    let id = key.strip_prefix(PREFIX)?;
-                    (row.v["version"] == 1
-                        && !scope.unapplied.contains(key)
-                        && row.v["owner"].is_string())
-                    .then(|| id.to_owned())
-                })
-                .collect(),
-        );
+        let configured = Arc::make_mut(&mut cx.configured);
+        configured.clear();
+        for (key, row) in &scope.records {
+            if let Some(id) = key.strip_prefix(PREFIX)
+                && owner_of(&row.v).is_some()
+                && !scope.unapplied.contains(key)
+            {
+                configured.insert(id.to_owned());
+            }
+        }
         Ok(pending)
     }
 }
 
-pub struct ProfileConfig(pub CycleContext);
+struct ProfileConfig(CycleContext);
 
 pub(super) fn active(link: &state::sync::ProfileLink) -> bool {
     link.enabled && link.extra.get("retire") != Some(&Value::Bool(true))
+}
+
+fn owner_of(row: &Value) -> Option<&str> {
+    row["owner"].as_str().filter(|_| row["version"] == 1)
 }
 
 impl Adapter for ProfileConfig {
@@ -126,63 +127,59 @@ impl Adapter for ProfileConfig {
         changed: &IndexSet<String>,
         records: &ApplyRecords,
     ) -> bool {
-        let links = self.0.doc.lock().profiles.clone();
-        let local = |sync: &str| {
-            links
-                .iter()
-                .find(|(_, l)| active(l) && l.sync_id == sync)
-                .map(|(id, _)| ProfileId::new(id.as_str()))
-        };
         let host = &self.0.host;
         if records.held() || !host.state().settings.spaces_enabled {
             return false;
         }
+        let links = self.0.doc.lock().profiles.clone();
+        let mut local = HashMap::new();
+        for (id, link) in &links {
+            if active(link) {
+                local.entry(link.sync_id.as_str()).or_insert(id.as_str());
+            }
+        }
         let mut updates = Vec::new();
         for key in changed {
-            let Some(row) = visible.get(key).filter(|v| v["version"] == 1) else {
+            let Some(owner) = visible.get(key).and_then(owner_of) else {
                 continue;
             };
-            let Some(owner) = row["owner"].as_str() else {
-                continue;
-            };
-            let (Some(id), Some(target)) = (local(record_id(PREFIX, key)), local(owner)) else {
-                records.defer(key);
-                continue;
-            };
-            updates.push((id, target, row, key));
+            match (local.get(record_id(PREFIX, key)), local.get(owner)) {
+                (Some(&id), Some(&target)) => {
+                    updates.push((ProfileId::new(id), target, &visible[key], key))
+                }
+                _ => records.defer(key),
+            }
         }
-        updates.sort_by_key(|(id, target, ..)| id != target);
+        updates.sort_by_key(|(id, target, ..)| id.as_str() != *target);
+        let owners: std::collections::HashSet<_> = visible.values().filter_map(owner_of).collect();
         for (id, target, _, key) in &updates {
             let state = host.state();
-            let Some(profile) = state.profiles.get(id) else {
+            let Some(current) = data_of(&state, id) else {
                 records.defer(key);
                 continue;
             };
-            if profile.data_key() == target.as_str() {
+            if current == *target {
                 continue;
             }
-            if let Some(source) = links.get(profile.data_key())
+            if let Some(source) = links.get(current)
                 && sharing_profiles(&state, id).is_empty()
-                && visible
-                    .values()
-                    .any(|row| row["version"] == 1 && row["owner"] == source.sync_id)
+                && owners.contains(source.sync_id.as_str())
             {
                 records.defer(key);
                 continue;
             }
-            let Some(with) = representative(&state, target.as_str()) else {
+            let Some(with) = representative(&state, target) else {
                 records.defer(key);
                 continue;
             };
+            let action = Action::ShareProfileData {
+                profile: id.clone(),
+                with,
+            };
             if !state.settings.spaces_enabled
                 || records.held()
-                || host
-                    .dispatch_started_by_sync(Action::ShareProfileData {
-                        profile: id.clone(),
-                        with,
-                    })
-                    .is_err()
-                || data_of(&host.state(), id).as_deref() != Some(target.as_str())
+                || host.dispatch_started_by_sync(action).is_err()
+                || data_of(&host.state(), id) != Some(*target)
             {
                 records.defer(key);
             }

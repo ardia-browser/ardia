@@ -6,14 +6,6 @@ pub(super) enum SessionSaved {
     Unchanged,
 }
 
-pub(super) fn seed_profiles(shared: &Shared, files: &SessionFiles, initial: &BrowserState) {
-    if initial.settings.spaces_enabled && files.needs_profiles() {
-        let mut queue = shared.queue.lock();
-        queue.dirty.session = true;
-        queue.due = Some(Instant::now());
-    }
-}
-
 pub(super) fn save_dirty(
     dir: &DataDir,
     files: &mut SessionFiles,

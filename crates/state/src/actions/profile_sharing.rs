@@ -50,10 +50,9 @@ impl Tx<'_> {
                 new
             }
         };
-        if !self.s.profiles.contains_key(&with) {
-            return Err(ActionError::NoProfile(with.to_string()));
-        }
-        if data_of(self.s, id) == data_of(self.s, &with) {
+        let owner =
+            data_of(self.s, &with).ok_or_else(|| ActionError::NoProfile(with.to_string()))?;
+        if self.s.profiles[id].data_key() == owner {
             return Ok(());
         }
         if sharing_profiles(self.s, id).is_empty() {
@@ -61,30 +60,5 @@ impl Tx<'_> {
             self.share_profile_data(&blank, id)?;
         }
         self.share_profile_data(id, &with)
-    }
-
-    pub(super) fn share_profile_data(
-        &mut self,
-        id: &ProfileId,
-        with: &ProfileId,
-    ) -> Result<(), ActionError> {
-        let data_id =
-            data_of(self.s, with).ok_or_else(|| ActionError::NoProfile(with.to_string()))?;
-        if data_of(self.s, id).as_ref() == Some(&data_id) {
-            return Ok(());
-        }
-        let containers = self
-            .s
-            .settings
-            .spaces_enabled
-            .then(|| self.s.profiles[with].containers.clone());
-        let profile = self.profile_mut(id)?;
-        profile.data_id = (data_id != id.as_str()).then_some(data_id);
-        if let Some(containers) = containers {
-            profile.containers = containers;
-            self.assign_containers(None, |t| &t.profile_id == id);
-        }
-        self.prune_profile_config();
-        Ok(())
     }
 }

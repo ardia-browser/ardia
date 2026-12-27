@@ -6,22 +6,21 @@ impl BrowserState {
     pub fn data_to_delete_with(&self, id: &ProfileId) -> Option<ProfileDataToDelete> {
         let profile = self.profiles.get(id)?;
         let data = self.engine_profile(id);
-        let mut others = self.profiles.keys().filter(|other| *other != id);
+        let others: Vec<_> = self
+            .profiles
+            .values()
+            .filter(|p| p.id != *id && self.engine_profile(&p.id) == data)
+            .collect();
         Some(ProfileDataToDelete {
             profile: id.clone(),
             name: profile.name.clone(),
             containers: profile
                 .containers
                 .iter()
-                .filter(|c| {
-                    !others.clone().any(|other| {
-                        self.engine_profile(other) == data
-                            && self.profiles[other].container(&c.id).is_some()
-                    })
-                })
+                .filter(|c| !others.iter().any(|p| p.container(&c.id).is_some()))
                 .map(|c| c.id.clone())
                 .collect(),
-            whole_folder: !others.any(|other| self.engine_profile(other) == data),
+            whole_folder: others.is_empty(),
             data,
             chromium_done: false,
             extra: Default::default(),

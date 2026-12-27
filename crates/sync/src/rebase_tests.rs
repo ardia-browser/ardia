@@ -914,15 +914,12 @@ fn imported_spaces_rebind_after_pairing_and_keep_the_original_data_scope() {
     use state::profile_circles::{Destination, data_of, local_name};
     let (folder, a, b) = (tmp(), mac("spaces-a"), mac("spaces-b"));
     let move_to = |m: &Mac, id: &ProfileId, target: &ProfileId| {
-        m.store
-            .dispatch(Action::MoveSpace(
-                id.clone(),
-                Destination::Existing(target.clone()),
-            ))
-            .unwrap();
+        let destination = Destination::Existing(target.clone());
+        act(m, Action::MoveSpace(id.clone(), destination));
     };
-    update_settings(&a, SettingsPatch::new().set("spacesEnabled", true));
-    update_settings(&b, SettingsPatch::new().set("spacesEnabled", true));
+    for mac in [&a, &b] {
+        update_settings(mac, SettingsPatch::new().set("spacesEnabled", true));
+    }
     let (owner, side, ws, ss) = shared_import(&a, folder.path());
     let names = serde_json::json!({owner.as_str(): "Personal"});
     update_settings(
@@ -932,36 +929,29 @@ fn imported_spaces_rebind_after_pairing_and_keep_the_original_data_scope() {
             serde_json::json!({owner.as_str(): "symbol:book.fill"}),
         ),
     );
-    a.store
-        .dispatch(Action::UpdateProfile {
+    let patch = state::ProfilePatch::top_apps("all");
+    act(
+        &a,
+        Action::UpdateProfile {
             profile: side.clone(),
-            patch: state::ProfilePatch::top_apps("all"),
-        })
-        .unwrap();
+            patch,
+        },
+    );
     a.cycles(3);
     {
         let inner = a.engine.inner.lock();
-        assert!(
-            inner.scopes[APP_SCOPE]
-                .records
-                .keys()
-                .all(|k| !k.starts_with("pcfg:"))
-        );
-        assert_eq!(
-            inner.scopes["profiles"].records[&format!("pcfg:{ws}")].v["name"],
-            "Personal"
-        );
-        assert_eq!(
-            inner.scopes[APP_SCOPE].records[&format!("share:{ss}")].v["o"],
-            ws
-        );
+        let app = &inner.scopes[APP_SCOPE].records;
+        let profiles = &inner.scopes["profiles"].records;
+        assert!(!app.keys().any(|k| k.starts_with("pcfg:")));
+        assert_eq!(profiles[&format!("pcfg:{ws}")].v["name"], "Personal");
+        assert_eq!(app[&format!("share:{ss}")].v["o"], ws);
     }
     join(&b, folder.path().to_str().unwrap(), &a.words());
     let imported = b.engine.add_remote_profile(&ss).unwrap();
     b.cycles(3);
     let original = ProfileId::new(&links_to(&b, &ws)[0]);
     let state = b.store.snapshot();
-    assert_eq!(data_of(&state, &imported), Some(original.to_string()));
+    assert_eq!(data_of(&state, &imported), Some(original.as_str()));
     assert_eq!(local_name(&state, original.as_str()), "Personal");
     assert_eq!(
         state.settings.local_profile_icons[original.as_str()],

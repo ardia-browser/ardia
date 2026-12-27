@@ -5111,28 +5111,46 @@ mod little_frame_tests {
         }
     }
 
-    #[test]
-    fn deleting_a_space_preserves_its_profiles_containers() {
-        let _scope = crate::control_scope::ControlScope::isolated();
-        let (app, engine) = coordinator_with_mock();
-        let home = app.store().snapshot().profile_order[0].clone();
+    fn set_spaces(app: &AppCoordinator, enabled: bool) {
         app.dispatch_action(Action::UpdateSettings {
-            patch: state::settings::SettingsPatch::new().set("spacesEnabled", true),
+            patch: state::settings::SettingsPatch::new().set("spacesEnabled", enabled),
             from_sync: false,
         })
         .unwrap();
+    }
+
+    #[test]
+    fn shared_container_checks_unsaved_pages_and_survives_space_deletion() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, engine) = coordinator_with_mock();
+        let state = app.store().snapshot();
+        let home = &state.profile_order[0];
         let side = create_profile(&app, "Side");
-        share_profile(&app, &side, &home);
+        set_spaces(&app, true);
+        share_profile(&app, &side, home);
         app.resolve_profile(&side);
         pump_settled(&app);
-        assert_eq!(
-            app.engine_profile(&side).unwrap(),
-            app.engine_profile(&home).unwrap()
-        );
-        assert_eq!(
-            first_container_of(&app, &home),
-            first_container_of(&app, &side)
-        );
+        let loaded = app.engine_profile(home).unwrap();
+        assert_eq!(app.engine_profile(&side), Some(loaded));
+        let container = first_container_of(&app, home);
+        assert_eq!(container, first_container_of(&app, &side));
+        let tab = new_tab(&app, &state.window_order[0], "https://form.example/", None);
+        app.dispatch_action(Action::MoveTabToContainer {
+            tab: tab.clone(),
+            container: Some(container.clone()),
+        })
+        .unwrap();
+        let delete = Action::DeleteContainer {
+            profile: side.clone(),
+            container,
+        };
+        for enabled in [false, true] {
+            set_spaces(&app, enabled);
+            assert_eq!(
+                app.pages_closed_by(&delete).unloaded,
+                std::slice::from_ref(&tab)
+            );
+        }
         app.dispatch_action(Action::DeleteProfile {
             profile: side.clone(),
         })

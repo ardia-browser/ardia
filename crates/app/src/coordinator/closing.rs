@@ -93,14 +93,12 @@ impl AppCoordinator {
                     .collect()
             })),
             Action::DeleteContainer { profile, container } => Some(self.store.read(|s| {
+                let members = s.container_members(profile, container).unwrap_or_default();
                 s.tabs
                     .values()
-                    .filter(|listed| {
-                        (listed.profile_id == *profile
-                            || (s.settings.spaces_enabled
-                                && s.engine_profile(&listed.profile_id)
-                                    == s.engine_profile(profile)))
-                            && listed.container_id.as_ref() == Some(container)
+                    .filter(|tab| {
+                        tab.container_id.as_ref() == Some(container)
+                            && members.contains(&tab.profile_id)
                     })
                     .map(|listed| listed.id.clone())
                     .collect()

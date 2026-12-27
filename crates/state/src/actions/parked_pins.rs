@@ -7,9 +7,7 @@ pub(super) fn skip_mirrors(
     held: &HashMap<String, TabId>,
     splits: &HashSet<String>,
 ) {
-    if !state.settings.spaces_enabled
-        || (!state.profiles[profile].share_top_apps && !state.profiles[profile].global_top_apps())
-    {
+    if !state.settings.spaces_enabled || state.profiles[profile].top_apps_mode() == "none" {
         return;
     }
     let exact: HashSet<_> = tabs.iter().map(|tab| tab.id.as_str()).collect();
@@ -24,26 +22,27 @@ pub(super) fn skip_mirrors(
         })
         .collect::<Vec<_>>();
     tabs.retain(|parked_tab| {
-        if held.contains_key(&parked_tab.id) || unmatched.is_empty() {
+        if unmatched.is_empty()
+            || held.contains_key(&parked_tab.id)
+            || splits.contains(&parked_tab.id)
+            || !top_app_mirror::is_parked_tile(parked_tab)
+        {
             return true;
         }
         let saved = &parked_tab.snapshot;
-        if top_app_mirror::is_parked_tile(parked_tab)
-            && !splits.contains(&parked_tab.id)
-            && let Some(index) = unmatched.iter().position(|tab| {
-                let home = saved
-                    .pinned_url
-                    .as_deref()
-                    .filter(|url| !crate::tabs::is_blank_address(url))
-                    .unwrap_or(&saved.url);
-                pin_mirror::pin_home(tab) == home
-                    && tab.container_id == saved.container_id
-                    && tab.custom_title == saved.custom_title
-                    && tab.custom_icon == saved.custom_icon
-                    && tab.tile_letters == saved.tile_letters
-                    && tab.reopen_at_pinned_url == saved.reopen_at_pinned_url
-            })
-        {
+        let home = saved
+            .pinned_url
+            .as_deref()
+            .filter(|url| !crate::tabs::is_blank_address(url))
+            .unwrap_or(&saved.url);
+        if let Some(index) = unmatched.iter().position(|tab| {
+            tab.pin_home() == home
+                && tab.container_id == saved.container_id
+                && tab.custom_title == saved.custom_title
+                && tab.custom_icon == saved.custom_icon
+                && tab.tile_letters == saved.tile_letters
+                && tab.reopen_at_pinned_url == saved.reopen_at_pinned_url
+        }) {
             unmatched.swap_remove(index);
             return false;
         }

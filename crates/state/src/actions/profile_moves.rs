@@ -525,30 +525,31 @@ impl Tx<'_> {
             .profiles
             .get(with)
             .ok_or_else(|| ActionError::NoProfile(with.to_string()))?;
-        let data_id = source
-            .data_id
-            .clone()
-            .unwrap_or_else(|| source.id.as_str().to_owned());
-        if id == with {
+        let key = source.data_key();
+        if self.s.profiles.get(id).is_some_and(|p| p.data_key() == key) {
             return Ok(());
         }
         let before = self.s.engine_profile(id);
-        let profiles = Arc::make_mut(&mut self.s.profiles);
-        let profile = profiles
-            .get_mut(id)
-            .map(Arc::make_mut)
-            .ok_or_else(|| ActionError::NoProfile(id.to_string()))?;
-        profile.data_id = Some(data_id);
-        let after = self.s.engine_profile(id);
-
+        let after = source.engine_profile();
+        let data_id = (key != id.as_str()).then(|| key.to_owned());
+        let containers = self
+            .s
+            .settings
+            .spaces_enabled
+            .then(|| source.containers.clone());
+        let profile = self.profile_mut(id)?;
+        profile.data_id = data_id;
+        if let Some(containers) = containers {
+            profile.containers = containers;
+            self.assign_containers(None, |t| &t.profile_id == id);
+        }
         if engine_profile_of_folder(&before) != engine_profile_of_folder(&after) {
             Arc::make_mut(&mut self.s.settings)
                 .extension_search_engines
                 .retain(|e| e.profile != id.as_str());
             self.out.changes.note(Topics::SETTINGS, false);
         }
-        self.out.changes.note(Topics::PROFILES, false);
-        push_unique(&mut self.out.changes.profiles, id);
+        self.prune_profile_config();
         Ok(())
     }
 }

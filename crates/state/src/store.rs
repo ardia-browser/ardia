@@ -304,15 +304,14 @@ impl BrowserStore {
     pub fn open(dir: DataDir, options: LoadOptions) -> std::io::Result<(BrowserStore, LoadReport)> {
         let now = now_ms();
         let (state, report, files) = load_state(&dir, options, now);
+        let seed_profiles = state.settings.spaces_enabled && files.needs_profiles();
         let shared = Self::with_shared(
             state,
             IdGen::new(now),
             true,
             Some(Arc::clone(files.dir().fence())),
         );
-        let initial = Arc::clone(&shared.published.latest().state);
-        save::seed_profiles(&shared, &files, &initial);
-        let pin_guard = PinGuard::new(initial);
+        let pin_guard = PinGuard::new(Arc::clone(&shared.published.latest().state));
         let worker = Arc::clone(&shared);
         let persister = BackgroundThread::spawn("ardia-state-save", move || {
             persist_loop(&worker, files, pin_guard)
@@ -322,7 +321,7 @@ impl BrowserStore {
             persister: Some(persister),
             clock: Box::new(now_ms),
         };
-        store.save_a_restored_copy(&dir, &report);
+        store.save_at_launch(&dir, &report, seed_profiles);
         Ok((store, report))
     }
 

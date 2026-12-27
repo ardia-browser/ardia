@@ -123,10 +123,8 @@ impl Config {
 
 pub(crate) fn capture(state: &BrowserState) -> Arc<Config> {
     let mut profiles = BTreeMap::new();
-    for id in state.profile_order.iter() {
-        let Some(profile) = state.profiles.get(id) else {
-            continue;
-        };
+    for profile in crate::profile_circles::ordered(state) {
+        let id = &profile.id;
         let key = profile.data_key();
         let group = profiles.entry(key.to_owned()).or_insert_with(|| Group {
             parent: id.clone(),

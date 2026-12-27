@@ -7,8 +7,8 @@ pub enum Destination {
     New(String),
 }
 
-pub fn data_of(state: &BrowserState, id: &ProfileId) -> Option<String> {
-    Some(state.profiles.get(id)?.data_key().to_owned())
+pub fn data_of<'a>(state: &'a BrowserState, id: &ProfileId) -> Option<&'a str> {
+    Some(state.profiles.get(id)?.data_key())
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -17,7 +17,7 @@ pub struct DataGroup {
     pub profile_ids: Vec<ProfileId>,
 }
 
-fn ordered(state: &BrowserState) -> impl Iterator<Item = &Arc<Profile>> {
+pub(crate) fn ordered(state: &BrowserState) -> impl Iterator<Item = &Arc<Profile>> {
     state
         .profile_order
         .iter()
@@ -27,9 +27,9 @@ fn ordered(state: &BrowserState) -> impl Iterator<Item = &Arc<Profile>> {
 pub fn data_groups(state: &BrowserState) -> Vec<DataGroup> {
     let mut groups = indexmap::IndexMap::new();
     for p in ordered(state) {
-        let owner = p.data_key();
-        let group = groups.entry(owner).or_insert_with(|| DataGroup {
-            data_id: owner.to_owned(),
+        let key = p.data_key();
+        let group = groups.entry(key).or_insert_with(|| DataGroup {
+            data_id: key.to_owned(),
             profile_ids: Vec::new(),
         });
         group.profile_ids.push(p.id.clone());
@@ -172,6 +172,14 @@ mod tests {
         (root, dir)
     }
 
+    fn with_spaces() -> (tempfile::TempDir, DataDir, BrowserStore) {
+        let root = tempfile::tempdir().unwrap();
+        let dir = DataDir::new(root.path());
+        let store = open(&dir);
+        spaces(&store, true);
+        (root, dir, store)
+    }
+
     fn read(dir: &DataDir, file: &str) -> Value {
         dir.read_json(file, Limits::DOCUMENT).unwrap().unwrap()
     }
@@ -270,7 +278,7 @@ mod tests {
             .local_profile_names
             .insert("work".into(), "Personal".into());
         assert_eq!(
-            local_name(&state, &data_of(&state, &side).unwrap()),
+            local_name(&state, data_of(&state, &side).unwrap()),
             "Personal"
         );
         assert_eq!(local_name(&state, home.as_str()), "Unnamed Profile 2");
@@ -324,10 +332,7 @@ mod tests {
 
     fn check_recovery(doc: &[u8], newer: bool) {
         for at_launch in [false, true] {
-            let root = tempfile::tempdir().unwrap();
-            let dir = DataDir::new(root.path());
-            let mut store = open(&dir);
-            spaces(&store, true);
+            let (_root, dir, mut store) = with_spaces();
             dir.write_atomic(FILE, doc).unwrap();
             if at_launch {
                 let tab = open_tab(&store, &ProfileId::default_profile(), None);
@@ -382,10 +387,7 @@ mod tests {
 
     #[test]
     fn an_unwritable_profiles_file_does_not_block_session_saves() {
-        let root = tempfile::tempdir().unwrap();
-        let dir = DataDir::new(root.path());
-        let store = open(&dir);
-        spaces(&store, true);
+        let (root, dir, store) = with_spaces();
         std::fs::rename(root.path().join(FILE), root.path().join("old")).unwrap();
         std::fs::create_dir(root.path().join(FILE)).unwrap();
         for name in ["Study", "Work"] {
@@ -399,13 +401,29 @@ mod tests {
     }
 
     #[test]
-    fn containers_created_while_spaces_are_off_keep_their_tabs() {
+    fn changes_while_spaces_are_off_survive_reactivation_and_restart() {
         for restart_while_off in [false, true] {
-            let (state, work, side, _) = three_profiles();
+            let (state, work, side, home) = three_profiles();
             let (_root, dir) = session(&state);
             let mut store = open(&dir);
             spaces(&store, true);
             spaces(&store, false);
+            let original = store.snapshot();
+            for profile in [&home, &side] {
+                let list = &original.profiles[profile].containers;
+                let rename = Action::UpdateContainer {
+                    profile: profile.clone(),
+                    container: list[0].id.clone(),
+                    name: "Private".into(),
+                    color: Default::default(),
+                    icon: None,
+                };
+                let remove = Action::DeleteContainer {
+                    profile: profile.clone(),
+                    container: list[1].id.clone(),
+                };
+                store.dispatch_batch(vec![rename, remove]).unwrap();
+            }
             let create = Action::CreateContainer {
                 profile: side.clone(),
                 name: "School".into(),
@@ -414,56 +432,28 @@ mod tests {
             };
             act(&store, create);
             let state = store.snapshot();
-            let id = &state.profiles[&side].containers.last().unwrap().id;
-            assert!(state.profiles[&work].container(id).is_none());
-            let tab = open_tab(&store, &side, Some(id.clone()));
+            let school = &state.profiles[&side].containers.last().unwrap().id;
+            assert!(state.profiles[&work].container(school).is_none());
+            let tab = open_tab(&store, &side, Some(school.clone()));
             if restart_while_off {
                 store = restart(&dir, store);
             }
             spaces(&store, true);
-            let before = store.snapshot();
-            let after = restart(&dir, store).snapshot();
-            for loaded in [before, after] {
-                assert_eq!(loaded.tabs[&tab].container_id.as_ref(), Some(id));
-                for member in [&work, &side] {
-                    let saved = loaded.profiles[member].container(id).unwrap();
-                    assert_eq!(saved.name, "School");
+            for loaded in [store.snapshot(), restart(&dir, store).snapshot()] {
+                assert_eq!(loaded.tabs[&tab].container_id.as_ref(), Some(school));
+                for id in [&home, &work, &side] {
+                    let old = &original.profiles[id].containers;
+                    let current = &loaded.profiles[id];
+                    assert_eq!(current.container(&old[0].id).unwrap().name, "Private");
+                    assert!(current.container(&old[1].id).is_none());
+                    let expected = if id == &home { None } else { Some("School") };
+                    assert_eq!(current.container(school).map(|c| c.name.as_str()), expected);
+                    assert_eq!(
+                        current.containers.len(),
+                        old.len() - usize::from(id == &home)
+                    );
                 }
             }
-        }
-    }
-
-    #[test]
-    fn turning_spaces_back_on_keeps_container_edits_and_deletions() {
-        let (state, work, side, home) = three_profiles();
-        let (_root, dir) = session(&state);
-        let store = open(&dir);
-        spaces(&store, true);
-        spaces(&store, false);
-        let original = store.snapshot();
-        for id in [&home, &side] {
-            let list = &original.profiles[id].containers;
-            let rename = Action::UpdateContainer {
-                profile: id.clone(),
-                container: list[0].id.clone(),
-                name: "Private".into(),
-                color: Default::default(),
-                icon: None,
-            };
-            let remove = Action::DeleteContainer {
-                profile: id.clone(),
-                container: list[1].id.clone(),
-            };
-            store.dispatch_batch(vec![rename, remove]).unwrap();
-        }
-        spaces(&store, true);
-        let after = restart(&dir, store).snapshot();
-        for id in [home, work, side] {
-            let old = &original.profiles[&id].containers;
-            let current = &after.profiles[&id];
-            assert_eq!(current.container(&old[0].id).unwrap().name, "Private");
-            assert!(current.container(&old[1].id).is_none());
-            assert_eq!(current.containers.len(), old.len() - 1);
         }
     }
 

@@ -216,7 +216,7 @@ fn arc_spaces_keep_three_local_identities_across_five_spaces() {
     for (index, id) in [0, 2, 4].into_iter().enumerate() {
         let key = state::profile_circles::data_of(&state, &ids[id]).unwrap();
         assert_eq!(
-            state::profile_circles::local_name(&state, &key),
+            state::profile_circles::local_name(&state, key),
             format!("Unnamed Profile {}", index + 1)
         );
     }

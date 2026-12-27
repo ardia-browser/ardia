@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import "./lib/scratch-git.mjs";
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), "..");
 const root = realpathSync(mkdtempSync(join(tmpdir(), "gpui-checks-shaders-")));

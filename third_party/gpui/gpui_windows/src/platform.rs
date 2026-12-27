@@ -32,6 +32,10 @@ use windows::{
             LibraryLoader::*,
             Ole::*,
             Power::*,
+            RemoteDesktop::{
+                NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification,
+                WTSUnRegisterSessionNotification,
+            },
             SystemInformation::*,
             SystemServices::{GUID_POWER_SAVING_STATUS, POWER_REQUEST_CONTEXT_VERSION},
             Threading::{POWER_REQUEST_CONTEXT_SIMPLE_STRING, REASON_CONTEXT, REASON_CONTEXT_0},
@@ -168,6 +172,7 @@ struct PlatformCallbacks {
     will_open_app_menu: Cell<Option<Box<dyn FnMut()>>>,
     validate_app_menu_command: Cell<Option<Box<dyn FnMut(&dyn Action) -> bool>>>,
     keyboard_layout_change: Cell<Option<Box<dyn FnMut()>>>,
+    screen_lock: Cell<Option<Box<dyn FnMut()>>>,
     settings_changed: Cell<Option<Box<dyn FnMut()>>>,
     system_sleep: Cell<Option<Box<dyn FnMut()>>>,
     system_wake: Cell<Option<Box<dyn FnMut()>>>,
@@ -1006,6 +1011,17 @@ impl Platform for WindowsPlatform {
         self.inner.state.callbacks.reopen.set(Some(callback));
     }
 
+    fn on_screen_lock(&self, callback: Box<dyn FnMut()>) {
+        let slot = &self.inner.state.callbacks.screen_lock;
+        if slot.replace(Some(callback)).is_none()
+            && unsafe { WTSRegisterSessionNotification(self.handle, NOTIFY_FOR_THIS_SESSION) }
+                .log_err()
+                .is_none()
+        {
+            slot.take();
+        }
+    }
+
     fn on_system_settings_changed(&self, callback: Box<dyn FnMut()>) {
         self.inner
             .state
@@ -1513,6 +1529,10 @@ impl WindowsPlatformInner {
                 )
             }
             WM_TIMER => crate::fast::app_borrow::handle_timer(self, wparam),
+            WM_WTSSESSION_CHANGE if wparam.0 == WTS_SESSION_LOCK as usize => {
+                self.with_callback(|callbacks| &callbacks.screen_lock, |callback| callback());
+                Some(0)
+            }
             WM_SETTINGCHANGE => {
                 self.with_callback(
                     |callbacks| &callbacks.settings_changed,
@@ -1879,6 +1899,9 @@ impl Drop for WindowsPlatform {
         self.inner.state.callbacks.power_mode_change.take();
         self.inner.state.effective_power.borrow_mut().take();
         unsafe {
+            if self.inner.state.callbacks.screen_lock.take().is_some() {
+                WTSUnRegisterSessionNotification(self.handle).log_err();
+            }
             if let Some(notification) = self.suspend_resume_notification.borrow_mut().take() {
                 // SAFETY: notification was returned by RegisterSuspendResumeNotification.
                 UnregisterSuspendResumeNotification(notification).log_err();
@@ -2498,6 +2521,42 @@ mod tests {
     fn closing_a_window_that_never_finished_opening_is_not_an_error() {
         let platform = super::WindowsPlatform::new(true).unwrap();
         platform.inner.close_one_window(Default::default());
+    }
+
+    #[test]
+    fn only_a_lock_notification_closes_the_command_bar() {
+        use gpui::Platform as _;
+        use std::{cell::Cell, rc::Rc};
+        use windows::Win32::{
+            Foundation::WPARAM,
+            UI::WindowsAndMessaging::{
+                SendMessageW, WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+            },
+        };
+
+        let platform = super::WindowsPlatform::new(true).unwrap();
+        let locks = Rc::new(Cell::new(0));
+        platform
+            .inner
+            .state
+            .callbacks
+            .screen_lock
+            .set(Some(Box::new({
+                let locks = locks.clone();
+                move || locks.set(locks.get() + 1)
+            })));
+        for event in [WTS_SESSION_LOCK, WTS_SESSION_UNLOCK, WTS_SESSION_LOCK] {
+            unsafe {
+                SendMessageW(
+                    platform.handle,
+                    WM_WTSSESSION_CHANGE,
+                    Some(WPARAM(event as usize)),
+                    None,
+                )
+            };
+        }
+        platform.inner.state.callbacks.screen_lock.take();
+        assert_eq!(locks.get(), 2);
     }
 
     #[test]

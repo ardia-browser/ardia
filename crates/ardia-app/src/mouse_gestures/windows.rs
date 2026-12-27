@@ -119,8 +119,16 @@ fn began(event: &MSG, on: bool, page_at: impl FnOnce(&MSG) -> Option<(Site, f64)
     };
     let every = (RELEASE_WATCH_SECONDS * 1000.0) as u32;
     let timer = unsafe {
+        let timer = SetTimer(std::ptr::null_mut(), 0, every, Some(watch));
+        if timer == 0 {
+            return false;
+        }
         SetCapture(event.hwnd);
-        SetTimer(std::ptr::null_mut(), 0, every, Some(watch))
+        if GetCapture() != event.hwnd {
+            KillTimer(std::ptr::null_mut(), timer);
+            return false;
+        }
+        timer
     };
     let at = point(event, scale);
     tracker(|t| t.press(seconds(event.time), Some(site), at, at, false));

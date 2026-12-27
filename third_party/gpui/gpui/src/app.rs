@@ -3495,6 +3495,11 @@ impl App {
     }
 
     #[expect(missing_docs)]
+    pub fn on_screen_lock(&self, callback: impl FnMut() + 'static) {
+        self.platform.on_screen_lock(Box::new(callback));
+    }
+
+    #[expect(missing_docs)]
     pub fn on_system_settings_changed(&self, callback: impl FnMut() + 'static) {
         self.platform.on_system_settings_changed(Box::new(callback));
     }

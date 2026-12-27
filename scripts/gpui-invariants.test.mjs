@@ -2277,9 +2277,10 @@ test("Windows text releases the text system lock before DirectWrite draws or sha
   const cache = production(read("third_party/gpui/gpui_windows/src/fast/text_format_cache.rs"));
   const dwBody = (name) => rustFns(dw).find((fn) => fn.name === name)?.body ?? "";
   const cacheBody = (name) => rustFns(cache).find((fn) => fn.name === name)?.body ?? "";
+  assert.match(dwBody("font"), /fn font\(&self, font_id: FontId\) -> Arc<FontInfo> \{\s*self\.state\.read\(\)\.fonts\[font_id\.0\]\.clone\(\)\s*\}/, "font must return an owned font so its guard drops");
   for (const [entry, draw] of [["glyph_raster_bounds", "raster_bounds"], ["rasterize_glyph", "rasterize_glyph"]]) {
-    assert.match(dwBody(entry), new RegExp(`let font = self\\.state\\.read\\(\\)\\.fonts\\[params\\.font_id\\.0\\]\\.clone\\(\\);\\s*font\\.${draw}\\(&self\\.components,`), `${entry} must keep the font and drop the guard before drawing`);
-    assert.equal(dwBody(entry).match(/\.state\b/g)?.length, 1);
+    assert.match(dwBody(entry), new RegExp(`self\\.font\\(params\\.font_id\\)\\s*\\.${draw}\\(&self\\.components,`), `${entry} must keep the font and drop the guard before drawing`);
+    assert.doesNotMatch(dwBody(entry), /\.state\b/);
   }
   for (const caller of ["layout_line", "shape_line", "shape_line_without_separators"]) {
     assert.doesNotMatch(dwBody(caller), /\bstate\b/, `a guard held across ${caller} stalls every glyph behind text shaping`);

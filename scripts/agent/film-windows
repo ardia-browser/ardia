@@ -29,8 +29,10 @@ workflow code. Takes about 10 minutes and two runners. Needs ffmpeg here to stit
 --after-engine and --before-engine give that side the unpublished engine of an Engine CI run, by its number, instead of
 the one its commit pins. Such a run is started by hand on a branch that changes the engine, with
 gh workflow run engine-ci.yml --ref BRANCH, and keeps its engine for 3 days.
---extension loads an unpacked extension into both sides' fresh profiles. Its files, except those whose name starts with
-a dot, go on a temporary branch of this public repository, so never pass a private one.
+--extension loads an unpacked extension into both sides' fresh profiles. Its files go on a temporary branch of this
+public repository and can still be found by commit after the branch is gone, so never pass a private one. Names that start
+with a dot stay out. Only file types a browser extension is made of are taken, and a file that is named like a secret or
+holds a known kind of key is refused. That can't catch every secret, so read the list of files that --dry-run prints.
 Before the film starts, each side checks that the running Ardia loaded the chrome.dll of the engine it was given and
 that it lists the extension as on. It stops with the reason when one isn't so.
 
@@ -57,6 +59,11 @@ BINS = "windows-x64-bins"
 ENGINE = "engine-dev-win-x64"
 ENGINE_WORKFLOW = ".github/workflows/engine-ci.yml"
 LARGEST_EXTENSION = 20_000_000
+EXTENSION_TYPES = set(".json .js .mjs .html .htm .css .png .jpg .jpeg .gif .webp .svg .ico .wasm .woff .woff2 .ttf .otf .mp3 .ogg .wav .txt .md .map".split())
+SECRET_NAME = re.compile(r"secret|credential|passw(or)?d|service[-_ ]?account|private[-_ ]?key|api[-_ ]?key|id_(rsa|dsa|ecdsa|ed25519)", re.IGNORECASE)
+SECRET_CONTENT = re.compile(
+    rb"PRIVATE KEY-----|[\"']private_key[\"']|\b(AKIA|ASIA)[0-9A-Z]{16}\b|\bgh[oprsu]_[A-Za-z0-9]{36}|\bgithub_pat_\w{20}|\bglpat-[\w-]{20}"
+    rb"|\b[rs]k_live_\w{16}|\bxox[abeprs]-[\w-]{10}|\bAIza[\w-]{35}|\bnpm_[A-Za-z0-9]{36}|\bsk-(ant|proj)-[\w-]{20}")
 JSON = r"\S+ +(?P<json>\S.*)"
 POINT = r"((page|window):)?\d+,\d+"
 BUTTON = r"(left|right|middle)"
@@ -155,7 +162,7 @@ def pack_extension(folder):
         raise ValueError(f"no readable manifest.json ({problem})") from None
     if not isinstance(manifest, dict) or not {"manifest_version", "name", "version"} <= manifest.keys():
         raise ValueError("manifest.json needs manifest_version, name and version")
-    packed, size = io.BytesIO(), 0
+    packed, names, size = io.BytesIO(), [], 0
     with tarfile.open(fileobj=packed, mode="w:gz", format=tarfile.PAX_FORMAT) as archive:
         for path in sorted(folder.rglob("*")):
             name = path.relative_to(folder).as_posix()
@@ -163,18 +170,21 @@ def pack_extension(folder):
                 continue
             if path.is_symlink() or not (path.is_file() or path.is_dir()):
                 raise ValueError(f"{name} is a link or a special file")
-            if path.suffix.lower() == ".pem":
-                raise ValueError(f"{name} looks like a private key, and the film branch is public")
             if path.is_dir():
                 continue
+            if path.suffix.lower() not in EXTENSION_TYPES:
+                raise ValueError(f"{name} isn't a file type an extension needs, and the film branch is public; take it out of the folder")
             size += path.stat().st_size
             if size > LARGEST_EXTENSION:
                 raise ValueError(f"it is larger than {LARGEST_EXTENSION // 1_000_000} MB")
+            content = path.read_bytes()
+            if SECRET_NAME.search(name) or SECRET_CONTENT.search(content):
+                raise ValueError(f"{name} looks like it holds a secret, and the film branch is public; take it out of the folder")
             entry = tarfile.TarInfo(name)
-            entry.size = path.stat().st_size
-            with path.open("rb") as content:
-                archive.addfile(entry, content)
-    return packed.getvalue()
+            entry.size = len(content)
+            archive.addfile(entry, io.BytesIO(content))
+            names.append(name)
+    return packed.getvalue(), names
 
 
 def trusted_main():
@@ -243,7 +253,7 @@ def main():
     except ValueError as problem:
         fail(f"{asked.scenario}: {problem}")
     try:
-        extension = asked.extension and pack_extension(asked.extension)
+        extension, public = pack_extension(asked.extension) if asked.extension else (None, [])
     except ValueError as problem:
         fail(f"{asked.extension}: {problem}")
     if not asked.dry_run and not shutil.which("ffmpeg"):
@@ -256,6 +266,8 @@ def main():
             plan[side]["engine"] = engine_of(engine)
     named = (f"{side} {build['sha'][:10]}" + (f" with the engine of {build['engine']['sha'][:10]}" if "engine" in build else "") for side, build in plan.items())
     print(f"{len(steps)} steps; {', '.join(named)}" + (f"; extension {asked.extension}" if extension else ""), flush=True)
+    if public:
+        print(f"on a public branch: {', '.join(public)}", flush=True)
     if asked.dry_run:
         return
     branch = f"film-windows/{after[:10]}-{secrets.token_hex(3)}"

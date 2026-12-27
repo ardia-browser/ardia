@@ -162,7 +162,7 @@ test("an unpacked extension is packed whole, without its hidden files", (t) => {
   for (const [name, text] of [["manifest.json", MANIFEST], ["js/a b.js", "1\r\n"], [".env", "secret"], [".git/config", "secret"]]) writeFileSync(join(root, name), text);
   const packed = python(`
 import io, tarfile
-archive = tarfile.open(fileobj=io.BytesIO(film.pack_extension(pathlib.Path(sys.argv[1]))))
+archive = tarfile.open(fileobj=io.BytesIO(film.pack_extension(pathlib.Path(sys.argv[1]))[0]))
 print(json.dumps({entry.name: archive.extractfile(entry).read().decode() for entry in archive}))
 `, root);
   assert.equal(packed.status, 0, packed.stderr);
@@ -189,12 +189,22 @@ except ValueError as problem:
   };
   assert.match(refusal(() => {}), /no readable manifest\.json/);
   assert.match(refusal((root) => writeFileSync(join(root, "manifest.json"), '{"name": "Probe"}')), /needs manifest_version, name and version/);
-  assert.match(refusal(withFile("Key.PEM", "x")), /Key\.PEM looks like a private key/);
+  for (const name of ["Key.PEM", "id_rsa", "store.p12", "notes.env", "build.zip", "LICENSE"]) assert.ok(refusal(withFile(name, "x")).startsWith(`${name} isn't a file type an extension needs`), name);
+  for (const name of ["secrets.json", "client_secret.json", "my-credentials.js", "Service-Account.json", "passwords.txt", "api_key.txt"]) assert.ok(refusal(withFile(name, "x")).startsWith(`${name} looks like it holds a secret`), name);
+  const keys = [["-----BEGIN RSA ", "PRIVATE KEY-----"], ['{"private', '_key": "x"}'], ["AKIA", "A".repeat(16)], ["ghp", `_${"a".repeat(36)}`], ["github", `_pat_${"a".repeat(20)}`], ["sk", `_live_${"a".repeat(16)}`], ["xoxb", `-${"1".repeat(10)}`], ["AIza", "a".repeat(35)]];
+  for (const key of keys) assert.match(refusal(withFile("config.js", `const x = '${key.join("")}'`)), /config\.js looks like it holds a secret/, key[0]);
+  assert.equal(refusal(withFile("tokenizer.js", "const key = 'k'")), "", "plain code passes");
   assert.match(refusal(withFile("big.js", "x".repeat(200))), /larger than/);
   assert.match(refusal((root) => {
     withFile("a.js", "")(root);
     symlinkSync(tmpdir(), join(root, "linked"), "junction");
   }), /linked is a link/);
+});
+
+test("the files that become public are named before anything is pushed", () => {
+  const source = readFileSync(script, "utf8");
+  const listed = source.indexOf('print(f"on a public branch: ');
+  assert.ok(listed > 0 && listed < source.indexOf("    if asked.dry_run:\n        return") && listed < source.indexOf('out("git", "push", "origin"'));
 });
 
 test("the film starts only after the running Ardia showed the engine and the extension it was given", () => {

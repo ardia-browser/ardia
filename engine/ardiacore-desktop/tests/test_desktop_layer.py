@@ -3652,6 +3652,19 @@ class ExtensionWindowsWiringTests(unittest.TestCase):
         removed = text[text.index('ardia_closing ='):]
         self.assertLess(removed.index('DispatchTabRemovedEvent('), removed.index('ardia_app_windows::TabGone(web_contents);'))
 
+    def test_a_removal_answers_after_the_events_and_a_slow_page_is_no_error(self):
+        refresh = patch_function(self.patch, '+  void Refresh() {')
+        self.assertLess(refresh.index('announced_ = std::move(after);'), refresh.index('Dispatch(event, '))
+        self.assertLess(refresh.index('Dispatch(event, '), refresh.index('FinishRemovals();'))
+        self.assertEqual(self.patch.count('FinishRemovals();'), 1)
+        asked = patch_function(self.patch, '+  policy::Removal RemovalOf(')
+        for source in ('Current().Find(request.window_id)', 'announced_.Find(request.window_id)'):
+            self.assertIn(source, asked)
+        for caller, expired in (('+  void FinishRemovals() {', 'false'), ('+  void ExpireRequest(', 'true')):
+            body = self.patch[self.patch.index(caller):]
+            body = body[:body.index('\n+  }\n+\n')]
+            self.assertRegex(body, r'RemovalOf\([^)]*, %s\) == policy::Removal::kDone' % expired)
+
     def test_window_bounds_are_dips_on_the_screen(self):
         self.assertIn('delegate_->WindowBounds(', self.host)
         bounds = self.app_host[self.app_host.index('gfx::Rect WindowBounds('):]

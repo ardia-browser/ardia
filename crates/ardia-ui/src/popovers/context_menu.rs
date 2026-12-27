@@ -15,7 +15,7 @@ use crate::look::Palette;
 use crate::msg::{Emit, MenuTarget, Msg};
 use crate::popovers::menu_items;
 use crate::primitives::controls::{MenuRow, popover, section_label, separator};
-use crate::primitives::icons::{Icon, icon};
+use crate::primitives::icons::Icon;
 use crate::primitives::list::wrapped_step;
 use crate::window::chrome::Chrome;
 
@@ -2081,6 +2081,7 @@ fn submenu_row(
     .selected(selected)
     .icon_column(columns.icon)
     .check_column(columns.check)
+    .opens_submenu()
     .disabled(!enabled);
     if let Some(glyph) = sub.icon {
         row = row.icon(glyph);
@@ -2220,22 +2221,6 @@ fn submenu_row(
         },
     )
     .child(row)
-    .child(
-        div()
-            .absolute()
-            .right(px(panel::ROW_INSET + panel::ROW_PADDING))
-            .top(px((panel::ROW_HEIGHT - panel::ICON_SIZE) / 2.0))
-            .child(icon(
-                Icon::ChevronRight,
-                panel::ICON_SIZE,
-                if enabled {
-                    p.text_tertiary
-                } else {
-                    p.text_tertiary
-                        .opacity(crate::primitives::tokens::opacity::DIMMED)
-                },
-            )),
-    )
 }
 
 fn shared_folder_menu(
@@ -2729,6 +2714,54 @@ mod menu_window_tests {
         assert_eq!(width(&"Long name ".repeat(9), 1000.0, cx), 320.0);
         assert_eq!(width(&"Long name ".repeat(9), 280.0, cx), 280.0);
         assert_eq!(width(&"Long name ".repeat(9), 100.0, cx), MENU_WIDTH);
+    }
+
+    #[gpui::test]
+    fn a_folder_name_too_long_for_the_menu_ends_before_the_submenu_arrow(cx: &mut TestAppContext) {
+        let browser = Browser::open(cx);
+        resize(&browser, cx, Some(1400.0), 1000.0);
+        let tab = browser.new_tab(cx, "https://folder.example/");
+        browser.group_tabs(cx, vec![tab.clone()], "Outer", true);
+        let outer = browser
+            .state()
+            .group_of(tab.as_str())
+            .expect("a folder")
+            .id
+            .clone();
+        browser.act(
+            cx,
+            ardia_state::Action::NewNestedGroup {
+                parent: outer.clone(),
+            },
+        );
+        let nested = browser
+            .state()
+            .groups
+            .values()
+            .find(|group| group.parent_id.as_ref() == Some(&outer))
+            .expect("a nested folder")
+            .id
+            .clone();
+        let named = |name: &str, cx: &mut TestAppContext| {
+            let patch = ardia_state::GroupPatch {
+                name: Some(name.to_owned()),
+                ..Default::default()
+            };
+            browser.update_group(cx, &nested, patch);
+            let at = gpui::point(gpui::px(40.0), gpui::px(40.0));
+            let target = MenuTarget::StripFolder(outer.clone());
+            send(&browser, cx, Msg::Menu(Some((target, at))));
+            let row = format!("menu-strip-folder-group:{nested}");
+            let title = browser.drawn(cx, crate::tests::support::leak(format!("{row}:title")));
+            let row = browser.drawn(cx, crate::tests::support::leak(row));
+            send(&browser, cx, Msg::Menu(None));
+            (f32::from(row.right() - title.right()), row.size.width)
+        };
+        let arrow = panel::ROW_PADDING + panel::ICON_SIZE + panel::ICON_GAP;
+        let (short, narrow) = named("Work", cx);
+        let (long, wide) = named(&"Long name ".repeat(9), cx);
+        assert_eq!((short, long), (arrow, arrow));
+        assert!(wide > narrow);
     }
 
     #[gpui::test]

@@ -33,6 +33,7 @@ pub struct MenuRow {
     middle_down: Option<MiddleDown>,
 
     trailing_icon: Option<Icon>,
+    trailing_ink: Hsla,
     swatch: Option<Hsla>,
     icon_column: bool,
     check_column: bool,
@@ -78,6 +79,7 @@ impl MenuRow {
             tooltip: None,
             middle_down: None,
             trailing_icon: None,
+            trailing_ink: p.icon,
             swatch: None,
             icon_column: false,
             check_column: false,
@@ -124,6 +126,12 @@ impl MenuRow {
 
     pub fn trailing_icon(mut self, glyph: Option<Icon>) -> Self {
         self.trailing_icon = glyph;
+        self
+    }
+
+    pub fn opens_submenu(mut self) -> Self {
+        self.trailing_icon = Some(Icon::ChevronRight);
+        self.trailing_ink = self.p.text_tertiary;
         self
     }
 
@@ -376,7 +384,7 @@ impl RenderOnce for MenuRow {
                     this.child(icon(Icon::Check, panel::ICON_SIZE, p.text))
                 })
                 .when_some(self.trailing_icon, |this, glyph| {
-                    this.child(icon(glyph, panel::ICON_SIZE, p.icon))
+                    this.child(icon(glyph, panel::ICON_SIZE, self.trailing_ink))
                 })
                 .when_some(self.trailing, |this, text| {
                     this.child(

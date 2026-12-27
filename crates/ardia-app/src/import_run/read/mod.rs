@@ -65,7 +65,7 @@ fn only_in_sidebar(plan: &ImportPlan, profile: &ImportBrowserProfile) -> bool {
     family(plan) == Family::Arc && crate::import::only_in_sidebar(profile)
 }
 
-pub(super) fn by_spaces(plan: &ImportPlan) -> bool {
+fn by_spaces(plan: &ImportPlan) -> bool {
     definition(&plan.source_id)
         .is_some_and(|d| d.sidebar != ardia_ui::host_data::ImportSidebar::None)
         && ["tabs", "pinnedTabs", "spaces"]

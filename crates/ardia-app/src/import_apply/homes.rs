@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use ardia_state::ProfileId;
 
-use crate::import_readers::arc_extras::KnownSpace;
+use crate::import_readers::arc_extras::Destination;
 
 pub struct ArcHomes<'a> {
     pub spaces: &'a HashMap<String, ProfileId>,
@@ -12,20 +12,17 @@ pub struct ArcHomes<'a> {
 }
 
 impl ArcHomes<'_> {
-    pub(super) fn cleared(&self, space_id: Option<&str>, space_name: Option<&str>) -> bool {
-        space_name.is_some()
-            && space_id.is_some_and(|id| !(self.wanted)(id))
-            && home_of(space_id, space_name, self).is_none()
+    pub(super) fn cleared(&self, known_space: Option<&str>) -> bool {
+        known_space.is_some_and(|id| !(self.wanted)(id))
     }
 
-    pub(super) fn missed(&self, left_behind: &[KnownSpace]) -> usize {
-        left_behind
-            .iter()
-            .filter(|space| {
-                let (id, name) = space.as_ref().map(|(id, name)| (&**id, &**name)).unzip();
-                !self.cleared(id, name)
-            })
-            .count()
+    pub(super) fn cleared_target(&self, to: &Destination) -> bool {
+        self.cleared(to.space_name.as_ref().and(to.space_id.as_deref()))
+    }
+
+    pub(super) fn missed(&self, left_behind: &[Option<String>]) -> usize {
+        let cleared = |space: &&Option<String>| self.cleared(space.as_deref());
+        left_behind.len() - left_behind.iter().filter(cleared).count()
     }
 }
 

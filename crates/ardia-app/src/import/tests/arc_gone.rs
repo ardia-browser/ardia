@@ -2,6 +2,8 @@ use super::*;
 use crate::import_readers::arc_extras::{ARCHIVE_FILE, MAXIMUM_ARCHIVED, ROUTING_FILE};
 use crate::import_run::cases::{apply, coordinator};
 use crate::import_run::{ARC_SIDEBAR_UNREAD, ReadProfile, read_plan};
+use ardia_state::Action;
+use ardia_state::closed::MAX_CLEANED;
 use ardia_ui::host_data::StageState;
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -361,18 +363,21 @@ fn left_behind(what: &str, space: &str) -> (&'static str, String) {
             "sidebarItem": { "data": { "tab": { "savedURL": "https://a.example/" } } }
         })
     };
-    let rule = |parts| json!({ "id": "R", "destination": to, "sourceComponents": parts });
+    let rule = |id, parts| json!({ "id": id, "destination": to, "sourceComponents": parts });
+    let matches = json!([{ "componentType": url }]);
     let (file, text) = match what {
-        "rule" => (
-            ROUTING_FILE,
-            json!({ "rules": [rule(json!([{ "componentType": url }]))] }),
-        ),
-        "unreadable rule" => (ROUTING_FILE, json!({ "rules": [rule(json!([]))] })),
-        "links from apps" => (
+        "rule" => (ROUTING_FILE, json!({ "rules": [rule("R", matches)] })),
+        "rule with an odd id" => (ROUTING_FILE, json!({ "rules": [rule("R 1", matches)] })),
+        "unreadable rule" => (ROUTING_FILE, json!({ "rules": [rule("R", json!([]))] })),
+        "links from apps" | "links from apps, already chosen" => (
             ROUTING_FILE,
             json!({ "rules": [], "defaultDestination": to }),
         ),
         "archived tab" => (ARCHIVE_FILE, json!({ "items": [tab(space, 1)] })),
+        "more archived tabs than Ardia keeps" => {
+            let items: Vec<_> = (0..=MAX_CLEANED).map(|at| tab(space, at)).collect();
+            (ARCHIVE_FILE, json!({ "items": items }))
+        }
         _ => {
             let mut items = vec![tab("S-PERSONAL", 2); MAXIMUM_ARCHIVED];
             items.push(tab(space, 1));
@@ -384,42 +389,86 @@ fn left_behind(what: &str, space: &str) -> (&'static str, String) {
 
 #[test]
 fn notes_name_only_what_was_picked_and_did_not_come_over() {
-    let arc = ["spaces", "tabs", "linkRules", "archive"];
-    let picks = [&["S-PERSONAL"][..], &["S-WORK", "S-PERSONAL"]];
-    for what in [
-        "rule",
-        "unreadable rule",
-        "links from apps",
-        "archived tab",
-        "archived tab over the limit",
-    ] {
-        let never = what.starts_with("unreadable") || what.ends_with("limit");
-        for (space, known) in [("S-WORK", true), ("S-PERSONAL", true), ("S-GONE", false)] {
-            for (kinds, spaces) in [
-                (&arc[..], picks[0]),
-                (&arc[..], picks[1]),
-                (&arc[2..], &[][..]),
-            ] {
-                let [left, _] = Left::everywhere();
-                for extra in [ROUTING_FILE, ARCHIVE_FILE] {
-                    std::fs::remove_file(left.folder.join(extra)).unwrap();
-                }
-                let (file, text) = left_behind(what, space);
-                std::fs::write(left.folder.join(file), text).unwrap();
-                let mut plan = left.plan(kinds);
-                plan.spaces = spaces.iter().map(|id| (*id).to_owned()).collect();
-                plan.profiles
-                    .retain(|p| p.id == "Default" || spaces.len() == 2);
-                let app = lands();
-                left.import(&app, &plan);
-
-                let cleared = kinds.len() == 4 && known && !spaces.contains(&space);
-                let current = space == "S-PERSONAL" || (what == "archived tab" && !known);
-                let came = !never && (current || spaces.contains(&space));
-                let notes = app.import_progress().unwrap().notes;
-                let case = format!("{what} {space} {kinds:?} {spaces:?} {notes:?}");
-                assert_eq!(!notes.is_empty(), !cleared && !came, "{case}");
+    let everything = &["spaces", "tabs", "linkRules", "archive"][..];
+    let no_tabs = &everything[2..];
+    let personal = &["S-PERSONAL"][..];
+    let both = &["S-PERSONAL", "S-WORK"][..];
+    let imports = [
+        (everything, personal, false),
+        (everything, both, false),
+        (no_tabs, personal, false),
+        (no_tabs, both, false),
+        (everything, personal, true),
+        (no_tabs, personal, true),
+    ];
+    let expected = [
+        ("rule", "S-WORK", "......"),
+        ("rule", "S-PERSONAL", "......"),
+        ("rule", "S-GONE", "NNNNNN"),
+        ("rule with an odd id", "S-WORK", ".N.N.."),
+        ("rule with an odd id", "S-PERSONAL", "NNNNNN"),
+        ("rule with an odd id", "S-GONE", "NNNNNN"),
+        ("unreadable rule", "S-WORK", ".N.N.."),
+        ("unreadable rule", "S-PERSONAL", "NNNNNN"),
+        ("unreadable rule", "S-GONE", "NNNNNN"),
+        ("links from apps", "S-WORK", "......"),
+        ("links from apps", "S-PERSONAL", "......"),
+        ("links from apps", "S-GONE", "NNNNNN"),
+        ("links from apps, already chosen", "S-WORK", ".N.N.."),
+        ("links from apps, already chosen", "S-PERSONAL", "NNNNNN"),
+        ("links from apps, already chosen", "S-GONE", "NNNNNN"),
+        ("archived tab", "S-WORK", "......"),
+        ("archived tab", "S-PERSONAL", "......"),
+        ("archived tab", "S-GONE", "......"),
+        ("more archived tabs than Ardia keeps", "S-WORK", ".N.N.."),
+        (
+            "more archived tabs than Ardia keeps",
+            "S-PERSONAL",
+            "NNNNNN",
+        ),
+        ("more archived tabs than Ardia keeps", "S-GONE", "NNNNNN"),
+        ("archived tab over the limit", "S-WORK", ".N.N.."),
+        ("archived tab over the limit", "S-PERSONAL", "NNNNNN"),
+        ("archived tab over the limit", "S-GONE", "NNNNNN"),
+    ];
+    let noted = expected.map(|(what, space, _)| {
+        let marks = imports.map(|(kinds, picked, has_work)| {
+            let [left, _] = Left::everywhere();
+            for extra in [ROUTING_FILE, ARCHIVE_FILE] {
+                std::fs::remove_file(left.folder.join(extra)).unwrap();
             }
-        }
-    }
+            let (file, text) = left_behind(what, space);
+            std::fs::write(left.folder.join(file), text).unwrap();
+            let mut plan = left.plan(kinds);
+            plan.spaces = picked.iter().map(|id| (*id).to_owned()).collect();
+            assert!(plan.spaces_chosen);
+            plan.profiles
+                .retain(|p| p.id == "Default" || picked.len() == 2);
+            let app = lands();
+            if has_work {
+                app.dispatch_action(Action::CreateProfile {
+                    name: "Work".into(),
+                    color: None,
+                    icon: None,
+                })
+                .unwrap();
+            }
+            if what.ends_with("already chosen") {
+                let mut config = (*app.store().snapshot().air_traffic).clone();
+                config.fallback_chosen = true;
+                app.dispatch_action(Action::SetAirTraffic { config })
+                    .unwrap();
+            }
+            left.import(&app, &plan);
+            let quiet = app.import_progress().unwrap().notes.is_empty();
+            if quiet { '.' } else { 'N' }
+        });
+        (what, space, String::from_iter(marks))
+    });
+    let lines = |rows: &[(&str, &str, String)]| {
+        let line = |(what, space, marks): &(&str, &str, String)| format!("{marks} {space} {what}");
+        rows.iter().map(line).collect::<Vec<_>>()
+    };
+    let expected = expected.map(|(what, space, marks)| (what, space, marks.to_owned()));
+    assert_eq!(lines(&noted), lines(&expected));
 }

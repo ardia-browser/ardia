@@ -277,8 +277,6 @@ impl AppCoordinator {
             skipped: homes.missed(&routing.skipped),
             ..RoutingImported::default()
         };
-        let cleared =
-            |to: &Destination| homes.cleared(to.space_id.as_deref(), to.space_name.as_deref());
         let mut config = (*self.store.snapshot().air_traffic).clone();
         for rule in &routing.rules {
             let (Some(id), Some(when), Some(target)) = (
@@ -286,7 +284,7 @@ impl AppCoordinator {
                 condition(rule),
                 link_target(&rule.to, homes),
             ) else {
-                out.skipped += usize::from(!cleared(&rule.to));
+                out.skipped += usize::from(!homes.cleared_target(&rule.to));
                 continue;
             };
             match config.add(Rule {
@@ -298,7 +296,7 @@ impl AppCoordinator {
             }) {
                 Ok(()) => out.rules += 1,
                 Err("exists") => out.already += 1,
-                Err(_) => out.skipped += 1,
+                Err(_) => out.skipped += usize::from(!homes.cleared_target(&rule.to)),
             }
         }
         out.fallback = match routing.fallback.as_ref() {
@@ -307,7 +305,6 @@ impl AppCoordinator {
                 SettingOutcome::None
             }
             Some(to) => match link_target(to, homes) {
-                None if cleared(to) => SettingOutcome::None,
                 None => SettingOutcome::Unresolved,
                 Some(target) => {
                     let usual = target.profile_id.is_none() && target.open == OpenAs::Tab;
@@ -333,6 +330,11 @@ impl AppCoordinator {
                 }
             },
         };
+        let cleared = |to| homes.cleared_target(to);
+        if out.fallback != SettingOutcome::Applied && routing.fallback.as_ref().is_some_and(cleared)
+        {
+            out.fallback = SettingOutcome::None;
+        }
         let _ = self.dispatch_quietly(ardia_state::Action::SetAirTraffic { config });
         out
     }
@@ -359,7 +361,9 @@ impl AppCoordinator {
             dropped: homes.missed(&archive.dropped),
             ..ArchiveImported::default()
         };
+        let mut unpicked = 0;
         for tab in &archive.tabs {
+            let cleared = homes.cleared(tab.space_id.as_deref());
             let profile = if tab.space_id.is_some() || tab.space_name.is_some() {
                 home_of(tab.space_id.as_deref(), tab.space_name.as_deref(), homes)
             } else {
@@ -368,7 +372,6 @@ impl AppCoordinator {
             let Some(profile) =
                 profile.filter(|p| state.profile(p.as_str()).is_some() && !p.is_incognito())
             else {
-                let cleared = homes.cleared(tab.space_id.as_deref(), tab.space_name.as_deref());
                 out.unresolved += usize::from(!cleared);
                 continue;
             };
@@ -381,6 +384,7 @@ impl AppCoordinator {
                 continue;
             }
             if entries.len() + out.already >= ardia_state::closed::MAX_CLEANED {
+                unpicked += usize::from(cleared);
                 continue;
             }
             if have.contains(&k) {
@@ -425,7 +429,7 @@ impl AppCoordinator {
             });
         }
         out.tabs = added;
-        out.over_quota = seen.len().saturating_sub(added + out.already);
+        out.over_quota = seen.len().saturating_sub(added + out.already + unpicked);
         out.clean_up = match archive.clean_up_after_minutes {
             None => SettingOutcome::None,
             Some(minutes) => self.settle_setting("cleanUpInactiveTabsAfterMinutes", json!(minutes)),

@@ -60,12 +60,10 @@ pub struct LinkRule {
     pub to: Destination,
 }
 
-pub type KnownSpace = Option<(String, String)>;
-
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Routing {
     pub rules: Vec<LinkRule>,
-    pub skipped: Vec<KnownSpace>,
+    pub skipped: Vec<Option<String>>,
     pub fallback: Option<Destination>,
 }
 
@@ -91,7 +89,7 @@ pub struct ArchivedTab {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Archive {
     pub tabs: Vec<ArchivedTab>,
-    pub dropped: Vec<KnownSpace>,
+    pub dropped: Vec<Option<String>>,
     pub clean_up_after_minutes: Option<u32>,
 }
 
@@ -181,9 +179,9 @@ fn rule_of(rule: &Value, spaces: &HashMap<String, String>) -> Option<LinkRule> {
     })
 }
 
-fn rule_space(rule: &Value, spaces: &HashMap<String, String>) -> KnownSpace {
-    let to = destination(rule.get("destination"), spaces)?;
-    to.space_id.zip(to.space_name)
+fn rule_space(rule: &Value, spaces: &HashMap<String, String>) -> Option<String> {
+    let to = destination(rule.get("destination"), &HashMap::new())?;
+    to.space_id.filter(|id| spaces.contains_key(id))
 }
 
 pub fn routing(data: &[u8], spaces: &HashMap<String, String>) -> Result<Routing, String> {
@@ -226,9 +224,9 @@ fn prefix(text: &str, limit: usize) -> String {
     text.chars().take(limit).collect()
 }
 
-fn archived_space(entry: &Value, spaces: &HashMap<String, String>) -> KnownSpace {
+fn archived_space(entry: &Value, spaces: &HashMap<String, String>) -> Option<String> {
     let id = entry.get("source")?.get("space")?.get("_0")?.as_str()?;
-    Some((id.to_owned(), spaces.get(id)?.clone()))
+    spaces.contains_key(id).then(|| id.to_owned())
 }
 
 fn archived(entry: &Value, spaces: &HashMap<String, String>) -> Option<ArchivedTab> {
@@ -243,7 +241,7 @@ fn archived(entry: &Value, spaces: &HashMap<String, String>) -> Option<ArchivedT
     if !archived_at.is_finite() || archived_at.abs() >= MAXIMUM_MILLIS {
         return None;
     }
-    let (space_id, space_name) = archived_space(entry, spaces).unzip();
+    let id = archived_space(entry, spaces);
     Some(ArchivedTab {
         url: url.to_owned(),
         title: prefix(
@@ -258,8 +256,8 @@ fn archived(entry: &Value, spaces: &HashMap<String, String>) -> Option<ArchivedT
             .filter(|t| !t.is_empty())
             .map(|t| prefix(t, MAXIMUM_TITLE)),
         archived_at,
-        space_id,
-        space_name,
+        space_name: id.as_ref().and_then(|id| spaces.get(id).cloned()),
+        space_id: id,
         auto: entry.get("reason").and_then(Value::as_str) == Some("auto"),
     })
 }
@@ -301,8 +299,7 @@ pub fn archive(
         .sort_by(|a, b| b.archived_at.total_cmp(&a.archived_at));
     if out.tabs.len() > MAXIMUM_ARCHIVED {
         let over = out.tabs.drain(MAXIMUM_ARCHIVED..);
-        out.dropped
-            .extend(over.map(|tab| tab.space_id.zip(tab.space_name)));
+        out.dropped.extend(over.map(|tab| tab.space_id));
     }
     Ok(out)
 }
@@ -703,16 +700,16 @@ mod tests {
 
     #[test]
     fn whatever_is_left_behind_keeps_the_space_it_was_in() {
-        let known = |id: &str, name: &str| Some((id.to_owned(), name.to_owned()));
+        let known = |id: &str| Some(id.to_owned());
         let rule =
             |id: &str| json!({ "destination": { "space": { "_0": { "space": { "_0": id } } } } });
         let mut rules = vec![rule("S-WORK"); MAXIMUM_RULES];
         rules.extend([rule("S-PERSONAL"), rule("S-GONE"), json!({})]);
         let read = routing(json!({ "rules": rules }).to_string().as_bytes(), &spaces()).unwrap();
-        assert_eq!(read.skipped[0], known("S-WORK", "Work"));
+        assert_eq!(read.skipped[0], known("S-WORK"));
         assert_eq!(
             read.skipped[MAXIMUM_RULES..],
-            [known("S-PERSONAL", "Personal"), None, None]
+            [known("S-PERSONAL"), None, None]
         );
 
         let tab = |id: &str, at: usize| {
@@ -731,12 +728,7 @@ mod tests {
         assert_eq!(read.tabs.len(), MAXIMUM_ARCHIVED);
         assert_eq!(
             read.dropped,
-            [
-                known("S-UNTITLED", "Space 1"),
-                None,
-                None,
-                known("S-PERSONAL", "Personal")
-            ]
+            [known("S-UNTITLED"), None, None, known("S-PERSONAL")]
         );
     }
 

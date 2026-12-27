@@ -1135,3 +1135,74 @@ fn a_split_pane_moved_to_another_window_lands_where_it_was_dropped() {
         }
     }
 }
+
+#[test]
+fn moving_a_shared_tab_behind_keeps_another_windows_profile() {
+    for after_close in ["previouslyActive", "tabAbove", "tabBelow"] {
+        for url in ["https://one.com", "https://two.com"] {
+            for first in [true, false] {
+                for focused in 0..2 {
+                    check_background_move(after_close, url, first, focused);
+                }
+            }
+        }
+    }
+}
+
+fn check_background_move(after_close: &str, url: &str, first: bool, focused: usize) {
+    let (mut w, ids) = world(2, Layout::Loose);
+    let (source, destination) = (&ids[0], &ids[1]);
+    w.set_setting("afterClosingTab", after_close);
+    let home = w.default_profile();
+    let work = w.create_profile("Work");
+    let copy = tab_at(&w, destination, url);
+    w.act(Action::ActivateTab { tab: copy });
+    w.act(Action::SwitchProfile {
+        window: destination.clone(),
+        profile: work.clone(),
+    });
+    let other = tab_at(&w, source, url);
+    w.act(Action::ActivateTab { tab: other });
+    let moved = tab_at(&w, source, url);
+    let copy = tab_at(&w, destination, url);
+    assert!(w.state.tabs[&moved].page.has_page());
+    assert!(!w.state.tabs[&copy].page.has_page());
+    assert_eq!(
+        w.state.windows[destination].active_tab_ids.get(&home),
+        Some(&copy)
+    );
+    let shown = w.active(destination);
+    assert_eq!(w.state.windows[destination].profile_id, work);
+    w.act(Action::FocusWindow {
+        window: ids[focused].clone(),
+    });
+    let before = if first {
+        w.state.windows[destination].tab_ids.first().cloned()
+    } else {
+        None
+    };
+    let case = format!("{after_close}, {url}, first={first}, focused={focused}");
+    let snap = w.state.clone();
+    w.act(Action::MoveTabsBehind {
+        tabs: vec![moved.clone()],
+        window: destination.clone(),
+        before,
+    });
+    assert_eq!(w.state.windows[destination].profile_id, work, "{case}");
+    assert_eq!(w.state.focus_order, snap.focus_order, "{case}");
+    assert_eq!(w.state.last_profile_id, snap.last_profile_id, "{case}");
+    assert_eq!(w.active(destination), shown, "{case}");
+    assert_eq!(
+        w.state.windows[destination].active_tab_ids.get(&home),
+        Some(&moved),
+        "{case}"
+    );
+    assert_pages_kept(&snap, &w, &case);
+    w.act(Action::SwitchProfile {
+        window: destination.clone(),
+        profile: home,
+    });
+    assert_eq!(w.active(destination), moved, "{case}");
+    assert!(w.state.tabs[&moved].page.has_page(), "{case}");
+    check_invariants(&w.state);
+}

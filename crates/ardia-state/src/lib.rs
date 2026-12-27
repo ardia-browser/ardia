@@ -18,6 +18,7 @@ pub mod ctrl_tab_keys;
 pub mod docks;
 pub mod downloads;
 pub mod duplicate_tabs;
+pub mod engine_demand;
 pub mod engines;
 pub mod extension_rules;
 pub mod folder_opening;

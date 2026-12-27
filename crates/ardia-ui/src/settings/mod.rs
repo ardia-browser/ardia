@@ -283,14 +283,14 @@ impl SettingsWindowView {
         });
         let dns = secure_dns::Editor::new(cx);
         let new_tab_url = cx.new(|cx| {
-            TextInput::new("example.com", cx)
+            TextInput::exact("example.com", cx)
                 .tab_to_next()
                 .labelled("Custom address")
         });
         let rename_input = cx.new(|cx| TextInput::new("Profile name", cx).tab_to_next());
         let container_name = cx.new(|cx| TextInput::new("Container name", cx).tab_to_next());
         let site_input = cx.new(|cx| {
-            TextInput::new("example.com", cx)
+            TextInput::exact("example.com", cx)
                 .tab_to_next()
                 .labelled("Site")
         });

@@ -414,9 +414,9 @@ impl BrowserWindowView {
         let emit = Emit::new(cx.weak_entity(), Self::handle);
         let panel = CommandPanel::new(cx);
         let find_input =
-            cx.new(|cx| TextInput::new(crate::content::find_bar::FIND_PLACEHOLDER, cx));
+            cx.new(|cx| TextInput::exact(crate::content::find_bar::FIND_PLACEHOLDER, cx));
         let replace_input =
-            cx.new(|cx| TextInput::new(crate::content::find_bar::REPLACE_PLACEHOLDER, cx));
+            cx.new(|cx| TextInput::exact(crate::content::find_bar::REPLACE_PLACEHOLDER, cx));
         let rename_input = cx.new(|cx| TextInput::new("Name", cx));
         let people = cx.new(|_| {
             crate::profiles::layer::PeopleLayer::new(Arc::clone(&host), window_id.clone())
@@ -3669,30 +3669,26 @@ impl BrowserWindowView {
     fn focus_committed_page(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
         self.commit_refocus_in_flight.push(tab.clone());
         let view = cx.weak_entity();
-        window.on_next_frame(move |window, _| {
-            window.on_next_frame(move |window, cx| {
-                let host = view
-                    .update(cx, |this, cx| {
-                        if !this.take_commit_refocus_in_flight(&tab) {
-                            None
-                        } else if this.page_keeps_keys_after_commit(&tab, window, cx) {
-                            Some(Arc::clone(&this.host))
-                        } else {
-                            this.defer_commit_refocus_or_leave_to_chrome(tab.clone(), cx);
-                            None
-                        }
-                    })
-                    .ok()
-                    .flatten();
-                if let Some(host) = host {
-                    ardia_telemetry::counts::count("page_focus_restored_after_commit");
-                    host.focus_page(tab);
-                    window.tell_window_manager_focus_moved();
-                }
-            });
-            window.request_redraw();
+        engine_page_focus::after_two_frames(window, move |window, cx| {
+            let host = view
+                .update(cx, |this, cx| {
+                    if !this.take_commit_refocus_in_flight(&tab) {
+                        None
+                    } else if this.page_keeps_keys_after_commit(&tab, window, cx) {
+                        Some(Arc::clone(&this.host))
+                    } else {
+                        this.defer_commit_refocus_or_leave_to_chrome(tab.clone(), cx);
+                        None
+                    }
+                })
+                .ok()
+                .flatten();
+            if let Some(host) = host {
+                ardia_telemetry::counts::count("page_focus_restored_after_commit");
+                host.focus_page(tab);
+                window.tell_window_manager_focus_moved();
+            }
         });
-        window.request_redraw();
     }
 
     fn page_keeps_keys_after_commit(&self, tab: &TabId, window: &Window, cx: &App) -> bool {

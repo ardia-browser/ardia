@@ -268,7 +268,7 @@ struct DuoPageCard: View {
           .id(page.isLoaded ? "loaded" : "unloaded")
       }
       if !page.hasPainted || page.isFloatingVideo || !page.isOnScreen, let image = session.snapshots.snapshot(for: core.id) {
-        image.resizable().aspectRatio(contentMode: .fill).frame(maxHeight: .infinity, alignment: .top)
+        Color.clear.overlay(alignment: .top) { image.resizable().aspectRatio(contentMode: .fill) }
           .transition(.opacity.animation(Motion.fade))
       }
       if let failure = page.failure {

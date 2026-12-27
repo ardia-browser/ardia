@@ -609,7 +609,7 @@ fn leaving_a_submenu_shows_the_row_it_came_from(cx: &mut TestAppContext) {
             let row = |id: String| NativeMenuItem::new(&id, id.clone(), "");
             let mut items: Vec<_> = (0..20).map(|n| row(format!("row{n}"))).collect();
             let mut colors: Vec<_> = (0..30).map(|n| row(format!("color{n}"))).collect();
-            colors[29].checked = true;
+            colors[20].checked = true;
             items.extend([
                 NativeMenuItem::separator(),
                 row("color".into()).children(colors),
@@ -644,7 +644,7 @@ fn leaving_a_submenu_shows_the_row_it_came_from(cx: &mut TestAppContext) {
         assert!(place < px(0.), "the menu scrolls");
         for open in ["right", "enter"] {
             press(cx, open);
-            in_view(cx, "menu-item:color29");
+            in_view(cx, "menu-item:color20");
             press(cx, "left");
             in_view(cx, "menu-item:color");
             assert_eq!(rows(cx).offset().y, place);
@@ -664,7 +664,20 @@ fn leaving_a_submenu_shows_the_row_it_came_from(cx: &mut TestAppContext) {
     assert_eq!(top, list.top(), "its dividing line is out of view");
     there_and_back(cx);
     press(cx, "enter");
-    in_view(cx, "menu-item:color29");
+    in_view(cx, "menu-item:color20");
+    for (by, ticked_shows) in [(-20., true), (100., false)] {
+        let before = rows(cx).offset().y;
+        let list = rows(cx).bounds();
+        scroll_at(cx, handle, list.center(), px(by));
+        let place = rows(cx).offset().y;
+        assert_eq!(place, before + px(by));
+        let ticked = bounds(cx, handle, "menu-item:color20");
+        assert_eq!(ticked.bottom() <= list.bottom(), ticked_shows);
+        press(cx, "left");
+        in_view(cx, "menu-item:color");
+        press(cx, "right");
+        assert_eq!(rows(cx).offset().y, place, "scrolled by {by}");
+    }
     crate::scale::set(1.);
 }
 

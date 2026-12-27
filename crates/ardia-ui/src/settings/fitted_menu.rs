@@ -1,5 +1,6 @@
-use futures::channel::oneshot;
+use std::collections::HashMap;
 
+use futures::channel::oneshot;
 use gpui::{
     AnyElement, App, Bounds, Context, Entity, FocusHandle, IntoElement, ParentElement, Pixels,
     Render, SharedString, Size, Styled, Window, div, prelude::*,
@@ -420,9 +421,14 @@ struct OpenMenu {
     p: Palette,
     focus: FocusHandle,
     previous: Option<FocusHandle>,
-    scroll: MenuScroll,
-    parent_scroll: MenuScroll,
+    scrolls: HashMap<Option<usize>, MenuScroll>,
     active: Option<usize>,
+}
+
+impl OpenMenu {
+    fn scroll(&mut self) -> &MenuScroll {
+        self.scrolls.entry(self.submenu).or_default()
+    }
 }
 
 impl Popup {
@@ -432,7 +438,8 @@ impl Popup {
 
     #[cfg(test)]
     pub(crate) fn rows(&self) -> Option<gpui::ScrollHandle> {
-        self.0.as_ref().map(|menu| menu.scroll.rows.clone())
+        let menu = self.0.as_ref()?;
+        Some(menu.scrolls.get(&menu.submenu)?.rows.clone())
     }
 
     pub(crate) fn show(
@@ -468,8 +475,7 @@ impl Popup {
                 p,
                 focus: focus.clone(),
                 previous,
-                scroll: MenuScroll::default(),
-                parent_scroll: MenuScroll::default(),
+                scrolls: HashMap::new(),
                 active: None,
             });
             window.defer(cx, move |window, cx| window.focus(&focus, cx));
@@ -484,7 +490,7 @@ impl Popup {
         let choice = match event {
             MenuEvent::Active(index) => {
                 menu.active = Some(index);
-                menu.scroll.show_row(index);
+                menu.scroll().show_row(index);
                 return;
             }
             MenuEvent::Pick(index) => {
@@ -492,8 +498,7 @@ impl Popup {
                     let above = &menu.items[..menu.submenu.take().unwrap_or(0)];
                     let row = above.iter().filter(|i| !i.separator).count();
                     menu.active = Some(row);
-                    menu.scroll = std::mem::take(&mut menu.parent_scroll);
-                    menu.scroll.show_row(row);
+                    menu.scroll().show_row(row);
                     return;
                 }
                 let items = menu
@@ -513,7 +518,6 @@ impl Popup {
                 if !item.children.is_empty() {
                     menu.submenu = Some(slot);
                     menu.active = None;
-                    menu.parent_scroll = std::mem::take(&mut menu.scroll);
                     return;
                 }
                 Some(item.id.clone())
@@ -535,9 +539,10 @@ impl Popup {
 
 impl Render for Popup {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(menu) = &self.0 else {
+        let Some(menu) = &mut self.0 else {
             return gpui::Empty.into_any_element();
         };
+        let scroll = menu.scroll().clone();
         let mut items = Vec::new();
         let rows = match menu.submenu {
             Some(i) => {
@@ -588,7 +593,7 @@ impl Render for Popup {
             narrowest: px(256.),
             pane_left: self.1,
             focus: &menu.focus,
-            scroll: &menu.scroll,
+            scroll: &scroll,
             active: menu.active,
             priority: crate::window::overlay_layers::MENU_PRIORITY_BASE,
         };

@@ -2525,7 +2525,6 @@ mod tests {
 
     #[test]
     fn only_a_lock_notification_closes_the_command_bar() {
-        use gpui::Platform as _;
         use std::{cell::Cell, rc::Rc};
         use windows::Win32::{
             Foundation::WPARAM,

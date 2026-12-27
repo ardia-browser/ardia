@@ -593,14 +593,14 @@ impl ToastTimers {
             let left = started + toast_motion::LEAVE_MS - motion_clock::now_ms();
             if left > 0 {
                 self.arm_leave(window, id, left, on_left, cx);
-                return;
+            } else {
+                host.dispatch(ardia_state::Action::DismissToast { window, id });
             }
-            host.dispatch(ardia_state::Action::DismissToast { window, id });
-        } else {
-            stack.stop_leaving(id);
-            self.armed.remove(&id);
-            self.schedule(state, host, &window, &toasts, hold, stack, on_deadline, cx);
+            return;
         }
+        stack.stop_leaving(id);
+        self.armed.remove(&id);
+        self.schedule(state, host, &window, &toasts, hold, stack, on_deadline, cx);
         cx.notify();
     }
 }

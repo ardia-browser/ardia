@@ -1215,14 +1215,9 @@ impl LittleArdiaWindowView {
             self.toast_stack
                 .finished_leaving(&shown_toasts, &self.toast_hold, toasts_now);
         if !finished_leaving.is_empty() {
-            let host = Arc::clone(&self.host);
-            let window = self.window_id.clone();
-            cx.defer(move |_| {
+            cx.defer_in(window, move |this, _, cx| {
                 for id in finished_leaving {
-                    host.dispatch(Action::DismissToast {
-                        window: window.clone(),
-                        id,
-                    });
+                    this.toast_left(this.window_id.clone(), id, cx);
                 }
             });
         }

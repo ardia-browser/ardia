@@ -1543,6 +1543,32 @@ fn a_toast_tab_reaches_stays_from_the_same_key_press_on(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn a_toast_tab_reaches_as_its_fade_ends_stays(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let b = H::open(cx);
+    let now = motion_clock::now_ms();
+    let mut toast = mk_toast(1, "toast 1".to_owned(), now, Some(5_000));
+    toast.action = Some("busyTab:1".to_owned());
+    b.push_toast(cx, toast);
+    arrive(&b, cx);
+    b.update(cx, |v, window, cx| window.focus(&v.focus, cx));
+    while b.view(cx, |v| v.toast_leaving_since(1)).is_none() {
+        advance(cx, 16);
+        b.redraw(cx);
+    }
+    motion_clock::advance(Duration::from_millis(LEAVE_MS as u64));
+    cx.update_window(b.handle.into(), |_, window, cx| {
+        window.refresh();
+        window.dispatch_keystroke(gpui::Keystroke::parse("tab").expect("a key"), cx);
+    })
+    .expect("the window is open");
+    cx.run_until_parked();
+    assert_eq!(b.toast_ids(), [1]);
+    assert_eq!(b.view(cx, |v| v.ui().toast_hold.focused), Some(1));
+    assert_eq!(b.view(cx, |v| v.toast_leaving_since(1)), None);
+}
+
+#[gpui::test]
 fn enter_and_space_press_the_button_of_an_older_toast(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
     for key in ["enter", "space"] {

@@ -61,7 +61,7 @@ impl LittleArdiaWindowView {
         );
     }
 
-    fn toast_left(&mut self, window: WindowId, id: u64, cx: &mut Context<Self>) {
+    pub(super) fn toast_left(&mut self, window: WindowId, id: u64, cx: &mut Context<Self>) {
         self.toast_timers.left(
             &self.state,
             &self.host,

@@ -169,6 +169,29 @@ fn a_little_ardia_message_tab_reaches_stays_from_the_same_key_press_on(cx: &mut 
 }
 
 #[gpui::test]
+fn a_little_ardia_message_tab_reaches_as_its_fade_ends_stays(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let little = Little::open(cx, false, &[1]);
+    let leaving = |cx: &mut TestAppContext| {
+        little
+            .handle
+            .read_view(cx, |view, _| view.toast_leaving_since(1))
+    };
+    while leaving(cx).is_none() {
+        little.pass(cx, 16);
+    }
+    motion_clock::advance(Duration::from_millis(LEAVE_MS as u64));
+    cx.update_window(little.handle.into(), |_, window, cx| {
+        window.refresh();
+        window.dispatch_keystroke(gpui::Keystroke::parse("tab").expect("a key"), cx);
+    })
+    .expect("the window is open");
+    cx.run_until_parked();
+    assert_eq!(little.left(cx), [1]);
+    assert!(little.on(cx).is_some() && leaving(cx).is_none());
+}
+
+#[gpui::test]
 fn enter_and_space_press_a_little_ardia_message_button_like_a_click(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
     for how in ["click", "enter", "space"] {

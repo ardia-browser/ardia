@@ -247,7 +247,7 @@ impl LaunchProgress {
         };
         loop {
             let state = app()?.store().snapshot();
-            let profile = self.profile(&state);
+            let mut profile = self.profile(&state);
             let search = state.default_search_engine(&profile).url;
             let Some(url) = launch_window_target(&input, &search) else {
                 return Ok(());
@@ -287,20 +287,29 @@ impl LaunchProgress {
             let verdict = receive
                 .await
                 .map_err(|_| ControlError::new("failed", QUITTING))?;
-            if let Some(url) = admitted_link(url, verdict) {
+            if let Some(admitted) = admitted_link(url.clone(), verdict) {
                 let settings = matches!(
-                    crate::links::app_link_action(&url),
+                    crate::links::app_link_action(&admitted),
                     Some(crate::links::AppLinkAction::Settings(_))
                 );
-                if settings || handoff::allows_link(app()?.as_ref(), &url).await? {
+                if settings || handoff::allows_link(app()?.as_ref(), &admitted).await? {
                     let app = app()?;
-                    if self.window.is_none()
-                        && !app.store().snapshot().profiles.contains_key(&profile)
-                    {
-                        continue;
+                    let now = app.store().snapshot();
+                    if self.window.is_none() && !now.profiles.contains_key(&profile) {
+                        profile = self.profile(&now);
+                        let search = now.default_search_engine(&profile).url;
+                        if launch_window_target(&input, &search).as_ref() != Some(&url) {
+                            continue;
+                        }
                     }
 
-                    self.open_decided(app.as_ref(), false, Some(url), Some(profile), counters)?;
+                    self.open_decided(
+                        app.as_ref(),
+                        false,
+                        Some(admitted),
+                        Some(profile),
+                        counters,
+                    )?;
                 }
             }
             return Ok(());
@@ -1195,12 +1204,16 @@ mod tests {
         }
 
         fn asked(&self, url: &str) -> serde_json::Value {
+            self.asked_by("tab.opening", url)
+        }
+
+        fn asked_by(&self, hook: &str, url: &str) -> serde_json::Value {
             for _ in 0..200 {
                 let found = String::from_utf8(self.lines.lock().clone())
                     .expect("utf-8")
                     .lines()
                     .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-                    .find(|line| line["event"] == "tab.opening" && line["data"]["url"] == url);
+                    .find(|line| line["event"] == hook && line["data"]["url"] == url);
                 if let Some(found) = found {
                     return found;
                 }
@@ -1210,7 +1223,17 @@ mod tests {
         }
 
         fn answer(&self, app: &AppCoordinator, url: &str, answer: serde_json::Value) {
-            let asked = self.asked(url);
+            self.answer_by(app, "tab.opening", url, answer);
+        }
+
+        fn answer_by(
+            &self,
+            app: &AppCoordinator,
+            hook: &str,
+            url: &str,
+            answer: serde_json::Value,
+        ) {
+            let asked = self.asked_by(hook, url);
             crate::control_decide::answer(
                 self.connection,
                 &json!({ "decide": asked["decide"], "answer": answer }),
@@ -1951,38 +1974,77 @@ mod tests {
     }
 
     #[test]
-    fn a_held_launch_search_is_searched_again_when_its_profile_is_deleted() {
-        let _scope = crate::control_scope::ControlScope::isolated();
-        let dir = tempfile::tempdir().unwrap();
-        let hooks = json!({ "hooks": [
-            { "name": "Ask", "on": "tab.opening", "match": ["*://find.example/*"], "run": ["/bin/cat"] }
-        ] });
-        let app = app_with_hooks(dir.path(), hooks.clone());
-        let runner = Runner::serve(&app, &hooks, 9_389_006);
-        let personal = app.store().snapshot().last_active_profile();
-        let work = search_work_with_an_extension(&app);
-        focus_private_window_of(&app, &work);
-        app.open_switch_window(
-            false,
-            launch(&["rust book"]),
-            &[super::SWITCH_WINDOWS_OPENED],
-        );
-        settle(&app);
-        runner.asked("https://find.example/");
+    fn a_held_launch_follows_its_profile_through_every_mix_of_deletion_front_window_and_hook() {
+        use ardia_state::actions::Action;
 
-        focus_first_window(&app);
-        app.dispatch_action(ardia_state::actions::Action::DeleteProfile {
-            profile: work.clone(),
-        })
-        .unwrap();
-        settle(&app);
-        assert!(!app.store().snapshot().profiles.contains_key(&work));
-        runner.answer(&app, "https://find.example/", json!({}));
+        const LINK: &str = "https://find.example/page";
+        let mut connection = 9_389_100;
+        for hook in ["tab.opening", "link.opening"] {
+            for (input, address, answer) in [
+                (LINK, LINK, LINK),
+                ("rust book", "https://find.example/", WORK_ANSWER),
+            ] {
+                for deleted in [false, true] {
+                    for side_in_front in [false, true] {
+                        let case = format!("{hook} {input} {deleted} {side_in_front}");
+                        connection += 1;
+                        let _scope = crate::control_scope::ControlScope::isolated();
+                        let dir = tempfile::tempdir().unwrap();
+                        let hooks = json!({ "hooks": [{
+                            "name": "Ask", "on": hook,
+                            "match": ["*://find.example/*"], "run": ["/bin/cat"],
+                        }] });
+                        let app = app_with_hooks(dir.path(), hooks.clone());
+                        let runner = Runner::serve(&app, &hooks, connection);
+                        let personal = app.store().snapshot().last_active_profile();
+                        let work = search_work_with_an_extension(&app);
+                        let side = app
+                            .dispatch_action(Action::CreateProfile {
+                                name: "Side".into(),
+                                color: None,
+                                icon: None,
+                            })
+                            .unwrap()
+                            .profile
+                            .unwrap();
+                        focus_private_window_of(&app, &work);
+                        app.open_switch_window(
+                            false,
+                            launch(&[input]),
+                            &[super::SWITCH_WINDOWS_OPENED],
+                        );
+                        settle(&app);
+                        runner.asked_by(hook, address);
 
-        let (kind, profile, urls) = newest_window(&app);
-        assert_eq!((kind, profile), (WindowKind::Main, personal));
-        assert_eq!(urls.len(), 1);
-        assert!(urls[0].contains("rust%20book"), "{urls:?}");
-        assert!(!urls[0].contains("find.example"), "{urls:?}");
+                        if side_in_front {
+                            focus_private_window_of(&app, &side);
+                        } else {
+                            focus_first_window(&app);
+                        }
+                        if deleted {
+                            app.dispatch_action(Action::DeleteProfile {
+                                profile: work.clone(),
+                            })
+                            .unwrap();
+                            settle(&app);
+                        }
+                        let front = if side_in_front { side } else { personal };
+                        assert_eq!(app.store().snapshot().new_window_profile(), front, "{case}");
+                        runner.answer_by(&app, hook, address, json!({}));
+
+                        let (kind, profile, urls) = newest_window(&app);
+                        let expected = if deleted { front } else { work };
+                        assert_eq!((kind, profile), (WindowKind::Main, expected), "{case}");
+                        assert_eq!(urls.len(), 1, "{case}: {urls:?}");
+                        if deleted && input != LINK {
+                            assert!(urls[0].contains("rust%20book"), "{case}: {urls:?}");
+                            assert!(!urls[0].contains("find.example"), "{case}: {urls:?}");
+                        } else {
+                            assert_eq!(urls[0], answer, "{case}");
+                        }
+                    }
+                }
+            }
+        }
     }
 }

@@ -537,14 +537,14 @@ pub fn wired(coordinator: &Arc<AppCoordinator>, config_dir: PathBuf) -> Arc<Conf
         let file_settings = doc.get("settings").cloned();
         let (file_changed, profile) = {
             let mut last = last_read_settings.lock();
-            match last.as_ref().filter(|(read, _)| *read == file_settings) {
-                Some((_, profile)) => (false, profile.clone()),
-                None => {
-                    let profile = state.last_active_profile();
-                    *last = Some((file_settings, profile.clone()));
-                    (true, profile)
-                }
-            }
+            let changed = last.as_ref().is_none_or(|(read, _)| *read != file_settings);
+            let profile = last
+                .take()
+                .map(|(_, profile)| profile)
+                .filter(|profile| !changed && state.profiles.contains_key(profile))
+                .unwrap_or_else(|| state.last_active_profile());
+            *last = Some((file_settings, profile.clone()));
+            (changed, profile)
         };
         let settings = state.settings_in(&profile);
         let read = crate::config_settings::read(doc, &settings, &state.profile_order);

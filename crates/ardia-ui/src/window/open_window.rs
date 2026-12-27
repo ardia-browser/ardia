@@ -41,18 +41,6 @@ impl BrowserWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match chosen {
-            Some(profile) => self.dispatch(
-                Action::OpenWindow {
-                    kind: WindowKind::Main,
-                    profile: Some(profile),
-                    url: None,
-                    frame: None,
-                },
-                window,
-                cx,
-            ),
-            None => self.open_window(WindowKind::Main, None, window, cx),
-        }
+        self.open_window(WindowKind::Main, chosen, window, cx);
     }
 }

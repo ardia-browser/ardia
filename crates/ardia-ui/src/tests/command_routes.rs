@@ -301,6 +301,52 @@ fn a_chosen_profile_wins_over_the_front_windows_own(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn new_window_in_another_profile_opens_the_new_tab_page_address(cx: &mut TestAppContext) {
+    let home = "https://start.example/";
+    let browser = Browser::open(cx);
+    let own = browser.profile();
+    let work = work_profile(&browser, cx);
+    settings(&browser, cx, SettingsPatch::new().set("newTabUrl", home));
+
+    let opened_url = |browser: &Browser, cx: &mut TestAppContext, id: &str| {
+        let before = browser.state();
+        run(browser, cx, id);
+        let state = browser.state();
+        let added = state
+            .windows
+            .values()
+            .find(|w| before.window(w.id.as_str()).is_none())
+            .expect("a new window");
+        let url = state
+            .active_tab(added.id.as_str())
+            .map(|t| t.url.clone())
+            .unwrap_or_default();
+        (added.kind, added.profile_id.clone(), url)
+    };
+
+    assert_eq!(
+        opened_url(&browser, cx, "newWindow"),
+        (WindowKind::Main, own.clone(), home.to_owned())
+    );
+    assert_eq!(
+        opened_url(&browser, cx, &format!("newWindow:{work}")),
+        (WindowKind::Main, work.clone(), home.to_owned())
+    );
+    assert_eq!(
+        opened_url(&browser, cx, "newWindow:gone"),
+        (WindowKind::Main, own, home.to_owned())
+    );
+
+    let private = Browser::open_kind(cx, WindowKind::Incognito, |_| {});
+    let work = work_profile(&private, cx);
+    settings(&private, cx, SettingsPatch::new().set("newTabUrl", home));
+    assert_eq!(
+        opened_url(&private, cx, &format!("newWindow:{work}")),
+        (WindowKind::Main, work, home.to_owned())
+    );
+}
+
+#[gpui::test]
 fn little_ardia_opens_in_the_chosen_profile_or_else_the_front_windows(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let own = browser.profile();

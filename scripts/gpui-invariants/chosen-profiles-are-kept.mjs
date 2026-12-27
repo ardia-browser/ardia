@@ -33,4 +33,7 @@ test("every command a menu or shortcut sends with a profile is tested to open or
   assert.deepEqual(tested, sent, `add the command to COMMANDS_WITH_A_PROFILE in ${routes}, and read its argument where the window runs it`);
   const arms = production(read(`${ui}/window/commands.rs`));
   for (const name of ["NewWindow", "NewLittleArdia"]) assert.match(arms, new RegExp(`Command::${name} => [^;]*?self\\.chosen_profile\\(arg\\)`), `${name} reads the chosen profile`);
+  const opener = production(read(`${ui}/window/open_window.rs`));
+  assert.match(opener, /fn new_window[\s\S]*?self\.open_window\(\s*WindowKind::Main\s*,\s*chosen\b/, "new_window opens through open_window with the chosen profile");
+  assert.doesNotMatch(opener, /Action::OpenWindow\s*\{[^}]*WindowKind::Main/, "main windows open through open_home_window, not Action::OpenWindow directly");
 });

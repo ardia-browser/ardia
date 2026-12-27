@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { testFolder } from "../lib/test-folder.mjs";
 
 const scripts = fileURLToPath(new URL("../../.agents/skills/release/scripts/", import.meta.url));
-const { commandLineProblem, judgeLogin, keychainProblem, loginOf, loginSteps, madeUpLogin, preparing, resultLine, scrubbed, signatureProblem, tryLogin } = await import(join(scripts, "lib/saved-login.mjs"));
+const { commandLineProblem, judgeLogin, keychainProblem, LOGINS_END_MS, loginOf, loginSteps, madeUpLogin, NEW_TAB_END_MS, PHASE_MS, preparing, resultLine, scrubbed, signatureProblem, tryLogin } = await import(join(scripts, "lib/saved-login.mjs"));
 const saved = { url: "http://127.0.0.1:9/page1.html", username: "carry-1", password: "made-up-1" };
 
 test("only the saved password itself passes, and every other outcome says plainly what is wrong", () => {
@@ -231,6 +231,42 @@ test("a browser that is gone ends the check at once", async () => {
     const polled = pretendBuild({ ...given, browserAfter: (now) => (now > 1_000 ? "gone" : 1) });
     assert.equal((await tryLogin(polled.instance, saved, { save: true, ...polled.options })).untested, `NOT TESTED: ${step}: the target closed before replying`);
   }
+});
+
+test("a stalled login is stopped in time for the other checks to run and be written down (#18484)", async () => {
+  const time = virtualTime();
+  const silentFrom = (ms) => (now) => (now >= ms ? Infinity : 1);
+  const build = pretendBuild({ time, answersAfter: (...asked) => (goingBack(...asked) ? Infinity : 1), browserAfter: silentFrom(500) });
+  const { untested } = await tryLogin(build.instance, saved, { save: true, stop: time.pause(60_000), ...build.options });
+  assert.equal(untested, "NOT TESTED: going back to the login page: stopped, to leave time for the other checks");
+  assert.equal(time.now(), 60_000);
+  for (const part of ["browser", "page"]) {
+    const later = virtualTime();
+    const hanging = pretendBuild({ time: later, browserAfter: silentFrom(0) });
+    let closed = 0;
+    hanging.instance[part] = () => later.pause(90_000).then(() => ({ close: () => (closed += 1) }));
+    const tried = await tryLogin(hanging.instance, saved, { stop: later.pause(60_000), ...hanging.options });
+    assert.equal(tried.untested, "NOT TESTED: finding the login page: stopped, to leave time for the other checks", part);
+    assert.equal(closed, 0);
+    await later.pause(40_000);
+    assert.equal(closed, 1, `a ${part} that opens late is closed again`);
+  }
+  assert.ok(PHASE_MS - LOGINS_END_MS >= 60_000, "4 s to settle and 30 s to quit, twice over");
+  for (const name of ["gpui-update-carryover.mjs", "gpui-carryover.mjs"]) {
+    const script = readFileSync(join(scripts, name), "utf8");
+    assert.match(script, /\}, PHASE_MS\)\.unref\(\);\s+const loginsEnd = sleep\(LOGINS_END_MS\);/, name);
+    assert.match(script, /tryLogin\([^;]*stop: loginsEnd/, name);
+  }
+});
+
+test("opening a tab in a browser that went silent leaves time to quit and to write the report (#18484)", () => {
+  const script = readFileSync(join(scripts, "gpui-carryover.mjs"), "utf8");
+  assert.ok(LOGINS_END_MS < NEW_TAB_END_MS && PHASE_MS - NEW_TAB_END_MS >= 45_000, "4 s to settle, 30 s to quit, and the files");
+  assert.match(script, /const newTabEnd = sleep\(NEW_TAB_END_MS\);/);
+  assert.match(script, /await Promise\.race\(\[saveInNewTab\(\)\.catch\(.*\), newTabEnd\]\)/);
+  const after = script.slice(script.indexOf("await tryLogin("));
+  assert.doesNotMatch(after.replace(/async function saveInNewTab\(\) \{[\s\S]*?\n\}\n/, ""), /fetch\(|new WebSocket|\.send\(|pageValue\(|instance\.browser\(/, "nothing else asks the browser after the logins");
+  assert.match(script, /if \(page3Saved\) used\.read\.tabs = [^\n]*\nif \(gpuiEraOk\) \{\n  used\.read\["New build page"\] = gpuiEra;\n  if [^\n]*n_persist[^\n]*\n\}\nfs\.writeFileSync\(usedFile/, "the build before is asked only for what the new one saved");
 });
 
 test("trouble while the previous build prepares the login is told apart from a fault in the new build", () => {

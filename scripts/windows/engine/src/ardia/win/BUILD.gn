@@ -177,6 +177,7 @@ source_set("win") {
     ":page_links_mojom",
     ":webui_bootstrap",
     "//ardia/desktop",
+    "//ardia/desktop:launch_links",
     "//third_party/icu",
     "//components/input",
     "//services/network/public/cpp",

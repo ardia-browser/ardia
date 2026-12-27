@@ -236,10 +236,12 @@ fn noticed(shared: &Shared, event: notify::Result<notify::Event>) {
                 .iter()
                 .any(|root| root.stream == *path || path_is_below(&root.stream, path))
         });
-    let refresh = (moved || matches!(event.kind, EventKind::Create(_)))
-        && changed
+    let names_changed = moved || matches!(event.kind, EventKind::Create(_));
+    let refresh = changed.iter().any(|(path, _)| {
+        roots
             .iter()
-            .any(|(path, _)| roots.iter().any(|root| root.needs_refresh(path)));
+            .any(|root| names_changed && root.needs_refresh(path) || root.can_step_down_after(path))
+    });
     drop(roots);
     if hit.is_empty() && !refresh {
         return;
@@ -470,11 +472,7 @@ impl FolderWatcher {
         if !state.streams.is_empty() {
             state.watcher = primary.and_then(Result::ok);
         }
-        let moved_on = state
-            .roots
-            .iter()
-            .any(|root| root.stream != root.real && root.again() != *root);
-        if moved_on {
+        if state.roots.iter().any(Root::can_step_down) {
             deliver(shared, recheck());
         }
     }

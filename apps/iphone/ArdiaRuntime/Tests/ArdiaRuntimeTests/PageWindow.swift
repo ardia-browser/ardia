@@ -11,11 +11,18 @@ final class PageWindow {
     window.isHidden = false
   }
 
-  func show(_ tab: WebTab) throws {
-    let view = try #require(tab.webView)
-    view.frame = window.bounds
-    window.addSubview(view)
-    try #require(view.window != nil)
+  @discardableResult
+  func show(_ tab: WebTab) throws -> WebTab {
+    try show(try #require(tab.webView))
+    return tab
+  }
+
+  @discardableResult
+  func show<Page: UIView>(_ page: Page) throws -> Page {
+    page.frame = window.bounds
+    window.addSubview(page)
+    try #require(page.window != nil)
+    return page
   }
 
   func close() {

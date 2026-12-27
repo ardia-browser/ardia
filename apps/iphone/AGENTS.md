@@ -470,6 +470,7 @@ These are read only when `ArdiaTestBuild` is YES (the Debug configuration). Rele
   after the waiting page suites. The job fails unless as many tests passed as there are `@Test` declarations (#18388).
 - A page test shows its tab in a `PageWindow`. WebKit treats a web view outside a window as background work and may
   suspend its processes when the Mac is busy; the load then never ends, however long the test waits (#18388).
+  `scripts/gpui-invariants/iphone-pages-in-a-window.mjs` rejects a page suite or download test without one (#18473).
 - A test that needs WebKit to lose the page it kept answers WebKit only after the website data is gone, as
   `LosesKeptPage` does. A clear that merely starts at that moment can come too late, and then nothing is lost (#18388).
 - Intel and `x86_64` simulators are unsupported (arm64 slices only).

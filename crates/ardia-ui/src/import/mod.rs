@@ -1299,7 +1299,7 @@ fn target_picker(view: &ImportWindowView) -> gpui::AnyElement {
         )
         .child(
             div().debug_selector(|| "import-target".into()).child(
-                PopUp::raw("import-target", current, &p)
+                PopUp::raw("import-target", "Import into", current, &p)
                     .min_width(popover_width::COMPACT_TRIGGER)
                     .on_click(pop_up_menu::opener(
                         &view.host,

@@ -21,3 +21,16 @@ What stays:
 - If the later computer gave a pin another address before it joined, both pins are kept. Nothing tells whether it still means the
   same page.
 - A computer with 0.2.53 doesn't have this rule. If the old key reaches it, it can still replace the other pin and sync that.
+
+## A pin moved before a computer joins again
+
+A computer that joins applies the shared records before it sends its own. `with_unsent_moves` and `shared_rows` in
+`adapters/pinned/claims.rs` keep what a person did there in the meantime (#18457): a move that isn't sent yet wins over every
+shared change that is older, also over a removed pin and an ungrouped folder. A newer shared change wins over the move. If the
+folder itself was moved elsewhere, the pin goes along.
+
+That also counts for a page that was never synced and was put into a folder there (#18528). A page opened directly in a folder
+has no noted time, so it doesn't bring an ungrouped folder back.
+
+What stays: Ardia notes a time only for moving a pin. A removal, a new name, a new address or a moved folder that wasn't sent
+before is undone when the computer joins again (#18459).

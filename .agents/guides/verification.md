@@ -52,7 +52,7 @@ Or directly: `<app>/Contents/MacOS/ardia --background --data-dir ~/scratch/data`
 
 ## Killing Ardia While It Deletes a Profile
 
-`node scripts/agent/kill-while-deleting.mjs --app <Ardia.app or Linux ardia binary>` deletes made-up profiles in a hidden scratch instance, sends SIGKILL after the question is confirmed, during the save and while the data goes, then starts Ardia again and checks that neither the name nor the data is left and that a neighbour sharing the data keeps its own. Run it before a stable release and after changing `crates/ardia-app/src/idle_profiles/deletion.rs`. The question is answered through `ARDIA_TEST=appDialog`, which a build signed for distribution refuses, so use an ad-hoc signed build on a Mac. `--help` lists the kill points and exit statuses.
+`node scripts/agent/kill-while-deleting.mjs --app <Ardia.app or Linux ardia binary>` deletes made-up profiles in a hidden scratch instance, sends SIGKILL after the question is confirmed, during the save and while the data goes, then starts Ardia again and checks that neither the name nor the data is left and that a neighbour sharing the data keeps its own. It first restarts twice without deleting anything and fails when a profile no window uses changes: Ardia then opens profiles for nothing (#18553). Run it before a stable release and after changing `crates/ardia-app/src/idle_profiles/deletion.rs`. The question is answered through `ARDIA_TEST=appDialog`, which a build signed for distribution refuses, so use an ad-hoc signed build on a Mac. `--help` lists the kill points and exit statuses.
 
 ## Driving a Hidden GPUI Build
 
@@ -72,6 +72,7 @@ Or directly: `<app>/Contents/MacOS/ardia --background --data-dir ~/scratch/data`
 Use `cua-driver` (install/update via `ardia skills install --auto`) from the start for UI, focus, keyboard, mouse, and gesture bugs — never dismiss an interaction bug from code reading or synthetic tests alone.
 
 - **Real keys and clicks on a CI Mac**: use `scripts/agent/run --ci --runner macos-26`. The default `--runner macos` sits at its lock screen, so real input never reaches an app there; check first that one click and one key arrive.
+- **Japanese input on a CI Mac**: on `--runner macos-26`, macOS enables and selects an input source only for the app in front, so do it from a small helper app that activates itself (`TISEnableInputSource`, then `TISSelectInputSource`). End that helper on the source the test starts from. Judge typed text in the first launch of a scratch Ardia on that machine: in most later launches letters stayed Latin, on Chromium pages too. Type the same keys in TextEdit as the reference (#18443).
 - **Pointer lock**: always gate real-input or screen-recording runs on the lock with `&&`, never `;`:
   - Preferred: `scripts/agent/locked pointer --wait 300 -- <script>` (lock lifetime equals script lifetime).
   - If using `--take`: `locked pointer --take <you> --ttl N --wait S && { ... ; locked pointer --release <you>; }`. A timed-out take exits non-zero; chaining with `;` steals the screen from another agent.

@@ -641,7 +641,9 @@ struct AdapterTests {
       )
     )
     let persistedOnly = LiveLibrarySource(runtime: runtime, downloadsDirectory: downloads, actions: .none)
-    let webView = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+    let window = try PageWindow()
+    defer { window.close() }
+    let webView = try window.show(WKWebView(frame: .zero, configuration: WKWebViewConfiguration()))
     let first = await webView.startDownload(using: URLRequest(url: source))
     center.track(first, isPrivate: true)
     let firstID = try #require(center.items.first?.id)
@@ -771,7 +773,9 @@ struct AdapterTests {
     try Data(count: 16).write(to: file)
     let answer = try #require(URL(string: "https://files.example/export"))
     let response = URLResponse(url: answer, mimeType: "text/csv", expectedContentLength: 16, textEncodingName: nil)
-    let webView = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+    let window = try PageWindow()
+    defer { window.close() }
+    let webView = try window.show(WKWebView(frame: .zero, configuration: WKWebViewConfiguration()))
     let cases: [(method: String, kept: URL?)] = [("GET", answer), ("POST", nil)]
     for (method, kept) in cases {
       let center = DownloadCenter(directory: scratch.root, privateRoot: nil)

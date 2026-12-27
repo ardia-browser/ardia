@@ -9,10 +9,12 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "ardia/core/ac_hooks.h"
 #include "ardia/core/ac_launch_switches.h"
 #include "ardia/desktop/ac_desktop_host_core.h"
+#include "ardia/desktop/ac_desktop_launch_links.h"
 #include "ardia/desktop/ac_desktop_memory_policy.h"
 #include "ardia/desktop/ac_desktop_quit_stall.h"
 #include "ardia/linux/ac_linux_close_hooks.h"
@@ -346,6 +348,9 @@ void AddLaunchSwitches(base::CommandLine* command_line) {
   command_line->AppendSwitch(switches::kNoDefaultBrowserCheck);
   command_line->AppendSwitch(switches::kHideCrashRestoreBubble);
   command_line->AppendSwitch("keep-old-history");
+  if (!command_line->HasSwitch(switches::kProfileDirectory)) {
+    command_line->AppendSwitchASCII(switches::kProfileDirectory, "Default");
+  }
   AddFeatures(command_line, switches::kDisableFeatures,
               "CalculateNativeWinOcclusion,SettingsGlowupJourneys");
   AddDefaultDisabledFeatures(command_line,
@@ -951,17 +956,24 @@ bool KeepsWindowWithoutTabs(const BrowserWindowInterface* browser) {
 bool Relaunched(const base::CommandLine& command_line,
                 const base::FilePath& cur_dir) {
   ClearExiting();
-  base::ListValue urls;
+  std::vector<std::string> arguments;
+  std::vector<std::string> read_as;
   for (const base::CommandLine::StringType& argument :
        command_line.GetArgs()) {
-    GURL url(base::WideToUTF8(argument));
+    arguments.push_back(base::WideToUTF8(argument));
+    GURL url(arguments.back());
     if (!url.is_valid()) {
       url = url_formatter::FixupRelativeFile(cur_dir,
                                              base::FilePath(argument));
     }
-    if (url.is_valid() && (url.SchemeIsHTTPOrHTTPS() || url.SchemeIsFile())) {
-      urls.Append(url.spec());
-    }
+    const bool opens =
+        url.is_valid() && (url.SchemeIsHTTPOrHTTPS() || url.SchemeIsFile());
+    read_as.push_back(opens ? url.spec() : std::string());
+  }
+  base::ListValue urls;
+  for (const std::string& link :
+       ardia::desktop_launch_links::InLaunchOrder(arguments, read_as)) {
+    urls.Append(link);
   }
   base::DictValue payload;
   payload.Set("urls", std::move(urls));

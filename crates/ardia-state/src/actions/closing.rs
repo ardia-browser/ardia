@@ -761,15 +761,13 @@ impl Tx<'_> {
             .iter()
             .filter(|id| self.s.tabs.contains_key(*id))
             .cloned()
-            .partition(|id| record && self.s.in_pinned_container(id.as_str()));
+            .partition(|id| {
+                record && self.s.in_pinned_container(id.as_str()) && !self.leaves_pins_on_close(id)
+            });
         let left_top_apps = self.pinned_panes(&pinned);
         self.forget_returns_to(&left_top_apps);
         self.close_pinned(&pinned);
-        let detached_regular: Vec<TabId> = pinned
-            .into_iter()
-            .filter(|id| self.s.tabs.contains_key(id) && !self.s.in_pinned_container(id.as_str()))
-            .collect();
-        let gone: HashSet<&TabId> = regular.iter().chain(&detached_regular).collect();
+        let gone: HashSet<&TabId> = regular.iter().collect();
         let mut emptied = Vec::new();
         for w in self.s.windows.values() {
             let view: Vec<&TabId> = w
@@ -815,6 +813,15 @@ impl Tx<'_> {
         }
         let mut switched = 0;
         for (window, closes, shows_next) in emptied {
+            if closes {
+                let leaving: HashSet<TabId> = regular
+                    .iter()
+                    .filter(|id| self.s.tabs.get(*id).is_some_and(|t| t.window_id == window))
+                    .filter(|id| self.leaves_pins_on_close(id))
+                    .cloned()
+                    .collect();
+                self.detach_unloaded_from_splits(&leaving);
+            }
             match (closes, shows_next) {
                 (true, Some((profile, landing))) => {
                     if self.show_profile_left_open(&window, &profile, &landing) {
@@ -832,9 +839,6 @@ impl Tx<'_> {
             }
         }
         self.remove_tabs(&regular, record);
-        if !detached_regular.is_empty() {
-            self.remove_tabs(&detached_regular, false);
-        }
         self.forget_returns_to(&left_top_apps);
         if switched > 0 {
             self.out

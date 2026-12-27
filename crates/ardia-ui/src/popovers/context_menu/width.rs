@@ -84,14 +84,17 @@ fn entry_width(entry: &MenuEntry, columns: MenuColumns, window: &Window) -> f32 
     row + leading_width(columns)
 }
 
+pub(super) fn needed_width(entry: &MenuEntry, columns: MenuColumns, window: &Window) -> f32 {
+    let edges = 2.0 * (POPOVER_BORDER + panel::ROW_INSET + panel::ROW_PADDING);
+    entry_width(entry, columns, window) + edges
+}
+
 pub(super) fn level_width(entries: &[MenuEntry], room: f32, window: &Window) -> f32 {
     let columns = MenuColumns::of(entries);
-    let widest = entries
+    entries
         .iter()
-        .map(|entry| entry_width(entry, columns, window))
-        .fold(0.0, f32::max);
-    let edges = 2.0 * (POPOVER_BORDER + panel::ROW_INSET + panel::ROW_PADDING);
-    (widest + edges)
+        .map(|entry| needed_width(entry, columns, window))
+        .fold(0.0, f32::max)
         .clamp(MENU_WIDTH, MAX_WIDTH)
         .min(room.max(MENU_WIDTH))
 }

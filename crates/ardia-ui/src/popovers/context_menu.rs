@@ -2618,7 +2618,7 @@ mod key_tests {
 
 #[cfg(test)]
 mod menu_window_tests {
-    use super::width::title_width;
+    use super::width::{needed_width, title_width};
     use super::*;
     use crate::mock::HostCall;
     use crate::tests::support::Browser;
@@ -2649,6 +2649,7 @@ mod menu_window_tests {
         cx: &mut TestAppContext,
         entries: &[MenuEntry],
     ) -> Vec<SharedString> {
+        let columns = MenuColumns::of(entries);
         entries
             .iter()
             .filter_map(|entry| match entry {
@@ -2659,9 +2660,8 @@ mod menu_window_tests {
             .filter(|(entry, key, title, verbatim)| {
                 let row =
                     browser.drawn(cx, crate::tests::support::leak(format!("menu-{key}:title")));
-                let alone = std::slice::from_ref(*entry);
                 let (needs, fits) = browser.update(cx, |_, window, _| {
-                    let fits = level_width(alone, 1000.0, window) < 320.0;
+                    let fits = needed_width(entry, columns, window) <= 320.0;
                     (title_width(title, *verbatim, window), fits)
                 });
                 f32::from(row.size.width) < needs && fits

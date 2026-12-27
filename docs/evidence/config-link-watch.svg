@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="620" viewBox="0 0 1200 620">
+  <rect width="1200" height="620" rx="14" fill="#0d1117"/>
+  <text x="42" y="54" fill="#f0f6fc" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="26" font-weight="700">Ardia linked config watcher regression</text>
+  <text x="42" y="92" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18">cargo test -p ardia-app --lib -- config_theme folder_watch user_scripts config_settings</text>
+  <rect x="32" y="122" width="1136" height="190" rx="10" fill="#3b141c" stroke="#f85149" stroke-width="2"/>
+  <text x="54" y="158" fill="#ff7b72" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="21" font-weight="700">OLD CODE</text>
+  <text x="54" y="198" fill="#f0f6fc" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="19">test config_theme::tests::a_linked_config_is_watched_without_the_folder_it_is_in ... FAILED</text>
+  <text x="54" y="238" fill="#ff7b72" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="19">assertion failed: watched().contains(&amp;shown(&amp;real))</text>
+  <text x="54" y="278" fill="#ffa198" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18">The linked file was not watched directly.</text>
+  <rect x="32" y="338" width="1136" height="230" rx="10" fill="#0f2b1d" stroke="#3fb950" stroke-width="2"/>
+  <text x="54" y="374" fill="#56d364" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="21" font-weight="700">FIXED CODE</text>
+  <text x="54" y="414" fill="#f0f6fc" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="19">test config_theme::tests::a_linked_config_is_watched_without_the_folder_it_is_in ... ok</text>
+  <text x="54" y="454" fill="#56d364" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="19">test result: ok. 88 passed; 0 failed</text>
+  <text x="54" y="494" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18">The linked file is watched without recursively watching its containing folder.</text>
+  <text x="54" y="534" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18">Linux test run on PR head 46487d3</text>
+</svg>

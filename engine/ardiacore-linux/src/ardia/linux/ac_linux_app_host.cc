@@ -177,17 +177,18 @@
 #include "ui/aura/client/capture_client.h"
 #include "ui/aura/env.h"
 #include "ui/aura/window.h"
+#include "ui/aura/window_tree_host.h"
 #include "ui/base/accelerators/accelerator.h"
 #include "ui/base/base_window.h"
 #include "ui/base/mojom/window_show_state.mojom.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
-#include "ui/compositor/compositor.h"
 #include "ui/events/event.h"
 #include "ui/events/event_constants.h"
 #include "ui/events/event_handler.h"
 #include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/gfx/geometry/rect.h"
+#include "ui/views/widget/desktop_aura/desktop_window_tree_host_platform.h"
 #include "ui/views/widget/widget.h"
 #include "url/gurl.h"
 
@@ -567,6 +568,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     g_ardia_linux_frame_view = &CreateLinuxHostedFrameView;
     g_ardia_linux_before_shutdown = &StopLinuxAppHost;
     g_ardia_linux_defer_quit = []() { return TheHost().DeferQuitIfAsked(); };
+    ardia::SetLinuxQuitAsksAboutDownloads(true);
     g_ardia_linux_automation_window = [](const BrowserWindowInterface* browser) {
       return TheHost().IsAutomationBrowser(browser);
     };
@@ -643,6 +645,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     g_ardia_linux_frame_view = &CreateLinuxHostedFrameView;
     g_ardia_linux_before_shutdown = &StopLinuxAppHost;
     g_ardia_linux_defer_quit = []() { return TheHost().DeferQuitIfAsked(); };
+    ardia::SetLinuxQuitAsksAboutDownloads(true);
     g_ardia_linux_automation_window = [](const BrowserWindowInterface* browser) {
       return TheHost().IsAutomationBrowser(browser);
     };
@@ -1679,12 +1682,12 @@ class LinuxAppHost : public BrowserCollectionObserver,
     std::string shown;
     FrameRect place;
     bool app_owned_placement = false;
-    bool page_compositor_paused = false;
     bool shaped = false;
     uint64_t placement_window = 0;
     std::optional<PagePlacement> placement;
     gfx::RoundedCornersF corners;
     uint64_t placement_seq = 0;
+    bool placement_shown_now = false;
     uint64_t focus_generation = 0;
     std::unique_ptr<ardia::LinuxExtensionKeybindings> extension_keybindings;
   };
@@ -2350,12 +2353,13 @@ class LinuxAppHost : public BrowserCollectionObserver,
     hosted.shaped = true;
   }
 
-  static ui::Compositor* PageCompositor(Browser* browser) {
+  static views::DesktopWindowTreeHostPlatform* PageWindowHost(Browser* browser) {
     ui::BaseWindow* window = browser->GetWindow();
-    views::Widget* widget =
-        window ? views::Widget::GetWidgetForNativeWindow(window->GetNativeWindow())
-               : nullptr;
-    return widget ? widget->GetCompositor() : nullptr;
+    aura::Window* page = window ? window->GetNativeWindow() : nullptr;
+    aura::WindowTreeHost* host = page ? page->GetHost() : nullptr;
+    return host ? views::DesktopWindowTreeHostPlatform::GetHostForWidget(
+                      host->GetAcceleratedWidget())
+                : nullptr;
   }
 
   void NoteShownTabLeft(Browser* browser, content::WebContents* shown) {
@@ -2392,11 +2396,9 @@ class LinuxAppHost : public BrowserCollectionObserver,
       }
     }
     if (content::WebContents* shown = FindTab(hosted.shown)) {
-      if (IsRunningOnWayland() && hosted.app_owned_placement && !reparent_to_root) {
-        if (auto* compositor = PageCompositor(browser);
-            compositor && compositor->IsVisible()) {
-          hosted.page_compositor_paused = true;
-          compositor->SetVisible(false);
+      if (hosted.app_owned_placement && !reparent_to_root) {
+        if (auto* window = PageWindowHost(browser)) {
+          window->SetPagePaused(true);
         }
       }
       NoteShownTabLeft(browser, shown);
@@ -2710,11 +2712,8 @@ class LinuxAppHost : public BrowserCollectionObserver,
     const bool was_left = ShownByHost(contents) == false;
     NoteTabShownByHost(contents, true);
     contents->UpdateWebContentsVisibility(content::Visibility::VISIBLE);
-    if (std::exchange(hosted.page_compositor_paused, false)) {
-      if (auto* compositor = PageCompositor(browser)) {
-        compositor->SetVisible(true);
-        compositor->ScheduleFullRedraw();
-      }
+    if (auto* window = PageWindowHost(browser)) {
+      window->SetPagePaused(false);
     }
     NoteAppTabReturnedForAutoPictureInPicture(contents, was_left);
     extension_windows_.TabShown(parent, contents);
@@ -2882,11 +2881,12 @@ class LinuxAppHost : public BrowserCollectionObserver,
          whole("clipHeight")});
     const uint64_t seq =
         ParseDecimalUint64(StringArg(args, "seq")).value_or(0);
+    const bool shown_now = args.FindBool("now").value_or(false);
     if (HostedExtensionView* extension_view =
             view ? ExtensionViewWithSurface(*view) : nullptr) {
       return placement ? PlaceExtensionView(*extension_view, *placement,
                                             PageCornersArg(args, *placement),
-                                            seq, window_handle)
+                                            seq, shown_now, window_handle)
                        : ErrorDict("bad arguments");
     }
     Browser* browser = view ? HostedBrowserWithSurface(*view) : nullptr;
@@ -2902,6 +2902,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     hosted.placement = placement;
     hosted.corners = PageCornersArg(args, *placement);
     hosted.placement_seq = seq;
+    hosted.placement_shown_now = shown_now;
     if (!WaylandPageAttachedTo(browser, window_handle)) {
       return ErrorDict("the page is not attached to this window yet");
     }
@@ -2923,7 +2924,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     if (!PlaceWaylandPage(
             browser, window_handle,
             gfx::Rect(anchor_x, anchor_y, placement.width, placement.height),
-            clip, hosted.placement_seq)) {
+            clip, hosted.placement_seq, hosted.placement_shown_now)) {
       return false;
     }
     linux_app::RoundWaylandPage(
@@ -3609,6 +3610,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
                                      const PagePlacement& placement,
                                      const gfx::RoundedCornersF& corners,
                                      uint64_t seq,
+                                     bool shown_now,
                                      uint64_t window_handle) {
     if (window_handle == 0 || hosted.parent != window_handle) {
       return ErrorDict("the extension view belongs to another window");
@@ -3622,7 +3624,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
             gfx::Rect(anchor_x, anchor_y, placement.width, placement.height),
             gfx::Rect(placement.clip_x, placement.clip_y, placement.clip_width,
                       placement.clip_height),
-            seq)) {
+            seq, shown_now)) {
       return ErrorDict("the extension view could not be placed");
     }
     hosted.attached = true;

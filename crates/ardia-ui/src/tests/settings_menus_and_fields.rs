@@ -297,6 +297,15 @@ fn resize(cx: &mut TestAppContext, handle: WindowHandle<SettingsWindowView>, hei
 
 fn scroll_list(cx: &mut TestAppContext, handle: WindowHandle<SettingsWindowView>, by: Pixels) {
     let position = bounds(cx, handle, ENGINES).center();
+    scroll_at(cx, handle, position, by);
+}
+
+fn scroll_at(
+    cx: &mut TestAppContext,
+    handle: WindowHandle<SettingsWindowView>,
+    position: gpui::Point<Pixels>,
+    by: Pixels,
+) {
     visual(cx, handle).simulate_event(gpui::ScrollEvent {
         position,
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), by)),
@@ -407,45 +416,68 @@ fn a_ticked_row_that_starts_at_the_end_of_a_scaled_list_never_pulls_it_back(
     }
 }
 
-fn the_separator_alone_never_pulls_the_list_back(cx: &mut TestAppContext, scale: f64, gap: Pixels) {
-    let (host, handle) = opened(cx, 900., 480.);
-    set(&host, cx, "interfaceScale", scale.into());
-    assert_eq!(crate::scale::current(), crate::scale::sanitize(scale));
+fn menu_rows(
+    cx: &mut TestAppContext,
+    handle: WindowHandle<SettingsWindowView>,
+) -> gpui::ScrollHandle {
+    let popup = handle.update(cx, |view, _, _| view.popup.clone());
+    popup
+        .expect("open")
+        .read_with(cx, |popup, _| popup.rows().expect("a menu"))
+}
+
+fn open_menu_ticked_below_a_separator(
+    cx: &mut TestAppContext,
+    host: &Arc<MockUiHost>,
+    handle: WindowHandle<SettingsWindowView>,
+    (ticked, count): (usize, usize),
+) {
     let trigger = Bounds::new(gpui::point(px(500.), px(100.)), size(px(60.), px(24.)));
     handle
         .update(cx, |view, window, cx| {
             let p = view.look.p;
             let popup = view.popup.clone();
             let row = |id: usize| NativeMenuItem {
-                checked: id == 20,
+                checked: id == ticked,
                 ..NativeMenuItem::new(&format!("row{id}"), format!("Row {id}"), "")
             };
-            let mut items: Vec<_> = (0..20).map(row).collect();
-            items.extend([NativeMenuItem::separator(), row(20)]);
+            let mut items: Vec<_> = (0..count).map(row).collect();
+            items.insert(ticked, NativeMenuItem::separator());
             drop(crate::settings::fitted_menu::Popup::show(
-                &popup, &*host, items, trigger, p, window, cx,
+                &popup, &**host, items, trigger, p, window, cx,
             ));
         })
         .expect("open");
     cx.run_until_parked();
-    let list = |cx: &mut TestAppContext| {
-        let popup = handle.update(cx, |view, _, _| view.popup.clone());
-        popup
-            .expect("open")
-            .read_with(cx, |popup, _| popup.rows().expect("a menu"))
-    };
+}
+
+#[gpui::test]
+fn a_ticked_row_in_plain_view_keeps_its_place_without_its_separator(cx: &mut TestAppContext) {
+    let (host, handle) = opened(cx, 900., 480.);
+    open_menu_ticked_below_a_separator(cx, &host, handle, (1, 40));
+    let list = menu_rows(cx, handle).bounds();
+    let row = bounds(cx, handle, "menu-item:row1");
+    scroll_at(cx, handle, list.center(), list.top() - row.top());
+    let place = menu_rows(cx, handle).offset().y;
+    assert_eq!(bounds(cx, handle, "menu-item:row1").top(), list.top());
+    for height in [470., 300., 440., 480.] {
+        resize(cx, handle, height);
+        assert_eq!(menu_rows(cx, handle).offset().y, place, "at {height}");
+    }
+}
+
+fn the_separator_alone_never_pulls_the_list_back(cx: &mut TestAppContext, scale: f64, gap: Pixels) {
+    let (host, handle) = opened(cx, 900., 480.);
+    set(&host, cx, "interfaceScale", scale.into());
+    assert_eq!(crate::scale::current(), crate::scale::sanitize(scale));
+    open_menu_ticked_below_a_separator(cx, &host, handle, (20, 21));
+    let list = |cx: &mut TestAppContext| menu_rows(cx, handle);
     let rows = list(cx);
     let row = bounds(cx, handle, "menu-item:row20");
     let room = rows.bounds();
     assert!(row.bottom() <= room.bottom(), "{row:?} in {room:?}");
     let hidden = room.bottom() - row.top() + gap;
-    let position = room.center();
-    visual(cx, handle).simulate_event(gpui::ScrollEvent {
-        position,
-        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), hidden)),
-        ..Default::default()
-    });
-    cx.run_until_parked();
+    scroll_at(cx, handle, room.center(), hidden);
     let place = rows.offset().y;
     let whole = rows.bounds_for_item(20).expect("drawn");
     assert!(whole.top() + place < room.bottom(), "the separator shows");

@@ -166,7 +166,7 @@ struct Surface<'a> {
 #[derive(Default)]
 pub(crate) struct MenuScroll {
     pub(crate) rows: ScrollHandle,
-    room: Cell<Pixels>,
+    laid_out: Cell<(Pixels, Pixels)>,
 }
 
 impl MenuScroll {
@@ -175,24 +175,29 @@ impl MenuScroll {
         Some((bottom - px(ardia_theme::layout::panel::ROW_HEIGHT), bottom))
     }
 
+    fn fits(&self, (top, bottom): (Pixels, Pixels), room: Pixels) -> bool {
+        let list = self.rows.bounds().top();
+        top + gpui::px(1.) >= list && bottom <= list + room
+    }
+
     fn reveal(&self, row: usize) {
-        let list = self.rows.bounds();
-        let rounding = gpui::px(1.);
-        if self.drawn(row).is_none_or(|(top, bottom)| {
-            top + rounding < list.top() || bottom - rounding > list.bottom()
-        }) {
+        let room = self.rows.bounds().size.height;
+        if self.drawn(row).is_none_or(|place| !self.fits(place, room)) {
             self.rows.scroll_to_item(row);
         }
     }
 
     fn loses(&self, row: usize, room: Pixels) -> bool {
-        let before = self.room.replace(room);
+        let row_height = px(ardia_theme::layout::panel::ROW_HEIGHT);
+        let (room_before, height_before) = self.laid_out.replace((room, row_height));
         let Some((top, bottom)) = self.drawn(row) else {
             return true;
         };
         let list = self.rows.bounds();
         let rounding = gpui::px(1.);
-        room != before && top + rounding < list.bottom() && bottom - rounding > list.top()
+        let seen = top + rounding < list.bottom() && bottom - rounding > list.top();
+        let rescaled = row_height != height_before;
+        seen && (rescaled || room != room_before && !self.fits((top, bottom), room))
     }
 }
 

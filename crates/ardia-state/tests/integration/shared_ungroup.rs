@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use crate::common::{World, check_invariants};
 use ardia_state::actions::{Action, GroupPatch, NewTab, Outcome, PageUpdate};
-use ardia_state::model::{Orientation, PageKind, TabPage, TabPin};
+use ardia_state::model::{LiveItem, Orientation, PageKind, TabPage, TabPin};
 use ardia_state::pin_share::holder_of_page;
 use ardia_state::tabs::Tab;
 use ardia_state::windows::WindowKind;
@@ -345,6 +345,178 @@ fn shared_ungroup_and_unpin_from_either_window_keep_tabs_in_every_window() {
         assert_eq!(w.state.closed, closed);
         check_invariants(&w.state);
     }
+}
+
+fn show_elsewhere(w: &mut World, front: &WindowId, other: &WindowId, name: &str) {
+    w.open_tab(front, &site("start"));
+    let copy = row_of(w, other, &site(name));
+    w.act(Action::ActivateTab { tab: copy });
+    focus(w, front);
+}
+
+#[test]
+fn taking_tabs_out_of_a_shared_pinned_group_lists_each_once_in_every_window() {
+    let both = ["one", "two"];
+    let ways = [(1, 1), (1, 2), (2, 1), (2, 2)];
+    for (from, (step, count)) in (0..3).flat_map(|from| ways.map(|way| (from, way))) {
+        let (mut w, f) = folder(3, true);
+        let shown = (from + step) % 3;
+        let at = format!("{count} taken out of window {from}, shown in window {shown}");
+        let front = &f.all[from];
+        show_elsewhere(&mut w, front, &f.all[shown], "one");
+        let names = &both[..count];
+        let tabs: Vec<TabId> = names
+            .iter()
+            .map(|name| row_of(&w, front, &site(name)))
+            .collect();
+        let before = pages(&w, &f.pair());
+        let closed = w.state.closed.clone();
+        w.act(Action::RemoveFromGroups { tabs });
+        for win in &f.all {
+            for name in both {
+                let mut rows = w.order(win);
+                rows.retain(|id| w.state.tabs[id].url == site(name));
+                assert_eq!(rows.len(), 1, "{at}: {name} in {win}");
+                let group = w.state.group_of(rows[0].as_str()).map(|g| g.pin_key());
+                let stays = (!names.contains(&name)).then_some(f.key.as_str());
+                assert_eq!(group, stays, "{at}: {name} in {win}");
+            }
+        }
+        let groups_left = if count == both.len() { 0 } else { f.all.len() };
+        assert_eq!(pinned_copies(&w, &f.key).len(), groups_left, "{at}");
+        assert!(w.state.groups.values().all(|g| g.pinned), "{at}");
+        kept_pages(&w, &f.pair(), &before);
+        assert_eq!(w.state.closed, closed, "{at}");
+        check_invariants(&w.state);
+    }
+}
+
+#[test]
+fn taking_a_tab_out_of_a_nested_shared_pinned_group_leaves_it_in_the_outer_one() {
+    let (mut w, f) = folder(3, true);
+    let front = &f.all[1];
+    let two = row_of(&w, front, &site("two"));
+    let inner = group_tabs(&mut w, vec![two], "Nested", false);
+    let inner_key = key_of(&w, &inner);
+    show_elsewhere(&mut w, front, &f.all[2], "two");
+    let two = row_of(&w, front, &site("two"));
+    let before = pages(&w, &f.pair());
+    w.act(Action::RemoveFromGroups { tabs: vec![two] });
+    for win in &f.all {
+        assert_eq!(group_in(&w, win, &inner_key), None);
+        let rows = rows_of(&w, win, f.two.as_str());
+        assert_eq!(rows.len(), 1);
+        let outer = w.state.group_of(rows[0].as_str()).unwrap();
+        assert!(outer.pinned);
+        assert_eq!(outer.pin_key(), f.key);
+    }
+    kept_pages(&w, &f.pair(), &before);
+    check_invariants(&w.state);
+}
+
+#[test]
+fn taking_out_a_blank_copy_gives_it_the_address_another_window_kept() {
+    let (mut w, f) = folder(2, true);
+    let kept = row_of(&w, &f.all[0], &site("one"));
+    let blank = row_of(&w, &f.all[1], &site("one"));
+    tab_mut(&mut w, &kept).page = TabPage::IDLE;
+    let copy = tab_mut(&mut w, &blank);
+    copy.page = TabPage::IDLE;
+    copy.url = String::new();
+    w.state.refresh_frozen_count();
+    w.act(Action::RemoveFromGroups { tabs: vec![blank] });
+    for win in &f.all {
+        let rows = rows_of(&w, win, f.one.as_str());
+        assert_eq!(rows.len(), 1);
+        assert_eq!(w.state.tabs[&rows[0]].url, site("one"));
+        assert!(!w.state.in_pinned_container(rows[0].as_str()));
+    }
+    check_invariants(&w.state);
+}
+
+fn rest_at(w: &mut World, id: &TabId, url: &str, opened: bool) {
+    let tab = tab_mut(w, id);
+    tab.url = url.to_owned();
+    tab.page = TabPage::ASLEEP;
+    tab.last_active_at = tab.created_at + i64::from(opened);
+}
+
+#[test]
+fn taking_a_tab_out_keeps_every_address_its_copies_opened() {
+    let (one, mine, theirs) = (site("one"), site("mine"), site("theirs"));
+    let cases = [
+        (true, false, false, vec![&mine], vec![&theirs]),
+        (true, true, false, vec![&mine, &theirs], vec![]),
+        (true, true, true, vec![&mine, &theirs], vec![]),
+        (false, true, true, vec![&theirs], vec![]),
+    ];
+    for (from, (opened, shown, live, open, recorded)) in
+        (0..3).flat_map(|from| cases.iter().map(move |case| (from, case)))
+    {
+        let at = format!("from window {from}: opened={opened} shown={shown} live={live}");
+        let (mut w, f) = folder(3, true);
+        for win in &f.all {
+            w.open_tab(win, &site("start"));
+        }
+        let [source, third, other] = [0, 1, 2].map(|n| &f.all[(from + n) % 3]);
+        if *shown {
+            for win in [third, other] {
+                let tab = row_of(&w, win, &one);
+                w.act(Action::ActivateTab { tab });
+            }
+        }
+        let [tab, bystander, copy] = [source, third, other].map(|win| row_of(&w, win, &one));
+        if *live {
+            move_to(&mut w, &copy, &theirs);
+        } else {
+            rest_at(&mut w, &copy, &theirs, true);
+            rest_at(&mut w, &bystander, &one, false);
+        }
+        rest_at(&mut w, &tab, if *opened { &mine } else { &one }, *opened);
+        w.state.refresh_frozen_count();
+        w.act(Action::RemoveFromGroups { tabs: vec![tab] });
+        for win in &f.all {
+            let mut loose = w.order(win);
+            loose.retain(|id| !w.state.in_pinned_container(id.as_str()));
+            let mut urls: Vec<&String> = loose.iter().map(|id| &w.state.tabs[id].url).collect();
+            urls.retain(|url| !url.is_empty() && **url != site("start"));
+            urls.sort();
+            assert_eq!(&urls, open, "{at}: {win}");
+        }
+        let closed: Vec<&String> = w.state.closed.tabs.iter().map(|c| &c.tab.url).collect();
+        assert_eq!(&closed, recorded, "{at}");
+        let page = w.state.tabs.get(&copy).map(|t| t.page.has_page());
+        assert_eq!(page.unwrap_or_default(), *live, "{at}");
+        assert_eq!(pinned_copies(&w, &f.key).len(), f.all.len(), "{at}");
+        check_invariants(&w.state);
+    }
+}
+
+#[test]
+fn taking_out_a_live_folder_item_lists_no_ordinary_copy_of_it() {
+    let (mut w, f) = folder(3, true);
+    let live_item = Some(LiveItem {
+        folder_id: "folder".into(),
+        item_id: "item".into(),
+        completed: false,
+    });
+    w.act(Action::SetTabLiveItem {
+        tab: f.one.clone(),
+        live_item,
+        home: None,
+    });
+    let tabs = vec![f.one.clone()];
+    w.act(Action::RemoveFromGroups { tabs });
+    let rows = f.all.iter().map(|win| {
+        let mut rows = w.order(win);
+        rows.retain(|id| w.state.tabs[id].url == site("one"));
+        rows
+    });
+    assert_eq!(
+        rows.collect::<Vec<_>>(),
+        [vec![f.one.clone()], vec![], vec![]]
+    );
+    check_invariants(&w.state);
 }
 
 #[test]

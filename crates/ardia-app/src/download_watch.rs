@@ -399,6 +399,7 @@ impl AppCoordinator {
                     let known = rows_by_id(&after);
                     let known_before =
                         (!std::sync::Arc::ptr_eq(&before, &after)).then(|| rows_by_id(&before));
+                    let mut replayed = std::collections::HashSet::new();
                     let (mut added, mut hidden) = (0, 0);
                     for item in items.into_iter().rev() {
                         let mut download = state_download(Some(dir.clone()), &item);
@@ -410,10 +411,12 @@ impl AppCoordinator {
                         }) {
                             continue;
                         }
-                        if row.is_some_and(|row| {
-                            relisted_unchanged(row, &download)
-                                && (!first || me.first_listing_agrees(row, &item))
-                        }) {
+                        if !replayed.contains(&item.id)
+                            && row.is_some_and(|row| {
+                                relisted_unchanged(row, &download)
+                                    && (!first || me.first_listing_agrees(row, &item))
+                            })
+                        {
                             continue;
                         }
                         let shown = me.store().snapshot().downloads.clone();
@@ -432,6 +435,7 @@ impl AppCoordinator {
                         if shown.get(&item.id).is_none() {
                             added += 1;
                         }
+                        replayed.insert(item.id.clone());
                         me.engine_download_listed(Some(dir.clone()), item);
                     }
                     ardia_telemetry::counts::add("downloads_listed_from_engine_history", added);
@@ -1271,15 +1275,20 @@ mod tests {
 
     #[test]
     fn a_transfer_listed_twice_ends_as_its_last_report_says() {
-        let scene = Listing::new();
-        let id = fresh_id();
-        let [ended, running] = ["finished", "downloading"].map(|at| listed_row(&id, 0.0, at));
-        let mut list = DownloadList::default();
-        list.note_engine_listed(&scene.dir, f64::MAX);
-        scene.restart_with(&list);
-        scene.ask(&[ended, running], true);
-        let list = scene.list();
-        assert!(!list.get(&id).expect("adopted while it ran").is_active());
+        for (saved, first) in [(false, true), (true, true), (true, false)] {
+            let scene = Listing::new();
+            let id = fresh_id();
+            let [ended, running] = ["finished", "downloading"].map(|at| listed_row(&id, 0.0, at));
+            scene.save_as_listed(if saved {
+                std::slice::from_ref(&ended)
+            } else {
+                &[]
+            });
+            scene.ask(&[ended, running], first);
+            let list = scene.list();
+            let row = list.get(&id).expect("adopted while it ran");
+            assert!(!row.is_active(), "saved: {saved}, first listing: {first}");
+        }
     }
 
     #[test]

@@ -1767,6 +1767,7 @@ pub fn torn_off_frame(
         from.width,
         from.height,
     )
+    .at_scale(from.scale)
 }
 
 #[cfg(test)]

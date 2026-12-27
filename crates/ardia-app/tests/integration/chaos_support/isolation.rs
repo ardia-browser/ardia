@@ -17,12 +17,7 @@ fn open_window(fixture: &Fixture, x: f64) -> WindowId {
             kind: WindowKind::Main,
             profile: None,
             url: None,
-            frame: Some(Frame {
-                x,
-                y: 0.0,
-                width: 1200.0,
-                height: 800.0,
-            }),
+            frame: Some(Frame::new(x, 0.0, 1200.0, 800.0)),
         })
         .window
         .unwrap()

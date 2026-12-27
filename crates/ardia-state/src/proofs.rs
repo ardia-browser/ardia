@@ -118,6 +118,7 @@ fn fit_small_frame(saved: Rect) -> Option<(Rect, Rect)> {
     let shown = |area| Display {
         bounds: area,
         visible: area,
+        scale: None,
     };
     let displays = [shown(small_rect(1)), shown(small_rect(1))];
     let connected: bool = kani::any();
@@ -127,7 +128,7 @@ fn fit_small_frame(saved: Rect) -> Option<(Rect, Rect)> {
         &displays[..1]
     };
     let primary: Option<bool> = kani::any();
-    let (index, placed) = fit_on_displays(saved, displays, primary.map(usize::from))?;
+    let (index, placed) = fit_on_displays(saved, None, displays, primary.map(usize::from))?;
     Some((displays[index].visible, placed))
 }
 

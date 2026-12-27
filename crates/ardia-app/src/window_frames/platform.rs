@@ -11,6 +11,7 @@ use ardia_ui::window::saved_frame;
 pub use ardia_ui::window::saved_frame::flush;
 use ardia_ui::{UtilityPlacement, UtilityWindowKind};
 use gpui::{App, AppContext as _, Context, Task, Window};
+use serde::Deserialize as _;
 use serde_json::{Map, Value};
 
 use crate::window_frames::{
@@ -29,6 +30,10 @@ struct Places {
 
 thread_local! {
     static PLACES: RefCell<HashMap<PathBuf, Places>> = RefCell::default();
+}
+
+fn scaled_key(key: &str) -> String {
+    format!("{key} Scaled")
 }
 
 impl Places {
@@ -50,8 +55,14 @@ impl Places {
         if let Some(frame) = self.unsaved.get(key) {
             return Some(*frame);
         }
-        let entry = self.saved(path)?.get(key)?.clone();
-        serde_json::from_value(entry).ok().filter(Frame::is_valid)
+        let saved = self.saved(path)?;
+        let frame = Frame::deserialize(saved.get(key)?).ok()?;
+        let scaled = saved.get(&scaled_key(key)).map(<[f64; 5]>::deserialize);
+        let frame = match scaled {
+            Some(Ok(scaled)) => frame.with_scale_from(scaled),
+            _ => frame,
+        };
+        Some(frame).filter(Frame::is_valid)
     }
 
     fn flush(&mut self, path: &Path) {
@@ -64,6 +75,9 @@ impl Places {
             return;
         };
         for (key, frame) in unsaved {
+            if let Some(scaled) = frame.scaled_parts() {
+                saved.insert(scaled_key(key), serde_json::json!(scaled));
+            }
             saved.insert(key.to_owned(), serde_json::json!(frame));
         }
         let bytes = serde_json::json!(saved).to_string().into_bytes();
@@ -123,6 +137,7 @@ pub fn saved_utility_placement(
     Some(UtilityPlacement {
         origin,
         size: [width as f32, height as f32],
+        scale: saved.and_then(|frame| frame.scale),
         shown: true,
     })
 }
@@ -211,12 +226,12 @@ impl UtilityWatch {
         true
     }
 
-    fn confirm_for_close(&mut self, window: &Window) {
+    fn confirm_for_close(&mut self, window: &Window, cx: &App) {
         if !self.x11 || self.pending_x11.is_none() {
             return;
         }
         window.confirm_window_bounds();
-        self.confirm_x11(true, normal_frame(window));
+        self.confirm_x11(true, normal_frame(window, cx));
     }
 
     fn flush_on_release(&mut self) {
@@ -231,11 +246,11 @@ impl UtilityWatch {
     }
 }
 
-fn normal_frame(window: &Window) -> Option<Frame> {
+fn normal_frame(window: &Window, cx: &App) -> Option<Frame> {
     if window.is_fullscreen() {
         return None;
     }
-    match saved_frame::placement(window.window_bounds()) {
+    match saved_frame::placement(window.window_bounds(), saved_frame::scale_of(window, cx)) {
         Some((frame, false)) => Some(frame),
         _ => None,
     }
@@ -254,7 +269,7 @@ pub fn remember_utility_frame(
         return;
     };
     let path = dir.join(PLACES_FILE);
-    let initial = normal_frame(window);
+    let initial = normal_frame(window, cx);
     let x11 = cx.compositor_name() == X11_COMPOSITOR;
     cx.new(|cx: &mut Context<UtilityWatch>| {
         let lives_with_the_window = cx.entity();
@@ -267,12 +282,12 @@ pub fn remember_utility_frame(
                     cx.background_executor().timer(AUX_FRAME_SAVE_DELAY).await;
                     if x11 {
                         let _ = cx.update_window(handle, |_, window, cx| {
-                            let _ = watch.update(cx, |watch, _| {
+                            let _ = watch.update(cx, |watch, cx| {
                                 let visible = window.is_visible();
                                 if visible {
                                     window.confirm_window_bounds();
                                 }
-                                watch.confirm_x11(visible, normal_frame(window));
+                                watch.confirm_x11(visible, normal_frame(window, cx));
                             });
                         });
                     }
@@ -282,13 +297,14 @@ pub fn remember_utility_frame(
         if x11 {
             let weak_for_close = cx.weak_entity();
             window.on_window_should_close(cx, move |window, cx| {
-                let _ = weak_for_close.update(cx, |watch, _| watch.confirm_for_close(window));
+                let _ = weak_for_close.update(cx, |watch, cx| watch.confirm_for_close(window, cx));
                 flush_utilities();
                 true
             });
             let handle_for_quit = window.window_handle();
             cx.on_app_quit(move |watch, cx| {
-                let _ = handle_for_quit.update(cx, |_, window, _| watch.confirm_for_close(window));
+                let _ =
+                    handle_for_quit.update(cx, |_, window, cx| watch.confirm_for_close(window, cx));
                 flush_utilities();
                 async {}
             })
@@ -302,7 +318,7 @@ pub fn remember_utility_frame(
         }
         cx.observe_window_bounds(window, move |watch, window, cx| {
             let _ = &lives_with_the_window;
-            if watch.observe_bounds(window.is_visible(), normal_frame(window)) {
+            if watch.observe_bounds(window.is_visible(), normal_frame(window, cx)) {
                 schedule(watch, window, cx);
             }
         })
@@ -459,6 +475,30 @@ mod tests {
         cx.run_until_parked();
         assert!(!unsaved());
         restart(dir.path());
+    }
+
+    #[gpui::test]
+    fn settings_come_back_with_the_scaling_they_were_saved_at(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let screen = cx.update(|cx| cx.primary_display().unwrap().id());
+        cx.simulate_display_scale(screen, 1.0);
+        let settings = window_at(SETTINGS, dir.path(), [1050.0, 60.0, 1000.0, 700.0], cx);
+        let live = settings
+            .update(cx, |_, window, _| window.scale_factor())
+            .unwrap();
+        restart(dir.path());
+        let scale = |cx: &mut _| saved(SETTINGS, dir.path(), true, cx).unwrap().scale;
+        assert_eq!(scale(cx), Some(live.into()));
+
+        let path = dir.path().join(PLACES_FILE);
+        let mut places: Map<String, Value> =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let key = aux_frame_key(SETTINGS).unwrap();
+        assert_eq!(places[key], serde_json::json!([1050, 60, 1000, 700]));
+        places[key] = serde_json::json!([10, 60, 1000, 700]);
+        std::fs::write(&path, Value::Object(places).to_string()).unwrap();
+        PLACES.take();
+        assert_eq!(scale(cx), None, "an older Ardia moved the window since");
     }
 
     #[gpui::test]
@@ -657,7 +697,7 @@ mod tests {
         };
         assert!(watch.observe_bounds(true, Some(resized)));
         window
-            .update(cx, |_, window, _| watch.confirm_for_close(window))
+            .update(cx, |_, window, cx| watch.confirm_for_close(window, cx))
             .unwrap();
         flush_utilities();
         restart(dir.path());
@@ -675,7 +715,7 @@ mod tests {
             )),
         );
         window
-            .update(cx, |_, window, _| watch.confirm_for_close(window))
+            .update(cx, |_, window, cx| watch.confirm_for_close(window, cx))
             .unwrap();
         watch.flush_on_release();
         restart(dir.path());

@@ -11,7 +11,7 @@ impl BrowserState {
         let saved = self.persisted.extra.get(LAST_WINDOW_PLACEMENT)?;
         WindowPlacement::deserialize(saved)
             .ok()
-            .filter(|last| last.frame.is_valid())
+            .filter(|last| last.frame.is_some_and(|frame| frame.is_valid()))
     }
 }
 
@@ -29,9 +29,10 @@ impl Tx<'_> {
     }
 
     pub(super) fn remember_last_window_placement(&mut self, w: &BrowserWindow) {
-        let Some(frame) = w.frame.filter(Frame::is_valid) else {
+        let frame = w.frame.filter(Frame::is_valid);
+        if frame.is_none() {
             return;
-        };
+        }
         let placement = WindowPlacement {
             frame,
             maximized: w.maximized,

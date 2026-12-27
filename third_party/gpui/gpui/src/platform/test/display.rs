@@ -8,6 +8,7 @@ pub(crate) struct TestDisplay {
     uuid: uuid::Uuid,
     pub(crate) bounds: Bounds<Pixels>,
     pub(crate) refresh_interval: Option<Duration>,
+    pub(crate) coordinate_scale: Option<f32>,
 }
 
 impl TestDisplay {
@@ -21,6 +22,7 @@ impl TestDisplay {
             uuid: uuid::Uuid::new_v4(),
             bounds: Bounds::from_corners(Point::default(), Point::new(px(1920.), px(1080.))),
             refresh_interval: Some(Duration::from_secs(1) / 60),
+            coordinate_scale: None,
         }
     }
 }
@@ -36,6 +38,10 @@ impl PlatformDisplay for TestDisplay {
 
     fn bounds(&self) -> crate::Bounds<crate::Pixels> {
         self.bounds
+    }
+
+    fn coordinate_scale(&self) -> Option<f32> {
+        self.coordinate_scale
     }
 
     fn refresh_interval(&self) -> Option<Duration> {

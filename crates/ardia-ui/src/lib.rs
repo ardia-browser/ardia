@@ -127,7 +127,7 @@ pub fn open_browser_window(
     if window::saved_frame::APP_SAVES_FRAMES {
         let opening = target.opening;
         if let Some(aside) = window::saved_frame::restore(&mut options, &browser, opening, cx) {
-            window::saved_frame::note(&host, &browser.id, (aside, false));
+            window::saved_frame::note(&host, &browser.id, (aside, browser.maximized));
         }
     }
     let regular = browser.kind == WindowKind::Main && !browser.profile_id.is_incognito();
@@ -236,6 +236,7 @@ pub fn open_little_ardia_window(
 pub struct UtilityPlacement {
     pub origin: Option<[f32; 2]>,
     pub size: [f32; 2],
+    pub scale: Option<f64>,
     pub shown: bool,
 }
 
@@ -244,6 +245,7 @@ impl UtilityPlacement {
         Self {
             origin: None,
             size,
+            scale: None,
             shown: false,
         }
     }
@@ -285,7 +287,7 @@ fn utility_options(
         deep_color: false,
     });
     if placement.shown && placement.origin.is_some() {
-        window::saved_frame::fit_to_displays(&mut options, cx);
+        window::saved_frame::fit_to_displays(&mut options, placement.scale, cx);
         if let Some(bounds) = options.window_bounds {
             let fitted = bounds.get_bounds().size;
             options.window_min_size = options.window_min_size.map(|min| min.min(&fitted));

@@ -2681,6 +2681,43 @@ mod menu_window_tests {
     }
 
     #[gpui::test]
+    fn the_widest_row_is_whole_at_every_display_and_interface_scale(cx: &mut TestAppContext) {
+        let browser = Browser::open(cx);
+        resize(&browser, cx, Some(1400.0), 1000.0);
+        let tab = browser.new_tab(cx, "https://title.example/");
+        let row = crate::tests::support::leak(format!("menu-open:{}:title", tab.as_str()));
+        let at = gpui::point(gpui::px(8.0), gpui::px(40.0));
+        let mut cut = Vec::new();
+        for display in [1.0, 1.25, 1.5, 1.75, 2.0] {
+            cx.simulate_window_scale_factor_change(browser.handle.into(), display);
+            for interface in [0.8, 0.9, 1.0, 1.15, 1.25, 1.5] {
+                let patch = ardia_state::settings::SettingsPatch::new();
+                browser.patch(cx, patch.set("interfaceScale", interface));
+                for length in 24..33 {
+                    let title = SharedString::from("m".repeat(length));
+                    let update = ardia_state::PageUpdate {
+                        title: Some(title.to_string()),
+                        ..Default::default()
+                    };
+                    browser.update_page(cx, &tab, update);
+                    let menu = Msg::Menu(Some((MenuTarget::SidebarOverflow, at)));
+                    send(&browser, cx, menu);
+                    browser.click(cx, "menu-open");
+                    let given = crate::scale::points(browser.drawn(cx, row).size.width);
+                    let needs =
+                        browser.update(cx, |_, window, _| title_width(&title, true, window));
+                    if given < needs {
+                        cut.push((display, interface, length, given, needs));
+                    }
+                    send(&browser, cx, Msg::Menu(None));
+                }
+            }
+        }
+        assert_eq!(cut, Vec::new());
+        crate::scale::set(1.0);
+    }
+
+    #[gpui::test]
     fn every_browser_layout_row_has_an_icon(cx: &mut TestAppContext) {
         let browser = Browser::open(cx);
         browser.set_tab_layout(cx, ardia_state::model::TabLayout::Top);
@@ -2814,7 +2851,7 @@ mod menu_window_tests {
             )
         };
         rename("Short", cx);
-        resize(&browser, cx, Some(530.0), 700.0);
+        resize(&browser, cx, Some(540.0), 700.0);
         open(cx);
         let before = shown(cx);
         assert_eq!(before.1, None);
@@ -2835,7 +2872,7 @@ mod menu_window_tests {
         assert!(reopened.1.is_some());
         rename("Short", cx);
         assert_eq!(shown(cx), reopened);
-        resize(&browser, cx, Some(531.0), 700.0);
+        resize(&browser, cx, Some(541.0), 700.0);
         assert_eq!(shown(cx).0.size.width, before.0.size.width);
     }
 

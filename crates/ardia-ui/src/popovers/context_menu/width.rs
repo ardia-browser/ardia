@@ -8,6 +8,7 @@ use gpui::{FontWeight, SharedString, TextRun, Window};
 const MAX_WIDTH: f32 = 320.0;
 const SHORTCUT_GAP: f32 = space::XXXL;
 const TRAILING_ICON: f32 = panel::ICON_GAP + panel::ICON_SIZE;
+const ROUNDING: f32 = 4.0;
 const SUBMENU_INSET: f32 = panel::ROW_INSET + SUBMENU_OVERLAP;
 
 fn text_width(text: &SharedString, size: f32, weight: FontWeight, window: &Window) -> f32 {
@@ -85,7 +86,7 @@ fn entry_width(entry: &MenuEntry, columns: MenuColumns, window: &Window) -> f32 
 }
 
 pub(super) fn needed_width(entry: &MenuEntry, columns: MenuColumns, window: &Window) -> f32 {
-    let edges = 2.0 * (POPOVER_BORDER + panel::ROW_INSET + panel::ROW_PADDING);
+    let edges = 2.0 * (POPOVER_BORDER + panel::ROW_INSET + panel::ROW_PADDING) + ROUNDING;
     entry_width(entry, columns, window) + edges
 }
 

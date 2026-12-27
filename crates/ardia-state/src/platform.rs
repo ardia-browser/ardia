@@ -240,6 +240,7 @@ mod tests {
         assert!(!linux.capabilities.copy_screenshot());
         assert!(!linux.capabilities.unpacks_archives_unseen());
         assert!(!linux.capabilities.shared_folder_menus());
+        assert!(!linux.capabilities.closed_groups_menu());
         assert!(!linux.capabilities.safari_import_tile());
         assert!(linux.capabilities.async_import_refresh());
         assert!(!linux.capabilities.updater_explains_not_set_up());

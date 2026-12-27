@@ -95,6 +95,26 @@ class ChannelHolderTests(unittest.TestCase):
         engine.process.wait()
         self.assertEqual(engine.holders([engine.process.pid]), {})
 
+    def test_only_a_running_process_has_to_be_readable(self):
+        engine = self.start()
+        pid = engine.process.pid
+
+        def refuse(*ends):
+            def readlink(link):
+                for end in ends:
+                    end()
+                raise PermissionError
+            return mock.patch.object(os, 'readlink', readlink)
+
+        with refuse(), self.assertRaises(PermissionError):
+            engine.holders([pid])
+        with refuse(lambda: self.end(pid)):
+            self.assertEqual(engine.holders([pid]), {})
+        engine = self.start()
+        pid = engine.process.pid
+        with refuse(lambda: self.end(pid), engine.process.wait):
+            self.assertEqual(engine.holders([pid]), {})
+
     def test_an_engine_that_exits_during_the_check_is_named(self):
         for order in (min, max):
             with self.subTest(order=order.__name__):

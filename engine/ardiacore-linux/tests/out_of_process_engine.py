@@ -28,11 +28,18 @@ def check(condition, what):
 
 
 def open_descriptors(pid):
+    process = pathlib.Path(f'/proc/{pid}')
     found = {}
-    with contextlib.suppress(ProcessLookupError, FileNotFoundError):
-        for link in pathlib.Path(f'/proc/{pid}/fd').iterdir():
+    try:
+        for link in (process / 'fd').iterdir():
             with contextlib.suppress(FileNotFoundError):
                 found[int(link.name)] = os.readlink(link)
+    except (ProcessLookupError, FileNotFoundError):
+        pass
+    except PermissionError:
+        with contextlib.suppress(ProcessLookupError, FileNotFoundError):
+            if (process / 'cmdline').read_bytes():
+                raise
     return found
 
 

@@ -26,8 +26,22 @@ fn is_kept(after: &BrowserState, tab: &Tab) -> bool {
     }) || listed.any(|c| same_address(&c.tab.url, &tab.url))
 }
 
+fn pins_keep_their_address_when_a_split_ends(before: &BrowserState, after: &BrowserState) {
+    if after.splits.len() >= before.splits.len() {
+        return;
+    }
+    let pinned = |s: &BrowserState, t: &Tab| s.in_pinned_container(t.id.as_str());
+    for pin in before.tabs.values().filter(|t| pinned(before, t)) {
+        let same = |t: &Tab| t.pin_key() == pin.pin_key() && t.profile_id == pin.profile_id;
+        for now in after.tabs.values().filter(|t| same(t) && pinned(after, t)) {
+            assert_eq!(now.pinned_url, pin.pinned_url, "ending a split moved a pin");
+        }
+    }
+}
+
 pub(super) fn check(before: &BrowserState, step: &Step, after: &BrowserState) {
     let Step::Apply(action) = step else { return };
+    pins_keep_their_address_when_a_split_ends(before, after);
     let Some(closed) = closed_by(action) else {
         return;
     };
@@ -120,6 +134,9 @@ fn moves(s: &BrowserState, a: &mut Vec<Action>) {
             });
         }
         if panes.contains(&tab.id) {
+            if tab.url == HOME {
+                a.push(load(&tab.id, NEXT));
+            }
             a.push(close(&tab.id, false));
             a.push(Action::RemoveFromSplit {
                 tab: tab.id.clone(),
@@ -180,6 +197,11 @@ const GOALS: &[Witness] = &[
         let split = n.s.splits.values().next();
         pinned_again(&n.s)
             && split.is_some_and(|v| v.tab_ids().iter().all(|p| !n.s.tabs[p].page.has_page()))
+    }),
+    ("pinned again on the page its old copy shows", |_, n| {
+        let views = n.s.splits.values();
+        let mut panes = views.flat_map(|v| v.origins.keys());
+        pinned_again(&n.s) && panes.any(|pane| n.s.tabs[pane].url == NEXT)
     }),
     ("the pane is a regular tab after the close", |m, n| {
         let relaunched = n.trace.iter().any(|step| matches!(**step, Step::Reload));

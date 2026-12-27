@@ -42,11 +42,13 @@ fn reads_sidebar_file(plan: &ImportPlan, profile: &ImportBrowserProfile, asks: b
     profile.dia_sidebar && !plan.without_key && !sidebar_kinds(plan, asks).is_empty()
 }
 
+pub(super) fn space_wanted(plan: &ImportPlan, id: &str) -> bool {
+    (!plan.spaces_chosen && plan.spaces.is_empty()) || plan.spaces.iter().any(|s| s == id)
+}
+
 fn spaces_wanted(plan: &ImportPlan, all: Vec<SpaceSuggestion>) -> Vec<SpaceSuggestion> {
     all.into_iter()
-        .filter(|space| {
-            (!plan.spaces_chosen && plan.spaces.is_empty()) || plan.spaces.contains(&space.id)
-        })
+        .filter(|space| space_wanted(plan, &space.id))
         .map(|mut space| {
             if !wants(plan, "pinnedTabs") {
                 space.pinned.clear();
@@ -63,7 +65,7 @@ fn only_in_sidebar(plan: &ImportPlan, profile: &ImportBrowserProfile) -> bool {
     family(plan) == Family::Arc && crate::import::only_in_sidebar(profile)
 }
 
-fn by_spaces(plan: &ImportPlan) -> bool {
+pub(super) fn by_spaces(plan: &ImportPlan) -> bool {
     definition(&plan.source_id)
         .is_some_and(|d| d.sidebar != ardia_ui::host_data::ImportSidebar::None)
         && ["tabs", "pinnedTabs", "spaces"]
@@ -132,7 +134,7 @@ pub(crate) fn read_plan_patiently(
     unlocked: UnlockedKey,
     patience: &Patience<'_>,
 ) -> Result<Vec<ReadProfile>, String> {
-    let has_app = if plan.source_id == "dia" {
+    let has_app = if plan.source_id == "dia" && !from_app(plan, true).is_empty() {
         patience.part(&patience::PROFILES, |_| {
             crate::app_icons::browser_app_path("dia").is_some()
         })

@@ -1,4 +1,5 @@
 use super::*;
+use crate::import_readers::arc_extras::{ARCHIVE_FILE, MAXIMUM_ARCHIVED, ROUTING_FILE};
 use crate::import_run::cases::{apply, coordinator};
 use crate::import_run::{ARC_SIDEBAR_UNREAD, ReadProfile, read_plan};
 use ardia_ui::host_data::StageState;
@@ -348,4 +349,77 @@ fn a_file_named_user_data_never_hides_another_windows_package() {
     std::fs::create_dir_all(&first).unwrap();
     std::fs::write(first.join("User Data"), "not a folder").unwrap();
     assert_eq!(space_ids(&left.arc().unwrap()).len(), 3);
+}
+
+fn left_behind(what: &str, space: &str) -> (&'static str, String) {
+    let to = json!({ "space": { "_0": { "space": { "_0": space } } } });
+    let url = json!({ "urlMatch": { "_0": { "contains": {} }, "_1": "a.example" } });
+    let tab = |space: &str, at: usize| {
+        json!({
+            "archivedAt": at,
+            "source": { "space": { "_0": space } },
+            "sidebarItem": { "data": { "tab": { "savedURL": "https://a.example/" } } }
+        })
+    };
+    let rule = |parts| json!({ "id": "R", "destination": to, "sourceComponents": parts });
+    let (file, text) = match what {
+        "rule" => (
+            ROUTING_FILE,
+            json!({ "rules": [rule(json!([{ "componentType": url }]))] }),
+        ),
+        "unreadable rule" => (ROUTING_FILE, json!({ "rules": [rule(json!([]))] })),
+        "links from apps" => (
+            ROUTING_FILE,
+            json!({ "rules": [], "defaultDestination": to }),
+        ),
+        "archived tab" => (ARCHIVE_FILE, json!({ "items": [tab(space, 1)] })),
+        _ => {
+            let mut items = vec![tab("S-PERSONAL", 2); MAXIMUM_ARCHIVED];
+            items.push(tab(space, 1));
+            (ARCHIVE_FILE, json!({ "items": items }))
+        }
+    };
+    (file, text.to_string())
+}
+
+#[test]
+fn notes_name_only_what_was_picked_and_did_not_come_over() {
+    let arc = ["spaces", "tabs", "linkRules", "archive"];
+    let picks = [&["S-PERSONAL"][..], &["S-WORK", "S-PERSONAL"]];
+    for what in [
+        "rule",
+        "unreadable rule",
+        "links from apps",
+        "archived tab",
+        "archived tab over the limit",
+    ] {
+        let never = what.starts_with("unreadable") || what.ends_with("limit");
+        for (space, known) in [("S-WORK", true), ("S-PERSONAL", true), ("S-GONE", false)] {
+            for (kinds, spaces) in [
+                (&arc[..], picks[0]),
+                (&arc[..], picks[1]),
+                (&arc[2..], &[][..]),
+            ] {
+                let [left, _] = Left::everywhere();
+                for extra in [ROUTING_FILE, ARCHIVE_FILE] {
+                    std::fs::remove_file(left.folder.join(extra)).unwrap();
+                }
+                let (file, text) = left_behind(what, space);
+                std::fs::write(left.folder.join(file), text).unwrap();
+                let mut plan = left.plan(kinds);
+                plan.spaces = spaces.iter().map(|id| (*id).to_owned()).collect();
+                plan.profiles
+                    .retain(|p| p.id == "Default" || spaces.len() == 2);
+                let app = lands();
+                left.import(&app, &plan);
+
+                let cleared = kinds.len() == 4 && known && !spaces.contains(&space);
+                let current = space == "S-PERSONAL" || (what == "archived tab" && !known);
+                let came = !never && (current || spaces.contains(&space));
+                let notes = app.import_progress().unwrap().notes;
+                let case = format!("{what} {space} {kinds:?} {spaces:?} {notes:?}");
+                assert_eq!(!notes.is_empty(), !cleared && !came, "{case}");
+            }
+        }
+    }
 }

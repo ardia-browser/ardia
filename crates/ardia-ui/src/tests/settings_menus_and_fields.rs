@@ -214,7 +214,8 @@ fn many_engines(host: &MockUiHost, cx: &mut TestAppContext) -> usize {
         })
         .collect();
     set(host, cx, "customSearchEngines", engines.into());
-    let listed = host.store().snapshot().search_engines();
+    let state = host.store().snapshot();
+    let listed = state.search_engines(&state.last_active_profile());
     assert!(listed.len() > 20, "{} engines", listed.len());
     let last = listed.last().expect("an engine").id.clone();
     set(host, cx, "searchEngine", last.into());

@@ -27,7 +27,6 @@ impl Tx<'_> {
             t.pin = None;
             t.pinned_url = None;
             t.pinned_favicon = None;
-            t.pin_key = None;
         }
     }
 

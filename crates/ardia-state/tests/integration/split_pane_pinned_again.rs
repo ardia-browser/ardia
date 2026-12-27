@@ -1,8 +1,10 @@
 use crate::common::{World, check_invariants, lost_for_good, reloaded};
 use ardia_state::actions::{Action, PageUpdate};
 use ardia_state::ids::{SplitId, TabId, WindowId};
-use ardia_state::model::TabPin;
+use ardia_state::model::{TabPage, TabPin};
 use ardia_state::splits::SplitSide;
+use ardia_state::tabs::Tab;
+use std::sync::Arc;
 
 const HOME: &str = "https://home.example/";
 const NEXT: &str = "https://home.example/next";
@@ -320,9 +322,7 @@ fn same_page_goes_back(first: Pinned, again: Pinned, end: End, asleep: bool, sha
         });
     }
     s.w.set_setting("shareTabsAcrossWindows", shared);
-    let ending = s.ending(end);
-    s.w.act(ending);
-    check_invariants(&s.w.state);
+    s.end(end, &why);
     let regular = s.w.state.tabs.values().filter(|t| t.url == NEXT);
     let regular = regular.filter(|t| !s.w.state.in_pinned_container(t.id.as_str()));
     assert_eq!(regular.count(), 0, "{why}: the page is doubled");
@@ -341,6 +341,141 @@ fn a_pane_on_the_same_page_as_its_pin_goes_back_into_it() {
                     }
                 }
             }
+        }
+    }
+}
+
+fn edit(w: &mut World, tab: &TabId, change: impl FnOnce(&mut Tab)) {
+    let tabs = Arc::make_mut(&mut w.state.tabs);
+    change(Arc::make_mut(tabs.get_mut(tab).expect("a tab")));
+}
+
+#[test]
+fn a_page_two_panes_of_one_closed_pin_were_on_is_listed_once() {
+    let mut s = Split::with_pane_pinned_again(Pinned::Row, Pinned::Row, Pane::AtHome);
+    let key = s.w.state.tabs[&s.again].pin_key().to_owned();
+    let mut in_two = s.w.order(&s.two).into_iter();
+    let second = in_two.find(|t| s.w.state.tabs[t].pin_key() == key && *t != s.pane);
+    let second = second.expect("window two lists the pin again");
+    let another = s.w.open_tab(&s.two.clone(), "https://another.example/");
+    s.w.act(Action::DropIntoSplit {
+        tab: second.clone(),
+        anchor: another.clone(),
+        side: SplitSide::Right,
+    });
+    let again = s.again.clone();
+    for tab in [&s.pane, &second, &again] {
+        edit(&mut s.w, tab, |t| {
+            t.url = AWAY.into();
+            t.page = TabPage::ASLEEP;
+        });
+    }
+    show(&mut s.w, &s.front.clone());
+    pin(&mut s.w, &again, Pinned::Row);
+    let tabs = vec![s.beside.clone(), another, again];
+    act_and_lose_nothing(&mut s.w, Action::CloseSyncedTabs { tabs }, "one page");
+    let entries = listed(&s.w).iter().filter(|url| **url == AWAY).count();
+    assert!(entries <= 1, "{:?}", listed(&s.w));
+    assert!(is_open(&s.w, AWAY) || entries == 1);
+}
+
+#[test]
+fn a_pin_with_the_same_key_in_another_profile_leaves_the_pane_its_pin() {
+    let mut w = World::new();
+    let window = w.open();
+    let work = w.create_profile("Work");
+    let pane = w.open_tab(&window, HOME);
+    w.set_pin(&pane, Some(TabPin::Row));
+    let beside = w.open_tab(&window, BESIDE);
+    w.act(Action::DropIntoSplit {
+        tab: pane.clone(),
+        anchor: beside.clone(),
+        side: SplitSide::Right,
+    });
+    let other = w.tab_in(&window, &work, NEXT);
+    edit(&mut w, &other, |t| {
+        t.pin = Some(TabPin::Row);
+        t.pinned_url = Some(NEXT.into());
+        t.pin_key = Some(pane.to_string());
+    });
+    act_and_lose_nothing(&mut w, Action::RemoveFromSplit { tab: beside }, "two profiles");
+    assert!(w.state.tabs[&pane].is_pinned(), "nothing took its pin here");
+}
+
+#[test]
+fn a_pane_in_a_pinned_folder_leaves_it_when_its_own_pin_was_pinned_again() {
+    let mut w = World::new();
+    let window = w.open();
+    let member = w.open_tab(&window, BESIDE);
+    pin(&mut w, &member, Pinned::Folder);
+    let pane = w.open_tab(&window, HOME);
+    w.set_pin(&pane, Some(TabPin::Row));
+    w.act(Action::DropIntoSplit {
+        tab: pane.clone(),
+        anchor: member.clone(),
+        side: SplitSide::Right,
+    });
+    assert!(w.state.group_of(pane.as_str()).is_some(), "in the folder");
+    let again = w.open_tab(&window, NEXT);
+    edit(&mut w, &pane, |t| t.pin_key = Some("own".into()));
+    edit(&mut w, &again, |t| t.pin_key = Some(pane.to_string()));
+    w.set_pin(&again, Some(TabPin::Row));
+    act_and_lose_nothing(&mut w, Action::RemoveFromSplit { tab: pane.clone() }, "a folder");
+    assert!(!w.state.in_pinned_container(pane.as_str()));
+    assert_eq!(w.state.tabs[&pane].url, HOME);
+    assert!(w.state.tabs[&again].is_pinned());
+}
+
+#[test]
+fn the_lost_page_check_takes_a_pane_back_in_its_pin_for_kept_only_on_the_same_page() {
+    let mut s = Split::with_pane_pinned_again(Pinned::Row, Pinned::TopApp, Pane::AtHome);
+    go_to(&mut s.w, &s.pane.clone(), NEXT);
+    show(&mut s.w, &s.front.clone());
+    s.w.act(Action::SleepTabs {
+        tabs: vec![s.pane.clone(), s.beside.clone()],
+    });
+    let before = s.w.state.clone();
+    let close = s.ending(End::Close);
+    s.w.act(close.clone());
+    assert!(!s.w.state.tabs.contains_key(&s.pane), "back in its pin");
+    assert!(lost_for_good(&before, &close, &s.w.state, s.w.now).is_empty());
+
+    let mut elsewhere = s.w.state.clone();
+    for t in Arc::make_mut(&mut elsewhere.tabs).values_mut() {
+        if t.url == NEXT {
+            Arc::make_mut(t).url = LATER.into();
+        }
+    }
+    let lost = lost_for_good(&before, &close, &elsewhere, s.w.now);
+    assert!(lost.contains(&s.pane), "{lost:?}");
+}
+
+#[test]
+fn two_panes_from_one_pin_on_one_page_list_nothing_when_their_split_ends() {
+    for asleep in [false, true] {
+        for end in [End::Unsplit, End::TakeOther, End::TakeOut] {
+            let why = format!("{end:?}, asleep: {asleep}");
+            let mut s = Split::with_pane_pinned_again(Pinned::Row, Pinned::Row, Pane::AtHome);
+            let key = s.w.state.tabs[&s.again].pin_key().to_owned();
+            let in_two = s.w.order(&s.two).into_iter();
+            let mut pins = in_two.filter(|t| s.w.state.tabs[t].pin_key() == key && *t != s.pane);
+            let second = pins.next().expect("window two lists the pin again");
+            s.w.act(Action::DropIntoSplit {
+                tab: second.clone(),
+                anchor: s.pane.clone(),
+                side: SplitSide::Right,
+            });
+            for tab in [s.pane.clone(), second.clone()] {
+                go_to(&mut s.w, &tab, NEXT);
+            }
+            if asleep {
+                show(&mut s.w, &s.front.clone());
+                let tabs = vec![s.pane.clone(), second, s.beside.clone()];
+                s.w.act(Action::SleepTabs { tabs });
+            }
+            s.end(end, &why);
+            assert!(is_open(&s.w, NEXT), "{why}");
+            assert!(!listed(&s.w).contains(&NEXT), "{why}: listed though open");
         }
     }
 }
@@ -447,8 +582,8 @@ fn a_pane_goes_back_to_its_folder_unpinned_since_though_its_tab_is_pinned_again(
     let one = w.open();
     let again = w.open_tab(&one, NEXT);
     let key = w.state.tabs[&pane].pin_key().to_owned();
-    let tabs = std::sync::Arc::make_mut(&mut w.state.tabs);
-    std::sync::Arc::make_mut(tabs.get_mut(&again).unwrap()).pin_key = Some(key);
+    let tabs = Arc::make_mut(&mut w.state.tabs);
+    Arc::make_mut(tabs.get_mut(&again).unwrap()).pin_key = Some(key);
     w.set_pin(&again, Some(TabPin::Row));
     let in_two = w.order(&two).into_iter().filter(|t| *t != pane);
     let pins = in_two.filter(|t| w.state.tabs[t].pin_key() == w.state.tabs[&again].pin_key());

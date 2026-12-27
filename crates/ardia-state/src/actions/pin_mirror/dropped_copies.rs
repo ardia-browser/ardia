@@ -189,14 +189,18 @@ impl Tx<'_> {
                 continue;
             }
             let untouched = is_untouched(&tab) && is_untouched(&prev.tabs[&tab.id]);
-            let was_copy = |was: &Tab| is_copy(was, &prev.tabs[&tab.id]);
-            let is_pin = |was: &Tab| self.s.in_pinned_container(was.id.as_str());
-            let keeps_page = |was: &Tab, url: &str| {
-                (same_address(url, &tab.url) && (was_copy(was) || is_pin(was)))
-                    || (untouched && is_page(url) && was_copy(was))
-            };
-            let mut copies = kept.iter().filter(|(was, _)| is_copy(was, &tab));
-            if !copies.any(|(was, url)| keeps_page(was, url)) {
+            let shows_it = |t: &Arc<Tab>| is_copy(t, &tab) && same_address(&t.url, &tab.url);
+            let is_pin = |t: &Arc<Tab>| self.s.in_pinned_container(t.id.as_str());
+            let mut tabs = self.s.tabs.values();
+            if lost.iter().any(shows_it) || tabs.any(|t| shows_it(t) && is_pin(t)) {
+                continue;
+            }
+            let keeps_page = |url: &str| same_address(url, &tab.url) || (untouched && is_page(url));
+            let own = &prev.tabs[&tab.id];
+            let mut copies = kept
+                .iter()
+                .filter(|(was, _)| is_copy(was, &tab) && is_copy(was, own));
+            if !copies.any(|(_, url)| keeps_page(url)) {
                 kept.push((Arc::clone(&tab), tab.url.clone()));
                 lost.push(tab);
             }

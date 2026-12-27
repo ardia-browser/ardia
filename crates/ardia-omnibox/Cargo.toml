@@ -20,9 +20,13 @@ icu_properties = { version = "2.4", default-features = false, features = ["compi
 unicode-script = "0.5.9"
 indexmap = { version = "2", features = ["serde"] }
 sha2.workspace = true
+parking_lot.workspace = true
+rusqlite = { version = "0.44", default-features = false, features = ["bundled", "cache"] }
+thiserror.workspace = true
 
 [dev-dependencies]
 proptest = "1"
+tempfile = "3"
 
 [lints]
 workspace = true

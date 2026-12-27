@@ -5,6 +5,7 @@ mod groups;
 pub use groups::{GroupMatch, matching_groups};
 mod history;
 mod incremental;
+pub mod local_store;
 pub use incremental::IncrementalIndex;
 mod matches;
 mod page_key;
@@ -28,8 +29,7 @@ mod indexed_url;
 use indexed_url::{IndexedUrl, clip, words_of};
 use memchr::memmem::Finder;
 
-use crate::Millis;
-use crate::TabId;
+use crate::{Millis, TabId};
 use crate::bangs::{BangMatch, Bangs};
 use crate::calc::calculate;
 use crate::engines::SearchEngine;

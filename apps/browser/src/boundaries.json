@@ -4058,6 +4058,20 @@
       "detected": false
     },
     {
+      "id": "omnibox-core:localStore",
+      "source": "page",
+      "guard": "Page addresses, titles and favicon addresses reach the omnibox read cache only as a StorablePage, which can't be made for an Incognito page. Addresses must be http(s), at most 2,048 bytes, with no user name, password, control characters or direction overrides; titles go through clean_label. Values are bound to SQL parameters, never joined into it. A file whose schema or rows differ from what this version writes is deleted and rebuilt, and rows are checked again on every open. Deletes truncate the write-ahead log, and a delete the disk refuses removes the file. History read before a deletion is refused",
+      "checks": [
+        "crates/ardia-omnibox/src/suggest/local_store.rs#fn cleaned(",
+        "crates/ardia-omnibox/tests/local_store.rs#fn incognito_and_unsafe_pages_cannot_be_made_storable(",
+        "crates/ardia-omnibox/tests/local_store.rs#fn a_file_this_version_did_not_write_is_replaced_by_an_empty_cache(",
+        "crates/ardia-omnibox/tests/local_store.rs#fn a_deleted_page_is_gone_from_memory_disk_and_the_next_launch(",
+        "crates/ardia-omnibox/tests/local_store.rs#fn history_read_before_a_deletion_cannot_bring_pages_back(",
+        "crates/ardia-omnibox/src/suggest/local_store/tests.rs#fn a_delete_the_disk_refuses_removes_the_file("
+      ],
+      "detected": false
+    },
+    {
       "id": "mobile-core:tabTitles",
       "source": "page",
       "guard": "Every tab title that enters the phone store, from a page, another synced device or a share, and every tab group name goes through clean_label: control characters and line separators become one space, direction overrides, embeddings and isolates are dropped, ordinary Hebrew and Arabic direction marks and emoji joiners stay, and the length is capped",

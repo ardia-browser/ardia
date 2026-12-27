@@ -158,8 +158,19 @@ impl SubState {
     }
 
     pub(crate) fn open_editor(&mut self, sheet: Sheet) {
-        self.editor += 1;
+        self.renew_editor();
         self.sheet = Some(sheet);
+    }
+
+    pub(crate) fn renew_editor(&mut self) -> u64 {
+        self.editor += 1;
+        self.editor
+    }
+
+    pub(crate) fn finish_reset(&mut self, editor: u64, name: String) {
+        if self.editor == editor && matches!(self.sheet, Some(Sheet::ResetId { .. })) {
+            self.sheet = Some(Sheet::ResetId { done: Some(name) });
+        }
     }
 
     pub fn set_style(

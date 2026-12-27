@@ -1,5 +1,6 @@
 mod extensions;
 mod imported;
+mod reads;
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -63,6 +64,8 @@ pub struct SettingsServices {
     asked: HashSet<SettingsQuery>,
     reads: u64,
     newest_reads: HashMap<SettingsQuery, u64>,
+    #[cfg(test)]
+    held: Option<Vec<oneshot::Sender<Option<Value>>>>,
     unlocked: HashMap<ProfileId, Instant>,
 }
 
@@ -348,22 +351,16 @@ impl AppCoordinator {
         std::thread::spawn(move || {
             let _ = found.send(crate::sharing_doc::install_id(&dir));
         });
-        let me = self.weak();
-        self.spawn(async move {
+        let answer = async move {
             let id = read.await.ok().flatten();
             let watch = ardia_telemetry::client()
                 .and_then(|client| client.watch_status())
                 .map(|(report, until, turned_sharing_on)| {
                     json!({ "report": report, "until": until, "turnedSharingOn": turned_sharing_on })
                 });
-            if let Some(me) = me.upgrade() {
-                me.bridge.lock().settings_services.values.insert(
-                    SettingsQuery::SavedInstallId,
-                    json!({ "installId": id, "watch": watch }),
-                );
-                me.signal.emit(HostTopics::SYNC);
-            }
-        });
+            Some(json!({ "installId": id, "watch": watch }))
+        };
+        self.store_newest_answer(SettingsQuery::SavedInstallId, answer, |_| true);
     }
 
     fn fetch_hidden_elements(&self, profile: ProfileId) {
@@ -376,48 +373,33 @@ impl AppCoordinator {
         let expected_folder =
             crate::reconcile::canonical_profile_folder(&self.store().snapshot(), &profile);
         let expected_gen = self.bridge.lock().profile_generation(&profile);
-        let me = self.weak();
-        self.spawn(async move {
-            let found = read.await;
-            let Some(me) = me.upgrade() else {
-                return;
-            };
+        let answer = async move {
+            let filters = read.await.unwrap_or_else(|problem| {
+                log::debug!("hidden elements weren't read: {problem}");
+                Vec::new()
+            });
+            Some(json!(filters))
+        };
+        self.store_newest_answer(query, answer, move |me| {
             let current_state = me.store().snapshot();
-            if !current_state.profiles.contains_key(&profile)
-                || crate::reconcile::canonical_profile_folder(&current_state, &profile)
-                    != expected_folder
-                || me.bridge.lock().profile_generation(&profile) != expected_gen
-            {
-                return;
-            }
-            let filters = match found {
-                Ok(filters) => filters,
-                Err(problem) => {
-                    log::debug!("hidden elements weren't read: {problem}");
-                    Vec::new()
-                }
-            };
-            me.bridge
-                .lock()
-                .settings_services
-                .values
-                .insert(query, json!(filters));
-            me.signal.emit(HostTopics::SYNC);
+            current_state.profiles.contains_key(&profile)
+                && crate::reconcile::canonical_profile_folder(&current_state, &profile)
+                    == expected_folder
+                && me.bridge.lock().profile_generation(&profile) == expected_gen
         });
     }
 
     pub(crate) fn hidden_elements_changed_for_settings(&self) {
-        let stale: Vec<SettingsQuery> = self
-            .bridge
-            .lock()
-            .settings_services
-            .values
-            .keys()
-            .filter(|query| matches!(query, SettingsQuery::HiddenElements(_)))
-            .cloned()
-            .collect();
+        let stale: HashSet<SettingsQuery> = {
+            let services = &self.bridge.lock().settings_services;
+            let known = services.values.keys().chain(&services.asked);
+            known
+                .filter(|query| matches!(query, SettingsQuery::HiddenElements(_)))
+                .cloned()
+                .collect()
+        };
         if !stale.is_empty() {
-            self.refresh_settings_values(stale);
+            self.refresh_settings_values(stale.into_iter().collect());
         }
     }
 
@@ -526,34 +508,18 @@ impl AppCoordinator {
     }
 
     fn fetch_control_approvals(&self) {
-        let Some(dir) = self.config.data_dir.clone() else {
-            self.bridge.lock().settings_services.values.insert(
-                SettingsQuery::ControlApprovals,
-                json!({ "approvals": [], "problem": "Ardia has no data folder." }),
-            );
-            return;
-        };
         let (found, read) = oneshot::channel();
-        let doorbell = self.control_doorbell_on();
-        std::thread::spawn(move || {
-            let now = ardia_state::store::now_ms() as f64 / 1000.0;
-            let _ = found.send(crate::control_approvals::read_wire(&dir, now, doorbell));
-        });
-        let me = self.weak();
-        self.spawn(async move {
-            let Ok(value) = read.await else {
-                return;
-            };
-            if let Some(me) = me.upgrade() {
-                me.arm_approvals_recheck(&value);
-                me.bridge
-                    .lock()
-                    .settings_services
-                    .values
-                    .insert(SettingsQuery::ControlApprovals, value);
-                me.signal.emit(HostTopics::SYNC);
-            }
-        });
+        if let Some(dir) = self.config.data_dir.clone() {
+            let doorbell = self.control_doorbell_on();
+            std::thread::spawn(move || {
+                let now = ardia_state::store::now_ms() as f64 / 1000.0;
+                let _ = found.send(crate::control_approvals::read_wire(&dir, now, doorbell));
+            });
+        } else {
+            let _ = found.send(json!({ "approvals": [], "problem": "Ardia has no data folder." }));
+        }
+        let answer = async move { read.await.ok() };
+        self.store_newest_answer(SettingsQuery::ControlApprovals, answer, |_| true);
     }
 
     fn run_off_thread(

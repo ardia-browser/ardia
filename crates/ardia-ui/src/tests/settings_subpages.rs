@@ -915,6 +915,51 @@ fn text_typed_while_an_address_saves_stays_and_updates_the_same_address(cx: &mut
 }
 
 #[gpui::test]
+fn a_late_id_reset_never_opens_or_replaces_a_sheet(cx: &mut TestAppContext) {
+    let sheet = |cx: &mut TestAppContext, handle: WindowHandle<SettingsWindowView>| {
+        handle.read_view(cx, |view, _| view.sub.sheet.clone())
+    };
+    let name = |id: &str| crate::report::identity::anonymous_identity(id).name;
+    for reopened in [false, true] {
+        let (host, handle) = settings(cx);
+        host.set_settings_value(SettingsQuery::SavedInstallId, json!({"installId": "abc"}));
+        send(
+            cx,
+            handle,
+            crate::settings::general_subpages::OPEN_CRASH_DETAILS,
+        );
+        click(cx, handle.into(), "identity-reset");
+        host.hold_settings();
+        click(cx, handle.into(), "reset-confirm");
+        send(cx, handle, "settings:sub:sheetClose");
+        if reopened {
+            click(cx, handle.into(), "identity-reset");
+        }
+        let before = sheet(cx, handle);
+        assert_eq!(before, reopened.then_some(Sheet::ResetId { done: None }));
+        host.answer_held_settings(0, Ok(json!({"installId": "late"})));
+        cx.run_until_parked();
+        assert_eq!(sheet(cx, handle), before);
+    }
+
+    let (host, handle) = settings(cx);
+    send(
+        cx,
+        handle,
+        crate::settings::general_subpages::OPEN_CRASH_DETAILS,
+    );
+    send(cx, handle, "settings:sub:crash:resetSheet");
+    host.hold_settings();
+    send(cx, handle, "settings:sub:crash:reset");
+    send(cx, handle, "settings:sub:crash:reset");
+    host.answer_held_settings(1, Ok(json!({"installId": "second"})));
+    host.answer_held_settings(0, Ok(json!({"installId": "first"})));
+    cx.run_until_parked();
+    let done = Some(name("second"));
+    assert_eq!(sheet(cx, handle), Some(Sheet::ResetId { done }));
+}
+
+#[gpui::test]
 fn a_late_answer_never_touches_another_address_editor(cx: &mut TestAppContext) {
     for navigates_away in [false, true] {
         for answer in [Ok(json!({"id": "a1"})), Err("late".to_owned())] {

@@ -391,6 +391,10 @@ a harness's `FAIL …` line. Read the issue before re-running: a listed test can
 issues, and delete the entry in the pull request that closes one. `gpui-tests.test.py` fails when a listed test or message is
 gone from the source.
 
+**One failed test never hides another.** In `GPUI macOS (native)`, a failed harness or libtest chunk is noted, the rest
+still runs, and the job ends with every failure, as the Linux shards do. A timeout, a build error or an interrupt stops
+everything at once, and a test killed by that isn't listed as a failure.
+
 **A CI script waits for its threads through futures, never `Thread.join`.** Up to Python 3.12 (Ubuntu 24.04's `python3`), a
 Ctrl-C that lands in `Thread.join(timeout)` marks the running thread as ended ([python/cpython#90882](https://github.com/python/cpython/issues/90882)),
 so later joins and Python's own exit skip it, and a thread that is still printing crashes the exit with `_enter_buffered_busy`
@@ -540,5 +544,7 @@ the installer it ships.
 
 `crates/ardia-engine/tests/kept_panels.mm` opens real windows and file panels, because AppKit only drops a sheet that is really
 on screen. It runs on CI and is skipped elsewhere: set `ARDIA_TEST_DESKTOP=1` on a Mac nobody is using to run it.
+CI's native macOS tests share one login session, so a harness that enters full screen moves every other one to another
+Space. A native test whose code reads `onActiveSpace` uses a window class with its own `isOnActiveSpace` (#18242).
 The full screen cases of the `webkit_exit_teardown` harness follow the same rule. They close a page at each moment of WebKit's
 own full screen, one child process per moment, because a failure there is a crash inside WebKit.

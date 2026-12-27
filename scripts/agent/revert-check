@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -uo pipefail
-say() { printf 'fail-on-revert: %s\n' "$*"; }
+as=fail-on-revert
+say() { printf '%s: %s\n' "$as" "$*"; }
 not_proven() {
   say "NOT PROVEN: $1"
   exit "${2:-1}"
@@ -9,12 +10,13 @@ not_proven() {
 kept=$1
 shift
 if [ -z "${AGENT_REVERT_FROM:-}" ]; then
-  moved=$(mktemp -d "${TMPDIR:-/tmp}/agent-revert.XXXXXX") && cp "$kept/check" "$kept/patch" "$moved/" || exit 70
+  moved=$(mktemp -d "${TMPDIR:-/tmp}/agent-revert.XXXXXX") && cp "$kept"/* "$moved/" || exit 70
   AGENT_REVERT_FROM=$kept exec bash "$moved/check" "$moved" "$@"
 fi
 git rm -rqf -- "$AGENT_REVERT_FROM" || exit 70
 unset AGENT_REVERT_FROM
-trap 'rm -f "${kept:?}/check" "${kept:?}/patch"; rmdir "${kept:?}"' EXIT
+trap 'rm -f "${kept:?}"/*; rmdir "${kept:?}"' EXIT
+[ ! -f "$kept/mutants" ] || as=mutants
 
 words=("$@") build=("$@") at=0 tests=0 targets=0
 [ "$1" != env ] || at=1
@@ -32,6 +34,57 @@ if [ "$tests" = 1 ]; then
   done
 fi
 [ "$tests$targets" != 10 ] || not_proven "this cargo test also runs doctests, and whether those build can't be checked first. Name what to test, such as --lib or --test NAME"
+
+if [ "$as" = mutants ]; then
+  within_limit() { bash "$kept/deadline" --timeout "$limit" -- "$@"; }
+  names=()
+  while IFS= read -r name; do names+=("$name"); done <"$kept/mutants"
+  total=${#names[@]} results=() missed=0 noun=mutants
+  [ "$total" != 1 ] || noun=mutant
+  say "the command as it is; it has to pass"
+  began=$SECONDS
+  "$@"
+  status=$?
+  limit=$(((SECONDS - began) * 3)) least=${AGENT_MUTANT_SECONDS:-120}
+  ((limit > least)) || limit=$least
+  [ "$status" = 0 ] || not_proven "the command already fails as it is (exit $status), so no mutant was tried" "$status"
+  for ((n = 1; n <= total; n++)); do
+    say "$n of $total: ${names[n - 1]}"
+    git apply --whitespace=nowarn "$kept/$n.patch" || not_proven "this mutant couldn't be applied; did the command change these files?" 70
+    began=$SECONDS result=""
+    if [ "$tests" = 1 ]; then
+      within_limit "${build[@]}" --no-run
+      case $? in
+        0) ;;
+        124) result="RAN OUT OF TIME WHILE BUILDING (limit $limit s)" ;;
+        *) result="DOESN'T BUILD" ;;
+      esac
+    fi
+    if [ -z "$result" ]; then
+      within_limit "$@" 2>&1 | tee "$kept/said"
+      status=${PIPESTATUS[0]}
+      case $status in
+        0) result=SURVIVED ;;
+        124) result="RAN OUT OF TIME (limit $limit s)" ;;
+        126 | 127 | 130 | 137 | 143) result="DIDN'T RUN TO ITS END (exit $status)" ;;
+        101) [ "$tests" = 1 ] && result=caught || result="UNCLEAR (exit 101 can be a failed build; give 'cargo test ...' itself as the command)" ;;
+        *) result=caught ;;
+      esac
+    fi
+    git apply -R --whitespace=nowarn "$kept/$n.patch" || not_proven "this mutant couldn't be taken out again; did the command change these files?" 70
+    by=""
+    if [ "$result" = caught ]; then
+      by=$(sed -n 's/^test \(.*\) \.\.\. FAILED$/\1/p' "$kept/said" | awk 'NR <= 3 { list = list (NR > 1 ? ", " : "") $0 } END { if (NR > 3) list = list " and " NR - 3 " more"; if (NR) print " by " list }')
+    else
+      missed=$((missed + 1))
+    fi
+    results+=("$result: ${names[n - 1]} ($((SECONDS - began)) s)$by")
+  done
+  for result in "${results[@]}"; do say "$result"; done
+  [ "$missed" = 0 ] || not_proven "not caught: $missed of $total $noun"
+  say "PROVEN: the command passes as it is and fails with each of $total $noun"
+  exit 0
+fi
 
 say "1 of 2: the command with the fix"
 "$@"

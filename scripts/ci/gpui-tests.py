@@ -1781,6 +1781,22 @@ def known_issue_notices(output="", *, hung=()):
     ]
 
 
+class TestFailed(ValueError):
+    pass
+
+
+class TestStopped(ValueError):
+    pass
+
+
+def was_stopped(returncode, cancelled):
+    return cancelled is not None and cancelled.is_set() and (returncode or 0) < 0
+
+
+def causes(errors):
+    return [error for error in errors if not isinstance(error, TestStopped)] or errors
+
+
 def failure_message(error):
     return "\n".join([f"GPUI tests: {error}", *known_issue_notices(str(error))])
 
@@ -1963,12 +1979,14 @@ def run_harness_binary(exe, manifest_dir, selector=None, *, xvfb_display=None, c
         label=label, capture_output=capture_output, cancelled=cancelled,
     )
     print(f"==> {label} ended after {time.monotonic() - started:.1f}s", flush=True)
+    if was_stopped(returncode, cancelled):
+        raise TestStopped(f"{label} was stopped")
     if returncode != 0:
-        raise ValueError(f"{label} failed (exit {returncode}):\n{output}")
+        raise TestFailed(f"{label} failed (exit {returncode}):\n{output}")
     if os.environ.get("CI") and (hint := DID_NOTHING.search(output or "")):
         issue = IDLE_HARNESSES.get(exe.name.split("-")[0].removesuffix(".exe"))
         if issue is None:
-            raise ValueError(f"{label} passed without testing anything: {hint.group(0)}")
+            raise TestFailed(f"{label} passed without testing anything: {hint.group(0)}")
         print(f"::warning::{label} tested nothing ({issue}): {hint.group(0)}", flush=True)
     return f"+ {' '.join(command)}\n{output}" if capture_output else ""
 
@@ -2615,14 +2633,23 @@ def run_lanes(lanes, *, beside=None, reserved=0):
             except (OSError, ValueError, subprocess.SubprocessError) as error:
                 errors.append(error)
     if errors:
-        raise ValueError("\n".join(str(error) for error in errors))
+        raise ValueError("\n".join(str(error) for error in causes(errors)))
     return result
 
 
-def harness_job(executables, pair, **options):
+def harness_job(executables, pair, *, note=None, **options):
     if pair == GOLDEN_IMAGES:
         options["env_extra"] = {**golden_images_env(), **(options.get("env_extra") or {})}
-    return lambda: run_harness_binary(*executables[pair], capture_output=True, **options)
+
+    def run():
+        try:
+            return run_harness_binary(*executables[pair], capture_output=True, **options)
+        except TestFailed as error:
+            if note is None:
+                raise
+            return note(error)
+
+    return run
 
 
 def run_portable(
@@ -2914,6 +2941,8 @@ def run_libtest_job(job, *, cancelled=None):
         command, cwd=job.manifest_dir, env=libtest_env(job.manifest_dir), cancelled=cancelled,
         timeout=LIBTEST_CHUNK_TIMEOUT, label=f"libtest chunk {job.package}/{job.target}: {' '.join(job.names)}",
     )
+    if was_stopped(returncode, cancelled):
+        raise TestStopped(f"{job.package}/{job.target} was stopped")
     names = set(job.names)
     summaries = [tuple(map(int, row)) for row in SUMMARY.findall(output)]
     started = set(LIBTEST_STARTED.findall(output))
@@ -2927,19 +2956,20 @@ def run_libtest_job(job, *, cancelled=None):
     reported = {name for name, outcome in LIBTEST_OUTCOME.findall(output) if outcome == "ok"}
     missing = sorted(names - reported)
     summary = f"{summaries[0][0]} of {len(names)} passed" if len(summaries) == 1 else "no single libtest summary"
-    raise ValueError(
+    raise TestFailed(
         f"{job.package}/{job.target}: exit {returncode}, {summary}, not seen passing {missing}:\n{output}"
     )
 
 
 class LibtestQueue:
-    def __init__(self, race_limit, race_first=True, cancelled=None, waiting_lanes=0):
+    def __init__(self, race_limit, race_first=True, cancelled=None, waiting_lanes=0, note=None):
         self.ready = threading.Condition()
         self.pending = []
         self.race_limit = race_limit
         self.race_first = race_first
         self.cancelled = cancelled
         self.waiting_lanes = waiting_lanes
+        self.note = note
         self.running_races = self.total = self.done = 0
         self.passed = set()
         self.failures = []
@@ -2980,7 +3010,10 @@ class LibtestQueue:
             try:
                 names = run_job(job) if run_job else run_libtest_job(job, cancelled=self.cancelled)
             except (OSError, ValueError, subprocess.SubprocessError) as error:
-                outcome = "FAILED"
+                outcome = "stopped" if isinstance(error, TestStopped) else "FAILED"
+                if self.note is not None and isinstance(error, TestFailed):
+                    self.note(error)
+                    continue
                 if self.cancelled is not None:
                     raise
                 with self.ready:
@@ -3010,19 +3043,20 @@ class LibtestQueue:
                 )
 
 
-def run_libtest_jobs(jobs, *, workers, race_limit, race_first=True, run_job=None, reserved_lanes=(), cancelled=None, waiting_lanes=0):
+def run_libtest_jobs(jobs, *, workers, race_limit, race_first=True, run_job=None, reserved_lanes=(), cancelled=None, waiting_lanes=0, note=None):
     if isinstance(jobs, LibtestQueue):
         queue = jobs
     else:
-        queue = LibtestQueue(race_limit, race_first, cancelled, waiting_lanes)
+        queue = LibtestQueue(race_limit, race_first, cancelled, waiting_lanes, note)
         queue.add(jobs)
+    stopped = []
 
     def work(lane=None, waiting=False):
         try:
             queue.work(lane, run_job, waiting)
         except BaseException as error:
             with queue.ready:
-                queue.failures.append(str(error))
+                (stopped if isinstance(error, TestStopped) else queue.failures).append(str(error))
                 queue.pending.clear()
                 queue.ready.notify_all()
             if cancelled is not None:
@@ -3042,6 +3076,8 @@ def run_libtest_jobs(jobs, *, workers, race_limit, race_first=True, run_job=None
             raise
     if queue.failures:
         raise ValueError("\n".join(queue.failures))
+    if stopped:
+        raise TestStopped("\n".join(stopped))
     return queue.passed
 
 
@@ -3913,6 +3949,12 @@ class StreamedTests:
     def __init__(self):
         self.cancelled = threading.Event()
         self.errors = []
+        self.failures = []
+
+    def note(self, error):
+        self.failures.append(str(error))
+        print(f"FAILED, the other tests go on: {error}", flush=True)
+        return ""
 
     def run(self, task, *args):
         try:
@@ -4223,7 +4265,7 @@ class MacosTests(StreamedTests):
         self.selectors = None
         self.listed = {}
         self.binaries = {}
-        self.queue = LibtestQueue(1, cancelled=self.cancelled)
+        self.queue = LibtestQueue(1, cancelled=self.cancelled, note=self.note)
         self.early = []
 
     def guard_lane(self, lane):
@@ -4231,7 +4273,7 @@ class MacosTests(StreamedTests):
 
     def run_attached(self, pair):
         wait_for_ffmpeg(self.cancelled)
-        output = run_harness_binary(*self.executables[pair], capture_output=True, cancelled=self.cancelled)
+        output = harness_job(self.executables, pair, cancelled=self.cancelled, note=self.note)()
         wait_for_result(self.listing.submit(self.run, self.release_deferred))
         return output
 
@@ -4252,7 +4294,7 @@ class MacosTests(StreamedTests):
 
     def stream_lanes(self, pool, commands, pairs):
         for pair in pairs:
-            for lane in harness_lanes(commands, [pair], cancelled=self.cancelled):
+            for lane in harness_lanes(commands, [pair], cancelled=self.cancelled, note=self.note):
                 self.streamed.setdefault(pair, []).append((lane, pool.submit(self.run, run_lane, lane)))
 
     def start(self, pair, executable, kinds):
@@ -4264,7 +4306,7 @@ class MacosTests(StreamedTests):
         elif "test" in kinds and pair == MACOS_APP_HARNESS:
             commands = macos_harness_commands([pair], self.executables)
             _, own, serial, _ = split_macos_harnesses(commands)
-            jobs = [harness_job(commands, item, cancelled=self.cancelled) for item in serial]
+            jobs = [harness_job(commands, item, cancelled=self.cancelled, note=self.note) for item in serial]
             self.lanes[serial[0]] = (serial, self.pool.submit(self.run, run_lane, jobs))
             self.stream_lanes(self.webkit, commands, own)
         else:
@@ -4339,7 +4381,7 @@ class MacosTests(StreamedTests):
         lanes = []
         for pair in pairs:
             if pair not in self.streamed:
-                lanes.extend(harness_lanes(commands, [pair], cancelled=self.cancelled))
+                lanes.extend(harness_lanes(commands, [pair], cancelled=self.cancelled, note=self.note))
             else:
                 for lane, future in self.streamed[pair]:
                     lanes.append(lane if future.cancel() else [future.result])
@@ -4354,7 +4396,7 @@ class MacosTests(StreamedTests):
             if not future.cancel():
                 jobs.append(future.result)
                 pairs = pairs[len(lane):]
-        jobs.extend(harness_job(commands, pair, cancelled=self.cancelled) for pair in pairs)
+        jobs.extend(harness_job(commands, pair, cancelled=self.cancelled, note=self.note) for pair in pairs)
         return jobs
 
 
@@ -4383,12 +4425,18 @@ def run_macos(packages, output, *, run_visual=False, run_attached=False, all_tes
         streaming = MacosTests(pool, webkit, listing, workers, native, packages, targets, filter_inventory=focused_only)
         try:
             run_macos_tests(packages, output, streaming, all_tests=all_tests, **options)
-        except BaseException:
+        except BaseException as error:
             streaming.cancelled.set()
             for started in (native, listing, workers, webkit, pool):
                 started.stop()
+            cause = streaming.errors[0] if streaming.errors else error
+            if (
+                streaming.failures and isinstance(cause, (OSError, ValueError, subprocess.SubprocessError))
+                and not isinstance(cause, TestFailed)
+            ):
+                raise ValueError("\n".join([*streaming.failures, str(cause)])) from None
             if streaming.errors:
-                raise streaming.errors[0] from None
+                raise cause from None
             raise
 
 
@@ -4452,11 +4500,11 @@ def run_macos_tests(
         busy = [future for future in early if not future.done()]
         actual = run_libtest_jobs(
             streaming.queue if streaming.early else jobs, workers=max(0, workers - len(busy)), race_limit=1,
-            reserved_lanes=(*reserved_lanes, *busy), cancelled=streaming.cancelled,
+            reserved_lanes=(*reserved_lanes, *busy), cancelled=streaming.cancelled, note=streaming.note,
         ) if jobs else set()
         for future in early:
             wait_for_result(future)
-        if actual != selected:
+        if actual != selected and not streaming.failures:
             raise ValueError(f"macos: missing {sorted(selected - actual)}, unexpected {sorted(actual - selected)}")
         return actual
 
@@ -4466,7 +4514,10 @@ def run_macos_tests(
         if attached and not streaming.attached:
             wait_for_ffmpeg()
             for pair in attached:
-                run_harness_binary(*harnesses[pair])
+                try:
+                    run_harness_binary(*harnesses[pair])
+                except TestFailed as error:
+                    streaming.note(error)
         lanes = foreground_lanes + streaming.own_lanes(harnesses, headless)
         passed = run_lanes([streaming.guard_lane(lane) for lane in lanes], beside=run_selected, reserved=cpus - workers)
         if streaming.errors:
@@ -4483,6 +4534,8 @@ def run_macos_tests(
                     if failure is KeyboardInterrupt:
                         raise
 
+    if streaming.failures:
+        raise TestFailed("\n".join(streaming.failures))
     if prune_stale:
         prune_stale_artifacts(
             active, focused_packages=macos_prune_packages(packages, targets, all_tests=all_tests), test_cache=True,

@@ -1510,6 +1510,7 @@ pub fn run(
             view.sub.open_editor(Sheet::ResetId { done: None });
         }
         "crash:reset" => {
+            let editor = view.sub.renew_editor();
             let reply = view.host.settings_call(SettingsCall::ResetAnonymousId);
             cx.spawn(async move |this, cx| {
                 let id = reply.await.ok().and_then(Result::ok).and_then(|v| {
@@ -1520,8 +1521,7 @@ pub fn run(
                 let _ = this.update(cx, |view, cx| {
                     if let Some(id) = id {
                         let name = crate::report::identity::anonymous_identity(&id).name;
-                        view.sub.sheet =
-                            Some(crate::settings::subpages::Sheet::ResetId { done: Some(name) });
+                        view.sub.finish_reset(editor, name);
                     }
                     cx.notify();
                 });

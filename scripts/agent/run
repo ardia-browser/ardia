@@ -3,7 +3,7 @@
 #
 #   scripts/agent/run [--check] [--wait SECS] [--as WHO] [--local | --ci] [--artifact PATH [--no-download]]
 #                     [--runner macos|macos-26|macos-15|ubuntu|ubuntu-24.04|ubuntu-24.04-arm|windows|windows-latest|windows-arm] [--download RUN_ID/NAME]… [--timeout SECS]
-#                     [--fail-on-revert PATH]… -- <command> [args…]
+#                     [--fail-on-revert PATH]… [--mutants FILE] -- <command> [args…]
 #   scripts/agent/run -h | --help
 #
 # Local first: the command runs under `scripts/agent/locked cargo` (--check for fmt, clippy and test runs before a push)
@@ -78,6 +78,19 @@
 #                    --test NAME or another target, since doctests can't be built on their own.
 #                    It goes to CI, or to --host, and can't take --local or --artifact:
 #                    scripts/agent/run --fail-on-revert crates/ardia-fs/src/lib.rs -- cargo test -p ardia-app --lib replaced
+#   --mutants FILE   prove that the command notices each bug in FILE, which looks like a diff without line numbers:
+#                      == any answer is stored
+#                      crates/ardia-app/src/settings_services/reads.rs
+#                      -self.newest_reads.get(query) != Some(&read)
+#                      +false
+#                    Each "== name" starts a mutant. The - text has to be in the file exactly once; it can be part of a
+#                    line, or several lines. A mutant can have more edits, in more files. All of that is checked before
+#                    anything is sent. The command runs once as it is, which has to pass, then once with each mutant,
+#                    which has to fail. A mutant that survives, doesn't build or doesn't run to its end fails the run, and
+#                    the others still run: its build and its tests are each stopped after 3 times what the first run
+#                    took, 2 minutes at least.
+#                    The end lists every mutant with its time and the tests that caught it. It goes where
+#                    --fail-on-revert goes, with the same rules for `cargo test`, and not together with it.
 #   --timeout SECS   how long to wait for the CI or --host run (default 5400). Run this with run_in_background. CI itself
 #                    stops a command after 60 minutes; the default leaves it time to queue and to return its --artifact.
 # agent-check/<nonce> is public, so before anything is pushed there a run stops with 65 when a file named PRIVATE is
@@ -108,7 +121,7 @@ say() { printf 'run: %s\n' "$*" >&2; }
 here="$(cd "$(dirname "$0")" && pwd -P)"
 . "$here/../lib/current-copy.sh"
 refuse_old_copy "$0"
-check=0 wait="" as="${AC_LOCKED_AS:-}" mode=auto artifact="" runner=macos runner_given=0 timeout=5400 host="" downloads="" no_download=0 warm=0 reverts=()
+check=0 wait="" as="${AC_LOCKED_AS:-}" mode=auto artifact="" runner=macos runner_given=0 timeout=5400 host="" downloads="" no_download=0 warm=0 mutants="" reverts=()
 while [[ $# -gt 0 && "$1" != "--" ]]; do
   case "$1" in
     -h | --help) help ;;
@@ -117,7 +130,7 @@ while [[ $# -gt 0 && "$1" != "--" ]]; do
     --ci) mode=ci; shift ;;
     --warm) warm=1; shift ;;
     --no-download) no_download=1; shift ;;
-    --wait | --as | --artifact | --runner | --timeout | --host | --download | --fail-on-revert)
+    --wait | --as | --artifact | --runner | --timeout | --host | --download | --fail-on-revert | --mutants)
       [[ $# -ge 2 ]] || { say "$1 needs a value"; usage; }
       case "$1" in
         --host)
@@ -134,6 +147,10 @@ while [[ $# -gt 0 && "$1" != "--" ]]; do
           while [[ "$revert" == ?*/ ]]; do revert=${revert%/}; done
           [[ -n "$revert" && "$revert" != . && "$revert" != /* && "/$revert/" != */../* ]] || { say "--fail-on-revert takes a path inside the repository"; usage; }
           reverts+=("$revert")
+          ;;
+        --mutants)
+          [[ -z "$mutants" && -r "$2" && ! -d "$2" ]] || { say "--mutants takes one readable file"; usage; }
+          mutants="$(cd "$(dirname -- "$2")" && pwd -P)/${2##*/}"
           ;;
         --download)
           [[ "$2" =~ ^[0-9]{1,20}/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$ ]] || { say "--download takes RUN_ID/NAME, like 50951110938/linux-ci-bins-x64"; usage; }
@@ -156,17 +173,23 @@ if ((no_download == 1)); then
   [[ $mode != local && -z "$host" ]] || { say "--no-download works only on CI, so it can't take --local or --host"; usage; }
   mode=ci
 fi
-if ((${#reverts[@]} > 0)); then
-  [[ $mode != local ]] || { say "--fail-on-revert changes the checkout it runs in, so it can't take --local"; usage; }
-  [[ -z "$artifact" ]] || { say "--fail-on-revert ends without the fix, so what it leaves can't come back as an --artifact; run the command once more for that"; usage; }
+proof=""
+((${#reverts[@]} == 0)) || proof=--fail-on-revert
+if [[ -n "$mutants" ]]; then
+  [[ -z "$proof" ]] || { say "--mutants and --fail-on-revert each run the command their own way, so give one at a time"; usage; }
+  proof=--mutants
+fi
+if [[ -n "$proof" ]]; then
+  [[ $mode != local ]] || { say "$proof changes the checkout it runs in, so it can't take --local"; usage; }
+  [[ -z "$artifact" ]] || { say "$proof ends with changed code, so what it leaves can't come back as an --artifact; run the command once more for that"; usage; }
   [[ -n "$host" ]] || mode=ci
 fi
 if [[ -n "$host" ]]; then
   [[ $mode == auto ]] || { say "--host can't go with --local or --ci"; usage; }
   mode=host
 fi
-if ((warm == 1)) && [[ -z "$host" || -n "$artifact" || ${#reverts[@]} -gt 0 ]]; then
-  say "--warm keeps a checkout on another Mac, so it needs --host and can't take --artifact or --fail-on-revert"
+if ((warm == 1)) && [[ -z "$host" || -n "$artifact" || -n "$proof" ]]; then
+  say "--warm keeps a checkout on another Mac, so it needs --host and can't take --artifact, --fail-on-revert or --mutants"
   usage
 fi
 [[ -z "$wait" ]] && { [[ $mode == local || $mode == host ]] && wait=500 || wait=60; }
@@ -475,9 +498,26 @@ snapshot_failed() {
 }
 tree=$(GIT_INDEX_FILE="$index" git write-tree) || snapshot_failed "couldn't snapshot the working tree"
 head=$(git rev-parse -q --verify 'HEAD^{commit}') || snapshot_failed "another Mac or CI needs a commit to snapshot on"
+add_to_snapshot() {
+  local made=$1 folder=.agent-revert.${1##*.} file blob
+  cp "$here/revert-check" "$made/check" || return 1
+  for file in "$made"/*; do
+    blob=$(git hash-object -w --no-filters -- "$file") && GIT_INDEX_FILE="$index" git update-index --add --cacheinfo "100644,$blob,$folder/${file##*/}" || return 1
+  done
+  tree=$(GIT_INDEX_FILE="$index" git write-tree) || return 1
+  command_line="bash $folder/check $folder $command_line"
+}
+add_mutants() {
+  local made status
+  made=$(mktemp -d "${TMPDIR:-/tmp}/agent-run-revert.XXXXXXXX") || exit 1
+  node "$here/mutants.mjs" "$mutants" "$tree" "$made" "$index" && cp "$here/deadline" "$made/deadline" && add_to_snapshot "$made"
+  status=$?
+  rm -rf "$made"
+  [[ $status != 64 ]] || exit 64
+  [[ $status == 0 ]] || { say "couldn't prepare the mutants; nothing was sent"; exit 1; }
+}
 add_revert_check() {
-  local base revert added patch folder check_blob patch_blob
-  [[ "$command_line" != *gpui-checks.sh* ]] || { say "--fail-on-revert can't tell a failing test from code that doesn't build inside gpui-checks.sh; give it the cargo test command itself"; exit 64; }
+  local base revert added made
   base=$(git merge-base "$head" origin/main 2>/dev/null) || { say "--fail-on-revert needs origin/main to know what was there before; nothing was sent"; exit 1; }
   for revert in "${reverts[@]}"; do
     added=$(git --literal-pathspecs diff-tree -r --name-only --no-renames --diff-filter=A "$base" "$tree" -- "$revert") || exit 1
@@ -489,16 +529,16 @@ add_revert_check() {
     say "--fail-on-revert $revert would revert no line: it is the same as in origin/main (${base:0:12}), or there is no such path. Nothing was sent"
     exit 64
   done
-  patch=$(mktemp "${TMPDIR:-/tmp}/agent-run-revert.XXXXXXXX") || exit 1
-  folder=.agent-revert.${patch##*.}
-  git --literal-pathspecs diff-tree -r -p --binary --full-index --no-renames "$tree" "$base" -- "${reverts[@]}" >"$patch" &&
-    patch_blob=$(git hash-object -w --no-filters -- "$patch") && check_blob=$(git hash-object -w --no-filters -- "$here/revert-check") &&
-    GIT_INDEX_FILE="$index" git update-index --add --cacheinfo "100644,$check_blob,$folder/check" --cacheinfo "100644,$patch_blob,$folder/patch" &&
-    tree=$(GIT_INDEX_FILE="$index" git write-tree) || { rm -f "$patch"; say "couldn't prepare the revert; nothing was sent"; exit 1; }
-  rm -f "$patch"
-  command_line="bash $folder/check $folder $command_line"
+  made=$(mktemp -d "${TMPDIR:-/tmp}/agent-run-revert.XXXXXXXX") || exit 1
+  git --literal-pathspecs diff-tree -r -p --binary --full-index --no-renames "$tree" "$base" -- "${reverts[@]}" >"$made/patch" && add_to_snapshot "$made" ||
+    { rm -rf "$made"; say "couldn't prepare the revert; nothing was sent"; exit 1; }
+  rm -rf "$made"
 }
-((${#reverts[@]} == 0)) || add_revert_check
+[[ -z "$proof" || "$command_line" != *gpui-checks.sh* ]] || { say "$proof can't tell a failing test from code that doesn't build inside gpui-checks.sh; give it the cargo test command itself"; exit 64; }
+case $proof in
+  --fail-on-revert) add_revert_check ;;
+  --mutants) add_mutants ;;
+esac
 if [[ "$tree" == "$(git rev-parse 'HEAD^{tree}')" ]]; then
   commit=$head
 else

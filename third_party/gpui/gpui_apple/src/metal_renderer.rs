@@ -993,6 +993,7 @@ pub struct DeferredPresent {
     layer_opaque: bool,
     format_generation: u64,
     current_format_generation: Arc<AtomicU64>,
+    _chrome_lease: Option<Arc<DrawableLease>>,
 }
 
 impl DeferredPresent {
@@ -1148,6 +1149,7 @@ pub struct MetalRenderer {
     presents_with_transaction: bool,
     chrome_transaction: bool,
     chrome_surfaces: ChromeSurfaces,
+    chrome_frames: DrawablesInUse,
     display_link_mode: DisplayLinkMode,
     opaque: bool,
     shows_native_views: bool,
@@ -1522,6 +1524,7 @@ impl MetalRenderer {
             presents_with_transaction: false,
             chrome_transaction: false,
             chrome_surfaces: ChromeSurfaces::default(),
+            chrome_frames: DrawablesInUse::default(),
             display_link_mode: DisplayLinkMode::Detached,
             is_apple_gpu,
             is_unified_memory,
@@ -2086,6 +2089,11 @@ impl MetalRenderer {
             && self.deferred_present_ready.is_some()
     }
 
+    #[allow(missing_docs)]
+    pub fn chrome_frames_held(&self) -> usize {
+        self.chrome_frames.count()
+    }
+
     fn observe_display_time(&self, drawable: &ProtocolObject<dyn CAMetalDrawable>) {
         if let Some(observer) = &self.display_time_observer {
             let observed = self.observable_drawable(drawable);
@@ -2121,10 +2129,14 @@ impl MetalRenderer {
             }
             _ => None,
         };
+        let chrome_lease = matches!(frame, TransactionFrame::Chrome(_))
+            .then(|| Arc::new(self.chrome_frames.lease()));
         let on_ready = {
             let handoff = handoff.clone();
+            let chrome_lease = Cell::new(chrome_lease.clone());
             RcBlock::new(
                 move |buffer: ptr::NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
+                    chrome_lease.take();
                     let status = unsafe { buffer.as_ref() }.status();
                     if !handoff.mark_ready(status) {
                         return;
@@ -2169,6 +2181,7 @@ impl MetalRenderer {
                     layer_opaque,
                     format_generation,
                     current_format_generation: self.format_generation.clone(),
+                    _chrome_lease: chrome_lease,
                 });
             } else {
                 set_layer_opacity(&layer, layer_opaque);
@@ -7118,6 +7131,54 @@ mod tests {
         assert!(submitted.take().is_none());
         assert!(renderer.uses_chrome_surfaces());
         assert!(!showing());
+        Ok(())
+    }
+
+    #[test]
+    fn a_chrome_frame_is_held_until_it_is_both_rendered_and_let_go() -> Result<()> {
+        let (completed, completions) = std::sync::mpsc::channel();
+        let mut renderer = MetalRenderer::new(Default::default(), false, false)?;
+        renderer.update_drawable_size(size(DevicePixels(64), DevicePixels(64)));
+        let held = renderer.chrome_frames.clone();
+        renderer.set_deferred_present_ready(Some(Arc::new({
+            let held = held.clone();
+            move || completed.send(held.count()).unwrap()
+        })));
+        renderer.set_chrome_transaction(true);
+
+        let stall = renderer.stall_gpu_queue()?;
+        let superseded = renderer.draw(&Scene::default());
+        drop(
+            renderer
+                .take_deferred_present()
+                .context("a deferred frame")?,
+        );
+        assert_eq!(renderer.chrome_frames_held(), 1, "the GPU still draws it");
+        stall.release();
+        assert!(finished(superseded)?);
+        let guard = Duration::from_secs(30);
+        assert_eq!(completions.recv_timeout(guard)?, 0);
+
+        let rendered = renderer.draw(&Scene::default());
+        let waiting = renderer
+            .take_deferred_present()
+            .context("a deferred frame")?;
+        assert!(finished(rendered)?);
+        assert_eq!(
+            completions.recv_timeout(guard)?,
+            1,
+            "it still waits to show"
+        );
+        waiting.present();
+        assert_eq!(renderer.chrome_frames_held(), 0);
+
+        let stall = renderer.stall_gpu_queue()?;
+        let last = renderer.draw(&Scene::default());
+        stall.release();
+        drop(renderer);
+        assert!(finished(last)?);
+        completions.recv_timeout(guard)?;
+        assert_eq!(held.count(), 0, "closing the window leaves nothing held");
         Ok(())
     }
 

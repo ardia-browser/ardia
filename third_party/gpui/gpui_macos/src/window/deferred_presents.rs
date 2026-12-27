@@ -1,4 +1,7 @@
-use super::{FrameSource, MacWindowState, gesture_present, layout_writes, native_views};
+use super::{
+    FrameSource, MacWindowState, frame_drawable::MAX_DEFERRED_DRAWABLES, gesture_present,
+    layout_writes, native_views,
+};
 use crate::renderer::{DeferredPresent, DeferredPresentReady};
 use dispatch2::{
     _dispatch_source_type_data_add, DispatchObject, DispatchQueue, DispatchRetained, DispatchSource,
@@ -108,10 +111,14 @@ impl<P: Pending, L: Supersedes> DeferredPresents<P, L> {
         });
     }
 
-    fn needs_replacement(&mut self) -> bool {
+    fn needs_replacement(&mut self, refused_a_frame: bool) -> bool {
         self.pending.is_empty()
-            && self.carried.is_some()
-            && !mem::replace(&mut self.requested_replacement, true)
+            && (refused_a_frame
+                || self.carried.is_some() && !mem::replace(&mut self.requested_replacement, true))
+    }
+
+    pub(super) fn has_room(&self, held_by_the_gpu: usize) -> bool {
+        self.len().max(held_by_the_gpu) < MAX_DEFERRED_DRAWABLES
     }
 
     fn with_carried(&mut self, layout: L) -> L {
@@ -266,7 +273,8 @@ fn present_ready(window_state: &Rc<Mutex<MacWindowState>>) {
     }
     let mut lock = window_state.lock();
     let Some((present, mut layout)) = lock.deferred_presents.take_ready() else {
-        if lock.deferred_presents.needs_replacement()
+        let refused_a_frame = lock.unpresented_frames > 0;
+        if lock.deferred_presents.needs_replacement(refused_a_frame)
             && !lock.closed.load(std::sync::atomic::Ordering::Acquire)
             && lock.commit_request.request()
         {
@@ -346,6 +354,7 @@ fn present_ready(window_state: &Rc<Mutex<MacWindowState>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui_apple::metal_renderer::{DrawableLease, DrawablesInUse};
     use std::cell::Cell;
 
     struct Frame {
@@ -523,10 +532,10 @@ mod tests {
         for (index, frame) in frames.into_iter().enumerate() {
             frame.stale.set(true);
             queue.push(frame, Placements(vec![]));
-            assert!(!queue.needs_replacement());
+            assert!(!queue.needs_replacement(false));
             assert!(queue.take_ready().is_none());
-            assert_eq!(queue.needs_replacement(), index != 1);
-            assert!(!queue.needs_replacement());
+            assert_eq!(queue.needs_replacement(false), index != 1);
+            assert!(!queue.needs_replacement(false));
             if index == 1 {
                 queue.supersede_all(Placements(vec![]));
             }
@@ -619,7 +628,7 @@ mod tests {
                     frame.present();
                     self.placed.extend(layout.0);
                 }
-                None => self.replacement_owed |= self.queue.needs_replacement(),
+                None => self.replacement_owed |= self.queue.needs_replacement(false),
             }
         }
 
@@ -698,6 +707,211 @@ mod tests {
                     Some(&window.planned),
                     "{events:?} never placed the newest layout"
                 );
+            }
+        }
+    }
+
+    struct HeldFrame {
+        size: u32,
+        ready: Rc<Cell<bool>>,
+        stale: Rc<Cell<bool>>,
+        _lease: Rc<DrawableLease>,
+    }
+
+    impl Pending for HeldFrame {
+        fn is_ready(&self) -> bool {
+            self.ready.get()
+        }
+
+        fn is_stale(&self) -> bool {
+            self.stale.get()
+        }
+    }
+
+    struct Unfinished {
+        ready: Rc<Cell<bool>>,
+        stale: Rc<Cell<bool>>,
+        lease: Rc<DrawableLease>,
+    }
+
+    #[derive(Default)]
+    struct StalledWindow {
+        queue: DeferredPresents<HeldFrame, Placements>,
+        in_use: DrawablesInUse,
+        gpu: VecDeque<Unfinished>,
+        size: u32,
+        shown: Option<u32>,
+        wanted: bool,
+        refused: bool,
+        completed: bool,
+        replacement_owed: bool,
+        parked: bool,
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum Step {
+        Draw,
+        Resize,
+        Finish,
+        Fail,
+        Present,
+        Replace,
+        Park,
+        Show,
+    }
+
+    const STALLED_STEPS: [Step; 8] = [
+        Step::Draw,
+        Step::Resize,
+        Step::Finish,
+        Step::Fail,
+        Step::Present,
+        Step::Replace,
+        Step::Park,
+        Step::Show,
+    ];
+
+    impl StalledWindow {
+        fn draw(&mut self) {
+            if self.parked {
+                self.refused = false;
+                self.queue.supersede_all(Placements(Vec::new()));
+                return;
+            }
+            if !self.queue.has_room(self.in_use.count()) {
+                self.refused = true;
+                return;
+            }
+            let ready = Rc::new(Cell::new(false));
+            let stale = Rc::new(Cell::new(false));
+            let lease = Rc::new(self.in_use.lease());
+            self.gpu.push_back(Unfinished {
+                ready: ready.clone(),
+                stale: stale.clone(),
+                lease: lease.clone(),
+            });
+            self.queue.push(
+                HeldFrame {
+                    size: self.size,
+                    ready,
+                    stale,
+                    _lease: lease,
+                },
+                Placements(Vec::new()),
+            );
+            self.wanted = false;
+            self.refused = false;
+        }
+
+        fn complete(&mut self, failed: bool) {
+            if let Some(Unfinished {
+                ready,
+                stale,
+                lease,
+            }) = self.gpu.pop_front()
+            {
+                drop(lease);
+                if failed { stale } else { ready }.set(true);
+                self.completed = true;
+            }
+        }
+
+        fn step(&mut self, step: Step) {
+            match step {
+                Step::Draw => {
+                    self.wanted = true;
+                    self.draw();
+                }
+                Step::Resize => {
+                    self.size += 1;
+                    self.queue.invalidate_geometry();
+                    self.wanted = true;
+                    self.draw();
+                }
+                Step::Finish => self.complete(false),
+                Step::Fail => self.complete(true),
+                Step::Present => {
+                    if !mem::take(&mut self.completed) {
+                        return;
+                    }
+                    match self.queue.take_ready() {
+                        Some((frame, _)) => {
+                            self.shown = Some(frame.size);
+                            if self.refused {
+                                self.draw();
+                            }
+                        }
+                        None => self.replacement_owed |= self.queue.needs_replacement(self.refused),
+                    }
+                }
+                Step::Replace => {
+                    if mem::take(&mut self.replacement_owed) {
+                        self.draw();
+                    }
+                }
+                Step::Park => {
+                    self.parked = true;
+                    self.queue.invalidate_geometry();
+                }
+                Step::Show => {
+                    if mem::take(&mut self.parked) {
+                        self.draw();
+                    }
+                }
+            }
+        }
+
+        fn held(&self) -> usize {
+            let rendered = self
+                .queue
+                .pending
+                .iter()
+                .filter(|(frame, _)| frame.is_ready() || frame.is_stale())
+                .count();
+            self.gpu.len() + rendered
+        }
+
+        fn settle(&mut self) {
+            self.step(Step::Show);
+            while !self.gpu.is_empty() || self.completed || self.replacement_owed {
+                self.step(Step::Finish);
+                self.step(Step::Present);
+                self.step(Step::Replace);
+            }
+        }
+    }
+
+    #[test]
+    fn no_order_of_resizes_and_gpu_results_passes_the_frame_limit_or_loses_the_newest_size() {
+        const STEPS: u32 = 7;
+        let choices = STALLED_STEPS.len();
+        for sequence in 0..choices.pow(STEPS) {
+            let mut window = StalledWindow::default();
+            let mut code = sequence;
+            let mut steps = Vec::new();
+            for _ in 0..STEPS {
+                let step = STALLED_STEPS[code % choices];
+                code /= choices;
+                steps.push(step);
+                window.step(step);
+                assert!(
+                    window.held() <= MAX_DEFERRED_DRAWABLES,
+                    "{steps:?} holds {} frames",
+                    window.held()
+                );
+            }
+            window.settle();
+            assert!(!window.wanted, "{steps:?} never drew the wanted frame");
+            assert_eq!(window.in_use.count(), 0, "{steps:?} still counts a frame");
+            let draws = steps
+                .iter()
+                .any(|step| matches!(step, Step::Draw | Step::Resize));
+            let failures = steps
+                .iter()
+                .filter(|step| matches!(step, Step::Fail))
+                .count();
+            if draws && failures < 2 {
+                assert_eq!(window.shown, Some(window.size), "{steps:?}");
             }
         }
     }

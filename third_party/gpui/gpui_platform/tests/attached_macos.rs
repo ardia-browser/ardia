@@ -165,6 +165,7 @@ mod macos {
         a_frame_without_the_fade_hides_its_layer_while_a_later_fade_waits,
         own_window_keeps_material_changes_for_the_frame_that_presents_them,
         material_motion_submits_on_the_first_display_link_callback,
+        resizing_or_hiding_behind_a_stalled_gpu_keeps_the_frame_limit,
         a_parked_window_awaits_no_presentation,
         a_parked_unseen_window_keeps_placing_its_pages,
         parked_window_missed = parked_window::run_missed,
@@ -6605,6 +6606,192 @@ mod macos {
                 .all(|(_, pending)| *pending <= QUEUED_FRAMES)
         );
         assert_eq!(window.debug_state()["composited_groups"]["placed"], 1);
+        set_host_visible(&host, false);
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum StalledMotion {
+        Link,
+        Gesture,
+        GestureThatEndsFirst,
+    }
+
+    fn resizing_or_hiding_behind_a_stalled_gpu_keeps_the_frame_limit() {
+        check_resizes_behind_a_stalled_gpu(StalledMotion::Link);
+        check_resizes_behind_a_stalled_gpu(StalledMotion::Gesture);
+        check_resizes_behind_a_stalled_gpu(StalledMotion::GestureThatEndsFirst);
+    }
+
+    fn check_resizes_behind_a_stalled_gpu(motion: StalledMotion) {
+        const UNFINISHED_FRAMES: usize = 3;
+        let platform = MacPlatform::new_attached();
+        let host = display_link_host();
+        let (window, view) = open_hosted(&platform, 107, &host, None);
+        let window: Rc<dyn PlatformWindow> = window.into();
+        let source = window.debug_state()["frame_source"].clone();
+        if source["kind"] != "CAMetalDisplayLink"
+            || (motion != StalledMotion::Link && source["gesture_present"] != true)
+        {
+            return;
+        }
+        window.set_background_appearance(WindowBackgroundAppearance::LiquidGlass);
+        window.on_resize(Box::new(|_, _| {}));
+        set_host_visible(&host, true);
+        start_link_burst(&*window);
+        let stall = gpui_macos::stall_gpu_queue(&*window).expect("a stalled GPU queue");
+        let composited = |window: &dyn PlatformWindow| {
+            window.debug_state()["composited_groups"]["frames"]
+                .as_u64()
+                .expect("the window counts its composited frames")
+        };
+        let composited_before = composited(&*window);
+        let moving = Rc::new(Cell::new(true));
+        let asked = Rc::new(Cell::new(0usize));
+        let asked_in_gesture = Rc::new(Cell::new(0usize));
+        let refused_in_gesture = Rc::new(Cell::new(0usize));
+        let layer_width = |window: &dyn PlatformWindow| {
+            window.debug_state()["renderer"]["layer"]["drawable_size"][0]
+                .as_f64()
+                .expect("the window reports its layer's width")
+        };
+        let newest_width = 720. * f64::from(window.scale_factor());
+        let drawn_width = Rc::new(Cell::new(0.));
+        let submitted = Rc::new(RefCell::new(Vec::new()));
+        let waker = window.frame_waker().unwrap();
+        window.on_request_frame(Box::new({
+            let window = Rc::downgrade(&window);
+            let (moving, asked, asked_in_gesture, refused_in_gesture) = (
+                moving.clone(),
+                asked.clone(),
+                asked_in_gesture.clone(),
+                refused_in_gesture.clone(),
+            );
+            let (drawn_width, submitted, waker) =
+                (drawn_width.clone(), submitted.clone(), waker.clone());
+            move |_| {
+                let window = window.upgrade().unwrap();
+                let step = asked.replace(asked.get() + 1);
+                let mut scene = sliding_fade(step % SLIDE_STEPS, window.scale_factor());
+                scene.traffic_lights = Some((point(px(18. + step as f32), px(26.)), 1.));
+                let in_gesture = in_gesture_mode(&*window);
+                gpui_macos::wait_for_drawable(&*window).expect("a drawable to draw into");
+                let drew = window.draw(&scene);
+                if in_gesture {
+                    asked_in_gesture.set(asked_in_gesture.get() + 1);
+                    refused_in_gesture.set(refused_in_gesture.get() + usize::from(!drew));
+                }
+                if drew {
+                    drawn_width.set(layer_width(&*window));
+                    submitted.borrow_mut().push(
+                        gpui_macos::take_last_frame(&*window).expect("a drawn frame is submitted"),
+                    );
+                }
+                if moving.get() {
+                    waker();
+                }
+            }
+        }));
+        waker();
+        let keep_moving = |seconds: f64| {
+            let started = std::time::Instant::now();
+            while started.elapsed().as_secs_f64() < seconds {
+                window.begin_material_motion();
+                run_main_queue(0.01);
+            }
+        };
+        let mut held = Vec::new();
+        let mut gesture_callbacks = Vec::new();
+        for (width, hides) in [
+            (800., false),
+            (780., false),
+            (760., false),
+            (740., true),
+            (720., true),
+        ] {
+            unsafe {
+                let frame = Rect {
+                    x: 0.,
+                    y: 0.,
+                    width,
+                    height: 600.,
+                };
+                let _: () = msg_send![view, setFrame: frame];
+            }
+            if hides {
+                set_host_visible(&host, false);
+                run_main_queue(0.02);
+                set_host_visible(&host, true);
+                waker();
+            }
+            if motion == StalledMotion::Link {
+                let before = asked.get();
+                assert!(
+                    run_main_queue_until(|| asked.get() >= before + 10),
+                    "the window keeps asking for frames at {width}: {}",
+                    window.debug_state()
+                );
+            } else {
+                assert!(
+                    run_main_queue_until(|| {
+                        window.begin_material_motion();
+                        in_gesture_mode(&*window)
+                    }),
+                    "the motion presents like a gesture at {width}: {}",
+                    window.debug_state()
+                );
+                asked_in_gesture.set(0);
+                refused_in_gesture.set(0);
+                keep_moving(0.1);
+                gesture_callbacks.push((width, asked_in_gesture.get(), refused_in_gesture.get()));
+            }
+            held.push((
+                width,
+                submitted.borrow().len(),
+                composited(&*window) - composited_before,
+            ));
+        }
+        if motion == StalledMotion::GestureThatEndsFirst {
+            assert!(run_main_queue_until(|| !in_gesture_mode(&*window)));
+        }
+        stall.release();
+        assert!(
+            held.iter()
+                .all(|(_, frames, _)| *frames <= UNFINISHED_FRAMES),
+            "the GPU has finished nothing, yet more than {UNFINISHED_FRAMES} frames were drawn \
+             (width, frames, frames with groups), {motion:?}: {held:?}"
+        );
+        assert!(
+            gesture_callbacks
+                .iter()
+                .all(|(_, _, refused)| *refused == 0),
+            "a gesture ran the frame callback for frames the full GPU then refused \
+             (width, callbacks, refused, each in 100 ms), {motion:?}: {gesture_callbacks:?}"
+        );
+        assert!(
+            run_main_queue_until(|| {
+                if motion == StalledMotion::Gesture {
+                    window.begin_material_motion();
+                }
+                drawn_width.get() == newest_width
+            }),
+            "the resized window draws once the GPU catches up: {}",
+            window.debug_state()
+        );
+        moving.set(false);
+        assert!(
+            run_main_queue_until(|| {
+                window.debug_state()["renderer"]["deferred_presents_pending"] == 0
+                    && !window.awaits_presentation()
+            }),
+            "the newest frame reaches the screen: {}",
+            window.debug_state()
+        );
+        for rendered in submitted.take() {
+            rendered().expect("every submitted frame renders");
+        }
+        let surface = bound_surface(metal_layer(&*window));
+        let shown: isize = unsafe { msg_send![surface, width] };
+        assert_eq!(shown, newest_width as isize);
         set_host_visible(&host, false);
     }
 

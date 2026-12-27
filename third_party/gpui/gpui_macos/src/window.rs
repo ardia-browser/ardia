@@ -1064,6 +1064,13 @@ impl MacWindowState {
         }
     }
 
+    pub(in crate::window) fn is_out_of_chrome_frames(&self) -> bool {
+        self.renderer.uses_chrome_surfaces()
+            && !self
+                .deferred_presents
+                .has_room(self.renderer.chrome_frames_held())
+    }
+
     fn draws_a_frame(&self) -> bool {
         self.in_frame_callback || self.in_commit_frame || self.in_link_step
     }
@@ -2516,12 +2523,9 @@ impl MacWindow {
                 || native_view_layout.changes_composited_groups(&this)
                 || (link_callback && !supports_gesture_present));
         this.renderer.set_chrome_transaction(chrome_transaction);
-        if link_callback
-            && this.renderer.uses_chrome_surfaces()
-            && this.deferred_presents.len() >= frame_drawable::MAX_DEFERRED_DRAWABLES
-        {
+        if this.is_out_of_chrome_frames() {
             this.renderer.set_frame_drawable(None);
-            this.frame_drawable_discarded = true;
+            this.frame_drawable_discarded |= this.in_frame_callback;
             this.unpresented_frames = this.unpresented_frames.saturating_add(1);
             return false;
         }

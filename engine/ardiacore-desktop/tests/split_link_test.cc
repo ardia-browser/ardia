@@ -82,6 +82,13 @@ struct DesktopOpenedTab {
   bool foreign = false;
   std::string opener_key;
 };
+struct OpenedByUser {
+  static const OpenedByUser* FromWebContents(content::WebContents* contents) {
+    static const OpenedByUser opened;
+    return contents->url == "https://b.example/" ? &opened : nullptr;
+  }
+};
+void WatchPostedDocuments(content::WebContents*) {}
 const std::string kDesktopOfferedPrefix = "offered:";
 
 struct DesktopHostCore {
@@ -112,6 +119,7 @@ int main() {
     assert(!offer(other_model, "https://other.example/popup").payload.Flag("split"));
     const DesktopOpenedTab link = offer(model, params.url);
     assert(link.payload.Flag("split"));
+    assert(link.payload.Flag("userGesture"));
     assert(!link.payload.Flag("foreground"));
     assert(link.opener_key == "page");
     assert(!offer(model, "https://a.example/popup").payload.Flag("split"));

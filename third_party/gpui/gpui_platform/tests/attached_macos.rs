@@ -6750,9 +6750,16 @@ mod macos {
                 composited(&*window) - composited_before,
             ));
         }
+        moving.set(false);
         if motion == StalledMotion::GestureThatEndsFirst {
             assert!(run_main_queue_until(|| !in_gesture_mode(&*window)));
         }
+        run_main_queue(0.1);
+        assert_ne!(
+            drawn_width.get(),
+            newest_width,
+            "the full GPU leaves the newest size undrawn, {motion:?}"
+        );
         stall.release();
         assert!(
             held.iter()
@@ -6774,10 +6781,9 @@ mod macos {
                 }
                 drawn_width.get() == newest_width
             }),
-            "the resized window draws once the GPU catches up: {}",
+            "the resized window draws by itself once the GPU catches up, {motion:?}: {}",
             window.debug_state()
         );
-        moving.set(false);
         assert!(
             run_main_queue_until(|| {
                 window.debug_state()["renderer"]["deferred_presents_pending"] == 0

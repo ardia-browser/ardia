@@ -106,6 +106,8 @@ pub struct Tracked {
     closing_requests: HashMap<u32, u64>,
     early: VecDeque<(u32, Signal)>,
     posting: Option<(Option<u32>, String)>,
+    #[cfg(test)]
+    owner_locked_at_claim: bool,
 }
 
 impl Tracked {
@@ -1214,6 +1216,10 @@ async fn withdrawals_loop(
                     due.remove(&server);
                     let claim = NEXT_WITHDRAWAL.fetch_add(1, Ordering::Relaxed);
                     tracked.closing_requests.insert(server, claim);
+                    #[cfg(test)]
+                    {
+                        tracked.owner_locked_at_claim = state.service.is_locked();
+                    }
                     let shared = shared.clone();
                     let connection = connection.clone();
                     tasks.push(Box::pin(async move {
@@ -3270,16 +3276,12 @@ mod tests {
         env.adopt(&conn, Desktop);
         let mut withdrawals =
             Withdrawals::start(env.notifier.shared.clone(), Arc::default(), conn).unwrap();
-        let service = &env.notifier.shared.state(Desktop).service;
-        std::thread::scope(|scope| {
-            let mut tracked = env.tracked(Desktop);
-            tracked.withdrawals.insert(42, "closing".into());
-            scope.spawn(|| withdrawals.schedule_servers(Desktop, &[42], Instant::now()));
-            wait_until(CALL_WAIT, || service.is_locked());
-            std::thread::sleep(Duration::from_millis(50));
-            assert!(service.is_locked());
-        });
+        env.tracked(Desktop)
+            .withdrawals
+            .insert(42, "closing".into());
+        withdrawals.schedule_servers(Desktop, &[42], Instant::now());
         env.heard.close(42);
+        assert!(env.tracked(Desktop).owner_locked_at_claim);
         env.wait_withdrawals(Desktop);
     }
 

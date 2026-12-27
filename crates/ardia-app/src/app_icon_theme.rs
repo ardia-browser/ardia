@@ -193,6 +193,12 @@ impl AppCoordinator {
 
     pub(crate) fn sync_app_icon_theme(&self) {
         if sync_theme(self.app_icon_theme_seed()) {
+            if ardia_state::platform::PlatformProfile::current()
+                .capabilities
+                .app_icon_tint()
+            {
+                self.apply_app_icon();
+            }
             self.signal.emit(ardia_ui::host_data::HostTopics::SYNC);
         }
     }

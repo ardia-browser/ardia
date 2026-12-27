@@ -100,11 +100,10 @@ Ardia never creates the folder. `ardia config init` does, or the user does.
   windows, shown on the Mac, Windows and Linux with X11. Set it to `false` to open new Little Ardia windows at the
   normal level, so they go behind the app you click. Windows already open keep their level, and the pin in Little
   Ardia's bar changes one window. Wayland has no way to keep a window on top, so there the key does nothing.
-- `appIconTintWithTheme` (`true`; this Mac only, not synced) is Settings › Appearance › Look › Tint the Default icon
-  with the profile color, shown on the Mac under App Icon. On, the Winter (default) Dock icon takes the active
-  profile's theme color and follows profile switches. Off, it stays the neutral icon that ships with Ardia across
-  every profile, and turning it back on re-tints it at once. Other icons, Tinted and Clear icon styles, and dev
-  builds never tint.
+- `appIconTintWithTheme` defaults to `true` and stays on this device. In Settings › Appearance › Look, use
+  Tint the Default icon with the profile color. On Windows the window and taskbar icons follow the active profile.
+  On macOS the Dock icon follows it. Turn tint off to restore the neutral Default icon. Choosing another icon overrides the tint.
+  On macOS, Tinted and Clear icon styles and development builds keep their own icons.
 - `slidingTabHighlight` (`true`) slides the selected tab's highlight to the tab you switch to, in the sidebar and in
   tabs across the top. Off, it appears there at once. Reduce Motion always turns it off.
 - `mouseGestures` (`false`) turns on Edge-style mouse gestures on the Mac: hold the right button over a page and draw

@@ -263,7 +263,8 @@ model of the slot's `Vec` passed 6 GB at two steps, so a bounded harness for it 
    handling in the engine; consent-gated restart and hang counts in `ardia-telemetry`.
 4. **Flip and delete.** Out-of-process becomes the default on all three desktop OSes after a nightly cycle with the
    perf gate green; the in-process `ArdiaAppStart` path, `attached_*_application` and the engine-owned message pump
-   integration are deleted.
+   integration are deleted, with the patches that only served them
+   ([headless-patch-retirement.md](headless-patch-retirement.md)).
 
 Each step ships on its own and can be reverted alone.
 

@@ -1591,6 +1591,7 @@ mod tests {
                 focused: true,
                 state: crate::commands::ExtensionWindowState::Normal,
                 popup: false,
+                place: None,
                 profile: None,
                 incognito: false,
             },

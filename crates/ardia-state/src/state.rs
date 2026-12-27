@@ -3,7 +3,7 @@ use crate::bookmarks::BookmarkTree;
 use crate::closed::{ClearedTabs, ClosedEntry, ClosedLists, LeftHistory};
 use crate::downloads::DownloadList;
 use crate::groups::{self, Groups, TabGroup};
-use crate::history::History;
+use crate::history::{History, HistoryMap};
 use crate::ids::{GroupId, ProfileId, SplitId, TabId, WindowId};
 use crate::model::{EffectiveLayout, Millis, PageKind, SidebarSide, TabLayout, TabPin};
 use crate::omnibox::suggest::SuggestionIndex;
@@ -22,7 +22,6 @@ use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
-pub type HistoryMap = IndexMap<String, Arc<History>>;
 pub type BookmarkMap = IndexMap<String, Arc<BookmarkTree>>;
 pub type ProfileMap = IndexMap<ProfileId, Arc<Profile>>;
 pub type WindowMap = IndexMap<WindowId, Arc<BrowserWindow>>;
@@ -1018,7 +1017,8 @@ impl BrowserState {
     }
 
     pub fn suggestion_history(&self, profile: &ProfileId) -> Option<&Arc<History>> {
-        self.history_of(&profile.suggestion_source())
+        self.history
+            .suggested(&self.engine_profile(&profile.suggestion_source()))
             .filter(|_| self.settings.command_bar_history)
     }
 

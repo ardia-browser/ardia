@@ -1,11 +1,23 @@
+use crate::system_setup::DefaultRequest;
 pub use desktop::DesktopSystem as PlatformSystem;
 
 pub(crate) fn confirmed_default(_calls: &PlatformSystem) -> bool {
     false
 }
 
+pub(crate) fn set_default_from_settings() -> DefaultRequest {
+    if desktop::set_default() {
+        DefaultRequest::Started(None)
+    } else {
+        DefaultRequest::Failed
+    }
+}
+
 pub mod desktop {
-    use std::process::{Command, Stdio};
+    use std::io::{ErrorKind, Read};
+    use std::os::fd::AsRawFd;
+    use std::os::unix::process::CommandExt;
+    use std::process::{ChildStdout, Command, Stdio};
     use std::time::{Duration, Instant};
 
     use crate::system_setup::{
@@ -14,6 +26,7 @@ pub mod desktop {
     };
 
     const XDG_SETTINGS_WAIT: Duration = Duration::from_secs(10);
+    const ANSWER_LIMIT: usize = 1 << 20;
     const WEB_SCHEMES: [&str; 2] = ["x-scheme-handler/http", "x-scheme-handler/https"];
 
     pub fn xdg_settings_command(args: &[&str], current_desktop: &str) -> Command {
@@ -41,30 +54,47 @@ pub mod desktop {
         answer(command)
     }
 
-    fn answer(mut command: Command) -> Option<Vec<u8>> {
+    fn answer(command: Command) -> Option<Vec<u8>> {
+        run(command, true, out_of_time())
+    }
+
+    fn out_of_time() -> impl FnMut() -> bool {
+        let deadline = Instant::now() + XDG_SETTINGS_WAIT;
+        move || Instant::now() >= deadline
+    }
+
+    pub(super) fn run(
+        mut command: Command,
+        keeps_output: bool,
+        mut expired: impl FnMut() -> bool,
+    ) -> Option<Vec<u8>> {
         let program = command.get_program().to_string_lossy().into_owned();
-        let mut child = command
+        command
             .stdin(Stdio::null())
-            .stdout(Stdio::piped())
+            .stdout(if keeps_output {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .stderr(Stdio::null())
-            .spawn()
+            .process_group(0);
+        let mut child = crate::spawn::spawn(&mut command)
             .inspect_err(|problem| log::warn!("[system] {program} didn't start: {problem}"))
             .ok()?;
-        let deadline = Instant::now() + XDG_SETTINGS_WAIT;
+        let mut pipe = child.stdout.take().filter(never_waits);
+        let mut out = Vec::new();
         loop {
-            match child.try_wait() {
-                Ok(Some(status)) => {
-                    let mut out = Vec::new();
-                    if let Some(mut stdout) = child.stdout.take() {
-                        let _ = std::io::Read::read_to_end(&mut stdout, &mut out);
-                    }
-                    return status.success().then_some(out);
-                }
-                Ok(None) if Instant::now() < deadline => {
-                    std::thread::sleep(Duration::from_millis(20))
-                }
+            let ended = child.try_wait();
+            if let Some(pipe) = &mut pipe {
+                take_ready(pipe, &mut out);
+            }
+            match ended {
+                Ok(Some(status)) => return status.success().then_some(out),
+                Ok(None) if !expired() => std::thread::sleep(Duration::from_millis(20)),
                 _ => {
-                    let _ = child.kill();
+                    unsafe {
+                        libc::killpg(child.id() as libc::pid_t, libc::SIGKILL);
+                    }
                     let _ = child.wait();
                     log::warn!("[system] {program} didn't answer in time");
                     return None;
@@ -73,8 +103,40 @@ pub mod desktop {
         }
     }
 
+    fn never_waits(pipe: &ChildStdout) -> bool {
+        let fd = pipe.as_raw_fd();
+        let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+        flags >= 0 && unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } >= 0
+    }
+
+    fn take_ready(pipe: &mut ChildStdout, out: &mut Vec<u8>) {
+        let mut buffer = [0; 4096];
+        for _ in 0..ANSWER_LIMIT / buffer.len() {
+            match pipe.read(&mut buffer) {
+                Ok(0) => return,
+                Ok(read) => {
+                    out.extend_from_slice(&buffer[..read.min(ANSWER_LIMIT - out.len())]);
+                }
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                Err(_) => return,
+            }
+        }
+    }
+
     fn own_id() -> String {
         desktop_id(std::env::var("FLATPAK_ID").ok().as_deref())
+    }
+
+    pub(super) fn set_default() -> bool {
+        let command = xdg_settings_command(
+            &["set", "default-web-browser", &own_id()],
+            &current_desktop(),
+        );
+        let set = run(command, false, out_of_time()).is_some();
+        if !set {
+            log::warn!("[system] xdg-settings couldn't set Ardia as the default browser");
+        }
+        set
     }
 
     pub struct DesktopSystem;
@@ -90,8 +152,7 @@ pub mod desktop {
         }
 
         fn set_default_browser(&self) -> bool {
-            xdg_settings(&["set", "default-web-browser", &own_id()]).is_some()
-                && self.is_default_browser()
+            set_default() && self.is_default_browser()
         }
 
         fn in_dock(&self) -> Option<bool> {
@@ -114,6 +175,9 @@ pub mod desktop {
 
 #[cfg(test)]
 mod tests {
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
     use super::desktop;
 
     #[test]
@@ -131,5 +195,110 @@ mod tests {
         assert_eq!(removed("Hyprland"), ["BROWSER", "XDG_CURRENT_DESKTOP"]);
         assert!(removed("ubuntu:GNOME").is_empty());
         assert!(removed("").is_empty());
+    }
+
+    struct Holder(libc::pid_t);
+
+    impl Holder {
+        fn named(text: &str) -> Self {
+            Self(text.trim().parse().expect("the helper names its child"))
+        }
+
+        fn runs(&self) -> bool {
+            crate::posix::read_lossy(format!("/proc/{}/stat", self.0)).is_some_and(|stat| {
+                let (_, state) = stat.rsplit_once(')').unwrap();
+                !state.starts_with(" Z")
+            })
+        }
+    }
+
+    impl Drop for Holder {
+        fn drop(&mut self) {
+            unsafe {
+                libc::kill(self.0, libc::SIGKILL);
+            }
+        }
+    }
+
+    fn in_time<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+        let (done, finished) = std::sync::mpsc::channel();
+        crate::counted::thread_under("test-helper", crate::counted::token(), move || {
+            let _ = done.send(work());
+        })
+        .unwrap();
+        finished
+            .recv_timeout(Duration::from_secs(20))
+            .expect("the helper's caller is still waiting")
+    }
+
+    fn shell(script: &str, argument: &std::path::Path) -> Command {
+        let mut command = Command::new("sh");
+        command.args(["-c", script, "sh"]).arg(argument);
+        command
+    }
+
+    #[test]
+    fn a_child_that_keeps_the_output_open_holds_nobody_up() {
+        let command = shell("sleep 60 & echo $!", "".as_ref());
+        let out = in_time(move || desktop::run(command, true, || false));
+        let holder = Holder::named(std::str::from_utf8(&out.unwrap()).unwrap());
+        assert!(holder.runs(), "the output was still open");
+    }
+
+    #[test]
+    fn an_answer_longer_than_the_pipe_arrives_whole() {
+        let long = "head -c 300000 /dev/zero | tr '\\0' y";
+        let out = in_time(move || desktop::run(shell(long, "".as_ref()), true, || false));
+        assert_eq!(out.unwrap(), vec![b'y'; 300_000]);
+    }
+
+    #[test]
+    fn a_child_that_never_stops_writing_holds_nobody_up() {
+        let endless = "yes | head -c 200000000 &";
+        let out = in_time(move || desktop::run(shell(endless, "".as_ref()), true, || false));
+        assert!(out.is_some_and(|out| out.len() <= 1 << 20));
+    }
+
+    #[test]
+    fn a_helper_out_of_time_is_stopped_with_its_children() {
+        let named = tempfile::NamedTempFile::new().unwrap();
+        let path = named.path().to_owned();
+        let name = move || std::fs::read_to_string(&path).unwrap();
+        let ready = name.clone();
+        let command = shell("sleep 60 & echo $! > \"$1\"; wait", named.path());
+        let out = in_time(move || desktop::run(command, true, || ready().ends_with('\n')));
+        assert_eq!(out, None);
+        let holder = Holder::named(&name());
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while holder.runs() {
+            assert!(Instant::now() < deadline, "its child still runs");
+            std::thread::yield_now();
+        }
+    }
+
+    #[test]
+    fn a_command_run_for_its_effect_gets_no_pipe() {
+        let script = "[ \"$(readlink /proc/$$/fd/1)\" = /dev/null ]";
+        assert!(desktop::run(shell(script, "".as_ref()), false, || false).is_some());
+        assert!(desktop::run(shell(script, "".as_ref()), true, || false).is_none());
+    }
+
+    #[test]
+    fn settings_takes_the_next_request_while_a_helpers_child_still_runs() {
+        let named = tempfile::NamedTempFile::new().unwrap();
+        let path = named.path().to_str().unwrap().to_owned();
+        in_time(move || {
+            crate::platform::browser_settings::check_browser_settings(
+                "held-output",
+                Some(("ARDIA_TEST_HOLDERS", &path)),
+            );
+        });
+        let holders: Vec<Holder> = std::fs::read_to_string(named.path())
+            .unwrap()
+            .lines()
+            .map(Holder::named)
+            .collect();
+        assert_eq!(holders.len(), 2);
+        assert!(holders.iter().all(Holder::runs));
     }
 }

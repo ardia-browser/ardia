@@ -394,7 +394,8 @@ gone from the source.
 **A CI script waits for its threads through futures, never `Thread.join`.** Up to Python 3.12 (Ubuntu 24.04's `python3`), a
 Ctrl-C that lands in `Thread.join(timeout)` marks the running thread as ended ([python/cpython#90882](https://github.com/python/cpython/issues/90882)),
 so later joins and Python's own exit skip it, and a thread that is still printing crashes the exit with `_enter_buffered_busy`
-(#17946). Run a thread that prints in a `ThreadPoolExecutor` and wait with `wait_until_done` in `gpui-tests.py`.
+(#17946). In `gpui-tests.py`, start every worker through a `WorkerPool`: it holds back a Ctrl-C while a worker starts, then
+stops children until every job has ended (#17986).
 
 **What a label reruns.** Adding `land` or `full-ci` starts `gpui.yml` again, and `scripts/ci/gpui-reuse.mjs` skips each job
 whose newest run on the same head passed. `GPUI crates` accepts that skip, and still compares the Mac report with the Linux
@@ -440,10 +441,10 @@ in the inventory so the coverage job catches any portable test missing from Linu
 The shard scheduler assigns heavier chunks first to the least loaded shard, accounting for serial tests. A sweep that runs for a minute holds one core while every other test finishes
 around it. Split such a sweep into one test per case or part, with a test that proves the parts still cover every case (`config_matrix`,
 `nested_fold` and `command_routes` show the pattern). Windows runs `race_lab::` chunks first and two at a time.
-On the 16-vCPU Windows runner, `GPUI Windows (x64)` compiles the test binaries once
-(`gpui-tests.py windows-build --in-place`), writes a `manifest.json` of their repo-relative paths, runs them from the same
-`target` directory (`gpui-tests.py windows --archive ...`) and saves the cache. Without `--in-place`, `windows-build` packs
-them into one zstd tar beside the manifest instead, for a run in another checkout at the same path.
+On the 16-vCPU Windows runner, `GPUI Windows (x64)` compiles the test binaries once and runs them from the same `target`
+directory while Cargo is still compiling (`gpui-tests.py windows --in-place`, #18217), then prunes and saves the cache.
+`windows-build` writes a `manifest.json` of their repo-relative paths and packs them into one zstd tar beside it, for a
+`gpui-tests.py windows --archive ...` run in another checkout at the same path.
 Linux, and Windows without `--in-place`, pack the built executables while Cargo runs doctests. Linux stages stripped copies as Cargo
 reports linked test executables. The final archive list still comes from the selected tests, harnesses and shared
 libraries. Both packing and doctests must finish before pruning the target or writing the manifest. Linux readers
@@ -451,13 +452,14 @@ unmount the disposable overlay during upload and check the unmount result before
 A process left running with a file open under `target` keeps that overlay busy, which fails these jobs. An agent run
 (`scripts/agent/run --ci --runner ubuntu`) stops such processes itself and names them in a warning; still stop what your
 script starts, an emulator for example (#17614).
-The test step lists the chunks and runs them, then the harnesses one at a time (they share the desktop), then the
-`gpui_windows` checks (window icon, foreign window shade, window frame, taskbar icon, file dialogs, shadow knockout,
+With `--in-place`, each harness and the `gpui_windows` checks start as soon as Cargo links them, one at a time because they
+share the desktop. Every other chunk waits until the last of them ends. With `--archive`, those chunks run first, then the
+harnesses, then the `gpui_windows` checks (window icon, foreign window shade, window frame, taskbar icon, file dialogs, shadow knockout,
 `GPUI_WINDOWS_CHECKS` in `gpui-tests.py`, each with its exact passing count) from the built lib test binary
 whenever `gpui_windows` is tested. `verify-windows` then checks that every listed test passed exactly once. A chunk that takes five
 seconds or more prints its test names.
-The sweeps and waits in `WINDOWS_BESIDE_HARNESSES_WEIGHTS` start first, each in its own process, and keep running beside the
-harnesses, so the longest one no longer holds the harnesses up (#17417). List a slow test there only if it opens no window and
+The sweeps and waits in `WINDOWS_BESIDE_HARNESSES_WEIGHTS` start first, each in its own process (two at a time while Cargo
+compiles), and keep running beside the harnesses, so the longest one no longer holds the harnesses up (#17417). List a slow test there only if it opens no window and
 never reads the desktop, the foreground window or the clipboard.
 Every test process `gpui-tests.py` starts prints `==> start <label>` (the chunk's test names, or the harness)
 before it runs, and a heartbeat names each one still running every `GPUI_TESTS_HEARTBEAT` seconds (60). The
@@ -535,3 +537,5 @@ the installer it ships.
 
 `crates/ardia-engine/tests/kept_panels.mm` opens real windows and file panels, because AppKit only drops a sheet that is really
 on screen. It runs on CI and is skipped elsewhere: set `ARDIA_TEST_DESKTOP=1` on a Mac nobody is using to run it.
+The full screen cases of the `webkit_exit_teardown` harness follow the same rule. They close a page at each moment of WebKit's
+own full screen, one child process per moment, because a failure there is a crash inside WebKit.

@@ -518,9 +518,10 @@ a Windows build needs.
 | `chromium-hidden-document-pip-focus.patch` | applies | OS-neutral | The shared navigator shows Document Picture-in-Picture from hidden tabs without activating its window on Windows too (#9219). |
 | `chromium-pip-document-observer-ends-with-its-window.patch` | applies | OS-neutral | Windows uses the same Picture-in-Picture window manager (#7916). |
 | `chromium-extension-tab-opener.patch` | applies | OS-neutral | Windows reads the opener from the same strip at insertion. |
-| `chromium-extension-tab-activation.patch` | left out (`linux`) | OS-neutral | Linux only; the Windows host would need to set `g_ardia_show_tab_for_extension` and send the `activation` bridge event to use it |
+| `chromium-extension-tab-activation.patch` | applies (`linux,win`) | OS-neutral | Shared with Linux, not the Mac. `ac_desktop_extension_windows.cc` sets `g_ardia_show_tab_for_extension` and sends the `activation` bridge event (#17973) |
 | `chromium-user-script-listener-per-profile.patch` | applies | OS-neutral | Windows holds a navigation only for its own profile's content scripts, at the request as Linux does. |
 | `chromium-hidden-window-navigate.patch` | applies | OS-neutral | Shared; keeps external navigations out of hidden internal windows when `g_ardia_hidden_from_extensions` is set (#8906), and stays a no-op while both hooks are null on Windows. |
+| `chromium-web-app-tab-without-click-stays-behind.patch` | left out (`mac`) | Mac only | Only the Mac host lets a show request bring Ardia forward (#18021). Windows takes a web app's tab through a tab offer. |
 | `chromium-hosted-link-preview.patch` | left out (`linux`) | OS-neutral | Linux only |
 | `chromium-linux-dma-buf-modifier-bits.patch` | left out (`linux`) | Linux only | Linux graphics buffers |
 | `chromium-hosted-location-bar-children-on-demand.patch` | applies (`linux,win`) | OS-neutral | Shared (`linux,win`); a hosted normal window (`g_ardia_win_hosts_normal_windows`) builds its location bar's content setting icons the first time one has something to show |
@@ -546,7 +547,7 @@ a Windows build needs.
 | `chromium-blank-page-embedded-document.patch` | applies | OS-neutral | Shared; the same check is in the Windows build |
 | `chromium-native-hosts-end-after-quit.patch` | left out (`mac,linux`) | POSIX | Ends leftover native messaging hosts with a shell script. Windows has the same gap and needs another way (#16536) |
 | `chromium-mac-page-menu-without-spelling-wait.patch` | left out (`mac`) | Mac only | Its only files, `chrome/browser/ui/cocoa/renderer_context_menu/render_view_context_menu_mac.{h,mm}`, are the macOS page menu and aren't compiled on Windows |
-| `chromium-restored-form-state-until-restored.patch` | applies | OS-neutral | Shared; a tab reopened and closed again keeps its form values on Windows as on macOS and Linux |
+| `chromium-restored-form-state-until-restored.patch` | applies | OS-neutral | Shared; a tab reopened and closed again keeps its form values, and a ticked checkbox or chosen radio button survives closing the tab, on Windows as on macOS and Linux |
 
 The plan (`series_win.py`) applies the shared patches marked "applies" in series order, followed by the
 [Windows-only patches](#windows-only-patches) in `series-win`. `test_patch_docs.py` fails when a

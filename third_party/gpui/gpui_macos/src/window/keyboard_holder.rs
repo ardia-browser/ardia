@@ -6,16 +6,17 @@ pub(crate) fn a_question_blocks_the_app(window: &NSWindow) -> bool {
 }
 
 pub(crate) fn show_in_front_with_keyboard(window: &NSWindow) {
+    let question = question_over(window);
+    window.makeKeyAndOrderFront(None);
+    if let Some(question) = question {
+        question.makeKeyAndOrderFront(None);
+    }
+}
+
+pub(crate) fn give_keyboard(window: &NSWindow) {
     match question_over(window) {
-        Some(question) => {
-            if NSApplication::sharedApplication(window.mtm()).isActive() {
-                window.orderFront(None);
-            } else {
-                window.makeKeyAndOrderFront(None);
-            }
-            question.makeKeyAndOrderFront(None);
-        }
-        None => window.makeKeyAndOrderFront(None),
+        Some(question) => question.makeKeyWindow(),
+        None => window.makeKeyWindow(),
     }
 }
 

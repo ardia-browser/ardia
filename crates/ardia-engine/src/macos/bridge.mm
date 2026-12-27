@@ -7,6 +7,7 @@
 #import "ArdiaCore.h"
 #import "answers.h"
 #import "code_range.h"
+#import "keyboard_holder.h"
 #import "link_event.h"
 #import "bridge.h"
 #import "pip/ACPiPHost.h"
@@ -2441,7 +2442,7 @@ NSMutableSet<ABPopupWindow *> *PopupWindows() {
     if (opener.visible && opener.level >= NSFloatingWindowLevel)
       [window orderWindow:NSWindowAbove relativeTo:opener.windowNumber];
   } else {
-    [window makeKeyAndOrderFront:nil];
+    ardia_keyboard::ShowInFront(window);
   }
   [_tab focus];
   for (NSDictionary *request in early) [self askExternalApp:request];
@@ -5113,4 +5114,12 @@ extern "C" bool ardia_bridge_test_lost_panel_sessions(char **out_error) {
     if (problem && out_error) *out_error = strdup(problem);
     return !problem;
   }
+}
+
+extern "C" void ardia_bridge_show_in_front_with_keyboard(void *window) {
+  if (window) ardia_keyboard::ShowInFront((__bridge NSWindow *)window);
+}
+
+extern "C" void ardia_bridge_give_keyboard(void *window) {
+  if (window) ardia_keyboard::Give((__bridge NSWindow *)window);
 }

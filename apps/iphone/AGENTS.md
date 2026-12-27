@@ -37,6 +37,8 @@ errors, iOS 26 minimum, iPhone only.
     kinds and a shared `.loading(_:)` busy state. `DesignTokenGuardTests` rejects raw colors and token radii outside
     `ArdiaDesign`, and ratchets raw `.system(size:)` fonts and hand-built controls (`onTapGesture`, plain button
     styles) against a per-file baseline that may only shrink.
+    An alert or a confirmation dialog goes in `.asks { $0.alert(…) }`. It hangs the dialog on a clear view without the
+    Space's tint, which iOS would use for the buttons' text (1.0 to 1 in dark mode over a light page, #17731).
   - `ArdiaShell`: `AppModel`, routes, the root view, toasts, link intake and the `CoreServices` protocol.
   - `ArdiaSystem`: App Group paths, outbox, share sheet views, widgets data, Spotlight, quick actions and debug screens.
   - `ArdiaIntegration`: the intent router, app link signer, Spotlight tab indexer and quick actions wiring.

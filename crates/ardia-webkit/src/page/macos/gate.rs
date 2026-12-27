@@ -44,9 +44,11 @@ impl StepTarget for OpeningPage {
             Step::Back | Step::LeaveError => unsafe { list.backItem() },
             Step::Forward => unsafe { list.forwardItem() },
             Step::ReachMissedEntry => delegate.ivars().history_step.borrow().missed().cloned(),
+            Step::RepeatLost => delegate.ivars().lost_step.borrow_mut().take_lost(),
             Step::Reload { .. } | Step::ProceedThroughError => None,
         };
-        if target.is_some() && delegate.ivars().stopped_load.get().unshown() {
+        let repeats = step == Step::RepeatLost;
+        if target.is_some() && !repeats && delegate.ivars().stopped_load.get().unshown() {
             stop_load(&delegate, &self.web);
         }
         let entry = target.as_deref().map(item_url);
@@ -82,6 +84,14 @@ impl StepTarget for OpeningPage {
                         .and_then(|item| self.web.goToBackForwardListItem(item));
                     let mut history_step = delegate.ivars().history_step.borrow_mut();
                     history_step.repairing(sent.clone());
+                    (sent, entry)
+                }
+                Step::RepeatLost => {
+                    let sent = target
+                        .as_deref()
+                        .and_then(|item| self.web.goToBackForwardListItem(item));
+                    let mut lost_step = delegate.ivars().lost_step.borrow_mut();
+                    lost_step.went_again(sent.clone());
                     (sent, entry)
                 }
                 Step::ProceedThroughError => match take_proceed(&delegate) {
@@ -218,6 +228,7 @@ pub(super) fn note_sent(delegate: &PageDelegate, sent: Option<Retained<WKNavigat
 
 pub(super) fn stop_load(delegate: &PageDelegate, web: &WKWebView) {
     delegate.track_stop(StoppedLoad::stop_pressed);
+    delegate.ivars().lost_step.borrow_mut().ended();
     unsafe { web.stopLoading() };
     let loading = still_loading(web);
     if !delegate.track_stop(|load| load.stop_sent(loading)) {
@@ -237,7 +248,7 @@ pub(super) fn note_restoring(delegate: &PageDelegate) {
     delegate.ivars().early_stop.borrow_mut().restoring();
 }
 
-const PROGRESS_BEFORE_START: f64 = 0.1;
+pub(super) const PROGRESS_BEFORE_START: f64 = 0.1;
 
 pub(super) fn hold_stop_until_start(delegate: &PageDelegate, web: &WKWebView) -> bool {
     let start_pending =

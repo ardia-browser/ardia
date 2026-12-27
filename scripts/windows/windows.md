@@ -271,7 +271,8 @@ The bullets below that name the React Native app describe what it did, for an up
   four crashes. When Windows asks before a sign-out, the app saves and then renames `launch-starts.txt` to
   `launch-starts-before-sign-out.txt` (`launch_rescue::SignOut`): the guard reads a missing file as 0, so that start
   doesn't count. If the sign-out is cancelled, the file gets its name back, unless the guard has written a new one
-  because the start has finished meanwhile (#14549). Nothing in `Recovery` is changed or deleted. The other three files
+  because the start has finished meanwhile (#14549). Nothing in `Recovery` is changed or deleted, so a set-aside session older
+  than the daily copy that would open isn't brought back: Ardia has saved since (#15861). The other three files
   are caches or looks that Ardia rebuilds, so they stay there. Chromium's profile (bookmarks, history, passwords,
   cookies) isn't touched. #2097's recording (the app gone about 4 s after its window appears, at every launch after
   onboarding) is that shape; the launch log now kept in `Logs` says what ended it.

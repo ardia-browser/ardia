@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -282,4 +283,45 @@ test("the driver works out an extension's id from its key as Chromium does", { s
   const made = driver.slice(driver.indexOf("function Get-UnpackedId"), driver.indexOf("function Confirm-Extension"));
   const done = spawnSync("pwsh", ["-NoProfile", "-Command", `${made}; Get-UnpackedId '${settings}'`], { encoding: "utf8" });
   assert.equal(done.stdout.trim(), "bnjeokpoejhioagiokhkhmdogkhbnbki", done.stderr);
+});
+
+test("a Windows film gets the pinned ffmpeg, checked, or the same version from Chocolatey, and stops with any other", { skip: windows && "drives bash stubs" }, (t) => {
+  const step = workflow.match(/ {6}- name: Tools\n[^]*?\n {8}run: \|\n((?: {10}.*\n)+)/);
+  assert.match(step[0], /^ {10}FFMPEG: "\d+\.\d+"\n {10}FFMPEG_SHA256: [0-9a-f]{64}$/m);
+  const run = ({ content = "archive", has = "zstd", offline = false, version = "7.3" } = {}) => {
+    const dir = scratch(t);
+    const chocolatey = join(dir, "chocolatey");
+    mkdirSync(chocolatey);
+    const stub = (name, body) => writeFileSync(join(dir, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
+    const makes = (path) => `mkdir -p "$(dirname "${path}")"; printf '#!/bin/bash\\necho "ffmpeg version ${version}-essentials_build"\\n' > "${path}"; chmod +x "${path}"`;
+    stub("curl", offline ? "exit 6" : `while [ "$1" != -o ]; do shift; done; printf %s "${content}" > "$2"; echo "curl $3" >> "${dir}/log"`);
+    stub("sha256sum", 'exec shasum -a 256 "$@"');
+    stub("7z", `echo "7z $*" >> "${dir}/log"; for one in "$@"; do case "$one" in -o*) to="\${one#-o}" ;; esac; done; ${makes("${to:-.}/ffmpeg.exe")}`);
+    stub("cygpath", 'echo "$2"');
+    stub("choco", `echo "choco $*" >> "${dir}/log"; ${makes(join(chocolatey, "ffmpeg.exe"))}`);
+    for (const name of has.split(" ").filter(Boolean)) stub(name, "echo another version");
+    for (const name of ["bash", "cat", "chmod", "dirname", "grep", "mkdir", "perl", "shasum"]) symlinkSync(spawnSync("bash", ["-c", `type -P ${name}`], { encoding: "utf8" }).stdout.trim(), join(dir, name));
+    for (const name of ["log", "path"]) writeFileSync(join(dir, name), "");
+    const ran = spawnSync("/bin/bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", step[1].replace(/^ {10}/gm, "").replace("/c/ProgramData/chocolatey/bin", chocolatey)], {
+      cwd: dir,
+      encoding: "utf8",
+      env: { PATH: dir, RUNNER_TEMP: dir, GITHUB_PATH: join(dir, "path"), FFMPEG: "7.3", FFMPEG_SHA256: createHash("sha256").update("archive").digest("hex") },
+    });
+    const lines = (name) => readFileSync(join(dir, name), "utf8").trim().split("\n").filter(Boolean).map((line) => line.replace(realpathSync(dir), "TEMP").replace(dir, "TEMP"));
+    return { ok: ran.status === 0, said: ran.stdout + ran.stderr, log: lines("log"), path: lines("path") };
+  };
+  const download = "curl https://github.com/GyanD/codexffmpeg/releases/download/7.3/ffmpeg-7.3-essentials_build.7z";
+  const unpack = "7z e -y -bso0 -otools ffmpeg.7z */bin/ffmpeg.exe";
+  const install = "choco install -y ffmpeg --version 7.3.0 --allow-downgrade --no-progress --limit-output";
+  for (const has of ["zstd", "zstd ffmpeg"]) {
+    const fresh = run({ has });
+    assert.deepEqual([fresh.ok, fresh.log, fresh.path], [true, [download, unpack], ["TEMP/chocolatey", "TEMP/tools"]], `${has}: the runner puts the last folder first, so the pinned one is used: ${fresh.said}`);
+  }
+  const altered = run({ content: "altered" });
+  assert.deepEqual([altered.ok, altered.log, altered.path], [false, [download], ["TEMP/chocolatey"]], "it isn't even unpacked");
+  const offline = run({ offline: true });
+  assert.deepEqual([offline.ok, offline.log, offline.path], [true, [install], ["TEMP/chocolatey"]], offline.said);
+  assert.match(offline.said, /::warning::/);
+  for (const from of [{}, { offline: true }]) assert.equal(run({ ...from, version: "7.31" }).ok, false, "another version stops the film");
+  assert.equal(run({ has: "" }).log[0], "choco install -y zstandard --no-progress --limit-output");
 });

@@ -70,7 +70,7 @@ test("only a swipe is refused, because Windows has none to film", () => {
       return true;
     }
   });
-  assert.deepEqual(refused, ["swipe-history"]);
+  assert.deepEqual(refused, ["profile-switch", "swipe-history"]);
 });
 
 test("the recorder refuses a data folder that could be a real profile, and sharing that could leave the machine", { skip: spawnSync("pwsh", ["-v"]).error && "needs pwsh" }, async (t) => {

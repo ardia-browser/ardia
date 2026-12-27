@@ -966,8 +966,7 @@ fn site_page(view: &SettingsWindowView, profile: &ProfileId, origin: &str) -> An
             .iter()
             .find(|(v, _)| *v == current)
             .map_or(current, |(_, label)| label);
-        let items = data::SITE_VALUES
-            .iter()
+        let items = crate::site::choices::site_values_for(setting.kind)
             .map(|(v, title)| MenuItem {
                 label: SharedString::new_static(title),
                 checked: *v == current,

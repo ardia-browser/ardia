@@ -401,7 +401,12 @@ everything. A job that reads a new `needs.plan.outputs` value needs it in `JOBS`
 `kani.yml` and `linux-engine-fixtures.yml` follow the same rules through `scripts/ci/matrix-reuse.mjs`, which takes passed jobs
 out of the matrix. Kani drops each job on its own. Fixture shards are dropped together or not at all, since which test runs in
 which shard depends on the number of shards. Fixtures that waited for `land` haven't run yet, so `land` runs them all.
-The query, the scope notice and the fallback those two scripts share with `windows-reuse.mjs` and `linux-reuse.mjs` are in `scripts/ci/check-reuse.mjs`.
+
+`rust.yml` follows them through `scripts/ci/rust-reuse.mjs`. Its jobs pass nothing to each other, so each is kept or run again
+on its own. The scope is what the path filter answered: without an answer, everything runs. The labels aren't part of it,
+because they only decide whether the BoringSSL and Mac jobs start, not what those do (`rust-reuse.test.mjs` checks both).
+
+The query, the scope notice and the fallback these scripts share with `windows-reuse.mjs` and `linux-reuse.mjs` are in `scripts/ci/check-reuse.mjs`.
 
 A push to main that touches `gpui.yml`'s paths tests everything that changed since main's last green `gpui.yml` run. A
 newer push can replace a run that is still waiting; the next one covers its changes too. Without a green run to compare

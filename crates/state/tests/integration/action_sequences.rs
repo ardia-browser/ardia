@@ -3196,6 +3196,20 @@ fn an_undone_clear_after_reopening_a_cleaned_copy_leaves_no_key_shared() {
 }
 
 #[test]
+fn closing_last_split_of_pinned_and_pinned_folder_tab_keeps_both_pages() {
+    let ops = vec![
+        Op::GroupTabs(vec![97], true),
+        Op::Commit(202, false),
+        Op::NewTab(75, true, None, true),
+        Op::Commit(174, true),
+        Op::DropIntoSplit(92, 217, 1),
+        Op::Pin(1, 2),
+        Op::Close(vec![228, 131], true),
+    ];
+    keeps_the_state_consistent(&ops).unwrap();
+}
+
+#[test]
 fn moving_a_shared_tab_behind_keeps_the_destination_page() {
     use Op::*;
     replay(&[

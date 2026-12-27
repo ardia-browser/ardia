@@ -8,6 +8,7 @@
     "other-app": "another app on this Mac, through an opened URL, an Apple Event, a notification, or an input event posted while it is in front",
     "plugin": "an approved plugin, within its manifest's permissions",
     "socket": "a same-user process on the control socket while cliControl is on (set by the Command Line plugin's switch in Settings > Plugins, or by Settings > Advanced > Let programs control Ardia where Command Line isn't installed)",
+    "shell-ipc": "the process that started the engine, over the socket pair or pipes it handed the engine at launch",
     "native": "the browser's own native layer, relaying OS input",
     "import": "a file or browser profile the user chose to import",
     "earlier-linux-app": "the earlier Linux web UI app's documents in ~/.config/ardia/Default/Ardia, read once when the GPUI app first starts on that profile",
@@ -24,6 +25,7 @@
     "vault-client": "any client on the internet reaching the Cloud Vault service, which writes its own headers, forwarded hops and request bodies",
     "phone-darwin-notify": "a Darwin notification on iPhone, which any process on the device can post by name and which carries no payload",
     "phone-legacy": "the Expo iPhone app's browser.db (and its -wal), read once by the native core on first launch",
+    "snapshot-files": "the tab snapshot files in Ardia's own data folder, read back at launch, which a crash, a full disk or another program could have cut short or changed",
     "search-engine": "the reply body of the chosen search engine's suggestion endpoint, fetched by the app's URLSession"
   },
   "customEvents": {
@@ -40,6 +42,18 @@
     "ardia:notification": "WebKit's page-world Notification shim posts it to the isolated world. Any page script can send the same; native ignores the claimed origin and requires the main frame, frameInfo.securityOrigin equal to the top origin and the site's permission set to allow (WebKitTab+Site.swift)"
   },
   "rows": [
+    {
+      "id": "engine-ipc:shell-frame",
+      "source": "shell-ipc",
+      "guard": "The engine's C++ decoder takes a frame only with the AE magic, version 1 and a declared payload of at most 64 KiB, all checked from the 8-byte header before the payload is allocated. Every integer and text read is bounds-checked; an unknown message or command kind, a short payload, a trailing byte or text that isn't UTF-8 is refused. The Rust shell and the C++ engine are both tested against one fixture of accepted and refused bytes.",
+      "checks": [
+        "engine/chromium/src/chrome/browser/ardia/ac_ipc_frame.cc#DecodeHeader",
+        "engine/chromium/src/chrome/browser/ardia/ac_ipc_frame.cc#DecodeShellMessage",
+        "engine/chromium/src/chrome/browser/ardia/tests/test_ipc_frame.py#test_the_codec_speaks_the_bytes_the_rust_shell_does",
+        "crates/ardia-engine-ipc/tests/wire_fixture.rs#every_refused_fixture_is_refused"
+      ],
+      "detected": false
+    },
     {
       "id": "socket:doctor-hello",
       "source": "socket",
@@ -4058,6 +4072,20 @@
       "detected": false
     },
     {
+      "id": "omnibox-core:localStore",
+      "source": "page",
+      "guard": "Page addresses, titles and favicon addresses reach the omnibox read cache only as a StorablePage, which can't be made for an Incognito page. Addresses must be http(s), at most 2,048 bytes, with no user name, password, control characters or direction overrides; titles go through clean_label. Values are bound to SQL parameters, never joined into it. A file whose schema or rows differ from what this version writes is deleted and rebuilt, and rows are checked again on every open. Deletes truncate the write-ahead log, and a delete the disk refuses removes the file. History read before a deletion is refused",
+      "checks": [
+        "crates/ardia-omnibox/src/suggest/local_store.rs#fn cleaned(",
+        "crates/ardia-omnibox/tests/local_store.rs#fn incognito_and_unsafe_pages_cannot_be_made_storable(",
+        "crates/ardia-omnibox/tests/local_store.rs#fn a_file_this_version_did_not_write_is_replaced_by_an_empty_cache(",
+        "crates/ardia-omnibox/tests/local_store.rs#fn a_deleted_page_is_gone_from_memory_disk_and_the_next_launch(",
+        "crates/ardia-omnibox/tests/local_store.rs#fn history_read_before_a_deletion_cannot_bring_pages_back(",
+        "crates/ardia-omnibox/src/suggest/local_store/tests.rs#fn a_delete_the_disk_refuses_removes_the_file("
+      ],
+      "detected": false
+    },
+    {
       "id": "mobile-core:tabTitles",
       "source": "page",
       "guard": "Every tab title that enters the phone store, from a page, another synced device or a share, and every tab group name goes through clean_label: control characters and line separators become one space, direction overrides, embeddings and isolates are dropped, ordinary Hebrew and Arabic direction marks and emoji joiners stay, and the length is capped",
@@ -4182,6 +4210,18 @@
         "crates/ardia-sync/src/cloud_folders.rs#google_drive_mount_candidates",
         "crates/ardia-sync/src/cloud_folders.rs#validated_cloud_root",
         "crates/ardia-sync/src/cloud_folders.rs#dropbox_info_parser_bounds_size_and_rejects_traversal_and_control_bytes"
+      ],
+      "detected": false
+    },
+    {
+      "id": "desktop:tab-snapshots",
+      "source": "snapshot-files",
+      "guard": "crates/ardia-state/src/tab_snapshots/disk.rs: a snapshot is read only up to the caller's byte cap and only as a regular file, and is refused unless it starts with the magic and version, holds a picture, and its SHA-256 covers both the picture and the file's own name, so a cut, damaged or swapped file answers nothing. The name is a hash of the tab, profile and address, so a file for another page is never found. may_snapshot keeps Incognito profiles and windows, every address but http(s), and pages flagged sensitive out of the folder. The checksum catches damage, not another program running as the same user, so the picture bytes still go to a size-limited image decoder",
+      "checks": [
+        "crates/ardia-state/src/tab_snapshots/disk.rs#fn parse",
+        "crates/ardia-state/src/tab_snapshots/tests.rs#every_cut_and_every_damaged_byte_is_refused",
+        "crates/ardia-state/src/tab_snapshots/tests.rs#private_local_internal_and_flagged_pages_are_never_kept",
+        "crates/ardia-state/src/tab_snapshots/proofs.rs#any_snapshot_file_is_refused_or_read_whole_without_a_panic"
       ],
       "detected": false
     }

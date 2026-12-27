@@ -256,10 +256,12 @@ fn pump_socket(
         queued,
         control,
         &|| ctx.alive(),
-        &|payload| {
-            ctx.emit_waiting(MODULE, "message", payload, still_open);
-        },
+        &|payload| deliver(ctx, payload, still_open),
     )
+}
+
+fn deliver(ctx: &PluginCtx, message: &Value, still_open: &dyn Fn() -> bool) {
+    ctx.emit_or_wait(MODULE, "message", message, &|| true, still_open);
 }
 
 pub(super) fn open_socket(

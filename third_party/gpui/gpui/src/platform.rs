@@ -1591,6 +1591,12 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     ) -> Option<Box<dyn std::any::Any>> {
         None
     }
+
+    #[allow(missing_docs)]
+    fn new_external_surface(&self) -> Result<Rc<dyn crate::PlatformExternalSurface>> {
+        anyhow::bail!("this platform cannot show a surface from another process")
+    }
+
     /// Gives keyboard input to the native view, or back to the window's own
     /// content for `None`.
     fn set_focused_native_view(&self, _id: Option<crate::NativeViewId>) {}

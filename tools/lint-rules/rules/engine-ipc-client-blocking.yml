@@ -6,6 +6,8 @@ note: "Use try_send, try_recv and atomics in EngineClient. Waiting belongs in th
 files:
   - crates/ardia-engine-ipc/src/client.rs
   - crates/ardia-engine-ipc/src/client/**/*.rs
+  - crates/ardia-engine/src/out_of_process.rs
+  - crates/ardia-engine/src/out_of_process/**/*.rs
 rule:
   any:
     - pattern: $R.recv()

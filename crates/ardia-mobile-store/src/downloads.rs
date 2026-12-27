@@ -1,6 +1,7 @@
 use rusqlite::{Connection, Row, Transaction, params};
 
 use ardia_omnibox::safety::{LONGEST_URL, clean_file_name, is_clean_id};
+use ardia_omnibox::url::site_origin;
 
 use crate::error::{StoreError, StoreResult};
 
@@ -62,6 +63,78 @@ pub struct DownloadCursor {
 pub enum DownloadsChange {
     Put { record: DownloadRecord },
     Removed { ids: Vec<String> },
+    Reset,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredFile {
+    pub name: String,
+    pub made_ms: i64,
+    pub bytes: Option<i64>,
+}
+
+const CLOCK_SLACK_MS: i64 = 1000;
+
+fn made_during(row: &DownloadRecord, file: &StoredFile) -> bool {
+    row.finished_ms.is_some_and(|finished| {
+        file.made_ms >= row.started_ms.saturating_sub(CLOCK_SLACK_MS)
+            && file.made_ms <= finished.saturating_add(CLOCK_SLACK_MS)
+    })
+}
+
+fn sure_size(row: &DownloadRecord) -> Option<i64> {
+    let size = Some(row.received_bytes).filter(|bytes| *bytes > 0);
+    size.filter(|_| row.expected_bytes == size)
+}
+
+#[must_use]
+pub fn saved_file(
+    record: &DownloadRecord,
+    listed: &[DownloadRecord],
+    files: &[StoredFile],
+) -> Option<u32> {
+    let others = listed
+        .iter()
+        .filter(|row| row.id != record.id && row.state == DownloadState::Finished);
+    let mut same_name = others
+        .clone()
+        .filter(|row| row.file_name == record.file_name);
+    let sizes_are_sure =
+        sure_size(record).is_some() && same_name.all(|row| sure_size(row).is_some());
+    let claim = |row: &DownloadRecord, file: &StoredFile| {
+        let has_size = sizes_are_sure && file.bytes.is_some() && file.bytes == sure_size(row);
+        let during = made_during(row, file).then(|| (row.started_ms, row.id.clone()));
+        (has_size, during)
+    };
+    let mut named = Vec::new();
+    let mut alike = Vec::new();
+    for (index, file) in files.iter().enumerate() {
+        let name = clean_file_name(&file.name);
+        let (has_size, during) = claim(record, file);
+        let has_size = has_size && record.file_name == name;
+        let mine = (has_size, during);
+        let is_anothers = others
+            .clone()
+            .filter(|row| row.file_name == name)
+            .any(|row| record.file_name != name || claim(row, file) > mine);
+        if is_anothers {
+            continue;
+        }
+        let rank = (has_size, mine.1.is_some());
+        if file.name == record.file_name {
+            named.push((rank, index));
+        } else if rank != (false, false) {
+            alike.push((rank, index));
+        }
+    }
+    let best = alike.iter().map(|(rank, _)| *rank).max();
+    alike.retain(|(rank, _)| Some(*rank) == best);
+    let mine = named.iter().rev().max_by_key(|(rank, _)| *rank);
+    let found = match (mine, alike.as_slice()) {
+        (Some((_, index)), _) | (None, [(_, index)]) => *index,
+        _ => return None,
+    };
+    u32::try_from(found).ok()
 }
 
 fn from_row(row: &Row<'_>) -> rusqlite::Result<DownloadRecord> {
@@ -93,7 +166,20 @@ pub fn put(tx: &Transaction<'_>, record: &DownloadRecord) -> StoreResult<Downloa
     if record.source_url.len() > LONGEST_URL || record.source_url.chars().any(char::is_control) {
         return Err(StoreError::Invalid("download url"));
     }
+    let address_was_cleared: bool = tx
+        .prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM downloads WHERE id = ?1 AND source_url = '')",
+        )?
+        .query_row(params![record.id], |row| row.get(0))?;
+    let source_url = if address_was_cleared {
+        String::new()
+    } else if record.state == DownloadState::Finished {
+        site_origin(&record.source_url).unwrap_or_default()
+    } else {
+        record.source_url.clone()
+    };
     let clean = DownloadRecord {
+        source_url,
         file_name: clean_file_name(&record.file_name),
         mime_type: short_code(record.mime_type.as_deref(), LONGEST_MIME),
         expected_bytes: record.expected_bytes.filter(|b| *b >= 0),
@@ -167,3 +253,44 @@ pub fn interrupt_running(tx: &Transaction<'_>, now_ms: i64) -> StoreResult<u64> 
     )?;
     Ok(u64::try_from(changed).unwrap_or(0))
 }
+
+pub fn clear_addresses(tx: &Transaction<'_>) -> StoreResult<u64> {
+    let changed = tx.execute(
+        "UPDATE downloads SET source_url = '' WHERE source_url <> ''",
+        [],
+    )?;
+    Ok(u64::try_from(changed).unwrap_or(0))
+}
+
+pub fn clear_addresses_in(tx: &Transaction<'_>, from_ms: i64, to_ms: i64) -> StoreResult<u64> {
+    let changed = tx.execute(
+        "UPDATE downloads SET source_url = '' \
+         WHERE source_url <> '' AND started_ms >= ?1 AND started_ms < ?2",
+        params![from_ms, to_ms],
+    )?;
+    Ok(u64::try_from(changed).unwrap_or(0))
+}
+
+pub fn shorten_finished_addresses(tx: &Transaction<'_>) -> StoreResult<()> {
+    let mut statement = tx.prepare(
+        "SELECT id, source_url FROM downloads WHERE state = 'finished' AND source_url <> ''",
+    )?;
+    let mut rows = statement.query([])?;
+    let mut shortened: Vec<(String, String)> = Vec::new();
+    while let Some(row) = rows.next()? {
+        let address: String = row.get(1)?;
+        let site = site_origin(&address).unwrap_or_default();
+        if site != address {
+            shortened.push((row.get(0)?, site));
+        }
+    }
+    for (id, site) in shortened {
+        tx.prepare_cached("UPDATE downloads SET source_url = ?2 WHERE id = ?1")?
+            .execute(params![id, site])?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "saved_file_tests.rs"]
+mod saved_file_tests;

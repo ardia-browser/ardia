@@ -4,6 +4,7 @@ use std::time::SystemTime;
 use ardia_ui::host_data::ImportSidebar;
 
 use super::discovery::{chromium_profiles, inside_root};
+use super::platform::{default_places, home_variable};
 use super::{BROWSERS, Platform, windows_data_path, windows_roaming_path};
 use crate::import_readers::{PROFILE_FILE_BYTES, firefox, read_regular};
 
@@ -23,7 +24,7 @@ pub struct BrowserDefinition {
     pub bundle_ids: &'static [&'static str],
     pub data_path: Option<&'static str>,
     pub linux_path: Option<&'static str>,
-    pub linux_moved_to: Option<&'static str>,
+    pub linux_also: &'static [&'static str],
     pub keychain: Option<(&'static str, &'static str)>,
     pub root_is_profile: bool,
     pub sidebar: ImportSidebar,
@@ -68,24 +69,21 @@ impl BrowserDefinition {
                     .join("Library/Application Support")
                     .join(self.data_path?),
             ),
-            Platform::Windows => match self.family {
-                Family::Firefox => Some(
-                    places
-                        .roaming_app_data()
-                        .join(windows_roaming_path(self.id)?),
-                ),
-                Family::Arc | Family::Chromium | Family::Safari => {
-                    let local = places.local_app_data();
-                    windows_store_package(self.id)
-                        .and_then(|package| windows_package_folder(&local, package))
-                        .map(|folder| folder.join("User Data"))
-                        .or_else(|| Some(local.join(windows_data_path(self.id)?)))
-                }
-            },
+            Platform::Windows => {
+                let local = places.local_app_data();
+                windows_store_package(self.id)
+                    .and_then(|package| windows_package_folder(&local, package))
+                    .map(|folder| folder.join("User Data"))
+                    .or_else(|| Some(local.join(windows_data_path(self.id)?)))
+                    .or_else(|| {
+                        let path = windows_roaming_path(self.id)?;
+                        Some(places.roaming_app_data().join(path))
+                    })
+            }
             Platform::Linux => {
                 let mut folders = places.linux_folders(self.linux_path?);
-                if let Some(moved_to) = self.linux_moved_to {
-                    folders.extend(places.linux_folders(moved_to));
+                for path in self.linux_also {
+                    folders.extend(places.linux_folders(path));
                 }
                 folder_in_use(&folders, |folder| self.last_used(folder))
             }
@@ -118,7 +116,7 @@ impl Places {
             local: configured_folder("LOCALAPPDATA"),
             roaming: configured_folder("APPDATA"),
             config: configured_folder("XDG_CONFIG_HOME"),
-            ..Places::on(Platform::current(), home)
+            ..default_places(home)
         }
     }
 
@@ -299,13 +297,10 @@ fn configured_folder(name: &str) -> Option<PathBuf> {
 }
 
 pub fn user_home() -> Option<PathBuf> {
-    std::env::var_os(match Platform::current() {
-        Platform::Windows => "USERPROFILE",
-        Platform::Mac | Platform::Linux => "HOME",
-    })
-    .or_else(|| std::env::var_os("HOME"))
-    .filter(|home| !home.is_empty())
-    .map(PathBuf::from)
+    std::env::var_os(home_variable())
+        .or_else(|| std::env::var_os("HOME"))
+        .filter(|home| !home.is_empty())
+        .map(PathBuf::from)
 }
 
 pub fn browser_data_dir(id: &str) -> Option<PathBuf> {

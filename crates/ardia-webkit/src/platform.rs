@@ -51,8 +51,12 @@ pub mod page {
     #[cfg(any(test, kani))]
     mod first_load;
     #[cfg(test)]
+    mod history_step;
+    #[cfg(test)]
     mod picture_queue;
     mod platform;
+    #[cfg(test)]
+    mod stopped_load;
 
     include!("page/mod.rs");
 }

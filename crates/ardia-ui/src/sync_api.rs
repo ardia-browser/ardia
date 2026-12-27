@@ -16,6 +16,7 @@ impl std::fmt::Debug for PhraseText {
 pub enum SyncAction {
     TurnOn {
         folder: String,
+        data_shown: bool,
     },
     EnterPhrase {
         folder: String,
@@ -29,7 +30,6 @@ pub enum SyncAction {
     ChooseGoogleDrive {
         cleanup: bool,
     },
-    SetFolder(String),
     FolderInfo(Option<String>),
     AddRemoteProfile(String),
     RemoveRemoteProfile(String),

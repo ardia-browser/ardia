@@ -3,14 +3,16 @@ mod appkit {
     use std::path::PathBuf;
 
     use ardia_engine::macos::dialogs::{Alert, FilePanel};
-    use ardia_engine::macos::menu::{MenuContext, ProfileEntry, dia_menu_bar};
+    use ardia_engine::macos::menu::{
+        MenuBookmark, MenuBookmarks, MenuContext, ProfileEntry, dia_menu_bar,
+    };
     use ardia_engine::macos::{missing_classes, platform, retain_window};
     use ardia_engine::{Modifiers, NativeWindow, NativeWindowHandle};
     use objc2::rc::Retained;
     use objc2::{MainThreadMarker, MainThreadOnly};
     use objc2_app_kit::{
-        NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSWindow,
-        NSWindowStyleMask,
+        NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSMenu, NSMenuItem,
+        NSWindow, NSWindowStyleMask,
     };
     use objc2_foundation::{NSPoint, NSRect, NSSize};
     use serde_json::{Value, json};
@@ -678,11 +680,19 @@ mod appkit {
     }
 
     fn the_child_check_passes(flag: &str, what: &str) -> Result<(), String> {
+        let this_binary = std::env::current_exe().map_err(|e| e.to_string())?;
+        the_child_check_passes_in(&this_binary, flag, what)
+    }
+
+    fn the_child_check_passes_in(
+        binary: &std::path::Path,
+        flag: &str,
+        what: &str,
+    ) -> Result<(), String> {
         use std::process::{Command, Stdio};
         use std::time::{Duration, Instant};
         const MOST_WAIT: Duration = Duration::from_secs(60);
-        let this_binary = std::env::current_exe().map_err(|e| e.to_string())?;
-        let mut child = Command::new(this_binary)
+        let mut child = Command::new(binary)
             .arg(flag)
             .env_remove("ARDIA_BACKGROUND")
             .stdin(Stdio::null())
@@ -706,6 +716,55 @@ mod appkit {
             status.success(),
             format!("the {what} check process passed ({status}); its problem is printed above"),
         )
+    }
+
+    const NORMAL_START_CHILD: &str = "--normal-start-child";
+    const HIDDEN_START_CHILD: &str = "--hidden-start-child";
+    const APP_INFO: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>dev.ardia.scratch.hidden-start</string>
+<key>CFBundleName</key><string>Hidden Start Check</string>
+<key>CFBundleExecutable</key><string>check</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+</dict></plist>
+"#;
+
+    fn normal_start_child(mtm: MainThreadMarker) -> Result<(), String> {
+        let policy = NSApplication::sharedApplication(mtm).activationPolicy();
+        ensure(
+            policy == NSApplicationActivationPolicy::Regular,
+            format!(
+                "a bundled app starts as a normal one, or this check proves nothing: {policy:?}"
+            ),
+        )
+    }
+
+    fn hidden_start_child(mtm: MainThreadMarker) -> Result<(), String> {
+        platform::install_background_guard().map_err(|e| e.to_string())?;
+        let app = NSApplication::sharedApplication(mtm);
+        let policy = app.activationPolicy();
+        ensure(
+            policy == NSApplicationActivationPolicy::Prohibited,
+            format!("macOS could bring a hidden start to the front: {policy:?}"),
+        )
+    }
+
+    fn a_hidden_start_is_a_background_app_before_appkit_starts(
+        _: MainThreadMarker,
+    ) -> Result<(), String> {
+        let folder =
+            std::env::temp_dir().join(format!("ardia-hidden-start-{}", std::process::id()));
+        let contents = folder.join("Hidden Start Check.app/Contents");
+        let binary = contents.join("MacOS/check");
+        let made = std::fs::create_dir_all(contents.join("MacOS"))
+            .and_then(|()| std::fs::write(contents.join("Info.plist"), APP_INFO))
+            .and_then(|()| std::fs::copy(std::env::current_exe()?, &binary))
+            .map_err(|e| format!("the check's app couldn't be made: {e}"));
+        let checked = made
+            .and_then(|_| the_child_check_passes_in(&binary, NORMAL_START_CHILD, "normal start"))
+            .and_then(|()| the_child_check_passes_in(&binary, HIDDEN_START_CHILD, "hidden start"));
+        let _ = std::fs::remove_dir_all(&folder);
+        checked
     }
 
     fn a_reveal_reaches_finder_only_after_the_callers_stack_unwinds(
@@ -1082,6 +1141,88 @@ mod appkit {
         }
     }
 
+    fn enabled_commands(menu: &NSMenu) -> Vec<String> {
+        (0..menu.numberOfItems())
+            .filter_map(|i| menu.itemAtIndex(i))
+            .flat_map(|item| match item.submenu() {
+                Some(inside) => enabled_commands(&inside),
+                None if item.action() == Some(objc2::sel!(perform:)) && item.isEnabled() => {
+                    vec![item.title().to_string()]
+                }
+                None => Vec::new(),
+            })
+            .collect()
+    }
+
+    fn menu_items_are_greyed_in_place(mtm: MainThreadMarker) -> Result<(), String> {
+        use ardia_engine::macos::menu::{ItemEnabled, set_items_enabled};
+        let link = |id: &str| MenuBookmark {
+            id: id.into(),
+            title: id.into(),
+            url: Some("https://bookmark.example/".into()),
+            children: None,
+        };
+        let folder = MenuBookmark {
+            id: "folder".into(),
+            title: "Folder".into(),
+            url: None,
+            children: Some(vec![link("inside")]),
+        };
+        let bar = dia_menu_bar(&MenuContext {
+            bookmarks: MenuBookmarks {
+                bar: vec![link("first"), folder],
+                other: vec![link("other")],
+                ..MenuBookmarks::default()
+            }
+            .into(),
+            ..context()
+        });
+        bar.install().map_err(|e| e.to_string())?;
+        let menu = NSApplication::sharedApplication(mtm)
+            .mainMenu()
+            .ok_or("no main menu")?;
+        let window = submenu_at(&menu, 8)?;
+        let added = NSMenuItem::new(mtm);
+        added.setSubmenu(Some(&NSMenu::new(mtm)));
+        window.insertItem_atIndex(&added, 3);
+        let places = bar.command_places();
+        let set = |enabled: bool, chosen: &dyn Fn(&ItemEnabled) -> bool| {
+            let items: Vec<ItemEnabled> = places
+                .iter()
+                .filter(|place| chosen(place))
+                .map(|place| ItemEnabled {
+                    enabled,
+                    ..place.clone()
+                })
+                .collect();
+            set_items_enabled(&items).map_err(|e| e.to_string())
+        };
+        let shown = || {
+            let mut titles = enabled_commands(&menu);
+            titles.retain(|title| !["Recently Closed", "Empty"].contains(&title.as_str()));
+            titles
+        };
+        let all = shown();
+        for (command, arg, titles) in [
+            ("stop", None, vec!["Stop"]),
+            ("setBookmarksBar", Some("always"), vec!["Always"]),
+            ("switchProfile", Some("p2"), vec!["Work"]),
+            ("openBookmark", None, vec!["first", "inside", "other"]),
+        ] {
+            set(false, &|_| true)?;
+            let left = shown();
+            ensure(left.is_empty(), format!("still enabled: {left:?}"))?;
+            set(true, &|place| {
+                place.command == command && place.arg.as_deref() == arg
+            })?;
+            let on = shown();
+            ensure(on == titles, format!("{command} enabled {on:?}"))?;
+        }
+        set(true, &|_| true)?;
+        window.removeItem(&added);
+        ensure(shown() == all, "every item is back on")
+    }
+
     fn menu_installs_as_the_main_menu(mtm: MainThreadMarker) -> Result<(), String> {
         use ardia_engine::macos::menu::{MenuItem, Shortcut};
         let mut bar = dia_menu_bar(&context());
@@ -1303,6 +1444,104 @@ mod appkit {
             "clearing the delegate keeps asking the host",
         )?;
         Ok(())
+    }
+
+    mod repeated_quits {
+        use std::ffi::{CStr, c_char, c_void};
+        use std::sync::Mutex;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        use objc2::msg_send;
+        use objc2::runtime::{AnyObject, Sel};
+
+        static COMMANDS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        pub static ASKING: AtomicBool = AtomicBool::new(false);
+
+        pub unsafe extern "C" fn note(_: *mut c_void, json: *const c_char) {
+            let json = unsafe { CStr::from_ptr(json) }.to_string_lossy();
+            let event: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
+            if let Some(command) = event["command"].as_str() {
+                COMMANDS.lock().unwrap().push(command.to_owned());
+            }
+        }
+
+        pub fn commands() -> Vec<String> {
+            std::mem::take(&mut *COMMANDS.lock().unwrap())
+        }
+
+        pub extern "C-unwind" fn terminate_like_the_engine(
+            app: *mut AnyObject,
+            _: Sel,
+            _: *mut AnyObject,
+        ) {
+            if ASKING.swap(true, Ordering::SeqCst) {
+                return;
+            }
+            unsafe {
+                let delegate: *mut AnyObject = msg_send![app, delegate];
+                let _: usize = msg_send![delegate, applicationShouldTerminate: app];
+            }
+        }
+    }
+
+    const REPEATED_QUIT_CHILD: &str = "--repeated-quit-child";
+
+    fn a_quit_repeated_while_one_is_asked_about_is_reported_child(
+        mtm: MainThreadMarker,
+    ) -> Result<(), String> {
+        use std::sync::atomic::Ordering;
+
+        use objc2::msg_send;
+        use objc2::runtime::{AnyClass, AnyObject, Imp};
+        use repeated_quits::{ASKING, commands, note};
+
+        let app = NSApplication::sharedApplication(mtm);
+        platform::install_bridge_host_for_test(note)
+            .map_err(|e| format!("the bridge takes this host: {e}"))?;
+        let engine: Imp = unsafe {
+            std::mem::transmute::<extern "C-unwind" fn(_, _, _), Imp>(
+                repeated_quits::terminate_like_the_engine as extern "C-unwind" fn(_, _, _),
+            )
+        };
+        let class: *const AnyClass = objc2::class!(NSApplication);
+        unsafe {
+            objc2::ffi::class_replaceMethod(
+                class.cast_mut(),
+                objc2::sel!(terminate:),
+                engine,
+                c"v@:@".as_ptr(),
+            )
+        };
+        for _ in 0..2 {
+            platform::ask_before_terminating().map_err(|e| format!("installing: {e}"))?;
+        }
+        let quit = || {
+            let _: () = unsafe { msg_send![&*app, terminate: std::ptr::null_mut::<AnyObject>()] };
+            commands()
+        };
+        for round in ["the first", "a later"] {
+            let first = quit();
+            ensure(
+                first == ["terminateRequested"],
+                format!("{round} quit asks once: {first:?}"),
+            )?;
+            for _ in 0..2 {
+                let again = quit();
+                ensure(
+                    again == ["terminateRepeated"],
+                    format!("a quit while {round} one waits is reported: {again:?}"),
+                )?;
+            }
+            platform::answer_terminate(false, 0).map_err(|e| format!("answering no: {e}"))?;
+            ASKING.store(false, Ordering::SeqCst);
+        }
+        Ok(())
+    }
+
+    fn a_quit_repeated_while_one_is_asked_about_is_reported(
+        _: MainThreadMarker,
+    ) -> Result<(), String> {
+        the_child_check_passes(REPEATED_QUIT_CHILD, "repeated quit")
     }
 
     mod terminate_replies {
@@ -1983,6 +2222,12 @@ mod appkit {
         let child: Option<(&str, Check)> = match std::env::args().nth(1).as_deref() {
             Some(REVEAL_CHECK_CHILD) => Some(("reveal", reveal_in_finder_child)),
             Some(OPEN_CHECK_CHILD) => Some(("open", open_path_child)),
+            Some(NORMAL_START_CHILD) => Some(("normal start", normal_start_child)),
+            Some(HIDDEN_START_CHILD) => Some(("hidden start", hidden_start_child)),
+            Some(REPEATED_QUIT_CHILD) => Some((
+                "repeated quit",
+                a_quit_repeated_while_one_is_asked_about_is_reported_child,
+            )),
             Some(EDIT_MENU_CHECK_CHILD) => {
                 Some(("Edit menu", edit_menu_rebuilds_keep_emoji_and_symbols_child))
             }
@@ -1997,7 +2242,11 @@ mod appkit {
                 }
             };
         }
-        let checks: [(&str, Check); 24] = [
+        let checks: [(&str, Check); 27] = [
+            (
+                "a hidden start is a background app before AppKit starts",
+                a_hidden_start_is_a_background_app_before_appkit_starts,
+            ),
             (
                 "a reveal reaches Finder only after the caller's stack unwinds",
                 a_reveal_reaches_finder_only_after_the_callers_stack_unwinds,
@@ -2009,6 +2258,10 @@ mod appkit {
             (
                 "a hosted quit asks the host with no app delegate and after one is set",
                 a_hosted_quit_asks_the_host_with_no_app_delegate_and_after_one_is_set,
+            ),
+            (
+                "a quit repeated while one is asked about is reported",
+                a_quit_repeated_while_one_is_asked_about_is_reported,
             ),
             (
                 "a system quit nobody holds is cancelled instead of waiting forever",
@@ -2077,6 +2330,10 @@ mod appkit {
             (
                 "menu installs as the main menu",
                 menu_installs_as_the_main_menu,
+            ),
+            (
+                "menu items are greyed in place",
+                menu_items_are_greyed_in_place,
             ),
             (
                 "an Edit menu rebuild keeps Emoji & Symbols",

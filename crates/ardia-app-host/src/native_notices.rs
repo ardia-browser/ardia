@@ -14,6 +14,7 @@ thread_local! {
     static LISTENER: RefCell<Option<Listener>> = const { RefCell::new(None) };
     static HELD: RefCell<VecDeque<NativeViewNotice>> = const { RefCell::new(VecDeque::new()) };
     static DRAWING: Cell<bool> = const { Cell::new(false) };
+    static HOLDING: Cell<bool> = const { Cell::new(false) };
 }
 
 pub(crate) fn listen(listener: Listener) -> bool {
@@ -27,6 +28,7 @@ pub(crate) fn listening() -> bool {
 
 pub(crate) fn stop_listening() {
     WATCHING.set(false);
+    HOLDING.set(false);
     HELD.take();
     drop(LISTENER.take());
 }
@@ -40,11 +42,22 @@ pub(crate) fn take(notice: NativeViewNotice) {
             ));
         });
         tell(notice);
-    } else if DRAWING.get() || HELD.with_borrow(|held| !held.is_empty()) {
+    } else if !matches!(notice, NativeViewNotice::PointerLock(..))
+        && (DRAWING.get() || HOLDING.get() || HELD.with_borrow(|held| !held.is_empty()))
+    {
         HELD.with_borrow_mut(|held| held.push_back(notice));
     } else {
         tell(notice);
     }
+}
+
+pub(crate) fn hold_the_rest_of_this_turn() {
+    HOLDING.set(true);
+}
+
+pub(crate) fn start_a_turn() {
+    HOLDING.set(false);
+    deliver_held();
 }
 
 pub(crate) fn deliver_held() {
@@ -95,7 +108,8 @@ fn page_of(notice: &NativeViewNotice) -> u64 {
     match *notice {
         NativeViewNotice::Focused(page)
         | NativeViewNotice::Gone(page)
-        | NativeViewNotice::Committed(page, _) => page,
+        | NativeViewNotice::Committed(page, _)
+        | NativeViewNotice::PointerLock(page, _) => page,
     }
 }
 
@@ -108,6 +122,8 @@ pub(crate) fn parse_notice(json: &str) -> Option<NativeViewNotice> {
     match value.get("event")?.as_str()? {
         "focused" => Some(NativeViewNotice::Focused(page)),
         "gone" => Some(NativeViewNotice::Gone(page)),
+        "pointer_locked" => Some(NativeViewNotice::PointerLock(page, true)),
+        "pointer_unlocked" => Some(NativeViewNotice::PointerLock(page, false)),
         "committed" => value
             .get("seq")?
             .as_str()?

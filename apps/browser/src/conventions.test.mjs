@@ -9,6 +9,7 @@ import {
   ACCEPTED_RISK_LISTS,
   annotationSkipMarkers,
   helpExempt,
+  jsOutputReadAtExit,
   jsRcShells,
   jsSkipMarkers,
   jsSleeps,
@@ -24,8 +25,9 @@ import {
   swiftSkipMarkers,
 } from "../scripts/conventions/houseRules.mjs";
 import { embeddedToSource, scanHashSimple, scanMarkup, scanPowerShell, scanPython, scanShell, scanYaml } from "../scripts/conventions/scanners.mjs";
+import { unusedScripts } from "../scripts/conventions/unusedScripts.mjs";
 
-const RULES = ["native-loops", "size", "env", "naming", "comments", "file-names", "bare-sleep", "bash-rc", "mkdir-lock", "mktemp-cd", "test-folder", "expiring-skip", "docker-digest"];
+const RULES = ["native-loops", "size", "env", "naming", "comments", "file-names", "bare-sleep", "bash-rc", "exit-output", "mkdir-lock", "mktemp-cd", "test-folder", "expiring-skip", "docker-digest"];
 const SIZE_CAP = { js: 400, native: 600 };
 const GENERATED = new Set([".github/pdd-kit/trust-gate.mjs"]);
 const ONE_INJECTED_SCRIPT = new Set(["packages/ardiacore/ios/page_script.js"]);
@@ -36,11 +38,15 @@ const ENGINE_ENV_READS = {
     "std::string EnvironmentThatOpensTheProfile(base::Environment& env) {",
     "std::unique_ptr<base::Environment> env = base::Environment::Create();",
   ],
+  "engine/chromium/src/chrome/browser/ardia/ac_ipc_host.cc": ["std::unique_ptr<base::Environment> env = base::Environment::Create();"],
   "engine/chromium/src/chrome/browser/ardia/ac_scripts_policy.cc": ['if (const char* home = getenv("HOME")) {'],
 };
 
 const APP_SRC = "apps/browser/src/";
 const BASELINE_PATH = `${APP_SRC}conventions-baseline.json`;
+const tiedToOneRepository = spawnSync("git", ["rev-parse", "--local-env-vars"], { encoding: "utf8" }).stdout.trim().split("\n");
+for (const name of tiedToOneRepository) if (!name.startsWith("GIT_CONFIG_")) delete process.env[name];
+
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const ONLY_AT = process.argv.indexOf("--only");
 const ARGS = ONLY_AT >= 0 ? process.argv.slice(0, ONLY_AT) : process.argv;
@@ -477,7 +483,11 @@ function houseRules(path, src, lang, parts, add, markers) {
     for (const part of parts) if (part.lang === "js" && part.src === src) add("test-folder", path, [...part.code.matchAll(/\bmkdtemp(?:Sync)?\s*\(/g)].length);
   }
   if (TEST_FILE.test(path)) {
-    for (const part of parts) if (part.lang === "js") add("bash-rc", path, jsRcShells(part.code, part.codeAndStrings));
+    for (const part of parts) {
+      if (part.lang !== "js") continue;
+      add("bash-rc", path, jsRcShells(part.code, part.codeAndStrings));
+      add("exit-output", path, jsOutputReadAtExit(part.code, part.codeAndStrings));
+    }
   }
   for (const part of parts) {
     if (part.lang !== "shell") continue;
@@ -552,10 +562,10 @@ function checkFile(path, src, add, markers, helpPrinters = new Set()) {
 }
 
 const AGENT_DOC_FILES = ["AGENTS.md", "**/AGENTS.md", ".agents/guides/*.md"];
-const DOC_REPO_PATH = /(?:^|[\s(=])((?:crates|scripts|apps|packages|engine|spec|infra|extras|assets|tools|\.agents|\.github|\.claude\/skills|third_party\/gpui)\/[^\s`'"(),:;]+)/g;
+const DOC_REPO_PATH = /(?:^|[\s(=])((?:crates|scripts|apps|packages|engine|spec|infra|extras|assets|tools|\.agents|\.github|\.claude\/skills|third_party(?!\/llvm-build))\/[^\s`'"(),:;]+)/g;
 const DOC_FENCE_OPEN = /^\s*(`{3,}|~{3,})(.*)$/;
 const DOC_GLOB_OR_PLACEHOLDER = /[*?<>{}$]|\.\.\.|\[[^\]/]+\]/;
-const UNTRACKED_DOC_PATHS = new Set(["scripts/.notary.env"]);
+const UNTRACKED_DOC_PATHS = new Set(["scripts/.notary.env", "assets/phonon/THIRD_PARTY_NOTICES.txt"]);
 
 function docRepoPaths(src) {
   const found = [];
@@ -885,6 +895,25 @@ if (ARGS.includes("--expired")) {
     assert.equal(rc('spawnSync("bash", ["-c", s], { env, encoding: "utf8" });\n'), 0);
     assert.equal(rc('spawnSync("sh", ["-c", s], { env: { A: "1" } });\n'), 0);
     assert.equal(rc('spawnSync("bash", ["-c", s], { env: { A: "1" } });\n', "scripts/ci/hello.mjs"), 0);
+  });
+  test("a test that collects a child's output and waits only for its exit counts (#16938)", () => {
+    const early = (wait, path = "scripts/ci/hello.test.mjs", listener = "(chunk) => (stderr += chunk)") =>
+      violationsOf(path, `test("a", async () => {\n  const child = spawn("a");\n  let stderr = "";\n  child.stderr.on("data", ${listener});\n  ${wait}\n  assert.match(stderr, /b/);\n});\n`)["exit-output"] ?? 0;
+    assert.equal(early('await once(child, "exit");'), 1);
+    assert.equal(early('const ended = once(child, "exit").then(([code]) => ({ code, stderr }));'), 1);
+    assert.equal(early('await new Promise((done) => child.on("exit", done));'), 1);
+    assert.equal(early('await once(child, "close");'), 0);
+    assert.equal(early('child.once("exit", note);\n  await once(child, "close");'), 0);
+    assert.equal(violationsOf("scripts/ci/hello.test.mjs", 'async function run() {\n  const child = spawn("a");\n  let said = "";\n  const closed = once(child, "close");\n  await new Promise((done) => {\n    child.stdout.on("data", (chunk) => {\n      said += chunk;\n    });\n    child.once("exit", () => closed.then(done));\n  });\n}\n')["exit-output"] ?? 0, 0);
+    const beside = (body) => `describe("all", () => {\nasync function other() {\n  const child = spawn("b");\n  await once(child, "close");\n}\n${body}\n});\n`;
+    assert.equal(violationsOf("scripts/ci/hello.test.mjs", beside('function start() {\n  const child = spawn("a");\n  let said = "";\n  child.stderr.on("data", (chunk) => {\n    said += chunk;\n  });\n  return once(child, "exit").then(() => said);\n}'))["exit-output"], 1, "another helper's close doesn't count");
+    const nested = (wait) => `async function run() {\n  const child = spawn("a");\n  let stderr = "";\n  child.stderr.on("data", (chunk) => (stderr += chunk));\n  async function other() {\n    const child = spawn("b");\n    await once(child, "close");\n  }\n  await once(child, "${wait}");\n  return stderr;\n}\n`;
+    assert.equal(violationsOf("scripts/ci/hello.test.mjs", nested("exit"))["exit-output"], 1, "nor does a nested helper's own child");
+    assert.equal(violationsOf("scripts/ci/hello.test.mjs", nested("close"))["exit-output"] ?? 0, 0);
+    assert.equal(early('const reap = async () => {\n    const child = spawn("b");\n    await once(child, "exit");\n  };\n  await once(child, "close");'), 0, "a nested helper's exit isn't this child's");
+    assert.equal(early('await once(other, "exit");\n  await finished(child);'), 0);
+    assert.equal(early('await once(child, "exit");', "scripts/ci/hello.test.mjs", "() => armed()"), 0);
+    assert.equal(early('await once(child, "exit");', "scripts/ci/hello.mjs"), 0);
   });
   test("a shell lock taken with a bare mkdir counts, since a SIGKILLed holder leaves it behind (#12194)", () => {
     const locks = (src) => violationsOf("scripts/hello.sh", `#!/bin/bash\n${src}`)["mkdir-lock"] ?? 0;
@@ -1411,6 +1440,62 @@ if (ARGS.includes("--expired")) {
       rmSync(sparse, { recursive: true, force: true });
     }
   });
+  test("iPhone settings are written through LiveSettings, because UserDefaults hides them from the Rust settings (#14812)", () => {
+    const allowed = new Set([
+      "ArdiaRuntime/Sources/ArdiaRuntime/CustomFilterLists.swift",
+      "ArdiaRuntime/Sources/ArdiaRuntime/DefaultBrowserStatus.swift",
+      "ArdiaRuntime/Sources/ArdiaRuntime/LiveSettings.swift",
+      "ArdiaRuntime/Sources/ArdiaRuntime/NightShade.swift",
+      "ArdiaRuntime/Sources/ArdiaRuntime/SettingsBridge.swift",
+      "ArdiaRuntime/Sources/ArdiaRuntime/TranslationPreferences.swift",
+      "ArdiaUI/Sources/ArdiaBrowsing/Reader/ReaderView.swift",
+      "ArdiaUI/Sources/ArdiaIntegration/Focus/SpaceFocus.swift",
+      "ArdiaUI/Sources/ArdiaPageMenu/Model/PageMenuTile.swift",
+      "ArdiaUI/Sources/ArdiaShell/Core/SiteStore.swift",
+      "ArdiaUI/Sources/ArdiaShell/Links/AirTrafficStore.swift",
+      "ArdiaUI/Sources/ArdiaSystem/Notifications/NotificationPreferences.swift",
+      "ArdiaUI/Sources/ArdiaSystem/Share/ShareRecentsStore.swift",
+      "ArdiaUI/Sources/ArdiaSystem/Spotlight/SpotlightFingerprints.swift",
+    ].map((path) => `apps/iphone/${path}`));
+    const ownArguments = (code, start) => {
+      let own = "";
+      for (let at = start, depth = 1; at < code.length && depth; at++) {
+        if (code[at] === ")") depth--;
+        if (depth === 1) own += code[at];
+        if (code[at] === "(") depth++;
+      }
+      return own;
+    };
+    const writes = (text) => {
+      const { code } = scanFile(text, "swift");
+      let calls = code;
+      for (let before = ""; before !== calls; ) [before, calls] = [calls, calls.replace(/\((?:[^()]|\(\))+\)/g, "()")];
+      return /@AppStorage\b|[dD]efaults\b(?:\(\))?(?:\s*[?!]?\.\w+(?:\(\))?)*?\s*[?!]?\.setValue\(/.test(calls) || [...code.matchAll(/\.set\(/g)].some((call) => /\bforKey:/.test(ownArguments(code, call.index + call[0].length)));
+    };
+    for (const text of [
+      "UserDefaults.standard.set(isOn, forKey: Self.onKey)",
+      "defaults.set(\n  Double(max(a, 1)),\n  forKey: key)",
+      "UserDefaults.standard.setValue(true, forKey: key)",
+      "UserDefaults.standard\n  .setValue(true, forKey: key)",
+      "UserDefaults(suiteName: suite)?.setValue(true, forKey: key)",
+      "UserDefaults(suiteName: name(of: makeSuite()))?.setValue(true, forKey: key)",
+      "store.set(transform(clamp(value())), forKey: key)",
+      '@AppStorage("reader.step") private var step = 1',
+    ]) assert.ok(writes(text), text);
+    for (const text of [
+      "offset.set(0)\nlet on = defaults.bool(forKey: key)",
+      "settings.set(key: .talkToMe, value: .bool(true))",
+      "defaults.removeObject(forKey: key)",
+      'setValue(1, forKey: "viewScale")',
+      "offset.set(defaults.double(forKey: key))",
+      "let on = defaults.bool(forKey: key)\nview.setValue(on, forKey: name)",
+      "// Use LiveSettings instead of @AppStorage.\nstruct Empty {}",
+      'let tip = "UserDefaults.standard.set(true, forKey: key)"',
+    ]) assert.ok(!writes(text), text);
+    const files = spawnSync("git", ["-C", REPO, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "apps/iphone/*.swift"], { encoding: "utf8" }).stdout.split("\0").filter((path) => path && !path.includes("/Tests/") && existsSync(REPO + path));
+    assert.ok(files.length > 100);
+    assert.deepEqual(files.filter((path) => !allowed.has(path) && writes(readFileSync(REPO + path, "utf8"))), [], "add the setting to SettingsKey and keep it in LiveSettings");
+  });
   test("the flags spec/cli.md says the Linux ardia launcher hands to the CLI are the ones it hands over", () => {
     const spec = readFileSync(REPO + "spec/cli.md", "utf8").replace(/\s+/g, " ");
     const sentence = spec.match(/The command answers its own flags (.*?), alone or after shared options/);
@@ -1429,14 +1514,34 @@ if (ARGS.includes("--expired")) {
     const [first] = nodes;
     assert.deepEqual(nodes.filter(({ image }) => image !== first.image).map(({ path, image }) => `${path}: ${image}, not ${first.image}`), []);
   });
-  test("the phone apps copy and share a page's address only through the link cleaner (#13385)", () => {
-    const sinks = /asteboard(?:\.general)?\.(?:urls?|strings?|items) = |\.(?:setItems|addItems|setObjects|setItemProviders)\(|forPasteboardType:|\bUIActivityViewController\(|\bShareLink\(|\bShareActivityView\(|\bTextShare\.present\(|\bshare\(text: S|\.setPrimaryClip\(|\bClipData\.new\w+\(|\bputExtra\(Intent\.EXTRA_(?:TEXT|STREAM),|\b(?:copy|share)Text\(context,|\bLocalClipboard|\bactions\.cleanLink = |\bUIAction\(title: String\(localized: "Share"\)/;
+  test("an iPhone tab's features read the address of the page on screen, not of a load WebKit dropped (#15725)", () => {
+    const reads = (text) => /\b(?:webView|view|web)[?!]?\.url\b/.test(text);
+    for (const text of ["LoginOrigin(url: webView?.url)", "let view = webView\nlet page = view.url", "web!.url?.host()"]) assert.ok(reads(text), text);
+    assert.ok(!reads("LoginOrigin(url: self.pageURL)"));
+    const files = git(["ls-files", "-z", "--", "apps/iphone/ArdiaUI/Sources/ArdiaWeb", "apps/iphone/ArdiaRuntime/Sources"]).toString().split("\0")
+      .filter((path) => /\/WebTab\+\w+\.swift$|\/ArdiaRuntime\/Sources\/.*\.swift$/.test(path));
+    assert.ok(files.length > 40);
+    assert.deepEqual(files.filter((path) => reads(readFileSync(REPO + path, "utf8"))), [], "read WebTab.pageURL");
+  });
+  test("the iPhone app moves a page through history only once a stopped Back or Forward is undone (#15800)", () => {
+    const direct = /\b(?:webView|view)[?!]?\.(?:goBack|goForward|go|reload|load)\([^)\n]*/g;
+    const firstLoads = ["view.load(URLRequest(url: pendingURL", "view.load(URLRequest(url: pendingURL", "webView.load(URLRequest(url: url"];
+    const repair = ["webView.go(to: unreached"];
+    const crashRecovery = ["view.reload(", "view.load(URLRequest(url: url"];
+    const paths = git(["ls-files", "-z", "--", "apps/iphone/ArdiaUI/Sources/*.swift"]).toString().split("\0").filter(Boolean);
+    assert.ok(paths.some((path) => path.endsWith("/WebTab.swift")));
+    const found = paths.flatMap((path) => (readFileSync(REPO + path, "utf8").match(direct) ?? []).map((call) => `${posix.basename(path)} ${call}`));
+    assert.deepEqual(found, [...firstLoads, ...repair, ...crashRecovery].map((call) => `WebTab.swift ${call}`), "move the page inside WebTab.afterHistoryRepair");
+  });
+  test("the phone apps copy, share and drag a page's address only through the link cleaner (#13385, #15221)", () => {
+    const sinks = /asteboard(?:\.general)?\.(?:urls?|strings?|items) = |\.(?:setItems|addItems|setObjects|setItemProviders)\(|forPasteboardType:|\bUIActivityViewController\(|\bShareLink\(|\bShareActivityView\(|\bTextShare\.present\(|\bshare\(text: S|\.setPrimaryClip\(|\bClipData\.new\w+\(|\bputExtra\(Intent\.EXTRA_(?:TEXT|STREAM),|\b(?:copy|share)Text\(context,|\bLocalClipboard|\bactions\.cleanLink = |\bcleanLink: \{|\.draggableLink\(|\bdraggable\(|\bNSItemProvider\(object:|\bregisterObject\((?!.*\.ownProcess\b)|\bUIAction\(title: String\(localized: "Share"\)/;
     const roots = ["apps/iphone/App", "apps/iphone/Extensions", "apps/iphone/ArdiaUI/Sources", "apps/iphone/ArdiaRuntime/Sources", "apps/android/app/src/main"];
     const paths = git(["ls-files", "-z", "--", ...roots]).toString().split("\0").filter((path) => /\.(?:swift|kt)$/.test(path));
     assert.ok(paths.length > 300);
     const sinkOf = (path, line) => {
       const [sink] = line.match(sinks) ?? [];
-      return sink && `${posix.basename(path)} ${sink.trim()}${/clean(?:Link|ShareItems)\(/.test(line) ? " cleaned" : ""}`;
+      const composeGesture = sink === "draggable(" && path.endsWith(".kt");
+      return sink && !composeGesture && `${posix.basename(path)} ${sink.trim()}${/clean(?:Link|ShareItems)\(/.test(line) ? " cleaned" : ""}`;
     };
     const sinksIn = (path, text) => text.split("\n").map((line) => sinkOf(path, line)).filter(Boolean);
     const found = paths.flatMap((path) => sinksIn(path, readFileSync(REPO + path, "utf8")));
@@ -1444,14 +1549,20 @@ if (ARGS.includes("--expired")) {
       "AppUpdates.kt .setPrimaryClip(",
       "BrowseForMeScreen.kt copyText(context,",
       "BrowseForMeScreen.kt shareText(context,",
+      "DeckCardInteractions.swift NSItemProvider(object: cleaned",
       "DeckCardInteractions.swift UIActivityViewController(",
       'DeckCardMenu.swift UIAction(title: String(localized: "Share") cleaned',
+      "DeckGridTile.swift registerObject( cleaned",
       "DeckRoot.swift actions.cleanLink = cleaned",
+      "DownloadsList.swift .draggableLink(",
       "DownloadsList.swift ShareLink(",
+      "DraggableLink.swift draggable( cleaned",
       "DuoBrowsing.swift TextShare.present(",
       "LinkPasteboard.swift .setItems(",
       "LinkPasteboard.swift asteboard.url =",
+      "LinkRow.swift .draggableLink( cleaned",
       "LinkRow.swift ShareLink( cleaned",
+      "LinkRow.swift draggable( cleaned",
       "LiveServices.swift UIActivityViewController(",
       "LiveServices.swift share(text: S",
       "LiveServices.swift share(text: S",
@@ -1461,7 +1572,9 @@ if (ARGS.includes("--expired")) {
       "PageMenuRoot.swift ShareActivityView( cleaned",
       "PageOverlayLayers.swift TextShare.present(",
       "ResearchView.swift asteboard.general.string =",
+      "SearchPinsRow.swift .draggableLink( cleaned",
       "SearchStage.swift asteboard.general.string =",
+      "SearchStage.swift cleanLink: { cleaned",
       "SettingsPanes.kt putExtra(Intent.EXTRA_TEXT,",
       "ShareActivityView.swift UIActivityViewController(",
       "SummaryCard.kt .setPrimaryClip(",
@@ -1482,7 +1595,8 @@ if (ARGS.includes("--expired")) {
     const again = sinksIn("LinkPasteboard.swift", "      pasteboard.url = rawURL");
     assert.deepEqual(unlisted([...allowed, ...again]), again, "a second write of a listed kind needs its own line");
     assert.deepEqual(unlisted(allowed.slice(1)), []);
-    assert.deepEqual(unlisted(found), [], "Copy and share page links with LinkPasteboard and core.cleanLink on iPhone, copyLink and shareLink on Android. List a write here only if it can't carry a page's address, or cleans it");
+    assert.ok(found.includes("DeckRoot.swift actions.cleanLink = cleaned"), "DeckCardActions.cleanLink returns the address unchanged until DeckRoot sets it");
+    assert.deepEqual(unlisted(found), [], "Copy, share and drag page links with LinkPasteboard and core.cleanLink on iPhone, copyLink and shareLink on Android. List a write here only if it can't carry a page's address, or cleans it");
   });
   test("Android code saves a core with shutdown(), because close() returns before the last changes are written", () => {
     const files = spawnSync("git", ["-C", REPO, "ls-files", "-z", "--", "apps/android/*.kt"], { encoding: "utf8" }).stdout.split("\0").filter(Boolean);
@@ -1500,9 +1614,174 @@ if (ARGS.includes("--expired")) {
     assert.deepEqual(unsaved(`${saved}val core = core()\ncore.close()\n`), ["core"], "another core's shutdown() doesn't count");
     assert.deepEqual(users.flatMap(({ path, text }) => unsaved(text).map((name) => `${path}: call ${name}.shutdown() before ${name}.close()`)), []);
   });
+  test("Android buttons that forget the recovery phrase are off while sync connects, because pairing still reads it (#15333)", () => {
+    const files = git(["ls-files", "-z", "--", "apps/android/app/src/main/*.kt"]).toString().split("\0").filter(Boolean);
+    const calls = files.flatMap((path) => [...readFileSync(REPO + path, "utf8").matchAll(/(enabled = !state\.connecting,\s*onClick = \{\s*)?\b\w+(?:\??\.|::)forgetPhrase\b/g)].map(([, gate]) => ({ path, gate })));
+    assert.ok(calls.length > 0);
+    assert.deepEqual(calls.filter(({ gate }) => !gate).map(({ path }) => `${path}: put enabled = !state.connecting, right before the onClick that calls forgetPhrase`), []);
+  });
+  test("Android settings are written through CoreStore, because SharedPreferences hides them from the Rust settings (#14446)", () => {
+    const main = "apps/android/app/src/main/kotlin/com/ardia/android/";
+    const allowed = [
+      "AppIcons.kt",
+      "browse/AirTrafficStore.kt",
+      "core/ExpoUpgrade.kt",
+      "filtering/CoreBlockingStore.kt",
+      "reading/ReadingChoices.kt",
+      "sync/PendingSends.kt",
+      "telemetry/TelemetryStore.kt",
+      "ui/PageMenuActions.kt",
+      "ui/StartCustomization.kt",
+      "update/AppUpdates.kt",
+    ].map((path) => main + path);
+    const writes = (text) => /\bedit\s*(?:\{|\((?:\s*commit\s*=\s*\w+\s*)?\)(?!(?:\s*\.(?:remove\([^()]*\)|clear\(\)))+\s*\.(?:apply|commit)\(\)))/.test(text);
+    for (const text of [
+      "prefs.edit().apply { if (value is Boolean) putBoolean(key, value) else putString(key, value.toString()) }.apply()",
+      "prefs.edit()\n    .putInt(KEY, 1)\n    .apply()",
+      "prefs()?.edit()?.putString(key, value)?.commit()",
+      "val editor = prefs.edit()\neditor.putLong(KEY, 1L)",
+      "prefs.edit().remove(OLD).putFloat(KEY, 1f).apply()",
+      "prefs.edit { putStringSet(KEY, names) }",
+      "prefs.edit(commit = true) { putString(KEY, name) }",
+    ]) assert.ok(writes(text), text);
+    for (const text of [
+      "Bundle().apply { putString(KEY, name) }",
+      "bundle.putBoolean(KEY, true)",
+      "intent.putExtra(KEY, name)",
+      "preferences.edit().remove(name).apply()",
+      "address.edit(next)",
+    ]) assert.ok(!writes(text), text);
+    const files = spawnSync("git", ["-C", REPO, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "apps/android/app/src/main/*.kt"], { encoding: "utf8" }).stdout.split("\0").filter((path) => path && existsSync(REPO + path));
+    assert.deepEqual(files.filter((path) => writes(readFileSync(REPO + path, "utf8"))).sort(), allowed, "keep a setting in CoreStore; a listed file that stops writing leaves the list");
+  });
+  test("every load WebTab starts goes through requested(_:), so a Stop pressed before it starts can be held", () => {
+    const unheld = (text) => count(scanFile(text, "swift").code, /(?<!requested\(\s*)(?:\b(?:view|webView)|\$0)[?!]?\s*\.\s*(?:load\w*|reload\w*|goBack|goForward|go)\s*\(/g);
+    assert.equal(unheld("view.load(request)\nwebView?.reload()\nwebView!.goBack()\nview\n  .go(to: item)\nwebView.loadHTMLString(html, baseURL: nil)\nafterHistoryRepair { $0.reload() }"), 6);
+    assert.equal(unheld("requested(view.load(request))\nrequested(webView?.goBack())\nself?.requested($0.reload())\ntab.reload()\nwebView.stopLoading()"), 0);
+    const files = git(["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "apps/iphone/ArdiaUI/Sources/ArdiaWeb/Host/WebTab*.swift"]).toString().split("\0").filter((path) => path && existsSync(REPO + path));
+    assert.ok(files.length > 3);
+    assert.deepEqual(files.filter((path) => unheld(readFileSync(REPO + path, "utf8").replace("webView.go(to: unreached)", ""))), [], "wrap the load in requested(_:); only the history repair, which is refused, skips it");
+  });
+  test("every Android text field a person can reach in Incognito tells the keyboard not to learn (#14184)", () => {
+    const fields = /(?<![\w.])(?:Basic|Outlined|Decorated)?TextField\s*\(/g;
+    const bare = (text) => {
+      const { code } = scanFile(text, "kotlin");
+      const covered = [];
+      for (const { index } of code.matchAll(/(?<!fun )\bNoPersonalizedLearning\s*\([^)]*\)\s*\{/g)) {
+        let at = code.indexOf("{", index);
+        const start = at;
+        for (let depth = 0; at < code.length; at++) {
+          if (code[at] === "{") depth++;
+          if (code[at] === "}" && !--depth) break;
+        }
+        covered.push([start, at]);
+      }
+      return [...code.matchAll(fields)].filter(({ index }) => !covered.some(([start, end]) => index > start && index < end)).length;
+    };
+    assert.equal(bare("BasicTextField(a)\nOutlinedTextField (b)\nNoPersonalizedLearning(on) { Box { BasicTextField(c) } }\nTextField(d)"), 3);
+    assert.equal(bare("NoPersonalizedLearning(on) { OutlinedTextField(a) }\nval x: TextFieldValue = y"), 0);
+    const settings = ["AirTrafficPane", "CustomSiteSearchesPane", "FilterListSettings", "SettingsHome"];
+    const wrappedByCaller = ["AddressField"];
+    const allowed = ["sync/SyncSettings", ...[...settings, ...wrappedByCaller].map((name) => `ui/${name}`)].map((name) => `apps/android/app/src/main/kotlin/com/ardia/android/${name}.kt`);
+    const files = git(["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "apps/android/app/src/main/*.kt"]).toString().split("\0").filter((path) => path && existsSync(REPO + path));
+    assert.ok(files.length > 50);
+    assert.deepEqual(files.filter((path) => bare(readFileSync(REPO + path, "utf8"))).sort(), allowed.sort(), "wrap the field in NoPersonalizedLearning(incognito); a listed file that no longer needs it leaves the list");
+  });
+  test("Swift tests open their UserDefaults with ScratchDefaults, because a named suite leaves a plist in ~/Library/Preferences", () => {
+    const named = (text) => count(scanFile(text, "swift").code, /(?:\bUserDefaults|\.\s*init)\s*\(\s*suiteName\s*:/g);
+    assert.equal(named('let a = UserDefaults(suiteName: name)\nlet b = UserDefaults\n  .init(\n    suiteName : "b")\nlet c = names.map(UserDefaults.init(suiteName:))\nlet d: UserDefaults? = .init(suiteName: name)\n'), 4);
+    assert.equal(named('let a = ScratchDefaults()\nlet b = UserDefaults.standard\nlet c = ShareRecentsStore(suiteName: name)\nlet d = "UserDefaults(suiteName: name)"\n'), 0);
+    const helper = "apps/iphone/ArdiaUI/Tests/ArdiaTestSupport/ScratchDefaults.swift";
+    const inTests = (path) => /^(?:apps|packages)\/(?:.+\/)?[Tt]ests\/.+\.swift$/.test(path) && path !== helper;
+    assert.ok(inTests("packages/hello/Tests/HelloTests/HelloTests.swift"));
+    assert.ok(inTests("packages/hello/tests/HelloTests.swift"));
+    assert.ok(!inTests("apps/hello/Sources/Hello/HelloStore.swift"));
+    const files = git(["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "apps/*.swift", "packages/*.swift"]).toString().split("\0").filter((path) => inTests(path) && existsSync(REPO + path));
+    assert.ok(files.length > 5);
+    assert.deepEqual(files.filter((path) => named(readFileSync(REPO + path, "utf8"))).map((path) => `${path}: use ScratchDefaults from ArdiaTestSupport`), []);
+  });
+  test("the phone apps take sync health from the sync call's own result, because its events arrive late (#15490)", () => {
+    const listens = (text) => /(?:\.sync|\bCoreEvent\.Sync)(?:StatusChanged|NeedsAttention)\b/.test(text);
+    for (const text of ["case .syncStatusChanged(let status, _, let pending):", "case .syncNeedsAttention(.chainMissing): break", "is CoreEvent.SyncStatusChanged -> Unit"]) assert.ok(listens(text), text);
+    for (const text of ["case .syncViewChanged: nil", "let attention: SyncAttention", "is CoreEvent.TabsChanged -> Unit"]) assert.ok(!listens(text), text);
+    const files = git(["ls-files", "-z", "--", "apps/iphone/*/Sources/*.swift", "apps/iphone/App/*.swift", "apps/android/app/src/main/*.kt"]).toString().split("\0").filter((path) => path && existsSync(REPO + path));
+    assert.ok(files.some((path) => path.endsWith("/SyncCoordinator.swift")) && files.some((path) => path.endsWith("/AndroidSync.kt")));
+    assert.deepEqual(files.filter((path) => listens(readFileSync(REPO + path, "utf8"))), ["apps/iphone/ArdiaRuntime/Sources/ArdiaRuntime/CoreMapping.swift"], "set sync health in runCycle, from what cycle() returned");
+  });
+  test("AGENTS.md stays small, because every agent session loads all of it", () => {
+    const bytes = readFileSync(REPO + "AGENTS.md").length;
+    assert.ok(bytes <= 12_500, `AGENTS.md is ${bytes} bytes and may have 12500. Keep only rules that apply to every change, and move detail to the guide for its area (.agents/guides/)`);
+  });
   test("agent docs reference existing repository paths", () => {
     const dead = deadAgentDocPaths(REPO, agentDocFiles());
     assert.deepEqual(dead, [], `Dead repository paths in AGENTS.md / .agents/guides/*.md:\n${dead.join("\n")}`);
+  });
+  test("something names every script, so a script nothing runs or documents is deleted or written down", () => {
+    const sample = {
+      "scripts/called.sh": "",
+      "scripts/imported_helper.py": "",
+      "scripts/runner.py": "from imported_helper import go\n",
+      "scripts/documented.mjs": "",
+      "scripts/orphan.mjs": "usage: node scripts/orphan.mjs\n",
+      "scripts/orphan.test.sh": "",
+      "scripts/linux/test_runner.py": "import runner\n",
+      "scripts/gpui-invariants/one.mjs": "",
+      ".github/workflows/a.yml": "run: scripts/called.sh\n",
+      "spec/a.md": "`scripts/documented.mjs`, and not-orphan.mjs or orphan.mjs-old\n",
+    };
+    const unusedIn = (files) => unusedScripts(Object.keys(files), (path) => files[path]);
+    assert.deepEqual(unusedIn(sample), ["scripts/orphan.mjs"]);
+    assert.deepEqual(unusedIn({ ...sample, "README.md": "Run `scripts/orphan.mjs`." }), []);
+    assert.deepEqual(unusedIn({ ...sample, "spec/a.md": "" }), ["scripts/documented.mjs", "scripts/orphan.mjs"]);
+    const twins = { "scripts/a/tool.sh": "usage: tool.sh, or scripts/a/tool.sh\n", "scripts/b/tool.sh": "" };
+    const twinsWith = (path, text) => unusedIn({ ...twins, [path]: text });
+    assert.deepEqual(twinsWith("README.md", "Run `scripts/a/tool.sh`."), ["scripts/b/tool.sh"], "a path names one of two scripts that share a file name");
+    assert.deepEqual(twinsWith("README.md", "Run a/tool.sh, not other/tool.sh."), ["scripts/b/tool.sh"]);
+    assert.deepEqual(twinsWith("scripts/b/run.test.sh", "./tool.sh; tool.sh"), ["scripts/a/tool.sh"], "a script's neighbour comes first");
+    assert.deepEqual(twinsWith("scripts/c/run.test.sh", '"$here/../b/tool.sh"'), ["scripts/a/tool.sh"]);
+    assert.deepEqual(twinsWith("scripts/c/run.test.sh", '"$root/scripts/a/tool.sh"'), ["scripts/b/tool.sh"]);
+    assert.deepEqual(twinsWith("scripts/c/run.test.sh", '"$here/tool.sh"'), [], "a folder known only at run time could be either");
+    const files = [...new Set(git(["ls-files", "-z"]).toString().split("\0"))].filter((path) => path && existsSync(REPO + path) && lstatSync(REPO + path).isFile());
+    assert.deepEqual(unusedScripts(files, (path) => readFileSync(REPO + path, "utf8")), [], "nothing in the repository names these: delete them, or say in a guide or README when to run them");
+  });
+  test("NOTICE names existing repository paths, a wrapped one included", () => {
+    const asDoc = (text) => ["NOTICE", text.replaceAll("`", "").replace(/\/\n\s+(\S+)/g, "/$1\n").replace(/^.+$/gm, "`$&`")];
+    assert.deepEqual(deadAgentDocPaths(REPO, [asDoc("- Kept (MIT, see third_party/bangs/LICENSE), and gone: apps/gone/\n  notices.json, https://example.com/apps/x")]), ["NOTICE:1 -> apps/gone/notices.json"]);
+    assert.deepEqual(deadAgentDocPaths(REPO, [asDoc(readFileSync(REPO + "NOTICE", "utf8"))]), [], "Point NOTICE at where each file moved, and restore any licence text that went with it");
+  });
+  test("an iPhone tab stops a page that hasn't shown before it steps Back or Forward (#15876)", () => {
+    const bare = (text) => count(scanFile(text, "swift").code, /(?<!stopUnshownPage\(ifCanStep: \$0\.canGoBack\)\s*(?:self\?\.requested\(\s*)?)\$0\s*\.\s*goBack\s*\(|(?<!stopUnshownPage\(ifCanStep: \$0\.canGoForward\)\s*(?:self\?\.requested\(\s*)?)\$0\s*\.\s*goForward\s*\(/g);
+    assert.equal(bare("afterHistoryRepair { $0.goBack() }\nself?.stopUnshownPage(ifCanStep: $0.canGoForward)\n$0.goBack()\n$0\n  .goForward()"), 3);
+    assert.equal(bare("self?.stopUnshownPage(ifCanStep: $0.canGoBack)\n$0.goBack()\nself?.stopUnshownPage(ifCanStep: $0.canGoForward)\nself?.requested($0.goForward())\ntab.goBack()"), 0);
+    assert.equal(bare("afterHistoryRepair { [weak self] in self?.requested($0.goBack()) }"), 1);
+    const files = git(["ls-files", "-z", "--", "apps/iphone/ArdiaUI/Sources", "apps/iphone/ArdiaRuntime/Sources"]).toString().split("\0").filter((path) => path.endsWith(".swift"));
+    assert.ok(files.length > 100);
+    assert.deepEqual(files.filter((path) => bare(readFileSync(REPO + path, "utf8"))), [], "call stopUnshownPage(ifCanStep:) first, as WebTab.goBack() does");
+  });
+  test("iPhone test suites that serve pages share a few turns, and clearing website data runs alone (#17283)", () => {
+    const clears = /\b(?:forgetStoredBrowsing|removeData)\b/, serves = /\b(?:\w*Server\(\)|NWListener|loadHTMLString|loadSimulatedRequest)/;
+    const unmarked = (text) => scanFile(text, "swift").code.split(/^(?=@Suite\b)/m).filter((suite) => {
+      const marks = suite.split(/\b(?:struct|class|actor|enum)\b/, 1)[0];
+      return marks.startsWith("@Suite") && (clears.test(suite) ? !marks.includes(".clearsWebsiteData") : serves.test(suite) && !marks.includes(".loadsPages"));
+    }).length;
+    assert.equal(unmarked('@Suite("a", .loadsPages)\nstruct A { let s = SiteServer() }\n@Suite("b")\nstruct B { let c = 1 }\n@Suite("c", .clearsWebsiteData)\nstruct C { func d() { forgetStoredBrowsing() } }'), 0);
+    assert.equal(unmarked('final class FileServer { let l: NWListener }\n@Suite("a")\nstruct A { let s = FileServer() }\n@Suite("b", .loadsPages)\nstruct B { func d() { forgetStoredBrowsing() } }'), 2);
+    assert.equal(unmarked('@Suite(\n  "a struct of pages",\n  .loadsPages\n)\nstruct A { let s = SiteServer() }\n@Suite(\n  .clearsWebsiteData\n)\n@MainActor\nstruct B { func d() { forgetStoredBrowsing() } }'), 0);
+    assert.equal(unmarked('@Suite(\n  "a"\n)\nstruct A { let s = SiteServer(), t = x.loadsPages }\n@Suite(\n  .loadsPages\n)\nstruct B { func d() { forgetStoredBrowsing() } }'), 2);
+    const files = git(["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "apps/iphone/ArdiaRuntime/Tests"]).toString().split("\0").filter((path) => path.endsWith("Tests.swift") && existsSync(REPO + path));
+    assert.ok(files.length > 20);
+    assert.deepEqual(files.filter((path) => unmarked(readFileSync(REPO + path, "utf8"))), [], "add .loadsPages or .clearsWebsiteData to the suite: clearing website data hangs a Back in another suite, and many page suites at once run into their time limits");
+  });
+  test("the iPhone's Talk to Me notices are for the PhononCore release every iPhone package pins", () => {
+    const { revision, version } = JSON.parse(readFileSync(REPO + "apps/iphone/ArdiaUI/Sources/ArdiaSettings/Resources/PhononCrateNotices.json", "utf8"));
+    const resolved = git(["ls-files", "-z", "--", "apps/iphone/**/Package.resolved"]).toString().split("\0").filter(Boolean);
+    const pins = resolved.map((path) => {
+      const state = JSON.parse(readFileSync(REPO + path, "utf8")).pins.find(({ identity }) => identity === "xn-ptts")?.state;
+      return `${path}: ${state?.version} ${state?.revision}`;
+    });
+    const exact = /xn-ptts\.git", exact: "([^"]+)"/.exec(readFileSync(REPO + "apps/iphone/ArdiaUI/Package.swift", "utf8"))?.[1];
+    assert.ok(resolved.includes("apps/iphone/ArdiaUI/Package.resolved"));
+    assert.deepEqual([`apps/iphone/ArdiaUI/Package.swift: ${exact} ${revision}`, ...pins].filter((pin) => !pin.endsWith(`: ${version} ${revision}`)), [], `The notices are for ${version} ${revision}: run scripts/phonon/phonon-notices-ios`);
   });
   test("conventions hold, except what the baseline lists", (t) => {
     const baseline = JSON.parse(readFileSync(REPO + BASELINE_PATH, "utf8"));

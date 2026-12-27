@@ -14,6 +14,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+import urllib.error
 from unittest import mock
 
 ENGINE = pathlib.Path(__file__).resolve().parents[1]
@@ -143,6 +144,28 @@ class StrictApply(Fixture):
         failing, _, _ = checker.judge([("linux", [shifted]), ("mac", [shifted_more])], strict=set())
         self.assertEqual(checker.describe(failing["shared"]),
                          ["chrome/f.cc hunk #1 lands at an offset on linux (+1) and mac (+2)"])
+
+    def test_a_platform_that_could_not_be_checked_puts_no_blame_on_a_patch(self):
+        step = self.patch("shared")
+        self.write_tree("extra\n" + ORIGINAL)
+        [shifted] = self.run_tree([step])
+
+        def outcome(linux):
+            answers = {"linux": linux, "mac": (0, [shifted])}
+            out = io.StringIO()
+            with mock.patch.object(checker, "check_platform", side_effect=lambda args, platform: answers[platform]), \
+                    mock.patch.object(sys, "argv", ["series-zero-fuzz.py", "--platform", "all"]), \
+                    contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as ended:
+                checker.main()
+            return ended.exception.code, out.getvalue()
+
+        code, text = outcome((2, []))
+        self.assertEqual(code, 2)
+        self.assertIn("linux couldn't be checked", text)
+        self.assertNotIn("FAIL", text)
+        code, text = outcome((0, [shifted]))
+        self.assertEqual(code, 1)
+        self.assertIn("FAIL offset shared", text)
 
     def test_fuzz_fails_and_names_the_hunk(self):
         step = self.patch("fuzzy", after=edited(ORIGINAL, l5="line five\n", l30="line thirty\n"))
@@ -1126,6 +1149,53 @@ class Extend(unittest.TestCase):
         self.assertEqual((scratch / path).read_bytes(), files[path][0])
         self.assertEqual(series_base.normal_mode((scratch / path).stat().st_mode), files[path][1])
 
+    def staged_again(self, cache, archive, pins):
+        checker.tag_directory.cache_clear()
+        scratch = pathlib.Path(tempfile.mkdtemp(dir=self.dir))
+        manifest = series_base.extract(archive, scratch)
+        checker.stage_extensions({"sha256": series_base.sha256_file(archive)}, manifest, scratch, cache, pins)
+        return (scratch / "components/store/new.cc").read_bytes()
+
+    def test_a_later_check_asks_no_server_and_a_damaged_listing_is_downloaded_again(self):
+        _, archive = self.base_archive()
+        cache, pins = os.path.join(self.dir, "cache"), pathlib.Path(self.dir, "pins.tsv")
+        digest = hashlib.sha256(b"store\n").hexdigest()
+        pins.write_text(f"{series_base.sha256_file(archive)}\t{packer.git_head(self.src)}\t644\t{digest}\t"
+                        "components/store/new.cc\n")
+        with self.extension_sources(b"store\n") as download:
+            self.assertEqual(self.staged_again(cache, archive, pins), b"store\n")
+            self.assertEqual(download.call_count, 2)
+        with mock.patch.object(checker.packer, "helium_pin", return_value=packer.git_head(self.src)), \
+                mock.patch.object(checker.packer, "helium_for_check", return_value=self.checkouts), \
+                mock.patch("urllib.request.urlopen", side_effect=AssertionError("it asked a server")):
+            self.assertEqual(self.staged_again(cache, archive, pins), b"store\n")
+        listing, = pathlib.Path(cache).glob("*.json")
+        good = listing.read_bytes()
+        for damaged in (b"", good[:-9], b"[]", b"{}"):
+            listing.write_bytes(damaged)
+            with self.subTest(damaged=damaged[:9]), self.extension_sources(b"unused") as download:
+                self.assertEqual(self.staged_again(cache, archive, pins), b"store\n")
+                self.assertEqual(download.call_count, 1)
+            self.assertEqual(listing.read_bytes(), good)
+
+    def test_listings_of_other_versions_and_folders_are_kept_apart(self):
+        cache = os.path.join(self.dir, "cache")
+        asked = []
+
+        def listing(url, timeout=None):
+            asked.append(url)
+            entry = {"type": "blob", "mode": 0o100644, "id": str(len(asked)) * 40, "name": "f.cc"}
+            return io.BytesIO(b")]}'\n" + json.dumps({"entries": [entry]}).encode())
+
+        self.addCleanup(checker.tag_directory.cache_clear)
+        places = [("1.2.3.4", "a/b"), ("1.2.3.5", "a/b"), ("1.2.3.4", "a"), ("1.2.3.4", "")]
+        with mock.patch("urllib.request.urlopen", side_effect=listing):
+            for _ in range(2):
+                checker.tag_directory.cache_clear()
+                got = [checker.tag_directory(version, folder, cache)["f.cc"][1][0] for version, folder in places]
+                self.assertEqual(got, ["1", "2", "3", "4"])
+        self.assertEqual(len(asked), len(places))
+
     def test_extensions_reject_changed_bytes_unsafe_paths_and_preexisting_entries(self):
         manifest, archive = self.base_archive()
         digest = series_base.sha256_file(archive)
@@ -1333,6 +1403,8 @@ class Extend(unittest.TestCase):
             self.assertEqual(got, os.path.join(self.dir, "cache", "helium", f"helium-{self.pinned[:12]}"))
             self.assertEqual(packer.helium_mentions([(got, self.pinned)], "components/store/helium.cc"),
                              [f"helium-{self.pinned[:12]}/patches/core/p.patch"])
+        with mock.patch.object(packer, "helium_url", side_effect=AssertionError("it fetched again")):
+            self.assertEqual(packer.helium_checkout("helium", "helium-chromium", self.pinned, cache=cache), got)
         self.assertEqual(packer.helium_checkout("helium", "helium-chromium", self.pinned, beside=self.dir, cache=cache),
                          self.helium)
         with self.assertRaises(series_base.Problem):
@@ -1373,7 +1445,7 @@ class FetchRetry(unittest.TestCase):
                 return False
 
         msg = email.message.Message()
-        msg["Retry-After"] = "3"
+        msg["Retry-After"] = "30"
         outcomes = [
             urllib.error.HTTPError("https://example/base.tar.xz", 503, "Unavailable", email.message.Message(), io.BytesIO(b"")),
             urllib.error.HTTPError("https://example/base.tar.xz", 429, "Too Many", msg, io.BytesIO(b"")),
@@ -1392,7 +1464,7 @@ class FetchRetry(unittest.TestCase):
                     mock.patch("sys.stderr", new_callable=io.StringIO):
                 got = checker.fetch(row, cache, "o/r", sleep=sleeps.append)
             self.assertEqual(pathlib.Path(got).read_bytes(), payload)
-            self.assertEqual(sleeps, [1.0, 3.0, 4.0])
+            self.assertEqual(sleeps, [2.0, 30.0, 8.0])
 
         sleeps.clear()
         with tempfile.TemporaryDirectory() as cache:
@@ -1402,6 +1474,36 @@ class FetchRetry(unittest.TestCase):
                     checker.fetch(row, cache, "o/r", sleep=sleeps.append)
             self.assertEqual(sleeps, [])
             self.assertEqual(os.listdir(cache), [])
+
+    def fetch_through_an_outage(self, seconds):
+        payload = b"archive-bytes"
+        clock = [0.0]
+
+        def busy_server(url, timeout=None):
+            if clock[0] < seconds:
+                raise urllib.error.HTTPError(url, 503, "Backend.max_conn reached", {}, io.BytesIO(b""))
+            return contextlib.closing(io.BytesIO(payload))
+
+        def sleep(delay):
+            clock[0] += delay
+
+        with tempfile.TemporaryDirectory() as cache, contextlib.redirect_stderr(io.StringIO()), \
+                mock.patch("urllib.request.urlopen", side_effect=busy_server):
+            path = checker.fetch_pinned("https://example/f", "f", hashlib.sha256(payload).hexdigest(), cache, sleep)
+            self.assertEqual(pathlib.Path(path).read_bytes(), payload)
+        return clock[0]
+
+    def test_a_download_outlasts_a_file_server_that_is_busy_for_two_minutes(self):
+        for outage in (1, 7, 30, 60, 90, 120):
+            with self.subTest(outage=outage):
+                self.assertGreaterEqual(self.fetch_through_an_outage(outage), outage)
+
+    def test_a_download_gives_up_on_a_file_server_that_stays_busy(self):
+        with self.assertRaisesRegex(series_base.Problem, "couldn't download .*Backend.max_conn reached"):
+            self.fetch_through_an_outage(float("inf"))
+        waits = [checker.fetch_retry_delay(OSError(), attempt) for attempt in range(checker.FETCH_ATTEMPTS - 1)]
+        self.assertLessEqual(sum(waits), 150)
+        self.assertEqual(waits, sorted(waits))
 
 
 if __name__ == "__main__":

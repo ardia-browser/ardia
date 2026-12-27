@@ -270,6 +270,7 @@ fn tooltip_above(c: &Chrome, name: SharedString, cell: f32, key: String) -> AnyE
                 |this, delta| this.opacity(if delta < 1.0 { 0.0 } else { 1.0 }),
             ),
     )
+    .with_priority(crate::window::overlay_layers::POPOVER_PRIORITY)
     .into_any_element()
 }
 
@@ -687,7 +688,7 @@ fn dots_band(c: &Chrome) -> f32 {
 
 pub const PLUGIN_FOOTER_BAND: f32 = sidebar::FOOTER_HEIGHT;
 
-fn plugin_band(c: &Chrome) -> f32 {
+pub(super) fn plugin_band(c: &Chrome) -> f32 {
     if crate::chrome_slots::shown_in(SlotId::SidebarFooter, c.window.id.as_str()) {
         PLUGIN_FOOTER_BAND
     } else {

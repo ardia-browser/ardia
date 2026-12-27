@@ -1,4 +1,5 @@
 use super::*;
+use crate::downloads::engine_profile_of_folder;
 
 type Arrivals = HashMap<(WindowId, u8), TabId>;
 
@@ -17,14 +18,17 @@ impl Tx<'_> {
         let mut last = None;
         let mut arrivals = Arrivals::new();
         for id in tabs {
-            if self.move_tab_into_profile(id, profile, before, &mut arrivals) {
+            let copy = self.shared_top_app_in(id, profile);
+            if copy.is_some() && (background || !self.takes_its_page_out(id, copy.as_ref())?) {
+                last = copy;
+            } else if self.move_tab_into_profile(id, profile, before, &mut arrivals) {
                 last = Some(id.clone());
             }
         }
         if let Some(last) = &last {
             self.out.tab = Some(last.clone());
             if !background {
-                self.switch_to(last);
+                self.land_on(last, Self::switch_to);
             }
         }
         Ok(())
@@ -232,6 +236,7 @@ impl Tx<'_> {
             self.reorder_window(&window);
         }
         self.restore_splits(&kept_splits, &window);
+        self.reorder_window(&window);
         if let Some(root) = &root {
             if let Some(place) = place {
                 self.place_group(root, place)?;
@@ -297,11 +302,6 @@ impl Tx<'_> {
 
 impl Tx<'_> {
     fn shared_top_app_copy(&self, tab: &Tab, profile: &ProfileId) -> Option<TabId> {
-        if !crate::pin_share::is_top_app(tab)
-            || !crate::pin_share::top_apps_shared(self.s, &tab.profile_id, profile)
-        {
-            return None;
-        }
         self.s
             .windows
             .get(&tab.window_id)?
@@ -313,21 +313,54 @@ impl Tx<'_> {
                     .get(id)
                     .filter(|t| {
                         &t.profile_id == profile
-                            && crate::pin_share::is_top_app(t)
+                            && self.s.in_pinned_container(t.id.as_str())
                             && t.pin_key() == tab.pin_key()
                     })
                     .map(|t| t.id.clone())
             })
     }
 
-    fn parked_top_app_copy(&self, tab: &Tab, profile: &ProfileId) -> bool {
-        crate::pin_share::is_top_app(tab)
-            && crate::pin_share::top_apps_shared(self.s, &tab.profile_id, profile)
-            && self.s.persisted.parked_pins.get(profile).is_some_and(|p| {
-                p.tabs
-                    .iter()
-                    .any(|t| t.group_id.is_none() && t.id == tab.pin_key())
-            })
+    fn shared_top_app_in(&mut self, id: &TabId, profile: &ProfileId) -> Option<TabId> {
+        let tab = self.s.tabs.get(id).cloned()?;
+        if tab.profile_id == *profile
+            || !self.droppable(&tab)
+            || !crate::pin_share::is_top_app(&tab)
+            || !crate::pin_share::top_apps_shared(self.s, &tab.profile_id, profile)
+        {
+            return None;
+        }
+        if let Some(copy) = self.shared_top_app_copy(&tab, profile) {
+            return Some(copy);
+        }
+        let copy = self.tile_copy(&tab, profile);
+        if let Some(w) = self.window_mut(&tab.window_id) {
+            w.tab_ids.push(copy.clone());
+            w.active_tab_ids
+                .entry(profile.clone())
+                .or_insert_with(|| copy.clone());
+        }
+        self.reorder_window(&tab.window_id);
+        Some(copy)
+    }
+
+    fn takes_its_page_out(
+        &mut self,
+        id: &TabId,
+        copy: Option<&TabId>,
+    ) -> Result<bool, ActionError> {
+        let copy = copy.and_then(|copy| self.s.tabs.get(copy));
+        if copy.is_none_or(|copy| crate::pin_share::is_top_app(copy)) {
+            return Ok(false);
+        }
+        self.pop_out_top_app(id)?;
+        Ok(self.s.tabs.get(id).is_some_and(|tab| tab.pin.is_none()))
+    }
+
+    fn land_on(&mut self, id: &TabId, show: impl FnOnce(&mut Self, &TabId)) {
+        let window = self.s.tabs.get(id).map(|tab| tab.window_id.clone());
+        show(self, id);
+        let window = window.and_then(|window| self.s.windows.get(&window));
+        self.out.tab = window.and_then(|window| window.active_tab().cloned());
     }
 
     fn droppable(&self, tab: &Tab) -> bool {
@@ -361,9 +394,9 @@ impl Tx<'_> {
             }
             if tab.profile_id == *profile {
                 push_unique(&mut placed, id);
-            } else if let Some(copy) = self.shared_top_app_copy(&tab, profile) {
+            } else if let Some(copy) = self.shared_top_app_in(id, profile) {
                 push_unique(&mut placed, &copy);
-            } else if !self.parked_top_app_copy(&tab, profile) {
+            } else {
                 push_unique(&mut arriving, id);
                 push_unique(&mut placed, id);
             }
@@ -441,9 +474,45 @@ impl Tx<'_> {
             self.reorder_window(window);
         }
         if let Some(last) = in_profile.last() {
-            self.out.tab = Some(last.clone());
-            self.activate_in_place(last);
+            self.land_on(last, Self::activate);
         }
+        Ok(())
+    }
+
+    pub(super) fn share_profile_data(
+        &mut self,
+        id: &ProfileId,
+        with: &ProfileId,
+    ) -> Result<(), ActionError> {
+        let source = self
+            .s
+            .profiles
+            .get(with)
+            .ok_or_else(|| ActionError::NoProfile(with.to_string()))?;
+        let data_id = source
+            .data_id
+            .clone()
+            .unwrap_or_else(|| source.id.as_str().to_owned());
+        if id == with {
+            return Ok(());
+        }
+        let before = self.s.engine_profile(id);
+        let profiles = Arc::make_mut(&mut self.s.profiles);
+        let profile = profiles
+            .get_mut(id)
+            .map(Arc::make_mut)
+            .ok_or_else(|| ActionError::NoProfile(id.to_string()))?;
+        profile.data_id = Some(data_id);
+        let after = self.s.engine_profile(id);
+
+        if engine_profile_of_folder(&before) != engine_profile_of_folder(&after) {
+            Arc::make_mut(&mut self.s.settings)
+                .extension_search_engines
+                .retain(|e| e.profile != id.as_str());
+            self.out.changes.note(Topics::SETTINGS, false);
+        }
+        self.out.changes.note(Topics::PROFILES, false);
+        push_unique(&mut self.out.changes.profiles, id);
         Ok(())
     }
 }

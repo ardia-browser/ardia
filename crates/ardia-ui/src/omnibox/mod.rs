@@ -14,6 +14,8 @@ pub mod pulse;
 mod selection;
 mod start_rows;
 #[cfg(test)]
+mod switch_in_this_window_tests;
+#[cfg(test)]
 mod switch_to_tab_tests;
 pub mod view;
 
@@ -63,7 +65,7 @@ struct IndexKey {
     data_store: String,
     history: Option<Arc<History>>,
     bookmarks: Option<Weak<BookmarkTree>>,
-    redirects: Option<Weak<TypedRedirects>>,
+    redirects: Option<Arc<TypedRedirects>>,
 }
 
 fn same_weak<T>(seen: &Option<Weak<T>>, current: Option<&Arc<T>>) -> bool {
@@ -87,21 +89,23 @@ impl IndexKey {
             data_store,
             history: history.cloned(),
             bookmarks: bookmarks.map(Arc::downgrade),
-            redirects: redirects.map(Arc::downgrade),
+            redirects: redirects.cloned(),
         }
     }
 
-    fn same_inputs(
+    fn same_base(
         &self,
         profile: &ardia_state::ProfileId,
         data_store: &str,
         bookmarks: Option<&Arc<BookmarkTree>>,
-        redirects: Option<&Arc<TypedRedirects>>,
     ) -> bool {
         self.profile == *profile
             && self.data_store == data_store
             && same_weak(&self.bookmarks, bookmarks)
-            && same_weak(&self.redirects, redirects)
+    }
+
+    fn same_redirects(&self, redirects: Option<&Arc<TypedRedirects>>) -> bool {
+        self.redirects.as_ref().map(Arc::as_ptr) == redirects.map(Arc::as_ptr)
     }
 }
 
@@ -224,7 +228,7 @@ pub struct CommandPanel {
     pub input: Entity<TextInput>,
     pub result: SuggestionResult,
     pub selected: Option<usize>,
-    scroll: gpui::ScrollHandle,
+    pub(crate) scroll: gpui::ScrollHandle,
     pub new_tab: Option<NewTabTarget>,
     pub placement: CommandBarPlacementState,
     pub variant: Variant,
@@ -359,7 +363,13 @@ fn base_actions(platform: crate::platform::Platform, incognito: bool) -> Vec<Com
         .iter()
         .filter(|spec| !spec.command.id().starts_with("std:"))
         .filter(|spec| spec.offered_on(platform) && !needs_a_window(spec.command))
-        .filter(|spec| !incognito || spec.command != Command::ToggleAdaptiveDarkModeForSite)
+        .filter(|spec| {
+            !incognito
+                || !matches!(
+                    spec.command,
+                    Command::ToggleAdaptiveDarkModeForSite | Command::TogglePinnedRow
+                )
+        })
         .filter(|spec| spec.variants.is_empty() || spec.chooses.is_some())
         .flat_map(|spec| {
             let base = spec.command.id();
@@ -797,7 +807,7 @@ impl CommandPanel {
         window: &WindowId,
         indexed: &IndexedState,
     ) -> Option<SearchScope> {
-        let engines = state.search_engines();
+        let engines = state.search_engines(&Self::profile_of(state, window));
         let hosts = self.tab_hosts(state, window);
         let keywords = keyword_providers(&self.providers);
         keyword_scope_with_hosts(
@@ -913,7 +923,7 @@ impl CommandPanel {
                 result.items.first(),
                 Some(Suggestion::Page { .. } | Suggestion::Search { .. })
             ) {
-            let engines = state.search_engines();
+            let engines = state.search_engines(&Self::profile_of(state, window));
             let hosts = self.tab_hosts(state, window);
             let keywords = keyword_providers(&self.providers);
             let sources = ScopeSources {
@@ -1051,12 +1061,8 @@ impl CommandPanel {
         index: &Arc<SuggestionIndex>,
     ) -> SuggestionResult {
         let profile = Self::profile_of(state, window);
-        let default_engine = state.default_search_engine();
-        let scoped_engine = self
-            .scope
-            .as_ref()
-            .and_then(|scope| scope.engine_id.as_ref())
-            .and_then(|id| state.search_engines().into_iter().find(|e| &e.id == id));
+        let default_engine = state.default_search_engine(&profile);
+        let scoped_engine = provider_queries::scoped_engine(state, &profile, self.scope.as_ref());
         let bangs = Bangs::bundled_for(&self.typed)
             .map(|bangs| bangs.with_custom(&state.settings.custom_search_engines));
         let active = state.shown_page(window.as_str());
@@ -1088,7 +1094,7 @@ impl CommandPanel {
             &self.typed,
             index,
             &state.tabs,
-            index::tab_rows(state, &profile),
+            index::tab_rows(state, &profile, window),
             &options,
         )
     }
@@ -1597,12 +1603,13 @@ impl CommandPanel {
         let held = held_key(&self.result.items, self.selected_index(), &self.typed);
         self.rebuild(state, window, self.prevent_inline, now, cx);
         self.follow_held(held, cx);
-        self.provider_enter_outcome(state, cx)
+        self.provider_enter_outcome(state, window, cx)
     }
 
     fn provider_enter_outcome(
         &mut self,
         state: &BrowserState,
+        window: &WindowId,
         cx: &mut gpui::App,
     ) -> Option<Outcome> {
         let mut wait = self.provider_enter.take()?;
@@ -1619,7 +1626,7 @@ impl CommandPanel {
             "omnibox_provider_enter_answers",
             1,
         );
-        let engine = state.default_search_engine();
+        let engine = provider_queries::window_search_engine(state, window);
         Some(self.choose(Some(0), wait.disposition, &engine, cx))
     }
 
@@ -1682,12 +1689,8 @@ impl CommandPanel {
         {
             return None;
         }
-        let engine = self
-            .scope
-            .as_ref()
-            .and_then(|s| s.engine_id.as_ref())
-            .and_then(|id| state.search_engines().into_iter().find(|e| &e.id == id))
-            .unwrap_or_else(|| state.default_search_engine());
+        let engine = provider_queries::scoped_engine(state, &profile, self.scope.as_ref())
+            .unwrap_or_else(|| state.default_search_engine(&profile));
         let request = engine.suggest_request(query)?;
         Some((profile, request, self.remote_key()))
     }
@@ -2068,12 +2071,22 @@ mod tests {
         let all = start_urls(&s, &b);
         assert_eq!(
             all.len(),
-            5,
-            "pin copies in each window keep their own rows: {all:?}"
+            3,
+            "a pinned tab every window has is one row: {all:?}"
         );
         assert!(all.contains(&"https://one.com".to_owned()));
         assert!(all.contains(&"https://row.com".to_owned()));
         assert!(all.contains(&"https://tile.com".to_owned()));
+        let mut moved = s.clone();
+        for tab in Arc::make_mut(&mut moved.tabs).values_mut() {
+            if tab.window_id == a && tab.url == "https://row.com" {
+                Arc::make_mut(tab).url = "https://row.com/next".into();
+            }
+        }
+        let urls = start_urls(&moved, &b);
+        assert_eq!(urls.len(), 4, "a copy on another page keeps its row");
+        assert!(urls.contains(&"https://row.com".to_owned()));
+        assert!(urls.contains(&"https://row.com/next".to_owned()));
         let set = |s: &mut BrowserState, value: serde_json::Value| {
             s.apply(
                 ardia_state::actions::Action::UpdateSettings {
@@ -2178,13 +2191,14 @@ mod tests {
         assert!(actions.iter().any(|a| a.id == "setAppearance:dark"));
         assert!(actions.iter().all(|a| !a.id.starts_with("std:")));
         assert!(!actions.iter().any(|a| a.id == "selectTab"));
-        let site_command = Command::ToggleAdaptiveDarkModeForSite.id();
-        assert!(actions.iter().any(|a| a.id == site_command));
-        assert!(
-            !base_actions(Platform::current(), true)
-                .iter()
-                .any(|a| a.id == site_command)
-        );
+        let private = base_actions(Platform::current(), true);
+        for command in [
+            Command::ToggleAdaptiveDarkModeForSite,
+            Command::TogglePinnedRow,
+        ] {
+            assert!(actions.iter().any(|a| a.id == command.id()));
+            assert!(!private.iter().any(|a| a.id == command.id()));
+        }
     }
 
     #[test]

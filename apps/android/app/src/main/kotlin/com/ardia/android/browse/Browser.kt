@@ -2,12 +2,14 @@ package com.ardia.android.browse
 
 import android.app.Activity
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.util.Log
 import com.ardia.android.core.CoreStore
 import com.ardia.android.filtering.AndroidBlocking
 import com.ardia.android.media.NowPlaying
 import com.ardia.android.media.carryEngineMediaSettings
+import com.ardia.android.media.isSplit
 import com.ardia.android.media.mediaSettingsOf
 import com.ardia.android.reading.Reading
 import com.ardia.android.telemetry.Counted
@@ -27,6 +29,7 @@ import com.ardia.browser.VisitKind
 import com.ardia.browser.WebsiteDataKind
 import com.ardia.mobile.AutoArchiveInterval
 import com.ardia.mobile.CoreException
+import com.ardia.mobile.DownloadRecord
 import com.ardia.mobile.InputKind
 import com.ardia.mobile.NavigationCommit
 import com.ardia.mobile.OpenRequest
@@ -58,6 +61,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 enum class Surface { Start, Browsing, Deck }
 
@@ -156,6 +160,10 @@ class Browser(
     private val watches = HashMap<String, Job>()
     private val navigations = HashMap<String, Long>()
     private val committed = HashMap<String, String>()
+    private val retries = DownloadRetries(downloads::ask) { id ->
+        closeTab(id)
+        store.apply(TabAction.DeleteArchived(listOf(id)))
+    }
     private val patched = HashMap<String, TabPatch>()
     private val warming = HashSet<String>()
     private var searchSerial = 0L
@@ -462,6 +470,7 @@ class Browser(
         if (edits != null && edits.isPrivate == incognito.value) {
             val page = engine.existing(edits.id)
             if (page != null) {
+                retries.forget(edits.id)
                 page.load(url)
                 showTab(edits.id)
                 return
@@ -486,18 +495,7 @@ class Browser(
         savedState: ByteArray? = null,
     ): String? {
         if (!incognitoGate.admits(isPrivate)) return null
-        val insertAfter = if (!isPrivate && tab(after)?.isPrivate == true) null else after
-        val request = OpenRequest(
-            url = url,
-            title = title,
-            origin = origin,
-            isPrivate = isPrivate,
-            after = insertAfter,
-            selecting = select,
-            spaceId = spaceId.takeUnless { isPrivate },
-            received = null,
-            pinnedKey = null,
-        )
+        val request = newTabRequest(url, title, origin, isPrivate, select, after, spaceId, store.snapshot.value)
         val change = store.apply(TabAction.Open(request)) ?: return null
         val opened = change.opened ?: return null
         NativeTelemetry.countPublic(Counted.TabsOpened, opened.isPrivate)
@@ -512,6 +510,11 @@ class Browser(
         if (savedState != null) recordCarriedVisit(opened.id, page, url, title.orEmpty(), transitionOf(kind))
         if (select) showTab(opened.id)
         return opened.id
+    }
+
+    fun retryDownload(failed: DownloadRecord) {
+        if (retries.tabFor(failed.id)?.let { engine.loadBehind(it, failed.sourceUrl) } == true) return
+        openTab(failed.sourceUrl, TabOrigin.TYPED, isPrivate = false, select = false)?.let { retries.opened(it, failed.id) }
     }
 
     fun openFromApp(url: String) {
@@ -561,6 +564,7 @@ class Browser(
     }
 
     private fun clearPrivateSession() {
+        pictures.forgetPrivate()
         clearPrivateSessionState(downloads.prompts, NightShadeController.of(store))
         com.ardia.android.ui.FaviconCache.privateBrowsingEnded()
         reading.privateBrowsingEnded()
@@ -783,16 +787,16 @@ class Browser(
         }
     }
 
-    suspend fun clearBrowsingData(fromMs: Long?, history: Boolean, cookies: Boolean, cache: Boolean): Boolean {
-        val historyGone = !history || runCatching {
+    suspend fun clearBrowsingData(fromMs: Long?, history: Boolean, cookies: Boolean, cache: Boolean, stillWanted: () -> Boolean = { true }): Boolean {
+        val historyGone = !history || stillWanted() && runCatching {
             if (fromMs == null) store.history.clear() else store.history.deleteRange(fromMs, System.currentTimeMillis())
         }.isSuccess
         val kinds = buildSet {
             if (cookies) add(WebsiteDataKind.CookiesAndSiteData)
             if (cache) add(WebsiteDataKind.Cache)
         }
-        val siteDataGone = kinds.isEmpty() || runCatching { engine.clearWebsiteData(kinds) }.isSuccess
-        val iconsGone = !cache || com.ardia.android.ui.FaviconCache.clear()
+        val siteDataGone = kinds.isEmpty() || stillWanted() && runCatching { engine.clearWebsiteData(kinds, stillWanted) }.getOrDefault(false)
+        val iconsGone = !cache || stillWanted() && com.ardia.android.ui.FaviconCache.clear()
         return historyGone && siteDataGone && iconsGone
     }
 
@@ -813,11 +817,10 @@ class Browser(
     suspend fun clearLeftFromLastSession() = exitClear.launched()
 
     suspend fun clearOnLeaving() {
-        if (store.flag(SettingKey.CLEAR_DATA_ON_EXIT)) NativeTelemetry.count(Counted.DataClearedOnLeaving)
-        exitClear.left()
+        if (exitClear.left() && engine.confirmsWebsiteDataDeletion) NativeTelemetry.count(Counted.DataClearedOnLeaving)
     }
 
-    private suspend fun forgetEverything(): Boolean {
+    private suspend fun forgetEverything(stillWanted: () -> Boolean): Boolean {
         endPeek(lingers = false)
         reading.closeResearch()
         reading.closeReader()
@@ -831,7 +834,7 @@ class Browser(
         settingsState.value = false
         archiveState.value = false
         val picturesGone = pictures.clear()
-        val dataGone = clearBrowsingData(null, history = true, cookies = true, cache = true)
+        val dataGone = clearBrowsingData(null, history = true, cookies = true, cache = true, stillWanted)
         return tabsGone && picturesGone && dataGone
     }
 
@@ -846,13 +849,29 @@ class Browser(
         scope.launch { runCatching { store.tabs.saveState(id, bytes) } }
     }
 
-    private fun capture(page: Page) {
-        val id = page.id
+    internal fun pictureShownPage(ready: () -> Unit) {
+        val page = shownPageState.value ?: return ready()
+        val picture = scope.launch {
+            val showing = pictures.willShow(page.id, page.isPrivate)
+            pictureOf(page)?.let { pictures.show(page.id, it, showing) }
+        }
         scope.launch {
+            withTimeoutOrNull(LONGEST_PICTURE_WAIT_MS) { picture.join() }
+            ready()
+        }
+    }
+
+    private suspend fun pictureOf(page: Page): Bitmap? =
+        runCatching { page.snapshot(TabPictures.captureWidth(page.view.value), true) }.getOrNull()?.bitmap
+
+    private fun capture(page: Page): Job {
+        val id = page.id
+        return scope.launch {
             val started = pictures.imageGeneration
-            val width = TabPictures.captureWidth(page.view.value)
-            val shot = runCatching { page.snapshot(width, true) }.getOrNull() ?: return@launch
-            val file = pictures.save(id, shot.bitmap, started) ?: return@launch
+            val clears = pictures.clears()
+            val picture = pictureOf(page) ?: return@launch
+            if (tab(id) == null) return@launch
+            val file = pictures.save(id, picture, started, clears, page.isPrivate) ?: return@launch
             if (tab(id)?.snapshotFile != file) patch(id, TabPatch(url = null, title = null, faviconUrl = null, themeColor = null, snapshotFile = file, pinnedKey = null))
         }
     }
@@ -865,6 +884,7 @@ class Browser(
         watches.remove(id)?.cancel()
         navigations.remove(id)
         committed.remove(id)
+        retries.forget(id)
         patched.remove(id)
         if (shownPageState.value?.id == id) shownPageState.value = null
         engine.close(id)
@@ -929,6 +949,7 @@ class Browser(
     private fun handle(id: String, page: Page, event: PageEvent) {
         when (event) {
             is PageEvent.Visited -> {
+                retries.forget(id)
                 if (event.kind == VisitKind.SameDocument && committed[id] == event.url) return
                 val navigation = (navigations[id] ?: 0L) + 1
                 navigations[id] = navigation
@@ -936,7 +957,7 @@ class Browser(
                 commit(id, page, navigation, event.url, event.title, transitionOf(event.kind))
             }
             is PageEvent.OpenWindow -> openPopup(page, event.popup)
-            is PageEvent.Download -> downloads.ask(event.download)
+            is PageEvent.Download -> retries.ask(id, event.download)
             is PageEvent.LongPress -> linkMenuState.value = LinkMenu(id, event.target, page.isPrivate)
             PageEvent.CloseRequested -> closeTab(id)
             is PageEvent.ExternalAppMissing -> notice("No app can open this link")
@@ -1099,6 +1120,7 @@ class Browser(
     }
 }
 
+private const val LONGEST_PICTURE_WAIT_MS = 150L
 private const val LONGEST_STORED_URL_BYTES = 32 * 1024
 
 internal fun storableFaviconUrl(url: String?): String? {
@@ -1126,3 +1148,24 @@ fun TabsSnapshot.selected(): Tab? = selectedId?.let { id -> open.firstOrNull { i
 fun Int.toHexColor(): String = String.format("#%06X", this and 0xFFFFFF)
 
 fun parseTone(hex: String?): Int? = hex?.let { runCatching { Color.parseColor(it) }.getOrNull() }
+
+internal fun newTabRequest(
+    url: String,
+    title: String?,
+    origin: TabOrigin,
+    isPrivate: Boolean,
+    select: Boolean,
+    after: String?,
+    spaceId: String?,
+    snapshot: TabsSnapshot,
+): OpenRequest = OpenRequest(
+    url = url,
+    title = title,
+    origin = origin,
+    isPrivate = isPrivate,
+    after = after.takeUnless { !isPrivate && snapshot.privates.any { tab -> tab.id == it } },
+    selecting = select,
+    spaceId = if (isPrivate) null else spaceId ?: snapshot.spaces.current.takeIf { snapshot.spaces.isSplit() },
+    received = null,
+    pinnedKey = null,
+)

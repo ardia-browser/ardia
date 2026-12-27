@@ -1,3 +1,5 @@
+use ardia_state::docks::{DockEdge, DockOp};
+use ardia_state::windows::WindowKind;
 use ardia_state::{Action, NewTab, TabId};
 use gpui::{App, Window};
 
@@ -71,7 +73,37 @@ pub(super) fn overflow_entries_at(
             }
         })
         .collect();
+    let dock_items: Vec<MenuEntry> = if c.window.kind == WindowKind::LittleArdia {
+        Vec::new()
+    } else {
+        let private = c.window.kind == WindowKind::Incognito;
+        crate::window::dock_rails::available_edges(&c.window.docks, private)
+            .into_iter()
+            .map(|edge| {
+                let open = !c.window.docks.rail(edge).collapsed;
+                let title =
+                    crate::window::dock_rails::primary_panel_title(&c.window.docks, edge, private)
+                        .map_or_else(
+                            || format!("Side Panel ({})", edge.as_str()),
+                            |name| name.to_string(),
+                        );
+                let icon = match edge {
+                    DockEdge::Left => Icon::SidebarLeft,
+                    DockEdge::Right | DockEdge::Top | DockEdge::Bottom => Icon::SidebarRight,
+                };
+                MenuItem::new(format!("dock:{}", edge.as_str()), title)
+                    .icon(icon)
+                    .checked(open)
+                    .msg(Msg::Store(Action::Dock {
+                        window: c.window.id.clone(),
+                        op: DockOp::Toggle { edge },
+                    }))
+                    .entry()
+            })
+            .collect()
+    };
     sections(vec![
+        dock_items,
         listed,
         vec![
             MenuItem::new("manage", "Manage Extensions…")
@@ -225,17 +257,10 @@ pub fn removal_question(item: &ExtensionItem) -> crate::host::Confirmation {
 }
 
 pub fn removal_message(item: &ExtensionItem) -> &'static str {
-    removal_message_on(crate::platform_copy::PLATFORM, item)
-}
-
-pub fn removal_message_on(
-    platform: crate::platform_copy::Platform,
-    item: &ExtensionItem,
-) -> &'static str {
     if item.from_web_store {
         "Its data and settings will be removed too."
     } else {
-        crate::platform_copy::PlatformCopy::for_os(platform).extension_folder_stays
+        crate::platform_copy::EXTENSION_FOLDER_STAYS
     }
 }
 

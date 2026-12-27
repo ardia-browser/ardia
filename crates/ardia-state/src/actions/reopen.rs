@@ -84,7 +84,6 @@ impl Tx<'_> {
             selected,
             replacement,
             fingerprint: 0,
-            cleared_at: self.now,
         };
         Arc::make_mut(&mut self.s.cleared).insert(window.clone(), snapshot);
         Ok(cleared.len())
@@ -102,10 +101,11 @@ impl Tx<'_> {
         {
             return Err(ActionError::Invalid("the window changed since the clear"));
         }
+        let listed: HashSet<&EntryId> = self.s.closed.tabs.iter().map(|c| &c.id).collect();
         if !snapshot
             .closed_entry_ids
             .iter()
-            .all(|id| self.s.closed.tabs.iter().any(|c| c.id == *id))
+            .all(|id| listed.contains(id))
         {
             Arc::make_mut(&mut self.s.cleared).shift_remove(window);
             return Err(ActionError::Invalid(
@@ -113,19 +113,20 @@ impl Tx<'_> {
             ));
         }
         Arc::make_mut(&mut self.s.cleared).shift_remove(window);
-        let closed = self.closed_mut();
-        closed
-            .tabs
-            .retain(|c| !snapshot.closed_entry_ids.contains(&c.id));
+        let reopened: HashSet<&EntryId> = snapshot.closed_entry_ids.iter().collect();
+        self.closed_mut().tabs.retain(|c| !reopened.contains(&c.id));
+        let mut place: HashMap<&TabId, usize> = HashMap::new();
+        for (at, id) in snapshot.tab_order.iter().enumerate() {
+            place.entry(id).or_insert(at);
+        }
         let mut restored = Vec::new();
+        self.order_held = true;
         for entry in &snapshot.entries {
             let original = entry
                 .tab_id
                 .clone()
                 .filter(|id| !self.s.tabs.contains_key(id));
-            let index = original
-                .as_ref()
-                .and_then(|id| snapshot.tab_order.iter().position(|t| t == id));
+            let index = original.as_ref().and_then(|id| place.get(id).copied());
             let Ok(new) = self.new_tab(
                 window,
                 NewTab {
@@ -161,6 +162,7 @@ impl Tx<'_> {
             };
             restored.push(id);
         }
+        self.order_held = false;
         let back: HashSet<TabId> = restored
             .iter()
             .filter(|t| {
@@ -236,9 +238,8 @@ impl Tx<'_> {
             }
         }
         if let Some(w) = self.window_mut(window) {
-            let order = &snapshot.tab_order;
             w.tab_ids
-                .sort_by_key(|t| order.iter().position(|o| o == t).unwrap_or(usize::MAX));
+                .sort_by_key(|t| place.get(t).copied().unwrap_or(usize::MAX));
         }
         self.reorder_window(window);
         if let Some(selected) = snapshot
@@ -783,13 +784,21 @@ impl Tx<'_> {
 
     pub(super) fn clear_recently_closed(&mut self, window: Option<&WindowId>) -> usize {
         let gone = crate::closed::recently_closed_to_clear(self.s, window);
-        if gone.is_empty() {
+        let mut keys = crate::closed::history_keys_to_clear(self.s, window);
+        let rows = self.s.closed.left_histories.iter();
+        let waiting: HashSet<(&ProfileId, &str)> = rows
+            .filter(|row| row.cleared)
+            .map(|row| (&row.profile_id, row.key.as_str()))
+            .collect();
+        keys.retain(|(profile, key)| !waiting.contains(&(profile, key.as_str())));
+        if gone.is_empty() && keys.is_empty() {
             return 0;
         }
         let closed = self.closed_mut();
         closed.tabs.retain(|c| !gone.contains(&c.id));
         closed.windows.retain(|c| !gone.contains(&c.id));
         closed.groups.retain(|c| !gone.contains(&c.id));
+        closed.push_left_histories(keys, true);
         gone.len()
     }
 }

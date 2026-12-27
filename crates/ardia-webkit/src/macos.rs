@@ -81,9 +81,11 @@ pub mod context_menu {
 
 pub mod page {
     mod first_load;
+    mod history_step;
     mod picture_queue;
     #[path = "macos/mod.rs"]
     mod platform;
+    mod stopped_load;
 
     include!("page/mod.rs");
 }

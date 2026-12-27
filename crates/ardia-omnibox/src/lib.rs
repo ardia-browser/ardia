@@ -41,11 +41,12 @@ pub use engines::{
     engine_by_id,
 };
 pub use site_search::{CustomSiteSearch, custom_site_searches_from, validate_site_search};
+pub use suggest::local_store;
 pub use suggest::{
     CommandAction, OpenTabRow, PageRow, SuggestOptions, Suggestion, SuggestionIndex,
     SuggestionResult, build_suggestions,
 };
-pub use suggest_request::SuggestRequest;
+pub use suggest_request::{SuggestRequest, text_to_suggest_for};
 pub use url::{
     AppRoute, InputKind, PasteAction, classify, classify_paste, clean_url, fixup_url,
     resolve_input, search_url_for,

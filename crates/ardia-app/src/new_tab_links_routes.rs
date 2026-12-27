@@ -509,6 +509,39 @@ fn count_of(counts: &serde_json::Map<String, Value>, name: &str) -> u64 {
     counts.get(name).and_then(Value::as_u64).unwrap_or(0)
 }
 
+#[test]
+fn a_link_tab_not_listed_yet_opens_a_tab_and_ardia_stays_in_the_background() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let f = Fixture::answering("unlisted-focus");
+    f.app
+        .dispatch_action(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("newTabLinksOpenIn", "littleArdia"),
+            from_sync: false,
+        })
+        .expect("settings");
+    let opener = page_opener(&f);
+    let link = f.click_link_from(&opener);
+    assert!(f.until(|| !f.decides().is_empty()));
+    assert!(f.app.state_tab(link).is_none());
+    assert!(!f.app.bridge.lock().pending_links.contains_key(&link));
+    assert!(
+        !crate::test_fixtures::link_brings_ardia_forward(&f.app, &f.engine, link),
+        "a link tab that isn't listed yet must not bring Ardia forward"
+    );
+    f.engine
+        .force_adoption(link, Some(ardia_engine::Adoption::Busy));
+    crate::peek_links::note_mouse_up(0, Instant::now());
+    let waits = || {
+        let bridge = f.app.bridge.lock();
+        bridge.strays.values().any(|stray| *stray == link)
+    };
+    assert!(f.until_answering(|_| Value::Null, waits));
+    assert!(
+        !crate::test_fixtures::link_brings_ardia_forward(&f.app, &f.engine, link),
+        "a page waiting to move to Little Ardia must not bring Ardia forward"
+    );
+}
+
 fn page_opener(f: &Fixture) -> TabId {
     let main = f.window_of(WindowKind::Main);
     let opener = f.active_in(&main);
@@ -711,6 +744,41 @@ fn a_clicked_link_is_matched_and_opens_where_new_tab_links_go() {
 }
 
 #[test]
+fn a_link_that_opens_at_once_uses_up_the_newest_click() {
+    for reused in [false, true] {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let f = Fixture::new("at-once");
+        let opener = page_opener(&f);
+        let next = "https://b.example/next";
+        if reused {
+            let patch = SettingsPatch::new()
+                .set("newTabLinksOpenIn", "tab")
+                .set("switchToExistingTab", "sameWindow");
+            let from_sync = false;
+            let settings = Action::UpdateSettings { patch, from_sync };
+            f.app.dispatch_action(settings).expect("settings");
+            let window = f.window_of(WindowKind::Main);
+            let tab = ardia_state::NewTab {
+                url: Some(next.into()),
+                background: true,
+                ..Default::default()
+            };
+            let shown = f.app.dispatch_action(Action::NewTab { window, tab });
+            shown.expect("the tab that shows it");
+            f.pump();
+        }
+        let link = open_link(&f, &opener, next, Some(next));
+        let opened = || peeked(&f, link) == Some(true) || f.engine.tab_info(link).is_err();
+        assert!(f.until(opened), "reused {reused}");
+        assert_eq!(f.engine.tab_info(link).is_err(), reused);
+        let mouse = crate::peek_links::last_mouse_up();
+        assert_eq!((mouse.at, mouse.used), (None, mouse.seq), "reused {reused}");
+        let later = super::click_keys(&mouse, Instant::now(), false);
+        assert_eq!(later, None, "a later link finds no click");
+    }
+}
+
+#[test]
 fn a_tab_the_page_noted_no_click_for_waits_then_opens_as_a_tab() {
     let _scope = crate::control_scope::ControlScope::isolated();
     let _started = crate::telemetry::test_client::start_isolated(true);
@@ -859,6 +927,7 @@ fn a_link_peek_that_lands_on_the_blocked_page_goes_behind_its_page() {
         Some(true),
         "an unblocked hop stays a Peek"
     );
+    f.engine.take_calls();
     f.engine.set_page(link, &blocked, false).expect("page");
     f.engine.emit(EngineEvent::UrlChanged {
         tab: link,

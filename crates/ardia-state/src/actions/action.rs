@@ -64,8 +64,7 @@ pub enum Action {
     },
     SetWindowFrame {
         window: WindowId,
-        frame: Option<Frame>,
-        maximized: bool,
+        placement: Option<crate::windows::WindowPlacement>,
         fitted: bool,
     },
     SetFullScreen {

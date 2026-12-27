@@ -490,9 +490,9 @@ fn goes_back_without_changes(first: Pinned, again: Pinned, end: End, others: &[P
                 Half::NotLoadedYetNorItsPin => {
                     let mut tabs = s.w.order(&s.two).into_iter();
                     let pin = tabs.find(|t| copies.contains(t)).expect("a pin");
-                    s.w.act(Action::ActivateTab { tab: pin.clone() });
-                    for tab in [pin, s.pane.clone()] {
-                        edit(&mut s.w, &tab, |t| t.page = TabPage::IDLE);
+                    s.w.act(Action::ActivateTab { tab: pin });
+                    for tab in copies.iter().chain([&s.pane]) {
+                        edit(&mut s.w, tab, |t| t.page = TabPage::IDLE);
                     }
                 }
             }
@@ -543,6 +543,69 @@ fn a_pin_keeps_its_container_when_a_pane_shows_its_page_in_another_one() {
             "{why}: the pane is gone"
         );
         assert!(!s.w.state.in_pinned_container(s.pane.as_str()), "{why}");
+    }
+}
+
+#[test]
+fn a_pin_keeps_its_details_when_a_pane_on_its_page_moves_to_another_window() {
+    for end in ENDS.into_iter().filter(|end| end.moves_the_pane()) {
+        for (first, again) in [Pinned::Row, Pinned::Folder]
+            .iter()
+            .flat_map(|f| PINNED.map(|a| (*f, a)))
+        {
+            let why = format!("{first:?}, again as {again:?}, {end:?}");
+            let mut s = Split::with_pane_pinned_again(first, again, Pane::AtHome);
+            personalize(&mut s);
+            let page = NEXT;
+            for copy in pins_again(&s) {
+                edit(&mut s.w, &copy, |t| t.url = page.into());
+            }
+            go_to(&mut s.w, &s.pane.clone(), page);
+            let before = pins(&s);
+            s.end(end, &why);
+            assert_eq!(pins(&s), before, "{why}");
+            assert!(is_open(&s.w, page), "{why}");
+        }
+    }
+}
+
+#[test]
+fn a_copy_on_screen_stays_the_pin_only_when_it_is_like_the_first_one() {
+    let alike = (HOME, Some(HOME));
+    let blank = ("about:blank", None);
+    for (page, home) in [alike, (NEXT, Some(HOME)), (HOME, Some(NEXT)), blank] {
+        let why = format!("on {page}, pinned at {home:?}");
+        let mut w = World::new();
+        let window = w.open();
+        let first = w.open_tab(&window, HOME);
+        let shown = w.open_tab(&window, HOME);
+        for tab in [&first, &shown] {
+            pin(&mut w, tab, Pinned::Row);
+            edit(&mut w, tab, |t| t.page = TabPage::IDLE);
+        }
+        let key = w.state.tabs[&first].pin_key().to_owned();
+        edit(&mut w, &shown, |t| {
+            t.pin_key = Some(key);
+            t.url = page.into();
+            t.pinned_url = home.map(Into::into);
+        });
+        assert_eq!(w.active(&window), shown, "{why}");
+        let after = reloaded(&w.state, w.now);
+        let is_alike = (page, home) == alike;
+        let kept = if is_alike { &shown } else { &first };
+        let pin = after.tabs.get(kept).expect("the pin");
+        assert_eq!(pin.pin, Some(TabPin::Row), "{why}");
+        assert_eq!(pin.pinned_url.as_deref(), Some(HOME), "{why}");
+        assert_eq!(pin.url, HOME, "{why}");
+        let copies = [&first, &shown].into_iter().filter(|id| *id != kept);
+        let left = copies.filter_map(|id| after.tabs.get(id));
+        let left: Vec<_> = left.map(|t| (t.url.as_str(), &t.pin)).collect();
+        let stays_open = if is_alike {
+            vec![]
+        } else {
+            vec![(page, &None)]
+        };
+        assert_eq!(left, stays_open, "{why}");
     }
 }
 

@@ -10,10 +10,12 @@ pub(super) fn outlives_its_pin(w: &BrowserWindow, t: &Tab) -> bool {
 
 pub(super) fn copy_to_keep<'a>(w: &BrowserWindow, copies: &[&'a Arc<Tab>]) -> Option<&'a Arc<Tab>> {
     let first = |keeps: &dyn Fn(&Tab) -> bool| copies.iter().find(|t| keeps(t)).copied();
-    first(&|t| t.page.has_page())
-        .or_else(|| first(&|t| outlives_its_pin(w, t)))
-        .or_else(|| first(&|t| !pin_home(t).is_empty()))
-        .or_else(|| copies.first().copied())
+    if let Some(loaded) = first(&|t| t.page.has_page()) {
+        return Some(loaded);
+    }
+    let kept = first(&|t| !pin_home(t).is_empty()).or_else(|| copies.first().copied())?;
+    let is_alike = |t: &Tab| t.pinned_url == kept.pinned_url && same_address(&t.url, &kept.url);
+    first(&|t| is_alike(t) && outlives_its_pin(w, t)).or(Some(kept))
 }
 
 fn is_page(url: &str) -> bool {

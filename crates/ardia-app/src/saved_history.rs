@@ -222,8 +222,7 @@ impl AppCoordinator {
                     let on_disk = profile_dir_on_disk(engine.as_ref(), &info.path);
                     keys.retain(|(_, key)| {
                         state.tab(key).is_none_or(|tab| {
-                            !tab.page.has_page()
-                                && app.saves_no_history(&on_disk, &TabId::new(key))
+                            !tab.page.has_page() && app.saves_no_history(&on_disk, &TabId::new(key))
                         })
                     });
                     Some(info.path)

@@ -251,6 +251,13 @@ jobs:
           lock: ${{ steps.rust-env.outputs.lock }}
           save: ${{ steps.rust-env.outputs.save }}
           main_scope: ${{ steps.rust-env.outputs.main_scope }}
+      - name: Wait for the Gradle daemon to exit
+        if: ${{ success() && !startsWith(steps.gradle.outputs.cache-matched-key, steps.gradle-key.outputs.prefix) }}
+        run: |
+          set -euo pipefail
+          for pid in $(pgrep -f org.gradle.launcher.daemon.bootstrap.GradleDaemon || true); do
+            timeout 60 tail --pid="$pid" -f /dev/null || { echo "::error::Gradle daemon $pid is still running after 60 seconds"; exit 1; }
+          done
       - name: Trim volatile Gradle files before cache save
         if: ${{ success() && !startsWith(steps.gradle.outputs.cache-matched-key, steps.gradle-key.outputs.prefix) }}
         run: |

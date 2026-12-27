@@ -6754,7 +6754,15 @@ mod macos {
         if motion == StalledMotion::GestureThatEndsFirst {
             assert!(run_main_queue_until(|| !in_gesture_mode(&*window)));
         }
-        run_main_queue(0.1);
+        if motion == StalledMotion::Gesture {
+            keep_moving(0.1);
+            assert!(run_main_queue_until(|| {
+                window.begin_material_motion();
+                in_gesture_mode(&*window)
+            }));
+        } else {
+            run_main_queue(0.1);
+        }
         assert_ne!(
             drawn_width.get(),
             newest_width,
@@ -6776,7 +6784,7 @@ mod macos {
         );
         assert!(
             run_main_queue_until(|| {
-                if motion == StalledMotion::Gesture {
+                if motion == StalledMotion::Gesture && in_gesture_mode(&*window) {
                     window.begin_material_motion();
                 }
                 drawn_width.get() == newest_width

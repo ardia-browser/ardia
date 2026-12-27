@@ -14,8 +14,12 @@ RULE = REPO / 'tools/lint-rules/rules/desktop-host-reimplements-shared-op.yml'
 LAYER = REPO / 'engine/chromium/src/chrome/browser/ardia'
 SERIES = REPO / 'engine/patches/series'
 
+EXTENSION_WINDOWS_PATCHES = {'chromium-extension-app-windows.patch': 40, 'chromium-extension-tab-activation.patch': 1}
 WINDOWS_ONLY_WINDOW_OPS = {
     'pageInFront': 'only the Windows host keeps every visible page in its own Browser, so only it must hear which is in front',
+}
+WINDOWS_ONLY_REGISTRY_CALLS = {
+    'FocusMoved': 'only on Windows is a page a top-level window that takes activation from the app window that owns it',
 }
 LINUX_ONLY_ENGINE_OPS = {
     'askBeforeTerminating': 'Windows has no quit confirmation gate yet (#6646); it is a prompt op',
@@ -35,6 +39,11 @@ WINDOWS_ONLY_TAB_HOOKS = {
     'navigation_entries_display_urls': 'Linux keeps the default and lists the addresses a person would see',
     'set_frozen': 'Linux runs the shared fallback, which freezes the page through its WebContents',
     'stop_finding_clear_selection': 'Linux keeps the default and clears the selection when finding ends',
+}
+DESKTOP_EXTENSION_HOOK_GAPS = {
+    'g_ardia_extension_installed': "the desktop hosts keep Chromium's own install confirmation, which anchors to their Views",
+    'g_ardia_hidden_from_extensions': "the desktop hosts have no browser window of Ardia's own pages to hide",
+    'g_ardia_open_action_popup': 'an extension that opens its own popup is refused on Linux and Windows (#16206)',
 }
 BANNED_IN_HOSTS = ('ui::ScopedClipboardWriter', 'ui::Clipboard::GetForCurrentThread',
                    'TemplateURLServiceFactory::GetForProfile')
@@ -131,6 +140,47 @@ class DesktopHostParityTests(unittest.TestCase):
             self.assertNotIn(op, self.shared['engine'], f'{op} moved into the shared handler; drop its gap entry')
             self.assertGreaterEqual(len(reason), 20)
 
+    def test_both_hosts_tell_the_extension_windows_registry_everything(self):
+        header = strip_comments((DESKTOP / 'ac_desktop_extension_windows.h').read_text())
+        public = body(header, r'class DesktopExtensionWindows : ').split('private:')[0]
+        told = {name for name, tail in re.findall(r'^  (?:void|std::optional<base::DictValue>) (\w+)\(([^;]*);', public, re.M)
+                if 'override' not in tail}
+        self.assertGreaterEqual(len(told), 9)
+        for name, source in (('linux', self.linux), ('windows', self.win_host)):
+            called = set(re.findall(r'\bextension_windows_\.(\w+)\(', source))
+            with self.subTest(host=name):
+                self.assertEqual(sorted(told - called), sorted(WINDOWS_ONLY_REGISTRY_CALLS) if name == 'linux' else [])
+                self.assertIn('ardia::desktop::kExtensionWindowsCapability', source)
+
+    def test_a_minimized_windows_saved_place_becomes_a_place_on_the_screen(self):
+        bounds = body(self.win_host, r'gfx::Rect Host::WindowBounds\(')
+        shift = r'OffsetRect\(&place, monitor\.rcWork\.left - monitor\.rcMonitor\.left,\s*monitor\.rcWork\.top - monitor\.rcMonitor\.top\)'
+        self.assertRegex(bounds, r'place = placement\.rcNormalPosition;[^}]*' + shift)
+        self.assertEqual(self.win_host.count('rcNormalPosition'), 1)
+
+    def test_a_place_an_extension_asks_for_leaves_out_the_invisible_border(self):
+        frame = body(self.win_host, r'AppPlace Host::PlaceInApp\(')
+        self.assertLess(frame.index('DIPToScreenRect(nullptr, bounds)'), frame.index('InsideBorder('))
+        self.assertIn('MonitorFromRect(&asked, MONITOR_DEFAULTTONEAREST)', frame)
+        self.assertEqual(re.findall(r'GetSystemMetricsForMonitor\(monitor, (\w+)\)', frame),
+                         ['SM_CXPADDEDBORDER', 'SM_CXSIZEFRAME', 'SM_CYSIZEFRAME'])
+        self.assertRegex(frame, r'place\.height\(\)\}, 2 \* side, bottom\)')
+        for open_window in ('attached_windows_', 'GetWindowRect', 'GetClientRect'):
+            self.assertNotIn(open_window, frame)
+        self.assertRegex(frame, r'MonitorFromRect\(&opens, MONITOR_DEFAULTTONEAREST\);\s+'
+                                r'const float scale = screen->GetScaleFactorForMonitor\(monitor\);')
+        self.assertRegex(frame, r'ScaleToRoundedRect\(frame, 1\.0f / scale\),\s+\.display =\s[^;]*\(monitor\)')
+        self.assertNotIn('device_scale_factor', frame)
+
+    def test_the_extension_windows_patch_is_live_on_every_system_that_applies_it(self):
+        accepted = (HERE / 'accepted-patches.txt').read_text().split()
+        for name, least in EXTENSION_WINDOWS_PATCHES.items():
+            with self.subTest(patch=name):
+                gates = re.findall(r'^\+\s*(?:#if|if) .*\b(?:IS_LINUX|is_linux)\b.*$', (REPO / 'engine/patches' / name).read_text(), re.M)
+                self.assertGreaterEqual(len(gates), least)
+                self.assertEqual([gate for gate in gates if 'IS_WIN' not in gate and 'is_win' not in gate], [])
+                self.assertIn(name, accepted)
+
     def test_windows_sets_the_split_view_preference_before_it_makes_a_window(self):
         page = body(self.win_host, r'Browser\* Host::NewPage\(')
         self.assertLess(page.index('SetBoolean(prefs::kSplitViewDragAndDropEnabled, false)'),
@@ -179,6 +229,28 @@ class DesktopHostParityTests(unittest.TestCase):
                 self.assertIn('ardia::desktop::InstallDesktopExtensionInstallPrompt(', start)
                 self.assertIn('Emit("bridge", std::move(event));', start)
                 self.assertIn('ardia::desktop::UninstallDesktopExtensionInstallPrompt();', stop)
+
+    def test_every_extension_hook_of_the_mac_app_is_owned_by_both_desktop_hosts(self):
+        declared = set(re.findall(r'\(\*(g_ardia_\w+)\)', (REPO / 'engine/ardiacore/src/ardia/core/ac_hooks.h').read_text()))
+        installs = r'\b(g_ardia_\w+)\s*=(?!=)'
+        mac = set()
+        for path in (REPO / 'engine/ardiacore/src/ardia/core').glob('*.mm'):
+            mac |= set(re.findall(installs, strip_comments(path.read_text())))
+        wanted = {name for name in declared & mac if 'extension' in name or 'action_popup' in name}
+        self.assertIn('g_ardia_extension_side_panel', wanted)
+        shared = strip_comments((DESKTOP / 'ac_desktop_engine_ops.cc').read_text())
+        for host, start, stop in (
+            ('linux', body(self.linux, r'bool StartLibrary\('), body(self.linux, r'void StopLibrary\(')),
+            ('windows', body(self.win_host, r'void Host::Start\(\)'), body(self.win_host, r'void Host::Stop\(\)')),
+        ):
+            owned = set(re.findall(installs, start))
+            for name in re.findall(r'ardia::desktop::Install(DesktopExtension\w+)\(', start):
+                self.assertIn(f'ardia::desktop::Uninstall{name}();', stop, f'{host} never lets go of {name}')
+                owned |= set(re.findall(installs, body(shared, rf'void Install{name}\(')))
+            with self.subTest(host=host):
+                self.assertEqual(sorted(wanted - owned), sorted(DESKTOP_EXTENSION_HOOK_GAPS))
+        for name, reason in DESKTOP_EXTENSION_HOOK_GAPS.items():
+            self.assertGreaterEqual(len(reason), 20, name)
 
     def test_windows_install_prompts_name_profiles_the_way_the_host_does(self):
         profiles = strip_comments((WIN / 'profiles.cc').read_text())

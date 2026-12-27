@@ -366,6 +366,7 @@ fn repeated_official_queries_reuse_cached_verification_and_still_detect_tamperin
         .install_official_archive("cli", &super::official::tests::saved(&bench, &good))
         .unwrap();
     let catalog = bench.manager.official_catalog();
+    bench.manager.settle_shown();
     bench.manager.shutdown();
 
     let fresh = Manager::new(
@@ -432,6 +433,7 @@ fn repeated_official_queries_reuse_cached_verification_and_still_detect_tamperin
 fn relaunched_with_cli(turned_on: bool) -> (Bench, Arc<Manager>) {
     let (bench, ..) = installed_cli();
     let catalog = bench.manager.official_catalog();
+    bench.manager.settle_shown();
     bench.manager.shutdown();
     if turned_on {
         let manifest = parse(&cli_manifest("1.0.0", "")).unwrap();
@@ -637,6 +639,45 @@ fn a_secret_store_that_never_answers_holds_neither_the_removal_nor_the_plugin_ma
     let said = futures::executor::block_on(left).unwrap().unwrap();
     assert!(said.contains("The keyring stayed locked."), "{said:?}");
     assert!(said.contains("secrets may still be"), "{said:?}");
+    bench.manager.shutdown();
+}
+
+#[test]
+fn a_secret_being_saved_while_its_plugin_is_removed_is_gone_before_the_removal_says_so() {
+    use super::host::secrets::{ClearedFirst, SecretStore};
+    use crate::plugins::secrets::PluginSecrets;
+    let bench = bench();
+    let good = archive("1.0.0", "");
+    bench.manager.set_official_catalog(vec![entry(&good, None)]);
+    approve_v2(&bench);
+    bench
+        .manager
+        .set_official_transport(Some(Arc::new(Served(good))));
+    bench.manager.start();
+    let ctx = bench.manager.running("cli").unwrap();
+    let slow = Arc::new(SilentStore::never_asked_on_this_thread());
+    let keychain = PluginSecrets::isolated(bench.data.clone()).answered_by(Some(slow.clone()));
+    let store = ClearedFirst::new(SecretStore::Keychain(keychain), &ctx);
+    std::thread::scope(|scope| {
+        let saving = scope.spawn(|| store.call(&ctx, |store| store.set("cli", "late", "abc")));
+        slow.wait_until_asked();
+        let identity = bench.manager.removal_identity("cli").unwrap();
+        let removal = bench.manager.remove_confirmed_official("cli", &identity);
+        assert!(removal.removed, "a slow secret store holds no removal");
+        let mut left = removal.secrets.unwrap().left;
+        let mut said = left.try_recv().unwrap();
+        while said.is_none() && ctx.clearing.held() == 0 {
+            std::thread::yield_now();
+            said = left.try_recv().unwrap();
+        }
+        slow.answer(Ok(()));
+        assert_eq!(saving.join().unwrap(), Ok(()));
+        let said = said.unwrap_or_else(|| futures::executor::block_on(left).unwrap());
+        assert_eq!(said, None);
+    });
+    let secrets = PluginSecrets::isolated(bench.data.clone());
+    assert_eq!(secrets.get("v3.cli", "late").unwrap(), None);
+    assert!(secrets.keys("v3.cli").unwrap().is_empty());
     bench.manager.shutdown();
 }
 

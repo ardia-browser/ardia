@@ -1,10 +1,35 @@
+use crate::commands::WindowPlace;
+use crate::wire_engine::typed_desktop;
+
 use super::{
-    DesktopEngine, DesktopShared, DesktopState, DesktopTransport, EngineEvent, EngineProfileId,
-    EngineResult, EngineTabId, EngineWindowId, ExtensionWindowRequest, ExtensionWindowState, Value,
-    WindowCommand, json,
+    DesktopEngine, DesktopShared, DesktopState, DesktopTransport, EngineError, EngineEvent,
+    EngineProfileId, EngineResult, EngineTabId, EngineWindowId, ExtensionWindowRequest,
+    ExtensionWindowState, PressedKey, Value, WindowCommand, json,
 };
 
 impl<T: DesktopTransport> DesktopEngine<T> {
+    pub(super) fn extension_shortcut_op(
+        &self,
+        tab: EngineTabId,
+        key: PressedKey,
+    ) -> EngineResult<bool> {
+        let Some(window) = self.shared.state.lock().live_tab(tab)?.window else {
+            return Ok(false);
+        };
+        let request = json!({
+            "op": "extensionShortcut",
+            "tab": tab.get(),
+            "keyCode": key.code,
+            "modifiers": key.modifiers.0,
+            "layout": key.layout,
+            "repeat": key.is_repeat,
+        });
+        match self.window_query(window, request) {
+            Err(EngineError::Unsupported(_)) => Ok(false),
+            answer => typed_desktop("extensionShortcut", answer?),
+        }
+    }
+
     pub(super) fn extension_window_command(
         &self,
         window: EngineWindowId,
@@ -21,6 +46,7 @@ impl<T: DesktopTransport> DesktopEngine<T> {
             done,
             active,
             pinned,
+            size,
         } = command
         else {
             return self.window_op_command(window, command);
@@ -40,6 +66,10 @@ impl<T: DesktopTransport> DesktopEngine<T> {
         }
         if pinned_keys > 0 {
             payload["pinned"] = json!(pinned_keys);
+        }
+        if let Some((width, height)) = size {
+            payload["widthDip"] = json!(width);
+            payload["heightDip"] = json!(height);
         }
         self.window_op_payload(window, payload)
     }
@@ -96,6 +126,16 @@ fn requested_state(value: Option<&Value>) -> Result<Option<ExtensionWindowState>
     }
 }
 
+fn requested_place(payload: &Value) -> Option<WindowPlace> {
+    let display = payload.get("display").and_then(Value::as_str);
+    Some(WindowPlace {
+        bounds: super::rect_of(payload.get("bounds"))?,
+        display: display
+            .and_then(|handle| handle.parse().ok())
+            .filter(|handle| *handle != 0),
+    })
+}
+
 fn resolve_extension_request(
     state: &DesktopState,
     topic: &str,
@@ -148,6 +188,7 @@ fn resolve_extension_request(
                 focused: flag("focused").unwrap_or(true),
                 state: requested_state(payload.get("state"))?.unwrap_or_default(),
                 popup: payload.get("type").and_then(Value::as_str) == Some("popup"),
+                place: requested_place(payload),
                 profile,
                 incognito,
             }

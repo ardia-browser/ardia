@@ -21,9 +21,11 @@ impl AppCoordinator {
         rows: impl IntoIterator<Item = (&'a str, &'a str)>,
     ) {
         let Some(engine) = self.engine() else { return };
+        let mut sent = Vec::new();
         let replies: FuturesUnordered<_> = rows
             .into_iter()
             .map(|(profile, id)| {
+                sent.push(id.to_owned());
                 let reply = Services::new(engine.as_ref(), profile)
                     .downloads()
                     .command(id, DownloadCommand::Remove);
@@ -34,6 +36,7 @@ impl AppCoordinator {
         if replies.is_empty() {
             return;
         }
+        self.dispatch_quietly(Action::SettleDownloadAddresses(sent));
         let asked = replies.len();
         let me = self.weak();
         self.spawn(async move {

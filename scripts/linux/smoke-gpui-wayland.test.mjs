@@ -577,6 +577,19 @@ test("a page that Escape leaves in full screen fails the Wayland smoke", async (
   await failingWaylandSmoke(t, (dir) => ({ wtype: fakeWtype(dir, { stuckFullScreen: true }) }), /full screen: timed out after 2000 ms waiting for Escape to leave full screen with the page back at its 1000x900 viewport: the page is still in full screen at 1280x1024/);
 });
 
+test("a toolbar in the page's own colour is not taken for the page", () => {
+  const viewport = { width: PAGE_RECT.width, height: PAGE_RECT.height, scale: 1 };
+  const below = (toolbar, down = 0) => findPage(frame((fill) => {
+    fill({ ...PAGE_RECT, y: PAGE_RECT.y - toolbar, height: PAGE_RECT.height + toolbar }, PAGE_COLOR);
+    fill({ ...FIELD_RECT, y: FIELD_RECT.y + down }, FIELD_COLOR);
+  }), viewport);
+  const tinted = below(41);
+  assert.equal(tinted.ok, true, tinted.why);
+  assert.deepEqual([tinted.page.x, tinted.page.y, tinted.page.width, tinted.page.height], [PAGE_RECT.x, PAGE_RECT.y, PAGE_RECT.width, PAGE_RECT.height]);
+  assert.match(below(41, 20).why, /spans 1000x880 at \(240,120\), not the 1000x900 viewport/, "a page that lies too low still fails");
+  assert.match(below(80).why, /spans 1000x980 at \(240,20\), not the 1000x900 viewport/, "no toolbar is that high");
+});
+
 test("the full-screen exit waits for the page back where it was on screen, not just for its windowed viewport", () => {
   const viewport = { width: PAGE_RECT.width, height: PAGE_RECT.height, scale: 1 };
   const windowed = frame((fill) => {

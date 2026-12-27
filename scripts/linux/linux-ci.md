@@ -251,7 +251,8 @@ package job red after almost every merge.
      the 4.0 ABI is, `apt purge` leaves nothing); a failure blocks CI or drops the release .deb.
   6. Upload the packages, their SHA-256 files and `provenance.txt` as the `linux` artifact, and the smoke report,
      videos and recorder logs for 14 days. Unversioned CI keeps X11 results in `smoke-gpui-linux-<cpu>` and
-     Wayland results in `smoke-gpui-linux-<cpu>-wayland` so both survive a failure. A re-run attempt uploads under
+     Wayland results in `smoke-gpui-linux-<cpu>-wayland` so both survive a failure. When the run records
+     main-thread waits, the login password and location results are in `reauth-linux-x64` and `reauth-linux-x64-wayland`. A re-run attempt uploads under
      the same name plus `-attempt-<n>`, so a passing re-run never replaces the failed attempt's logs, `sway.log` and
      video. A failed Wayland full-screen stage says whether sway still holds Ardia's window in full screen and lists
      the page's full-screen changes and viewports in order, with page-clock times.
@@ -381,6 +382,10 @@ result line, or the run fails as incomplete.
 With a fixed engine, the second dialog after a wrong password and the one for the right password must also stay open
 for 20 s and still take an answer. The engine's last page, uBlock Origin's, closes 10 s after its last use, and engines without
 the fix dropped the question 12.6 to 16.2 s after launch.
+
+The check finds the password field by its frame in each capture, since the dialog's height and the bullets' size depend on
+the system font (#18519). A wrong password must change at least two columns of the field per typed character; an empty field
+changes only the cursor's.
 
 A Show Code that opens no window fails, saying whether the owner check answered without asking (the app asking
 polkit alone, or an engine that can't show the dialog: #10233) or never ran (the click missed because the Settings

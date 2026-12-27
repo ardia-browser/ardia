@@ -1099,6 +1099,97 @@ fn concurrent_readers_always_find_the_launcher_and_both_version_pointers() {
     assert!(hidden_leftovers(&s).is_empty());
 }
 
+#[cfg(windows)]
+struct StoppedOnDrop(std::process::Child);
+
+#[cfg(windows)]
+impl Drop for StoppedOnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn every_command_started_while_its_plugin_updates_runs() {
+    use parking_lot::Mutex;
+    use std::io::BufRead;
+
+    const READERS: usize = 4;
+    const STARTS: usize = 60;
+    const MOST_UPDATES: usize = 50_000;
+    let s = scratch();
+    let store = s.places.plugin_store("kit");
+    let versions = ["1.0.0", "2.0.0"].map(|version| {
+        install_version(&s, "kit", version, &["kit"])
+            .unwrap()
+            .version
+    });
+    let started = s.root.join("start-often.cmd");
+    let stop = s.root.join("stop");
+    std::fs::write(
+        &started,
+        format!(
+            ":again\r\n@call \"{}\" 2>nul || @echo failed\r\n@if not exist \"{}\" @goto again\r\n",
+            runnable_path(&bin_entry(&s, "kit")),
+            runnable_path(&stop)
+        ),
+    )
+    .unwrap();
+    let said: [Mutex<Vec<String>>; READERS] = Default::default();
+    let mut updates = 0;
+    std::thread::scope(|scope| {
+        let mut readers = Vec::new();
+        for lines in &said {
+            let reader = std::process::Command::new("cmd")
+                .args(["/D", "/C"])
+                .arg(runnable_path(&started))
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            readers.push(StoppedOnDrop(reader));
+            let output = readers.last_mut().unwrap().0.stdout.take().unwrap();
+            scope.spawn(move || {
+                for line in std::io::BufReader::new(output).lines() {
+                    lines.lock().push(line.unwrap().trim().to_owned());
+                }
+            });
+        }
+        let ran_during_updates = |lines: &Mutex<Vec<String>>| {
+            let lines = lines.lock();
+            let ran = |version: &str| lines.iter().any(|line| line == version);
+            lines.len() >= STARTS && ran("kit 1.0.0") && ran("kit 2.0.0")
+        };
+        let mut swapped = true;
+        while swapped && updates < MOST_UPDATES && !said.iter().all(ran_during_updates) {
+            updates += 1;
+            swapped = pointer::swap(&store, CURRENT, &versions[updates % 2]);
+        }
+        std::fs::write(&stop, "").unwrap();
+        for reader in &mut readers {
+            reader.0.wait().unwrap();
+        }
+        assert!(swapped);
+    });
+    let said: Vec<String> = said.into_iter().flat_map(Mutex::into_inner).collect();
+    let failed = said.iter().filter(|line| *line == "failed").count();
+    assert_eq!(
+        failed,
+        0,
+        "of {} starts during {updates} updates",
+        said.len()
+    );
+    assert!(
+        updates < MOST_UPDATES,
+        "not every command ran both versions"
+    );
+    assert!(
+        said.iter()
+            .all(|line| ["kit 1.0.0", "kit 2.0.0"].contains(&line.as_str()))
+    );
+}
+
 #[test]
 fn a_checked_launcher_is_swapped_in_place_with_nothing_left_behind() {
     let s = scratch();
@@ -1239,6 +1330,158 @@ fn a_reused_copy_always_has_a_private_lease_folder() {
             .join(&restaged.version)
             .join(LEASES)
     ));
+}
+
+#[test]
+fn a_version_whose_leases_cant_be_listed_counts_as_leased() {
+    let s = scratch();
+    let version = s.root.join("version");
+    crate::test_folders::create_dir_all(&version).unwrap();
+    assert!(!is_leased(&version), "no leases folder means no lease");
+    std::fs::write(version.join(LEASES), b"not a folder").unwrap();
+    assert!(is_leased(&version));
+    assert!(leases::any_live_lease([Err(std::io::Error::other(
+        "read failed"
+    ))]));
+}
+
+#[test]
+fn a_lease_that_cant_be_read_is_kept_and_counts_as_live() {
+    let s = scratch();
+    let folder = s.root.join("version");
+    crate::test_folders::create_dir_all(folder.join(LEASES)).unwrap();
+    let me = std::process::id();
+    let lease = folder.join(LEASES).join(me.to_string());
+    std::fs::write(&lease, crate::plugins::os_fs::holder_text(me)).unwrap();
+    #[cfg(unix)]
+    std::fs::set_permissions(&lease, std::fs::Permissions::from_mode(0o000)).unwrap();
+    #[cfg(windows)]
+    let unshared = {
+        use std::os::windows::fs::OpenOptionsExt;
+        OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&lease)
+            .unwrap()
+    };
+    assert!(is_leased(&folder));
+    #[cfg(windows)]
+    drop(unshared);
+    assert!(lease.exists(), "the lease stays for the next sweep");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_in_the_lease_folder_is_no_lease() {
+    let s = scratch();
+    let folder = s.root.join("version");
+    crate::test_folders::create_dir_all(folder.join(LEASES)).unwrap();
+    let lease = folder.join(LEASES).join(std::process::id().to_string());
+    std::os::unix::fs::symlink("elsewhere", &lease).unwrap();
+    assert!(!is_leased(&folder));
+    assert!(std::fs::symlink_metadata(&lease).is_ok(), "it stays");
+}
+
+#[test]
+fn a_lease_taken_at_any_point_of_a_look_is_never_deleted() {
+    const PIDS: [u32; 3] = [101, 102, 103];
+    for replaces_the_file in [false, true] {
+        for checks_before in 0..PIDS.len() {
+            for taken in PIDS {
+                let s = scratch();
+                let leases = s.root.join(LEASES);
+                crate::test_folders::create_dir_all(&leases).unwrap();
+                for pid in PIDS {
+                    std::fs::write(leases.join(pid.to_string()), format!("{pid} old\n")).unwrap();
+                }
+                let lease = leases.join(taken.to_string());
+                let new = format!("{taken} new\n");
+                let checked = std::cell::Cell::new(0);
+                leases::any_lease_held(std::fs::read_dir(&leases).unwrap(), |_, token| {
+                    if checked.replace(checked.get() + 1) == checks_before {
+                        if replaces_the_file {
+                            let fresh = leases.join(".fresh.tmp");
+                            std::fs::write(&fresh, &new).unwrap();
+                            std::fs::rename(&fresh, &lease).unwrap();
+                        } else {
+                            std::fs::write(&lease, &new).unwrap();
+                        }
+                    }
+                    token == Some("new")
+                });
+                assert!(checked.get() > checks_before, "the lease was taken");
+                assert_eq!(
+                    std::fs::read_to_string(&lease).ok().as_ref(),
+                    Some(&new),
+                    "pid {taken} after {checks_before} checks, replacing: {replaces_the_file}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn looking_for_a_live_lease_never_changes_the_lease_folder() {
+    let me = std::process::id();
+    let mine = crate::plugins::os_fs::holder_text(me);
+    let leases_of_mine = [
+        (None, false),
+        (Some(mine), true),
+        (Some(String::new()), true),
+        (Some(format!("{me} 1.000000\n")), false),
+        (Some("1\n".to_owned()), false),
+        (Some("9".repeat(200)), false),
+    ];
+    let others = [
+        (format!("{}", u32::MAX - 7), "4294967288\n"),
+        ("0".to_owned(), ""),
+        ("notes".to_owned(), "kept"),
+        (format!(".{me}.1-2.tmp"), "half"),
+    ];
+    let listed = |leases: &Path| {
+        let mut all: Vec<_> = std::fs::read_dir(leases)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .map(|path| (path.clone(), std::fs::read(path).unwrap()))
+            .collect();
+        all.sort();
+        all
+    };
+    for (text, live) in &leases_of_mine {
+        for chosen in 0..1 << others.len() {
+            let s = scratch();
+            let folder = s.root.join("version");
+            let leases = folder.join(LEASES);
+            crate::test_folders::create_dir_all(&leases).unwrap();
+            if let Some(text) = text {
+                std::fs::write(leases.join(me.to_string()), text).unwrap();
+            }
+            for (at, (name, text)) in others.iter().enumerate() {
+                if chosen >> at & 1 == 1 {
+                    std::fs::write(leases.join(name), text).unwrap();
+                }
+            }
+            let before = listed(&leases);
+            assert_eq!(is_leased(&folder), *live, "{text:?} with {chosen:b}");
+            assert_eq!(listed(&leases), before, "{text:?} with {chosen:b}");
+        }
+    }
+}
+
+#[test]
+fn a_copy_whose_folder_cant_be_read_to_the_end_never_passes() {
+    let s = scratch();
+    let copy = s.root.join("copy");
+    crate::test_folders::create_dir_all(&copy).unwrap();
+    let program = copy.join("kit");
+    std::fs::write(&program, b"kit").unwrap();
+    crate::fs_modes::set_mode(&program, 0o644).unwrap();
+    let whole = || std::fs::read_dir(&copy).unwrap();
+    let cut_short = || whole().chain([Err(std::io::Error::other("read failed"))]);
+    assert!(tree::are_plain(whole(), true));
+    assert!(!tree::are_plain(cut_short(), true));
+    assert!(tree::seal_all(whole()));
+    assert!(!tree::seal_all(cut_short()));
 }
 
 #[test]

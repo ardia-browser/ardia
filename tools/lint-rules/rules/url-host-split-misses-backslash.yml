@@ -1,0 +1,33 @@
+id: url-host-split-misses-backslash
+language: rust
+severity: error
+message: "a web address's host also ends at '\\', so splitting at only '/', '?' and '#' names a different site than the one the engine opens"
+note: "Read the host with ardia_omnibox::url::host_of, or end it at '\\' too. https://evil.example\\@github.com opens evil.example, not github.com. A typed address, an app address or a check that refuses '\\' may keep the narrower split, in ratchet.txt with its reason. crates/ardia-ui/src/live/mod.rs is left out because #15082 fixes it."
+files:
+  - crates/**/src/**/*.rs
+ignores:
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - crates/**/state_space.rs
+  - crates/ardia-ui/src/live/mod.rs
+rule:
+  all:
+    - kind: array_expression
+    - regex: "'/'"
+    - regex: "'\\?'"
+    - regex: "'#'"
+    - not:
+        regex: "'\\\\\\\\'"
+    - inside:
+        kind: arguments
+        inside:
+          kind: call_expression
+          has:
+            field: function
+            kind: field_expression
+            has:
+              field: field
+              regex: ^(find|split|split_once)$
+    - not:
+        matches: in-test-code

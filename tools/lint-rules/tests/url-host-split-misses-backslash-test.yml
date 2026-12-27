@@ -1,0 +1,11 @@
+id: url-host-split-misses-backslash
+valid:
+  - "fn f(rest: &str) -> Option<usize> { rest.find(['/', '\\\\', '?', '#']) }"
+  - "fn f(rest: &str) -> Option<&str> { rest.split(['/', '?', '#', '\\\\']).next() }"
+  - "fn f(tail: &str) -> bool { tail.starts_with(['/', '?', '#']) }"
+  - "fn f(page: &str) -> Option<usize> { page.find(['?', '#']) }"
+  - "#[cfg(test)]\nmod tests {\n    fn t(rest: &str) -> Option<usize> { rest.find(['/', '?', '#']) }\n}"
+invalid:
+  - "fn f(rest: &str) -> Option<usize> { rest.find(['/', '?', '#']) }"
+  - "fn f(rest: &str) -> Option<&str> { rest.split(['/', '?', '#']).next() }"
+  - "fn f(rest: &str) -> Option<usize> { rest.find(['/', '?', '#', ':']) }"

@@ -2349,6 +2349,51 @@ mod tests {
     }
 
     #[test]
+    fn a_link_with_a_backslash_names_its_real_site_and_keeps_its_file() {
+        let url = r"https://evil.example\@github.com/login";
+        assert!(is_shareable_url(url));
+        let remote = RemoteLevel {
+            entries: vec![link("Login.webloc", url, Some("idl"))],
+            manifest: None,
+            manifest_pending: false,
+        };
+        let merged = merge_folder(&[], &[], &remote);
+        let [TargetEntry::Link(arrived)] = merged.level.entries.as_slice() else {
+            panic!("{:?}", merged.level.entries);
+        };
+        assert_eq!(arrived.url, url);
+        assert_eq!(ardia_omnibox::url::host_of(&arrived.url), "evil.example");
+        let planned = plan_files(&merged.level, &[], 1);
+        assert!(!planned.ops.iter().any(|op| {
+            matches!(op, FolderOp::Write { path, .. } | FolderOp::Delete { path, .. } if path != MANIFEST)
+        }));
+
+        let base = vec![BaseEntry::Link {
+            key: "t1".into(),
+            file: "Login.webloc".into(),
+            name: "Login".into(),
+            url: url.into(),
+            id: Some("idl".into()),
+        }];
+        let local = vec![LocalEntry::Link {
+            key: "t1".into(),
+            name: "Login".into(),
+            url: url.into(),
+        }];
+        let synced = merge_folder(&base, &local, &remote);
+        assert_eq!(synced.level.entries.len(), 1);
+        assert_eq!(synced.level.entries[0].key(), Some("t1"));
+        let planned = plan_files(&synced.level, &base, 1);
+        assert_eq!(planned.base, base);
+        assert!(
+            planned
+                .ops
+                .iter()
+                .all(|op| { matches!(op, FolderOp::Write { path, .. } if path == MANIFEST) })
+        );
+    }
+
+    #[test]
     fn deletions_and_renames_follow_the_three_way_rule() {
         let base = vec![
             BaseEntry::Link {

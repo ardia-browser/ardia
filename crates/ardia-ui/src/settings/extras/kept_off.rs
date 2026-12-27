@@ -1,13 +1,15 @@
 use super::*;
 
-pub fn autofill_note(view: &SettingsWindowView, row: &str) -> Option<String> {
+pub fn autofill_note(view: &SettingsWindowView, row: &str) -> Option<SharedString> {
     let profile = panes::selected_profile(view).unwrap_or_else(|| panes::default_profile(view));
     match row {
         "profiles.cards" => kept_off_note(view, &profile, |flags| flags.cards_autofilled),
         "profiles.addresses" => kept_off_note(view, &profile, |flags| flags.addresses_autofilled),
         _ => handed_over(view, &profile)
+            .map(|note| crate::i18n::tr(&note).to_owned())
             .or_else(|| kept_off_note(view, &profile, |flags| flags.passwords_offered)),
     }
+    .map(SharedString::from)
 }
 
 pub fn privacy_controlling_extensions(extensions: &[InstalledExtension]) -> Vec<&str> {

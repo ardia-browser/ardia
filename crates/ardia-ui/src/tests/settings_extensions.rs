@@ -743,6 +743,32 @@ fn addresses_and_cards_name_the_extension_that_keeps_only_them_off(cx: &mut Test
 }
 
 #[gpui::test]
+fn an_autofill_note_spells_the_extension_the_way_its_maker_did(cx: &mut TestAppContext) {
+    let (host, handle) = settings(cx);
+    host.set_settings_value(
+        SettingsQuery::Extensions(profile(&host)),
+        json!({"extensions": [
+            {"id": "helper", "name": "⌘Q Helper", "enabled": true,
+                "permissions": [], "apis": ["privacy"]}
+        ]}),
+    );
+    host.set_profile_flags(profile(&host), crate::host::ProfileFlags::default());
+    for row in [
+        "profiles.offerToSavePasswords",
+        "profiles.addresses",
+        "profiles.cards",
+    ] {
+        assert_eq!(
+            row_description(cx, handle, row).as_deref(),
+            Some(
+                "⌘Q Helper can change this setting. If it won't stay on, turn off ⌘Q Helper in Extensions."
+            ),
+            "{row}"
+        );
+    }
+}
+
+#[gpui::test]
 fn save_passwords_drops_the_note_once_the_extension_is_turned_off(cx: &mut TestAppContext) {
     let (host, handle) = settings(cx);
     passwords_offered(&host, false);

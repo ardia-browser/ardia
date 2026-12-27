@@ -523,7 +523,7 @@ pub fn description(view: &SettingsWindowView, row: &Row) -> Option<SharedString>
                 .map(SharedString::from);
         }
         "profiles.offerToSavePasswords" | "profiles.addresses" | "profiles.cards" => {
-            crate::settings::extras::autofill_note(view, row.id)
+            return crate::settings::extras::autofill_note(view, row.id);
         }
         "tabs.newTabPosition"
             if ardia_state::strip_mode::new_tabs_beside_by_genius(

@@ -117,7 +117,7 @@ function launchMarks(rows) {
   return [...marks].map((mark) => ({ mark, all: spread(rows.map((props) => props[mark])), cold: of(mark, true), warm: of(mark, false) })).sort((a, b) => a.all.p50 - b.all.p50);
 }
 
-export function parseSample(text) {
+export function parseSample(text, index = 0) {
   const images = new Map();
   for (const [, base, own, uuid, path] of text.matchAll(IMAGE_LINE)) {
     images.set(posix.basename(path.trim()), { base: parseInt(base, 16), own: own === "+", uuid: uuid.toLowerCase() });
@@ -140,7 +140,7 @@ export function parseSample(text) {
     const [, name, image = ""] = body.match(/^(.*?) {2}\(in ([^)]+)\)/) ?? [null, body.split("  ")[0]];
     const address = parseInt(body.match(/\[0x([0-9a-f]+)/)?.[1], 16);
     const at = images.get(image);
-    const frame = { depth: indent.length, parent, count, self: count, name, image, own: at?.own ?? !images.size, place: body.match(/ {2}([\w.+-]+:\d+)\s*$/)?.[1] };
+    const frame = { sample: index + 1, address, depth: indent.length, parent, count, self: count, name, image, own: at?.own ?? !images.size, place: body.match(/ {2}([\w.+-]+:\d+)\s*$/)?.[1] };
     if (at && address >= at.base) Object.assign(frame, { uuid: at.uuid, offset: address - at.base });
     if (parent) Object.assign(parent, { self: parent.self - count, returns: true });
     for (const list of [frames, open]) list.push(frame);
@@ -184,9 +184,9 @@ function nameFrames(frames, names, demangler) {
   const unique = [...new Set(frames.flatMap((frame) => (frame.raw ? [] : frame.name)))];
   const demangled = new Map(demangler(unique).map((name, i) => [unique[i], name]));
   for (const frame of frames) {
-    const offset = frame.raw && frame.uuid && `${frame.image} + ${hex(frame.offset)}`;
-    frame.full = offset ? `${offset} (build ${frame.uuid})` : demangled.get(frame.name) ?? frame.name;
-    frame.name = offset || shortName(frame.full);
+    const place = frame.uuid ? `${frame.image} + ${hex(frame.offset)}` : `${frame.image || "unknown image"} at ${frame.address ? hex(frame.address) : "an unknown address"}`;
+    frame.full = frame.raw ? `${place} (${frame.uuid ? `build ${frame.uuid}` : `sample file ${frame.sample}`})` : demangled.get(frame.name);
+    frame.name = frame.raw ? place : shortName(frame.full);
     frame.key = `${frame.image}\n${frame.full}`;
   }
   for (const same of Map.groupBy(frames, (frame) => frame.name).values()) {
@@ -211,7 +211,7 @@ function sampleHotspots(samples, top) {
     place: [...places].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null,
   }));
   const ranked = (field, keep) => rows.filter((row) => row[field] > 0 && keep(row)).sort((a, b) => b[field] - a[field]).slice(0, top);
-  return { files: samples.length, samples: total, inclusive: ranked("inclusive", (row) => row.own), self: ranked("self", () => true) };
+  return { files: samples.length, samples: total, frames_without_image: samples.flatMap((sample) => sample.frames).filter((frame) => !frame.uuid).length, inclusive: ranked("inclusive", (row) => row.own), self: ranked("self", () => true) };
 }
 
 function freezeClusters(freezes) {
@@ -260,7 +260,7 @@ export function markdown({ scope, fps_drops, freezes, profile_switches, launches
   const window = scope.since_hours ? `, last ${scope.since_hours} h` : "";
   const lines = [
     "## Performance hotspots", "",
-    `${scope.events} telemetry events${window}, versions: ${scope.versions.join(", ") || "none"}.${scope.unreadable_lines ? ` ${scope.unreadable_lines} unreadable lines skipped.` : ""}${scope.unused_dsyms.map((name) => ` ${name} wasn't used: no recorded stack runs through its image.`).join("")}`, "",
+    `${scope.events} telemetry events${window}, versions: ${scope.versions.join(", ") || "none"}.${scope.unreadable_lines ? ` ${scope.unreadable_lines} unreadable lines skipped.` : ""}${scope.unused_dsyms.map((name) => ` ${name} wasn't used: no recorded stack runs through its image.`).join("")}${sample?.frames_without_image ? ` Sampled frames without an entry under Binary Images: ${sample.frames_without_image}. App and system functions may be mixed up.` : ""}`, "",
     ...table("FPS drops (min / median / p95)", ["#", "Activity", "Requested by", "Drops", "Bound by", "FPS", "Work ms", "Wait before draw ms", "Missed refreshes", "Versions"], fps_drops.map((row, i) => [
       i + 1, row.activity, `${row.component}${row.request_line ? ` line ${row.request_line}` : ""}`, row.count, `${row.bound} (${row.cpu_over_budget} CPU, ${row.wait_over_budget} wait)`,
       three(row.fps, 1, 1), three(row.work_us, 1000, 1), three(row.pre_draw_wait_us, 1000, 1), three(row.missed_refreshes), row.versions.join(", ") || "–",

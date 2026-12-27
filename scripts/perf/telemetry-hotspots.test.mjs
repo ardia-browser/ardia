@@ -51,6 +51,7 @@ Binary Images:
        0x100000000 -        0x100ffffff +dev.ardia.browser (0.2.53 - 42) <${APP.toUpperCase()}> /Users/someone/Ardia.app/Contents/MacOS/Ardia
        0x197000000 -        0x1970bec83  dyld (1.0.0 - 27104) <D8104ED6-185E-3A2F-AD71-B91EDDBE2598> /usr/lib/dyld
        0x1970bf000 -        0x1970fda5b  libsystem_kernel.dylib (13432.41.4) <F2BCEB9A-0FEC-3C92-B6EA-8E37157050A8> /usr/lib/system/libsystem_kernel.dylib
+       0x197200000 -        0x197207fff  libsystem_platform.dylib (359.40.1) <C5E656B3-84B5-368D-A6E7-CCC1A736FB75> /usr/lib/system/libsystem_platform.dylib
 `;
 
 const NAMES = {
@@ -236,6 +237,18 @@ test("the same unnamed offset in two builds is two places, and a named function 
   assert.deepEqual(inclusive({}), [100, 100, 70, 70, 40, 40]);
   const both = (command, args) => tools(NAMES, args.at(-1) === "new.dSYM" ? ENGINE : APP).run(command, args);
   assert.deepEqual(inclusive({ dsyms: ["old.dSYM", "new.dSYM"] }, { run: both, demangler: (list) => list }), [200, 140, 80]);
+});
+
+test("unnamed frames without image details stay apart by address and sample file, and the report says so", () => {
+  const bare = SAMPLE.split("Binary Images:")[0];
+  const report = analyze({ samples: [bare, bare] }, tools());
+  const unnamed = report.sample.inclusive.filter(({ name }) => name.startsWith("Ardia at "));
+  assert.deepEqual(unnamed.map(({ name, inclusive }) => [name, inclusive]), [
+    ["Ardia at 0x100001001 (sample file 1)", 100], ["Ardia at 0x100001001 (sample file 2)", 100], ["Ardia at 0x100002001 (sample file 1)", 70],
+    ["Ardia at 0x100002001 (sample file 2)", 70], ["Ardia at 0x100003000 (sample file 1)", 40], ["Ardia at 0x100003000 (sample file 2)", 40],
+  ]);
+  assert.match(markdown(report), /Sampled frames without an entry under Binary Images: 14\./);
+  assert.doesNotMatch(markdown(analyze({ samples: [SAMPLE] }, tools())), /Binary Images/);
 });
 
 test("freezes group by their innermost app frame, named from the same dSYM", () => {

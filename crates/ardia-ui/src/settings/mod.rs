@@ -1800,24 +1800,6 @@ impl SettingsWindowView {
         cx.notify();
     }
 
-    fn focus_fitted_menu(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.menu_active = None;
-        if open {
-            self.menu_scroll = fitted_menu::MenuScroll::default();
-            if !self.menu_focus.is_focused(window) {
-                self.menu_return = window.focused(cx);
-            }
-            window.focus(&self.menu_focus, cx);
-        } else if self.menu_focus.is_focused(window) {
-            let back = self
-                .menu_return
-                .take()
-                .unwrap_or_else(|| self.focus.clone());
-            window.focus(&back, cx);
-        }
-        cx.notify();
-    }
-
     fn run_command(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         match id {
             other if other.starts_with(sync_sheets::PREFIX) => {

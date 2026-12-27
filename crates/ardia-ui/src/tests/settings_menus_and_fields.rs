@@ -122,9 +122,11 @@ fn long_engine(host: &MockUiHost, cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_settings_menu_stays_in_its_pane_when_a_row_is_very_long(cx: &mut TestAppContext) {
-    for width in [720., 1400.] {
+    for (width, long) in [(720., false), (720., true), (1400., false), (1400., true)] {
         let (host, handle) = opened(cx, width, 660.);
-        long_engine(&host, cx);
+        if long {
+            long_engine(&host, cx);
+        }
         let trigger = open_menu(
             cx,
             handle,
@@ -132,8 +134,13 @@ fn a_settings_menu_stays_in_its_pane_when_a_row_is_very_long(cx: &mut TestAppCon
             "popup:general.searchEngine",
         );
         let menu = inside_the_pane(cx, handle, "popup-menu:general.searchEngine");
-        assert!(menu.size.width > trigger.size.width, "{menu:?}");
-        assert!((menu.right() - trigger.right()).abs() < px(1.), "{menu:?}");
+        let past = menu.right() - trigger.right();
+        if long {
+            assert!(menu.size.width > trigger.size.width, "{menu:?}");
+            assert!(past > px(-1.), "{menu:?}");
+        } else {
+            assert!(past.abs() < px(1.), "{menu:?}");
+        }
     }
 }
 
@@ -161,7 +168,7 @@ fn an_open_settings_menu_stays_in_its_pane_when_the_window_narrows(cx: &mut Test
 fn a_menu_opened_from_the_left_of_the_pane_moves_right_instead_of_covering_the_sidebar(
     cx: &mut TestAppContext,
 ) {
-    for (label, count) in [("Row", 1), ("Long name ", 40)] {
+    let widths = [("Row", 1), ("Long name ", 4), ("Long name ", 40)].map(|(label, count)| {
         let (host, handle) = opened(cx, 720., 660.);
         let pane = bounds(cx, handle, "settings-card");
         let trigger = Bounds::new(
@@ -190,7 +197,9 @@ fn a_menu_opened_from_the_left_of_the_pane_moves_right_instead_of_covering_the_s
         cx.run_until_parked();
         let menu = inside_the_pane(cx, handle, "fitted-popup");
         assert!(menu.size.width >= px(256.), "{menu:?}");
-    }
+        menu.size.width
+    });
+    assert!(widths.is_sorted_by(|a, b| a < b), "{widths:?}");
 }
 
 fn many_engines(host: &MockUiHost, cx: &mut TestAppContext) -> usize {

@@ -58,6 +58,31 @@ pub struct ItemState {
     pub destructive: bool,
 }
 
+impl SettingsWindowView {
+    pub(super) fn focus_fitted_menu(
+        &mut self,
+        open: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.menu_active = None;
+        if open {
+            self.menu_scroll = MenuScroll::default();
+            if !self.menu_focus.is_focused(window) {
+                self.menu_return = window.focused(cx);
+            }
+            window.focus(&self.menu_focus, cx);
+        } else if self.menu_focus.is_focused(window) {
+            let back = self
+                .menu_return
+                .take()
+                .unwrap_or_else(|| self.focus.clone());
+            window.focus(&back, cx);
+        }
+        cx.notify();
+    }
+}
+
 fn pick_menu_item(
     emit: &crate::msg::Emit,
     msgs: &[Msg],
@@ -168,7 +193,7 @@ fn render_surface(
     let Surface {
         p,
         viewport,
-        mut trigger,
+        trigger,
         narrowest,
         pane_left,
         focus,
@@ -181,8 +206,8 @@ fn render_surface(
     } else {
         px(pane_left + ardia_theme::tokens::space::L)
     };
-    trigger.origin.x = trigger.left().max(left + narrowest - trigger.size.width);
-    let widest = trigger.right().min(viewport.width - px(MENU_MARGIN)) - left;
+    let right = viewport.width - px(MENU_MARGIN);
+    let widest = right - left;
     let separators = items
         .iter()
         .enumerate()
@@ -282,76 +307,91 @@ fn render_surface(
             .child(
                 gpui::anchored()
                     .anchor(if place.above {
-                        gpui::Anchor::BottomRight
+                        gpui::Anchor::BottomLeft
                     } else {
-                        gpui::Anchor::TopRight
+                        gpui::Anchor::TopLeft
                     })
-                    .position(gpui::point(
-                        gpui::px(place.left + place.width),
-                        gpui::px(edge),
-                    ))
+                    .position(gpui::point(left, gpui::px(edge)))
                     .snap_to_window_with_margin(px(MENU_MARGIN))
                     .child(
-                        surface_popover(id, p.glass, 0., &p)
-                            .debug_selector(move || selector.to_string())
-                            .occlude()
-                            .w_auto()
-                            .min_w(gpui::px(place.width))
-                            .max_w(widest)
-                            .track_focus(focus)
-                            .on_action(move |_: &crate::keybindings::Dismiss, window, cx| {
-                                cx.stop_propagation();
-                                escape(MenuEvent::Dismiss, window, cx);
-                            })
-                            .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
-                                let go = match event.keystroke.key.as_str() {
-                                    "down" => Some(
-                                        (active + 1..count).find(|&i| enabled[i]).unwrap_or(active),
-                                    ),
-                                    "up" => Some(
-                                        (0..active).rev().find(|&i| enabled[i]).unwrap_or(active),
-                                    ),
-                                    "home" | "pageup" => {
-                                        Some(enabled.iter().position(|on| *on).unwrap_or(active))
-                                    }
-                                    "end" | "pagedown" => {
-                                        Some(enabled.iter().rposition(|on| *on).unwrap_or(active))
-                                    }
-                                    "left" if back => {
-                                        handle(MenuEvent::Pick(0), window, cx);
-                                        None
-                                    }
-                                    "right" if enter_submenu => {
-                                        handle(MenuEvent::Pick(active), window, cx);
-                                        None
-                                    }
-                                    "enter" | "space" => {
-                                        if enabled.get(active) == Some(&true) {
-                                            handle(MenuEvent::Pick(active), window, cx);
-                                        }
-                                        None
-                                    }
-                                    "escape" => {
-                                        handle(MenuEvent::Dismiss, window, cx);
-                                        None
-                                    }
-                                    _ => return,
-                                };
-                                cx.stop_propagation();
-                                if let Some(index) = go {
-                                    handle(MenuEvent::Active(index), window, cx);
-                                }
-                            })
+                        div()
+                            .flex()
+                            .justify_end()
+                            .w(widest)
                             .child(
-                                div()
-                                    .id(rows_id)
-                                    .flex()
-                                    .flex_col()
-                                    .max_h(gpui::px(rows_room))
-                                    .overflow_y_scroll()
-                                    .track_scroll(&scroll.rows)
-                                    .children(rows),
-                            ),
+                                surface_popover(id, p.glass, 0., &p)
+                                    .debug_selector(move || selector.to_string())
+                                    .occlude()
+                                    .w_auto()
+                                    .flex_none()
+                                    .min_w(gpui::px(place.width))
+                                    .max_w(widest)
+                                    .track_focus(focus)
+                                    .on_action(
+                                        move |_: &crate::keybindings::Dismiss, window, cx| {
+                                            cx.stop_propagation();
+                                            escape(MenuEvent::Dismiss, window, cx);
+                                        },
+                                    )
+                                    .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
+                                        let go = match event.keystroke.key.as_str() {
+                                            "down" => Some(
+                                                (active + 1..count)
+                                                    .find(|&i| enabled[i])
+                                                    .unwrap_or(active),
+                                            ),
+                                            "up" => Some(
+                                                (0..active)
+                                                    .rev()
+                                                    .find(|&i| enabled[i])
+                                                    .unwrap_or(active),
+                                            ),
+                                            "home" | "pageup" => Some(
+                                                enabled.iter().position(|on| *on).unwrap_or(active),
+                                            ),
+                                            "end" | "pagedown" => Some(
+                                                enabled
+                                                    .iter()
+                                                    .rposition(|on| *on)
+                                                    .unwrap_or(active),
+                                            ),
+                                            "left" if back => {
+                                                handle(MenuEvent::Pick(0), window, cx);
+                                                None
+                                            }
+                                            "right" if enter_submenu => {
+                                                handle(MenuEvent::Pick(active), window, cx);
+                                                None
+                                            }
+                                            "enter" | "space" => {
+                                                if enabled.get(active) == Some(&true) {
+                                                    handle(MenuEvent::Pick(active), window, cx);
+                                                }
+                                                None
+                                            }
+                                            "escape" => {
+                                                handle(MenuEvent::Dismiss, window, cx);
+                                                None
+                                            }
+                                            _ => return,
+                                        };
+                                        cx.stop_propagation();
+                                        if let Some(index) = go {
+                                            handle(MenuEvent::Active(index), window, cx);
+                                        }
+                                    })
+                                    .child(
+                                        div()
+                                            .id(rows_id)
+                                            .flex()
+                                            .flex_col()
+                                            .max_h(gpui::px(rows_room))
+                                            .overflow_y_scroll()
+                                            .track_scroll(&scroll.rows)
+                                            .children(rows),
+                                    ),
+                            )
+                            .child(div().w((right - trigger.right()).max(Pixels::ZERO))),
                     ),
             ),
     )

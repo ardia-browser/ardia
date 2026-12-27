@@ -71,13 +71,12 @@ impl Pages {
     pub(super) fn resurface(&mut self) {
         for page in self.open.values_mut() {
             page.resize_waits = page.resize.is_some();
-            page.loading = None;
         }
     }
 
     pub(super) fn acknowledged(&mut self, seq: CommandSeq) {
         for page in self.open.values_mut() {
-            page.loading.take_if(|loading| *loading == seq);
+            page.loading.take_if(|loading| *loading <= seq);
         }
     }
 

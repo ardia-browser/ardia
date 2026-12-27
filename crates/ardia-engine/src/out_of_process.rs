@@ -5,6 +5,7 @@ mod pages;
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{SyncSender, sync_channel};
 use std::thread::{self, JoinHandle};
 
 use ardia_engine_ipc::{
@@ -29,7 +30,8 @@ pub enum EngineLink {
 
 pub struct OutOfProcessEngine {
     client: EngineClient,
-    host: Option<EngineHost>,
+    keeper: SyncSender<EngineHost>,
+    teardown: JoinHandle<()>,
     link: EngineLink,
     pages: Pages,
     last_tab: u64,
@@ -57,11 +59,20 @@ impl OutOfProcessEngine {
     }
 
     pub fn start(launch: EngineLaunch, config: HostConfig) -> EngineResult<Self> {
-        let (host, client) = EngineHost::start(launch, config)
+        let not_loaded = |error: std::io::Error| EngineError::NotLoaded(error.to_string());
+        let (keeper, kept) = sync_channel::<EngineHost>(1);
+        let teardown = thread::Builder::new()
+            .name("ardia-engine-teardown".into())
+            .spawn(move || drop(kept.iter().last()))
+            .map_err(not_loaded)?;
+        let (host, client) = EngineHost::start(launch, config).map_err(not_loaded)?;
+        keeper
+            .try_send(host)
             .map_err(|error| EngineError::NotLoaded(error.to_string()))?;
         Ok(Self {
             client,
-            host: Some(host),
+            keeper,
+            teardown,
             link: EngineLink::Starting,
             pages: Pages::default(),
             last_tab: 0,
@@ -136,17 +147,12 @@ impl OutOfProcessEngine {
             .filter(|_| self.link != EngineLink::Stopped && self.pages.contains(tab))
     }
 
-    pub fn stop(mut self) -> Option<JoinHandle<()>> {
-        self.retire_host()
-    }
-
-    fn retire_host(&mut self) -> Option<JoinHandle<()>> {
-        let host = self.host.take()?;
-        thread::Builder::new()
-            .name("ardia-engine-retire".into())
-            .spawn(move || drop(host))
-            .inspect_err(|error| log::error!("retiring the engine off the UI thread: {error}"))
-            .ok()
+    pub fn stop(self) -> JoinHandle<()> {
+        let Self {
+            keeper, teardown, ..
+        } = self;
+        drop(keeper);
+        teardown
     }
 
     fn load(&mut self, tab: EngineTabId, url: String) -> EngineResult<()> {
@@ -203,12 +209,6 @@ impl OutOfProcessEngine {
             Ok(()) | Err(BackpressureError::Full(_) | BackpressureError::TooLarge(_)) => {}
             Err(BackpressureError::Disconnected(_)) => self.link = EngineLink::Stopped,
         }
-    }
-}
-
-impl Drop for OutOfProcessEngine {
-    fn drop(&mut self) {
-        self.retire_host();
     }
 }
 

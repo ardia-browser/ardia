@@ -1,9 +1,13 @@
 #[cfg(unix)]
 mod live;
 
+use std::path::PathBuf;
+use std::process::Command;
 use std::time::{Duration, Instant};
 
-use ardia_engine::out_of_process::{EngineLink, OutOfProcessEngine};
+use ardia_engine::out_of_process::{
+    ENGINE_BIN_ENV, EngineLink, OUT_OF_PROCESS_ENV, OutOfProcessEngine,
+};
 use ardia_engine::{EngineError, TabCommand};
 use ardia_engine_ipc::{EngineLaunch, HostConfig, SupervisorConfig};
 
@@ -37,10 +41,34 @@ fn wait_until(mut done: impl FnMut() -> bool) -> bool {
     false
 }
 
+fn missing_engine() -> PathBuf {
+    std::env::temp_dir().join("ardia-engine-that-was-never-installed")
+}
+
+#[test]
+fn only_the_flag_starts_an_engine_process() {
+    let started = OutOfProcessEngine::start_if_requested().unwrap();
+    if std::env::var_os(OUT_OF_PROCESS_ENV).is_some() {
+        assert!(started.is_some(), "the flag started nothing");
+        return;
+    }
+    assert!(started.is_none(), "an engine process started unasked");
+    let flagged = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "out_of_process::only_the_flag_starts_an_engine_process",
+        ])
+        .env(OUT_OF_PROCESS_ENV, "1")
+        .env(ENGINE_BIN_ENV, missing_engine())
+        .status()
+        .unwrap();
+    assert!(flagged.success(), "the flagged shell ended with {flagged}");
+}
+
 #[test]
 fn an_engine_that_never_starts_ends_stopped_and_refuses_new_pages() {
-    let missing = std::env::temp_dir().join("ardia-engine-that-was-never-installed");
-    let mut engine = OutOfProcessEngine::start(EngineLaunch::new(missing), config()).unwrap();
+    let mut engine =
+        OutOfProcessEngine::start(EngineLaunch::new(missing_engine()), config()).unwrap();
     let tab = engine.open_tab("https://ardia.dev/").unwrap();
     let mut events = Vec::new();
     assert!(

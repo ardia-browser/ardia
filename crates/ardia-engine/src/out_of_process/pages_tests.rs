@@ -194,3 +194,29 @@ fn a_replacement_engine_opens_the_page_the_user_was_on() {
     assert_eq!(engine.shown[&1].0, "https://b/followed-link");
     assert!(!pages.committed(tab(9), "https://a/"));
 }
+
+#[test]
+fn an_overflow_neither_loses_the_newest_load_nor_stops_following_the_page() {
+    let mut pages = Pages::default();
+    let mut engine = FakeEngine::default();
+    assert_eq!(pages.load(tab(1), "https://a/".into()), Ok(()));
+    settle(&mut pages, &mut engine);
+    assert_eq!(pages.load(tab(1), "https://b/".into()), Ok(()));
+    pages.resize(tab(1), resize(1, 640));
+    settle(&mut pages, &mut engine);
+
+    pages.resurface();
+    pages.acknowledged(CommandSeq(1));
+    assert!(pages.committed(tab(1), "https://a/"));
+    pages.replay();
+    settle(&mut pages, &mut engine);
+    assert_eq!(engine.shown[&1].0, "https://b/");
+
+    pages.resurface();
+    settle(&mut pages, &mut engine);
+    pages.acknowledged(CommandSeq(engine.seq));
+    assert!(pages.committed(tab(1), "https://b/followed-link"));
+    pages.replay();
+    settle(&mut pages, &mut engine);
+    assert_eq!(engine.shown[&1].0, "https://b/followed-link");
+}

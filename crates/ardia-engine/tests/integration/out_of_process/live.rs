@@ -222,8 +222,8 @@ fn stopping_an_engine_that_never_answers_does_not_hold_the_caller() {
         || engine.poll(&mut Vec::new()) == EngineLink::Connected
     ));
     let asked = Instant::now();
-    let retired = engine.stop();
+    let teardown = engine.stop();
     let held = asked.elapsed();
     assert!(held < grace / 2, "stop held its caller for {held:?}");
-    assert!(retired.is_some_and(|retired| retired.join().is_ok()));
+    assert!(teardown.join().is_ok());
 }

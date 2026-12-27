@@ -4,12 +4,13 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 
-use ardia_platform::OsKind;
 use ardia_shell::{HostModule, Signature};
+use ardia_state::platform::PlatformProfile;
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use super::{PluginCtx, STOPPED, options_arg, text_arg};
+use crate::fs_modes::{KEEPS_EXECUTE_BITS, set_mode};
 use crate::state_files;
 
 mod budget;
@@ -60,9 +61,13 @@ pub fn wipe_profile_storage(data_dir: &Path, profile_id: &str) -> (usize, bool) 
 }
 
 fn profile_key(profile: &str) -> String {
-    match OsKind::current() {
-        OsKind::Mac | OsKind::Windows => profile.to_ascii_lowercase(),
-        OsKind::Linux => profile.to_owned(),
+    if PlatformProfile::current()
+        .capabilities
+        .file_names_ignore_case()
+    {
+        profile.to_ascii_lowercase()
+    } else {
+        profile.to_owned()
     }
 }
 
@@ -114,23 +119,17 @@ fn resolve_storage_file(
     Ok(current)
 }
 
-#[cfg(unix)]
 pub(crate) fn set_private_dir(path: &Path) {
-    use std::os::unix::fs::PermissionsExt as _;
-    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700));
+    if KEEPS_EXECUTE_BITS {
+        let _ = set_mode(path, 0o700);
+    }
 }
 
-#[cfg(not(unix))]
-pub(crate) fn set_private_dir(_path: &Path) {}
-
-#[cfg(unix)]
 pub(crate) fn set_private_file(path: &Path) {
-    use std::os::unix::fs::PermissionsExt as _;
-    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    if KEEPS_EXECUTE_BITS {
+        let _ = set_mode(path, 0o600);
+    }
 }
-
-#[cfg(not(unix))]
-pub(crate) fn set_private_file(_path: &Path) {}
 
 fn ensure_private_parent(path: &Path) -> Result<(), String> {
     if let Some(parent) = path.parent() {
@@ -727,7 +726,30 @@ pub fn module(ctx: &Arc<PluginCtx>) -> HostModule {
 
 #[cfg(test)]
 mod tests {
+    use ardia_platform::OsKind;
+
     use super::*;
+    use crate::fs_modes::mode_of;
+
+    #[test]
+    fn private_modes_change_nothing_where_the_os_has_no_unix_modes() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(STORAGE_FILE);
+        std::fs::write(&file, "{}").unwrap();
+        let mode = |path: &Path| mode_of(&std::fs::metadata(path).unwrap()) & 0o777;
+        set_mode(&file, 0o444).unwrap();
+        set_mode(dir.path(), 0o755).unwrap();
+        set_private_file(&file);
+        set_private_dir(dir.path());
+        let modes = (mode(&file), mode(dir.path()));
+        set_mode(&file, 0o600).unwrap();
+        let expected = if KEEPS_EXECUTE_BITS {
+            (0o600, 0o700)
+        } else {
+            (0o444, 0o755)
+        };
+        assert_eq!(modes, expected);
+    }
 
     #[test]
     fn values_persist_across_stores_and_bad_keys_are_refused() {

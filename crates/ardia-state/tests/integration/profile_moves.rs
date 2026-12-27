@@ -490,22 +490,30 @@ fn a_shared_top_app_dropped_in_another_profile_takes_that_profiles_copy() {
     });
     let copies = mail_tiles(&w, &win, &work);
     assert_eq!(copies.len(), 1, "the work profile has its own copy");
-    let copy = copies[0].clone();
     let mail = mail_tiles(&w, &win, &home)[0].clone();
-    assert_ne!(copy, mail);
-    w.act(Action::DropTabsInProfile {
-        tabs: vec![mail.clone()],
+    assert_ne!(copies[0], mail);
+    let update = ardia_state::actions::PageUpdate {
+        url: Some("https://mail.test/letter".into()),
+        ..Default::default()
+    };
+    let tab = mail.clone();
+    w.act(Action::UpdatePage { tab, update });
+    let dropped = w.act(Action::DropTabsInProfile {
+        tabs: vec![mail],
         profile: work.clone(),
         before: None,
         lane: ardia_state::actions::ProfileLane::Tile,
     });
-    assert_eq!(
-        w.state.tabs[&mail].profile_id, home,
-        "the dragged tile stays home"
-    );
-    assert_eq!(mail_tiles(&w, &win, &work), std::slice::from_ref(&copy));
-    assert_eq!(mail_tiles(&w, &win, &home), std::slice::from_ref(&mail));
-    assert_eq!(w.active(&win), copy);
+    let there = mail_tiles(&w, &win, &work);
+    let left = mail_tiles(&w, &win, &home);
+    assert_eq!((there.len(), left.len()), (1, 1), "one in each profile");
+    assert_eq!(w.active(&win), there[0]);
+    assert_eq!(dropped.tab.as_ref(), Some(&there[0]));
+    let live = &w.state.tabs[&there[0]];
+    assert!(live.page.has_page(), "the page itself comes along");
+    assert_eq!(live.url, "https://mail.test/letter");
+    let kind = &w.state.tabs[&left[0]].page.kind;
+    assert!(matches!(kind, ardia_state::model::PageKind::Frozen { .. }));
     check_invariants(&w.state);
 }
 
@@ -658,4 +666,41 @@ fn deleting_the_only_profile_is_refused_even_when_the_order_repeats_it() {
     });
     assert!(refused.is_err(), "the only profile can't be deleted");
     assert!(w.state.profiles.contains_key(&home));
+}
+
+#[test]
+fn moving_a_windows_last_shared_top_app_to_another_profile_keeps_it_in_the_other_window() {
+    let mut lost = Vec::new();
+    for visited in [false, true] {
+        let (mut w, moved, work) = sharing_spaces();
+        let home = w.default_profile();
+        let mail = w.open_tab(&moved, "https://mail.test/");
+        w.set_pin(&mail, Some(ardia_state::model::TabPin::TILE));
+        if visited {
+            for profile in [work.clone(), home.clone()] {
+                w.act(Action::SwitchProfile {
+                    window: moved.clone(),
+                    profile,
+                });
+            }
+        }
+        let kept = w.open();
+        let mut others = w.order(&moved);
+        others.retain(|t| !w.state.tabs[t].is_pinned() && w.state.tabs[t].profile_id == home);
+        w.close(&others.iter().collect::<Vec<_>>());
+        assert_eq!(mail_tiles(&w, &moved, &home).len(), 1);
+        assert_eq!(mail_tiles(&w, &kept, &home).len(), 1);
+        w.act(Action::MoveTabsToProfile {
+            tabs: mail_tiles(&w, &moved, &home),
+            profile: work.clone(),
+            before: None,
+            background: false,
+        });
+        assert_eq!(mail_tiles(&w, &moved, &work).len(), 1, "{visited}");
+        if mail_tiles(&w, &kept, &home).len() != 1 {
+            lost.push(format!("Work shown before the move: {visited}"));
+        }
+        check_invariants(&w.state);
+    }
+    assert!(lost.is_empty(), "{lost:#?}");
 }

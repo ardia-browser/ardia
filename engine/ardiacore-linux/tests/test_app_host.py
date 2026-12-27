@@ -173,6 +173,7 @@ class LinuxAppHostTests(unittest.TestCase):
                 'const char* Disposition(LinuxLinkOutcome outcome)',
                 'void LinuxPageChannel::Attach(LinuxPageChannelHooks hooks)',
                 'void LinuxPageChannel::Detach()',
+                'void LinuxPageChannel::LetGo()',
                 'bool LinuxPageChannel::PeeksOtherSites() const',
                 'LinuxLinkTabMatch LinuxPageChannel::MatchLinkTab(',
                 'uint64_t LinuxPageChannel::PlainClick() const',
@@ -1059,6 +1060,7 @@ namespace gfx { struct PointF { float x_ = 0, y_ = 0; PointF() = default; PointF
 struct SentTabEvent { std::string key, name; base::DictValue data; };
 struct DesktopTabObserverDelegate { std::function<void(std::string, std::string, base::DictValue)> on_send; };
 namespace ardia::desktop {
+struct DesktopTabThemeSample { std::string color, source; };
 struct DesktopPrivateSessions {
   bool closed = false;
   static DesktopPrivateSessions* Get() { static DesktopPrivateSessions s; return &s; }
@@ -1078,6 +1080,11 @@ class DesktopTabObserver {
   const std::string& key() const { return k_; }
   bool closed_by_host() const { return false; }
   void ReleaseKey() { k_.clear(); }
+  void SetSampledTheme(std::optional<DesktopTabThemeSample> sample, content::WeakDocumentPtr document) {
+    assert(document.AsRenderFrameHostIfValid());
+    themes.push_back(sample ? sample->color + " " + sample->source : "none");
+  }
+  std::vector<std::string> themes;
   void Send(std::string_view n, base::DictValue v) { if (!k_.empty() && d_.on_send) d_.on_send(k_, std::string(n), std::move(v)); }
  private: std::string k_; DesktopTabObserverDelegate d_;
 };
@@ -1107,7 +1114,7 @@ struct TabStripModelObserver {
 namespace ardiacore {
 double g_now = 10.0;
 double Now() { return g_now; }
-struct LinuxTheme { struct Sample { std::string c, s; Sample(std::string a, std::string b) : c(std::move(a)), s(std::move(b)) {} }; };
+struct LinuxTheme { using Sample = std::pair<std::string, std::string>; };
 struct LinuxPageDocumentBudget {
   LinuxPageMessageBudget budget, now_playing, link_click;
   static LinuxPageDocumentBudget* GetOrCreateForCurrentDocument(content::RenderFrameHost* f) { static std::map<content::RenderFrameHost*, LinuxPageDocumentBudget> m; return &m[f]; }
@@ -1142,6 +1149,7 @@ class LinuxPageChannel : public content::WebContentsObserver {
   void SetCurrentFrame(content::RenderFrameHost* f) { receivers_.current = f; }
   void Attach(LinuxPageChannelHooks hooks);
   void Detach();
+  void LetGo();
   void PushOptions();
   void RefreshPageConfig() {}
   void Post(const std::string& kind, const std::string& json);
@@ -1167,6 +1175,7 @@ class LinuxPageChannel : public content::WebContentsObserver {
   uintptr_t surface_;
   ReceiverStub receivers_;
   std::optional<LinuxPageChannelHooks> hooks_;
+  bool let_go_ = false;
   LinuxTrustedInputs trusted_inputs_;
   LinuxNewTabLinks new_tab_links_;
   double activating_input_at_ = -1;
@@ -1181,7 +1190,7 @@ std::map<content::WebContents*, bool>& HostShownMap() { static std::map<content:
 std::optional<bool> ShownByHost(content::WebContents* c) { auto i = HostShownMap().find(c); return i == HostShownMap().end() ? std::nullopt : std::optional<bool>(i->second); }
 void NoteTabShownByHost(content::WebContents* c, bool s) { HostShownMap()[c] = s; }
 void NoteTabInShownSlot(content::WebContents*) {}
-struct ExtensionWindowsStub { void KeyBound(const std::string&) {} };
+struct ExtensionWindowsStub { void KeyBound(const std::string&) {} void StopActivations() {} };
 struct BrowserObservationStub { void Reset() {} };
 constexpr int FROM_HERE = 0;
 std::string StringArg(const base::DictValue& args, std::string_view key) { const std::string* text = args.FindString(key); return text ? *text : std::string(); }
@@ -1230,8 +1239,6 @@ class LinuxAppHost : public TabStripModelObserver {
   ExtensionWindowsStub extension_windows_;
   BrowserObservationStub browser_observation_;
   LinuxPeekSiteTabs peek_site_tabs_;
-  std::map<int, std::string> extension_tab_wanted_;
-  std::map<uint64_t, std::pair<std::string, base::OnceClosure>> extension_tab_shows_;
   std::vector<SentTabEvent> sent_events;
   std::vector<base::DictValue> offers;
   TaskRunnerStub runner;
@@ -1248,7 +1255,10 @@ class LinuxAppHost : public TabStripModelObserver {
   Browser* BrowserOf(content::WebContents* c) const { for (const auto& [b, h] : hosted_) for (auto* t : b->strip.tabs) if (t == c) return b; return nullptr; }
   Browser* OwnerOf(TabStripModel* m) const { for (const auto& [b, h] : hosted_) if (&b->strip == m) return b; return nullptr; }
   void HidePage(Browser*, HostedBrowser& h, bool) { h.shown.clear(); }
+  std::vector<Browser*> hold_syncs;
+  void SyncCliHoldOf(Browser* b) { hold_syncs.push_back(b); }
   void NoteOpenedTab(Browser*, TabStripModel*, content::WebContents*, int, bool) {}
+  void ReleaseTabsInApp(TabStripModel*) {}
   void InvalidateWeakPtrsForTest() { weak_factory_.InvalidateWeakPtrs(); }
   void RegisterTab(Browser* b, content::WebContents* c, const std::string& k, bool shown) {
     b->strip.tabs.push_back(c); core_.tabs[k] = c; hosted_[b]; AttachTab(c, k);
@@ -1300,6 +1310,10 @@ static void TestAttachConfigAndOptionalHooks() {
   assert(LastCall(t1.frame, "peekConfig").find("\"modifier\":\"shift\"") != std::string::npos);
   SendMsg(t1, "hello", "{}");
   SendMsg(t1, "theme", "{\"color\":\"#112233\",\"source\":\"meta\"}");
+  assert(AppTabObserver::FromWebContents(&t1)->themes == std::vector<std::string>{"#112233 meta"});
+  assert(AppTabObserver::FromWebContents(&t2)->themes.empty());
+  SendMsg(t1, "theme", "null");
+  assert(AppTabObserver::FromWebContents(&t1)->themes.back() == "none");
   SendMsg(t1, "scroll", "{\"state\":\"down\"}");
   SendMsg(t1, "selection", "{\"text\":\"hi\"}");
   assert(host.sent_events.empty());
@@ -1336,6 +1350,7 @@ static void TestReplaceTabContentsAcrossHookSwap() {
   b1.strip.tabs[0] = &new_tab;
   TabStripModelChange change; change.kind = TabStripModelChange::kReplaced; change.replace_data = {&old_tab, &new_tab};
   host.OnTabStripModelChanged(&b1.strip, change, {});
+  assert(host.hold_syncs == std::vector<Browser*>{&b1});
   assert(!LinuxPageChannel::FromWebContents(&old_tab)->has_hooks() && LinuxPageChannel::FromWebContents(&new_tab)->has_hooks());
   assert(LastCall(new_tab.frame, "peekConfig").find("\"modifier\":\"alt\"") != std::string::npos);
   old_tab.frame.calls.clear();
@@ -1362,6 +1377,7 @@ static void TestRemoveMoveDetachReattachAndTeardown() {
   TabStripModelChange move_out; move_out.kind = TabStripModelChange::kRemoved;
   move_out.remove_data.contents.push_back({&tab, TabRemovedReason::kInsertedIntoOtherTabStrip});
   host.OnTabStripModelChanged(&b1.strip, move_out, {});
+  assert(host.hold_syncs == std::vector<Browser*>{&b1});
   assert(LinuxPageChannel::FromWebContents(&tab)->has_hooks());
   b1.strip.tabs.clear(); host.hosted_[&b1].shown.clear();
   b2.strip.tabs.push_back(&tab); host.hosted_[&b2].shown = "k1";
@@ -1373,9 +1389,12 @@ static void TestRemoveMoveDetachReattachAndTeardown() {
   TabStripModelChange remove_del; remove_del.kind = TabStripModelChange::kRemoved;
   remove_del.remove_data.contents.push_back({&tab, TabRemovedReason::kDeleted});
   host.OnTabStripModelChanged(&b2.strip, remove_del, {});
+  assert(host.hold_syncs == (std::vector<Browser*>{&b1, &b2}));
   assert(!LinuxPageChannel::FromWebContents(&tab)->has_hooks());
   SendMsg(tab, "peek", "{\"url\":\"https://example.com/after-delete\",\"key\":\"alt\"}");
   assert(host.sent_events.size() == 1 && tab.frame.calls.empty());
+  SendMsg(tab, "theme", "{\"color\":\"#445566\",\"source\":\"header\"}");
+  assert(AppTabObserver::FromWebContents(&tab)->themes.empty());
   host.AttachPageChannel(&tab);
   SendMsg(tab, "peek", "{\"url\":\"https://example.com/replayed\",\"key\":\"alt\"}");
   assert(host.sent_events.size() == 1);
@@ -1398,6 +1417,30 @@ static void TestRemoveMoveDetachReattachAndTeardown() {
   content::WebContents* raw_stopped = stopped_tab.get();
   stopped_tab.reset();
   LinuxPageChannel::Instances().erase(raw_stopped);
+  LinuxPageChannel::Instances().clear();
+}
+static void TestAPageInAnAppWindowHasNoPeekKeysEvenBackFromTheCache() {
+  ResetGlobals();
+  Profile profile; LinuxAppHost host; Browser browser(&profile);
+  content::WebContents tab(&profile);
+  host.RegisterTab(&browser, &tab, "k1", true);
+  const auto asks = [&](const std::string& kind) {
+    tab.frame.calls.clear();
+    SendMsg(tab, kind, "{}");
+    return LastCall(tab.frame, "peekConfig");
+  };
+  for (const char* kind : {"hello", "peekHello"}) assert(asks(kind).find("\"modifier\":\"shift\"") != std::string::npos);
+  tab.frame.calls.clear();
+  LinuxPageChannel::FromWebContents(&tab)->LetGo();
+  assert(LastCall(tab.frame, "peekConfig") == "{}");
+  for (const char* kind : {"hello", "peekHello"}) assert(asks(kind) == "{}" && tab.frame.calls.size() == 1);
+  ClickRelease(tab, kLinuxLinkShift);
+  SendMsg(tab, "peek", "{\"url\":\"https://example.com/late\",\"key\":\"shift\"}");
+  assert(host.sent_events.empty());
+  host.AttachPageChannel(&tab);
+  assert(asks("peekHello").find("\"modifier\":\"shift\"") != std::string::npos);
+  LinuxPageChannel::FromWebContents(&tab)->Detach();
+  assert(asks("peekHello").empty());
   LinuxPageChannel::Instances().clear();
 }
 static void TestDeterministicLifecycleSweep() {
@@ -1637,6 +1680,7 @@ int main() {
   TestAttachConfigAndOptionalHooks();
   TestReplaceTabContentsAcrossHookSwap();
   TestRemoveMoveDetachReattachAndTeardown();
+  TestAPageInAnAppWindowHasNoPeekKeysEvenBackFromTheCache();
   TestDeterministicLifecycleSweep();
   std::puts("ok");
   return 0;

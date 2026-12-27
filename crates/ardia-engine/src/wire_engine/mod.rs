@@ -126,14 +126,13 @@ pub(crate) fn decode_chrome_command(answer: Value, desktop: bool) -> EngineResul
     }
 }
 
-pub(crate) fn decode_devtools_result(answer: Value, desktop: bool) -> EngineResult<Value> {
-    if desktop {
-        answer
-            .get("result")
-            .cloned()
-            .ok_or_else(|| EngineError::BadReply(format!("devToolsCall answered {answer}")))
-    } else {
-        Ok(answer.get("result").cloned().unwrap_or(Value::Null))
+pub(crate) fn decode_devtools_result(mut answer: Value, desktop: bool) -> EngineResult<Value> {
+    match answer.get_mut("result").map(Value::take) {
+        Some(result) => Ok(result),
+        None if desktop => Err(EngineError::BadReply(format!(
+            "devToolsCall answered {answer}"
+        ))),
+        None => Ok(Value::Null),
     }
 }
 
@@ -199,15 +198,24 @@ macro_rules! delegate_wire_engine_methods {
             kinds: &[BrowsingDataKind],
             since_ms: Option<f64>,
         ) -> Reply<()> {
-            use crate::wire_engine::{WireTarget::Profile, WireTransport, finite_start};
+            use crate::wire_engine::{WireTarget::Profile, WireTransport, acknowledged, finite_start};
             if let Err(error) = finite_start(since_ms) {
                 return Reply::err(error);
             }
-            self.wire_async(
-                Profile(profile),
-                serde_json::json!({ "op": "clearBrowsingData", "types": kinds, "sinceMs": since_ms }),
-                |_| Ok(()),
-            )
+            if <Self as WireTransport>::DESKTOP_WIRE {
+                return self.wire_async(
+                    Profile(profile),
+                    serde_json::json!({ "op": "clearBrowsingData", "types": kinds, "sinceMs": since_ms }),
+                    |answer| acknowledged("clearBrowsingData", &answer),
+                );
+            }
+            let folder = match self.profile_info(profile) {
+                Ok(info) => info.path,
+                Err(error) => return Reply::err(error),
+            };
+            let asked = serde_json::json!({ "types": kinds, "sinceMs": since_ms });
+            self.call_service("ac_browsing_data_clear", &folder, &asked.to_string())
+                .acknowledged("ac_browsing_data_clear")
         }
 
         fn clear_container(
@@ -227,14 +235,13 @@ macro_rules! delegate_wire_engine_methods {
             if let Err(error) = check {
                 return Reply::err(error);
             }
-            let desktop = <Self as WireTransport>::DESKTOP_WIRE;
             self.wire_async(
                 Profile(profile),
                 serde_json::json!({
                     "op": "container_clear", "container": container, "types": kinds,
                     "origin": origin, "since": since_ms,
                 }),
-                move |answer| if desktop { acknowledged("container_clear", &answer) } else { Ok(()) },
+                |answer| acknowledged("container_clear", &answer),
             )
         }
 
@@ -243,11 +250,10 @@ macro_rules! delegate_wire_engine_methods {
             if let Err(error) = self.wire_validate_container(container) {
                 return Reply::err(error);
             }
-            let desktop = <Self as WireTransport>::DESKTOP_WIRE;
             self.wire_async(
                 Profile(profile),
                 serde_json::json!({ "op": "container_delete", "container": container }),
-                move |answer| if desktop { acknowledged("container_delete", &answer) } else { Ok(()) },
+                |answer| acknowledged("container_delete", &answer),
             )
         }
 
@@ -335,3 +341,26 @@ macro_rules! delegate_wire_engine_methods {
 }
 
 pub(crate) use delegate_wire_engine_methods;
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::decode_devtools_result;
+
+    #[test]
+    fn a_devtools_result_is_moved_out_of_its_answer_and_not_copied() {
+        for desktop in [true, false] {
+            let answer = json!({ "result": { "data": "a picture" } });
+            let sent = answer["result"]["data"].as_str().unwrap().as_ptr();
+            let result = decode_devtools_result(answer, desktop).unwrap();
+            assert_eq!(result, json!({ "data": "a picture" }));
+            assert_eq!(result["data"].as_str().unwrap().as_ptr(), sent);
+        }
+        assert!(decode_devtools_result(json!({}), true).is_err());
+        assert_eq!(
+            decode_devtools_result(json!({}), false).unwrap(),
+            Value::Null
+        );
+    }
+}

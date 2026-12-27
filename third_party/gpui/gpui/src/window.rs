@@ -74,6 +74,9 @@ mod catch_panic_tests;
 mod control_click;
 #[cfg(test)]
 mod drag_frame_tests;
+#[allow(missing_docs, clippy::missing_safety_doc)]
+mod external_surface;
+mod frame_shown;
 #[cfg(test)]
 mod input_frame_tests;
 mod liquid_glass;
@@ -87,6 +90,10 @@ mod visual_effect;
 
 pub use a11y::A11ySubtreeBuilder;
 pub use control_click::ControlClick;
+pub use external_surface::{
+    DmaBufPlane, ExternalSurface, ExternalSurfaceFrame, ExternalSurfaceHandle, ExternalSurfaceSlot,
+    ExternalSurfaceView, PlatformExternalSurface,
+};
 pub use liquid_glass::{PaintGlassSurface, PaintLiquidGlass};
 pub use native_view::NativeViewInputStep;
 use native_view::NativeViewState;
@@ -2756,6 +2763,7 @@ pub struct Window {
     press_mark: Option<PressMark>,
     pointer_exits: u64,
     last_drag_move: Option<(Point<Pixels>, MouseButton, Modifiers)>,
+    hovered_page: Option<crate::HoveredPage>,
     modifiers: Modifiers,
     capslock: Capslock,
     scale_factor: f32,
@@ -2777,6 +2785,7 @@ pub struct Window {
     presentation_retry: Option<(Instant, Duration)>,
     pub(crate) hovered: Rc<Cell<bool>>,
     pub(crate) needs_present: Rc<Cell<bool>>,
+    present_hold: frame_shown::PresentHold,
     /// The rendered scene's [`Scene::animation_frame_interval`]. While it is
     /// `Some`, the scene must keep being presented even when nothing is redrawn.
     scene_animation_interval: Rc<Cell<Option<Duration>>>,
@@ -3878,6 +3887,7 @@ impl Window {
         platform_window.on_active_status_change(Box::new({
             let mut cx = cx.to_async();
             move |active| {
+                crate::fast::held_keys::note_key_repeats(false);
                 handle
                     .update(&mut cx, |_, window, cx| {
                         window.active.set(active);
@@ -4170,6 +4180,7 @@ impl Window {
             press_mark: None,
             pointer_exits: 0,
             last_drag_move: None,
+            hovered_page: None,
             modifiers,
             capslock,
             scale_factor,
@@ -4190,6 +4201,7 @@ impl Window {
             presentation_retry: None,
             hovered,
             needs_present,
+            present_hold: Default::default(),
             scene_animation_interval,
             input_rate_tracker,
             #[cfg(feature = "profiler")]
@@ -5020,6 +5032,12 @@ impl Window {
             self.next_frame_origin
                 .set(Some(std::panic::Location::caller()));
         }
+        self.watch_next_frame(callback);
+    }
+
+    #[allow(missing_docs)]
+    #[track_caller]
+    pub fn watch_next_frame(&self, callback: impl FnOnce(&mut Window, &mut App) + 'static) {
         #[cfg(any(test, feature = "test-support"))]
         {
             let site = std::panic::Location::caller();
@@ -5062,6 +5080,11 @@ impl Window {
     #[allow(missing_docs)]
     pub fn redraw_this_turn(&mut self) {
         self.request_redraw();
+        self.platform_window.draw_with_next_commit();
+    }
+
+    #[allow(missing_docs)]
+    pub fn serve_frame_this_turn(&self) {
         self.platform_window.draw_with_next_commit();
     }
 
@@ -5152,9 +5175,14 @@ impl Window {
     #[allow(missing_docs)]
     #[track_caller]
     pub fn request_interactive_frame(&self) {
+        self.continue_interactive_motion();
+        self.request_animation_frame();
+    }
+
+    #[allow(missing_docs)]
+    pub fn continue_interactive_motion(&self) {
         self.platform_window.continue_gesture_motion();
         self.hold_interactive_motion();
-        self.request_animation_frame();
     }
 
     #[allow(missing_docs)]
@@ -6128,6 +6156,11 @@ impl Window {
     }
 
     #[allow(missing_docs)]
+    pub fn live_modifiers(&self) -> Modifiers {
+        self.platform_window.live_modifiers()
+    }
+
+    #[allow(missing_docs)]
     pub fn mouse_down_serial(&self) -> u64 {
         MOUSE_DOWN_SERIAL.with(Cell::get)
     }
@@ -6718,6 +6751,9 @@ impl Window {
 
     #[profiling::function]
     fn present(&mut self) -> bool {
+        if self.holds_present() {
+            return false;
+        }
         #[cfg(feature = "profiler")]
         let _foreground_turn = profiler::journal::foreground_turn();
         #[cfg(feature = "profiler")]
@@ -6727,6 +6763,7 @@ impl Window {
                 .set_native_view_input(&self.native_view_input_steps());
         }
         let submitted = crate::fast::composition::present(self);
+        self.note_present(submitted);
         if submitted {
             self.note_submitted();
         }
@@ -10697,6 +10734,9 @@ impl Window {
         {
             return result;
         }
+        if let Some(result) = crate::fast::held_keys::drop_outlived(self, &event, cx) {
+            return result;
+        }
         #[cfg(feature = "profiler")]
         self.window_profiler.begin_input(event.kind_name());
         let frame_demand_before = self.invalidator.frame_demand();
@@ -10757,6 +10797,10 @@ impl Window {
                 self.modifiers = mouse_exited.modifiers;
                 self.pointer_exits = self.pointer_exits.wrapping_add(1);
                 PlatformInput::MouseExited(mouse_exited)
+            }
+            PlatformInput::NativeViewPointer(pointer) => {
+                self.hovered_page = pointer.page;
+                PlatformInput::NativeViewPointer(pointer)
             }
             PlatformInput::ModifiersChanged(modifiers_changed) => {
                 self.modifiers = modifiers_changed.modifiers;
@@ -11260,7 +11304,9 @@ impl Window {
 
         // Runs after the listeners so that a drag they start takes effect in this event. Resolving
         // the cursor any earlier would briefly select whatever is under the pointer instead.
-        self.reset_cursor_style(cx);
+        if !event.is::<crate::NativeViewPointerEvent>() {
+            self.reset_cursor_style(cx);
+        }
     }
 
     // If modifiers are not excessive (e.g. AltGr), and the input handler is accepting text input,
@@ -12057,6 +12103,11 @@ impl Window {
     /// [`App::set_prompt_builder`]), not for platform-native prompt dialogs.
     pub fn has_active_prompt(&self) -> bool {
         self.prompt.is_some()
+    }
+
+    #[allow(missing_docs)]
+    pub fn has_open_dialog(&self) -> bool {
+        self.has_active_prompt() || self.platform_window.has_native_dialog()
     }
 
     #[allow(missing_docs)]
@@ -13994,6 +14045,46 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_frame_names_what_asked_for_it_and_never_what_only_watches_it(cx: &mut TestAppContext) {
+        cx.app.borrow_mut().mode = crate::app::GpuiMode::Production;
+        let window = cx.add_window(|_, _| EmptyView);
+        let platform = cx.test_window(window.into());
+        platform.simulate_frame_request(RequestFrameOptions::default());
+        let origins = Rc::new(RefCell::new(Vec::new()));
+        let _subscription = window
+            .update(cx, |_, window, _| {
+                let origins = origins.clone();
+                window.on_frame_activity(move |event, _, _| {
+                    origins
+                        .borrow_mut()
+                        .extend(event.map(|event| event.origin.map(|site| site.line())));
+                })
+            })
+            .expect("window");
+        let watched = Rc::new(Cell::new(0));
+        let mut asked_at = None;
+        for asks in [false, true] {
+            window
+                .update(cx, |_, window, _| {
+                    let watched = watched.clone();
+                    window.watch_next_frame(move |_, _| watched.set(watched.get() + 1));
+                    if asks {
+                        asked_at = Some(line!() + 1);
+                        window.on_next_frame(|_, _| {});
+                    }
+                    window.refresh();
+                })
+                .expect("window");
+            platform.simulate_frame_request(RequestFrameOptions {
+                require_presentation: true,
+                ..Default::default()
+            });
+        }
+        assert_eq!(watched.get(), 2);
+        assert_eq!(origins.borrow().as_slice(), &[None, asked_at]);
+    }
+
+    #[gpui::test]
     fn frame_activity_ends_once_when_the_platform_stops_retrying(cx: &mut TestAppContext) {
         cx.app.borrow_mut().mode = crate::app::GpuiMode::Production;
         let window = cx.add_window(|_, _| EmptyView);
@@ -14842,6 +14933,18 @@ mod tests {
             })
             .unwrap();
         assert!(refreshing, "draw_this_turn still refreshes every view");
+
+        cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        cx.test_window(any).take_commit_draw_requests();
+        let dirty = cx
+            .update_window(any, |_, window, _| {
+                window.serve_frame_this_turn();
+                window.invalidator.is_dirty()
+            })
+            .unwrap();
+        assert!(!dirty, "a frame that is only served draws nothing new");
+        assert_eq!(cx.test_window(any).take_commit_draw_requests(), 1);
     }
 
     #[gpui::test]

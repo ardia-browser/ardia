@@ -40,21 +40,28 @@ def unique(pairs):
 
 
 def load(text):
-    manifest = json.loads(text, object_pairs_hook=unique)
+    try:
+        manifest = json.loads(text, object_pairs_hook=unique)
+    except ValueError as error:
+        raise ValueError(f"{MANIFEST}: {error}") from error
     patches = manifest.get("patches") if isinstance(manifest, dict) else None
     if not isinstance(patches, dict) or not all(isinstance(entry, dict) for entry in patches.values()):
-        raise ValueError('expected {"patches": {"<name>.patch": {"class": ...}}}')
+        raise ValueError(f"{MANIFEST}: expected an object named patches with one object for each patch")
     return patches
 
 
 def listed(root):
     found = {}
     for series, folder in SERIES.items():
-        for line in (root / series).read_text(encoding="utf-8").splitlines():
+        for number, line in enumerate((root / series).read_text(encoding="utf-8").splitlines(), 1):
             fields = line.split("#", 1)[0].split()
             if fields and fields[0] == "chromium":
                 selector = "win" if series.endswith("series-win") else fields[2] if len(fields) > 2 else "all"
                 systems = SYSTEMS if selector == "all" else tuple(selector.split(","))
+                if not set(systems) <= set(SYSTEMS):
+                    raise ValueError(f"{series}:{number}: unknown OS {selector}")
+                if fields[1] in found:
+                    raise ValueError(f"{series}:{number}: {fields[1]} is already in a series")
                 found[fields[1]] = (f"{folder}/{fields[1]}", systems)
     return found
 
@@ -108,7 +115,8 @@ def report(root, names, patches):
     retiring = sorted((entry["group"], name) for name, entry in patches.items() if entry["class"] == PHASE_4)
     for group, name in retiring:
         path, systems = names[name]
-        files = re.findall(r"^\+\+\+ b/(\S+)", (root / path).read_text(encoding="utf-8", errors="replace"), re.M)
+        text = (root / path).read_text(encoding="utf-8", errors="replace")
+        files = dict.fromkeys(re.findall(r"^(?:--- a|\+\+\+ b)/(\S+)", text, re.M))
         print(f"| `{name}` | {group} | {', '.join(systems)} | {', '.join(f'`{file}`' for file in files)} |")
 
 
@@ -120,13 +128,13 @@ def main(argv=None, root=REPO):
     try:
         patches = load((root / MANIFEST).read_text(encoding="utf-8"))
         base = base_patches(root, args.base) if args.base else None
+        names = listed(root)
     except (OSError, ValueError) as error:
-        print(f"{MANIFEST}: {error}", file=sys.stderr)
+        print(error, file=sys.stderr)
         return 1
     except subprocess.CalledProcessError as error:
         print(f"can't read {args.base}: {error.stderr or error}", file=sys.stderr)
         return 1
-    names = listed(root)
     problems = coverage_problems(names, patches) + (ratchet_problems(base, patches) if base is not None else [])
     if problems:
         print("\n".join(problems), file=sys.stderr)

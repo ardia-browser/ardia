@@ -78,6 +78,16 @@ class PatchLifecycleCheck(unittest.TestCase):
         self.series(["chromium a.patch", "# chromium b.patch linux"], ["chromium w.patch"])
         self.assert_refused("b.patch: in spec/engine/patch-lifecycle.json but in no series")
 
+    def test_a_series_line_with_an_unknown_os_fails(self):
+        self.series(["chromium a.patch linx", "chromium b.patch linux"], ["chromium w.patch"])
+        self.assert_refused("engine/patches/series:2: unknown OS linx")
+
+    def test_a_patch_name_used_twice_in_the_series_files_fails(self):
+        for shared, windows in ((["a.patch", "b.patch", "a.patch"], ["w.patch"]), (["a.patch", "b.patch"], ["w.patch", "a.patch"])):
+            with self.subTest(windows=windows):
+                self.series([f"chromium {name}" for name in shared], [f"chromium {name}" for name in windows])
+                self.assert_refused("a.patch is already in a series")
+
     def test_invalid_entries_fail(self):
         cases = {
             "class must be one of": {"class": "later", "why": "a"},
@@ -138,11 +148,11 @@ class PatchLifecycleCheck(unittest.TestCase):
         self.assert_refused("can't read missing", "--base", "missing")
 
     def test_the_report_counts_each_os_and_names_the_files(self):
-        self.write("engine/patches/b.patch", "--- a/ui/ozone/x.cc\n+++ b/ui/ozone/x.cc\n")
+        self.write("engine/patches/b.patch", "--- a/ui/ozone/x.cc\n+++ b/ui/ozone/x.cc\n--- a/ui/old.cc\n+++ /dev/null\n")
         code, output = self.run_check("--report")
         self.assertEqual(code, 0, output)
         self.assertIn("| `permanent-core` | 2 | 1 | 1 | 2 |", output)
-        self.assertIn("| `b.patch` | wayland | linux | `ui/ozone/x.cc` |", output)
+        self.assertIn("| `b.patch` | wayland | linux | `ui/ozone/x.cc`, `ui/old.cc` |", output)
 
 
 if __name__ == "__main__":

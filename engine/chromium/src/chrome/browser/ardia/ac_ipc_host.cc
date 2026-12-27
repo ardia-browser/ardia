@@ -26,7 +26,8 @@
 #include "ui/gfx/geometry/rect.h"
 
 #if BUILDFLAG(IS_WIN)
-#include <windows.h>
+#include "base/strings/utf_string_conversions.h"
+#include "chrome/browser/ardia/ac_ipc_pipe_win.h"
 #else
 #include "chrome/browser/ardia/ac_ipc_channel.h"
 #endif
@@ -43,11 +44,10 @@ constexpr base::TaskTraits kChannelTraits = {
 
 #if BUILDFLAG(IS_WIN)
 base::File ShellChannel(bool output) {
-  const DWORD id = output ? STD_OUTPUT_HANDLE : STD_INPUT_HANDLE;
-  const HANDLE handle = ::GetStdHandle(id);
-  ::SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0);
-  ::SetStdHandle(id, nullptr);
-  return base::File(handle);
+  std::unique_ptr<base::Environment> env = base::Environment::Create();
+  const std::optional<std::string> name = env->GetVar("ARDIA_ENGINE_PIPE");
+  return base::File(name ? ipc::OpenShellPipe(base::UTF8ToWide(*name), output)
+                         : INVALID_HANDLE_VALUE);
 }
 #else
 base::File ShellChannel(bool output) {

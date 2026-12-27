@@ -4234,6 +4234,7 @@
       "checks": [
         "crates/ardia-engine-ipc/src/process/windows/pipes.rs#a_stranger_that_connects_first_is_disconnected_unread_and_the_engine_still_gets_in",
         "crates/ardia-engine-ipc/src/process/windows/pipes.rs#each_launch_gets_a_new_name_that_nobody_else_can_serve",
+        "engine/chromium/src/chrome/browser/ardia/tests/test_ipc_frame.py#test_both_ends_of_the_windows_pipes_agree",
         "crates/ardia-engine-ipc/src/proofs.rs#the_frame_decoder_never_panics_or_reads_past_its_input"
       ],
       "detected": false

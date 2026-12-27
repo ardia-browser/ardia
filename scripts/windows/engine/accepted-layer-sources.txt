@@ -119,6 +119,7 @@ ac_ipc_frame.cc
 ac_ipc_frame.h
 ac_ipc_host.cc
 ac_ipc_host.h
+ac_ipc_pipe_win.h
 ac_ipc_router.cc
 ac_ipc_router.h
 ac_load_signals.h

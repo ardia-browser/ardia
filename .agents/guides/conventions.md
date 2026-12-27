@@ -175,7 +175,7 @@ any other read in those files still counts:
 | File | Read | Why |
 | --- | --- | --- |
 | `engine/ardiacore/src/ardia/core/ac_main_delegate.cc` | `base::Environment` in `EnvironmentThatOpensTheProfile` and `KeepRealProfileClosed` (2 lines, 3 reads) | The profile gate checks for `SSLKEYLOGFILE` and unsets it outside a mock-keychain instance, so nothing records the TLS keys of the real profile. It guards against the environment, so it has to read it. |
-| `engine/chromium/src/chrome/browser/ardia/ac_ipc_host.cc` | `base::Environment` for `ARDIA_ENGINE_EPOCH` | The out-of-process shell names the engine's epoch there (`crates/ardia-engine-ipc/src/process.rs`), where the reference engine reads it too. |
+| `engine/chromium/src/chrome/browser/ardia/ac_ipc_host.cc` | `base::Environment` for `ARDIA_ENGINE_EPOCH` and, on Windows, `ARDIA_ENGINE_PIPE` | The out-of-process shell names the engine's epoch and pipes there (`crates/ardia-engine-ipc/src/process.rs`, `process/windows.rs`), where the reference engine reads it too. |
 | `engine/chromium/src/chrome/browser/ardia/ac_scripts_policy.cc` | `getenv("HOME")` | Expands `~` in a user script path the way the shell does. |
 
 | Variable | Value | What it does |
@@ -183,6 +183,7 @@ any other read in those files still counts:
 | `ARDIA_DATA_DIR` | path | The instance's data directory |
 | `ARDIA_BACKGROUND` | `1` | Hidden instance: never activates, windows sit behind the owner's |
 | `ARDIA_ENGINE_EPOCH` | number above 0 | Set by the shell for an engine it starts out of process; the engine puts it in every message |
+| `ARDIA_ENGINE_PIPE` | pipe name | Windows: set by the shell for an engine it starts out of process; the engine opens `<name>-commands` and `<name>-events` |
 | `ARDIA_REMOTE_DEBUGGING_PORT` | port | CDP port |
 | `ARDIA_INSTANCE` | `key=value,…` | The few other instance settings (downloads dir, update feed, extra Chromium switches, …) |
 | `ARDIA_TAB_FREEZING` | `off` | macOS only: background tabs stop freezing, as `InfiniteTabsFreezing` (on by default in the Helium engine) goes into `--disable-features` (`crates/ardia-engine/src/launch.rs`). Hosted Linux and Windows start Chromium before the app and set its features natively (`ac_main_delegate.cc`, `scripts/windows/engine/src/ardia/win/main.cc`), so the variable does nothing there |

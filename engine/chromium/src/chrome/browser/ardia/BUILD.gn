@@ -184,6 +184,10 @@ if (is_mac) {
   ]
 }
 
+if (is_win) {
+  ardia_sources += [ "ac_ipc_pipe_win.h" ]
+}
+
 if (!is_win) {
   ardia_sources += [
     "ac_extension_grants.cc",

@@ -49,6 +49,25 @@ class IpcFrameTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn("ipc channel scenarios passed", result.stdout)
 
+    def test_the_windows_pipes_open_as_the_shell_serves_them_and_a_busy_one_is_retried_for_a_bounded_time(self):
+        build_and_run(self, [TESTS / "ipc_pipe/scenarios.cc"], [TESTS / "ipc_pipe", ROOT.parents[2]], "ipc pipe scenarios passed")
+
+    def test_both_ends_of_the_windows_pipes_agree(self):
+        shell = REPO / "crates/ardia-engine-ipc/src/process"
+        pipes = (shell / "windows/pipes.rs").read_text()
+        engine = (ROOT / "ac_ipc_pipe_win.h").read_text()
+        host = (ROOT / "ac_ipc_host.cc").read_text()
+        name = re.search(r'const PIPE_ENV: &str = "(\w+)";', (shell / "windows.rs").read_text()).group(1)
+        self.assertIn(f'GetVar("{name}")', host)
+        self.assertNotIn("GetStdHandle", host)
+        for shell_side, engine_side in ((r'format!\("\{\}(-\w+)", self\.0\)', r'L"(-\w+)"'),
+                                        (r"BUSY_FOR_AT_MOST: Duration = Duration::from_secs\((\d+)\)", r"kBusyForAtMost = base::Seconds\((\d+)\)"),
+                                        (r"BUSY_RETRY: Duration = Duration::from_millis\((\d+)\)", r"kBusyRetry = base::Milliseconds\((\d+)\)"),
+                                        (r"security_qos_flags\((\w+)\)", r"SECURITY_SQOS_PRESENT \| (\w+)")):
+            expected = sorted(re.findall(shell_side, pipes))
+            self.assertTrue(expected, shell_side)
+            self.assertEqual(sorted(re.findall(engine_side, engine)), expected)
+
     def host_scenarios(self, change=None):
         source = (ROOT / "ac_ipc_host.cc").read_text()
         with tempfile.TemporaryDirectory(prefix="ardia-ipc-host-") as scratch:

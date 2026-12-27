@@ -382,6 +382,34 @@ jobs:
           RESULT: ${{ steps.build.outputs.result }}
         run: '[ "$RESULT" = built ] || { echo "::error::the build ended ${RESULT:-before it started}"; exit 1; }'
 
+  win-shell:
+    needs: [plan, pr-tree]
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && needs.pr-tree.result == 'success' && contains(needs.plan.outputs.build, 'win-x64') }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: engine-dev-win-x64
+          path: ${{ runner.temp }}/engine
+      - name: The Rust shell drives the built Windows engine
+        shell: pwsh
+        run: |
+          $zip = @(Get-ChildItem "$env:RUNNER_TEMP/engine/*.zip")
+          if ($zip.Count -ne 1) { throw "expected one engine zip, found $($zip.Count)" }
+          Expand-Archive $zip[0] "$env:RUNNER_TEMP/unpacked"
+          $chrome = @(Get-ChildItem "$env:RUNNER_TEMP/unpacked" -Recurse -Filter chrome.exe)
+          if ($chrome.Count -ne 1) { throw "expected one chrome.exe, found $($chrome.Count)" }
+          New-Item (Join-Path $chrome[0].DirectoryName "Ardia.test-build") -ItemType File | Out-Null
+          $env:ARDIA_ENGINE_UNDER_TEST = $chrome[0].FullName
+          cargo test --locked -p ardia-engine-ipc --test real_engine -- --nocapture
+          exit $LASTEXITCODE
+
   pr-mac:
     needs: [gate, plan]
     if: ${{ !cancelled() && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) && needs.plan.result == 'success' && needs.plan.outputs.mac == 'true' }}

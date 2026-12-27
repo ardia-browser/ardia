@@ -110,12 +110,16 @@ Chromium's browser has started and instead of loading the app. The shell also pa
 engine keeps its own locks in that folder, never in the app's. One frame is read at a time and handled on Chromium's UI thread, heartbeats included, so a hung UI thread stops answering and the
 supervisor sees it, and unread commands wait in the socket. On macOS and Linux the engine takes the socket off stdin
 in `BasicStartupComplete`, before Chromium starts its first child, and leaves `/dev/null` there: a child that kept the
-socket could read other tabs' addresses. The engine's own copy is close-on-exec. A tab exists from its first `Navigate`
+socket could read other tabs' addresses. The engine's own copy is close-on-exec. On Windows it opens the
+shell's two pipes with handles no child inherits, retrying a busy one for up to 2 seconds (`ac_ipc_pipe_win.h`), and
+never touches stdin or stdout. A tab exists from its first `Navigate`
 or `Resize` until its `Close`. It is a bare hidden `WebContents`: it refuses downloads, new windows and links to other apps, and has none of
 Chrome's tab helpers yet, so extensions, passwords and permission prompts don't work in it. An address over the frame cap
 is logged and not reported. `Shutdown`, a closed channel, a broken frame, a failed write, a missing epoch or more than
 4 MiB of replies the shell hasn't read quits the engine.
 `engine/ardiacore-linux/tests/out_of_process_engine.py` drives a built engine through all of this in Engine CI.
+`crates/ardia-engine-ipc/tests/real_engine.rs` starts a built engine from the real Rust host; Engine CI runs it on Windows
+for every branch dispatch, so the two ends of the pipes can't drift apart.
 
 Whoever starts this engine can navigate its profile and read every committed address, which can hold a sign-in code. So
 macOS and Windows strip the switch on a real profile, as they do `--remote-debugging-pipe`, and the process starts as the

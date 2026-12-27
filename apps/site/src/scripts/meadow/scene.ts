@@ -872,6 +872,13 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     }
   };
 
+  const cellTablePending = () => !!cellTable && !cellTable.verified;
+
+  const dropFence = () => {
+    if (inFlight) gl.deleteSync(inFlight);
+    inFlight = null;
+  };
+
   const ensureCellTable = (dpr: number) => {
     if (cellTablesOff) return null;
     const { width, height } = canvas;
@@ -880,6 +887,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
       return cellTable.verified || trusted ? cellTable : null;
     }
     releaseCellTable();
+    dropFence();
     const cellSize = STROKE_CELL_PX * dpr;
     const columns = Math.ceil(width / cellSize) + CELL_MARGIN * 2 + 1;
     const rows = Math.ceil(height / cellSize) + CELL_MARGIN * 2 + 1;
@@ -1243,7 +1251,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
 
   const isBusy = (now: number) => {
     if (charge?.busy || (windowFocused && (mobs.familyMoving || ice.opening > 0))) return true;
-    if (needsRender || paintReveal < 1 || (!mobGpu && !mobsOff) || terrainRead || (!siteHero && day.mode === "sunrise") || day.mode === "drag" || day.mode === "settle") return true;
+    if (needsRender || cellTablePending() || paintReveal < 1 || (!mobGpu && !mobsOff) || terrainRead || (!siteHero && day.mode === "sunrise") || day.mode === "drag" || day.mode === "settle") return true;
     if (Math.abs(cycleDelta(day.c, day.target)) > 1e-4) return true;
     if (Math.abs(tones.mist - titleMist) > 0.002) return true;
     if (mobGpu && (mobs.searching || holiday.some((prop) => prop.moving))) return true;
@@ -2061,7 +2069,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
       startMobs();
       if (gpu && !terrainRead && !terrainReady) startTerrainRead(gpu);
     }
-    inFlight = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    inFlight ??= gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
     if (!reducedMotion) {
       if (clock.available) clock.collect((ms) => scaler.gpu(ms, now));
       else if (busy && previousFrameBusy && dt > 0) scaler.frame(dt * 1000, performance.now() - started, now);
@@ -2076,9 +2084,9 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
       heldFrames++;
       return true;
     }
-    gl.deleteSync(inFlight);
-    inFlight = null;
     heldFrames = 0;
+    if (!drained && cellTablePending()) return false;
+    dropFence();
     if (drained) verifyTables();
     return false;
   };

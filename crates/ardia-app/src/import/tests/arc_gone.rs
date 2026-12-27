@@ -472,3 +472,48 @@ fn notes_name_only_what_was_picked_and_did_not_come_over() {
     let expected = expected.map(|(what, space, marks)| (what, space, marks.to_owned()));
     assert_eq!(lines(&noted), lines(&expected));
 }
+
+#[test]
+fn a_tab_two_spaces_share_over_the_limit_is_noted_when_either_was_picked() {
+    let tab = |space: &str, at: usize| {
+        json!({
+            "archivedAt": at,
+            "source": { "space": { "_0": space } },
+            "sidebarItem": { "data": { "tab": { "savedURL": "https://a.example/" } } }
+        })
+    };
+    for (spaces, stayed) in [
+        (&["S-WORK", "S-PERSONAL"][..], Some(1)),
+        (&["S-PERSONAL", "S-WORK"], Some(1)),
+        (&["S-WORK"], None),
+    ] {
+        let [left, _] = Left::everywhere();
+        let mut items: Vec<_> = (1..=MAX_CLEANED).map(|at| tab("S-PERSONAL", at)).collect();
+        items.extend(spaces.iter().map(|space| tab(space, 0)));
+        let archive = json!({ "items": items }).to_string();
+        std::fs::write(left.folder.join(ARCHIVE_FILE), archive).unwrap();
+        let app = lands();
+        let work = Action::CreateProfile {
+            name: "Work".into(),
+            color: None,
+            icon: None,
+        };
+        let mut plan = left.plan(&["spaces", "tabs", "archive"]);
+        plan.spaces = vec!["S-PERSONAL".into()];
+        plan.profiles.retain(|p| p.id == "Default");
+        plan.target = app.dispatch_action(work).unwrap().profile;
+        let expected: Vec<_> = stayed
+            .map(|n: usize| {
+                format!("{n} archived tab stayed in Arc: Recently Cleaned keeps the newest {MAX_CLEANED} for a week.")
+            })
+            .into_iter()
+            .collect();
+        for round in ["first", "again"] {
+            left.import(&app, &plan);
+            let notes = app.import_progress().unwrap().notes;
+            assert_eq!(notes, expected, "{round} {spaces:?}");
+            let state = app.store().snapshot();
+            assert_eq!(state.closed.cleaned_tabs.len(), MAX_CLEANED);
+        }
+    }
+}

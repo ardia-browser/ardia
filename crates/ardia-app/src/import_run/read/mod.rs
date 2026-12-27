@@ -42,13 +42,19 @@ fn reads_sidebar_file(plan: &ImportPlan, profile: &ImportBrowserProfile, asks: b
     profile.dia_sidebar && !plan.without_key && !sidebar_kinds(plan, asks).is_empty()
 }
 
-pub(super) fn space_wanted(plan: &ImportPlan, id: &str) -> bool {
-    (!plan.spaces_chosen && plan.spaces.is_empty()) || plan.spaces.iter().any(|s| s == id)
+pub(super) fn picked_spaces(plan: &ImportPlan) -> Option<HashSet<&str>> {
+    (plan.spaces_chosen || !plan.spaces.is_empty())
+        .then(|| plan.spaces.iter().map(String::as_str).collect())
 }
 
 fn spaces_wanted(plan: &ImportPlan, all: Vec<SpaceSuggestion>) -> Vec<SpaceSuggestion> {
+    let picked = picked_spaces(plan);
     all.into_iter()
-        .filter(|space| space_wanted(plan, &space.id))
+        .filter(|space| {
+            picked
+                .as_ref()
+                .is_none_or(|ids| ids.contains(space.id.as_str()))
+        })
         .map(|mut space| {
             if !wants(plan, "pinnedTabs") {
                 space.pinned.clear();

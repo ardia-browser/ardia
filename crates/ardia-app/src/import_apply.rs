@@ -361,7 +361,6 @@ impl AppCoordinator {
             dropped: homes.missed(&archive.dropped),
             ..ArchiveImported::default()
         };
-        let mut unpicked = 0;
         for tab in &archive.tabs {
             let cleared = homes.cleared(tab.space_id.as_deref());
             let profile = if tab.space_id.is_some() || tab.space_name.is_some() {
@@ -384,7 +383,9 @@ impl AppCoordinator {
                 continue;
             }
             if entries.len() + out.already >= ardia_state::closed::MAX_CLEANED {
-                unpicked += usize::from(cleared);
+                if cleared {
+                    seen.remove(&k);
+                }
                 continue;
             }
             if have.contains(&k) {
@@ -429,7 +430,7 @@ impl AppCoordinator {
             });
         }
         out.tabs = added;
-        out.over_quota = seen.len().saturating_sub(added + out.already + unpicked);
+        out.over_quota = seen.len().saturating_sub(added + out.already);
         out.clean_up = match archive.clean_up_after_minutes {
             None => SettingOutcome::None,
             Some(minutes) => self.settle_setting("cleanUpInactiveTabsAfterMinutes", json!(minutes)),

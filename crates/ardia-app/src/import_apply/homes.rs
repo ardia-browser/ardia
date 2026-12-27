@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use ardia_state::ProfileId;
 
@@ -8,12 +8,14 @@ pub struct ArcHomes<'a> {
     pub spaces: &'a HashMap<String, ProfileId>,
     pub named: &'a dyn Fn(&str) -> Option<ProfileId>,
     pub fallback: ProfileId,
-    pub wanted: &'a dyn Fn(&str) -> bool,
+    pub picked: Option<HashSet<&'a str>>,
 }
 
 impl ArcHomes<'_> {
     pub(super) fn cleared(&self, known_space: Option<&str>) -> bool {
-        known_space.is_some_and(|id| !(self.wanted)(id))
+        known_space
+            .zip(self.picked.as_ref())
+            .is_some_and(|(id, picked)| !picked.contains(id))
     }
 
     pub(super) fn cleared_target(&self, to: &Destination) -> bool {

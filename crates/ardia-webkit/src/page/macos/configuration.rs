@@ -111,6 +111,26 @@ pub(super) fn base_preferences(preferences: &WKPreferences) {
             let _: () = msg_send![preferences, _setAllowsPictureInPictureMediaPlayback: true];
         }
     }
+    decode_protected_video_in_webkit(preferences);
+}
+
+fn decode_protected_video_in_webkit(preferences: &WKPreferences) {
+    unsafe {
+        let listed: bool = msg_send![WKPreferences::class(), respondsToSelector: sel!(_features)];
+        let settable: bool =
+            msg_send![preferences, respondsToSelector: sel!(_setEnabled:forFeature:)];
+        if !listed || !settable {
+            return;
+        }
+        let name = NSString::from_str("VideoRendererUseDecompressionSessionForProtected");
+        let features: Retained<NSArray<AnyObject>> = msg_send![WKPreferences::class(), _features];
+        for feature in features.iter() {
+            let key: Retained<NSString> = msg_send![&*feature, key];
+            if key.isEqualToString(&name) {
+                let _: () = msg_send![preferences, _setEnabled: true, forFeature: &*feature];
+            }
+        }
+    }
 }
 
 fn bridge(mtm: MainThreadMarker) -> Retained<Bridge> {

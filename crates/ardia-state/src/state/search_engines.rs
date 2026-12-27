@@ -4,6 +4,8 @@ use crate::omnibox::engines::{
     is_extension_engine_id,
 };
 
+use crate::settings::Settings;
+
 use super::BrowserState;
 
 impl BrowserState {
@@ -15,6 +17,12 @@ impl BrowserState {
             .filter(|e| e.profile == owner.as_str())
             .cloned()
             .collect()
+    }
+
+    pub fn settings_in(&self, profile: &ProfileId) -> Settings {
+        let mut settings = (*self.settings).clone();
+        settings.extension_search_engines = self.extension_search_engines(profile);
+        settings
     }
 
     pub fn controlling_search_extension(

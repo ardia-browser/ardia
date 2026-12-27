@@ -2221,6 +2221,77 @@ fn onboarding_shows_the_engine_in_use_when_the_saved_one_is_another_profiles(
 }
 
 #[gpui::test]
+fn onboarding_saves_no_engine_while_an_extension_controls_search_in_its_profile(
+    cx: &mut TestAppContext,
+) {
+    use crate::onboarding::flow::{QuestionId, SetupMode, Source};
+    use ardia_state::settings::SettingsPatch;
+    use serde_json::json;
+
+    let mut o = Win::onboarding(cx, |host| {
+        host.dispatch(Action::CreateProfile {
+            name: "Work".into(),
+            color: None,
+            icon: None,
+        });
+        let work = host.store().snapshot().profile_order[1].clone();
+        host.dispatch(Action::OpenWindow {
+            kind: WindowKind::Main,
+            profile: Some(work.clone()),
+            url: None,
+            frame: None,
+        });
+        host.dispatch(Action::UpdateSettings {
+            patch: SettingsPatch::new().set(
+                "extensionSearchEngines",
+                json!([{
+                    "profile": work.as_str(), "extensionId": "aaa",
+                    "extensionName": "Finder", "name": "Finder", "keyword": "find",
+                    "url": "https://find.example/?q=%s", "isDefault": true,
+                }]),
+            ),
+            from_sync: false,
+        });
+    });
+    let state = o.state();
+    let before = state.settings.search_engine.clone();
+    assert_ne!(before, "duckduckgo");
+
+    for (at, source, from_browser, chosen) in [
+        (1, Source::Edge, before.as_str(), before.as_str()),
+        (0, Source::Brave, "brave", "duckduckgo"),
+    ] {
+        let target = state
+            .windows
+            .values()
+            .find(|w| w.kind == WindowKind::Main && w.profile_id == state.profile_order[at])
+            .map(|w| w.id.clone());
+        assert!(target.is_some());
+
+        o.update(|v, w, cx| {
+            v.target = target;
+            v.flow.mode = SetupMode::Custom;
+            v.flow.go_to(Step::Source, 0);
+            v.flow.choose_source(Some(source));
+            let patch = v.flow.source_patch(&v.context());
+            assert!(patch.contains_key("searchEngine"));
+            v.forward(w, cx);
+        });
+        assert_eq!(o.state().settings.search_engine, from_browser);
+
+        o.update(|v, w, cx| {
+            v.flow.go_to(Step::SearchPrivacy, 0);
+            v.flow
+                .draft
+                .insert("searchEngine".into(), json!("duckduckgo"));
+            assert_eq!(v.flow.current(&v.context()), Some(QuestionId::Engine));
+            v.forward(w, cx);
+        });
+        assert_eq!(o.state().settings.search_engine, chosen);
+    }
+}
+
+#[gpui::test]
 fn onboarding_shows_the_extension_that_controls_search_in_its_windows_profile(
     cx: &mut TestAppContext,
 ) {

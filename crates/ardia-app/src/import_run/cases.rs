@@ -592,13 +592,92 @@ fn an_imported_engine_with_an_occupied_keyword_and_host_still_gets_an_offer() {
     assert!(notice.offered);
     let settings = app.store().snapshot().settings.clone();
     assert_eq!(settings.search_engine, "kagi");
-    let offer = ardia_ui::import::offered_engine(&settings, &notice.choice).unwrap();
+    let offer =
+        ardia_ui::import::offered_engine(&app.store().snapshot(), &notice.profile, &notice.choice)
+            .unwrap();
     assert!(offer.renamed);
     let patch = offer.added.unwrap();
     assert_eq!(
         patch.get("customSearchEngines").unwrap()[1]["keyword"],
         "foo.example-2"
     );
+}
+
+#[test]
+fn only_an_extension_of_the_profile_imported_into_affects_the_imported_engine() {
+    use ardia_ui::host_data::EngineChoice;
+
+    for (first_setup, controls) in [(false, false), (false, true), (true, false), (true, true)] {
+        for own in [false, true] {
+            let app = coordinator(|_| {});
+            choose_engine(&app, "kagi");
+            let personal = app.store().snapshot().last_active_profile();
+            let work = app
+                .dispatch_action(ardia_state::Action::CreateProfile {
+                    name: "Work".into(),
+                    color: None,
+                    icon: None,
+                })
+                .unwrap()
+                .profile
+                .unwrap();
+            let owner = if own { &work } else { &personal };
+            app.dispatch_quietly(ardia_state::Action::UpdateSettings {
+                patch: ardia_state::settings::SettingsPatch::new().set(
+                    "extensionSearchEngines",
+                    json!([{
+                        "profile": owner.as_str(), "extensionId": "aaa", "extensionName": "Foo",
+                        "name": "Foo", "keyword": "foo", "url": "https://foo.example/?q=%s",
+                        "isDefault": controls,
+                    }]),
+                ),
+                from_sync: false,
+            });
+            let foo = ImportedSearchEngine {
+                name: "Foo".into(),
+                keyword: "foo".into(),
+                url: "https://foo.example/?q={searchTerms}".into(),
+                prepopulate_id: None,
+            };
+            let mut plan = chrome(&["extensions"]);
+            plan.first_setup = first_setup;
+            plan.target = Some(work.clone());
+            apply(&app, plan, engine_read(foo));
+
+            let state = app.store().snapshot();
+            let notice = app.import_progress().unwrap().search_engine;
+            let case = format!("first_setup={first_setup} controls={controls} own={own}");
+            if own && controls {
+                assert_eq!(notice, None, "{case}");
+                assert_eq!(state.settings.search_engine, "kagi", "{case}");
+                continue;
+            }
+
+            let notice = notice.expect(&case);
+            assert_eq!(notice.profile, work, "{case}");
+            assert_eq!(notice.offered, !first_setup, "{case}");
+            let expected = match (own, first_setup) {
+                (true, _) => "foo.example",
+                (false, true) => "foo-2",
+                (false, false) => "foo",
+            };
+            if first_setup {
+                let chosen = state.default_search_engine(&work);
+                assert_eq!(chosen.url, "https://foo.example/?q=%s", "{case}");
+                assert_eq!(chosen.keyword, expected, "{case}");
+            } else {
+                let EngineChoice::Custom { keyword, .. } = &notice.choice else {
+                    panic!("{case}: {:?}", notice.choice);
+                };
+                assert_eq!(keyword, expected, "{case}");
+                assert!(
+                    ardia_ui::import::offered_engine(&state, &notice.profile, &notice.choice)
+                        .is_ok(),
+                    "{case}"
+                );
+            }
+        }
+    }
 }
 
 #[test]

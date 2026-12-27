@@ -4,7 +4,7 @@ use std::sync::Weak;
 
 use ardia_state::actions::{Action, NewTab};
 use ardia_state::windows::WindowKind;
-use ardia_state::{ProfileId, TabId, WindowId};
+use ardia_state::{BrowserState, ProfileId, TabId, WindowId};
 use futures::FutureExt;
 use serde_json::{Value, json};
 
@@ -137,12 +137,19 @@ struct LaunchProgress {
 }
 
 impl LaunchProgress {
+    fn profile(&self, state: &BrowserState) -> ProfileId {
+        if self.window.is_none() && self.activation == ardia_engine::LinkActivation::Background {
+            return state.last_active_profile();
+        }
+        state.opening_profile(self.window.as_ref())
+    }
+
     fn open_decided(
         &mut self,
         app: &AppCoordinator,
         private: bool,
         url: Option<String>,
-        require_profile: Option<ProfileId>,
+        profile: Option<ProfileId>,
         counters: &'static [&'static str],
     ) -> Result<(), ControlError> {
         if app.is_shutting_down() {
@@ -176,13 +183,14 @@ impl LaunchProgress {
             None if self.activation == ardia_engine::LinkActivation::Background => {
                 Action::OpenBackgroundWindow {
                     kind,
-                    profile: app.store().snapshot().last_active_profile(),
+                    profile: profile
+                        .unwrap_or_else(|| app.store().snapshot().last_active_profile()),
                     url: url.unwrap_or_default(),
                 }
             }
             None => Action::OpenWindow {
                 kind,
-                profile: None,
+                profile,
                 url,
                 frame: None,
             },
@@ -192,7 +200,7 @@ impl LaunchProgress {
                     url,
                     background: true,
                     after: self.last.clone(),
-                    require_profile,
+                    require_profile: profile,
                     ..NewTab::default()
                 },
             },
@@ -226,7 +234,7 @@ impl LaunchProgress {
         &mut self,
         weak: &Weak<AppCoordinator>,
         private: bool,
-        url: String,
+        input: String,
         counters: &'static [&'static str],
         connection: u64,
     ) -> Result<(), ControlError> {
@@ -237,11 +245,18 @@ impl LaunchProgress {
             app.control_admits(connection, OPEN_WINDOW)?;
             Ok::<_, ControlError>(app)
         };
+        let state = app()?.store().snapshot();
+        let profile = self.profile(&state);
+        let search = state.default_search_engine(&profile).url;
+        let Some(url) = launch_window_target(&input, &search) else {
+            return Ok(());
+        };
+
         if private {
-            return self.open_decided(app()?.as_ref(), true, Some(url), None, counters);
+            return self.open_decided(app()?.as_ref(), true, Some(url), Some(profile), counters);
         }
         let (send, receive) = futures::channel::oneshot::channel();
-        let require_profile = {
+        {
             let app = app()?;
             let ask = OpeningAsk {
                 url: url.clone(),
@@ -252,19 +267,16 @@ impl LaunchProgress {
                 },
                 window: self.window.clone(),
                 tab: None,
-                profile: self.window.as_ref().and_then(|id| {
-                    app.store()
-                        .snapshot()
-                        .window(id.as_str())
-                        .map(|w| w.profile_id.clone())
-                }),
+                profile: self
+                    .window
+                    .as_ref()
+                    .and_then(|id| state.window(id.as_str()))
+                    .map(|w| w.profile_id.clone()),
             };
-            let profile = ask.profile.clone();
             app.decide_outside_opening_then(ask, move |_, verdict| {
                 let _ = send.send(verdict);
             });
-            profile
-        };
+        }
         let verdict = receive
             .await
             .map_err(|_| ControlError::new("failed", QUITTING))?;
@@ -274,7 +286,7 @@ impl LaunchProgress {
                 Some(crate::links::AppLinkAction::Settings(_))
             );
             if settings || handoff::allows_link(app()?.as_ref(), &url).await? {
-                self.open_decided(app()?.as_ref(), false, Some(url), require_profile, counters)?;
+                self.open_decided(app()?.as_ref(), false, Some(url), Some(profile), counters)?;
             }
         }
         Ok(())
@@ -283,7 +295,7 @@ impl LaunchProgress {
     async fn run(
         weak: Weak<AppCoordinator>,
         private: bool,
-        targets: Vec<String>,
+        inputs: Vec<String>,
         counters: &'static [&'static str],
         activation: ardia_engine::LinkActivation,
     ) -> Result<Value, ControlError> {
@@ -295,9 +307,9 @@ impl LaunchProgress {
             activation,
             ..Self::default()
         };
-        for url in targets {
+        for input in inputs {
             progress
-                .decide_link(&weak, private, url, counters, 0)
+                .decide_link(&weak, private, input, counters, 0)
                 .await?;
         }
         if private && progress.window.is_none() {
@@ -351,7 +363,16 @@ impl AppCoordinator {
         })
     }
 
-    fn launch_targets(&self, params: &Value) -> Result<(bool, Vec<String>), ControlError> {
+    fn openable_launch_inputs(&self, urls: &[String]) -> Vec<String> {
+        let state = self.store().snapshot();
+        let search = state.default_search_engine(&state.new_window_profile()).url;
+        urls.iter()
+            .filter(|input| launch_window_target(input, &search).is_some())
+            .cloned()
+            .collect()
+    }
+
+    fn launch_inputs(&self, params: &Value) -> Result<(bool, Vec<String>), ControlError> {
         if let Some(problem) =
             crate::control_methods::params_problem(OPEN_WINDOW, params, &["private", "urls"])
         {
@@ -368,21 +389,14 @@ impl AppCoordinator {
             }
         };
         let urls = launch_urls(OPEN_WINDOW, params, false)?;
-        let state = self.store().snapshot();
-        let search = state
-            .default_search_engine(&state.last_active_profile())
-            .url;
-        let targets: Vec<String> = urls
-            .iter()
-            .filter_map(|input| launch_window_target(input, &search))
-            .collect();
-        if !urls.is_empty() && targets.is_empty() {
+        let inputs = self.openable_launch_inputs(&urls);
+        if !urls.is_empty() && inputs.is_empty() {
             return Err(ControlError::new("bad_request", "that url can't be opened"));
         }
         if self.is_shutting_down() {
             return Err(ControlError::new("failed", QUITTING));
         }
-        Ok((private, targets))
+        Ok((private, inputs))
     }
 
     fn open_launch_home(&self) -> Result<(), ControlError> {
@@ -398,17 +412,17 @@ impl AppCoordinator {
         params: &Value,
         done: impl FnOnce(Result<Value, ControlError>) + 'static,
     ) {
-        match self.launch_targets(params) {
+        match self.launch_inputs(params) {
             Err(problem) => done(Err(problem)),
-            Ok((false, targets)) if targets.is_empty() => {
+            Ok((false, inputs)) if inputs.is_empty() => {
                 done(
                     self.open_launch_home()
                         .map(|()| json!({"opened":true,"links":0})),
                 );
             }
-            Ok((private, targets)) => self.start_launch_window(
+            Ok((private, inputs)) => self.start_launch_window(
                 private,
-                targets,
+                inputs,
                 &[WINDOWS_OPENED],
                 ardia_engine::LinkActivation::Normal,
                 done,
@@ -419,7 +433,7 @@ impl AppCoordinator {
     fn start_launch_window(
         &self,
         private: bool,
-        targets: Vec<String>,
+        inputs: Vec<String>,
         counters: &'static [&'static str],
         activation: ardia_engine::LinkActivation,
         done: impl FnOnce(Result<Value, ControlError>) + 'static,
@@ -428,7 +442,7 @@ impl AppCoordinator {
         let mut launch = Box::pin(LaunchProgress::run(
             weak.clone(),
             private,
-            targets,
+            inputs,
             counters,
             activation,
         ));
@@ -487,21 +501,14 @@ impl AppCoordinator {
             log::info!("a launch asked for a window while Ardia quits");
             return;
         }
-        let state = self.store().snapshot();
-        let search = state
-            .default_search_engine(&state.last_active_profile())
-            .url;
-        let targets: Vec<String> = urls
-            .iter()
-            .filter_map(|input| launch_window_target(input, &search))
-            .collect();
-        if targets.len() < urls.len() {
+        let inputs = self.openable_launch_inputs(&urls);
+        if inputs.len() < urls.len() {
             log::info!(
                 "{} of a launch's links can't open",
-                urls.len() - targets.len()
+                urls.len() - inputs.len()
             );
         }
-        self.start_launch_window(private, targets, counters, activation, |answer| {
+        self.start_launch_window(private, inputs, counters, activation, |answer| {
             if let Err(problem) = answer {
                 log::warn!("a launch's window couldn't open: {}", problem.message);
             }
@@ -1763,5 +1770,168 @@ mod tests {
         assert_eq!(forwarded(&app, next).unwrap_err().code, "no_window");
         assert!(incognito_urls(&app).is_empty());
         assert!(!main_urls(&app).contains(&"https://b.test/".to_owned()));
+    }
+
+    const WORK_ANSWER: &str = "https://find.example/?q=rust%20book";
+
+    fn search_work_with_an_extension(app: &AppCoordinator) -> ardia_state::ProfileId {
+        use ardia_state::actions::Action;
+
+        let work = app
+            .dispatch_action(Action::CreateProfile {
+                name: "Work".into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap()
+            .profile
+            .unwrap();
+        app.dispatch_action(Action::UpdateSettings {
+            patch: SettingsPatch::new().set(
+                "extensionSearchEngines",
+                json!([{
+                    "profile": work.as_str(), "extensionId": "aaa", "extensionName": "Finder",
+                    "name": "Finder", "keyword": "find",
+                    "url": "https://find.example/?q=%s", "isDefault": true,
+                }]),
+            ),
+            from_sync: false,
+        })
+        .unwrap();
+        settle(app);
+        work
+    }
+
+    fn focus_private_window_of(app: &AppCoordinator, profile: &ardia_state::ProfileId) {
+        app.dispatch_action(ardia_state::actions::Action::OpenWindow {
+            kind: WindowKind::Incognito,
+            profile: Some(profile.clone()),
+            url: None,
+            frame: None,
+        })
+        .unwrap();
+        settle(app);
+        let state = app.store().snapshot();
+        assert_eq!(&state.new_window_profile(), profile);
+        assert_ne!(&state.last_active_profile(), profile);
+    }
+
+    fn focus_first_window(app: &AppCoordinator) {
+        let window = app.store().snapshot().window_order[0].clone();
+        app.dispatch_action(ardia_state::actions::Action::FocusWindow { window })
+            .unwrap();
+        settle(app);
+    }
+
+    fn newest_window(app: &AppCoordinator) -> (WindowKind, ardia_state::ProfileId, Vec<String>) {
+        let state = app.store().snapshot();
+        let window = &state.windows[state.window_order.last().unwrap()];
+        let urls = window
+            .tab_ids
+            .iter()
+            .map(|t| state.tabs[t].url.clone())
+            .collect();
+        (window.kind, window.profile_id.suggestion_source(), urls)
+    }
+
+    #[test]
+    fn a_launch_searches_with_the_engine_of_the_profile_its_window_opens_in() {
+        use ardia_engine::LinkActivation;
+
+        for (private, kind) in [(false, WindowKind::Main), (true, WindowKind::Incognito)] {
+            let _scope = crate::control_scope::ControlScope::isolated();
+            let app = app(links_first());
+            let work = search_work_with_an_extension(&app);
+            let personal = app.store().snapshot().last_active_profile();
+            let expected = (kind, work.clone(), launch(&[WORK_ANSWER, WORK_ANSWER]));
+
+            focus_private_window_of(&app, &work);
+            app.answer_control(
+                "open_window",
+                &json!({ "private": private, "urls": ["rust book", "rust book"] }),
+            )
+            .unwrap();
+            settle(&app);
+            assert_eq!(newest_window(&app), expected);
+
+            focus_first_window(&app);
+            focus_private_window_of(&app, &work);
+            app.open_relaunch_window(
+                private,
+                &launch(&["rust book", "rust book"]),
+                LinkActivation::Normal,
+            );
+            settle(&app);
+            assert_eq!(newest_window(&app), expected);
+
+            focus_first_window(&app);
+            focus_private_window_of(&app, &work);
+            app.open_relaunch_window(private, &launch(&["rust book"]), LinkActivation::Background);
+            settle(&app);
+            let (opened, profile, urls) = newest_window(&app);
+            assert_eq!((opened, profile), (kind, personal));
+            assert_eq!(urls.len(), 1);
+            assert!(urls[0].contains("rust%20book"), "{urls:?}");
+            assert!(!urls[0].contains("find.example"), "{urls:?}");
+        }
+    }
+
+    #[test]
+    fn a_continued_launch_keeps_searching_with_the_engine_of_its_own_window() {
+        for (private, kind) in [(false, WindowKind::Main), (true, WindowKind::Incognito)] {
+            let _scope = crate::control_scope::ControlScope::isolated();
+            let app = app(links_first());
+            let work = search_work_with_an_extension(&app);
+            focus_private_window_of(&app, &work);
+            let first = forwarded(
+                &app,
+                json!({ "private": private, "more": true, "urls": ["rust book"] }),
+            )
+            .unwrap();
+
+            focus_first_window(&app);
+            assert_ne!(app.store().snapshot().new_window_profile(), work);
+            let last = forwarded(
+                &app,
+                json!({
+                    "private": private, "more": false,
+                    "continuation": first["continuation"], "urls": ["rust book"],
+                }),
+            )
+            .unwrap();
+            assert_eq!(last, json!({ "accepted": [0] }));
+            assert_eq!(
+                newest_window(&app),
+                (kind, work, launch(&[WORK_ANSWER, WORK_ANSWER]))
+            );
+        }
+    }
+
+    #[test]
+    fn a_launch_search_held_by_a_hook_opens_in_the_profile_it_was_searched_for() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let dir = tempfile::tempdir().unwrap();
+        let hooks = json!({ "hooks": [
+            { "name": "Ask", "on": "tab.opening", "match": ["*://find.example/*"], "run": ["/bin/cat"] }
+        ] });
+        let app = app_with_hooks(dir.path(), hooks.clone());
+        let runner = Runner::serve(&app, &hooks, 9_389_005);
+        let work = search_work_with_an_extension(&app);
+        focus_private_window_of(&app, &work);
+        app.open_switch_window(
+            false,
+            launch(&["rust book"]),
+            &[super::SWITCH_WINDOWS_OPENED],
+        );
+        settle(&app);
+        runner.asked("https://find.example/");
+
+        focus_first_window(&app);
+        assert_ne!(app.store().snapshot().new_window_profile(), work);
+        runner.answer(&app, "https://find.example/", json!({}));
+        assert_eq!(
+            newest_window(&app),
+            (WindowKind::Main, work, launch(&[WORK_ANSWER]))
+        );
     }
 }

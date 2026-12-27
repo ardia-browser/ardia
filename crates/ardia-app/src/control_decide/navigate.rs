@@ -1,8 +1,14 @@
-use ardia_state::TabId;
 use ardia_state::actions::Action;
+use ardia_state::tabs::Tab;
+use ardia_state::{BrowserState, ProfileId, TabId};
 
 use super::{Gated, Opening, OpeningAsk, passing_gate};
 use crate::coordinator::AppCoordinator;
+
+fn navigated_profile<'a>(state: &'a BrowserState, tab: &'a Tab) -> &'a ProfileId {
+    ardia_state::pin_share::holder_of(state, &tab.id)
+        .map_or(&tab.profile_id, |holder| &holder.profile_id)
+}
 
 impl AppCoordinator {
     pub(super) fn gate_navigate(&self, tab: TabId, input: String) -> Gated {
@@ -12,7 +18,9 @@ impl AppCoordinator {
         };
         let url = ardia_state::omnibox::url::resolve_input(
             &input,
-            &state.default_search_engine(&listed.profile_id).url,
+            &state
+                .default_search_engine(navigated_profile(&state, listed))
+                .url,
         );
         let asked = url.clone();
         let ask = OpeningAsk {
@@ -33,7 +41,7 @@ impl AppCoordinator {
                 Some(Opening::Cancel) => return,
                 Some(Opening::Url(target)) => (target, true),
                 None => {
-                    let engine = state.default_search_engine(&listed.profile_id);
+                    let engine = state.default_search_engine(navigated_profile(&state, listed));
                     let url = ardia_state::omnibox::url::resolve_input(&later_input, &engine.url);
                     (later_input, url == asked)
                 }

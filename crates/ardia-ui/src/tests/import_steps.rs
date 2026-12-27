@@ -797,6 +797,7 @@ fn a_refused_engine_offer_stays_answered_when_the_run_reports_more_progress(
             keyword: "bad".into(),
             url: "ftp://bad.example/%s".into(),
         },
+        profile: ardia_state::ProfileId::default_profile(),
     });
     host.set_import_progress(Some(progress.clone()));
     cx.run_until_parked();

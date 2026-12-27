@@ -108,10 +108,6 @@ impl Destination {
         urls: Vec<String>,
         more: bool,
     ) -> Result<Value, ControlError> {
-        let state = app.store().snapshot();
-        let search = state
-            .default_search_engine(&state.last_active_profile())
-            .url;
         let mut accepted = Vec::new();
         if app.is_shutting_down() {
             return Err(ControlError::new("failed", QUITTING));
@@ -126,15 +122,12 @@ impl Destination {
             }
         }
         for (index, input) in urls.into_iter().enumerate() {
-            let Some(url) = launch_window_target(&input, &search) else {
-                continue;
-            };
             let before = self.progress.links;
             self.progress
                 .decide_link(
                     &app.weak(),
                     self.private,
-                    url,
+                    input,
                     &[WINDOWS_OPENED],
                     connection,
                 )

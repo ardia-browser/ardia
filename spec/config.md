@@ -56,7 +56,7 @@ Ardia never creates the folder. `ardia config init` does, or the user does.
   `extensionSearchEngines`, `defaultProfileId`, `customSearchUrl`, `newTabUrl`, `customSearchEngines`, `engineMode`, `pageEngine`,
   `websiteEngines`, `protectedVideoInWebKit`, `offerWebKitForProtectedVideo`, `engineSwitchKeepsPage`,
   `engineSwitchAsksAboutUnsavedWork`, `engineSwitchCarriesSiteData`, `webKitFraudWarnings`. `searchEngine` must name an engine that already exists (built in, or
-  one the user added in Settings).
+  one the user added in Settings). An extension's engine counts only when the last active profile has that extension.
 - `switchToExistingTab` controls **Settings › Tabs › Links › Switch to existing tabs**. It defaults to `off`.
   Use `sameWindow` to look for an open tab in the link’s destination window or `everywhere` to include other
   windows in the same profile and container. Links routed to Peek, Little Ardia or installed apps keep their usual

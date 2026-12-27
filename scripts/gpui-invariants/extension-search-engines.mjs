@@ -31,7 +31,6 @@ test("the saved records of extension search engines are only read through a prof
       `${app}/config_settings.rs`,
       `${app}/control_ops/settings.rs`,
       `${app}/extensions/changes/search_engines.rs`,
-      `${app}/import_run/search_engine.rs`,
       `${app}/selection_search.rs`,
       `${state}/actions/profile_moves.rs`,
       `${state}/actions/profile_ops.rs`,

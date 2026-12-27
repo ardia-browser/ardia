@@ -84,6 +84,18 @@ as `pending` and don't fail. `tools/lint-rules/allow.txt` lists statics and cons
 <reason>`). Both lists only shrink: a full scan fails on an entry in either one that no finding matches, so fixed code
 takes its entry with it, and a new finding in a listed file still needs its own entry in `allow.txt` or a fix.
 
+Two counted baselines keep one small file per source file, so two pull requests conflict only when they change the same
+source file's count (#18067). Both only shrink:
+
+- `tools/lint-rules/ratchet/`: `<rule>/<source path>.txt` holds `<count> <reason>`. More findings fail, and so do fewer
+  until `scripts/lint-patterns.sh --update-ratchet` lowers the count or deletes the file.
+- `scripts/gpui-invariants/structure-baselines/`: `<source path>.json` holds `productionLines` for a file over 600
+  production lines and `structBools` for its structs with more than three `bool` fields. More fails; when the source file
+  or struct goes, delete its entry.
+  Two pull requests can each pass and still go over a limit together. `main` then fails until someone trims the file. A
+  pull request fails only when it adds to that file or struct or lowers its limit, and otherwise prints
+  "main is already over" (#18423).
+
 `process-wide-view-state` flags a mutable `static` in `ardia-ui` (atomics, `Mutex`, `RwLock`, cells, `static mut`, and a `OnceLock` whose `set()` the file calls).
 Every window and every parallel test shares it, so one's write changes another's (#5490). Keep the state on the view,
 entity or task that owns it. Only an id generator, a cache keyed by its inputs, or state the app truly has once goes in

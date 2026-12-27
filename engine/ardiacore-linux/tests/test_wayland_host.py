@@ -354,10 +354,15 @@ int main() {
         functions = '\n'.join(patched_function(text, cc, signature) for signature in (
             'void WaylandHostedWindow::ShowAtSizeNow(', 'void WaylandHostedWindow::CropShownBuffer(',
             'void WaylandHostedWindow::ExpectCommit(', 'void WaylandHostedWindow::NoteCommitted(',
-            'void WaylandHostedWindow::ClipRootSurface('))
+            'void WaylandHostedWindow::ClipRootSurface(', 'bool CutToWholeUnits('))
+        surface = added_lines(text, 'ui/ozone/platform/wayland/host/wayland_surface.cc')
+        request = surface[surface.index('  if (!crop.IsEmpty() &&'):]
+        request = request[:request.index('\n  }\n') + 4]
+        destination = surface[surface.index('          dst_to_set[0] > 0.f'):]
+        destination = destination[:destination.index(');')]
         reapply = added_lines(text, 'ui/ozone/platform/wayland/host/wayland_surface.h')
         fixture = (ROOT / 'tests/fixtures/hosted_page_crop.cc').read_text()
-        source = fixture.replace('PATCHED_REAPPLY_CROP', reapply).replace('PATCHED_FUNCTIONS', functions)
+        source = fixture.replace('PATCHED_REAPPLY_CROP', reapply).replace('PATCHED_FUNCTIONS', functions).replace('PATCHED_REQUEST', request).replace('PATCHED_DESTINATION', destination)
         self.assertNotIn('PATCHED_', source)
         with tempfile.TemporaryDirectory() as folder:
             path = pathlib.Path(folder) / 'hosted_page_crop.cc'
@@ -382,6 +387,22 @@ int main() {
         place = place[:place.index('\n}\n')]
         self.assertEqual(place.count('ArdiaWaylandHostedSetGeometry('), 1)
         self.assertLess(place.index('ResizeWithPageContent(browser);'), place.index('ArdiaWaylandHostedSetGeometry('))
+
+    def test_a_page_has_the_size_of_the_window_that_shows_it_before_it_is_attached_there(self):
+        host = (LINUX / 'ac_linux_app_host.cc').read_text()
+        source = (LINUX / 'ac_linux_wayland_host.cc').read_text()
+        place = source[source.index('bool PlaceWaylandPage('):]
+        native = inline_body(host, 'base::DictValue PlaceNativePage(').split('HostedBrowser& hosted = found->second;')[1]
+        fixture = (ROOT / 'tests/fixtures/moved_page_size.cc').read_text()
+        for name, body in (('PLACE_WAYLAND_PAGE', place[:place.index('\n}\n') + 2]),
+                           ('APPLY_PLACEMENT', inline_body(host, 'bool ApplyPlacement(') + '\n}'),
+                           ('PLACE_NATIVE_PAGE', native + '\n}')):
+            self.assertEqual(fixture.count(name), 1)
+            fixture = fixture.replace(name, body)
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / 'moved_page_size.cc'
+            path.write_text(fixture)
+            self.assertRegex(compile_and_run(self, 'moved-page-size', [path]), r'^ok \d{4,}\n$')
 
     def test_a_page_takes_the_round_corners_the_app_asks_for_and_the_host_says_it_can(self):
         host = (LINUX / 'ac_linux_app_host.cc').read_text()
@@ -410,7 +431,7 @@ int main() {
         place = source[source.index('bool PlaceWaylandPage('):]
         place = place[:place.index('\n}\n')]
         self.assertIn('host->toplevel, frame.x(), frame.y())', place)
-        self.assertIn('ui::ArdiaWaylandHostedHostSurface(widget) != host->surface', place)
+        self.assertIn('ui::ArdiaWaylandHostedHostSurface(widget) == host->surface &&', place)
         host = (LINUX / 'ac_linux_app_host.cc').read_text()
         apply = host[host.index('bool ApplyPlacement('):]
         apply = apply[:apply.index('\n  }\n')]

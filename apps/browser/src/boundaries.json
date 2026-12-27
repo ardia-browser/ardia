@@ -853,6 +853,18 @@
       "detected": false
     },
     {
+      "id": "window-bounds:extensionAsked",
+      "source": "extension",
+      "guard": "On the Mac, chrome.windows.create passes the bounds an extension asks for to the app. Chromium refuses bounds that are less than half on a screen and passes whole numbers. AtLeastSmallest raises a size below Ardia's smallest window and keeps the top edge. Only a normal window's bounds are passed, and only when the extension gave some",
+      "checks": [
+        "engine/patches/chromium-extension-window-asked-bounds.patch#create_params.initial_bounds = gfx::Rect();",
+        "engine/ardiacore/src/ardia/core/ac_seams.mm#NSRect AskedFrame(const Browser* browser)",
+        "crates/ardia-engine/src/macos/bridge.mm#NSRect AtLeastSmallest(NSRect asked)",
+        "crates/ardia-app/tests/integration/engine_made_windows.rs#fn a_window_opens_at_the_frame_the_engine_was_asked_for"
+      ],
+      "detected": false
+    },
+    {
       "id": "content-blocker-write:hideElements",
       "source": "page",
       "guard": "hidingFilter (one line, picker grammar, 1,024 characters) in the app; savedHidingRule and querySelector in the Mac extension page; HidingRule in the Linux layer and the Mac's savedHidingRule and querySelector in the Linux bridge",
@@ -1229,6 +1241,17 @@
         "packages/core-rs/crates/ardia-shell-migration/tests/chromium.rs",
         "packages/core-rs/crates/ardia-shell-migration/tests/units.rs",
         "packages/core-rs/crates/ardia-shell-migration/tests/hostile.rs"
+      ],
+      "detected": false
+    },
+    {
+      "id": "engine-service:ac_secure_dns",
+      "source": "native",
+      "guard": "The Settings editor sends a provider from Chromium or one custom DNS over HTTPS address. The engine checks the effective management mode and both local preferences before each write, and requires a listed preset or a bounded HTTPS address without credentials or a fragment accepted by Chromium's DNS parser. Invalid edits leave the active resolver unchanged.",
+      "checks": [
+        "engine/chromium/src/chrome/browser/ardia/ac_secure_dns.cc#ValidAddress",
+        "engine/chromium/src/chrome/browser/ardia/ac_secure_dns.cc#Managed",
+        "crates/ardia-ui/src/settings/secure_dns.rs#secure_dns_requests_obey_mode_management_and_pending_writes"
       ],
       "detected": false
     },
@@ -4104,7 +4127,11 @@
         "crates/ardia-omnibox/tests/local_store.rs#fn a_file_this_version_did_not_write_is_replaced_by_an_empty_cache(",
         "crates/ardia-omnibox/tests/local_store.rs#fn a_deleted_page_is_gone_from_memory_disk_and_the_next_launch(",
         "crates/ardia-omnibox/tests/local_store.rs#fn history_read_before_a_deletion_cannot_bring_pages_back(",
-        "crates/ardia-omnibox/src/suggest/local_store/tests.rs#fn a_delete_the_disk_refuses_removes_the_file("
+        "crates/ardia-omnibox/src/suggest/local_store/tests.rs#fn a_delete_the_disk_refuses_removes_the_file(",
+        "crates/ardia-omnibox/src/suggest/local_store/tests.rs#fn nothing_is_stored_while_a_refused_delete_is_still_on_disk(",
+        "crates/ardia-app/src/omnibox_cache/tests.rs#fn a_private_window_reads_the_saved_pages_and_adds_none(",
+        "crates/ardia-app/src/omnibox_cache/tests.rs#fn a_wipe_inside_chromium_empties_the_file_even_if_the_app_still_has_the_pages(",
+        "crates/ardia-app/src/omnibox_cache/tests.rs#fn every_way_to_delete_a_page_reaches_the_disk_and_the_next_launch("
       ],
       "detected": false
     },
@@ -4191,6 +4218,18 @@
       "checks": [
         "packages/phone/android/src/main/java/com/ardia/phone/PagePayloads.kt#pageTitle"
       ]
+    },
+    {
+      "id": "native:default-browser-settings",
+      "source": "native",
+      "guard": "Settings checks eligibility on a worker before probing or changing the default. Linux and Windows skip isolated instances. Linux requires a desktop entry and an executable xdg-settings outside Flatpak. Windows bounds registry strings to 64 KiB, checks both URL associations and matches the registered command to the current executable. Only a fixed Default Apps URI is opened.",
+      "checks": [
+        "crates/ardia-app/src/system_probe/linux.rs#browser_installed",
+        "crates/ardia-app/src/system_probe/windows.rs#query_string",
+        "crates/ardia-app/src/system_probe/windows_login.rs#windows_browser_registered",
+        "crates/ardia-app/src/system_setup/windows.rs#open_default_apps"
+      ],
+      "detected": false
     },
     {
       "id": "native:open-at-login",

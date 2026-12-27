@@ -16,8 +16,9 @@ use windows_sys::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromRect};
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetClientRect, GetForegroundWindow, GetWindowRect, IsIconic, IsWindow, IsWindowVisible,
-    IsZoomed, SW_MAXIMIZE, SW_RESTORE, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, ShowWindow,
+    GetClientRect, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId, IsIconic,
+    IsWindow, IsWindowVisible, IsZoomed, SW_MAXIMIZE, SW_RESTORE, SWP_NOACTIVATE, SWP_NOZORDER,
+    SetWindowPos, ShowWindow,
 };
 
 use crate::coordinator::AppCoordinator;
@@ -160,6 +161,8 @@ pub fn geometry(coordinator: &AppCoordinator, window: &WindowId) -> Option<Windo
     state_geometry(coordinator, window)
 }
 
+pub use self::is_visible as is_shown_on_screen;
+
 pub fn is_visible(coordinator: &AppCoordinator, window: &WindowId) -> bool {
     geometry(coordinator, window).is_some_and(|geometry| geometry.is_visible_on_screen())
 }
@@ -248,6 +251,13 @@ pub fn set_zoomed(
 
 pub fn is_key_window(coordinator: &AppCoordinator, window: &WindowId) -> Option<bool> {
     geometry(coordinator, window).map(|geometry| geometry.is_key())
+}
+
+pub fn behind_an_engine_window(coordinator: &AppCoordinator, window: &WindowId) -> bool {
+    let mut process = 0;
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), &mut process) };
+    process == std::process::id()
+        && geometry(coordinator, window).is_some_and(|geometry| geometry.is_miniaturized())
 }
 
 pub fn key_window_occlusion() -> Option<KeyWindowOcclusion> {

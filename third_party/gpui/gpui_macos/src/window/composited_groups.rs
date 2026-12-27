@@ -1466,7 +1466,7 @@ mod tests {
             .flat_map(|layer| (0..COMPOSITED_DRAWABLES).map(|_| layer.in_use.lease()))
             .collect::<Vec<_>>();
         let mut prepared = |renderer: &MetalRenderer| {
-            host.set_deadline(Instant::now(), false);
+            host.set_deadline(Instant::now());
             let chrome = renderer.uses_chrome_surfaces().then_some(renderer);
             prepare(&groups, |groups| {
                 host.layers_for(groups, &like, 2., window, chrome)
@@ -1796,7 +1796,7 @@ mod tests {
         };
         let mut composited = CompositedHost::default();
         let groups = composited
-            .layers_for(std::slice::from_ref(&group), &like, 2., window)
+            .layers_for(std::slice::from_ref(&group), &like, 2., window, None)
             .into_iter()
             .map(|layer| layer.group)
             .collect::<Vec<_>>();
@@ -1870,7 +1870,7 @@ mod tests {
             layered: true,
         });
         let mut composited = CompositedHost::default();
-        composited.layers_for(std::slice::from_ref(&group), &like, 2., window);
+        composited.layers_for(std::slice::from_ref(&group), &like, 2., window, None);
         let place = |composited: &mut CompositedHost, group: &CompositedGroup| {
             let groups = [PreparedGroup {
                 group: group.clone(),
@@ -2272,6 +2272,7 @@ mod tests {
                 &like,
                 2.,
                 size(DevicePixels(800), DevicePixels(600)),
+                None,
             )
             .into_iter()
             .map(|layer| layer.group)

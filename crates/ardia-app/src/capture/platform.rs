@@ -1,3 +1,5 @@
+use std::sync::Weak;
+
 use ardia_engine::{BrowserEngine, CapturedImage, EngineTabId, Reply};
 use ardia_state::TabId;
 
@@ -30,9 +32,9 @@ impl PageCapture for AppCopies {
         app: &AppCoordinator,
         picture: PagePicture,
         _: (f64, f64),
-        job: u64,
+        _: u64,
+        wanted: Weak<()>,
     ) -> Reply<CapturedImage> {
-        let wanted = app.bridge.lock().capture.pages.wanted(job);
         copy_png_here(app, picture, self.reaches_system_clipboard(app), wanted)
     }
 

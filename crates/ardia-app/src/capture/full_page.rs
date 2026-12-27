@@ -83,11 +83,9 @@ impl FullPages {
         self.runs.get(tab).is_some_and(|run| run.attempt == attempt)
     }
 
-    pub fn wanted(&self, attempt: u64) -> Weak<()> {
-        self.runs
-            .values()
-            .find(|run| run.attempt == attempt)
-            .map_or_else(Weak::new, |run| Arc::downgrade(&run.wanted))
+    pub fn wanted(&self, tab: &TabId, attempt: u64) -> Option<Weak<()>> {
+        let run = self.runs.get(tab).filter(|run| run.attempt == attempt)?;
+        Some(Arc::downgrade(&run.wanted))
     }
 
     pub fn note_sticky(&mut self, window: &WindowId, toast: u64) {
@@ -304,14 +302,14 @@ impl AppCoordinator {
         picture: Option<PagePicture>,
         points: (f64, f64),
     ) {
-        if !self.bridge.lock().capture.pages.is_current(tab, attempt) {
+        let Some(wanted) = self.bridge.lock().capture.pages.wanted(tab, attempt) else {
             return;
-        }
+        };
         let (Some(_), Some(picture)) = (self.engine(), picture) else {
             self.full_page_done(tab, attempt, consent, None);
             return;
         };
-        let reply = PAGES.copy_image(self, picture, points, attempt);
+        let reply = PAGES.copy_image(self, picture, points, attempt, wanted);
         let me = self.weak();
         let tab = tab.clone();
         self.spawn(async move {
@@ -791,7 +789,9 @@ mod tests {
             let Some(picture) = self.picture.take() else {
                 return;
             };
-            let wanted = self.app.bridge.lock().capture.pages.wanted(self.attempt);
+            let run = self.app.bridge.lock();
+            let wanted = run.capture.pages.wanted(self.tab, self.attempt).unwrap();
+            drop(run);
             let mut reply = crate::capture::copy_png_here(self.app, picture, true, wanted);
             let Some(crate::ShellEffect::CopyImage(copy)) = self.app.take_effects().pop() else {
                 panic!("the picture is copied");

@@ -1458,6 +1458,7 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn an_image_without_memory_for_its_copy_is_refused_or_left_out() {
         const CHILD: &str = "GPUI_TEST_X11_CLIPBOARD_MEMORY";
@@ -1486,7 +1487,7 @@ mod tests {
             rlim_max: 0,
         };
         assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_AS, &mut little) }, 0);
-        little.rlim_cur = pages * page + (128 << 20);
+        little.rlim_cur = (pages * page + (128 << 20)) as libc::rlim_t;
         assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_AS, &little) }, 0);
         let kind = ClipboardKind::Clipboard;
         let data = |item| clipboard_data(item, kind, |_| PNG, UTF8, usize::MAX);

@@ -51,6 +51,7 @@ pub(crate) trait PageCapture: Sync {
         picture: PagePicture,
         points: (f64, f64),
         job: u64,
+        wanted: Weak<()>,
     ) -> Reply<CapturedImage>;
     fn reaches_system_clipboard(&self, app: &AppCoordinator) -> bool;
     fn forward_current_scroll(&self, app: &AppCoordinator, tab: &TabId);

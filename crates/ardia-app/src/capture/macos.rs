@@ -1,3 +1,5 @@
+use std::sync::Weak;
+
 use objc2::runtime::AnyObject;
 use objc2::{class, msg_send};
 use objc2_foundation::NSPoint;
@@ -37,6 +39,7 @@ impl PageCapture for EngineCopies {
         picture: PagePicture,
         points: (f64, f64),
         job: u64,
+        _: Weak<()>,
     ) -> Reply<CapturedImage> {
         match app.engine() {
             Some(engine) => engine.copy_capture_image(picture.png, points, job),

@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { globSync, readFileSync } from "node:fs";
+import { globSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { requirePackage } from "../lib/packages.cjs";
@@ -80,4 +83,58 @@ test("a Windows engine job reinstalls a package dpkg only half knows, and skips 
   };
   assert.equal(asked("echo 'install ok installed'"), false);
   for (const status of ["echo 'install ok unpacked'", "echo 'deinstall ok config-files'", "return 1"]) assert.equal(asked(status), true, status);
+});
+
+function announced(t, { run }) {
+  const dir = mkdtempSync(join(tmpdir(), "engine-notice-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const summary = join(dir, "summary.md");
+  const { status, stdout, stderr } = spawnSync("bash", ["--norc", "-e", "-c", run], { encoding: "utf8", env: { PATH: process.env.PATH, GITHUB_STEP_SUMMARY: summary } });
+  assert.equal(status, 0, stderr);
+  return { notice: stdout, summary: readFileSync(summary, "utf8") };
+}
+
+test("a pull request whose engine build waits for /engine says so in a notice and the job summary", async (t) => {
+  const { steps } = workflow("engine-ci.yml").jobs.gate;
+  const { script } = steps.find(({ id }) => id === "decide").with;
+  const AsyncFunction = (async () => {}).constructor;
+  const decide = async ({ permission = "read", base = "main", head = "a" } = {}) => {
+    const outputs = {};
+    const summary = { addRaw: () => summary, write: async () => {} };
+    const core = { setOutput: (name, value) => (outputs[name] = value), info: () => {}, summary };
+    const pull = { number: 5, user: { login: "engine-notice-stranger" }, base: { ref: base }, head: { sha: head } };
+    const github = {
+      rest: { pulls: { get: async () => ({ data: pull }) }, repos: { getCollaboratorPermissionLevel: async () => ({ data: { permission } }) } },
+      paginate: async () => [],
+    };
+    const context = { repo: { owner: "o", repo: "r" }, payload: { pull_request: { number: 5, head: { sha: "a" } } } };
+    await new AsyncFunction("require", "process", "github", "context", "core", script)(createRequire(import.meta.url), { env: { GITHUB_WORKSPACE: ROOT } }, github, context, core);
+    return outputs;
+  };
+  assert.deepEqual(await decide(), { run: "false", awaiting: "true" });
+  assert.deepEqual(await decide({ permission: "write" }), { run: "true" });
+  assert.deepEqual(await decide({ base: "release" }), { run: "false" });
+  assert.deepEqual(await decide({ head: "b" }), { run: "false" });
+
+  const step = steps.find((entry) => entry.if === "steps.decide.outputs.awaiting == 'true'");
+  assert.ok(step, "the gate announces a build that waits for /engine");
+  const { notice, summary } = announced(t, step);
+  assert.match(notice, /^::notice::Engine build skipped — comment \/engine to trigger a build\b/);
+  assert.match(summary, /^Engine build skipped — comment `\/engine` to trigger a build\b/);
+
+  const draft = steps.find(({ id }) => id === "draft").with.script;
+  assert.match(draft, /core\.notice\("[^"]*comment \/engine/);
+  assert.match(draft, /core\.summary\.addRaw\("[^"]*`\/engine`/);
+});
+
+test("a pull request says that engine builds and /engine are off while ENGINE_CI_ENABLED isn't true", (t) => {
+  const { checks, gate } = workflow("engine-ci.yml").jobs;
+  assert.ok(gate.if.startsWith("vars.ENGINE_CI_ENABLED == 'true' && "), gate.if);
+  const step = checks.steps.find((entry) => entry.if === "github.event_name == 'pull_request' && vars.ENGINE_CI_ENABLED != 'true'");
+  assert.ok(step, "Engine CI's checks announce that the gate is off");
+  const { notice, summary } = announced(t, step);
+  assert.match(notice, /^::notice::Engine build skipped — /);
+  for (const text of [notice, summary]) {
+    for (const part of ["Engine build skipped", "/engine", "ENGINE_CI_ENABLED", "gh workflow run engine-ci.yml --ref <branch>"]) assert.ok(text.includes(part), part);
+  }
 });

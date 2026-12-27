@@ -73,6 +73,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      - name: Say that pull request engine builds are off
+        if: github.event_name == 'pull_request' && vars.ENGINE_CI_ENABLED != 'true'
+        run: |
+          echo '::notice::Engine build skipped — pull request builds and /engine are off until the repository variable ENGINE_CI_ENABLED is true. To build a branch of this repository now, run: gh workflow run engine-ci.yml --ref <branch>'
+          echo 'Engine build skipped — pull request builds and `/engine` are off until the repository variable `ENGINE_CI_ENABLED` is `true`. To build a branch of this repository now, run `gh workflow run engine-ci.yml --ref <branch>`.' >> "$GITHUB_STEP_SUMMARY"
       - name: Parallel checkout
         run: git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -151,7 +156,18 @@ jobs:
               core.info("Engine CI's gate isn't on the default branch yet, so nothing builds.");
               return;
             }
-            await require(gate).engineGate({ github, context, core });
+            const engine = require(gate);
+            const awaiting = engine.engineAllowed({ status: "unknown", approvedHead: false }).reason;
+            const info = (message) => {
+              if (message === awaiting) core.setOutput("awaiting", "true");
+              core.info(message);
+            };
+            await engine.engineGate({ github, context, core: Object.create(core, { info: { value: info } }) });
+      - name: Say that the engine build waits for /engine
+        if: steps.decide.outputs.awaiting == 'true'
+        run: |
+          echo '::notice::Engine build skipped — comment /engine to trigger a build. It needs write access and approves only the current head, so a new push needs a new comment.'
+          echo 'Engine build skipped — comment `/engine` to trigger a build. It needs write access and approves only the current head, so a new push needs a new comment.' >> "$GITHUB_STEP_SUMMARY"
       - id: draft
         if: steps.decide.outputs.run == 'true'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3

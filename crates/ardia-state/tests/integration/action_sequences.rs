@@ -2302,7 +2302,7 @@ fn a_moved_top_app_merged_with_its_blank_mirror_keeps_its_page_as_home() {
 }
 
 #[test]
-fn a_page_that_becomes_the_address_of_its_pin_is_not_lost() {
+fn the_lost_page_check_accepts_a_page_its_pin_leads_back_to() {
     use Op::*;
     let ops = [
         NewTab(0, false, None, false),

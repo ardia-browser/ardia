@@ -1,6 +1,8 @@
 use super::*;
 use crate::split_origins::{OriginGroup, PaneOrigin, PaneOrigins};
 
+mod pinned_again;
+
 impl Tx<'_> {
     pub(super) fn lane_matches_origin(&self, anchor: &TabId, origin: &PaneOrigin) -> bool {
         let Some(lead) = self.s.tabs.get(anchor) else {
@@ -280,33 +282,13 @@ impl Tx<'_> {
         }
     }
 
-    fn is_pinned_again(&self, pane: &Tab, origin: &PaneOrigin) -> bool {
-        let was_pinned = origin.pin.is_some() || origin.groups.iter().any(|g| g.pinned);
-        if !was_pinned || !super::pin_mirror::dropped_copies::holds_address(pane) {
-            return false;
-        }
-        let key = origin.pin_key.as_deref().unwrap_or(pane.id.as_str());
-        let copies: Vec<&Arc<Tab>> = self
-            .s
-            .tabs
-            .values()
-            .filter(|t| t.id != pane.id && t.pin_key() == key && t.profile_id == pane.profile_id)
-            .filter(|t| self.s.in_pinned_container(t.id.as_str()))
-            .collect();
-        copies.iter().any(|t| t.window_id == pane.window_id)
-            && copies
-                .iter()
-                .any(|t| !super::pin_homes::same_address(&t.url, &pane.url))
-    }
-
     fn restore_single_origin(&mut self, window: &WindowId, tab_id: &TabId, origin: &PaneOrigin) {
         let Some(tab) = self.s.tabs.get(tab_id).cloned() else {
             return;
         };
-        let unpinned = self
-            .is_pinned_again(&tab, origin)
-            .then(|| origin.as_regular_tab());
-        let origin = unpinned.as_ref().unwrap_or(origin);
+        if self.stays_a_regular_tab(&tab, origin) {
+            return;
+        }
         if let Some(home) = origin.groups.last()
             && self
                 .s

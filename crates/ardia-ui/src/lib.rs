@@ -236,7 +236,7 @@ pub fn open_little_ardia_window(
 pub struct UtilityPlacement {
     pub origin: Option<[f32; 2]>,
     pub size: [f32; 2],
-    pub scale: Option<f64>,
+    pub saved: Option<ardia_state::model::Frame>,
     pub shown: bool,
 }
 
@@ -245,7 +245,7 @@ impl UtilityPlacement {
         Self {
             origin: None,
             size,
-            scale: None,
+            saved: None,
             shown: false,
         }
     }
@@ -286,8 +286,8 @@ fn utility_options(
         resizable,
         deep_color: false,
     });
-    if placement.shown && placement.origin.is_some() {
-        window::saved_frame::fit_to_displays(&mut options, placement.scale, cx);
+    if let Some(saved) = placement.saved {
+        window::saved_frame::fit_to_displays(&mut options, saved, cx);
         if let Some(bounds) = options.window_bounds {
             let fitted = bounds.get_bounds().size;
             options.window_min_size = options.window_min_size.map(|min| min.min(&fitted));

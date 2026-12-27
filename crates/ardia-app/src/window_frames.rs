@@ -102,7 +102,7 @@ pub fn utility_placement(
     Some(ardia_ui::UtilityPlacement {
         origin,
         size: [size[0] as f32, size[1] as f32],
-        scale: None,
+        saved: None,
         shown: false,
     })
 }

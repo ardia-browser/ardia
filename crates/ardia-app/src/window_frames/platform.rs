@@ -105,13 +105,9 @@ pub fn saved_utility_placement(
     cx: &App,
 ) -> Option<UtilityPlacement> {
     let (design, minimum) = aux_sizes(kind)?;
-    let saved = aux_frame_key(kind).zip(data_dir).and_then(|(key, dir)| {
-        let path = dir.join(PLACES_FILE);
-        PLACES.with_borrow_mut(|folders| {
-            let places = folders.entry(path.clone()).or_default();
-            places.frame(&path, key)
-        })
-    });
+    let saved = aux_frame_key(kind)
+        .zip(data_dir)
+        .and_then(|(key, dir)| saved_place(&dir.join(PLACES_FILE), key));
     let (content, scale) = match saved {
         Some(frame) if aux_keeps_saved_size(kind) => (
             [
@@ -123,9 +119,8 @@ pub fn saved_utility_placement(
         _ if app_places => (design, ardia_ui::scale::current()),
         _ => return None,
     };
-    let origin = saved
-        .filter(|_| app_places)
-        .map(|frame| [frame.x as f32, frame.y as f32]);
+    let saved = saved.filter(|_| app_places);
+    let origin = saved.map(|frame| [frame.x as f32, frame.y as f32]);
     let visible = cx
         .primary_display()
         .filter(|_| origin.is_none())
@@ -137,8 +132,15 @@ pub fn saved_utility_placement(
     Some(UtilityPlacement {
         origin,
         size: [width as f32, height as f32],
-        scale: saved.and_then(|frame| frame.scale),
+        saved,
         shown: true,
+    })
+}
+
+fn saved_place(path: &Path, key: &str) -> Option<Frame> {
+    PLACES.with_borrow_mut(|folders| {
+        let places = folders.entry(path.to_owned()).or_default();
+        places.frame(path, key)
     })
 }
 
@@ -270,6 +272,11 @@ pub fn remember_utility_frame(
     };
     let path = dir.join(PLACES_FILE);
     let initial = normal_frame(window, cx);
+    if let Some(frame) = initial.filter(|frame| frame.scale.is_some())
+        && saved_place(&path, key) == Some(frame.at_scale(None))
+    {
+        note_utility(&path, key, frame);
+    }
     let x11 = cx.compositor_name() == X11_COMPOSITOR;
     cx.new(|cx: &mut Context<UtilityWatch>| {
         let lives_with_the_window = cx.entity();
@@ -487,7 +494,10 @@ mod tests {
             .update(cx, |_, window, _| window.scale_factor())
             .unwrap();
         restart(dir.path());
-        let scale = |cx: &mut _| saved(SETTINGS, dir.path(), true, cx).unwrap().scale;
+        let scale = |cx: &mut _| {
+            let placement = saved(SETTINGS, dir.path(), true, cx).unwrap();
+            placement.saved.unwrap().scale
+        };
         assert_eq!(scale(cx), Some(live.into()));
 
         let path = dir.path().join(PLACES_FILE);
@@ -499,6 +509,96 @@ mod tests {
         std::fs::write(&path, Value::Object(places).to_string()).unwrap();
         PLACES.take();
         assert_eq!(scale(cx), None, "an older Ardia moved the window since");
+    }
+
+    #[gpui::test]
+    fn an_older_place_learns_its_scaling_without_a_move(cx: &mut TestAppContext) {
+        let screen = cx.update(|cx| cx.primary_display().unwrap().id());
+        cx.simulate_display_scale(screen, 1.0);
+        for kind in [SETTINGS, IMPORT] {
+            for (x, learns) in [(40.0, true), (41.0, false)] {
+                let dir = tempfile::tempdir().unwrap();
+                let key = aux_frame_key(kind).unwrap();
+                let older = serde_json::json!({ key: [40, 60, 1000, 700] });
+                std::fs::write(dir.path().join(PLACES_FILE), older.to_string()).unwrap();
+                let bounds = Bounds::new(point(px(x), px(60.0)), size(px(1000.0), px(700.0)));
+                let options = gpui::WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    ..Default::default()
+                };
+                let window = cx
+                    .update(|cx| {
+                        cx.open_window(options, |window, cx| {
+                            remember_utility_frame(window, kind, Some(dir.path()), cx);
+                            cx.new(|_| Blank)
+                        })
+                    })
+                    .unwrap();
+                let live = window
+                    .update(cx, |_, window, _| {
+                        window.remove_window();
+                        window.scale_factor()
+                    })
+                    .unwrap();
+                cx.run_until_parked();
+                restart(dir.path());
+                let frame = saved(kind, dir.path(), true, cx).unwrap().saved.unwrap();
+                assert_eq!(frame.x, 40.0);
+                assert_eq!(frame.scale, learns.then_some(live.into()), "{key} {x}");
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn import_opens_on_its_screen_when_its_size_changed(cx: &mut TestAppContext) {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        cx.update(ardia_ui::bind_global_keybindings);
+        let first = cx.update(|cx| cx.primary_display().unwrap().id());
+        let second = gpui::DisplayId::new(65537);
+        let beside = Bounds::new(point(px(1920.0), px(0.0)), size(px(1920.0), px(1080.0)));
+        cx.simulate_display_beside(second, beside);
+        let app = AppCoordinator::new(
+            Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
+                "import-place",
+            ))),
+            Arc::new(MockBrowserEngine::started()),
+            CoordinatorConfig::default(),
+        );
+        let (design, _) = aux_sizes(IMPORT).unwrap();
+        for (x, width, home) in [
+            (1920.0 - 220.0, 400.0, first),
+            (1920.0 - 450.0, 1000.0, second),
+            (1920.0 + 100.0, 400.0, second),
+        ] {
+            for scale in [None, Some(1.0)] {
+                if let Some(scale) = scale {
+                    cx.simulate_display_scale(first, scale);
+                    cx.simulate_display_scale(second, scale);
+                }
+                let dir = tempfile::tempdir().unwrap();
+                let key = aux_frame_key(IMPORT).unwrap();
+                note_utility(
+                    &dir.path().join(PLACES_FILE),
+                    key,
+                    Frame::new(x, 100.0, width, 400.0).at_scale(scale.map(f64::from)),
+                );
+                let placement = saved(IMPORT, dir.path(), true, cx).unwrap();
+                assert_eq!(placement.size, design);
+                let window = cx
+                    .update(|cx| ardia_ui::open_import_window_at(app.clone(), placement, cx))
+                    .unwrap();
+                let bounds = window.update(cx, |_, window, _| window.bounds()).unwrap();
+                let on_second = bounds.left() >= beside.left();
+                assert_eq!(
+                    on_second,
+                    home == second,
+                    "{x} {width} {scale:?}: {bounds:?}"
+                );
+                window
+                    .update(cx, |_, window, _| window.remove_window())
+                    .unwrap();
+            }
+        }
     }
 
     #[gpui::test]

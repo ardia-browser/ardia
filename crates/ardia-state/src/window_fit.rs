@@ -135,6 +135,16 @@ pub fn fit_on_displays(
     displays: &[Display],
     primary: Option<usize>,
 ) -> Option<(usize, Rect)> {
+    fit_resized(frame, [frame.w, frame.h], scale, displays, primary)
+}
+
+pub fn fit_resized(
+    frame: Rect,
+    [w, h]: [f64; 2],
+    scale: Option<f64>,
+    displays: &[Display],
+    primary: Option<usize>,
+) -> Option<(usize, Rect)> {
     if !frame.usable() {
         return None;
     }
@@ -151,12 +161,26 @@ pub fn fit_on_displays(
         scale: now,
         ..
     } = displays[target];
-    let frame = scale.zip(now).map_or(frame, |(was, now)| Rect {
-        x: frame.x * (was / now),
-        y: frame.y * (was / now),
-        ..frame
-    });
-    Some((target, placed(frame, keep, visible)))
+    let by = scale.zip(now).map_or(1.0, |(was, now)| was / now);
+    let (x, y) = (frame.x * by, frame.y * by);
+    Some((target, placed(Rect { x, y, w, h }, keep, visible)))
+}
+
+pub fn under_pointer(
+    from: [f64; 2],
+    was: f64,
+    at: [f64; 2],
+    grab: [f64; 2],
+    displays: &[Display],
+) -> Option<([f64; 2], f64)> {
+    let [x, y] = [0, 1].map(|axis| ((from[axis] + at[axis]) * was).round());
+    let spans = |at: f64, start: f64, side: f64| at >= start.round() && at < (start + side).round();
+    let now = displays.iter().find_map(|display| {
+        let by = display.scale?;
+        let screen = display.bounds.times(by);
+        (spans(x, screen.x, screen.w) && spans(y, screen.y, screen.h)).then_some(by)
+    })?;
+    Some(([x / now - grab[0], y / now - grab[1]], now))
 }
 
 pub fn shifted_from(source: Rect, shift: [f64; 2], visible: Rect) -> Rect {
@@ -467,6 +491,93 @@ mod tests {
                         let (index, placed) =
                             fit_on_displays(saved, scale, &left, primary).expect("a display");
                         assert!(inside(left[index].visible, placed), "gone {}", what());
+                        checked += 1;
+                    }
+                }
+            }
+        }
+        assert!(checked > 100_000, "{checked}");
+    }
+
+    #[test]
+    fn a_dropped_tab_opens_under_the_pointer_in_every_arrangement() {
+        let grab = [90.0, 70.0];
+        let mut checked = 0usize;
+        for layout in arrangements() {
+            let displays: Vec<Display> = layout.iter().map(|monitor| monitor.listed()).collect();
+            for (source, home) in layout.iter().zip(&displays) {
+                let from = [home.visible.x + 90.0, home.visible.y + 50.0];
+                let was = f64::from(source.scale);
+                for (target, monitor) in layout.iter().enumerate() {
+                    let Rect { x, y, w, h } = monitor.area;
+                    for (across, down) in [0.0, 0.05, 0.3, 0.6, 0.95]
+                        .into_iter()
+                        .flat_map(|across| [0.0, 0.1, 0.5, 0.9].map(|down| (across, down)))
+                    {
+                        let pointer = [(x + w * across).round(), (y + h * down).round()];
+                        let at = [pointer[0] / was - from[0], pointer[1] / was - from[1]];
+                        let what = || format!("{pointer:?} from {source:?} on {layout:?}");
+                        let ([left, top], now) =
+                            under_pointer(from, was, at, grab, &displays).expect("a display");
+                        let held = [(left + grab[0]) * now, (top + grab[1]) * now];
+                        assert!(
+                            (0..2).all(|axis| (held[axis] - pointer[axis]).abs() < 0.01),
+                            "{held:?} {}",
+                            what()
+                        );
+                        let opened = rect(left, top, 800.0, 450.0);
+                        let pixels = opened.times(monitor.scale.into());
+                        if pixels.overlap(monitor.area) * 2.0 <= pixels.w * pixels.h {
+                            continue;
+                        }
+                        let (index, placed) =
+                            fit_on_displays(opened, Some(now), &displays, Some(0)).expect("one");
+                        assert_eq!(index, target, "{}", what());
+                        assert!(inside(displays[target].visible, placed), "{}", what());
+                        checked += 1;
+                    }
+                }
+            }
+        }
+        assert!(checked > 100_000, "{checked}");
+    }
+
+    #[test]
+    fn a_tab_dropped_off_every_monitor_or_without_a_scaling_has_no_place_under_the_pointer() {
+        let screen = Monitor {
+            area: rect(0.0, 0.0, 1920.0, 1080.0),
+            scale: 1.0,
+        };
+        let place = |at, scale| {
+            let display = Display {
+                scale,
+                ..screen.listed()
+            };
+            under_pointer([0.0, 0.0], 1.0, at, [90.0, 70.0], &[display])
+        };
+        let held = Some(([10.0, 30.0], 1.0));
+        assert_eq!(place([100.0, 100.0], Some(1.0)), held);
+        assert_eq!(place([1920.0, 100.0], Some(1.0)), None);
+        assert_eq!(place([100.0, 100.0], None), None);
+    }
+
+    #[test]
+    fn a_window_with_a_new_size_stays_on_its_monitor_in_every_arrangement() {
+        let mut checked = 0usize;
+        for layout in arrangements() {
+            let displays: Vec<Display> = layout.iter().map(|monitor| monitor.listed()).collect();
+            for (home, monitor) in layout.iter().enumerate() {
+                let visible = displays[home].visible;
+                let scale = Some(f64::from(monitor.scale));
+                for saved in windows_on(*monitor) {
+                    for size in [[320.0, 300.0], [960.0, 900.0], [1280.0, 1200.0]] {
+                        let (index, placed) =
+                            fit_resized(saved, size, scale, &displays, Some(0)).expect("a display");
+                        let what = || format!("{saved:?} now {size:?} on {layout:?}");
+                        assert_eq!(index, home, "{}", what());
+                        assert!(inside(visible, placed), "{placed:?} {}", what());
+                        let fitted = [size[0].min(visible.w), size[1].min(visible.h)];
+                        assert_eq!([placed.w, placed.h], fitted, "{}", what());
                         checked += 1;
                     }
                 }

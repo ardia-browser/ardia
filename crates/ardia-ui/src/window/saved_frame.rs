@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ardia_state::model::Frame;
-use ardia_state::window_fit::{Display, Rect, beside, fit_on_displays};
+use ardia_state::window_fit::{Display, Rect, beside, fit_on_displays, fit_resized};
 use ardia_state::windows::{BrowserWindow, WindowKind};
 use ardia_state::{Action, BrowserState, WindowId};
 use gpui::{
@@ -52,21 +52,23 @@ pub fn place_like_last(
     note(host, &window.id, (frame, last.maximized));
 }
 
-fn open_frames(cx: &mut App) -> Vec<Rect> {
+fn open_frames(scale: Option<f64>, cx: &mut App) -> Vec<Rect> {
     let windows = cx.windows().into_iter();
     let browsers = windows.filter_map(|window| window.downcast::<BrowserWindowView>());
     browsers
         .filter_map(|browser| {
-            let bounds = browser.update(cx, |_, window, _| window.window_bounds());
-            match bounds.ok()? {
-                WindowBounds::Windowed(bounds) => Some(fit_rect(bounds)),
+            let live = browser.update(cx, |_, window, cx| {
+                (window.window_bounds(), scale_of(window, cx))
+            });
+            match live.ok()? {
+                (WindowBounds::Windowed(bounds), now) if now == scale => Some(fit_rect(bounds)),
                 _ => None,
             }
         })
         .collect()
 }
 
-fn connected(cx: &App) -> impl Iterator<Item = (DisplayId, Display)> {
+pub fn connected(cx: &App) -> impl Iterator<Item = (DisplayId, Display)> {
     cx.displays().into_iter().flat_map(|display| {
         let id = display.id();
         let scale = display.coordinate_scale().map(f64::from);
@@ -121,8 +123,9 @@ pub fn restore(
             {
                 fitted = asked;
             }
+            let now = shapes[index].scale;
             let spot = if may_step_aside {
-                beside(fitted, &open_frames(cx), shapes[index].visible)
+                beside(fitted, &open_frames(now, cx), shapes[index].visible)
             } else {
                 fitted
             };
@@ -131,7 +134,6 @@ pub fn restore(
                 options.display_id = Some(ids[index]);
                 options.restore_position = true;
             }
-            let now = shapes[index].scale;
             let learned = has_frame && scale.is_none() && now.is_some() && spot == asked;
             aside = (spot != fitted || learned)
                 .then(|| Frame::new(spot.x, spot.y, spot.w, spot.h).at_scale(now));
@@ -145,11 +147,11 @@ pub fn restore(
     aside
 }
 
-pub fn fit_to_displays(options: &mut WindowOptions, scale: Option<f64>, cx: &App) {
+pub fn fit_to_displays(options: &mut WindowOptions, saved: Frame, cx: &App) {
     let displays: Vec<(DisplayId, Display)> = connected(cx).collect();
     fit_among(
         options,
-        scale,
+        saved,
         &displays,
         cx.primary_display().map(|primary| primary.id()),
     );
@@ -157,7 +159,7 @@ pub fn fit_to_displays(options: &mut WindowOptions, scale: Option<f64>, cx: &App
 
 fn fit_among(
     options: &mut WindowOptions,
-    scale: Option<f64>,
+    saved: Frame,
     displays: &[(DisplayId, Display)],
     primary: Option<DisplayId>,
 ) {
@@ -166,7 +168,14 @@ fn fit_among(
     };
     let shapes: Vec<Display> = displays.iter().map(|(_, shape)| *shape).collect();
     let primary = displays.iter().position(|(id, _)| Some(*id) == primary);
-    if let Some((index, fitted)) = fit_on_displays(fit_rect(bounds), scale, &shapes, primary) {
+    let Rect { w, h, .. } = fit_rect(bounds);
+    let place = Rect {
+        x: saved.x,
+        y: saved.y,
+        w: saved.width,
+        h: saved.height,
+    };
+    if let Some((index, fitted)) = fit_resized(place, [w, h], saved.scale, &shapes, primary) {
         options.window_bounds = Some(WindowBounds::Windowed(pixel_bounds(fitted)));
         options.display_id = Some(displays[index].0);
         options.restore_position = true;
@@ -480,7 +489,8 @@ mod tests {
                 window_bounds: Some(WindowBounds::Windowed(frame)),
                 ..WindowOptions::default()
             };
-            fit_among(&mut options, None, &displays, Some(left));
+            let saved = Frame::new(x.into(), 80.0, 1000.0, 700.0);
+            fit_among(&mut options, saved, &displays, Some(left));
             assert_eq!(options.display_id, Some(display));
             assert_eq!(options.window_bounds, Some(WindowBounds::Windowed(frame)));
         }
@@ -500,7 +510,7 @@ mod tests {
                 crate::UtilityPlacement {
                     origin: Some([0.0, 0.0]),
                     size: minimum,
-                    scale: None,
+                    saved: Some(Frame::new(0.0, 0.0, minimum[0].into(), minimum[1].into())),
                     shown: true,
                 },
                 minimum,
@@ -803,8 +813,98 @@ mod tests {
                 window_bounds: bounds,
                 ..WindowOptions::default()
             };
-            cx.update(|cx| fit_to_displays(&mut options, scale, cx));
+            let saved = saved.frame.expect("a place");
+            cx.update(|cx| fit_to_displays(&mut options, saved, cx));
             assert_eq!(options.display_id, Some(screen), "settings {scale:?}");
+        }
+    }
+
+    #[gpui::test]
+    fn a_tab_dropped_on_another_screen_opens_under_the_pointer(cx: &mut TestAppContext) {
+        if !APP_SAVES_FRAMES {
+            return;
+        }
+        let browser = crate::tests::support::Browser::open(cx);
+        let tab = browser.new_tab(cx, "https://example.com/dropped");
+        let first = cx.update(|cx| cx.primary_display().expect("a display").id());
+        let second = DisplayId::new(65537);
+        let doubled = Bounds::new(point(px(960.), px(0.)), size(px(1920.), px(1080.)));
+        cx.simulate_display_beside(second, doubled);
+        cx.simulate_display_scale(first, 1.);
+        cx.simulate_display_scale(second, 2.);
+        let source = Bounds::new(point(px(1050.), px(50.)), size(px(800.), px(450.)));
+        let live = browser.update(cx, |_, window, _| window.bounds());
+        for (bounds, corner) in [
+            (WindowBounds::Windowed(source), source.origin),
+            (WindowBounds::Maximized(source), live.origin),
+        ] {
+            cx.simulate_unconfirmed_window_bounds(browser.handle.into(), bounds);
+            browser.act(
+                cx,
+                Action::SetWindowFrame {
+                    window: browser.window.clone(),
+                    frame: placement(bounds, Some(2.)).map(|(frame, _)| frame),
+                    maximized: false,
+                    fitted: false,
+                },
+            );
+            let (x, y) = (f32::from(corner.x), f32::from(corner.y));
+            let at = (750. - x, 120. - y);
+            browser.update(cx, |view, window, cx| {
+                view.tear_off(vec![tab.clone()], at, window, cx);
+            });
+            let state = browser.state();
+            let torn = state.windows.values().find(|w| w.tab_ids.contains(&tab));
+            let torn = torn.expect("a new window");
+            assert_ne!(torn.id, browser.window);
+            let place = Frame::new(1410.0, 170.0, 800.0, 450.0).at_scale(Some(1.0));
+            assert_eq!(torn.frame, Some(place), "{bounds:?}");
+            let mut options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    point(px(1410.), px(170.)),
+                    source.size,
+                ))),
+                ..WindowOptions::default()
+            };
+            cx.update(|cx| restore(&mut options, torn, Opening::New, cx));
+            assert_eq!(options.display_id, Some(first), "{bounds:?}");
+            browser.act(
+                cx,
+                Action::MoveTabs {
+                    tabs: vec![tab.clone()],
+                    window: browser.window.clone(),
+                    before: None,
+                },
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn a_window_on_a_screen_with_another_scaling_is_not_stepped_aside_from(
+        cx: &mut TestAppContext,
+    ) {
+        if !APP_SAVES_FRAMES {
+            return;
+        }
+        let browser = crate::tests::support::Browser::open(cx);
+        let first = cx.update(|cx| cx.primary_display().expect("a display").id());
+        let live = browser.update(cx, |_, window, _| window.scale_factor());
+        let bounds = browser.update(cx, |_, window, _| WindowBounds::Windowed(window.bounds()));
+        for (scale, aside) in [(live, true), (live * 2., false)] {
+            cx.simulate_display_scale(first, scale);
+            let mut saved = BrowserWindow::new(
+                WindowId::from("w"),
+                WindowKind::Main,
+                ProfileId::default_profile(),
+                0,
+            );
+            saved.frame = placement(bounds, Some(scale.into())).map(|(frame, _)| frame);
+            let mut options = WindowOptions {
+                window_bounds: Some(bounds),
+                ..WindowOptions::default()
+            };
+            let moved = cx.update(|cx| restore(&mut options, &saved, Opening::New, cx));
+            assert_eq!(moved.is_some(), aside, "{scale}");
         }
     }
 

@@ -2392,7 +2392,7 @@ impl X11Client {
         state
             .clipboard
             .set(
-                &item,
+                item,
                 clipboard::ClipboardKind::Primary,
                 clipboard::WaitConfig::None,
             )
@@ -2402,18 +2402,18 @@ impl X11Client {
 
     pub(crate) fn write_to_clipboard(&self, item: gpui::ClipboardItem) -> bool {
         let mut state = self.0.borrow_mut();
-        let written = state
+        let offered = state
             .clipboard
             .set(
-                &item,
+                item,
                 clipboard::ClipboardKind::Clipboard,
                 clipboard::WaitConfig::None,
             )
             .context("X11: Failed to write to clipboard (clipboard)")
-            .log_with_level(log::Level::Debug)
-            .is_some();
+            .log_with_level(log::Level::Debug);
+        let written = offered.is_some();
         if written {
-            state.clipboard_item.replace(item);
+            state.clipboard_item = offered;
         }
         written
     }

@@ -47,7 +47,7 @@ use x11rb::{
 };
 
 use crate::linux::platform::clipboard_image;
-use gpui::{ClipboardItem, Image, ImageFormat, hash};
+use gpui::{ClipboardEntry, ClipboardItem, Image, ImageFormat, hash};
 use strum::IntoEnumIterator;
 
 type Result<T, E = Error> = std::result::Result<T, E>;
@@ -985,18 +985,24 @@ impl Clipboard {
 
     pub(crate) fn set(
         &self,
-        item: &ClipboardItem,
+        mut item: ClipboardItem,
         selection: ClipboardKind,
         wait: WaitConfig,
-    ) -> Result<()> {
+    ) -> Result<ClipboardItem> {
+        let text_format = self.inner.atoms.UTF8_STRING;
         let data = clipboard_data(
-            item,
+            &item,
             selection,
             |format| self.image_format_atom(format),
-            self.inner.atoms.UTF8_STRING,
+            text_format,
             self.inner.server.conn.maximum_request_bytes(),
         )?;
-        self.inner.write(data, selection, wait)
+        if data.iter().all(|data| data.format == text_format) {
+            item.entries
+                .retain(|entry| !matches!(entry, ClipboardEntry::Image(_)));
+        }
+        self.inner.write(data, selection, wait)?;
+        Ok(item)
     }
 
     fn image_format_atom(&self, format: ImageFormat) -> Atom {
@@ -1391,22 +1397,22 @@ mod tests {
             inner: owner.clone(),
         });
         let offers = |item: &ClipboardItem, format| {
-            clipboard.set(item, ClipboardKind::Clipboard, WaitConfig::None)?;
+            let cached = clipboard.set(item.clone(), ClipboardKind::Clipboard, WaitConfig::None)?;
             owner.server.conn.sync().unwrap();
-            owner.read_single(&reader, ClipboardKind::Clipboard, format)
+            let read = owner.read_single(&reader, ClipboardKind::Clipboard, format)?;
+            Ok::<_, Error>((cached, read.bytes))
         };
         let largest = owner.server.conn.maximum_request_bytes() - 28;
         let picture = |bytes| Image::from_bytes(ImageFormat::Png, vec![0; bytes]);
-        let whole = offers(
-            &ClipboardItem::new_image(&picture(largest)),
-            owner.atoms.PNG__MIME,
-        );
-        assert_eq!(whole.unwrap().bytes.len(), largest);
+        let whole = ClipboardItem::new_image(&picture(largest));
+        let (cached, bytes) = offers(&whole, owner.atoms.PNG__MIME).unwrap();
+        assert!(cached == whole && bytes.len() == largest);
         let mixed = ClipboardItem {
             entries: vec![picture(largest + 1).into(), "beside it".to_owned().into()],
         };
-        let text = offers(&mixed, owner.atoms.UTF8_STRING).unwrap();
-        assert_eq!(text.bytes, b"beside it");
+        let (cached, bytes) = offers(&mixed, owner.atoms.UTF8_STRING).unwrap();
+        assert_eq!(bytes, b"beside it");
+        assert!(cached == ClipboardItem::new_string("beside it".into()));
         let alone = ClipboardItem::new_image(&picture(largest + 1));
         assert!(offers(&alone, owner.atoms.PNG__MIME).is_err());
         let kept = owner.read_single(&reader, ClipboardKind::Clipboard, owner.atoms.UTF8_STRING);
@@ -1418,6 +1424,8 @@ mod tests {
             .unwrap();
         owner.server.conn.flush().unwrap();
         worker.join().unwrap();
+        drop(std::mem::ManuallyDrop::into_inner(clipboard));
+        assert_eq!(Arc::strong_count(&owner), 1, "the connection closes");
     }
 
     #[test]

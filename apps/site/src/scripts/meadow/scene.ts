@@ -320,6 +320,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
   let softAt = -Infinity;
   let skatedAt = NaN;
   let cellTablesOff = !gl.getExtension("EXT_color_buffer_float");
+  let cellTablesProven = false;
   let searchBatch: ProgramBatch<"search"> | null = null;
   let searchProgram: Program | null = null;
   const maxTableSize = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
@@ -733,6 +734,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
       canvas.height = height;
       framing = frameFor(width / height, stack.clear, stack.horizon);
       particles.resize(cssWidth, cssHeight);
+      refresh.forget();
       needsRender = true;
     }
     const paintWidth = Math.max(1, Math.round(width * PAINT_SCALE));
@@ -895,8 +897,8 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     someSlots = new Uint16Array(strokeSlots.length);
     strokeTiles = new Uint16Array(0);
     refresh.forget();
-    cellTable = { canvasWidth: width, canvasHeight: height, dpr, columns, rows, shape, stroke, framebuffer, strokeColor, strokeRelief, depth, strokeFramebuffer, verified: false };
-    return null;
+    cellTable = { canvasWidth: width, canvasHeight: height, dpr, columns, rows, shape, stroke, framebuffer, strokeColor, strokeRelief, depth, strokeFramebuffer, verified: cellTablesProven };
+    return cellTablesProven ? cellTable : null;
   };
 
   const verifyTables = () => {
@@ -921,6 +923,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     const { framebuffer, strokeFramebuffer } = cellTable;
     if ([framebuffer, strokeFramebuffer].every((target) => framebufferComplete(target))) {
       cellTable.verified = true;
+      cellTablesProven = true;
       needsRender = true;
       return;
     }
@@ -2415,6 +2418,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
   const onRestored = () => {
     lost = false;
     cellTablesOff = !gl.getExtension("EXT_color_buffer_float");
+    cellTablesProven = false;
     clock = new GpuClock(gl);
     bakeStrip = 0;
     brushUploaded = false;

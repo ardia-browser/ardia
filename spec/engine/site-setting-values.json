@@ -1,0 +1,28 @@
+{
+  "chromium": "159.0.8154.112",
+  "values": {
+    "popups": ["allow", "block"],
+    "camera": ["allow", "block", "ask"],
+    "microphone": ["allow", "block", "ask"],
+    "location": ["allow", "block", "ask"],
+    "notifications": ["allow", "block", "ask"],
+    "sound": ["allow", "block"],
+    "autoplay": ["allow", "block"],
+    "autoPictureInPicture": ["allow", "block", "ask"],
+    "javascript": ["allow", "block"],
+    "images": ["allow", "block"],
+    "clipboard": ["allow", "block", "ask"],
+    "automaticDownloads": ["allow", "block", "ask"],
+    "cookies": ["allow", "block"],
+    "midi": ["allow", "block", "ask"],
+    "sensors": ["allow", "block", "ask"],
+    "windowManagement": ["allow", "block", "ask"],
+    "localFonts": ["allow", "block", "ask"],
+    "idleDetection": ["allow", "block", "ask"],
+    "storageAccess": ["allow", "block", "ask"],
+    "fileSystem": ["allow", "block", "ask"],
+    "keyboardLock": ["allow", "block", "ask"],
+    "pointerLock": ["allow", "block", "ask"],
+    "cameraPanTiltZoom": ["allow", "block", "ask"]
+  }
+}

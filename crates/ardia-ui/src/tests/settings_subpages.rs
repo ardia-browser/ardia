@@ -9,7 +9,7 @@ use super::support::{
     send_settings_command as send, shown,
 };
 use crate::UiHost;
-use crate::mock::MockUiHost;
+use crate::mock::{HostCall, MockUiHost};
 use crate::msg::Msg;
 use crate::primitives::text_input::TextInput;
 use crate::settings::SettingsWindowView;
@@ -514,6 +514,51 @@ fn site_pages_set_permissions_and_clear_data(cx: &mut TestAppContext) {
             "Cleared 2 cookies and site data.".to_owned()
         ))
     );
+}
+
+#[gpui::test]
+fn a_site_menu_offers_ask_only_where_the_engine_takes_it(cx: &mut TestAppContext) {
+    let (host, handle) = settings(cx);
+    let profile = profile(&host);
+    host.set_settings_value(
+        SettingsQuery::SiteOrigins(profile.clone()),
+        json!({"origins": ["https://maps.example"]}),
+    );
+    host.set_settings_value(
+        SettingsQuery::Site(profile, "https://maps.example".into()),
+        json!({
+            "popups": {"value": "block", "isDefault": true},
+            "camera": {"value": "ask", "isDefault": true},
+            "autoPictureInPicture": {"value": "ask", "isDefault": true},
+            "cookies": {"value": "allow", "isDefault": false},
+        }),
+    );
+    host.set_menu_pick(Some(None));
+    click(cx, handle.into(), "settings-pane:Profiles");
+    click(cx, handle.into(), "setting:profiles.siteSettings");
+    click(cx, handle.into(), "site:https://maps.example");
+    let with_ask = vec!["Default", "Allow", "Block", "Ask"];
+    let without = vec!["Default", "Allow", "Block"];
+    for (popup, offered) in [
+        ("popup:siteSetting:popups", &without),
+        ("popup:siteSetting:camera", &with_ask),
+        ("popup:siteSetting:autoPictureInPicture", &with_ask),
+        ("popup:siteSetting:cookies", &without),
+    ] {
+        host.take_calls();
+        click(cx, handle.into(), popup);
+        let menus: Vec<Vec<String>> = host
+            .take_calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                HostCall::ShowMenu(items) => {
+                    Some(items.iter().map(|item| item.title.to_string()).collect())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(menus, std::slice::from_ref(offered), "{popup}");
+    }
 }
 
 #[gpui::test]

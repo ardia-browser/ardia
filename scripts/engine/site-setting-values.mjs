@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const HELP = `Writes spec/engine/site-setting-values.json: which of Allow, Block and Ask the pinned Chromium takes for each site
@@ -30,10 +30,9 @@ async function main() {
   if (!reply.ok) throw new Error(`${url}: ${reply.status}`);
   const registry = Buffer.from(await reply.text(), "base64").toString("utf8");
   const types = siteSettingTypes(readFileSync(at("engine/chromium/src/chrome/browser/ardia/ac_site_settings.cc"), "utf8"));
-  const values = Object.fromEntries(Object.entries(types).map(([name, type]) => [name, valuesIn(registry, type)]));
-  const lines = Object.entries(values).map(([name, taken]) => `    ${JSON.stringify(name)}: ${JSON.stringify(taken).replaceAll(",", ", ")}`);
-  writeFileSync(at(FILE), `{\n  "chromium": ${JSON.stringify(chromium)},\n  "values": {\n${lines.join(",\n")}\n  }\n}\n`);
+  const lines = Object.entries(types).map(([name, type]) => `    ${JSON.stringify(name)}: { "type": ${JSON.stringify(type)}, "takes": ${JSON.stringify(valuesIn(registry, type)).replaceAll(",", ", ")} }`);
+  writeFileSync(at(FILE), `{\n  "chromium": ${JSON.stringify(chromium)},\n  "settings": {\n${lines.join(",\n")}\n  }\n}\n`);
   console.log(`wrote ${FILE} for Chromium ${chromium}`);
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) await main();
+if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) await main();

@@ -7,12 +7,13 @@ const RULE = `${ui}/site/choices.rs`;
 const AGAIN = "run node scripts/engine/site-setting-values.mjs";
 
 test("Ardia offers Ask for exactly the site settings whose Ask the pinned Chromium takes", () => {
-  const { chromium, values } = JSON.parse(read("spec/engine/site-setting-values.json"));
+  const { chromium, settings } = JSON.parse(read("spec/engine/site-setting-values.json"));
   assert.equal(chromium, pinnedChromium(read("engine/patches/build/env.sh")), AGAIN);
-  assert.deepEqual(Object.keys(values), Object.keys(siteSettingTypes(read("engine/chromium/src/chrome/browser/ardia/ac_site_settings.cc"))), AGAIN);
-  for (const [name, taken] of Object.entries(values)) assert.deepEqual(taken.slice(0, 2), ["allow", "block"], name);
+  const recorded = Object.fromEntries(Object.entries(settings).map(([name, { type }]) => [name, type]));
+  assert.deepEqual(recorded, siteSettingTypes(read("engine/chromium/src/chrome/browser/ardia/ac_site_settings.cc")), AGAIN);
+  for (const [name, { takes }] of Object.entries(settings)) assert.deepEqual(takes.slice(0, 2), ["allow", "block"], name);
   const neverAsks = quoted(production(read(RULE)).match(/const NEVER_ASKS: [^=]+= \[([^\]]*)\]/)[1]);
-  assert.deepEqual(neverAsks.toSorted(), Object.keys(values).filter((name) => !values[name].includes("ask")).toSorted());
+  assert.deepEqual(neverAsks.toSorted(), Object.keys(settings).filter((name) => !settings[name].takes.includes("ask")).toSorted());
 });
 
 test("every place that offers or takes a site setting's value asks the one rule", () => {

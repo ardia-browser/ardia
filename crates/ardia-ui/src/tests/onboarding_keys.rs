@@ -145,18 +145,26 @@ fn no_welcome_question_shows_mac_words_or_signs_off_the_mac(cx: &mut TestAppCont
 
 #[gpui::test]
 fn the_last_welcome_step_names_the_tabs_when_they_sit_on_top(cx: &mut TestAppContext) {
-    let (_, handle) = onboarding_window(cx);
-    for (layout, label) in [
-        ("sidebar", "Hide the sidebar for more room"),
-        ("top", "Hide the tabs for more room"),
+    use ardia_state::model::TabLayout;
+
+    let (host, handle) = onboarding_window(cx);
+    let window = host.store().snapshot().main_window_for(None).cloned();
+    for (layout, answer, label) in [
+        (TabLayout::Sidebar, "top", "Hide the sidebar for more room"),
+        (TabLayout::Top, "sidebar", "Hide the tabs for more room"),
     ] {
         handle.with_view(cx, |view, _, cx| {
-            let answer = serde_json::json!(layout);
+            let answer = serde_json::json!(answer);
             view.change(patch(&[("tabLayout", answer)]), false, cx);
-            let shown = view.outro_shortcuts();
-            assert_eq!(shown.len(), 3, "{layout}");
-            assert_eq!(shown[2].1, label, "{layout}");
         });
+        host.dispatch(ardia_state::Action::SetTabLayout {
+            window: window.clone(),
+            layout,
+        });
+        cx.run_until_parked();
+        let shown = handle.read_view(cx, |view, _| view.outro_shortcuts());
+        assert_eq!(shown.len(), 3, "{layout:?}");
+        assert_eq!(shown[2].1, label, "the window's layout, not the answer");
     }
 }
 

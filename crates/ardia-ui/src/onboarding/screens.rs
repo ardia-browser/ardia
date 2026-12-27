@@ -1058,7 +1058,7 @@ impl OnboardingWindowView {
     }
 
     pub(crate) fn outro_shortcuts(&self) -> Vec<(String, &'static str)> {
-        let top = self.flow.resolve_str("tabLayout", &self.context()) == "top";
+        let top = self.context().setting("tabLayout") == "top";
         let mut shown: Vec<String> = Vec::new();
         copy::outro_commands(top)
             .into_iter()

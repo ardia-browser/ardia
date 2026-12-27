@@ -48,9 +48,10 @@ enum End {
     TearOffPane,
     MovePane,
     Forget,
+    Replace,
 }
 
-const ENDS: [End; 12] = [
+const ENDS: [End; 13] = [
     End::Close,
     End::CloseInFront,
     End::CloseOthers,
@@ -63,6 +64,7 @@ const ENDS: [End; 12] = [
     End::TearOffPane,
     End::MovePane,
     End::Forget,
+    End::Replace,
 ];
 
 impl End {
@@ -274,6 +276,10 @@ impl Split {
                 index: self.w.order(&self.one).len(),
             },
             End::Forget => Action::ForgetTabs { tabs: vec![beside] },
+            End::Replace => Action::PutTabInPane {
+                pane: self.pane.clone(),
+                tab: self.front.clone(),
+            },
         }
     }
 
@@ -567,6 +573,50 @@ fn a_pin_keeps_its_details_when_a_pane_on_its_page_moves_to_another_window() {
             s.end(end, &why);
             assert_eq!(pins(&s), before, "{why}");
             assert!(is_open(&s.w, page), "{why}");
+        }
+    }
+}
+
+#[test]
+fn a_pane_left_beside_its_loaded_pin_keeps_its_own_name() {
+    for end in ENDS.into_iter().filter(|end| !end.moves_the_pane()) {
+        for (again, name) in PINNED
+            .into_iter()
+            .flat_map(|again| [(again, None), (again, Some("Half"))])
+        {
+            for with_the_pin in [false, true] {
+                let why = format!("again as {again:?}, {end:?}, {name:?}, {with_the_pin}");
+                let mut s = Split::with_pane_pinned_again(Pinned::Row, again, Pane::AtHome);
+                personalize(&mut s);
+                let key = s.w.state.tabs[&s.again].pin_key().to_owned();
+                let mut tabs = s.w.order(&s.two).into_iter();
+                let its_pin = |t: &TabId| s.w.state.tabs[t].pin_key() == key;
+                let pin = tabs.find(its_pin).expect("a pin");
+                show(&mut s.w, &pin);
+                let pin = s.w.active(&s.two);
+                go_to(&mut s.w, &pin, NEXT);
+                s.w.act(Action::RenameTab {
+                    tab: s.pane.clone(),
+                    title: name.map(Into::into),
+                });
+                s.w.act(Action::ActivateTab {
+                    tab: s.pane.clone(),
+                });
+                go_to(&mut s.w, &s.pane.clone(), NEXT);
+                assert!(s.w.state.tabs[&pin].page.has_page(), "{why}: the pin sleeps");
+                let before = pins(&s);
+                let mut action = s.ending(end);
+                if let (true, Action::CloseTabs { tabs, .. }) = (with_the_pin, &mut action) {
+                    tabs.push(pin.clone());
+                }
+                act_and_lose_nothing(&mut s.w, action, &why);
+                assert_eq!(pins(&s), before, "{why}");
+                let pane = &s.w.state.tabs[&s.pane];
+                if !s.w.state.in_pinned_container(s.pane.as_str()) {
+                    assert_eq!(pane.custom_title.as_deref(), name, "{why}");
+                    assert_eq!((&pane.custom_icon, &pane.tile_letters), (&None, &None), "{why}");
+                }
+            }
         }
     }
 }

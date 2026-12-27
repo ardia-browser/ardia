@@ -34,6 +34,49 @@ index 46fc48e..5f5ba47 100644
    }
  
    if (!browser->GetWindow()->IsActive()) {
+diff --git a/chrome/browser/extensions/api/side_panel/side_panel_api.cc b/chrome/browser/extensions/api/side_panel/side_panel_api.cc
+index 99e9cc3..91cbeef 100644
+--- a/chrome/browser/extensions/api/side_panel/side_panel_api.cc
++++ b/chrome/browser/extensions/api/side_panel/side_panel_api.cc
+@@ -8,10 +8,14 @@
+ 
+ #include "base/types/expected.h"
+ #include "base/values.h"
++#include "build/build_config.h"
+ #include "chrome/browser/extensions/api/side_panel/side_panel_service.h"
+ #include "chrome/browser/extensions/chrome_extension_function_details.h"
+ #include "chrome/browser/extensions/extension_tab_util.h"
+ #include "chrome/common/extensions/api/side_panel.h"
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
++#include "chrome/browser/extensions/ardia_app_windows.h"
++#endif
+ 
+ namespace extensions {
+ 
+@@ -89,6 +93,11 @@ ExtensionFunction::ResponseAction SidePanelOpenFunction::RunFunction() {
+   }
+ 
+   if (params->options.window_id) {
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
++    if (ardia_app_windows::HasNoWebTab(this, *params->options.window_id)) {
++      return RespondNow(Error("The specified window has no web tab."));
++    }
++#endif
+     // Resolve the window ID. This handles e.g. the `WINDOW_ID_CURRENT` constant
+     // by converting it to the concrete window ID. See crbug.com/466946001.
+     std::string error;
+@@ -155,6 +164,11 @@ ExtensionFunction::ResponseAction SidePanelCloseFunction::RunFunction() {
+         params->options.window_id, include_incognito_information());
+   } else {
+     CHECK(params->options.window_id);
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
++    if (ardia_app_windows::HasNoWebTab(this, *params->options.window_id)) {
++      return RespondNow(Error("The specified window has no web tab."));
++    }
++#endif
+     close_panel_result = service->CloseSidePanelForWindow(
+         *extension(), browser_context(), *params->options.window_id,
+         include_incognito_information());
 diff --git a/chrome/browser/extensions/api/tabs/tabs_api.cc b/chrome/browser/extensions/api/tabs/tabs_api.cc
 index a62d1e8..7839556 100644
 --- a/chrome/browser/extensions/api/tabs/tabs_api.cc
@@ -954,10 +997,10 @@ index 719c121..7a613fa 100644
        profile_->IsSameOrParent(window_controller->profile())) {
 diff --git a/chrome/browser/extensions/ardia_app_windows.cc b/chrome/browser/extensions/ardia_app_windows.cc
 new file mode 100644
-index 0000000..64fdc13
+index 0000000..f5e57ee
 --- /dev/null
 +++ b/chrome/browser/extensions/ardia_app_windows.cc
-@@ -0,0 +1,1572 @@
+@@ -0,0 +1,1577 @@
 +#include "chrome/browser/extensions/ardia_app_windows.h"
 +
 +#include <algorithm>
@@ -2499,6 +2542,11 @@ index 0000000..64fdc13
 +                                             window->profile.get());
 +}
 +
++bool HasNoWebTab(ExtensionFunction* function, int window_id) {
++  const std::optional<int> seen = SeenWindowId(function, window_id);
++  return seen && TabsOf(*seen).empty();
++}
++
 +bool OpenerHostsNewTab(ExtensionFunction* function,
 +                       int window_id,
 +                       content::WebContents& opener) {
@@ -2532,10 +2580,10 @@ index 0000000..64fdc13
 +}
 diff --git a/chrome/browser/extensions/ardia_app_windows.h b/chrome/browser/extensions/ardia_app_windows.h
 new file mode 100644
-index 0000000..bbc1dcc
+index 0000000..1183e6d
 --- /dev/null
 +++ b/chrome/browser/extensions/ardia_app_windows.h
-@@ -0,0 +1,156 @@
+@@ -0,0 +1,157 @@
 +#ifndef CHROME_BROWSER_EXTENSIONS_ARDIA_APP_WINDOWS_H_
 +#define CHROME_BROWSER_EXTENSIONS_ARDIA_APP_WINDOWS_H_
 +
@@ -2681,6 +2729,7 @@ index 0000000..bbc1dcc
 +                       content::WebContents& opener);
 +BrowserWindowInterface* OpenEmptyWindowAnchor(ExtensionFunction* function,
 +                                              int window_id);
++bool HasNoWebTab(ExtensionFunction* function, int window_id);
 +std::optional<Placement> TakePlacement(content::WebContents* contents);
 +base::DictValue WindowValue(int window_id,
 +                            const Extension* extension,

@@ -3758,6 +3758,17 @@ class ExtensionWindowsWiringTests(unittest.TestCase):
             r'\+      return RespondNow\(Error\(kOpenPopupInactiveWindow\)\);',
         )
 
+    def test_a_side_panel_call_for_a_window_without_a_web_tab_fails(self):
+        start = self.patch.index('+++ b/chrome/browser/extensions/api/side_panel/side_panel_api.cc')
+        panel = self.patch[start:self.patch.index('\ndiff --git ', start)]
+        refusal = (r'\+    if \(ardia_app_windows::HasNoWebTab\(this, \*params->options\.window_id\)\) \{\n'
+                   r'\+      return RespondNow\(Error\("[^"]+"\)\);\n\+    \}\n\+#endif\n')
+        self.assertRegex(panel, r'SidePanelOpenFunction::RunFunction\(\) \{[^@]*' + refusal + r'     // Resolve the window ID')
+        self.assertRegex(panel, refusal + r'     close_panel_result = service->CloseSidePanelForWindow\(')
+        lacks = patch_function(self.patch, '+bool HasNoWebTab(')
+        self.assertIn('seen = SeenWindowId(function, window_id);', lacks)
+        self.assertIn('return seen && TabsOf(*seen).empty();', lacks)
+
     def test_the_first_tab_of_an_empty_window_gets_its_own_page(self):
         create = patch_function(self.patch, 'ExtensionFunction::ResponseAction TabsCreateFunction::Run() {')
         self.assertRegex(create, r'if \(!browser\) \{\n\+    browser = ardia_app_windows::OpenEmptyWindowAnchor\(')

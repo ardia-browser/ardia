@@ -780,6 +780,7 @@ impl LifecycleBook {
     ) {
         self.slept_at.insert(tab.clone(), (now, consent.cloned()));
         self.kept_at.remove(tab);
+        self.unused_refused.remove(tab);
         ardia_telemetry::counts::add_for(consent, "tabs_slept_over_budget", 1);
         let under = match pressure {
             MemoryPressure::Warning => Some("tabs_slept_under_memory_warning"),
@@ -1809,7 +1810,11 @@ impl AppCoordinator {
     }
 
     pub(crate) fn mark_slept(&self, tab: &TabId) {
-        self.bridge.lock().runtime_mut(tab).applied_mut().asleep = true;
+        {
+            let mut bridge = self.bridge.lock();
+            bridge.lifecycle.unused_refused.remove(tab);
+            bridge.runtime_mut(tab).applied_mut().asleep = true;
+        }
         self.suspend_media_for_discard(tab);
         self.dispatch_quietly(Action::SleepTabs {
             tabs: vec![tab.clone()],

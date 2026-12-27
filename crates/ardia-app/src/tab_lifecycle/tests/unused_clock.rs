@@ -25,7 +25,7 @@ enum Step {
     LetGo,
 }
 
-const STEPS: [Step; 8] = [
+const STEPS: [Step; 9] = [
     Step::Nothing,
     Step::ClockBack,
     Step::ClockForward,
@@ -33,6 +33,7 @@ const STEPS: [Step; 8] = [
     Step::Refuse(6),
     Step::Refuse(26),
     Step::Refuse(104),
+    Step::Refuse(RECENTLY_VISIBLE),
     Step::LetGo,
 ];
 
@@ -44,6 +45,7 @@ struct Model {
     passed: Millis,
     clock_moved: Millis,
     hidden_at: Millis,
+    engine_seen_at: Millis,
     keeps: Option<i32>,
     let_go_at: Millis,
     wakeups: u32,
@@ -66,6 +68,7 @@ impl Model {
             passed: 0,
             clock_moved: 0,
             hidden_at: 0,
+            engine_seen_at: 0,
             keeps: None,
             let_go_at: 0,
             wakeups: 0,
@@ -80,16 +83,21 @@ impl Model {
     fn restart(&mut self) {
         (self.passed, self.clock_moved, self.wakeups) = (0, 0, 0);
         self.keeps = None;
-        self.world.app.store().replace(self.awake.clone());
+        self.wake_unseen();
         {
             let mut bridge = self.world.app.bridge.lock();
-            let tab = &self.world.hidden[0];
-            bridge.lifecycle.forget_tab(tab);
-            bridge.runtime_mut(tab).applied_mut().asleep = false;
+            bridge.lifecycle.forget_tab(&self.world.hidden[0]);
             bridge.lifecycle.unused_slot = None;
         }
         self.visit();
         self.tick();
+    }
+
+    fn wake_unseen(&self) {
+        self.world.app.store().replace(self.awake.clone());
+        let mut bridge = self.world.app.bridge.lock();
+        let runtime = bridge.runtime_mut(&self.world.hidden[0]);
+        runtime.applied_mut().asleep = false;
     }
 
     fn visit(&mut self) {
@@ -103,9 +111,14 @@ impl Model {
         bridge.lifecycle.note_on_screen(tab, now);
         bridge.lifecycle.note_off_screen(tab, now);
         self.hidden_at = self.passed;
+        self.engine_seen_at = self.passed;
     }
 
     fn take(&mut self, step: Step) {
+        let engine_saw = self.keeps == Some(RECENTLY_VISIBLE);
+        if engine_saw && matches!(step, Step::Refuse(_) | Step::LetGo) {
+            self.engine_seen_at = self.passed;
+        }
         match step {
             Step::Nothing => {}
             Step::ClockBack => self.clock_moved -= 3 * HOUR_MS,
@@ -124,7 +137,7 @@ impl Model {
         if self.keeps == Some(RECENTLY_VISIBLE) {
             return 0;
         }
-        (self.passed - self.hidden_at - ENGINE_LAG_MS).max(0)
+        (self.passed - self.engine_seen_at - ENGINE_LAG_MS).max(0)
     }
 
     fn tick(&self) -> usize {
@@ -163,6 +176,7 @@ impl Model {
                 return None;
             }
             assert!(wait > 0, "a loop without a pause, {path:?}");
+            assert!(wait <= self.window_ms, "more than a full wait, {path:?}");
             self.passed += wait - 1;
             assert!(!self.needs_main(), "due before the timer, {path:?}");
             self.passed += 1;
@@ -196,8 +210,14 @@ impl Model {
         self.take(Step::LetGo);
         let could_sleep = self
             .let_go_at
-            .max(self.hidden_at + WINDOW_MS + ENGINE_LAG_MS);
-        let slept = self.run_until(could_sleep + RETRY_STEP_MS, path);
+            .max(self.engine_seen_at + WINDOW_MS + ENGINE_LAG_MS);
+        let engine_saw = |step: &Step| matches!(step, Step::Refuse(RECENTLY_VISIBLE));
+        let full_wait = if path.iter().any(engine_saw) {
+            WINDOW_MS
+        } else {
+            0
+        };
+        let slept = self.run_until(could_sleep + full_wait + RETRY_STEP_MS, path);
         assert!(slept.is_some(), "still awake a retry step later, {path:?}");
     }
 
@@ -211,6 +231,34 @@ impl Model {
         self.keeps = None;
         let slept = self.run_until(self.window_ms + 2 * UNUSED_SWEEP_MS, &[]);
         assert!(slept.is_some(), "a new full wait after code {first}");
+    }
+
+    fn next_try(&mut self) -> Millis {
+        let wait = self.wait();
+        self.passed += wait;
+        assert_eq!(self.tick(), 1);
+        wait
+    }
+
+    fn set_window(&mut self, value: &str, window_ms: Millis) {
+        self.world.unused_after(value);
+        self.window_ms = window_ms;
+    }
+
+    fn confirmed(value: &str, window_ms: Millis) -> Self {
+        let mut model = Self::new();
+        model.restart();
+        model.set_window(value, window_ms);
+        model.keeps = Some(RECENTLY_VISIBLE);
+        assert_eq!(model.next_try(), window_ms);
+        assert_eq!(model.next_try(), UNUSED_SWEEP_MS);
+        model
+    }
+
+    fn tries_again_soon(&mut self, after: &str) {
+        self.keeps = Some(RECENTLY_VISIBLE);
+        self.next_try();
+        assert_eq!(self.wait(), UNUSED_SWEEP_MS, "after {after}");
     }
 
     fn wakeups_in_a_day(&mut self, code: i32) -> u32 {
@@ -234,13 +282,66 @@ fn every_order_of_clock_changes_visits_and_refusals_sleeps_the_tab_on_time() {
 fn a_tab_the_engine_keeps_all_day_wakes_the_app_less_than_every_ten_minutes() {
     let mut model = Model::new();
     let wakeups = [6, 26, 104, RECENTLY_VISIBLE].map(|code| model.wakeups_in_a_day(code));
-    assert_eq!(wakeups, [98, 97, 97, 46]);
+    assert_eq!(wakeups, [98, 97, 97, 25]);
 }
 
 #[test]
 fn a_refusal_at_an_older_setting_never_starts_a_new_full_wait() {
     for first in [26, RECENTLY_VISIBLE] {
         Model::new().sleeps_on_time_after_the_setting_goes_to_four_hours(first);
+    }
+}
+
+#[test]
+fn a_confirmed_refusal_repeats_the_full_wait_without_a_retry_in_between() {
+    let mut model = Model::confirmed("1h", HOUR_MS);
+    for _ in 0..3 {
+        assert_eq!(model.next_try(), HOUR_MS);
+    }
+}
+
+#[test]
+fn a_confirmed_refusal_waits_no_longer_than_a_shorter_setting() {
+    let mut model = Model::confirmed("4h", 4 * HOUR_MS);
+    model.set_window("1h", HOUR_MS);
+    assert_eq!(model.wait(), HOUR_MS);
+    model.tries_again_soon("a shorter setting");
+}
+
+#[test]
+fn a_confirmed_refusal_ends_with_whatever_breaks_the_row() {
+    type Break = fn(&mut Model);
+    let breaks: [(&str, Break); 7] = [
+        ("typed text", |model| {
+            model.keeps = Some(26);
+            model.next_try();
+        }),
+        ("a longer setting", |model| {
+            model.set_window("4h", 4 * HOUR_MS)
+        }),
+        ("a visit", Model::visit),
+        ("a sleep", |model| {
+            model.world.app.mark_slept(&model.world.hidden[0]);
+            model.wake_unseen();
+        }),
+        ("a sleep over the budget", |model| {
+            let (tab, now) = (&model.world.hidden[0], model.now());
+            let mut bridge = model.world.app.bridge.lock();
+            let book = &mut bridge.lifecycle;
+            book.note_slept_over_budget(tab, now, MemoryPressure::Normal, None);
+        }),
+        ("closing", |model| {
+            let mut bridge = model.world.app.bridge.lock();
+            bridge.lifecycle.forget_tab(&model.world.hidden[0]);
+        }),
+        ("a late answer", |model| {
+            model.passed += HOUR_MS + UNUSED_SWEEP_MS
+        }),
+    ];
+    for (name, end) in breaks {
+        let mut model = Model::confirmed("1h", HOUR_MS);
+        end(&mut model);
+        model.tries_again_soon(name);
     }
 }
 

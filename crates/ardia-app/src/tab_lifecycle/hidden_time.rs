@@ -60,17 +60,21 @@ impl LifecycleBook {
         let seen_window = (veto == Some(SleepVeto::RecentlySeen)).then_some(window_ms);
         let last = self.unused_refused.remove(&tab);
         let same = last.filter(|last| last.seen_window == seen_window);
-        if seen_window.is_some()
-            && same
-                .as_ref()
-                .is_some_and(|last| now - last.ask_again_at < UNUSED_SWEEP_MS)
-        {
-            self.seen_at.insert(tab, now);
-            return;
-        }
+        let confirmed = seen_window.is_some()
+            && same.as_ref().is_some_and(|last| {
+                let full_wait_ms = if last.refusals > 1 { window_ms } else { 0 };
+                now - last.ask_again_at - full_wait_ms < UNUSED_SWEEP_MS
+            });
+        let same = same.filter(|_| confirmed || seen_window.is_none());
         let refusals = same.map_or(0, |last| last.refusals);
+        let retry_ms = if confirmed {
+            self.seen_at.insert(tab.clone(), now);
+            0
+        } else {
+            unused_retry_ms(veto, refusals)
+        };
         let refused = UnusedRefusal {
-            ask_again_at: now.saturating_add(unused_retry_ms(veto, refusals)),
+            ask_again_at: now.saturating_add(retry_ms),
             refusals: refusals.saturating_add(1),
             seen_window,
         };

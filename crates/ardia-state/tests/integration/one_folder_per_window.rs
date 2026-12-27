@@ -20,6 +20,7 @@ enum Step {
     ClosePage,
     MovePageOut,
     Split,
+    SplitWithTabOutside,
     Unsplit,
     MoveFolderOut,
     MoveFolderIn,
@@ -27,7 +28,8 @@ enum Step {
 
 type Turn = (Step, &'static str, usize);
 
-const ONE_FOLDER: [Step; 7] = [
+const ONE_FOLDER: [Step; 8] = [
+    Step::SplitWithTabOutside,
     Step::Pin,
     Step::Unpin,
     Step::LoadNewTab,
@@ -37,7 +39,9 @@ const ONE_FOLDER: [Step; 7] = [
     Step::Unsplit,
 ];
 
-const NESTED_FOLDERS: [Step; 6] = [
+const NESTED_FOLDERS: [Step; 8] = [
+    Step::Pin,
+    Step::Unpin,
     Step::LoadNewTab,
     Step::ClosePage,
     Step::MovePageOut,
@@ -156,8 +160,8 @@ impl Scene {
         let page = || own_tabs().find(|t| !is_blank(t)).cloned();
         let in_split = |t: &TabId| s.split_of(t.as_str()).is_some();
         Some(match step {
-            Step::Pin if !folder.pinned => pin(&folder.id, true),
-            Step::Unpin if folder.pinned => pin(&folder.id, false),
+            Step::Pin if !folder.pinned && folder.parent_id.is_none() => pin(&folder.id, true),
+            Step::Unpin if folder.pinned && folder.parent_id.is_none() => pin(&folder.id, false),
             Step::MoveFolderOut if folder.parent_id.is_some() => {
                 nest(&folder.id, folder.pinned, None)
             }
@@ -189,6 +193,15 @@ impl Scene {
                     orientation: Orientation::Horizontal,
                 }
             }
+            Step::SplitWithTabOutside => {
+                let order = &s.windows.get(&self.windows[window])?.tab_ids;
+                let is_outside = |t: &&TabId| s.group_of(t.as_str()).is_none() && !in_split(t);
+                let outside = order.iter().find(is_outside)?.clone();
+                Action::SplitTabs {
+                    tabs: vec![outside, page().filter(|t| !in_split(t))?],
+                    orientation: Orientation::Horizontal,
+                }
+            }
             Step::Unsplit => {
                 let mut splits = s.splits.values();
                 let split = splits.find(|v| v.window_id == self.windows[window])?;
@@ -209,15 +222,14 @@ impl Scene {
         Some(Scene { w, windows })
     }
 
-    fn folder_twice(&self, path: &[Turn]) -> Option<String> {
-        let pinned_again = path.iter().any(|(step, ..)| *step == Step::Pin);
+    fn folder_twice(&self) -> Option<String> {
         (0..2).find_map(|window| {
             let folders = self.folders(window);
             let keys: BTreeSet<_> = folders.iter().map(|g| (g.pinned, g.pin_key())).collect();
             let names: BTreeSet<_> = folders.iter().map(|g| &g.name).collect();
             let what = if keys.len() < folders.len() {
                 "one folder twice"
-            } else if names.len() < folders.len() && !pinned_again {
+            } else if names.len() < folders.len() {
                 "two folders that look the same"
             } else {
                 return None;
@@ -226,8 +238,8 @@ impl Scene {
         })
     }
 
-    fn fault(&self, path: &[Turn]) -> Option<String> {
-        self.folder_twice(path).or_else(|| {
+    fn fault(&self) -> Option<String> {
+        self.folder_twice().or_else(|| {
             let checked = catch_unwind(AssertUnwindSafe(|| check_invariants(&self.w.state)));
             let said = checked.err()?;
             Some(said.downcast_ref::<String>().cloned().unwrap_or_default())
@@ -266,7 +278,7 @@ impl Seen {
             path.push((step, name, window));
             self.walked += 1;
             self.only_unshared += usize::from(next.holds_only_unshared_tabs());
-            if let Some(said) = next.fault(&path) {
+            if let Some(said) = next.fault() {
                 self.broken.push((path, said));
                 continue;
             }
@@ -356,5 +368,75 @@ fn a_folder_that_moves_out_of_another_takes_its_new_tab_page_along_in_every_wind
             .filter(|t| outer.tab_ids.contains(t))
             .collect();
         assert!(shared.is_empty(), "window {window}: {shared:?} is in both");
+    }
+}
+
+#[test]
+fn pinning_a_folder_keeps_the_new_tab_page_on_screen_in_the_other_window() {
+    for from in [0, 1] {
+        let mut scene = after_all(Scene::with_a_pinned_folder(), &[(Step::Unpin, OUTER, 0)]);
+        let other = 1 - from;
+        let tabs = scene.folders(other)[0].tab_ids.clone();
+        let is_blank = |t: &&TabId| scene.w.state.tabs[*t].url.is_empty();
+        let blank = tabs.iter().find(is_blank).expect("a New Tab page").clone();
+        scene.w.act(Action::ActivateTab { tab: blank.clone() });
+        let scene = after_all(scene, &[(Step::Pin, OUTER, from)]);
+        let folders = scene.folders(other);
+        assert_eq!(folders.len(), 1, "pinned in window {from}: {folders:?}");
+        assert!(folders[0].pinned && folders[0].tab_ids.contains(&blank));
+        assert_eq!(scene.w.active(&scene.windows[other]), blank);
+        let keys = |window: usize| -> Vec<&str> {
+            let tabs = scene.folders(window)[0].tab_ids.iter();
+            tabs.map(|t| scene.w.state.tabs[t].pin_key()).collect()
+        };
+        assert_eq!(keys(0), keys(1), "both windows show the same pins");
+        assert_eq!(keys(0).len(), tabs.len(), "one New Tab page");
+    }
+}
+
+#[test]
+fn a_split_of_the_other_window_stays_open_when_the_folder_is_pinned() {
+    let turns = [(Step::Unpin, OUTER, 0), (Step::Split, OUTER, 1)];
+    let scene = after_all(Scene::with_a_pinned_folder(), &turns);
+    let panes: Vec<TabId> = {
+        let split = scene.w.state.splits.values().next().expect("a split");
+        split.tab_ids()
+    };
+    let scene = after_all(scene, &[(Step::Pin, OUTER, 0)]);
+    assert_eq!(scene.folders(1).len(), 1);
+    let split = scene.w.state.splits.values().next().expect("the split");
+    assert_eq!(split.tab_ids(), panes);
+    for pane in &panes {
+        assert_eq!(scene.w.state.tabs[pane].window_id, scene.windows[1]);
+    }
+}
+
+#[test]
+fn a_renamed_new_tab_page_looks_the_same_in_every_window_when_its_folder_is_pinned() {
+    for from in [0, 1] {
+        let mut scene = after_all(Scene::with_a_pinned_folder(), &[(Step::Unpin, OUTER, 0)]);
+        let blank_in = |scene: &Scene, window: usize| -> TabId {
+            let tabs = &scene.folders(window)[0].tab_ids;
+            let is_blank = |t: &&TabId| scene.w.state.tabs[*t].url.is_empty();
+            tabs.iter().find(is_blank).expect("a New Tab page").clone()
+        };
+        let tab = blank_in(&scene, from);
+        let kept = blank_in(&scene, 1 - from);
+        scene.w.act(Action::RenameTab {
+            tab: tab.clone(),
+            title: Some("Plans".into()),
+        });
+        scene.w.act(Action::SetTabIcon {
+            tab,
+            icon: Some("symbol:star.fill".into()),
+        });
+        let scene = after_all(scene, &[(Step::Pin, OUTER, from)]);
+        assert_eq!(blank_in(&scene, 1 - from), kept, "the page there stays");
+        for window in [0, 1] {
+            let tab = &scene.w.state.tabs[&blank_in(&scene, window)];
+            assert_eq!(tab.custom_title.as_deref(), Some("Plans"), "{window}");
+            let icon = tab.custom_icon.as_deref();
+            assert_eq!(icon, Some("symbol:star.fill"), "{window}");
+        }
     }
 }

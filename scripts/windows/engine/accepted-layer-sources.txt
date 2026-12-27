@@ -146,6 +146,7 @@ ac_scripts_policy.cc
 ac_scripts_policy.h
 ac_search_engines.cc
 ac_search_suggest.cc
+ac_secure_dns.cc
 ac_sensitive_args.cc
 ac_sensitive_args.h
 ac_site_data_clear.cc

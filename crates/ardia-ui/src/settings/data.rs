@@ -1,47 +1,24 @@
+mod queries;
 mod secret;
 
 use ardia_state::ProfileId;
 use ardia_state::extension_rules::{ExtensionInstallSource, is_extension_id, web_store_detail_url};
 use serde_json::Value;
 
+pub use queries::SettingsQuery;
 pub use secret::Secret;
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum SettingsQuery {
-    Passwords(ProfileId),
-    NeverSaved(ProfileId),
-    PasswordsUnlocked(ProfileId),
-    Addresses(ProfileId),
-    Cards(ProfileId),
-    SiteOrigins(ProfileId),
-    Site(ProfileId, String),
-    Zooms(ProfileId),
-    Extensions(ProfileId),
-    HiddenElements(ProfileId),
-    SavedInstallId,
-    ControlApprovals,
-}
-
-impl SettingsQuery {
-    pub fn profile(&self) -> Option<&ProfileId> {
-        Some(match self {
-            SettingsQuery::Passwords(p)
-            | SettingsQuery::NeverSaved(p)
-            | SettingsQuery::PasswordsUnlocked(p)
-            | SettingsQuery::Addresses(p)
-            | SettingsQuery::Cards(p)
-            | SettingsQuery::SiteOrigins(p)
-            | SettingsQuery::Site(p, _)
-            | SettingsQuery::Zooms(p)
-            | SettingsQuery::Extensions(p)
-            | SettingsQuery::HiddenElements(p) => p,
-            SettingsQuery::SavedInstallId | SettingsQuery::ControlApprovals => return None,
-        })
-    }
+#[derive(Clone, Debug, PartialEq)]
+pub enum DnsRequest {
+    Read,
+    Off,
+    Automatic,
+    Secure(Secret),
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SettingsCall {
+    SecureDns(DnsRequest),
     UnlockPasswords(ProfileId),
     RevealPassword {
         profile: ProfileId,
@@ -175,7 +152,8 @@ impl SettingsCall {
             | SettingsCall::InstallUnpackedExtension { profile, .. }
             | SettingsCall::RestoreHiddenElements { profile, .. }
             | SettingsCall::SaveUserFilters { profile, .. } => profile,
-            SettingsCall::ResetAnonymousId
+            SettingsCall::SecureDns(_)
+            | SettingsCall::ResetAnonymousId
             | SettingsCall::StopWatch
             | SettingsCall::ViewMyData
             | SettingsCall::RevokeApproval(_)
@@ -232,6 +210,7 @@ impl SettingsCall {
             | SettingsCall::AddExtensionFromLink(..)
             | SettingsCall::ChooseUnpackedExtension(_)
             | SettingsCall::ReadUserFilters(_)
+            | SettingsCall::SecureDns(_)
             | SettingsCall::ResetAnonymousId
             | SettingsCall::StopWatch
             | SettingsCall::ViewMyData

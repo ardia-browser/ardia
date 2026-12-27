@@ -56,7 +56,8 @@ BUILD_ENV = {"CARGO_INCREMENTAL": "0", "CARGO_PROFILE_CI_PACKAGE_OPT_LEVEL": "2"
 AMBIENT = re.compile(r"RUSTFLAGS|RUSTC.*|FAST_CI|ARDIA(CORE)?_.*|GPUI_.*|MACOSX_DEPLOYMENT_TARGET|CARGO_(INCREMENTAL|ENCODED_RUSTFLAGS|BUILD_.*|PROFILE_.*|TARGET_.*_(RUSTFLAGS|LINKER))")
 TIME_TO_START = datetime.timedelta(hours=2)
 DEADLINE = pathlib.Path(__file__).resolve().parent / "deadline"
-SECONDS = {"gh": 30, "git": 300}
+GIT_FETCH = pathlib.Path(__file__).resolve().parents[1] / "lib/git-fetch"
+SECONDS = {"gh": 30, "git": 300, GIT_FETCH: 420}
 LONGEST_STEP = 1800
 FILM_ONLY = ("film/", "scripts/agent/", ".agents/")
 
@@ -262,7 +263,7 @@ def keep_whole(built, name):
 
 
 def build_commit(sha, name):
-    output("git", "fetch", "-q", "--depth", "1", "origin", sha)
+    output(GIT_FETCH, "-C", ROOT, "-q", "--depth", "1", "origin", sha)
     with APP.checkout(sha, name) as tree:
         built = build(tree)
     return keep_whole(built, name)

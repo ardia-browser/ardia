@@ -88,6 +88,7 @@ function lab(t) {
   const git = (...args) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim();
   for (const folder of ["scripts/agent", ".agent-check-tools/scripts/ci", "target"]) mkdirSync(join(repo, folder), { recursive: true });
   for (const one of ["film-macos-app", "film-linux-app", "deadline"]) cpSync(join(root, "scripts/agent", one), join(repo, "scripts/agent", one));
+  cpSync(join(root, "scripts/lib/git-fetch"), join(repo, "scripts/lib/git-fetch"));
   cpSync(join(root, "scripts/ci/gpui-cache-times.py"), join(repo, ".agent-check-tools/scripts/ci/gpui-cache-times.py"));
   const builder = `#!/bin/bash
 set -e

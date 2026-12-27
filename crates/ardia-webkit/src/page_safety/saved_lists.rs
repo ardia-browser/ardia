@@ -121,7 +121,14 @@ fn saved_in_a_cleared_range(folder: &Path, saved: std::time::SystemTime) -> bool
     })
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static SAVED_HISTORY_LOOKUPS: Cell<usize> = const { Cell::new(0) };
+}
+
 pub(super) fn saved_history(folder: &Path, tab: &TabId) -> Option<SavedList> {
+    #[cfg(test)]
+    SAVED_HISTORY_LOOKUPS.set(SAVED_HISTORY_LOOKUPS.get() + 1);
     if history_marker(folder, "forgotten").exists() {
         return None;
     }

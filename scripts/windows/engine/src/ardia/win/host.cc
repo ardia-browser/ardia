@@ -2547,11 +2547,31 @@ BrowserWindowInterface* Host::OpenEmptyPage(uint64_t app_window,
   return NewPage(parent, profile);
 }
 
+void Host::ReleaseTabsInApp(TabStripModel* model) {
+  core_.ReleaseTabsInApp(model, base::BindRepeating(&Host::LetGoOfMovedTab,
+                                                    base::Unretained(this)));
+}
+
+void Host::LetGoOfMovedTab(content::WebContents* contents,
+                           const std::string& key) {
+  PageLinks::Refresh(contents);
+  auto left = std::ranges::find_if(hosted_, [&key](const auto& entry) {
+    return entry.second.shown == key;
+  });
+  if (left != hosted_.end()) {
+    extension_windows_.TabHidden(contents);
+    Hide(left->first, left->second);
+  }
+}
+
 void Host::OnTabStripModelChanged(TabStripModel* tab_strip_model,
                                   const TabStripModelChange& change,
                                   const TabStripSelectionChange& selection) {
   Browser* browser = OwnerOf(tab_strip_model);
   if (!browser) {
+    if (change.type() == TabStripModelChange::kInserted) {
+      ReleaseTabsInApp(tab_strip_model);
+    }
     return;
   }
   if (change.type() == TabStripModelChange::kInserted) {
@@ -2596,6 +2616,7 @@ void Host::OnTabStripModelChanged(TabStripModel* tab_strip_model,
 
 void Host::OnBrowserCreated(BrowserWindowInterface* browser) {
   if (!core_.HandleBrowserCreated(browser, this)) {
+    ReleaseTabsInApp(browser->GetTabStripModel());
     return;
   }
   Browser* foreign = static_cast<Browser*>(browser);

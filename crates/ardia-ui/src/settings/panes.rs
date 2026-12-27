@@ -3046,6 +3046,7 @@ fn custom_control(view: &SettingsWindowView, row: &'static Row, which: Custom) -
         | Custom::ShortcutList
         | Custom::PluginList
         | Custom::AppIcon
+        | Custom::SecureDns
         | Custom::SearchControlled
         | Custom::InstalledExtensions => div().into_any_element(),
         Custom::ExportBookmarks => crate::settings::subpages::export_bookmarks_control(view),
@@ -3361,6 +3362,7 @@ fn standalone(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
             revealed_block(view, row, div().child(profile_bar(view)))
         }
         Control::Custom(Custom::ProfileColour) => profile_colour(view, row),
+        Control::Custom(Custom::SecureDns) => super::secure_dns::section(view, row),
         Control::Custom(Custom::Containers) => crate::settings::containers::section(view, row),
         Control::Custom(Custom::TabIndicator) => tab_indicator(view, row),
         Control::Custom(Custom::TabLayout) => tab_layout(view, row),

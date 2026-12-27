@@ -494,20 +494,6 @@ impl MockBrowserEngine {
         engine
     }
 
-    fn install_builtin_services(&self) {
-        let empty_folder = |title: &str| json!({ "id": title, "title": title, "children": [] });
-        let tree = json!({ "bar": empty_folder("Bookmarks Bar"), "other": empty_folder("Other Bookmarks") });
-        self.set_service_handler("ac_bookmarks_tree", move |_, _| Ok(tree.clone()));
-        self.set_service_handler("ac_bookmarks_watch", |_, _| Ok(json!({ "ok": true })));
-        self.set_service_handler("ac_history_query", |_, _| Ok(json!({ "entries": [] })));
-        self.set_service_handler("ac_history_watch", |_, _| Ok(json!({ "ok": true })));
-        self.set_service_handler("ac_downloads_list", |_, _| Ok(json!({ "downloads": [] })));
-        self.set_service_handler("ac_extensions_list", |_, _| Ok(json!({ "extensions": [] })));
-        self.set_service_handler("ac_search_engines_list", |_, _| {
-            Ok(json!({ "engines": [] }))
-        });
-    }
-
     pub fn set_service_handler(
         &self,
         name: &str,

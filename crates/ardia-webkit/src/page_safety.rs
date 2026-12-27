@@ -2901,8 +2901,11 @@ pub fn keep_copied_history(waiting: impl Fn(&TabId) -> bool) {
     private_lists::retain_open(waiting);
 }
 
-fn take_copied_history(spec: &PageSpec) -> Option<SavedList> {
+fn take_copied_history(spec: &PageSpec, restore: bool) -> Option<SavedList> {
     let copied = COPIED_HISTORY.with(|copies| copies.borrow_mut().remove(&spec.tab))?;
+    if !restore || spec.private {
+        return None;
+    }
     let folder = history_folder(&spec.profile)?;
     let current = copied.profile == spec.profile
         && copied.generation == history_generation(&folder)
@@ -2910,10 +2913,11 @@ fn take_copied_history(spec: &PageSpec) -> Option<SavedList> {
     current.then_some((copied.url, copied.state))
 }
 
-fn history_to_restore(web: &WKWebView, spec: &PageSpec) -> Option<SavedHistory> {
-    let copied = take_copied_history(spec);
+fn history_to_restore(spec: &PageSpec) -> Option<SavedHistory> {
+    let restore = spec.history == crate::page::OpeningHistory::Saved && !spec.url.is_empty();
+    let copied = take_copied_history(spec, restore);
     let private = private_lists::take(spec);
-    if spec.url.is_empty() {
+    if !restore {
         return None;
     }
     let folder = history_folder(&spec.profile)?;
@@ -2926,8 +2930,7 @@ fn history_to_restore(web: &WKWebView, spec: &PageSpec) -> Option<SavedHistory> 
             .filter(of_this_page)
             .or_else(|| saved_history(&folder, &spec.tab).filter(of_this_page))?
     };
-    let responds: bool = unsafe { msg_send![web, respondsToSelector: sel!(setInteractionState:)] };
-    responds.then_some(SavedHistory { state, generation })
+    Some(SavedHistory { state, generation })
 }
 
 fn history_still_current(profile: &str, generation: u64) -> bool {
@@ -2937,6 +2940,9 @@ fn history_still_current(profile: &str, generation: u64) -> bool {
 }
 
 fn apply_history(web: &WKWebView, state: &[u8]) -> bool {
+    if !responds(web, sel!(setInteractionState:)) {
+        return false;
+    }
     unsafe {
         let data: Retained<AnyObject> = msg_send![
             objc2::class!(NSData),
@@ -3769,6 +3775,45 @@ mod history_tests {
         write_history(save(3, generation, "before the clear")).unwrap();
         assert_eq!(read().as_deref(), Some("newer"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_fresh_open_consumes_the_copy_without_restoring_either_list() {
+        use crate::page::OpeningHistory;
+        use saved_lists::SAVED_HISTORY_LOOKUPS;
+        let dir = tempfile::tempdir().unwrap();
+        let previous = HISTORY_DIR.replace(Some(dir.path().to_owned()));
+        let mut spec = PageSpec {
+            tab: TabId::new("fresh"),
+            profile: "Default".into(),
+            private: false,
+            url: "https://fresh.example/".into(),
+            zoom: 1.0,
+            muted: false,
+            inspectable: false,
+            hidden_until_painted: false,
+            backdrop: None,
+            generation: 1,
+            history: OpeningHistory::Fresh,
+            sink: Arc::new(|_, _| {}),
+        };
+        let folder = history_folder(&spec.profile).unwrap();
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join(text::hex_upper(spec.tab.as_str()));
+        snapshot_file(&file, &spec.url, None);
+        copy_history(&spec.tab, &spec.tab, &spec.profile);
+        let copied = || COPIED_HISTORY.with_borrow(|copies| copies.contains_key(&spec.tab));
+        assert!(copied());
+        SAVED_HISTORY_LOOKUPS.set(0);
+        assert!(history_to_restore(&spec).is_none());
+        assert_eq!(SAVED_HISTORY_LOOKUPS.get(), 0);
+        assert!(!copied());
+        assert!(history_to_restore(&spec).is_none());
+        assert_eq!(SAVED_HISTORY_LOOKUPS.get(), 0);
+        spec.history = OpeningHistory::Saved;
+        assert!(history_to_restore(&spec).is_some());
+        assert_eq!(SAVED_HISTORY_LOOKUPS.get(), 1);
+        HISTORY_DIR.set(previous);
     }
 
     #[test]

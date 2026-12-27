@@ -2782,3 +2782,114 @@ fn a_page_that_can_still_be_reached_is_not_reported_as_lost() {
         );
     }
 }
+
+#[test]
+fn turning_sharing_off_leaves_no_key_shared_by_blank_tabs_or_split_panes() {
+    use Lane::*;
+    use Op::*;
+    for ops in [
+        vec![
+            OpenWindow(0, false),
+            SplitPane(0, 0),
+            OpenWindow(2, false),
+            Close(vec![142], false),
+            SplitPane(62, 0),
+            NewTab(225, false, None, false),
+            Settings(81),
+            RemovePane(0),
+            OpenWindow(0, false),
+            DropPinnedRows(vec![20], None),
+            NewTab(14, false, None, false),
+            DropIntoSplit(8, 151, 1),
+            DropTabsInProfile(vec![99], 0, None, Row),
+            Cycle(188, false),
+            RestoreLayout(32, 89, false),
+            PinTabs(vec![18], 0),
+            FocusWindow(0),
+            OpenWindow(0, false),
+            FocusWindow(0),
+            Settings(186),
+        ],
+        vec![
+            NewTab(0, true, None, false),
+            CleanUp(vec![92]),
+            SplitPane(0, 0),
+            DropPinnedRows(vec![0], None),
+            OpenWindow(0, false),
+            ReplaceSplitPane(0, 0, 0),
+            Reopen(None),
+            Settings(214),
+            DropPinnedRows(vec![0], None),
+            MoveGroupToWindow(0, 0),
+            DropIntoSplit(0, 157, 0),
+            CleanUp(vec![19]),
+            Settings(67),
+        ],
+        vec![
+            Pin(0, 1),
+            CloseWindow(0),
+            OpenWindow(0, false),
+            TileFolder(vec![47], 158, None),
+            Close(vec![71], false),
+            Duplicate(0),
+            NewTab(0, false, None, false),
+            RestoreCrafted(
+                0,
+                Box::new(Crafted {
+                    tabs: vec![
+                        (0, None, None, None, false),
+                        (0, None, None, None, false),
+                        (2, None, None, None, false),
+                        (1, None, None, Some(0), false),
+                        (0, None, None, None, false),
+                    ],
+                    groups: vec![],
+                    folders: 0,
+                    splits: vec![],
+                    active: None,
+                    wild: false,
+                }),
+                false,
+            ),
+            Group(vec![74, 52]),
+            TearOff(vec![0]),
+            Settings(242),
+            Ungroup(0),
+            Settings(88),
+        ],
+        vec![
+            NewTab(0, false, None, false),
+            NewTab(0, false, None, false),
+            GroupTabs(vec![21], false),
+            Settings(81),
+            RemovePane(0),
+            PinTabs(vec![28], 0),
+            SplitBeside(79, 0),
+            ClosePeek(0),
+            FocusWindow(0),
+            TearOff(vec![10]),
+            RestoreCrafted(
+                0,
+                Box::new(Crafted {
+                    tabs: vec![],
+                    groups: vec![],
+                    folders: 0,
+                    splits: vec![],
+                    active: None,
+                    wild: false,
+                }),
+                false,
+            ),
+            Peek(0),
+            PinGroup(0, true),
+            FocusWindow(0),
+            FocusWindow(0),
+            PinGroup(0, false),
+            Undo(0),
+            Settings(88),
+        ],
+    ] {
+        let checked = keeps_the_state_consistent(&ops);
+        assert!(checked.is_ok(), "{ops:?}: {checked:?}");
+    }
+}

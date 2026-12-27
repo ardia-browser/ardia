@@ -1245,6 +1245,17 @@
       "detected": false
     },
     {
+      "id": "engine-service:ac_secure_dns",
+      "source": "native",
+      "guard": "The Settings editor sends a provider from Chromium or one custom DNS over HTTPS address. The engine checks the effective management mode and both local preferences before each write, and requires a listed preset or a bounded HTTPS address without credentials or a fragment accepted by Chromium's DNS parser. Invalid edits leave the active resolver unchanged.",
+      "checks": [
+        "engine/chromium/src/chrome/browser/ardia/ac_secure_dns.cc#ValidAddress",
+        "engine/chromium/src/chrome/browser/ardia/ac_secure_dns.cc#Managed",
+        "crates/ardia-ui/src/settings/secure_dns.rs#secure_dns_requests_obey_mode_management_and_pending_writes"
+      ],
+      "detected": false
+    },
+    {
       "id": "engine-service:ac_zoom_default",
       "source": "socket",
       "guard": "defaultPageZoom reaches the engine only as one of the eleven zoom stops: valid_default_page_zoom takes exactly 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75 or 2 from settings.set, the config file and Settings alike. In the engine, ac_zoom_default refuses a level that isn't a number or falls outside Chromium's 25% to 500% (ZoomLevelArg), and keeps private profiles' site zooms; ac_zoom_set reads reset only as a boolean and puts an explicit level through the same check",

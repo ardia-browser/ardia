@@ -251,7 +251,7 @@ def pack_extension(folder):
 
 
 def trusted_main():
-    out("git", "fetch", "-q", "origin", "main")
+    out("bash", "scripts/lib/git-fetch", "-q", "origin", "main")
     commit = out("git", "rev-parse", "FETCH_HEAD")
     if subprocess.run(["git", "cat-file", "-e", f"{commit}:{WORKFLOW}"], cwd=ROOT, capture_output=True).returncode:
         fail(f"main has no {WORKFLOW} yet, and this never runs another branch's copy")

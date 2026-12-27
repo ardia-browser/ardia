@@ -208,6 +208,8 @@ class Host : public TabStripModelObserver,
   void Park(Browser* browser);
   void ParkForeign(base::WeakPtr<BrowserWindowInterface> browser);
   void Hide(Browser* browser, Hosted& hosted);
+  void ReleaseTabsInApp(TabStripModel* model);
+  void LetGoOfMovedTab(content::WebContents* contents, const std::string& key);
   void GiveKeyboard(Browser* browser,
                     content::WebContents* contents,
                     bool follow,

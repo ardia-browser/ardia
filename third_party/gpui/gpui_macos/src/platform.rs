@@ -28,12 +28,10 @@ use objc2::{
     sel,
 };
 use objc2_app_kit::{
-    NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSAppearanceNameVibrantDark,
-    NSAppearanceNameVibrantLight, NSApplication, NSApplicationActivationPolicy,
-    NSApplicationOcclusionState, NSControlStateValueOn, NSCursor, NSDocumentController,
-    NSEventModifierFlags, NSMenu, NSMenuItem, NSModalResponse, NSModalResponseOK, NSOpenPanel,
-    NSSavePanel, NSScroller, NSScrollerStyle, NSWorkspace, NSWorkspaceDidWakeNotification,
-    NSWorkspaceWillSleepNotification,
+    NSAppearance, NSApplication, NSApplicationActivationPolicy, NSApplicationOcclusionState,
+    NSControlStateValueOn, NSCursor, NSDocumentController, NSEventModifierFlags, NSMenu,
+    NSMenuItem, NSModalResponse, NSModalResponseOK, NSOpenPanel, NSSavePanel, NSScroller,
+    NSScrollerStyle, NSWorkspace, NSWorkspaceDidWakeNotification, NSWorkspaceWillSleepNotification,
 };
 use objc2_foundation::{
     NSActivityOptions, NSArray, NSBundle, NSError, NSInteger, NSProcessInfo, NSString, NSURL,
@@ -923,29 +921,7 @@ impl Platform for MacPlatform {
     }
 
     fn set_window_appearance(&self, appearance: Option<WindowAppearance>) {
-        unsafe {
-            let app: *mut AnyObject = msg_send![APP_CLASS, sharedApplication];
-            // `None` clears the override by setting a nil appearance, so the app
-            // falls back to tracking the system-wide light/dark setting.
-            let ns_appearance = appearance.and_then(|appearance| {
-                let name = match appearance {
-                    WindowAppearance::Light => NSAppearanceNameAqua,
-                    WindowAppearance::Dark => NSAppearanceNameDarkAqua,
-                    WindowAppearance::VibrantLight => NSAppearanceNameVibrantLight,
-                    WindowAppearance::VibrantDark => NSAppearanceNameVibrantDark,
-                };
-                NSAppearance::appearanceNamed(name)
-            });
-            let current: Option<Retained<NSAppearance>> = msg_send![app, appearance];
-            if crate::window_appearance::same_appearance(
-                current.as_deref(),
-                ns_appearance.as_deref(),
-            ) {
-                return;
-            }
-            let _: () = msg_send![app, setAppearance: ns_appearance.as_deref()];
-            crate::window::bump_appearance_generation();
-        }
+        crate::window::set_windows_appearance(appearance);
     }
 
     fn open_url(&self, url: &str) {

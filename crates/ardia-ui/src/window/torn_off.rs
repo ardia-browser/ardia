@@ -1,6 +1,6 @@
 use ardia_state::model::Frame;
 use ardia_state::window_fit::under_pointer;
-use gpui::{App, Window, WindowBounds};
+use gpui::{App, Window};
 
 use crate::window::saved_frame::{connected, fit_rect, scale_of};
 
@@ -19,11 +19,8 @@ pub(super) fn torn_off_place(
 fn torn_off_under_pointer(at: (f32, f32), window: &Window, cx: &App) -> Option<Frame> {
     let was = scale_of(window, cx)?;
     let interface = f64::from(crate::scale::current());
-    let normal = window.window_bounds();
-    let mut source = normal.get_bounds();
-    if !matches!(normal, WindowBounds::Windowed(_)) {
-        source.origin = window.bounds().origin;
-    }
+    let mut source = window.window_bounds().get_bounds();
+    source.origin = window.bounds().origin;
     let at = [at.0, at.1].map(|along| f64::from(along) * interface);
     let grab = [TORN_OFF_GRAB.0, TORN_OFF_GRAB.1].map(|along| along * interface);
     let displays: Vec<_> = connected(cx).map(|(_, display)| display).collect();

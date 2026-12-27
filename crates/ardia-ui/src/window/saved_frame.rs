@@ -838,39 +838,18 @@ mod tests {
         let live = browser.update(cx, |_, window, _| window.bounds());
         let saved = placement(WindowBounds::Windowed(source), Some(2.)).map(|(frame, _)| frame);
         let place = |x, y, scale| Frame::new(x, y, 800., 450.).at_scale(Some(scale));
-        for (frame, bounds, corner, drop, torn_place, screen) in [
-            (
-                saved,
-                WindowBounds::Windowed(source),
-                source.origin,
-                (600., 120.),
-                place(1110., 170., 1.),
-                first,
-            ),
-            (
-                saved,
-                WindowBounds::Maximized(source),
-                live.origin,
-                (600., 120.),
-                place(1110., 170., 1.),
-                first,
-            ),
-            (
-                saved,
-                WindowBounds::Windowed(source),
-                source.origin,
-                (-220., 125.),
-                place(-800., 55., 2.),
-                left,
-            ),
-            (
-                None,
-                WindowBounds::Windowed(source),
-                source.origin,
-                (600., 120.),
-                place(1110., 170., 1.),
-                first,
-            ),
+        let near = ((600., 120.), place(1110., 170., 1.), first);
+        let edge = ((-220., 125.), place(-800., 55., 2.), left);
+        let (windowed, maximized) = (
+            WindowBounds::Windowed(source),
+            WindowBounds::Maximized(source),
+        );
+        assert_ne!(live.origin, source.origin);
+        for (frame, bounds, (drop, torn_place, screen)) in [
+            (saved, windowed, near),
+            (saved, maximized, near),
+            (saved, windowed, edge),
+            (None, windowed, near),
         ] {
             cx.simulate_unconfirmed_window_bounds(browser.handle.into(), bounds);
             browser.act(
@@ -882,7 +861,8 @@ mod tests {
                     fitted: false,
                 },
             );
-            let at = (drop.0 - f32::from(corner.x), drop.1 - f32::from(corner.y));
+            let [x, y] = [live.origin.x, live.origin.y].map(f32::from);
+            let at = (drop.0 - x, drop.1 - y);
             browser.update(cx, |view, window, cx| {
                 view.tear_off(vec![tab.clone()], at, window, cx);
             });

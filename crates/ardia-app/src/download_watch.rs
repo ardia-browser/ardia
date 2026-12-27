@@ -396,27 +396,32 @@ impl AppCoordinator {
                     let through = listed_through(&answer, &items);
                     let listed_ids: std::collections::HashSet<String> =
                         items.iter().map(|item| item.id.clone()).collect();
-                    let known: std::collections::HashMap<&str, &Download> = after
-                        .items()
-                        .iter()
-                        .filter(|_| !first)
-                        .map(|row| (row.id.as_str(), row))
-                        .collect();
+                    let known = rows_by_id(&after);
+                    let known_before =
+                        (!std::sync::Arc::ptr_eq(&before, &after)).then(|| rows_by_id(&before));
                     let (mut added, mut hidden) = (0, 0);
                     for item in items.into_iter().rev() {
                         let mut download = state_download(Some(dir.clone()), &item);
                         let row = known.get(item.id.as_str()).copied();
                         keep_known_tab(row, &mut download);
-                        if row.is_some_and(|row| relisted_unchanged(row, &download)) {
+                        if row.is_some_and(|row| {
+                            relisted_unchanged(row, &download)
+                                && (!first || me.first_listing_agrees(row, &item))
+                        }) {
                             continue;
                         }
-                        if !std::sync::Arc::ptr_eq(&before, &after)
-                            && changed_during_list(&before, &after, &item.id)
-                        {
+                        if known_before.as_ref().is_some_and(|known_before| {
+                            let row_before = known_before.get(item.id.as_str()).copied();
+                            changed_during_list(&before, &after, [row_before, row], &item.id)
+                        }) {
                             continue;
                         }
                         let shown = me.store().snapshot().downloads.clone();
-                        if !shown.adopts_from_engine(&download) {
+                        let adopted = match row {
+                            Some(_) => shown.adopts_from_engine(&download),
+                            None => shown.adopts_new_from_engine(&download),
+                        };
+                        if !adopted {
                             hidden += 1;
                             continue;
                         }
@@ -459,6 +464,13 @@ impl AppCoordinator {
 }
 
 impl AppCoordinator {
+    fn first_listing_agrees(&self, row: &Download, item: &DownloadItem) -> bool {
+        let noted = self.note_download_item(item.clone());
+        row.extra.is_empty()
+            && (noted.path == item.path
+                || (noted.path == row.path && noted.filename == row.filename))
+    }
+
     fn retry_engine_removals(
         &self,
         dir: &str,
@@ -537,8 +549,20 @@ fn relisted_unchanged(row: &Download, listed: &Download) -> bool {
     same == *row
 }
 
-fn changed_during_list(before: &DownloadList, after: &DownloadList, id: &str) -> bool {
-    before.get(id) != after.get(id)
+fn rows_by_id(list: &DownloadList) -> std::collections::HashMap<&str, &Download> {
+    list.items()
+        .iter()
+        .map(|row| (row.id.as_str(), row))
+        .collect()
+}
+
+fn changed_during_list(
+    before: &DownloadList,
+    after: &DownloadList,
+    [row_before, row_after]: [Option<&Download>; 2],
+    id: &str,
+) -> bool {
+    row_before != row_after
         || before.was_removed(id) != after.was_removed(id)
         || before.has_ended(id) != after.has_ended(id)
 }
@@ -870,9 +894,13 @@ mod tests {
         let mut after = before.clone();
         after.upsert(row("one", "", json!({"received":1})));
         after.end("two".into());
-        assert!(changed_during_list(&before, &after, "one"));
-        assert!(changed_during_list(&before, &after, "two"));
-        assert!(!changed_during_list(&before, &after, "three"));
+        let changed = |id: &str| {
+            let rows = [&before, &after].map(|list| rows_by_id(list).get(id).copied());
+            changed_during_list(&before, &after, rows, id)
+        };
+        assert!(changed("one"));
+        assert!(changed("two"));
+        assert!(!changed("three"));
     }
 
     #[test]
@@ -1035,5 +1063,227 @@ mod tests {
         for value in crate::control_ops::tests::shared_hostile_values() {
             let _ = listed_items(&json!({ "downloads": [value] }));
         }
+    }
+
+    struct Listing {
+        app: std::sync::Arc<AppCoordinator>,
+        engine: std::sync::Arc<dyn ardia_engine::BrowserEngine>,
+        dir: String,
+        answer: std::sync::Arc<parking_lot::Mutex<Value>>,
+        dispatches: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl Listing {
+        fn new() -> Self {
+            use std::sync::atomic::{AtomicUsize, Ordering};
+            let ids = || ardia_state::ids::IdGen::with_launch("listing");
+            let state = (*crate::test_fixtures::fresh_store(ids()).snapshot()).clone();
+            let dispatches = std::sync::Arc::new(AtomicUsize::new(0));
+            let counted = dispatches.clone();
+            let store = ardia_state::BrowserStore::in_memory_with_clock(state, ids(), move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+                1_795_000_000_000
+            });
+            let answer = std::sync::Arc::new(parking_lot::Mutex::new(json!({ "downloads": [] })));
+            let given = answer.clone();
+            let mock = ardia_engine::MockBrowserEngine::started();
+            mock.set_service_handler("ac_downloads_list", move |_, _| Ok(given.lock().clone()));
+            let engine: std::sync::Arc<dyn ardia_engine::BrowserEngine> = std::sync::Arc::new(mock);
+            let config = crate::CoordinatorConfig::default();
+            let app = AppCoordinator::new(std::sync::Arc::new(store), engine.clone(), config);
+            app.start();
+            while app.pump().rounds > 0 {}
+            let dir = app.bridge.lock().downloads_watched.iter().next().cloned();
+            let dir = dir.expect("a watched profile");
+            Listing {
+                app,
+                engine,
+                dir,
+                answer,
+                dispatches,
+            }
+        }
+
+        fn list(&self) -> DownloadList {
+            (*self.app.store().snapshot().downloads).clone()
+        }
+
+        fn restart_with(&self, list: &DownloadList) {
+            let disk = tempfile::tempdir().expect("dir");
+            let disk = ardia_state::DataDir::new(disk.path());
+            ardia_state::persistence::documents::save_downloads(&disk, list).expect("saved");
+            let mut state = (*self.app.store().snapshot()).clone();
+            state.downloads =
+                std::sync::Arc::new(ardia_state::persistence::documents::load_downloads(&disk).0);
+            self.app.store().replace(state);
+        }
+
+        fn save_as_listed(&self, items: &[Value]) {
+            let mut list = DownloadList::default();
+            for item in listed_items(&json!({ "downloads": items })) {
+                list.upsert(state_download(Some(self.dir.clone()), &item));
+            }
+            list.note_engine_listed(&self.dir, f64::MAX);
+            self.restart_with(&list);
+        }
+
+        fn ask(&self, items: &[Value], first: bool) -> usize {
+            use std::sync::atomic::Ordering;
+            *self.answer.lock() = json!({ "downloads": items, "historyLoaded": true });
+            self.dispatches.store(0, Ordering::SeqCst);
+            self.app
+                .list_engine_downloads(self.engine.clone(), self.dir.clone(), first);
+            while self.app.pump().rounds > 0 {}
+            self.dispatches.load(Ordering::SeqCst)
+        }
+
+        fn replay_every_row(&self, items: &[Value], first: bool) {
+            let answer = json!({ "downloads": items, "historyLoaded": true });
+            let items = listed_items(&answer);
+            let through = listed_through(&answer, &items);
+            let heard = items.iter().map(|item| item.id.clone()).collect();
+            for item in items.into_iter().rev() {
+                let shown = self.list();
+                if shown.adopts_from_engine(&state_download(Some(self.dir.clone()), &item))
+                    && (first || relisted_still_applies(&shown, &item))
+                {
+                    self.app
+                        .engine_download_listed(Some(self.dir.clone()), item);
+                }
+            }
+            let profile = self.dir.clone();
+            self.app.dispatch_quietly(Action::NoteEngineDownloadsListed(
+                ardia_state::downloads::EngineListing {
+                    profile,
+                    through,
+                    heard,
+                },
+            ));
+        }
+    }
+
+    fn listed_row(id: &str, at: f64, state: &str) -> Value {
+        json!({ "id": id, "url": format!("https://dl.example/{id}"), "filename": format!("{id}.bin"),
+            "path": format!("/home/me/Downloads/{id}.bin"), "state": state, "sha256": "a".repeat(64),
+            "received": 5.0, "total": 5.0, "startTime": 1_700_000_000_000.0 + at })
+    }
+
+    fn fresh_id() -> String {
+        uuid::Uuid::new_v4().to_string()
+    }
+
+    #[test]
+    fn the_first_listing_replays_only_rows_the_engine_reports_differently() {
+        let scene = Listing::new();
+        let ids: [String; 5] = std::array::from_fn(|_| fresh_id());
+        let [same, running, grown, legacy, removed] = &ids;
+        let mut items: Vec<Value> = ids
+            .iter()
+            .enumerate()
+            .map(|(at, id)| listed_row(id, at as f64, "finished"))
+            .collect();
+        items.extend((10..60).map(|at| listed_row(&fresh_id(), f64::from(at), "cancelled")));
+        scene.save_as_listed(&items);
+        let mut saved = scene.list();
+        let mut old = saved.get(legacy).expect("saved").clone();
+        old.extra.insert("sha256".into(), json!("old"));
+        saved.upsert(old);
+        saved.remove(removed);
+        scene.restart_with(&saved);
+        items[1]["state"] = json!("downloading");
+        items[2]["received"] = json!(4.0);
+        assert!(scene.list().restored_unheard(same));
+        assert_eq!(
+            scene.ask(&items, true),
+            4,
+            "three rows and the listing itself"
+        );
+        let list = scene.list();
+        assert!(list.get(running).expect("kept").is_active());
+        assert_eq!(list.get(grown).expect("kept").received, 4.0);
+        assert!(list.get(legacy).expect("kept").extra.is_empty());
+        assert!(list.get(removed).is_none(), "a removed row stays away");
+        assert!(ids.iter().all(|id| !list.restored_unheard(id)));
+        items[1]["state"] = json!("finished");
+        assert_eq!(scene.ask(&items, true), 2, "the transfer that ended");
+        assert_eq!(scene.ask(&items, true), 1, "nothing is left to replay");
+    }
+
+    #[test]
+    fn the_first_listing_tells_the_mover_about_the_rows_it_skips() {
+        let scene = Listing::new();
+        let Some(mover) = scene.app.download_mover() else {
+            return;
+        };
+        let [kept, moved] = [fresh_id(), fresh_id()];
+        let items = [&kept, &moved].map(|id| listed_row(id, 0.0, "finished"));
+        scene.save_as_listed(&items);
+        let path = |id: &str| format!("/home/me/Downloads/{id}.bin");
+        mover.remember_move(&moved, &path(&moved), "/home/me/Moved/there.bin");
+        let refusal = || mover.move_download(&path(&kept), "/not/approved").reason();
+        assert_eq!(refusal(), "notADownload");
+        assert_eq!(scene.ask(&items, true), 2, "the moved row and the listing");
+        assert!(!["notADownload", "noIdentity"].contains(&refusal()));
+        let list = scene.list();
+        let there = list.get(&moved).expect("kept");
+        assert_eq!(there.path, "/home/me/Moved/there.bin");
+        assert_eq!(scene.ask(&items, true), 1, "the row already points there");
+    }
+
+    #[test]
+    fn skipping_unchanged_rows_leaves_the_list_a_full_replay_would() {
+        use proptest::prelude::*;
+        let [skipping, replaying] = [Listing::new(), Listing::new()];
+        let ids: Vec<String> = (0..6).map(|_| fresh_id()).collect();
+        let ops = proptest::collection::vec((0..7_u8, 0..ids.len(), 0..4_u8), 1..40);
+        let config = ProptestConfig {
+            failure_persistence: None,
+            rng_seed: proptest::test_runner::RngSeed::Fixed(10627),
+            ..ProptestConfig::with_cases(48)
+        };
+        proptest!(config, |(ops in ops)| {
+            for scene in [&skipping, &replaying] {
+                scene.restart_with(&DownloadList::default());
+            }
+            let mut engine: Vec<Value> = Vec::new();
+            let mut first = true;
+            for (op, at, value) in ops {
+                let id = &ids[at];
+                let row = engine.iter().position(|row| row["id"] == json!(id));
+                let states = ["finished", "cancelled", "failed", "downloading"];
+                match (op, row) {
+                    (0, None) => {
+                        engine.push(listed_row(id, at as f64, states[usize::from(value)]));
+                    }
+                    (1, Some(row)) => engine[row]["received"] = json!(value),
+                    (2, Some(row)) => engine[row]["state"] = json!(states[usize::from(value)]),
+                    (3, _) => {
+                        for scene in [&skipping, &replaying] {
+                            scene.app.dispatch_quietly(Action::RemoveDownload { id: id.clone() });
+                        }
+                    }
+                    (4, _) => {
+                        skipping.ask(&engine, first);
+                        replaying.replay_every_row(&engine, first);
+                        first = false;
+                    }
+                    (5, _) => {
+                        for scene in [&skipping, &replaying] {
+                            scene.restart_with(&scene.list());
+                        }
+                        first = true;
+                    }
+                    (6, Some(row)) => {
+                        let item = listed_items(&json!({ "downloads": [engine[row]] })).remove(0);
+                        for scene in [&skipping, &replaying] {
+                            let dir = Some(scene.dir.clone());
+                            scene.app.engine_download_changed(dir, item.clone());
+                        }
+                    }
+                    _ => {}
+                }
+                prop_assert_eq!(skipping.list(), replaying.list());
+            }
+        });
     }
 }

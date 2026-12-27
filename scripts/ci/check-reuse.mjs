@@ -68,6 +68,18 @@ export function passed(run, names) {
   });
 }
 
+export function reusableJobs({ jobs, runs, wanted, checksOf, covers, planned = () => true }) {
+  const names = Object.keys(jobs);
+  const green = {};
+  for (const name of names) {
+    const run = newest(runs, (check) => covers(jobs[name], check));
+    if (run && passed(run, checksOf(jobs[name])) && wanted[name] && run.scopes[name] === wanted[name]) green[name] = run;
+  }
+  const tested = (name) => Boolean(green[name] && green[jobs[name].build] && passed(green[name], checksOf(jobs[jobs[name].build])));
+  const testsOf = (build) => names.filter((name) => jobs[name].build === build && planned(jobs[name]));
+  return names.filter((name) => (jobs[name].build ? tested(name) : green[name] && testsOf(name).every(tested)));
+}
+
 export function lookUp(env, { workflow, scopeJob, title }) {
   const [owner, name] = env.GITHUB_REPOSITORY.split("/");
   const fields = Object.entries({ owner, name, sha: env.HEAD_SHA, query: queryFor(scopeJob) }).flatMap(([key, value]) => ["-f", `${key}=${value}`]);

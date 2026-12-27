@@ -1956,7 +1956,7 @@ impl AppCoordinator {
         }
     }
 
-    fn on_tab_inserted(
+    pub(crate) fn on_tab_inserted(
         &self,
         window: EngineWindowId,
         tab: EngineTabId,
@@ -2053,7 +2053,7 @@ impl AppCoordinator {
             self.shelter_private_tab(tab, known, &info, by_page);
             return;
         }
-        if disposition == "popup" && self.opens_popup_window(window, tab, opener) {
+        if disposition == "popup" && self.opens_popup_window(window, tab, opener, &info) {
             return;
         }
         let disposition = if opener.is_some() {
@@ -2181,10 +2181,19 @@ impl AppCoordinator {
         window: EngineWindowId,
         tab: EngineTabId,
         opener: Option<EngineTabId>,
+        info: &ardia_engine::TabInfo,
     ) -> bool {
+        let asked = self.bridge.lock().popup_offers.remove(&tab);
         if self.popups_open_as_tabs() {
             ardia_telemetry::counts::count("popups_opened_as_tabs");
             return false;
+        }
+        if let Some(asked) = asked {
+            let opened = self.opens_page_popup(tab, asked, window, opener, info);
+            if !opened {
+                ardia_telemetry::counts::count("popup_windows_listed_as_tabs");
+            }
+            return opened;
         }
         let Some(engine) = self.engine() else {
             return false;
@@ -2286,7 +2295,11 @@ impl AppCoordinator {
                 return;
             }
             EngineEvent::TabWillClose { tab } | EngineEvent::TabRemoved { tab, .. } => {
-                self.bridge.lock().pending_links.remove(tab);
+                {
+                    let mut bridge = self.bridge.lock();
+                    bridge.pending_links.remove(tab);
+                    bridge.popup_offers.remove(tab);
+                }
                 self.forget_link_notes(*tab);
                 self.forget_stray_rewrite(*tab);
                 self.forget_unbound_commits(*tab);
@@ -2328,6 +2341,9 @@ impl AppCoordinator {
         info: TabInfo,
         hidden: bool,
     ) {
+        if self.opens_waiting_popup(tab, &pending, &info) {
+            return;
+        }
         let opener = pending.opener_engine.filter(|_| {
             (crate::link_clicks::waits_for_click(&pending.disposition)
                 || self.plain_window_click_may_open_app(&pending))
@@ -2418,7 +2434,7 @@ impl AppCoordinator {
         home.is_some_and(|home| self.state_window(from).as_ref() != Some(&home))
     }
 
-    fn settle_pending_link_by_deadline(&self, tab: EngineTabId) {
+    pub(crate) fn settle_pending_link_by_deadline(&self, tab: EngineTabId) {
         let wait = self.clock().sleep("ardia-link-wait", LINK_URL_WAIT);
         let me = self.weak();
         let token = crate::counted::token();

@@ -90,7 +90,7 @@ mod tests {
         world.app.dispatch_quietly(Action::SleepTabs { tabs });
         world.app.bridge.lock().lifecycle.menu_sleeps.note(
             std::slice::from_ref(tab),
-            ardia_state::store::now_ms(),
+            crate::tab_lifecycle::lifecycle_now(),
             None,
         );
         let state = world.app.store().snapshot();
@@ -137,7 +137,7 @@ mod tests {
         typed(&world, tab);
         world.app.bridge.lock().lifecycle.menu_sleeps.note(
             std::slice::from_ref(tab),
-            ardia_state::store::now_ms(),
+            crate::tab_lifecycle::lifecycle_now(),
             None,
         );
         let rests = |shown: &HashSet<TabId>| {

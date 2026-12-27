@@ -429,7 +429,7 @@ impl AppCoordinator {
                         if !coordinator.is_shutting_down() {
                             let _ = coordinator.unload_idle_profile(
                                 &folder,
-                                ardia_state::store::now_ms(),
+                                crate::tab_lifecycle::lifecycle_now(),
                                 true,
                             );
                         }
@@ -460,7 +460,7 @@ impl AppCoordinator {
                         if !coordinator.is_shutting_down() {
                             let _ = coordinator.unload_idle_profile(
                                 &remaining,
-                                ardia_state::store::now_ms(),
+                                crate::tab_lifecycle::lifecycle_now(),
                                 true,
                             );
                         }

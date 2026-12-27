@@ -359,7 +359,7 @@ fn what_the_engine_answers_keeps_a_woken_tab_awake_too() {
             .bridge
             .lock()
             .lifecycle
-            .unused_ask_again_at
+            .unused_refused
             .clear();
         assert_eq!(pair.slept_after_three_hours(), [true; 2], "code {code}");
     }

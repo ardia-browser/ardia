@@ -468,6 +468,7 @@ impl AppCoordinator {
             key_hold: gpui::key_hold(&pressed),
             pressed,
             is_repeat: event.is_repeat,
+            seems_to_repeat: gpui::native_press_seems_to_repeat(),
         });
         true
     }

@@ -91,6 +91,7 @@ pub enum ShellEffect {
         hold: u64,
         pressed: Vec<String>,
         is_repeat: bool,
+        seems_to_repeat: bool,
         key_hold: gpui::KeyHold,
     },
     AskControlPeer {

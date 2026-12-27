@@ -1179,7 +1179,18 @@ fn a_shortcut_held_in_a_page_stops_with_the_window_it_closed(cx: &mut gpui::Test
         hold: 0,
         pressed: w(),
         is_repeat,
+        seems_to_repeat: false,
         key_hold: gpui::key_hold(&w()),
+    };
+    let seeming = |at: usize| {
+        let mut effect = shortcut(at, false);
+        if let ShellEffect::RunPageShortcut {
+            seems_to_repeat, ..
+        } = &mut effect
+        {
+            *seems_to_repeat = true;
+        }
+        effect
     };
     let mut run = |cx: &mut gpui::TestAppContext, effects: Vec<ShellEffect>| {
         cx.update(|cx| {
@@ -1206,6 +1217,11 @@ fn a_shortcut_held_in_a_page_stops_with_the_window_it_closed(cx: &mut gpui::Test
         run(cx, vec![shortcut(0, true), shortcut(0, false)]),
         [(0, true), (0, false)],
         "it repeats in its own window, and each one says so for itself"
+    );
+    assert_eq!(
+        run(cx, vec![seeming(0), shortcut(0, false), seeming(1)]),
+        [(0, true), (0, false), (1, true)],
+        "a press that only seems to repeat says so, and still arrives everywhere"
     );
     close(cx, 0);
     gpui::note_window_closed(w());

@@ -70,6 +70,7 @@ struct NativePress {
 thread_local! {
     static NATIVE_PRESS: RefCell<Option<NativePress>> = const { RefCell::new(None) };
     static KEY_REPEATS: Cell<Repeating> = const { Cell::new(Repeating::No) };
+    static NATIVE_PRESS_SEEMS_TO_REPEAT: Cell<bool> = const { Cell::new(false) };
     static CLOSINGS: RefCell<Closings> = const { RefCell::new(Closings::NONE) };
     static LET_GO: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
@@ -87,6 +88,16 @@ pub fn note_key_let_go() {
 #[doc(hidden)]
 pub fn key_repeats() -> bool {
     KEY_REPEATS.get().at(Instant::now())
+}
+
+#[doc(hidden)]
+pub fn note_native_press(seems_to_repeat: bool) {
+    NATIVE_PRESS_SEEMS_TO_REPEAT.set(seems_to_repeat);
+}
+
+#[doc(hidden)]
+pub fn native_press_seems_to_repeat() -> bool {
+    NATIVE_PRESS_SEEMS_TO_REPEAT.get()
 }
 
 #[doc(hidden)]

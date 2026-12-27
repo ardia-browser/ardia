@@ -3585,6 +3585,9 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                     };
                     plan_key_event(&mut state.repeat, keymap_state, key_state, keycode)
                 };
+                if pressed && !plan.modifier {
+                    gpui::note_native_press(repeats);
+                }
                 let repeat_id = plan.repeat_id;
                 let keysym = plan.keysym;
                 if keysym == xkb::Keysym::Escape

@@ -25,6 +25,14 @@ pub(crate) struct ShimsFolder {
     pub profile_folder: String,
 }
 
+fn open_if_the_same(app: &InstalledApp, url: &str, open: impl FnOnce(&str) -> bool) -> bool {
+    if !shims::is_still(app, url) {
+        log::warn!("an installed web app isn't opened: its file changed or can't be read");
+        return false;
+    }
+    open(&app.path.to_string_lossy())
+}
+
 impl AppCoordinator {
     pub fn installed_app_for(&self, tab: &TabId) -> Option<InstalledApp> {
         let state = self.store.snapshot();
@@ -49,10 +57,10 @@ impl AppCoordinator {
     pub(crate) fn open_installed_app(
         &self,
         app: &InstalledApp,
+        url: &str,
         failed: impl FnOnce(&AppCoordinator) + 'static,
     ) -> bool {
-        let path = app.path.to_string_lossy().to_string();
-        self.open_file_path_or(&path, failed)
+        open_if_the_same(app, url, |path| self.open_file_path_or(path, failed))
     }
 
     pub(crate) fn installed_app_for_profile(
@@ -89,8 +97,21 @@ impl AppCoordinator {
 
     fn refresh_shims(&self, state: &ardia_state::BrowserState, profile: &ardia_state::ProfileId) {
         if let Some(folder) = self.shims_folder(state, profile) {
-            shims::read(&folder, Instant::now());
+            self.read_shims_now(&folder);
         }
+    }
+
+    fn read_shims_now(&self, folder: &ShimsFolder) {
+        if shims::read(folder, Instant::now()) {
+            self.tell_installed_apps_changed();
+        }
+    }
+
+    fn tell_installed_apps_changed(&self) {
+        self.post(|c| {
+            c.note_menu_change();
+            c.signal.emit(ardia_ui::host_data::HostTopics::PAGE);
+        });
     }
 
     fn match_app_shim(
@@ -108,28 +129,23 @@ impl AppCoordinator {
     }
 
     fn read_shims_later(&self, folder: ShimsFolder) {
-        if !shims::claim_reading() {
+        let Some(claim) = shims::claim_reading() else {
             return;
-        }
+        };
         let me = self.weak();
         let scope = crate::control_scope::ControlScope::current();
         let spawned =
             crate::counted::utility_under("installed-apps", crate::counted::token(), move || {
-                let changed = scope.run(|| {
-                    let changed = shims::read(&folder, Instant::now());
-                    shims::finish_reading();
-                    changed
+                let changed = scope.run(move || {
+                    let _claim = claim;
+                    shims::read(&folder, Instant::now())
                 });
                 if changed && let Some(me) = me.upgrade() {
-                    me.post(|c| {
-                        c.note_menu_change();
-                        c.signal.emit(ardia_ui::host_data::HostTopics::PAGE);
-                    });
+                    me.tell_installed_apps_changed();
                 }
             });
         if let Err(problem) = spawned {
             log::warn!("couldn't look for installed apps: {problem}");
-            shims::finish_reading();
         }
     }
 

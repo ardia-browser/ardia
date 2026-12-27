@@ -3,10 +3,9 @@ use std::path::{Path, PathBuf};
 
 use ardia_engine::LaunchOptions;
 use ardia_platform::OsKind;
+use ardia_state::platform::PlatformProfile;
 
-use crate::cli_args::{
-    is_cocoa_default, is_single_dash_launch_window, is_single_dash_user_data_dir,
-};
+use crate::cli_args::{is_single_dash_launch_window, is_single_dash_user_data_dir};
 use crate::platform::cli as platform;
 
 mod folders;
@@ -137,7 +136,9 @@ pub fn is_dev_build_for(
 pub fn is_dev_build() -> bool {
     is_dev_build_for(
         cfg!(debug_assertions),
-        OsKind::current().is_mac(),
+        PlatformProfile::current()
+            .capabilities
+            .bundle_id_marks_a_release(),
         main_bundle_id().as_deref(),
         option_env!("ARDIA_RELEASE_VERSION"),
     )
@@ -317,7 +318,7 @@ pub fn parse(
                 }
                 switches.push(arg)
             }
-            _ if is_cocoa_default(&arg) => {
+            _ if ardia_engine::launch::is_cocoa_default(&arg) => {
                 args.next();
             }
             _ if arg.is_empty() => {}
@@ -414,7 +415,11 @@ impl LaunchConfig {
     }
 
     pub fn chromium_data_dir(&self) -> PathBuf {
-        self.chromium_data_dir_for(OsKind::current().is_windows())
+        self.chromium_data_dir_for(
+            PlatformProfile::current()
+                .capabilities
+                .engine_uses_windows_profile_layout(),
+        )
     }
 
     pub fn socket_path(&self) -> PathBuf {

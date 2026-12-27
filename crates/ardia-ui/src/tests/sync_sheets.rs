@@ -96,7 +96,7 @@ fn turning_on_shows_the_recovery_kit(cx: &mut TestAppContext) {
     run(cx, handle, "turnOn");
     assert_eq!(sheet(cx, handle), Some("recoveryKit"));
     assert!(
-        matches!(host.sync_actions().iter().find(|a| matches!(a, SyncAction::TurnOn { .. })), Some(SyncAction::TurnOn { folder }) if folder == "/tmp/sync-test/Ardia Sync")
+        matches!(host.sync_actions().iter().find(|a| matches!(a, SyncAction::TurnOn { .. })), Some(SyncAction::TurnOn { folder, data_shown: false }) if folder == "/tmp/sync-test/Ardia Sync")
     );
     assert!(
         host.sync_actions()
@@ -138,6 +138,32 @@ fn a_failed_turn_on_shows_the_reason_under_the_row(cx: &mut TestAppContext) {
         Some("Couldn’t use that folder: denied")
     );
     assert!(shown(cx, handle, "sync-failure"));
+}
+
+#[gpui::test]
+fn a_folder_that_turns_out_to_hold_data_asks_for_the_phrase(cx: &mut TestAppContext) {
+    let host = MockUiHost::fresh();
+    host.queue_sync_answer(SyncAnswer::Folder(Some(folder())));
+    let handle = open(cx, &host);
+    let found = FolderInfo {
+        has_sync_data: true,
+        ..folder()
+    };
+    host.queue_sync_answer(SyncAnswer::Failed("it already holds synced data".into()));
+    host.queue_sync_answer(SyncAnswer::Folder(Some(found)));
+    run(cx, handle, "turnOn");
+    assert!(shown(cx, handle, "sync-failure") && shown(cx, handle, "sync-phrase"));
+    assert!(!shown(cx, handle, "sync-turn-on"));
+    run(cx, handle, "menu:new");
+    let sent: Vec<bool> = host
+        .sync_actions()
+        .iter()
+        .filter_map(|action| match action {
+            SyncAction::TurnOn { data_shown, .. } => Some(*data_shown),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sent, [false, true]);
 }
 
 #[gpui::test]
@@ -996,7 +1022,8 @@ fn an_icloud_folder_never_offers_icloud_settings_off_the_mac(cx: &mut TestAppCon
 #[test]
 fn send_tab_and_your_devices_menus_read_like_the_old_ones() {
     use crate::popovers::context_menu::{MenuEntry, titles};
-    use crate::popovers::menu_items::{send_tab_entry, tab_or_selection_with};
+    use crate::popovers::menu_items::{send_tab_entry, tab_or_selection_full};
+    use crate::popovers::tab_menu_extras::TabExtras;
     use crate::sidebar::overflow_menu::overflow_menu_with;
     use crate::sync_api::{RemoteTab, RemoteTabs, SendTarget};
     let host = MockUiHost::fresh();
@@ -1031,9 +1058,15 @@ fn send_tab_and_your_devices_menus_read_like_the_old_ones() {
         matches!(&both, MenuEntry::Submenu(sub) if sub.title.as_ref() == "Send to Device" && sub.children.len() == 2)
     );
     assert!(
-        titles(&tab_or_selection_with(&state, &window, &tab.id, &[phone]))
-            .iter()
-            .any(|t| t == "Send to Mantra’s iPhone")
+        titles(&tab_or_selection_full(
+            &state,
+            &window,
+            &tab.id,
+            &[phone],
+            &TabExtras::default()
+        ))
+        .iter()
+        .any(|t| t == "Send to Mantra’s iPhone")
     );
     let devices = vec![RemoteTabs {
         device_id: "M".into(),

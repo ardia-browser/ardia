@@ -311,16 +311,17 @@ pub fn apply_pinned(
                 Some(next) => {
                     let folds =
                         super::folds_of(&next.state, profile, true, PIN_NEST_GROUP, visible);
-                    (next.changed.then_some(next.state), (true, folds))
+                    let wrote = next.changed.then(|| (orig.clone(), next.state.clone()));
+                    (next.changed.then_some(next.state), (true, folds, wrote))
                 }
-                None => (None, (false, Vec::new())),
+                None => (None, (false, Vec::new(), None)),
             },
         )
-        .map(|(applied, folds)| {
+        .is_some_and(|(applied, folds, wrote)| {
+            super::told_pages::forget_pages_sync_wrote(cx, profile, PIN_TAB, wrote);
             super::note_folds(cx, profile, folds);
             applied
         })
-        .unwrap_or(false)
 }
 
 pub struct Applied {
@@ -731,10 +732,10 @@ pub fn pinned_state(
             };
             let kept =
                 t.page.has_page() || w.active_tab_ids.values().any(|a| a.as_str() == id.as_str());
-            !kept
-                && w.tab_ids.iter().any(|other| {
-                    other.as_str() != id.as_str() && !gone_tabs.contains(other.as_str())
-                })
+            let stays = |other: &TabId| {
+                other.as_str() != id.as_str() && !gone_tabs.contains(other.as_str())
+            };
+            !kept && (t.window_id == park || w.tab_ids.iter().any(stays))
         })
         .map(|id| TabId::new(id.as_str()))
         .collect();

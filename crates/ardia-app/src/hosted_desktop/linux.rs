@@ -4,6 +4,7 @@ use std::sync::Arc;
 use crate::cli::LaunchConfig;
 pub(crate) use crate::control_peer::remember_own_executable;
 use crate::coordinator::AppCoordinator;
+use crate::hosted_desktop::StopBy;
 
 pub(crate) const ENGINE_READS_ENV_DATA_DIR: bool = false;
 
@@ -12,9 +13,9 @@ pub(crate) fn save_before_the_session_ends(app: &Arc<AppCoordinator>) -> Option<
     crate::platform::session_end::save_first(app)
 }
 
-pub(crate) fn sync_native_messaging(config: &LaunchConfig) -> Option<Box<dyn Any>> {
+pub(crate) fn sync_native_messaging(config: &LaunchConfig) -> Option<StopBy> {
     crate::native_messaging::sync_at_launch(&config.chromium_data_dir())
-        .map(|watch| Box::new(watch) as Box<dyn Any>)
+        .map(|watch| Box::new(move |deadline| watch.stop_by(deadline)) as StopBy)
 }
 
 #[cfg(test)]
@@ -22,6 +23,7 @@ mod tests {
     use std::ffi::{OsStr, OsString};
     use std::os::unix::ffi::OsStringExt;
     use std::path::{Path, PathBuf};
+    use std::process::{Child, Stdio};
 
     use ardia_telemetry::native_crash::dump_folder::{LINUX_FOLDER, linux_database};
 
@@ -38,7 +40,6 @@ mod tests {
 
     impl Machine {
         fn new(keeps_the_earlier_profile: bool) -> Self {
-            use std::os::unix::fs::PermissionsExt;
             let root = tempfile::tempdir().unwrap();
             let machine = Self { root };
             for folder in [
@@ -61,8 +62,7 @@ mod tests {
             let launcher = LAUNCHER.replace("/proc/sys/", &settings);
             for (name, body) in [("ardia-launch", launcher.as_str()), ("ardia", ENGINE)] {
                 let file = machine.path("lib").join(name);
-                std::fs::write(&file, body).unwrap();
-                std::fs::set_permissions(&file, PermissionsExt::from_mode(0o755)).unwrap();
+                crate::control_peer::linux_tests::programs::write(&file, body);
             }
             machine
         }
@@ -86,7 +86,10 @@ mod tests {
             launch.args(args).env_clear().env("HOME", self.root.path());
             launch.env("PATH", std::env::var_os("PATH").unwrap());
             launch.envs(data_dir.map(|dir| ("ARDIA_DATA_DIR", dir)));
-            let output = launch.output().unwrap();
+            launch.stdout(Stdio::piped()).stderr(Stdio::piped());
+            let output = crate::spawn::spawn(&mut launch)
+                .and_then(Child::wait_with_output)
+                .unwrap();
             assert!(output.status.success(), "{args:?} {output:?}");
             let mut said = output
                 .stdout

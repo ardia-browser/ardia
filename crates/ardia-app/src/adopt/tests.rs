@@ -833,24 +833,42 @@ fn backup_manifest_scan_and_partial_limits_are_enforced() {
 }
 
 #[test]
-fn the_backup_leaves_out_the_sync_state_a_way_back_never_restores() {
+fn the_backup_leaves_out_the_sync_files_a_way_back_never_restores() {
     let d = react_native_folder();
     put(d.join("sync.json"), "{\"v\":3}");
+    put(d.join("sync-journal.nns"), "journal");
     crate::sparse_files::grow(
         &fs::File::create(d.join("sync-state.nns")).unwrap(),
         MAX_DOCUMENT + 1,
     )
     .unwrap();
+    for part in 1..=MAX_ENTRIES + 1 {
+        fs::write(d.join(format!("sync-journal-{part}.nns")), "part").unwrap();
+    }
+    let documents = sorted_names(&d);
     let Adopted { backup, files, .. } = adopt_now(&d).unwrap();
     assert_eq!(files, 8);
-    assert!(backup.join("sync.json").is_file() && !backup.join("sync-state.nns").exists());
+    assert_eq!(
+        sorted_names(&backup),
+        [
+            ENGINE_DIR,
+            "downloads.json",
+            "plugins.json",
+            MANIFEST_FILE,
+            "session.json",
+            "sync.json"
+        ]
+    );
+    let mut after = sorted_names(&d);
+    after.retain(|name| name != ADOPTED_FILE && name != BACKUPS_DIR);
+    assert_eq!(after, documents);
     assert_eq!(
         fs::metadata(d.join("sync-state.nns")).unwrap().len(),
         MAX_DOCUMENT + 1
     );
     assert_eq!(prepare(&d, true), Prepared::AlreadyAdopted);
 
-    for kept in ["sync-extensions.json", "sync-state.nns.json", "tabs.nns"] {
+    for kept in ["sync-extensions.json", "sync-journal-x.nns", "tabs.nns"] {
         put(d.join(kept), "kept");
         assert!(
             kept_sources(&d).unwrap().contains(&kept.to_owned()),
@@ -1050,6 +1068,32 @@ fn a_dialog_removed_without_an_answer_quits(cx: &mut gpui::TestAppContext) {
     expect_heard(&heard, &mut visual, Answer::Quit);
 }
 
+fn own_words_say_mac(detail: &str, path: &Path) -> bool {
+    let (before, after) = detail
+        .split_once(&path.display().to_string())
+        .expect("the dialog names the path");
+    [before, after]
+        .iter()
+        .any(|words| words.to_lowercase().contains("mac"))
+}
+
+#[test]
+fn only_the_dialogs_own_words_count_as_saying_mac() {
+    let path = PathBuf::from("/tmp/mAc123/downloads.json");
+    for whole_copy in [false, true] {
+        let detail = refusal_dialog(&Refusal {
+            data_dir: "/tmp/mAc123".into(),
+            reason: too_large(path.clone(), 5, MAX_BACKUP, whole_copy),
+            cleanup: None,
+        })
+        .detail;
+        assert!(detail.contains("mAc123"));
+        assert!(!own_words_say_mac(&detail, &path), "{detail}");
+        assert!(own_words_say_mac(&format!("Your Mac: {detail}"), &path));
+        assert!(own_words_say_mac(&format!("{detail} Your Mac"), &path));
+    }
+}
+
 #[test]
 fn dialog_copy_refusal_choices_early_partial_cleanup_and_hidden_start() {
     use ardia_ui::primitives::controls::ButtonKind;
@@ -1087,7 +1131,11 @@ fn dialog_copy_refusal_choices_early_partial_cleanup_and_hidden_start() {
         "\u{201C}{}\u{201D} is 1099.5 GB, larger than the 250 MB Ardia can copy from one file.",
         dir.join("downloads.json").display()
     )));
-    assert!(dialog.detail.ends_with(SKIP_WARNING) && !dialog.detail.to_lowercase().contains("mac"));
+    assert!(dialog.detail.ends_with(SKIP_WARNING));
+    assert!(!own_words_say_mac(
+        &dialog.detail,
+        &dir.join("downloads.json")
+    ));
     assert_eq!(
         dialog.buttons,
         [

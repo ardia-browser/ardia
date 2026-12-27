@@ -1,6 +1,8 @@
 import ArdiaCoreKit
 import CryptoKit
+import CryptoTokenKit
 import Foundation
+import LocalAuthentication
 import Synchronization
 import Testing
 @testable import ArdiaRuntime
@@ -216,6 +218,28 @@ struct SyncSecretsTests {
     await #expect(throws: VaultKeyProblem.keyLost) { try await secrets.entropy(deviceId: device, reason: "Fill") }
     #expect(items[sealed] != nil)
     #expect(try secrets.startSecret(deviceId: device) == (try derived(entropy)))
+  }
+
+  @Test(
+    "Only a key or phrase that can never be used again reads as lost",
+    arguments: [
+      (CryptoKitError.authenticationFailure, .keyLost), (CryptoKitError.incorrectParameterSize, .keyLost),
+      (TKError(.corruptedData), .keyLost), (TKError(.objectNotFound), .keyLost), (KeychainProblem.missing, .keyLost),
+      (CryptoKitError.underlyingCoreCryptoError(error: -1), .failed), (TKError(.communicationError), .failed),
+      (TKError(.tokenNotFound), .failed), (KeychainProblem.failed(errSecNotAvailable), .failed), (CancellationError(), .failed),
+      (KeychainProblem.unavailable, .unavailable), (LAError(.notInteractive), .unavailable), (KeychainProblem.denied, .cancelled),
+      (TKError(.canceledByUser), .cancelled), (HPKE.Errors.ciphertextTooShort, .keyLost),
+    ] as [(any Error, VaultKeyProblem)])
+  func lostOnlyWhenPermanent(error: any Error, problem: VaultKeyProblem) {
+    #expect(EnclavePresenceKeys.problem(error) == problem)
+  }
+
+  @Test("The software key is tried only when the enclave key is missing")
+  func softwareKeyIsAFallback() throws {
+    #expect(try EnclavePresenceKeys.unlessMissing { () throws(KeychainProblem) -> Data in throw .missing } == nil)
+    #expect(throws: KeychainProblem.unavailable) {
+      try EnclavePresenceKeys.unlessMissing { () throws(KeychainProblem) -> Data in throw .unavailable }
+    }
   }
 
   @Test("Cancelling Face ID changes nothing, even before the phrase has moved")
@@ -550,6 +574,20 @@ struct SyncSecretsTests {
     }
     #expect(await sync.stop())
     #expect(items[material] == nil)
+    await runtime.close()
+  }
+
+  @Test("A sync status that arrives late doesn't replace the result of the last sync", .timeLimit(.minutes(1)))
+  func lateUnavailableStatus() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, sync) = try await syncing(scratch)
+    runtime.receive(.syncStatusChanged(status: .unavailable, chainSeen: true, pending: 0))
+    for _ in 0..<100 { await Task.yield() }
+    guard case .ok = sync.health else {
+      Issue.record("a late status left sync at \(sync.health)")
+      return
+    }
     await runtime.close()
   }
 

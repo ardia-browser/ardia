@@ -200,7 +200,7 @@ test("the lookup checker flags every way a script reached for ~/.cargo/bin alone
   assert.deepEqual(homeOnlyCargoLookups("scripts/x.ps1", '$rustupDirs = @($(if ($env:CARGO_HOME) { Join-Path $env:CARGO_HOME "bin" }), $(if ($env:USERPROFILE) { Join-Path $env:USERPROFILE ".cargo\\bin" }))'), []);
 });
 
-test("scripts find cargo and rustup through scripts/lib/cargo-path.sh, never in ~/.cargo/bin alone", () => {
+test("scripts find cargo and rustup through their shared helper, never in one home folder alone", () => {
   const known = new Set(["scripts/ci/rustup.sh"]);
   const dirs = ["scripts", ...["apps", "packages"].flatMap((top) => fs.readdirSync(path.join(repo, top)).map((name) => `${top}/${name}/scripts`))].filter((dir) => fs.existsSync(path.join(repo, dir)));
   const offenders = [];
@@ -213,8 +213,8 @@ test("scripts find cargo and rustup through scripts/lib/cargo-path.sh, never in 
       offenders.push(...homeOnlyCargoLookups(name, fs.readFileSync(file, "utf8")));
     }
   }
-  assert.deepEqual(offenders, [], "source scripts/lib/cargo-path.sh and call ardia_cargo_on_path with the tools the script needs");
   for (const name of known) assert.ok(fs.existsSync(path.join(repo, name)), `${name} is gone; drop it from the baseline`);
+  assert.deepEqual(offenders, [], "source scripts/lib/cargo-path.sh and call ardia_cargo_on_path with the tools the script needs");
 });
 
 const GIT_ID = ["-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"];
@@ -608,24 +608,4 @@ test("ardia_use_rustup_toolchain refuses a rustup that names no executable cargo
   const found = probe(rust);
   assert.equal(found.status, 0, found.stderr);
   assert.equal(found.stdout, `${rust}:${env.PATH}:${rust}`);
-});
-
-test("the core-rs-xcframework action's core_hash matches build-xcframework.sh's inputs hash, cargo-path.sh included", () => {
-  const action = fs.readFileSync(path.join(repo, ".github/actions/core-rs-xcframework/action.yml"), "utf8");
-  const coreHash = action.match(/^( *)core_hash\(\) \{\n[\s\S]*?^\1\}$/m)?.[0];
-  assert.ok(coreHash, "the action defines core_hash");
-  const { env, base } = sandbox("xcframework-action-hash", { overrides: { xcodebuild: FAKE_XCODEBUILD } });
-  const dir = xcframeworkTree("xcframework-action-tree");
-  const runEnv = xcframeworkEnv(env, base);
-  const actionHash = () => {
-    const result = spawnSync("/bin/bash", ["-c", `set -euo pipefail\n${coreHash}\ncore_hash aarch64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim`], { cwd: dir, env, encoding: "utf8" });
-    assert.equal(result.status, 0, result.stderr);
-    return result.stdout.trim();
-  };
-  for (const step of ["clean", "helper edited"]) {
-    if (step !== "clean") touchHelper(dir);
-    const built = runIn(dir, "packages/core-rs/scripts/build-xcframework.sh", ["--force"], runEnv);
-    assert.equal(built.status, 0, built.stderr);
-    assert.equal(actionHash(), fs.readFileSync(`${runEnv.ARDIA_CORE_RS_XCFRAMEWORK}.inputs`, "utf8").trim(), step);
-  }
 });

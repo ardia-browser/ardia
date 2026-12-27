@@ -1,4 +1,5 @@
 mod address_rows;
+mod exact_fields;
 
 use crate::primitives::tokens::typography::TextRole;
 use crate::scale::px;
@@ -27,6 +28,10 @@ use crate::settings::memo::{
     DESCRIBED_ROW_ESTIMATE, Listed, ROW_ESTIMATE, Same, divided, grouped_list,
 };
 use crate::settings::panes::{self, Block};
+
+pub use crate::platform_copy::passwords_detail;
+
+pub mod search_engine;
 
 pub const COMMAND: &str = "settings:sub:";
 pub const OPEN: &str = "settings:sub:open:";
@@ -154,8 +159,19 @@ impl SubState {
     }
 
     pub(crate) fn open_editor(&mut self, sheet: Sheet) {
-        self.editor += 1;
+        self.renew_editor();
         self.sheet = Some(sheet);
+    }
+
+    pub(crate) fn renew_editor(&mut self) -> u64 {
+        self.editor += 1;
+        self.editor
+    }
+
+    pub(crate) fn finish_reset(&mut self, editor: u64, name: String) {
+        if self.editor == editor && matches!(self.sheet, Some(Sheet::ResetId { .. })) {
+            self.sheet = Some(Sheet::ResetId { done: Some(name) });
+        }
     }
 
     pub fn set_style(
@@ -207,6 +223,7 @@ pub fn prepare_detail(
     view.sub.import_status = None;
     view.sub.export_status = None;
     view.sub.site_status = None;
+    view.recheck(detail);
     if detail == Some(&Detail::Passwords) {
         let search = view
             .sub
@@ -444,59 +461,14 @@ fn unlocked(view: &SettingsWindowView, profile: &ProfileId) -> bool {
         .unwrap_or(false)
 }
 
-pub fn password_manager_apps_note(
-    platform: crate::platform_copy::Platform,
-    in_applications: bool,
-) -> &'static str {
-    use crate::platform_copy::Platform;
-    match platform {
-        Platform::Linux => {
-            "1Password, Bitwarden, KeePassXC and Proton Pass extensions connect to their desktop apps. For 1Password, add ardia on its own line to /etc/1password/custom_allowed_browsers (owned by root, writable only by root), then quit and reopen 1Password."
-        }
-        Platform::Windows => {
-            "1Password, Bitwarden, KeePassXC and Proton Pass extensions connect to their desktop apps."
-        }
-        Platform::Mac if in_applications => {
-            "1Password, Bitwarden, KeePassXC and Proton Pass extensions connect to their Mac apps. For 1Password, add Ardia once: in the 1Password app, open Settings › Browser › Add Browser and choose Ardia."
-        }
-        Platform::Mac => {
-            "1Password, Bitwarden, KeePassXC and Proton Pass extensions connect to their Mac apps. For 1Password, move Ardia to your Applications folder and reopen it (1Password only connects to browsers there), then in the 1Password app open Settings › Browser › Add Browser and choose it."
-        }
-    }
-}
-
-pub const fn passwords_detail(platform: crate::platform_copy::Platform) -> &'static str {
-    use crate::platform_copy::Platform;
-    match platform {
-        Platform::Mac => {
-            "Saved on this Mac, separately for each profile, and encrypted with a key in your Keychain."
-        }
-        Platform::Windows => {
-            "Saved on this PC, separately for each profile, and encrypted with a key in Windows protected storage."
-        }
-        Platform::Linux => {
-            "Saved on this computer, separately for each profile, and encrypted with a key in your keyring."
-        }
-    }
-}
-
-pub const fn passwords_locked_detail(platform: crate::platform_copy::Platform) -> &'static str {
-    use crate::platform_copy::Platform;
-    match platform {
-        Platform::Mac => "Unlock with Touch ID or your login password to see them.",
-        Platform::Windows => "Unlock with Windows Hello or your Windows password to see them.",
-        Platform::Linux => "Unlock with your login password to see them.",
-    }
-}
-
 fn passwords_page(view: &SettingsWindowView, profile: &ProfileId) -> AnyElement {
     let p = view.look.p;
     let mut out: Vec<AnyElement> = vec![first_header(
         &p,
         "Passwords",
-        Some(SharedString::new_static(passwords_detail(
-            crate::platform_copy::PLATFORM,
-        ))),
+        Some(SharedString::new_static(
+            crate::platform_copy::PASSWORDS_DETAIL,
+        )),
         None,
     )];
     out.push(
@@ -540,8 +512,7 @@ fn passwords_page(view: &SettingsWindowView, profile: &ProfileId) -> AnyElement 
                             .child(icon(Icon::QuestionCircle, 15., p.icon)),
                     )
                     .title("Password manager apps")
-                    .description(password_manager_apps_note(
-                        crate::platform_copy::PLATFORM,
+                    .description(crate::platform_copy::current_password_manager_apps_note(
                         crate::settings::extras::in_applications_folder(),
                     ))
                     .into_any_element(),
@@ -559,10 +530,7 @@ fn passwords_page(view: &SettingsWindowView, profile: &ProfileId) -> AnyElement 
                     crate::primitives::list::empty_state(
                         Icon::LockFill,
                         crate::i18n::t("Passwords are locked"),
-                        Some(
-                            crate::i18n::t(passwords_locked_detail(crate::platform_copy::PLATFORM))
-                                .into(),
-                        ),
+                        Some(crate::i18n::t(crate::platform_copy::PASSWORDS_LOCKED_DETAIL).into()),
                         &p,
                     )
                     .child(tagged(
@@ -1011,8 +979,7 @@ fn site_page(view: &SettingsWindowView, profile: &ProfileId, origin: &str) -> An
             .iter()
             .find(|(v, _)| *v == current)
             .map_or(current, |(_, label)| label);
-        let items = data::SITE_VALUES
-            .iter()
+        let items = crate::site::choices::site_values_for(setting.kind)
             .map(|(v, title)| MenuItem {
                 label: SharedString::new_static(title),
                 checked: *v == current,
@@ -1172,13 +1139,15 @@ fn site_search_row(
 fn other_engines_page(view: &SettingsWindowView) -> AnyElement {
     let p = view.look.p;
     let settings = &view.state.settings;
+    let profile = search_engine::search_profile(view);
     let engines = ardia_state::omnibox::engines::all_engines(
         &settings.custom_search_engines,
-        &settings.extension_search_engines,
+        &view.state.extension_search_engines(&profile),
         "",
     );
-    let selected = default_engine_id(view);
-    let locked = controlling_extension(view).is_some();
+    let controlling = view.state.controlling_search_extension(&profile);
+    let selected = view.state.default_search_engine(&profile).id;
+    let locked = controlling.is_some();
     let custom: Vec<_> = engines.iter().filter(|e| e.custom).collect();
     let from_extensions: Vec<_> = engines.iter().filter(|e| e.extension.is_some()).collect();
     let mut out = vec![collection_card(
@@ -1207,23 +1176,6 @@ fn other_engines_page(view: &SettingsWindowView) -> AnyElement {
         );
     }
     div().children(out).into_any_element()
-}
-
-pub fn controlling_extension(
-    view: &SettingsWindowView,
-) -> Option<&ardia_state::omnibox::engines::ExtensionSearchEngine> {
-    view.state
-        .settings
-        .extension_search_engines
-        .iter()
-        .find(|engine| engine.is_default)
-}
-
-fn default_engine_id(view: &SettingsWindowView) -> String {
-    match controlling_extension(view) {
-        Some(engine) => ardia_state::omnibox::engines::extension_engine_id(&engine.extension_id),
-        None => view.state.settings.search_engine.clone(),
-    }
 }
 
 pub fn engine_description(engine: &ardia_state::omnibox::engines::SearchEngine) -> String {
@@ -1838,6 +1790,7 @@ fn change_fields(
         .iter()
         .map(|(placeholder, text)| new_field(view, placeholder, text, window, cx))
         .collect();
+    exact_fields::keep_words(&sheet, &made, cx);
     view.sub.fields = made;
     view.sub.sheet = Some(sheet);
     if let Some(first) = view.sub.fields.first().cloned() {
@@ -2134,8 +2087,7 @@ fn save_sheet(
             if number_field && digits.len() < 12 {
                 return;
             }
-            let name_index = if number_field { 1 } else { 0 };
-            let name = field_text(view, name_index, cx);
+            let name = field_text(view, usize::from(number_field), cx);
             let holds_a_card_number = name.chars().filter(char::is_ascii_digit).count() >= 12;
             if let Some(Sheet::Card { error, .. }) = view.sub.sheet.as_mut() {
                 *error = holds_a_card_number
@@ -2147,11 +2099,6 @@ fn save_sheet(
             }
             let card = data::card_input(saved.as_ref().map(|s| s.id.as_str()), &name, month, year);
             let number = number_field.then_some(Secret(digits));
-            let problem = if number_field {
-                "That isn't a valid card number."
-            } else {
-                "Couldn't save this card. Try again."
-            };
             call_from_editor(
                 view,
                 SettingsCall::SaveCard {
@@ -2161,6 +2108,12 @@ fn save_sheet(
                 },
                 cx,
                 move |view, result, cx| {
+                    let problem = match &result {
+                        Err(refusal) if refusal == "invalid number" => {
+                            "That isn't a valid card number."
+                        }
+                        _ => NOT_CONFIRMED,
+                    };
                     let saved = result
                         .ok()
                         .and_then(|v| v.get("id").and_then(Value::as_str).map(str::to_owned))
@@ -2399,22 +2352,23 @@ pub fn remove_engine_patch(
 
 pub(crate) struct PasswordRow {
     saved: SavedPassword,
-    origin_lower: String,
+    site_lower: String,
     username_lower: String,
 }
 
 impl PasswordRow {
-    fn new(saved: SavedPassword) -> Self {
+    pub(crate) fn new(saved: SavedPassword) -> Self {
         PasswordRow {
-            origin_lower: saved.origin.to_lowercase(),
+            site_lower: format!("{}\n{}", saved.origin, data::host_label(&saved.origin))
+                .to_lowercase(),
             username_lower: saved.username.to_lowercase(),
             saved,
         }
     }
 
-    fn matches(&self, wanted: &str) -> bool {
+    pub(crate) fn matches(&self, wanted: &str) -> bool {
         wanted.is_empty()
-            || self.origin_lower.contains(wanted)
+            || self.site_lower.contains(wanted)
             || self.username_lower.contains(wanted)
     }
 }
@@ -2472,7 +2426,7 @@ pub fn run(
         return;
     };
     if let Some(action) = rest.strip_prefix("searchController:") {
-        let Some(engine) = controlling_extension(view) else {
+        let Some(engine) = search_engine::controlling_extension(view) else {
             return;
         };
         let profile = ProfileId::new(engine.profile.clone());

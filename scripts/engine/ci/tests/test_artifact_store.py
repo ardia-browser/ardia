@@ -1,3 +1,4 @@
+import ast
 import email.message
 import errno
 import http.client
@@ -7,8 +8,11 @@ import json
 import os
 import pathlib
 import shutil
+import signal
 import socket
+import ssl
 import struct
+import subprocess
 import sys
 import tempfile
 import threading
@@ -24,6 +28,129 @@ sys.path.insert(0, str(CI))
 
 import artifact_store  # noqa: E402
 import snapshot_index  # noqa: E402
+
+
+MISSED_INTERRUPT = """
+import json, os, pathlib, signal, sys, tempfile, threading, time
+sys.path.insert(0, sys.argv[1])
+import artifact_store as store
+
+busy = threading.Event()
+
+
+def slow(*_):
+    busy.set()
+    time.sleep(12)
+    print("finished", flush=True)
+    return b"x" * 8
+
+
+def interrupt():
+    busy.wait(30)
+    time.sleep(0.5)
+    signal.raise_signal(signal.SIGINT)
+
+
+def snapshot():
+    store.part_jobs = lambda *_, **__: [("out", "key", parts / "out")]
+    store.fetch_artifact = slow
+    store.fetch_snapshot_parts({}, parts, "main")
+
+
+def handing_over():
+    class Unpacker:
+        def on_part_ready(self, *_):
+            busy.set()
+            time.sleep(1)
+
+    store.part_jobs = lambda *_, **__: [("out", "key", parts / "out"), ("listing", "slow", parts / "listing")]
+    store.fetch_artifact = lambda key, *_: key == "slow" and time.sleep(12) or print(end="" if key == "key" else "finished", flush=True)
+    store.fetch_snapshot_parts({}, parts, "main", unpacker=Unpacker())
+
+
+def queued():
+    def block(*_):
+        busy.set()
+        time.sleep(2)
+        return b"x" * 8
+
+    store.MAX_CONCURRENT_STREAMS = 1
+    store.fetch_range = block
+    store.part_jobs = lambda *_, **__: [(name, name, parts / name) for name in ("out", "listing")]
+    store.fetch_artifact = lambda *_: store.RangeReader("url", 8, store._stream_ctx.pool).readinto(bytearray(8))
+    store.fetch_snapshot_parts({}, parts, "main")
+
+
+def legacy():
+    index = {"base": {"keys": ["b"]}, "overlay": {"key": "o"}, "out": {"key": "u"}, "listing": {"key": "l"}}
+    (parts / "index.json").write_text(json.dumps(index))
+    store.fetch = slow
+    store.fetch_parts(parts / "index.json", parts, "main")
+
+
+def ranges():
+    store.blob_size = lambda *_, **__: 8
+    store.fetch_range = slow
+    with tempfile.TemporaryFile() as file:
+        store.ranged_download("url", file)
+
+
+def reader():
+    store.fetch_range = slow
+    with store.worker_pool(1) as pool:
+        store.RangeReader("url", 8, pool).readinto(bytearray(8))
+
+
+def unpacker_running(work):
+    class Unpacker(store.StreamUnpacker):
+        _run_base_and_overlay = work
+
+    store.unpack_tools = lambda: ("zstd", "tar")
+    root = parts / "root"
+    root.mkdir()
+    return Unpacker({"base": {"keys": []}}, parts, root)
+
+
+def unpacking():
+    unpacker_running(slow).finish()
+
+
+def clearing():
+    aborting = threading.Event()
+    wait = store.concurrent.futures.wait
+
+    def announced_wait(*args, **kwargs):
+        busy.set()
+        return wait(*args, **kwargs)
+
+    def write_late(unpacker):
+        aborting.wait(60)
+        time.sleep(1)
+        (unpacker.root / "late").write_text("late")
+        print("worker ended", flush=True)
+
+    unpacker = unpacker_running(write_late)
+    store.concurrent.futures.wait = announced_wait
+    try:
+        unpacker.finish()
+    except KeyboardInterrupt:
+        aborting.set()
+        unpacker.abort()
+        print("cleared", os.listdir(unpacker.root), flush=True)
+        raise
+
+
+signal.signal(signal.SIGINT, signal.default_int_handler)
+threading.Thread(target=interrupt, daemon=True).start()
+with tempfile.TemporaryDirectory() as scratch:
+    parts = pathlib.Path(scratch)
+    try:
+        {"snapshot": snapshot, "handing over": handing_over, "queued": queued, "legacy": legacy, "ranges": ranges, "reader": reader, "unpacking": unpacking, "clearing": clearing}[sys.argv[2]]()
+    except KeyboardInterrupt:
+        print("interrupted", flush=True)
+if sys.argv[2] != "queued":
+    os._exit(0)
+"""
 
 
 def http_error(code, headers=None, url="https://blob.example/part.zip", body=b""):
@@ -176,6 +303,24 @@ class FetchRangeRetryTest(ArtifactStoreTestBase):
         self.assertEqual(seen_ranges, ["bytes=0-1023", "bytes=0-1023", "bytes=300-1023", "bytes=700-1023"])
         self.assertEqual(self.sleeps, [0.5, 1.0, 2.0])
         self.assertEqual(len(redirects), 2)
+
+    def test_every_kind_of_broken_tls_connection_is_resumed(self):
+        payload = b"T" * 256
+        for number in ssl.SSLErrorNumber:
+            with self.subTest(number.name):
+                sleeps = []
+                broken = FakeResponse([payload[:100]], status=206, headers={"Content-Range": "bytes 0-255/256"},
+                                      error=ssl.SSLError(number, "record layer failure"))
+                rest = FakeResponse([payload[100:]], status=206, headers={"Content-Range": "bytes 100-255/256"})
+                url, _ = self.signed_url(["https://blob.example/v1", "https://blob.example/v2"])
+                out_path = self.tmp / f"{number.name}.zip"
+                with open(out_path, "w+b") as handle:
+                    handle.truncate(len(payload))
+                    with mock.patch.object(artifact_store.urllib.request, "urlopen", side_effect=[broken, rest]):
+                        artifact_store.fetch_range(url, handle.fileno(), 0, len(payload) - 1,
+                                                   sleep=sleeps.append, uniform=self.uniform)
+                self.assertEqual(out_path.read_bytes(), payload)
+                self.assertEqual(sleeps, [0.5])
 
     def test_retries_5xx_408_429_and_401_403_with_retry_after_and_url_refresh(self):
         payload = b"C" * 256
@@ -492,22 +637,100 @@ class GitHubApiTest(ArtifactStoreTestBase):
         request = self.urlopen.call_args.args[0]
         self.assertEqual(request.get_header("User-agent"), f"ardia-engine-ci ({artifact_store.REPO})")
 
-    def test_api_waits_for_primary_limit_reset_with_a_cap(self):
-        for reset, delay in (("1012", 12), ("9000", artifact_store.BACKOFF_CAP), ("invalid", 0.5)):
-            with self.subTest(reset=reset), mock.patch.object(artifact_store, "NOW", return_value=1000, create=True):
+    def test_api_waits_for_primary_limit_reset_within_budget(self):
+        for reset, delay in (("1012", 13.0), ("1829", 830.0), ("invalid", 0.5)):
+            with self.subTest(reset=reset), mock.patch.object(artifact_store, "NOW", return_value=1000.0, create=True):
                 self.sleeps.clear()
                 error = http_error(403, {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": reset})
                 self.assertEqual(self.request(error, io.BytesIO(b'{"id":1}')), {"id": 1})
                 self.assertEqual(self.sleeps, [delay])
                 self.assertTrue(error.closed)
 
-    def test_api_retries_secondary_limits_by_header_or_body(self):
-        for headers, body, delay in (({"Retry-After": "4"}, b"", 4),
-                                     ({}, b'{"message":"Secondary RATE LIMIT"}', 0.5)):
-            with self.subTest(headers=headers):
+    def test_api_fails_fast_when_primary_limit_reset_exceeds_budget(self):
+        with mock.patch.object(artifact_store, "NOW", return_value=1000.0, create=True), \
+                mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+            error = http_error(
+                403,
+                {"x-ratelimit-remaining": "0", "x-ratelimit-reset": "9000"},
+                artifact_store.API + self.PATH,
+                b'{"message":"API rate limit exceeded for installation."}',
+            )
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                self.request(error)
+            self.assertIs(ctx.exception, error)
+            self.assertEqual(self.sleeps, [])
+            self.assertTrue(error.closed)
+            log = stderr.getvalue()
+            self.assertIn("X-RateLimit-Remaining=0", log)
+            self.assertIn("X-RateLimit-Reset=9000", log)
+            self.assertIn("exceeds budget", log)
+            self.assertIn("API rate limit exceeded for installation.", log)
+
+    def test_api_retries_secondary_limits_and_429_headers_case_insensitively(self):
+        http_date = "Thu, 01 Jan 1970 00:17:40 GMT"
+        for code, headers, body, delay in (
+            (403, {"Retry-After": "4"}, b"", 4.0),
+            (403, {"retry-after": "60"}, b"", 60.0),
+            (429, {"Retry-After": http_date}, b"", 60.0),
+            (429, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": "1090"}, b"", 91.0),
+            (403, {}, b'{"message":"Secondary RATE LIMIT"}', 0.5),
+        ):
+            with self.subTest(code=code, headers=headers), \
+                    mock.patch.object(artifact_store, "NOW", return_value=1000.0, create=True):
                 self.sleeps.clear()
-                self.assertEqual(self.request(http_error(403, headers, body=body), io.BytesIO(b"{}")), {})
+                self.assertEqual(self.request(http_error(code, headers, body=body), io.BytesIO(b"{}")), {})
                 self.assertEqual(self.sleeps, [delay])
+
+    def test_api_enforces_cumulative_rate_limit_budget(self):
+        with mock.patch.object(artifact_store, "NOW", return_value=1000.0, create=True), \
+                mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+            first = http_error(403, {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1700"})
+            second = http_error(403, {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1700"},
+                                artifact_store.API + self.PATH, b'{"message":"API rate limit exceeded"}')
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                self.request(first, second)
+            self.assertIs(ctx.exception, second)
+            self.assertEqual(self.sleeps, [701.0])
+            self.assertIn("exceeds budget", stderr.getvalue())
+
+    def test_redirect_location_waits_for_rate_limit_reset_beyond_backoff_cap(self):
+        class RateLimitedRedirectOpener:
+            def __init__(self):
+                self.calls = 0
+
+            def open(self, request, timeout=None):
+                self.calls += 1
+                if self.calls == 1:
+                    raise http_error(403, {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1120"})
+                raise http_error(302, {"Location": "https://blob.example/signed"})
+
+        with mock.patch.dict(os.environ, {"GH_TOKEN": "test-token"}), \
+                mock.patch.object(artifact_store, "NOW", return_value=1000.0, create=True), \
+                mock.patch.object(artifact_store.urllib.request, "build_opener", return_value=RateLimitedRedirectOpener()):
+            location = artifact_store.redirect_location(
+                {"id": 7, "name": "engine-part"},
+                sleep=self.sleeps.append,
+                uniform=self.uniform,
+            )
+        self.assertEqual(location, "https://blob.example/signed")
+        self.assertEqual(self.sleeps, [121.0])
+
+    def test_trusted_run_fails_closed_and_never_caches_api_errors(self):
+        artifact_store._runs.clear()
+        for error in (
+            http_error(403, {"X-RateLimit-Remaining": "10"}, artifact_store.API + self.PATH,
+                       b'{"message":"Resource not accessible by integration"}'),
+            http_error(403, {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "9000"},
+                       artifact_store.API + self.PATH, b'{"message":"API rate limit exceeded"}'),
+        ):
+            with self.subTest(remaining=error.headers.get("X-RateLimit-Remaining")), \
+                    mock.patch.dict(os.environ, {"GH_TOKEN": "test-token"}), \
+                    mock.patch.object(artifact_store, "NOW", return_value=1000.0, create=True), \
+                    mock.patch.object(artifact_store, "SLEEP", self.sleeps.append), \
+                    mock.patch.object(artifact_store.urllib.request, "urlopen", side_effect=error):
+                with self.assertRaises(urllib.error.HTTPError):
+                    artifact_store.trusted_run(99, "main")
+                self.assertNotIn(99, artifact_store._runs)
 
     def test_exhausted_body_only_limit_is_recoverable_after_close(self):
         errors = [http_error(403, url=artifact_store.API + self.PATH, body=b"API rate limit exceeded")
@@ -1473,6 +1696,75 @@ class FetchTreeFallbackTest(ArtifactStoreTestBase):
         self.assertIn(base_key, str(ctx.exception))
         self.assertIn(idx["overlay"]["key"], completed)
         self.assertIn(idx["listing"]["key"], completed)
+
+    def test_an_interrupt_that_does_not_wake_the_main_thread_still_stops_every_wait(self):
+        running = {
+            case: subprocess.Popen([sys.executable, "-c", MISSED_INTERRUPT, str(CI), case], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            for case in ("snapshot", "handing over", "queued", "legacy", "ranges", "reader", "unpacking")
+        }
+        try:
+            for case, process in running.items():
+                with self.subTest(case=case):
+                    self.assertEqual(process.communicate(timeout=30)[0], "interrupted\n")
+        finally:
+            for process in running.values():
+                process.kill()
+                process.communicate()
+
+    def test_an_interrupted_unpack_clears_its_folder_only_after_every_worker_has_ended(self):
+        process = subprocess.run([sys.executable, "-c", MISSED_INTERRUPT, str(CI), "clearing"],
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
+        self.assertEqual(process.stdout, "worker ended\ncleared []\ninterrupted\n")
+
+    def test_a_worker_that_had_not_started_when_the_unpack_stopped_never_runs(self):
+        root = self.tmp / "root"
+        root.mkdir()
+        waiting = []
+        ran = []
+
+        def interrupted_start(thread):
+            waiting.append(thread)
+            raise KeyboardInterrupt
+
+        with mock.patch.object(artifact_store, "unpack_tools", return_value=("zstd", "tar")):
+            unpacker = artifact_store.StreamUnpacker({"base": {"keys": ["b"]}}, self.tmp, root)
+        with mock.patch.object(threading.Thread, "start", interrupted_start), self.assertRaises(KeyboardInterrupt):
+            unpacker._start_thread(ran.append, "ran")
+        unpacker.abort()
+        waiting[0].run()
+        self.assertEqual(ran, [])
+
+    def test_no_engine_ci_script_waits_for_a_thread_with_join(self):
+        joins = [
+            f"{path.name}:{node.lineno}"
+            for path in sorted(CI.glob("*.py"))
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "join"
+            and len(node.args) <= 1 and not isinstance(node.func.value, ast.Constant) and ast.unparse(node.func.value) != "os.path"
+        ]
+        self.assertEqual(joins, [], "wait for a future instead: a Ctrl-C in Thread.join marks a running thread as ended (#17954)")
+
+    @unittest.skipIf(os.name == "nt", "needs POSIX signals")
+    def test_ctrl_c_ends_the_command_while_its_downloads_hang(self):
+        index = self.tmp / "index.json"
+        index.write_text(json.dumps(self.signed_index("200-1", base_count=1)))
+        with socket.create_server(("127.0.0.1", 0)) as silent:
+            silent.settimeout(30)
+            process = subprocess.Popen(
+                [sys.executable, str(CI / "artifact_store.py"), "fetch-parts", "--index", str(index), "--parts", str(self.tmp / "parts")],
+                env={**os.environ, "GITHUB_API_URL": f"http://127.0.0.1:{silent.getsockname()[1]}", "GH_TOKEN": "token"},
+                preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
+            )
+            connections = []
+            try:
+                connections.append(silent.accept()[0])
+                process.send_signal(signal.SIGINT)
+                self.assertEqual(process.wait(timeout=20), -signal.SIGINT)
+            finally:
+                process.kill()
+                process.wait(timeout=20)
+                for connection in connections:
+                    connection.close()
 
     def test_parallel_parts_downloads_eight_parts_concurrently(self):
         self.assertEqual(artifact_store.PARALLEL_PARTS, 8)

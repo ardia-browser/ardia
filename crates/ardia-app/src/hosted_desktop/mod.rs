@@ -16,11 +16,14 @@ use crate::platform::hosted_desktop as platform;
 
 mod first_start;
 
+pub(crate) type StopBy = Box<dyn FnOnce(std::time::Instant) -> bool>;
+
 struct Hosted {
     instance: crate::instance::InstanceLock,
     coordinator: Arc<AppCoordinator>,
     app: Option<gpui::ApplicationHandle>,
     kept: Vec<Box<dyn std::any::Any>>,
+    stops: Vec<StopBy>,
 }
 
 thread_local! {
@@ -120,6 +123,7 @@ pub fn start(
         coordinator,
         wakes,
         kept,
+        stops,
     } = boot(engine, &config)?;
     let installing = coordinator.clone();
     let app = app
@@ -131,6 +135,7 @@ pub fn start(
             coordinator,
             app: Some(app),
             kept,
+            stops,
         })
     });
     Ok(())
@@ -140,6 +145,7 @@ struct Booted {
     coordinator: Arc<AppCoordinator>,
     wakes: shell::WakeReceiver,
     kept: Vec<Box<dyn std::any::Any>>,
+    stops: Vec<StopBy>,
 }
 
 fn boot(engine: Arc<dyn BrowserEngine>, config: &LaunchConfig) -> anyhow::Result<Booted> {
@@ -159,12 +165,12 @@ fn boot(engine: Arc<dyn BrowserEngine>, config: &LaunchConfig) -> anyhow::Result
         let _ = sender.try_send(());
     });
     let mut kept = once_owned();
-    kept.extend(native_messaging);
     kept.extend(platform::save_before_the_session_ends(&coordinator));
     Ok(Booted {
         coordinator,
         wakes,
         kept,
+        stops: native_messaging.into_iter().collect(),
     })
 }
 
@@ -310,6 +316,7 @@ fn let_go_then(
         coordinator,
         app,
         kept,
+        stops,
     } = hosted;
     let deadline = crate::boot::arm_shutdown_watchdog(QUIT_DRAIN);
     let next = NextStart::note(|| choose_next(&coordinator));
@@ -343,9 +350,10 @@ fn let_go_then(
     step("detached its windows", &mut || {
         coordinator.detach_app_windows()
     });
+    let (mut extras_ended, mut services_ended) = (false, false);
     step("shut the coordinator down", &mut || {
         coordinator.hold_for_quit();
-        coordinator.stop_extras();
+        extras_ended = coordinator.stop_extras_by(deadline);
     });
     let mut app = app;
     step("closed its windows", &mut || {
@@ -359,18 +367,23 @@ fn let_go_then(
             });
         }
     });
-    let mut kept = kept;
+    let (mut kept, mut stops) = (kept, stops);
     step("stopped its services", &mut || {
+        let mut ended = true;
+        for stop in stops.drain(..) {
+            ended &= stop(deadline);
+        }
         kept.clear();
         crate::profiling::stop();
+        services_ended = ended;
     });
     let settings_ended = settings_ended && std::time::Instant::now() < deadline;
     next.start_if_saved(drained);
-    if settings_ended {
+    if settings_ended && extras_ended && services_ended && ardia_telemetry::writes_ended() {
         drop(instance);
     } else {
         log::warn!(
-            "the quit ran past its limit or a settings write may still run; the data folder stays locked until the process ends"
+            "the quit ran past its limit, or a settings or usage counts write, a plugin or a watcher may still run; the data folder stays locked until the process ends"
         );
         std::mem::forget(instance);
     }
@@ -389,6 +402,7 @@ mod tests {
     const BEFORE_THE_QUIT: &str = "session-before-the-quit.json";
     const LATE_TAB: &str = "https://opened-just-before-the-quit.example/";
     const SAVED_FIRST: &str = "started after saving: true";
+    const COUNTS_HELD: &str = "counts held";
 
     #[test]
     fn quitting_saves_the_session_before_it_waits_for_the_update_settings() {
@@ -465,6 +479,7 @@ mod tests {
             coordinator,
             app: None,
             kept: Vec::new(),
+            stops: Vec::new(),
         });
         println!("let go, drained {drained}");
         std::process::exit(0);
@@ -510,6 +525,11 @@ mod tests {
                 .recv_timeout(std::time::Duration::from_secs(10))
                 .expect("the session save reached its rename");
         }
+        let _counts_held = quit.contains(COUNTS_HELD).then(|| {
+            let telemetry = ardia_telemetry::test_client::start_shared(true);
+            let queue = telemetry.folder().join(ardia_telemetry::client::QUEUE_DOC);
+            (ardia_fs::durable::hold_next_write_to(&queue), telemetry)
+        });
         let session = dir.join("session.json");
         let start: Start = Box::new(move || {
             let saved =
@@ -525,10 +545,16 @@ mod tests {
                     coordinator,
                     app: None,
                     kept: Vec::new(),
+                    stops: Vec::new(),
                 },
                 |_| Some(start),
             );
             assert!(drained, "a quit that couldn't save went on");
+            let locked = matches!(
+                crate::instance::claim(&dir),
+                Ok(crate::instance::Claim::Taken { .. })
+            );
+            println!("the data folder is locked: {locked}");
         }
         println!("the quit is over");
         std::process::exit(0);
@@ -559,6 +585,19 @@ mod tests {
             assert_eq!(code, Some(0), "{quit}: {said}");
             assert_eq!(said.matches(SAVED_FIRST).count(), 1, "{quit}: {said}");
             assert!(said.contains("the quit is over"), "{quit}: {said}");
+        }
+    }
+
+    #[test]
+    fn the_data_folder_stays_locked_while_usage_counts_are_still_being_saved() {
+        for (quit, locked) in [("app", false), ("app, counts held", true)] {
+            let (_dir, code, said) = quit_with_a_start_chosen(quit);
+            assert_eq!(code, Some(0), "{quit}: {said}");
+            assert_eq!(said.matches(SAVED_FIRST).count(), 1, "{quit}: {said}");
+            assert!(
+                said.contains(&format!("the data folder is locked: {locked}")),
+                "{quit}: {said}"
+            );
         }
     }
 

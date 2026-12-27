@@ -8,8 +8,8 @@ use ardia_app::{AppCoordinator, CoordinatorConfig, ShellEffect};
 use ardia_engine::mock::MockCall;
 use ardia_engine::{
     BrowserEngine, DownloadEvent, DownloadItem, EngineBackend, EngineEvent, EngineTabId,
-    GlobalCommand, MockBrowserEngine, NewBrowserKind, PermissionRequest, PermissionResult,
-    TabAction, TabCommand, WindowCommand,
+    EngineWindowId, GlobalCommand, MockBrowserEngine, NewBrowserKind, PermissionRequest,
+    PermissionResult, TabAction, TabCommand, WindowCommand,
 };
 use ardia_state::actions::{Action, NewTab, PageUpdate, ProfilePatch};
 use ardia_state::ids::IdGen;
@@ -950,9 +950,11 @@ fn little_ardia_promotion_hooks_and_air_traffic_routing() {
         activation: Default::default(),
         urls: vec!["https://apple-event.example".into()],
         sender: None,
+        pointer: None,
     });
     h.engine.emit(EngineEvent::ContinuedActivity {
         url: "https://handoff.example/read".into(),
+        pointer: None,
     });
     h.app
         .queue_urls(vec!["https://launched.example/".to_owned()]);
@@ -998,6 +1000,7 @@ fn little_ardia_promotion_hooks_and_air_traffic_routing() {
                 bundle_id: Some("com.tinyspeck.slackmacgap".into()),
                 app_name: Some("Slack".into()),
             }),
+            pointer: None,
         });
         h.pump();
         let state = h.state();
@@ -1246,6 +1249,27 @@ fn menu_commands_platform_focus_window_close_and_dock_profiles() {
     h.app.run_command("newTab", None).unwrap();
     h.pump();
     assert_eq!((tabs(&first), tabs(&second)), (bf + 1, bs));
+    let grouped = h.open(&first, "https://grouped.example/");
+    let folder = h
+        .app
+        .dispatch_action(Action::GroupTabs {
+            tabs: vec![grouped.clone()],
+            name: "Folder".into(),
+            pinned: false,
+        })
+        .unwrap()
+        .group
+        .unwrap();
+    h.patch_settings(SettingsPatch::new().set("newTabPosition", json!("nextToCurrent")));
+    h.app.run_command("newTab", None).unwrap();
+    h.pump();
+    let fresh = h.active(&first);
+    assert_ne!(fresh, grouped);
+    assert_eq!(tabs(&first), bf + 3);
+    assert_eq!(
+        h.state().group_of(fresh.as_str()).map(|g| g.id.clone()),
+        Some(folder)
+    );
     h.app.follow_platform_focus(None);
     assert_eq!(h.state().focus_order.first(), Some(&first));
 
@@ -1592,7 +1616,10 @@ fn favicons_downloads_media_titles_history_and_settings_propagation() {
     h.pump();
     assert_eq!(h.state().downloads.get("d1").unwrap().progress(), Some(0.1));
     assert!(h.state().tab(media.as_str()).unwrap().live.audible);
-    h.app.send(HostCommand::SetMuted(media.clone(), true));
+    h.app.dispatch(Action::SetMuted {
+        tab: media.clone(),
+        muted: true,
+    });
     h.pump();
     assert!(h.calls().contains(&MockCall::Tab(
         media_et,
@@ -2293,7 +2320,7 @@ fn hosted_windows_and_download_confirmation_questions() {
             })
     );
     assert_eq!(app.held_prompts().len(), 1);
-    app.answer_close_with_downloads(41, false);
+    app.answer_downloads_question(41, false, true);
     assert_eq!(answered(), Some(false));
     assert!(app.held_prompts().is_empty());
 
@@ -2325,12 +2352,12 @@ fn hosted_windows_and_download_confirmation_questions() {
     app.pump();
     assert_eq!(asked(9), 0);
     engine.refuse_download_answers(true);
-    app.answer_close_with_downloads(9, true);
+    app.answer_downloads_question(9, true, true);
     app.pump();
     assert_eq!((asked(9), app.held_prompts().len()), (1, 1));
     engine.refuse_download_answers(false);
     confirm(9, 3);
-    app.answer_close_with_downloads(9, true);
+    app.answer_downloads_question(9, true, true);
     app.pump();
     assert_eq!((asked(9), app.held_prompts().len()), (0, 0));
     confirm(10, 1);
@@ -2344,16 +2371,7 @@ fn hosted_windows_and_download_confirmation_questions() {
     let (engine, app) = hosted(true);
     let window = app.focused_window().unwrap();
     let ew = app.engine_window(&window).unwrap();
-    assert_eq!(
-        app.present_window(&window),
-        ardia_app::Presentation::ShowInactive
-    );
-    assert!(
-        engine
-            .calls()
-            .contains(&MockCall::Window(ew, WindowCommand::ShowInactive))
-    );
-    assert!(engine.window_info(ew).unwrap().visible);
+    assert!(!app.should_focus_browser_window(&window));
     engine.emit(EngineEvent::ConfirmCloseWithDownloads {
         window: ew,
         count: 1,
@@ -2372,30 +2390,15 @@ fn hosted_windows_and_download_confirmation_questions() {
             .any(|e| matches!(e, ShellEffect::ConfirmCloseWithDownloads { .. }))
     );
 
-    let (engine, app) = hosted(false);
+    let (_engine, app) = hosted(false);
     let first = app.focused_window().unwrap();
-    assert_eq!(
-        app.present_window(&first),
-        ardia_app::Presentation::Activate
-    );
+    assert!(app.should_focus_browser_window(&first));
     app.run_command("newWindow", None).unwrap();
     app.pump();
     let second = app.focused_window().unwrap();
     assert_ne!(second, first);
-    assert_eq!(
-        app.present_window(&second),
-        ardia_app::Presentation::Activate
-    );
-    assert_eq!(
-        app.present_window(&first),
-        ardia_app::Presentation::ShowInactive
-    );
-    assert!(
-        engine
-            .window_info(app.engine_window(&first).unwrap())
-            .unwrap()
-            .visible
-    );
+    assert!(app.should_focus_browser_window(&second));
+    assert!(!app.should_focus_browser_window(&first));
 
     let h = Harness::new();
     downloading(&h);
@@ -2971,8 +2974,14 @@ fn popups_window_focus_and_extension_install_prompts() {
         h.pump();
         focus_count(&h, &main)
     };
+    h.app.set_ardia_or_its_web_app_in_front(|| true);
     insert(app_page, "foreground_tab");
     assert_eq!((shown(true), shown(true)), (1, 0), "an app's link, once");
+    h.app.set_ardia_or_its_web_app_in_front(|| false);
+    insert(app_page, "foreground_tab");
+    assert_eq!(shown(true), 0, "an app's link over another program");
+    h.app.set_ardia_or_its_web_app_in_front(|| true);
+    assert_eq!(shown(true), 0, "that link once the app is back in front");
     for (opener, disposition, why) in [
         (listed_page, "foreground_tab", "a page Ardia lists"),
         (popup, "foreground_tab", "a popup window"),
@@ -3002,7 +3011,7 @@ fn popups_window_focus_and_extension_install_prompts() {
             tab: page,
         });
         h.pump();
-        assert_eq!(h.app.engine_tab(&tab).is_none(), by_open_in_app);
+        assert!(h.app.engine_tab(&tab).is_none() && h.state().tab(tab.as_str()).is_none());
         insert(page, "foreground_tab");
         assert_eq!(shown(true), 1, "a tab that moved to an app window");
     }
@@ -3021,6 +3030,36 @@ fn popups_window_focus_and_extension_install_prompts() {
     h.engine.emit(EngineEvent::TabWillClose { tab: closed });
     h.pump();
     assert_eq!(shown(true), 0, "the app's link closed first");
+    for ours_in_front in [false, true] {
+        h.app
+            .set_ardia_or_its_web_app_in_front(move || ours_in_front);
+        let made = h
+            .engine
+            .simulate_new_browser(None, NewBrowserKind::Normal)
+            .unwrap();
+        h.pump();
+        let state = h.state();
+        let made_win = state
+            .window_order
+            .iter()
+            .find(|id| h.app.engine_window(id) == Some(made))
+            .expect("a window for the app's link");
+        h.engine
+            .simulate_link_tab(made, app_page, "foreground_tab")
+            .unwrap();
+        h.pump();
+        let _ = h.effects();
+        h.engine.emit(EngineEvent::ShowRequested {
+            window: made,
+            active: true,
+        });
+        h.pump();
+        assert_eq!(
+            focus_count(&h, made_win),
+            usize::from(ours_in_front),
+            "a new window for an app's link, Ardia or its app in front: {ours_in_front}"
+        );
+    }
     insert(app_page, "foreground_tab");
     let later = std::time::Instant::now() + Duration::from_secs(60);
     h.app.set_clock(move || later);
@@ -4241,4 +4280,96 @@ fn a_page_on_another_site_drops_the_old_icon_theme() {
         h.app.icon_theme_for(tab),
         Some(IconTheme::Blur { .. })
     ));
+}
+
+#[test]
+fn a_page_that_leaves_ardias_windows_leaves_the_sidebar_and_one_that_moves_between_them_stays() {
+    #[derive(Clone, Copy, Debug)]
+    enum Told {
+        LeftHome,
+        LeftOther,
+        CameHome,
+        CameToOther,
+        CameOutside,
+        Quits,
+        Closes,
+    }
+    use Told::*;
+    let all = [LeftHome, LeftOther, CameHome, CameToOther, CameOutside];
+    let mut orders: Vec<Vec<Told>> = all.iter().map(|&first| vec![first]).collect();
+    orders.extend(
+        all.iter()
+            .flat_map(|&a| all.iter().map(move |&b| vec![a, b])),
+    );
+    orders.extend(
+        all.iter()
+            .flat_map(|&a| all.iter().map(move |&b| (a, b)))
+            .flat_map(|(a, b)| all.iter().map(move |&c| vec![a, b, c])),
+    );
+    orders.extend([vec![Quits, LeftHome], vec![Closes, LeftHome]]);
+    let mut outcomes = [0; 3];
+    for order in orders {
+        let h = Harness::new();
+        let home = h.window();
+        h.open(&home, "https://stays.example/");
+        let other = h.open_window(WindowKind::Main, Some("https://other.example/"));
+        let tab = h.open(&home, "https://installed.example/");
+        let page = h.live(&tab);
+        let [home_native, other_native] =
+            [&home, &other].map(|window| h.app.engine_window(window).unwrap());
+        let native = [
+            home_native,
+            other_native,
+            EngineWindowId::from_raw(9_999).unwrap(),
+        ];
+        let (mut place, mut left) = (0, None);
+        for told in &order {
+            let came = |window: usize| EngineEvent::TabInserted {
+                window: native[window],
+                tab: page,
+                opener: None,
+                disposition: "foreground_tab".into(),
+            };
+            let went = |window: usize| EngineEvent::TabRemoved {
+                window: native[window],
+                tab: page,
+            };
+            h.engine.emit(match told {
+                LeftHome => went(0),
+                LeftOther => went(1),
+                CameHome => came(0),
+                CameToOther => came(1),
+                CameOutside => came(2),
+                Quits => {
+                    h.engine.begin_quitting();
+                    continue;
+                }
+                Closes => {
+                    h.engine.hold_window_closes(home_native, true);
+                    h.patch_settings(SettingsPatch::new().set("warnBeforeClosingWindow", false));
+                    h.app.request_window_close(home.clone());
+                    let close = MockCall::Window(home_native, WindowCommand::Close);
+                    assert!(h.calls().contains(&close), "the window started closing");
+                    continue;
+                }
+            });
+            match told {
+                LeftHome => left = left.or((place == 0).then_some(0)),
+                LeftOther => left = left.or((place == 1).then_some(1)),
+                CameHome => (place, left) = (0, None),
+                CameToOther => (place, left) = (1, None),
+                CameOutside | Quits | Closes => {}
+            }
+        }
+        h.pump();
+        let kept = left.is_none() || matches!(order[0], Quits | Closes);
+        let state = h.state();
+        let listed = state.tab(tab.as_str()).map(|tab| tab.window_id.clone());
+        let expected = kept.then(|| [&home, &other][place].clone());
+        assert_eq!(listed, expected, "{order:?}");
+        assert_eq!(state.windows.len(), 2, "{order:?}");
+        assert_eq!(h.app.engine_tab(&tab), kept.then_some(page), "{order:?}");
+        outcomes[if expected.is_none() { 0 } else { 1 + place }] += 1;
+    }
+    assert!(outcomes.iter().all(|count| *count > 5), "{outcomes:?}");
 }

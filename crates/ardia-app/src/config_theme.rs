@@ -13,6 +13,8 @@ mod watching;
 
 use watching::{UsedWatcher, Watch};
 
+mod schemas;
+
 pub const MAX_FILE: usize = 1 << 20;
 pub const CONFIG_FILE: &str = "config.json";
 
@@ -104,13 +106,15 @@ struct Shown {
 }
 
 pub struct ConfigTheme {
+    data_dir: Option<PathBuf>,
     config_dir: PathBuf,
     cli_dir: Option<PathBuf>,
+    hooks_dirs: Vec<PathBuf>,
     on_change: Box<dyn Fn() + Send + Sync>,
     shown: Mutex<Shown>,
     reconciling: Mutex<()>,
     watch: Mutex<Watch>,
-    watched: Mutex<Vec<String>>,
+    watched: Mutex<watching::Watched>,
     #[cfg(test)]
     meanwhile: Mutex<Option<watching::Meanwhile>>,
     problems_hook: Mutex<Option<ProblemsHook>>,
@@ -132,14 +136,16 @@ impl ConfigTheme {
         ConfigTheme {
             config_dir,
             cli_dir: None,
+            hooks_dirs: Vec::new(),
             on_change: Box::new(on_change),
             shown: Mutex::new(Shown::default()),
             reconciling: Mutex::new(()),
             watch: Mutex::new(Watch::default()),
-            watched: Mutex::new(Vec::new()),
+            watched: Mutex::new(watching::Watched::default()),
             #[cfg(test)]
             meanwhile: Mutex::new(None),
             problems_hook: Mutex::new(None),
+            data_dir: None,
             width_hook: Mutex::new(None),
             settings_hook: Mutex::new(None),
             folder_hook: Mutex::new(None),
@@ -148,6 +154,11 @@ impl ConfigTheme {
 
     fn with_command_line_dir(mut self, dir: Option<PathBuf>) -> Self {
         self.cli_dir = dir;
+        self
+    }
+
+    fn with_hooks_dirs(mut self, dirs: Vec<PathBuf>) -> Self {
+        self.hooks_dirs = dirs;
         self
     }
 
@@ -295,6 +306,12 @@ impl ConfigTheme {
     }
 
     pub fn reconcile(&self) -> bool {
+        let changed = self.read();
+        self.publish_schemas(false);
+        changed
+    }
+
+    fn read(&self) -> bool {
         let mut used = UsedWatcher::default();
         let changed = {
             let _one_at_a_time = self.reconciling.lock();
@@ -327,6 +344,7 @@ impl ConfigTheme {
                     shown.problems = problems.clone();
                 }
                 drop(shown);
+                self.follow_links(&ThemeName::Own, used);
                 self.tell_problems(&problems);
                 return false;
             };
@@ -478,10 +496,11 @@ pub fn start(coordinator: &Arc<AppCoordinator>, config_dir: PathBuf) {
 }
 
 pub(crate) fn read_at_launch(theme: &ConfigTheme, coordinator: &Weak<AppCoordinator>) {
-    theme.reconcile();
+    theme.read();
     if let Some(c) = coordinator.upgrade() {
         c.post(AppCoordinator::end_launch_config_read);
     }
+    theme.publish_schemas(true);
 }
 
 pub fn wired(coordinator: &Arc<AppCoordinator>, config_dir: PathBuf) -> Arc<ConfigTheme> {
@@ -491,13 +510,19 @@ pub fn wired(coordinator: &Arc<AppCoordinator>, config_dir: PathBuf) -> Arc<Conf
         coordinator.config.data_dir.as_deref(),
     )
     .filter(|_| !coordinator.config.scratch);
+    let hooks_dirs =
+        crate::plugins::folders::hooks_folders(&config_dir, coordinator.config.data_dir.as_deref())
+            .filter(|_| !coordinator.config.scratch)
+            .collect();
     let theme = ConfigTheme::new(config_dir, move || {
         if let Some(c) = signal.upgrade() {
             c.theme_stale();
             c.signal.emit(HostTopics::PLUGINS);
         }
     })
-    .with_command_line_dir(command_line_dir);
+    .with_command_line_dir(command_line_dir)
+    .with_hooks_dirs(hooks_dirs)
+    .with_data_dir(coordinator.config.data_dir.clone());
     let theme = Arc::new(theme);
     let sizer: Weak<AppCoordinator> = Arc::downgrade(coordinator);
     theme.on_sidebar_width(move |width| {
@@ -560,10 +585,10 @@ pub fn wired(coordinator: &Arc<AppCoordinator>, config_dir: PathBuf) -> Arc<Conf
     theme
 }
 
-pub fn stop() {
+pub(crate) fn stop(stops: &mut crate::quit_stops::Stops) {
     let current = CURRENT.lock().take();
     if let Some(theme) = current {
-        theme.stop();
+        theme.stop_for_quit(stops);
     }
 }
 
@@ -704,10 +729,15 @@ mod tests {
             || reading.load(Ordering::SeqCst),
             "the config folder's change being read",
         );
-        theme.stop();
+        let mut stops = crate::quit_stops::Stops::new();
+        theme.stop_for_quit(&mut stops);
         assert!(
             reading.load(Ordering::SeqCst),
             "stopping waited for the folder's reader"
+        );
+        assert!(
+            !stops.ended_by(std::time::Instant::now()),
+            "a quit counts the folder's reader as ended"
         );
         let _ = release.send(());
         let deadline = std::time::Instant::now() + Duration::from_secs(20);

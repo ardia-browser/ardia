@@ -67,12 +67,14 @@ or download keeps Chromium from closing), any other quit or a channel switch dro
 engine `prebuilt.json` pins, which sends `quitCancelled`, so the installer never starts before Chromium has agreed to
 quit. An installer Windows refuses to start leaves a note in the update settings, and the next launch says so in a
 toast. It never starts while
-Windows is ending the session (`SM_SHUTTINGDOWN`). `Ardia.iss` waits up to 30 s for Ardia to exit, stops without changing
+Windows is ending the session (`SM_SHUTTINGDOWN`). `Ardia.iss` waits up to 30 s (`/waitlimit=` can only shorten it, for CI's Arm64 checks) for Ardia to exit, stops without changing
 anything when it is still running or another program keeps its files from being replaced, and otherwise installs and
 starts it again. A program that only reads them and allows a replacement, such as a virus scanner, doesn't stop it: for a file
 somebody has open, it checks that Windows opens it for replacing and would delete a temporary second name for it, which
 Windows refuses for a running program, and it never marks the real file (#11298). Setup closes programs that use its files
-only when one of them blocks a program file. When it stops, it opens Ardia again on the version it had, unless Windows
+only when one of them blocks a program file. Windows can't close Ardia for it, because Ardia's helper processes have no window to
+close. So when a person opens the setup by hand while Ardia runs from that folder, it asks them to quit Ardia first (#15013). It
+doesn't close Ardia's window itself: that loses unsaved text without a question (#14416). When an update from inside Ardia stops, it opens Ardia again on the version it had, unless Windows
 is shutting down or Ardia's main process still runs from that folder, which it asks Windows (WMI) (#14181). Before it replaces a file, every install
 unpacks `Ardia.exe`, `ArdiaApp.dll`, `chrome_elf.dll` and `chrome.dll` to its temporary folder and opens each as an image
 section (`CreateFileMappingW` with `SEC_IMAGE`), which runs no code. If that fails with an app-control error (4551 and its
@@ -237,35 +239,43 @@ The bullets below that name the React Native app describe what it did, for an up
   The launch log records each request and why a request was skipped ("menu: …"), and `page_focus_return_requests_after_menu` counts the requests, including ones a focused app field or a later foreground change refuses. The self-check holds a real confirm and a real menu on both
   threads and checks that a page loads only in the first case; `dialog_pages_asked` and `dialog_pages_stalled` count
   pages asked while a dialog or a menu was open and how many hadn't loaded 10 s later.
+- Moving or resizing any window on the UI thread, Settings included, keeps every page running (#15321): `Host::Start`
+  hooks `EVENT_SYSTEM_MOVESIZESTART`, and `MoveLoopStarting` in `host.cc` opens and closes Chromium's native loop scope
+  at once. That is enough to make its message pump wake through window messages until its own loop runs again, and
+  nothing is left held if the window closes mid-drag. A loop entered from inside a Chromium task is left alone.
 - A launch while the previous Ardia on the same profile is still closing waits for it to end (up to 45 s) instead of
   handing its command line to a browser that is shutting down, or starting a second browser on the same profile once
-  that one has let go of Chromium's process singleton (which happens before its shutdown is over: the old process
-  then still writes its profile). The quitting browser signals it from `QuitApp` and from its main parts' end
+  that one has let go of Chromium's process singleton (which happens before its shutdown is over: the old process then
+  still writes its profile). The quitting browser signals it from `QuitApp` and from its main parts' end
   (`launch_guard.cc`, named objects under `Local\ArdiaBrowser.<hash of the user data folder>`); a launch while it runs
-  normally isn't held. Without this, Chromium's own singleton took the closing browser for a hung one and killed it
-  (`RESULT_CODE_HUNG`) before it had written its profile. The launch log says how long a start waited.
+  normally isn't held, and a cancelled quit takes the signal back (`QuitWasCancelled`). Without this, Chromium's own
+  singleton took the closing browser for a hung one and killed it (`RESULT_CODE_HUNG`) before it had written its
+  profile. The launch log says how long a start waited.
 - When the app can't start inside the engine (its library doesn't load, it has no `ArdiaAppStart`, or that refuses),
   the engine shows why in a message box (none in a hidden instance), writes it to the launch log as
   `app start failed: <reason>`, and quits from inside the run loop, so the process exits 0. It used to call
   `QuitApp()` before the run loop and CHECK-crash at `browser_process_impl.cc:1959` with nothing on screen (#2044).
   The app hands back its reason through `ArdiaAppStartFailure`.
-- A start that crashes or fails before it has run for 15 s counts as unfinished (`launch-starts.txt` in the data
-  folder; a quit before then counts as finished). After two unfinished starts in a row, the next one moves the
-  state Ardia restores at launch (`session.json`, `launch-look.json`, `switches-cache.json`, `bookmarks-cache.json`)
-  to `Recovery\<date-time>` in the data folder, deletes Chromium's graphics caches (`GrShaderCache`,
-  `GraphiteDawnCache`, `ShaderCache`, `GPUPersistentCache` and the profile's `GPUCache`, `DawnGraphiteCache`,
-  `DawnWebGPUCache`: a relaunch differs from a first run in what the first session wrote there), and says so once it
-  has opened, so a profile that crashes Ardia at every start opens again on its own. The app then copies the newest
-  set-aside `session.json` back and opens it with its tabs unloaded (`crates/ardia-state/src/launch_rescue.rs`), since
-  Task Manager or a power cut counts as an unfinished start too. It notes the folder it tried in `launch-rescue.json`
-  first, and forgets it once a start has settled. If the guard fires again before that, the app opens empty, so a session
-  that crashes Ardia every time gets an empty start after at most four crashes. When Windows asks before a sign-out, the
-  app saves and then renames `launch-starts.txt` to `launch-starts-before-sign-out.txt` (`launch_rescue::SignOut`): the
-  guard reads a missing file as 0, so that start doesn't count. If the sign-out is cancelled, the file gets its name back,
-  unless the guard has written a new one because the start has finished meanwhile (#14549). Nothing in `Recovery` is changed or
-  deleted. The other three files are caches or looks that Ardia rebuilds, so they stay there. Chromium's profile (bookmarks,
-  history, passwords, cookies) isn't touched. #2097's recording (the app gone about 4 s after its window appears, at
-  every launch after onboarding) is that shape; the launch log now kept in `Logs` says what ended it.
+- A start that crashes or fails before it has run for 15 s counts as unfinished (`launch-starts.txt` in the data folder;
+  a quit before then counts as finished). The 15 s run on the main thread, so a start that hangs doesn't count as
+  finished, but a worker writes the file. A quit writes it itself, or waits for the worker's write (`start_settled.h`).
+  After two unfinished starts in a row, the next one moves the state Ardia restores at launch (`session.json`,
+  `launch-look.json`, `switches-cache.json`, `bookmarks-cache.json`) to `Recovery\<date-time>` in the data folder,
+  deletes Chromium's graphics caches (`GrShaderCache`, `GraphiteDawnCache`, `ShaderCache`, `GPUPersistentCache` and the
+  profile's `GPUCache`, `DawnGraphiteCache`, `DawnWebGPUCache`: a relaunch differs from a first run in what the first
+  session wrote there), and says so once it has opened, so a profile that crashes Ardia at every start opens again on
+  its own. The app then copies the newest set-aside `session.json` back and opens it with its tabs unloaded
+  (`crates/ardia-state/src/launch_rescue.rs`), since Task Manager or a power cut counts as an unfinished start too. It
+  notes the folder it tried in `launch-rescue.json` first, and forgets it once a start has settled. If the guard fires
+  again before that, the app opens empty, so a session that crashes Ardia every time gets an empty start after at most
+  four crashes. When Windows asks before a sign-out, the app saves and then renames `launch-starts.txt` to
+  `launch-starts-before-sign-out.txt` (`launch_rescue::SignOut`): the guard reads a missing file as 0, so that start
+  doesn't count. If the sign-out is cancelled, the file gets its name back, unless the guard has written a new one
+  because the start has finished meanwhile (#14549). Nothing in `Recovery` is changed or deleted, so a set-aside session older
+  than the daily copy that would open isn't brought back: Ardia has saved since (#15861). The other three files
+  are caches or looks that Ardia rebuilds, so they stay there. Chromium's profile (bookmarks, history, passwords,
+  cookies) isn't touched. #2097's recording (the app gone about 4 s after its window appears, at every launch after
+  onboarding) is that shape; the launch log now kept in `Logs` says what ended it.
 - **Crash reports.** The GPUI app reads `<profile>\Crashpad\reports`, where the profile is the one the engine reports (`crates/ardia-telemetry/src/native_crash/dump_folder.rs`), and nothing when `BREAKPAD_DUMP_LOCATION` is set or `host.info` doesn't say `crashesStayInProfile` (#13317). The module and `.ts` files below served the retired shell. `ArdiaApp.crashReports(since)` lists the minidumps Chromium's crash handler (Crashpad) wrote after
   `since` (milliseconds), so the telemetry owner's native-crash report (`reportNativeCrashes`, the same consent as the
   Mac and Linux) can name what ended a run on the next launch. It used to answer an empty list, so a Windows crash left
@@ -321,9 +331,9 @@ The bullets below that name the React Native app describe what it did, for an up
   log says `launch links: <n> held until the app listens` and `<n> sent to the app`; telemetry counts them as
   `launch_command_line_links` in the hourly `usage_counts`.
 - Ardia is a browser Windows knows about once installed: the installer writes the per-user registration Chromium's
-  own `ShellUtil` would, unsuffixed (`ArdiaHTM` is Chromium's ProgID for this install mode): the ProgID, whose open
+  own `ShellUtil` would, unsuffixed (`ArdiaHTM` and, for PDFs, `ArdiaPDF` are Chromium's ProgIDs for this install mode): the ProgIDs, whose open
   command is `"<app>\Ardia.exe" --single-argument %1` (the form the first-launch and relaunch paths read as one
-  address), `StartMenuInternet\Ardia` with Capabilities for http, https and `.htm .html .shtml .svg .webp .xht .xhtml`,
+  address), `StartMenuInternet\Ardia` with Capabilities for http, https and `.htm .html .pdf .shtml .svg .webp .xht .xhtml`,
   `RegisteredApplications\Ardia`, and `OpenWithProgids` entries, all in HKCU, all removed by the uninstaller. The
   installer does it, not the engine: Chromium registers itself only from its own installer or its settings page, and
   Ardia ships neither. `installer-check.ps1` checks every key after install and that none is left after uninstall.
@@ -349,7 +359,13 @@ The bullets below that name the React Native app describe what it did, for an up
   shows the new page before hiding the old. Each is placed, scaled and shaped on its own (bounds, corner radius,
   holes); pages do not overlap, because the UI cuts a hole in a page where another surface, such as the Peek card,
   sits over it. Owned windows, they minimize and move with the app window, and a press in any of them is that page's
-  `pagePress`.
+  `pagePress`. In Split View that press also selects the half it lands in, whichever button made it, and leaves the
+  keyboard where the press put it: in the page or in its docked DevTools.
+  A key pressed in the page sends `pagePress` with `key: true` (`Host::OnKeyEvent`): once for a held key, and not for
+  a modifier or lock key alone, a shortcut Ardia takes before the page, or a key in docked DevTools. A key the page gets
+  first counts even if Ardia uses it afterwards, such as Ctrl+F: the host can't know that yet, and leaving out every key
+  with Ctrl would lose a code pasted with Ctrl+V. The app only folds a `tabs.handoff` card for it, so typing selects no
+  half and closes no panel.
 - The keyboard follows the user between the app's own windows, as the Mac's follows Chromium's tab activation.
   A page never takes the keyboard because it shows. When a window's shown tab changes (a tab switch, a numbered tab,
   closing the tab, a pane focus) or the user opens a Peek, the app asks that tab's (or the Peek's) page to follow, as the

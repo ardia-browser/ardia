@@ -75,7 +75,7 @@ public final class LivePageMenuSource: PageMenuSource {
 
   private func liveSiteTab(_ tab: CoreTab, url: String) -> WebTab? {
     guard let current = web.existingTab(tab.id), current.isPrivate == tab.isPrivate, current.state.failure == nil,
-      let host = current.webView?.url?.host(), host == URL(string: url)?.host() else { return nil }
+      let host = current.pageURL?.host(), host == URL(string: url)?.host() else { return nil }
     return current
   }
 
@@ -153,7 +153,7 @@ public final class LivePageMenuSource: PageMenuSource {
         SiteZoomMemory(sites: sites).store(PageZoom(scale: Double(percent) / 100), for: page.display.host, isPrivate: page.tab.isPrivate)
       }
     case .editAddress:
-      model.send(.openSearch(SearchSession(anchor: .address, query: model.selectedTab?.url ?? "", incognito: model.selectedTab?.isPrivate ?? false)))
+      model.editAddress(model.selectedTab?.url ?? "", incognito: model.selectedTab?.isPrivate ?? false)
     case .copyLink:
       guard let tab = model.selectedTab, let url = URL(string: tab.url) else { return }
       copyLink(runtime.cleanLink(url), tab.isPrivate)
@@ -279,7 +279,7 @@ public final class LivePageMenuSource: PageMenuSource {
     guard sync.isEnabled else {
       model.toasts.show(
         Toast(
-          key: "pin-needs-sync", title: String(localized: "Sync With Your Mac to Pin Tabs"), systemImage: "laptopcomputer",
+          key: "pin-needs-sync", title: String(localized: "Sync With Your Computer to Pin Tabs"), systemImage: "laptopcomputer",
           action: Toast.Action(title: String(localized: "Set Up")) { [weak model] in model?.send(.present(.settings(page: "sync"))) }))
       return
     }

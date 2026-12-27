@@ -76,6 +76,7 @@ pub enum EngineEvent {
         window: EngineWindowId,
         profile: Option<EngineProfileId>,
         kind: NewBrowserKind,
+        frame: Option<Rect>,
     },
     TabInserted {
         window: EngineWindowId,
@@ -286,6 +287,9 @@ pub enum EngineEvent {
     Responsive {
         tab: EngineTabId,
     },
+    PageQuestionShown {
+        tab: EngineTabId,
+    },
     MediaAccessChanged {
         tab: EngineTabId,
         access: MediaAccess,
@@ -309,9 +313,11 @@ pub enum EngineEvent {
         activation: LinkActivation,
         urls: Vec<String>,
         sender: Option<UrlSender>,
+        pointer: Option<[f64; 2]>,
     },
     ContinuedActivity {
         url: String,
+        pointer: Option<[f64; 2]>,
     },
     DockReopen,
     WindowRequested {
@@ -386,6 +392,7 @@ impl EngineEvent {
             | DiscardedChanged { tab, .. }
             | Unresponsive { tab }
             | Responsive { tab }
+            | PageQuestionShown { tab }
             | MediaAccessChanged { tab, .. } => Some(*tab),
             _ => None,
         }
@@ -488,7 +495,7 @@ impl EngineEvent {
                 .iter()
                 .map(|path| std::mem::size_of::<String>() + path.len())
                 .sum(),
-            ContinuedActivity { url } => url.len(),
+            ContinuedActivity { url, .. } => url.len(),
             NotificationRefused { frame_id, id, .. } => frame_id.len() + id.len(),
             PermissionRequested { request, .. } => serialized_weight(request),
             ExtensionInstallPrompt { prompt, .. } => serialized_weight(prompt),
@@ -547,24 +554,6 @@ impl EngineEvent {
                 | QuitCancelled
                 | WillShutDown
         ) || matches!(self, MenuCommand { command, .. } if TERMINATE_COMMANDS.contains(&command.as_str()))
-    }
-
-    fn merge_into(self, older: EngineEvent) -> EngineEvent {
-        match (older, self) {
-            (
-                EngineEvent::RequestsBlocked { count: before, .. },
-                EngineEvent::RequestsBlocked {
-                    tab,
-                    count,
-                    last_url,
-                },
-            ) => EngineEvent::RequestsBlocked {
-                tab,
-                count: before.saturating_add(count),
-                last_url,
-            },
-            (_, newer) => newer,
-        }
     }
 }
 
@@ -1603,6 +1592,7 @@ mod tests {
                 focused: true,
                 state: crate::commands::ExtensionWindowState::Normal,
                 popup: false,
+                place: None,
                 profile: None,
                 incognito: false,
             },

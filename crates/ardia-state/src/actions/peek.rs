@@ -94,9 +94,9 @@ impl Tx<'_> {
             Arc::make_mut(&mut self.s.tabs).shift_remove(&old);
             self.note_tab(&old, Topics::LIVE, true);
         }
-        let url = self.resolve_url(url);
         let opener = source.as_ref().and_then(|s| self.s.tabs.get(s));
         let profile = opener.map_or_else(|| w.profile_id.clone(), |t| t.profile_id.clone());
+        let url = self.resolve_url(url, &profile);
         let container = self.owned_container(&profile, opener.and_then(|t| t.container_id.clone()));
         let id = self.ids.tab();
         let mut tab = Tab::new(id.clone(), window.clone(), profile, url, self.now);
@@ -163,6 +163,13 @@ impl Tx<'_> {
             w.chrome.peek = None;
             let at = index.min(w.tab_ids.len());
             w.tab_ids.insert(at, peek.tab_id.clone());
+        }
+        if let Some(source) = peek
+            .source_tab_id
+            .as_ref()
+            .filter(|s| !self.s.in_pinned_container(s.as_str()))
+        {
+            self.group_with_opener(&peek.tab_id, source, false);
         }
         self.reorder_window(window);
         if !behind {

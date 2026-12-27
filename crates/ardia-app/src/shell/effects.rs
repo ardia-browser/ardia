@@ -33,7 +33,7 @@ impl Shell {
         }
     }
 
-    pub(super) fn apply(&mut self, effect: ShellEffect, cx: &mut App) {
+    pub(crate) fn apply(&mut self, effect: ShellEffect, cx: &mut App) {
         match effect {
             ShellEffect::OpenBrowserWindow { window, kind, host } => {
                 self.open_browser_window(window, kind, host, cx)
@@ -53,6 +53,13 @@ impl Shell {
                 crate::window_roles::restack_utilities(&self.coordinator, cx);
             }
             ShellEffect::FocusWindow { window } => self.request_focus(window, None, cx),
+            ShellEffect::FocusWindowBehindWebApp { window } => {
+                if self.coordinator.gpui_window(&window).is_some()
+                    && crate::host_window::behind_an_engine_window(&self.coordinator, &window)
+                {
+                    self.request_focus(window, None, cx);
+                }
+            }
             ShellEffect::FocusWindowWithToken { window, token } => {
                 self.request_focus(window, Some(token), cx)
             }
@@ -155,6 +162,9 @@ impl Shell {
                 count,
                 quitting,
             } => {
+                if quitting {
+                    self.come_forward_to_ask(window.as_ref(), cx);
+                }
                 let coordinator = self.coordinator.clone();
                 self.ask_about_downloads(
                     window,
@@ -166,7 +176,11 @@ impl Shell {
                     },
                 );
             }
+            ShellEffect::ComeForwardToAsk { window } => {
+                self.come_forward_to_ask(window.as_ref(), cx);
+            }
             ShellEffect::ConfirmQuitWithDownloads { count, attempt } => {
+                self.come_forward_to_ask(None, cx);
                 self.ask_about_quitting_with_downloads(count, attempt, cx);
             }
             ShellEffect::DismissQuitQuestion { attempt } => Self::dismiss_quit_question(attempt),
@@ -186,10 +200,14 @@ impl Shell {
                 }
             }
             ShellEffect::InstallMenu => self.menus.invalidate(),
-            ShellEffect::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
-            ShellEffect::CopyImage(png) => cx.write_to_clipboard(ClipboardItem::new_image(
-                &gpui::Image::from_bytes(gpui::ImageFormat::Png, png),
-            )),
+            ShellEffect::Copy(text) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+            }
+            ShellEffect::CopyDiagnostics(text) => {
+                let graphics = crate::graphics_report::lines(cx);
+                cx.write_to_clipboard(ClipboardItem::new_string(format!("{text}\n{graphics}")));
+            }
+            ShellEffect::CopyImage(copy) => copy.write(|item| cx.write_to_clipboard(item)),
             ShellEffect::SyntheticInput { window, steps } => {
                 let found = if window.as_str() == crate::synthetic_input::IMPORT_WINDOW {
                     cx.windows().into_iter().find(|handle| {
@@ -357,14 +375,40 @@ impl Shell {
             ShellEffect::DismissOverlay { window, generation } => {
                 crate::popup_host::dismiss_overlay(&self.coordinator, &window, generation, cx)
             }
+            ShellEffect::InterruptHoverCards { window } => {
+                if let Some(handle) = self.coordinator.gpui_window(&window) {
+                    let _ = handle.update(cx, |_, native, cx| {
+                        ardia_ui::sidebar::hover_card::interrupt(window.as_str(), native, cx);
+                        ardia_ui::sidebar::strip_hover::interrupt(window.as_str(), native);
+                    });
+                }
+            }
             ShellEffect::RunPageShortcut {
                 window,
                 command,
                 hold,
+                pressed,
+                is_repeat,
+                key_hold,
             } => {
                 let coordinator = self.coordinator.clone();
-                let step = move |step, _: &mut App| coordinator.step_linux_page_hold(hold, step);
+                let repeats = is_repeat || key_hold.survived_a_closing();
+                let step = move |step, _: &mut App| {
+                    let runs = matches!(step, crate::linux_page_keys::HoldStep::Activate { .. });
+                    gpui::note_key_repeats(runs && repeats);
+                    coordinator.step_linux_page_hold(hold, step);
+                };
                 match self.coordinator.gpui_window(&window) {
+                    Some(handle)
+                        if cx.page_key_outlived_its_window(
+                            handle.window_id(),
+                            &pressed,
+                            is_repeat,
+                            key_hold,
+                        ) =>
+                    {
+                        step(crate::linux_page_keys::HoldStep::Finish, cx)
+                    }
                     Some(handle) => crate::linux_page_keys::dispatch_page_shortcut(
                         handle,
                         ardia_ui::keybindings::action_for(&command),
@@ -385,7 +429,7 @@ impl Shell {
                 let flipped = self.coordinator.gpui_window(&window).and_then(|handle| {
                     handle
                         .update(cx, |_, native_window, _| {
-                            let flipped = crate::window_roles::toggle_keep_on_top(native_window);
+                            let flipped = crate::host_window::toggle_keep_on_top(native_window);
                             native_window.refresh();
                             flipped
                         })
@@ -443,32 +487,44 @@ impl Shell {
 }
 
 impl Shell {
-    fn ask_confirm(&self, request: crate::webkit::tabs::ConfirmRequest, cx: &mut App) {
+    fn ask_confirm(&mut self, request: crate::webkit::tabs::ConfirmRequest, cx: &mut App) {
         let id = request.id;
         let coordinator = self.coordinator.clone();
         if !coordinator.confirm_wanted(id) {
             return coordinator.unanswered_confirm(id);
         }
-        let shown = request
-            .window
-            .as_ref()
-            .and_then(|window| coordinator.gpui_window(window))
-            .or_else(|| cx.active_window());
+        let named = request.window.as_ref();
+        let named_handle = named.and_then(|window| coordinator.gpui_window(window));
+        let shown = if request.keeps_open_dialog {
+            named_handle.filter(|_| {
+                named.is_some_and(|window| crate::host_window::is_visible(&coordinator, window))
+            })
+        } else {
+            Self::window_to_ask(&coordinator, named, cx)
+        };
         let prompt = shown.and_then(|handle| {
             handle
                 .update(cx, |_, window, cx| {
+                    let open = window.active_prompt_id();
+                    if request.keeps_open_dialog && window.has_open_dialog() {
+                        return None;
+                    }
                     let answer = request.prompt().show(window, cx, &request.title);
-                    (handle, answer, window.active_prompt_id())
+                    let drawn = window.active_prompt_id().filter(|id| open != Some(*id));
+                    Some((handle, answer, drawn))
                 })
                 .ok()
+                .flatten()
         });
         let Some((handle, prompt, drawn)) = prompt else {
             return coordinator.unanswered_confirm(id);
         };
+        let asking = named.is_none().then(|| self.quit_asks_in(Some(handle)));
         let carried = crate::counted::carried();
         cx.spawn(async move |cx| {
             let unwanted = coordinator.confirm_unwanted(id);
             let answered = select(prompt, unwanted).await;
+            drop(asking);
             let _counting = carried.enter();
             match answered {
                 Either::Left((Ok(choice), _)) => coordinator.answer_confirm(id, choice == 0),

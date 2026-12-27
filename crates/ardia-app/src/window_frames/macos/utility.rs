@@ -89,7 +89,7 @@ pub fn place_utility(handle: NativeWindowHandle, kind: UtilityWindowKind, focus:
     restore_and_watch_aux(native, kind);
     unsafe {
         if focus {
-            let _: () = msg_send![native, makeKeyAndOrderFront: std::ptr::null_mut::<AnyObject>()];
+            ardia_engine::macos::platform::show_in_front_with_keyboard(handle);
         } else {
             let _: () = msg_send![native, orderFront: std::ptr::null_mut::<AnyObject>()];
         }
@@ -232,7 +232,12 @@ pub fn utility_native(window: &mut gpui::Window) -> Option<NativeWindowHandle> {
         .map(|native| NativeWindowHandle(native.cast()))
 }
 
-pub fn remember_utility_frame(window: &mut gpui::Window, kind: UtilityWindowKind) {
+pub fn remember_utility_frame(
+    window: &mut gpui::Window,
+    kind: UtilityWindowKind,
+    _: Option<&std::path::Path>,
+    _: &mut gpui::App,
+) {
     if let Some(native) = crate::host_window::backend::ns_window_ptr(window) {
         restore_and_watch_aux(native, kind);
     }

@@ -101,11 +101,14 @@ struct DeckPlusButton: View {
   @Environment(\.searchMorphNamespace) private var morph
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.glassClarity) private var clarity
+  @Environment(\.barPreferences) private var barPreferences
 
   private var incognito: Bool { deck.side.isIncognito }
+  private var tint: RGBA? { barPreferences.glassTint(for: app.spaceLook, incognito: incognito) }
 
   var body: some View {
     Button {
+      app.haptics.play(.snap)
       onNewTab(incognito)
     } label: {
       Image(systemName: "plus")
@@ -119,28 +122,30 @@ struct DeckPlusButton: View {
     .buttonStyle(.ardiaGlyphOnGlass)
     .materializedGlass(
       true,
-      GlassTokens.glass(clarity: clarity, interactive: true, tint: SpaceInk.glassTint(for: app.spaceLook, incognito: incognito), incognito: incognito),
+      GlassTokens.glass(clarity: clarity, interactive: true, tint: tint, incognito: incognito),
       in: .circle,
       handedOff: app.shell.search?.anchor == .deckPlus,
       clarity: clarity
     )
     .modifier(MorphID(id: SearchAnchorID.deckPlus.rawValue, namespace: morph))
-    .searchAnchor(.deckPlus, shape: .circle, glyph: .symbol("plus"), tint: SpaceInk.glassTint(for: app.spaceLook, incognito: incognito))
+    .searchAnchor(.deckPlus, shape: .circle, glyph: .symbol("plus"), tint: tint)
     .contextMenu { menu }
     .roundMenuPreview()
     .accessibilityLabel(incognito ? "New Incognito Tab" : "New Tab")
-    .confirmationDialog(
-      deck.confirmation?.title ?? "",
-      isPresented: confirmationShown,
-      titleVisibility: .visible,
-      presenting: deck.confirmation
-    ) { confirmation in
-      Button(confirmation.button, role: .destructive) {
-        withAnimation(Motion.layout.animation(reduceMotion: reduceMotion)) { deck.confirm(confirmation) }
+    .asks {
+      $0.confirmationDialog(
+        deck.confirmation?.title ?? "",
+        isPresented: confirmationShown,
+        titleVisibility: .visible,
+        presenting: deck.confirmation
+      ) { confirmation in
+        Button(confirmation.button, role: .destructive) {
+          withAnimation(Motion.layout.animation(reduceMotion: reduceMotion)) { deck.confirm(confirmation) }
+        }
+        Button("Cancel", role: .cancel) {}
+      } message: { confirmation in
+        if let message = confirmation.message { Text(message) }
       }
-      Button("Cancel", role: .cancel) {}
-    } message: { confirmation in
-      if let message = confirmation.message { Text(message) }
     }
   }
 

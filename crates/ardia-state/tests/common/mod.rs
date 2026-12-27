@@ -529,8 +529,9 @@ fn check_keys(state: &BrowserState) {
             .filter_map(|(.., home)| home.as_ref())
             .collect();
         let one_pin = pinned == holders.len() && windows.len() == holders.len() && homes.len() < 2;
+        let one_folder_each = key.0 != "group" || windows.len() == holders.len();
         assert!(
-            one_pin || (shares_tabs && pinned == 0),
+            one_pin || (shares_tabs && pinned == 0 && one_folder_each),
             "different entries share a key: {key:?}, {holders:?}"
         );
     }

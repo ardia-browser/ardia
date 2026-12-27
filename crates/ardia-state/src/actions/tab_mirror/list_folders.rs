@@ -27,6 +27,15 @@ impl Tx<'_> {
                 .own
                 .iter()
                 .find(|g| !used_groups.contains(&g.id) && g.pin_key() == key)
+                .or_else(|| {
+                    self.s.groups.values().find(|g| {
+                        !g.pinned
+                            && g.window_id == *window
+                            && g.profile_id == *profile
+                            && !used_groups.contains(&g.id)
+                            && g.pin_key() == key
+                    })
+                })
                 .cloned();
             let id = own
                 .as_ref()
@@ -87,6 +96,15 @@ impl Tx<'_> {
             let held = groups[id].tab_ids.clone();
             groups::hold_in_ancestors(&mut groups, id, &held);
         }
+        let mut kept_keys: HashSet<&str> = group_of.keys().map(String::as_str).collect();
+        let in_another_window = |key: &str| {
+            self.s.groups.values().any(|g| {
+                !g.pinned
+                    && g.window_id != *window
+                    && g.profile_id == *profile
+                    && g.pin_key() == key
+            })
+        };
         let mut leftover: HashSet<GroupId> = HashSet::new();
         for g in &cur.own {
             if used_groups.contains(&g.id) {
@@ -106,7 +124,9 @@ impl Tx<'_> {
                 groups.shift_remove(&g.id);
             } else {
                 let mut edited = (**g).clone();
-                edited.pin_key = None;
+                if !in_another_window(g.pin_key()) || !kept_keys.insert(g.pin_key()) {
+                    edited.pin_key = None;
+                }
                 edited.tab_ids = left;
                 groups.insert(g.id.clone(), Arc::new(edited));
                 leftover.insert(g.id.clone());

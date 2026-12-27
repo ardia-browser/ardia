@@ -48,6 +48,7 @@ mod load_keeps_tabs;
 mod lost_page_check;
 mod minimalism_layout;
 mod new_tab_in_folder;
+mod one_folder_per_window;
 mod opener_groups;
 mod opening_pin_keeps_page;
 mod page_frame_menu_bar;

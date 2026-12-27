@@ -48,6 +48,7 @@ mod lifecycle;
 mod load_keeps_tabs;
 mod lost_page_check;
 mod minimalism_layout;
+mod moved_folder_joins_its_copy;
 mod new_tab_in_folder;
 mod one_folder_per_window;
 mod opener_groups;

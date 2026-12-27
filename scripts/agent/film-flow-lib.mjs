@@ -165,7 +165,38 @@ const grainLook = (grain) => {
   return { angle: 90, grain, intensity: 1, mode: "dark", texture: "grain", translucency: 0, stops: [{ color, x: 0.1, y: 0.5 }, { color, x: 0.9, y: 0.5 }] };
 };
 
+export function settingsPage(page = "general", scroll = 0) {
+  const first = page.toLowerCase() === "general" ? "tabs" : "general";
+  const open = (name, label) => ({ type: "rpc", method: "open_url", params: { url: `ardia://settings/${name}` }, label });
+  return {
+    name: "settings-page",
+    description: "Open the Settings page named by --page from another one, and scroll down by --scroll points",
+    route: `ardia://settings/${page}`,
+    fps: DEFAULT_FPS,
+    window: "settings",
+    takesPage: true,
+    holdSec: 2,
+    seed: { sidebarOpen: true, settings: { tabLayout: "sidebar" }, env: {} },
+    actions: [
+      open(first, "open-another-page"),
+      { type: "wait", ms: 1200, label: "settle-another-page" },
+      open(page, "open-page"),
+      { type: "wait", ms: 1800, label: "settle-page", capture: "page" },
+      ...(scroll > 0 ? [
+        { type: "rpc", method: "input", params: inSettings([{ type: "scroll", x: 520, y: 360, dx: 0, dy: -scroll, phase: "changed" }]), label: "scroll-page" },
+        { type: "wait", ms: 1500, label: "settle-scrolled", capture: "scrolled" },
+      ] : []),
+    ],
+    keyframes: [
+      { label: "another-page", atSec: 0.6 },
+      { label: "page", atSec: 2.8 },
+      ...(scroll > 0 ? [{ label: "scrolled", atSec: 4.4 }] : []),
+    ],
+  };
+}
+
 export const SCENARIOS = Object.freeze({
+  "settings-page": settingsPage(),
   "sidebar-grain": {
     name: "sidebar-grain",
     description: "A dark profile theme with no grain, normal grain and full grain (on a Mac only with --visible)",
@@ -1233,6 +1264,17 @@ export function getScenario(name) {
   return SCENARIOS[name];
 }
 
+export function scenarioFor({ scenario: name, page = null, scroll = 0 }) {
+  const scenario = getScenario(name);
+  if (!scenario.takesPage) {
+    if (page || scroll) throw new UsageError(`--page and --scroll are for scenario "settings-page", not "${name}"`);
+    return scenario;
+  }
+  if (!page) throw new UsageError(`scenario "${name}" needs --page <name>, the last part of the page's ardia://settings/ link`);
+  if (!/^[a-z]+$/i.test(page)) throw new UsageError(`--page is a name such as advanced or passwords, got "${page}"`);
+  return settingsPage(page, scroll);
+}
+
 export function assertHostedMac(host) {
   const why = whyNotVisible(host);
   if (why) throw new UsageError(why);
@@ -1314,6 +1356,8 @@ export function parseArgs(argv) {
     timeoutSeconds: 60,
     scratchRoot: null,
     visible: false,
+    page: null,
+    scroll: 0,
     help: false,
   };
   for (let i = 0; i < argv.length; i += 1) {
@@ -1336,6 +1380,11 @@ export function parseArgs(argv) {
     else if (flag === "--json") options.json = true;
     else if (flag === "--visible") options.visible = true;
     else if (flag === "--scratch-root") options.scratchRoot = nextValue();
+    else if (flag === "--page") options.page = nextValue();
+    else if (flag === "--scroll") {
+      options.scroll = Number(nextValue());
+      if (!Number.isInteger(options.scroll) || options.scroll <= 0) throw new UsageError("--scroll must be a whole number of points above 0");
+    }
     else if (flag === "--timeout-seconds") {
       const parsed = Number(nextValue());
       if (!Number.isFinite(parsed) || parsed <= 0) throw new UsageError("--timeout-seconds must be a positive number");
@@ -1347,7 +1396,7 @@ export function parseArgs(argv) {
   if (options.help || options.list) return options;
   if (options.visible && !options.dryRun) assertHostedMac();
   if (!options.scenario) throw new UsageError("--scenario is required (use --list to inspect available scenarios)");
-  getScenario(options.scenario);
+  scenarioFor(options);
   if (!options.before || !options.after || !options.out) {
     throw new UsageError("--scenario, --before, --after, and --out are required");
   }
@@ -1758,7 +1807,7 @@ function collectPlanOutputPaths(plan) {
 }
 
 export function buildPlan(options, { runId = randomBytes(3).toString("hex"), home = homedir(), helperPath = LAUNCHSERVICES_HELPER } = {}) {
-  const scenario = getScenario(options.scenario);
+  const scenario = scenarioFor(options);
   checkScenarioFits(scenario, filmPlatform(), options.visible);
   const modes = resolveModes(options.mode);
   const realHome = realizePath(home);

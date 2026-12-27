@@ -111,7 +111,7 @@ class ExtensionPopupRequests {
                            std::string extension_id,
                            Answer& answer,
                            Answer& replaced) {
-    if (page_key.empty() || window == 0) {
+    if (!answer || page_key.empty() || window == 0) {
       return std::nullopt;
     }
     replaced = std::exchange(answer_, std::move(answer));

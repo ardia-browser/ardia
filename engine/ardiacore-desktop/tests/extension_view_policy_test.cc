@@ -191,6 +191,18 @@ void TestOnlyTheRequestedViewAnswers() {
   assert(calls.requests.IsWaiting(request, &browser, 1, "alpha"));
 }
 
+void TestACallThatCannotBeAnsweredLeavesTheWaitingCallAlone() {
+  PopupCalls calls;
+  int browser = 0;
+  const int request = calls.Call("tab", &browser);
+  PopupCalls::Answer silent;
+  PopupCalls::Answer replaced;
+  assert(!calls.requests.Begin("tab", &browser, 1, "alpha", silent, replaced));
+  assert(!replaced);
+  assert((calls.answers == Answers{{}}));
+  assert(calls.requests.IsWaiting(request, &browser, 1, "alpha"));
+}
+
 void TestAPageOutsideArdiaLeavesTheWaitingCallAlone() {
   PopupCalls calls;
   int browser = 0;
@@ -307,6 +319,7 @@ void TestAnOpenPopupEndsWhenItsTabMovesToAnotherWindow() {
 int main() {
   TestTheSecondOfTwoCallsGetsThePopup();
   TestOnlyTheRequestedViewAnswers();
+  TestACallThatCannotBeAnsweredLeavesTheWaitingCallAlone();
   TestAPageOutsideArdiaLeavesTheWaitingCallAlone();
   TestAPageThatMovedToAnotherWindowCannotAnswer();
   TestAnOpenPopupEndsWhenItsTabMovesToAnotherWindow();

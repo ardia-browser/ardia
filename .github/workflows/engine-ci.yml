@@ -405,7 +405,9 @@ jobs:
           Expand-Archive $zip[0] "$env:RUNNER_TEMP/unpacked"
           $chrome = @(Get-ChildItem "$env:RUNNER_TEMP/unpacked" -Recurse -Filter chrome.exe)
           if ($chrome.Count -ne 1) { throw "expected one chrome.exe, found $($chrome.Count)" }
-          New-Item (Join-Path $chrome[0].DirectoryName "Ardia.test-build") -ItemType File | Out-Null
+          foreach ($name in "Ardia.test-build", "ArdiaApp.dll") {
+            New-Item (Join-Path $chrome[0].DirectoryName $name) -ItemType File | Out-Null
+          }
           $env:ARDIA_ENGINE_UNDER_TEST = $chrome[0].FullName
           cargo test --locked -p ardia-engine-ipc --test real_engine -- --nocapture
           exit $LASTEXITCODE

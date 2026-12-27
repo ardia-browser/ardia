@@ -84,7 +84,7 @@ fn the_shell_drives_the_built_engine() {
         launch,
         HostConfig {
             supervisor: SupervisorConfig {
-                startup_timeout_ms: 60_000,
+                startup_timeout_ms: 45_000,
                 hang_timeout_ms: 60_000,
                 max_consecutive_restarts: 0,
                 ..SupervisorConfig::default()

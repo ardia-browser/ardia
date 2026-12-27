@@ -119,7 +119,9 @@ is logged and not reported. `Shutdown`, a closed channel, a broken frame, a fail
 4 MiB of replies the shell hasn't read quits the engine.
 `engine/ardiacore-linux/tests/out_of_process_engine.py` drives a built engine through all of this in Engine CI.
 `crates/ardia-engine-ipc/tests/real_engine.rs` starts a built engine from the real Rust host; Engine CI runs it on Windows
-for every branch dispatch, so the two ends of the pipes can't drift apart.
+for every branch dispatch, so the two ends of the pipes can't drift apart. On Windows the engine needs `ArdiaApp.dll` beside
+it, as every package has: without that file a launch is taken for the WebUI shell before this switch is read. It is never
+loaded in this mode, so the test uses an empty one.
 
 Whoever starts this engine can navigate its profile and read every committed address, which can hold a sign-in code. So
 macOS and Windows strip the switch on a real profile, as they do `--remote-debugging-pipe`, and the process starts as the

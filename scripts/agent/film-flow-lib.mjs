@@ -14,6 +14,7 @@ import { installedCopy } from "../lib/launchservices.mjs";
 import { appStatus, resolveSha } from "./warm-main-lib.mjs";
 
 import { isLinuxPackage, linuxDeps } from "./film-flow-linux.mjs";
+import { visibleDeps, whyNotVisible } from "./film-flow-visible.mjs";
 import { isWindowsPackage, windowsDeps } from "./film-flow-windows.mjs";
 
 export const DEFAULT_FPS = 60;
@@ -159,7 +160,26 @@ const grainArc = Array.from({ length: 11 }, (_, n) => {
   return { x: grainDial.x + grainDial.radius * Math.sin(turn), y: grainDial.y - grainDial.radius * Math.cos(turn) };
 });
 
+const grainLook = (grain) => {
+  const color = { r: 0.05, g: 0.08, b: 0.16, a: 1 };
+  return { angle: 90, grain, intensity: 1, mode: "dark", texture: "grain", translucency: 0, stops: [{ color, x: 0.1, y: 0.5 }, { color, x: 0.9, y: 0.5 }] };
+};
+
 export const SCENARIOS = Object.freeze({
+  "sidebar-grain": {
+    name: "sidebar-grain",
+    description: "A dark profile theme with no grain, normal grain and full grain (on a Mac only with --visible)",
+    route: "ardia://newtab",
+    fps: DEFAULT_FPS,
+    window: "main",
+    drawnByMacOS: true,
+    seed: { sidebarOpen: true, settings: { tabLayout: "sidebar" }, env: {} },
+    actions: [["none", 0], ["normal", 0.3], ["full", 1]].flatMap(([label, grain]) => [
+      { type: "rpc", method: "profiles.setLook", params: { profile: "default", theme: grainLook(grain) }, label: `grain-${label}` },
+      { type: "wait", ms: 2500, label: `hold-${label}`, ...(grain ? { capture: label } : {}) },
+    ]),
+    keyframes: [{ label: "none", atSec: 1.5 }, { label: "normal", atSec: 4 }, { label: "full", atSec: 6.5 }],
+  },
   omnibox: {
     name: "omnibox",
     description: "Open command bar (Cmd+L), type a query, then dismiss with Escape",
@@ -1213,7 +1233,15 @@ export function getScenario(name) {
   return SCENARIOS[name];
 }
 
-export function checkScenarioFits(scenario, platform = filmPlatform()) {
+export function assertHostedMac(host) {
+  const why = whyNotVisible(host);
+  if (why) throw new UsageError(why);
+}
+
+export function checkScenarioFits(scenario, platform = filmPlatform(), visible = false) {
+  if (scenario.drawnByMacOS && platform === "darwin" && !visible) {
+    throw new UsageError(`scenario "${scenario.name}" shows what macOS draws, which a hidden copy doesn't record: add --visible`);
+  }
   if (scenario.seed?.sideBySide && !platformOf(platform).filmsTheWholeScreen) {
     throw new UsageError(`scenario "${scenario.name}" shows two windows side by side, which only the Linux recorder films: the others film one window`);
   }
@@ -1285,6 +1313,7 @@ export function parseArgs(argv) {
     json: false,
     timeoutSeconds: 60,
     scratchRoot: null,
+    visible: false,
     help: false,
   };
   for (let i = 0; i < argv.length; i += 1) {
@@ -1305,6 +1334,7 @@ export function parseArgs(argv) {
     else if (flag === "--mode") options.mode = nextValue();
     else if (flag === "--dry-run") options.dryRun = true;
     else if (flag === "--json") options.json = true;
+    else if (flag === "--visible") options.visible = true;
     else if (flag === "--scratch-root") options.scratchRoot = nextValue();
     else if (flag === "--timeout-seconds") {
       const parsed = Number(nextValue());
@@ -1315,6 +1345,7 @@ export function parseArgs(argv) {
     }
   }
   if (options.help || options.list) return options;
+  if (options.visible && !options.dryRun) assertHostedMac();
   if (!options.scenario) throw new UsageError("--scenario is required (use --list to inspect available scenarios)");
   getScenario(options.scenario);
   if (!options.before || !options.after || !options.out) {
@@ -1466,10 +1497,10 @@ const MOVED_PIXELS = 8;
 const BLACK = 3;
 const BLACK_SHARE = 0.05;
 
-function sampleFootage(videoPath) {
+function sampleFootage(videoPath, texture = false) {
   const { width, height } = FOOTAGE_SAMPLE;
   const result = spawnSync("ffmpeg", [
-    "-v", "error", "-i", videoPath, "-vf", `fps=${DEFAULT_FPS},scale=${width}:${height}:flags=area,format=gray`, "-f", "rawvideo", "-",
+    "-v", "error", "-i", videoPath, "-vf", `fps=${DEFAULT_FPS},${texture ? "format=gray,sobel=scale=8," : ""}scale=${width}:${height}:flags=area,format=gray`, "-f", "rawvideo", "-",
   ], { timeout: 120_000, maxBuffer: 1 << 29 });
   if (result.status !== 0) throw new Error(`ffmpeg couldn't read ${videoPath}: ${result.error?.message ?? result.stderr?.toString().trim()}`);
   const size = width * height;
@@ -1482,10 +1513,11 @@ function movedBetween(before, after) {
   return moved >= MOVED_PIXELS;
 }
 
-export function inspectFootage(videoPath, { anchorSec = 0, mode, side, fps = DEFAULT_FPS, sample = sampleFootage }) {
+export function inspectFootage(videoPath, { anchorSec = 0, mode, side, fps = DEFAULT_FPS, texture = false, sample = sampleFootage }) {
   const frames = sample(videoPath);
   if (!frames.length) throw new Error(`The ${side} capture has no frames: ${videoPath}`);
-  const shown = frames.slice(Math.min(frames.length - 1, Math.max(0, Math.floor(anchorSec * fps))));
+  const from = Math.min(frames.length - 1, Math.max(0, Math.floor(anchorSec * fps)));
+  const shown = frames.slice(from);
   if (shown.every((frame) => Math.max(...frame) - Math.min(...frame) < FLAT_RANGE)) {
     throw new Error(`The ${side} capture is blank: every frame from the first action on is one flat colour`);
   }
@@ -1497,7 +1529,8 @@ export function inspectFootage(videoPath, { anchorSec = 0, mode, side, fps = DEF
       "which hides the sidebar and its text. Use a newer build, or film --mode dark",
     );
   }
-  return { frames: shown.length, moves: shown.some((frame) => movedBetween(shown[0], frame)) };
+  const compared = texture ? sample(videoPath, true).slice(from) : shown;
+  return { frames: shown.length, moves: compared.some((frame) => movedBetween(compared[0], frame)) };
 }
 
 export function assertSomethingMoves(before, after) {
@@ -1726,7 +1759,7 @@ function collectPlanOutputPaths(plan) {
 
 export function buildPlan(options, { runId = randomBytes(3).toString("hex"), home = homedir(), helperPath = LAUNCHSERVICES_HELPER } = {}) {
   const scenario = getScenario(options.scenario);
-  checkScenarioFits(scenario);
+  checkScenarioFits(scenario, filmPlatform(), options.visible);
   const modes = resolveModes(options.mode);
   const realHome = realizePath(home);
   const { scratchParent, scratchPrefix, runScratch } = pickScratchSpec({ scratchRoot: options.scratchRoot, home: realHome, runId });
@@ -1807,6 +1840,7 @@ export function buildPlan(options, { runId = randomBytes(3).toString("hex"), hom
     },
     modes,
     out: options.out,
+    visible: options.visible === true,
     timeoutSeconds: options.timeoutSeconds,
     home: realHome,
     scratchParent,
@@ -2430,8 +2464,8 @@ async function runSide({ side, actions, syncAnchor, windowKind, timeoutSeconds, 
 }
 
 export async function executePlan(plan, customDeps = {}) {
-  const deps = { ...defaultDeps(), ...customDeps };
   const scenario = getScenario(plan.scenario.name);
+  const deps = { ...defaultDeps(), ...(plan.visible ? visibleDeps(scenario.actions) : {}), ...customDeps };
   const home = plan.home ?? realizePath(homedir());
   const scratchParent = plan.scratchParent ?? dirname(plan.scratchRoot);
   const scratchPrefix = plan.scratchPrefix ?? "ff-";
@@ -2493,7 +2527,7 @@ export async function executePlan(plan, customDeps = {}) {
       let footage;
       try {
         footage = Object.fromEntries(runs.map(([side, run]) =>
-          [side, deps.inspectFootage(run.videoPath, { anchorSec: run.anchorSec, mode: pass.mode, side })]));
+          [side, deps.inspectFootage(run.videoPath, { anchorSec: run.anchorSec, mode: pass.mode, side, texture: scenario.drawnByMacOS })]));
         assertSomethingMoves(footage.before, footage.after);
       } catch (error) {
         const { dir, stem } = outStem(plan.out);

@@ -1,5 +1,8 @@
 use super::*;
 
+mod removal;
+pub use removal::*;
+
 pub(super) fn stored_override(profile: &str, host: &str) -> Option<f64> {
     ZOOMS.with(|z| {
         z.borrow()
@@ -38,6 +41,11 @@ fn scope() -> String {
     standardized.to_string()
 }
 
+fn store_uuid(profile: &str) -> Option<Retained<NSUUID>> {
+    let text = uuid_string(&store_identifier(&scope(), profile));
+    NSUUID::initWithUUIDString(NSUUID::alloc(), &NSString::from_str(&text))
+}
+
 pub(super) fn data_store(
     mtm: MainThreadMarker,
     profile: &str,
@@ -56,14 +64,10 @@ pub(super) fn data_store(
         s.borrow_mut()
             .entry(profile.to_owned())
             .or_insert_with(|| {
-                let text = uuid_string(&store_identifier(&scope(), profile));
-                let store =
-                    match NSUUID::initWithUUIDString(NSUUID::alloc(), &NSString::from_str(&text)) {
-                        Some(uuid) => unsafe {
-                            WKWebsiteDataStore::dataStoreForIdentifier(&uuid, mtm)
-                        },
-                        None => unsafe { WKWebsiteDataStore::nonPersistentDataStore(mtm) },
-                    };
+                let store = match store_uuid(profile) {
+                    Some(uuid) => unsafe { WKWebsiteDataStore::dataStoreForIdentifier(&uuid, mtm) },
+                    None => unsafe { WKWebsiteDataStore::nonPersistentDataStore(mtm) },
+                };
                 crate::notification_workers::attach_workers(&store, profile);
                 store
             })

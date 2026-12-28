@@ -722,15 +722,26 @@ impl X11Client {
         let Some(position) = position else {
             return;
         };
-        let own_drag = self.external_drag_has_the_pointer();
-        if let Some(entered) = entered.filter(|_| !own_drag) {
+        if self.external_drag_has_the_pointer() {
+            let state = &mut *self.0.borrow_mut();
+            if finished.is_some()
+                && let Some(xdnd) = state.xdnd_state.take()
+            {
+                xdnd_send_finished(state, &xdnd, false);
+            } else if entered.is_some()
+                && let Some(xdnd) = &mut state.xdnd_state
+            {
+                xdnd.delivered = false;
+            }
+            return;
+        }
+        if let Some(entered) = entered {
             let taken = window.takes_file_drop(entered.entered_at(position));
             self.answer_xdnd(taken, finished.is_none());
         }
         if let Some(usable) = finished {
             let xdnd = self.0.borrow_mut().xdnd_state.take();
-            let event = FileDropEvent::Submit { position };
-            let taken = usable && !own_drag && window.takes_file_drop(event);
+            let taken = usable && window.takes_file_drop(FileDropEvent::Submit { position });
             if let Some(xdnd) = xdnd {
                 xdnd_send_finished(&self.0.borrow(), &xdnd, taken);
             }

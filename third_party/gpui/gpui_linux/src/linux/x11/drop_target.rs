@@ -34,7 +34,7 @@ pub(crate) struct Xdnd {
     reader: DropReader,
     asked: Option<Request>,
     time: u32,
-    delivered: bool,
+    pub(super) delivered: bool,
     dropped: bool,
     view_refuses: bool,
 }

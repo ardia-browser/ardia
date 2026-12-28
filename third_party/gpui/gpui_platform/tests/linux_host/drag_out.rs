@@ -634,9 +634,7 @@ pub(super) fn run(host: &PollLoop, platform: &Rc<dyn Platform>, engine: &RustCon
     a_lost_selection_nobody_took_changes_nothing(&source);
     a_drop_sent_before_another_programs_drag_stays_a_drop(&source);
     another_programs_link_and_text_land_while_a_drop_waits(&source);
-    a_slow_drop_from_another_program_never_lands_in_a_drag(&source);
-    a_slow_drop_from_another_program_lands_once_the_drag_is_over(&source);
-    another_program_that_only_hovers_goes_on_when_a_drag_begins(&source);
+    another_programs_drag_and_ours_in_every_order(&source);
     a_silent_app_soon_lets_the_pointer_go(&source);
     a_window_that_closes_lets_the_pointer_go(&source);
     let mut silent = Receiver::new(host, Manner::Silent, 5);
@@ -1182,17 +1180,20 @@ fn tells_the_source(source: &Source, program: &RustConnection, name: &[u8], data
     program.sync().unwrap();
 }
 
+fn moves_over_the_source(source: &Source, program: &RustConnection, from: xproto::Window) {
+    let at = (INSIDE_SOURCE.0 as u32) << 16 | INSIDE_SOURCE.1 as u32;
+    let copy = atom(program, b"XdndActionCopy");
+    tells_the_source(source, program, b"XdndPosition", [from, 0, at, 7, copy]);
+}
+
 fn drags_over_the_source(
     source: &Source,
     program: &RustConnection,
+    from: xproto::Window,
     kind: xproto::Atom,
-) -> xproto::Window {
-    let from = drag_owner(source.engine);
-    let at = (INSIDE_SOURCE.0 as u32) << 16 | INSIDE_SOURCE.1 as u32;
-    let copy = atom(program, b"XdndActionCopy");
+) {
     tells_the_source(source, program, b"XdndEnter", [from, 5 << 24, kind, 0, 0]);
-    tells_the_source(source, program, b"XdndPosition", [from, 0, at, 7, copy]);
-    from
+    moves_over_the_source(source, program, from);
 }
 
 fn hands_over(program: &RustConnection, asked: &xproto::SelectionRequestEvent, data: &str) {
@@ -1214,19 +1215,6 @@ fn hands_over(program: &RustConnection, asked: &xproto::SelectionRequestEvent, d
         .send_event(false, asked.requestor, nobody, answer)
         .unwrap();
     program.flush().unwrap();
-}
-
-fn is_asked(source: &Source, program: &RustConnection) -> xproto::SelectionRequestEvent {
-    let mut asked = None;
-    let hears = || {
-        if let Some(Event::SelectionRequest(request)) = program.poll_for_event().unwrap() {
-            asked = Some(request);
-        }
-        asked.is_some()
-    };
-    let what = "the other program to be asked for its link";
-    source.host.pump_until(hears, what);
-    asked.unwrap()
 }
 
 fn hears_finished(program: &RustConnection, event: &Event) -> Option<u32> {
@@ -1260,7 +1248,8 @@ fn another_programs_link_and_text_land_while_a_drop_waits(source: &Source) {
             }
             finished.len()
         };
-        let from = drags_over_the_source(source, &program, kind);
+        let from = drag_owner(engine);
+        drags_over_the_source(source, &program, from, kind);
         let has_come = || {
             serve();
             source.told.borrow().contains(&"items")
@@ -1275,74 +1264,236 @@ fn another_programs_link_and_text_land_while_a_drop_waits(source: &Source) {
     }
 }
 
-fn is_finished(source: &Source, program: &RustConnection) -> u32 {
-    let mut finished = None;
-    let hears = || {
-        let event = program.poll_for_event().unwrap();
-        finished = event.and_then(|event| hears_finished(program, &event));
-        finished.is_some()
-    };
-    let what = "the other program's drop to end";
-    source.host.pump_until(hears, what);
-    finished.unwrap()
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Turn {
+    Enters,
+    Moves,
+    HandsOver,
+    Drops,
+    Leaves,
+    OursBegins,
+    OursEnds,
 }
 
-fn a_slow_drop_from_another_program_never_lands_in_a_drag(source: &Source) {
-    for sent_late in [false, true] {
-        let program = another_program_drags(source.engine);
-        let kind = atom(&program, b"text/uri-list");
-        let from = drags_over_the_source(source, &program, kind);
-        let drop_it = || tells_the_source(source, &program, b"XdndDrop", [from, 0, 8, 0, 0]);
-        if !sent_late {
-            drop_it();
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum End {
+    OverAnApp,
+    OverArdia,
+    Escape,
+    EscapeWithTheButtonHeld,
+}
+
+fn orders() -> Vec<Vec<Turn>> {
+    use Turn::*;
+    let mut orders = Vec::new();
+    for last in [Drops, Leaves] {
+        for theirs in [
+            &[Enters, HandsOver, last][..],
+            &[Enters, last, HandsOver],
+            &[Enters, HandsOver, Moves, last],
+            &[Enters, Moves, HandsOver, last],
+            &[Enters, Moves, last, HandsOver],
+        ] {
+            for begins in 0..theirs.len() {
+                for ends in begins + 1..=theirs.len() {
+                    let mut order = theirs.to_vec();
+                    order.insert(ends, OursEnds);
+                    order.insert(begins, OursBegins);
+                    orders.push(order);
+                }
+            }
         }
-        let asked = is_asked(source, &program);
-        source.start();
-        if sent_late {
-            drop_it();
+    }
+    orders
+}
+
+#[derive(Default)]
+struct Due {
+    ours_is_held: bool,
+    is_here: bool,
+    asked_ourselves: bool,
+    has_come: bool,
+    is_shown: bool,
+    is_dropped: bool,
+}
+
+impl Due {
+    fn after(&mut self, turn: Turn, end: End) -> (Vec<&'static str>, Option<u32>) {
+        let (mut told, mut finished) = (Vec::new(), None);
+        match turn {
+            Turn::Enters => {
+                self.is_here = true;
+                self.asked_ourselves = self.ours_is_held;
+            }
+            Turn::HandsOver => self.has_come = self.is_here && !self.asked_ourselves,
+            Turn::Drops => self.is_dropped = true,
+            Turn::Leaves => self.is_here = false,
+            Turn::OursBegins => self.ours_is_held = true,
+            Turn::OursEnds => self.ours_is_held = end == End::EscapeWithTheButtonHeld,
+            Turn::Moves => {}
         }
-        hands_over(&program, &asked, "https://drag.test/");
-        assert_eq!(is_finished(source, &program), 0, "nobody took its link");
-        source.is_told(&[]);
-        let mut receiver = Receiver::new(source.host, Manner::Accepts, 5);
-        point_at(source.engine, OVER_RECEIVER);
-        receiver.hears("position");
-        source.drop_on(&mut receiver);
+        let is_theirs = !matches!(turn, Turn::OursBegins | Turn::OursEnds);
+        if is_theirs && self.is_here && (self.has_come || self.asked_ourselves) {
+            let lands = self.has_come && !self.ours_is_held;
+            if lands && !self.is_shown {
+                self.is_shown = true;
+                told.push("items");
+            }
+            if self.is_dropped {
+                self.is_here = false;
+                finished = Some(u32::from(lands));
+                told.extend(lands.then_some("submit"));
+            }
+        }
+        told.extend_from_slice(match (turn, end) {
+            (Turn::Enters | Turn::Moves, _) => &["pending"],
+            (Turn::Leaves, _) => &["pending", "exited"],
+            (Turn::OursBegins, End::OverArdia) => &["entered"],
+            (Turn::OursEnds, End::OverArdia) => &["pending", "submit", "ended"],
+            (Turn::OursEnds, _) => &["ended"],
+            _ => &[],
+        });
+        (told, finished)
     }
 }
 
-fn a_slow_drop_from_another_program_lands_once_the_drag_is_over(source: &Source) {
-    let program = another_program_drags(source.engine);
-    let kind = atom(&program, b"text/uri-list");
-    let from = drags_over_the_source(source, &program, kind);
-    tells_the_source(source, &program, b"XdndDrop", [from, 0, 8, 0, 0]);
-    let asked = is_asked(source, &program);
-    source.start();
-    let_go(source.engine);
-    source.is_told(&["ended"]);
-    hands_over(&program, &asked, "https://drag.test/");
-    assert_eq!(is_finished(source, &program), 1, "its link was taken");
-    source.is_done(&["ended", "items", "submit"]);
+struct AnotherProgram {
+    xcb: RustConnection,
+    window: xproto::Window,
+    asked: Option<xproto::SelectionRequestEvent>,
+    finished: Vec<u32>,
+    answers: usize,
 }
 
-fn another_program_that_only_hovers_goes_on_when_a_drag_begins(source: &Source) {
-    let (host, engine) = (source.host, source.engine);
-    let program = another_program_drags(engine);
-    let from = drags_over_the_source(source, &program, atom(&program, b"text/uri-list"));
-    is_asked(source, &program);
-    host.pump_for(Duration::from_millis(20));
-    while program.poll_for_event().unwrap().is_some() {}
-    let mut receiver = source.drag_over_new(Manner::Accepts);
-    while let Some(event) = program.poll_for_event().unwrap() {
-        let is_message = matches!(event, Event::ClientMessage(_));
-        assert!(!is_message, "it hears nothing of the drag");
+impl AnotherProgram {
+    fn listen(&mut self) {
+        self.xcb.sync().unwrap();
+        while let Some(event) = self.xcb.poll_for_event().unwrap() {
+            self.finished.extend(hears_finished(&self.xcb, &event));
+            match event {
+                Event::SelectionRequest(asked) => self.asked = Some(asked),
+                Event::SelectionNotify(_) => self.answers += 1,
+                _ => {}
+            }
+        }
     }
-    source.is_told(&[]);
-    tells_the_source(source, &program, b"XdndLeave", [from, 0, 0, 0, 0]);
-    source.is_told(&["pending", "exited"]);
-    let_go(engine);
-    receiver.gets_the_file();
-    source.is_done(&["pending", "exited", "ended"]);
+
+    fn waits_until_ardia_has_read_everything(&mut self, source: &Source) {
+        let ask = xproto::SelectionRequestEvent {
+            response_type: xproto::SELECTION_REQUEST_EVENT,
+            sequence: 0,
+            time: x11rb::CURRENT_TIME,
+            owner: source.xid,
+            requestor: self.window,
+            selection: atom(&self.xcb, b"XdndSelection"),
+            target: atom(&self.xcb, b"NOTHING_ARDIA_KNOWS"),
+            property: x11rb::NONE,
+        };
+        for _ in 0..3 {
+            let (nobody, before) = (xproto::EventMask::NO_EVENT, self.answers);
+            self.xcb.send_event(false, source.xid, nobody, ask).unwrap();
+            self.xcb.sync().unwrap();
+            let is_answered = || {
+                self.listen();
+                self.answers > before
+            };
+            source
+                .host
+                .pump_until(is_answered, "an answer to a request");
+        }
+    }
+
+    fn waits_until_ours_begins(&mut self, source: &Source) {
+        let earlier = drag_owner(source.engine);
+        point_at(source.engine, INSIDE_SOURCE);
+        self.waits_until_ardia_has_read_everything(source);
+        fake_pointer(source.engine, xproto::BUTTON_PRESS_EVENT, 1, None);
+        point_at(source.engine, BESIDE_SOURCE);
+        self.waits_until_ardia_has_read_everything(source);
+        assert_ne!(drag_owner(source.engine), earlier, "our drag has begun");
+    }
+
+    fn does(&self, turn: Turn, source: &Source) {
+        let (xcb, from) = (&self.xcb, self.window);
+        match turn {
+            Turn::Enters => {
+                drags_over_the_source(source, xcb, from, atom(xcb, b"text/uri-list"));
+            }
+            Turn::Moves => moves_over_the_source(source, xcb, from),
+            Turn::HandsOver => {
+                if let Some(asked) = &self.asked {
+                    hands_over(xcb, asked, "https://drag.test/");
+                }
+            }
+            Turn::Drops => tells_the_source(source, xcb, b"XdndDrop", [from, 0, 8, 0, 0]),
+            _ => tells_the_source(source, xcb, b"XdndLeave", [from, 0, 0, 0, 0]),
+        }
+    }
+}
+
+fn another_programs_drag_and_ours_in_every_order(source: &Source) {
+    let engine = source.engine;
+    let mut receiver = Receiver::new(source.host, Manner::Accepts, 5);
+    let (mut played, mut wrong) = (0, Vec::new());
+    let held = End::EscapeWithTheButtonHeld;
+    for end in [End::OverAnApp, End::OverArdia, End::Escape, held] {
+        for order in orders() {
+            let xcb = another_program_drags(engine);
+            let mut program = AnotherProgram {
+                window: drag_owner(engine),
+                xcb,
+                asked: None,
+                finished: Vec::new(),
+                answers: 0,
+            };
+            let mut due = Due::default();
+            let mut differs = None;
+            source.told.borrow_mut().clear();
+            for turn in &order {
+                match (*turn, end) {
+                    (Turn::OursBegins, End::OverArdia) => {
+                        program.waits_until_ours_begins(source);
+                        point_at(engine, INSIDE_SOURCE);
+                    }
+                    (Turn::OursBegins, _) => {
+                        program.waits_until_ours_begins(source);
+                        point_at(engine, OVER_RECEIVER);
+                        receiver.hears("position");
+                    }
+                    (Turn::OursEnds, End::OverAnApp | End::OverArdia) => let_go(engine),
+                    (Turn::OursEnds, _) => {
+                        press(engine, ESCAPE);
+                        if end == End::Escape {
+                            let_go(engine);
+                        }
+                    }
+                    _ => program.does(*turn, source),
+                }
+                program.waits_until_ardia_has_read_everything(source);
+                let finished: Vec<u32> = program.finished.drain(..).collect();
+                let heard = (std::mem::take(&mut *source.told.borrow_mut()), finished);
+                let (told, finished) = due.after(*turn, end);
+                let expected = (told, Vec::from_iter(finished));
+                if heard != expected {
+                    differs.get_or_insert(format!("{turn:?}: {heard:?} instead of {expected:?}"));
+                }
+            }
+            match end {
+                End::OverAnApp => receiver.gets_the_file(),
+                End::EscapeWithTheButtonHeld => let_go(engine),
+                End::OverArdia | End::Escape => {}
+            }
+            played += 1;
+            wrong.extend(differs.map(|what| format!("{end:?} {order:?}\n    {what}")));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} of {played} orders are wrong:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+    nothing_stays_grabbed(source.host, engine);
 }
 
 pub const STUCK_APP: &str = "a stuck app";

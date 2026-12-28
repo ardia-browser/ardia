@@ -3516,7 +3516,7 @@
         "third_party/gpui/gpui_platform/tests/linux_host/drag_out.rs#fn a_lost_selection_nobody_took_changes_nothing",
         "third_party/gpui/gpui_platform/tests/linux_host/drag_out.rs#fn a_closed_window_gets_no_older_drops_file",
         "third_party/gpui/gpui_platform/tests/linux_host/drag_out.rs#fn another_programs_link_and_text_land_while_a_drop_waits",
-        "third_party/gpui/gpui_platform/tests/linux_host/drag_out.rs#fn a_slow_drop_from_another_program_never_lands_in_a_drag"
+        "third_party/gpui/gpui_platform/tests/linux_host/drag_out.rs#fn another_programs_drag_and_ours_in_every_order"
       ],
       "detected": false
     },

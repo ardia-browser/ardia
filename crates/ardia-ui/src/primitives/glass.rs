@@ -565,6 +565,25 @@ pub fn widget_glass(
     )
 }
 
+pub fn widget_glass_surface(
+    id: impl Into<ElementId>,
+    fill: RgbaColor,
+    radius: f32,
+    composited: bool,
+) -> gpui::Stateful<Div> {
+    let shell = panel_shadow(div().id(id).relative().rounded(px(radius)));
+    if !composited {
+        return shell.bg(gpui::Hsla::from(rgba(fill.opaque())));
+    }
+    glass_surface_styled(
+        shell,
+        gpui::GlassSurfaceStyle {
+            tint: Some(gpui::Hsla::from(rgba(fill))),
+            style: LiquidGlassStyle::Regular,
+        },
+    )
+}
+
 impl GlassLook {
     pub fn of_look(look: &Look) -> Self {
         GlassLook {

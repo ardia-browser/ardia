@@ -14,6 +14,7 @@ pub mod style;
 pub mod transpile;
 pub mod ui_runtime;
 pub mod view;
+mod widget_module;
 pub mod widgets;
 
 pub use diagnostics::{ConsoleLevel, ConsoleLine, Diagnostics, RenderTiming};

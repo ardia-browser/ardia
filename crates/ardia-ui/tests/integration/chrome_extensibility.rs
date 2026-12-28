@@ -680,6 +680,213 @@ fn ardia_widgets_render_inside_a_shell_view_that_replaces_window_root(cx: &mut T
     assert!(runtime.shutdown(SHELL_TIMEOUT));
 }
 
+const GLASS_SHELL: &str = r##"
+import { Animated, LiquidGlass } from "ardia/widgets";
+export default function Glass() {
+  return (
+    <div class="relative size-full">
+      <div class="absolute inset-0 bg-[#c81e1e]" />
+      <LiquidGlass radius={20} tint={0.5} class="absolute top-0 left-0 w-[200px] h-[40px]">
+        <div class="size-5 bg-[#1ec81e]" />
+      </LiquidGlass>
+      <Animated opacity={0.5} class="absolute top-[60px] left-0 w-[200px] h-[40px]">
+        <LiquidGlass radius={20} tint={0.5} class="size-full">
+          <div class="size-5 bg-[#1e1ec8]" />
+        </LiquidGlass>
+      </Animated>
+    </div>
+  );
+}
+"##;
+
+#[gpui::test]
+fn plugin_glass_floats_above_the_page_and_turns_solid_without_native_glass(
+    cx: &mut TestAppContext,
+) {
+    let opened = Opened::open(cx, |_| {});
+    let source = MemorySource::new();
+    source.insert("glass.tsx", GLASS_SHELL);
+    let plate = ThemePalette::dark()
+        .get("surface")
+        .expect("a surface color");
+    let runtime = ShellRuntime::spawn(
+        RuntimeConfig::memory(source)
+            .widgets(Arc::new(ardia_widgets()))
+            .palette(ThemePalette::dark()),
+    )
+    .expect("the shell runtime starts");
+    let shell = cx.update(|cx| {
+        cx.new(|cx| ShellView::manual(runtime.clone(), MountSpec::new("glass.tsx"), cx))
+    });
+    let root = cx.update(|cx| {
+        chrome_slots::register(
+            view_contribution(
+                "glass",
+                SlotId::WindowRoot,
+                Composition::Replace,
+                shell.clone().into(),
+            ),
+            cx,
+        )
+    });
+    let deadline = Instant::now() + SHELL_TIMEOUT;
+    while !cx.update(|cx| {
+        shell.update(cx, |view, cx| {
+            view.flush(SHELL_TIMEOUT, cx);
+            view.snapshot().is_some() || view.failure().is_some()
+        })
+    }) {
+        assert!(Instant::now() < deadline, "the shell view never rendered");
+    }
+    let failure = cx.read(|cx| shell.read(cx).failure().map(|f| f.error.message.clone()));
+    assert_eq!(failure, None);
+
+    let page = gpui::Hsla::from(gpui::rgba(0xc81e1eff));
+    let still = gpui::Hsla::from(gpui::rgba(0x1ec81eff));
+    let fading = gpui::Hsla::from(gpui::rgba(0x1e1ec8ff));
+    let paints = |scene: &gpui::Scene, color: gpui::Hsla| {
+        let wanted = gpui::Rgba::from(color);
+        scene.quads.iter().any(|quad| {
+            quad.background.as_solid().is_some_and(|solid| {
+                let painted = gpui::Rgba::from(solid);
+                [
+                    painted.r - wanted.r,
+                    painted.g - wanted.g,
+                    painted.b - wanted.b,
+                    painted.a - wanted.a,
+                ]
+                .iter()
+                .all(|off| off.abs() < 2e-3)
+            })
+        })
+    };
+
+    let on_plate_in = |scene: &gpui::Scene, control: gpui::Hsla| {
+        let painted_in = |color: gpui::Hsla| {
+            let wanted = gpui::Rgba::from(color);
+            scene
+                .quads
+                .iter()
+                .filter_map(|quad| {
+                    let painted = gpui::Rgba::from(quad.background.as_solid()?);
+                    let same = (painted.r - wanted.r).abs() < 2e-3
+                        && (painted.g - wanted.g).abs() < 2e-3
+                        && (painted.b - wanted.b).abs() < 2e-3;
+                    same.then_some((quad.bounds, painted.a))
+                })
+                .collect::<Vec<_>>()
+        };
+        let plates = painted_in(plate);
+        painted_in(control).iter().any(|(control, alpha)| {
+            plates.iter().any(|(plate, under)| {
+                plate.intersect(control) == *control && under + 2e-3 >= *alpha
+            })
+        })
+    };
+    let on_plate = |scene: &gpui::Scene, control: gpui::Hsla| {
+        on_plate_in(scene, control)
+            || scene
+                .groups
+                .iter()
+                .any(|group| on_plate_in(&group.content.borrow(), control))
+    };
+
+    let previous_glass = ardia_ui::look::liquid_glass_available();
+    ardia_ui::look::note_liquid_glass_available(true);
+    let choose = |style: &str, cx: &mut TestAppContext| {
+        opened.act(
+            cx,
+            Action::UpdateSettings {
+                patch: ardia_state::settings::SettingsPatch::new().set("interfaceStyle", style),
+                from_sync: false,
+            },
+        );
+        opened.settle(cx);
+    };
+    choose("glass", cx);
+
+    let mut visual = opened.visual(cx);
+    visual.set_composites_liquid_glass(true);
+    visual.update(|window, cx| {
+        window.set_background_appearance(gpui::WindowBackgroundAppearance::LiquidGlass);
+        window.refresh();
+        window.draw(cx).clear(cx);
+        let scene = window.rendered_scene();
+        assert!(paints(scene, page), "the page is painted in the window");
+        assert!(
+            !paints(scene, still) && !paints(scene, fading),
+            "controls on glass never share the page's layer"
+        );
+        assert!(
+            scene
+                .liquid_glass_regions
+                .iter()
+                .all(|region| region.tint.map(|tint| tint.a) != Some(0.5)),
+            "glass in the window's own regions sits under the page"
+        );
+        let composited = scene.composited_groups();
+        for (content, alpha) in [(still, 1.0), (fading, 0.5)] {
+            let layer = composited
+                .iter()
+                .find(|group| paints(&scene.groups[group.index].content.borrow(), content))
+                .expect("the controls have a layer above the page");
+            let glass = layer.glass.expect("that layer is Liquid Glass");
+            assert_eq!(glass.tint.map(|tint| tint.a), Some(0.5));
+            assert!(
+                (layer.alpha - alpha).abs() < 1e-3,
+                "a fade keeps its glass above the page: {}",
+                layer.alpha
+            );
+        }
+    });
+
+    visual.set_composites_liquid_glass(false);
+    visual.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        let scene = window.rendered_scene();
+        assert!(
+            scene
+                .composited_groups()
+                .iter()
+                .all(|group| group.glass.is_none())
+        );
+        assert!(paints(scene, page) && paints(scene, still));
+        for control in [still, fading] {
+            assert!(
+                on_plate(scene, control),
+                "without native glass each control sits on its own opaque plate"
+            );
+        }
+    });
+
+    drop(visual);
+    choose("classic", cx);
+    let mut visual = opened.visual(cx);
+    visual.set_composites_liquid_glass(true);
+    visual.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        let scene = window.rendered_scene();
+        assert!(
+            scene
+                .composited_groups()
+                .iter()
+                .all(|group| group.glass.is_none()),
+            "Liquid Glass turned off in Settings stays off in plugins"
+        );
+        assert!(
+            [still, fading]
+                .iter()
+                .all(|control| on_plate(scene, *control))
+        );
+    });
+    drop(visual);
+    ardia_ui::look::note_liquid_glass_available(previous_glass);
+    cx.update(|cx| assert!(root.dispose(cx)));
+    assert!(runtime.shutdown(SHELL_TIMEOUT));
+}
+
 const FACES_SHELL: &str = r##"
 import { NativeSlot, PinnedFolder, PinnedTile, StripTab, TabGroup, TabHoverCard, TabRow } from "ardia/widgets";
 export default function Faces(_props: any, cx: any) {
@@ -1160,6 +1367,7 @@ fn generated_types_declare_every_ardia_widget() {
     assert!(dts.contains("onClick?: Handler<CanvasPointerPayload>"));
     assert!(dts.contains("tabId: string"));
     assert!(dts.contains("onChange?: Handler<string>"));
+    assert!(dts.contains("const events: readonly string[]"));
     assert!(dts.contains("edge: \"left\" | \"right\" | \"top\" | \"bottom\""));
     assert!(dts.contains("unreadCount?: number"));
     assert!(dts.contains("depth?: number"));

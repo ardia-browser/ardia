@@ -197,7 +197,7 @@ pub fn floating_card(
         .place_at(rect)
         .rounded(px(radius))
         .occlude()
-        .child(crate::content::web_slot::page_hole(radius))
+        .child(crate::content::web_slot::page_hole(0.0))
         .shadow(raised_shadow(look, elevation))
         .shadow_outside_only()
         .child(

@@ -4856,16 +4856,14 @@ extern "C" ArdiaBridgeStatus ardia_bridge_set_handoff(void *window, const char *
     NSURL *page = link ? [NSURL URLWithString:link] : nil;
     NSString *scheme = page.scheme.lowercaseString;
     const bool web = [scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"];
-    if (!web || Background()) {
-      [target.userActivity invalidate];
-      target.userActivity = nil;
-      return ARDIA_BRIDGE_OK;
-    }
-    if ([target.userActivity.webpageURL isEqual:page]) {
+    const bool offer = web && !Background();
+    if (offer && [target.userActivity.webpageURL isEqual:page]) {
       target.userActivity.title = Text(title);
       return ARDIA_BRIDGE_OK;
     }
     [target.userActivity invalidate];
+    target.userActivity = nil;
+    if (!offer) return ARDIA_BRIDGE_OK;
     NSUserActivity *activity = [[NSUserActivity alloc] initWithActivityType:NSUserActivityTypeBrowsingWeb];
     activity.webpageURL = page;
     activity.title = Text(title);

@@ -29,9 +29,10 @@ impl AppCoordinator {
             return None;
         }
         if tab.is_pinned()
+            && !self.is_webkit_page(&tab.id)
             && self
                 .engine_tab(&tab.id)
-                .is_some_and(|page| self.on_initial_blank_document(page))
+                .is_none_or(|page| self.on_initial_blank_document(page))
         {
             return None;
         }
@@ -71,7 +72,10 @@ impl AppCoordinator {
                         .offered_pages
                         .insert(window.id.clone(), offer);
                 }
-                Err(problem) => log::debug!("{} couldn't offer its page: {problem}", window.id),
+                Err(problem) => {
+                    self.bridge.lock().offered_pages.remove(&window.id);
+                    log::debug!("{} couldn't offer its page: {problem}", window.id);
+                }
             }
         }
     }

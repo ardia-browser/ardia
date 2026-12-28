@@ -148,3 +148,50 @@ fn a_page_the_engine_opened_is_let_go_early_while_blocking_is_off() {
     };
     assert!(engine.calls()[since..].iter().any(early));
 }
+
+#[test]
+fn a_call_on_a_released_profile_ends_at_once_and_the_profile_loads_again() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let world = BlockerWorld::new();
+    let app = &world.world.app;
+    let profile = world.load();
+    world.wait("the blocker's page never closed for being idle", || {
+        let bridge = app.bridge.lock();
+        bridge.blocker.loaded.contains_key(&profile)
+            && bridge.blocker.inheriting.is_empty()
+            && !bridge.blocker.is_busy(profile)
+            && (bridge.blocker.pages.get(&profile)).is_some_and(|(_, tab)| {
+                (world.world.engine.tab_info(*tab)).map_or(true, |info| info.closed)
+            })
+    });
+    let hidden_windows = || {
+        (world.world.engine.calls().iter())
+            .filter(|call| {
+                matches!(
+                    call,
+                    ardia_engine::mock::MockCall::Window(
+                        _,
+                        ardia_engine::WindowCommand::SetInternal { on: true }
+                    )
+                )
+            })
+            .count()
+    };
+    world.world.engine.close_profile(profile);
+    let before = hidden_windows();
+    let answer = futures::executor::block_on(app.blocker_call(profile, "null".into(), false));
+    let opened = hidden_windows() - before;
+    assert!(
+        opened <= 1,
+        "a released profile cost {opened} hidden windows and ended with {answer:?}"
+    );
+    assert_eq!(answer, Err("profile gone".to_owned()));
+    assert!(!app.bridge.lock().blocker.loaded.contains_key(&profile));
+
+    world.show(&world.work);
+    world.wait("the profile never came back with its blocker", || {
+        app.engine_profile(&world.work).is_some_and(|fresh| {
+            fresh != profile && app.bridge.lock().blocker.loaded.contains_key(&fresh)
+        })
+    });
+}

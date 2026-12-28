@@ -16,12 +16,17 @@ final class WalletPresenter: NSObject, PKAddPassesViewControllerDelegate, UIAdap
   }
 
   func update(isActive: Bool = UIApplication.shared.applicationState == .active) {
-    if isOnScreen, sheet?.presentingViewController == nil { forgetSheet() }
+    if isOnScreen, sheet?.presentingViewController == nil {
+      sheet = nil
+      isOnScreen = false
+      queue.putBack()
+    }
     switch queue.next(isActive: isActive, showsPrivate: showsPrivate()) {
     case .keep:
       break
     case .hide:
       dismiss()
+      Task { self.update() }
     case .show(let offer):
       guard let made = WalletPass.sheet(for: offer.file) else {
         queue.closed()

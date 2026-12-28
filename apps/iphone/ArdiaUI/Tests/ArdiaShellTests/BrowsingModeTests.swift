@@ -26,6 +26,23 @@ struct BrowsingModeTests {
     model.handOverSearch(to: .browseForMe)
   }
 
+  @Test(arguments: [("private", false), ("regular", true)])
+  func `a search decides whether a private page is on show`(tab: String, incognito: Bool) {
+    let model = model(on: tab)
+    #expect(model.showsPrivatePage == !incognito)
+    model.openSearch(SearchSession(anchor: nil, incognito: incognito))
+    #expect(model.showsPrivatePage == incognito)
+  }
+
+  @Test func `the regular side of Tabs over a private tab does not show it`() {
+    let model = model(on: "private")
+    model.send(.openDeck)
+    model.deckShowsIncognito = { false }
+    #expect(!model.showsPrivatePage)
+    model.deckShowsIncognito = { true }
+    #expect(model.showsPrivatePage)
+  }
+
   @Test(arguments: [("regular", true), ("private", false)])
   func `a page opened from Browse for Me keeps the mode of its search`(tab: String, incognito: Bool) throws {
     let model = model(on: tab)

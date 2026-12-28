@@ -24,7 +24,7 @@ impl AppCoordinator {
         state: &BrowserState,
         window: &BrowserWindow,
     ) -> Option<(String, String)> {
-        let tab = state.active_tab(window.id.as_str())?;
+        let tab = state.shown_page(window.id.as_str())?;
         if window.profile_id.is_incognito() || tab.profile_id.is_incognito() {
             return None;
         }

@@ -4436,6 +4436,54 @@ fn a_window_offers_its_active_page_to_other_devices_until_it_leaves_the_web() {
 }
 
 #[test]
+fn a_window_offers_its_peek_to_other_devices_until_it_closes() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
+    let h = Harness::new();
+    let window = h.window();
+    let source = h.open(&window, "https://source.example/");
+    let original = offers(&h, &window).pop().flatten().unwrap();
+    let peek = h
+        .app
+        .dispatch_action(Action::OpenPeek {
+            window: window.clone(),
+            url: "https://peek.example/".into(),
+            source: Some(source.clone()),
+        })
+        .unwrap()
+        .tab
+        .unwrap();
+    h.pump();
+    assert_eq!(h.active(&window), source);
+    assert_eq!(
+        offers(&h, &window).last().unwrap().as_ref().unwrap().0,
+        "https://peek.example/"
+    );
+
+    let page = h.live(&peek);
+    h.engine.emit(EngineEvent::UrlChanged {
+        tab: page,
+        url: "https://reader:secret@peek.example/article".into(),
+    });
+    h.engine.emit(EngineEvent::TitleChanged {
+        tab: page,
+        title: "Article".into(),
+    });
+    h.pump();
+    assert_eq!(
+        offers(&h, &window).pop().flatten(),
+        Some(("https://peek.example/article".into(), "Article".into()))
+    );
+
+    h.app
+        .dispatch_action(Action::ClosePeek {
+            window: window.clone(),
+        })
+        .unwrap();
+    h.pump();
+    assert_eq!(offers(&h, &window).pop().flatten(), Some(original));
+}
+
+#[test]
 fn returning_after_a_failed_update_offers_the_page_to_other_devices_again() {
     let _scope = ardia_app::control_scope::ControlScope::isolated();
     let h = Harness::new();

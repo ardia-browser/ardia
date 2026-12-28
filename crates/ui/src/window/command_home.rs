@@ -7,49 +7,14 @@ use crate::window::browser_window::BrowserWindowView;
 use crate::window::lost_screen::WindowSight;
 
 pub fn brings_an_unseen_window_into_view(command: &str) -> bool {
-    use Command::*;
-    command == "closeWindow"
-        || Command::parse_id(command).is_some_and(|(command, _)| {
-            home(command) == CommandHome::Window
-                && !matches!(
-                    command,
-                    NewWindow
-                        | NewIncognitoWindow
-                        | NewLittleArdia
-                        | ToggleOpenLinksInLittleArdia
-                        | ClearRecentlyClosed
-                        | SetAppearance
-                        | OpenSettings
-                        | ManagePlugins
-                        | ManageExtensions
-                        | Autofill
-                        | KeyboardShortcuts
-                        | ImportBrowserData
-                        | ShowOnboarding
-                        | PluginInspector
-                        | Hide
-                        | HideOthers
-                        | ShowAll
-                        | Minimize
-                )
-        })
+    matches!(
+        Command::parse_id(command),
+        Some((Command::NewTab | Command::CloseTab, _))
+    )
 }
 
 pub fn only_shows_an_unseen_window(command: &str) -> bool {
-    use Command::*;
-    command == "closeWindow"
-        || Command::parse_id(command).is_some_and(|(command, _)| {
-            matches!(
-                command,
-                CloseTab
-                    | CloseWindow
-                    | CloseAllTabs
-                    | CloseDuplicateTabs
-                    | CleanUpTabs
-                    | CloseTabGroup
-                    | ClosePeek
-            )
-        })
+    matches!(Command::parse_id(command), Some((Command::CloseTab, _)))
 }
 
 pub(crate) fn key_only_shows_the_window(
@@ -59,6 +24,7 @@ pub(crate) fn key_only_shows_the_window(
     command: &str,
 ) -> bool {
     if !brings_an_unseen_window_into_view(command)
+        || crate::window::keeps_key_look()
         || host.window_sight(window).sight != WindowSight::Hidden
     {
         return false;

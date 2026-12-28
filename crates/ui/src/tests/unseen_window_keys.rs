@@ -38,6 +38,17 @@ fn the_first_close_tab_on_an_unseen_window_only_shows_it(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn other_keys_act_as_before_in_an_unseen_window(cx: &mut TestAppContext) {
+    let browser = Browser::open_on(cx, Platform::Mac);
+    browser.new_tab(cx, "https://two.example/");
+    on_another_desktop(&browser);
+    for keys in ["cmd-r", "cmd-l", "cmd-f", "ctrl-tab"] {
+        browser.keys(cx, keys);
+        assert_eq!(raised(&browser), 0, "{keys} raised the window");
+    }
+}
+
+#[gpui::test]
 fn new_tab_brings_an_unseen_window_into_view(cx: &mut TestAppContext) {
     let browser = Browser::open_on(cx, Platform::Mac);
     browser.patch(cx, SettingsPatch::new().set("newTabOpens", "commandBar"));

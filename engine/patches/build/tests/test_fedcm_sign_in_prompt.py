@@ -11,6 +11,7 @@ PATCH = PATCHES / 'chromium-fedcm-sign-in-prompt.patch'
 PROGRAM = r'''
 #include <cassert>
 #include <memory>
+#include <vector>
 
 namespace content { enum class Visibility { HIDDEN, OCCLUDED, VISIBLE }; }
 namespace views {
@@ -68,7 +69,7 @@ struct FedCmAccountSelectionView {
   bool popup_window_ = false;
   bool hide_dialog_widget_after_idp_login_popup_ = false;
   bool managed = false;
-  int rechecks = 0;
+  std::vector<bool> rechecks;
   int updates = 0;
   std::unique_ptr<AccountSelectionBubbleView> parked_dialog_view_;
   std::unique_ptr<AccountSelectionBubbleDelegate> widget_delegate_;
@@ -78,7 +79,7 @@ struct FedCmAccountSelectionView {
   views::View* GetAnchorView() { return anchor; }
   bool CanFitInWebContents() { return fits; }
   bool IsDialogManaged(views::Widget*) { return managed; }
-  void UpdateDialogVisibility(bool) { ++rechecks; }
+  void UpdateDialogVisibility(bool visible) { rechecks.push_back(visible); }
   void UpdateDialogVisibilityAndPosition() { ++updates; }
   void OnVisibilityChanged(content::Visibility visibility);
 
@@ -140,7 +141,8 @@ int main() {
   prompt.dialog_widget_ = std::make_unique<views::Widget>();
   prompt.managed = true;
   prompt.OnVisibilityChanged(Visibility::HIDDEN);
-  assert(prompt.rechecks == 1 && prompt.updates == 1);
+  prompt.OnVisibilityChanged(Visibility::VISIBLE);
+  assert((prompt.rechecks == std::vector<bool>{true, true}) && prompt.updates == 1);
 }
 '''
 
@@ -150,8 +152,12 @@ def patched(marker):
     return '\n'.join(line[1:] for line in hunk.splitlines()[1:] if line[:1] in (' ', '+'))
 
 
-@unittest.skipUnless(shutil.which('clang++'), 'requires clang++')
 class FedCmSignInPromptTests(unittest.TestCase):
+    def test_the_series_undoes_the_helium_patch_that_hides_the_passive_prompt(self):
+        steps = (PATCHES / 'series').read_text().splitlines()
+        self.assertTrue(f'chromium {PATCH.name}' in steps, 'the passive sign-in prompt is never shown')
+
+    @unittest.skipUnless(shutil.which('clang++'), 'requires clang++')
     def test_the_passive_prompt_shows_in_the_window_that_holds_its_page(self):
         anchor = patched('const gfx::NativeWindow page_window')
         shown = patched('!CanFitInWebContents()')

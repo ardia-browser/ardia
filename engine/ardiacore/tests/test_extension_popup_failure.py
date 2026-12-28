@@ -28,10 +28,13 @@ class ExtensionPopupFailureTests(unittest.TestCase):
 
     def test_the_calls_number_goes_to_the_app_and_back(self):
         self.assertIn('@"request" : @(request)}', (CORE / 'ardiacore_hooks.mm').read_text())
-        self.assertIn('"request": json!(kind)["request"]', (BRIDGE / 'mod.rs').read_text())
+        mac = (BRIDGE / 'mod.rs').read_text().split('fn open_extension_view(', 1)[1].split('\n    }', 1)[0]
+        self.assertIn('let view = json!(kind);', mac)
+        self.assertIn('"request": view["request"]', mac)
         bridge = (BRIDGE / 'bridge.mm').read_text()
         opens = bridge[bridge.index('@"openExtensionView" :'):bridge.index('@"restoreTab" :')]
-        self.assertRegex(opens, r'respondsToSelector:@selector\(openExtensionView:profile:kind:request:\)\]\s+'
-                                r'\? \[[^?]+request:\(int\)OptNum\(a, @"request", 0\)\]\s+: \[[^\n]+ kind:kind\];')
+        self.assertNotIn('respondsToSelector', opens)
+        self.assertRegex(opens, r'\[window openExtensionView:[^;]+request:\(int\)OptNum\(a, @"request", 0\)\];')
         window = (CORE / 'ardiacore_window.mm').read_text()
+        self.assertEqual(window.count('openExtensionView:'), 1)
         self.assertRegex(window, r'request:\(int\)request \{[^}]+\n      request\);')

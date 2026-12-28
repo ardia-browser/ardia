@@ -208,9 +208,6 @@ ARDIACORE_EXPORT
                      container:(NSString*)container;
 - (nullable ArdiaCoreTab*)openExtensionView:(NSString*)url
                                  profile:(ArdiaCoreProfile*)profile
-                                    kind:(NSString*)kind;
-- (nullable ArdiaCoreTab*)openExtensionView:(NSString*)url
-                                 profile:(ArdiaCoreProfile*)profile
                                     kind:(NSString*)kind
                                  request:(int)request;
 @property(nonatomic, nullable) ArdiaCoreProfile* activeProfile;

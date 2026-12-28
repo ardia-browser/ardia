@@ -909,10 +909,14 @@ impl BrowserEngine for MacEngine {
         profile: EngineProfileId,
         kind: ExtensionViewKind,
     ) -> EngineResult<Option<EngineTabId>> {
+        let view = json!(kind);
         tab_id(self.window_profile_call(
             window,
             profile,
-            &json!({ "op": "openExtensionView", "url": url, "profile": profile, "kind": json!(kind)["kind"], "request": json!(kind)["request"] }),
+            &json!({
+                "op": "openExtensionView", "url": url, "profile": profile,
+                "kind": view["kind"], "request": view["request"]
+            }),
         )?)
     }
 

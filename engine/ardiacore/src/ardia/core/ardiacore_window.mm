@@ -117,12 +117,6 @@
 
 - (ArdiaCoreTab*)openExtensionView:(NSString*)url
                         profile:(ArdiaCoreProfile*)profile
-                           kind:(NSString*)kind {
-  return [self openExtensionView:url profile:profile kind:kind request:0];
-}
-
-- (ArdiaCoreTab*)openExtensionView:(NSString*)url
-                        profile:(ArdiaCoreProfile*)profile
                            kind:(NSString*)kind
                         request:(int)request {
   content::WebContents* contents = ardiacore::OpenExtensionView(

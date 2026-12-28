@@ -13,7 +13,8 @@ extension AppModel {
   }
 
   public var showsPrivatePage: Bool {
-    if let search = shell.search { return search.incognito }
+    if let search = shell.search { return search.incognito && isIncognito }
+    if shell.cover == .browseForMe || shell.cover == .voiceSearch { return isIncognito }
     return isShowingPrivate && (shell.surface != .deck || deckShowsIncognito())
   }
 

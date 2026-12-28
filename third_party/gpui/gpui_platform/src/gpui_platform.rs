@@ -3,6 +3,12 @@
 
 pub use gpui::Platform;
 
+#[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+pub fn window_effects() -> (bool, bool) {
+    let supported = cfg!(any(target_os = "macos", target_os = "windows"));
+    (supported, supported)
+}
+
 #[cfg(target_family = "wasm")]
 pub use gpui_web::WebBackendPreference;
 
@@ -55,7 +61,7 @@ pub fn attached_windows_application(
 ))]
 pub use gpui_linux::{
     ATTACHED_NEEDS_X11, FdInterest, HostLoop, HostWatch, HostWaylandDisplay, NativeViewFrame,
-    NativeViewNotice, settle_native_view_notices, x11_popup_lost_keyboard_since,
+    NativeViewNotice, settle_native_view_notices, window_effects, x11_popup_lost_keyboard_since,
 };
 
 #[cfg(all(

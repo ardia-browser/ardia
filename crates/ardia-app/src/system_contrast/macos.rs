@@ -28,7 +28,7 @@ pub(crate) fn reduce_motion() -> bool {
     unsafe { msg_send![&*workspace, accessibilityDisplayShouldReduceMotion] }
 }
 
-pub(crate) fn observe(weak: Weak<AppCoordinator>) {
+pub(crate) fn observe(_: &mut gpui::App, weak: Weak<AppCoordinator>) {
     use crate::note_center::{Center, Queue, observe_forever};
     let changed = move || {
         if let Some(coordinator) = weak.upgrade() {

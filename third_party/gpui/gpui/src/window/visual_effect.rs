@@ -61,6 +61,11 @@ impl Window {
         self.platform_window.composites_visual_effects()
     }
 
+    #[allow(missing_docs)]
+    pub fn supports_window_blur(&self) -> bool {
+        self.platform_window.supports_window_blur()
+    }
+
     /// Shows a system material beneath the window's content within the given
     /// bounds, clipped to the current content mask. What is painted before it
     /// there is hidden and what is painted after it is drawn on top.

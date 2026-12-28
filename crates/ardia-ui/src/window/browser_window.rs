@@ -587,6 +587,8 @@ impl BrowserWindowView {
             host,
             asked_decorations: crate::window::client_frame::wanted_decorations(
                 state.settings.window_buttons,
+                window.background_appearance(),
+                cx.compositor_name(),
             ),
             window_id,
             state: Arc::clone(&state),
@@ -1133,11 +1135,6 @@ impl BrowserWindowView {
             }
         }
         crate::scale::sync(&self.state, cx);
-        crate::window::client_frame::follow_decorations(
-            self.state.settings.window_buttons,
-            &mut self.asked_decorations,
-            window,
-        );
         self.sync_app_appearance(cx);
         let Some(browser) = self.state.window(self.window_id.as_str()).cloned() else {
             self.release(cx);
@@ -4609,7 +4606,7 @@ impl BrowserWindowView {
             me,
             browser.tab_ids.iter().cloned(),
             stock.keys().cloned().collect(),
-            self.look.p.card,
+            self.look.card_background(),
             private,
         );
         let released_focus =
@@ -5150,6 +5147,11 @@ impl BrowserWindowView {
                 .id("page")
                 .debug_selector(|| "page".into())
                 .place_at(page)
+                .when(chrome.look.window != Default::default(), |this| {
+                    this.rounded_t(px(corners.top))
+                        .rounded_b(px(corners.bottom))
+                        .bg(chrome.look.content_fill)
+                })
                 .child(stock(full, local, local))
                 .into_any_element();
         }
@@ -5187,6 +5189,11 @@ impl BrowserWindowView {
                 .id("page")
                 .debug_selector(|| "page".into())
                 .place_at(page)
+                .when(chrome.look.window != Default::default(), |this| {
+                    this.rounded_t(px(corners.top))
+                        .rounded_b(px(corners.bottom))
+                        .bg(chrome.look.content_fill)
+                })
                 .when_some(
                     self.new_tab_linger
                         .over(Some(&active.id))
@@ -5373,6 +5380,13 @@ impl BrowserWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        self.backdrop.sync_window(&self.look, window);
+        crate::window::client_frame::follow_decorations(
+            self.state.settings.window_buttons,
+            &mut self.asked_decorations,
+            window,
+            cx.compositor_name(),
+        );
         let now = crate::sidebar::motion_clock::now();
         crate::sidebar::motion_clock::note_still(cx.reduce_motion());
         crate::primitives::retired_images::drain_retired(cx);
@@ -6677,7 +6691,7 @@ impl BrowserWindowView {
         if crate::sidebar::hover_card::has_pending_leave(self.window_id.as_str()) {
             window.request_animation_frame();
         }
-        crate::window::client_frame::decorate(body, window).into_any_element()
+        crate::window::client_frame::decorate(body, window, cx.compositor_name()).into_any_element()
     }
 }
 

@@ -123,6 +123,8 @@ pub fn open_browser_window(
     });
     options.window_decorations = Some(window::client_frame::wanted_decorations(
         state.settings.window_buttons,
+        options.window_background,
+        cx.compositor_name(),
     ));
     if window::saved_frame::APP_SAVES_FRAMES {
         let opening = target.opening;
@@ -212,6 +214,8 @@ pub fn open_little_ardia_window(
     options.kind = window::little_ardia_kind(host.opens_as_child_popup(&target.window_id), cx);
     options.window_decorations = Some(window::client_frame::wanted_decorations(
         state.settings.window_buttons,
+        options.window_background,
+        cx.compositor_name(),
     ));
     let regular = !little.profile_id.is_incognito();
     let id = target.window_id.clone();
@@ -323,6 +327,8 @@ pub fn open_settings_window_with_focus(
     options.kind = window::floating_kind_on(crate::platform::current(cx));
     options.window_decorations = Some(window::client_frame::wanted_decorations(
         host.store().snapshot().settings.window_buttons,
+        options.window_background,
+        cx.compositor_name(),
     ));
     settings::section_telemetry::note_open_asked();
     let handle = cx.open_window(options, move |window, cx| {

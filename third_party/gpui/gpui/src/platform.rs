@@ -1656,6 +1656,10 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn composites_visual_effects(&self) -> bool {
         false
     }
+    #[allow(missing_docs)]
+    fn supports_window_blur(&self) -> bool {
+        self.composites_visual_effects()
+    }
     fn set_backdrop_layer(&self, _spec: Option<BackdropLayerSpec>) {}
     /// Sets the gradients the backdrop layer draws, see [`BackdropGradients`].
     fn set_backdrop_gradients(&self, _gradients: BackdropGradients) {}
@@ -1850,6 +1854,13 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     }
     #[allow(missing_docs)]
     fn set_native_view_input(&self, _steps: &[crate::NativeViewInputStep]) {}
+    #[allow(missing_docs)]
+    fn window_tiling(&self) -> Tiling {
+        match self.window_decorations() {
+            Decorations::Client { tiling } => tiling,
+            Decorations::Server => Tiling::default(),
+        }
+    }
     fn window_decorations(&self) -> Decorations {
         Decorations::Server
     }

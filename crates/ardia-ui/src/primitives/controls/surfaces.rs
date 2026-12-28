@@ -512,6 +512,7 @@ pub fn hover_card_frame<E: Styled>(
 pub(crate) fn theme_panel_fill(treatment: &ardia_theme::WindowTreatment) -> gpui::Hsla {
     let size = crate::primitives::theme_bridge::NOMINAL_BACKDROP_SIZE;
     crate::window::backdrop_fallback::FallbackBackdrop {
+        material_opacity: 1.0,
         spec: crate::primitives::theme_bridge::backdrop_spec(treatment, true),
         gradients: crate::primitives::theme_bridge::backdrop_gradients(treatment, size),
         active: true,

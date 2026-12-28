@@ -2,7 +2,7 @@ use ardia_state::settings::WindowButtons;
 use ardia_state::shortcuts::Platform;
 use gpui::{
     AnyElement, CursorStyle, Decorations, IntoElement, MouseButton, ParentElement, ResizeEdge,
-    Styled, Tiling, Window, WindowDecorations, div, prelude::*, px,
+    Styled, Tiling, Window, WindowBackgroundAppearance, WindowDecorations, div, prelude::*, px,
 };
 
 use crate::window::caption_buttons::platform;
@@ -58,10 +58,34 @@ pub fn desktop_shapes_windows() -> bool {
     *SHAPES
 }
 
-pub fn wanted_decorations(style: WindowButtons) -> WindowDecorations {
-    match style {
-        WindowButtons::Hidden => WindowDecorations::Server,
-        WindowButtons::Native | WindowButtons::TrafficLights => WindowDecorations::Client,
+fn on_niri(backend: &str) -> bool {
+    #[cfg(test)]
+    if backend.is_empty() {
+        return CURRENT_DESKTOP_FOR_TESTS.with(|cell| cell.get() == "niri");
+    }
+    crate::platform::niri(backend)
+}
+
+fn niri_frame(background: WindowBackgroundAppearance, niri: bool) -> bool {
+    niri && matches!(
+        background,
+        WindowBackgroundAppearance::Transparent | WindowBackgroundAppearance::Blurred
+    )
+}
+
+pub fn wanted_decorations(
+    style: WindowButtons,
+    background: WindowBackgroundAppearance,
+    backend: &str,
+) -> WindowDecorations {
+    decoration_policy(style, niri_frame(background, on_niri(backend)))
+}
+
+fn decoration_policy(style: WindowButtons, niri_frame: bool) -> WindowDecorations {
+    if style == WindowButtons::Hidden || niri_frame {
+        WindowDecorations::Server
+    } else {
+        WindowDecorations::Client
     }
 }
 
@@ -70,7 +94,7 @@ thread_local! {
 }
 
 fn expects_server_titlebar(style: WindowButtons, backend: &str) -> bool {
-    backend == "X11" || wanted_decorations(style) == WindowDecorations::Server
+    backend == "X11" || style == WindowButtons::Hidden
 }
 
 pub(crate) fn sync_style(style: WindowButtons, cx: &gpui::App) -> bool {
@@ -83,15 +107,20 @@ pub(super) fn server_supplies_titlebar() -> bool {
     SERVER_TITLEBAR.with(std::cell::Cell::get)
 }
 
-pub fn follow_decorations(style: WindowButtons, asked: &mut WindowDecorations, window: &Window) {
-    let wanted = wanted_decorations(style);
+pub fn follow_decorations(
+    style: WindowButtons,
+    asked: &mut WindowDecorations,
+    window: &Window,
+    backend: &str,
+) {
+    let wanted = wanted_decorations(style, window.background_appearance(), backend);
     if wanted != *asked {
         *asked = wanted;
         window.request_decorations(wanted);
     }
 }
 
-fn open_edges(window: &Window) -> Option<Tiling> {
+fn open_edges(window: &Window, owns_server_frame: bool) -> Option<Tiling> {
     if platform() != Platform::Linux
         || !window.is_resizable()
         || window.is_maximized()
@@ -101,12 +130,15 @@ fn open_edges(window: &Window) -> Option<Tiling> {
     }
     match window.window_decorations() {
         Decorations::Client { tiling } => Some(tiling),
+        Decorations::Server if owns_server_frame => Some(window.window_tiling()),
         Decorations::Server => None,
     }
 }
 
-pub fn decorate<T: ParentElement>(root: T, window: &mut Window) -> T {
-    let Some(tiling) = open_edges(window) else {
+pub fn decorate<T: ParentElement>(root: T, window: &mut Window, backend: &str) -> T {
+    let own =
+        !server_supplies_titlebar() && niri_frame(window.background_appearance(), on_niri(backend));
+    let Some(tiling) = open_edges(window, own) else {
         window.set_client_corner_radii(Default::default());
         return root;
     };
@@ -133,8 +165,9 @@ pub fn decorate<T: ParentElement>(root: T, window: &mut Window) -> T {
     .into_iter()
     .filter(|edge| !side(*edge))
     .map(|edge| edge_grip(edge, tiling));
+    let square = desktop_shapes_windows() && !own;
     let radius = |edge| {
-        px(if side(edge) || desktop_shapes_windows() {
+        px(if side(edge) || square {
             0.
         } else {
             super::layout::WINDOW_CORNER_RADIUS
@@ -245,6 +278,31 @@ fn edge_grip(edge: ResizeEdge, tiling: Tiling) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn niri_decorations_follow_each_material_and_restore_the_button_policy() {
+        use WindowBackgroundAppearance::{Blurred, Opaque, Transparent};
+        for style in [
+            WindowButtons::Native,
+            WindowButtons::TrafficLights,
+            WindowButtons::Hidden,
+        ] {
+            for niri in [false, true] {
+                for background in [Opaque, Transparent, Blurred, Opaque] {
+                    let frame = niri_frame(background, niri);
+                    let server = style == WindowButtons::Hidden || (niri && background != Opaque);
+                    assert_eq!(
+                        decoration_policy(style, frame) == WindowDecorations::Server,
+                        server
+                    );
+                    assert_eq!(
+                        frame && !expects_server_titlebar(style, "Wayland"),
+                        niri && background != Opaque && style != WindowButtons::Hidden
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn tiling_desktops_are_known_by_any_name_in_the_desktop_list() {

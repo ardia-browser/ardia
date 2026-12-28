@@ -393,3 +393,54 @@ fn a_top_level_theme_choice_survives_startup() {
     );
     assert_eq!(manager.shutdown(), 2);
 }
+
+#[test]
+fn window_theme_plugins_restore_the_host_on_clear_disable_and_safe_mode() {
+    let data = tempfile::tempdir().unwrap();
+    let config_dir = tempfile::tempdir().unwrap();
+    let engine = FakeEngine::with_profiles(&[]);
+    let manager = manager(data.path(), config_dir.path(), &engine, false);
+    for (id, call) in [
+        ("contributed", ""),
+        (
+            "runtime",
+            "apply({window:{material:'blurred',chromeOpacity:0.58}})",
+        ),
+        ("cleared", "apply({window:{material:'opaque'}}); clear()"),
+    ] {
+        let dir = data.path().join("Plugins").join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        let manifest = json!({
+            "manifest": 3, "id": id, "name": id, "version": "1.0.0", "main": "main.ts",
+            "capabilities": { "theme": true, "uiOverrides": true },
+            "contributes": { "themes": [{ "id": "base", "name": "Base", "window":{"material":"transparent","backdropOpacity":0.25} }] },
+        });
+        std::fs::write(dir.join("plugin.json"), manifest.to_string()).unwrap();
+        std::fs::write(dir.join("main.ts"), format!(r#"
+            import {{ apply, clear, capabilities }} from "ardia/theme"
+            const caps = capabilities()
+            if (!caps.windowMaterials.includes("opaque") || caps.nativeBlur !== caps.windowMaterials.includes("blurred")) throw Error("materials")
+            {call}
+        "#)).unwrap();
+    }
+    manager.discover();
+    for id in ["contributed", "runtime", "cleared"] {
+        assert_eq!(manager.set_grant(id, AccessToggle::Enabled, true), Ok(true));
+        manager.enable(id).unwrap();
+    }
+    let themes = manager.themes();
+    assert!(themes.of("cleared").is_empty());
+    let window = themes.applied().unwrap().window;
+    assert_eq!(window.backdrop_opacity, Some(0.25));
+    assert_eq!(window.chrome_opacity, Some(0.58));
+    assert!(manager.disable("runtime"));
+    let window = themes.applied().unwrap().window;
+    assert_eq!(window.chrome_opacity, None);
+    assert_eq!(
+        window.material,
+        Some(ardia_theme::plugin_overlay::WindowMaterial::Transparent)
+    );
+    assert!(manager.enter_safe_mode(super::safe_mode::SafeModeReason::Chord));
+    assert!(themes.applied().is_none());
+    manager.shutdown();
+}

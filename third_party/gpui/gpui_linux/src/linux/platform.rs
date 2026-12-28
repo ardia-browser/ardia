@@ -831,6 +831,13 @@ impl LinuxPlatform {
     /// Installs `connection`, then drops the previous one outside the borrow, since dropping a
     /// connection can call back into the platform.
     fn replace_connection(&self, connection: DisplayConnection) {
+        *crate::WINDOW_EFFECTS.lock() = match &connection {
+            DisplayConnection::Headless(_) => crate::WindowEffects::Headless,
+            #[cfg(feature = "wayland")]
+            DisplayConnection::Wayland(client) => client.window_effects(),
+            #[cfg(feature = "x11")]
+            DisplayConnection::X11(client) => client.window_effects(),
+        };
         let previous = std::mem::replace(&mut *self.connection.borrow_mut(), connection);
         drop(previous);
         // The app caches the keyboard layout and the displays, which belong to

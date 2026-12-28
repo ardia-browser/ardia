@@ -19,6 +19,7 @@ pub struct FallbackBackdrop {
     pub spec: BackdropLayerSpec,
     pub gradients: BackdropGradients,
     pub active: bool,
+    pub material_opacity: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -74,12 +75,15 @@ impl Premultiplied {
         }
     }
 
-    fn opaque(self) -> Rgba {
+    fn straight(self) -> Rgba {
+        if self.a == 0.0 {
+            return Rgba::default();
+        }
         Rgba {
-            r: self.r.clamp(0.0, 1.0),
-            g: self.g.clamp(0.0, 1.0),
-            b: self.b.clamp(0.0, 1.0),
-            a: 1.0,
+            r: (self.r / self.a).clamp(0.0, 1.0),
+            g: (self.g / self.a).clamp(0.0, 1.0),
+            b: (self.b / self.a).clamp(0.0, 1.0),
+            a: self.a,
         }
     }
 }
@@ -90,7 +94,10 @@ impl FallbackBackdrop {
     }
 
     pub fn material(&self) -> Rgba {
-        self.spec.appearance.opaque_material()
+        Rgba {
+            a: self.material_opacity,
+            ..self.spec.appearance.opaque_material()
+        }
     }
 
     pub fn overlay_opacity(&self) -> f32 {
@@ -122,7 +129,7 @@ impl FallbackBackdrop {
         stack
             .scaled(self.overlay_opacity())
             .over(Premultiplied::of(self.material()))
-            .opaque()
+            .straight()
     }
 
     pub fn raster_size(size: [f32; 2]) -> [u32; 2] {
@@ -145,7 +152,7 @@ impl FallbackBackdrop {
                 ];
                 let color = self.shade(&base, at, size);
                 let byte = |value: f32| (value * 255.0).round() as u8;
-                image::Rgba([byte(color.r), byte(color.g), byte(color.b), 255])
+                image::Rgba([byte(color.r), byte(color.g), byte(color.b), byte(color.a)])
             },
         )
     }
@@ -468,6 +475,7 @@ mod tests {
             spec: clear_spec(BackdropAppearance::Dark),
             gradients: BackdropGradients::default(),
             active: true,
+            material_opacity: 1.0,
         };
         let light = FallbackBackdrop {
             spec: clear_spec(BackdropAppearance::Light),
@@ -486,6 +494,31 @@ mod tests {
     }
 
     #[test]
+    fn window_material_opacity_preserves_tint_and_straight_raster_alpha() {
+        let mut backdrop = FallbackBackdrop {
+            spec: clear_spec(BackdropAppearance::Dark),
+            gradients: BackdropGradients::default(),
+            active: true,
+            material_opacity: 0.0,
+        };
+        assert_eq!(backdrop.color_at([10.0; 2], SIZE), Rgba::default());
+        for opacity in [0.0, 0.58, 1.0] {
+            backdrop.material_opacity = opacity;
+            backdrop.spec.base_tint = color(1.0, 0.0, 0.0, 0.4);
+            let actual = backdrop.color_at([10.0; 2], SIZE);
+            let alpha = 0.4 + 0.6 * opacity;
+            assert!((actual.a - alpha).abs() < 1e-6);
+            assert!(
+                (actual.r * alpha - (0.4 + backdrop.material().r * 0.6 * opacity)).abs() < 1e-6
+            );
+            assert_eq!(
+                backdrop.raster(SIZE).get_pixel(1, 1).0[3],
+                (alpha * 255.0).round() as u8
+            );
+        }
+    }
+
+    #[test]
     fn the_base_tint_sits_on_the_material() {
         let tint = color(0.0, 0.0, 0.0, 0.4);
         let backdrop = FallbackBackdrop {
@@ -495,6 +528,7 @@ mod tests {
             },
             gradients: BackdropGradients::default(),
             active: true,
+            material_opacity: 1.0,
         };
         assert!(close(
             backdrop.color_at([300.0, 300.0], SIZE),
@@ -542,6 +576,7 @@ mod tests {
             },
             gradients: BackdropGradients::default(),
             active: true,
+            material_opacity: 1.0,
         };
         assert!(close(
             backdrop.color_at([600.0, 0.0], SIZE),
@@ -570,6 +605,7 @@ mod tests {
             spec: clear_spec(BackdropAppearance::Dark),
             gradients,
             active: true,
+            material_opacity: 1.0,
         };
         assert!(close(backdrop.color_at([600.0, 0.0], SIZE), black));
         assert!(close(backdrop.color_at([600.0, 760.0], SIZE), black));
@@ -607,6 +643,7 @@ mod tests {
             spec: clear_spec(BackdropAppearance::Dark),
             gradients: halfway,
             active: true,
+            material_opacity: 1.0,
         };
         let middle = backdrop.color_at([600.0, 380.0], SIZE);
         assert!(close(backdrop.color_at([600.0, 0.0], SIZE), black));
@@ -633,6 +670,7 @@ mod tests {
             spec: clear_spec(BackdropAppearance::Dark),
             gradients,
             active: true,
+            material_opacity: 1.0,
         };
         let shown = backdrop.color_at([600.0, 380.0], SIZE);
         assert!(
@@ -658,6 +696,7 @@ mod tests {
                 ..gradients
             },
             active: true,
+            material_opacity: 1.0,
         };
         for at in [[100.0, 100.0], [600.0, 380.0], [1100.0, 700.0]] {
             let expected = sample_gradient(&base, gradient_position(&base, at, SIZE));
@@ -681,6 +720,7 @@ mod tests {
             spec,
             gradients: BackdropGradients::default(),
             active: true,
+            material_opacity: 1.0,
         };
         let inactive = FallbackBackdrop {
             active: false,
@@ -711,6 +751,7 @@ mod tests {
             },
             gradients: BackdropGradients::default(),
             active: true,
+            material_opacity: 1.0,
         };
         let raster = backdrop.raster(SIZE);
         assert_eq!(raster.dimensions(), (130, 83));
@@ -731,6 +772,7 @@ mod tests {
                 opacity: 1.0,
             },
             active: true,
+            material_opacity: 1.0,
         };
         let raster = backdrop.raster(SIZE);
         let (width, height) = raster.dimensions();
@@ -781,6 +823,7 @@ mod tests {
             },
             gradients: BackdropGradients::default(),
             active: true,
+            material_opacity: 1.0,
         }
     }
 

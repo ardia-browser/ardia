@@ -1228,6 +1228,71 @@ fn outer_corners(window: gpui::AnyWindowHandle, cx: &mut TestAppContext) -> [f32
 }
 
 #[gpui::test]
+fn niri_live_material_changes_keep_buttons_grips_and_rounding(cx: &mut TestAppContext) {
+    use ardia_theme::plugin_overlay::WindowMaterial;
+    use gpui::WindowBackgroundAppearance;
+
+    let _linux = DrawnAsLinux::on();
+    crate::window::client_frame::run_on_desktop("niri");
+    let browser = Browser::open(cx);
+    let handle = browser.handle.into();
+    set(&browser, cx, "windowButtons", "native");
+    for (material, expected) in [
+        (
+            Some(WindowMaterial::Transparent),
+            WindowBackgroundAppearance::Transparent,
+        ),
+        (
+            Some(WindowMaterial::Blurred),
+            WindowBackgroundAppearance::Blurred,
+        ),
+        (None, crate::window::chrome_background()),
+    ] {
+        browser.update(cx, |view, _, _| view.look.window.material = material);
+        browser.redraw(cx);
+        assert_eq!(
+            browser.update(cx, |_, window, _| window.background_appearance()),
+            expected
+        );
+        assert_eq!(
+            decorations_of(handle, cx) == gpui::Decorations::Server,
+            material.is_some()
+        );
+        assert_eq!(
+            outer_corners(handle, cx),
+            if material.is_some() {
+                [16.; 4]
+            } else {
+                [0.; 4]
+            }
+        );
+        assert_window_buttons(handle, cx, "native");
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        assert!(visual.debug_bounds("resize-edge-bottom-right").is_some());
+        if material.is_some() {
+            for right in [true, false] {
+                cx.simulate_window_decorations_change(
+                    handle,
+                    gpui::Decorations::Client {
+                        tiling: gpui::Tiling {
+                            right,
+                            ..Default::default()
+                        },
+                    },
+                );
+                cx.simulate_window_decorations_change(handle, gpui::Decorations::Server);
+                let radius = if right { 0. } else { 16. };
+                assert_eq!(outer_corners(handle, cx), [16., radius, radius, 16.]);
+                assert_eq!(
+                    visual.debug_bounds("resize-edge-bottom-right").is_some(),
+                    !right
+                );
+            }
+        }
+    }
+}
+
+#[gpui::test]
 fn linux_windows_draw_their_own_frame_unless_the_window_buttons_are_hidden(
     cx: &mut TestAppContext,
 ) {

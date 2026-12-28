@@ -81,7 +81,8 @@ pub(crate) use crate::platform::boot as launch;
 
 pub(crate) const DESKTOP_OS: Option<ardia_platform::OsKind> = Some(ardia_platform::OsKind::Windows);
 
-pub(crate) fn observe_contrast(_: std::sync::Weak<crate::coordinator::AppCoordinator>) {}
+#[path = "../system_contrast/windows.rs"]
+pub(crate) mod windows_contrast;
 
 pub(crate) use no_update_flags::{UpdateFlags, update_flags};
 pub(crate) use update_relaunch::take_update;

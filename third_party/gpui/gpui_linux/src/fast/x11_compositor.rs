@@ -27,6 +27,25 @@ use x11rb::{
 
 use crate::linux::get_reply;
 
+pub(crate) fn watch(connection: &XCBConnection, screen: usize) -> anyhow::Result<()> {
+    use x11rb::protocol::xfixes::{ConnectionExt as _, SelectionEventMask as Mask};
+    connection.xfixes_query_version(1, 0)?.reply()?;
+    let selection = connection
+        .intern_atom(false, format!("_NET_WM_CM_S{screen}").as_bytes())?
+        .reply()?
+        .atom;
+    connection
+        .xfixes_select_selection_input(
+            connection.setup().roots[screen].root,
+            selection,
+            Mask::SET_SELECTION_OWNER
+                | Mask::SELECTION_WINDOW_DESTROY
+                | Mask::SELECTION_CLIENT_CLOSE,
+        )?
+        .check()?;
+    Ok(())
+}
+
 /// True when a compositing manager will blend the window's alpha channel.
 ///
 /// `root` is the root window id of the screen the window will be created on,

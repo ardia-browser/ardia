@@ -69,6 +69,7 @@ pub struct BackdropLayerSpec {
     pub grain_texture: GrainTexture,
     pub appearance: BackdropAppearance,
     pub display_p3: bool,
+    pub material_opacity: f32,
     pub active_opacity: f32,
     pub inactive_opacity: f32,
 }
@@ -117,6 +118,7 @@ impl BackdropLayerSpec {
             grain_texture: GrainTexture::Film,
             appearance,
             display_p3: true,
+            material_opacity: 1.,
             active_opacity: 1.,
             inactive_opacity: 1.,
         }
@@ -143,6 +145,7 @@ impl BackdropLayerSpec {
             gradient_stops: [first, second, third.max(second)],
             base_tint: color(self.base_tint),
             grain_intensity: unit(self.grain_intensity, 0.),
+            material_opacity: unit(self.material_opacity, 1.),
             active_opacity: unit(self.active_opacity, 1.),
             inactive_opacity: unit(self.inactive_opacity, 1.),
             ..self

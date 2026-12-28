@@ -4663,6 +4663,11 @@ fn apply_background_appearance(window_state: &Rc<Mutex<MacWindowState>>) {
                     NSWindowOrderingMode::Below,
                     None,
                 );
+                let opacity = window_state
+                    .lock()
+                    .backdrop_spec
+                    .map_or(1., |spec| f64::from(spec.material_opacity));
+                blur_view.setAlphaValue(opacity);
                 let stale = window_state.lock().blurred_view.replace(blur_view);
                 if let Some(stale) = stale {
                     stale.removeFromSuperview();
@@ -4677,7 +4682,17 @@ fn update_backdrop(window_state: &Rc<Mutex<MacWindowState>>) {
         after_window_callbacks(window_state, update_backdrop);
         return;
     }
-    let (host, backdrop, spec, gradients, scale_factor, is_key, keeps_key, fullscreen) = {
+    let (
+        host,
+        backdrop,
+        spec,
+        gradients,
+        scale_factor,
+        is_key,
+        keeps_key,
+        fullscreen,
+        blurred_view,
+    ) = {
         let mut lock = window_state.lock();
         let liquid = lock.background_appearance == WindowBackgroundAppearance::LiquidGlass;
         let backdrop = lock.backdrop.take();
@@ -4691,8 +4706,12 @@ fn update_backdrop(window_state: &Rc<Mutex<MacWindowState>>) {
             backdrop_looks_key_window(window),
             key_appearance::forces(window),
             lock.uses_fullscreen_backdrop(),
+            lock.blurred_view.clone(),
         )
     };
+    if let Some(view) = blurred_view {
+        view.setAlphaValue(spec.map_or(1., |spec| f64::from(spec.material_opacity)));
+    }
     let backdrop = match host {
         Some(host) => {
             let mut backdrop = backdrop.unwrap_or_else(|| backdrop::Backdrop::new(&host));

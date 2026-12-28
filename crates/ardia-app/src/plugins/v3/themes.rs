@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use ardia_theme::RgbaColor;
-use ardia_theme::plugin_overlay::{self, Overlay};
+use ardia_theme::plugin_overlay::{self, Overlay, WindowMaterial, WindowStyle};
 use ardia_theme::theme_file::{RoleValue, ThemeRoles};
 use ardia_theme::tokens::{self, ColorRoles};
 use parking_lot::Mutex;
@@ -11,7 +11,8 @@ use serde_json::{Map, Value, json};
 use super::contributions::{ThemeDecl, valid_site};
 
 pub const MAX_SITE_RULES: usize = 64;
-pub const OVERRIDE_KEYS: [&str; 10] = [
+pub const OVERRIDE_KEYS: [&str; 11] = [
+    "window",
     "mode",
     "tokens",
     "glass",
@@ -67,6 +68,7 @@ pub struct ModeRadii {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Override {
+    windows: [WindowStyle; 2],
     styles: [ardia_theme::plugin_style::Style; 2],
     pub roles: ThemeRoles,
     pub radii: ModeRadii,
@@ -75,6 +77,7 @@ pub struct Override {
 impl Override {
     pub fn for_mode(&self, dark: bool) -> Overlay {
         Overlay {
+            window: self.windows[usize::from(dark)],
             style: self.styles[usize::from(dark)].clone(),
             roles: self.roles.clone(),
             radii: if dark {
@@ -90,7 +93,9 @@ impl Override {
     }
 
     pub fn applies(&self, dark: bool) -> bool {
-        if !self.styles[usize::from(dark)].is_empty() {
+        if self.windows[usize::from(dark)] != WindowStyle::default()
+            || !self.styles[usize::from(dark)].is_empty()
+        {
             return true;
         }
         if dark {
@@ -178,13 +183,44 @@ impl Builder {
     fn unit(&mut self, at: &str, value: &Value) -> Option<f32> {
         let found = value
             .as_f64()
-            .map(|number| number as f32)
-            .filter(|number| number.is_finite() && (0.0..=1.0).contains(number));
+            .filter(|number| number.is_finite() && (0.0..=1.0).contains(number))
+            .map(|number| number as f32);
         if found.is_none() {
             self.problems
                 .push(format!("{at} must be a number from 0 to 1"));
         }
         found
+    }
+
+    fn window(&mut self, given: &Map<String, Value>) {
+        let mut window = WindowStyle::default();
+        for (key, value) in given {
+            match key.as_str() {
+                "material" => {
+                    window.material = match value.as_str() {
+                        Some("opaque") => Some(WindowMaterial::Opaque),
+                        Some("transparent") => Some(WindowMaterial::Transparent),
+                        Some("blurred") => Some(WindowMaterial::Blurred),
+                        _ => {
+                            self.problems.push(
+                                "window.material must be opaque, transparent or blurred".into(),
+                            );
+                            None
+                        }
+                    }
+                }
+                "backdropOpacity" => {
+                    window.backdrop_opacity = self.unit("window.backdropOpacity", value)
+                }
+                "chromeOpacity" => window.chrome_opacity = self.unit("window.chromeOpacity", value),
+                _ => self
+                    .problems
+                    .push(format!("unknown window setting window.{key}")),
+            }
+        }
+        for &dark in self.mode.darks() {
+            self.overlay.windows[usize::from(dark)] = window;
+        }
     }
 
     fn glass(&mut self, given: &Map<String, Value>) {
@@ -274,6 +310,7 @@ pub fn parse_override(spec: &Value) -> Result<Override, Vec<String>> {
         }
     };
     let tokens = object_at(spec, "tokens", &mut problems);
+    let window = object_at(spec, "window", &mut problems);
     let glass = object_at(spec, "glass", &mut problems);
     let backdrop = object_at(spec, "backdrop", &mut problems);
     let mut builder = Builder {
@@ -297,6 +334,9 @@ pub fn parse_override(spec: &Value) -> Result<Override, Vec<String>> {
             list.retain(|(given, _)| given != name);
             list.push((name.clone(), *radius));
         }
+    }
+    if let Some(given) = window {
+        builder.window(given);
     }
     if let Some(given) = glass {
         builder.glass(given);

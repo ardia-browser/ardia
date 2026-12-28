@@ -446,3 +446,19 @@ fn the_drag_strip_follows_a_decorations_change_in_the_open_window(cx: &mut TestA
     crate::window::caption_buttons::draw_as(None);
     assert_eq!(shown, [true, false, true]);
 }
+
+#[gpui::test]
+fn inspector_reconciles_a_revoked_native_material(cx: &mut TestAppContext) {
+    let (_fake, _view, mut visual, handle) = open(cx);
+    visual.update(|window, _| {
+        window.set_background_appearance(gpui::WindowBackgroundAppearance::Blurred);
+        window.refresh();
+    });
+    visual.run_until_parked();
+    visual.debug_bounds("inspector-title").unwrap();
+    assert_eq!(
+        visual.update(|window, _| window.background_appearance()),
+        crate::window::chrome_background()
+    );
+    cx.update(|cx| assert!(handle.dispose(cx)));
+}

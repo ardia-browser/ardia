@@ -25,6 +25,7 @@ pub const TAIL_SHOWN: usize = 6;
 
 pub struct PluginInspectorView {
     snapshot: InspectorSnapshot,
+    background: crate::window::backdrop::material::WindowBackground,
     hovered: Option<u64>,
     inspection: inspection::Inspection,
     lights: Option<gpui::Point<gpui::Pixels>>,
@@ -32,6 +33,7 @@ pub struct PluginInspectorView {
     focus: FocusHandle,
     pub(super) host: Arc<dyn UiHost>,
     _refresh: Task<()>,
+    _plugins: crate::host_data::HostLink,
 }
 
 impl PluginInspectorView {
@@ -55,11 +57,19 @@ impl PluginInspectorView {
         .detach();
         let mut view = PluginInspectorView {
             snapshot: InspectorSnapshot::default(),
+            background: Default::default(),
             hovered: None,
             inspection: inspection::state(),
             lights: None,
             scroll: gpui::ScrollHandle::new(),
             focus,
+            _plugins: crate::host_data::HostLink::new(
+                host.host_signal(),
+                crate::host_data::HostTopics::PLUGINS,
+                window,
+                cx,
+                |_, _, _, cx| cx.notify(),
+            ),
             host,
             _refresh: refresh,
         };
@@ -433,6 +443,7 @@ impl Render for PluginInspectorView {
             "",
             window.appearance(),
         );
+        self.background.sync(&look, window);
         let p = &look.p;
         let banner = self.snapshot.safe_mode.clone();
         let latched = self.snapshot.latched || banner.is_some();
@@ -586,7 +597,7 @@ impl Render for PluginInspectorView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(p.panel)
+            .bg(look.content_background(p.panel))
             .child(crate::primitives::sheets::window_scroll_body(
                 "plugin-inspector",
                 space::XL,

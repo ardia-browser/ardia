@@ -120,7 +120,7 @@ a lost file never undoes your Off.
 | `ardia/tabs` | `contentType`, `saveDocument`, `active`, `list`, `layout`, `open`, `activate`, `close`, `navigate`, `restoreLayout` (see › Saving and restoring a tab layout); events `activeChanged`, `opened`, `updated`, `closed`, with full tab metadata (pin kind, home URL, group, split, order, favicon, audio, mute, discard, back/forward, unread count). |
 | `ardia/browser` | `call(method, params)` across Ardia's control catalog, `methods()`, `windows()`. Page-reading/driving methods (`tabs.snapshot`, `tabs.pageDelta`, `tabs.networkDelta`, `tabs.act`, `tabs.waitSettled`, `tabs.hitTest`, `tabs.click`, `tabs.screenshot`, `tabs.diagnostics`, `tabs.input`, `tabs.setInterceptors`, `tabs.getInterceptors`, `tabs.answerDialog`, `offscreen`) require `cdp`, `extensions.*` requires `extensions`, `downloads.open`/`downloads.reveal` require `process`, and `files.*`, `passwords.*`, `autofill.*`, `permissions.*`, `sites.set`/`sites.reset`, `downloads.setSettings`/`downloads.keep`, `devtools.*` (use `ardia/cdp`), and `test.*` are excluded. |
 | `ardia/cdp` | `attach(tabId)`, `send`, `detach`; events `event`, `detached`. |
-| `ardia/theme` | `current`, `isDark`; event `changed`. |
+| `ardia/theme` | `current`, `isDark`, `capabilities`, `list`, `apply`, `applyForSite`, `clear`. Events include `changed` and `overrides`. |
 | `ardia/shortcuts` | `register(command, keys, { when })`, `unregister`; event `fired`. Chords must start with Cmd, Ctrl, Alt or a function key. In a browser window they also run while a web page has focus on macOS, Windows and native Wayland; on Linux X11 a focused page keeps them (#8681). |
 | `ardia/chrome` | `slots`, `registerSlot`, `registerDock`, `unregister`, `commands`, `notify`; event `command`. |
 
@@ -288,6 +288,46 @@ While a visible download awaits approval, Ardia renders the native Downloads pag
 
 See [plugin pages](plugin-pages.md) for route ownership and eligible settings and onboarding
 panes. See [theme tokens](plugin-tokens.md) for type, spacing, layout, icons and motion.
+
+### Window themes
+
+With UI Overrides enabled, a plugin can supply the same optional `window` object in a
+`contributes.themes` entry, `apply` or `applyForSite`.
+
+```ts
+import { apply, capabilities, clear } from "ardia/theme"
+
+if (capabilities().windowMaterials.includes("transparent")) {
+  apply({ window: { material: "blurred", backdropOpacity: 0.58, chromeOpacity: 0.58 } })
+}
+
+export function reset() {
+  clear()
+}
+```
+
+`material` accepts `"opaque"`, `"transparent"` or `"blurred"`. Both opacity values must be
+finite numbers from 0 through 1. Unknown fields or invalid values reject the whole rule.
+Omitted fields inherit from lower layers. The backdrop multiplier changes the material
+under the theme tints. The chrome multiplier scales the card color independently. Web
+pages, split panes and utility content keep opaque backing. Clearing or disabling a plugin
+reveals lower layers. Safe Mode restores the platform defaults of Liquid Glass on macOS
+and opaque windows on Windows and Linux. Reduce Transparency or Increase Contrast
+forces opaque backing and chrome while a plugin window override is active. Windows
+follows the contrast theme and the Transparency effects switch at startup and on changes.
+
+A transparent window or a blur request without native support has no synthetic
+backing unless the plugin sets `backdropOpacity`. Where native blur is available,
+the host draws the theme tints and grain over it. Zero opacity removes the blur.
+For intermediate values, Windows scales the acrylic tint and macOS scales the
+native material. Wayland compositors control blur strength.
+
+`capabilities()` returns `{ windowMaterials: string[], nativeBlur: boolean }`. macOS and
+Windows offer all three materials. Wayland supports transparent windows and
+reports blur when the compositor advertises it through the background effect or KDE blur
+protocol. X11 offers transparency with a compositor and alpha visual, and reports no native blur. A blur request still uses transparency when blur
+is unavailable. The compositor controls the final effect. The desktop plugin host does
+not run on iOS or Android.
 
 ### Layout and inspection
 

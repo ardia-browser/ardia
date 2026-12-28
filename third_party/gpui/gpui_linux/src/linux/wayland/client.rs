@@ -376,6 +376,7 @@ pub struct Output {
 pub(crate) struct WaylandClientState {
     serial_tracker: SerialTracker,
     globals: Globals,
+    native_blur: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub gpu_context: GpuContext,
     pub compositor_gpu: Option<CompositorGpuHint>,
     seats: Seats<wl_seat::WlSeat>,
@@ -2244,6 +2245,12 @@ fn write_clipboard_through_host(
 }
 
 impl WaylandConnection {
+    pub(crate) fn window_effects(&self) -> crate::WindowEffects {
+        crate::WindowEffects::Wayland {
+            blur: self.0.borrow().native_blur.clone(),
+        }
+    }
+
     /// Connects to the Wayland compositor `environment` names, or through `inherited_socket` when
     /// given, and registers its event sources on `handle`.
     ///
@@ -2372,6 +2379,9 @@ impl WaylandConnection {
 
         let state = Rc::new(RefCell::new(WaylandClientState {
             serial_tracker: SerialTracker::new(),
+            native_blur: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+                globals.background_effects_manager.is_none() && globals.kde_blur_manager.is_some(),
+            )),
             globals,
             gpu_context,
             compositor_gpu,
@@ -3107,7 +3117,27 @@ delegate_noop!(WaylandClientStatePtr: ignore zxdg_decoration_manager_v1::ZxdgDec
 delegate_noop!(WaylandClientStatePtr: ignore zwlr_layer_shell_v1::ZwlrLayerShellV1);
 delegate_noop!(WaylandClientStatePtr: ignore xdg_positioner::XdgPositioner);
 delegate_noop!(WaylandClientStatePtr: ignore org_kde_kwin_blur_manager::OrgKdeKwinBlurManager);
-delegate_noop!(WaylandClientStatePtr: ignore ext_background_effect_manager_v1::ExtBackgroundEffectManagerV1);
+impl Dispatch<ext_background_effect_manager_v1::ExtBackgroundEffectManagerV1, ()>
+    for WaylandClientStatePtr
+{
+    fn event(
+        client: &mut Self,
+        _: &ext_background_effect_manager_v1::ExtBackgroundEffectManagerV1,
+        event: ext_background_effect_manager_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let ext_background_effect_manager_v1::Event::Capabilities { flags } = event
+            && let Some(state) = client.0.upgrade()
+        {
+            state.borrow().native_blur.store(
+                u32::from(flags) & ext_background_effect_manager_v1::Capability::Blur.bits() != 0,
+                std::sync::atomic::Ordering::Relaxed,
+            );
+        }
+    }
+}
 delegate_noop!(WaylandClientStatePtr: ignore ext_background_effect_surface_v1::ExtBackgroundEffectSurfaceV1);
 delegate_noop!(WaylandClientStatePtr: ignore zwp_text_input_manager_v3::ZwpTextInputManagerV3);
 delegate_noop!(WaylandClientStatePtr: ignore org_kde_kwin_blur::OrgKdeKwinBlur);

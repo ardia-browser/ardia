@@ -191,6 +191,13 @@ impl LittleArdiaWindowView {
             }),
             cx.on_release(|this, cx| this.release(cx)),
         ];
+        cx.observe_global_in::<crate::look::DisplayOptions>(
+            window,
+            |view: &mut Self, window, cx| {
+                view.sync(Topics::SETTINGS, window, cx);
+            },
+        )
+        .detach();
         let store = StoreLink::new(
             host.store(),
             Interest::Topics(Topics::ALL),
@@ -204,6 +211,7 @@ impl LittleArdiaWindowView {
                 | crate::host_data::HostTopics::PAGE_PRESSED
                 | crate::host_data::HostTopics::SITE
                 | crate::host_data::HostTopics::MENU_CLOSED
+                | crate::host_data::HostTopics::PLUGINS
                 | crate::host_data::HostTopics::EXTENSIONS,
             window,
             cx,
@@ -219,6 +227,8 @@ impl LittleArdiaWindowView {
             emit: Emit::new(cx.weak_entity(), Self::handle),
             asked_decorations: crate::window::client_frame::wanted_decorations(
                 state.settings.window_buttons,
+                window.background_appearance(),
+                cx.compositor_name(),
             ),
             host,
             window_id,
@@ -309,11 +319,6 @@ impl LittleArdiaWindowView {
             self.abandon_history_swipe(cx);
         }
         crate::scale::sync(&self.state, cx);
-        crate::window::client_frame::follow_decorations(
-            self.state.settings.window_buttons,
-            &mut self.asked_decorations,
-            window,
-        );
         let Some(little) = self.state.window(self.window_id.as_str()).cloned() else {
             self.release(cx);
             window.remove_window();
@@ -1100,6 +1105,13 @@ impl LittleArdiaWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if topics.contains(crate::host_data::HostTopics::PLUGINS)
+            && !self
+                .look
+                .is_current(&self.state, self.window_id.as_str(), window.appearance())
+        {
+            self.sync(Topics::ALL, window, cx);
+        }
         if self.drop_menu_without_target() {
             cx.notify();
         }
@@ -1201,6 +1213,13 @@ impl LittleArdiaWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        self.backdrop.sync_window(&self.look, window);
+        crate::window::client_frame::follow_decorations(
+            self.state.settings.window_buttons,
+            &mut self.asked_decorations,
+            window,
+            cx.compositor_name(),
+        );
         self.backdrop.place_lights(
             traffic_light_origin(ardia_theme::layout::lights::LITTLE_ARDIA_CENTER),
             window,
@@ -1336,7 +1355,7 @@ impl LittleArdiaWindowView {
         self.history_menu
             .close_history_of(active.as_ref().map(|tab| &tab.id));
         let background = match &active {
-            Some(tab) if tab.live.loading => self.look.p.card,
+            Some(tab) if tab.live.loading => self.look.card_background(),
             _ => self.look.page_background(),
         };
         let page_had_focus = self.natives.page_holds_focus(window, cx);
@@ -1600,7 +1619,7 @@ impl LittleArdiaWindowView {
                                     .rounded_tr(px(card_top_radius))
                                     .rounded_bl(px(card_bottom_radius))
                                     .rounded_br(px(card_bottom_radius))
-                                    .bg(p.card)
+                                    .bg(self.look.card_background())
                                     .child(content)
                                     .children(history_capsule),
                             )
@@ -1672,7 +1691,7 @@ impl LittleArdiaWindowView {
                     .with_priority(overlay_layers::MODAL_PRIORITY),
                 )
             })
-            .map(|root| crate::window::client_frame::decorate(root, window))
+            .map(|root| crate::window::client_frame::decorate(root, window, cx.compositor_name()))
             .into_any_element()
     }
 }

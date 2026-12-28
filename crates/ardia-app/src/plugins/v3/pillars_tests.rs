@@ -627,3 +627,49 @@ fn literal_site_themes_beat_wildcards_in_either_order() {
         themes.sites.reverse();
     }
 }
+
+#[test]
+fn window_overrides_validate_before_narrowing_and_layer_per_field() {
+    for bad in [
+        json!(null),
+        json!([]),
+        json!({"material":"glass"}),
+        json!({"material":null}),
+        json!({"chromeOpacity":"1"}),
+        json!({"backdropOpacity":false}),
+        json!({"chromeOpacity":1.000000001}),
+        json!({"backdropOpacity":-1e-60}),
+        json!({"chromeOpacity":null}),
+        json!({"opacity":0.4}),
+    ] {
+        assert!(parse_override(&json!({"window":bad})).is_err(), "{bad}");
+    }
+    for material in ["opaque", "transparent", "blurred"] {
+        let themes = Themes::new(Arc::new(|_| {}));
+        let base = parse_override(
+            &json!({"window":{"material":material,"backdropOpacity":0.0,"chromeOpacity":1.0}}),
+        )
+        .unwrap();
+        let above =
+            parse_override(&json!({"mode":"dark","window":{"chromeOpacity":0.58}})).unwrap();
+        assert!(themes.set_base("a", None, "base", Some(base)));
+        let original = themes.applied().unwrap().window;
+        assert_eq!(original.backdrop_opacity, Some(0.0));
+        assert_eq!(original.chrome_opacity, Some(1.0));
+        assert!(themes.set_base("b", None, "dark", Some(above)));
+        assert_eq!(
+            themes.applied().unwrap().window,
+            ardia_theme::plugin_overlay::WindowStyle {
+                chrome_opacity: Some(0.58),
+                ..original
+            }
+        );
+        assert!(themes.set_dark(false));
+        assert_eq!(themes.applied().unwrap().window, original);
+        assert!(themes.clear("a"));
+        assert!(themes.applied().is_none());
+        assert!(themes.set_dark(true));
+        assert!(themes.clear("b"));
+        assert!(themes.applied().is_none());
+    }
+}

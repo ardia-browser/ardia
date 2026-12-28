@@ -205,6 +205,15 @@
       "iphone": "shared",
       "android": "shared"
     },
+    "plugin-window-materials": {
+      "title": "Plugin theme window materials and opacity",
+      "core": "ardia-theme, ardia-ui",
+      "macos": "implemented",
+      "windows": "implemented",
+      "linux": "implemented",
+      "iphone": "desktop-only:desktop-extensions-and-plugins",
+      "android": "desktop-only:desktop-extensions-and-plugins"
+    },
     "reader-mode": {
       "title": "Reader Mode",
       "core": "platform-native",

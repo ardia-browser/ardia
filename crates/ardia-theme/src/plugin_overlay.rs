@@ -5,8 +5,27 @@ use serde_json::Value;
 use crate::theme_file::{RoleValue, ThemeRoles};
 use crate::tokens::{self, ColorRoles};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowMaterial {
+    Opaque,
+    Transparent,
+    Blurred,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct WindowStyle {
+    pub material: Option<WindowMaterial>,
+    pub backdrop_opacity: Option<f32>,
+    pub chrome_opacity: Option<f32>,
+}
+
+pub fn window_style() -> WindowStyle {
+    current().map(|overlay| overlay.window).unwrap_or_default()
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Overlay {
+    pub window: WindowStyle,
     pub style: crate::plugin_style::Style,
     pub roles: ThemeRoles,
     pub radii: Vec<(String, f32)>,
@@ -18,10 +37,19 @@ impl Overlay {
             && self.roles.light.is_empty()
             && self.radii.is_empty()
             && self.style.is_empty()
+            && self.window == WindowStyle::default()
     }
 
     pub fn layer(&mut self, above: &Overlay) {
         self.style.layer(&above.style);
+        self.window = WindowStyle {
+            material: above.window.material.or(self.window.material),
+            backdrop_opacity: above
+                .window
+                .backdrop_opacity
+                .or(self.window.backdrop_opacity),
+            chrome_opacity: above.window.chrome_opacity.or(self.window.chrome_opacity),
+        };
         for (mine, theirs) in [
             (&mut self.roles.dark, &above.roles.dark),
             (&mut self.roles.light, &above.roles.light),

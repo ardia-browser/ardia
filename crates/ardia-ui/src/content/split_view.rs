@@ -26,6 +26,7 @@ use crate::primitives::tokens::space;
 use crate::window::chrome::{Chrome, TabDrag};
 use crate::window::layout::Rect;
 use crate::window::page_overlays::{HudShape, NOTICE_HEIGHT, hud_plate};
+use crate::window::place_at::PlaceAt;
 
 mod motion;
 #[cfg(test)]
@@ -1369,11 +1370,7 @@ pub fn card_fill(
     card.children(panes.into_iter().map(|(tab, pane)| {
         div()
             .id(SharedString::from(format!("pane-card:{tab}")))
-            .absolute()
-            .left(px(pane.x))
-            .top(px(pane.y))
-            .w(px(pane.w))
-            .h(px(pane.h))
+            .place_at(pane)
             .rounded(px(radius))
             .continuous_corners()
             .bg(fill)
@@ -1525,28 +1522,32 @@ pub fn split_view(
     div()
         .id("split-view")
         .debug_selector(|| "split-view".into())
-        .absolute()
-        .left(px(page.x))
-        .top(px(page.y))
-        .w(px(page.w))
-        .h(px(page.h))
+        .place_at(page)
         .children(panes.into_iter().map(|(tab, rect, content)| {
             let emit = c.emit.clone();
             let focus = tab.clone();
-            let (content, paints_top_curve) =
+            let (content, paints_top_curve, bar) =
                 crate::content::toolbar::lower_pane(c, &tab, rect, content);
             let clip_top = frame.toolbar <= 0.0 || (rect.y > 0.5 && !paints_top_curve);
             div()
                 .id(SharedString::from(format!("pane:{tab}")))
                 .debug_selector(move || format!("pane:{tab}"))
                 .group(PANE_GROUP)
-                .absolute()
-                .left(px(rect.x))
-                .top(px(rect.y))
-                .w(px(rect.w))
-                .h(px(rect.h))
+                .place_at(rect)
                 .rounded_b(px(radius))
                 .when(clip_top, |this| this.rounded_t(px(radius)))
+                .when(c.look.window != Default::default(), |this| {
+                    this.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .top(px(bar))
+                            .rounded_b(px(radius))
+                            .when(clip_top && bar == 0., |fill| fill.rounded_t(px(radius)))
+                            .continuous_corners()
+                            .bg(c.look.content_fill),
+                    )
+                })
                 .overflow_hidden()
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                     emit.send(

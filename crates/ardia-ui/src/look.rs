@@ -13,6 +13,8 @@ use crate::primitives::glass::{GlassLook, panel_glass_tint};
 use crate::primitives::theme_bridge::{backdrop_spec, backdrop_spec_sized, hsla};
 use crate::primitives::tokens::typography::PanelText;
 
+use crate::window::backdrop::material::window_fills;
+
 mod preview;
 
 pub const UI_FONT: &str = ".SystemUIFont";
@@ -385,6 +387,8 @@ pub struct Look {
     pub dark: bool,
     pub glass: bool,
     pub glass_tint: f32,
+    pub window: ardia_theme::plugin_overlay::WindowStyle,
+    pub content_fill: Hsla,
     pub text_size: SidebarTextSize,
     pub high_contrast: bool,
     ink: Option<Rc<Look>>,
@@ -422,7 +426,19 @@ fn shown_profile(state: &BrowserState, window: &str) -> Option<Arc<Profile>> {
 
 impl Look {
     pub fn page_background(&self) -> Hsla {
-        hsla(self.treatment.page_background())
+        self.content_background(hsla(self.treatment.page_background()))
+    }
+
+    pub fn card_background(&self) -> Hsla {
+        self.content_background(self.p.card)
+    }
+
+    pub fn content_background(&self, stock: Hsla) -> Hsla {
+        if self.window == Default::default() {
+            stock
+        } else {
+            self.content_fill
+        }
     }
 
     #[cfg(any(debug_assertions, test, feature = "preview"))]
@@ -527,6 +543,8 @@ impl Look {
             }
         });
         let mut p = Palette::new(&theme, &treatment, name);
+        let window = crate::window::backdrop::material::window_style();
+        let content_fill = window_fills(&theme, &mut p, window);
         if !state.settings.element_outlines {
             p.pinned_resting_stroke = gpui::transparent_black();
         }
@@ -535,6 +553,8 @@ impl Look {
         p.glass_panel_tint = hsla(panel_glass_tint(&theme, theme.roles.panel, glass_tint));
         p.glass = glass;
         Look {
+            window,
+            content_fill,
             glass_tint,
             key,
             high_contrast: theme.high_contrast_text,
@@ -589,6 +609,8 @@ impl Look {
             && self.ink.as_ref().map(|ink| &ink.p) == other.ink.as_ref().map(|ink| &ink.p)
             && self.glass == other.glass
             && self.glass_tint == other.glass_tint
+            && self.window == other.window
+            && self.content_fill == other.content_fill
             && self.text_size == other.text_size
             && self.high_contrast == other.high_contrast
     }
@@ -937,6 +959,84 @@ mod tests {
             app_appearance(Appearance::Dark),
             Some(WindowAppearance::Dark)
         );
+    }
+
+    #[test]
+    fn window_accessibility_overrides_translucent_plugins() {
+        use crate::window::backdrop::material::{accessible_style, background_for};
+        use ardia_theme::plugin_overlay::{WindowMaterial, WindowStyle};
+        let previous = DISPLAY_OPTIONS.get();
+        for increase_contrast in [true, false] {
+            for reduce_transparency in [true, false] {
+                DISPLAY_OPTIONS.set(DisplayOptions {
+                    increase_contrast,
+                    reduce_transparency,
+                });
+                let mut look = Look::new(&state(), "missing", WindowAppearance::Light);
+                for material in [
+                    None,
+                    Some(WindowMaterial::Transparent),
+                    Some(WindowMaterial::Blurred),
+                ] {
+                    let request = WindowStyle {
+                        material,
+                        backdrop_opacity: Some(0.),
+                        chrome_opacity: Some(0.),
+                    };
+                    let style = accessible_style(request, glass_permitted());
+                    let fill = window_fills(&look.theme, &mut look.p, style);
+                    if increase_contrast || reduce_transparency {
+                        assert_eq!(
+                            background_for(style),
+                            gpui::WindowBackgroundAppearance::Opaque
+                        );
+                        assert_eq!(style.backdrop_opacity, None);
+                        assert_eq!(look.p.card, fill);
+                    } else {
+                        assert_eq!(style, request);
+                        assert_eq!(look.p.card.a, 0.);
+                    }
+                    assert_eq!(fill.a, 1.);
+                }
+            }
+        }
+        DISPLAY_OPTIONS.set(previous);
+    }
+
+    #[test]
+    fn window_opacity_never_fades_page_or_utility_content() {
+        use ardia_theme::plugin_overlay::{WindowMaterial, WindowStyle};
+        for appearance in [WindowAppearance::Light, WindowAppearance::Dark] {
+            let mut look = Look::new(&state(), "missing", appearance);
+            let stock = look.p.card;
+            assert_eq!(look.content_fill.a, 1.0);
+            assert_eq!(look.card_background(), stock);
+            for material in [
+                None,
+                Some(WindowMaterial::Opaque),
+                Some(WindowMaterial::Transparent),
+                Some(WindowMaterial::Blurred),
+            ] {
+                for backdrop_opacity in [0.0, 0.58, 1.0] {
+                    for chrome_opacity in [0.0, 0.58, 1.0] {
+                        look.window = WindowStyle {
+                            material,
+                            backdrop_opacity: Some(backdrop_opacity),
+                            chrome_opacity: Some(chrome_opacity),
+                        };
+                        look.content_fill = window_fills(&look.theme, &mut look.p, look.window);
+                        assert_eq!(look.content_fill.a, 1.0);
+                        assert_eq!(look.content_fill, look.page_background());
+                        assert_eq!(look.content_fill, look.card_background());
+                        assert_eq!(look.content_fill, look.content_background(stock));
+                        assert_eq!(
+                            look.p.card,
+                            hsla(look.theme.roles.card).opacity(chrome_opacity)
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

@@ -1,3 +1,5 @@
+pub(crate) mod material;
+
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -16,6 +18,8 @@ const SWIPE_RASTER_LIMIT: usize = 32;
 
 #[derive(Default)]
 pub struct BackdropDriver {
+    background: material::WindowBackground,
+    window_style: ardia_theme::plugin_overlay::WindowStyle,
     shown: Option<BackdropLayerSpec>,
     target: Option<BackdropLayerSpec>,
     fade: Option<(BackdropLayerSpec, BackdropGradients, Instant)>,
@@ -456,7 +460,7 @@ impl BackdropDriver {
         let Some(target) = self.target else {
             return false;
         };
-        let ((spec, gradients), running) = match self.fade {
+        let ((mut spec, gradients), running) = match self.fade {
             Some((from, from_gradients, start)) => {
                 let t =
                     now.saturating_duration_since(start).as_secs_f32() / CROSS_FADE.as_secs_f32();
@@ -478,8 +482,10 @@ impl BackdropDriver {
             }
             None => ((target, self.gradients), false),
         };
+        spec.material_opacity = self.window_style.backdrop_opacity.unwrap_or(1.0);
         let gradients = self.gradient_override.unwrap_or(gradients);
         let layer_changed = self.shown != Some(spec);
+        self.shown = Some(spec);
         let gradients_changed = self.gradients_shown != Some(gradients);
         match (layer_changed, gradients_changed) {
             (true, true) => window.set_backdrop_with_gradients(Some(spec), gradients),
@@ -487,7 +493,6 @@ impl BackdropDriver {
             (false, true) => window.set_backdrop_gradients(gradients),
             (false, false) => {}
         }
-        self.shown = Some(spec);
         self.gradients_shown = Some(gradients);
         running
     }
@@ -506,17 +511,6 @@ impl BackdropDriver {
 
     pub fn lights(&self) -> Option<Point<Pixels>> {
         self.lights
-    }
-
-    pub fn fallback_backdrop(&self, window: &Window) -> Option<FallbackBackdrop> {
-        if window.composites_visual_effects() {
-            return None;
-        }
-        Some(FallbackBackdrop {
-            spec: self.shown.or(self.target)?,
-            gradients: self.gradients_shown.unwrap_or(self.gradients),
-            active: crate::window::looks_active(window),
-        })
     }
 
     pub fn fallback_image(&self) -> Option<&Arc<RenderImage>> {
@@ -773,6 +767,7 @@ mod gradient_tests {
     fn lightness_of(look: &(BackdropLayerSpec, BackdropGradients), at: [f32; 2]) -> f32 {
         lightness(
             FallbackBackdrop {
+                material_opacity: 1.0,
                 spec: look.0,
                 gradients: look.1,
                 active: true,

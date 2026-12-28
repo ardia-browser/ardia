@@ -375,6 +375,10 @@ impl Backdrop {
 }
 
 fn configure_blur(blur: &NSVisualEffectView, spec: Option<&BackdropLayerSpec>) {
+    let opacity = spec.map_or(1., |spec| f64::from(spec.material_opacity));
+    if blur.alphaValue() != opacity {
+        blur.setAlphaValue(opacity);
+    }
     let (material, emphasized, target_appearance) = match spec {
         Some(spec) => (
             NSVisualEffectMaterial(backdrop_material(spec.appearance)),
@@ -432,6 +436,12 @@ impl Overlay {
         if self.spec.is_some() != spec.is_some() {
             unsafe {
                 let _: () = msg_send![&*self.layers.content, setHidden: Bool::new(spec.is_none())];
+            }
+        }
+        let opacity = spec.map_or(1., |spec| spec.material_opacity);
+        if self.spec.map_or(1., |spec| spec.material_opacity) != opacity {
+            unsafe {
+                let _: () = msg_send![&*self.layers.backing, setOpacity: opacity];
             }
         }
         self.spec = spec;
@@ -1248,6 +1258,43 @@ mod tests {
         host.setAppearance(appearance(Some(BackdropAppearance::Dark)).as_deref());
         backdrop.sync_backing(false);
         assert!(backing_is_opaque_and_shown(&backdrop));
+        backdrop.remove();
+    }
+
+    #[test]
+    fn window_material_opacity_preserves_theme_layers_across_focus_and_relayout() {
+        let frame = NSRect::new(NSPoint::new(0., 0.), NSSize::new(320., 180.));
+        let host: Retained<NSView> =
+            unsafe { msg_send![msg_send![class!(NSView), alloc], initWithFrame: frame] };
+        let mut backdrop = Backdrop::new(&host);
+        for material_opacity in [0., 0.25, 1.] {
+            let spec = BackdropLayerSpec {
+                material_opacity,
+                inactive_opacity: 0.5,
+                ..Default::default()
+            };
+            backdrop.update(
+                &host,
+                Some(&spec),
+                &BackdropGradients::default(),
+                2.,
+                false,
+                false,
+            );
+            backdrop.set_holes(&host, vec![[40., 40., 80., 80.]], false);
+            assert!(backdrop.blurs.len() > 1);
+            for blur in &backdrop.blurs {
+                assert_eq!(blur.alphaValue(), f64::from(material_opacity));
+            }
+            for key in [false, true] {
+                backdrop.set_key(key);
+                let layers = &backdrop.overlay.as_ref().unwrap().layers;
+                let backing: f32 = unsafe { msg_send![&*layers.backing, opacity] };
+                let content: f32 = unsafe { msg_send![&*layers.content, opacity] };
+                assert_eq!(backing, material_opacity);
+                assert_eq!(content, if key { 1. } else { 0.5 });
+            }
+        }
         backdrop.remove();
     }
 

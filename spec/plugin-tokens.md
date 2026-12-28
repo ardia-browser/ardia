@@ -30,6 +30,7 @@ The browser layers each plugin’s matching declarations in order, then its matc
 | Field | Accepted values and effect |
 | --- | --- |
 | `tokens` | Native color roles and the aliases `accent`, `surface`, `ink`, `border`. The optional `radius` number from 0 to 32 sets all corners up to their individual limits. |
+| `window` | [Window themes](plugins-v3.md#window-themes) accept optional `material` (opaque, transparent or blurred), `backdropOpacity` and `chromeOpacity` (each 0–1). |
 | `glass`, `backdrop` | Glass accepts `tint` and `intensity`. Backdrop accepts `tint`, `grain` and `shadow`. Numeric amounts range from 0 to 1. |
 | `type.family`, `type.mono` | UI and monospace font family names, 1–64 characters. |
 | `type.sizes`, `type.scale` | Set `badge`, `tiny`, `caption`, `small`, `body`, `title` or `large` in points. Each accepts 75% to 160% of its native size, with the limits rounded to whole points. Scale multiplies the resulting sizes by 0.85–1.3. |

@@ -32,6 +32,23 @@ pub fn capabilities(cx: &App) -> PlatformCapabilities {
     profile(cx).capabilities
 }
 
+pub(crate) fn niri(backend: &str) -> bool {
+    static NIRI: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        niri_session(
+            std::env::var_os("NIRI_SOCKET").is_some(),
+            &std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default(),
+        )
+    });
+    backend == "Wayland" && *NIRI
+}
+
+fn niri_session(socket: bool, desktop: &str) -> bool {
+    socket
+        || desktop
+            .split(':')
+            .any(|part| part.trim().eq_ignore_ascii_case("niri"))
+}
+
 pub const fn chrome_background_for(platform: Platform) -> WindowBackgroundAppearance {
     match PlatformProfile::for_os(platform).chrome.chrome_background {
         ChromeBackground::LiquidGlass => WindowBackgroundAppearance::LiquidGlass,
@@ -74,6 +91,14 @@ pub fn install_background_guard_if_requested() -> ardia_engine::EngineResult<boo
 mod tests {
     use super::*;
     use gpui::TestAppContext;
+
+    #[test]
+    fn niri_matches_the_socket_or_a_desktop_component() {
+        assert!(niri_session(true, ""));
+        assert!(niri_session(false, "wlroots:Niri"));
+        assert!(!niri_session(false, "KDE:nirix"));
+        assert!(!niri("X11"));
+    }
 
     #[gpui::test]
     fn active_platform_defaults_to_host_and_can_be_switched_per_app(cx: &mut TestAppContext) {

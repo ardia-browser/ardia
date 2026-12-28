@@ -28,15 +28,47 @@ use windows::Win32::{
 /// The first Windows build with `DWMWA_SYSTEMBACKDROP_TYPE`.
 const SYSTEM_BACKDROP_BUILD: u32 = 22621;
 
-/// Blurs what is behind the window: acrylic where the system backdrop exists,
-/// upstream's accent policy before it.
-pub(crate) fn blur(hwnd: HWND) {
-    if has_system_backdrop() {
-        // Drop an accent policy an earlier appearance set, so only the backdrop draws.
-        crate::window::set_window_composition_attribute(hwnd, None, 0);
-        set_system_backdrop(hwnd, DWMSBT_TRANSIENTWINDOW);
-    } else {
-        crate::window::set_window_composition_attribute(hwnd, Some((0, 0, 0, 0)), 4);
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub(crate) enum Blur {
+    #[default]
+    System,
+    Clear,
+    Acrylic(u8, u8),
+}
+
+impl Blur {
+    pub(crate) fn from_spec(spec: Option<gpui::BackdropLayerSpec>) -> Self {
+        let Some(spec) = spec else {
+            return Self::System;
+        };
+        match spec.material_opacity {
+            0.0 => Self::Clear,
+            opacity if opacity < 1.0 => {
+                let grey = spec.appearance.opaque_material().r;
+                let alpha = (opacity * 255.0).round() as u8;
+                Self::Acrylic((grey * 255.0).round() as u8, alpha.clamp(1, 254))
+            }
+            _ => Self::System,
+        }
+    }
+
+    pub(crate) fn apply(self, hwnd: HWND) {
+        use crate::window::set_window_composition_attribute as accent;
+        match self {
+            Self::System if has_system_backdrop() => {
+                accent(hwnd, None, 0);
+                set_system_backdrop(hwnd, DWMSBT_TRANSIENTWINDOW);
+            }
+            Self::System => accent(hwnd, Some((0, 0, 0, 0)), 4),
+            Self::Clear => {
+                clear(hwnd);
+                accent(hwnd, None, 2);
+            }
+            Self::Acrylic(grey, alpha) => {
+                clear(hwnd);
+                accent(hwnd, Some((grey, grey, grey, alpha)), 4);
+            }
+        }
     }
 }
 
@@ -97,11 +129,35 @@ fn has_system_backdrop() -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::supported_appearance;
+    use super::{Blur, supported_appearance};
+
     use gpui::WindowBackgroundAppearance::{
         Blurred, LiquidGlass, MicaAltBackdrop, MicaBackdrop, Opaque, Transparent,
     };
 
+    #[test]
+    fn window_material_opacity_switches_between_clear_tinted_and_system_blur() {
+        for (appearance, grey) in [
+            (gpui::BackdropAppearance::Dark, 41),
+            (gpui::BackdropAppearance::Light, 235),
+        ] {
+            for (opacity, expected) in [
+                (1.0, Blur::System),
+                (0.58, Blur::Acrylic(grey, 148)),
+                (0.0, Blur::Clear),
+                (0.25, Blur::Acrylic(grey, 64)),
+                (1.0, Blur::System),
+            ] {
+                let spec = gpui::BackdropLayerSpec {
+                    appearance,
+                    material_opacity: opacity,
+                    ..Default::default()
+                };
+                assert_eq!(Blur::from_spec(Some(spec)), expected);
+            }
+        }
+        assert_eq!(Blur::from_spec(None), Blur::System);
+    }
     #[test]
     fn a_mica_request_without_a_system_backdrop_leaves_the_window_opaque() {
         for requested in [MicaBackdrop, MicaAltBackdrop] {

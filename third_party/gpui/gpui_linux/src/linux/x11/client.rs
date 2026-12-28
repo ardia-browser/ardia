@@ -204,6 +204,7 @@ pub struct X11ClientState {
     client_side_decorations_supported: bool,
     pub(super) window_menu_supported: bool,
     pub(crate) x_root_index: usize,
+    compositor: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub(crate) resource_database: Database,
     pub(crate) atoms: XcbAtoms,
     pub(crate) windows: HashMap<xproto::Window, WindowRef>,
@@ -431,6 +432,14 @@ impl Drop for X11ClientState {
 }
 
 impl X11Connection {
+    pub(crate) fn window_effects(&self) -> crate::WindowEffects {
+        let state = self.0.0.borrow();
+        crate::WindowEffects::X11 {
+            alpha: super::window::has_alpha_visual(&state.xcb_connection, state.x_root_index),
+            compositor: state.compositor.clone(),
+        }
+    }
+
     /// Connects to the X server `environment` names and registers its event sources on
     /// `handle`.
     ///
@@ -487,7 +496,7 @@ impl X11Connection {
             .reply()
             .context("Failed to get XCB atoms")?;
 
-        let root = xcb_connection.setup().roots[0].root;
+        let root = xcb_connection.setup().roots[x_root_index].root;
         crate::fast::x11_unseen_presses::select(
             &xcb_connection,
             root,
@@ -502,6 +511,7 @@ impl X11Connection {
             ),
         )
         .log_err();
+        crate::fast::x11_compositor::watch(&xcb_connection, x_root_index).log_err();
         let compositor_present = check_compositor_present(&xcb_connection, root);
         let supported = supported_window_manager_atoms(&xcb_connection, &atoms, root);
         let gtk_frame_extents_supported = supported.contains(&atoms._GTK_FRAME_EXTENTS);
@@ -615,6 +625,9 @@ impl X11Connection {
                 client_side_decorations_supported,
                 window_menu_supported,
                 x_root_index,
+                compositor: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+                    compositor_present,
+                )),
                 resource_database,
                 atoms,
                 windows: HashMap::default(),
@@ -1128,6 +1141,15 @@ impl X11Client {
             .map(|window_reference| window_reference.window.clone())
     }
 
+    fn refresh_compositor(&self) {
+        let state = self.0.borrow();
+        let root = state.xcb_connection.setup().roots[state.x_root_index].root;
+        state.compositor.store(
+            crate::fast::x11_compositor::compositor_present(&state.xcb_connection, root),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
+
     fn is_root_client_list(&self, event: &xproto::PropertyNotifyEvent) -> bool {
         let state = self.0.borrow();
         event.atom == state.atoms._NET_CLIENT_LIST_STACKING
@@ -1420,6 +1442,12 @@ impl X11Client {
                     .set_bounds(bounds, event.response_type & 0x80 != 0)
                     .context("X11: Failed to set window bounds")
                     .log_err();
+            }
+            Event::XfixesSelectionNotify(_) => self.refresh_compositor(),
+            Event::PropertyNotify(event)
+                if event.atom == self.0.borrow().atoms._NET_WM_CM_OWNER =>
+            {
+                self.refresh_compositor();
             }
             Event::PropertyNotify(event) if self.is_root_client_list(&event) => {
                 self.lift_family();

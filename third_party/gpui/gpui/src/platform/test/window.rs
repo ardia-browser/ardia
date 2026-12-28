@@ -92,6 +92,7 @@ pub(crate) struct TestWindowState {
     scale_factor: f32,
     appearance: WindowAppearance,
     decorations: Decorations,
+    tiling: Tiling,
     external_drag_files: Vec<(PathBuf, bool)>,
     external_drag_texts: Vec<String>,
     start_external_drag_result: bool,
@@ -220,6 +221,7 @@ impl TestWindow {
             // Preserve the test platform's historical 2x default.
             scale_factor: 2.0,
             appearance: WindowAppearance::Light,
+            tiling: Tiling::default(),
             decorations: Decorations::Client {
                 tiling: Tiling::default(),
             },
@@ -538,6 +540,9 @@ impl TestWindow {
 
     pub fn simulate_decorations_change(&self, decorations: Decorations) {
         let mut lock = self.0.lock();
+        if let Decorations::Client { tiling } = decorations {
+            lock.tiling = tiling;
+        }
         lock.decorations = decorations;
         let Some(mut callback) = lock.appearance_change_callback.take() else {
             return;
@@ -1251,6 +1256,10 @@ impl PlatformWindow for TestWindow {
 
     fn gpu_specs(&self) -> Option<GpuSpecs> {
         None
+    }
+
+    fn window_tiling(&self) -> Tiling {
+        self.0.lock().tiling
     }
 
     fn window_decorations(&self) -> Decorations {

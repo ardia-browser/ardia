@@ -48,6 +48,7 @@ pub struct WindowsWindowState {
     pub border_offset: WindowBorderOffset,
     pub appearance: Cell<WindowAppearance>,
     pub background_appearance: Cell<WindowBackgroundAppearance>,
+    blur: Cell<crate::fast::backdrop::Blur>,
     pub scale_factor: Cell<f32>,
     pub restore_from_minimized: Cell<Option<Box<dyn FnMut(RequestFrameOptions)>>>,
 
@@ -179,6 +180,7 @@ impl WindowsWindowState {
             border_offset,
             appearance: Cell::new(appearance),
             background_appearance: Cell::new(WindowBackgroundAppearance::Opaque),
+            blur: Cell::default(),
             scale_factor: Cell::new(scale_factor),
             restore_from_minimized: Cell::new(restore_from_minimized),
             min_size,
@@ -1053,6 +1055,19 @@ impl PlatformWindow for WindowsWindow {
             .ok();
     }
 
+    fn supports_window_blur(&self) -> bool {
+        true
+    }
+
+    fn set_backdrop_layer(&self, spec: Option<BackdropLayerSpec>) {
+        let blur = crate::fast::backdrop::Blur::from_spec(spec);
+        if self.state.blur.replace(blur) != blur
+            && self.background_appearance() == WindowBackgroundAppearance::Blurred
+        {
+            blur.apply(self.0.hwnd);
+        }
+    }
+
     fn set_background_appearance(&self, background_appearance: WindowBackgroundAppearance) {
         let background_appearance = crate::fast::backdrop::drawn_appearance(background_appearance);
         self.state.background_appearance.set(background_appearance);
@@ -1070,7 +1085,7 @@ impl PlatformWindow for WindowsWindow {
                 crate::fast::backdrop::clear(hwnd);
             }
             WindowBackgroundAppearance::Blurred => {
-                crate::fast::backdrop::blur(hwnd);
+                self.state.blur.get().apply(hwnd);
             }
             WindowBackgroundAppearance::MicaBackdrop => {
                 // DWMSBT_MAINWINDOW => MicaBase

@@ -405,6 +405,8 @@ impl SettingsWindowView {
             emit: Emit::new(cx.weak_entity(), Self::handle),
             asked_decorations: crate::window::client_frame::wanted_decorations(
                 state.settings.window_buttons,
+                window.background_appearance(),
+                cx.compositor_name(),
             ),
             host,
             state,
@@ -1071,11 +1073,6 @@ impl SettingsWindowView {
         }
         self.system.top_tabs = Some(self.shows_top_tabs());
         crate::scale::sync(&self.state, cx);
-        crate::window::client_frame::follow_decorations(
-            self.state.settings.window_buttons,
-            &mut self.asked_decorations,
-            window,
-        );
         self.sync_app_appearance(cx);
         if self.look.refresh(&self.state, "", window.appearance()) {
             self.sync_input_styles(cx);
@@ -2630,6 +2627,13 @@ impl SettingsWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        self.backdrop.sync_window(&self.look, window);
+        crate::window::client_frame::follow_decorations(
+            self.state.settings.window_buttons,
+            &mut self.asked_decorations,
+            window,
+            cx.compositor_name(),
+        );
         self.backdrop.place_lights(
             crate::primitives::theme_bridge::traffic_light_origin(lights::SETTINGS_CENTER),
             window,
@@ -2701,7 +2705,7 @@ impl SettingsWindowView {
                     .h_full()
                     .flex()
                     .flex_col()
-                    .bg(p.canvas())
+                    .bg(self.look.content_background(p.canvas()))
                     .relative()
                     .child(self.rebuilt_pane(cx))
                     .child(self.toolbar()),
@@ -2730,7 +2734,7 @@ impl SettingsWindowView {
             .children(sync_sheets::sheet(self, cx))
             .child(self.people.clone())
             .child(self.popup.clone())
-            .map(|root| crate::window::client_frame::decorate(root, window))
+            .map(|root| crate::window::client_frame::decorate(root, window, cx.compositor_name()))
     }
 }
 

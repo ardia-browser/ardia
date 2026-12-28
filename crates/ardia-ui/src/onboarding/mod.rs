@@ -183,6 +183,13 @@ impl OnboardingWindowView {
         crate::scale::sync(&state, cx);
         crate::look::note_window_glass(window);
         let look = Look::new(&state, "", window.appearance());
+        cx.observe_global_in::<crate::look::DisplayOptions>(
+            window,
+            |view: &mut Self, window, cx| {
+                view.sync(Topics::SETTINGS, window, cx);
+            },
+        )
+        .detach();
         let store = StoreLink::new(
             host.store(),
             Interest::Topics(
@@ -859,11 +866,14 @@ impl OnboardingWindowView {
     fn on_host_change(
         &mut self,
         topics: crate::host_data::HostTopics,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if topics.contains(crate::host_data::HostTopics::PLUGINS) {
             self.official_plugins = self.host.official_plugins();
+            if !self.look.is_current(&self.state, "", window.appearance()) {
+                self.sync(Topics::ALL, window, cx);
+            }
         }
         let refresh = crate::platform::capabilities(cx).async_import_refresh();
         if topics.contains(crate::host_data::HostTopics::IMPORT) {
@@ -1427,6 +1437,7 @@ impl OnboardingWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        self.backdrop.sync_window(&self.look, window);
         self.backdrop
             .place_lights(traffic_light_origin(lights::SETTINGS_CENTER), window);
         self.backdrop.fit(&self.look, window);
@@ -1449,6 +1460,9 @@ impl OnboardingWindowView {
         let root = div()
             .when_some(fade, |this, fade| this.opacity(fade))
             .id("onboarding-window")
+            .when(self.look.window != Default::default(), |root| {
+                root.bg(self.look.content_fill)
+            })
             .children(self.backdrop.fallback(window))
             .key_context("ArdiaWindow OnboardingWindow")
             .track_focus(&self.focus)

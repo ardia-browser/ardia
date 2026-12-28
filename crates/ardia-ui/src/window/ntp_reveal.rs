@@ -12,7 +12,7 @@ const READY_PROGRESS: f32 = 0.5;
 
 pub fn page_attach_background(loading: bool, look: &crate::look::Look) -> gpui::Hsla {
     if loading {
-        look.p.card
+        look.card_background()
     } else {
         look.page_background()
     }

@@ -12,7 +12,18 @@ pub const CHANGED: &str = "changed";
 pub const UI_OVERRIDES_OFF: &str =
     "turn on UI Overrides for this plugin in Settings › Plugins to change Ardia's theme";
 
-const OVERRIDE_TS: &str = "string | null | { mode?: \"light\" | \"dark\" | \"any\"; tokens?: Record<string, string | number>; type?: { family?: string; mono?: string; scale?: number; sizes?: Record<string, number>; weights?: Record<string, number | string> }; metrics?: { rowHeight?: number; rowGap?: number; pinnedHeight?: number; sidebarWidth?: number; radius?: Record<string, number> }; layout?: { hide?: string[]; addressField?: 'top' | 'bottom'; newTab?: 'top' | 'bottom' }; icons?: Record<string, string>; spacingScale?: number; motion?: { durationScale?: number; responseScale?: number; dampingScale?: number }; glass?: { intensity?: number; tint?: string }; backdrop?: { tint?: string; grain?: number; shadow?: number } }";
+const OVERRIDE_TS: &str = "string | null | { mode?: \"light\" | \"dark\" | \"any\"; window?: { material?: 'opaque' | 'transparent' | 'blurred'; backdropOpacity?: number; chromeOpacity?: number }; tokens?: Record<string, string | number>; type?: { family?: string; mono?: string; scale?: number; sizes?: Record<string, number>; weights?: Record<string, number | string> }; metrics?: { rowHeight?: number; rowGap?: number; pinnedHeight?: number; sidebarWidth?: number; radius?: Record<string, number> }; layout?: { hide?: string[]; addressField?: 'top' | 'bottom'; newTab?: 'top' | 'bottom' }; icons?: Record<string, string>; spacingScale?: number; motion?: { durationScale?: number; responseScale?: number; dampingScale?: number }; glass?: { intensity?: number; tint?: string }; backdrop?: { tint?: string; grain?: number; shadow?: number } }";
+
+fn capabilities((alpha, native_blur): (bool, bool)) -> Value {
+    let mut materials = vec!["opaque"];
+    if alpha {
+        materials.push("transparent");
+    }
+    if native_blur {
+        materials.push("blurred");
+    }
+    json!({"windowMaterials": materials, "nativeBlur": native_blur})
+}
 
 pub fn resolve(
     pillars: &Pillars,
@@ -58,6 +69,11 @@ pub fn module(ctx: &Arc<PluginCtx>, pillars: Option<&Arc<Pillars>>) -> HostModul
     let list = pillars.cloned();
     HostModule::new(MODULE)
         .doc("Ardia's active theme tokens, light or dark mode, and this plugin's live theme overrides.")
+        .sync_fn(
+            "capabilities",
+            Signature::new().returns("{ windowMaterials: string[]; nativeBlur: boolean }"),
+            |_| Ok(capabilities(gpui_platform::window_effects())),
+        )
         .sync_fn(
             "current",
             Signature::new().returns(
@@ -128,4 +144,23 @@ pub fn module(ctx: &Arc<PluginCtx>, pillars: Option<&Arc<Pillars>>) -> HostModul
             "{ dark: boolean; glass: boolean; tokens: Record<string, string>; revision: number }",
         )
         .event(OVERRIDES, "{ active: boolean; layered: boolean }")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn window_capabilities_describe_only_available_effects() {
+        for (effects, materials) in [
+            ((false, false), vec!["opaque"]),
+            ((true, false), vec!["opaque", "transparent"]),
+            ((true, true), vec!["opaque", "transparent", "blurred"]),
+        ] {
+            assert_eq!(
+                capabilities(effects),
+                json!({"windowMaterials": materials, "nativeBlur": effects.1})
+            );
+        }
+    }
 }

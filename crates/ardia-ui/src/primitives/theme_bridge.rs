@@ -176,6 +176,7 @@ pub fn backdrop_spec_sized(
         grain_texture: texture,
         appearance: backdrop_appearance(treatment.dark),
         display_p3,
+        material_opacity: 1.0,
         active_opacity: 1.0,
         inactive_opacity: 1.0,
     }
@@ -578,6 +579,7 @@ pub fn blend_backdrops(
         grain_texture,
         appearance: settled.appearance,
         display_p3: to.display_p3,
+        material_opacity: lerp(from.material_opacity, to.material_opacity, t),
         active_opacity: lerp(from.active_opacity, to.active_opacity, t),
         inactive_opacity: lerp(from.inactive_opacity, to.inactive_opacity, t),
     }

@@ -224,8 +224,8 @@ pub fn looks_active_in(window: &gpui::Window, cx: &App) -> bool {
     looks_active(window) || holding_theme_key_look(cx)
 }
 
-pub const fn chrome_background() -> WindowBackgroundAppearance {
-    crate::platform::current_chrome_background()
+pub fn chrome_background() -> WindowBackgroundAppearance {
+    backdrop::material::background_for(backdrop::material::window_style())
 }
 
 pub const fn floating_kind() -> gpui::WindowKind {

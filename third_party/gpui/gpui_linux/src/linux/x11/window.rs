@@ -89,6 +89,7 @@ x11rb::atom_manager! {
         _GTK_FRAME_EXTENTS,
         _GTK_EDGE_CONSTRAINTS,
         _NET_CLIENT_LIST_STACKING,
+        _NET_WM_CM_OWNER,
         _ARDIA_FOCUS_MOVED,
     }
 }
@@ -179,6 +180,10 @@ struct VisualSet {
     transparent: Option<Visual>,
     root: u32,
     black_pixel: u32,
+}
+
+pub(super) fn has_alpha_visual(xcb: &XCBConnection, screen_index: usize) -> bool {
+    find_visuals(xcb, screen_index).transparent.is_some()
 }
 
 fn find_visuals(xcb: &XCBConnection, screen_index: usize) -> VisualSet {

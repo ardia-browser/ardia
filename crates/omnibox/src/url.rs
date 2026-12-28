@@ -1142,6 +1142,10 @@ mod tests {
             "google，com",
             "google、com",
             "google\u{2024}com",
+            "\u{200b}/notes",
+            "\u{ad}/notes",
+            "\u{2060}/etc/passwd",
+            "\u{200b}/a b?c=d",
             "google\u{fe52}com",
             "ｊａｖａｓｃｒｉｐｔ：alert(1)",
             "ｊａｖａｓｃｒｉｐｔ:alert(1)",
@@ -1155,10 +1159,31 @@ mod tests {
     }
 
     #[test]
+    fn a_fullwidth_host_with_a_port_never_becomes_a_scheme() {
+        for scheme in KNOWN_SCHEMES.iter().chain(&NON_SEARCH_SCHEMES) {
+            let host: String = scheme
+                .bytes()
+                .filter_map(|b| char::from_u32(u32::from(b) + 0xfee0))
+                .collect();
+            let typed = format!("{host}:123");
+            let url = fixup_url(&typed).expect("a host with a port opens");
+            assert_eq!(web_tail(&url), Some(typed.as_str()), "{typed}");
+        }
+        assert_eq!(
+            fixup_url("ｄｅｖｂｏｘ:8080").as_deref(),
+            Some("http://devbox:8080")
+        );
+    }
+
+    #[test]
     fn schemes_keep_text_that_is_not_a_typed_host() {
         for (typed, url) in [
             ("mailto:名前@例え。jp", "mailto:名前@例え。jp"),
             ("https://user@例え。jp/", "https://user@例え。jp/"),
+            (
+                "https://\u{200b}/google.com/",
+                "https://\u{200b}/google.com/",
+            ),
             (
                 "view-source:https://google。com",
                 "view-source:https://google。com",

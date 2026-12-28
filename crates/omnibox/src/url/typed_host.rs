@@ -1,4 +1,4 @@
-use super::{scheme_of, split_authority, web_tail};
+use super::{has_known_scheme, scheme_of, split_authority, web_tail};
 use idna::uts46::{AsciiDenyList, Hyphens, Uts46};
 use std::borrow::Cow;
 
@@ -25,9 +25,17 @@ pub(super) fn with_uts46_host(input: &str) -> Cow<'_, str> {
     let (mapped, valid) =
         Uts46::new().to_unicode(host.as_bytes(), AsciiDenyList::URL, Hyphens::Allow);
     let as_typed = mapped.chars().eq(host.chars().flat_map(char::to_lowercase));
+    if valid.is_err() || as_typed || mapped.is_empty() {
+        return Cow::Borrowed(input);
+    }
     match (input.strip_suffix(rest), rest.strip_prefix(host)) {
-        (Some(head), Some(tail)) if valid.is_ok() && !as_typed => {
-            Cow::Owned(format!("{head}{mapped}{tail}"))
+        (Some(head), Some(tail)) => {
+            let address = format!("{head}{mapped}{tail}");
+            if web.is_none() && has_known_scheme(&address) {
+                Cow::Borrowed(input)
+            } else {
+                Cow::Owned(address)
+            }
         }
         _ => Cow::Borrowed(input),
     }

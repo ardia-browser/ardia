@@ -217,20 +217,9 @@ pub fn watch(changed: impl Fn(bool) + 'static) {
                     } else {
                         msg_send![note, object]
                     };
-                    match scope {
-                        Scope::WillHide => return APP_HIDDEN.set(true),
-                        Scope::DidUnhide => {
-                            APP_HIDDEN.set(false);
-                            note_every_window();
-                        }
-                        Scope::Window => note_window(object),
-                        Scope::Closing => {
-                            SIGHTS.with(|sights| sights.borrow_mut().forget(object as usize))
-                        }
-                        Scope::App | Scope::BecameActive => note_every_window(),
-                        Scope::Key => {}
+                    if note_scope(scope, object, note_every_window) {
+                        changed(matches!(scope, Scope::BecameActive))
                     }
-                    changed(matches!(scope, Scope::BecameActive))
                 });
                 let observer: Option<Retained<AnyObject>> = msg_send![
                     &*center,
@@ -245,6 +234,26 @@ pub fn watch(changed: impl Fn(bool) + 'static) {
     });
 }
 
+fn note_scope(scope: Scope, object: *mut AnyObject, refresh_windows: impl FnOnce()) -> bool {
+    match scope {
+        Scope::WillHide => {
+            APP_HIDDEN.set(true);
+            return false;
+        }
+        Scope::DidUnhide | Scope::BecameActive => {
+            APP_HIDDEN.set(false);
+            refresh_windows();
+        }
+        Scope::Window => note_window(object),
+        Scope::Closing => {
+            SIGHTS.with(|sights| sights.borrow_mut().forget(object as usize));
+        }
+        Scope::App => refresh_windows(),
+        Scope::Key => {}
+    }
+    true
+}
+
 #[derive(Clone, Copy)]
 enum Scope {
     WillHide,
@@ -254,4 +263,46 @@ enum Scope {
     Key,
     App,
     BecameActive,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hide_and_unhide_scopes_track_app_hidden_state() {
+        APP_HIDDEN.set(false);
+        let mut refreshes = 0usize;
+        assert!(!note_scope(Scope::WillHide, std::ptr::null_mut(), || {
+            refreshes += 1;
+        }));
+        assert!(app_hidden());
+        assert_eq!(refreshes, 0);
+
+        assert!(note_scope(Scope::App, std::ptr::null_mut(), || {
+            refreshes += 1;
+        }));
+        assert!(app_hidden());
+        assert_eq!(refreshes, 1);
+
+        assert!(note_scope(Scope::DidUnhide, std::ptr::null_mut(), || {
+            refreshes += 1;
+        }));
+        assert!(!app_hidden());
+        assert_eq!(refreshes, 2);
+
+        assert!(!note_scope(Scope::WillHide, std::ptr::null_mut(), || {
+            refreshes += 1;
+        }));
+        assert!(app_hidden());
+        assert!(note_scope(
+            Scope::BecameActive,
+            std::ptr::null_mut(),
+            || {
+                refreshes += 1;
+            }
+        ));
+        assert!(!app_hidden());
+        assert_eq!(refreshes, 3);
+    }
 }

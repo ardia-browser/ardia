@@ -79,6 +79,8 @@ bool Background() {
   return BackgroundInstance();
 }
 
+bool g_app_hiding = false;
+
 constexpr size_t kActivationNoteLimit = 4;
 constexpr size_t kCloseRecordLimit = 8;
 constexpr base::TimeDelta kExitRequestWindow = base::Seconds(2);
@@ -312,7 +314,26 @@ std::string PictureInPictureCloseRecord() {
 }
 
 void StartPictureInPictureObserver() {
-  g_ardia_app_hidden = []() -> bool { return NSApp.isHidden; };
+  NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
+  [center addObserverForName:NSApplicationWillHideNotification
+                      object:NSApp
+                       queue:nil
+                  usingBlock:^(NSNotification*) {
+                    g_app_hiding = true;
+                  }];
+  for (NSNotificationName name in @[
+         NSApplicationDidHideNotification,
+         NSApplicationDidUnhideNotification,
+         NSApplicationDidBecomeActiveNotification,
+       ]) {
+    [center addObserverForName:name
+                        object:NSApp
+                         queue:nil
+                    usingBlock:^(NSNotification*) {
+                      g_app_hiding = false;
+                    }];
+  }
+  g_ardia_app_hidden = []() -> bool { return g_app_hiding || NSApp.isHidden; };
   static base::NoDestructor<PictureInPictureObserver> observer;
   PictureInPictureWindowManager::GetInstance()->AddObserver(observer.get());
   if (Background()) {

@@ -1679,7 +1679,8 @@ impl SettingsWindowView {
         let Some(id) = self.recording.clone() else {
             return;
         };
-        let Some(stored) = mouse_stored(button, modifiers) else {
+        let takes_mouse = shortcut_rows::takes_mouse(&self.state, &id);
+        let Some(stored) = mouse_stored(button, modifiers).filter(|_| takes_mouse) else {
             return;
         };
         let mut mouse = self.state.settings.mouse_shortcuts.clone();

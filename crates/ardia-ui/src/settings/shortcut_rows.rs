@@ -38,6 +38,11 @@ pub(crate) fn has_default(state: &BrowserState, id: &str) -> Option<bool> {
     Some(!spec.keys.is_empty())
 }
 
+pub(crate) fn takes_mouse(state: &BrowserState, id: &str) -> bool {
+    let bar_result = Command::parse_id(id).is_some_and(|(it, _)| it.acts_on_bar_result());
+    !bar_result && has_default(state, id).is_some()
+}
+
 pub(super) fn recorded(id: &str, keystroke: &Keystroke) -> Option<Shortcut> {
     let shift_return = keystroke.key == "enter" && keystroke.modifiers == gpui::Modifiers::shift();
     let bar_result = Command::parse_id(id).is_some_and(|(it, _)| it.acts_on_bar_result());

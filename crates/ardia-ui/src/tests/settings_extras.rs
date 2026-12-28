@@ -210,6 +210,36 @@ fn settings_records_side_buttons_for_the_profile_commands(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn command_bar_result_commands_take_no_mouse_buttons(cx: &mut TestAppContext) {
+    use gpui::{MouseButton, NavigationDirection};
+
+    let host = MockUiHost::fresh();
+    let handle = settings(cx, host.clone());
+    send(cx, handle, "keyboardShortcuts");
+    let mut state = (*host.store().snapshot()).clone();
+    for id in ["showActions", "openResultInBackground"] {
+        handle.with_view(cx, |view, window, cx| {
+            let msg = Msg::Recording(Some(SharedString::new_static(id)));
+            view.handle(msg, window, cx);
+        });
+        let mut visual = VisualTestContext::from_window(handle.into(), cx);
+        visual.run_until_parked();
+        let at = gpui::point(gpui::px(200.), gpui::px(100.));
+        let button = MouseButton::Navigate(NavigationDirection::Back);
+        visual.simulate_mouse_down(at, button, Modifiers::none());
+        visual.simulate_mouse_up(at, button, Modifiers::none());
+        visual.run_until_parked();
+        let stored = &host.store().snapshot().settings.mouse_shortcuts;
+        assert!(!stored.contains_key(id), "{id} was stored");
+
+        let settings = std::sync::Arc::make_mut(&mut state.settings);
+        settings.mouse_shortcuts = [(id.to_owned(), vec!["mouse:4".to_owned()])].into();
+        let table = crate::keybindings::MouseShortcutTable::of(&state);
+        assert_eq!(table.command(3, 0), None, "{id} takes the button");
+    }
+}
+
+#[gpui::test]
 fn tab_switcher_mouse_bindings_resolve_to_directional_commands(cx: &mut TestAppContext) {
     use ardia_state::ctrl_tab_keys::{SWITCHER_BACKWARD, SWITCHER_FORWARD};
     use ardia_state::{Action, settings::SettingsPatch};

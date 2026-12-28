@@ -193,7 +193,7 @@ impl MouseShortcutTable {
 
     pub fn of(state: &BrowserState) -> Self {
         Self::new(state.settings.mouse_shortcuts.iter(), |id| {
-            crate::settings::shortcut_rows::has_default(state, id).is_some()
+            crate::settings::shortcut_rows::takes_mouse(state, id)
         })
     }
 

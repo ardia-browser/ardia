@@ -90,6 +90,23 @@ fn return_opens_the_result_in_a_background_tab(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_settings_address_opens_settings_and_no_background_tab(cx: &mut TestAppContext) {
+    use crate::mock::HostCall;
+
+    let browser = bar_with_results(cx);
+    browser.keys(cx, "cmd-a");
+    browser.typed(cx, "ardia://settings");
+    browser.redraw(cx);
+    let tabs = browser.tab_count();
+    let _ = browser.host.take_calls();
+    press_until(&browser, cx, RowAction::OpenInBackground);
+    browser.keys(cx, "enter");
+    let settings = HostCall::Utility(crate::UtilityWindowKind::Settings);
+    assert!(browser.host.take_calls().contains(&settings));
+    assert_eq!(browser.tab_count(), tabs);
+}
+
+#[gpui::test]
 fn return_copies_the_url_and_closes_the_bar(cx: &mut TestAppContext) {
     let browser = bar_with_results(cx);
     let url = browser.view(cx, |view| {

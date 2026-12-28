@@ -285,6 +285,9 @@ impl BrowserWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.open_native_app_url(&url, &url, window, cx) {
+            return;
+        }
         let profile = self
             .state
             .window(self.window_id.as_str())

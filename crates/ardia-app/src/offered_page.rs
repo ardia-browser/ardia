@@ -18,16 +18,27 @@ fn web_address_without_credentials(url: &str) -> Option<String> {
     Some(address.into())
 }
 
-fn page_to_offer(state: &BrowserState, window: &BrowserWindow) -> Option<(String, String)> {
-    let tab = state.active_tab(window.id.as_str())?;
-    if window.profile_id.is_incognito() || tab.profile_id.is_incognito() {
-        return None;
-    }
-    let address = web_address_without_credentials(&tab.url)?;
-    Some((address, crate::scripting::tab_title(state, tab.id.as_str())))
-}
-
 impl AppCoordinator {
+    fn page_to_offer(
+        &self,
+        state: &BrowserState,
+        window: &BrowserWindow,
+    ) -> Option<(String, String)> {
+        let tab = state.active_tab(window.id.as_str())?;
+        if window.profile_id.is_incognito() || tab.profile_id.is_incognito() {
+            return None;
+        }
+        if tab.is_pinned()
+            && self
+                .engine_tab(&tab.id)
+                .is_some_and(|page| self.on_initial_blank_document(page))
+        {
+            return None;
+        }
+        let address = web_address_without_credentials(&tab.url)?;
+        Some((address, crate::scripting::tab_title(state, tab.id.as_str())))
+    }
+
     pub(crate) fn offer_pages_to_other_devices(&self) {
         let Some(engine) = self.engine() else {
             return;
@@ -45,7 +56,7 @@ impl AppCoordinator {
             let Some(engine_window) = self.engine_window(&window.id) else {
                 continue;
             };
-            let offer = (engine_window, page_to_offer(&state, window));
+            let offer = (engine_window, self.page_to_offer(&state, window));
             if self.bridge.lock().offered_pages.get(&window.id) == Some(&offer) {
                 continue;
             }

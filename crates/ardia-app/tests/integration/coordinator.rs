@@ -4451,3 +4451,46 @@ fn a_private_window_never_offers_its_page_to_other_devices() {
     assert!(h.has_tab("https://secret.example/"));
     assert_eq!(offers(&h, &private), [None]);
 }
+
+#[test]
+fn a_pinned_tab_on_its_initial_blank_document_is_not_offered_to_other_devices() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
+    let h = Harness::new();
+    let window = h.window();
+    let tab = h.open(&window, "https://pin.example/");
+    let engine_tab = h.live(&tab);
+    h.app
+        .dispatch_action(Action::SetPin {
+            tab: tab.clone(),
+            pin: Some(TabPin::TILE),
+        })
+        .unwrap();
+    h.pump();
+
+    h.engine.set_awaiting_first_document(engine_tab, true);
+    h.engine.emit(EngineEvent::UrlChanged {
+        tab: engine_tab,
+        url: "about:blank".into(),
+    });
+    h.pump();
+    assert_eq!(
+        h.state().tab(tab.as_str()).unwrap().url,
+        "https://pin.example/",
+        "the pin keeps its saved home address while the native tab is on its initial blank document"
+    );
+    assert_eq!(
+        offers(&h, &window).last(),
+        Some(&None),
+        "a pinned tab's saved home address is not offered while the native tab is still on its initial blank document"
+    );
+
+    h.engine.set_awaiting_first_document(engine_tab, false);
+    h.engine
+        .emit(EngineEvent::DocumentCommitted { tab: engine_tab });
+    h.pump();
+    assert_eq!(
+        offers(&h, &window).last().unwrap().as_ref().unwrap().0,
+        "https://pin.example/",
+        "once the pinned tab commits its document, Handoff offers it"
+    );
+}

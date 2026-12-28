@@ -219,6 +219,7 @@ async function read(url, deadline) {
     }
     if (response && (last || (response.status < 500 && response.status !== 429))) return response;
     console.error(`asc: App Store Connect ${response ? `answered ${response.status}` : "didn't answer"}, asking again`);
+    await response?.body?.cancel().catch(() => {});
     await new Promise((resolve) => setTimeout(resolve, RETRY_AFTER_MS[attempt]));
   }
 }
@@ -1651,6 +1652,7 @@ async function uploadScreenshot(setId, file) {
     if (!httpsUrl(operation.url)) refuse(`App Store Connect gave ${file.name} an upload address that isn't https`);
     const headers = Object.fromEntries((operation.requestHeaders ?? []).map((header) => [header.name, header.value]));
     const response = await fetch(operation.url, { method: operation.method ?? "PUT", headers, body: file.bytes.subarray(operation.offset, operation.offset + operation.length) });
+    await response.body?.cancel().catch(() => {});
     if (!response.ok) refuse(`uploading ${file.name} failed with ${response.status}; run listing again`);
   }
   await patch(`/v1/appScreenshots/${made.id}`, { data: { type: "appScreenshots", id: made.id, attributes: { uploaded: true, sourceFileChecksum: file.checksum } } });

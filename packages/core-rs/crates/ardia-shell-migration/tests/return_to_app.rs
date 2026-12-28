@@ -259,3 +259,264 @@ fn both_directions_name_profiles_the_other_way_round() {
         assert_eq!(Direction::BackToApp.profile_folder(never), None, "{never}");
     }
 }
+
+fn staged(case: &Case) -> bool {
+    fs::read(case.layout.webui_data.join(Direction::BackToApp.progress()))
+        .is_ok_and(|bytes| serde_json::from_slice::<Value>(&bytes).unwrap()["staged"] == json!(true))
+}
+
+type Opened = (Vec<Option<String>>, Option<bool>);
+
+fn opened(case: &Case) -> Opened {
+    let state = case.target.join(names::LOCAL_STATE);
+    let has_web_key = state.exists().then(|| key_of(&case.target) == json!(case.key));
+    let folders = ["Default", "Ardia p-work", "Ardia p-old"];
+    (folders.map(|folder| says(&case.target, folder)).to_vec(), has_web_key)
+}
+
+#[test]
+fn a_stopped_copy_is_finished_without_reading_the_web_versions_folder_again() {
+    let everything = [Older::Nothing, Older::OwnKey, Older::SameKey];
+    for (older, gone) in everything
+        .into_iter()
+        .flat_map(|older| ["Ardia WebUI/Chromium/Ardia p-work", "Ardia WebUI"].map(|gone| (older, gone)))
+    {
+        let mut resumed = 0;
+        for at in 1.. {
+            let case = case(&format!("return-unreadable-{older:?}-{}-{at}", gone.len()), older);
+            let faults = Faults {
+                crash_at_commit: Some(at),
+                ..Faults::default()
+            };
+            let stopped = return_chromium(&case.layout, &case.sealer, &faults);
+            if stopped.outcome == Outcome::Migrated {
+                break;
+            }
+            if !staged(&case) {
+                continue;
+            }
+            resumed += 1;
+            fs::remove_dir_all(case.layout.rnw_data.parent().unwrap().join(gone)).unwrap();
+            let finished = return_chromium(&case.layout, &case.sealer, &Faults::default());
+            assert_eq!(
+                finished.outcome,
+                Outcome::Migrated,
+                "{older:?} without {gone}, stop {at}: {}",
+                finished.to_json()
+            );
+            for (folder, text) in [("Default", "web default"), ("Ardia p-work", "web work")] {
+                assert_eq!(
+                    says(&case.target, folder).as_deref(),
+                    Some(text),
+                    "{older:?} without {gone}, stop {at}"
+                );
+            }
+        }
+        assert!(resumed >= 3, "only {resumed} copies were resumed");
+    }
+}
+
+fn without_the_kept_list(case: &Case) {
+    let path = case.layout.webui_data.join(Direction::BackToApp.progress());
+    if let Ok(bytes) = fs::read(&path) {
+        let mut progress: Value = serde_json::from_slice(&bytes).unwrap();
+        let fields = progress.as_object_mut().unwrap();
+        fields.remove("kept");
+        fields.remove("key_lost");
+        fs::write(&path, serde_json::to_vec(&progress).unwrap()).unwrap();
+    }
+}
+
+fn after_the_copy(older: Older) -> Opened {
+    let whole = case(&format!("return-after-{older:?}"), older);
+    return_chromium(&whole.layout, &whole.sealer, &Faults::default());
+    opened(&whole)
+}
+
+fn stopped_at(case: &Case, stop: usize) -> bool {
+    let faults = Faults {
+        crash_at_commit: Some(stop),
+        ..Faults::default()
+    };
+    return_chromium(&case.layout, &case.sealer, &faults).outcome != Outcome::Migrated
+}
+
+#[test]
+fn a_failed_resume_opens_everything_from_before_the_copy_or_everything_after_it() {
+    for (older, old_format) in [Older::Nothing, Older::OwnKey, Older::SameKey]
+        .into_iter()
+        .flat_map(|older| [(older, false), (older, true)])
+    {
+        let before = opened(&case(&format!("return-before-{older:?}"), older));
+        let after = after_the_copy(older);
+        let (mut put_back, mut brought_over) = (0, 0);
+        for stop in 0.. {
+            let mut stopped = true;
+            for fail in 1.. {
+                let name = format!("{older:?}-{old_format}-{stop}-{fail}");
+                let case = case(&format!("return-whole-{name}"), older);
+                stopped = stop == 0 || stopped_at(&case, stop);
+                if !stopped {
+                    break;
+                }
+                if old_format {
+                    without_the_kept_list(&case);
+                }
+                let faults = Faults {
+                    fail_at_commit: Some(fail),
+                    ..Faults::default()
+                };
+                let failed = return_chromium(&case.layout, &case.sealer, &faults);
+                let now = opened(&case);
+                put_back += usize::from(now == before);
+                brought_over += usize::from(now == after);
+                assert!(now == before || now == after, "{name}: {now:?} {}", failed.to_json());
+                let finished = return_chromium(&case.layout, &case.sealer, &Faults::default());
+                assert_eq!(opened(&case), after, "{name}: {}", finished.to_json());
+                if failed.outcome == Outcome::Migrated {
+                    break;
+                }
+            }
+            if !stopped {
+                break;
+            }
+        }
+        assert!(
+            put_back > 0 && brought_over > 0,
+            "{older:?}: {put_back} put back, {brought_over} brought over"
+        );
+    }
+}
+
+#[test]
+fn an_undo_that_is_stopped_anywhere_is_finished_by_the_next_start() {
+    for older in [Older::Nothing, Older::OwnKey, Older::SameKey] {
+        let before = opened(&case(&format!("return-undo-before-{older:?}"), older));
+        let after = after_the_copy(older);
+        let mut in_between = 0;
+        for stop in [0, 7] {
+            for fail in 1.. {
+                let mut failed = Outcome::Failed;
+                for undo in 1..8 {
+                    let name = format!("{older:?}-{stop}-{fail}-{undo}");
+                    let case = case(&format!("return-undo-{name}"), older);
+                    if stop > 0 {
+                        assert!(stopped_at(&case, stop), "{name}");
+                    }
+                    let faults = Faults {
+                        fail_at_commit: Some(fail),
+                        crash_in_rollback_at: Some(undo),
+                        ..Faults::default()
+                    };
+                    failed = return_chromium(&case.layout, &case.sealer, &faults).outcome;
+                    let now = opened(&case);
+                    in_between += usize::from(now != before && now != after);
+                    let finished = return_chromium(&case.layout, &case.sealer, &Faults::default());
+                    assert_eq!(opened(&case), after, "{name}: {}", finished.to_json());
+                    assert_eq!(finished.counts.skipped(), 0, "{name}");
+                }
+                if failed == Outcome::Migrated {
+                    break;
+                }
+            }
+        }
+        assert!(in_between >= 3, "{older:?}: only {in_between} undos stopped in between");
+    }
+}
+
+#[test]
+fn an_undo_never_takes_the_web_versions_key_for_the_original_one() {
+    let before = opened(&case("return-key-before", Older::OwnKey));
+    let mut undone = 0;
+    for stop in 1.. {
+        let case = case(&format!("return-key-{stop}"), Older::OwnKey);
+        if !stopped_at(&case, stop) {
+            break;
+        }
+        let path = case.layout.webui_data.join(Direction::BackToApp.progress());
+        if !staged(&case) || key_of(&case.target) != json!(case.key) {
+            continue;
+        }
+        let folder = case.layout.webui_data.join(Direction::BackToApp.kept_folder());
+        fs::create_dir(folder.join("User Data-0")).unwrap();
+        fs::copy(
+            case.target.join(names::LOCAL_STATE),
+            folder.join("User Data-0").join(names::LOCAL_STATE),
+        )
+        .unwrap();
+        let mut progress: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        progress["kept"].as_array_mut().unwrap().insert(0, json!("User Data-0"));
+        fs::write(&path, serde_json::to_vec(&progress).unwrap()).unwrap();
+        let faults = Faults {
+            fail_at_commit: Some(1),
+            ..Faults::default()
+        };
+        return_chromium(&case.layout, &case.sealer, &faults);
+        if opened(&case).0 == before.0 {
+            undone += 1;
+            assert_eq!(opened(&case), before, "stop {stop}");
+        }
+    }
+    assert!(undone > 0);
+}
+
+#[test]
+fn a_key_that_was_not_there_before_the_copy_is_gone_after_an_undo() {
+    let after = after_the_copy(Older::Nothing);
+    let mut undone = 0;
+    for stop in 1.. {
+        let mut stopped = true;
+        for fail in 1.. {
+            let case = case(&format!("return-no-key-{stop}-{fail}"), Older::Nothing);
+            stopped = stopped_at(&case, stop);
+            let live = case.target.join("Default");
+            if !stopped || !case.target.join(names::LOCAL_STATE).exists() || live.exists() {
+                break;
+            }
+            write(&live.join("Network/Cookies"), b"made in between");
+            let faults = Faults {
+                fail_at_commit: Some(fail),
+                ..Faults::default()
+            };
+            let failed = return_chromium(&case.layout, &case.sealer, &faults);
+            let (folders, key) = opened(&case);
+            if failed.outcome == Outcome::Migrated || folders == after.0 {
+                break;
+            }
+            undone += 1;
+            let name = format!("stop {stop}, failure {fail}: {}", failed.to_json());
+            assert_eq!(folders, [Some("made in between".to_string()), None, None], "{name}");
+            assert_eq!(key, None, "{name}");
+            return_chromium(&case.layout, &case.sealer, &Faults::default());
+            assert_eq!(opened(&case), after, "{name}");
+        }
+        if !stopped {
+            break;
+        }
+    }
+    assert!(undone > 1, "only {undone} copies were undone");
+}
+
+#[test]
+fn a_resumed_copy_still_says_that_the_key_was_unreadable() {
+    let mut resumed = 0;
+    for at in 1.. {
+        let case = case(&format!("return-unreadable-key-{at}"), Older::Nothing);
+        let state = json!({ "os_crypt": { "encrypted_key": base64(b"DPAPInot sealed here") } });
+        let path = case.layout.rnw_chromium.join(names::LOCAL_STATE);
+        fs::write(path, serde_json::to_vec(&state).unwrap()).unwrap();
+        let faults = Faults {
+            crash_at_commit: Some(at),
+            ..Faults::default()
+        };
+        let stopped = return_chromium(&case.layout, &case.sealer, &faults);
+        if stopped.outcome != Outcome::Failed {
+            break;
+        }
+        resumed += usize::from(staged(&case));
+        let finished = return_chromium(&case.layout, &case.sealer, &Faults::default());
+        assert_eq!(finished.outcome, Outcome::MigratedWithSkips, "stop {at}");
+        assert_eq!(finished.counts.key_unreadable, 1, "stop {at}");
+    }
+    assert!(resumed > 0);
+}

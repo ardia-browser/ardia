@@ -53,7 +53,11 @@ Those versions kept everything in `%LOCALAPPDATA%\Ardia WebUI`. The first normal
 - **Browser profile**: before Chromium starts, `main.cc` `BringBackWebUIProfile` asks `ArdiaApp.dll`
   (`webui_return.rs`) to copy `Chromium` to `%LOCALAPPDATA%\Ardia\User Data` with `ardia-shell-migration`. The
   web version's `Ardia default` becomes `Default`. What `User Data` already held is kept in `webui-return-kept`, and
-  `webui-return.json` is written last. A stopped copy goes on at the next start.
+  `webui-return.json` is written last. The next start finishes a stopped copy from its own
+  staged files, without reading the web version's folder again. If that fails, everything is put back as it was before
+  the copy, so Ardia opens with all of the profiles or none of them (#19035). Should that fail too, the next start goes on.
+  `main.cc` only asks while `Ardia WebUI\Chromium\Local State` exists, so a stopped copy isn't finished if that whole
+  folder is deleted in between (#19084).
 - **Documents**: tabs, bookmarks, settings, the sync key and connected accounts follow through the import Linux uses
   (`webui_import.rs`, `scripts/linux/linux-port.md`), once the profile is there. The marker is
   `windows-webui-imported.json`, and what was in the way goes to `Backups\before-windows-webui-import-<ms>`.

@@ -44,6 +44,21 @@ test("every command ends by itself, because process.exit can freeze Node 24 for 
   }
 });
 
+test("a server error whose body stays open doesn't keep the command waiting (#19086)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "asc-"));
+  const key = join(dir, "AuthKey.p8");
+  writeFileSync(key, generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey.export({ type: "pkcs8", format: "pem" }));
+  const fake = () => {
+    let asked = 0;
+    globalThis.setTimeout = (resume) => queueMicrotask(resume);
+    globalThis.fetch = async () => ++asked < 4
+      ? new Response(new ReadableStream({ cancel: () => console.error("let go") }), { status: 500 })
+      : new Response(JSON.stringify({ errors: [{ detail: "down" }] }), { status: 500 });
+  };
+  const run = spawnSync(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(`(${fake})();`)}`, script, "next-build"], { encoding: "utf8", env: { ...process.env, ASC_KEY: key, ASC_KEY_ID: "key", ASC_ISSUER: "issuer" } });
+  assert.deepEqual([run.status, run.stderr.match(/^let go$/gm)?.length], [1, 3], run.stderr);
+});
+
 function publicLink(groups) {
   const dir = mkdtempSync(join(tmpdir(), "asc-"));
   const key = join(dir, "AuthKey.p8");

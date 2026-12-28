@@ -373,6 +373,8 @@ struct Progress {
     staged: bool,
     local_state: bool,
     installed: BTreeSet<String>,
+    kept: Vec<String>,
+    key_lost: [u64; 2],
 }
 
 impl Progress {
@@ -386,6 +388,8 @@ impl Progress {
             "staged": self.staged,
             "local_state": self.local_state,
             "installed": self.installed.iter().collect::<Vec<_>>(),
+            "kept": self.kept,
+            "key_lost": self.key_lost,
         })
     }
 
@@ -434,6 +438,10 @@ impl Progress {
         if !local_state && !installed.is_empty() {
             return None;
         }
+        let mut kept = Vec::new();
+        for name in value.get("kept").and_then(Value::as_array).into_iter().flatten() {
+            kept.push(name.as_str()?.to_string());
+        }
         Some(Progress {
             mode,
             key,
@@ -442,6 +450,8 @@ impl Progress {
             staged: value.get("staged")?.as_bool()?,
             local_state,
             installed,
+            kept,
+            key_lost: [0, 1].map(|at| value["key_lost"][at].as_u64().unwrap_or_default()),
         })
     }
 }
@@ -607,20 +617,42 @@ impl Run<'_> {
     }
 
     fn read_progress(&self) -> io::Result<Option<Progress>> {
-        Ok(
-            match self.webui.dir().read(self.direction.progress(), PROGRESS_LIMIT)? {
-                Fetched::Data(bytes) => serde_json::from_slice::<Value>(&bytes)
-                    .ok()
-                    .as_ref()
-                    .and_then(|value| Progress::parse(value, self.direction)),
-                _ => None,
-            },
-        )
+        let Fetched::Data(bytes) = self.webui.dir().read(self.direction.progress(), PROGRESS_LIMIT)? else {
+            return Ok(None);
+        };
+        let value: Value = serde_json::from_slice(&bytes).unwrap_or_default();
+        let mut progress = Progress::parse(&value, self.direction);
+        if let Some(progress) = &mut progress {
+            if self.direction == Direction::BackToApp && value.get("kept").is_none() {
+                progress.kept = self.unlisted_kept()?;
+            }
+        }
+        Ok(progress)
+    }
+
+    fn unlisted_kept(&self) -> io::Result<Vec<String>> {
+        let folder = self.direction.kept_folder();
+        let Some(kept) = self.webui.folder(&[folder], false)? else {
+            return Ok(Vec::new());
+        };
+        let mut names = Vec::new();
+        for name in kept.list()? {
+            if kept.entry(&name)? == Entry::Directory {
+                let changed = std::fs::symlink_metadata(self.webui.resolved.join(folder).join(&name))?.modified()?;
+                names.push((changed, name));
+            }
+        }
+        names.sort();
+        Ok(names.into_iter().map(|(_, name)| name).collect())
+    }
+
+    fn kept_name(&self) -> String {
+        format!("{}-{}", self.direction.target_folder(), self.run)
     }
 
     fn kept(&mut self) -> io::Result<&Dir> {
         if self.kept.is_none() {
-            let folder = format!("{}-{}", self.direction.target_folder(), self.run);
+            let folder = self.kept_name();
             let root = self
                 .webui
                 .folder(&[self.direction.kept_folder()], true)?
@@ -1110,8 +1142,125 @@ impl Run<'_> {
         Ok(())
     }
 
+    fn put_back(&mut self, progress: &mut Progress) -> io::Result<()> {
+        let staging = self
+            .staging(true)?
+            .ok_or_else(|| fsafe::unsafe_path(self.direction.staging_folder().into()))?;
+        let live = self.live()?;
+        for (_, to) in &progress.profiles {
+            if staging.entry(to)? == Entry::Missing && live.entry(to)? == Entry::Directory {
+                self.rollback_step()?;
+                moved(|| live.move_to(to, &staging, to))?;
+            }
+        }
+        let mut aside = Vec::new();
+        for name in &progress.kept {
+            aside.extend(self.webui.folder(&[self.direction.kept_folder(), name], false)?);
+        }
+        let wrote_key = progress.mode == Mode::Replace
+            && progress.key.is_some()
+            && webui_state(Some(&live))?.encrypted_key() == progress.key.as_deref();
+        if wrote_key {
+            self.rollback_step()?;
+            let mut before = None;
+            for folder in &aside {
+                let theirs = webui_state(Some(folder))?.encrypted_key() == progress.key.as_deref();
+                if before.is_none() && !theirs {
+                    if let Opened::File(file, _) = folder.open_source(names::LOCAL_STATE)? {
+                        before = Some(file);
+                    }
+                }
+            }
+            match before {
+                Some(mut before) => {
+                    let staged = live.stage_from(&mut before)?;
+                    live.commit(staged, names::LOCAL_STATE)?;
+                }
+                None => live.remove_file(names::LOCAL_STATE)?,
+            }
+        }
+        for (_, to) in &progress.profiles {
+            for folder in &aside {
+                if folder.entry(to)? == Entry::Directory {
+                    self.rollback_step()?;
+                    if live.entry(to)? != Entry::Missing {
+                        let kept = self.kept()?;
+                        moved(|| live.move_to(to, kept, to))?;
+                    }
+                    moved(|| folder.move_to(to, &live, to))?;
+                    break;
+                }
+            }
+        }
+        self.rollback_step()?;
+        progress.installed.clear();
+        progress.local_state = false;
+        progress.kept.clear();
+        self.save_progress_now(progress)?;
+        self.counts.swap_rolled_back = 1;
+        Ok(())
+    }
+
+    fn staged_whole(&self) -> io::Result<Option<Progress>> {
+        let Some(mut progress) = self.read_progress()?.filter(|progress| progress.staged) else {
+            return Ok(None);
+        };
+        let (staging, live) = (self.staging(false)?, self.chromium(false)?);
+        let holds = |dir: &Option<Dir>, name: &str| match dir {
+            Some(dir) => dir.entry(name).map(|entry| entry == Entry::Directory),
+            None => Ok(false),
+        };
+        let mut installed = BTreeSet::new();
+        for (_, to) in &progress.profiles {
+            if holds(&staging, to)? {
+                continue;
+            }
+            if !holds(&live, to)? || (staging.is_none() && !progress.installed.contains(to)) {
+                return Ok(None);
+            }
+            installed.insert(to.clone());
+        }
+        progress.installed = installed;
+        Ok(Some(progress))
+    }
+
+    fn finish_staged(&mut self) -> StepResult<Option<Step>> {
+        let Some(mut progress) = self.staged_whole().map_err(|e| (ChromiumStage::Progress, e))? else {
+            return Ok(None);
+        };
+        let in_use = |e| (ChromiumStage::InUse, e);
+        let live = self.live().map_err(|e| (ChromiumStage::Layout, e))?;
+        if live.held_open(names::CHROMIUM_LOCK_FILE).map_err(in_use)? {
+            return Ok(Some(Step::Busy));
+        }
+        let _lock = live.hold_lockfile(names::CHROMIUM_LOCK_FILE).map_err(in_use)?;
+        let webui = webui_state(Some(&live)).map_err(|e| (ChromiumStage::LocalState, e))?;
+        [
+            self.counts.skipped_links,
+            self.counts.skipped_invalid,
+            self.counts.skipped_clash,
+        ] = progress.skipped;
+        [self.counts.key_missing, self.counts.key_unreadable] = progress.key_lost;
+        if progress.installed.len() < progress.profiles.len() {
+            progress.kept.push(self.kept_name());
+            if let Err((stage, error)) = self.save_progress(&progress) {
+                let undone = match crashed(&error) {
+                    true => Ok(()),
+                    false => self.put_back(&mut progress),
+                };
+                return Err((stage, undone.err().filter(crashed).unwrap_or(error)));
+            }
+        }
+        self.finish(progress, &webui).map(Some)
+    }
+
     fn steps(&mut self, rnw: Option<&Root>) -> StepResult<Step> {
         self.sweep().map_err(|e| (ChromiumStage::Lock, e))?;
+        if self.direction == Direction::BackToApp {
+            if let Some(step) = self.finish_staged()? {
+                return Ok(step);
+            }
+        }
         let Some(rnw) = rnw else {
             return Ok(Step::Nothing);
         };
@@ -1129,7 +1278,7 @@ impl Run<'_> {
         let stored = self
             .read_progress()
             .map_err(|e| (ChromiumStage::Progress, e))?
-            .filter(|progress| progress.staged);
+            .filter(|progress| progress.staged && self.direction == Direction::ToWebui);
         let stored_was_some = stored.is_some();
         let planned = match &stored {
             Some(progress) if !progress.profiles.is_empty() => progress.profiles.clone(),
@@ -1170,7 +1319,7 @@ impl Run<'_> {
             return Ok(Step::Nothing);
         }
         let stored = usable;
-        let mut progress = match stored {
+        let progress = match stored {
             Some(mut progress) => {
                 let current = rnw_key.encrypted_key().map(str::to_string);
                 self.restage(source, &mut progress, current)?;
@@ -1200,6 +1349,11 @@ impl Run<'_> {
                     staged: false,
                     local_state: false,
                     installed: BTreeSet::new(),
+                    kept: match self.direction {
+                        Direction::ToWebui => Vec::new(),
+                        Direction::BackToApp => vec![self.kept_name()],
+                    },
+                    key_lost: [self.counts.key_missing, self.counts.key_unreadable],
                 };
                 if !progress.profiles.is_empty() {
                     self.stage_profiles(source, &progress.profiles)?;
@@ -1217,18 +1371,23 @@ impl Run<'_> {
                 progress
             }
         };
+        self.finish(progress, &webui)
+    }
+
+    fn finish(&mut self, mut progress: Progress, webui: &WebUIState) -> StepResult<Step> {
         self.counts.key_shared = u64::from(progress.mode == Mode::Restored);
 
-        let undoes_a_failure = self.direction == Direction::BackToApp || !progress.local_state;
-        if let Err((stage, error)) = self.swap(&mut progress, &webui) {
-            if undoes_a_failure && !crashed(&error) {
-                if let Err(stopped) = self.roll_back(&mut progress) {
-                    if crashed(&stopped) {
-                        return Err((stage, stopped));
-                    }
-                }
+        let started_here = !progress.local_state;
+        if let Err((stage, error)) = self.swap(&mut progress, webui) {
+            if crashed(&error) {
+                return Err((stage, error));
             }
-            return Err((stage, error));
+            let undone = match self.direction {
+                Direction::BackToApp => self.put_back(&mut progress),
+                Direction::ToWebui if started_here => self.roll_back(&mut progress),
+                Direction::ToWebui => Ok(()),
+            };
+            return Err((stage, undone.err().filter(crashed).unwrap_or(error)));
         }
         self.counts.profiles = progress.installed.len() as u64;
         let targets: Vec<String> = progress.profiles.iter().map(|(_, to)| to.clone()).collect();
@@ -1273,7 +1432,7 @@ impl Run<'_> {
                 continue;
             }
             progress.installed.remove(&to);
-            if !self.replaces_present(progress.mode) && in_live {
+            if progress.mode == Mode::Restored && in_live {
                 profiles.push((from, to));
                 continue;
             }
@@ -1358,7 +1517,12 @@ fn migrate_towards(
     if check_layout(layout).is_err() {
         return refuse(report, ChromiumStage::Layout);
     }
-    if matches!(fsafe::entry(&layout.rnw_chromium), Ok(Entry::Missing)) {
+    let begun = direction == Direction::BackToApp
+        && matches!(
+            fsafe::entry(&layout.webui_data.join(direction.progress())),
+            Ok(Entry::File)
+        );
+    if !begun && matches!(fsafe::entry(&layout.rnw_chromium), Ok(Entry::Missing)) {
         report.outcome = Outcome::NothingToMigrate;
         return finish(report);
     }
@@ -1370,9 +1534,12 @@ fn migrate_towards(
             return finish(report);
         }
     };
-    let Ok(rnw) = source_root(&layout.rnw_chromium) else {
+    let source = source_root(&layout.rnw_chromium);
+    let unreadable = source.is_err();
+    if unreadable && !begun {
         return refuse(report, ChromiumStage::Layout);
-    };
+    }
+    let rnw = source.unwrap_or_default();
     if rnw
         .as_ref()
         .is_some_and(|root| overlapping(&root.resolved, &webui.resolved))
@@ -1467,6 +1634,7 @@ fn migrate_towards(
             write_attempt(&mut report);
             return report;
         }
+        Ok(Step::Nothing) if unreadable => return refuse(report, ChromiumStage::Layout),
         Ok(Step::Nothing) => report.outcome = Outcome::NothingToMigrate,
         Ok(Step::Done) => {
             report.outcome = if report.counts.skipped() > 0 {

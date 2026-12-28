@@ -18,34 +18,22 @@ fn saved(data_dir: &Path, name: &str) -> serde_json::Value {
         .unwrap_or_default()
 }
 
-fn moved_aside(data_dir: &Path, progress: &serde_json::Value) -> bool {
-    let kept = match std::fs::read_dir(data_dir.join(Direction::BackToApp.kept_folder())) {
-        Ok(kept) => kept,
-        Err(problem) => return problem.kind() != std::io::ErrorKind::NotFound,
-    };
-    let planned: Vec<&str> = progress["profiles"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|pair| pair[1].as_str())
-        .collect();
-    kept.into_iter().any(|run| {
-        run.map_or(true, |run| {
-            let there = |name: &&str| std::fs::symlink_metadata(run.path().join(name)).is_ok();
-            planned.iter().any(there)
-        })
-    })
-}
-
 fn half_swapped(data_dir: &Path) -> bool {
     let progress = saved(data_dir, Direction::BackToApp.progress());
-    if progress.is_null() {
-        return false;
+    if progress.is_object() && progress.get("kept").is_none() {
+        let kept = data_dir.join(Direction::BackToApp.kept_folder());
+        if progress["mode"] == "replace" && progress["local_state"] == true {
+            return true;
+        }
+        if std::fs::read_dir(kept).is_ok_and(|mut kept| kept.next().is_some()) {
+            return true;
+        }
     }
-    let installed = progress["installed"].as_array();
-    installed.is_some_and(|names| !names.is_empty())
-        || (progress["mode"] == "replace" && progress["local_state"] == true)
-        || moved_aside(data_dir, &progress)
+    ["installed", "kept"].iter().any(|field| {
+        progress[field]
+            .as_array()
+            .is_some_and(|names| !names.is_empty())
+    })
 }
 
 fn finished(data_dir: &Path) -> bool {
@@ -57,9 +45,14 @@ pub fn due(local: &Path) -> bool {
     let (data_dir, earlier) = (local.join(APP_FOLDER), local.join(WEBUI_FOLDER));
     let file = |path: PathBuf| crate::adopt::regular_file(&path).unwrap_or(false);
     let there = |name: &str| std::fs::symlink_metadata(data_dir.join(name)).is_ok();
+    if finished(&data_dir) {
+        return false;
+    }
+    if half_swapped(&data_dir) {
+        return true;
+    }
     if !file(earlier.join(CHROMIUM_FOLDER).join(LOCAL_STATE))
         || !file(earlier.join(crate::webui_import::SESSION))
-        || finished(&data_dir)
     {
         return false;
     }
@@ -69,7 +62,7 @@ pub fn due(local: &Path) -> bool {
         .unwrap_or_default();
     let used = there(crate::instance::LOCK_FILE);
     let begun = there(way.progress()) || there(way.attempt());
-    !used || (begun && tried < TRIES) || half_swapped(&data_dir)
+    !used || (begun && tried < TRIES)
 }
 
 pub fn bring_back(

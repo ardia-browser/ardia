@@ -11,6 +11,7 @@ const ASKS_AGAIN: u32 = 25;
 const DROP_LIMIT: Duration = Duration::from_secs(600);
 
 pub(super) trait Outside {
+    fn under(&self, at: PointerAt) -> Over;
     fn app(&self, window: xproto::Window) -> App;
     fn exists(&self, window: xproto::Window) -> bool;
     fn owns_the_selection(&self) -> bool;
@@ -34,7 +35,7 @@ pub(super) struct FileDrag<O: Outside> {
     began: Option<xproto::Timestamp>,
     over: Over,
     question: Question,
-    held_back: Option<(PointerAt, Over)>,
+    held_back: Option<PointerAt>,
     stage: Stage,
     until: Instant,
 }
@@ -121,24 +122,26 @@ impl<O: Outside> FileDrag<O> {
         }
     }
 
-    pub(super) fn moved(&mut self, at: PointerAt, find: impl FnOnce(&O) -> Over) {
+    pub(super) fn moved(&mut self, at: PointerAt) {
         if self.window.is_none() {
             return;
         }
         self.began.get_or_insert(at.time);
-        let found = find(&self.outside);
-        let may_wait = self.is_held() || found.id() == self.over.id();
-        if self.question != Question::Closed && may_wait {
-            self.held_back = Some((at, found));
+        if self.is_held() && self.question != Question::Closed {
+            self.held_back = Some(at);
         } else {
-            self.follow(at, found);
+            self.follow(at);
         }
     }
 
-    fn follow(&mut self, at: PointerAt, found: Over) {
+    fn follow(&mut self, at: PointerAt) {
+        let found = self.outside.under(at);
         let entered = found.id() != self.over.id();
         if entered {
             self.leave();
+        } else if self.question != Question::Closed {
+            self.held_back = Some(at);
+            return;
         }
         match found {
             Over::Own(window, position) => {
@@ -204,9 +207,9 @@ impl<O: Outside> FileDrag<O> {
         self.until = Instant::now() + limit;
     }
 
-    pub(super) fn released(&mut self, at: PointerAt, find: impl FnOnce(&O) -> Over) {
+    pub(super) fn released(&mut self, at: PointerAt) {
         self.enter(Stage::Released(at), ANSWER_LIMIT);
-        self.moved(at, find);
+        self.moved(at);
         if let Over::Own(window, position) = self.over {
             self.over = Over::Nothing;
             let event = FileDropEvent::Submit { position };
@@ -239,8 +242,10 @@ impl<O: Outside> FileDrag<O> {
             return;
         }
         self.question = Question::Closed;
-        if let Some((at, found)) = self.held_back.take() {
-            return self.follow(at, found);
+        match self.held_back.take() {
+            Some(at) if self.is_held() => return self.follow(at),
+            Some(at) => return self.ask(at),
+            None => {}
         }
         let (Stage::Released(at), Over::Other(target)) = (self.stage, &mut self.over) else {
             return;
@@ -266,10 +271,9 @@ impl<O: Outside> FileDrag<O> {
         if self.is_held() {
             if let Question::Asked(since) = self.question
                 && since.elapsed() >= PATIENCE
-                && let Some((at, found)) = self.held_back
-                && found.id() != self.over.id()
+                && let Some(at) = self.held_back
             {
-                self.follow(at, found);
+                self.follow(at);
             }
             return Some(CHECK_INTERVAL);
         }
@@ -406,6 +410,7 @@ mod tests {
         app: Option<Entered>,
         visits: u32,
         asked: Vec<Asked>,
+        let_go_over: xproto::Window,
         window_closed: bool,
         own_entered: bool,
         pointer: Option<PointerAt>,
@@ -438,27 +443,68 @@ mod tests {
         }
 
         fn never_answers(&mut self, app: xproto::Window) {
-            let is_open =
-                |asked: &&mut Asked| !matches!(asked.answer, Answer::Final(_)) && asked.app == app;
+            let is_open = |asked: &&mut Asked| asked.answer == Answer::Open && asked.app == app;
             let open = self.asked.iter_mut().filter(is_open);
             open.for_each(|asked| asked.answer = Answer::Never);
         }
     }
 
     #[derive(Default)]
-    struct Recorder(RefCell<Heard>, Rc<Cell<u32>>, bool, Rc<Cell<bool>>);
+    struct World {
+        pointed_at: Cell<xproto::Window>,
+        closed: Cell<u32>,
+        looked_at: Cell<xproto::Window>,
+        run: Cell<u32>,
+        has_xres: bool,
+        taken: Cell<bool>,
+        asks: Cell<u32>,
+    }
+
+    impl World {
+        fn under_the_pointer(&self) -> xproto::Window {
+            let mut window = self.pointed_at.get();
+            while self.closed.get() & 1 << window != 0 {
+                window = if window == APP {
+                    OTHER_APP
+                } else {
+                    x11rb::NONE
+                };
+            }
+            window
+        }
+    }
+
+    #[derive(Default)]
+    struct Recorder(RefCell<Heard>, Rc<World>);
 
     fn place(at: PointerAt) -> Point<Pixels> {
         point(px((at.time % 100) as f32), px(0.))
     }
 
     impl Outside for Recorder {
+        fn under(&self, at: PointerAt) -> Over {
+            let newest = self.0.borrow().pointer;
+            assert_eq!(Some(at), newest, "the newest place is looked at");
+            let window = self.1.under_the_pointer();
+            self.1.looked_at.set(window);
+            match window {
+                x11rb::NONE => Over::Nothing,
+                OWN => Over::Own(OWN, place(at)),
+                window => Over::Other(Target {
+                    window,
+                    deliver_to: window + TO_ITS_PROXY,
+                    asked_again: ASKS_AGAIN - self.1.asks.get(),
+                    ..Target::default()
+                }),
+            }
+        }
+
         fn app(&self, window: xproto::Window) -> App {
             let ids = window - TO_ITS_PROXY;
-            let run = if ids == APP { self.1.get() } else { 0 };
+            let run = if ids == APP { self.1.run.get() } else { 0 };
             App {
                 ids,
-                process: self.2.then_some(run),
+                process: self.1.has_xres.then_some(run),
             }
         }
 
@@ -467,20 +513,25 @@ mod tests {
         }
 
         fn owns_the_selection(&self) -> bool {
-            !self.3.get()
+            !self.1.taken.get()
         }
 
         fn send(&self, target: Target, message: Message) {
             let heard = &mut *self.0.borrow_mut();
+            assert!(
+                !heard.button_up || message == Message::Leave || target.window == heard.let_go_over,
+                "a file goes to the window it was let go over"
+            );
             if message == Message::Enter {
                 assert!(heard.app.is_none(), "one app at a time");
                 assert_eq!(heard.ended, 0, "no app is entered after the end");
                 heard.app = Some(Entered {
                     window: target.window,
-                    run: self.1.get(),
+                    run: self.1.run.get(),
                     ..Entered::default()
                 });
                 heard.visits += 1;
+                heard.window_closed = false;
                 return;
             }
             let waits = heard.waits();
@@ -490,6 +541,10 @@ mod tests {
             match message {
                 Message::Position(at) => {
                     assert!(!waits, "one question at a time");
+                    assert!(
+                        heard.button_up || !heard.window_closed,
+                        "a closed window is asked nothing"
+                    );
                     assert_eq!(Some(at), heard.pointer, "the newest position is sent");
                     heard.asked.push(Asked {
                         app: target.window,
@@ -500,7 +555,7 @@ mod tests {
                 }
                 Message::Drop(time) => {
                     assert!(heard.button_up, "a drop needs a release");
-                    assert!(!self.3.get(), "the app would ask another program");
+                    assert!(!self.1.taken.get(), "the app would ask another program");
                     assert_eq!(heard.pointer.map(|at| at.time), Some(time));
                     let last = heard
                         .asked
@@ -555,11 +610,7 @@ mod tests {
     struct Walk {
         drags: Vec<Drag>,
         time: xproto::Timestamp,
-        under: xproto::Window,
-        run: Rc<Cell<u32>>,
-        has_xres: bool,
-        taken: Rc<Cell<bool>>,
-        asks: u32,
+        world: Rc<World>,
         answers: u32,
     }
 
@@ -568,11 +619,11 @@ mod tests {
             let mut walk = Self {
                 drags: Vec::new(),
                 time: xproto::Timestamp::MAX - 3,
-                under: x11rb::NONE,
-                run: Rc::default(),
-                has_xres,
-                taken: Rc::default(),
-                asks: ASKS_IN_THE_WALK,
+                world: Rc::new(World {
+                    has_xres,
+                    asks: Cell::new(ASKS_IN_THE_WALK),
+                    ..World::default()
+                }),
                 answers: 0,
             };
             walk.take(Step::PressAgain);
@@ -614,7 +665,7 @@ mod tests {
             };
         }
 
-        fn point_at(&mut self, act: impl FnOnce(&mut Drag, PointerAt, Over)) -> bool {
+        fn point_at(&mut self, act: impl FnOnce(&mut Drag, PointerAt)) -> bool {
             self.time = self.time.wrapping_add(1).max(1);
             let at = PointerAt {
                 root: 9,
@@ -622,43 +673,34 @@ mod tests {
                 y: 0,
                 time: self.time,
             };
-            let found = match self.under {
-                x11rb::NONE => Over::Nothing,
-                OWN => Over::Own(OWN, place(at)),
-                window => Over::Other(Target {
-                    window,
-                    deliver_to: window + TO_ITS_PROXY,
-                    asked_again: ASKS_AGAIN - self.asks,
-                    ..Target::default()
-                }),
-            };
-            let Some((drag, earlier)) = self.drags.split_last_mut() else {
-                return false;
-            };
-            if !drag.is_held() {
-                return false;
-            }
+            let held = self.drags.last_mut().filter(|drag| drag.is_held());
+            let Some(drag) = held else { return false };
             let mut heard = drag.outside.0.borrow_mut();
             let goes_on = heard.ended == 0;
             if goes_on {
                 heard.began.get_or_insert(at.time);
                 heard.pointer = Some(at);
-                if let Over::Other(target) = &found {
-                    earlier.iter_mut().for_each(|drag| {
-                        let its_app = |drag: &Drag| {
-                            let heard = drag.outside.0.borrow();
-                            heard.app.as_ref().map(|app| (app.window, app.dropped))
-                        };
-                        let stays = |app: &(xproto::Window, bool)| app.1 || app.0 != target.window;
-                        let expected = its_app(drag).filter(stays);
-                        drag.make_way_in(target.window);
-                        assert_eq!(its_app(drag), expected, "an app hears one drag at a time");
-                    });
-                }
             }
             drop(heard);
-            act(drag, at, found);
+            act(drag, at);
             goes_on
+        }
+
+        fn earlier_drags_make_way(&mut self) {
+            let window = self.world.looked_at.take();
+            let Some((_, earlier)) = self.drags.split_last_mut() else {
+                return;
+            };
+            for drag in earlier {
+                let its_app = |drag: &Drag| {
+                    let heard = drag.outside.0.borrow();
+                    heard.app.as_ref().map(|app| (app.window, app.dropped))
+                };
+                let stays = |app: &(xproto::Window, bool)| app.1 || app.0 != window;
+                let expected = its_app(drag).filter(stays);
+                drag.make_way_in(window);
+                assert_eq!(its_app(drag), expected, "an app hears one drag at a time");
+            }
         }
 
         fn lose_the_release(&mut self) -> bool {
@@ -670,17 +712,25 @@ mod tests {
         }
 
         fn take(&mut self, step: Step) -> bool {
+            let did_something = self.act(step);
+            self.earlier_drags_make_way();
+            did_something
+        }
+
+        fn act(&mut self, step: Step) -> bool {
             let beside_a_newer_drag = self.drags.len() > 1;
             match step {
                 Step::MoveTo(window) => {
-                    self.under = window;
-                    self.point_at(|drag, at, found| drag.moved(at, |_| found))
+                    self.world.pointed_at.set(window);
+                    self.point_at(|drag, at| drag.moved(at))
                 }
                 Step::Release => {
-                    let taken = self.taken.get();
-                    self.point_at(|drag, at, found| {
+                    let taken = self.world.taken.get();
+                    let window = self.world.under_the_pointer();
+                    self.point_at(|drag, at| {
                         drag.outside.0.borrow_mut().button_up = true;
-                        drag.released(at, |_| found);
+                        drag.outside.0.borrow_mut().let_go_over = window;
+                        drag.released(at);
                         let heard = &mut *drag.outside.0.borrow_mut();
                         heard.gives_up_at = Some(drag.until);
                         let waits = heard.app.is_some();
@@ -690,9 +740,8 @@ mod tests {
                 Step::LoseTheRelease => self.lose_the_release(),
                 Step::PressAgain => {
                     self.lose_the_release();
-                    self.taken.set(false);
-                    let (heard, run) = (RefCell::default(), self.run.clone());
-                    let outside = Recorder(heard, run, self.has_xres, self.taken.clone());
+                    self.world.taken.set(false);
+                    let outside = Recorder(RefCell::default(), self.world.clone());
                     let drag = Drag::new(outside, OWN, ExternalPaths::default());
                     self.drags.push(drag);
                     true
@@ -727,11 +776,17 @@ mod tests {
                 Step::StaySilent => self.drags.last_mut().is_some_and(|drag| {
                     let its_app = |drag: &Drag| {
                         let heard = drag.outside.0.borrow();
-                        let is_open = heard.last_answer() == Some(Answer::Open);
+                        let answer = heard.last_answer();
+                        let is_silent = matches!(answer, Some(Answer::Open | Answer::Never));
                         let app = heard.app.as_ref().map(|app| app.window);
-                        app.filter(|_| is_open && drag.is_held())
+                        app.filter(|_| is_silent && drag.is_held())
+                    };
+                    let has_moved = |heard: &Heard| {
+                        let last = heard.asked.last().map(|asked| asked.at);
+                        last != heard.pointer
                     };
                     let before = its_app(drag);
+                    let has_moved = has_moved(&drag.outside.0.borrow());
                     let asked = drag.question;
                     if let Question::Asked(since) = &mut drag.question {
                         *since -= PATIENCE;
@@ -741,10 +796,11 @@ mod tests {
                         drag.question = asked;
                     }
                     let left = before.filter(|_| its_app(drag) != before);
-                    let is_elsewhere = before.is_some_and(|app| app != self.under);
+                    let under = self.world.under_the_pointer();
+                    let is_elsewhere = before.is_some_and(|app| app != under);
                     assert_eq!(
                         left.is_some(),
-                        is_elsewhere,
+                        is_elsewhere && has_moved,
                         "a silent app is waited for while the pointer is over it"
                     );
                     left.inspect(|app| drag.outside.0.borrow_mut().never_answers(*app))
@@ -767,14 +823,15 @@ mod tests {
                     })
                 }),
                 Step::RestartTheApp => {
-                    let restarts = self.under != APP
+                    let restarts = self.world.pointed_at.get() != APP
                         && self.drags.last().is_none_or(|drag| {
                             let heard = drag.outside.0.borrow();
                             let is_in = heard.app.as_ref().is_some_and(|app| app.window == APP);
                             !drag.is_held() || !is_in
                         });
                     if restarts {
-                        self.run.set(self.run.get() + 1);
+                        self.world.run.set(self.world.run.get() + 1);
+                        self.world.closed.set(self.world.closed.get() & !(1 << APP));
                         for drag in &self.drags {
                             drag.outside.0.borrow_mut().never_answers(APP);
                         }
@@ -789,14 +846,21 @@ mod tests {
                 }),
                 Step::CloseTheNewestsWindow => self.drags.last().is_some_and(|drag| {
                     let heard = &mut *drag.outside.0.borrow_mut();
-                    let has_an_app = heard.button_up && heard.app.is_some();
-                    let closes = has_an_app && !heard.window_closed;
-                    heard.window_closed |= closes;
-                    closes && beside_a_newer_drag
+                    let app = heard.app.as_ref().map(|app| app.window);
+                    let Some(app) = app.filter(|_| !heard.window_closed) else {
+                        return false;
+                    };
+                    heard.window_closed = true;
+                    heard.never_answers(app);
+                    if !heard.button_up {
+                        let closed = &self.world.closed;
+                        closed.set(closed.get() | 1 << app);
+                    }
+                    !heard.button_up || beside_a_newer_drag
                 }),
-                Step::AnotherProgramDrags => !self.taken.replace(true),
+                Step::AnotherProgramDrags => !self.world.taken.replace(true),
                 Step::HearOfALoss => {
-                    let taken = self.taken.get();
+                    let taken = self.world.taken.get();
                     for drag in &mut self.drags {
                         let its_app = |drag: &Drag| {
                             let heard = drag.outside.0.borrow();
@@ -835,8 +899,10 @@ mod tests {
                             Some((asked, dropped))
                         }
                         _ if asked == 0 => Some((1, false)),
-                        _ if yes => (!self.taken.get()).then_some((asked, true)),
-                        _ => (asked <= self.asks as usize).then_some((asked + 1, false)),
+                        _ if yes => (!self.world.taken.get()).then_some((asked, true)),
+                        _ => {
+                            (asked <= self.world.asks.get() as usize).then_some((asked + 1, false))
+                        }
                     });
                     drag.takes_the_last_word(pause);
                     let state = state(drag).map(|(asked, dropped, _)| (asked, dropped));
@@ -877,14 +943,18 @@ mod tests {
                 );
                 let asked_there = heard.asked_after_release();
                 assert!(
-                    asked_there <= 1 + self.asks as usize,
+                    asked_there <= 1 + self.world.asks.get() as usize,
                     "each question counts"
                 );
                 if heard.ended == 0 && heard.pointer.is_some() && !heard.waits() {
                     let app = heard.app.as_ref().map(|app| app.window);
                     let own = heard.own_entered.then_some(OWN);
                     let over = app.or(own).unwrap_or(x11rb::NONE);
-                    assert_eq!(over, self.under, "it follows the pointer");
+                    let rests_on_a_closed_window = app.is_some() && heard.window_closed;
+                    assert!(
+                        over == self.world.under_the_pointer() || rests_on_a_closed_window,
+                        "it follows the pointer"
+                    );
                     let last = heard.asked.last().map(|asked| asked.at);
                     assert!(
                         app.is_none() || last == heard.pointer,
@@ -892,7 +962,8 @@ mod tests {
                     );
                 }
                 if let Stage::Released(_) = drag.stage {
-                    assert!(heard.app.is_some(), "only an app's answer is waited for");
+                    let waits_for = heard.app.as_ref().map(|app| app.window);
+                    assert_eq!(waits_for, Some(heard.let_go_over), "it waits for its app");
                     assert_eq!(Some(drag.until), heard.gives_up_at, "one limit for all");
                     assert_eq!(drag.held_back.is_some(), asked_there == 0);
                 }
@@ -914,8 +985,8 @@ mod tests {
                 let is_its = |drag: &&Drag| {
                     let heard = drag.outside.0.borrow();
                     heard.app.as_ref().is_some_and(|heard| {
-                        let runs_on = app != APP || heard.run == self.run.get();
-                        let is_known = if self.has_xres {
+                        let runs_on = app != APP || heard.run == self.world.run.get();
+                        let is_known = if self.world.has_xres {
                             runs_on
                         } else {
                             !heard.dropped_long_ago
@@ -1064,7 +1135,7 @@ mod tests {
                 .flat_map(move |twice| [0, 1, 5, 25, 26].map(|at| (way, twice, at)))
         }) {
             let mut walk = Walk::new(true);
-            walk.asks = ASKS_AGAIN;
+            walk.world.asks.set(ASKS_AGAIN);
             let on_the_way = Step::Answer(APP, yes_on_the_way);
             for step in [
                 Step::MoveTo(APP),

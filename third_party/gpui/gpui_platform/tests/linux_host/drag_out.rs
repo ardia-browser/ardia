@@ -635,6 +635,7 @@ pub fn run(host: &PollLoop, platform: &Rc<dyn Platform>, engine: &RustConnection
     a_drop_sent_before_another_programs_drag_stays_a_drop(&source);
     another_programs_link_and_text_land_while_a_drop_waits(&source);
     a_silent_app_soon_lets_the_pointer_go(&source);
+    a_window_that_closes_lets_the_pointer_go(&source);
     let mut silent = Receiver::new(host, Manner::Silent, 5);
     a_silent_app_holds_up_nothing(&source, &mut silent);
     an_app_that_quits_under_the_pointer_holds_up_nothing(&source);
@@ -1286,6 +1287,18 @@ fn a_silent_app_soon_lets_the_pointer_go(source: &Source) {
     let_go(source.engine);
     source.is_done(&["entered", "pending", "submit", "ended"]);
     assert_eq!(silent.times_heard("drop"), 0);
+}
+
+fn a_window_that_closes_lets_the_pointer_go(source: &Source) {
+    let mut beneath = Receiver::new(source.host, Manner::Accepts, 5);
+    let closes = source.drag_over_new(Manner::Silent);
+    let at = (OVER_RECEIVER.0 + 5, OVER_RECEIVER.1);
+    point_at(source.engine, at);
+    source.host.pump_for(Duration::from_millis(20));
+    drop(closes);
+    beneath.hears("position");
+    assert_eq!(beneath.last_position, at);
+    source.drop_on(&mut beneath);
 }
 
 fn a_silent_app_holds_up_nothing(source: &Source, receiver: &mut Receiver) {

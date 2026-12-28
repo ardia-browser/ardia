@@ -70,6 +70,38 @@ fn grab_escape(state: &X11ClientState) {
 }
 
 impl Outside for Wire {
+    fn under(&self, at: PointerAt) -> Over {
+        let Some(client) = self.client.get_client() else {
+            return Over::Nothing;
+        };
+        let translated = |window| {
+            let cookie = self.xcb.translate_coordinates(at.root, window, at.x, at.y);
+            get_reply(|| "X11: finding the window under a drag failed", cookie)
+        };
+        let mut own = None;
+        let mut window = at.root;
+        while let Ok(reply) = translated(window)
+            && reply.child != x11rb::NONE
+        {
+            window = reply.child;
+            if let Some(found) = client.get_window(window).or_else(|| pointer_window(window)) {
+                own = Some(found);
+            } else if let Some(target) = self.target(window) {
+                let earlier = &mut client.0.borrow_mut().drags;
+                earlier.iter_mut().for_each(|drag| drag.make_way_in(window));
+                return Over::Other(target);
+            }
+        }
+        if let Some(own) = own
+            && let Ok(reply) = translated(own.x_window)
+        {
+            let scale = client.0.borrow().scale_factor;
+            let [x, y] = [reply.dst_x, reply.dst_y].map(|value| px(f32::from(value) / scale));
+            return Over::Own(own.x_window, point(x, y));
+        }
+        Over::Nothing
+    }
+
     fn app(&self, window: xproto::Window) -> App {
         let (client, mask) = (window, ClientIdMask::LOCAL_CLIENT_PID);
         let asked = [ClientIdSpec { client, mask }];
@@ -150,35 +182,6 @@ impl Wire {
             version: version.min(XDND_VERSION),
             ..Target::default()
         })
-    }
-
-    fn under(&self, client: &X11Client, at: PointerAt) -> Over {
-        let translated = |window| {
-            let cookie = self.xcb.translate_coordinates(at.root, window, at.x, at.y);
-            get_reply(|| "X11: finding the window under a drag failed", cookie)
-        };
-        let mut own = None;
-        let mut window = at.root;
-        while let Ok(reply) = translated(window)
-            && reply.child != x11rb::NONE
-        {
-            window = reply.child;
-            if let Some(found) = client.get_window(window).or_else(|| pointer_window(window)) {
-                own = Some(found);
-            } else if let Some(target) = self.target(window) {
-                let earlier = &mut client.0.borrow_mut().drags;
-                earlier.iter_mut().for_each(|drag| drag.make_way_in(window));
-                return Over::Other(target);
-            }
-        }
-        if let Some(own) = own
-            && let Ok(reply) = translated(own.x_window)
-        {
-            let scale = client.0.borrow().scale_factor;
-            let [x, y] = [reply.dst_x, reply.dst_y].map(|value| px(f32::from(value) / scale));
-            return Over::Own(own.x_window, point(x, y));
-        }
-        Over::Nothing
     }
 
     fn button_is_held(&self) -> bool {
@@ -391,7 +394,7 @@ impl X11Client {
         self.with_held_drag(|drag| {
             let latest = self.0.borrow_mut().pointer_at.take();
             if let Some(at) = latest {
-                drag.moved(at, |wire| wire.under(self, at));
+                drag.moved(at);
             }
         });
     }
@@ -407,8 +410,7 @@ impl X11Client {
     pub(super) fn external_drag_takes_release(&self, event: &xinput::ButtonReleaseEvent) -> bool {
         self.with_held_drag(|drag| {
             if event.detail == LEFT_BUTTON {
-                let at = PointerAt::of(event);
-                drag.released(at, |wire| wire.under(self, at));
+                drag.released(PointerAt::of(event));
             }
         })
         .is_some()

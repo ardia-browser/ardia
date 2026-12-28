@@ -93,11 +93,31 @@ class AutoPipHiddenTests(unittest.TestCase):
         self.assertIn('extern bool (*g_ardia_app_hidden)();', hooks)
         pip_mm = (CORE / 'ac_picture_in_picture.mm').read_text()
         start = re.search(r'void StartPictureInPictureObserver\(\) \{(.*?)\n\}', pip_mm, re.S).group(1)
-        self.assertIn('NSApplicationWillHideNotification', start)
-        self.assertIn('NSApplicationDidHideNotification', start)
-        self.assertIn('NSApplicationDidUnhideNotification', start)
-        self.assertIn('NSApp.isHidden', start)
-        self.assertIn('g_ardia_app_hidden =', start)
+        start = ' '.join(start.split())
+        self.assertIn(
+            '[center addObserverForName:NSApplicationWillHideNotification object:NSApp queue:nil '
+            'usingBlock:^(NSNotification*) { g_app_hiding = true; }];',
+            start,
+        )
+        reset = re.search(
+            r'for \(NSNotificationName name in @\[([^\]]+)\]\) \{ '
+            r'\[center addObserverForName:name object:NSApp queue:nil '
+            r'usingBlock:\^\(NSNotification\*\) \{ g_app_hiding = false; \}\]; \}',
+            start,
+        )
+        self.assertIsNotNone(reset, 'Expected the notification loop to clear g_app_hiding')
+        self.assertCountEqual(
+            [name.strip() for name in reset.group(1).split(',') if name.strip()],
+            [
+                'NSApplicationDidHideNotification',
+                'NSApplicationDidUnhideNotification',
+                'NSApplicationDidBecomeActiveNotification',
+            ],
+        )
+        self.assertIn(
+            'g_ardia_app_hidden = []() -> bool { return g_app_hiding || NSApp.isHidden; };',
+            start,
+        )
 
 
 if __name__ == '__main__':

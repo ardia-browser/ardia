@@ -25,6 +25,23 @@ valid:
     fn call(engine: &dyn BrowserEngine) {
         let tab = engine.open_tab(window, request);
     }
+  - |
+    fn call(engine: &dyn BrowserEngine, urls: Vec<String>) {
+        for url in urls {
+            engine.open_tab(window, request(url));
+        }
+    }
+  - |
+    fn call(engine: &dyn BrowserEngine, urls: Vec<String>) {
+        for url in urls {
+            for part in url.split('/') {
+                if part.is_empty() {
+                    break;
+                }
+            }
+            engine.open_tab(window, request(url));
+        }
+    }
 invalid:
   - |
     async fn call(app: &App, profile: Id) {
@@ -47,6 +64,26 @@ invalid:
     fn call(engine: &dyn BrowserEngine) {
         while attempts > 0 {
             attempts -= 1;
-            let tab = engine.open_tab(window, request.clone());
+            if engine.open_tab(window, request.clone()).is_ok() {
+                break;
+            }
+        }
+    }
+  - |
+    fn call(engine: &dyn BrowserEngine) -> Option<Id> {
+        for _ in 0..4 {
+            if let Ok(tab) = engine.open_tab(window, request.clone()) {
+                return Some(tab);
+            }
+        }
+        None
+    }
+  - |
+    async fn call(engine: &dyn BrowserEngine, clock: Clock) -> Id {
+        loop {
+            if let Ok(tab) = engine.open_tab(window, request.clone()) {
+                return tab;
+            }
+            clock.sleep_until("retry", due).await;
         }
     }

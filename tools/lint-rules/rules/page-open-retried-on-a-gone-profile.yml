@@ -1,7 +1,7 @@
 id: page-open-retried-on-a-gone-profile
 language: rust
 severity: error
-message: "A loop that opens a page again after a refusal asks whether the engine still has the profile: a dropped profile refuses every time, so each retry only costs a hidden window while the caller waits (#18862)."
+message: "A loop that retries a refused page open asks whether the engine still has the profile: a dropped profile refuses every time, so each retry only costs a hidden window while the caller waits (#18862)."
 note: "Call forgot_dropped_profile or reconcile::engine_profile_gone in the loop, and end the loop when the profile is gone."
 files:
   - crates/ardia-app/src/**/*.rs
@@ -20,6 +20,25 @@ rule:
         any:
           - pattern: $ENGINE.open_tab($$$ARGS)
           - pattern: $APP.blocker_page($$$ARGS)
+    - any:
+        - has:
+            stopBy:
+              any:
+                - kind: loop_expression
+                - kind: while_expression
+                - kind: for_expression
+            kind: break_expression
+        - has:
+            stopBy: end
+            kind: call_expression
+            has:
+              field: function
+              regex: (^|::|\.)(delay|sleep\w*|timer)$
+        - all:
+            - kind: for_expression
+            - has:
+                field: pattern
+                regex: ^_$
     - not:
         has:
           stopBy: end

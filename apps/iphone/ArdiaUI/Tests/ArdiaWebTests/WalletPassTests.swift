@@ -30,25 +30,51 @@ import WebKit
     #expect(offered == (isPass ? [target] : []))
   }
 
-  @Test func `an offer waits until Ardia is active`() {
-    var offers = WalletOffers()
-    let offer = WalletOffers.Offer(file: URL(filePath: "/card.pkpass"), isPrivate: false)
-    offers.add(offer)
-    #expect(offers.take(isActive: false, showingPrivate: false) == nil)
-    #expect(offers.take(isActive: true, showingPrivate: false) == offer)
-    #expect(offers.take(isActive: true, showingPrivate: false) == nil)
+  private let regular = WalletQueue.Offer(file: URL(filePath: "/card.pkpass"), isPrivate: false)
+  private let hidden = WalletQueue.Offer(file: URL(filePath: "/private.pkpass"), isPrivate: true)
+
+  @Test func `a pass waits until Ardia is active and its sheet then stays`() {
+    var queue = WalletQueue()
+    queue.add(regular)
+    #expect(queue.next(isActive: false, showsPrivate: false) == .keep)
+    #expect(queue.next(isActive: true, showsPrivate: false) == .show(regular))
+    #expect(queue.next(isActive: false, showsPrivate: false) == .keep)
+    #expect(queue.current == regular)
   }
 
-  @Test func `a private pass is never offered over regular browsing or after its session`() {
-    var offers = WalletOffers()
-    let offer = WalletOffers.Offer(file: URL(filePath: "/card.pkpass"), isPrivate: true)
-    offers.add(offer)
-    #expect(offers.take(isActive: true, showingPrivate: false) == nil)
-    offers.add(offer)
-    offers.forgetPrivate()
-    #expect(offers.take(isActive: true, showingPrivate: true) == nil)
-    offers.add(offer)
-    #expect(offers.take(isActive: true, showingPrivate: true) == offer)
+  @Test(arguments: [(false, true), (true, false)])
+  func `a private sheet is hidden and comes back`(isActive: Bool, showsPrivate: Bool) {
+    var queue = WalletQueue()
+    queue.add(hidden)
+    #expect(queue.next(isActive: true, showsPrivate: true) == .show(hidden))
+    #expect(queue.next(isActive: isActive, showsPrivate: showsPrivate) == .hide)
+    #expect(queue.next(isActive: isActive, showsPrivate: showsPrivate) == .keep)
+    #expect(queue.next(isActive: true, showsPrivate: true) == .show(hidden))
+  }
+
+  @Test func `one sheet at a time and closing it offers the next`() {
+    var queue = WalletQueue()
+    queue.add(hidden)
+    queue.add(regular)
+    queue.add(hidden)
+    #expect(queue.next(isActive: true, showsPrivate: false) == .show(regular))
+    #expect(queue.next(isActive: true, showsPrivate: true) == .keep)
+    queue.closed()
+    #expect(queue.next(isActive: true, showsPrivate: true) == .show(hidden))
+  }
+
+  @Test func `ending the private session drops private passes only`() {
+    var queue = WalletQueue()
+    queue.add(hidden)
+    #expect(queue.next(isActive: true, showsPrivate: true) == .show(hidden))
+    queue.add(hidden)
+    queue.add(regular)
+    let dismissesFirst = queue.forgetPrivate()
+    #expect(dismissesFirst)
+    #expect(!queue.holdsPrivate)
+    #expect(queue.next(isActive: true, showsPrivate: true) == .show(regular))
+    let dismissesSecond = queue.forgetPrivate()
+    #expect(!dismissesSecond)
   }
 
   @Test(arguments: [(32 * 1024 * 1024, true), (32 * 1024 * 1024 + 1, false)])

@@ -12,6 +12,10 @@ extension AppModel {
     }
   }
 
+  public var showsPrivatePage: Bool {
+    isShowingPrivate && (shell.surface != .deck || shell.search != nil || deckShowsIncognito())
+  }
+
   public func hidesPrivateContent(in phase: ScenePhase) -> Bool {
     phase != .active && (isShowingPrivate || isClosingPrivateCover || isPrivateDeckBehindDetour || isIncognitoOnScreen)
   }

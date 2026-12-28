@@ -32,8 +32,7 @@ public final class WebSession {
   #endif
   @ObservationIgnored weak var model: AppModel?
   #if os(iOS)
-  @ObservationIgnored private var walletOffers = WalletOffers()
-  @ObservationIgnored private weak var privateWalletSheet: UIViewController?
+  @ObservationIgnored private let wallet = WalletPresenter()
   #endif
   @ObservationIgnored private var liveOwnerID: UUID?
   @ObservationIgnored private var tabs: [String: WebTab] = [:]
@@ -103,10 +102,8 @@ public final class WebSession {
       self?.model?.toasts.show(.downloadFailed(file: name, detail: reason.detail))
     }
     #if os(iOS)
-    downloads.onPass = { [weak self] file, isPrivate in
-      self?.walletOffers.add(.init(file: file, isPrivate: isPrivate))
-      self?.offerPass()
-    }
+    wallet.showsPrivate = { [weak self] in self?.model?.showsPrivatePage == true }
+    downloads.onPass = { [weak self] file, isPrivate in self?.wallet.offer(file, isPrivate: isPrivate) }
     #endif
     #if canImport(ActivityKit)
     downloads.observer = liveActivities
@@ -270,6 +267,9 @@ public final class WebSession {
   }
 
   private func appWillResignActive() {
+    #if os(iOS)
+    wallet.update(isActive: false)
+    #endif
     pictureInPictureReturn.resignedActive()
     cancelVideoDeparture()
     guard mediaPreferences.keepsPlaying else { return }
@@ -308,20 +308,9 @@ public final class WebSession {
     for tab in mediaTabs { tab.send(command) }
   }
 
-  #if os(iOS)
-  private func offerPass() {
-    let isActive = UIApplication.shared.applicationState == .active
-    guard let offer = walletOffers.take(isActive: isActive, showingPrivate: model?.isShowingPrivate == true),
-      let sheet = WalletPass.sheet(for: offer.file)
-    else { return }
-    if offer.isPrivate { privateWalletSheet = sheet }
-    WalletPass.present(sheet) { [weak self] in !offer.isPrivate || self?.model?.isShowingPrivate == true }
-  }
-  #endif
-
   private func appDidBecomeActive() {
     #if os(iOS)
-    offerPass()
+    wallet.update(isActive: true)
     #endif
     cancelVideoDeparture()
     mediaDeparture.returned()
@@ -414,8 +403,7 @@ public final class WebSession {
     snapshots.forgetPrivate()
     downloads.forgetPrivate()
     #if os(iOS)
-    walletOffers.forgetPrivate()
-    privateWalletSheet?.dismiss(animated: false)
+    wallet.forgetPrivate()
     #endif
   }
 

@@ -3,8 +3,9 @@ use std::rc::Rc;
 use ardia_state::commands::Command;
 use gpui::KeyBindingContextPredicate;
 
-use super::{APP_CONTEXT, BAR_CONTEXT, BROWSER_CONTEXT, LITTLE_CONTEXT};
+use super::{APP_CONTEXT, BROWSER_CONTEXT, LITTLE_CONTEXT};
 use crate::little_search::own_shortcut::KEY_CONTEXT as SEARCH_BAR_CONTEXT;
+use crate::omnibox::row_actions::KEY_CONTEXT as BAR_CONTEXT;
 
 pub(super) fn contexts_for(id: &str) -> &'static [&'static str] {
     match Command::parse_id(id) {

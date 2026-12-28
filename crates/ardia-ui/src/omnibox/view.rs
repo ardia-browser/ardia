@@ -774,7 +774,7 @@ pub fn command_panel(c: &Chrome, panel: &CommandPanel) -> AnyElement {
     };
     shell
         .debug_selector(|| "command-panel".into())
-        .key_context(crate::keybindings::BAR_CONTEXT)
+        .key_context(super::row_actions::KEY_CONTEXT)
         .opacity_group()
         .absolute()
         .left(px(left))

@@ -11,6 +11,8 @@ use crate::primitives::icons::Icon;
 use crate::primitives::text_input::{InputEvent, SubmitKind};
 use crate::window::browser_window::BrowserWindowView;
 
+pub const KEY_CONTEXT: &str = "CommandPanel";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowAction {
     Open,

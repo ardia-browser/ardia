@@ -38,7 +38,6 @@ pub const BROWSER_CONTEXT: &str = "BrowserWindow";
 pub const SWITCHER_CONTEXT: &str = "TabSwitcher";
 pub const SWITCHER_KEYS: [&str; 6] = ["escape", "enter", "left", "right", "cmd-w", "ctrl-w"];
 pub const LITTLE_CONTEXT: &str = "LittleArdia";
-pub const BAR_CONTEXT: &str = "CommandPanel";
 pub const SETTINGS_CONTEXT: &str = "SettingsWindow";
 pub const DEVTOOLS_CONTEXT: &str = "DockedDevTools";
 pub const PAGE_FULL_SCREEN_CONTEXT: &str = "PageFullScreen";
@@ -1928,7 +1927,10 @@ mod tests {
         assert_eq!(contexts_for("closeAllTabs"), &[BROWSER_CONTEXT]);
         assert_eq!(contexts_for("reload"), &[BROWSER_CONTEXT, LITTLE_CONTEXT]);
         assert!(contexts_for("nope").is_empty());
-        assert_eq!(contexts_for("showActions"), &[BAR_CONTEXT]);
+        assert_eq!(
+            contexts_for("showActions"),
+            &[crate::omnibox::row_actions::KEY_CONTEXT]
+        );
     }
 
     #[test]

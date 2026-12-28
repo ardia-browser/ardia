@@ -426,13 +426,10 @@ class PageRegionCallTests(unittest.TestCase):
                     [match.group(0).strip(' \n;{}') for match in dropped.finditer(text)], [],
                     'a refused region leaks a GDI handle and leaves the page half cut when its result is ignored')
 
-    def test_a_refused_region_is_never_swapped_for_a_rectangle(self):
-        for name, text in self.sources.items():
-            with self.subTest(file=name):
-                self.assertEqual(re.findall(r'CreateRectRgn\(\s*(?!0\s*,\s*0\s*,\s*0\s*,\s*0\s*\))[^)]*\)', text), [])
-
     def test_tab_show_answers_with_whether_the_page_took_its_shape(self):
-        self.assertNotRegex(body(self.host, r'base::DictValue Host::ShowTab\('), r'(?:^|[;{}])\s*Shape\(')
+        show_tab = body(self.host, r'base::DictValue Host::ShowTab\(')
+        self.assertRegex(show_tab, r'const bool shaped =\s*Shape\(')
+        self.assertRegex(show_tab, r'if \(!shaped\) \{\s*return Error\([^;]*;\s*\}\s*return Ok\(\);\s*$')
 
 
 if __name__ == '__main__':

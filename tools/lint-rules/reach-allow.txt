@@ -24,7 +24,6 @@ crates/ardia-app/src/calendar/source.rs::raw from calendars read the calendar fi
 crates/ardia-app/src/calendar/source.rs::raw from events read the calendar fixture, which only test instances use
 crates/ardia-app/src/close_warnings/dialog_test.rs::test_answer from crates/ardia-app/src/close_warnings.rs::ask_dismissable_warning read_to_string+remove_file+rename+write the scripted answer file exists only in scratch test instances that set the test key
 crates/ardia-app/src/content_blocker/mod.rs::bundled_extension_in from bundled_extension is_file one small read inside Ardia's own app at launch or in Settings (#13501)
-crates/ardia-app/src/content_blocker/scripts.rs::getrandom_bytes from new open+read_exact a few random bytes from /dev/urandom, once; no disk behind it
 crates/ardia-app/src/context_menu_share.rs::remove_share_folder from move_into read_dir+remove_dir+remove_file+symlink_metadata copies the image and cleans up old copies when the person shares it (#13501)
 crates/ardia-app/src/context_menu_share.rs::remove_share_folder from prune read_dir+remove_dir+remove_file+symlink_metadata copies the image and cleans up old copies when the person shares it (#13501)
 crates/ardia-app/src/context_menu_share.rs::remove_share_folder from remove_shared_file read_dir+remove_dir+remove_file+symlink_metadata copies the image and cleans up old copies when the person shares it (#13501)
@@ -74,9 +73,9 @@ crates/ardia-app/src/file_arms/mod.rs::finish from crates/ardia-app/src/control_
 crates/ardia-app/src/file_arms/paths/unix.rs::private_folder from crates/ardia-app/src/file_arms/mod.rs::download_picks create_dir_all prepares the control socket's folder or pipe once at launch (#13501)
 crates/ardia-app/src/file_arms/paths/windows.rs::remove_empty_dir from crates/ardia-app/src/file_arms/mod.rs::finish remove_dir deletes or makes folders for files a control client picked; only control sessions have any (#13501)
 crates/ardia-app/src/global_hotkey/windows.rs::start from sync recv waits, with no limit, for the new shortcut thread to run once (#13501)
-crates/ardia-app/src/history_sync.rs::history_worker from apply block_on waits only in tests that have no spawner; the app awaits the worker
-crates/ardia-app/src/history_sync.rs::history_worker from carry block_on waits only in tests that have no spawner; the app awaits the worker
-crates/ardia-app/src/history_sync.rs::history_worker from publish block_on waits only in tests that have no spawner; the app awaits the worker
+crates/ardia-app/src/history_sync/worker.rs::history_worker from crates/ardia-app/src/history_sync.rs::apply block_on waits only in tests that have no spawner; the app awaits the worker
+crates/ardia-app/src/history_sync/worker.rs::history_worker from crates/ardia-app/src/history_sync.rs::carry block_on waits only in tests that have no spawner; the app awaits the worker
+crates/ardia-app/src/history_sync/worker.rs::history_worker from crates/ardia-app/src/history_sync.rs::publish block_on waits only in tests that have no spawner; the app awaits the worker
 crates/ardia-app/src/idle_profiles/folders.rs::dir_identity_match from same_folder_in same_target compares two profile folders when a profile is deleted or shares data (#13501)
 crates/ardia-app/src/idle_profiles/folders.rs::is_linked_folder from crates/ardia-app/src/idle_profiles/deletion.rs::remove_folder is_symlink only runs when a profile is deleted, once per engine profile open on the folder (#13501)
 crates/ardia-app/src/import.rs::read_imported_folders from imported_folders read_versioned which bookmark folders earlier imports made, read once when an import merges its bookmarks (#13501)
@@ -108,7 +107,7 @@ crates/ardia-app/src/native_ui/shell/helpers.rs::reap_held from reap_with wait r
 crates/ardia-app/src/native_ui/shell/unix.rs::open_folder_with from reveal block_on+wait*2 runs in the closure reveal_with hands to its own thread
 crates/ardia-app/src/native_ui/shell/unix.rs::safe_step_chain from safe_tool_file_under symlink_metadata resolves every PATH folder before a file or link opens on Linux (#13501)
 crates/ardia-app/src/native_ui/shell/unix.rs::safe_step_chain from safe_tool_folder_under symlink_metadata resolves every PATH folder before a file or link opens on Linux (#13501)
-crates/ardia-app/src/native_ui/shell/unix.rs::safe_tool_file_under from tool_in canonicalize+metadata+symlink_metadata resolves every PATH folder before a file or link opens on Linux (#13501)
+crates/ardia-app/src/native_ui/shell/unix.rs::safe_tool_file_under from tool_in canonicalize+is_runnable_file+metadata+symlink_metadata resolves every PATH folder before a file or link opens on Linux (#13501)
 crates/ardia-app/src/native_ui/shell/unix.rs::safe_tool_folder_under from safe_path_env_under canonicalize+metadata resolves every PATH folder before a file or link opens on Linux (#13501)
 crates/ardia-app/src/native_ui/shell/unix.rs::safe_tool_folder_under from tool_in canonicalize+metadata resolves every PATH folder before a file or link opens on Linux (#13501)
 crates/ardia-app/src/native_ui/shell/windows.rs::reveal_in_explorer from reveal symlink_metadata one check of the file before Explorer shows it; the file can be on a network share (#13501)
@@ -191,9 +190,8 @@ crates/ardia-app/src/shared_folders/storage.rs::save_folders from crates/ardia-a
 crates/ardia-app/src/system_probe/linux.rs::is_flatpak from login_item_supported exists one check for /.flatpak-info, cached for the whole run
 crates/ardia-app/src/system_probe/linux.rs::is_flatpak from set_open_at_login exists one check for /.flatpak-info, cached for the whole run
 crates/ardia-app/src/system_probe/linux_login/unix.rs::create_temp_autostart_file from linux_set_open_at_login_in open writes the login entry with a disk flush when the person changes the setting (#13501)
-crates/ardia-app/src/system_probe/linux_login.rs::is_executable_file from linux_login_executable metadata writes the login entry with a disk flush when the person changes the setting (#13501)
-crates/ardia-app/src/system_probe/linux_login.rs::is_executable_file from crates/ardia-app/src/system_probe/linux_login/unix.rs::linux_set_open_at_login_in metadata writes the login entry with a disk flush when the person changes the setting (#13501)
-crates/ardia-app/src/system_probe/linux_login/unix.rs::linux_set_open_at_login_in from crates/ardia-app/src/system_probe/linux.rs::set_open_at_login canonicalize+create_dir_all+remove_file*3+rename+sync_all+write_all writes the login entry with a disk flush when the person changes the setting (#13501)
+crates/ardia-app/src/system_probe/linux_login.rs::linux_login_executable from crates/ardia-app/src/system_probe/linux.rs::resolved_executable is_runnable_file writes the login entry with a disk flush when the person changes the setting (#13501)
+crates/ardia-app/src/system_probe/linux_login/unix.rs::linux_set_open_at_login_in from crates/ardia-app/src/system_probe/linux.rs::set_open_at_login canonicalize+create_dir_all+is_runnable_file+remove_file*3+rename+sync_all+write_all writes the login entry with a disk flush when the person changes the setting (#13501)
 crates/ardia-app/src/system_state/linux.rs::read_memory_now from crates/ardia-app/src/system_state/mod.rs::current_for_hub read_lossy /proc answers from memory, not from a disk
 crates/ardia-app/src/system_state/linux.rs::read_memory_now from crates/ardia-app/src/system_state/mod.rs::global read_lossy /proc answers from memory, not from a disk
 crates/ardia-app/src/system_state/linux/psi.rs::own_pressure_files from sampled_psi_pressure read_lossy the kernel's memory pressure files answer from memory, not from a disk

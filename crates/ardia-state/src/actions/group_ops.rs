@@ -432,7 +432,8 @@ impl Tx<'_> {
         if !private && tabs.iter().any(|t| !t.url.is_empty()) {
             let descendants = groups::descendants(&self.s.groups, g.id.as_str());
             let subtree = std::iter::once(&g.id).chain(&descendants);
-            let extra = TabGroup::closed_ids(&self.s.groups, subtree);
+            let mut extra = TabGroup::closed_ids(&self.s.groups, subtree);
+            self.save_kept_pages(&g, &mut extra);
             let nested = descendants
                 .iter()
                 .filter_map(|id| self.s.groups.get(id))
@@ -593,15 +594,9 @@ impl Tx<'_> {
         if made.is_empty() {
             return Err(ActionError::Invalid("the group had no tabs"));
         }
-        self.out.reopened_tabs.extend(
-            entry
-                .closed_tab_ids
-                .iter()
-                .cloned()
-                .zip(made.iter().cloned()),
-        );
+        self.note_reopened(entry, &made);
         let mut groups = (*self.s.groups).clone();
-        let mut restore_token = TabGroup::id_restorer(&groups, &entry.extra, self.ids);
+        let mut restore_token = TabGroup::id_restorer(&groups, entry, self.ids);
         let parent = entry.group.parent_id.clone().filter(|p| {
             groups
                 .get(p)

@@ -877,7 +877,6 @@ pub(crate) struct MacWindowState {
     link_frames_deferred_for_groups: u64,
     stall_recoveries: u64,
     silent_links: silent_links::SilentLinks,
-    renewed_layer_unseen: bool,
     stalled_with: gpui::StallFlags,
     debug_stall: debug_stall::DebugStall,
     deferred_presents:
@@ -1413,7 +1412,7 @@ impl MacWindowState {
     }
 
     fn escalate_to_display_link(&mut self, window_state: &Rc<Mutex<MacWindowState>>) {
-        if self.renewed_layer_unseen {
+        if self.renderer.renewed_layer_unseen() {
             self.request_direct_frame(window_state);
             return;
         }
@@ -1429,7 +1428,7 @@ impl MacWindowState {
 
     fn attach_display_link(&mut self, window_state: &Rc<Mutex<MacWindowState>>) {
         if self.closed.load(Ordering::Acquire)
-            || self.renewed_layer_unseen
+            || self.renderer.renewed_layer_unseen()
             || !self.is_occlusion_visible()
         {
             return;
@@ -1652,7 +1651,6 @@ impl MacWindowState {
             && self.renderer.renew_layer()
         {
             self.drawable_acquisition.forget_layer();
-            self.renewed_layer_unseen = true;
         }
     }
 
@@ -1762,13 +1760,10 @@ pub(crate) struct MacWindow(pub(crate) Rc<Mutex<MacWindowState>>, MainThreadMark
 fn show_renewed_layer(window_state: &Rc<Mutex<MacWindowState>>) -> bool {
     let (view, renewed) = {
         let mut lock = window_state.lock();
-        if !std::mem::take(&mut lock.renewed_layer_unseen) {
-            return false;
-        }
-        let Some(layer) = lock.renderer.layer() else {
+        let Some(layer) = lock.renderer.take_presented_layer() else {
             return false;
         };
-        (lock.native_view, layer.retain())
+        (lock.native_view, layer)
     };
     liquid_glass::with_disabled_actions(|| unsafe {
         let shown: Option<Retained<objc2_quartz_core::CALayer>> = msg_send![view.as_ref(), layer];
@@ -2126,7 +2121,6 @@ impl MacWindow {
                 link_frames_deferred_for_groups: 0,
                 stall_recoveries: 0,
                 silent_links: silent_links::SilentLinks::default(),
-                renewed_layer_unseen: false,
                 stalled_with: gpui::StallFlags::default(),
                 debug_stall: debug_stall::DebugStall::from_env(),
                 deferred_presents: Default::default(),
@@ -2392,7 +2386,7 @@ impl MacWindow {
             this.sync_sharing_indicator();
         }
         let material_changes = needs_full_layout
-            || this.renewed_layer_unseen
+            || this.renderer.renewed_layer_unseen()
             || native_view_layout.changes_shown_materials(&this)
             || this.native_window().inLiveResize();
         let metal_frames = match &this.frame_source {
@@ -3765,7 +3759,6 @@ impl PlatformWindow for MacWindow {
     }
 
     fn recover_frame_source(&self) -> bool {
-        show_renewed_layer(&self.0);
         let mut lock = self.0.lock();
         if !renderer_health::may_recover(&lock) {
             return false;

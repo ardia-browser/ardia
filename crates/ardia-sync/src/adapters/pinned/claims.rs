@@ -102,12 +102,33 @@ pub fn claim_unsynced<'v>(
         return Cow::Borrowed(visible);
     }
     claim_keys(s, profile, visible, records);
-    let mut view = with_unsent_moves(s, profile, visible, records);
-    let kept = local_members_of_synced_groups(s, profile, &view, records);
-    if !kept.is_empty() {
-        view.to_mut().extend(kept);
+    let view = with_unsent_moves(s, profile, visible, records);
+    let mut kept = local_members_of_synced_groups(s, profile, &view, records);
+    kept.retain(|(k, _)| {
+        let folder = k.strip_prefix(PIN_NEST_GROUP);
+        let top = folder.map(|folder| format!("{PIN_GROUP}{folder}"));
+        !top.is_some_and(|top| view.contains_key(&top) && !visible.contains_key(&top))
+    });
+    if kept.is_empty() {
+        return view;
     }
-    view
+    let pages: Vec<String> = kept
+        .iter()
+        .filter_map(|(k, _)| k.strip_prefix(PIN_NEST_TAB).map(str::to_owned))
+        .collect();
+    let mut view = view.into_owned();
+    view.extend(kept);
+    for page in pages {
+        let inner = view.get(&format!("{PIN_NEST_TAB}{page}"));
+        let root = inner
+            .and_then(|inner| text(inner, "g"))
+            .map(|folder| root_in(&view, folder));
+        let placed = view.get_mut(&format!("{PIN_TAB}{page}"));
+        if let Some((placed, root)) = placed.and_then(Value::as_object_mut).zip(root) {
+            placed.insert("g".into(), Value::String(root));
+        }
+    }
+    Cow::Owned(view)
 }
 
 pub(super) fn shared_rows<'v>(
@@ -212,9 +233,13 @@ fn with_unsent_moves<'v>(
     let mut moves = Vec::new();
     let mut back: BTreeMap<&str, bool> = BTreeMap::new();
     for (k, here) in &local {
-        let Some(key) = k.strip_prefix(PIN_TAB).filter(|_| records.known(k)) else {
+        let Some(key) = k.strip_prefix(PIN_TAB) else {
             continue;
         };
+        let is_new = unsynced(records, PIN_TAB, key);
+        if !is_new && !records.known(k) {
+            continue;
+        }
         let is_after = |choice: &str, names: &[String]| {
             let shared = names.iter().filter_map(|name| records.record(name));
             let last = shared.map(|record| record.h.as_str()).max();
@@ -229,6 +254,9 @@ fn with_unsent_moves<'v>(
         let inner = local.get(&places[1]).and_then(|own| text(own, "g"));
         let mut around = inner.into_iter().chain(text(here, "g"));
         let folder = around.find(|folder| folders.stays(folder, &is_newer));
+        if is_new && folder.is_none() {
+            continue;
+        }
         let mut at = folder;
         for _ in 0..=MAX_GROUP_DEPTH {
             let Some(folder) = at else { break };
@@ -294,7 +322,10 @@ fn local_members_of_synced_groups(
     for (k, v) in unseen() {
         let parent = |field: &str| text(v, field).is_some_and(|g| groups.contains(g));
         if let Some(key) = k.strip_prefix(PIN_TAB) {
-            if parent("g") && unsynced(records, PIN_TAB, key) {
+            let inner = local.get(&format!("{PIN_NEST_TAB}{key}"));
+            let inner = inner.and_then(|inner| text(inner, "g"));
+            let is_inside = parent("g") || inner.is_some_and(|g| groups.contains(g));
+            if is_inside && unsynced(records, PIN_TAB, key) {
                 kept_tabs.insert(key.to_owned());
                 kept.push((k.clone(), v.clone()));
             }

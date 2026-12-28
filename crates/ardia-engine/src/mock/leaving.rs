@@ -54,6 +54,13 @@ impl MockBrowserEngine {
         self.state.lock().leave_prompts.keys().copied().collect()
     }
 
+    pub fn fail_leave_prompt(&self, tab: EngineTabId, error: crate::EngineError) {
+        let Some(LeaveAsker::Tab(asked)) = self.state.lock().leave_prompts.remove(&tab) else {
+            panic!("{tab} has no pending page question");
+        };
+        asked.responder.send(Err(error));
+    }
+
     pub fn answer_leave_prompt(&self, tab: EngineTabId, leave: bool) -> bool {
         let asker = self.state.lock().leave_prompts.remove(&tab);
         match asker {

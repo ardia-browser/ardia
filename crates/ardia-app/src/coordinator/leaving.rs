@@ -2,7 +2,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use ardia_engine::{BrowserEngine, EngineEvent, EngineTabId, Reply};
+use ardia_engine::{
+    BrowserEngine, EngineError, EngineEvent, EngineResult, EngineTabId, Reply, TabInfo,
+};
 use ardia_state::TabId;
 use futures::future::{Either, select};
 use serde_json::Value;
@@ -22,9 +24,15 @@ pub struct OpenQuestion {
 }
 
 pub(crate) enum Answer {
+    Replied(Decision),
+    Silent(SilentPage),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Decision {
     Leaves,
     Stays,
-    Silent(SilentPage),
+    Gone,
 }
 
 pub(crate) struct SilentPage {
@@ -34,11 +42,32 @@ pub(crate) struct SilentPage {
     reply: Reply<bool>,
 }
 
-fn answer(reply: ardia_engine::EngineResult<bool>) -> Answer {
-    if reply.unwrap_or(true) {
-        Answer::Leaves
-    } else {
-        Answer::Stays
+fn gone(page: EngineTabId, info: &EngineResult<TabInfo>) -> bool {
+    match info {
+        Ok(info) => info.closed,
+        Err(EngineError::UnknownTab(id)) => *id == page,
+        Err(_) => false,
+    }
+}
+
+pub(crate) fn needs_question(engine: &Arc<dyn BrowserEngine>, page: EngineTabId) -> bool {
+    match engine.tab_info(page) {
+        Ok(info) => !info.closed && info.asks_before_leaving,
+        Err(EngineError::UnknownTab(id)) if id == page => false,
+        Err(_) => true,
+    }
+}
+
+fn decision(
+    engine: &Arc<dyn BrowserEngine>,
+    page: EngineTabId,
+    reply: EngineResult<bool>,
+) -> Decision {
+    match reply {
+        Ok(true) => Decision::Leaves,
+        Ok(false) => Decision::Stays,
+        Err(_) if gone(page, &engine.tab_info(page)) => Decision::Gone,
+        Err(_) => Decision::Stays,
     }
 }
 
@@ -54,7 +83,7 @@ pub(crate) async fn ask_page(
     gone: &(impl Future<Output = ()> + Clone),
 ) -> Answer {
     let Some(app) = me.upgrade() else {
-        return Answer::Leaves;
+        return Answer::Replied(Decision::Stays);
     };
     let document = document_of(engine, page);
     let mut reply = app
@@ -64,12 +93,12 @@ pub(crate) async fn ask_page(
     drop(app);
     let limit = std::pin::pin!(clock.sleep("page leave answer", ANSWER_LIMIT));
     if let Either::Left((given, _)) = select(&mut reply, limit).await {
-        return answer(given);
+        return Answer::Replied(decision(engine, page, given));
     }
     if question_shown(me, page)
         && let Either::Left((given, _)) = select(&mut reply, std::pin::pin!(gone.clone())).await
     {
-        return answer(given);
+        return Answer::Replied(decision(engine, page, given));
     }
     let tab = tab.clone();
     Answer::Silent(SilentPage {
@@ -103,13 +132,17 @@ pub(crate) async fn end_silent_pages(
         let Some(app) = me.upgrade() else {
             break;
         };
-        if let Some((page, leaves)) = answered {
-            if leaves {
-                app.page_leaves(page.page, page.document);
-                leaving.push((page.tab, page.page));
-            } else {
-                app.page_stays(&page.tab, page.page);
-                staying.push(page.tab);
+        if let Some((page, reply)) = answered {
+            match decision(engine, page.page, reply) {
+                Decision::Leaves => {
+                    app.page_leaves(page.page, page.document);
+                    leaving.push((page.tab, page.page));
+                }
+                Decision::Stays => {
+                    app.page_stays(&page.tab, page.page);
+                    staying.push(page.tab);
+                }
+                Decision::Gone => app.page_stays(&page.tab, page.page),
             }
             continue;
         }
@@ -131,7 +164,7 @@ async fn answered_late(
     me: &Weak<AppCoordinator>,
     silent: &mut Vec<SilentPage>,
     gone: &(impl Future<Output = ()> + Clone),
-) -> Option<(SilentPage, bool)> {
+) -> Option<(SilentPage, EngineResult<bool>)> {
     for index in 0..silent.len() {
         let page = &mut silent[index];
         let mut given = page.reply.try_take();
@@ -143,7 +176,7 @@ async fn answered_late(
             };
         }
         if let Some(given) = given {
-            return Some((silent.remove(index), given.unwrap_or(true)));
+            return Some((silent.remove(index), given));
         }
     }
     None

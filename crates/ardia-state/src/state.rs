@@ -1029,6 +1029,20 @@ impl BrowserState {
             .filter(|_| self.settings.show_bookmarks)
     }
 
+    pub(crate) fn edit_typed_redirects(
+        &mut self,
+        profile: &ProfileId,
+        edit: impl FnOnce(&mut TypedRedirects, &str) -> bool,
+    ) -> bool {
+        let engine = self.engine_profile(profile);
+        let mut next = (*self.typed_redirects).clone();
+        let changed = edit(&mut next, &engine);
+        if changed {
+            self.typed_redirects = Arc::new(next);
+        }
+        changed
+    }
+
     pub fn suggestion_redirects(&self, profile: &ProfileId) -> &[TypedRedirect] {
         if !self.settings.command_bar_history || profile.is_incognito() {
             return &[];

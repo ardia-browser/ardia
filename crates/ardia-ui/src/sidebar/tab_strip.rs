@@ -653,6 +653,7 @@ fn press_handlers_in(
             );
         }
     };
+    let this = crate::sidebar::spoken_tab::spoken_tab(this, c, tab);
     this.child(crate::sidebar::strip_hover::anchor_probe(
         c.window.id.as_str(),
         &tab.id,
@@ -3044,8 +3045,9 @@ fn new_tab_buttons(c: &Chrome, count: Option<AnyElement>) -> AnyElement {
     let p = *c.p;
     let hint = crate::keybindings::hint(c.state, "newTab");
     let tip = format!(
-        "{} — ⌥-click to open in Split View",
-        crate::content::find_bar::with_shortcut("New Tab", hint)
+        "{} — {}-click to open in Split View",
+        crate::content::find_bar::with_shortcut("New Tab", hint),
+        crate::platform_copy::ALT_KEY_LABEL
     );
     let open_emit = c.emit.clone();
     let window = c.window.id.clone();

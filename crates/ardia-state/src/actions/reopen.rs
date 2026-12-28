@@ -157,7 +157,13 @@ impl Tx<'_> {
                 t.unseen = false;
             }
             let id = match original {
-                Some(original) => self.rename_tab_id(&new, original),
+                Some(original) => {
+                    let id = self.rename_tab_id(&new, original);
+                    if let Some(t) = self.tab_mut(&id) {
+                        t.pin_key = entry.pin_key.clone();
+                    }
+                    id
+                }
                 None => new,
             };
             restored.push(id);

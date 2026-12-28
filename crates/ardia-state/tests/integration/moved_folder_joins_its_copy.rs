@@ -1,9 +1,11 @@
 use crate::common::{World, check_invariants};
-use ardia_state::actions::{Action, GroupPatch, NewTab};
+use ardia_state::actions::{Action, GroupPatch, NewTab, PageUpdate};
 use ardia_state::groups::{GroupColor, ancestors};
+use ardia_state::model::restore_id;
 use ardia_state::splits::SplitSide;
 use ardia_state::{GroupId, TabId, WindowId};
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 const OUTER: &str = "Outer";
 const INNER: &str = "Inner";
@@ -641,6 +643,27 @@ fn a_folder_that_joins_its_copy_keeps_the_copys_engine_group() {
 }
 
 #[test]
+fn a_folder_that_joins_an_open_copy_takes_the_open_ones_engine_group() {
+    let mut scene = Scene::new(false, None);
+    for (window, token) in [(0, "open"), (1, "arriving")] {
+        let group = scene.named(OUTER, window);
+        let known = GroupPatch {
+            chromium_group_id: Some(token.into()),
+            ..GroupPatch::default()
+        };
+        update(&mut scene, group, known);
+    }
+    scene.move_folder(Case {
+        nested: false,
+        moved: OUTER,
+        from: 1,
+        how: How::Menu,
+    });
+    let joined = &scene.w.state.groups[&scene.named(OUTER, 0)];
+    assert_eq!(joined.chromium_group_id(), Some("open"));
+}
+
+#[test]
 fn a_new_name_reaches_every_window_that_still_has_the_folder() {
     for renamed_in in [0, 2] {
         let mut scene = Scene::new(false, None);
@@ -691,4 +714,297 @@ fn a_new_name_reaches_every_window_that_still_has_the_folder() {
             }
         }
     }
+}
+
+type Seen = (
+    [Vec<Row>; 2],
+    [Vec<(usize, Option<String>)>; 2],
+    Vec<(WindowId, String, bool)>,
+);
+
+fn seen(scene: &Scene) -> Seen {
+    let rows = [0, 1].map(|window| scene.rows(window));
+    let groups = scene.w.state.groups.values();
+    let mut folders: Vec<_> = groups
+        .map(|g| (g.window_id.clone(), g.name.clone(), g.pinned))
+        .collect();
+    folders.sort();
+    let blanks = [0, 1].map(|window| {
+        let s = &scene.w.state;
+        let listed = s.windows[&scene.windows[window]].tab_ids.iter().enumerate();
+        let blanks = listed.filter(|(_, t)| s.tabs[*t].url.is_empty());
+        let home = |t: &TabId| s.group_of(t.as_str()).map(|g| g.name.clone());
+        blanks.map(|(at, t)| (at, home(t))).collect()
+    });
+    (rows, blanks, folders)
+}
+
+fn pinned_scene(nested: bool, shown_in: usize) -> Scene {
+    let mut scene = Scene::new(nested, None);
+    let group = scene.named(OUTER, 0);
+    let pinned = GroupPatch {
+        pinned: Some(true),
+        ..GroupPatch::default()
+    };
+    update(&mut scene, group, pinned);
+    for name in ["one", "two", "three", "four", "last"] {
+        if nested || !["three", "four"].contains(&name) {
+            let tab = page(&scene, name, shown_in);
+            scene.w.act(Action::ActivateTab { tab });
+        }
+    }
+    scene
+}
+
+#[test]
+fn a_pinned_folder_reopened_beside_what_was_left_of_it_is_there_once() {
+    let mut wrong = Vec::new();
+    for (nested, blank_in_folder) in [(false, OUTER), (true, OUTER), (true, INNER)] {
+        for (from, shown_in) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+            for blank_in in [None, Some(0), Some(1)] {
+                let case = format!(
+                    "nested {nested}, closed in {from}, pages in {shown_in}, New Tab page in {blank_in_folder} of {blank_in:?}"
+                );
+                let mut scene = pinned_scene(nested, shown_in);
+                if let Some(window) = blank_in {
+                    scene.keep_a_new_tab_page_in(blank_in_folder, window);
+                }
+                let before = seen(&scene);
+                scene.close_and_reopen(Closed::WholeFolder, from);
+                let after = seen(&scene);
+                if after != before {
+                    wrong.push(format!("{case}: {after:?} instead of {before:?}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
+}
+
+#[test]
+fn a_page_that_moved_on_stays_beside_its_reopened_pinned_folder() {
+    let mut scene = pinned_scene(false, 0);
+    let group = scene.named(OUTER, 1);
+    scene.w.act(Action::CloseGroup { group });
+    let tab = page(&scene, "one", 0);
+    scene.w.act(Action::UpdatePage {
+        tab: tab.clone(),
+        update: PageUpdate {
+            url: Some("https://moved.example/".into()),
+            ..PageUpdate::default()
+        },
+    });
+    scene.w.act(Action::ReopenClosed { window: None });
+    check_invariants(&scene.w.state);
+    let twice = scene.folders_listed_twice();
+    assert!(twice.is_empty(), "{twice:?} twice");
+    for window in [0, 1] {
+        let mut rows = scene.rows(window);
+        rows.sort();
+        let row = |name: &str, folder: &[&str]| {
+            let folder = folder.iter().map(|name| (*name).to_owned()).collect();
+            (format!("https://{name}.example/"), folder)
+        };
+        let expected = [
+            row("last", &[]),
+            row("moved", &[]),
+            row("one", &[OUTER]),
+            row("two", &[OUTER]),
+        ];
+        assert_eq!(rows, expected, "window {window}");
+    }
+    assert!(
+        scene.w.state.tabs[&tab].page.has_page(),
+        "the page stays open"
+    );
+}
+
+fn go_to(scene: &mut Scene, tab: &TabId, url: &str) {
+    scene.w.act(Action::UpdatePage {
+        tab: tab.clone(),
+        update: PageUpdate {
+            url: Some(url.into()),
+            ..PageUpdate::default()
+        },
+    });
+}
+
+#[test]
+fn a_page_that_moved_to_another_pins_address_does_not_take_its_place() {
+    let mut scene = pinned_scene(false, 0);
+    let two = page(&scene, "two", 1);
+    scene.w.act(Action::ActivateTab { tab: two });
+    let last = page(&scene, "last", 1);
+    scene.w.act(Action::ActivateTab { tab: last });
+    let kept = page(&scene, "one", 0);
+    let group = scene.named(OUTER, 1);
+    scene.w.act(Action::CloseGroup { group });
+    go_to(&mut scene, &kept, "https://two.example/");
+    scene.w.act(Action::ReopenClosed { window: None });
+    check_invariants(&scene.w.state);
+    let twice = scene.folders_listed_twice();
+    assert!(twice.is_empty(), "{twice:?} twice");
+    let s = &scene.w.state;
+    assert!(s.tabs[&kept].page.has_page(), "the page stays open");
+    assert!(s.group_of(kept.as_str()).is_none(), "it isn't that pin");
+    for window in [0, 1] {
+        let mut rows = scene.rows(window);
+        rows.sort();
+        let names: Vec<_> = rows
+            .iter()
+            .map(|(url, path)| (&url[8..11], path.len()))
+            .collect();
+        assert_eq!(names, [("las", 0), ("one", 1), ("two", 0), ("two", 1)]);
+    }
+}
+
+#[test]
+fn a_page_goes_back_to_the_pin_in_its_own_container() {
+    let mut w = World::new();
+    let windows = [w.open(), w.open()];
+    w.set_setting("shareTabsAcrossWindows", true);
+    let tabs = [0, 1].map(|_| w.open_tab(&windows[0], "https://same.example/"));
+    let last = w.open_tab(&windows[0], "https://last.example/");
+    let profile = w.state.tabs[&tabs[0]].profile_id.clone();
+    let work = w.state.profiles[&profile].containers[0].id.clone();
+    w.act(Action::MoveTabToContainer {
+        tab: tabs[1].clone(),
+        container: Some(work.clone()),
+    });
+    let made = w.act(Action::GroupTabs {
+        tabs: tabs.to_vec(),
+        name: OUTER.into(),
+        pinned: true,
+    });
+    let mut scene = Scene { w, windows };
+    let folder = made.group.expect("a folder");
+    let first = scene.w.state.groups[&folder].tab_ids[0].clone();
+    let key = scene.w.state.tabs[&first].pin_key().to_owned();
+    let other = scene.named(OUTER, 1);
+    let mut copies = scene.w.state.groups[&other].tab_ids.iter();
+    let copy = copies.find(|t| scene.w.state.tabs[*t].pin_key() == key);
+    let copy = copy.expect("its copy").clone();
+    scene.w.act(Action::ActivateTab { tab: copy });
+    scene.w.act(Action::ActivateTab { tab: last });
+    let kept = tabs[1].clone();
+    assert!(scene.w.state.tabs[&kept].page.has_page());
+    let group = scene.named(OUTER, 1);
+    scene.w.act(Action::CloseGroup { group });
+    scene.w.act(Action::ReopenClosed { window: None });
+    check_invariants(&scene.w.state);
+    let s = &scene.w.state;
+    assert_eq!(s.tabs[&kept].container_id, Some(work.clone()));
+    assert!(s.tabs[&kept].page.has_page(), "the page stays open");
+    for window in [0, 1] {
+        let folder = &s.groups[&scene.named(OUTER, window)];
+        let containers = folder
+            .tab_ids
+            .iter()
+            .map(|t| s.tabs[t].container_id.clone());
+        assert!(folder.pinned);
+        assert_eq!(containers.collect::<Vec<_>>(), [None, Some(work.clone())]);
+    }
+    assert!(s.groups[&scene.named(OUTER, 0)].tab_ids.contains(&kept));
+}
+
+#[test]
+fn a_page_removed_from_history_does_not_shift_which_page_belongs_to_which_pin() {
+    let mut scene = pinned_scene(false, 0);
+    for name in ["two", "last"] {
+        let tab = page(&scene, name, 1);
+        scene.w.act(Action::ActivateTab { tab });
+    }
+    let kept = page(&scene, "one", 0);
+    let profile = scene.w.state.tabs[&kept].profile_id.clone();
+    let group = scene.named(OUTER, 1);
+    scene.w.act(Action::CloseGroup { group });
+    go_to(&mut scene, &kept, "https://two.example/");
+    scene.w.act(Action::RemoveHistory {
+        profile,
+        url: "https://one.example/".into(),
+    });
+    assert_eq!(scene.w.state.closed.groups[0].tabs.len(), 1);
+    scene.w.act(Action::ReopenClosed { window: None });
+    check_invariants(&scene.w.state);
+    let s = &scene.w.state;
+    assert!(s.tabs[&kept].page.has_page(), "the page stays open");
+    assert!(s.group_of(kept.as_str()).is_none(), "it isn't that pin");
+    for window in [0, 1] {
+        assert_eq!(s.groups[&scene.named(OUTER, window)].tab_ids.len(), 1);
+    }
+}
+
+#[test]
+fn a_sleeping_pin_with_its_own_history_comes_back_with_it() {
+    let mut scene = pinned_scene(false, 0);
+    let kept = page(&scene, "one", 0);
+    let asleep = page(&scene, "one", 1);
+    let own = TabId::new("its-own-history");
+    let tabs = Arc::make_mut(&mut scene.w.state.tabs);
+    let tab = tabs.get_mut(&asleep).expect("the other copy");
+    assert!(!tab.page.has_page());
+    Arc::make_mut(tab).page.wake = Some(restore_id(&own));
+    let group = scene.named(OUTER, 1);
+    scene.w.act(Action::CloseGroup { group });
+    scene.w.act(Action::ReopenClosed { window: None });
+    check_invariants(&scene.w.state);
+    let s = &scene.w.state;
+    assert!(s.tabs[&kept].page.has_page(), "the other page stays open");
+    let folder = &s.groups[&scene.named(OUTER, 1)];
+    let mut histories = folder.tab_ids.iter().map(|t| s.tabs[t].history_key());
+    assert!(histories.any(|key| key == own), "its history is there");
+    let twice = scene.folders_listed_twice();
+    assert!(twice.is_empty(), "{twice:?} twice");
+}
+
+#[test]
+fn reopening_a_pinned_folder_shows_its_page_and_names_the_tabs_that_stay() {
+    for nested in [false, true] {
+        for (from, shown_in) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+            let case = format!("nested {nested}, closed in {from}, pages in {shown_in}");
+            let mut scene = pinned_scene(nested, shown_in);
+            let group = scene.named(OUTER, from);
+            scene.w.act(Action::CloseGroup { group });
+            let made = scene.w.act(Action::ReopenClosed { window: None });
+            check_invariants(&scene.w.state);
+            let s = &scene.w.state;
+            let mut reopened = made.reopened_tabs.iter();
+            assert!(reopened.all(|(_, t)| s.tabs.contains_key(t)), "{case}");
+            let shown = s.windows[&scene.windows[from]].active_tab();
+            let shown = &s.tabs[shown.expect("a shown tab")];
+            assert_eq!(shown.url, "https://one.example/", "{case}");
+            let folder = s.group_of(shown.id.as_str()).expect("a folder");
+            assert!(folder.pinned, "{case}");
+            let copies = s.tabs.values().filter(|t| t.url == shown.url);
+            let pages = copies.filter(|t| t.page.has_page()).count();
+            assert_eq!(pages, usize::from(from != shown_in), "{case}");
+            assert_eq!(shown.page.has_page(), from != shown_in, "{case}");
+        }
+    }
+}
+
+#[test]
+fn a_subfolder_closed_from_what_was_left_comes_back_inside_the_pinned_folder() {
+    let mut scene = pinned_scene(true, 0);
+    let group = scene.named(OUTER, 1);
+    scene.w.act(Action::CloseGroup { group });
+    let group = scene.named(INNER, 0);
+    scene.w.act(Action::CloseGroup { group });
+    let entries = scene.w.state.closed.groups.iter();
+    let outer = entries.rev().find(|g| g.group.name == OUTER);
+    let id = outer.expect("the pinned folder").id.clone();
+    scene.w.act(Action::RestoreClosed { id, window: None });
+    scene.w.act(Action::ReopenClosed { window: None });
+    check_invariants(&scene.w.state);
+    assert!(scene.w.state.closed.groups.is_empty());
+    let outer = scene.named(OUTER, 0);
+    let s = &scene.w.state;
+    let inner = s.groups.values().filter(|g| g.name == INNER);
+    let inner = inner.filter(|g| g.window_id == scene.windows[0]);
+    let parents: Vec<_> = inner.map(|g| g.parent_id.clone()).collect();
+    assert!(!parents.is_empty());
+    assert!(
+        parents.iter().all(|p| *p == Some(outer.clone())),
+        "{parents:?}"
+    );
 }

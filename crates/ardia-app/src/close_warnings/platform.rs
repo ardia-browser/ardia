@@ -661,6 +661,27 @@ mod tests {
     }
 
     #[test]
+    fn leave_errors_refuse_window_close_before_and_after_timeout() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        for late in [false, true] {
+            let rig = Rig::new();
+            let (pages, reply) = rig.silent_pages(2, 0);
+            if late {
+                rig.answer_time_passes();
+            }
+            rig.engine
+                .fail_leave_prompt(pages[0], ardia_engine::EngineError::Cancelled);
+            if late {
+                assert!(rig.engine.answer_leave_prompt(pages[1], true));
+            }
+            rig.answer(reply).expect_err("the page never agreed");
+            assert!(rig.is_open());
+            assert!(rig.engine.agreed_closes().is_empty());
+            assert!(pages.iter().all(|page| rig.engine.tab_info(*page).is_ok()));
+        }
+    }
+
+    #[test]
     fn a_page_that_says_yes_late_is_closed_as_agreed() {
         let _scope = crate::control_scope::ControlScope::isolated();
         let already = crate::coordinator::leaving::ended().len();

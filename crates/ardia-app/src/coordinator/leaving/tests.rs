@@ -413,6 +413,84 @@ fn pages_that_close_together_lose_nothing_unless_all_of_them_leave() {
     }
 }
 
+fn leave_errors() -> [ardia_engine::EngineError; 4] {
+    use ardia_engine::EngineError;
+    [
+        EngineError::Cancelled,
+        EngineError::failed("leave failed"),
+        EngineError::BadReply("missing leave".into()),
+        EngineError::Unsupported("ask before leaving"),
+    ]
+}
+
+#[test]
+fn leave_errors_keep_live_pages_open_and_allow_a_fresh_question() {
+    for error in leave_errors() {
+        for shown in [false, true] {
+            let closing = Closing::new(None);
+            if shown {
+                closing.take(Step::QuestionShows);
+                closing.take(Step::TimePasses);
+            }
+            let engine = &closing.world.engine;
+            engine.fail_leave_prompt(closing.page, error.clone());
+            closing.settle();
+            assert!(closing.open(), "{error}, shown={shown}");
+            assert!(engine.agreed_closes().is_empty());
+            assert!(ended().is_empty());
+            closing.take(Step::CloseAgain);
+            assert_eq!(engine.leave_prompts(), [closing.page]);
+            closing.take(Step::Leave);
+            assert!(!closing.open());
+            assert_eq!(engine.agreed_closes().len(), 1);
+        }
+    }
+}
+
+#[test]
+fn late_leave_errors_cancel_the_whole_profile_change() {
+    for error in leave_errors() {
+        for shown in [false, true] {
+            let sharing = Sharing::new();
+            let engine = &sharing.world.engine;
+            let [first, _] = sharing.pages;
+            sharing.time_passes();
+            if shown {
+                engine.emit(EngineEvent::ActivationRequested {
+                    tab: first,
+                    reason: "page".into(),
+                    from_other_app: false,
+                });
+                sharing.settle();
+                sharing.answer(1, true);
+            }
+            engine.fail_leave_prompt(first, error.clone());
+            if !shown {
+                sharing.answer(1, true);
+            }
+            sharing.settle();
+            assert!(!sharing.shared(), "{error}, shown={shown}");
+            assert!(engine.agreed_closes().is_empty());
+            assert!(ended().is_empty());
+            assert!(sharing.pages.iter().all(|p| engine.tab_info(*p).is_ok()));
+        }
+    }
+}
+
+#[test]
+fn leave_errors_for_a_page_already_closed_never_approve_its_document() {
+    for error in leave_errors() {
+        let closing = Closing::new(None);
+        let engine = &closing.world.engine;
+        engine.remove_tab_losing_its_events(closing.page);
+        engine.fail_leave_prompt(closing.page, error);
+        closing.settle();
+        assert!(!closing.open());
+        assert!(engine.agreed_closes().is_empty());
+        assert!(ended().is_empty());
+    }
+}
+
 #[test]
 fn a_page_that_agreed_is_closed_for_the_document_it_was_asked_about() {
     let closing = Closing::new(None);

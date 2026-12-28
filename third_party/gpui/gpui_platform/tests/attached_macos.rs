@@ -10,6 +10,7 @@ fn main() {
 mod macos {
     mod layout_cycle;
     mod native_hits;
+    mod new_page_view;
     mod parked_window;
     mod renewed_layer;
 
@@ -126,6 +127,8 @@ mod macos {
         a_glass_view_reused_outside_its_group_leaves_no_shape_there,
         hosted_window_stacks_a_fading_material_between_the_page_and_glass,
         native_hits = native_hits::run,
+        a_page_view_made_between_resizes_is_fitted_when_asked =
+            new_page_view::a_page_view_made_between_resizes_is_fitted_when_asked,
         hosted_window_routes_input_through_its_host,
         hosted_window_forwards_drags_to_the_page_beneath,
         hosted_window_drags_text_and_files_out,
@@ -7725,7 +7728,7 @@ mod macos {
                 });
                 Some(gpui::accesskit::TreeUpdate {
                     nodes: vec![(root_id, root), (button_id, button)],
-                    tree: Some(gpui::accesskit::Tree::new(root_id)),
+                    tree: Some(gpui::accesskit::TreeInfo::new(root_id)),
                     tree_id: gpui::accesskit::TreeId::ROOT,
                     focus: button_id,
                 })

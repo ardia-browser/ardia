@@ -212,7 +212,9 @@ impl<O: Outside> FileDrag<O> {
         };
         target.accepts = accepts;
         let was_asked = std::mem::take(&mut target.unanswered);
-        if let Some(at) = target.held_back.take() {
+        if self.stage == Stage::Held
+            && let Some(at) = target.held_back.take()
+        {
             self.ask(at);
             return None;
         }
@@ -223,7 +225,9 @@ impl<O: Outside> FileDrag<O> {
         let (Stage::Released(at), Over::Other(target)) = (self.stage, &mut self.over) else {
             return;
         };
-        if target.accepts && self.outside.owns_the_selection() {
+        if let Some(at) = target.held_back.take() {
+            self.ask(at);
+        } else if target.accepts && self.outside.owns_the_selection() {
             self.outside.send(*target, Message::Drop(at.time));
             self.enter(Stage::Settled, DROP_LIMIT);
         } else if !target.accepts && target.asked_again < ASKS_AGAIN {
@@ -478,15 +482,17 @@ mod tests {
         };
         app.says_yes = yes;
         let was_asked = std::mem::take(&mut app.owes_an_answer);
-        let answers_the_release = was_asked && app.asked_after_release > 0;
-        assert!(
-            !answers_the_release || !heard.pause_runs,
-            "one pause at a time"
-        );
-        heard.pause_runs |= answers_the_release;
+        let asked = app.asked_after_release;
+        let pauses = was_asked && heard.button_up;
+        assert!(!pauses || !heard.pause_runs, "one pause at a time");
+        heard.pause_runs |= pauses;
         drop(heard);
-        let pause = answers_the_release.then_some(Duration::from_millis(20));
-        assert_eq!(drag.answered(from, yes), pause);
+        let pause = pauses.then_some(Duration::from_millis(20));
+        let answered = drag.answered(from, yes);
+        let heard = drag.outside.0.borrow();
+        let asked_now = heard.app.as_ref().map(|app| app.asked_after_release);
+        assert_eq!(asked_now, Some(asked), "a further answer may still come");
+        assert_eq!(answered, pause);
         true
     }
 
@@ -675,6 +681,7 @@ mod tests {
                             Some((app.says_yes, app.asked_after_release, app.dropped))
                         };
                         let expected = state(drag).and_then(|(yes, asked, _)| match yes {
+                            _ if asked == 0 => Some((yes, 1, false)),
                             true => (!self.taken.get()).then_some((yes, asked, true)),
                             false => (asked <= self.asks).then_some((yes, asked + 1, false)),
                         });
@@ -788,15 +795,18 @@ mod tests {
             Step::PauseEnds,
             Step::TimeOut,
         ];
-        const DROPPED_BEFORE: [Step; 7] = [
+        const DROPPED_BEFORE: [Step; 8] = [
             Step::MoveTo(APP),
             Step::Release,
             Step::Answer(APP, true),
+            Step::PauseEnds,
             Step::Answer(APP, true),
             Step::PauseEnds,
             Step::PressAgain,
             Step::MoveTo(APP),
         ];
+        const LET_GO_BEFORE_THE_ANSWER: [Step; 3] =
+            [Step::MoveTo(APP), Step::Release, Step::Answer(APP, false)];
         const ASKED_AGAIN: [Step; 5] = [
             Step::MoveTo(APP),
             Step::Answer(APP, false),
@@ -806,8 +816,7 @@ mod tests {
         ];
         const DEPTH: u32 = 5;
         let acted = STEPS.map(|_| AtomicUsize::new(0));
-        let walk_from = |earlier: &[Step], first: usize, has_xres: bool| {
-            let depth = if has_xres { DEPTH } else { DEPTH - 1 };
+        let walk_from = |earlier: &[Step], first: usize, depth: u32, has_xres: bool| {
             let mut did = STEPS.map(|_| 0);
             for mut code in 0..STEPS.len().pow(depth - 1) {
                 let steps = (1..depth).map(|_| {
@@ -841,10 +850,11 @@ mod tests {
         std::thread::scope(|scope| {
             let walk_from = &walk_from;
             for first in 0..STEPS.len() {
-                scope.spawn(move || walk_from(&[], first, true));
-                scope.spawn(move || walk_from(&DROPPED_BEFORE, first, true));
-                scope.spawn(move || walk_from(&DROPPED_BEFORE, first, false));
-                scope.spawn(move || walk_from(&ASKED_AGAIN, first, true));
+                scope.spawn(move || walk_from(&[], first, DEPTH, true));
+                scope.spawn(move || walk_from(&DROPPED_BEFORE, first, DEPTH, true));
+                scope.spawn(move || walk_from(&DROPPED_BEFORE, first, DEPTH - 1, false));
+                scope.spawn(move || walk_from(&ASKED_AGAIN, first, DEPTH, true));
+                scope.spawn(move || walk_from(&LET_GO_BEFORE_THE_ANSWER, first, DEPTH - 1, true));
             }
         });
         for (step, times) in STEPS.iter().zip(&acted) {

@@ -440,9 +440,13 @@ impl X11Client {
         }
         let left = self.with_drag(source, DragSource::time_left)?;
         if left.is_none() {
-            let mut state = self.0.borrow_mut();
-            state.drags.retain(|drag| drag.outside.source != source);
-            state.xcb_connection.destroy_window(source).log_err();
+            let state = &mut *self.0.borrow_mut();
+            let is_over = |drag: &DragSource| drag.outside.source == source;
+            let last = state.drags.iter().position(is_over)?;
+            for drag in state.drags.drain(..=last) {
+                let gone = state.xcb_connection.destroy_window(drag.outside.source);
+                gone.log_err();
+            }
             xcb_flush(&state.xcb_connection);
         }
         left

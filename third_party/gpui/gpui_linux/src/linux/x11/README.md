@@ -16,7 +16,7 @@ If no configure arrives within the 250 ms save delay, an entering window keeps i
 
 # X11 file drag
 
-A drag of files out of Ardia has its own hidden window, which stays for ten minutes after the drag. An app that answers a window that is gone gets an X error, and that ends a plain Xlib app (#17002).
+A drag of files out of Ardia has its own hidden window, which stays for ten minutes after the drag. The windows of all older drags go with it. Once the window that owned the drag selection is gone, the X server sends no message when another program takes it, so an older drag still kept could hand its file to an app that asks for that program's drag. An app that answers a window that is gone gets an X error, and that ends a plain Xlib app (#17002).
 
 When another program takes the drag selection, a drop not sent yet is given up, since the app would ask that program for the files. If Ardia has the selection again by the time it hears of this, the drop goes on. A drag still held goes on, because a drop back into Ardia needs no selection (#17002).
 

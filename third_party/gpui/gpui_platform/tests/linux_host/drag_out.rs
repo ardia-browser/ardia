@@ -2311,7 +2311,9 @@ pub fn be_a_scaled_app() {
     let_go(&engine);
     source.is_done(&["entered", "pending", "submit", "ended"]);
     assert_eq!(source.moves.get(), 0, "the drag speaks for the pointer");
-    a_drags_window_is_gone_after_ten_minutes(&source, &platform.background_executor());
+    let executor = platform.background_executor();
+    a_drags_window_is_gone_after_ten_minutes(&source, &executor);
+    no_drag_outlives_a_newer_one(&source, &executor);
     source.start();
     source.close();
     let_go(&engine);
@@ -2338,6 +2340,34 @@ fn a_drags_window_is_gone_after_ten_minutes(source: &Source, executor: &gpui::Ba
     assert_eq!(file.as_deref(), Some(FILE_URI), "the old drag is forgotten");
     let_go(source.engine);
     source.is_done(&["ended"]);
+}
+
+fn no_drag_outlives_a_newer_one(source: &Source, executor: &gpui::BackgroundExecutor) {
+    let engine = source.engine;
+    let seconds_pass = |seconds| {
+        SECONDS_AHEAD.fetch_add(seconds, Ordering::Relaxed);
+        drop(executor.timer(CHECK_INTERVAL));
+        source.host.pump_for(2 * CHECK_INTERVAL);
+    };
+    let mut receiver = source.drag_over_new(Manner::Silent);
+    let_go(engine);
+    source.is_told(&["ended"]);
+    source.start();
+    let_go(engine);
+    source.is_told(&["ended"]);
+    seconds_pass(6);
+    receiver.manner = Manner::Stalls;
+    receiver.tell(receiver.source, b"XdndStatus", 1);
+    receiver.hears("drop");
+    seconds_pass(596);
+    let program = another_program_drags(engine);
+    let its_time = server_time(&program);
+    source.drag_over(&mut receiver);
+    let late = receiver.is_handed(its_time);
+    assert_eq!(late, None, "it asks for the other program's drag");
+    let_go(engine);
+    source.is_done(&["ended"]);
+    drop(program);
 }
 
 static SECONDS_AHEAD: AtomicI64 = AtomicI64::new(0);

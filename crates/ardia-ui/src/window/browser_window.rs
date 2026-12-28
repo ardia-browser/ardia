@@ -4974,9 +4974,15 @@ impl BrowserWindowView {
             } else {
                 self.host.frozen_picture(&self.window_id)
             };
-            return Some(crate::window::frozen_page::frozen_page(
-                chrome, &tab.id, picture,
-            ));
+            let frozen = crate::window::frozen_page::frozen_page(chrome, &tab.id, picture);
+            return Some(if in_viewport {
+                frozen
+            } else {
+                crate::primitives::plugin_surface::rounded_clip_frame(
+                    chrome.layout.corners_under_toolbar(rect),
+                    frozen,
+                )
+            });
         }
         None
     }

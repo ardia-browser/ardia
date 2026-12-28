@@ -304,3 +304,44 @@ fn viewless_slots_scale_only_the_corners_exposed_by_each_pane(cx: &mut TestAppCo
         assert_eq!(browser.host.measured_slot(&second).unwrap().radii, right);
     }
 }
+
+#[gpui::test]
+fn a_loading_placeholder_clips_the_progress_bar_at_the_page_corner(cx: &mut TestAppContext) {
+    let browser = frameless(cx);
+    browser.patch(
+        cx,
+        SettingsPatch::new()
+            .set("roundedCorners", true)
+            .set("addressBar", "sidebar"),
+    );
+    let page = browser.new_tab(cx, "https://loading.example");
+    browser.update_page(
+        cx,
+        &page,
+        PageUpdate {
+            loading: Some(true),
+            progress: Some(0.5),
+            ..PageUpdate::default()
+        },
+    );
+    browser.redraw(cx);
+    let bounds = browser.drawn(cx, "web-placeholder");
+    browser.update(cx, |_, window, _| {
+        let scene = window.rendered_scene();
+        let scale = window.scale_factor();
+        let card = bounds.scale(scale);
+        assert!(scene.polychrome_sprites.iter().any(|sprite| {
+            sprite.bounds == card
+                && sprite.corner_radii.top_left.0 == 26.0 * scale
+                && gpui::rounded_clip_group(scene, sprite.tile.texture_id)
+                    .and_then(|group| group.content.scene())
+                    .is_some_and(|clip| {
+                        clip.quads.iter().any(|quad| {
+                            quad.bounds.origin == card.origin
+                                && quad.bounds.size.height.0 == 2.0 * scale
+                                && (quad.bounds.size.width.0 - card.size.width.0 * 0.5).abs() <= 1.0
+                        })
+                    })
+        }));
+    });
+}

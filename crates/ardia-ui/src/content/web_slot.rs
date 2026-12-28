@@ -825,7 +825,7 @@ fn device_frame(bounds: Bounds<Pixels>, scale: f32) -> Option<Rect> {
 pub fn placeholder(c: &Chrome, tab: &Tab, corners: gpui::Corners<f32>) -> AnyElement {
     let p: &Palette = c.p;
     let loading = tab.live.loading;
-    div()
+    let card = div()
         .id(SharedString::from(format!("web-placeholder:{}", tab.id)))
         .debug_selector(|| "web-placeholder".into())
         .size_full()
@@ -870,7 +870,12 @@ pub fn placeholder(c: &Chrome, tab: &Tab, corners: gpui::Corners<f32>) -> AnyEle
                 .child(SharedString::from(display_url(&tab.url))),
         )
         .when(loading, |this| this.child(spinner(14., p.text_secondary)))
-        .into_any_element()
+        .into_any_element();
+    if loading && (corners.top_left > 0.0 || corners.top_right > 0.0) {
+        crate::primitives::plugin_surface::rounded_clip_frame(corners, card)
+    } else {
+        card
+    }
 }
 
 pub fn docked_corners(

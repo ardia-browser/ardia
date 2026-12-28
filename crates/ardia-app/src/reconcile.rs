@@ -8887,6 +8887,7 @@ mod tests {
 
     #[test]
     fn windows_replaces_the_slot_shape_even_when_the_frame_stays_put() {
+        let _scope = ControlScope::isolated();
         let h = SlotApp::build(EngineBackend::Windows, false);
         for (index, radii) in [
             [0.0; 4],

@@ -592,7 +592,7 @@ fn nothing_stays_grabbed(host: &PollLoop, engine: &RustConnection) {
     drop(Shortcut::on_escape(engine, xproto::ModMask::ANY));
 }
 
-pub fn run(host: &PollLoop, platform: &Rc<dyn Platform>, engine: &RustConnection) {
+pub(super) fn run(host: &PollLoop, platform: &Rc<dyn Platform>, engine: &RustConnection) {
     let source = Source::new(host, platform, engine);
     let private = Manner::Answers(Some(b"XdndActionPrivate"));
     another_app_receives_the_file(&source, Receiver::new(host, Manner::Accepts, 5), 5);
@@ -1399,7 +1399,9 @@ fn escape_is_known_by_its_name_not_its_place(source: &Source, typed_in: &Receive
         assert!(!typed_in.hears_a_key());
         (0..layout).for_each(|_| tap(next_layout));
     }
-    [next_layout, last_key].map(|key| named(key, &[x11rb::NO_SYMBOL]));
+    for key in [next_layout, last_key] {
+        named(key, &[x11rb::NO_SYMBOL]);
+    }
 }
 
 fn escape_with_a_modifier_is_not_the_drags(source: &Source) {

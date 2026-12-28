@@ -1139,6 +1139,8 @@ impl AppCoordinator {
         if status == LanguageStatus::Supported {
             translator.prepare(source, target).await?;
             if translator.status(source, target).await? != LanguageStatus::Installed {
+                watch.started.set(Some(Instant::now()));
+                watch.progress.borrow_mut().failed_stage = Some(TranslateStage::Model);
                 return Err(NOT_INSTALLED.to_owned());
             }
         }

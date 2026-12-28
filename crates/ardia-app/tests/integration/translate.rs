@@ -520,6 +520,29 @@ fn languages_still_downloading_after_the_prompt_are_named_and_translate_once_the
 }
 
 #[test]
+fn an_attempt_stopped_by_a_download_is_still_counted_and_says_why() {
+    let telemetry = ardia_telemetry::test_client::start(true);
+    let h = Harness::new(false);
+    h.model.downloading.store(true, Ordering::SeqCst);
+    let tab = h.open("https://lemonde.fr/");
+    h.loaded(&tab);
+    h.app
+        .send(HostCommand::SiteAnswer(tab, SiteAnswer::Translate));
+    h.pump();
+    assert!(telemetry.client.persist_now(Duration::from_secs(10)));
+    let queued =
+        std::fs::read_to_string(telemetry.folder().join(ardia_telemetry::client::QUEUE_DOC))
+            .unwrap();
+    for sent in [
+        "translate_finished",
+        r#""failed_stage":"model""#,
+        r#""model_error":"not_installed""#,
+    ] {
+        assert!(queued.contains(sent), "{sent} in {queued}");
+    }
+}
+
+#[test]
 fn languages_installed_by_the_time_the_prompt_closes_translate_in_one_press() {
     let h = Harness::with_model(Model {
         downloading: AtomicBool::new(true),

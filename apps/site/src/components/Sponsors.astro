@@ -54,7 +54,7 @@ const artwork = { greptile: Greptile, blacksmith: Blacksmith, coderabbit: CodeRa
             </Donate>
           </div>
         )}
-        <div class="support-roster">
+        <div class:list={["support-roster", { community: !page }]}>
           {page && <h2 class="poster roster-heading">Our sponsors!</h2>}
           <ul class="companies" role="list" aria-label="Sponsors">
             {
@@ -86,22 +86,25 @@ const artwork = { greptile: Greptile, blacksmith: Blacksmith, coderabbit: CodeRa
               })
             }
           </ul>
-          {!page && (
-            <div class="community">
-              <slot />
-              <div class="support" id="donate">
+          <slot />
+          <div class:list={{ support: !page }} id={page ? undefined : "donate"}>
+            {!page && (
+              <>
                 <p>Help keep Ardia free and open source.</p>
                 <a class="give" href={pagePath("donate")} data-track="donate_clicked" data-track-location="sponsors">
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d={HEART_PATH} /></svg>
                   Donate to Ardia
                 </a>
-              </div>
+              </>
+            )}
+            <div class="donors" id={page ? "monthly-sponsors" : undefined}>
+              <p class="label">
+                Monthly sponsors
+                {!page && <a href={`${pagePath("donate")}#monthly-sponsors`} aria-label="View all monthly sponsors">View all</a>}
+              </p>
+              <ul class="names" role="list" aria-label="Monthly sponsors" tabindex={page ? undefined : 0} data-private data-ac-no-capture data-donor-list hidden></ul>
+              <p class="empty" data-donor-empty>Monthly sponsors can choose to be listed here.</p>
             </div>
-          )}
-          <div class="donors">
-            <p class="label">Monthly sponsors</p>
-            <ul class="names" role="list" aria-label="Monthly sponsors" data-private data-ac-no-capture data-donor-list hidden></ul>
-            <p class="empty" data-donor-empty>Monthly sponsors can choose to be listed here.</p>
           </div>
         </div>
       </div>
@@ -173,6 +176,7 @@ const artwork = { greptile: Greptile, blacksmith: Blacksmith, coderabbit: CodeRa
     gap: var(--ardia-space-medium);
   }
   .companies {
+    grid-column: 1 / -1;
     margin: 0;
     padding: 0;
     list-style: none;
@@ -236,32 +240,28 @@ const artwork = { greptile: Greptile, blacksmith: Blacksmith, coderabbit: CodeRa
   .sponsors-page .does {
     font-size: var(--t-small);
   }
-  .sponsors:not(.sponsors-page) .donors:has(.names[hidden]) {
+  .support .donors:has(.names[hidden]) {
     display: none;
   }
   .community {
-    margin-top: var(--ardia-space-large);
+    row-gap: var(--ardia-space-large);
   }
-  .community > :global(*) {
+  .community > :global(:not(.companies)) {
     padding: clamp(24px, 2.3vw, 32px);
     border-radius: var(--radius-panel);
     background: var(--surface-card);
     box-shadow: var(--surface-ring);
   }
   .support {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    justify-content: center;
-    gap: var(--ardia-space-medium);
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) auto auto minmax(7rem, 1fr);
+    grid-template-columns: minmax(0, 1fr);
   }
-  .support:only-child {
+  .companies + .support {
     grid-column: 1 / -1;
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
   }
-  .support p {
+  .support > p {
+    grid-row: 2;
     max-width: 15ch;
     text-wrap: balance;
     font-size: 1.625rem;
@@ -270,10 +270,12 @@ const artwork = { greptile: Greptile, blacksmith: Blacksmith, coderabbit: CodeRa
     letter-spacing: -0.025em;
   }
   .give {
+    grid-row: 3;
+    margin-top: var(--ardia-space-medium);
+    justify-self: start;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    flex: none;
     min-height: var(--control-height-large);
     padding-inline: 20px;
     gap: 8px;
@@ -308,8 +310,29 @@ const artwork = { greptile: Greptile, blacksmith: Blacksmith, coderabbit: CodeRa
   .donors {
     margin-top: var(--ardia-space-page);
   }
+  .support .donors {
+    grid-row: 4;
+    contain: size;
+    display: flex;
+    flex-direction: column;
+  }
+  .support .names {
+    align-content: flex-start;
+    overflow-y: auto;
+  }
+  .support .names :global(.name) {
+    border-radius: var(--radius-tray);
+    font-size: var(--t-small);
+    line-height: 1.3;
+    padding: var(--ardia-space-tight) var(--ardia-space-small);
+  }
   .donors > .label {
+    display: flex;
+    justify-content: space-between;
     color: var(--ink-2);
+  }
+  .donors .label a {
+    text-underline-offset: 3px;
   }
   .names {
     display: flex;
@@ -385,11 +408,8 @@ const artwork = { greptile: Greptile, blacksmith: Blacksmith, coderabbit: CodeRa
     .community {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
-    .support,
-    .support:only-child {
+    .support {
       grid-column: 1 / -1;
-      flex-direction: column;
-      align-items: flex-start;
     }
   }
 </style>

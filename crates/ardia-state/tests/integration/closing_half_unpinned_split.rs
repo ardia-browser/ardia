@@ -57,13 +57,17 @@ fn count(w: &World, url: &str) -> usize {
 }
 
 #[test]
-fn closing_the_docked_half_removes_it_and_lists_it_once() {
+fn closing_the_docked_half_removes_it_and_reopens_it_once() {
     let mut s = docked_onto_a_pin();
     s.w.set_pin(&s.anchor, None);
     close(&mut s.w, &[&s.docked], false);
     assert!(!s.w.state.tabs.contains_key(&s.docked));
     assert_eq!(closed(&s.w), [DOCKED]);
     assert_eq!(s.w.active(&s.window), s.anchor);
+    s.w.act(Action::ReopenClosed { window: None });
+    check_invariants(&s.w.state);
+    assert_eq!((count(&s.w, ANCHOR), count(&s.w, DOCKED)), (1, 1));
+    assert!(closed(&s.w).is_empty());
 }
 
 #[test]

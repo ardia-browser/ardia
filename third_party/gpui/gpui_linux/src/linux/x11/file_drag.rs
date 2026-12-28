@@ -579,22 +579,26 @@ mod tests {
             walk
         }
 
-        fn questions(&self) -> impl Iterator<Item = (usize, usize, xproto::Window, Answer)> {
-            let mut all = Vec::new();
+        fn first_asked(&self, order: impl Fn(&Asked) -> Option<u32>) -> Option<(usize, usize)> {
+            let mut first: Option<(u32, usize, usize)> = None;
             for (index, drag) in self.drags.iter().enumerate() {
-                let heard = drag.outside.0.borrow();
-                let asked = heard.asked.iter().enumerate();
-                all.extend(asked.map(|(number, asked)| (index, number, asked.app, asked.answer)));
+                for (number, asked) in drag.outside.0.borrow().asked.iter().enumerate() {
+                    let Some(order) = order(asked) else { continue };
+                    if first.is_none_or(|(earliest, ..)| order < earliest) {
+                        first = Some((order, index, number));
+                    }
+                }
             }
-            all.into_iter()
+            first.map(|(_, index, number)| (index, number))
         }
 
-        fn answers(&mut self, index: usize, number: usize, yes: bool) {
+        fn answers(&mut self, index: usize, number: usize, says: impl Fn(bool) -> bool) {
             self.answers += 1;
             let drag = &mut self.drags[index];
             let heard = drag.outside.0.borrow();
             let (from, earlier) = (heard.asked[number].app, heard.asked[number].answer);
             let (count, waits) = (heard.asked.len(), heard.waits());
+            let yes = says(matches!(earlier, Answer::MayChange(true, ..)));
             drop(heard);
             let pause = drag.answered(from, yes);
             let heard = &mut *drag.outside.0.borrow_mut();
@@ -703,24 +707,20 @@ mod tests {
                     })
                 }
                 Step::Answer(from, yes) => {
-                    let is_open =
-                        |(.., app, answer): &(_, _, _, _)| (*app, *answer) == (from, Answer::Open);
-                    let open = self.questions().find(is_open);
-                    open.is_some_and(|(index, number, ..)| {
-                        self.answers(index, number, yes);
+                    let is_open = |asked: &Asked| asked.app == from && asked.answer == Answer::Open;
+                    let open = self.first_asked(|asked| is_open(asked).then_some(0));
+                    open.is_some_and(|(index, number)| {
+                        self.answers(index, number, |_| yes);
                         true
                     })
                 }
                 Step::AnswerAgain => {
-                    let latest = self
-                        .questions()
-                        .filter_map(|(index, number, _, answer)| match answer {
-                            Answer::MayChange(yes, order, _) => Some((order, index, number, yes)),
-                            _ => None,
-                        })
-                        .max();
-                    latest.is_some_and(|(_, index, number, yes)| {
-                        self.answers(index, number, !yes);
+                    let latest = self.first_asked(|asked| match asked.answer {
+                        Answer::MayChange(_, order, _) => Some(u32::MAX - order),
+                        _ => None,
+                    });
+                    latest.is_some_and(|(index, number)| {
+                        self.answers(index, number, |said| !said);
                         true
                     })
                 }
@@ -811,19 +811,18 @@ mod tests {
                     taken
                 }
                 Step::PauseEnds => loop {
-                    let oldest = self
-                        .questions()
-                        .filter_map(|(index, number, _, answer)| match answer {
-                            Answer::MayChange(yes, order, pause) => {
-                                Some((order, index, number, yes, pause))
-                            }
-                            _ => None,
-                        })
-                        .min();
-                    let Some((_, index, number, yes, pause)) = oldest else {
+                    let oldest = self.first_asked(|asked| match asked.answer {
+                        Answer::MayChange(_, order, _) => Some(order),
+                        _ => None,
+                    });
+                    let Some((index, number)) = oldest else {
                         break false;
                     };
                     let drag = &mut self.drags[index];
+                    let answer = drag.outside.0.borrow().asked[number].answer;
+                    let Answer::MayChange(yes, _, pause) = answer else {
+                        unreachable!()
+                    };
                     drag.outside.0.borrow_mut().asked[number].answer = Answer::Final(yes);
                     let Some(pause) = pause else { continue };
                     let state = |drag: &Drag| {
@@ -1006,24 +1005,26 @@ mod tests {
         let acted = STEPS.map(|_| AtomicUsize::new(0));
         let walk_from = |earlier: &[Step], first: usize, depth: u32, has_xres: bool| {
             let mut did = STEPS.map(|_| 0);
-            for mut code in 0..STEPS.len().pow(depth - 1) {
-                let steps = (1..depth).map(|_| {
-                    let step = code % STEPS.len();
-                    code /= STEPS.len();
-                    step
-                });
+            for sequence in 0..STEPS.len().pow(depth - 1) {
                 let mut trail = Trail(earlier.to_vec());
                 let mut walk = Walk::new(has_xres);
                 for step in earlier {
                     assert!(walk.take(*step), "each earlier step does something");
-                    walk.check();
+                    if sequence == 0 {
+                        walk.check();
+                    }
                 }
                 let has_dropped = walk.drags[0].outside.0.borrow().has_dropped();
                 assert_eq!(has_dropped, earlier.len() == DROPPED_BEFORE.len());
-                for step in [first].into_iter().chain(steps) {
+                let (mut step, mut later) = (first, sequence);
+                for _ in 0..depth {
                     trail.0.push(STEPS[step]);
                     did[step] += usize::from(walk.take(STEPS[step]));
-                    walk.check();
+                    let first_time_here = later == 0;
+                    if first_time_here {
+                        walk.check();
+                    }
+                    (step, later) = (later % STEPS.len(), later / STEPS.len());
                 }
                 for step in [Step::LoseTheRelease, Step::TimeOut, Step::TimeOut] {
                     walk.take(step);

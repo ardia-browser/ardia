@@ -604,6 +604,18 @@ mod tests {
     }
 
     #[test]
+    fn the_mac_bridge_always_passes_the_agreed_document_and_popup_limit() {
+        let bridge = include_str!("macos/bridge.mm");
+        for (selector, field) in [
+            ("closeNowLeavingDocument", "document"),
+            ("setPopupMaxHeight", "height"),
+        ] {
+            assert!(bridge.contains(&format!("[tab {selector}:Int(a, @\"{field}\")]")));
+            assert!(!bridge.contains(&format!("respondsToSelector:@selector({selector}:)")));
+        }
+    }
+
+    #[test]
     fn command_names_match_their_tags() {
         let commands = [
             TabCommand::GoForward,

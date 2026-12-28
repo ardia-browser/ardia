@@ -7,7 +7,7 @@ use x11rb::{
     protocol::{
         Event,
         res::{ClientIdMask, ClientIdSpec, ConnectionExt as _},
-        xinput,
+        sync, xinput,
         xproto::{
             self, AtomEnum, ClientMessageEvent, ConnectionExt as _, CreateWindowAux, EventMask,
             Grab, GrabMode, KeyButMask, ModMask, NotifyMode, PropMode, SelectionNotifyEvent,
@@ -118,11 +118,34 @@ impl Outside for Wire {
         get_reply(|| "X11: a drop's window is gone", cookie).is_ok()
     }
 
+    fn takes_the_selection(&self, at: xproto::Timestamp) -> bool {
+        let (source, selection) = (self.source, self.atoms.XdndSelection);
+        let taken = self.xcb.set_selection_owner(source, selection, at);
+        check_reply(|| "X11: taking the drag selection failed", taken).log_err();
+        self.selection_owner() == Some(source)
+    }
+
     fn owns_the_selection(&self) -> bool {
-        let cookie = self.xcb.get_selection_owner(self.atoms.XdndSelection);
-        let reply = get_reply(|| "X11: finding the drag selection's owner failed", cookie);
         let ours = self.xcb.setup();
-        reply.is_ok_and(|reply| reply.owner & !ours.resource_id_mask == ours.resource_id_base)
+        let is_ours = |owner| owner & !ours.resource_id_mask == ours.resource_id_base;
+        self.selection_owner().is_some_and(is_ours)
+    }
+
+    fn nobody_owns_the_selection(&self) -> bool {
+        self.selection_owner() == Some(x11rb::NONE)
+    }
+
+    fn next_time(&self) -> Option<xproto::Timestamp> {
+        let failed = || "X11: asking for the server's time failed";
+        let listed = get_reply(failed, sync::list_system_counters(&self.xcb)).log_err()?;
+        let mut counters = listed.counters.iter();
+        let clock = counters.find(|counter| counter.name == b"SERVERTIME")?;
+        let time = || {
+            let cookie = sync::query_counter(&self.xcb, clock.counter);
+            Some(get_reply(failed, cookie).log_err()?.counter_value.lo)
+        };
+        let now = time()?;
+        std::iter::repeat_with(time).find(|time| *time != Some(now))?
     }
 
     fn send(&self, target: Target, message: Message) {
@@ -162,6 +185,12 @@ impl Outside for Wire {
 }
 
 impl Wire {
+    fn selection_owner(&self) -> Option<xproto::Window> {
+        let cookie = self.xcb.get_selection_owner(self.atoms.XdndSelection);
+        let reply = get_reply(|| "X11: finding the drag selection's owner failed", cookie);
+        reply.ok().map(|reply| reply.owner)
+    }
+
     fn number(&self, window: xproto::Window, property: xproto::Atom) -> Option<u32> {
         let cookie = self
             .xcb
@@ -235,8 +264,6 @@ fn create_source(state: &X11ClientState, root: xproto::Window) -> anyhow::Result
     let unmanaged = CreateWindowAux::new().override_redirect(1);
     let created = xcb.create_window(0, source, root, -1, -1, 1, 1, 0, kind, 0, &unmanaged);
     check_reply(|| "X11: creating a drag's window failed", created)?;
-    let owned = xcb.set_selection_owner(source, state.atoms.XdndSelection, x11rb::CURRENT_TIME);
-    check_reply(|| "X11: taking the drag selection failed", owned)?;
     Ok(source)
 }
 
@@ -284,10 +311,6 @@ impl X11Client {
         let Some(source) = create_source(&state, root).log_err() else {
             return false;
         };
-        if let Some(xdnd) = &mut state.xdnd_state {
-            xdnd.window_knows(false);
-        }
-        grab_escape(&state);
         let paths = files.entries().iter().map(|(path, _)| path.clone());
         let wire = Wire {
             client: state.this.clone(),
@@ -297,8 +320,19 @@ impl X11Client {
             x_window: window.x_window,
             uri_list,
         };
-        let drag = DragSource::new(wire, window.x_window, ExternalPaths(paths.collect()));
+        let paths = ExternalPaths(paths.collect());
+        let (gesture, last) = (state.pointer_time, state.drags.last());
+        let Some(drag) = DragSource::new(wire, window.x_window, paths, gesture, last) else {
+            log::warn!("X11: a drag didn't get the drag selection, so it doesn't start");
+            state.xcb_connection.destroy_window(source).log_err();
+            xcb_flush(&state.xcb_connection);
+            return false;
+        };
         state.drags.push(drag);
+        if let Some(xdnd) = &mut state.xdnd_state {
+            xdnd.window_knows(false);
+        }
+        grab_escape(&state);
         let (client, common) = (state.this.clone(), state.common.borrow());
         let background = common.background_executor.clone();
         let checks = async move {
@@ -391,8 +425,11 @@ impl X11Client {
             Event::FocusOut(focus) if focus.mode == NotifyMode::GRAB => {
                 self.external_drag_has_the_pointer()
             }
-            Event::XinputMotion(event) => {
-                self.0.borrow_mut().pointer_at = Some(PointerAt::of(event));
+            Event::XinputButtonPress(at) | Event::XinputMotion(at) => {
+                let has_moved = matches!(event, Event::XinputMotion(_));
+                let state = &mut *self.0.borrow_mut();
+                state.pointer_at = has_moved.then(|| PointerAt::of(at));
+                state.pointer_time = at.time;
                 false
             }
             _ => false,
@@ -409,7 +446,6 @@ impl X11Client {
     }
 
     pub(super) fn external_drag_takes_press(&self, event: &xinput::ButtonPressEvent) -> bool {
-        self.0.borrow_mut().pointer_at = None;
         if event.detail == LEFT_BUTTON {
             self.with_held_drag(DragSource::lost_its_button);
         }

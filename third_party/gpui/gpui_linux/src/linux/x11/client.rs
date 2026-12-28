@@ -249,6 +249,7 @@ pub struct X11ClientState {
     pub(crate) xdnd_state: Option<Xdnd>,
     pub(super) drags: Vec<DragSource>,
     pub(super) pointer_at: Option<PointerAt>,
+    pub(super) pointer_time: xproto::Timestamp,
     pub(crate) fast_dragged_out: crate::fast::x11_pointer_exit::DraggedOut,
 }
 
@@ -657,6 +658,7 @@ impl X11Connection {
                 xdnd_state: None,
                 drags: Vec::new(),
                 pointer_at: None,
+                pointer_time: x11rb::CURRENT_TIME,
                 fast_dragged_out: crate::fast::x11_pointer_exit::DraggedOut::default(),
             })
         })));

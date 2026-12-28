@@ -14,7 +14,10 @@ pub(super) trait Outside {
     fn under(&self, at: PointerAt) -> Over;
     fn app(&self, window: xproto::Window) -> App;
     fn exists(&self, window: xproto::Window) -> bool;
+    fn takes_the_selection(&self, at: xproto::Timestamp) -> bool;
     fn owns_the_selection(&self) -> bool;
+    fn nobody_owns_the_selection(&self) -> bool;
+    fn next_time(&self) -> Option<xproto::Timestamp>;
     fn send(&self, target: Target, message: Message);
     fn tell(&self, window: xproto::Window, event: FileDropEvent);
     fn free_escape(&self);
@@ -32,7 +35,8 @@ pub(super) struct FileDrag<O: Outside> {
     pub(super) outside: O,
     window: Option<xproto::Window>,
     paths: ExternalPaths,
-    began: Option<xproto::Timestamp>,
+    began: xproto::Timestamp,
+    latest: xproto::Timestamp,
     lost_the_selection_at: Option<xproto::Timestamp>,
     over: Over,
     question: Question,
@@ -109,31 +113,55 @@ pub(super) struct Target {
 }
 
 impl<O: Outside> FileDrag<O> {
-    pub(super) fn new(outside: O, window: xproto::Window, paths: ExternalPaths) -> Self {
-        Self {
+    pub(super) fn new(
+        outside: O,
+        window: xproto::Window,
+        paths: ExternalPaths,
+        gesture: xproto::Timestamp,
+        last: Option<&Self>,
+    ) -> Option<Self> {
+        let is_later = gesture != x11rb::CURRENT_TIME
+            && last.is_none_or(|last| !is_since(gesture, last.latest));
+        let takes_it = |at: &xproto::Timestamp| outside.takes_the_selection(*at);
+        let in_time = Some(gesture).filter(takes_it).filter(|_| is_later);
+        let began = in_time.or_else(|| {
+            let now = outside.next_time()?;
+            let is_free = outside.nobody_owns_the_selection() || outside.owns_the_selection();
+            Some(now).filter(|now| is_free && takes_it(now))
+        })?;
+        Some(Self {
             outside,
             window: Some(window),
             paths,
-            began: None,
+            began,
+            latest: began,
             lost_the_selection_at: None,
             over: Over::Nothing,
             question: Question::Closed,
             held_back: None,
             stage: Stage::Held,
             until: Instant::now(),
-        }
+        })
     }
 
     pub(super) fn moved(&mut self, at: PointerAt) {
         if self.window.is_none() {
             return;
         }
-        self.began.get_or_insert(at.time);
+        let at = self.in_turn(at);
         if self.is_held() && self.question != Question::Closed {
             self.held_back = Some(at);
         } else {
             self.follow(at);
         }
+    }
+
+    fn in_turn(&mut self, at: PointerAt) -> PointerAt {
+        if is_since(self.latest, at.time) {
+            self.latest = at.time;
+        }
+        let time = self.latest;
+        PointerAt { time, ..at }
     }
 
     fn follow(&mut self, at: PointerAt) {
@@ -210,6 +238,7 @@ impl<O: Outside> FileDrag<O> {
     }
 
     pub(super) fn released(&mut self, at: PointerAt) {
+        let at = self.in_turn(at);
         self.enter(Stage::Released(at), ANSWER_LIMIT);
         self.moved(at);
         if let Over::Own(window, position) = self.over {
@@ -317,8 +346,8 @@ pub(super) fn drag_asked_for<O: Outside>(
     requestor: xproto::Window,
 ) -> Option<&FileDrag<O>> {
     if time != x11rb::CURRENT_TIME {
-        let is_past = |at| time.wrapping_sub(at) as i32 >= 0;
-        let latest = drags.iter().rfind(|drag| drag.began.is_some_and(is_past));
+        let is_past = |at| is_since(at, time);
+        let latest = drags.iter().rfind(|drag| is_past(drag.began));
         let latest = latest.filter(|drag| !drag.lost_the_selection_at.is_some_and(is_past));
         return latest.filter(|drag| matches!(drag.over, Over::Other(_)));
     }
@@ -330,6 +359,10 @@ pub(super) fn drag_asked_for<O: Outside>(
     only(offered()).or_else(|| {
         only(offered().filter(has_its_window)).filter(|drag| std::ptr::eq(*drag, newest))
     })
+}
+
+fn is_since(start: xproto::Timestamp, time: xproto::Timestamp) -> bool {
+    time.wrapping_sub(start) as i32 >= 0
 }
 
 fn only<T>(mut found: impl Iterator<Item = T>) -> Option<T> {
@@ -382,9 +415,20 @@ mod tests {
         CloseTheOldestsWindow,
         CloseTheNewestsWindow,
         AnotherProgramDrags,
+        AnotherProgramIsDone,
         HearOfALoss,
         PauseEnds,
         TimeOut,
+        DragBeforeArdiaReads,
+        ReadTheGesture,
+    }
+
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    enum Owner {
+        #[default]
+        Nobody,
+        AnotherProgram,
+        Drag(usize),
     }
 
     #[derive(Default)]
@@ -463,12 +507,33 @@ mod tests {
         looked_at: Cell<xproto::Window>,
         run: Cell<u32>,
         has_xres: bool,
-        taken: Cell<bool>,
+        now: Cell<xproto::Timestamp>,
+        owner: Cell<Owner>,
+        owned_since: Cell<xproto::Timestamp>,
+        others: RefCell<Vec<xproto::Timestamp>>,
         unheard_losses: RefCell<VecDeque<(usize, xproto::Timestamp)>>,
         asks: Cell<u32>,
     }
 
     impl World {
+        fn time_passes(&self) -> xproto::Timestamp {
+            self.now.set(self.now.get().wrapping_add(1).max(1));
+            self.now.get()
+        }
+
+        fn is_taken(&self) -> bool {
+            !matches!(self.owner.get(), Owner::Drag(_))
+        }
+
+        fn has_changed_since(&self, time: xproto::Timestamp) -> bool {
+            (self.owned_since.get().wrapping_sub(time) as i32) > 0
+        }
+
+        fn set_owner(&self, owner: Owner, at: xproto::Timestamp) {
+            self.owner.set(owner);
+            self.owned_since.set(at);
+        }
+
         fn under_the_pointer(&self) -> xproto::Window {
             let mut window = self.pointed_at.get();
             while self.closed.get() & 1 << window != 0 {
@@ -520,8 +585,27 @@ mod tests {
             !self.0.borrow().window_closed
         }
 
+        fn takes_the_selection(&self, at: xproto::Timestamp) -> bool {
+            assert_ne!(at, x11rb::CURRENT_TIME, "it says since when");
+            let is_past = self.1.now.get().wrapping_sub(at) as i32 >= 0;
+            assert!(is_past, "the server ignores a time that is still to come");
+            let owner = Owner::Drag(self.0.borrow().number);
+            if !self.1.has_changed_since(at) {
+                self.1.set_owner(owner, at);
+            }
+            self.1.owner.get() == owner
+        }
+
         fn owns_the_selection(&self) -> bool {
-            !self.1.taken.get()
+            !self.1.is_taken()
+        }
+
+        fn nobody_owns_the_selection(&self) -> bool {
+            self.1.owner.get() == Owner::Nobody
+        }
+
+        fn next_time(&self) -> Option<xproto::Timestamp> {
+            Some(self.1.time_passes())
         }
 
         fn send(&self, target: Target, message: Message) {
@@ -563,7 +647,7 @@ mod tests {
                 }
                 Message::Drop(time) => {
                     assert!(heard.button_up, "a drop needs a release");
-                    assert!(!self.1.taken.get(), "the app would ask another program");
+                    assert!(!self.1.is_taken(), "the app would ask another program");
                     assert_eq!(heard.pointer.map(|at| at.time), Some(time));
                     let last = heard
                         .asked
@@ -617,7 +701,7 @@ mod tests {
 
     struct Walk {
         drags: Vec<Drag>,
-        time: xproto::Timestamp,
+        unread: VecDeque<[xproto::Timestamp; 2]>,
         world: Rc<World>,
         begun: usize,
         answers: u32,
@@ -627,9 +711,11 @@ mod tests {
         fn new(has_xres: bool) -> Self {
             let mut walk = Self {
                 drags: Vec::new(),
-                time: xproto::Timestamp::MAX - 3,
+                unread: VecDeque::new(),
                 world: Rc::new(World {
                     has_xres,
+                    now: Cell::new(xproto::Timestamp::MAX - 3),
+                    owned_since: Cell::new(xproto::Timestamp::MAX - 3),
                     asks: Cell::new(ASKS_IN_THE_WALK),
                     ..World::default()
                 }),
@@ -675,25 +761,50 @@ mod tests {
             };
         }
 
-        fn time_passes(&mut self) {
-            self.time = self.time.wrapping_add(1).max(1);
+        fn begins(&mut self, gesture: xproto::Timestamp) -> bool {
+            self.lose_the_release();
+            let heard = Heard {
+                number: self.begun + 1,
+                ..Heard::default()
+            };
+            let outside = Recorder(RefCell::new(heard), self.world.clone());
+            let is_anothers = self.world.owner.get() == Owner::AnotherProgram
+                && self.world.has_changed_since(gesture);
+            let (paths, last) = (ExternalPaths::default(), self.drags.last());
+            let drag = Drag::new(outside, OWN, paths, gesture, last);
+            assert_eq!(
+                drag.is_none(),
+                is_anothers,
+                "only a program that took the selection after the gesture keeps a drag from starting"
+            );
+            let Some(drag) = drag else { return false };
+            self.begun += 1;
+            drag.outside.0.borrow_mut().began = Some(self.world.owned_since.get());
+            self.drags.push(drag);
+            true
         }
 
         fn point_at(&mut self, act: impl FnOnce(&mut Drag, PointerAt)) -> bool {
-            self.time_passes();
-            let at = PointerAt {
-                root: 9,
-                x: 0,
-                y: 0,
-                time: self.time,
-            };
+            let time = self.world.time_passes();
+            self.point_at_time(time, act)
+        }
+
+        fn point_at_time(
+            &mut self,
+            time: xproto::Timestamp,
+            act: impl FnOnce(&mut Drag, PointerAt),
+        ) -> bool {
+            let (root, x, y) = (9, time as i16, 0);
+            let at = PointerAt { root, x, y, time };
             let held = self.drags.last_mut().filter(|drag| drag.is_held());
             let Some(drag) = held else { return false };
             let mut heard = drag.outside.0.borrow_mut();
             let goes_on = heard.ended == 0;
             if goes_on {
-                heard.began.get_or_insert(at.time);
-                heard.pointer = Some(at);
+                let began = heard.began.expect("a drag has a beginning");
+                let is_older = (began.wrapping_sub(time) as i32) > 0;
+                let time = if is_older { began } else { time };
+                heard.pointer = Some(PointerAt { time, ..at });
             }
             drop(heard);
             act(drag, at);
@@ -717,6 +828,20 @@ mod tests {
             }
         }
 
+        fn let_go_at(&mut self, time: xproto::Timestamp) -> bool {
+            let taken = self.world.is_taken();
+            let window = self.world.under_the_pointer();
+            self.point_at_time(time, |drag, at| {
+                drag.outside.0.borrow_mut().button_up = true;
+                drag.outside.0.borrow_mut().let_go_over = window;
+                drag.released(at);
+                let heard = &mut *drag.outside.0.borrow_mut();
+                heard.gives_up_at = Some(drag.until);
+                let waits = heard.app.is_some();
+                assert!(!taken || !waits, "no answer can bring a drop");
+            })
+        }
+
         fn lose_the_release(&mut self) -> bool {
             self.drags.last_mut().is_some_and(|drag| {
                 let was_up = std::mem::replace(&mut drag.outside.0.borrow_mut().button_up, true);
@@ -733,37 +858,48 @@ mod tests {
 
         fn act(&mut self, step: Step) -> bool {
             let beside_a_newer_drag = self.drags.len() > 1;
+            let is_the_users = matches!(
+                step,
+                Step::MoveTo(_)
+                    | Step::Release
+                    | Step::LoseTheRelease
+                    | Step::Escape
+                    | Step::PressAgain
+            );
+            if is_the_users && !self.unread.is_empty() {
+                return false;
+            }
             match step {
                 Step::MoveTo(window) => {
                     self.world.pointed_at.set(window);
                     self.point_at(|drag, at| drag.moved(at))
                 }
                 Step::Release => {
-                    let taken = self.world.taken.get();
-                    let window = self.world.under_the_pointer();
-                    self.point_at(|drag, at| {
-                        drag.outside.0.borrow_mut().button_up = true;
-                        drag.outside.0.borrow_mut().let_go_over = window;
-                        drag.released(at);
-                        let heard = &mut *drag.outside.0.borrow_mut();
-                        heard.gives_up_at = Some(drag.until);
-                        let waits = heard.app.is_some();
-                        assert!(!taken || !waits, "no answer can bring a drop");
-                    })
+                    let now = self.world.time_passes();
+                    self.let_go_at(now)
                 }
                 Step::LoseTheRelease => self.lose_the_release(),
                 Step::PressAgain => {
-                    self.lose_the_release();
-                    self.world.taken.set(false);
-                    self.begun += 1;
-                    let heard = Heard {
-                        number: self.begun,
-                        ..Heard::default()
-                    };
-                    let outside = Recorder(RefCell::new(heard), self.world.clone());
-                    let drag = Drag::new(outside, OWN, ExternalPaths::default());
-                    self.drags.push(drag);
+                    let now = self.world.time_passes();
+                    self.begins(now)
+                }
+                Step::DragBeforeArdiaReads => {
+                    let times = [(); 2].map(|_| self.world.time_passes());
+                    self.unread.push_back(times);
                     true
+                }
+                Step::ReadTheGesture => {
+                    let Some([gesture, let_go]) = self.unread.pop_front() else {
+                        return false;
+                    };
+                    let begins = self.begins(gesture);
+                    if begins {
+                        self.point_at_time(gesture, |drag, at| drag.moved(at));
+                    }
+                    if begins && !self.unread.is_empty() {
+                        self.let_go_at(let_go);
+                    }
+                    begins
                 }
                 Step::Escape => {
                     let held = self.drags.last_mut().filter(|drag| drag.is_held());
@@ -878,20 +1014,33 @@ mod tests {
                     !heard.button_up || beside_a_newer_drag
                 }),
                 Step::AnotherProgramDrags => {
-                    let takes_it = !self.world.taken.replace(true);
-                    if takes_it {
-                        self.time_passes();
-                        let loss = (self.begun, self.time);
-                        self.world.unheard_losses.borrow_mut().push_back(loss);
+                    let owner = self.world.owner.get();
+                    if owner == Owner::AnotherProgram {
+                        return false;
                     }
-                    takes_it
+                    let now = self.world.time_passes();
+                    self.world.set_owner(Owner::AnotherProgram, now);
+                    self.world.others.borrow_mut().push(now);
+                    if let Owner::Drag(loser) = owner {
+                        let mut losses = self.world.unheard_losses.borrow_mut();
+                        losses.push_back((loser, now));
+                    }
+                    true
+                }
+                Step::AnotherProgramIsDone => {
+                    let is_its = self.world.owner.get() == Owner::AnotherProgram;
+                    if is_its {
+                        let now = self.world.time_passes();
+                        self.world.set_owner(Owner::Nobody, now);
+                    }
+                    is_its
                 }
                 Step::HearOfALoss => {
                     let loss = self.world.unheard_losses.borrow_mut().pop_front();
                     let Some((loser, taken_at)) = loss else {
                         return false;
                     };
-                    let taken = self.world.taken.get();
+                    let taken = self.world.is_taken();
                     let had_begun = |drag: &&mut Drag| drag.outside.0.borrow().number <= loser;
                     for drag in self.drags.iter_mut().filter(had_begun) {
                         let its_app = |drag: &Drag| {
@@ -933,7 +1082,7 @@ mod tests {
                             Some((asked, dropped))
                         }
                         _ if asked == 0 => Some((1, false)),
-                        _ if yes => (!self.world.taken.get()).then_some((asked, true)),
+                        _ if yes => (!self.world.is_taken()).then_some((asked, true)),
                         _ => {
                             (asked <= self.world.asks.get() as usize).then_some((asked + 1, false))
                         }
@@ -1018,6 +1167,15 @@ mod tests {
                     );
                 }
             }
+            let unheard = self.world.unheard_losses.borrow();
+            for time in self.world.others.borrow().iter() {
+                let is_later = |(_, lost_at): &(_, u32)| !is_since(*lost_at, *time);
+                let is_heard = unheard.iter().all(is_later);
+                assert!(
+                    !is_heard || asked(*time, OWN).is_none(),
+                    "a request for another program's drag gets none of our files"
+                );
+            }
             for app in [APP, OTHER_APP] {
                 let is_its = |drag: &&Drag| {
                     let heard = drag.outside.0.borrow();
@@ -1053,7 +1211,7 @@ mod tests {
 
     #[test]
     fn every_short_sequence_ends_once_and_drops_only_on_a_yes() {
-        const STEPS: [Step; 22] = [
+        const STEPS: [Step; 25] = [
             Step::MoveTo(APP),
             Step::MoveTo(OTHER_APP),
             Step::MoveTo(OWN),
@@ -1076,6 +1234,22 @@ mod tests {
             Step::HearOfALoss,
             Step::PauseEnds,
             Step::TimeOut,
+            Step::AnotherProgramIsDone,
+            Step::DragBeforeArdiaReads,
+            Step::ReadTheGesture,
+        ];
+        const WITHOUT_LAG: usize = 22;
+        const LAGS: [Step; 3] = [
+            Step::MoveTo(APP),
+            Step::DragBeforeArdiaReads,
+            Step::AnotherProgramDrags,
+        ];
+        const LAGS_BEHIND_TWO_DRAGS: [Step; 5] = [
+            Step::MoveTo(APP),
+            Step::DragBeforeArdiaReads,
+            Step::DragBeforeArdiaReads,
+            Step::AnotherProgramDrags,
+            Step::AnotherProgramIsDone,
         ];
         const DROPPED_BEFORE: [Step; 8] = [
             Step::MoveTo(APP),
@@ -1113,7 +1287,12 @@ mod tests {
         let acted = STEPS.map(|_| AtomicUsize::new(0));
         let walk_from = |earlier: &[Step], first: usize, depth: u32, has_xres: bool| {
             let mut did = STEPS.map(|_| 0);
-            for sequence in 0..STEPS.len().pow(depth - 1) {
+            let steps = if depth == DEPTH {
+                WITHOUT_LAG
+            } else {
+                STEPS.len()
+            };
+            for sequence in 0..steps.pow(depth - 1) {
                 let mut trail = Trail(earlier.to_vec());
                 let mut walk = Walk::new(has_xres);
                 for step in earlier {
@@ -1132,8 +1311,9 @@ mod tests {
                     if first_time_here {
                         walk.check();
                     }
-                    (step, later) = (later % STEPS.len(), later / STEPS.len());
+                    (step, later) = (later % steps, later / steps);
                 }
+                walk.unread.clear();
                 for step in [Step::LoseTheRelease, Step::TimeOut, Step::TimeOut] {
                     walk.take(step);
                     walk.check();
@@ -1146,11 +1326,17 @@ mod tests {
         };
         std::thread::scope(|scope| {
             let walk_from = &walk_from;
-            for first in 0..STEPS.len() {
+            for first in 0..WITHOUT_LAG {
                 scope.spawn(move || walk_from(&[], first, DEPTH, true));
                 scope.spawn(move || walk_from(&DROPPED_BEFORE, first, DEPTH, true));
-                scope.spawn(move || walk_from(&DROPPED_BEFORE, first, DEPTH - 1, false));
                 scope.spawn(move || walk_from(&ASKED_AGAIN, first, DEPTH, true));
+            }
+            for first in 0..STEPS.len() {
+                scope.spawn(move || walk_from(&[], first, DEPTH - 1, true));
+                scope.spawn(move || walk_from(&LAGS, first, DEPTH - 1, true));
+                scope.spawn(move || walk_from(&LAGS_BEHIND_TWO_DRAGS, first, DEPTH - 1, true));
+                scope.spawn(move || walk_from(&DROPPED_BEFORE, first, DEPTH - 1, true));
+                scope.spawn(move || walk_from(&DROPPED_BEFORE, first, DEPTH - 1, false));
                 scope.spawn(move || walk_from(&LET_GO_BEFORE_THE_ANSWER, first, DEPTH - 1, true));
                 scope.spawn(move || walk_from(&ANSWERED_TWICE_WHILE_HELD, first, DEPTH - 1, true));
                 scope.spawn(move || walk_from(&BACK_BEFORE_THE_ANSWER, first, DEPTH - 1, true));
@@ -1239,6 +1425,47 @@ mod tests {
             assert!(walk.take(step), "each step does something");
         }
         walk.check();
+    }
+
+    #[test]
+    fn a_drag_read_late_gets_no_time_of_another_programs() {
+        for its_drag_is_over in [false, true] {
+            let mut walk = Walk::new(true);
+            walk.take(Step::MoveTo(APP));
+            walk.take(Step::DragBeforeArdiaReads);
+            walk.take(Step::AnotherProgramDrags);
+            let its_time = walk.world.now.get();
+            if its_drag_is_over {
+                walk.take(Step::AnotherProgramIsDone);
+            }
+            assert_eq!(walk.take(Step::ReadTheGesture), its_drag_is_over);
+            walk.check();
+            let gets_ours = drag_asked_for(&walk.drags, its_time, APP + TO_ITS_PROXY).is_some();
+            assert!(!gets_ours, "its time belongs to the other program");
+            let owner = walk.world.owner.get();
+            assert_eq!(owner == Owner::AnotherProgram, !its_drag_is_over);
+        }
+    }
+
+    #[test]
+    fn two_drags_never_share_a_time() {
+        for another_drags_between in [false, true] {
+            let mut walk = Walk::new(true);
+            for step in [Step::MoveTo(APP), Step::Release] {
+                assert!(walk.take(step), "each step does something");
+            }
+            let let_go = walk.world.now.get();
+            if another_drags_between {
+                walk.world.set_owner(Owner::AnotherProgram, let_go);
+            }
+            assert!(walk.begins(let_go), "a drag in the same instant begins");
+            let [older, newer] = &walk.drags[..] else {
+                panic!("the older drag waits for its app");
+            };
+            assert!(!is_since(newer.began, older.latest));
+            let asked_for = drag_asked_for(&walk.drags, let_go, APP + TO_ITS_PROXY);
+            assert!(asked_for.is_some_and(|drag| std::ptr::eq(drag, older)));
+        }
     }
 
     struct Trail(Vec<Step>);

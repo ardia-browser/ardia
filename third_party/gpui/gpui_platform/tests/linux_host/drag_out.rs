@@ -19,6 +19,8 @@ const INSIDE_SOURCE: (i16, i16) = (300, 200);
 const BESIDE_SOURCE: (i16, i16) = (50, 50);
 const RECEIVER: (i16, i16) = (700, 100);
 const OVER_RECEIVER: (i16, i16) = (750, 150);
+const SECOND_RECEIVER: (i16, i16) = (700, 500);
+const OVER_SECOND_RECEIVER: (i16, i16) = (750, 550);
 const OVER_NOTHING: (i16, i16) = (1200, 900);
 const CHECK_INTERVAL: Duration = Duration::from_millis(250);
 const A_BUSY_APPS_ANSWER: Duration = Duration::from_millis(2500);
@@ -54,6 +56,7 @@ struct Receiver<'a> {
     last_position: (i16, i16),
     asked_there: usize,
     version: u32,
+    moved_at: xproto::Timestamp,
     dropped_at: xproto::Timestamp,
 }
 
@@ -65,6 +68,14 @@ impl<'a> Receiver<'a> {
         let window = child_window(&xcb, frame, (10, 30), 160);
         child_window(&xcb, window, (0, 0), 160);
         set_u32(&xcb, window, b"XdndAware", xproto::AtomEnum::ATOM, version);
+        xcb.sync().unwrap();
+        Self::on(host, xcb, window, manner)
+    }
+
+    fn second(host: &'a PollLoop, manner: Manner) -> Self {
+        let (xcb, _) = x11rb::connect(None).expect("a second receiving X client");
+        let window = child_window(&xcb, pointers_root(&xcb), SECOND_RECEIVER, 160);
+        set_u32(&xcb, window, b"XdndAware", xproto::AtomEnum::ATOM, 5);
         xcb.sync().unwrap();
         Self::on(host, xcb, window, manner)
     }
@@ -115,6 +126,7 @@ impl<'a> Receiver<'a> {
             last_position: (0, 0),
             asked_there: 0,
             version: 0,
+            moved_at: 0,
             dropped_at: 0,
         }
     }
@@ -170,10 +182,12 @@ impl<'a> Receiver<'a> {
         assert!(!is_over || source == self.source, "one drag at a time");
         if is(b"XdndEnter") {
             assert_eq!(position, atom(&self.xcb, b"text/uri-list"));
+            let program = !self.xcb.setup().resource_id_mask;
+            let owner = drag_owner(&self.xcb);
             assert_eq!(
-                source,
-                drag_owner(&self.xcb),
-                "the source owns the selection"
+                owner & program,
+                source & program,
+                "Ardia owns the selection"
             );
             self.source = source;
             self.version = flags >> 24;
@@ -183,6 +197,7 @@ impl<'a> Receiver<'a> {
             }
         } else if is(b"XdndPosition") {
             assert_ne!(time, 0, "a position carries the time of the pointer's move");
+            self.moved_at = time;
             assert_eq!(action, atom(&self.xcb, b"XdndActionCopy"));
             let position = ((position >> 16) as i16, position as i16);
             let is_there = position == self.last_position;
@@ -347,6 +362,7 @@ struct Source<'a> {
     at: Rc<Cell<Point<Pixels>>>,
     armed: Rc<Cell<bool>>,
     file: Rc<Cell<&'static str>>,
+    next_file: Rc<Cell<Option<&'static str>>>,
 }
 
 impl<'a> Source<'a> {
@@ -363,11 +379,13 @@ impl<'a> Source<'a> {
         let told = Rc::new(RefCell::new(Vec::new()));
         let moves = Rc::new(Cell::new(0));
         let file = Rc::new(Cell::new(FILE));
+        let next_file = Rc::new(Cell::new(None));
         let at = Rc::new(Cell::new(Point::default()));
         let armed = Rc::new(Cell::new(false));
         window.on_input(Box::new({
             let (window, told, moves) = (Rc::downgrade(&window), told.clone(), moves.clone());
             let (file, at, armed) = (file.clone(), at.clone(), armed.clone());
+            let next_file = next_file.clone();
             move |input| {
                 match input {
                     PlatformInput::MouseDown(event) if event.button == MouseButton::Left => {
@@ -379,7 +397,10 @@ impl<'a> Source<'a> {
                     PlatformInput::MouseMove(_) if armed.take() => {
                         let files = FileDragPaths::new([(PathBuf::from(file.get()), false)]);
                         let window = window.upgrade().expect("the source window is open");
-                        assert!(window.start_external_drag(&ExternalDragPayload::Files(files)));
+                        if !window.start_external_drag(&ExternalDragPayload::Files(files)) {
+                            told.borrow_mut().push("not started");
+                        }
+                        file.set(next_file.take().unwrap_or(file.get()));
                     }
                     PlatformInput::MouseMove(_) => moves.set(moves.get() + 1),
                     PlatformInput::KeyDown(event) if event.keystroke.key == "escape" => {
@@ -412,6 +433,7 @@ impl<'a> Source<'a> {
             at,
             armed,
             file,
+            next_file,
         }
     }
 
@@ -436,6 +458,16 @@ impl<'a> Source<'a> {
         fake_pointer(self.engine, xproto::BUTTON_PRESS_EVENT, 1, None);
         self.host.pump_for(Duration::from_millis(20));
         self.armed.set(armed);
+    }
+
+    fn drags_unread(&self, over: Option<(i16, i16)>) {
+        fake_pointer(self.engine, xproto::BUTTON_PRESS_EVENT, 1, None);
+        point_at(self.engine, BESIDE_SOURCE);
+        if let Some(over) = over {
+            point_at(self.engine, over);
+            let_go(self.engine);
+            point_at(self.engine, INSIDE_SOURCE);
+        }
     }
 
     fn starts_by_itself(&self) {
@@ -638,6 +670,10 @@ pub(super) fn run(host: &PollLoop, platform: &Rc<dyn Platform>, engine: &RustCon
     a_lost_selection_nobody_took_changes_nothing(&source);
     a_drop_sent_before_another_programs_drag_stays_a_drop(&source);
     a_loss_heard_after_the_next_drag_began_still_counts(&source);
+    a_drag_read_too_late_leaves_another_programs_alone(&source);
+    a_drag_read_after_another_programs_was_over_still_lands(&source);
+    two_drags_read_at_once_keep_their_own_files(&source);
+    a_drag_starts_right_after_another_programs(&source);
     another_programs_link_and_text_land_while_a_drop_waits(&source);
     another_programs_drag_and_ours_in_every_order(&source);
     a_silent_app_soon_lets_the_pointer_go(&source);
@@ -1086,11 +1122,15 @@ fn a_closed_window_gets_no_older_drops_file(source: &Source) {
 }
 
 fn another_program_drags(engine: &RustConnection) -> RustConnection {
+    another_program_drags_since(engine, x11rb::CURRENT_TIME)
+}
+
+fn another_program_drags_since(engine: &RustConnection, time: xproto::Timestamp) -> RustConnection {
     let (program, _) = x11rb::connect(None).expect("another X client");
     let window = child_window(&program, pointers_root(&program), (-50, -50), 10);
     let selection = atom(&program, b"XdndSelection");
     program
-        .set_selection_owner(window, selection, x11rb::CURRENT_TIME)
+        .set_selection_owner(window, selection, time)
         .unwrap();
     program.sync().unwrap();
     assert_eq!(drag_owner(engine), window);
@@ -1217,11 +1257,11 @@ fn a_loss_heard_after_the_next_drag_began_still_counts(source: &Source) {
     let_go(engine);
     source.is_done(&["ended"]);
     source.file.set(NEWER_FILE);
+    let its_time = server_time(engine);
+    a_moment_passes(engine);
     source.press_inside(true);
     point_at(engine, BESIDE_SOURCE);
-    let program = another_program_drags(engine);
-    let its_time = server_time(&program);
-    while server_time(&program) == its_time {}
+    let program = another_program_drags_since(engine, its_time);
     point_at(engine, OVER_RECEIVER);
     receiver.hears("position");
     let late = receiver.is_handed(its_time);
@@ -1235,6 +1275,137 @@ fn a_loss_heard_after_the_next_drag_began_still_counts(source: &Source) {
     source.file.set(FILE);
     source.is_done(&["ended"]);
     drop(program);
+}
+
+fn a_moment_passes(xcb: &RustConnection) {
+    let now = server_time(xcb);
+    while server_time(xcb) == now {}
+}
+
+fn is_done_with_its_drag(program: &RustConnection) {
+    let selection = atom(program, b"XdndSelection");
+    program
+        .set_selection_owner(x11rb::NONE, selection, x11rb::CURRENT_TIME)
+        .unwrap();
+    program.sync().unwrap();
+}
+
+fn windows(xcb: &RustConnection) -> usize {
+    let tree = xcb.query_tree(pointers_root(xcb)).unwrap();
+    tree.reply().unwrap().children.len()
+}
+
+fn a_drag_read_too_late_leaves_another_programs_alone(source: &Source) {
+    let engine = source.engine;
+    let mut kept = source.drag_over_new(Manner::Stalls);
+    let_go(engine);
+    kept.hears("drop");
+    source.is_done(&["ended"]);
+    for button_is_up in [false, true] {
+        source.press_inside(false);
+        let_go(engine);
+        source.is_told(&["mouse up"]);
+        source.told.borrow_mut().clear();
+        source.drags_unread(None);
+        if button_is_up {
+            let_go(engine);
+        }
+        a_moment_passes(engine);
+        let program = another_program_drags(engine);
+        let (its_window, windows_before) = (drag_owner(engine), windows(engine));
+        source.host.pump_for(CHECK_INTERVAL);
+        assert_eq!(drag_owner(engine), its_window, "its drag goes on");
+        assert_eq!(windows(engine), windows_before, "nothing of ours is left");
+        if !button_is_up {
+            source.is_told(&["not started"]);
+            drop(Shortcut::on_escape(engine, xproto::ModMask::ANY));
+            let_go(engine);
+        }
+        source.is_done(&["not started", "mouse up"]);
+        drop(program);
+    }
+    source.start();
+    let_go(engine);
+    source.is_done(&["ended"]);
+    let file = kept.is_handed(kept.dropped_at);
+    assert_eq!(file.as_deref(), Some(FILE_URI), "the older drop is kept");
+    kept.tell(kept.source, b"XdndFinished", 1);
+}
+
+fn a_drag_read_after_another_programs_was_over_still_lands(source: &Source) {
+    let engine = source.engine;
+    for is_let_go in [false, true] {
+        let mut receiver = Receiver::new(source.host, Manner::Stalls, 5);
+        source.press_inside(false);
+        let_go(engine);
+        source.is_told(&["mouse up"]);
+        source.told.borrow_mut().clear();
+        source.drags_unread(is_let_go.then_some(OVER_RECEIVER));
+        if !is_let_go {
+            point_at(engine, OVER_RECEIVER);
+        }
+        a_moment_passes(engine);
+        let program = another_program_drags(engine);
+        let its_time = server_time(&program);
+        a_moment_passes(&program);
+        is_done_with_its_drag(&program);
+        receiver.hears(if is_let_go { "drop" } else { "position" });
+        let late = receiver.is_handed(its_time);
+        assert_eq!(late, None, "it asks for the other program's drag");
+        let hovers = receiver.is_handed(receiver.moved_at);
+        assert_eq!(hovers.as_deref(), Some(FILE_URI));
+        if !is_let_go {
+            let_go(engine);
+            receiver.hears("drop");
+        }
+        let lands = receiver.is_handed(receiver.dropped_at);
+        assert_eq!(lands.as_deref(), Some(FILE_URI));
+        receiver.tell(receiver.source, b"XdndFinished", 1);
+        source.is_done(&["ended"]);
+    }
+}
+
+fn two_drags_read_at_once_keep_their_own_files(source: &Source) {
+    let engine = source.engine;
+    for another_drags in [false, true] {
+        let mut first = Receiver::new(source.host, Manner::Stalls, 5);
+        let mut second = Receiver::second(source.host, Manner::Stalls);
+        source.press_inside(false);
+        let_go(engine);
+        source.is_told(&["mouse up"]);
+        source.told.borrow_mut().clear();
+        source.next_file.set(Some(NEWER_FILE));
+        source.drags_unread(Some(OVER_RECEIVER));
+        source.drags_unread(Some(OVER_SECOND_RECEIVER));
+        if another_drags {
+            a_moment_passes(engine);
+            is_done_with_its_drag(&another_program_drags(engine));
+        }
+        first.hears("drop");
+        second.hears("drop");
+        let files = [&mut first, &mut second].map(|app| app.is_handed(app.dropped_at));
+        let own_files = [FILE_URI, NEWER_FILE_URI].map(|file| Some(file.to_owned()));
+        assert_eq!(files, own_files);
+        for app in [first, second] {
+            app.tell(app.source, b"XdndFinished", 1);
+        }
+        source.file.set(FILE);
+        source.is_done(&["ended", "ended"]);
+    }
+}
+
+fn a_drag_starts_right_after_another_programs(source: &Source) {
+    for ends in [None, Some(is_done_with_its_drag as fn(&RustConnection))] {
+        let program = another_program_drags(source.engine);
+        if let Some(ends) = ends {
+            ends(&program);
+        }
+        let mut receiver = source.drag_over_new(Manner::Accepts);
+        source.drop_on(&mut receiver);
+    }
+    drop(another_program_drags(source.engine));
+    let mut receiver = source.drag_over_new(Manner::Accepts);
+    source.drop_on(&mut receiver);
 }
 
 fn tells(over: xproto::Window, program: &RustConnection, name: &[u8], data: [u32; 5]) {
@@ -1818,6 +1989,46 @@ impl Render for DownloadsAndDrops {
     }
 }
 
+fn an_app_lets_go_of_a_drag_that_did_not_start(
+    host: &PollLoop,
+    engine: &RustConnection,
+    draws: impl Fn(),
+    has_a_drag: impl Fn() -> bool,
+) {
+    for button_is_up in [false, true] {
+        draws();
+        point_at(engine, INSIDE_SOURCE);
+        host.pump_for(Duration::from_millis(20));
+        fake_pointer(engine, xproto::BUTTON_PRESS_EVENT, 1, None);
+        point_at(engine, BESIDE_SOURCE);
+        if button_is_up {
+            let_go(engine);
+        }
+        a_moment_passes(engine);
+        let _program = another_program_drags(engine);
+        let its_window = drag_owner(engine);
+        host.pump_for(CHECK_INTERVAL);
+        assert_eq!(drag_owner(engine), its_window, "its drag goes on");
+        assert_eq!(has_a_drag(), !button_is_up, "it lasts until the release");
+        if !button_is_up {
+            let_go(engine);
+        }
+        host.pump_until(|| !has_a_drag(), "the app to let go of its drag");
+        nothing_stays_grabbed(host, engine);
+    }
+    draws();
+    let mut receiver = Receiver::new(host, Manner::Accepts, 5);
+    point_at(engine, INSIDE_SOURCE);
+    host.pump_for(Duration::from_millis(20));
+    fake_pointer(engine, xproto::BUTTON_PRESS_EVENT, 1, None);
+    point_at(engine, BESIDE_SOURCE);
+    host.pump_for(Duration::from_millis(20));
+    point_at(engine, OVER_RECEIVER);
+    receiver.hears("position");
+    let_go(engine);
+    receiver.gets_the_file();
+}
+
 fn an_app_keeps_its_file_in_every_order(engine: &RustConnection) {
     let host = Rc::new(PollLoop::default());
     let application =
@@ -1862,6 +2073,8 @@ fn an_app_keeps_its_file_in_every_order(engine: &RustConnection) {
         host.pump_until(|| drawn.get() > before, "the app's window to draw");
     };
     host.pump_for(Duration::from_millis(100));
+    let has_a_drag = || handle.update(|cx| cx.has_active_drag());
+    an_app_lets_go_of_a_drag_that_did_not_start(&host, engine, draws, has_a_drag);
     let mut orders = Orders {
         host: &host,
         engine,

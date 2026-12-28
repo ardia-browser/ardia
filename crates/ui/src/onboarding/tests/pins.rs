@@ -366,6 +366,52 @@ fn history_update_before_repaint_does_not_reverse_first_click_or_drop_second(
 }
 
 #[gpui::test]
+fn suggested_apps_follow_new_visits_new_pins_and_a_cleared_history(cx: &mut TestAppContext) {
+    let host = MockUiHost::fresh();
+    let window = host.open_window(WindowKind::Main, None).unwrap();
+    record_visits(&host, GMAIL, 3);
+    let setup = Setup::at_pins(cx, host, SetupMode::Quick);
+    let suggested = |cx: &TestAppContext| {
+        setup
+            .handle
+            .read_with(cx, |v, _| (v.chosen_pins(), v.chosen_pins()))
+            .unwrap()
+    };
+    let twice = |ids: &[&str]| {
+        let ids: Vec<String> = ids.iter().map(|id| (*id).to_owned()).collect();
+        (ids.clone(), ids)
+    };
+    assert_eq!(suggested(cx), twice(&["gmail"]));
+    record_visits(&setup.host, SPOTIFY, 4);
+    assert_eq!(suggested(cx), twice(&["spotify", "gmail"]));
+    setup
+        .host
+        .store()
+        .dispatch(Action::NewTab {
+            window,
+            tab: NewTab {
+                url: Some(SPOTIFY.into()),
+                pin: Some(TabPin::TILE),
+                background: true,
+                ..Default::default()
+            },
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(suggested(cx), twice(&["gmail"]));
+    let profile = setup.host.store().snapshot().last_active_profile();
+    setup
+        .host
+        .store()
+        .dispatch(Action::ReplaceHistory {
+            profile,
+            entries: Vec::new(),
+        })
+        .unwrap();
+    assert_eq!(suggested(cx), twice(&[]));
+}
+
+#[gpui::test]
 fn invalidated_target_between_resolve_and_pin_errors_and_retries_cleanly(cx: &mut TestAppContext) {
     let host = MockUiHost::fresh();
     let first = host.open_window(WindowKind::Main, None).unwrap();

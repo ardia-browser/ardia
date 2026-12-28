@@ -19,7 +19,7 @@ import WebKit
     try Data(count: 512).write(to: source)
     let center = DownloadCenter(directory: folder.appending(path: "Downloads", directoryHint: .isDirectory), privateRoot: nil)
     var offered: [URL] = []
-    center.onPass = { offered.append($0) }
+    center.onPass = { file, _ in offered.append(file) }
     let download = await WKWebView().startDownload(using: URLRequest(url: source))
     center.track(download, isPrivate: false)
     download.delegate = nil
@@ -28,6 +28,32 @@ import WebKit
     try Data(count: 512).write(to: target)
     center.downloadDidFinish(download)
     #expect(offered == (isPass ? [target] : []))
+  }
+
+  @Test func `an offer waits until Ardia is active`() {
+    var offers = WalletOffers()
+    let offer = WalletOffers.Offer(file: URL(filePath: "/card.pkpass"), isPrivate: false)
+    offers.add(offer)
+    #expect(offers.take(isActive: false, showingPrivate: false) == nil)
+    #expect(offers.take(isActive: true, showingPrivate: false) == offer)
+    #expect(offers.take(isActive: true, showingPrivate: false) == nil)
+  }
+
+  @Test func `a private pass is never offered over regular browsing or after its session`() {
+    var offers = WalletOffers()
+    let offer = WalletOffers.Offer(file: URL(filePath: "/card.pkpass"), isPrivate: true)
+    offers.add(offer)
+    #expect(offers.take(isActive: true, showingPrivate: false) == nil)
+    offers.add(offer)
+    offers.forgetPrivate()
+    #expect(offers.take(isActive: true, showingPrivate: true) == nil)
+    offers.add(offer)
+    #expect(offers.take(isActive: true, showingPrivate: true) == offer)
+  }
+
+  @Test(arguments: [(32 * 1024 * 1024, true), (32 * 1024 * 1024 + 1, false)])
+  func `a pass over 32 MiB is not read`(size: Int, fits: Bool) {
+    #expect(WalletPass.fits(size) == fits)
   }
 }
 #endif

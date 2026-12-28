@@ -31,6 +31,10 @@ public final class WebSession {
   @ObservationIgnored public var skipDataDetection = false
   #endif
   @ObservationIgnored weak var model: AppModel?
+  #if os(iOS)
+  @ObservationIgnored private var walletOffers = WalletOffers()
+  @ObservationIgnored private weak var privateWalletSheet: UIViewController?
+  #endif
   @ObservationIgnored private var liveOwnerID: UUID?
   @ObservationIgnored private var tabs: [String: WebTab] = [:]
   @ObservationIgnored private var privateStore: WKWebsiteDataStore?
@@ -99,7 +103,10 @@ public final class WebSession {
       self?.model?.toasts.show(.downloadFailed(file: name, detail: reason.detail))
     }
     #if os(iOS)
-    downloads.onPass = { WalletPass.offer($0) }
+    downloads.onPass = { [weak self] file, isPrivate in
+      self?.walletOffers.add(.init(file: file, isPrivate: isPrivate))
+      self?.offerPass()
+    }
     #endif
     #if canImport(ActivityKit)
     downloads.observer = liveActivities
@@ -301,7 +308,21 @@ public final class WebSession {
     for tab in mediaTabs { tab.send(command) }
   }
 
+  #if os(iOS)
+  private func offerPass() {
+    let isActive = UIApplication.shared.applicationState == .active
+    guard let offer = walletOffers.take(isActive: isActive, showingPrivate: model?.isShowingPrivate == true),
+      let sheet = WalletPass.sheet(for: offer.file)
+    else { return }
+    if offer.isPrivate { privateWalletSheet = sheet }
+    WalletPass.present(sheet) { [weak self] in !offer.isPrivate || self?.model?.isShowingPrivate == true }
+  }
+  #endif
+
   private func appDidBecomeActive() {
+    #if os(iOS)
+    offerPass()
+    #endif
     cancelVideoDeparture()
     mediaDeparture.returned()
     floatGrace?.cancel()
@@ -392,6 +413,10 @@ public final class WebSession {
     certificateExceptions.forgetPrivate()
     snapshots.forgetPrivate()
     downloads.forgetPrivate()
+    #if os(iOS)
+    walletOffers.forgetPrivate()
+    privateWalletSheet?.dismiss(animated: false)
+    #endif
   }
 
   public var tabIDsInUse: Set<String> {

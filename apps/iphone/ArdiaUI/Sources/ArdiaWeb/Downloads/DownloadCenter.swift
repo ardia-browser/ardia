@@ -30,7 +30,7 @@ public final class DownloadCenter: NSObject {
   public private(set) var unseenFailures = 0
   public private(set) var lastFinishedAt: TimeInterval?
   @ObservationIgnored public var onFailure: ((String, DownloadFailureReason) -> Void)?
-  @ObservationIgnored public var onPass: ((URL) -> Void)?
+  @ObservationIgnored public var onPass: ((URL, Bool) -> Void)?
   @ObservationIgnored private var passes: Set<UUID> = []
   @ObservationIgnored public var observer: (any DownloadObserving)?
   @ObservationIgnored private var downloads: [ObjectIdentifier: (id: UUID, download: WKDownload, isPrivate: Bool)] = [:]
@@ -282,7 +282,7 @@ public final class DownloadCenter: NSObject {
       let finished = now()
       items[index].finishedAt = finished
       lastFinishedAt = finished
-      if isPass { onPass?(file) }
+      if isPass { onPass?(file, items[index].isPrivate) }
     case .failed(let reason) where reason != .cancelled:
       if let partial = partialFiles.removeValue(forKey: id) { discardPartial(partial, isPrivate: items[index].isPrivate) }
       unseenFailures += 1

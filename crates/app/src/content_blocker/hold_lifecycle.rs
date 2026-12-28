@@ -97,6 +97,16 @@ impl AppCoordinator {
             .flatten()
     }
 
+    pub(super) fn forgot_dropped_profile(&self, profile: EngineProfileId) -> bool {
+        let dropped = (self.engine())
+            .is_some_and(|engine| crate::reconcile::engine_profile_gone(engine.as_ref(), profile));
+        if dropped {
+            self.forget_engine_profile(profile);
+            self.mark_dirty();
+        }
+        dropped
+    }
+
     pub(crate) fn bring_back_blocker(&self, profile: &ProfileId) {
         let owner = blocker_owner(profile);
         if let (Some(id), Some(engine)) = (self.engine_profile(&owner), self.engine())

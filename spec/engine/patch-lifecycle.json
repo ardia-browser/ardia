@@ -143,6 +143,7 @@
     "chromium-linux-wayland-scroll-without-focus.patch": {"class": "retire-phase-4", "group": "wayland", "why": "Scroll events Ozone hears on the app's shared wl_pointer", "gate": "The shell owns the wl_pointer"},
     "chromium-linux-wayland-tab-drag.patch": {"class": "retire-phase-4", "group": "wayland", "why": "Shared seat data device and pointer targeting over hosted pages", "gate": "The shell owns the data device, pointer and drags"},
     "chromium-linux-web-store-uninstall.patch": {"class": "permanent-core", "area": "extensions", "why": "Uninstall dialog in Ardia's UI"},
+    "chromium-linux-webgpu-other-gpu.patch": {"class": "upstream-candidate", "upstream": "chromium", "why": "Chromium shares a WebGPU canvas with a second GPU as an OPAQUE_FD, which only the exporting GPU can import"},
     "chromium-linux-wheel-zoom.patch": {"class": "permanent-core", "area": "ui-seam", "why": "Wheel zoom switch"},
     "chromium-linux-widevine-component.patch": {"class": "permanent-core", "area": "media", "why": "Widevine CDM on Linux"},
     "chromium-linux-window-minimum-size.patch": {"class": "retire-phase-4", "group": "browser-view", "why": "Minimum size of a hosted BrowserView", "gate": "The shell sizes its own windows"},

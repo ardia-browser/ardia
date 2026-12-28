@@ -1,0 +1,93 @@
+On Linux computers with two GPUs, a WebGPU canvas no longer stays black when the page runs on the GPU that doesn't draw
+the window. Chromium allocates the canvas on the compositor's GPU and hands it to Dawn as an OPAQUE_FD, which Vulkan
+lets only the device that exported it import (VkPhysicalDeviceIDProperties, deviceUUID and driverUUID must match). On an
+AMD and NVIDIA laptop vkAllocateMemory fails with VK_ERROR_OUT_OF_DEVICE_MEMORY, or Dawn refuses the allocation as too
+small, and the page loses its device. On mains power that is every page that states no powerPreference, because the
+decoder then picks the high-performance adapter.
+
+The decoder already copies shared images through Skia for SwiftShader, which can't import them either. It now does the
+same for a Vulkan adapter that isn't the compositor's GPU, compared by vendor and device ID. A page on the compositor's
+own GPU still shares the image without a copy, and so does WebGPU on OpenGL ES, which takes a GL texture.
+
+--- a/gpu/command_buffer/service/webgpu_decoder_impl.cc
++++ b/gpu/command_buffer/service/webgpu_decoder_impl.cc
+@@ -54,6 +54,7 @@
+ #include "gpu/config/gpu_finch_features.h"
+ #include "gpu/config/gpu_preferences.h"
+ #include "gpu/config/webgpu_blocklist_impl.h"
++#include "gpu/vulkan/buildflags.h"
+ #include "gpu/webgpu/callback.h"
+ #include "third_party/blink/public/common/tokens/tokens.h"
+ #include "third_party/dawn/include/dawn/native/DawnNative.h"
+@@ -78,6 +79,11 @@
+ #include "gpu/config/gpu_info_collector.h"
+ #endif
+ 
++#if BUILDFLAG(IS_LINUX) && BUILDFLAG(ENABLE_VULKAN)
++#include "gpu/command_buffer/service/vulkan_context_provider.h"
++#include "gpu/vulkan/vulkan_device_queue.h"
++#endif
++
+ namespace gpu {
+ namespace webgpu {
+ 
+@@ -369,6 +375,8 @@
+                                        wgpu::FeatureLevel feature_level,
+                                        bool webgpu_on_vk_gl_interop) const;
+ 
++  bool CopiesSharedImages(const wgpu::AdapterInfo& info) const;
++
+   // Decide if a device feature is exposed to render process.
+   bool IsFeatureExposed(wgpu::FeatureName feature) const;
+ 
+@@ -1042,7 +1050,7 @@
+   // metadata. Not all of them may be valid, so it gets pruned when
+   // iterating through it in PerformPollingWork.
+   struct DeviceMetadata {
+-    wgpu::AdapterType adapterType;
++    bool copies_shared_images;
+     wgpu::BackendType backendType;
+   };
+   struct DeviceHash {
+@@ -1661,7 +1669,7 @@
+           adapter_obj.GetInfo(&info);
+           known_device_metadata_.emplace(
+               std::move(device_copy),
+-              DeviceMetadata{info.adapterType, info.backendType});
++              DeviceMetadata{CopiesSharedImages(info), info.backendType});
+         }
+       });
+   // The callback must have been called synchronously. We could allow async
+@@ -1678,6 +1686,23 @@
+       std::ranges::contains(require_disabled_toggles_, "adapter_blocklist"));
+ }
+ 
++bool WebGPUDecoderImpl::CopiesSharedImages(
++    const wgpu::AdapterInfo& info) const {
++  if (info.adapterType == wgpu::AdapterType::CPU) {
++    return true;
++  }
++#if BUILDFLAG(IS_LINUX) && BUILDFLAG(ENABLE_VULKAN)
++  auto* provider = shared_context_state_->vk_context_provider();
++  if (provider && info.backendType == wgpu::BackendType::Vulkan) {
++    const VkPhysicalDeviceProperties& compositor =
++        provider->GetDeviceQueue()->vk_physical_device_properties();
++    return info.vendorID != compositor.vendorID ||
++           info.deviceID != compositor.deviceID;
++  }
++#endif
++  return false;
++}
++
+ wgpu::Adapter WebGPUDecoderImpl::CreatePreferredAdapter(
+     wgpu::PowerPreference power_preference,
+     bool force_fallback,
+@@ -2269,7 +2294,7 @@
+   std::unique_ptr<SharedImageRepresentationAndAccess> representation_and_access;
+   auto it = known_device_metadata_.find(device);
+   CHECK(it != known_device_metadata_.end());
+-  if (it->second.adapterType == wgpu::AdapterType::CPU) {
++  if (it->second.copies_shared_images) {
+     representation_and_access = AssociateMailboxUsingSkiaFallback(
+         mailbox, flags, device, usage, internal_usage, std::move(view_formats));
+   } else {

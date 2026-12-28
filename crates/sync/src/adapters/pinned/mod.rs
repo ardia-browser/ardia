@@ -16,6 +16,9 @@ mod shared_key_tests;
 pub mod small;
 mod told_pages;
 mod tree;
+mod unpin;
+#[cfg(test)]
+mod unpin_joined_tests;
 #[cfg(test)]
 mod unsent_move_tests;
 
@@ -425,21 +428,6 @@ pub fn pinned_members(s: &BrowserState) -> HashSet<state::TabId> {
 
 pub(super) fn tab_mut<'a>(s: &'a mut BrowserState, id: &str) -> Option<&'a mut state::tabs::Tab> {
     Arc::make_mut(&mut s.tabs).get_mut(id).map(Arc::make_mut)
-}
-
-fn unpin(s: &mut BrowserState, gone: &IndexSet<String>) {
-    if gone.is_empty() {
-        return;
-    }
-    for id in gone {
-        if let Some(tab) = tab_mut(s, id) {
-            tab.pin = None;
-            tab.pinned_url = None;
-            tab.pin_key = None;
-        }
-    }
-    let gone = gone.iter().map(state::TabId::new).collect();
-    s.groups = Arc::new(state::groups::leave_groups(&s.groups, &gone));
 }
 
 fn random_id() -> String {

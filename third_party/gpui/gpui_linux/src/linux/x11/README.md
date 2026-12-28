@@ -20,6 +20,12 @@ A drag of files out of Ardia has its own hidden window, which stays for ten minu
 
 When another program takes the drag selection, a drop not sent yet is given up, since the app would ask that program for the files. A drag still held goes on, because a drop back into Ardia needs no selection (#17002).
 
+After the release, the drag waits 20 ms after an app's answer and asks an app that says no up to 25 more times. Some apps answer one question twice, first no, then yes, and a page says no until its process has looked at the file (#17002).
+
+Only a copy is offered, so an app that answers with a move gets no drop: it could take the file out of Downloads. An app that asks for the files without a time while two of its drops are open gets nothing, since that is safer than the wrong file (#17002).
+
+The drag's timers run on GPUI's executor. A calloop timer goes off late when Ardia runs inside the engine's event loop, because nothing wakes that loop for it (#17002).
+
 While the drag's grabbed Escape is down, the X server sends Ardia no raw key releases. So the drag hands each release it gets instead to `fast/x11_key_repeats.rs`, or a key let go meanwhile would count as held (#17002).
 
 # X11 window outline

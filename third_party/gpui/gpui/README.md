@@ -100,3 +100,4 @@ Currently, the best way to learn about these APIs is to read the Zed source code
 ## Ardia Fork Notes
 
 - A touch pan's first scroll step leaves out `touch_slop` on purpose, so content trails the finger by the slop instead of jumping when a drag starts (zed-industries/gpui#753).
+- A foreground task that is woken after the app is gone is leaked on purpose (`std::mem::forget` in `platform_scheduler.rs`). Dropping it on the thread that woke it would abort the process (#17002).

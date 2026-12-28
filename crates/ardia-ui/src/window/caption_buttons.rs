@@ -261,6 +261,9 @@ pub enum Spot {
 impl Spot {
     pub fn of(layout: &crate::window::layout::ChromeLayout) -> Spot {
         use ardia_state::model::EffectiveLayout;
+        if let Some(spot) = crate::window::layout_morph::morph_spot(layout) {
+            return spot;
+        }
         if layout.strip.is_some() {
             Spot::Strip
         } else if layout.controls.is_none() {

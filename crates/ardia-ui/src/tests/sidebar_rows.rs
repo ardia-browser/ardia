@@ -232,6 +232,7 @@ fn open_three_tiles(cx: &mut TestAppContext, top_strip: bool) -> (H, [TabId; 3])
     b.pin_tabs(cx, &[&a, &mid, &c], TabPin::TILE);
     if top_strip {
         b.keys(cx, "shift-cmd-s");
+        b.snap_layout_morph(cx);
     }
     (b, [a, mid, c])
 }
@@ -243,6 +244,7 @@ fn strip_with_two_tabs(cx: &mut TestAppContext) -> (H, TabId, TabId) {
     let c = b.new_tab(cx, "https://b.test/");
     b.activate(cx, &first);
     b.keys(cx, "shift-cmd-s");
+    b.snap_layout_morph(cx);
     (b, a, c)
 }
 
@@ -393,6 +395,7 @@ fn tile_letters_save_cleaned_from_sidebar_and_top_strip(cx: &mut TestAppContext)
         b.pin_tabs(cx, &[&tab], TabPin::TILE);
         if top_strip {
             b.keys(cx, "shift-cmd-s");
+            b.snap_layout_morph(cx);
             assert!(b.shown(cx, "tab-strip") && !b.shown(cx, "sidebar"));
         }
         b.send(cx, Msg::TileLetters(Some(tab.clone())));
@@ -422,6 +425,7 @@ fn retired_image_evicts_only_its_tile_and_keeps_panes_and_parts(cx: &mut TestApp
         let (b, _) = H::open_hosts(cx, ["first", "second", "third"]);
         if horizontal {
             b.keys(cx, "shift-cmd-s");
+            b.snap_layout_morph(cx);
             assert!(b.shown(cx, "tab-strip"));
         }
         b.settle_rows(cx);
@@ -644,6 +648,7 @@ fn single_move_onto_the_page_splits_from_sidebar_and_tab_strip(cx: &mut TestAppC
         b.activate(cx, &first);
         if top_strip {
             b.keys(cx, "shift-cmd-s");
+            b.snap_layout_morph(cx);
         }
         let source = b.box_of(cx, if top_strip { "strip-tab" } else { "tab-row" }, &other);
         let page = b.rect(cx, "page");
@@ -828,6 +833,7 @@ fn strip_tiles_and_corner_radius_follow_settings(cx: &mut TestAppContext) {
         ],
     );
     b.keys(cx, "shift-cmd-s");
+    b.snap_layout_morph(cx);
     let has = |cx: &mut TestAppContext, p| b.shown(cx, sel(p, &tile));
     assert!(has(cx, "strip-pin") && has(cx, "strip-pin-unread") && !has(cx, "strip-pin-letters"));
     b.set(
@@ -878,6 +884,7 @@ fn the_strip_hover_card_cuts_its_hole_in_the_native_page_below_the_strip(cx: &mu
     let other = b.new_tab(cx, "https://other.test/");
     b.activate(cx, &first);
     b.keys(cx, "shift-cmd-s");
+    b.snap_layout_morph(cx);
     let chip = b.box_of(cx, "strip-tab", &other);
     let mut v = b.visual(cx);
     hover_wait(&mut v, chip.center(), 1., 1500);
@@ -960,6 +967,7 @@ fn strip_hover_card_follows_setting_timing_switching_and_press(cx: &mut TestAppC
     let other = b.new_tab(cx, "https://other.test/a/b?c=d");
     b.activate(cx, &first);
     b.keys(cx, "shift-cmd-s");
+    b.snap_layout_morph(cx);
     let card_shown = |cx: &mut TestAppContext| {
         let chip = b.box_of(cx, "strip-tab", &other);
         let mut v = b.visual(cx);
@@ -996,6 +1004,7 @@ fn open_popover_or_sliding_sidebar_holds_hover_cards_back(cx: &mut TestAppContex
     set_pop(cx, None);
     assert!(!hover_hold::hover_held(&window));
     b.keys(cx, "shift-cmd-s");
+    b.snap_layout_morph(cx);
     set_pop(cx, Some(Popover::History));
     let row = b.row(cx, &a);
     let mut v = b.visual(cx);

@@ -289,9 +289,25 @@ impl Browser {
         self.host.store().snapshot()
     }
 
+    pub fn snap_layout_morph(&self, cx: &mut TestAppContext) {
+        self.update(cx, |view, _, cx| {
+            view.snap_layout_morph();
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+
     pub fn act(&self, cx: &mut TestAppContext, action: Action) {
+        let snaps_layout = match &action {
+            Action::SetTabLayout { .. } => true,
+            Action::UpdateSettings { patch, .. } => patch.keys().any(|k| k == "tabLayout"),
+            _ => false,
+        };
         self.host.dispatch(action);
         cx.run_until_parked();
+        if snaps_layout {
+            self.snap_layout_morph(cx);
+        }
     }
 
     pub fn patch(&self, cx: &mut TestAppContext, patch: SettingsPatch) {

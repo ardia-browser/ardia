@@ -213,6 +213,7 @@ fn a_link_dropped_on_the_floating_sidebar_is_saved_in_the_background(cx: &mut Te
 fn a_link_dropped_on_the_horizontal_tab_strip_is_saved_in_the_background(cx: &mut TestAppContext) {
     let (browser, first) = two_tabs_first_shown(cx);
     browser.keys(cx, "shift-cmd-s");
+    browser.snap_layout_morph(cx);
     browser.redraw(cx);
     let strip_tab = browser.drawn(cx, selector("strip-tab", &first));
     let before = browser.tab_count();
@@ -474,6 +475,7 @@ fn links_dropped_on_the_genius_strip_without_an_insert_spot_land_in_order_after_
         }
         browser.patch(cx, SettingsPatch::new().set("tabStripMode", "genius"));
         browser.keys(cx, "shift-cmd-s");
+        browser.snap_layout_morph(cx);
         browser.redraw(cx);
         let strip = browser.bounds(cx, "tab-strip").expect("the tab strip");
         enter_items_at(

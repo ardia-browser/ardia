@@ -189,6 +189,7 @@ fn strip_hover_fade_in_interrupted_by_press_never_jumps_to_full_opacity(cx: &mut
     let other = browser.new_tab(cx, "https://b.test/");
     browser.activate_tab(cx, &first);
     browser.keys(cx, "shift-cmd-s");
+    browser.snap_layout_morph(cx);
     let chip_selector: &'static str =
         Box::leak(format!("strip-tab:{}", other.as_str()).into_boxed_str());
     let chip = browser.drawn(cx, chip_selector);
@@ -434,6 +435,7 @@ fn strip_hover_is_interrupted_immediately_by_profile_switch_and_popover(cx: &mut
     let other = browser.new_tab(cx, "https://other.test/");
     browser.activate_tab(cx, &first);
     browser.keys(cx, "shift-cmd-s");
+    browser.snap_layout_morph(cx);
     let chip_selector: &'static str =
         Box::leak(format!("strip-tab:{}", other.as_str()).into_boxed_str());
     let chip = browser.drawn(cx, chip_selector);

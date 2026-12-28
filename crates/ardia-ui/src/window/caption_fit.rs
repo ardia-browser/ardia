@@ -55,7 +55,7 @@ fn fit_on_bar(corner: [f32; 2], bar: &CornerBar, m: Metrics) -> Option<[f32; 2]>
 }
 
 pub(crate) fn linux_corner_on_its_bar(c: &Chrome, corner: [f32; 2]) -> Option<([f32; 2], f32)> {
-    if corner_in_strip(c.layout) {
+    if corner_in_strip(c.layout) || c.layout.morph.active {
         return Some((corner, 1.0));
     }
     let bar = corner_bar(c);

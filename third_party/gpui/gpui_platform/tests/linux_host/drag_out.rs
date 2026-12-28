@@ -1470,7 +1470,7 @@ fn another_programs_drag_and_ours_in_every_order(source: &Source) {
                     _ => program.does(*turn, source),
                 }
                 program.waits_until_ardia_has_read_everything(source);
-                let finished: Vec<u32> = program.finished.drain(..).collect();
+                let finished = std::mem::take(&mut program.finished);
                 let heard = (std::mem::take(&mut *source.told.borrow_mut()), finished);
                 let (told, finished) = due.after(*turn, end);
                 let expected = (told, Vec::from_iter(finished));

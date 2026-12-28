@@ -1,0 +1,52 @@
+id: page-open-retried-on-a-gone-profile
+valid:
+  - |
+    async fn call(app: &App, profile: Id) {
+        loop {
+            match app.blocker_page(profile, "id", window) {
+                Ok(tab) => break tab,
+                Err(error) => {
+                    if app.forgot_dropped_profile(profile) {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+  - |
+    fn call(engine: &dyn BrowserEngine, profile: Id) {
+        for _ in 0..40 {
+            if engine.open_tab(window, request(profile)).is_ok() || engine_profile_gone(engine, profile) {
+                break;
+            }
+        }
+    }
+  - |
+    fn call(engine: &dyn BrowserEngine) {
+        let tab = engine.open_tab(window, request);
+    }
+invalid:
+  - |
+    async fn call(app: &App, profile: Id) {
+        loop {
+            match app.blocker_page(profile, "id", window) {
+                Ok(tab) => break tab,
+                Err(error) => delay(RETRY_AFTER).await,
+            }
+        }
+    }
+  - |
+    fn call(engine: &dyn BrowserEngine) {
+        for _ in 0..40 {
+            if engine.open_tab(window, request.clone()).is_ok() {
+                break;
+            }
+        }
+    }
+  - |
+    fn call(engine: &dyn BrowserEngine) {
+        while attempts > 0 {
+            attempts -= 1;
+            let tab = engine.open_tab(window, request.clone());
+        }
+    }

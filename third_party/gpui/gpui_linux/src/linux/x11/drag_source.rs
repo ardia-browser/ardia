@@ -24,7 +24,7 @@ use super::{
     file_drag::{
         App, FileDrag, LAST_WORD_AFTER, Message, Outside, Over, PointerAt, Target, drag_asked_for,
     },
-    get_reply, xcb_flush, xdnd_send_finished,
+    get_reply, xcb_flush,
 };
 use crate::{fast::composition::x11::pointer_window, linux::file_uri_list};
 
@@ -282,9 +282,6 @@ impl X11Client {
         let Some(source) = create_source(&state, root).log_err() else {
             return false;
         };
-        if let Some(waiting) = state.xdnd_state.take() {
-            xdnd_send_finished(&state, &waiting, false);
-        }
         grab_escape(&state);
         let paths = files.entries().iter().map(|(path, _)| path.clone());
         let wire = Wire {

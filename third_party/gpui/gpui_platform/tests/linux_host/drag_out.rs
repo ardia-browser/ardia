@@ -635,6 +635,8 @@ pub(super) fn run(host: &PollLoop, platform: &Rc<dyn Platform>, engine: &RustCon
     a_drop_sent_before_another_programs_drag_stays_a_drop(&source);
     another_programs_link_and_text_land_while_a_drop_waits(&source);
     a_slow_drop_from_another_program_never_lands_in_a_drag(&source);
+    a_slow_drop_from_another_program_lands_once_the_drag_is_over(&source);
+    another_program_that_only_hovers_goes_on_when_a_drag_begins(&source);
     a_silent_app_soon_lets_the_pointer_go(&source);
     a_window_that_closes_lets_the_pointer_go(&source);
     let mut silent = Receiver::new(host, Manner::Silent, 5);
@@ -1171,9 +1173,7 @@ fn a_drop_sent_before_another_programs_drag_stays_a_drop(source: &Source) {
     drop(program);
 }
 
-fn tells_the_source(source: &Source, program: &RustConnection, name: &[u8], rest: [u32; 4]) {
-    let [a, b, c, d] = rest;
-    let data = [drag_owner(source.engine), a, b, c, d];
+fn tells_the_source(source: &Source, program: &RustConnection, name: &[u8], data: [u32; 5]) {
     let message = xproto::ClientMessageEvent::new(32, source.xid, atom(program, name), data);
     let nobody = xproto::EventMask::NO_EVENT;
     program
@@ -1182,11 +1182,17 @@ fn tells_the_source(source: &Source, program: &RustConnection, name: &[u8], rest
     program.sync().unwrap();
 }
 
-fn drags_over_the_source(source: &Source, program: &RustConnection, kind: xproto::Atom) {
+fn drags_over_the_source(
+    source: &Source,
+    program: &RustConnection,
+    kind: xproto::Atom,
+) -> xproto::Window {
+    let from = drag_owner(source.engine);
     let at = (INSIDE_SOURCE.0 as u32) << 16 | INSIDE_SOURCE.1 as u32;
     let copy = atom(program, b"XdndActionCopy");
-    tells_the_source(source, program, b"XdndEnter", [5 << 24, kind, 0, 0]);
-    tells_the_source(source, program, b"XdndPosition", [0, at, 7, copy]);
+    tells_the_source(source, program, b"XdndEnter", [from, 5 << 24, kind, 0, 0]);
+    tells_the_source(source, program, b"XdndPosition", [from, 0, at, 7, copy]);
+    from
 }
 
 fn hands_over(program: &RustConnection, asked: &xproto::SelectionRequestEvent, data: &str) {
@@ -1208,6 +1214,19 @@ fn hands_over(program: &RustConnection, asked: &xproto::SelectionRequestEvent, d
         .send_event(false, asked.requestor, nobody, answer)
         .unwrap();
     program.flush().unwrap();
+}
+
+fn is_asked(source: &Source, program: &RustConnection) -> xproto::SelectionRequestEvent {
+    let mut asked = None;
+    let hears = || {
+        if let Some(Event::SelectionRequest(request)) = program.poll_for_event().unwrap() {
+            asked = Some(request);
+        }
+        asked.is_some()
+    };
+    let what = "the other program to be asked for its link";
+    source.host.pump_until(hears, what);
+    asked.unwrap()
 }
 
 fn hears_finished(program: &RustConnection, event: &Event) -> Option<u32> {
@@ -1241,13 +1260,13 @@ fn another_programs_link_and_text_land_while_a_drop_waits(source: &Source) {
             }
             finished.len()
         };
-        drags_over_the_source(source, &program, kind);
+        let from = drags_over_the_source(source, &program, kind);
         let has_come = || {
             serve();
             source.told.borrow().contains(&"items")
         };
         host.pump_until(has_come, "the other program's drag to come in");
-        tells_the_source(source, &program, b"XdndDrop", [0, 8, 0, 0]);
+        tells_the_source(source, &program, b"XdndDrop", [from, 0, 8, 0, 0]);
         host.pump_until(|| serve() == 1, "the other program's drop to be taken");
         assert_eq!(finished, [1]);
         source.is_done(&["ended", "pending", "items", "submit"]);
@@ -1256,35 +1275,74 @@ fn another_programs_link_and_text_land_while_a_drop_waits(source: &Source) {
     }
 }
 
-fn a_slow_drop_from_another_program_never_lands_in_a_drag(source: &Source) {
-    let (host, engine) = (source.host, source.engine);
-    let program = another_program_drags(engine);
-    let kind = atom(&program, b"text/uri-list");
-    drags_over_the_source(source, &program, kind);
-    tells_the_source(source, &program, b"XdndDrop", [0, 8, 0, 0]);
-    let mut asked = None;
-    let is_asked = || {
-        if let Some(Event::SelectionRequest(request)) = program.poll_for_event().unwrap() {
-            asked = Some(request);
-        }
-        asked.is_some()
-    };
-    host.pump_until(is_asked, "the other program to be asked for its link");
-    source.start();
-    hands_over(&program, &asked.unwrap(), "https://drag.test/");
+fn is_finished(source: &Source, program: &RustConnection) -> u32 {
     let mut finished = None;
     let hears = || {
         let event = program.poll_for_event().unwrap();
-        finished = event.and_then(|event| hears_finished(&program, &event));
+        finished = event.and_then(|event| hears_finished(program, &event));
         finished.is_some()
     };
-    host.pump_until(hears, "the other program's drop to end");
-    assert_eq!(finished, Some(0), "it is told that nobody took its link");
+    let what = "the other program's drop to end";
+    source.host.pump_until(hears, what);
+    finished.unwrap()
+}
+
+fn a_slow_drop_from_another_program_never_lands_in_a_drag(source: &Source) {
+    for sent_late in [false, true] {
+        let program = another_program_drags(source.engine);
+        let kind = atom(&program, b"text/uri-list");
+        let from = drags_over_the_source(source, &program, kind);
+        let drop_it = || tells_the_source(source, &program, b"XdndDrop", [from, 0, 8, 0, 0]);
+        if !sent_late {
+            drop_it();
+        }
+        let asked = is_asked(source, &program);
+        source.start();
+        if sent_late {
+            drop_it();
+        }
+        hands_over(&program, &asked, "https://drag.test/");
+        assert_eq!(is_finished(source, &program), 0, "nobody took its link");
+        source.is_told(&[]);
+        let mut receiver = Receiver::new(source.host, Manner::Accepts, 5);
+        point_at(source.engine, OVER_RECEIVER);
+        receiver.hears("position");
+        source.drop_on(&mut receiver);
+    }
+}
+
+fn a_slow_drop_from_another_program_lands_once_the_drag_is_over(source: &Source) {
+    let program = another_program_drags(source.engine);
+    let kind = atom(&program, b"text/uri-list");
+    let from = drags_over_the_source(source, &program, kind);
+    tells_the_source(source, &program, b"XdndDrop", [from, 0, 8, 0, 0]);
+    let asked = is_asked(source, &program);
+    source.start();
+    let_go(source.engine);
+    source.is_told(&["ended"]);
+    hands_over(&program, &asked, "https://drag.test/");
+    assert_eq!(is_finished(source, &program), 1, "its link was taken");
+    source.is_done(&["ended", "items", "submit"]);
+}
+
+fn another_program_that_only_hovers_goes_on_when_a_drag_begins(source: &Source) {
+    let (host, engine) = (source.host, source.engine);
+    let program = another_program_drags(engine);
+    let from = drags_over_the_source(source, &program, atom(&program, b"text/uri-list"));
+    is_asked(source, &program);
+    host.pump_for(Duration::from_millis(20));
+    while program.poll_for_event().unwrap().is_some() {}
+    let mut receiver = source.drag_over_new(Manner::Accepts);
+    while let Some(event) = program.poll_for_event().unwrap() {
+        let is_message = matches!(event, Event::ClientMessage(_));
+        assert!(!is_message, "it hears nothing of the drag");
+    }
     source.is_told(&[]);
-    let mut receiver = Receiver::new(host, Manner::Accepts, 5);
-    point_at(engine, OVER_RECEIVER);
-    receiver.hears("position");
-    source.drop_on(&mut receiver);
+    tells_the_source(source, &program, b"XdndLeave", [from, 0, 0, 0, 0]);
+    source.is_told(&["pending", "exited"]);
+    let_go(engine);
+    receiver.gets_the_file();
+    source.is_done(&["pending", "exited", "ended"]);
 }
 
 pub const STUCK_APP: &str = "a stuck app";

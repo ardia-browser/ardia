@@ -666,6 +666,7 @@ fn chromium_deletions_leave_no_stale_visits_in_either_live_history() {
 #[test]
 fn a_space_move_during_a_clear_cannot_erase_the_destination_history() {
     use state::{Action, profile_circles::Destination, settings::SettingsPatch};
+    let _scope = crate::control_scope::ControlScope::isolated();
     let mut world = World::new(true);
     let gate = world.engine.gate();
     gate.hold_services(&["clearBrowsingData"]);
@@ -687,20 +688,13 @@ fn a_space_move_during_a_clear_cannot_erase_the_destination_history() {
         ))
         .unwrap();
     let target = store.snapshot().engine_profile(&world.home);
-    let seen = History::from_entries([not_in_engine()]);
+    let seen = History::from_entries([page(NOT_IN_ENGINE, &[10, 30])]);
     store.commit_histories(|histories| histories.load(target, Arc::new(seen)));
     world.take(Step::HistoryAnswers, &clears);
     assert!(world.finished_well());
     assert_eq!(world.visits(NOT_IN_ENGINE), Some(vec![10, 30]));
-    assert_eq!(
-        store
-            .snapshot()
-            .history
-            .get("")
-            .unwrap()
-            .get(NOT_IN_ENGINE)
-            .unwrap()
-            .visit_times,
-        [10]
-    );
+    let state = store.snapshot();
+    let source = state.history.get("").unwrap().get(NOT_IN_ENGINE).unwrap();
+    let kept = source.earlier_visit.iter().chain(&source.visit_times);
+    assert!(kept.copied().eq([10]));
 }

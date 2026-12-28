@@ -282,6 +282,9 @@ impl X11Client {
         let Some(source) = create_source(&state, root).log_err() else {
             return false;
         };
+        if let Some(xdnd) = &mut state.xdnd_state {
+            xdnd.window_knows(false);
+        }
         grab_escape(&state);
         let paths = files.entries().iter().map(|(path, _)| path.clone());
         let wire = Wire {

@@ -34,7 +34,8 @@ pub(crate) struct Xdnd {
     reader: DropReader,
     asked: Option<Request>,
     time: u32,
-    pub(super) delivered: bool,
+    pub(super) is_known: bool,
+    delivered: bool,
     dropped: bool,
     view_refuses: bool,
 }
@@ -51,6 +52,7 @@ impl Xdnd {
             reader: DropReader::new(offered),
             asked: None,
             time: 0,
+            is_known: false,
             delivered: false,
             dropped: false,
             view_refuses: false,
@@ -78,6 +80,11 @@ impl Xdnd {
 
     pub(super) fn view_answered(&mut self, taken: bool) {
         self.view_refuses = self.delivered && !taken;
+    }
+
+    pub(super) fn window_knows(&mut self, knows: bool) {
+        self.is_known = knows;
+        self.delivered &= knows;
     }
 
     pub(super) fn dropped_and_waiting(&self) -> Option<Wait> {

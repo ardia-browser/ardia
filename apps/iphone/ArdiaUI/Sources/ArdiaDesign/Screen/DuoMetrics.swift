@@ -15,7 +15,7 @@ nonisolated public enum DuoMetrics {
   public static let toolbarGap: CGFloat = 7
   public static let toolbarGlyph: CGFloat = 18
   public static let windowControlsHeight: CGFloat = 43
-  public static let toolbarTopBesideControls: CGFloat = 4
+  public static let toolbarTopBesideControls: CGFloat = 3
   public static let addressHeight: CGFloat = 44
   public static let addressLead: CGFloat = 16
   public static let addressTrail: CGFloat = 20
@@ -97,7 +97,7 @@ nonisolated public enum DuoMetrics {
 
   public static func cardTop(besideControls corner: CGSize) -> CGFloat? {
     guard corner.width >= hitTarget else { return nil }
-    return corner.height - (windowControlsHeight + toolbarButton) / 2 - toolbarTopBesideControls
+    return max(corner.height - (windowControlsHeight + toolbarButton) / 2 - toolbarTopBesideControls, cardBottom)
   }
 
   public static func wideCardFrame(screen: CGSize, insets: EdgeInsets, bordered: Bool = true, top: CGFloat? = nil) -> CGRect {

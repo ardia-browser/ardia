@@ -37,7 +37,7 @@ struct DuoBrowsing: View {
       let toolbar = DuoMetrics.toolbarFrame(card: card, top: toolbarTop, clearing: raisedTop == nil ? 0 : controls.width)
       ZStack(alignment: .topLeading) {
         SpaceGradient(look: model.spaceLook, incognito: incognito, dark: scheme == .dark)
-        DuoPageCard(core: shownTab, session: session, edge: edge, topInset: topInset, bottomInset: max(card.maxY - (screen.height - insets.bottom), 0))
+        DuoPageCard(core: shownTab, session: session, edge: edge, followsWindow: raisedTop != nil && edge.radius > 0, topInset: topInset, bottomInset: max(card.maxY - (screen.height - insets.bottom), 0))
           .placed(card)
           .accessibilityHidden(covered)
         DuoToolbar(
@@ -249,13 +249,14 @@ struct DuoPageCard: View {
   let core: CoreTab?
   let session: WebSession
   let edge: DuoMetrics.CardEdge
+  let followsWindow: Bool
   let topInset: CGFloat
   let bottomInset: CGFloat
   @Environment(\.colorScheme) private var scheme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
-    let shape = RoundedRectangle(cornerRadius: edge.radius, style: .continuous)
+    let shape = ConcentricRectangle(corners: followsWindow ? .concentric(minimum: .fixed(edge.radius)) : .fixed(edge.radius))
     ZStack {
       ColorRoles.canvasSurface.color
       if let core {

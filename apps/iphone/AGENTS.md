@@ -57,6 +57,7 @@ errors, iOS 26 minimum, iPhone and iPad.
     are popovers on their toolbar buttons (`ShellState.toolbarPopover`), sheets everywhere else.
     `WindowControlsClearance` adds the top safe area that iPadOS's window controls need, so read insets as usual.
     Only the wide layout's toolbar goes up beside them (`DuoMetrics.cardTop(besideControls:)`).
+    In such a window the page's corners follow the window's, and the chosen corner radius is their minimum.
     Close Tab is never disabled (`BrowserKeyCommands.takesKey`): iPadOS would give `⌘W` to its own Close Window.
   - `ArdiaSearch`: the search stage, field, rows and voice.
   - `ArdiaStart`, `ArdiaDeck`, `ArdiaLibrary`, `ArdiaPageMenu`, `ArdiaSettings`, `ArdiaOnboarding`: one screen each.

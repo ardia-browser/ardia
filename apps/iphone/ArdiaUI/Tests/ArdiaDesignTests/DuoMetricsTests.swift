@@ -140,9 +140,9 @@ struct DuoMetricsTests {
     #expect(DuoMetrics.sidebarHeaderTop(safeTop: 50) == 39)
   }
 
-  @Test func `beside iPad window controls the toolbar is centred on them and clears them, with and without Page Border`() {
+  @Test func `beside iPad window controls the toolbar lines up with them within 3 and clears them, and the page keeps its gap above`() {
     let screen = CGSize(width: 1376, height: 847)
-    for (corner, middle): (CGSize, CGFloat) in [(CGSize(width: 66, height: 53), 31.5), (CGSize(width: 66, height: 75), 53.5)] {
+    for (corner, middle): (CGSize, CGFloat) in [(CGSize(width: 66, height: 53), 34.5), (CGSize(width: 66, height: 75), 53.5)] {
       let insets = EdgeInsets(top: corner.height, leading: 0, bottom: 10, trailing: 0)
       for bordered in [true, false] {
         let card = DuoMetrics.wideCardFrame(screen: screen, insets: insets, bordered: bordered, top: DuoMetrics.cardTop(besideControls: corner))
@@ -150,7 +150,8 @@ struct DuoMetricsTests {
         #expect(bar.midY == middle)
         #expect(bar.minX == 66)
         #expect(bar.maxX == card.maxX)
-        #expect(card.minY > 0)
+        #expect(card.minY >= DuoMetrics.cardBottom)
+        #expect(abs(bar.midY - (corner.height - DuoMetrics.windowControlsHeight / 2)) <= 3)
       }
       let beside = DuoMetrics.wideCardFrame(screen: screen, insets: DuoMetrics.besideSidebar(insets), top: DuoMetrics.cardTop(besideControls: corner))
       #expect(DuoMetrics.toolbarFrame(card: beside, clearing: corner.width).minX == beside.minX)

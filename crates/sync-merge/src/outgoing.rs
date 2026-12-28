@@ -18,26 +18,18 @@ pub fn as_float(ms: Millis) -> f64 {
     ms as f64
 }
 
-fn append_outgoing(
-    state: &mut ScopeState,
-    device: &str,
-    now: Millis,
-    ops: Vec<Op>,
-    update_origins: bool,
-) {
+fn append_outgoing(state: &mut ScopeState, device: &str, now: Millis, ops: Vec<Op>) {
     state.seq += 1;
     let seq = state.seq;
-    if update_origins {
-        for op in &ops {
-            if let Some(mut record) = state
-                .records
-                .get(&op.k)
-                .filter(|record| record.h == op.h)
-                .cloned()
-            {
-                record.o = (device.to_owned(), seq);
-                state.put_record(&op.k, record);
-            }
+    for op in &ops {
+        if let Some(mut record) = state
+            .records
+            .get(&op.k)
+            .filter(|record| record.h == op.h && (record.o.0 != device || record.o.1 != seq))
+            .cloned()
+        {
+            record.o = (device.to_owned(), seq);
+            state.put_record(&op.k, record);
         }
     }
     state.journal.get_or_insert_with(Vec::new).push(LogFile {
@@ -82,9 +74,10 @@ fn queue_outgoing(
     if state.outbox.is_empty() {
         return Ok(0);
     }
+    state.seq = state.seq.max(crate::scope::highest_applied(state, device));
     let Some(limit) = limit else {
         let ops = std::mem::take(&mut state.outbox);
-        append_outgoing(state, device, now, ops, false);
+        append_outgoing(state, device, now, ops);
         return Ok(0);
     };
     let mut encoded = Vec::new();
@@ -114,14 +107,14 @@ fn queue_outgoing(
             continue;
         }
         if bytes + size > budget {
-            append_outgoing(state, device, now, std::mem::take(&mut batch), true);
+            append_outgoing(state, device, now, std::mem::take(&mut batch));
             bytes = 0;
         }
         bytes += size;
         batch.push(op);
     }
     if !batch.is_empty() {
-        append_outgoing(state, device, now, batch, true);
+        append_outgoing(state, device, now, batch);
     }
     Ok(skipped)
 }

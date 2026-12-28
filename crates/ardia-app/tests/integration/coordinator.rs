@@ -4442,14 +4442,15 @@ fn returning_after_a_failed_update_offers_the_page_to_other_devices_again() {
     let window = h.window();
     let first = h.open(&window, "https://one.example/");
     let original = offers(&h, &window).pop().flatten().unwrap();
-    h.engine.refuse_page_offers(true);
+    h.engine
+        .set_page_offer_error(Some(ardia_engine::EngineError::failed("offer refused")));
     h.open(&window, "https://two.example/");
     assert_eq!(
         offers(&h, &window).last().unwrap().as_ref().unwrap().0,
         "https://two.example/"
     );
 
-    h.engine.refuse_page_offers(false);
+    h.engine.set_page_offer_error(None);
     h.engine.take_calls();
     h.activate(&first);
     assert_eq!(offers(&h, &window), [Some(original)]);

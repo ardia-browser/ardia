@@ -152,7 +152,6 @@ struct MockState {
     leave_prompts: BTreeMap<EngineTabId, LeaveAsker>,
     chosen_files: Vec<PathBuf>,
     refuses_popup_windows: bool,
-    refuses_page_offers: bool,
     refused_captures: HashSet<EngineTabId>,
     gone_frames: HashSet<String>,
     refuses_terminate_answers: bool,
@@ -166,6 +165,7 @@ struct MockState {
     lacks_sleep_if_unused: bool,
     redirects: HashMap<String, String>,
     profile_info_errors: HashMap<EngineProfileId, EngineError>,
+    page_offer_error: Option<EngineError>,
     idle_unload_error: Option<EngineError>,
     kept_data: Vec<BrowsingDataKind>,
     forgotten_downloads: Vec<String>,
@@ -884,8 +884,8 @@ impl MockBrowserEngine {
         self.state.lock().refuses_popup_windows = refuse;
     }
 
-    pub fn refuse_page_offers(&self, refuse: bool) {
-        self.state.lock().refuses_page_offers = refuse;
+    pub fn set_page_offer_error(&self, error: Option<EngineError>) {
+        self.state.lock().page_offer_error = error;
     }
 
     pub fn refuse_prompt_answers(&self, refuse: bool) {
@@ -1221,10 +1221,7 @@ impl BrowserEngine for MockBrowserEngine {
         let page = page.map(|(url, title)| (url.to_owned(), title.to_owned()));
         let mut state = self.state.lock();
         state.calls.push(MockCall::OfferPage(window, page));
-        if state.refuses_page_offers {
-            return Err(EngineError::failed("the engine refused the page offer"));
-        }
-        Ok(())
+        state.page_offer_error.clone().map_or(Ok(()), Err)
     }
 
     fn set_pages_peeking_other_sites(&self, pages: &[EngineTabId]) -> EngineResult<()> {

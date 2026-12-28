@@ -195,7 +195,7 @@ impl<O: Outside> FileDrag<O> {
             self.outside.tell(window, event);
         }
         self.end_in_window();
-        if !matches!(self.over, Over::Other(_)) {
+        if !matches!(self.over, Over::Other(_)) || !self.outside.owns_the_selection() {
             self.give_up();
         }
     }
@@ -339,6 +339,7 @@ mod tests {
         RestartTheApp,
         CloseTheOldestsWindow,
         AnotherProgramDrags,
+        HearOfALoss,
         PauseEnds,
         TimeOut,
     }
@@ -576,11 +577,17 @@ mod tests {
                     self.under = window;
                     self.point_at(|drag, at, found| drag.moved(at, |_| found))
                 }
-                Step::Release => self.point_at(|drag, at, found| {
-                    drag.outside.0.borrow_mut().button_up = true;
-                    drag.released(at, |_| found);
-                    drag.outside.0.borrow_mut().gives_up_at = Some(drag.until);
-                }),
+                Step::Release => {
+                    let taken = self.taken.get();
+                    self.point_at(|drag, at, found| {
+                        drag.outside.0.borrow_mut().button_up = true;
+                        drag.released(at, |_| found);
+                        let heard = &mut *drag.outside.0.borrow_mut();
+                        heard.gives_up_at = Some(drag.until);
+                        let waits = heard.app.is_some();
+                        assert!(!taken || !waits, "no answer can bring a drop");
+                    })
+                }
                 Step::LoseTheRelease => self.lose_the_release(),
                 Step::PressAgain => {
                     self.lose_the_release();
@@ -640,23 +647,21 @@ mod tests {
                     heard.window_closed |= closes;
                     closes && beside_a_newer_drag
                 }),
-                Step::AnotherProgramDrags => {
-                    let was_taken = self.taken.get();
-                    for taken in [was_taken, true] {
-                        self.taken.set(taken);
-                        for drag in &mut self.drags {
-                            let its_app = |drag: &Drag| {
-                                let heard = drag.outside.0.borrow();
-                                heard.app.as_ref().map(|app| (app.window, app.dropped))
-                            };
-                            let is_held = drag.is_held();
-                            let stays = |app: &(_, bool)| !taken || is_held || app.1;
-                            let expected = its_app(drag).filter(stays);
-                            drag.lost_the_selection();
-                            assert_eq!(its_app(drag), expected, "only a lost drop is left");
-                        }
+                Step::AnotherProgramDrags => !self.taken.replace(true),
+                Step::HearOfALoss => {
+                    let taken = self.taken.get();
+                    for drag in &mut self.drags {
+                        let its_app = |drag: &Drag| {
+                            let heard = drag.outside.0.borrow();
+                            heard.app.as_ref().map(|app| (app.window, app.dropped))
+                        };
+                        let is_held = drag.is_held();
+                        let stays = |app: &(_, bool)| !taken || is_held || app.1;
+                        let expected = its_app(drag).filter(stays);
+                        drag.lost_the_selection();
+                        assert_eq!(its_app(drag), expected, "only a lost drop is left");
                     }
-                    !was_taken
+                    taken
                 }
                 Step::PauseEnds => {
                     let mut ended = false;
@@ -761,7 +766,7 @@ mod tests {
 
     #[test]
     fn every_short_sequence_ends_once_and_drops_only_on_a_yes() {
-        const STEPS: [Step; 19] = [
+        const STEPS: [Step; 20] = [
             Step::MoveTo(APP),
             Step::MoveTo(OTHER_APP),
             Step::MoveTo(OWN),
@@ -779,6 +784,7 @@ mod tests {
             Step::RestartTheApp,
             Step::CloseTheOldestsWindow,
             Step::AnotherProgramDrags,
+            Step::HearOfALoss,
             Step::PauseEnds,
             Step::TimeOut,
         ];

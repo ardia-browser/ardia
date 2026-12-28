@@ -406,7 +406,9 @@ impl<'a> Source<'a> {
         host.pump_for(Duration::from_millis(20));
         fake_pointer(engine, xproto::BUTTON_PRESS_EVENT, 1, None);
         point_at(engine, BESIDE_SOURCE);
-        host.pump_until(|| drag_owner(engine) != earlier, "the drag to start");
+        let owners_before = [earlier, x11rb::NONE];
+        let starts = || !owners_before.contains(&drag_owner(engine));
+        host.pump_until(starts, "the drag to start");
         host.pump_for(Duration::from_millis(20));
         self.moves.set(0);
     }
@@ -1029,14 +1031,19 @@ fn a_drag_that_lost_its_files_to_another_program_never_drops(source: &Source) {
     assert_eq!(slow.times_heard("drop"), 0);
     drop((slow, program));
 
-    let mut receiver = source.drag_over_new(Manner::Accepts);
-    let program = another_program_drags(engine);
-    host.pump_for(CHECK_INTERVAL);
-    let_go(engine);
-    receiver.hears("leave");
-    assert_eq!(receiver.times_heard("drop"), 0);
-    source.is_done(&["ended"]);
-    drop((receiver, program));
+    for manner in [Manner::Accepts, Manner::Silent, Manner::Refuses] {
+        let mut receiver = source.drag_over_new(manner);
+        let _program = another_program_drags(engine);
+        host.pump_for(CHECK_INTERVAL);
+        let asked = receiver.times_heard("position");
+        let let_go_at = Instant::now();
+        let_go(engine);
+        receiver.hears("leave");
+        assert!(let_go_at.elapsed() < A_BUSY_APPS_ANSWER, "it hears at once");
+        assert!(receiver.times_heard("position") <= asked + 1, "asked again");
+        assert_eq!(receiver.times_heard("drop"), 0);
+        source.is_done(&["ended"]);
+    }
 
     source.start();
     let _program = another_program_drags(engine);

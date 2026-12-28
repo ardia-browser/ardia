@@ -2310,6 +2310,7 @@
   const shownOpacity = (el, opacity, styleOf) => {
     for (let node = el.parentElement; node; node = node.parentElement) {
       opacity *= +styleOf(node).opacity;
+      if (opacity === 0) return 0;
     }
     return opacity;
   };

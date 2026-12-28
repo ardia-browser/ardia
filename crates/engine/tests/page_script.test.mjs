@@ -2833,6 +2833,27 @@ test("a picture is reported again when it or an ancestor fades", () => {
   }
 });
 
+scrollTest("a transparent picture or ancestor stops the opacity walk", (scriptPath) => {
+  const page = bandPage({ scriptPath });
+  const outer = page.band({});
+  const wrap = page.band({ parent: outer });
+  const hero = page.band({ tag: "img", parent: wrap, opacity: "0" });
+  page.env.document.elementsFromPoint = () => [hero];
+  const styleOf = page.env.sandbox.getComputedStyle;
+  const reads = [];
+  page.env.sandbox.getComputedStyle = (el) => {
+    if (el === wrap || el === outer) reads.push(el);
+    return styleOf(el);
+  };
+  assert.deepEqual(page.fresh(), { color: "#FFFFFF", source: "background" });
+  assert.equal(reads.length, 0);
+  hero._style.opacity = "1";
+  wrap._style.opacity = "0";
+  assert.deepEqual(page.resample(), { color: "#FFFFFF", source: "background" });
+  assert.equal(reads.length, 1);
+  assert.equal(reads[0], wrap);
+});
+
 test("a band that grows to full width in a transition colours the toolbar once the transition ends", () => {
   const page = bandPage();
   let width = 256;

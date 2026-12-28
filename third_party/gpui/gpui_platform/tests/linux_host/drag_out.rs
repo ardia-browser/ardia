@@ -19,6 +19,7 @@ const OVER_NOTHING: (i16, i16) = (1200, 900);
 const CHECK_INTERVAL: Duration = Duration::from_millis(250);
 const A_BUSY_APPS_ANSWER: Duration = Duration::from_millis(2500);
 const A_KEY_REPEATS: Duration = Duration::from_millis(1200);
+const A_SECOND_ANSWER_COUNTS: Duration = Duration::from_millis(20);
 const ASKING_AGAIN: Duration = Duration::from_millis(25 * 20);
 
 #[derive(Clone, Copy, PartialEq)]
@@ -273,6 +274,18 @@ impl<'a> Receiver<'a> {
         if self.manner != Manner::Stalls {
             self.tell(self.source, b"XdndFinished", 1);
         }
+    }
+
+    fn answers_each_slowly(&mut self, mut answered: usize) -> bool {
+        while !matches!(self.heard.last(), Some(&"drop" | &"leave")) {
+            if answered < self.times_heard("position") {
+                answered += 1;
+                self.tell(self.source, b"XdndStatus", 1);
+            }
+            self.host.pump_for(2 * A_SECOND_ANSWER_COUNTS);
+            self.listen();
+        }
+        answered == self.times_heard("position")
     }
 
     fn times_heard(&self, message: &str) -> usize {
@@ -613,6 +626,7 @@ pub fn run(host: &PollLoop, platform: &Rc<dyn Platform>, engine: &RustConnection
             an_apps_last_word_counts(&source, manner, takes_it, rests);
         }
     }
+    a_drop_waits_for_the_answer_to_its_own_place(&source);
     a_new_drag_replaces_one_the_same_app_has_not_taken(&source);
     overlapping_drags_never_mix_up_their_files(&source);
     an_app_that_never_finishes_keeps_no_files_from_others(&source);
@@ -620,6 +634,7 @@ pub fn run(host: &PollLoop, platform: &Rc<dyn Platform>, engine: &RustConnection
     a_lost_selection_nobody_took_changes_nothing(&source);
     a_drop_sent_before_another_programs_drag_stays_a_drop(&source);
     another_programs_link_and_text_land_while_a_drop_waits(&source);
+    a_silent_app_soon_lets_the_pointer_go(&source);
     let mut silent = Receiver::new(host, Manner::Silent, 5);
     a_silent_app_holds_up_nothing(&source, &mut silent);
     an_app_that_quits_under_the_pointer_holds_up_nothing(&source);
@@ -775,6 +790,35 @@ fn an_apps_last_word_counts(source: &Source, manner: Manner, takes_it: bool, res
     let asked = receiver.times_heard("position");
     assert!(asked <= 2 + 25, "it was asked {asked} times");
     source.is_done(&["ended"]);
+}
+
+fn a_drop_waits_for_the_answer_to_its_own_place(source: &Source) {
+    let (host, engine) = (source.host, source.engine);
+    let at = (OVER_RECEIVER.0 + 5, OVER_RECEIVER.1);
+    for comes_back in [false, true] {
+        let mut slow = source.drag_over_new(Manner::Silent);
+        if comes_back {
+            point_at(engine, OVER_NOTHING);
+            host.pump_for(A_SECOND_ANSWER_COUNTS);
+        }
+        point_at(engine, (OVER_RECEIVER.0 + 1, OVER_RECEIVER.1));
+        host.pump_for(A_SECOND_ANSWER_COUNTS);
+        if !comes_back {
+            for accepts in [0, 1] {
+                slow.tell(slow.source, b"XdndStatus", accepts);
+            }
+            host.pump_for(A_SECOND_ANSWER_COUNTS / 4);
+        }
+        point_at(engine, at);
+        let_go(engine);
+        assert!(
+            slow.answers_each_slowly(usize::from(!comes_back)),
+            "a drop before the answer to its place, comes back: {comes_back}"
+        );
+        slow.gets_the_file();
+        assert_eq!(slow.last_position, at);
+        source.is_done(&["ended"]);
+    }
 }
 
 fn a_new_drag_replaces_one_the_same_app_has_not_taken(source: &Source) {
@@ -1230,6 +1274,18 @@ fn an_app_quits_while_it_takes_a_drop(source: &Source) -> xproto::Window {
         .pump_until(has_quit, "the other app to get its drop and quit");
     source.host.pump_for(Duration::from_millis(20));
     window.trim().parse().unwrap()
+}
+
+fn a_silent_app_soon_lets_the_pointer_go(source: &Source) {
+    let mut silent = source.drag_over_new(Manner::Silent);
+    let left_at = Instant::now();
+    point_at(source.engine, INSIDE_SOURCE);
+    source.is_told(&["entered"]);
+    assert!(left_at.elapsed() < A_BUSY_APPS_ANSWER);
+    silent.hears("leave");
+    let_go(source.engine);
+    source.is_done(&["entered", "pending", "submit", "ended"]);
+    assert_eq!(silent.times_heard("drop"), 0);
 }
 
 fn a_silent_app_holds_up_nothing(source: &Source, receiver: &mut Receiver) {

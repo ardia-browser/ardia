@@ -20,7 +20,9 @@ A drag of files out of Ardia has its own hidden window, which stays for ten minu
 
 When another program takes the drag selection, a drop not sent yet is given up, since the app would ask that program for the files. A drag still held goes on, because a drop back into Ardia needs no selection (#17002).
 
-After the release, the drag waits 20 ms after an app's answer and asks an app that says no up to 25 more times. Some apps answer one question twice, first no, then yes, and a page says no until its process has looked at the file (#17002).
+An app's answer doesn't say which place it is about, so a drag asks about one place at a time. A question stays open until 20 ms after the first answer, because some apps answer twice, first no, then yes. Until then the app gets no other place and no leave, even if the pointer is already elsewhere: browsers may not answer a place that a leave follows, and Qt skips to the newest place in its queue. The pointer moves on without an answer only at the release over another window, or when the app has been silent for a second, so that one that hangs doesn't hold up the next. A hidden window for each visit would tell the answers apart, too, but Mutter only listens to the window that owns the drag selection (#17002).
+
+An app that says no after the release is asked up to 25 more times, since a page says no until its process has looked at the file (#17002).
 
 Only a copy is offered, so an app that answers with a move gets no drop: it could take the file out of Downloads. An app that asks for the files without a time while two of its drops are open gets nothing, since that is safer than the wrong file. Only if the windows of all but the newest are gone does it get the newest one, since an app can close a window without finishing its drop (#17002).
 

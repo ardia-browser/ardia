@@ -5,7 +5,8 @@ use x11rb::protocol::{xinput, xproto};
 
 const CHECK_INTERVAL: Duration = Duration::from_millis(250);
 const ANSWER_LIMIT: Duration = Duration::from_secs(10);
-const LAST_WORD_AFTER: Duration = Duration::from_millis(20);
+pub(super) const LAST_WORD_AFTER: Duration = Duration::from_millis(20);
+const PATIENCE: Duration = Duration::from_secs(1);
 const ASKS_AGAIN: u32 = 25;
 const DROP_LIMIT: Duration = Duration::from_secs(600);
 
@@ -32,6 +33,8 @@ pub(super) struct FileDrag<O: Outside> {
     paths: ExternalPaths,
     began: Option<xproto::Timestamp>,
     over: Over,
+    question: Question,
+    held_back: Option<(PointerAt, Over)>,
     stage: Stage,
     until: Instant,
 }
@@ -41,6 +44,13 @@ enum Stage {
     Held,
     Released(PointerAt),
     Settled,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Question {
+    Closed,
+    Asked(Instant),
+    Answered(Instant),
 }
 
 #[derive(Clone, Copy)]
@@ -94,8 +104,6 @@ pub(super) struct Target {
     pub(super) app: App,
     pub(super) accepts: bool,
     pub(super) asked_again: u32,
-    pub(super) unanswered: bool,
-    pub(super) held_back: Option<PointerAt>,
 }
 
 impl<O: Outside> FileDrag<O> {
@@ -106,6 +114,8 @@ impl<O: Outside> FileDrag<O> {
             paths,
             began: None,
             over: Over::Nothing,
+            question: Question::Closed,
+            held_back: None,
             stage: Stage::Held,
             until: Instant::now(),
         }
@@ -117,6 +127,15 @@ impl<O: Outside> FileDrag<O> {
         }
         self.began.get_or_insert(at.time);
         let found = find(&self.outside);
+        let may_wait = self.is_held() || found.id() == self.over.id();
+        if self.question != Question::Closed && may_wait {
+            self.held_back = Some((at, found));
+        } else {
+            self.follow(at, found);
+        }
+    }
+
+    fn follow(&mut self, at: PointerAt, found: Over) {
         let entered = found.id() != self.over.id();
         if entered {
             self.leave();
@@ -145,16 +164,15 @@ impl<O: Outside> FileDrag<O> {
     }
 
     fn ask(&mut self, at: PointerAt) {
-        if let Over::Other(target) = &mut self.over {
-            if std::mem::replace(&mut target.unanswered, true) {
-                target.held_back = Some(at);
-            } else {
-                self.outside.send(*target, Message::Position(at));
-            }
+        if let Over::Other(target) = self.over {
+            self.question = Question::Asked(Instant::now());
+            self.outside.send(target, Message::Position(at));
         }
     }
 
     fn leave(&mut self) {
+        self.question = Question::Closed;
+        self.held_back = None;
         match std::mem::replace(&mut self.over, Over::Nothing) {
             Over::Nothing => {}
             Over::Own(window, _) => self.outside.tell(window, FileDropEvent::Exited),
@@ -187,8 +205,8 @@ impl<O: Outside> FileDrag<O> {
     }
 
     pub(super) fn released(&mut self, at: PointerAt, find: impl FnOnce(&O) -> Over) {
-        self.moved(at, find);
         self.enter(Stage::Released(at), ANSWER_LIMIT);
+        self.moved(at, find);
         if let Over::Own(window, position) = self.over {
             self.over = Over::Nothing;
             let event = FileDropEvent::Submit { position };
@@ -205,29 +223,29 @@ impl<O: Outside> FileDrag<O> {
         self.enter(Stage::Settled, DROP_LIMIT);
     }
 
-    pub(super) fn answered(&mut self, from: xproto::Window, accepts: bool) -> Option<Duration> {
+    pub(super) fn answered(&mut self, from: xproto::Window, accepts: bool) -> Option<Instant> {
         let target = match &mut self.over {
             Over::Other(target) if target.window == from => target,
             _ => return None,
         };
         target.accepts = accepts;
-        let was_asked = std::mem::take(&mut target.unanswered);
-        if self.stage == Stage::Held
-            && let Some(at) = target.held_back.take()
-        {
-            self.ask(at);
-            return None;
-        }
-        (was_asked && matches!(self.stage, Stage::Released(_))).then_some(LAST_WORD_AFTER)
+        let now = matches!(self.question, Question::Asked(_)).then(Instant::now)?;
+        self.question = Question::Answered(now);
+        Some(now)
     }
 
-    pub(super) fn takes_the_last_word(&mut self) {
+    pub(super) fn takes_the_last_word(&mut self, answered: Instant) {
+        if self.question != Question::Answered(answered) {
+            return;
+        }
+        self.question = Question::Closed;
+        if let Some((at, found)) = self.held_back.take() {
+            return self.follow(at, found);
+        }
         let (Stage::Released(at), Over::Other(target)) = (self.stage, &mut self.over) else {
             return;
         };
-        if let Some(at) = target.held_back.take() {
-            self.ask(at);
-        } else if target.accepts && self.outside.owns_the_selection() {
+        if target.accepts && self.outside.owns_the_selection() {
             self.outside.send(*target, Message::Drop(at.time));
             self.enter(Stage::Settled, DROP_LIMIT);
         } else if !target.accepts && target.asked_again < ASKS_AGAIN {
@@ -246,6 +264,13 @@ impl<O: Outside> FileDrag<O> {
 
     pub(super) fn time_left(&mut self) -> Option<Duration> {
         if self.is_held() {
+            if let Question::Asked(since) = self.question
+                && since.elapsed() >= PATIENCE
+                && let Some((at, found)) = self.held_back
+                && found.id() != self.over.id()
+            {
+                self.follow(at, found);
+            }
             return Some(CHECK_INTERVAL);
         }
         if self.stage != Stage::Settled && self.until <= Instant::now() {
@@ -336,7 +361,8 @@ mod tests {
     enum Step {
         MoveTo(xproto::Window),
         Answer(xproto::Window, bool),
-        AnswerTheOldest(bool),
+        AnswerAgain,
+        StaySilent,
         Release,
         LoseTheRelease,
         Escape,
@@ -356,23 +382,36 @@ mod tests {
     struct Entered {
         window: xproto::Window,
         run: u32,
-        owes_an_answer: bool,
-        says_yes: bool,
-        asked_after_release: u32,
         dropped: bool,
         dropped_long_ago: bool,
+    }
+
+    struct Asked {
+        app: xproto::Window,
+        visit: u32,
+        at: PointerAt,
+        answer: Answer,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Answer {
+        Open,
+        MayChange(bool, u32, Option<Instant>),
+        Final(bool),
+        Never,
     }
 
     #[derive(Default)]
     struct Heard {
         app: Option<Entered>,
+        visits: u32,
+        asked: Vec<Asked>,
         window_closed: bool,
         own_entered: bool,
         pointer: Option<PointerAt>,
         began: Option<xproto::Timestamp>,
         button_up: bool,
         gives_up_at: Option<Instant>,
-        pause_runs: bool,
         escape_freed: bool,
         ended: usize,
     }
@@ -380,6 +419,29 @@ mod tests {
     impl Heard {
         fn has_dropped(&self) -> bool {
             self.app.as_ref().is_some_and(|app| app.dropped)
+        }
+
+        fn last_answer(&self) -> Option<Answer> {
+            let last = self.asked.last()?;
+            (self.app.is_some() && last.visit == self.visits).then_some(last.answer)
+        }
+
+        fn waits(&self) -> bool {
+            let is_final =
+                |answer| matches!(answer, Answer::Final(_) | Answer::MayChange(.., None));
+            self.last_answer().is_some_and(|answer| !is_final(answer))
+        }
+
+        fn asked_after_release(&self) -> usize {
+            let there = |asked: &&Asked| self.button_up && Some(asked.at) == self.pointer;
+            self.asked.iter().filter(there).count()
+        }
+
+        fn never_answers(&mut self, app: xproto::Window) {
+            let is_open =
+                |asked: &&mut Asked| !matches!(asked.answer, Answer::Final(_)) && asked.app == app;
+            let open = self.asked.iter_mut().filter(is_open);
+            open.for_each(|asked| asked.answer = Answer::Never);
         }
     }
 
@@ -418,23 +480,37 @@ mod tests {
                     run: self.1.get(),
                     ..Entered::default()
                 });
+                heard.visits += 1;
                 return;
             }
+            let waits = heard.waits();
             let app = heard.app.as_mut().expect("only an entered app hears more");
             assert_eq!(app.window, target.window);
             assert!(!app.dropped, "nothing follows a drop");
             match message {
                 Message::Position(at) => {
-                    assert!(!app.owes_an_answer, "one question at a time");
+                    assert!(!waits, "one question at a time");
                     assert_eq!(Some(at), heard.pointer, "the newest position is sent");
-                    app.owes_an_answer = true;
-                    app.asked_after_release += u32::from(heard.button_up);
+                    heard.asked.push(Asked {
+                        app: target.window,
+                        visit: heard.visits,
+                        at,
+                        answer: Answer::Open,
+                    });
                 }
                 Message::Drop(time) => {
                     assert!(heard.button_up, "a drop needs a release");
                     assert!(!self.3.get(), "the app would ask another program");
-                    assert!(app.says_yes && !app.owes_an_answer, "a drop needs a yes");
                     assert_eq!(heard.pointer.map(|at| at.time), Some(time));
+                    let last = heard
+                        .asked
+                        .last()
+                        .map(|asked| (Some(asked.at), asked.answer));
+                    assert_eq!(
+                        last,
+                        Some((heard.pointer, Answer::Final(true))),
+                        "the app says yes to the place of the release itself"
+                    );
                     app.dropped = true;
                 }
                 _ => heard.app = None,
@@ -476,30 +552,6 @@ mod tests {
 
     type Drag = FileDrag<Recorder>;
 
-    fn answers(drag: &mut Drag, from: xproto::Window, yes: bool) -> bool {
-        let mut heard = drag.outside.0.borrow_mut();
-        let app = heard.app.as_mut().filter(|app| app.window == from);
-        let Some(app) = app.filter(|app| !app.dropped) else {
-            drop(heard);
-            assert_eq!(drag.answered(from, yes), None, "it isn't over that app");
-            return false;
-        };
-        app.says_yes = yes;
-        let was_asked = std::mem::take(&mut app.owes_an_answer);
-        let asked = app.asked_after_release;
-        let pauses = was_asked && heard.button_up;
-        assert!(!pauses || !heard.pause_runs, "one pause at a time");
-        heard.pause_runs |= pauses;
-        drop(heard);
-        let pause = pauses.then_some(Duration::from_millis(20));
-        let answered = drag.answered(from, yes);
-        let heard = drag.outside.0.borrow();
-        let asked_now = heard.app.as_ref().map(|app| app.asked_after_release);
-        assert_eq!(asked_now, Some(asked), "a further answer may still come");
-        assert_eq!(answered, pause);
-        true
-    }
-
     struct Walk {
         drags: Vec<Drag>,
         time: xproto::Timestamp,
@@ -508,6 +560,7 @@ mod tests {
         has_xres: bool,
         taken: Rc<Cell<bool>>,
         asks: u32,
+        answers: u32,
     }
 
     impl Walk {
@@ -520,9 +573,41 @@ mod tests {
                 has_xres,
                 taken: Rc::default(),
                 asks: ASKS_IN_THE_WALK,
+                answers: 0,
             };
             walk.take(Step::PressAgain);
             walk
+        }
+
+        fn questions(&self) -> impl Iterator<Item = (usize, usize, xproto::Window, Answer)> {
+            let mut all = Vec::new();
+            for (index, drag) in self.drags.iter().enumerate() {
+                let heard = drag.outside.0.borrow();
+                let asked = heard.asked.iter().enumerate();
+                all.extend(asked.map(|(number, asked)| (index, number, asked.app, asked.answer)));
+            }
+            all.into_iter()
+        }
+
+        fn answers(&mut self, index: usize, number: usize, yes: bool) {
+            self.answers += 1;
+            let drag = &mut self.drags[index];
+            let heard = drag.outside.0.borrow();
+            let (from, earlier) = (heard.asked[number].app, heard.asked[number].answer);
+            let (count, waits) = (heard.asked.len(), heard.waits());
+            drop(heard);
+            let pause = drag.answered(from, yes);
+            let heard = &mut *drag.outside.0.borrow_mut();
+            assert_eq!(heard.asked.len(), count, "a second answer may still come");
+            let is_the_open_one = waits && number + 1 == count && earlier == Answer::Open;
+            assert!(
+                pause.is_none() || is_the_open_one,
+                "an answer speaks for its own question only"
+            );
+            heard.asked[number].answer = match earlier {
+                Answer::MayChange(_, order, pause) => Answer::MayChange(yes, order, pause),
+                _ => Answer::MayChange(yes, self.answers, pause),
+            };
         }
 
         fn point_at(&mut self, act: impl FnOnce(&mut Drag, PointerAt, Over)) -> bool {
@@ -618,18 +703,53 @@ mod tests {
                     })
                 }
                 Step::Answer(from, yes) => {
-                    let newest = self.drags.last_mut();
-                    newest.is_some_and(|drag| answers(drag, from, yes))
-                }
-                Step::AnswerTheOldest(yes) => {
-                    let oldest = self.drags.first_mut().filter(|_| beside_a_newer_drag);
-                    oldest.is_some_and(|drag| {
-                        let heard = drag.outside.0.borrow();
-                        let from = heard.app.as_ref().map_or(APP, |app| app.window);
-                        drop(heard);
-                        answers(drag, from, yes)
+                    let is_open =
+                        |(.., app, answer): &(_, _, _, _)| (*app, *answer) == (from, Answer::Open);
+                    let open = self.questions().find(is_open);
+                    open.is_some_and(|(index, number, ..)| {
+                        self.answers(index, number, yes);
+                        true
                     })
                 }
+                Step::AnswerAgain => {
+                    let latest = self
+                        .questions()
+                        .filter_map(|(index, number, _, answer)| match answer {
+                            Answer::MayChange(yes, order, _) => Some((order, index, number, yes)),
+                            _ => None,
+                        })
+                        .max();
+                    latest.is_some_and(|(_, index, number, yes)| {
+                        self.answers(index, number, !yes);
+                        true
+                    })
+                }
+                Step::StaySilent => self.drags.last_mut().is_some_and(|drag| {
+                    let its_app = |drag: &Drag| {
+                        let heard = drag.outside.0.borrow();
+                        let is_open = heard.last_answer() == Some(Answer::Open);
+                        let app = heard.app.as_ref().map(|app| app.window);
+                        app.filter(|_| is_open && drag.is_held())
+                    };
+                    let before = its_app(drag);
+                    let asked = drag.question;
+                    if let Question::Asked(since) = &mut drag.question {
+                        *since -= PATIENCE;
+                    }
+                    drag.time_left();
+                    if its_app(drag) == before {
+                        drag.question = asked;
+                    }
+                    let left = before.filter(|_| its_app(drag) != before);
+                    let is_elsewhere = before.is_some_and(|app| app != self.under);
+                    assert_eq!(
+                        left.is_some(),
+                        is_elsewhere,
+                        "a silent app is waited for while the pointer is over it"
+                    );
+                    left.inspect(|app| drag.outside.0.borrow_mut().never_answers(*app))
+                        .is_some()
+                }),
                 Step::FinishTheOldest => self.drags.first_mut().is_some_and(|drag| {
                     let done = |app: &mut Entered| app.window == APP && app.dropped;
                     let finished = drag.outside.0.borrow_mut().app.take_if(done).is_some();
@@ -647,8 +767,18 @@ mod tests {
                     })
                 }),
                 Step::RestartTheApp => {
-                    let restarts = self.under != APP;
-                    self.run.set(self.run.get() + u32::from(restarts));
+                    let restarts = self.under != APP
+                        && self.drags.last().is_none_or(|drag| {
+                            let heard = drag.outside.0.borrow();
+                            let is_in = heard.app.as_ref().is_some_and(|app| app.window == APP);
+                            !drag.is_held() || !is_in
+                        });
+                    if restarts {
+                        self.run.set(self.run.get() + 1);
+                        for drag in &self.drags {
+                            drag.outside.0.borrow_mut().never_answers(APP);
+                        }
+                    }
                     restarts
                 }
                 Step::CloseTheOldestsWindow => self.drags.first().is_some_and(|drag| {
@@ -680,28 +810,43 @@ mod tests {
                     }
                     taken
                 }
-                Step::PauseEnds => {
-                    let mut ended = false;
-                    for drag in &mut self.drags {
-                        if !std::mem::take(&mut drag.outside.0.borrow_mut().pause_runs) {
-                            continue;
+                Step::PauseEnds => loop {
+                    let oldest = self
+                        .questions()
+                        .filter_map(|(index, number, _, answer)| match answer {
+                            Answer::MayChange(yes, order, pause) => {
+                                Some((order, index, number, yes, pause))
+                            }
+                            _ => None,
+                        })
+                        .min();
+                    let Some((_, index, number, yes, pause)) = oldest else {
+                        break false;
+                    };
+                    let drag = &mut self.drags[index];
+                    drag.outside.0.borrow_mut().asked[number].answer = Answer::Final(yes);
+                    let Some(pause) = pause else { continue };
+                    let state = |drag: &Drag| {
+                        let heard = drag.outside.0.borrow();
+                        let last = heard.last_answer()?;
+                        Some((heard.asked_after_release(), heard.has_dropped(), last))
+                    };
+                    let expected = state(drag).and_then(|(asked, dropped, last)| match last {
+                        _ if drag.is_held() || dropped || last != Answer::Final(yes) => {
+                            Some((asked, dropped))
                         }
-                        let state = |drag: &Drag| {
-                            let heard = drag.outside.0.borrow();
-                            let app = heard.app.as_ref()?;
-                            Some((app.says_yes, app.asked_after_release, app.dropped))
-                        };
-                        let expected = state(drag).and_then(|(yes, asked, _)| match yes {
-                            _ if asked == 0 => Some((yes, 1, false)),
-                            true => (!self.taken.get()).then_some((yes, asked, true)),
-                            false => (asked <= self.asks).then_some((yes, asked + 1, false)),
-                        });
-                        ended |= state(drag).is_some();
-                        drag.takes_the_last_word();
-                        assert_eq!(state(drag), expected, "the last word counts");
-                    }
-                    ended
-                }
+                        _ if asked == 0 => Some((1, false)),
+                        _ if yes => (!self.taken.get()).then_some((asked, true)),
+                        _ => (asked <= self.asks as usize).then_some((asked + 1, false)),
+                    });
+                    drag.takes_the_last_word(pause);
+                    let state = state(drag).map(|(asked, dropped, _)| (asked, dropped));
+                    assert!(
+                        drag.is_held() || state == expected,
+                        "the last word counts: {state:?}, not {expected:?}"
+                    );
+                    break true;
+                },
                 Step::TimeOut => {
                     let before = self.drags.len();
                     self.drags.retain_mut(|drag| {
@@ -726,23 +871,31 @@ mod tests {
                     "a release ends the drag"
                 );
                 assert_eq!(heard.escape_freed, heard.ended == 1);
-                let waits_or_dropped =
-                    |app: &Entered| app.dropped || app.owes_an_answer || heard.pause_runs;
+                let waits_or_dropped = heard.app.is_none() || heard.has_dropped() || heard.waits();
                 assert!(
-                    heard.ended == 0 || heard.app.iter().all(waits_or_dropped),
+                    heard.ended == 0 || waits_or_dropped,
                     "an app that refuses is left"
                 );
-                if let Some(app) = &heard.app {
-                    let asked = app.asked_after_release;
-                    assert!(asked <= 1 + self.asks, "each question counts");
+                let asked_there = heard.asked_after_release();
+                assert!(
+                    asked_there <= 1 + self.asks as usize,
+                    "each question counts"
+                );
+                if heard.ended == 0 && heard.pointer.is_some() && !heard.waits() {
+                    let app = heard.app.as_ref().map(|app| app.window);
+                    let own = heard.own_entered.then_some(OWN);
+                    let over = app.or(own).unwrap_or(x11rb::NONE);
+                    assert_eq!(over, self.under, "it follows the pointer");
+                    let last = heard.asked.last().map(|asked| asked.at);
+                    assert!(
+                        app.is_none() || last == heard.pointer,
+                        "no place is forgotten"
+                    );
                 }
                 if let Stage::Released(_) = drag.stage {
-                    let Over::Other(target) = &drag.over else {
-                        panic!("only an app's answer is waited for");
-                    };
+                    assert!(heard.app.is_some(), "only an app's answer is waited for");
                     assert_eq!(Some(drag.until), heard.gives_up_at, "one limit for all");
-                    let asked = heard.app.as_ref().map_or(0, |app| app.asked_after_release);
-                    assert_eq!(target.held_back.is_some(), asked == 0);
+                    assert_eq!(drag.held_back.is_some(), asked_there == 0);
                 }
                 assert!(index + 1 == self.drags.len() || !drag.is_held());
                 let its_own = offers(drag).then_some(std::ptr::from_ref(drag));
@@ -793,7 +946,7 @@ mod tests {
 
     #[test]
     fn every_short_sequence_ends_once_and_drops_only_on_a_yes() {
-        const STEPS: [Step; 21] = [
+        const STEPS: [Step; 22] = [
             Step::MoveTo(APP),
             Step::MoveTo(OTHER_APP),
             Step::MoveTo(OWN),
@@ -801,7 +954,8 @@ mod tests {
             Step::Answer(APP, true),
             Step::Answer(APP, false),
             Step::Answer(OTHER_APP, true),
-            Step::AnswerTheOldest(true),
+            Step::AnswerAgain,
+            Step::StaySilent,
             Step::Release,
             Step::LoseTheRelease,
             Step::Escape,
@@ -828,12 +982,25 @@ mod tests {
         ];
         const LET_GO_BEFORE_THE_ANSWER: [Step; 3] =
             [Step::MoveTo(APP), Step::Release, Step::Answer(APP, false)];
-        const ASKED_AGAIN: [Step; 5] = [
+        const ASKED_AGAIN: [Step; 6] = [
             Step::MoveTo(APP),
             Step::Answer(APP, false),
+            Step::PauseEnds,
             Step::Release,
             Step::Answer(APP, false),
             Step::PauseEnds,
+        ];
+        const ANSWERED_TWICE_WHILE_HELD: [Step; 4] = [
+            Step::MoveTo(APP),
+            Step::MoveTo(APP),
+            Step::Answer(APP, false),
+            Step::AnswerAgain,
+        ];
+        const BACK_BEFORE_THE_ANSWER: [Step; 4] = [
+            Step::MoveTo(APP),
+            Step::MoveTo(x11rb::NONE),
+            Step::MoveTo(APP),
+            Step::Release,
         ];
         const DEPTH: u32 = 5;
         let acted = STEPS.map(|_| AtomicUsize::new(0));
@@ -876,6 +1043,8 @@ mod tests {
                 scope.spawn(move || walk_from(&DROPPED_BEFORE, first, DEPTH - 1, false));
                 scope.spawn(move || walk_from(&ASKED_AGAIN, first, DEPTH, true));
                 scope.spawn(move || walk_from(&LET_GO_BEFORE_THE_ANSWER, first, DEPTH - 1, true));
+                scope.spawn(move || walk_from(&ANSWERED_TWICE_WHILE_HELD, first, DEPTH - 1, true));
+                scope.spawn(move || walk_from(&BACK_BEFORE_THE_ANSWER, first, DEPTH - 1, true));
             }
         });
         for (step, times) in STEPS.iter().zip(&acted) {
@@ -896,7 +1065,12 @@ mod tests {
             let mut walk = Walk::new(true);
             walk.asks = ASKS_AGAIN;
             let on_the_way = Step::Answer(APP, yes_on_the_way);
-            for step in [Step::MoveTo(APP), on_the_way, Step::Release] {
+            for step in [
+                Step::MoveTo(APP),
+                on_the_way,
+                Step::Release,
+                Step::PauseEnds,
+            ] {
                 assert!(walk.take(step), "each earlier step does something");
             }
             let gives_up_at = walk.drags[0].until;
@@ -906,11 +1080,10 @@ mod tests {
                 let last_word = asked_again == yes_at;
                 assert!(walk.take(Step::Answer(APP, last_word != answers_twice)));
                 if answers_twice {
-                    assert!(walk.take(Step::Answer(APP, last_word)));
+                    assert!(walk.take(Step::AnswerAgain));
                 }
                 assert!(walk.take(Step::PauseEnds));
-                let heard = walk.drags[0].outside.0.borrow();
-                if !heard.app.as_ref().is_some_and(|app| app.owes_an_answer) {
+                if !walk.drags[0].outside.0.borrow().waits() {
                     break;
                 }
                 asked_again += 1;

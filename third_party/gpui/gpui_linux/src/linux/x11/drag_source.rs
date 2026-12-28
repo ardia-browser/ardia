@@ -21,7 +21,9 @@ use xkbcommon::xkb::Keysym;
 
 use super::{
     X11Client, X11ClientState, X11ClientStatePtr, X11WindowStatePtr, XcbAtoms, check_reply,
-    file_drag::{App, FileDrag, Message, Outside, Over, PointerAt, Target, drag_asked_for},
+    file_drag::{
+        App, FileDrag, LAST_WORD_AFTER, Message, Outside, Over, PointerAt, Target, drag_asked_for,
+    },
     get_reply, xcb_flush,
 };
 use crate::{fast::composition::x11::pointer_window, linux::file_uri_list};
@@ -241,7 +243,12 @@ impl X11ClientState {
         }
     }
 
-    fn later(&self, source: xproto::Window, wait: Duration, act: fn(&mut DragSource)) {
+    fn later(
+        &self,
+        source: xproto::Window,
+        wait: Duration,
+        act: impl FnOnce(&mut DragSource) + 'static,
+    ) {
         let (client, common) = (self.this.clone(), self.common.borrow());
         let timer = common.background_executor.timer(wait);
         let acts = async move {
@@ -340,10 +347,11 @@ impl X11Client {
                 let [from, flags, _, _, action] = message.data.as_data32();
                 let copies = [atoms.XdndActionCopy, atoms.XdndActionPrivate].contains(&action);
                 let accepts = flags & 1 != 0 && copies;
-                let wait = self.with_drag(message.window, |drag| drag.answered(from, accepts));
-                if let Some(wait) = wait.flatten() {
+                let answered = self.with_drag(message.window, |drag| drag.answered(from, accepts));
+                if let Some(answered) = answered.flatten() {
+                    let decide = move |drag: &mut DragSource| drag.takes_the_last_word(answered);
                     let state = self.0.borrow();
-                    state.later(message.window, wait, DragSource::takes_the_last_word);
+                    state.later(message.window, LAST_WORD_AFTER, decide);
                 }
                 true
             }

@@ -67,9 +67,9 @@ The history lists `docs`, `docs/` and `docs#part` as one entry, but each address
   the engine reports a deleted address, the app drops the whole entry. Once the last address goes, the engine deletes all of them.
   That includes the one with or without the last slash, for which there may be no record any more.
 - All addresses of a page go to the engine in one delete call, even if that makes the call longer than usual. When a call fails,
-  the next sync only asks for pages that are still in history (#18739). For the same reason, Recently Closed is cleaned after the
+  the next sync only asks for pages that are still in history (#18739). For the same reason, Recently Closed and typed redirects are cleaned after the
   calls even if one failed.
-- A moved address leaves Recently Closed alone. A deleted one is forgotten there. It was a move if the live address came from the
+- A moved address leaves Recently Closed and typed redirects alone. A deleted one is forgotten in both (#18703). It was a move if the live address came from the
   same device and still has a visit of the old one.
 - Of two live addresses, the one with the older last visit is listed. Versions before this rule do the same, so an old and a new
   version agree.

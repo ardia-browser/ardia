@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use ardia_state::closed::{Removed, forget_removed_pages};
+use ardia_state::closed::forget_deleted_pages;
 use ardia_state::history::{History, HistoryEntry, MAX_ENTRIES, MAX_VISIT_TIMES, page_key};
 use ardia_state::sync_engine::scope::{Adapter, ApplyRecords, ExtractContext, Extraction};
 use ardia_state::sync_engine::{IndexMap, IndexSet};
@@ -502,8 +502,7 @@ pub fn applied_state(
     let merged = merged_state(state, profile, &plan.updates);
     let changed = merged.is_some();
     let mut next = merged.unwrap_or_else(|| state.clone());
-    let deleted = Removed::Pages(&plan.forget);
-    let forgot = forget_removed_pages(&mut next, profile, deleted, open_tabs_sync);
+    let forgot = forget_deleted_pages(&mut next, profile, &plan.forget, open_tabs_sync);
     (changed || forgot).then_some(next)
 }
 

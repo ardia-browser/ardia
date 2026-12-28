@@ -187,6 +187,7 @@ const SCANNED_PATHS = new Map([
 ]);
 const SCANNED_TEXT = new Map([
   ["scripts/agent/run.test.mjs", [/^(?:scripts|infra|engine|packages|\.agents\/skills)\//, /gh auth (?:status)/]],
+  ["scripts/agent/start-workflow.test.mjs", [/^(?:(?:\.agents|\.github|scripts)\/|.*\/README\.md$)/, /gh workflow (?:run)\b|\/(?:dispatches)\b/]],
   ["scripts/ci/metal-toolchain.test.mjs", [/^(?:\.github|scripts)\//, /-downloadComponent (?:MetalToolchain)/]],
   ["scripts/lib/cargo-path.test.mjs", [/^(?:scripts|(?:apps|packages)\/[^/]+\/scripts)\/(?!.*\.test\.(?:[cm]?[jt]s|ps1)$)/s, /\.cargo\}?[\\/]bin|rustup(?:\.sh)?"?\s+target\s+add\b/i]],
   ["scripts/release/sparkle-key.test.mjs", [/^(?!docs\/|.*\.(?:md|mp4|wav|png|jpg)$)/s, /generate_(?:keys|appcast)|sign_(?:update)/, { skipsBinary: true }]],

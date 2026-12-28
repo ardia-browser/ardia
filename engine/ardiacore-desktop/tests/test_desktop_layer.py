@@ -4275,6 +4275,37 @@ class MediaPolicyTests(unittest.TestCase):
                 with self.subTest(platform=platform):
                     subprocess.run([str(binary), platform], check=True, timeout=60)
 
+    def test_the_card_gets_the_volume_of_the_player_you_hear_in_every_order(self):
+        with tempfile.TemporaryDirectory(prefix='ardia-player-volume-') as scratch:
+            binary = pathlib.Path(scratch, 'player_volume')
+            subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-O1', '-Wall', '-Wextra', '-Werror', '-I', str(SOURCE),
+                            str(ROOT / 'tests/player_volume_test.cc'), '-o', str(binary)], check=True, timeout=120)
+            subprocess.run([str(binary)], check=True, timeout=60)
+
+    def test_every_change_of_a_players_volume_reaches_the_app(self):
+        name = 'chromium-media-volume-to-app.patch'
+        self.assertIn(f'chromium {name} linux,win', (REPO / 'engine/patches/series').read_text().splitlines())
+        hunks = re.split(r'^@@.*$', (REPO / 'engine/patches' / name).read_text(), flags=re.M)
+        reports = [hunk for hunk in hunks if re.search(r'^\+ +ArdiaReportVolume\(\);$', hunk, re.M)]
+        self.assertEqual(len(reports), 3)
+        for place, times in (('web_media_player_->SetVolume(EffectiveMediaVolume());', 2), ('AddMediaPlayerObserverAndPassReceiver()', 1)):
+            self.assertEqual(sum(place in hunk for hunk in reports), times, place)
+        observer = (DESKTOP / 'ac_desktop_tab_observer.cc').read_text()
+        self.assertIn('content::g_ardia_media_volume = &DesktopTabObserver::NoteMediaVolume;', observer)
+
+        def body(name):
+            start = observer.index(f'void DesktopTabObserver::{name}(')
+            return observer[start:observer.index('\n}\n', start)]
+
+        for event in ('NoteMediaVolume', 'MediaStartedPlaying', 'MediaStoppedPlaying', 'MediaMetadataChanged', 'MediaDestroyed'):
+            self.assertIn('ReportVolumeSoon();', body(event), event)
+        self.assertIn('media_session_sample_.volume = player_volumes_.Heard();', body('UpdateNowPlaying'))
+        self.assertIn('volume_timer_.Stop();', body('WebContentsDestroyed'))
+        app = (REPO / 'crates/ardia-ui/src/media/session.rs').read_text()
+        self.assertIn('payload.Set("volume", ', body('EmitNowPlaying'))
+        self.assertIn('fields.get("volume")', app)
+        self.assertNotIn('endless', observer)
+
     def test_playback_rate_bounds_and_script_builder(self):
         compiler = os.environ.get('CXX', 'c++')
         with tempfile.TemporaryDirectory(prefix='ardia-desktop-media-') as scratch:

@@ -1,5 +1,6 @@
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ardia_state::history::{HistoryEntry, page_key};
 use ardia_state::{BrowserState, ProfileId};
@@ -8,7 +9,9 @@ use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
 use super::ENGINE_BATCH;
-use super::same_page_tests::{Device, START, STEP, closed_tab, with_closed_tabs};
+use super::same_page_tests::{
+    Device, START, STEP, all_redirects, closed_tab, redirects, type_redirect, with_closed_tabs,
+};
 use crate::adapters::data_engine::{DataEngine, install};
 use crate::adapters::tests_support::MemoryTransport;
 use crate::host::SyncHost;
@@ -33,15 +36,19 @@ struct Rows {
     reported: Mutex<Vec<String>>,
     fates: Mutex<VecDeque<Fate>>,
     host: Mutex<Option<SyncHost>>,
+    delete_calls: AtomicUsize,
 }
 
 impl Rows {
-    fn close_a_tab_at(&self, url: &str) {
+    fn close_a_tab_and_type_a_redirect_to(&self, url: &str) {
         let host = self.host.lock().clone().unwrap();
+        let call = self.delete_calls.fetch_add(1, Ordering::Relaxed);
+        let typed = format!("https://typed-{call}.example/");
         host.update_state(|state| {
             let mut next = state.clone();
             let closed = Arc::make_mut(&mut next.closed);
             closed.tabs.push(closed_tab(url));
+            type_redirect(&mut next, &typed, url);
             (Some(next), ())
         });
     }
@@ -63,7 +70,7 @@ impl DataEngine for Rows {
                 .collect();
             let pages: BTreeSet<_> = urls.iter().map(|url| page_key(url)).collect();
             assert!(urls.len() <= ENGINE_BATCH || pages.len() == 1);
-            self.close_a_tab_at(urls[0]);
+            self.close_a_tab_and_type_a_redirect_to(urls[0]);
             let fate = self.fates.lock().pop_front().unwrap_or(Fate::Done);
             if !matches!(fate, Fate::Refused) {
                 let mut kept = self.kept.lock();
@@ -94,7 +101,7 @@ fn parts() -> Vec<String> {
     every_tenth.chain(of_one).collect()
 }
 
-fn left_after(fates: &[Fate]) -> [usize; 4] {
+fn left_after(fates: &[Fate]) -> [usize; 5] {
     let listed: Vec<HistoryEntry> = (0..PAGES)
         .map(|number| HistoryEntry {
             url: format!("{}/", page(number)),
@@ -142,35 +149,37 @@ fn left_after(fates: &[Fate]) -> [usize; 4] {
     let state: Arc<BrowserState> = device.cx.host.state();
     let history = state.history_of(&ProfileId::default_profile()).unwrap();
     let kept = rows.kept.lock().len();
+    let typed = redirects(&device).difference(&all_redirects()).count();
     let unused = rows.fates.lock().len();
-    [kept, state.closed.tabs.len(), history.len(), unused]
+    [kept, state.closed.tabs.len(), typed, history.len(), unused]
 }
 
 #[test]
-fn no_failed_delete_call_leaves_an_address_in_the_engine_or_a_closed_tab() {
+fn no_failed_delete_call_leaves_an_address_a_closed_tab_or_a_typed_redirect() {
     let cases: Vec<Vec<Fate>> = (0..FATES.len().pow(CALLS as u32))
         .map(|case| {
             let nth = |call| FATES[case / FATES.len().pow(call) % FATES.len()];
             (0..CALLS as u32).map(nth).collect()
         })
         .collect();
-    let mut left = [(0, 0); 4];
+    let mut left = [(0, 0); 5];
     for fates in &cases {
         for (found, count) in left.iter_mut().zip(left_after(fates)) {
             *found = (found.0 + usize::from(count > 0), found.1.max(count));
         }
     }
-    let [engine, closed, listed, unused] = left;
+    let [engine, closed, typed, listed, unused] = left;
     let report = format!(
-        "{} cases: addresses left in the engine in {} (up to {}), closed tabs in {} (up to {}), history in {}, fewer calls than planned in {}",
+        "{} cases: addresses left in the engine in {} (up to {}), closed tabs in {} (up to {}), typed redirects in {}, history in {}, fewer calls than planned in {}",
         cases.len(),
         engine.0,
         engine.1,
         closed.0,
         closed.1,
+        typed.0,
         listed.0,
         unused.0
     );
     println!("{report}");
-    assert_eq!(left, [(0, 0); 4], "{report}");
+    assert_eq!(left, [(0, 0); 5], "{report}");
 }

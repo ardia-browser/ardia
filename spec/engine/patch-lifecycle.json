@@ -161,6 +161,7 @@
     "chromium-mac-window-restoration.patch": {"class": "retire-phase-4", "group": "appkit-window", "why": "NSWindow restoration archive of hosted windows", "gate": "The engine opens no NSWindow"},
     "chromium-media-access-hook.patch": {"class": "permanent-core", "area": "ui-seam", "why": "Screen picker in Ardia's UI"},
     "chromium-media-session-main-frame-handler.patch": {"class": "permanent-core", "area": "picture-in-picture", "why": "Routes the manual control to the page's handler"},
+    "chromium-media-volume-to-app.patch": {"class": "permanent-core", "area": "media", "why": "The player card shows the page's own volume"},
     "chromium-memory-saver-pinned-tabs.patch": {"class": "permanent-core", "area": "tabs-and-session", "why": "Memory Saver covers pinned tabs"},
     "chromium-muted-tab-keeps-media-session.patch": {"class": "permanent-core", "area": "media", "why": "The player card stays when its tab is muted"},
     "chromium-native-hosts-end-after-quit.patch": {"class": "upstream-candidate", "upstream": "chromium", "why": "Native messaging hosts outlive the browser"},

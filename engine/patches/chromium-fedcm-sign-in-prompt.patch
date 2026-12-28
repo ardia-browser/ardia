@@ -35,7 +35,7 @@ shown. It hides while the host hides the page, which Chrome's tab strip doesn't 
      dialog_widget =
          base::WrapUnique(views::BubbleDialogDelegate::CreateBubbleDeprecated(
              widget_delegate_.get()->AsBubbleDialogDelegate(),
-@@ -1417,6 +1434,18 @@ void FedCmAccountSelectionView::PrimaryM
+@@ -1417,6 +1434,19 @@ void FedCmAccountSelectionView::PrimaryM
    UpdateDialogVisibilityAndPosition();
  }
  
@@ -46,7 +46,8 @@ shown. It hides while the host hides the page, which Chrome's tab strip doesn't 
 +  }
 +  if (dialog_widget_ && IsDialogManaged(dialog_widget_.get())) {
 +    UpdateDialogVisibility(true);
-+  } else if (visibility != content::Visibility::HIDDEN && tab_->IsActivated()) {
++  } else if (visibility != content::Visibility::HIDDEN && tab_->IsActivated() &&
++             tab_->CanShowModalUI()) {
 +    UpdateDialogVisibilityAndPosition();
 +  }
 +}
@@ -54,7 +55,7 @@ shown. It hides while the host hides the page, which Chrome's tab strip doesn't 
  void FedCmAccountSelectionView::HideDialogWidget() {
    UpdateDialogVisibility(false);
    scoped_ignore_input_events_.reset();
-@@ -1631,8 +1660,28 @@ void FedCmAccountSelectionView::ShouldSh
+@@ -1631,8 +1661,28 @@ void FedCmAccountSelectionView::ShouldSh
    }
  
    if (dialog_type_ == DialogType::BUBBLE) {

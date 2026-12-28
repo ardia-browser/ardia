@@ -135,6 +135,10 @@ int main() {
   assert(prompt.updates == 0);
   prompt.OnVisibilityChanged(Visibility::VISIBLE);
   assert(prompt.updates == 1);
+  tab.modal_allowed = false;
+  prompt.OnVisibilityChanged(Visibility::VISIBLE);
+  assert(prompt.updates == 1);
+  tab.modal_allowed = true;
   tab.activated = false;
   prompt.OnVisibilityChanged(Visibility::VISIBLE);
   assert(prompt.updates == 1);

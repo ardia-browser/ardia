@@ -3373,6 +3373,27 @@
       "detected": false
     },
     {
+      "id": "native:x11-file-drag",
+      "source": "other-app",
+      "guard": "While files are dragged out of Ardia on X11, any X client can send it XdndStatus, XdndFinished, SelectionRequest and SelectionClear, and the windows under the pointer name their own XDND version and proxy. An answer counts only for the drag whose hidden window it was sent to and only if it names the window that drag is over, a yes only if it takes a copy, and a drop also needs the button's release. Finished counts only after the drop and only withdraws the files. A request gets the list of formats or the dragged files' URLs, never their contents, and only while a drag is offered to another app: one with a time gets the drag that time belongs to, whoever asks, since X doesn't prove who does, and one without a time must come from the app the drag was offered to. A lost selection is never believed: the X server is asked who owns it, then and again before each drop, so a forged or late message ends nothing and no drop is sent once another program owns it. A proxy must name itself, and versions below 3 are left alone. An app that doesn't answer is given up after ten seconds, and a drag is forgotten ten minutes after it ended. A forged key message can at most cancel a held drag or let a key count as let go.",
+      "checks": [
+        "third_party/gpui/gpui_linux/src/linux/x11/file_drag.rs#fn answered",
+        "third_party/gpui/gpui_linux/src/linux/x11/file_drag.rs#fn finished",
+        "third_party/gpui/gpui_linux/src/linux/x11/file_drag.rs#fn drag_asked_for",
+        "third_party/gpui/gpui_linux/src/linux/x11/file_drag.rs#fn lost_the_selection",
+        "third_party/gpui/gpui_linux/src/linux/x11/drag_source.rs#fn answer_request",
+        "third_party/gpui/gpui_linux/src/linux/x11/drag_source.rs#fn owns_the_selection",
+        "third_party/gpui/gpui_linux/src/linux/x11/drag_source.rs#fn target(",
+        "third_party/gpui/gpui_platform/tests/linux_host/drag_out.rs#fn an_apps_last_word_counts",
+        "third_party/gpui/gpui_platform/tests/linux_host/drag_out.rs#fn overlapping_drags_never_mix_up_their_files",
+        "third_party/gpui/gpui_platform/tests/linux_host/drag_out.rs#fn an_app_that_never_finishes_keeps_no_files_from_others",
+        "third_party/gpui/gpui_platform/tests/linux_host/drag_out.rs#fn an_app_learns_the_formats_and_gets_no_other",
+        "third_party/gpui/gpui_platform/tests/linux_host/drag_out.rs#fn a_drag_that_lost_its_files_to_another_program_never_drops",
+        "third_party/gpui/gpui_platform/tests/linux_host/drag_out.rs#fn a_lost_selection_nobody_took_changes_nothing"
+      ],
+      "detected": false
+    },
+    {
       "id": "native-drop:promised-files",
       "source": "other-app",
       "guard": "A file promise or bare image another app drags onto a page on macOS (engine/patches/chromium-promised-file-drops.patch): renderer-initiated drags and drags that already carry files or file contents never take the promise path; each promised file is named only by the last path component of the source's suggested name (never empty, /, . or .., else Untitled.<type>) every receiver of the drag writes into one new 0700 staging folder under a fresh ardia-drop-<UUID> folder in the per-user temporary directory, and each received file is opened without following links (O_NOFOLLOW), checked to be a regular file on that descriptor and copied from it into a private 0700 delivered/<n>/<name> path the source never learns, which is the only path the page gets; the drop waits for every file each receiver promised, staging is removed when the drop ends, and the page sees the files only through Chromium's normal drop once every promise has arrived (DragTargetDrop grants read access to exactly those paths); a drop with any failed promise sends the page a drag leave, and its folder, like that of a drop a newer drag abandoned, is removed once its writers finish; delivered folders are removed when the page's view goes away; a fallback name takes its extension from the promised type through UTType; an item that carries only image data (a type conforming to public.image) is read from the pasteboard at the drop and written, at most 256 MiB, O_CREAT | O_EXCL | O_NOFOLLOW and 0600, to its own private delivered path, the same way",

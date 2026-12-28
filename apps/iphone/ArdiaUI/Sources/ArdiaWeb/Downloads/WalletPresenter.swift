@@ -34,6 +34,14 @@ final class WalletPresenter: NSObject, PKAddPassesViewControllerDelegate, UIAdap
         return
       }
       made.delegate = self
+      let departure = WalletDeparture()
+      departure.onLeave = { [weak self, weak made] in
+        Task {
+          guard let self, let made, made === self.sheet else { return }
+          self.update()
+        }
+      }
+      made.view.addSubview(departure)
       sheet = made
       present(made)
     }
@@ -105,6 +113,15 @@ final class WalletPresenter: NSObject, PKAddPassesViewControllerDelegate, UIAdap
         self?.update()
       }
     }
+  }
+}
+
+private final class WalletDeparture: UIView {
+  var onLeave: () -> Void = {}
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    if window == nil { onLeave() }
   }
 }
 #endif

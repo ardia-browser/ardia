@@ -3373,6 +3373,13 @@ impl PlatformWindow for MacWindow {
                         let view = unsafe { &*view.cast::<NSView>() };
                         view.setNeedsDisplay(true);
                     }
+                    if keyboard_is_left_out_of_sight(
+                        window.isKeyWindow(),
+                        window.isOnActiveSpace(),
+                        window.styleMask().contains(NSWindowStyleMask::FullScreen),
+                    ) {
+                        window.orderOut(None);
+                    }
                     keyboard_holder::show_in_front_with_keyboard(window);
                 }
             })
@@ -7511,6 +7518,10 @@ fn activation_is_redundant(
     app_active && key && visible && !miniaturized && on_active_space && ordered_index == 0
 }
 
+fn keyboard_is_left_out_of_sight(key: bool, on_active_space: bool, full_screen: bool) -> bool {
+    key && !on_active_space && !full_screen
+}
+
 fn paces_with_metal_frames(metal_available: bool, films_while_hidden: bool) -> bool {
     metal_available && !films_while_hidden
 }
@@ -7734,6 +7745,14 @@ mod tests {
         assert!(!paces_with_metal_frames(true, true));
         assert!(!paces_with_metal_frames(false, false));
         assert!(!paces_with_metal_frames(false, true));
+    }
+
+    #[test]
+    fn only_a_key_window_left_on_another_space_is_ordered_out_before_it_is_raised() {
+        assert!(keyboard_is_left_out_of_sight(true, false, false));
+        assert!(!keyboard_is_left_out_of_sight(false, false, false));
+        assert!(!keyboard_is_left_out_of_sight(true, true, false));
+        assert!(!keyboard_is_left_out_of_sight(true, false, true));
     }
 
     #[test]

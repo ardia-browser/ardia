@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { ComponentsMissing, componentsState, sidesProblems, STARTUP_COMPONENTS, templateProblems, templateSizes, waitForStartupComponents, withNewCopies } from "./template-state.mjs";
-import { UBO_ID, uboSettled, uboSignature } from "./ubo-cache.mjs";
+import { UBO_ID, UBO_SNAPSHOT_KEYS, uboSettled, uboSignature } from "./ubo-cache.mjs";
 
 const withData = (fn) => async () => {
   const data = mkdtempSync(join(tmpdir(), "bench-template-"));
@@ -96,6 +96,18 @@ test("an app that ships uBO's compiled engine keeps no compiled lists, so its se
   assert.match(templateProblems(seeded(15.6, 40.1)).join(), /blobs are 40\.1 MB, outside 8–40 MB/);
   assert.deepEqual(sidesProblems([seeded(22), withStore(31.2)]), []);
   assert.deepEqual(sidesProblems([seeded(15.6, 9.9), seeded(22)]), []);
+});
+
+test("an app that stores uBO's compiled engine once may keep a small store, but only with a snapshot the browser would load", () => {
+  const once = (uboStoreMB, uboBlobsMB, generation = "g1", local = []) => ({ ...good, uboSelfies: { local, indexedDB: [], pointer: "g1", generations: ["g1", "g1", generation] }, sizes: { ...good.sizes, uboStoreMB, uboBlobsMB } });
+  assert.deepEqual(templateProblems(once(9.5, 18.4)), []);
+  assert.deepEqual(templateProblems(once(0.29, 9.9)), []);
+  assert.match(templateProblems(once(0.1, 18.4)).join(), /outside 0\.2–70 MB/);
+  assert.match(templateProblems(once(9.5, 7.8)).join(), /blobs are 7\.8 MB, outside 9–40 MB/);
+  assert.match(templateProblems(once(9.5, 18.4, "g0")).join(), /outside 25–85 MB/);
+  for (const uboSeeded of [false, true]) {
+    assert.deepEqual(templateProblems({ ...once(35, 18.4, "g1", UBO_SNAPSHOT_KEYS), uboSeeded }), ["uBO's current snapshot isn't stored whole and exactly once"]);
+  }
 });
 
 test("sides straddling the Helium uBO switch pass, a half-seeded side is still refused", () => {

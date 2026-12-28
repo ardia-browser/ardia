@@ -4,19 +4,21 @@ import { test } from "node:test";
 import vm from "node:vm";
 
 import { OfflineError, patchedUblock } from "../../../scripts/lib/ublock-pinned.mjs";
+import { seedProblems, selfieKeys, STORAGE_DUMP } from "../../../scripts/ubo/seed.mjs";
 
 const UBO_SCRIPT = new URL("../../../crates/ardia-app/resources/ubo.sh", import.meta.url);
-const KEYS = ["Main", "ExtFilteringEngine", "NetFilteringEngine"].map((part) => `selfie/staticArdia2${part}`);
+const KEYS = ["Main", "ExtFilteringEngine", "NetFilteringEngine"].map((part) => `selfie/staticArdia3${part}`);
 const CHOSEN = ["user-filters", "easylist", "https://lists.example.com/own.txt"];
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
 let built;
 
 async function sources(t) {
-  built ??= patchedUblock(UBO_SCRIPT).then(({ ext, remove }) => {
+  built ??= patchedUblock(UBO_SCRIPT).then(async ({ ext, remove }) => {
     const read = (name) => readFileSync(new URL(`js/${name}`, ext), "utf8");
     try {
-      return { storage: read("storage.js"), start: read("start.js"), vapi: read("vapi-background.js") };
+      const s14e = await import(new URL("js/s14e-serializer.js", ext));
+      return { storage: read("storage.js"), start: read("start.js"), vapi: read("vapi-background.js"), cache: read("cachestorage.js"), s14e };
     } finally {
       remove();
     }
@@ -75,7 +77,7 @@ function clock() {
   };
 }
 
-function start(source, { disk = {}, chosen = CHOSEN, arrives = {}, catalogueMs = 0, version = "1.77.4b53", lastVersion = version, texts, savedMagic = 1 } = {}) {
+function start(source, { disk = {}, chosen = CHOSEN, arrives = {}, catalogueMs = 0, version = "1.77.4b54", lastVersion = version, texts, savedMagic = 1 } = {}) {
   const time = clock();
   const later = (ms, value) => new Promise((done) => time.set(() => done(value), ms));
   const engine = () => ({
@@ -166,7 +168,7 @@ function start(source, { disk = {}, chosen = CHOSEN, arrives = {}, catalogueMs =
         disk[key] = plain(value);
       },
       fromCache: async (key) => (disk[key] === undefined ? "" : vm.runInContext(`(${JSON.stringify(disk[key])})`, context)),
-      remove: (pattern) => {
+      remove: async (pattern) => {
         for (const key of Object.keys(disk)) if (pattern.test(key)) delete disk[key];
       },
     },
@@ -174,7 +176,20 @@ function start(source, { disk = {}, chosen = CHOSEN, arrives = {}, catalogueMs =
     staticExtFilteringEngine: extended,
     redirectEngine: { freeze() {}, invalidateResourcesSelfie() {} },
     staticFilteringReverseLookup: { resetLists() {} },
-    cacheStorage: { set() {} },
+    cacheStorage: {
+      set() {},
+      saveSnapshot: async (parts) => {
+        for (const [i, key] of KEYS.entries()) disk[key] = plain(parts[i]);
+        return true;
+      },
+      loadSnapshot: async () => (KEYS.every((key) => disk[key] !== undefined)
+        ? KEYS.map((key) => vm.runInContext(`(${JSON.stringify(disk[key])})`, context))
+        : []),
+      invalidateSnapshot: async () => {
+        for (const key of KEYS) delete disk[key];
+      },
+      removeOldSnapshots: async () => true,
+    },
     logger: { writeOne() {} },
     ubolog() {},
     broadcast() {},
@@ -355,4 +370,30 @@ test("a changed compiledMagic compiles every list again, with or without an upda
     assert.deepEqual(next.recompiled.toSorted(), CHOSEN.toSorted());
     assert.deepEqual(next.network.active.toSorted(), CHOSEN.map((key) => `1\n${key} saved text`).toSorted());
   }
+});
+
+test("the precompile seed dump keeps Main readable for builtFrom while compressing the large engines with uBlock Origin's real serializer", async (t) => {
+  const source = await sources(t);
+  if (!source) return;
+  const keys = selfieKeys(source.cache);
+  const { disk } = await nextStart(source, {});
+  const parts = KEYS.map((key) => ({
+    ...disk[key],
+    ...(key.endsWith("Main")
+      ? { availableFilterLists: Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`list-${i}`, { content: "filters", title: `Filter list ${i}`, off: i > 2 }])) }
+      : { payload: "filter-rule-".repeat(200) }),
+  }));
+  const expression = STORAGE_DUMP(keys);
+  const dumped = await new Function("importMod", "chrome", "vAPI", `return ${expression.replaceAll("import(", "importMod(")}`)(
+    async (spec) => (spec === "/js/cachestorage.js" ? { default: { loadSnapshot: async () => parts } } : source.s14e),
+    { storage: { local: { get: async () => ({ version: "1.77.4b54", selectedFilterLists: CHOSEN, "cache/compiled/easylist": "c", [`cache/compiled/${CHOSEN[2]}`]: "c", assetCacheRegistry: "UOSC_1" }) } } },
+    { webextFlavor: { env: ["chromium"] } },
+  );
+  const { storage } = JSON.parse(dumped);
+  const assets = { easylist: { content: "filters" }, [CHOSEN[2]]: { content: "filters" } };
+  assert.deepEqual(seedProblems(storage, assets, keys), []);
+  assert.ok(storage[keys[0]].startsWith("UOSC_1 "));
+  assert.deepEqual(source.s14e.deserialize(storage[keys[0]]).builtFrom, { chosen: CHOSEN, missing: [] });
+  assert.ok(storage[keys[1]].startsWith("UOSC/lz4_1 "));
+  assert.ok(storage[keys[2]].startsWith("UOSC/lz4_1 "));
 });

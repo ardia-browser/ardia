@@ -10,12 +10,35 @@ pub(crate) fn carry_consent_with_updates(store: &ardia_state::BrowserStore) {
     });
 }
 
+pub(crate) trait Spawns {
+    fn start(&self, task: impl AsyncFnOnce(&mut gpui::AsyncApp) + 'static) -> gpui::Task<()>;
+}
+
+impl Spawns for gpui::App {
+    fn start(&self, task: impl AsyncFnOnce(&mut gpui::AsyncApp) + 'static) -> gpui::Task<()> {
+        self.spawn(task)
+    }
+}
+
+impl Spawns for gpui::AsyncApp {
+    fn start(&self, task: impl AsyncFnOnce(&mut gpui::AsyncApp) + 'static) -> gpui::Task<()> {
+        self.spawn(task)
+    }
+}
+
+pub(crate) fn spawn_from(
+    cx: &impl Spawns,
+    task: impl AsyncFnOnce(&mut gpui::AsyncApp) + 'static,
+) -> gpui::Task<()> {
+    let consent = token();
+    cx.start(async move |cx| counting_in(consent, task(cx)).await)
+}
+
 pub(crate) fn spawn_in_app(
     cx: &gpui::App,
     task: impl AsyncFnOnce(&mut gpui::AsyncApp) + 'static,
 ) -> gpui::Task<()> {
-    let consent = token();
-    cx.spawn(async move |cx| counting_in(consent, task(cx)).await)
+    spawn_from(cx, task)
 }
 
 pub(crate) fn prepare_in_background<T: Send + 'static>(

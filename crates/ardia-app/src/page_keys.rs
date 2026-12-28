@@ -19,9 +19,11 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 mod snap;
+mod window_menu;
 
 pub(crate) use snap::page_may_focus;
 use snap::{Shown, Snap, WINDOWS_KEYS, give_back, watch_for_snap_key, windows_key_let_go};
+use window_menu::{WINDOW_MENU_OPEN, track_window_menu, window_menu_key};
 
 const PAGE_CLASS: &str = "Chrome_RenderWidgetHostHWND";
 const PAGE_WINDOW_CLASS_PREFIX: &str = "Chrome_WidgetWin_";
@@ -188,6 +190,7 @@ struct Keyboard {
     give: fn(HWND),
     holder: fn() -> HWND,
     down: fn(u16) -> bool,
+    window_menu: fn(HWND),
 }
 
 impl Keyboard {
@@ -197,6 +200,7 @@ impl Keyboard {
         },
         holder: || unsafe { GetFocus() },
         down: |key| unsafe { GetAsyncKeyState(i32::from(key)) < 0 },
+        window_menu: track_window_menu,
     };
 
     fn moves_to(self, window: HWND) -> bool {
@@ -500,6 +504,7 @@ fn forward_page_escape(target: HWND) -> bool {
 
 fn route(message: u32, target: HWND, wparam: WPARAM, lparam: LPARAM) -> Route {
     match message {
+        WM_KEYDOWN | WM_SYSKEYDOWN if WINDOW_MENU_OPEN.get() => Route::Leave,
         WM_KEYDOWN | WM_SYSKEYDOWN => {
             let repeat = lparam & (1 << 30) != 0;
             gpui::note_key_repeats(repeat);
@@ -568,8 +573,14 @@ fn route(message: u32, target: HWND, wparam: WPARAM, lparam: LPARAM) -> Route {
             windows_key_let_go(wparam as u16);
             PAGE_KEYS.with_borrow_mut(|keys| keys.release(target as isize, wparam & 0xFFFF))
         }
-        WM_CHAR | WM_SYSCHAR | WM_DEADCHAR | WM_SYSDEADCHAR => PAGE_KEYS
-            .with_borrow(|keys| keys.typed_by_claimed_key(target as isize, scan_of(lparam))),
+        WM_CHAR | WM_SYSCHAR | WM_DEADCHAR | WM_SYSDEADCHAR => {
+            let claimed = PAGE_KEYS
+                .with_borrow(|keys| keys.typed_by_claimed_key(target as isize, scan_of(lparam)));
+            if claimed != Route::Leave {
+                return claimed;
+            }
+            window_menu_key(message, target, wparam, lparam).unwrap_or(Route::Leave)
+        }
         _ => Route::Leave,
     }
 }
@@ -597,6 +608,7 @@ unsafe extern "system" fn message_hook(code: i32, wparam: WPARAM, lparam: LPARAM
 #[cfg(test)]
 mod tests {
     use super::snap::{NextPage, SNAP_LIMIT, SNAP_SETTLES, next_page, snap_hook};
+    use super::window_menu::window_menu_items;
     use super::*;
     use gpui::{Context, InteractiveElement, IntoElement, Render, Window};
     use std::time::Duration;
@@ -605,12 +617,12 @@ mod tests {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         ActivateKeyboardLayout, EnableWindow, KLF_NOTELLSHELL, LoadKeyboardLayoutW,
         MAPVK_VK_TO_VSC, MapVirtualKeyExW, SetKeyboardState, VK_LEFT, VK_OEM_5, VK_PACKET,
-        VK_PROCESSKEY, VK_RIGHT, VK_TAB, VK_UP,
+        VK_PROCESSKEY, VK_RIGHT, VK_SPACE, VK_TAB, VK_UP,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_HWNDPARENT, KBDLLHOOKSTRUCT,
         PeekMessageW, RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE, SetWindowLongPtrW, ShowWindow,
-        WNDCLASSW, WS_CHILD, WS_OVERLAPPEDWINDOW, WS_POPUP,
+        WNDCLASSW, WS_CAPTION, WS_CHILD, WS_MAXIMIZE, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_SYSMENU,
     };
 
     struct Browser {
@@ -749,6 +761,20 @@ mod tests {
     }
 
     fn sent_from(target: HWND, message: u32, wparam: usize, scan: isize, removed: bool) -> HWND {
+        let (window, message) = delivered(target, message, wparam, scan, removed);
+        if message == WM_NULL {
+            return std::ptr::null_mut();
+        }
+        window
+    }
+
+    fn delivered(
+        target: HWND,
+        message: u32,
+        wparam: usize,
+        scan: isize,
+        removed: bool,
+    ) -> (HWND, u32) {
         let mut queued = MSG {
             hwnd: target,
             message,
@@ -764,10 +790,7 @@ mod tests {
                 &mut queued as *mut MSG as LPARAM,
             )
         };
-        if queued.message == WM_NULL {
-            return std::ptr::null_mut();
-        }
-        queued.hwnd
+        (queued.hwnd, queued.message)
     }
 
     fn copies_queued_for(owner: HWND, message: u32) -> usize {
@@ -797,6 +820,7 @@ mod tests {
         static DEVTOOLS_FOCUSED: Cell<bool> = const { Cell::new(false) };
         static FOCUS_STICKS: Cell<bool> = const { Cell::new(true) };
         static WINDOWS_KEYS_DOWN: Cell<[bool; 2]> = const { Cell::new([false; 2]) };
+        static WINDOW_MENUS: RefCell<Vec<isize>> = const { RefCell::new(Vec::new()) };
     }
 
     fn keyboard_moves(moves: bool) {
@@ -812,6 +836,7 @@ mod tests {
                 let mut keys = WINDOWS_KEYS.into_iter().zip(WINDOWS_KEYS_DOWN.get());
                 keys.any(|(windows, down)| windows == key && down)
             },
+            window_menu: |owner| WINDOW_MENUS.with_borrow_mut(|menus| menus.push(owner as isize)),
         });
     }
 
@@ -1214,6 +1239,80 @@ mod tests {
         assert_eq!(sent(ardia.page, WM_KEYDOWN, T, true), ardia.page);
         PAGE_KEYS.with_borrow(|keys| assert!(keys.hook.is_null()));
         unsafe { DestroyWindow(dialog) };
+    }
+
+    #[gpui::test]
+    fn alt_space_in_a_hosted_page_opens_its_ardia_windows_menu_once(cx: &mut gpui::TestAppContext) {
+        let handle = browser(cx);
+        let ardia = hosted();
+        let stranger = hosted();
+        watch(ardia.owner as isize, handle, cx.to_async());
+        keyboard_moves(true);
+        let space = usize::from(VK_SPACE);
+        let (alt, held) = (1 << 13, 1 << 14);
+        let press = |page: HWND, message, flags| {
+            FAKE_FOCUS.set(page as isize);
+            delivered(page, message, space, 0x39 | flags, true).1
+        };
+
+        for page in [ardia.page, ardia.page_window] {
+            assert_eq!(press(page, WM_SYSCHAR, alt), WM_NULL);
+            assert_eq!(press(page, WM_SYSCHAR, alt | held), WM_NULL);
+            WINDOW_MENUS.with_borrow(|menus| assert!(menus.is_empty(), "never inside the hook"));
+            cx.run_until_parked();
+            assert_eq!(WINDOW_MENUS.take(), [ardia.owner as isize]);
+            assert_eq!(
+                FAKE_FOCUS.get(),
+                page as isize,
+                "the page keeps the keyboard"
+            );
+        }
+
+        cx.update(|_| assert_eq!(press(ardia.page, WM_SYSCHAR, alt), WM_NULL));
+        cx.run_until_parked();
+        assert_eq!(
+            WINDOW_MENUS.take(),
+            [ardia.owner as isize],
+            "a press while the app is busy opens the menu once it is free"
+        );
+
+        assert_eq!(press(ardia.page, WM_CHAR, 0), WM_CHAR, "a space is typing");
+        assert_eq!(press(stranger.page, WM_SYSCHAR, alt), WM_SYSCHAR);
+        unsafe { EnableWindow(ardia.owner, 0) };
+        assert_eq!(press(ardia.page, WM_SYSCHAR, alt), WM_SYSCHAR);
+        unsafe { EnableWindow(ardia.owner, 1) };
+        PAGE_KEYS.with_borrow_mut(|keys| {
+            keys.claim(
+                ardia.owner as isize,
+                ardia.page as isize,
+                space,
+                0x39,
+                Route::Redirect(ardia.owner as isize),
+                |_| false,
+            )
+        });
+        assert_eq!(
+            delivered(ardia.page, WM_SYSCHAR, space, 0x39 | alt, true),
+            (ardia.owner, WM_SYSCHAR),
+            "Alt+Space bound to a shortcut goes where its key went"
+        );
+        cx.run_until_parked();
+        WINDOW_MENUS.with_borrow(|menus| assert!(menus.is_empty()));
+
+        let enabled = |style| window_menu_items(style).map(|(_, enabled)| enabled);
+        assert_eq!(
+            enabled(WS_OVERLAPPEDWINDOW),
+            [false, true, true, true, true]
+        );
+        assert_eq!(
+            enabled(WS_OVERLAPPEDWINDOW | WS_MAXIMIZE),
+            [true, false, false, true, false]
+        );
+        assert_eq!(
+            enabled(WS_CAPTION | WS_SYSMENU),
+            [false, true, false, false, false]
+        );
+        forget(handle);
     }
 
     thread_local! {

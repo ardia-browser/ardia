@@ -1,49 +1,84 @@
 ---
 import Wordmark from "../../assets/sponsors/coderabbit.svg";
+
+const flow = Array.from({ length: 11 }, (_, i) => {
+  const top = 127 - i * 2;
+  const bottom = 134 + i * 2;
+  return `
+    M360 ${top} C420 ${top} 417 ${65 - i * 6} 490 ${67 - i * 7} S572 ${101 - i * 11} 630 ${96 - i * 14}
+    M360 ${bottom} C390 ${bottom} 386 ${216 + i * 7} 465 ${196 + i * 7} S558 ${150 + i * 11} 630 ${160 + i * 14}
+  `;
+}).join("");
 ---
 
-<svg viewBox="0 0 600 260" preserveAspectRatio="xMidYMid slice" aria-hidden="true" data-sponsor-art="coderabbit" fill="#171412">
+<svg viewBox="0 0 600 260" preserveAspectRatio="xMidYMid slice" aria-hidden="true" data-sponsor-art="coderabbit" fill="#121014">
   <defs>
-    <pattern id="sprint-halftone" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(25)">
-      <circle cx="2.5" cy="2.5" r="1" />
+    <pattern id="rabbit-grid" width="28" height="28" x="6" y="4" patternUnits="userSpaceOnUse">
+      <path d="M0 28V0H28" fill="none" stroke="#121014" stroke-opacity=".22" />
     </pattern>
+    <radialGradient id="rabbit-fade">
+      <stop offset=".56" stop-color="#ff570a" />
+      <stop offset="1" stop-color="#ff570a" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="rabbit-ink" gradientUnits="userSpaceOnUse" x1="372" x2="615">
+      <stop stop-color="#121014" stop-opacity="0" />
+      <stop offset=".25" stop-color="#121014" stop-opacity=".82" />
+      <stop offset="1" stop-color="#121014" stop-opacity=".55" />
+    </linearGradient>
+    <pattern id="rabbit-bars" width="6" height="14" patternUnits="userSpaceOnUse" patternTransform="skewY(-19)">
+      <path d="M.5 0H2.8V4H3.4V10H2.8V14H.5V10H0V4H.5Z" />
+    </pattern>
+    <clipPath id="rabbit-shape">
+      <path class="ears" d="M520 104C496 78 465 79 459 82Q464 94 501 104Q479 97 459 102Q467 112 493 112L515 118Z" />
+      <path d="M520 104Q532 96 542 103L555 115Q559 124 533 122L512 135Q487 153 467 156Q446 180 427 183Q419 182 424 176Q442 168 449 157Q433 170 412 174Q404 173 410 166Q425 160 430 150Q419 151 417 142C414 132 427 127 433 139C446 112 473 121 493 112Z" />
+      <path class="paws" d="M512 135Q534 144 553 135Q564 130 557 127L512 125Z" />
+    </clipPath>
   </defs>
   <rect width="600" height="260" fill="#ff570a" />
-  <Wordmark x="36" y="102" width="308" height="56" />
-  <circle cx="480" cy="130" r="100" fill="url(#sprint-halftone)" />
-  <path d="M383 144 572 79 578 118 417 183Z" fill="#ff570a" />
-  <g class="wake">
-    <path d="M313 91 421 107 415 110ZM366 113 400 117 398 120ZM336 184 419 151 413 157ZM315 214 387 177 382 182ZM409 196 457 164 452 170Z" />
-    <path d="m352 86 40 9m-55 98 22-11m8-54 28-1m-15 79 25-15" fill="none" stroke="#171412" stroke-width="1.2" />
-  </g>
+  <rect width="600" height="260" fill="url(#rabbit-grid)" />
+  <rect width="600" height="260" fill="url(#rabbit-fade)" />
+  <Wordmark x="32" y="100" width="330" height="60" />
+  <path class="flow" d={flow} stroke="url(#rabbit-ink)" fill="none" />
   <g class="rabbit">
-    <path d="M423 131Q411 117 398 123Q394 135 415 143ZM447 150Q449 170 425 170L402 181Q387 193 380 189Q377 185 387 180L417 159L430 140Z" />
-    <path d="M496 106C475 79 463 70 432 68C435 86 457 98 480 105C450 92 429 88 403 96C419 112 451 110 478 114C444 110 422 114 413 137C409 146 395 153 378 160C362 166 364 174 378 171L427 157L452 155C477 154 504 135 513 122C529 124 548 122 552 110L534 96C519 86 504 94 496 106Z" />
-    <path d="M466 145Q487 158 518 151L564 137Q574 135 571 130Q568 126 552 130L517 135L499 128Z" />
-    <path d="M498 130 539 131Q552 129 547 125Q542 121 519 122L501 118Z" />
-    <path fill="#ff570a" d="M439 72Q461 89 485 98Q461 84 439 72ZM415 97Q443 104 466 104Q431 97 415 97ZM427 157C462 155 461 112 431 127C455 119 447 151 427 157ZM478 139Q496 132 510 118Q500 136 478 139ZM527 103Q524 108 517 106Q519 100 527 103ZM401 127Q410 128 416 137Q406 133 401 127Z" />
+    <rect width="600" height="260" fill="url(#rabbit-bars)" clip-path="url(#rabbit-shape)" />
   </g>
 </svg>
 
 <style>
   @media (prefers-reduced-motion: no-preference) {
     [data-play] .rabbit {
-      transform-origin: 474px 133px;
-      animation: bound 580ms ease-in-out;
+      transform-origin: 480px 132px;
+      animation: bound 740ms ease-in-out;
     }
-    [data-play] .wake {
-      animation: streak 510ms ease-out;
+    [data-play] .ears {
+      transform-origin: 513px 108px;
+      animation: fold 660ms ease-in-out;
+    }
+    [data-play] .paws {
+      transform-origin: 512px 130px;
+      animation: reach 680ms ease-in-out;
+    }
+    [data-play] .flow {
+      transform-origin: 360px 130px;
+      animation: part 720ms ease-in-out;
     }
   }
   @keyframes bound {
-    0%, 100% { transform: none; }
-    17% { transform: translate(-7px, 4px) scale(.93, 1.05); }
-    48% { transform: translate(12px, -11px) rotate(-4deg) scale(1.05, .95); }
-    79% { transform: translate(5px, 2px) rotate(2deg); }
+    18% { transform: translate(-7px, 4px) rotate(3deg); }
+    48% { transform: translate(17px, -14px) rotate(-5deg); }
+    78% { transform: translate(8px, 3px) rotate(3deg); }
   }
-  @keyframes streak {
-    0%, 100% { transform: none; opacity: 1; }
-    45% { transform: translate(-22px, 8px); opacity: 0; }
-    46% { transform: translate(12px, -5px); opacity: 0; }
+  @keyframes fold {
+    18% { transform: rotate(6deg); }
+    52% { transform: rotate(-12deg); }
+  }
+  @keyframes reach {
+    20% { transform: rotate(16deg); }
+    56% { transform: rotate(-2deg); }
+  }
+  @keyframes part {
+    18% { transform: scale(.97, .97); }
+    49% { transform: scale(.91, 1.26); }
+    78% { transform: scaleY(1.06); }
   }
 </style>

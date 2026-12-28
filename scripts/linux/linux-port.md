@@ -1491,11 +1491,13 @@ longer reached from the GPUI app.
     slides, its buttons are clipped to the chrome the page card leaves uncovered, measured before an extension side
     panel or a plugin dock rail takes its room (`ChromeLayout::unreserved_card`), so the sliding page, side panel and
     rails all pass over them. The toolbar's corner buttons move with the card when a right or top rail takes room.
-    No plate cuts a hole in the page for them. Three tests in
+    No plate cuts a hole in the page for them. Seven tests in
     `crates/ardia-ui/src/tests/window_buttons.rs` check every combination:
     `linux_window_buttons_never_sit_on_the_page_on_any_desktop`,
-    `linux_window_buttons_leave_the_page_with_an_auto_hiding_toolbar` and
-    `linux_window_buttons_never_sit_on_a_side_panel_or_dock_rail`.
+    `linux_window_buttons_leave_the_page_with_an_auto_hiding_toolbar` and, one for each cover,
+    `linux_window_buttons_never_sit_on_a_side_panel`, `linux_window_buttons_never_sit_on_a_left_dock_rail`,
+    `linux_window_buttons_never_sit_on_a_right_dock_rail`, `linux_window_buttons_never_sit_on_a_top_dock_rail` and
+    `linux_window_buttons_never_sit_on_a_side_panel_and_every_dock_rail`.
   - **Who draws the title bar.** The browser, Settings and Little Ardia ask for client decorations for Native and
     Traffic lights and server decorations for From the desktop (`hidden`). A setting change updates every open window
     (`wanted_decorations` and `follow_decorations` in `crates/ardia-ui/src/window/client_frame.rs`). From the desktop

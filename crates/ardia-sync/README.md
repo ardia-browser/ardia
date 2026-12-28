@@ -44,7 +44,22 @@ a new tab.
 With "All Open Tabs" synced, all computers share the left-over tab (#18575). So its new key is made of the old key and the
 address, the same on each of them (`adapters/pinned/shared_key.rs`). The rule only covers tabs left over from a removed pin, known
 by the pin's empty record (`removed_pins.rs`). A sleeping one nobody used is taken by the pin, so the page it showed isn't kept.
-Which page the removed pin had is only known until Ardia restarts. After that such a tab stays beside the pin.
+Which page the removed pin had is only known until Ardia restarts. After that such a tab stays beside the pin if the pin comes
+back with another page.
+
+A computer that already had the page as its own pin before it joined knows the tab by its own key. So it notes in memory which
+pin such a tab was (#18569). When the pin comes back, the tab gets that pin's key, unless it has been pinned again by hand or
+another tab already has the key. The page is still there twice, once as the pin and once as the ordinary tab, after a restart in
+between, with "All Open Tabs" synced (#18763), and with "Share tabs across windows" and more than one window (#18775).
+
+After each sync, all windows take over the pins of the first window whose pins changed, looking at the focused one first. A pin
+that's only placed in another window is dropped if something else changed in front, and the next sync removes it everywhere
+(#18925). So if a returning pin's tab is only open in another window than the profile's first one, the pin gets a new tab there,
+and all windows get a sleeping copy as usual. Only then does the open tab take the place of its window's copy
+(`open_copies.rs`). It takes over everything the windows compare, so it never counts as a change of its own.
+
+A returning pin takes no tab in a split view, in any window. The split remembers what the tab was when the split was made. Ending
+it would make the tab an ordinary one again, and the pin would be gone. The pin gets a new tab, and the open one stays beside it.
 
 What stays:
 

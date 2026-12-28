@@ -255,6 +255,7 @@ jobs:
         timeout-minutes: 10
         env:
           AGENT_UNPACK_LIMIT_MB: "10240"
+          AGENT_UNPACK_LIMIT_FILES: "500000"
         run: |
           python_cmd=python3
           if [ "$RUNNER_OS" = Windows ]; then python_cmd=python; fi

@@ -14,6 +14,7 @@ use serde_json::{Map, Value, json};
 
 use super::homes::{member_home, row_home};
 use super::ids::{Ids, gid, tid};
+use super::open_copies::take_places_of_copies;
 use super::removed_pins::LeftOver;
 use super::shared_key::SharedKeys;
 use super::small::arrange_window;
@@ -268,12 +269,20 @@ pub fn apply_pinned(
                     let folds =
                         super::folds_of(&next.state, profile, true, PIN_NEST_GROUP, visible);
                     let wrote = next.changed.then(|| (orig.clone(), next.state.clone()));
-                    (next.changed.then_some(next.state), (true, folds, wrote))
+                    let open = next.open_elsewhere;
+                    (
+                        next.changed.then_some(next.state),
+                        (true, folds, wrote, open),
+                    )
                 }
-                None => (None, (false, Vec::new(), None)),
+                None => (None, (false, Vec::new(), None, Vec::new())),
             },
         )
-        .is_some_and(|(applied, folds, wrote)| {
+        .is_some_and(|(applied, folds, wrote, open)| {
+            if !open.is_empty() {
+                let take = |s: &BrowserState| (take_places_of_copies(s, profile, &open), ());
+                cx.host.update_state(take);
+            }
             super::told_pages::forget_pages_sync_wrote(cx, profile, PIN_TAB, wrote);
             super::note_folds(cx, profile, folds);
             applied
@@ -283,6 +292,7 @@ pub fn apply_pinned(
 pub struct Applied {
     pub state: BrowserState,
     pub changed: bool,
+    pub open_elsewhere: Vec<(String, TabId)>,
 }
 
 pub fn pinned_state(
@@ -333,8 +343,12 @@ pub fn pinned_state(
     search.extend(s.windows.keys().filter(|w| !scope.contains(*w)).cloned());
     let mut kept: IndexMap<String, Arc<Tab>> = IndexMap::new();
     let mut moved_on: IndexMap<String, Vec<TabId>> = IndexMap::new();
+    let mut open: IndexMap<String, Vec<TabId>> = IndexMap::new();
     let shares_tabs = s.profiles.get(profile).is_some_and(|p| p.sync_tabs);
     let can_be_own = |t: &Tab| !shares_tabs || (left.may_be(t) && !left.is_untouched(t));
+    if !shares_tabs {
+        left.give_keys_back(&mut s, profile, &ids);
+    }
     for wid in &search {
         let Some(w) = s.windows.get(wid) else {
             continue;
@@ -351,14 +365,35 @@ pub fn pinned_state(
             } else if can_be_own(t) && ids.shows_another_page(t.pin_key(), &t.url) {
                 let copies = moved_on.entry(t.pin_key().to_owned()).or_default();
                 copies.push(id.clone());
-            } else if let Some(key) = &t.pin_key {
+            } else {
+                let key = t.pin_key().to_owned();
+                open.entry(key.clone()).or_default().push(id.clone());
                 let replace = kept
-                    .get(key)
+                    .get(&key)
                     .is_none_or(|other| !other.page.has_page() && t.page.has_page());
-                if replace {
-                    kept.insert(key.clone(), t.clone());
+                if t.pin_key.is_some() && replace {
+                    kept.insert(key, t.clone());
                 }
             }
+        }
+    }
+    open.retain(|key, copies| {
+        let stays = |id: &TabId| ids.stays_in_its_group(&s, key, id);
+        let is_free = !shares_tabs && !ids.tab_of_key.contains_key(key);
+        is_free && ids.is_back(key) && !copies.iter().any(stays)
+    });
+    let mut open_elsewhere: Vec<(String, TabId)> = Vec::new();
+    for (key, copies) in open {
+        let mut copies_here = copies.iter().filter_map(|id| s.tabs.get(id));
+        let is_free = |t: &Tab| s.split_of(t.id.as_str()).is_none();
+        let in_front = copies_here.find(|t| scope.contains(&t.window_id) && is_free(t));
+        if let Some(here) = in_front {
+            kept.insert(key, here.clone());
+        } else {
+            kept.shift_remove(&key);
+            ids.gets_a_new_tab(&key);
+            open_elsewhere.extend(copies.iter().map(|id| (key.clone(), id.clone())));
+            moved_on.entry(key).or_default().extend(copies);
         }
     }
     let shared = shares_tabs.then(|| SharedKeys::beside(&s, profile));
@@ -1049,6 +1084,7 @@ pub fn pinned_state(
     Some(Applied {
         state: s,
         changed: changed_state && !same,
+        open_elsewhere,
     })
 }
 

@@ -2046,6 +2046,13 @@ impl AppCoordinator {
         if disposition == "popup" && self.opens_popup_window(window, tab, opener) {
             return;
         }
+        let (opener, disposition, by_page) = if !window_private
+            && self.cli_blank_insert(&*engine, &state_window, &info, opener, disposition)
+        {
+            (None, "background_tab", false)
+        } else {
+            (opener, disposition, by_page)
+        };
         let disposition = if opener.is_some() {
             behind_if_blocked(disposition, &info.url)
         } else {

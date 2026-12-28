@@ -106,7 +106,9 @@ private func run(_ op: String, _ input: [String: Any]) async -> String {
   }
   switch op {
   case "status":
-    switch await LanguageAvailability().status(from: Locale.Language(identifier: source), to: Locale.Language(identifier: target)) {
+    let from = Locale.Language(identifier: source), to = Locale.Language(identifier: target)
+    if await TranslationSessions.lowLatencyInstalled(from, to) { return encode("installed") }
+    switch await LanguageAvailability().status(from: from, to: to) {
     case .installed: return encode("installed")
     case .supported: return encode("supported")
     default: return encode("unsupported")
@@ -122,8 +124,12 @@ private func run(_ op: String, _ input: [String: Any]) async -> String {
     }
   case "translateBlocks":
     let blocks = (input["blocks"] as? [[String]]) ?? []
-    let answers = await TranslationSessions.translateBlocks(source: source, target: target, owner: owner, blocks)
-    return encode(answers.map { $0.map { $0 as Any } ?? NSNull() })
+    do {
+      let answers = try await TranslationSessions.translateBlocks(source: source, target: target, owner: owner, blocks)
+      return encode(answers.map { $0.map { $0 as Any } ?? NSNull() })
+    } catch {
+      return failure(error)
+    }
   case "open":
     TranslationSessions.open(owner: owner)
     return encode(true)

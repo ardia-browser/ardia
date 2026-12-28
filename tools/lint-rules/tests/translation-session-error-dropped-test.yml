@@ -1,0 +1,12 @@
+id: translation-session-error-dropped
+valid:
+  - "func f() async { let t = await run(source: s, target: d, { try await $0.translate(text).targetText }) }"
+  - "func f(session: TranslationSession) async { do { try await session.prepareTranslation() } catch { done(.failure(error)) } }"
+  - "func f() async { try? await Task.sleep(for: .seconds(60)) }"
+  - "func f(data: Data) { let object = try? JSONSerialization.jsonObject(with: data) }"
+invalid:
+  - "func f() async { let t = try? await run(source: s, target: d, { try await $0.translate(text).targetText }) }"
+  - "func f() async { guard let t = try? await run(source: s, target: d, standard: standard, { try await $0.translate(text).attributedTargetText }) else { return } }"
+  - "func f(session: TranslationSession) async { let out = try? await session.translate(text) }"
+  - "func f(session: TranslationSession) async { let out = try? await session.translations(from: requests) }"
+  - "func f(session: TranslationSession) async { try? await session.prepareTranslation() }"

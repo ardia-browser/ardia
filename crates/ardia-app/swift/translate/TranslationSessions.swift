@@ -10,6 +10,8 @@ enum TranslationSessions {
   private static var lowLatencyPairs: Set<String> = []
   private static var making: [String: Task<TranslationSession, Never>] = [:]
   private static var standardInstalledPairs: [String: Bool] = [:]
+  private static var failures: [String: (run: Int, why: SessionFailure)] = [:]
+  private static var failedRuns = 0
   private static var uses = 0
   private static let idleSeconds = 60.0
 
@@ -25,20 +27,8 @@ enum TranslationSessions {
   private static let retryWork = SharedWork<PassageKey, [String]>()
   private static let memoLimit = 5000
 
-  static func translations(source: String, target: String, standard: Bool = false, _ requests: [TranslationSession.Request]) async throws -> [TranslationSession.Response] {
-    try await run(source: source, target: target, standard: standard) { try await $0.translations(from: requests) }
-  }
-
-  static func translate(source: String, target: String, _ texts: [String]) async throws -> [String?] {
-    let requests = texts.enumerated().map { TranslationSession.Request(sourceText: $0.element, clientIdentifier: String($0.offset)) }
-    var out: [String?] = texts.map { _ in nil }
-    for response in try await translations(source: source, target: target, requests) {
-      if let i = response.clientIdentifier.flatMap(Int.init), out.indices.contains(i) { out[i] = response.targetText }
-    }
-    return out
-  }
-
-  static func translateBlocks(source: String, target: String, owner: String, _ blocks: [[String]]) async -> [[String]?] {
+  static func translateBlocks(source: String, target: String, owner: String, _ blocks: [[String]]) async throws -> [[String]?] {
+    let failedBefore = failedRuns
     let keys = blocks.map { PassageKey(source: source, target: target, pieces: $0) }
     var found: [PassageKey: [String]] = [:]
     var fresh: [PassageKey] = []
@@ -53,7 +43,13 @@ enum TranslationSessions {
         for case let (key, parts?) in results { found[key] = parts }
       }
     }
-    return keys.map { found[$0] }
+    let answers = keys.map { found[$0] }
+    if answers.allSatisfy({ $0 == nil }), let last = failures[pairKey(source, target)], last.run > failedBefore,
+      last.why.failsEveryPassage || blocks.allSatisfy({ $0.count == 1 })
+    {
+      throw last.why
+    }
+    return answers
   }
 
   private static func translateGroup(_ keys: [PassageKey], owner: String) async -> [(PassageKey, [String]?)] {
@@ -74,7 +70,7 @@ enum TranslationSessions {
     guard #available(macOS 26.4, *), let first = keys.first else { return nil }
     let pieces = keys.map(\.pieces)
     let text = PackedPassages.text(pieces)
-    guard let translated = try? await run(source: first.source, target: first.target, { try await $0.translate(text).attributedTargetText })
+    guard let translated = await run(source: first.source, target: first.target, { try await $0.translate(text).attributedTargetText })
     else { return nil }
     return PackedPassages.parts(of: translated, over: pieces)
   }
@@ -121,12 +117,12 @@ enum TranslationSessions {
     await PassageDispatch.translate(
       key.pieces,
       plain: { text in
-        try? await run(source: key.source, target: key.target, standard: standard, { try await $0.translate(text).targetText })
+        await run(source: key.source, target: key.target, standard: standard, { try await $0.translate(text).targetText })
       },
       linked: attributedAvailable ? { pieces in
         guard #available(macOS 26.4, *) else { return nil }
         let text = LinkedPieces.text(pieces)
-        guard let translated = try? await run(source: key.source, target: key.target, standard: standard, { try await $0.translate(text).attributedTargetText })
+        guard let translated = await run(source: key.source, target: key.target, standard: standard, { try await $0.translate(text).attributedTargetText })
         else { return nil }
         return LinkedPieces.parts(of: translated, over: pieces)
       } : nil
@@ -161,7 +157,7 @@ enum TranslationSessions {
     memo[key] = parts
   }
 
-  private static func run<T: Sendable>(source: String, target: String, standard: Bool = false, _ work: @escaping @MainActor (TranslationSession) async throws -> T) async throws -> T {
+  private static func run<T: Sendable>(source: String, target: String, standard: Bool = false, _ work: @escaping @MainActor (TranslationSession) async throws -> T?) async -> T? {
     defer { forgetWhenIdle() }
     let key = standard ? "\(pairKey(source, target))>standard" : pairKey(source, target)
     let session = await session(for: key, source: source, target: target, standard: standard)
@@ -169,7 +165,11 @@ enum TranslationSessions {
       return try await work(session)
     } catch {
       if sessions[key] === session { sessions[key] = nil }
-      throw error
+      if !(error is CancellationError) {
+        failedRuns += 1
+        failures[pairKey(source, target)] = (failedRuns, SessionFailure(error))
+      }
+      return nil
     }
   }
 
@@ -196,10 +196,15 @@ enum TranslationSessions {
     }
   }
 
+  static func lowLatencyInstalled(_ from: Locale.Language, _ to: Locale.Language) async -> Bool {
+    guard #available(macOS 26.4, *) else { return false }
+    return await LanguageAvailability(preferredStrategy: .lowLatency).status(from: from, to: to) == .installed
+  }
+
   private static func make(source: String, target: String, standard: Bool) async -> TranslationSession {
     let from = Locale.Language(identifier: source), to = Locale.Language(identifier: target)
     if standard { return TranslationSession(installedSource: from, target: to) }
-    if #available(macOS 26.4, *), await LanguageAvailability(preferredStrategy: .lowLatency).status(from: from, to: to) == .installed {
+    if #available(macOS 26.4, *), await lowLatencyInstalled(from, to) {
       lowLatencyPairs.insert(pairKey(source, target))
       return TranslationSession(installedSource: from, target: to, preferredStrategy: .lowLatency)
     }

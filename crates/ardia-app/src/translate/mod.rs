@@ -386,6 +386,37 @@ struct Progress {
 
 pub const TRANSLATE_FINISHED_EVENT: &str = "translate_finished";
 
+const NOT_INSTALLED: &str = "not_installed";
+const UNSUPPORTED_PAIR: &str = "unsupported_pair";
+const INTERNAL: &str = "internal";
+const OTHER: &str = "other";
+
+fn model_error(error: &str) -> Option<&'static str> {
+    [NOT_INSTALLED, UNSUPPORTED_PAIR, INTERNAL, OTHER]
+        .into_iter()
+        .find(|word| *word == error)
+}
+
+fn failure_text(translator: &dyn Translator, error: &str, source: &str, target: &str) -> String {
+    let pair = || {
+        format!(
+            "{} to {}",
+            translator.language_name(source),
+            translator.language_name(target)
+        )
+    };
+    match error {
+        NOT_INSTALLED => format!(
+            "{} isn't downloaded yet; translate again once it is",
+            pair()
+        ),
+        UNSUPPORTED_PAIR => format!("{} isn't available", pair()),
+        INTERNAL => "the Mac's translation model failed".to_owned(),
+        OTHER => "the Mac's translation model didn't answer".to_owned(),
+        _ => error_text(error),
+    }
+}
+
 #[derive(Clone, Default)]
 struct FirstPassWatch {
     progress: Rc<RefCell<Progress>>,
@@ -425,6 +456,7 @@ fn first_pass_properties(
     progress: &Progress,
     origin: TranslateOrigin,
     failed_stage: Option<TranslateStage>,
+    model_error: Option<&str>,
 ) -> serde_json::Map<String, Value> {
     let since =
         |at: Instant| u64::try_from(at.duration_since(started).as_millis()).unwrap_or(u64::MAX);
@@ -448,6 +480,9 @@ fn first_pass_properties(
     props.insert("packs".into(), json!(progress.packs));
     props.insert("failed_stage".into(), json!(failed_stage.map(stage_name)));
     props.insert("from".into(), json!(origin_name(origin)));
+    if let Some(model_error) = model_error {
+        props.insert("model_error".into(), json!(model_error));
+    }
     props
 }
 
@@ -1030,7 +1065,14 @@ impl AppCoordinator {
                 .flatten();
             ardia_telemetry::capture_for(
                 TRANSLATE_FINISHED_EVENT,
-                first_pass_properties(pass, started, &progress.borrow(), origin, failed_stage),
+                first_pass_properties(
+                    pass,
+                    started,
+                    &progress.borrow(),
+                    origin,
+                    failed_stage,
+                    outcome.as_ref().err().and_then(|error| model_error(error)),
+                ),
                 consent.as_ref(),
             );
         }
@@ -1075,12 +1117,8 @@ impl AppCoordinator {
                 if token.is_some() {
                     self.revert_page(tab, true).await;
                 }
-                self.translate_toast(
-                    tab,
-                    &format!("Translation error ({})", error_text(&error)),
-                    None,
-                    false,
-                );
+                let why = failure_text(translator.as_ref(), &error, &source, &target);
+                self.translate_toast(tab, &format!("Translation error ({why})"), None, false);
             }
         }
     }
@@ -1096,14 +1134,13 @@ impl AppCoordinator {
         let translator = self.translator();
         let status = translator.status(source, target).await?;
         if status == LanguageStatus::Unsupported {
-            return Err(format!(
-                "{} to {} isn't available",
-                translator.language_name(source),
-                translator.language_name(target)
-            ));
+            return Err(UNSUPPORTED_PAIR.to_owned());
         }
         if status == LanguageStatus::Supported {
             translator.prepare(source, target).await?;
+            if translator.status(source, target).await? != LanguageStatus::Installed {
+                return Err(NOT_INSTALLED.to_owned());
+            }
         }
         let mine = self.bridge.lock().translate.new_token();
         *token = Some(mine.clone());
@@ -1504,6 +1541,7 @@ mod tests {
             &progress,
             TranslateOrigin::SiteControls,
             Some(TranslateStage::Apply),
+            None,
         );
         assert_eq!(props["outcome"], json!("failed"));
         assert_eq!(props["passages"], json!(5));
@@ -1515,6 +1553,29 @@ mod tests {
         assert_eq!(
             keys,
             ardia_telemetry::schema::old_events()[TRANSLATE_FINISHED_EVENT].fields
+        );
+    }
+
+    #[test]
+    fn a_failed_first_pass_names_only_known_model_errors() {
+        let named = |error: &str| {
+            first_pass_properties(
+                FirstPass::Failed,
+                Instant::now(),
+                &Progress::default(),
+                TranslateOrigin::Button,
+                Some(TranslateStage::Model),
+                model_error(error),
+            )
+            .remove("model_error")
+        };
+        assert_eq!(named("not_installed"), Some(json!("not_installed")));
+        assert_eq!(named("internal"), Some(json!("internal")));
+        assert_eq!(named("the page isn't ready"), None);
+        assert!(
+            ardia_telemetry::schema::port_fields()
+                .port_only
+                .contains_key("translate_finished.model_error")
         );
     }
 

@@ -1,0 +1,24 @@
+id: translation-session-error-dropped
+language: swift
+severity: error
+message: "drops why a translation session failed with try?, so a language that isn't installed reads the same as any other failure"
+note: "Call the session through TranslationSessions.run, which records the SessionFailure that translateBlocks replies with, or catch the error and reply with it."
+files:
+  - crates/ardia-app/swift/translate/**
+rule:
+  all:
+    - kind: try_expression
+    - regex: '^try\?'
+    - has:
+        stopBy: end
+        kind: call_expression
+        has:
+          any:
+            - kind: simple_identifier
+              regex: '^(run|translate|translations|prepareTranslation)$'
+            - kind: navigation_expression
+              has:
+                kind: navigation_suffix
+                has:
+                  field: suffix
+                  regex: '^(run|translate|translations|prepareTranslation)$'

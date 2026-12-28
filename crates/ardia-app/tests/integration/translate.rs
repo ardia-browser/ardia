@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use ardia_app::translate::native::{Answer, Blocks, LanguageStatus, Translator};
@@ -23,6 +23,9 @@ struct Model {
     cancelled: Mutex<Vec<String>>,
     broken: bool,
     slow: bool,
+    downloading: AtomicBool,
+    installs_in_prompt: bool,
+    session_error: Mutex<Option<&'static str>>,
 }
 
 struct FakeTranslator(Arc<Model>);
@@ -55,7 +58,12 @@ impl Translator for FakeTranslator {
     }
 
     fn status(&self, _source: &str, _target: &str) -> Answer<LanguageStatus> {
-        Box::pin(async { Ok(LanguageStatus::Installed) })
+        let status = if self.0.downloading.load(Ordering::SeqCst) {
+            LanguageStatus::Supported
+        } else {
+            LanguageStatus::Installed
+        };
+        Box::pin(async move { Ok(status) })
     }
 
     fn supported_languages(&self) -> Answer<Vec<String>> {
@@ -63,6 +71,9 @@ impl Translator for FakeTranslator {
     }
 
     fn prepare(&self, _source: &str, _target: &str) -> Answer<()> {
+        if self.0.installs_in_prompt {
+            self.0.downloading.store(false, Ordering::SeqCst);
+        }
         Box::pin(async { Ok(()) })
     }
 
@@ -75,6 +86,8 @@ impl Translator for FakeTranslator {
     ) -> Answer<Blocks> {
         let broken = self.0.broken;
         let slow = self.0.slow;
+        let downloading = self.0.downloading.load(Ordering::SeqCst);
+        let session_error = *self.0.session_error.lock();
         let target = target.to_owned();
         Box::pin(async move {
             if slow {
@@ -84,6 +97,12 @@ impl Translator for FakeTranslator {
             }
             if broken {
                 return Err("model down".to_owned());
+            }
+            if let Some(error) = session_error {
+                return Err(error.to_owned());
+            }
+            if downloading {
+                return Ok(blocks.iter().map(|_| None).collect());
             }
             Ok(blocks
                 .into_iter()
@@ -139,6 +158,14 @@ impl Harness {
     }
 
     fn with(broken: bool, slow: bool) -> Self {
+        Self::with_model(Model {
+            broken,
+            slow,
+            ..Model::default()
+        })
+    }
+
+    fn with_model(model: Model) -> Self {
         let store = Arc::new(fresh_store("translate"));
         let engine = Arc::new(MockBrowserEngine::started());
         let shared: Arc<dyn BrowserEngine> = engine.clone();
@@ -149,11 +176,7 @@ impl Harness {
             Vec::new(),
         )));
         app.start();
-        let model = Arc::new(Model {
-            broken,
-            slow,
-            ..Model::default()
-        });
+        let model = Arc::new(model);
         app.set_translator(Arc::new(FakeTranslator(Arc::clone(&model))));
         let page = Arc::new(Mutex::new(Page {
             lang: "fr",
@@ -469,6 +492,76 @@ fn a_dead_model_reverts_and_says_why() {
             .iter()
             .any(|t| t == "Translation error (model down)")
     );
+}
+
+const NOT_DOWNLOADED: &str =
+    "Translation error (French to English isn't downloaded yet; translate again once it is)";
+
+#[test]
+fn languages_still_downloading_after_the_prompt_are_named_and_translate_once_they_are_in() {
+    let h = Harness::new(false);
+    h.model.downloading.store(true, Ordering::SeqCst);
+    let tab = h.open("https://lemonde.fr/");
+    h.loaded(&tab);
+    h.app
+        .send(HostCommand::SiteAnswer(tab.clone(), SiteAnswer::Translate));
+    h.pump();
+    assert_eq!(h.toasts(), vec![NOT_DOWNLOADED.to_owned()]);
+    assert!(!h.app.translate_view(&tab).translated);
+    assert!(h.model.opened.lock().is_empty());
+    assert!(h.page.lock().asked.is_empty());
+
+    h.model.downloading.store(false, Ordering::SeqCst);
+    h.app
+        .send(HostCommand::SiteAnswer(tab.clone(), SiteAnswer::Translate));
+    h.pump();
+    assert!(h.app.translate_view(&tab).translated);
+    assert!(h.toasts().iter().any(|t| t == "Translated to English"));
+}
+
+#[test]
+fn languages_installed_by_the_time_the_prompt_closes_translate_in_one_press() {
+    let h = Harness::with_model(Model {
+        downloading: AtomicBool::new(true),
+        installs_in_prompt: true,
+        ..Model::default()
+    });
+    let tab = h.open("https://lemonde.fr/");
+    h.loaded(&tab);
+    h.app
+        .send(HostCommand::SiteAnswer(tab.clone(), SiteAnswer::Translate));
+    h.pump();
+    assert!(h.app.translate_view(&tab).translated);
+    assert!(h.toasts().iter().any(|t| t == "Translated to English"));
+}
+
+#[test]
+fn a_session_that_says_why_it_failed_is_told_to_the_person() {
+    for (error, toast) in [
+        ("not_installed", NOT_DOWNLOADED),
+        (
+            "unsupported_pair",
+            "Translation error (French to English isn't available)",
+        ),
+        (
+            "internal",
+            "Translation error (the Mac's translation model failed)",
+        ),
+        (
+            "other",
+            "Translation error (the Mac's translation model didn't answer)",
+        ),
+    ] {
+        let h = Harness::new(false);
+        *h.model.session_error.lock() = Some(error);
+        let tab = h.open("https://lemonde.fr/");
+        h.loaded(&tab);
+        h.app
+            .send(HostCommand::SiteAnswer(tab.clone(), SiteAnswer::Translate));
+        h.pump();
+        assert_eq!(h.toasts(), vec![toast.to_owned()], "{error}");
+        assert!(!h.app.translate_view(&tab).translated, "{error}");
+    }
 }
 
 #[test]

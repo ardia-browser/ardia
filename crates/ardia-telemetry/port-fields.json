@@ -226,6 +226,7 @@
     "usage_counts.window_drag_takeovers"
   ],
   "port_only": {
+    "translate_finished.model_error": "On a failed page translation, why the Mac's translation session failed, as one fixed word: not_installed, unsupported_pair, internal or other; never error text or page text",
     "$exception.crash_layout_dirty_view": "On a Mac crash of Ardia itself caused by an AppKit layout or constraints loop, the fixed category of a view that still needed layout when AppKit reported the exception (never a custom class name, title, or address)",
     "$exception.crash_layout_exception": "On a Mac crash of Ardia itself, the fixed AppKit layout-loop exception kind (layout_loop, constraints_loop, or reentrant_layout) when the crash report records one; never the raw exception text",
     "$exception.crash_layout_last_writer": "For a Mac layout exception, the last tracked change to window buttons, glass, effects, page views or appearance in the layout window during the crashing pass, when known",

@@ -233,10 +233,13 @@ test("code that doesn't load without the change is no failing test", () => {
   assert.match(check(works, [6, 3, 0], ["node", "--test", "a.test.mjs"]).said, /PROVEN: 6 of 6 runs failed without the change, 0 of 6 with it/);
 });
 
+const id = (path, occurrence = 1, note = "") => JSON.stringify([path, occurrence, note]);
+const identities = (names) => names?.map((name) => id([name]));
+
 test("only the same tests from one test program are compared", () => {
   const lib = "/t/deps/demo-0123456789abcdef";
-  const ran = (program, tests, why = "") => [{ ms: 1, why: "stopped by SIGABRT", ended: false, program }, { ms: 1, why, tests, ended: true, program }, { ms: 1, why, same: true, ended: true, program }];
-  const run = (more) => ({ ms: 1, why: "", ended: true, program: lib, ...more });
+  const ran = (program, tests, why = "") => [{ ms: 1, why: "stopped by SIGABRT", ended: false, program }, { ms: 1, why, tests: identities(tests), ended: true, program }, { ms: 1, why, same: true, ended: true, program }];
+  const run = (more) => ({ ms: 1, why: "", ended: true, program: lib, ...more, tests: identities(more.tests) });
   assert.equal(notTheSame(ran(lib, ["race"]), ran("/u/demo-fedcba9876543210", ["race"])), "");
   assert.match(notTheSame(ran(lib, ["calm", "race"]), ran(lib, ["calm"])), /^with the change this didn't run: race$/);
   assert.match(notTheSame(ran(lib, ["calm"]), ran(lib, ["calm", "race"])), /^without the change this didn't run: race\./);
@@ -253,29 +256,116 @@ test("only the same tests from one test program are compared", () => {
 
 test("the tests that ran are read from Rust, Node and Python output, and skipped ones aren't among them", () => {
   const tests = (output, command) => read(output, { command }).tests;
-  assert.deepEqual(tests("running 4 tests\ntest a::two ... FAILED\ntest a::one ... ok\ntest b - should panic ... ok\ntest c ... ignored\n"), ["a::one", "a::two", "b"]);
-  assert.deepEqual(tests("✖ race: it's late (3.5ms)\n  ✔ inner (1ms)\n✔ later (1ms) # SKIP\nℹ tests 2\n✖ failing tests:\n✖ race: it's late (3.5ms)\n"), ["inner", "race: it's late"]);
-  assert.deepEqual(tests("▶ a\n  ✖ race (1ms)\n  ▶ deep\n    ✔ race (1ms)\n  ✔ deep (1ms)\n✖ a (2ms)\n▶ b\n  ✔ race (1ms)\n✔ b (1ms)\n✔ race (1ms)\n✔ race (1ms)\nℹ tests 5\n✖ failing tests:\n✖ race (1ms)\n"), ["a", "a > deep", "a > deep > race", "a > race", "b", "b > race", "race", "race (2)"]);
-  assert.deepEqual(tests("test_a (m.C.test_a) ... ok\r\ntest_b (m.C.test_b)\r\nSays more ... FAIL\r\ntest_c (m.C.test_c) ... skipped 'no'\r\nRan 3 tests in 0.1s\r\n"), ["test_a (m.C.test_a)", "test_b (m.C.test_b)"]);
-  assert.deepEqual(tests("a.py::test_a PASSED [ 50%]\na.py::test_b SKIPPED [100%]\n=== 1 passed, 1 skipped in 0.01s ===\n"), ["a.py::test_a"]);
-  assert.deepEqual(tests("a b.py::test_a[hello world] PASSED [ 33%]\na b.py::test_a[it PASSED twice] FAILED [ 66%]\na b.py::test_c SKIPPED (not now) [100%]\nFAILED a b.py::test_a[it PASSED twice] - assert 0\n"), ["a b.py::test_a[hello world]", "a b.py::test_a[it PASSED twice]"]);
+  assert.deepEqual(tests("running 4 tests\ntest a::two ... FAILED\ntest a::one ... ok\ntest b - should panic ... ok\ntest c ... ignored\n"), identities(["a::one", "a::two", "b"]));
+  assert.deepEqual(tests("✖ race: it's late (3.5ms)\n✔ inner (1ms)\n﹣ later (1ms) # SKIP\nℹ tests 3\nℹ suites 0\n✖ failing tests:\n✖ race: it's late (3.5ms)\n"), identities(["inner", "race: it's late"]));
+  assert.deepEqual(tests("▶ a\n  ✖ race (1ms)\n  ▶ deep\n    ✔ race (1ms)\n  ✔ deep (1ms)\n✖ a (2ms)\n▶ b\n  ✔ race (1ms)\n✔ b (1ms)\n✔ race (1ms)\n✔ race (1ms)\nℹ tests 5\nℹ suites 3\n✖ failing tests:\n✖ race (1ms)\n"), [id(["a", "deep", "race"]), id(["a", "deep"]), id(["a", "race"]), id(["a"]), id(["b", "race"]), id(["b"]), id(["race"]), id(["race"], 2)]);
+  assert.deepEqual(tests("test_a (m.C.test_a) ... ok\r\ntest_b (m.C.test_b)\r\nSays more ... FAIL\r\ntest_c (m.C.test_c) ... skipped 'no'\r\nRan 3 tests in 0.1s\r\n"), identities(["test_a (m.C.test_a)", "test_b (m.C.test_b)"]));
+  assert.deepEqual(tests("a.py::test_a PASSED [ 50%]\na.py::test_b SKIPPED [100%]\n=== 1 passed, 1 skipped in 0.01s ===\n"), identities(["a.py::test_a"]));
+  assert.deepEqual(tests("a b.py::test_a[hello world] PASSED [ 33%]\na b.py::test_a[it PASSED twice] FAILED [ 66%]\na b.py::test_c SKIPPED (not now) [100%]\nFAILED a b.py::test_a[it PASSED twice] - assert 0\n"), identities(["a b.py::test_a[hello world]", "a b.py::test_a[it PASSED twice]"]));
+  assert.deepEqual(tests("test_a (m.C.test_a) ... ok\n✔ log (1ms)\ntest_b (m.C.test_b) ... FAIL\n"), identities(["test_a (m.C.test_a)", "test_b (m.C.test_b)"]));
+  assert.deepEqual(tests("running 1 test\ntest race ... ok\n", ["cargo", "test", "--test", "node"]), identities(["race"]));
   assert.deepEqual(tests("anything else\n"), ["the command itself"]);
   for (const output of ["running 1 test\n.\ntest result: ok. 1 passed\n", "F\nRan 1 test in 0.0s\n", "TAP version 13\nok 1 - race\n", "=== 1 passed in 0.01s ==="]) assert.equal(tests(output), null, output);
   assert.equal(tests(".\n", ["node", "--test", "--test-reporter=dot", "a.mjs"]), null);
 });
 
-const sides = (before, after) => ({ "case.test.mjs": `import test from "node:test";\nimport { readdirSync, mkdirSync } from "node:fs";\nimport { state } from "./state.mjs";\nconst run = readdirSync(process.env.RUNS).length;\nmkdirSync(process.env.RUNS + "/" + run);\nif (state === "old") { ${before} } else { ${after} }\n` });
+test("Swift Testing results compare as whole commands despite sharing Node's check mark", () => {
+  const run = (output) => ({ ended: true, program: "swift", ...read(output, { command: ["swift", "test"] }) });
+  const before = run("✘ Test race() failed after 0.001 seconds with 1 issue.");
+  const after = run("✔ Test race() passed after 0.002 seconds.\n✔ Suite Cases passed after 0.002 seconds.\n✔ Test run with 1 test in 1 suite passed after 0.002 seconds.");
+  assert.deepEqual(after.tests, ["the command itself"]);
+  assert.equal(notTheSame([before], [after]), "");
+  const name = "Test race() passed after 0.002 seconds.";
+  assert.deepEqual(read(`✔ ${name} (1ms)\nℹ tests 1\nℹ suites 0`).tests, identities([name]));
+});
+
+test("Node paths and occurrence numbers stay distinct with LF and CRLF output", () => {
+  const names = ["race", "race (2)", "a > race", "a\nb", "a\nc", "a (1ms)", "a\r\nb", "a\r", "a\u001b[31mb"];
+  for (const suite of names) for (const leaf of names) {
+    for (const first of [true, false]) {
+      const rows = first ? ["﹣", "✔"] : ["✔", "﹣"];
+      const output = [`▶ ${suite}`, ...rows.map((mark) => `  ${mark} ${leaf} (1ms)`), `✔ ${suite} (2ms)`, "ℹ tests 2", "ℹ suites 1"];
+      const expected = [id([suite, leaf], first ? 2 : 1), id([suite])].sort();
+      const log = output.join("\n") + "\n";
+      assert.deepEqual(read(log).tests, expected);
+      assert.deepEqual(read(log.replaceAll("\n", "\r\n")).tests, expected);
+    }
+  }
+});
+
+test("Node annotations distinguish executed tests without changing their occurrence numbers", () => {
+  const output = "✔ race (1ms) # TODO\n⚠ race (1ms) # TODO\n﹣ race (1ms) # reason\n✔ race (1ms) # SKIP\n✔ race (1ms)\nℹ tests 5\nℹ suites 0";
+  assert.deepEqual(read(output).tests, [id(["race"], 1, " # TODO"), id(["race"], 2, " # TODO"), id(["race"], 4, " # SKIP"), id(["race"], 5)]);
+});
+
+test("wrapped Node runs require complete names, matching suites and totals", () => {
+  const tests = (output) => read(output, { command: ["npm", "test"] }).tests;
+  for (const output of [
+    "▶ a", "✔ race", "✔ race (1ms)", "✔ race (1ms)\nℹ tests 1",
+    "✔ race (1ms)\nℹ tests 2\nℹ suites 0",
+    "✔ race (1ms)\ntiming (2ms)\nℹ tests 1\nℹ suites 0",
+    "▶ a\nb\n  ✔ race (1ms)\n✔ a\nc (2ms)\nℹ tests 1\nℹ suites 1",
+    "▶ a\n  ✔ race (1ms)\nℹ tests 1\nℹ suites 0",
+    `✔ ${"界".repeat(22000)} (1ms)\nℹ tests 1\nℹ suites 0`,
+    "✔ empty (1ms)\nℹ tests 0\nℹ suites 1",
+  ]) assert.equal(tests(output), null, output);
+  assert.deepEqual(tests("running 1 test\n✔ race (1ms)\nℹ tests 1\nℹ suites 0\nℹ start of coverage report\nℹ end of coverage report"), identities(["race"]));
+});
+
+test("an empty suite cannot stand in for a passing test", () => {
+  const run = (a, b) => ({ ended: true, program: "node", ...read(`✔ ${a} (1ms)\n✔ ${b} (1ms)\nℹ tests 1\nℹ suites 1`) });
+  assert.match(notTheSame([run("suite", "race")], [run("race", "suite")]), /empty suites/);
+});
+
+const sides = (before, after) => ({ "case.test.mjs": `import test, { describe } from "node:test";\nimport { readdirSync, mkdirSync } from "node:fs";\nimport { state } from "./state.mjs";\nconst run = readdirSync(process.env.RUNS).length;\nmkdirSync(process.env.RUNS + "/" + run);\nif (state === "old") { ${before} } else { ${after} }\n` });
 const BROKEN = 'test("race", () => { throw new Error("lost"); });';
+const compareNode = (before, after, words = []) => check(checkout("old", "new", sides(before, after)), [6, 1, 0], ["node", "--test", ...words, "case.test.mjs"]);
+
+const FIXED = 'test("race", () => {});';
+const suite = (name, body) => `describe(${JSON.stringify(name)}, () => { ${body} });`;
+
+for (const [what, before, after] of [
+  ["multiline suites", suite("a\nb", BROKEN), suite("a\nc", FIXED)],
+  ["literal separators", suite("a", "") + BROKEN.replace("race", "a > race"), suite("a", FIXED)],
+  ["literal occurrence numbers", FIXED + BROKEN, FIXED + FIXED.replace("race", "race (2)")],
+]) {
+  test(`Node comparison distinguishes ${what}`, () => {
+    const { status, said } = compareNode(before, after);
+    assert.equal(status, 1, said);
+    assert.match(said, /repeat before: 6 of 6 runs failed[\s\S]*repeat after: NOT PROVEN: without the change this didn't run:/);
+  });
+}
+
+test("Node comparison accepts the same multiline suite on both sides", () => {
+  const { status, said } = compareNode(suite("a\nb", BROKEN), suite("a\nb", FIXED));
+  assert.equal(status, 0, said);
+  assert.match(said, /repeat after: PROVEN:/);
+});
+
+test("skipping an expected failure cannot prove a fix", () => {
+  const control = 'test("control", () => {});';
+  const { status, said } = compareNode(control + 'test("race", { expectFailure: true }, () => {});', control + 'test.skip("race", () => {});');
+  assert.equal(status, 1, said);
+  assert.match(said, /repeat before: 6 of 6 runs failed[\s\S]*NOT PROVEN: with the change this didn't run: race/);
+});
+
+test("skipping an executed TODO cannot hide an error after the test returns", () => {
+  const run = (option) => `test("control", () => {}); test("race", { ${option}: true }, () => { setImmediate(() => { throw Error("lost"); }); });`;
+  const { status, said } = check(checkout("old", "new", sides(run("todo"), run("skip"))), [6, 1, 0], ["node", "--test-reporter=spec", "case.test.mjs"]);
+  assert.equal(status, 1, said);
+  assert.match(said, /repeat before: 6 of 6 runs failed[\s\S]*NOT PROVEN: with the change this didn't run: race/);
+});
 
 test("a test that is skipped, renamed or gone with the change is never proof", () => {
-  const compare = (after, words = []) => check(checkout("old", "new", sides(BROKEN, after)), [6, 1, 0], ["node", "--test", ...words, "case.test.mjs"]).said;
-  assert.match(compare('test("race", () => {});'), /PROVEN: 6 of 6 runs failed without the change, 0 of 6 with it/);
+  const compare = (after, words = []) => compareNode(BROKEN, after, words).said;
+  assert.match(compare(BROKEN.replace("test(", "test.todo(")), /NOT PROVEN: without the change this didn't run: race # TODO/);
+  assert.match(compare(FIXED), /PROVEN: 6 of 6 runs failed without the change, 0 of 6 with it/);
   assert.match(compare('test("race", { skip: true }, () => {});'), /NOT PROVEN: with the change, the command ran no test/);
   const suites = (first) => `describe("a", () => { ${first} }); describe("b", () => { test("race", () => {}); });`;
-  const gone = check(checkout("old", "new", { "case.test.mjs": sides(suites(BROKEN), suites("")) ["case.test.mjs"].replace("import test from", "import test, { describe } from") }), [6, 1, 0], ["node", "--test", "case.test.mjs"]).said;
+  const gone = compareNode(suites(BROKEN), suites("")).said;
   assert.match(gone, /repeat before: 6 of 6 runs failed[\s\S]*NOT PROVEN: with the change this didn't run: a > race$/m);
   assert.match(compare('test("other", () => {});'), /NOT PROVEN: without the change this didn't run: other/);
-  assert.match(compare('test("race", () => {});', ["--test-reporter=tap"]), /NOT PROVEN: its output doesn't name the tests that ran/);
+  assert.match(compare(FIXED, ["--test-reporter=tap"]), /NOT PROVEN: its output doesn't name the tests that ran/);
   const later = compare('if (run === 0) test("race", () => {}); else test("race", { skip: true }, () => {});');
   assert.match(later, /NOT PROVEN: with the change, run 2 ran no test/);
   assert.match(compare('if (run % 2) test("calm", () => {}); test("race", () => {});'), /NOT PROVEN: with the change, not every run had the same tests: calm/);

@@ -34,30 +34,103 @@ export function cargoTest(command) {
   return { cargo, named, target, rest: command.slice(at + 1) };
 }
 
-const isFile = (name) => /\.[cm]?[jt]s$/.test(name);
+function isFile(id) {
+  const [path] = JSON.parse(id);
+  return path.length === 1 && /\.[cm]?[jt]s$/.test(path[0]);
+}
+
+function showName(id) {
+  if (id === WHOLE_COMMAND) return id;
+  const [path, occurrence, note] = JSON.parse(id);
+  const name = JSON.stringify(path.join(" > ") + note).slice(1, -1).replace(/[\u007f-\u009f\u2028\u2029]/g, " ");
+  return occurrence > 1 ? `${name} (${occurrence})` : name || "(unnamed)";
+}
+
+const MAX_NAME_BYTES = 64 * 1024;
+const SWIFT_PASS = /^✔ (?:Test|Suite) .+ passed after [\d.]+ seconds\.$/;
+const NODE_ROW = /^((?: {2})*)(?:\u001b\[[\d;]*m)*([▶✔✖﹣⚠]) (.*)$/s;
+const NODE_END = /^(.*) (?:\u001b\[[\d;]*m)*\([\d.]+ms\)(?:\u001b\[[\d;]*m)*( # .*)?\r?$/s;
 
 export function reader(command = []) {
-  const ran = new Map();
-  const [suites, tail] = [[], []];
-  let summarised = false;
+  const seen = new Map();
+  const [names, suites, tail] = [[], [], []];
+  let [node, invalid, pending] = [false, false, null];
+  let [rows, opened, testCount, suiteCount] = [0, 0, null, null];
   let framework = command.includes("--test") && command.some((word) => /(^|[\\/])node(\.exe)?$/i.test(word));
   let [none, panicked, panic, error, last] = [false, false, "", "", ""];
+  const record = (path, omitted, note = "") => {
+    const key = JSON.stringify(path);
+    const occurrence = (seen.get(key) ?? 0) + 1;
+    seen.set(key, occurrence);
+    if (omitted) none = true;
+    else names.push(JSON.stringify([path, occurrence, note]));
+  };
+  const spec = (raw, text) => {
+    if (invalid) return;
+    const total = text.match(/^ℹ tests (\d+)$/);
+    if (total) {
+      invalid = testCount !== null || pending !== null || suites.length > 0 || (!node && seen.size > 0);
+      testCount = Number(total[1]);
+      node = true;
+      return;
+    }
+    if (testCount !== null) {
+      const count = text.match(/^ℹ suites (\d+)$/);
+      if (count) suiteCount = Number(count[1]);
+      return;
+    }
+    if (!node && (seen.size || SWIFT_PASS.test(text))) return;
+    const row = raw.match(NODE_ROW);
+    if (row) {
+      node = true;
+      const [, indent, mark] = row;
+      const depth = indent.length / 2;
+      if (pending) {
+        if (pending.mark !== "▶" || depth !== suites.length + 1) {
+          invalid = true;
+          return;
+        }
+        suites.push(pending.name);
+        opened++;
+      }
+      pending = { depth, mark, name: "", bytes: 0 };
+    } else if (!pending) {
+      if (rows && NODE_END.test(raw)) invalid = true;
+      return;
+    }
+    const { depth, mark } = pending;
+    const part = row ? row[3] : raw;
+    const end = mark !== "▶" && part.match(NODE_END);
+    const more = (row ? "" : "\n") + (end ? end[1] : part);
+    pending.bytes += Buffer.byteLength(more);
+    if (pending.bytes > MAX_NAME_BYTES || depth > suites.length || (mark === "▶" && depth !== suites.length)) {
+      invalid = true;
+      return;
+    }
+    pending.name += more;
+    if (!end) return;
+    const crlf = raw.endsWith("\r");
+    const header = crlf ? pending.name + "\r" : pending.name;
+    if (depth < suites.length) invalid = depth !== suites.length - 1 || suites.pop() !== header;
+    const parts = [...suites, header];
+    const path = crlf ? parts.map((part) => part.replace(/\r(?=\n|$)/g, "")) : parts;
+    record(path, mark === "﹣", stripVTControlCharacters(end[2] ?? "").trimEnd());
+    rows++;
+    pending = null;
+  };
   const line = (raw) => {
     const text = stripVTControlCharacters(raw).replace(/\r$/, "");
     tail.push(text.slice(0, 1000));
     if (tail.length > LINES_SHOWN) tail.shift();
-    const [, rust, ignored] = text.match(/^test (.+?)(?: - should panic)? \.\.\. ?(ignored)?/) ?? [];
-    summarised ||= text === "✖ failing tests:";
-    const [, before, suite] = text.match(/^((?: {2})*)▶ (.+?)(?: \([\d.]+ms\))?$/) ?? [];
-    if (suite) suites.splice(before.length / 2, Infinity, suite);
-    const [, indent, mark, leaf, note] = (!summarised && text.match(/^(\s*)([✔✖﹣]) (.+?) \([\d.]+ms\)(.*)$/)) || [];
-    const node = leaf && [...suites.slice(0, indent.length / 2), leaf].join(" > ");
-    const [, skipped] = text.match(/ \.\.\. ?(skipped)?/) ?? [];
-    const unittest = text.includes(" ... ") && (text.match(/^\w+ \([\w.]+\)/)?.[0] ?? last.match(/^\w+ \([\w.]+\)$/)?.[0]);
-    const [, pytest, outcome] = text.match(/^(.+?::.+?) (PASSED|FAILED|ERROR|XPASS|XFAIL|SKIPPED)(?: \(.*\))?(?: +\[ *\d+%\])?$/) ?? [];
-    const name = rust ?? node ?? (unittest || pytest);
-    if (name && (ignored || mark === "﹣" || note?.includes("# SKIP") || (unittest && skipped) || outcome === "SKIPPED")) none = true;
-    else if (name) ran.set(name, (ran.get(name) ?? 0) + 1);
+    spec(raw, text);
+    if (!node) {
+      const [, rust, ignored] = text.match(/^test (.+?)(?: - should panic)? \.\.\. ?(ignored)?/) ?? [];
+      const [, skipped] = text.match(/ \.\.\. ?(skipped)?/) ?? [];
+      const unittest = text.includes(" ... ") && (text.match(/^\w+ \([\w.]+\)/)?.[0] ?? last.match(/^\w+ \([\w.]+\)$/)?.[0]);
+      const [, pytest, outcome] = text.match(/^(.+?::.+?) (PASSED|FAILED|ERROR|XPASS|XFAIL|SKIPPED)(?: \(.*\))?(?: +\[ *\d+%\])?$/) ?? [];
+      const name = rust ?? (unittest || pytest);
+      if (name) record([name], ignored || (unittest && skipped) || outcome === "SKIPPED");
+    }
     framework ||= /^running \d+ tests?$|^Ran \d+ tests? in |^TAP version \d+$|^ℹ tests \d+$|^=+ .*\b(passed|failed|errors?|no tests ran)\b.* in [\d.]+s/.test(text);
     none ||= /^running 0 tests$|^(ℹ|#) tests 0$|^Ran 0 tests in |^=+ (no tests ran|\d+ deselected) in /.test(text);
     if (panicked) panic ||= text.trim();
@@ -66,9 +139,12 @@ export function reader(command = []) {
     if (text.trim()) last = text.trim();
   };
   const result = (failed) => {
-    const names = [...ran].flatMap(([name, times]) => Array.from({ length: times }, (_, i) => (i ? `${name} (${i + 1})` : name))).sort();
+    names.sort();
     const unmatched = !failed && command.some((word) => word.startsWith("--test-name-pattern")) && names.every(isFile);
-    return { why: panic || error || last, tail, none: (none && !names.length) || (names.length > 0 && unmatched), tests: names.length ? names : framework ? null : [WHOLE_COMMAND] };
+    const empty = testCount === 0 || (names.length ? unmatched : none);
+    const incomplete = node && (invalid || !testCount || suiteCount === null || rows !== testCount + suiteCount);
+    const inventory = names.length ? names : framework ? null : [WHOLE_COMMAND];
+    return { why: panic || error || last, tail, none: empty, tests: incomplete ? null : inventory, suiteCount, ambiguous: suiteCount > opened };
   };
   return { line, result };
 }
@@ -93,11 +169,12 @@ export function notTheSame(before, after) {
     const first = runs.find(({ tests }) => tests)?.tests;
     return runs.map((run) => ({ ...run, tests: run.same ? first : run.tests }));
   });
-  if ([...old, ...now].some(({ ended, tests }) => ended && !tests)) return "its output doesn't name the tests that ran, so the two sides can't be compared. Python's unittest and pytest need -v, Node its spec reporter, and Rust no -q";
+  const finished = [...old, ...now].filter(({ ended }) => ended);
+  if (finished.some(({ tests }) => !tests)) return "its output doesn't name the tests that ran, so the two sides can't be compared. Python's unittest and pytest need -v, Node its spec reporter, and Rust no -q";
   const wanted = now.find(({ tests }) => tests)?.tests ?? [];
   const missing = (from, there) => {
     const known = new Set(there);
-    return from.filter((name) => !known.has(name)).slice(0, 3).join(", ");
+    return from.filter((name) => !known.has(name)).slice(0, 3).map(showName).join(", ");
   };
   const kinds = (runs) => [...new Set(runs.map(({ tests }) => tests))].filter(Boolean);
   for (const tests of kinds(now)) if (missing(wanted, tests) || missing(tests, wanted)) return `with the change, not every run had the same tests: ${missing(wanted, tests) || missing(tests, wanted)}`;
@@ -106,6 +183,8 @@ export function notTheSame(before, after) {
   if (missing(wanted, seen)) return `without the change this didn't run: ${missing(wanted, seen)}. A failure to load, or a test that isn't there, is no failing test`;
   if (missing(seen, wanted)) return `with the change this didn't run: ${missing(seen, wanted)}`;
   for (const tests of kinds(old.filter(({ why }) => !why))) if (missing(wanted, tests)) return `without the change, not every run had the same tests: ${missing(wanted, tests)}`;
+  if (finished.some(({ ambiguous }) => ambiguous)) return "empty suites look the same as passing tests in Node's spec output";
+  if (new Set(finished.map(({ suiteCount }) => suiteCount)).size > 1) return "the number of suites changed";
   const unnamed = wanted.every((name) => name === WHOLE_COMMAND || isFile(name));
   const loading = old.find(({ why }) => MODULE_MISSING.test(why) || (unnamed && NEVER_LOADED.test(why)));
   return loading ? `without the change the code doesn't load: ${loading.why}` : "";
@@ -187,7 +266,7 @@ async function repeat(plan, command) {
     const run = async () => {
       const at = ++next;
       const file = join(folder, String(at));
-      const { ms, status, why, ended, none, tests, tail } = await once(command, file, limit, plan.command);
+      const { ms, status, why, ended, none, tests, tail, suiteCount, ambiguous } = await once(command, file, limit, plan.command);
       rmSync(file, { force: true });
       if (none && at === 1) return note({ empty: true });
       const bad = none ? "ran no test. Check the test's name and the target" : CANT_START.includes(status) ? `couldn't start: ${why}` : "";
@@ -196,7 +275,7 @@ async function repeat(plan, command) {
       const names = ended && tests ? JSON.stringify(tests) : "";
       const same = Boolean(names) && names === listed;
       if (!listed) listed = names;
-      note({ ms, why, ended, same, tests: names && !same ? tests : undefined, program: command[0] });
+      note({ ms, why, ended, same, suiteCount, ambiguous, tests: names && !same ? tests : undefined, program: command[0] });
       if (why && !shown) console.log(`repeat: the first run that failed ended with:\n${tail.join("\n")}\n`);
       shown ||= Boolean(why);
       return ms;

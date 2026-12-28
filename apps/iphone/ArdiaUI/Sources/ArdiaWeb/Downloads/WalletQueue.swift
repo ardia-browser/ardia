@@ -1,7 +1,7 @@
 import Foundation
 
-struct WalletQueue {
-  struct Offer: Equatable {
+struct WalletQueue: Hashable {
+  struct Offer: Hashable {
     var file: URL
     var isPrivate: Bool
   }
@@ -12,7 +12,7 @@ struct WalletQueue {
     case show(Offer)
   }
 
-  private var waiting: [Offer] = []
+  private(set) var waiting: [Offer] = []
   private(set) var current: Offer?
 
   var holdsPrivate: Bool {

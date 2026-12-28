@@ -16,7 +16,9 @@ nonisolated public enum WalletPass {
 
   #if os(iOS)
   @MainActor static func sheet(for file: URL) -> PKAddPassesViewController? {
-    guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
+    guard let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize, fits(size),
+      let handle = try? FileHandle(forReadingFrom: file)
+    else { return nil }
     defer { try? handle.close() }
     guard let data = try? handle.read(upToCount: largestFile + 1), fits(data.count),
       let pass = try? PKPass(data: data)

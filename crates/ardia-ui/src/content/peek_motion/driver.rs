@@ -6,6 +6,7 @@ use ardia_state::settings::PeekButtons;
 use super::{
     PeekFrame, PeekMotion, PeekOutcome, PeekPhase, PinchResult, StageInput, Warp, stage_geometry,
 };
+use crate::primitives::pinch::PinchScale;
 use crate::sidebar::motion_clock;
 use crate::window::layout::Rect;
 
@@ -15,7 +16,7 @@ pub struct PeekDriver {
     tab: Option<TabId>,
     unshown: Option<TabId>,
     to_tab: bool,
-    pinch_total: f64,
+    pinch_scale: PinchScale,
     pinching: bool,
     frame: Option<PeekFrame>,
     pub shot: crate::content::peek_card::ShotSink,
@@ -31,7 +32,7 @@ impl Default for PeekDriver {
             tab: None,
             unshown: None,
             to_tab: false,
-            pinch_total: 0.0,
+            pinch_scale: PinchScale::default(),
             pinching: false,
             frame: None,
             shot: Default::default(),
@@ -164,14 +165,13 @@ impl PeekDriver {
                 .is_some_and(|(f, g)| f.shown_card(&g).contains(at[0], at[1]));
             self.pinching =
                 over_card && !self.motion.terminal() && self.motion.phase != PeekPhase::Waiting;
-            self.pinch_total = 0.0;
+            self.pinch_scale = PinchScale::default();
         }
         if !self.pinching {
             return None;
         }
-        if delta.is_finite() {
-            self.pinch_total += f64::from(delta);
-        }
+        self.pinch_scale.step(delta);
+        let magnification = self.pinch_scale.magnification();
         self.motion.advance(t);
         match phase {
             gpui::TouchPhase::Started => {
@@ -179,17 +179,17 @@ impl PeekDriver {
                     self.pinching = false;
                     return None;
                 }
-                self.motion.gesture_changed(self.pinch_total, t);
+                self.motion.gesture_changed(magnification, t);
                 None
             }
             gpui::TouchPhase::Moved => {
-                self.motion.gesture_changed(self.pinch_total, t);
+                self.motion.gesture_changed(magnification, t);
                 None
             }
             gpui::TouchPhase::Ended | gpui::TouchPhase::Cancelled => {
                 self.pinching = false;
                 let cancelled = phase == gpui::TouchPhase::Cancelled;
-                let result = self.motion.gesture_ended(self.pinch_total, cancelled, t);
+                let result = self.motion.gesture_ended(magnification, cancelled, t);
                 match result {
                     PinchResult::Open => {
                         self.to_tab = true;

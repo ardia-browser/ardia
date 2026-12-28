@@ -2011,8 +2011,6 @@ impl WaylandClientStatePtr {
         {
             state.last_active_window = Some(window);
         }
-        drop(state);
-        crate::fast::popup_host::wayland::window_closed(&closed_window);
     }
 }
 
@@ -4458,7 +4456,7 @@ impl Dispatch<zwp_pointer_gesture_pinch_v1::ZwpPointerGesturePinchV1, ()>
             zwp_pointer_gesture_pinch_v1::Event::Update { time, scale, .. } => {
                 let new_absolute_scale = scale as f32;
                 let previous_scale = state.pinch_scale;
-                let zoom_delta = new_absolute_scale - previous_scale;
+                let zoom_delta = crate::fast::pinch::delta(previous_scale, new_absolute_scale);
                 state.pinch_scale = new_absolute_scale;
 
                 let input = PlatformInput::Pinch(PinchEvent {

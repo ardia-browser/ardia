@@ -671,6 +671,7 @@ impl WaylandComposition {
     }
 
     fn destroy(&mut self) {
+        crate::fast::popup_host::wayland::destroyed(&self.window_surface.id());
         for (_, mut surface) in self.gpui_surfaces.drain() {
             surface.destroy(&self.client);
         }

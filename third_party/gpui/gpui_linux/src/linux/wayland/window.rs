@@ -672,7 +672,33 @@ impl WaylandWindowState {
                 .set_max_size(max_texture_size, max_texture_size);
         }
 
-        Ok(Self {
+        Ok(Self::with_renderer(
+            handle,
+            surface,
+            surface_state,
+            appearance,
+            viewport,
+            client,
+            globals,
+            options,
+            parent,
+            Some(renderer),
+        ))
+    }
+
+    fn with_renderer(
+        handle: AnyWindowHandle,
+        surface: wl_surface::WlSurface,
+        surface_state: WaylandSurfaceState,
+        appearance: WindowAppearance,
+        viewport: Option<wp_viewport::WpViewport>,
+        client: WaylandClientStatePtr,
+        globals: Globals,
+        options: WindowParams,
+        parent: Option<WaylandWindowStatePtr>,
+        renderer: Option<WgpuRenderer>,
+    ) -> Self {
+        Self {
             fast_composition: crate::fast::composition::wayland::Composition::new(
                 &globals,
                 &client,
@@ -691,7 +717,7 @@ impl WaylandWindowState {
             globals,
             outputs: HashMap::default(),
             display: None,
-            renderer: Some(renderer),
+            renderer,
             bounds: options.bounds,
             scale: 1.0,
             input_handler: None,
@@ -723,7 +749,7 @@ impl WaylandWindowState {
             page_input: PageInput::default(),
             held_frame: None,
             accesskit_adapter: None,
-        })
+        }
     }
 
     fn apply_page_input(&mut self, pointer_locked: bool) {
@@ -4042,6 +4068,182 @@ fn truncate_wayland_wire_string(value: &str) -> String {
         end -= 1;
     }
     value[..end].to_owned()
+}
+
+#[cfg(test)]
+mod popup_teardown_tests {
+    use std::{io::Read as _, mem::ManuallyDrop, os::unix::net::UnixStream};
+
+    use gpui::{
+        EmptyView, ForegroundExecutor, PlatformPopupHost as _, PopupFrame, TestDispatcher,
+        WindowHandle, WindowId, point,
+    };
+    use wayland_client::protocol::wl_registry::WlRegistry;
+
+    use super::*;
+    use crate::linux::wayland::seats::CurrentSeat;
+
+    struct RegistryOnly;
+
+    wayland_client::delegate_noop!(RegistryOnly: ignore WlRegistry);
+
+    fn requests(connection: &Connection, server: &mut UnixStream) -> Vec<(u32, u32, Vec<u32>)> {
+        connection.flush().unwrap();
+        let mut bytes = Vec::new();
+        server.read_to_end(&mut bytes).ok();
+        let words: Vec<u32> = bytes
+            .chunks_exact(4)
+            .map(|word| u32::from_ne_bytes([word[0], word[1], word[2], word[3]]))
+            .collect();
+        let mut requests = Vec::new();
+        let mut rest = words.as_slice();
+        while let [object, header, ..] = *rest {
+            let (request, after) = rest.split_at((header >> 16) as usize / 4);
+            requests.push((object, header & 0xffff, request[2..].to_vec()));
+            rest = after;
+        }
+        requests
+    }
+
+    #[test]
+    fn a_closing_window_destroys_its_popups_while_its_own_state_is_borrowed() {
+        const DESTROY: u32 = 0;
+        const GET_XDG_SURFACE: u32 = 2;
+        const GET_POPUP: u32 = 2;
+
+        let (client, mut server) = UnixStream::pair().unwrap();
+        server.set_nonblocking(true).unwrap();
+        let connection = Connection::from_socket(client).unwrap();
+        let registry_queue = connection.new_event_queue::<RegistryOnly>();
+        let queue = connection.new_event_queue::<WaylandClientStatePtr>();
+        let qh = queue.handle();
+        let registry = connection
+            .display()
+            .get_registry(&registry_queue.handle(), ());
+        let (frame_ping, _frame_source) = calloop::ping::make_ping().unwrap();
+        let globals = Globals {
+            activation: None,
+            compositor: registry.bind(1, 4, &qh, ()),
+            fast_subcompositor: None,
+            cursor_shape_manager: None,
+            data_device_manager: None,
+            primary_selection_manager: None,
+            wm_base: registry.bind(2, 6, &qh, ()),
+            shm: registry.bind(3, 1, &qh, ()),
+            seat: CurrentSeat::new(None),
+            viewporter: None,
+            single_pixel_buffer: None,
+            subcompositor: None,
+            dmabuf: None,
+            fractional_scale_manager: None,
+            decoration_manager: None,
+            layer_shell: None,
+            kde_blur_manager: None,
+            background_effects_manager: None,
+            text_input_manager: None,
+            gesture_manager: None,
+            dialog: None,
+            system_bell: None,
+            executor: ForegroundExecutor::new(Arc::new(TestDispatcher::new(0))),
+            frame_ping: frame_ping.clone(),
+            qh: qh.clone(),
+        };
+        let wm_base = globals.wm_base.id().protocol_id();
+        let surface = globals.compositor.create_surface(&qh, ());
+        let xdg_surface = globals.wm_base.get_xdg_surface(&surface, &qh, surface.id());
+        let toplevel = xdg_surface.get_toplevel(&qh, surface.id());
+        let native_views = crate::linux::wayland::WaylandNativeViews::new(
+            connection.clone(),
+            surface.clone(),
+            None,
+            qh,
+            None,
+            None,
+        );
+        let bounds = Bounds::new(point(px(0.), px(0.)), size(px(400.), px(300.)));
+        let window = ManuallyDrop::new(WaylandWindow(WaylandWindowStatePtr {
+            state: Rc::new(RefCell::new(WaylandWindowState::with_renderer(
+                WindowHandle::<EmptyView>::new(WindowId::default()).into(),
+                surface,
+                WaylandSurfaceState::Xdg(WaylandXdgSurfaceState {
+                    xdg_surface,
+                    toplevel,
+                    decoration: None,
+                    dialog: None,
+                }),
+                WindowAppearance::Light,
+                None,
+                WaylandClientStatePtr::disconnected(),
+                globals,
+                WindowParams {
+                    bounds,
+                    restore_position: false,
+                    titlebar: None,
+                    kind: WindowKind::Normal,
+                    is_movable: true,
+                    app_owns_titlebar_drag: false,
+                    is_resizable: true,
+                    is_minimizable: true,
+                    focus: true,
+                    show: true,
+                    icon: None,
+                    display_id: None,
+                    app_id: None,
+                    window_min_size: None,
+                    host_window: None,
+                },
+                None,
+                None,
+            ))),
+            callbacks: Rc::default(),
+            frame_loop: Rc::new(Cell::new(FrameLoop::Unconfigured)),
+            frame_callbacks: Rc::default(),
+            frame_hold: Rc::default(),
+            frame_ping,
+            native_views,
+            pickers: OpenPickers::default(),
+        }));
+        requests(&connection, &mut server);
+
+        let menu = Bounds::new(point(px(20.), px(280.)), size(px(200.), px(240.)));
+        let submenu = Bounds::new(point(px(220.), px(300.)), size(px(200.), px(120.)));
+        window.present_popup(&PopupFrame::for_test(1, None, menu), &Scene::default());
+        window.present_popup(
+            &PopupFrame::for_test(2, Some(1), submenu),
+            &Scene::default(),
+        );
+        let opened = requests(&connection, &mut server);
+        let submenu_first: Vec<u32> = opened
+            .iter()
+            .filter(|(object, opcode, _)| (*object, *opcode) == (wm_base, GET_XDG_SURFACE))
+            .map(|(_, _, args)| {
+                let (xdg_surface, surface) = (args[0], args[1]);
+                let popup = opened
+                    .iter()
+                    .find(|(object, opcode, _)| (*object, *opcode) == (xdg_surface, GET_POPUP))
+                    .map(|(_, _, args)| args[0])
+                    .unwrap();
+                [popup, xdg_surface, surface]
+            })
+            .rev()
+            .flatten()
+            .collect();
+        assert_eq!(submenu_first.len(), 6);
+
+        let state = window.borrow_mut();
+        crate::fast::composition::wayland::Composition::destroy(&state.fast_composition);
+        let destroyed: Vec<u32> = requests(&connection, &mut server)
+            .iter()
+            .map(|(object, opcode, _)| {
+                assert_eq!(*opcode, DESTROY);
+                *object
+            })
+            .collect();
+        assert_eq!(
+            destroyed, submenu_first,
+            "the submenu, then the menu it opened from, go before the window's own surfaces"
+        );
+    }
 }
 
 #[cfg(test)]

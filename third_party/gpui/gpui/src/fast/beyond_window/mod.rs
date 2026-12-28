@@ -116,6 +116,18 @@ pub struct PopupFrame {
 }
 
 impl PopupFrame {
+    #[cfg(any(test, feature = "test-support"))]
+    #[allow(missing_docs)]
+    pub fn for_test(id: u64, parent: Option<u64>, bounds: Bounds<Pixels>) -> Self {
+        Self {
+            id,
+            parent,
+            bounds,
+            input_regions: vec![bounds],
+            anchored: None,
+        }
+    }
+
     /// The input a platform hands a window showing popups for a press the
     /// window cannot see (on its title bar, on another window or
     /// application, or the application losing focus), so that the popups'

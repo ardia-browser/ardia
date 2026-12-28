@@ -1095,6 +1095,25 @@ fn little_ardia_history_actions_and_pinch_work_end_to_end(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn a_little_ardia_pinched_back_to_its_size_stays_little(cx: &mut TestAppContext) {
+    let (host, little, handle) = open_little_ardia(cx, "https://news.example/back", |_, _| {});
+    let mut v = VisualTestContext::from_window(handle.into(), cx);
+    v.run_until_parked();
+    let center = v.debug_bounds("little-ardia-card").expect("card").center();
+    for (p, d) in [
+        (TouchPhase::Started, 0.0),
+        (TouchPhase::Moved, -0.5),
+        (TouchPhase::Moved, 1.0),
+        (TouchPhase::Ended, 0.0),
+    ] {
+        assert!(!pinch_at(&mut v, center, p, d));
+    }
+    let calls = host.calls();
+    assert!(!calls.contains(&HostCall::LittleToMain(little.clone())));
+    assert!(!calls.contains(&HostCall::CloseWindow(little)));
+}
+
+#[gpui::test]
 fn empty_split_panes_suggest_tabs_measure_rows_and_close_on_escape(cx: &mut TestAppContext) {
     let mut h = Harness::open(cx);
     let first = h.active();
@@ -1303,6 +1322,31 @@ fn peek_pinch_consumes_over_card_and_settles_when_ending_off_card(cx: &mut TestA
     assert_eq!(h.peek_phase(), PeekPhase::Settling);
     h.b.open_peek_fully(h.cx);
     assert_eq!(h.peek_phase(), PeekPhase::Open);
+}
+
+#[gpui::test]
+fn a_peek_goes_by_the_scale_its_pinch_ends_at(cx: &mut TestAppContext) {
+    for (steps, leaves) in [
+        (&[-0.5, 1.0][..], None),
+        (&[0.5, -1.0 / 3.0], None),
+        (&[0.3], Some(PeekPhase::Promoting)),
+        (&[-0.25], Some(PeekPhase::Closing)),
+        (&[f32::NAN, f32::INFINITY], None),
+        (&[-1.0], Some(PeekPhase::Closing)),
+    ] {
+        let mut h = Harness::open(cx);
+        h.open_peek("https://pinch-back.example", None, true);
+        let card = h.bounds("peek-card").expect("card").center();
+        let mut v = h.visual();
+        pinch_at(&mut v, card, TouchPhase::Started, 0.0);
+        for &delta in steps {
+            pinch_at(&mut v, card, TouchPhase::Moved, delta);
+        }
+        pinch_at(&mut v, card, TouchPhase::Ended, 0.0);
+        let phase = h.peek_phase();
+        let stays = matches!(phase, PeekPhase::Settling | PeekPhase::Open);
+        assert_eq!((!stays).then_some(phase), leaves, "{steps:?}");
+    }
 }
 
 #[gpui::test]

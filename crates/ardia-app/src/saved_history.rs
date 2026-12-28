@@ -385,6 +385,12 @@ impl AppCoordinator {
                 _ => None,
             };
             if let Some(me) = me.upgrade() {
+                let folder_now = me
+                    .store()
+                    .snapshot()
+                    .tab(tab.as_str())
+                    .and_then(|listed| me.service_profile_dir(&listed.profile_id));
+                let state = state.filter(|_| folder_now.as_deref() == Some(folder.as_str()));
                 let own = key == tab;
                 if state.is_none() && own {
                     ardia_telemetry::counts::count(LAUNCH_HISTORY_MISSING);

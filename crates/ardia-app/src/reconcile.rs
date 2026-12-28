@@ -1422,6 +1422,7 @@ impl AppCoordinator {
         self.follow_window_pages(state, window, engine_window);
         for tab in hidden_pages(state, window, &wanted) {
             if let Some(engine_tab) = self.engine_tab(&tab) {
+                self.load_if_listed_unloaded(&tab, engine_tab, engine.as_ref());
                 self.park_hidden_page(engine_window, engine_tab, false);
                 continue;
             }
@@ -1435,6 +1436,7 @@ impl AppCoordinator {
                 self.park_hidden_page(engine_window, engine_tab, first);
             }
         }
+        self.list_restored_tabs(state, window, &wanted, engine);
         tabs_shown
     }
 
@@ -2397,15 +2399,21 @@ impl AppCoordinator {
         let hidden = state
             .window(listed.window_id.as_str())
             .is_none_or(|window| !shown_tabs(&state, window).contains(tab));
+        let mut unloaded = false;
         if hidden && listed.page.kind == PageKind::Idle && listed.live.navigation.is_none() {
             let bridge = self.bridge.lock();
             let mounted = bridge
                 .mounted_viewports
                 .get(&listed.window_id)
                 .is_some_and(|tabs| tabs.contains(tab));
-            if !mounted && !bridge.hard_reload_on_bind(tab) {
-                return false;
-            }
+            unloaded = !mounted && !bridge.hard_reload_on_bind(tab);
+        }
+        if unloaded
+            && (!self.lists_without_loading(tab)
+                || self.strip_is_empty(&state, &listed.window_id, &listed.profile_id))
+        {
+            self.list_restored_tab_later(tab);
+            return false;
         }
         let (Some(engine_window), Some(profile)) = (
             self.engine_window(&listed.window_id),
@@ -2448,6 +2456,15 @@ impl AppCoordinator {
             },
             None => None,
         };
+        if unloaded {
+            if let Some(engine_tab) = restored {
+                self.bind_tab(tab, engine_tab, &listed.window_id);
+                self.note_listed_unloaded(tab);
+                let _ = engine.note_shown(engine_tab, false);
+            }
+            self.mark_dirty();
+            return restored.is_some();
+        }
         if let Some(engine_tab) = restored {
             let _ = engine.tab_command(engine_tab, ardia_engine::TabCommand::LoadIfNeeded);
         }
@@ -10004,6 +10021,7 @@ mod tests {
                 devtools_open: true,
                 devtools_tool: Some(ardia_ui::DevToolsTool::Network),
                 pending_restore: Some(1),
+                load: crate::coordinator::PageLoad::Waiting,
                 pending_extension: Some(Box::new(crate::extensions::PendingExtension::Action(
                     "a".into(),
                     None,

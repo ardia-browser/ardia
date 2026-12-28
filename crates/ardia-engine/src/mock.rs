@@ -1760,8 +1760,19 @@ impl BrowserEngine for MockBrowserEngine {
                 .collect();
             entry.index = entry.history.len().saturating_sub(1);
             state.note_request(profile, &last);
-            if !last.is_empty() {
+            if foreground && !last.is_empty() {
                 state.finish_load(tab, &mut events);
+            } else if !last.is_empty() {
+                let entry = state.tab(tab)?;
+                entry.info.title = title_for(&last);
+                entry.info.url = last.clone();
+                entry.info.can_go_back = entry.index > 0;
+                events.push(EngineEvent::NavigationStateChanged {
+                    tab,
+                    can_go_back: entry.info.can_go_back,
+                    can_go_forward: false,
+                });
+                events.push(EngineEvent::UrlChanged { tab, url: last });
             }
             tab
         };
@@ -2006,8 +2017,9 @@ impl BrowserEngine for MockBrowserEngine {
                 }
                 TabCommand::Reload | TabCommand::ReloadIgnoringCache | TabCommand::LoadIfNeeded => {
                     let entry = state.tab(tab)?;
-                    let needed =
-                        !matches!(command, TabCommand::LoadIfNeeded) || entry.info.discarded;
+                    let needed = !matches!(command, TabCommand::LoadIfNeeded)
+                        || entry.info.discarded
+                        || (entry.info.committed_document_count == 0 && !entry.info.url.is_empty());
                     if needed {
                         state.finish_load(tab, &mut events);
                     }

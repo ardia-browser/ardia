@@ -3201,7 +3201,7 @@ fn xdnd_take_data(
 
 const XDND_DATA_WORDS: u32 = (gpui::ExternalItems::MAX_BYTES / 4) as u32;
 
-fn xdnd_send_finished(state: &X11ClientState, xdnd: &Xdnd, accepted: bool) {
+pub(super) fn xdnd_send_finished(state: &X11ClientState, xdnd: &Xdnd, accepted: bool) {
     let action = if accepted {
         state.atoms.XdndActionCopy
     } else {

@@ -634,6 +634,7 @@ pub(super) fn run(host: &PollLoop, platform: &Rc<dyn Platform>, engine: &RustCon
     a_lost_selection_nobody_took_changes_nothing(&source);
     a_drop_sent_before_another_programs_drag_stays_a_drop(&source);
     another_programs_link_and_text_land_while_a_drop_waits(&source);
+    a_slow_drop_from_another_program_never_lands_in_a_drag(&source);
     a_silent_app_soon_lets_the_pointer_go(&source);
     a_window_that_closes_lets_the_pointer_go(&source);
     let mut silent = Receiver::new(host, Manner::Silent, 5);
@@ -1170,6 +1171,54 @@ fn a_drop_sent_before_another_programs_drag_stays_a_drop(source: &Source) {
     drop(program);
 }
 
+fn tells_the_source(source: &Source, program: &RustConnection, name: &[u8], rest: [u32; 4]) {
+    let [a, b, c, d] = rest;
+    let data = [drag_owner(source.engine), a, b, c, d];
+    let message = xproto::ClientMessageEvent::new(32, source.xid, atom(program, name), data);
+    let nobody = xproto::EventMask::NO_EVENT;
+    program
+        .send_event(false, source.xid, nobody, message)
+        .unwrap();
+    program.sync().unwrap();
+}
+
+fn drags_over_the_source(source: &Source, program: &RustConnection, kind: xproto::Atom) {
+    let at = (INSIDE_SOURCE.0 as u32) << 16 | INSIDE_SOURCE.1 as u32;
+    let copy = atom(program, b"XdndActionCopy");
+    tells_the_source(source, program, b"XdndEnter", [5 << 24, kind, 0, 0]);
+    tells_the_source(source, program, b"XdndPosition", [0, at, 7, copy]);
+}
+
+fn hands_over(program: &RustConnection, asked: &xproto::SelectionRequestEvent, data: &str) {
+    let (mode, bytes) = (xproto::PropMode::REPLACE, data.as_bytes());
+    program
+        .change_property8(mode, asked.requestor, asked.property, asked.target, bytes)
+        .unwrap();
+    let answer = xproto::SelectionNotifyEvent {
+        response_type: xproto::SELECTION_NOTIFY_EVENT,
+        sequence: 0,
+        time: asked.time,
+        requestor: asked.requestor,
+        selection: asked.selection,
+        target: asked.target,
+        property: asked.property,
+    };
+    let nobody = xproto::EventMask::NO_EVENT;
+    program
+        .send_event(false, asked.requestor, nobody, answer)
+        .unwrap();
+    program.flush().unwrap();
+}
+
+fn hears_finished(program: &RustConnection, event: &Event) -> Option<u32> {
+    match event {
+        Event::ClientMessage(message) if message.type_ == atom(program, b"XdndFinished") => {
+            Some(message.data.as_data32()[1])
+        }
+        _ => None,
+    }
+}
+
 fn another_programs_link_and_text_land_while_a_drop_waits(source: &Source) {
     let (host, engine) = (source.host, source.engine);
     for (kind, data) in [
@@ -1180,70 +1229,62 @@ fn another_programs_link_and_text_land_while_a_drop_waits(source: &Source) {
         let_go(engine);
         source.is_told(&["ended"]);
         let program = another_program_drags(engine);
-        let from = drag_owner(engine);
         let kind = atom(&program, kind);
-        let send = |name: &[u8], [a, b, c, d]: [u32; 4]| {
-            let data = [from, a, b, c, d];
-            let message =
-                xproto::ClientMessageEvent::new(32, source.xid, atom(&program, name), data);
-            let nobody = xproto::EventMask::NO_EVENT;
-            program
-                .send_event(false, source.xid, nobody, message)
-                .unwrap();
-            program.sync().unwrap();
-        };
         let mut finished = Vec::new();
         let mut serve = || {
             while let Some(event) = program.poll_for_event().unwrap() {
-                match event {
-                    Event::SelectionRequest(asked) => {
-                        assert_eq!((asked.requestor, asked.target), (source.xid, kind));
-                        let mode = xproto::PropMode::REPLACE;
-                        let bytes = data.as_bytes();
-                        program
-                            .change_property8(mode, asked.requestor, asked.property, kind, bytes)
-                            .unwrap();
-                        let answer = xproto::SelectionNotifyEvent {
-                            response_type: xproto::SELECTION_NOTIFY_EVENT,
-                            sequence: 0,
-                            time: asked.time,
-                            requestor: asked.requestor,
-                            selection: asked.selection,
-                            target: asked.target,
-                            property: asked.property,
-                        };
-                        let nobody = xproto::EventMask::NO_EVENT;
-                        program
-                            .send_event(false, asked.requestor, nobody, answer)
-                            .unwrap();
-                        program.flush().unwrap();
-                    }
-                    Event::ClientMessage(message)
-                        if message.type_ == atom(&program, b"XdndFinished") =>
-                    {
-                        finished.push(message.data.as_data32()[1]);
-                    }
-                    _ => {}
+                if let Event::SelectionRequest(asked) = &event {
+                    assert_eq!((asked.requestor, asked.target), (source.xid, kind));
+                    hands_over(&program, asked, data);
                 }
+                finished.extend(hears_finished(&program, &event));
             }
             finished.len()
         };
-        let at = (INSIDE_SOURCE.0 as u32) << 16 | INSIDE_SOURCE.1 as u32;
-        let copy = atom(&program, b"XdndActionCopy");
-        send(b"XdndEnter", [5 << 24, kind, 0, 0]);
-        send(b"XdndPosition", [0, at, 7, copy]);
+        drags_over_the_source(source, &program, kind);
         let has_come = || {
             serve();
             source.told.borrow().contains(&"items")
         };
         host.pump_until(has_come, "the other program's drag to come in");
-        send(b"XdndDrop", [0, 8, 0, 0]);
+        tells_the_source(source, &program, b"XdndDrop", [0, 8, 0, 0]);
         host.pump_until(|| serve() == 1, "the other program's drop to be taken");
         assert_eq!(finished, [1]);
         source.is_done(&["ended", "pending", "items", "submit"]);
         slow.hears("leave");
         assert_eq!(slow.times_heard("drop"), 0);
     }
+}
+
+fn a_slow_drop_from_another_program_never_lands_in_a_drag(source: &Source) {
+    let (host, engine) = (source.host, source.engine);
+    let program = another_program_drags(engine);
+    let kind = atom(&program, b"text/uri-list");
+    drags_over_the_source(source, &program, kind);
+    tells_the_source(source, &program, b"XdndDrop", [0, 8, 0, 0]);
+    let mut asked = None;
+    let is_asked = || {
+        if let Some(Event::SelectionRequest(request)) = program.poll_for_event().unwrap() {
+            asked = Some(request);
+        }
+        asked.is_some()
+    };
+    host.pump_until(is_asked, "the other program to be asked for its link");
+    source.start();
+    hands_over(&program, &asked.unwrap(), "https://drag.test/");
+    let mut finished = None;
+    let hears = || {
+        let event = program.poll_for_event().unwrap();
+        finished = event.and_then(|event| hears_finished(&program, &event));
+        finished.is_some()
+    };
+    host.pump_until(hears, "the other program's drop to end");
+    assert_eq!(finished, Some(0), "it is told that nobody took its link");
+    source.is_told(&[]);
+    let mut receiver = Receiver::new(host, Manner::Accepts, 5);
+    point_at(engine, OVER_RECEIVER);
+    receiver.hears("position");
+    source.drop_on(&mut receiver);
 }
 
 pub const STUCK_APP: &str = "a stuck app";

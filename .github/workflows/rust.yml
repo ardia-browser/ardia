@@ -2,6 +2,7 @@ name: Rust
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths: &rust
       - "packages/core-rs/**"
       - "packages/sync/tests/fixtures/**"
@@ -18,8 +19,10 @@ on:
       - "scripts/linux/linux-update.pem"
       - "scripts/linux/update-verify.sh"
       - "scripts/lib/cargo-path.sh"
+      - "scripts/lib/rust-format.sh"
       - "scripts/linux/update-helper-test.sh"
       - "scripts/linux/package.py"
+      - "scripts/linux/interruptible.py"
       - "scripts/linux/linux_formats.py"
       - "scripts/linux/linux_formats_test.py"
       - "scripts/linux/runtime_files.py"
@@ -31,7 +34,6 @@ on:
       - "packages/import/ios/Core/**"
       - "scripts/windows/windows-update.pem"
       - "scripts/windows/sign-update.mjs"
-      - "scripts/windows/sign-update.test.mjs"
       - "scripts/security/hostile-inputs.mjs"
       - ".github/workflows/rust.yml"
       - ".github/actions/tune-runner/**"
@@ -50,7 +52,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: rust-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  group: rust-${{ github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == 'land' || github.event.label.name == 'full-ci') && github.ref || github.run_id }}
   cancel-in-progress: true
 
 env:
@@ -65,7 +67,7 @@ env:
 
 jobs:
   gate:
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (github.event.action != 'labeled' || github.event.label.name == 'land' || github.event.label.name == 'full-ci')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -97,18 +99,42 @@ jobs:
   changes:
     name: Rust check scope
     needs: gate
-    if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.action != 'labeled' || github.event.label.name == 'land' || github.event.label.name == 'full-ci') && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
+      checks: read
       contents: read
       pull-requests: read
     outputs:
       core_linux: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.core_linux == 'true' }}
-      core_macos: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.core_macos == 'true' }}
+      core_boringssl: ${{ (steps.filter.outcome != 'success' || steps.filter.outputs.core_linux == 'true') && (steps.labels.outputs.land == 'true' || steps.filter.outcome != 'success' || steps.filter.outputs.crypto_or_boringssl == 'true') }}
+      core_macos: ${{ (steps.filter.outcome != 'success' || steps.filter.outputs.core_macos == 'true') && (steps.labels.outputs.land == 'true' || steps.filter.outcome != 'success' || steps.filter.outputs.apple_ffi == 'true') }}
       core_windows: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.core_windows == 'true' }}
       update_helper: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.update_helper == 'true' }}
+      reuse_core_linux: ${{ steps.reuse.outputs.reuse_core_linux }}
+      reuse_core_exports: ${{ steps.reuse.outputs.reuse_core_exports }}
+      reuse_core_boringssl: ${{ steps.reuse.outputs.reuse_core_boringssl }}
+      reuse_core_macos: ${{ steps.reuse.outputs.reuse_core_macos }}
+      reuse_core_windows: ${{ steps.reuse.outputs.reuse_core_windows }}
+      reuse_update_helper: ${{ steps.reuse.outputs.reuse_update_helper }}
     steps:
+      - id: labels
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          land=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            labels=$LABELS
+            if [ "$GITHUB_RUN_ATTEMPT" != 1 ]; then
+              labels=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '[.labels[].name]') || exit 1
+            fi
+            land=false
+            case "$labels" in *'"land"'* | *'"full-ci"'*) land=true ;; esac
+          fi
+          echo "land=$land" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         timeout-minutes: 6
         if: github.event_name == 'push'
@@ -119,6 +145,20 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /.github/workflows/rust.yml
+      - name: Get the reuse scripts from the default branch
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/ci/check-reuse.mjs
+            /scripts/ci/rust-reuse.mjs
       - id: filter
         if: github.event_name != 'pull_request' || github.event.pull_request.changed_files < 3000
         continue-on-error: true
@@ -144,6 +184,7 @@ jobs:
               - "scripts/ci/tune-runner.sh"
               - ".config/nextest.toml"
               - "scripts/lib/cargo-path.sh"
+              - "scripts/lib/rust-format.sh"
             core_macos:
               - "packages/core-rs/Cargo.*"
               - "packages/core-rs/rust-toolchain.toml"
@@ -196,12 +237,37 @@ jobs:
               - "scripts/ci/rustup.sh"
               - "scripts/ci/tune-runner.sh"
               - "scripts/lib/cargo-path.sh"
+            crypto_or_boringssl:
+              - "packages/core-rs/crates/ardia-crypto/**"
+              - "packages/core-rs/tests/boringssl/**"
+            apple_ffi:
+              - "packages/core-rs/crates/ardia-apple-ffi/**"
+              - "packages/core-rs/include/**"
+              - "packages/import/ios/Core/**"
+      - name: Record what each job covers
+        if: github.event_name == 'pull_request' && steps.filter.outcome == 'success'
+        continue-on-error: true
+        env:
+          SCOPE: ${{ toJSON(steps.filter.outputs) }}
+        run: node scripts/ci/rust-reuse.mjs --record
+      - id: reuse
+        name: Find jobs that already passed on this commit
+        if: github.event_name == 'pull_request' && github.event.action == 'labeled' && github.run_attempt == 1 && steps.filter.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          SCOPE: ${{ toJSON(steps.filter.outputs) }}
+        run: node scripts/ci/rust-reuse.mjs
 
   core-linux:
     name: core-rs (ubuntu-latest)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.core_linux == 'true' }}
-    runs-on: ubuntu-24.04
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.core_linux == 'true' && needs.changes.outputs.reuse_core_linux != 'true' }}
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 45
     env:
       BINDGEN_CLI_VERSION: "0.73.2"
@@ -244,9 +310,9 @@ jobs:
             /scripts/linux/
             /scripts/security/hostile-inputs.mjs
             /scripts/windows/sign-update.mjs
-            /scripts/windows/sign-update.test.mjs
             /scripts/windows/windows-update.pem
             /scripts/lib/cargo-path.sh
+            /scripts/lib/rust-format.sh
       - uses: ./.github/actions/tune-runner
         with:
           eatmydata: "true"
@@ -353,7 +419,7 @@ jobs:
           path: ~/.cargo/bin/cargo-nextest${{ runner.os == 'Windows' && '.exe' || '' }}
           key: nextest-v1-${{ runner.os }}-${{ runner.arch }}-0.9.114
       - if: steps.nextest-cache.outputs.cache-hit != 'true'
-        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39
+        uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786
         with:
           tool: cargo-nextest@0.9.114
       - if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.nextest-cache.outputs.cache-hit != 'true' }}
@@ -367,7 +433,8 @@ jobs:
           fmt_log="$RUNNER_TEMP/core-rs-fmt.log"
           fmt_pid=""
           trap 'if [ -n "$fmt_pid" ]; then kill "$fmt_pid" 2>/dev/null || true; wait "$fmt_pid" 2>/dev/null || true; fi' EXIT
-          cargo fmt --check >"$fmt_log" 2>&1 &
+          . ../../scripts/lib/rust-format.sh
+          check_format "" '*.rs' ':!target' >"$fmt_log" 2>&1 &
           fmt_pid=$!
           clippy_rc=0
           cargo clippy --locked --all-targets --all-features -- -D warnings || clippy_rc=$?
@@ -387,9 +454,13 @@ jobs:
         run: |
           cargo nextest run --locked --all-features --config-file ../../.config/nextest.toml --profile ci
           cargo test --locked --all-features --doc
-      - name: Release static libraries
+      - name: Release static libraries and FFI exports
         run: |
+          set -euo pipefail
           cargo build --locked --release -p ardia-ffi -p ardia-update-ffi -p ardia-import-ffi -p ardia-apple-ffi -p ardia-update-verify
+          python3 -I tests/check_exports.py
+          cargo build --locked --profile release-fast --all-targets -p ardia-ffi -p ardia-update-ffi -p ardia-import-ffi -p ardia-apple-ffi
+          python3 -I tests/check_exports.py --profile release-fast
           cargo build --locked -p ardia-ffi
       - name: Static library smoke, sync keys, updater and import cross-checks
         run: bash ../../scripts/ci/core-smoke.sh linux
@@ -409,14 +480,10 @@ jobs:
           key: core-rs-v3-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock', 'packages/core-rs/tests/boringssl/Cargo.lock') }}
 
   core-linux-exports:
-    name: core-rs exports (${{ matrix.suite }})
-    strategy:
-      fail-fast: false
-      matrix:
-        suite: [ffi, workspace]
+    name: core-rs exports (workspace)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.core_linux == 'true' }}
-    runs-on: ubuntu-24.04
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.core_linux == 'true' && needs.changes.outputs.reuse_core_exports != 'true' }}
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 30
     defaults:
       run:
@@ -467,11 +534,11 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             packages/core-rs/target
-          key: core-rs-exports${{ matrix.suite == 'workspace' && '-workspace' || '' }}-v3-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock', 'packages/core-rs/Cargo.toml') }}
+          key: core-rs-exports-workspace-v3-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock', 'packages/core-rs/Cargo.toml') }}
           restore-keys: |
-            core-rs-exports${{ matrix.suite == 'workspace' && '-workspace' || '' }}-v3-${{ runner.os }}-
+            core-rs-exports-workspace-v3-${{ runner.os }}-
             core-rs-v3-${{ runner.os }}-
-            core-rs-exports${{ matrix.suite == 'workspace' && '-workspace' || '' }}-v2-${{ runner.os }}-
+            core-rs-exports-workspace-v2-${{ runner.os }}-
             core-rs-v2-${{ runner.os }}-
             core-rs-${{ runner.os }}-
       - name: Reuse Cargo artifacts for unchanged sources
@@ -519,20 +586,7 @@ jobs:
           [ "$rustup_rc" -eq 0 ] || exit "$rustup_rc"
           echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=${CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS:+$CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS }-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
           rustc --version && cargo --version
-      - name: Exports match headers (ffi)
-        if: matrix.suite == 'ffi'
-        run: |
-          set -euo pipefail
-          cargo build --locked --release -p ardia-ffi -p ardia-update-ffi -p ardia-import-ffi -p ardia-apple-ffi
-          python3 -I tests/check_exports.py
-      - name: Exports match headers (ffi-all-targets)
-        if: matrix.suite == 'ffi'
-        run: |
-          set -euo pipefail
-          cargo build --locked --profile release-fast --all-targets -p ardia-ffi -p ardia-update-ffi -p ardia-import-ffi -p ardia-apple-ffi
-          python3 -I tests/check_exports.py --profile release-fast
       - name: Exports match headers (workspace-all-features)
-        if: matrix.suite == 'workspace'
         run: |
           set -euo pipefail
           cargo build --locked --profile release-fast --workspace --all-targets --all-features
@@ -555,8 +609,8 @@ jobs:
   core-linux-boringssl:
     name: core-rs BoringSSL (ubuntu-latest)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.core_linux == 'true' }}
-    runs-on: ubuntu-24.04
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.core_boringssl == 'true' && needs.changes.outputs.reuse_core_boringssl != 'true' }}
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 30
     env:
       BINDGEN_CLI_VERSION: "0.73.2"
@@ -596,7 +650,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia-bindgen-cli-${{ env.BINDGEN_CLI_VERSION }}
-          key: bindgen-cli-${{ env.BINDGEN_CLI_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+          key: bindgen-cli-prebuilt-${{ env.BINDGEN_CLI_VERSION }}-${{ runner.os }}-${{ runner.arch }}
       - id: boringssl-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -661,12 +715,21 @@ jobs:
           fi
           rustc --version && cargo --version
           wait "$apt_pid"
+      - id: install-bindgen
+        if: steps.bindgen.outputs.cache-hit != 'true'
+        uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786
+        with:
+          tool: bindgen-cli@${{ env.BINDGEN_CLI_VERSION }}
       - name: Pinned bindgen CLI
         run: |
           bindgen_root="$HOME/.cache/ardia-bindgen-cli-$BINDGEN_CLI_VERSION"
           if [ "$("$bindgen_root/bin/bindgen" --version 2>/dev/null)" != "bindgen $BINDGEN_CLI_VERSION" ]; then
-            (cd "$RUNNER_TEMP" && cargo install --locked --force bindgen-cli --version "=$BINDGEN_CLI_VERSION" --root "$bindgen_root")
+            installed=$(command -v bindgen)
+            mkdir -p "$bindgen_root/bin"
+            cp "$installed" "$bindgen_root/bin/bindgen"
+            chmod +x "$bindgen_root/bin/bindgen"
           fi
+          [ "$("$bindgen_root/bin/bindgen" --version 2>/dev/null)" = "bindgen $BINDGEN_CLI_VERSION" ]
           echo "$bindgen_root/bin" >> "$GITHUB_PATH"
       - name: The crypto known answers and the update vectors through the BoringSSL backend
         run: tests/boringssl/check.sh
@@ -692,8 +755,8 @@ jobs:
   core-macos:
     name: core-rs (macos-latest)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.core_macos == 'true' }}
-    runs-on: macos-26
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.core_macos == 'true' && needs.changes.outputs.reuse_core_macos != 'true' }}
+    runs-on: blacksmith-6vcpu-macos-27
     timeout-minutes: 40
     defaults:
       run:
@@ -796,7 +859,7 @@ jobs:
   core-windows:
     name: core-rs (windows-latest)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.core_windows == 'true' }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.core_windows == 'true' && needs.changes.outputs.reuse_core_windows != 'true' }}
     runs-on: windows-latest
     timeout-minutes: 30
     defaults:
@@ -922,7 +985,7 @@ jobs:
           path: ~/.cargo/bin/cargo-nextest${{ runner.os == 'Windows' && '.exe' || '' }}
           key: nextest-v1-${{ runner.os }}-${{ runner.arch }}-0.9.114
       - if: steps.nextest-cache.outputs.cache-hit != 'true'
-        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39
+        uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786
         with:
           tool: cargo-nextest@0.9.114
       - if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.nextest-cache.outputs.cache-hit != 'true' }}
@@ -957,8 +1020,8 @@ jobs:
   linux-update-helper:
     name: Linux update helper and ardia-update-verify in Debian, Ubuntu and Arch
     needs: changes
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.update_helper == 'true' }}
-    runs-on: ubuntu-24.04
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.update_helper == 'true' && needs.changes.outputs.reuse_update_helper != 'true' }}
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 45
     steps:
       - name: Parallel checkout

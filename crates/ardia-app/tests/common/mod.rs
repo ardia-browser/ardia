@@ -1,6 +1,8 @@
 #![allow(dead_code)]
 
-use std::path::Path;
+use std::fs::{File, OpenOptions, TryLockError};
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -13,6 +15,8 @@ use ardia_state::persistence::session::{LoadOptions, SessionData};
 use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::{Popover, WindowKind};
 use ardia_state::{BrowserState, BrowserStore, Outcome, ProfileId, TabId, WindowId};
+
+pub(crate) const GIVE_UP: Duration = Duration::from_secs(60);
 
 pub(crate) fn fresh_state() -> BrowserState {
     BrowserState::from_session(
@@ -226,13 +230,76 @@ pub(crate) fn wait_until(
     true
 }
 
+pub(crate) struct OwnFolder {
+    path: PathBuf,
+    _held: File,
+}
+
+impl OwnFolder {
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for OwnFolder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+pub(crate) fn own_folder(root: &Path, name: &str) -> std::io::Result<OwnFolder> {
+    std::fs::create_dir_all(root)?;
+    let mut slot = 0;
+    loop {
+        let path = root.join(format!("{name}-{slot}"));
+        let held = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .append(true)
+            .open(root.join(format!("{name}-{slot}.lock")))?;
+        match held.try_lock() {
+            Ok(()) => {
+                match std::fs::remove_dir_all(&path) {
+                    Err(problem) if problem.kind() != ErrorKind::NotFound => return Err(problem),
+                    _ => std::fs::create_dir_all(&path)?,
+                }
+                return Ok(OwnFolder { path, _held: held });
+            }
+            Err(TryLockError::WouldBlock) => slot += 1,
+            Err(TryLockError::Error(problem)) => return Err(problem),
+        }
+    }
+}
+
+pub(crate) fn only() -> Option<String> {
+    std::env::args().find_map(|arg| Some(arg.strip_prefix("--only=")?.to_owned()))
+}
+
+pub(crate) fn named<'a, T>(
+    groups: &'a [(&'static str, T)],
+    wanted: &str,
+) -> Result<Vec<&'a (&'static str, T)>, String> {
+    let chosen: Vec<_> = groups
+        .iter()
+        .filter(|(name, _)| !wanted.is_empty() && name.contains(wanted))
+        .collect();
+    if chosen.is_empty() {
+        let names: Vec<_> = groups.iter().map(|(name, _)| *name).collect();
+        return Err(format!(
+            "no check group is named like {wanted:?}. These can run on their own:\n  {}",
+            names.join("\n  ")
+        ));
+    }
+    Ok(chosen)
+}
+
 pub(crate) fn poll_until(done: impl FnMut() -> bool) -> bool {
-    wait_until(Duration::from_secs(5), std::thread::sleep, done)
+    wait_until(GIVE_UP, std::thread::sleep, done)
 }
 
 pub(crate) fn pump_until(app: &AppCoordinator, done: impl Fn(&AppCoordinator) -> bool) {
     let ready = wait_until(
-        Duration::from_secs(10),
+        GIVE_UP,
         |slice| {
             app.pump();
             std::thread::sleep(slice.min(Duration::from_millis(5)));

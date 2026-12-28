@@ -4,7 +4,7 @@ use super::windows_login::{
 use super::*;
 use crate::platform::linux_login::{
     linux_autostart_dir, linux_escape_exec, linux_is_flatpak, linux_login_executable,
-    linux_parse_exec_executable,
+    linux_parse_exec_command,
 };
 use std::path::PathBuf;
 use std::sync::atomic::AtomicUsize;
@@ -115,6 +115,17 @@ fn linux_login_executable_prefers_appimage_then_launcher_then_current_exe() {
         std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o644))
             .expect("chmod non-exec");
         assert_eq!(linux_login_executable(None, Some(&bin)), Some(bin.clone()));
+        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o641))
+            .expect("chmod for others only");
+        let expected = if ardia_fs::fs_modes::is_runnable_file(&launcher) {
+            &launcher
+        } else {
+            &bin
+        };
+        assert_eq!(
+            linux_login_executable(None, Some(&bin)).as_ref(),
+            Some(expected)
+        );
         std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755))
             .expect("chmod exec");
     }
@@ -147,7 +158,7 @@ fn linux_login_executable_prefers_appimage_then_launcher_then_current_exe() {
 }
 
 #[test]
-fn linux_parse_exec_executable_round_trips_and_rejects_malformed_values() {
+fn linux_parse_exec_command_round_trips_and_rejects_malformed_values() {
     for path in [
         "/usr/bin/ardia",
         "/opt/My Ardia/ardia",
@@ -157,18 +168,21 @@ fn linux_parse_exec_executable_round_trips_and_rejects_malformed_values() {
     ] {
         let escaped = linux_escape_exec(path).expect("escape");
         assert_eq!(
-            linux_parse_exec_executable(&escaped).as_deref(),
+            linux_parse_exec_command(&escaped).as_deref(),
             Some(path),
             "{path:?} -> {escaped:?}"
         );
     }
     assert_eq!(
-        linux_parse_exec_executable("/usr/bin/ardia %U").as_deref(),
+        linux_parse_exec_command("/usr/bin/ardia %U").as_deref(),
         Some("/usr/bin/ardia")
+    );
+    assert_eq!(
+        linux_parse_exec_command("ardia %U").as_deref(),
+        Some("ardia")
     );
     for invalid in [
         "",
-        "ardia",
         "/usr/bin/ardia --other",
         "\"/opt/Ardia/ardia\"extra",
         "\"/opt/Ardia/ardia",
@@ -176,7 +190,7 @@ fn linux_parse_exec_executable_round_trips_and_rejects_malformed_values() {
         "/opt/a=b/ardia",
         r"/opt/bad\x/ardia",
     ] {
-        assert_eq!(linux_parse_exec_executable(invalid), None, "{invalid:?}");
+        assert_eq!(linux_parse_exec_command(invalid), None, "{invalid:?}");
     }
 }
 
@@ -184,9 +198,13 @@ fn linux_parse_exec_executable_round_trips_and_rejects_malformed_values() {
 #[test]
 fn linux_autostart_round_trips_atomically_and_honors_hidden_and_disable() {
     use crate::platform::linux_login::{
-        LINUX_AUTOSTART_FILE, linux_login_item_in, linux_set_open_at_login_in,
+        LINUX_AUTOSTART_FILE, linux_login_item_in as login_item_in, linux_set_open_at_login_in,
     };
     use std::path::Path;
+
+    fn linux_login_item_in(autostart: &Path, exe: &Path) -> LoginItem {
+        login_item_in(autostart, exe, |_| false)
+    }
 
     let root = tempfile::tempdir().expect("tempdir");
     let autostart = root.path().join("autostart");
@@ -213,6 +231,14 @@ fn linux_autostart_round_trips_atomically_and_honors_hidden_and_disable() {
 
     assert!(linux_set_open_at_login_in(&autostart, exe, true));
     assert_eq!(linux_login_item_in(&autostart, exe), LoginItem::Enabled);
+    ardia_fs::fs_modes::set_mode(exe, 0o641).expect("chmod for others only");
+    let runs = ardia_fs::fs_modes::is_runnable_file(exe);
+    assert_eq!(
+        linux_login_item_in(&autostart, exe) == LoginItem::Enabled,
+        runs
+    );
+    assert_eq!(linux_set_open_at_login_in(&autostart, exe, true), runs);
+    ardia_fs::fs_modes::set_mode(exe, 0o755).expect("chmod exe");
     assert!(linux_set_open_at_login_in(&autostart, exe, true));
     assert_eq!(linux_login_item_in(&autostart, exe), LoginItem::Enabled);
     assert_eq!(
@@ -706,4 +732,61 @@ fn a_prewarmed_value_needs_no_probe_on_first_use_and_forget_probes_again() {
     WARM_CACHE.forget();
     assert_eq!(WARM_CACHE.get(warm_probe, || {}), 3);
     assert_eq!(WARM_PROBES.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn a_probe_that_crashed_drops_its_waiters_and_lets_the_next_one_answer() {
+    static CRASHED: ProbeCache<u8> = ProbeCache::new(Duration::from_secs(60));
+    let soon = Duration::from_secs(60);
+    let (tell, told) = std::sync::mpsc::channel::<()>();
+    let probe = || std::panic::resume_unwind(Box::new("told to crash"));
+    assert_eq!(CRASHED.peek(probe, move || tell.send(()).unwrap()), None);
+    assert_eq!(
+        told.recv_timeout(soon),
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected),
+        "asking again right away would crash again and again"
+    );
+    let (tell, told) = std::sync::mpsc::channel();
+    assert_eq!(CRASHED.peek(|| 7, move || tell.send(()).unwrap()), None);
+    assert_eq!(told.recv_timeout(soon), Ok(()));
+    assert_eq!(CRASHED.peek(|| 8, || {}), Some(7));
+}
+
+#[test]
+fn a_recheck_keeps_the_visible_browser_choice_until_the_result_arrives() {
+    static CACHE: ProbeCache<Option<bool>> = ProbeCache::new(Duration::from_secs(60));
+    CACHE.store(Some(false));
+    let result = CACHE.reprobe(|| {
+        assert_eq!(CACHE.peek(|| None, || {}).flatten(), Some(false));
+        Some(true)
+    });
+    assert_eq!(result, Some(true));
+    assert_eq!(CACHE.peek(|| None, || {}).flatten(), Some(true));
+}
+
+#[test]
+fn a_refresh_overlapping_the_final_check_cannot_restore_the_previous_choice() {
+    for start_before in [false, true] {
+        for finish_before in [false, true] {
+            let cache = ProbeCache::new(Duration::from_secs(60));
+            cache.store(Some(false));
+            let mut refresh = cache.generation.load(Ordering::Acquire);
+            cache.reprobe(|| {
+                if !start_before {
+                    refresh = cache.generation.load(Ordering::Acquire);
+                }
+                if finish_before {
+                    cache.store_if_current(Some(false), refresh);
+                }
+                Some(true)
+            });
+            if !finish_before {
+                cache.store_if_current(Some(false), refresh);
+            }
+            assert_eq!(
+                cache.known.lock().map(|(answer, _)| answer),
+                Some(Some(true))
+            );
+        }
+    }
 }

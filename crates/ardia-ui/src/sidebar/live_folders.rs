@@ -1,5 +1,6 @@
 use crate::primitives::controls::TabControl;
 pub mod glyphs;
+mod recording;
 pub mod rows;
 
 use crate::sidebar::group_list::panel::now_millis;
@@ -27,7 +28,7 @@ use crate::primitives::icons::Icon;
 use crate::primitives::tokens::{line_height, space, type_size};
 use crate::primitives::unread::{UNREAD_DOT, unread_dot};
 use crate::scale::px;
-use crate::sidebar::group_list::motion::group_ui;
+use crate::sidebar::group_list::motion::{group_ui, unhover_on_mount};
 use crate::sidebar::group_list::{
     FoldMember, GroupBlock, TITLE_GAP, TITLE_TRAILING, folder_or_icon, group_surface,
     group_title_color,
@@ -41,10 +42,13 @@ pub use glyphs::{
     Glyph, REFRESH_ARROW_RING_OFFSET, SPINNER_BOX, SPINNER_GLYPH, badge_look, completion_glyph,
     glyph, refresh_arrow_spinner, refresh_spinner, sf,
 };
+pub use recording::has_folders;
+use recording::{FolderBlock, folders, note_drawn};
+pub(super) use recording::{PinnedMark, folding, requires_live_render, take_drawn};
 use rows::{
     Completion, Folder, FolderData, Item, Note, Row, Section, active_live_tab, entry_anchor,
-    folder_note, folder_rows, item_tab, keep_key, place_live, pr_badge, service_icon,
-    stack_tab_open, status_text, strays, updating,
+    folder_item_tabs, folder_note, folder_rows, keep_key, place_live, pr_badge, service_icon,
+    status_text, strays, updating,
 };
 
 pub const PAD: f32 = ardia_theme::tokens::space::XXS;
@@ -133,7 +137,7 @@ pub fn live_folder_icon(c: &Chrome, folder: &Folder, open: bool) -> AnyElement {
     let favicon = c.resolve_page_favicon(
         favicon_of(site, None, own.as_deref(), ""),
         site,
-        &c.window.profile_id,
+        &folder.profile_id,
     );
     render_favicon(&favicon, c.look.icon_points(sidebar::ROW_FAVICON), c.p)
 }
@@ -181,10 +185,11 @@ pub(crate) struct HoverSwap {
 
 impl RenderOnce for HoverSwap {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        crate::sidebar::group_list::motion::unhover_on_mount(&self.key, window, cx);
+        unhover_on_mount(&self.key, window, cx);
         let ui = group_ui(window, cx);
         let hovered = ui.innermost(&self.key);
         let (shown, moving) = ui.box_opacity(&self.key, hovered);
+        note_drawn(moving, hovered);
         if moving {
             window.request_animation_frame();
         }
@@ -279,7 +284,7 @@ struct Ctx<'a> {
     data: &'a FolderData,
     sink: &'a LiveSink,
     colors: LiveColors,
-    view: Vec<&'a Tab>,
+    item_tabs: HashMap<&'a str, TabId>,
     hidden_and_items: (HashSet<String>, HashSet<String>),
 }
 
@@ -324,7 +329,7 @@ fn item_icon(x: &Ctx, item: &Item, completion: Option<Completion>) -> AnyElement
             SymbolWeight::Semibold,
         );
     }
-    let profile = &x.c.window.profile_id;
+    let profile = &x.folder.profile_id;
     let favicon = match item.icon.as_deref() {
         Some(url) if url.starts_with("http:") || url.starts_with("https:") => {
             x.c.resolve_favicon(favicon_of(&item.url, Some(url), None, ""), profile)
@@ -387,7 +392,7 @@ fn live_item_row(x: &Ctx, item: &Item, in_stack: bool) -> AnyElement {
     let p = *c.p;
     let indent = if in_stack { STACK_INDENT } else { 0.0 };
     let folder = x.folder.id.clone();
-    let tab = item_tab(&x.view, &folder, &item.id);
+    let tab = x.item_tabs.get(item.id.as_str()).cloned();
     let active = tab.as_ref().is_some_and(|t| c.is_active(t));
     let away = tab
         .as_ref()
@@ -614,16 +619,13 @@ fn live_item_row(x: &Ctx, item: &Item, in_stack: bool) -> AnyElement {
         Some(stored) => {
             let card_key = TabId::new(format!("live|{folder}|{}", item.id));
             let width = crate::live::card::card_width(&stored);
-            let host = std::sync::Arc::clone(c.host);
-            let emit = c.emit.clone();
-            let window_id = c.window.id.clone();
             crate::sidebar::hover_card::attach_card(row, c, &card_key, width, hover, move || {
                 crate::live::card::live_item_card(
                     &crate::live::card::CardContext {
-                        host: host.as_ref(),
-                        p: &p,
-                        emit: &emit,
-                        window: &window_id,
+                        host: c.host.as_ref(),
+                        p: &super::peek_backdrop::hover_card_look(c.look).p,
+                        emit: c.emit,
+                        window: &c.window.id,
                         now: now_millis(),
                     },
                     &folder,
@@ -767,7 +769,9 @@ fn stack_block(x: &Ctx, id: &str, repo: &str, items: &[Item]) -> (AnyElement, f3
     let c = x.c;
     let p = *c.p;
     let collapsed = x.data.collapsed_stacks.contains(id);
-    let tab_open = stack_tab_open(&x.view, &x.folder.id, items);
+    let tab_open = items
+        .iter()
+        .any(|i| x.item_tabs.contains_key(i.id.as_str()));
     let short = repo.split('/').nth(1).unwrap_or(repo).to_owned();
     let key = GroupId::new(format!("stack:{}:{id}", x.folder.id));
     let hide = (!tab_open).then(|| {
@@ -1100,21 +1104,23 @@ pub fn live_folder_block(
     let window = c.window.id.as_str();
     let view: Vec<&Tab> = c
         .state
-        .view_tabs(window, None)
+        .view_tabs(window, Some(&folder.profile_id))
         .into_iter()
         .map(|t| t.as_ref())
         .collect();
     let item_ids: HashSet<String> = data.items.iter().map(|i| i.id.clone()).collect();
+    let stray_ids = strays(&view, &folder.id, &item_ids, &data.hidden);
+    let item_tabs = folder_item_tabs(&view, &folder.id);
     let x = Ctx {
         c,
         folder,
         data,
         sink,
         colors: live_colors(c),
-        view,
+        item_tabs,
         hidden_and_items: (data.hidden.clone(), item_ids),
     };
-    let (hidden, items) = &x.hidden_and_items;
+    let (hidden, _) = &x.hidden_and_items;
     let show_all: HashSet<Section> = data
         .show_all
         .iter()
@@ -1122,7 +1128,6 @@ pub fn live_folder_block(
         .map(|(_, section)| *section)
         .collect();
     let rows = folder_rows(folder, &data.items, &show_all);
-    let stray_ids = strays(&x.view, &folder.id, items, hidden);
     let active = active_live_tab(c.active.map(|t| t.as_ref()), &folder.id, hidden);
     let keep = folder
         .collapsed
@@ -1189,7 +1194,7 @@ pub fn live_folder_block(
         push("completed".into(), footer, COMPLETED_HEIGHT);
     }
     let (fill, stroke, at_rest) = group_surface(folder.color, (c.p.group_box, c.p.group_stroke));
-    GroupBlock {
+    let block = GroupBlock {
         window_key: c.window.id.as_str().to_owned(),
         id: GroupId::new(format!("livefolder|{}", folder.id)),
         ancestors: Vec::new(),
@@ -1205,6 +1210,10 @@ pub fn live_folder_block(
         fold_sides: (BOX_PAD, BOX_PAD),
         pad_bottom: Some(PAD),
         pad_y: sidebar::GROUP_BORDER,
+    };
+    FolderBlock {
+        slot: format!("{window}:{}", folder.profile_id),
+        block,
     }
     .into_any_element()
 }
@@ -1219,14 +1228,6 @@ impl PartialEq for LiveFeed {
     fn eq(&self, other: &Self) -> bool {
         std::ptr::eq(self, other)
     }
-}
-
-fn folders<'a>(c: &Chrome<'a>) -> &'a [(Folder, FolderData)] {
-    c.ui.live_feed.as_ref().map_or(&[], |feed| &feed.folders)
-}
-
-pub fn has_folders(c: &Chrome, profile: &ardia_state::ProfileId) -> bool {
-    folders(c).iter().any(|(f, _)| &f.profile_id == profile)
 }
 
 pub fn pinned_list(

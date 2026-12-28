@@ -6,7 +6,7 @@ comparisons: [0.2.19 → 0.2.20](0.2.19-to-0.2.20.md), [0.2.22 → 0.2.23](0.2.2
 
 ## Core Browser Vitals
 
-Run from the repository root on a quiet machine. Each browser gets a fresh profile per round, copied from its own prepared profile. Ardia launches in background mode. Use a dedicated desktop for rivals as they may activate. Linux needs a graphical session (Xvfb works in a container) and uses xdotool for native X11 window timing.
+Run from the repository root on a quiet machine. Each browser gets a fresh profile per round, copied from its own prepared profile. Ardia launches in background mode. Use a dedicated desktop for rivals as they may activate. Linux needs a graphical session (Xvfb works in a container) and uses xdotool for native X11 window timing. With xdotool, counting the windows left after the close also needs python3 and libX11: a page is an X11 window inside its browser window, and only browser windows count.
 
 ```sh
 node scripts/benchmarks/desktop/vitals.mjs --dry-run
@@ -23,16 +23,37 @@ Scroll gaps use animation callbacks at the page's measured cadence. Command bar 
 
 ### Paired performance ratchet
 
-Run two builds on the same quiet 120 Hz host. The first browser is the control. The gate writes its verdict to `vitals.json` under `ratchet`. The second command replays the raw samples against the current policy.
+Run two builds on the same quiet 120 Hz host. The first browser is the control. The gate writes its verdict to `vitals.json` under `ratchet`. If the policy cannot score a valid capture, the gate records `ratchetError`, preserves `valid` and exits 2. The second command replays the raw samples against the current policy.
 
 ```sh
 node scripts/benchmarks/desktop/vitals.mjs --ratchet --rounds 6 --suite /path/to/Speedometer --browser ardia-control=/path/to/Control.app --browser ardia-next=/path/to/Candidate.app
 node scripts/benchmarks/perf-ratchet.mjs target/vitals/vitals.json
 ```
 
-[The ceilings](../perf-ratchet.json) allow zero regression by default. They use Speedometer 3.1 score points lost, milliseconds added from a fresh process launch to its first visible window with a seeded profile, milliseconds added per tab switch, browser PID RSS growth at 20 tabs in decimal MB, extra idle wakeups/s across processes and percentage points of scroll frames dropped. Linux uses the Vitals scheduler-switch proxy. Dropped intervals are divided by delivered plus dropped intervals. The page cadence must measure within 2 Hz of 120 Hz to allow for timestamp rounding.
+[The ceilings](../perf-ratchet.json) allow zero regression by default. The paired verdict checks the following changes in each round.
+
+| Workload | Measured loss |
+| --- | --- |
+| Speedometer 3.1 | Score points lost |
+| Fresh process with a seeded profile | Extra milliseconds to the first visible window and, in a separate launch with a link, to first contentful paint |
+| Open and switch tabs | Extra milliseconds to median first contentful paint across 19 new pages, median switch time and slowest of eight switches |
+| Twenty tabs and after closing back to one | Browser PID RSS at 20 tabs in decimal MB and whole-process-tree growth at both checkpoints in MiB, using the same memory source as the Vitals report |
+| Twenty tabs idle | Extra CPU percentage points and wakeups/s across processes, plus billed mW on macOS with `--power`. Linux uses scheduler switches as a proxy for wakeups |
+| Scroll | Longest callback gap in ms and percentage points of dropped intervals among delivered plus dropped intervals. Measured cadence must be within 2 Hz of 120 Hz |
 
 Exit 1 means a paired 95% interval lies entirely beyond the permitted loss. Exit 0 includes noise and exact ties. Incomplete rounds, changed process sets during idle and missing counters invalidate the run with exit 2. PR tests compare the policy to the merge commit’s first parent. Raising a ceiling requires a fresh explanation under the same metric in `justifications`.
+
+### Paired CPU pressure
+
+Run this separately on an idle, dedicated test Mac. It saturates the CPUs and requires the test Mac’s exact hostname. Supply two unpacked builds outside Applications. The first is the control. Run the arms sequentially in alternating order, with at least two rounds.
+
+```sh
+scripts/agent/locked perflab --wait 600 -- node scripts/benchmarks/desktop/cpu-pressure.mjs --ratchet --host TEST_MAC_HOSTNAME --arm /path/to/Control.app --arm /path/to/Candidate.app --rounds 6 --tabs 400
+```
+
+Each arm uses two hidden scratch sessions. The first measures sidebar hover and scroll, tab selection, ⌘L, typing and window resize. The second distributes the tabs across five profiles with cached Live Folder items and no connected accounts. It swipes to four unvisited profiles, returns to the first, opens New Tab with ⌘T and toggles the sidebar twice. The runner verifies each landing and reads the eight local `profile_switched.switch_ms` values with sharing off. These time the switch from application to the second frame. The pages are blank, so use `native-bench.mjs --only coldprofiles` to measure page paint.
+
+The final JSON line compares median and maximum switch time, per-phase p95 draw and submission times, missed 8.33 ms submission slots and p95 keyboard input to submission. The trace omits inputs over 250 ms, so the gate requires 20 samples for typing and one for each shortcut. Missing or extra samples make the run incomplete. Submission slots estimate work against a 120 Hz budget. Actual display timing and memory compression are outside this test. The same paired 95% rule applies with zero allowed loss. An incomplete run exits 2. Each scratch directory holds its own `pressure.json`.
 
 ## Files
 
@@ -46,7 +67,7 @@ Current desktop benchmarks live in `scripts/benchmarks/desktop/`. The table also
 | `bench-sweep.mjs` | native, JS | Stops the app instances a gate's jobs launched with `open` (outside every process group, so no signal to a bench reaches them), found only by `ARDIA_DATA_DIR` or `HOME` in their environment naming a path inside the gate's own folders, never by executable or pid. The owner's Ardia never matches. |
 | `template-cache.mjs`, `template-state.mjs`, `ubo-cache.mjs` | native, cross-browser | The data folder every run copies: what a finished one must hold (uBO's saved engine, the startup components), and the cache that keeps it between rounds and gates, keyed by the app's build and code, uBO's version, the bench bundle and the page port. |
 | `acperf.swift` | native | Process probes (rusage, phys_footprint, window on screen, quit) and `postkeys` (real key events posted to one pid with `CGEventPostToPid`), built on demand with swiftc. |
-| `acmark.m` | native | Injected into the bench's copy of the app: marks when a window's React content commits, and (`AC_BENCH_KEYLOG=1`) every key down the app's event loop sees. |
+| `acmark.m` | native | Injected into the bench's copy of the app: marks when a window's interface first shows (a presented Metal drawable, or an `IOSurface` set as its `CAMetalLayer`'s contents, which is how GPUI shows frames while the sidebar or toolbar moves), and (`AC_BENCH_KEYLOG=1`) every key down the app's event loop sees. |
 | `acframes.m`, `frames-phase.mjs`, `frames-phase.test.mjs` | native | The frame rig (`native-bench.mjs --only frames`, `framecounts`): `acframes.m` is injected like `acmark.m` and records display-link ticks, main- and JS-thread run-loop busy time and layout counters; `frames-phase.mjs` drives the interactions and reads them; the test checks the window arithmetic. Rows: [What the frame rows measure](#what-the-frame-rows-measure). |
 | `scroll-frames.mjs` | native | Scroll smoothness on local pages that follow the scroll in script, rAF, canvas, scroll-driven animations, a smooth-scroll library and an inner scroller: real trackpad (phases and momentum, at 120, 90 or 60 events/s), wheel and key scrolls into a hidden instance (`acperf postscroll`, CDP keys), read from Chrome's trace. Rows: compositor draws, main frames, stale draws (a draw with no new main frame since the one before: script-placed content shows the old scroll position), rAF rate and gaps, per app. Its header has the details. |
 | `strip-scroll.mjs`, `acstrip.m` | native | What a two-finger pan and a wheel over the top tab strip cost (25 or 80 tabs, 1 or 2 profiles, mid-strip, at either end, leaving and reaching its start): main- and JS-thread CPU and busy time, the longest main-thread iteration, the process's CPU, UI-manager layout passes and view updates, React commits and renders, and how far the strip moved, sides interleaved gesture by gesture. `acstrip.m` is injected like `acframes.m`: it finds the strip's scroll view, sets its offset, reads thread CPU, and makes the gestures in-process (precise phaseless deltas; `--driver acperf` posts real phased ones when the screen is unlocked). |
@@ -66,7 +87,7 @@ Current desktop benchmarks live in `scripts/benchmarks/desktop/`. The table also
 | `session-save-bench.mjs` | Node | One session save on a large session (1500 tabs, pins, folders, closed windows; `--tabs N`, `--runs N`, `--json`): JS time to build `session.json` and hand it to the document store after a title, address or settings change and a dropped pin. Run from `apps/browser` with `node --import ./src/test-loader.mjs scripts/perf/session-save-bench.mjs`. No app needed. |
 | `bookmark-move-bench.mjs` | Node | A Bookmarks page drag of a selection into another folder: CPU time of the store update and of the diff sent to Chrome, and how many ops it sends (`--each` and `--slice`/`--flat` time older code). No app needed. |
 | `ratchet.mjs`, `ratchet.json` | ratchet | Ceilings on counts that can only go down, and the commands that check, lower and rebuild them. |
-| `ratchet-app.js`, `ops.mjs` | ratchet | The `launch` scenario the ratchet adds to js-bench, and the builtin-call counter micro-bench uses. |
+| `ratchet-app.js` | ratchet | The `launch` scenario the ratchet adds to js-bench. |
 | `median.mjs`, `processes.mjs` | shared | The median the app benches and the gate report (session-save-bench keeps its own upper-middle sample), and the process-table helpers (a launched app's process tree, Chromium process kinds) the benches and the gate share. |
 
 Every bench that runs a copy of the app (js-bench, render-bench, census, native-bench, tab-actions) makes it with
@@ -259,6 +280,9 @@ era's `gate.sh` ran the same gate; it, `smoke.sh` and `ratchet.mjs` now live on 
 8. **The GPUI app on either side.** native-bench tells the GPUI app by `ArdiaMacApp = gpui` in its Info.plist
    (`gpui-driver.mjs`) and drives it through its control socket instead of the JS bench channel, so the same rows
    mean the same user-visible thing on both apps:
+   - For hidden launches (`ARDIA_BACKGROUND=1`), acmark puts both processes in background mode after the pre-main
+     mark and before AppKit starts. Older builds could briefly launch as ordinary apps until #16523. That changes
+     the time macOS takes to show the first window. Visible energy runs keep their own activation policy.
    - Its data folder gets `cliControl` on, an approval for the node running the bench
      (`ArdiaControlApprovals.json`, the key the app shows for that binary) and an Air Traffic rule that opens links
      containing `bench-window` in a new window. It launches with `ARDIA_TEST_INPUT=1`, which only lets the socket's
@@ -266,8 +290,10 @@ era's `gate.sh` ran the same gate; it, `smoke.sh` and `ratchet.mjs` now live on 
    - Command rows start at `Date.now()` just before the socket request (the React Native app's start inside its JS):
      tab switch is `activate_tab`, new tab is `new_tab` with the URL, new window is `open_url` routed by the rule,
      a link from another app opening in a new window. The socket's round trip counts against the GPUI app.
-   - "with its content" is acmark's `AC_MARK_METAL`: the first `-[CAMetalLayer nextDrawable]` of each window and the
-     Core Animation commit after it, as the React Native app's is its first React content and that commit.
+   - "with its content" is acmark's `AC_MARK_METAL`: the first frame each window shows (a presented drawable or an
+     `IOSurface` as the layer's contents) and the Core Animation commit after it, as the React Native app's is its first
+     React content and that commit. When a window never marks one, the bench keeps the app's log, its marks,
+     `debug.windows` and, where the Mac allows it, a picture in `<out>/<label>/missing/`, and the verdict names that folder.
    - GPUI runs the phases `GPUI_PHASES` in `gpui-driver.mjs` lists (launch, session and its parts, windows,
      throttle, churn, sample, prepare). native-bench refuses any other phase against it before it prepares or
      launches anything, and every phase writes `results.json` as it ends, so a phase that fails later never
@@ -548,7 +574,7 @@ Valgrind doesn't run on macOS arm64, and `perf` doesn't exist. What works withou
 `/usr/bin/time -l` (`instructions retired`, from `proc_pid_rusage`). Under `node --predictable` (one thread, no concurrent
 compiler) a whole `micro-bench.mjs instr` process repeats within 0.3%, and the difference between a run of 10 rounds and
 a run of none, divided by 10, within 0.5% on a quiet machine (289–292 million instructions a round in 6 runs) and 1.7%
-with the machine loaded (295–300 million in 4 runs). That is too loose to detect a 2% change, so it gets a 4% tolerance, and the exact builtin-call counts (`ops.mjs`) are the sharper tool. `kpc`
+with the machine loaded (295–300 million in 4 runs). That is too loose to detect a 2% change, so it gets a 4% tolerance. `kpc`
 and `xctrace` counters need root or Instruments and weren't tried.
 
 ### Do the counts track wall-clock?
@@ -868,8 +894,13 @@ What it reports (target `ardia::strict`):
   opened on the main thread). A call on the main thread is logged with its caller's file and line
   (`#[track_caller]`), the span it ran inside and a captured backtrace. Lock waits count only past 2 ms
   (`strict::lock(|| mutex.lock())`); the two locks the main thread takes most, the coordinator's `bridge` and the
-  store's state, are `ardia_profile::strict::Mutex` and `strict::RwLock`, parking_lot locks whose `lock`, `read` and
-  `write` time the wait (every other parking_lot method passes straight through).
+  store's commit lock, are `ardia_profile::strict::Mutex`, whose `lock` times the wait (every other method passes
+  straight through). It is parking_lot's lock on Linux. On macOS it is `os_unfair_lock` in release builds
+  too: a worker that holds it gets the priority of the thread that waits, so a busy Mac can't leave the main thread
+  waiting for a paused worker (#16717). Taking it twice on one thread ends the app there; with parking_lot it hangs.
+  Windows has no such lock, so `raw_lock/windows.rs` does the same itself: the lock's word names a holder that runs
+  below normal priority, and a thread that isn't low raises it before it waits (#16730). Only `ThreadRole` marks a
+  thread as low there; `BackgroundThread::spawn` lowers it from outside, so such a thread must not take these locks.
   New chokepoints call `ardia_profile::strict::blocking(Blocking::File)` (or
   `Network`, `Ipc`, `Keychain`).
 - **Frames over 8 ms**, from the same frame records as the profiler (`ProfiledRoot`): the window kind, the phase that

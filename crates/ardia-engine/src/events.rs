@@ -76,6 +76,7 @@ pub enum EngineEvent {
         window: EngineWindowId,
         profile: Option<EngineProfileId>,
         kind: NewBrowserKind,
+        frame: Option<Rect>,
     },
     TabInserted {
         window: EngineWindowId,
@@ -286,6 +287,9 @@ pub enum EngineEvent {
     Responsive {
         tab: EngineTabId,
     },
+    PageQuestionShown {
+        tab: EngineTabId,
+    },
     MediaAccessChanged {
         tab: EngineTabId,
         access: MediaAccess,
@@ -309,9 +313,11 @@ pub enum EngineEvent {
         activation: LinkActivation,
         urls: Vec<String>,
         sender: Option<UrlSender>,
+        pointer: Option<[f64; 2]>,
     },
     ContinuedActivity {
         url: String,
+        pointer: Option<[f64; 2]>,
     },
     DockReopen,
     WindowRequested {
@@ -328,6 +334,7 @@ pub enum EngineEvent {
 mod bus_loss;
 mod coalesce;
 mod loss;
+mod quit_requests;
 
 impl EngineEvent {
     pub fn tab(&self) -> Option<EngineTabId> {
@@ -386,6 +393,7 @@ impl EngineEvent {
             | DiscardedChanged { tab, .. }
             | Unresponsive { tab }
             | Responsive { tab }
+            | PageQuestionShown { tab }
             | MediaAccessChanged { tab, .. } => Some(*tab),
             _ => None,
         }
@@ -488,7 +496,7 @@ impl EngineEvent {
                 .iter()
                 .map(|path| std::mem::size_of::<String>() + path.len())
                 .sum(),
-            ContinuedActivity { url } => url.len(),
+            ContinuedActivity { url, .. } => url.len(),
             NotificationRefused { frame_id, id, .. } => frame_id.len() + id.len(),
             PermissionRequested { request, .. } => serialized_weight(request),
             ExtensionInstallPrompt { prompt, .. } => serialized_weight(prompt),
@@ -548,24 +556,6 @@ impl EngineEvent {
                 | WillShutDown
         ) || matches!(self, MenuCommand { command, .. } if TERMINATE_COMMANDS.contains(&command.as_str()))
     }
-
-    fn merge_into(self, older: EngineEvent) -> EngineEvent {
-        match (older, self) {
-            (
-                EngineEvent::RequestsBlocked { count: before, .. },
-                EngineEvent::RequestsBlocked {
-                    tab,
-                    count,
-                    last_url,
-                },
-            ) => EngineEvent::RequestsBlocked {
-                tab,
-                count: before.saturating_add(count),
-                last_url,
-            },
-            (_, newer) => newer,
-        }
-    }
 }
 
 const TERMINATE_COMMANDS: &[&str] = &["terminateRequested", "terminateUnanswered"];
@@ -607,6 +597,7 @@ struct OpenPrompts {
     quit_cancellations: u64,
     engine_shutting_down: bool,
     quit_requests: u64,
+    quit_series: u64,
 }
 
 pub const OPEN_PROMPT_BYTES: usize = 16 * 1024 * 1024;
@@ -649,24 +640,6 @@ impl OpenPrompts {
         }
     }
 
-    fn quit_attempt(&self) -> Option<Option<String>> {
-        self.open
-            .iter()
-            .find_map(|(key, event, _, _)| match (key, event) {
-                (PromptKey::Terminate, EngineEvent::MenuCommand { arg, .. }) => Some(arg.clone()),
-                _ => None,
-            })
-    }
-
-    fn end_quit(&mut self, attempt: Option<&str>) {
-        let Some(open) = self.quit_attempt() else {
-            return;
-        };
-        if attempt.is_none() || open.as_deref() == attempt {
-            self.settle(&PromptKey::Terminate);
-        }
-    }
-
     fn observe(&mut self, event: &EngineEvent, stamp: &EventStamp) {
         use EngineEvent::*;
         match event {
@@ -700,6 +673,7 @@ impl OpenPrompts {
                 if let Some(key) = event.prompt() {
                     if key == PromptKey::Terminate {
                         self.quit_requests += 1;
+                        self.number_quit();
                     }
                     self.settle(&key);
                     if self.open.len() >= OPEN_PROMPT_LIMIT {
@@ -1603,6 +1577,7 @@ mod tests {
                 focused: true,
                 state: crate::commands::ExtensionWindowState::Normal,
                 popup: false,
+                place: None,
                 profile: None,
                 incognito: false,
             },

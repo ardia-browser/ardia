@@ -40,18 +40,18 @@ pub(crate) type PlatformScreenCaptureFrame =
 use crate::{
     Action, AnyWindowHandle, App, AsyncWindowContext, BackgroundExecutor, Bounds, Corners,
     DEFAULT_WINDOW_SIZE, DevicePixels, DispatchEventResult, Edges, ExternalDragPayload, Font,
-    FontId, FontMetrics, FontRun, ForegroundExecutor, GlyphId, GpuSpecs, Hsla, ImageSource, Keymap,
-    LineLayout, MissingGlyphSink, Pixels, PlatformGestures, PlatformInput, Point, Priority,
-    RenderGlyphParams, RenderImage, RenderImageParams, RenderSvgParams, Scene, ShapedGlyph,
-    ShapedRun, SharedString, Size, SvgRenderer, SystemWindowTab, Task, Window, WindowControlArea,
-    hash, point, px, size,
+    FontId, FontMetrics, FontRun, ForegroundExecutor, GlyphId, GpuFrameFailures, GpuSpecs, Hsla,
+    ImageSource, Keymap, LineLayout, MissingGlyphSink, Pixels, PlatformGestures, PlatformInput,
+    Point, Priority, RenderGlyphParams, RenderImage, RenderImageParams, RenderSvgParams, Scene,
+    ShapedGlyph, ShapedRun, SharedString, Size, SvgRenderer, SystemWindowTab, Task, Window,
+    WindowControlArea, hash, point, px, size,
 };
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use anyhow::bail;
 use anyhow::{Context as _, Result};
 use async_task::Runnable;
 use collections::FxHashMap;
-use futures::channel::oneshot;
+use futures::{channel::oneshot, future::LocalBoxFuture};
 use image::RgbaImage;
 use image::codecs::{gif::GifDecoder, webp::WebPDecoder};
 use image::{DynamicImage, Frame, Rgba};
@@ -500,7 +500,16 @@ pub trait Platform: 'static {
     fn unhide_other_apps(&self);
 
     fn displays(&self) -> Vec<Rc<dyn PlatformDisplay>>;
+    fn known_display(&self, id: DisplayId) -> Option<Rc<dyn PlatformDisplay>> {
+        self.displays()
+            .into_iter()
+            .find(|display| display.id() == id)
+    }
     fn primary_display(&self) -> Option<Rc<dyn PlatformDisplay>>;
+    #[allow(missing_docs)]
+    fn pointer_position(&self) -> Option<(DisplayId, Point<Pixels>)> {
+        None
+    }
     /// Registers the callback invoked when displays may have been added or
     /// removed, or a display's properties may have changed. GPUI rereads
     /// [`Self::displays`] to find out what changed, so calls may be spurious.
@@ -713,7 +722,7 @@ pub trait Platform: 'static {
     fn should_auto_hide_scrollbars(&self) -> bool;
 
     fn read_from_clipboard(&self) -> Option<ClipboardItem>;
-    fn write_to_clipboard(&self, item: ClipboardItem);
+    fn write_to_clipboard(&self, item: ClipboardItem) -> bool;
 
     /// Reads the clipboard, resolving once its contents are available.
     ///
@@ -786,6 +795,11 @@ pub trait PlatformDisplay: Debug {
     /// Defaults to the full display bounds if not overridden.
     fn visible_bounds(&self) -> Bounds<Pixels> {
         self.bounds()
+    }
+
+    #[allow(missing_docs)]
+    fn monitor_bounds(&self) -> Vec<(Bounds<Pixels>, Bounds<Pixels>)> {
+        vec![(self.bounds(), self.visible_bounds())]
     }
 
     /// Get the default bounds for this display to place a window
@@ -1443,6 +1457,8 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn bounds(&self) -> Bounds<Pixels>;
     fn is_maximized(&self) -> bool;
     fn window_bounds(&self) -> WindowBounds;
+    #[allow(missing_docs)]
+    fn confirm_window_bounds(&self) {}
     fn content_size(&self) -> Size<Pixels>;
     /// Returns the visible viewport in logical pixels relative to the content origin.
     ///
@@ -1470,6 +1486,9 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn display(&self) -> Option<Rc<dyn PlatformDisplay>>;
     fn mouse_position(&self) -> Point<Pixels>;
     fn modifiers(&self) -> Modifiers;
+    fn live_modifiers(&self) -> Modifiers {
+        self.modifiers()
+    }
     fn capslock(&self) -> Capslock;
     fn set_input_handler(&mut self, input_handler: PlatformInputHandler);
     fn take_input_handler(&mut self) -> Option<PlatformInputHandler>;
@@ -1485,6 +1504,9 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         detail: Option<&str>,
         answers: &[PromptButton],
     ) -> Option<oneshot::Receiver<usize>>;
+    fn has_native_dialog(&self) -> bool {
+        false
+    }
     fn activate(&self);
     fn activate_with_token(&self, _token: &str) {
         self.activate();
@@ -1569,6 +1591,12 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     ) -> Option<Box<dyn std::any::Any>> {
         None
     }
+
+    #[allow(missing_docs)]
+    fn new_external_surface(&self) -> Result<Rc<dyn crate::PlatformExternalSurface>> {
+        anyhow::bail!("this platform cannot show a surface from another process")
+    }
+
     /// Gives keyboard input to the native view, or back to the window's own
     /// content for `None`.
     fn set_focused_native_view(&self, _id: Option<crate::NativeViewId>) {}
@@ -1614,6 +1642,10 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         false
     }
     #[allow(missing_docs)]
+    fn blurs_painted_frame(&self) -> bool {
+        false
+    }
+    #[allow(missing_docs)]
     fn knocks_out_shadows(&self) -> bool {
         false
     }
@@ -1648,6 +1680,10 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     #[allow(missing_docs)]
     fn native_view_placements_shown(&self) -> bool {
         true
+    }
+    #[allow(missing_docs)]
+    fn frame_on_screen(&self) -> Option<bool> {
+        None
     }
     #[allow(missing_docs)]
     fn shades_foreign_windows(&self) -> bool {
@@ -1831,6 +1867,10 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         false
     }
     fn gpu_specs(&self) -> Option<GpuSpecs>;
+    #[allow(missing_docs)]
+    fn gpu_frame_failures(&self) -> Option<GpuFrameFailures> {
+        None
+    }
 
     fn update_ime_position(&self, _bounds: Bounds<Pixels>);
 
@@ -2014,6 +2054,10 @@ pub trait PlatformTextSystem: Send + Sync {
     fn add_fonts(&self, fonts: Vec<Cow<'static, [u8]>>) -> Result<()>;
     /// Installs a nonblocking sink for unresolved grapheme clusters.
     fn set_missing_glyph_sink(&self, _sink: Option<Arc<dyn MissingGlyphSink>>) {}
+    #[expect(missing_docs)]
+    fn install_late_fonts(self: Arc<Self>) -> Option<LocalBoxFuture<'static, bool>> {
+        None
+    }
     /// Get all available font names.
     fn all_font_names(&self) -> Vec<String>;
     /// Get the font ID for a font descriptor.
@@ -2162,7 +2206,7 @@ impl PlatformTextSystem for NoopTextSystem {
             font_size,
             width: position,
             ascent: font_size * (metrics.ascent / metrics.units_per_em as f32),
-            descent: font_size * (metrics.descent / metrics.units_per_em as f32),
+            descent: font_size * (-metrics.descent / metrics.units_per_em as f32),
             runs,
             len: text.len(),
         }
@@ -3162,6 +3206,9 @@ pub struct WindowOptions {
     /// - `Some(WindowBounds)`: Open a window with corresponding state and its restore size.
     pub window_bounds: Option<WindowBounds>,
 
+    #[allow(missing_docs)]
+    pub restore_position: bool,
+
     /// The titlebar configuration of the window
     pub titlebar: Option<TitlebarOptions>,
 
@@ -3266,6 +3313,7 @@ pub struct WindowOptions {
 #[allow(missing_docs)]
 pub struct WindowParams {
     pub bounds: Bounds<Pixels>,
+    pub restore_position: bool,
 
     /// The titlebar configuration of the window
     #[cfg_attr(feature = "wayland", allow(dead_code))]
@@ -3395,6 +3443,7 @@ impl Default for WindowOptions {
     fn default() -> Self {
         Self {
             window_bounds: None,
+            restore_position: false,
             titlebar: Some(TitlebarOptions {
                 title: Default::default(),
                 appears_transparent: Default::default(),

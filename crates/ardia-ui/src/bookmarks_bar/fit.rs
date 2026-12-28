@@ -118,7 +118,7 @@ pub fn top_radius(layout: &ChromeLayout) -> f32 {
     if layout.toolbar_row > 0.0 {
         0.0
     } else {
-        layout.frame.radius
+        layout.page_corner_radius()
     }
 }
 
@@ -280,7 +280,7 @@ pub fn link_title(url: &str, text: Option<&str>) -> String {
     if let Some(title) = text.map(str::trim).filter(|t| !t.is_empty() && *t != url) {
         return title.to_owned();
     }
-    let host = ardia_state::omnibox::url::host_of(url);
+    let host = ardia_state::omnibox::readable::readable_host(url);
     if host.is_empty() {
         url.to_owned()
     } else {

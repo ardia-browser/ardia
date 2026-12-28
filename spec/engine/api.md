@@ -1,10 +1,10 @@
 # Engine API: the one C ABI between Chromium and the GPUI app on Linux and Windows
 
 The GPUI app (`crates/ardia-app`) drives Chromium through one C table, `ArdiaEngineApi`, on Linux and Windows.
-The canonical header is [`crates/ardia-engine/include/ardia_engine_api.h`](../crates/ardia-engine/include/ardia_engine_api.h);
+The canonical header is [`crates/ardia-engine/include/ardia_engine_api.h`](../../crates/ardia-engine/include/ardia_engine_api.h);
 its Rust mirror is `crates/ardia-engine/src/engine_api.rs`. The header lives in the crate, not under `engine/`, so
 changing it never moves an engine key; an engine copies it when it builds against a new version
-(`scripts/windows/engine/src/ardia/win/public/EngineApi.h` on Windows, its Linux twin under `engine/ardiacore-linux`).
+(`scripts/windows/engine/inputs/EngineApi.h` on Windows, its Linux twin under `engine/ardiacore-linux`).
 
 macOS keeps its own bridge (`crates/ardia-engine/src/macos/bridge.h`), but this API is shaped after it: the same
 process model, the same JSON `op` payloads, the same event names. A command or event that exists on the Mac means
@@ -294,6 +294,7 @@ only the fields its `size` covers. The table itself starts with `version` and th
    |---|---|---|---|---|
    | `Idle` | no system quit | ask: start the app's quit flow for `a` | stay | stay |
    | `Asking(a, app)` | the app's flow for `a` is open; `holdsTerminate` answers yes | same `a`: nothing (a resync replay); another: the old flow is dropped and `a` is asked | `Idle`, flow dropped | for `a`, or one naming no attempt: `Idle`, flow dropped |
+   | `Saving(a, app)` | the person agreed and the session is being saved for `a`; `holdsTerminate` answers yes | the save answers the newer attempt | `Idle`, leaves shutdown | for `a`, or one naming no attempt: same as a cancel |
    | `Answered(a, quit)` | the app answered `a` | a yes stands: answer yes; a no: ask | `Idle`, and a yes leaves shutdown | for `a`, or one naming no attempt: same as a cancel |
    | `ShuttingDown(a?)` | `willShutDown` arrived, or the app committed its own quit | answer yes at once | `Idle`, leaves shutdown | stays |
 
@@ -312,6 +313,12 @@ only the fields its `size` covers. The table itself starts with `version` and th
      whether the engine is shutting down now (`willShutDown` sets it, `quitCancelled` clears it,
      `EventBus::engine_shutting_down`): a cancel applied while a newer `willShutDown` is already published keeps the
      app in shutdown and leaves program control's deferred stop alone.
+   - A yes belongs to the quit it was given for and to the requests that replaced that quit while it was open. The ledger
+     gives such a series one number (`EventBus::open_quit_series`), however many requests it has, and the app notes it with
+     the yes. A quit that begins while none is open gets the next number. A finished save, a new request and a resync look
+     for the open quit with the noted number, also when its events are still queued or were lost, so a quit that begins
+     after the old one was cancelled or given up is always asked about.
+     When a notice says that a quit was given up and the ledger holds none, whatever the app was asking or saving for is over.
    - A request the app reaches after its quit already ended in the ledger is ignored. A `willShutDown` the app
      reaches after the engine has since cancelled that shutdown changes nothing. After applying a cancel, the app
      asks about any quit the ledger holds open whose request isn't still on its way, and a resync replays no quit
@@ -455,11 +462,11 @@ Status: **Win** exists in the shipping Windows engine (`host.cc` `Host::Call`, `
 | `tabs.list` | `{}` | `{tabs:[{key, tab, url, title, loading, discarded, visible, session, shown}]}` | tests, recovery | `tabsForProfile` | Win |
 | `keyboard.page` | `{}` | `{ok, key}` | which page has the keyboard | first responder on the Mac | Win |
 | `keyboard.forget` | `{}`; window = the window | `{ok}` | drops a window's keyboard wish | none | Win |
-| `host.info` | `{}` | `{chromium, userDataDir, privateSessions, pageWindows, popupBrowsers, offers, testInstance, keyboardPage, keyboardMayMove, keyboardWanted}`; v2 adds `chromiumVersion` and `keepAlive`; `tabContainers: true` from a host that keeps container tabs in their own storage partition; `crashesStayInProfile: true` from a Windows host whose crash dumps always go to the profile the engine opens. For a launch that runs the app that is the one in the folder `ARDIA_DATA_DIR` names, and a `UserDataDir` policy naming another folder ends the launch. Without `ARDIA_DATA_DIR`, and for a headless launch, it is the one the policy names, else the one `--user-data-dir` names, else the one in `ARDIA_DATA_DIR`, else the default one; `capabilities`, a list that names `ArdiaShell.extensionWindows` on the Linux app host, which then takes `window.op` `extensionWindow`, `extensionWindowClosing` and `extensionRequestFailed` and sends the `extension*` events | `query(ChromiumVersion \| KeepAliveState)` | `engine_call` `EngineQuery` | Win (v2 fields new) |
+| `host.info` | `{}` | `{chromium, userDataDir, privateSessions, pageWindows, popupBrowsers, offers, testInstance, keyboardPage, keyboardMayMove, keyboardWanted}`; v2 adds `chromiumVersion` and `keepAlive`; `tabContainers: true` from a host that keeps container tabs in their own storage partition; `pageInFront: true` from a Windows host that takes `window.op` `pageInFront`; `crashesStayInProfile: true` from a Windows host whose crash dumps always go to the profile the engine opens. For a launch that runs the app that is the one in the folder `ARDIA_DATA_DIR` names, and a `UserDataDir` policy naming another folder ends the launch. Without `ARDIA_DATA_DIR`, and for a headless launch, it is the one the policy names, else the one `--user-data-dir` names, else the one in `ARDIA_DATA_DIR`, else the default one; `capabilities`, a list that names `ArdiaShell.extensionWindows` on the Linux and Windows app hosts, which then take `window.op` `extensionWindow`, `extensionWindowClosing` and `extensionRequestFailed` and send the `extension*` events, and `ArdiaShell.roundPageCorners` on Linux while it runs on Wayland: `page.place` then rounds a web page by its `radii`, so the app places pages up to the edge of a window with round corners | `query(ChromiumVersion \| KeepAliveState)` | `engine_call` `EngineQuery` | Win (v2 fields new) |
 | `renderer.efficiency` | `{key}` | `{ok, renderer}` | renderer telemetry | `tab_call` | Win |
 | `renderer.efficiencyCounts` | `{}` | `{ok, counts}` | renderer telemetry | `engine_call` | Win |
 | `autoplay.everywhere` | `{enabled}` | `{ok, everywhere}`: the setting now in force | autoplay setting | `profile_call` | Win |
-| `peek.config` | `{peek?, split?, otherSitePages?}` | the config | link peek | `engine_call` | Win |
+| `peek.config` | `{peek?, split?, otherSitePages?}` | the config | link peek | `engine_call` | Win, Linux |
 | `profile.release` | `{profile}` | `{ok}` | `ProfileCommand::Release` | `profile_call {op:"release"}` | Win |
 | `app.quit` | `{}` | `{ok}` then quits | `quit` | `engine_call {op:"quit"}` | Win |
 
@@ -516,7 +523,7 @@ answers `{"ok": true}` on desktop; the Mac answers `null` for most of them.
 | `setPageScript` | `engine.op` | `script` (string or null) | `{ok}` | `set_page_script` |
 | `pickNativeDisplaySource` | `engine.op` | `window` | `{source}`: the `DesktopMediaID` of what was picked in macOS's own picker (`screen:<session>:0:s` or `window:<session>:0:s`), `null` when cancelled; Mac only | `pick_native_display_source` |
 | `holdTabsForCli` | `engine.op` | `holds` | `CliHoldsKept` | `hold_tabs_for_cli` |
-| every `ProfileCommand` (`release`, `setFlag`, `warmSpareRenderer`, `holdNavigationsUntilRulesetsOf`, `releaseNavigationHold`, `releaseNavigationHoldReady`, `watchCastRoutes`) | `profile.op` | the command's fields | `{ok}` | `profile_command` |
+| every `ProfileCommand` (`release`, `setFlag`, `warmSpareRenderer`, `holdNavigationsUntilRulesetsOf`, `releaseNavigationHold`, `releaseNavigationHoldReady`, `watchCastRoutes`) | `profile.op` | the command's fields | `{ok}`; `holdNavigationsUntilRulesetsOf` adds `held`. With `renew: true` it restarts a running hold's 10 s limit and never starts a hold; time in which the UI thread was blocked counts for at most 1 s; `held: false` means the engine has let the pages go | `profile_command` |
 | `offTheRecord` | `profile.op` | none | `{profile}`: the private profile's name, `@<original>` as `profiles.cc` names it; any other name is a bad reply | `off_the_record_profile` |
 | `info` | `profile.op` | none | `ProfileInfo` | `profile_info` |
 | `loadComponentExtension` | `profile.op` | `path` | `{id}` or null | `load_component_extension`; the one op also sent to a v1 engine, and the Windows host serves it ahead of v2 (`profile_ops.cc`), loading only a folder under the launcher's `Resources\Extensions`; the Linux host loads only a folder whose canonical path sits under the launcher's `Resources/Extensions` (`ac_linux_app_host.cc`, `ac_linux_component_extension_policy.h`), hands Chromium the manifest it checked, and answers `{id}` only once that id is enabled from that folder |
@@ -524,18 +531,20 @@ answers `{"ok": true}` on desktop; the Mac answers `null` for most of them.
 | `unloadIdleProfile` | `profile.op` | none | outcome string | `unload_idle_profile` |
 | `fetchIcon` | `profile.op` | `url, maxBytes` | `{bytes}` with base64 `data` | `fetch_icon` |
 | `clearBrowsingData` | `profile.op` | `types, sinceMs` | `{ok}` | `clear_browsing_data` |
-| `container_clear` | `profile.op` | `container, types` (`siteData`, `cache`), `since?, until?, origin?` | `{ok}` | `clear_container`; clears the container's partition, limited to the origin's registrable domain when one is given |
+| `container_clear` | `profile.op` | `container, types` (`siteData`, `cache`), `since?, until?, origin?` | `{ok}` | `clear_container`; clears the container's partition, limited to the origin's registrable domain when one is given. `siteData` also clears HTTP sign-ins, Reporting, network error logging, private state tokens and shared dictionaries; `cache` also clears preflight answers and shared dictionaries, and without an origin the networking history (HSTS and server properties), like Chromium's own remover |
 | `container_delete` | `profile.op` | `container` | `{ok}` | `delete_container`; obliterates the container's partition domain (a loaded partition is wiped in place) |
 | every `WindowCommand` (`activateTab`, `placeTab`, `setActiveProfile`, `prepareProfile`, `showInactive`, `setActedFullScreen`, `setInternal`, `setAutomation`, `close`) | `window.op` | the command's fields (`tab` as a key, `profile` as a name) | `{ok}` | `window_command` (the parts `tab.show`/`tab.close` don't cover) |
-| `extensionWindow` | `window.op` | `tabs` (keys of the window's engine tabs in sidebar order, pinned first, every profile), `focused`, `state` (`normal`, `maximized`, `minimized`, `fullscreen`), `active` (the key of the window's selected tab, or `null` when that tab has no engine tab), `done?` (ids of the extension requests this snapshot is the first to show), `pinned?` (how many leading `tabs` are pinned; left out when none, so a new unpinned tab an extension asks for at an index inside them lands after them) | `{ok}` | `window_command(ExtensionWindow)`; sent only to a host listing `ArdiaShell.extensionWindows`, once after the window attaches, again when the list, `focused`, `state` or `active` changes, and whenever a request is done, changed or not. Within a pass, windows carrying `done` go last (a move's source before its target) and a window gaining focus goes before the one losing it; one window is `focused` while the app is, none once it isn't. The host shows extensions one `chrome.windows` window per Ardia window and profile; a listed `active` is that window's active tab, so a page the app draws itself (the blank New Tab) is active although the host never shows it, and without one (`null`, or an older app that leaves it out) the active tab is the one the host last showed, else the first |
-| `extensionWindowClosing` | `window.op` | none | `{ok}` | `window_command(ExtensionWindowClosing)`; sent before the app closes the tabs of a window closing as a whole, so `tabs.onRemoved` carries `isWindowClosing: true` |
+| `extensionWindow` | `window.op` | `tabs` (keys of the window's engine tabs in sidebar order, pinned first, every profile), `focused`, `state` (`normal`, `maximized`, `minimized`, `fullscreen`), `active` (the key of the window's selected tab, or `null` when that tab has no engine tab), `done?` (ids of the extension requests this snapshot is the first to show), `pinned?` (how many leading `tabs` are pinned; left out when none, so a new unpinned tab an extension asks for at an index inside them lands after them) | `{ok}` | `window_command(ExtensionWindow)`; sent only to a host listing `ArdiaShell.extensionWindows`, once after the window attaches, again when the list, `focused`, `state` or `active` changes, and whenever a request is done, changed or not. Within a pass, windows carrying `done` go last (a move's source before its target) and a window gaining focus goes before the one losing it; one window is `focused` while the app is, none once it isn't; on Windows, where a page with the keyboard is a window of its own that the app doesn't count, the host goes by the window that owns the one in front. The host shows extensions one `chrome.windows` window per Ardia window and profile; a listed `active` is that window's active tab, so a page the app draws itself (the blank New Tab) is active although the host never shows it, and without one (`null`, or an older app that leaves it out) the active tab is the one the host last showed, else the first |
+| `extensionWindowClosing` | `window.op` | none | `{ok}` | `window_command(ExtensionWindowClosing)`; sent before the app closes the tabs of a window closing as a whole, and for every window when it quits, so `tabs.onRemoved` carries the window and `isWindowClosing: true`, and `windows.onRemoved` waits for the last of them |
+| `extensionWindow`, the window's size | `window.op` | `widthDip?`, `heightDip?` in the same snapshot: the whole window's size in the display server's logical units, not the page area | `{ok}` | `window_command(ExtensionWindow)`; a changed size goes out with the next snapshot, and on Wayland a resize alone sends one after about 100 ms. The host uses it on Wayland, where it can't measure the app's window: it divides the size by the desktop text scale (or the forced device scale) where Chromium scales its own windows by it, and answers `chrome.windows` with the result at 0,0. On X11 it asks the X server, and on Windows the window itself |
 | `extensionRequestFailed` | `window.op` | `request, error` | `{ok}` | `window_command(ExtensionRequestFailed)`, on any live window: an `extension*` event the app couldn't apply (unknown tab or window, a closing window, a Little Ardia target, a window that closed before its snapshot) |
+| `pageInFront` | `window.op` | `key` (the page the person sees in that window: the open Peek, else the active tab) | `{ok}` | `window_command(ActivateTab)`, after the page is shown; sent only to a host whose `host.info` has `pageInFront: true`. The Windows host keeps every visible page in its own `Browser`; it marks this page's as the last active one, as `WindowHost::NoteHostActivated` does on Mac, so `tabs.query({active: true, lastFocusedWindow: true})` finds the page in front |
 | `openExtensionView` | `window.op` | `url, profile, kind, key` | `{tab}` | `open_extension_view` |
 | `restoreTab` | `window.op` | `state, profile, foreground, key, container?` | `{tab}` | `restore_tab` |
 | `duplicateTab` | `window.op` | `source` (key), `profile, foreground, key, container?` | `{tab}` | `duplicate_tab` |
-| `chromeWindowId` | `window.op` | `profile` | `{id}` | `chrome_window_id` |
+| `chromeWindowId` | `window.op` | `profile` | `{id}` | none; no Rust caller |
 | `executeChromeCommand` | `window.op` | `command, profile` | `{ok}` | `execute_chrome_command` |
-| every `TabCommand` not in `tab.call` (`setZoom`, `loadIfNeeded`, `closeDevTools`, `callPage`, `callFrame`, `grantUserActivation`, `deliverHeldPageMessages`, `exitPictureInPicture`, `exitFullscreen`, `exitExclusiveAccess`, `resolvePasswordPrompt`, `resolveAutofillPrompt`, `setPageColor`, `setContentsBackgroundColor`, `noteInShownSlot`, `setTemporary`, `setTemporarySource`, `executeJavaScript` with `frame`) | `tab.op` | the command's fields | `{ok}` | `tab_command` |
+| every `TabCommand` not in `tab.call` (`setZoom`, `loadIfNeeded`, `closeDevTools`, `callPage`, `callFrame`, `grantUserActivation`, `deliverHeldPageMessages`, `exitPictureInPicture`, `exitFullscreen`, `exitExclusiveAccess`, `resolvePasswordPrompt`, `resolveAutofillPrompt`, `setPageColor`, `setContentsBackgroundColor`, `noteInShownSlot`, `setTemporary`, `setTemporarySource`, `setPopupMaxHeight` for extension popups, `executeJavaScript` with `frame`) | `tab.op` | the command's fields | `{ok}` | `tab_command` |
 | every `TabAction` (`discard`, `unloadKeepingHistory`, `showCastDialog`, `showAutofillSuggestions`, `stopCapture`, `hasLiveFrame`, `executeChromeCommand`, `shareThisTabInsteadFor`, `openPopupWindow`) | `tab.op` | the action's fields (`capturer`/`opener` as keys, `home` as a `windowHandle` string) | `true`/`false` | `tab_action` |
 | `info` | `tab.op` | none | `TabInfo` | `tab_info` (the app keeps its own copy from events; this re-syncs) |
 | `passwordPrompt` / `autofillPrompt` | `tab.op` | none | the prompt or null | `password_prompt`, `autofill_prompt` |
@@ -558,7 +567,7 @@ has no record of. What a host must do first is `ardia::ProfileDeletionHost`, whi
 at startup; without one, every deletion is refused. Plugins can't call this service: the app refuses it and points to
 `profiles.delete`, which asks the person.
 
-Container tabs keep their site data in a Chromium partition per container (`ardia-container-` and a SHA-256 prefix of the container id). Linux and Mac hosts implement them; callers must treat `{"ok": false}` from `container_clear` or `container_delete` as a failure. The desktop adapter asks `host.info` for `tabContainers` before any container tab, clear or delete and answers `Unsupported` when the host lacks it, so the Windows host (which ignores `container`) and an older Linux host never open a container tab in default storage.
+Container tabs keep their site data in a Chromium partition per container (`ardia-container-` and a SHA-256 prefix of the container id). All three desktop hosts implement them. Callers must treat `{"ok": false}` from `container_clear` or `container_delete` as a failure. The desktop adapter asks `host.info` for `tabContainers` before any container tab, clear or delete and answers `Unsupported` when the host lacks it. This prevents older hosts from opening a container tab in default storage. Clearing the networking history adds the made-up HSTS host `hsts-save.ardia.invalid` and removes it again in the same step (#8175). It isn't left-over test code: Chromium reads a container's HSTS file in the background after loading it, and saves after a clear only if something was removed. Without the made-up entry, a container loaded just to be cleared would read its old entries back.
 
 Saving a password the user edited (`resolve_password_prompt` with a password, the Mac's `ardia_bridge_tab_password`)
 never goes through a host verb. It uses `engineCall("ac_tab_resolve_password", profile, {"key", "action",
@@ -570,19 +579,19 @@ profile is already loaded (the prompt came from its page), so the profile-loadin
 
 ### Coverage
 
-`BrowserEngine` (`crates/ardia-engine/src/lib.rs`) has 122 methods. 62 of them are engine-facing primitives (the 51
+`BrowserEngine` (`crates/ardia-engine/src/lib.rs`) has 121 methods. 61 of them are engine-facing primitives (the 50
 without a default body, plus 11 defaulted ones an engine overrides: tracing, CLI holds, sleep/wake, cover/uncover,
 the DevTools layout, secret services, the file chooser and the terminate hook). The rest are provided wrappers over
 `global`, `tab_command`, `window_command` and `profile_command`, which follow whatever their primitive does.
 
-| Of the 61 primitives | Count | Methods |
+| Of the 60 primitives | Count | Methods |
 |---|---|---|
 | Served by v1 verbs or app state today | 25 (5 only in part) | `run_with_args`, `is_started`, `quit`, `query` (part), `default_profile`, `load_profile`, `profile_info`, `profile_command` (part), `window_info`, `native_window_handle`, `window_host_view`, `window_command` (part), `open_tab`, `adopt_tab`, `can_adopt_tab`, `tabs_for_profile`, `tab_info`, `navigation_entries`, `security_info`, `tab_command` (part), `tab_action` (part), `sleep_if_hidden`, `evaluate_js`, `call_service`, `call_service_secret` |
 | Served by an engine service on every OS | 2 | `begin_tracing`, `end_tracing` ([Adding an engine action](#adding-an-engine-action)) |
-| Served by the new `op` verbs | 29, and they complete the 5 partial ones | `set_page_script`, `global`, `hold_tabs_for_cli`, `off_the_record_profile`, `load_component_extension`, `sleep_idle_profile`, `unload_idle_profile`, `fetch_icon`, `clear_browsing_data`, `open_extension_view`, `restore_tab`, `duplicate_tab`, `chrome_window_id`, `execute_chrome_command`, `native_view_handle`, `devtools_view_handle`, `password_prompt`, `autofill_prompt`, `sleep_if_unused`, `wake_if_sleeping`, `execute_extension_action`, `extension_action_states`, `side_panel_url`, `ask_before_leaving`, `enter_pip`, `cover_page`, `uncover_page`, `devtools_call`, `devtools_layout` |
+| Served by the new `op` verbs | 28, and they complete the 5 partial ones | `set_page_script`, `global`, `hold_tabs_for_cli`, `off_the_record_profile`, `load_component_extension`, `sleep_idle_profile`, `unload_idle_profile`, `fetch_icon`, `clear_browsing_data`, `open_extension_view`, `restore_tab`, `duplicate_tab`, `execute_chrome_command`, `native_view_handle`, `devtools_view_handle`, `password_prompt`, `autofill_prompt`, `sleep_if_unused`, `wake_if_sleeping`, `execute_extension_action`, `extension_action_states`, `side_panel_url`, `ask_before_leaving`, `enter_pip`, `cover_page`, `uncover_page`, `devtools_call`, `devtools_layout` |
 | App-side, no verb | 2 | `create_window` (a hidden page window: on Windows the app makes an invisible `WS_POPUP` and attaches it; on Linux it asks the host's `window.hidden` verb for a hidden parent; a visible window is a GPUI window the app `attachWindow`s), `choose_files_to_open` (GPUI's platform dialog) |
 
-Outside the 61, `set_policy` is app state: `DesktopEngine` keeps the policy and its question handler (wired with the
+Outside the 60, `set_policy` is app state: `DesktopEngine` keeps the policy and its question handler (wired with the
 `op` verbs) answers every [question](#questions) from it, the way `answer_question` does on the Mac.
 | Mac only for now | 3 | `page_view` and `set_scroll_observer` (both name an `NSView`; see [Open questions](#open-questions)), `ask_before_terminating`'s AppKit hook (desktop uses the `askBeforeTerminating` op and the `holdsTerminate` question) |
 
@@ -595,6 +604,7 @@ macOS, Linux and Windows all build. Tracing is the example to copy.
 |---|---|---|---|
 | `ac_tracing_begin` | none | `{started}`: false when a trace is already running or doesn't start within 10 seconds | `begin_tracing` |
 | `ac_tracing_end` | `keep` | `{path}`: the file in Downloads with `keep`, otherwise null. With `keep` it is null too when no trace is running, there is no folder to write to, the engine can't stop the trace into the file, or the file isn't written within 60 seconds | `end_tracing` |
+| `ac_component_extension_storage_read` | `id`, `key` | `{value}`: what the profile's enabled component extension `id` keeps under `key` in `chrome.storage.local`, `null` when it keeps nothing there. It is read whether or not the extension's background page runs yet. Any other extension, a failed read and a profile that closes first answer an error | `Extensions::component_storage` |
 
 1. **Write the function.** `AC_ARGS_CALL(ac_tracing_begin) { … }` in `ac_tracing.cc`. Use `AC_PROFILE_CALL` when it
    needs a profile. That line is also the registration: the Mac exports every `ac_` symbol, and the Linux, Windows and
@@ -629,8 +639,8 @@ Good to know:
 | Topic | Payload | Decoded by | Status |
 |---|---|---|---|
 | `tab` | `{key, name, data}` | `DesktopShared::deliver_tab` (tab state the app tracks itself) | Win |
-| `tab.opened` | `{adopt, url, foreground, window, profile, opener, popup?, parent, fromClick, point?, targetWindow?, before?}`; `targetWindow` (a window handle) and `before` (a tab key or null) place an extension's `tabs.create` | `deliver_offer` → `EngineEvent::TabOffered` | Win |
-| `extensionMoveTabs` / `extensionCreateWindow` / `extensionUpdateWindow` / `extensionRemoveWindow` | `{request, tabs, window, before}` / `{request, tabs, urls, focused, state, type, profile, incognito}` / `{request, window, focused?, state?}` / `{request, window, profile}`; tabs as keys, windows as handles, `profile` as a name: the profile of the `chrome.windows` window being removed, so the app refuses a window that also holds another profile's engine tabs; a created window whose only tab has no engine tab (the blank New Tab) is a window with no tabs until its first engine tab arrives, and `windows.update` with `left`, `top`, `width` or `height` fails in the host without a request | `deliver_extension_request` → `EngineEvent::ExtensionWindowRequest` (`Unresolvable` for an unknown key or handle); the app applies it and lists `request` in a snapshot's `done`, or sends `extensionRequestFailed`; a removal is never listed in `done` (its window is gone): the host answers it once the window leaves the registry, or with "Ardia did not apply the request" if the window is still registered after 3 s, and a later removal of that window then sends no second answer | Linux |
+| `tab.opened` | `{adopt, url, foreground, window, profile, opener, popup?, parent, fromClick, mouseClick?, point?, targetWindow?, before?}`; `mouseClick` (Linux) means a plain left click opened the tab: a left mouse-up without Alt, Shift, Control or Meta, at most 2 s before the offer, and a link note that matches it. A press of any key but a modifier, or of the mouse, ends the click for tabs opened later, and one click counts for one tab. A tab that waits for its link note keeps the click it was opened with. Windows leaves `mouseClick` out, because the app sees the mouse itself there; `targetWindow` (a window handle) and `before` (a tab key or null) place an extension's `tabs.create` | `deliver_offer` → `EngineEvent::TabOffered` | Win, Linux |
+| `extensionMoveTabs` / `extensionCreateWindow` / `extensionUpdateWindow` / `extensionRemoveWindow` | `{request, tabs, window, before}` / `{request, tabs, urls, focused, state, type, profile, incognito, bounds?, display?}` / `{request, window, focused?, state?}` / `{request, window, profile}`; tabs as keys, windows as handles, `profile` as a name: the profile of the `chrome.windows` window being removed, so the app refuses a window that also holds another profile's engine tabs; `bounds` (`{x, y, width, height}`, the visible frame in the app's logical pixels) is there when an extension gave `left`, `top`, `width` or `height`, with the other sides filled in, and the app raises a size below its smallest window to 500 by 400; `display` (Windows only, a monitor handle as text) says which screen `bounds` is measured on, because screens with different scales overlap in those pixels; a created window whose only tab has no engine tab (the blank New Tab) is a window with no tabs until its first engine tab arrives, and `windows.update` with `left`, `top`, `width` or `height` fails in the host without a request | `deliver_extension_request` → `EngineEvent::ExtensionWindowRequest` (`Unresolvable` for an unknown key or handle); the app applies it and lists `request` in a snapshot's `done`, or sends `extensionRequestFailed`; a removal is never listed in `done` (its window is gone): the host answers it once the window leaves the registry, or with "Ardia did not apply the request" if the window is still registered after 3 s, and a later removal of that window then sends no second answer | Linux, Windows |
 | `engine` | `{topic, payload}`: an `ac_*` service event, `profile` as a directory name | `abi::decode_service_event` (downloads, `ServiceEvent`) | Win |
 | `relaunch` | `{urls}` | `deliver_relaunch` → `EngineEvent::OpenUrls` with links, `EngineEvent::WindowRequested` with none (Linux sends bridge `openUrls`/`openWindow` instead) | Win |
 | `bridge` | a Mac bridge event: `{event, ...}` with `key`, `windowHandle` and `profile` in desktop form | `deliver_bridge` → `bridge_event::decode_bridge_value`, the Mac's own decoder | new (Rust side done) |
@@ -717,7 +727,7 @@ Each event goes on exactly one topic, and each has one source. These names are d
 - `TAB_TOPIC_EVENTS`, the tab state the app derives from the `tab` topic, so it has one source: `title`, `url`,
   `loading`, `progress`, `navigationState`, `committed`, `themeColor`, `zoom`, `audio`, `favicon`, `statusText`,
   `findMatches`, `failLoad`, `rendererGone`, `security`, `focus`, `discarded`, `becameDownload`, `popupBlocked`,
-  `unresponsive`, `responsive`, `fullscreen`, and the app-driven `tabInserted`, `tabRemoved`, `tabActivated`,
+  `unresponsive`, `responsive`, `questionShown`, `fullscreen`, and the app-driven `tabInserted`, `tabRemoved`, `tabActivated`,
   `willClose`. `shownTitle` has no `tab` counterpart, so it stays on `bridge`.
 - `APP_OWNED_EVENTS`: `started`. `DesktopEngine::run_with_args` publishes `Started` itself, so the engine's copy
   would be a second one.
@@ -748,6 +758,7 @@ Each event goes on exactly one topic, and each has one source. These names are d
 | `media` | `audible, muted?` | `AudioChanged` |
 | `unresponsive` / `responsive` | | `Unresponsive` / `Responsive` |
 | `focus` | | `FocusGained` |
+| `questionShown` (Chromium is showing an app-modal dialog for the tab, such as its leave or reload question) | | `PageQuestionShown` |
 | `windowClose` | | `TabWillClose`, `TabRemoved` |
 | anything else (`autoplayBlocked`, `command`, `externalApp`, `openWindow`, `pagePress`, …) | | `ServiceEvent { topic: "tab.<name>" }` |
 
@@ -774,7 +785,7 @@ engines, the `scale` Chromium draws the popup at (`RenderWidgetHostView::GetDevi
 scale folds in the accessibility text size, so it can differ from the window's DPI scale; the app sizes the popup card
 as `width * scale / window scale` and treats a missing `scale` as the window's own.
 
-The Linux host sends `activation` with `reason: "extension"` when an extension asks for a tab that isn't on screen
+The Linux and Windows hosts send `activation` with `reason: "extension"` when an extension asks for a tab that isn't on screen
 (`tabs.update` with `active` or `highlighted`, `tabs.highlight`): the app switches that tab's window to it without
 raising the window, and the engine answers `tabs.update` once `tab.show` puts the tab on screen, or after 1 s.
 

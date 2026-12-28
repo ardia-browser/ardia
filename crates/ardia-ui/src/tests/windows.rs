@@ -24,8 +24,9 @@ use crate::mock::{HostCall, MockUiHost};
 use crate::onboarding::flow::Source;
 use crate::onboarding::plugins_step::Phase;
 use crate::onboarding::{OnboardingWindowView, Step};
+use crate::settings::front_window::{shown_auto_hide_tabs, shown_tab_layout};
 use crate::settings::panes::{
-    ShortcutEntry, conflict_names, description, key_hits, shortcut_entries, shown_tab_layout,
+    ShortcutEntry, conflict_names, description, key_hits, shortcut_entries,
 };
 use crate::settings::rows::{self, Pane};
 use crate::settings::{SettingsWindowView, request_pane};
@@ -321,6 +322,7 @@ fn norwegian() -> ShiftLayer {
 
 fn import_run(id: u64, source: &str, finished: bool) -> ImportProgress {
     let mut p = ImportProgress::new(id, source, vec![ImportStage::new("bookmarks", "Bookmarks")]);
+    p.source_id = source.to_lowercase();
     if finished {
         p.stages[0].state = StageState::Done;
         p.finished = true;
@@ -678,6 +680,32 @@ fn tab_layout_shows_the_front_window_and_private_window_drives_previews(cx: &mut
     s.reveal("tabs.buttons");
     assert!(s.has("check:showSidebarButton"));
     assert!(!s.has("check:showClearButton"));
+}
+
+#[gpui::test]
+fn auto_hide_tabs_shows_the_front_window_and_sets_every_window(cx: &mut TestAppContext) {
+    let mut s = Win::settings(cx);
+    let front = s.state().main_window_for(None).cloned().expect("main");
+    let other = s.host.open_window(WindowKind::Main, None).expect("other");
+    for default in [false, true] {
+        s.dispatch(Action::SetAutoHideTabs { hides: default });
+        for window in [&front, &other] {
+            let window = window.clone();
+            s.dispatch(Action::FocusWindow {
+                window: window.clone(),
+            });
+            s.dispatch(Action::ToggleSidebar { window });
+            assert_eq!(s.cfg().auto_hide_tabs, default);
+            assert_eq!(s.read(|v| shown_auto_hide_tabs(v.state())), !default);
+            s.reveal("tabs.autoHideTabs");
+            s.click("toggle:autoHideTabs");
+            let state = s.state();
+            assert_eq!(state.settings.auto_hide_tabs, default);
+            for window in [&front, &other] {
+                assert_eq!(state.auto_hides_tabs(window.as_str()), default);
+            }
+        }
+    }
 }
 
 #[gpui::test]
@@ -1140,6 +1168,53 @@ fn settings_slash_focuses_search_once_and_leaves_typing_alone(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn tab_out_of_a_settings_text_field_counts_as_one_move(cx: &mut TestAppContext) {
+    let sharing = super::usage_sharing::sharing_on("settings-tab-moves");
+    let mut s = Win::settings(cx);
+    s.keys("/");
+    assert!(s.update(|v, window, cx| v.search.read(cx).is_focused(window)));
+    let _ = sharing.taken();
+
+    s.keys("tab");
+    assert!(!s.update(|v, window, cx| v.search.read(cx).is_focused(window)));
+    assert_eq!(sharing.take_one("settings_tab_moves"), 1);
+
+    s.keys("shift-tab");
+    assert!(s.update(|v, window, cx| v.search.read(cx).is_focused(window)));
+    assert_eq!(sharing.take_one("settings_tab_moves"), 1);
+}
+
+#[gpui::test]
+fn tab_stays_in_the_shortcut_search_while_a_shortcut_is_recorded(cx: &mut TestAppContext) {
+    let sharing = super::usage_sharing::sharing_on("settings-tab-recording");
+    let mut s = Win::settings_on(cx, "settings-pane:Shortcuts");
+    s.click("shortcuts-search");
+    s.typed("new tab");
+    s.click("shortcut:newTab");
+    s.click("shortcuts-search");
+    assert!(s.read(|v| v.recording().is_some()));
+    assert!(s.update(|v, window, cx| v.shortcut_search.read(cx).is_focused(window)));
+    let _ = sharing.taken();
+
+    for keys in ["tab", "shift-tab"] {
+        s.keys(keys);
+        assert!(s.update(|v, window, cx| v.shortcut_search.read(cx).is_focused(window)));
+        assert!(s.read(|v| v.recording().is_some()));
+        assert_eq!(
+            s.update(|v, _, cx| v.shortcut_search_text(cx).to_owned()),
+            "new tab"
+        );
+    }
+    assert_eq!(sharing.take_one("settings_tab_moves"), 0);
+
+    s.keys("escape");
+    assert!(s.read(|v| v.recording().is_none()));
+    s.keys("tab");
+    assert!(!s.update(|v, window, cx| v.shortcut_search.read(cx).is_focused(window)));
+    assert_eq!(sharing.take_one("settings_tab_moves"), 1);
+}
+
+#[gpui::test]
 fn settings_slash_follows_the_character_on_the_active_layout(cx: &mut TestAppContext) {
     let mut s = Win::settings(cx);
     s.keys("/->é");
@@ -1171,7 +1246,7 @@ fn settings_slash_follows_the_character_on_the_active_layout(cx: &mut TestAppCon
 fn settings_slash_hint_only_offers_an_available_shortcut(cx: &mut TestAppContext) {
     let mut s = Win::settings(cx);
     let hint = s.bounds("settings-search-hint").expect("slash hint");
-    assert_eq!(hint.size, gpui::size(px(16.), px(16.)));
+    assert_eq!(hint.size, gpui::size(px(20.), px(20.)));
     for keys in [
         "cmd-/", "ctrl-/", "super-/", "alt-/", "shift-/", "?", "fn-/",
     ] {
@@ -2113,7 +2188,7 @@ fn onboarding_switching_browsers_replaces_the_previous_live_layout(cx: &mut Test
             assert_eq!(preview.tab_layout, journal.tab_layout);
             assert_eq!(preview.address_bar, journal.address_bar);
             assert_eq!(v.step(), Step::Layout);
-            assert_eq!(context.window_layout, Some(layout));
+            assert_eq!(context.setting("tabLayout"), serde_json::json!(layout));
             for key in ["tabLayout", "addressBar", "commandBarPlacement"] {
                 assert_eq!(v.flow.resolve(key, &context), source.preset()[key]);
             }
@@ -2121,6 +2196,114 @@ fn onboarding_switching_browsers_replaces_the_previous_live_layout(cx: &mut Test
             assert_eq!(v.step(), Step::Source);
         }
     });
+}
+
+#[gpui::test]
+fn onboarding_shows_the_engine_in_use_when_the_saved_one_is_another_profiles(
+    cx: &mut TestAppContext,
+) {
+    use crate::onboarding::flow::QuestionId;
+    use ardia_state::settings::SettingsPatch;
+    use serde_json::json;
+
+    let mut o = Win::onboarding(cx, |host| {
+        host.dispatch(Action::CreateProfile {
+            name: "Work".into(),
+            color: None,
+            icon: None,
+        });
+        let work = host.store().snapshot().profile_order[1].clone();
+        for patch in [
+            SettingsPatch::new().set("searchEngine", json!("duckduckgo")),
+            SettingsPatch::new().set(
+                "extensionSearchEngines",
+                json!([{
+                    "profile": work.as_str(), "extensionId": "aaa", "extensionName": "Finder",
+                    "name": "Finder", "keyword": "find", "url": "https://find.example/?q=%s",
+                    "isDefault": false,
+                }]),
+            ),
+            SettingsPatch::new().set("searchEngine", json!("extension:aaa")),
+        ] {
+            host.dispatch(Action::UpdateSettings {
+                patch,
+                from_sync: false,
+            });
+        }
+    });
+    o.update(|v, w, cx| {
+        v.flow.mode = crate::onboarding::flow::SetupMode::Custom;
+        v.flow.go_to(Step::SearchPrivacy, 0);
+        let context = v.context();
+        assert_eq!(v.flow.current(&context), Some(QuestionId::Engine));
+        assert_eq!(v.chosen_engine(&context).id, "duckduckgo");
+
+        v.forward(w, cx);
+        let picked = v.flow.picked.iter().find(|(q, _)| *q == QuestionId::Engine);
+        assert_eq!(
+            picked.map(|(_, lines)| lines.clone()),
+            Some(vec!["Search with DuckDuckGo".to_owned()])
+        );
+    });
+    assert_eq!(o.state().settings.search_engine, "extension:aaa");
+}
+
+#[gpui::test]
+fn onboarding_shows_the_extension_that_controls_search_in_its_windows_profile(
+    cx: &mut TestAppContext,
+) {
+    use ardia_state::settings::SettingsPatch;
+    use serde_json::json;
+
+    let mut o = Win::onboarding(cx, |host| {
+        host.dispatch(Action::CreateProfile {
+            name: "Work".into(),
+            color: None,
+            icon: None,
+        });
+        let profiles = host.store().snapshot().profile_order.clone();
+        for profile in profiles.iter() {
+            host.dispatch(Action::OpenWindow {
+                kind: WindowKind::Main,
+                profile: Some(profile.clone()),
+                url: None,
+                frame: None,
+            });
+        }
+        host.dispatch(Action::UpdateSettings {
+            patch: SettingsPatch::new().set(
+                "extensionSearchEngines",
+                json!([{
+                    "profile": profiles[1].as_str(), "extensionId": "aaa",
+                    "extensionName": "Finder", "name": "Finder", "keyword": "find",
+                    "url": "https://find.example/?q=%s", "isDefault": true,
+                }]),
+            ),
+            from_sync: false,
+        });
+    });
+    let state = o.state();
+
+    for (profile, engine) in state.profile_order.iter().zip(["google", "extension:aaa"]) {
+        let target = state
+            .windows
+            .values()
+            .find(|w| w.kind == WindowKind::Main && w.profile_id == *profile)
+            .map(|w| w.id.clone());
+        assert!(target.is_some());
+
+        o.update(|v, _, cx| {
+            v.flow.mode = crate::onboarding::flow::SetupMode::Custom;
+            v.flow.go_to(Step::SearchPrivacy, 0);
+            v.target = target;
+            assert_eq!(v.chosen_engine(&v.context()).id, engine);
+            cx.notify();
+        });
+        assert_eq!(o.has("onboarding-engine-google"), engine == "google");
+        assert_eq!(o.has("onboarding-engine-extension:aaa"), engine != "google");
+    }
+    o.click("onboarding-engine-extension:aaa");
+    o.update(|v, _, _| assert!(!v.flow.draft.contains_key("searchEngine")));
 }
 
 #[gpui::test]
@@ -2272,8 +2455,15 @@ fn onboarding_imports_watch_only_their_own_run_and_keep_completed_results(cx: &m
         o
     }
 
+    let safari = crate::onboarding::source::SourceTile {
+        source: Source::Safari,
+        name: "Safari".to_owned(),
+        found: true,
+        app: None,
+        import_id: None,
+    };
     let mut o = start_safari(cx);
-    let init = o.read(|v| (v.importing, v.this_import().is_some()));
+    let init = o.read(|v| (v.importing, v.import_from(&safari).is_some()));
     assert_eq!(init, (Some(Source::Safari), false));
     let pref =
         o.cx.update(|cx| cx.try_global::<PreferredSource>().cloned());
@@ -2288,11 +2478,12 @@ fn onboarding_imports_watch_only_their_own_run_and_keep_completed_results(cx: &m
     let o = start_safari(cx);
     let ok = Some(import_run(8, "Safari", true));
     o.host.set_import_progress(ok);
-    assert_eq!(o.read(|v| v.this_import().map(|p| p.run)), Some(8));
+    assert_eq!(o.read(|v| v.import_from(&safari).map(|p| p.run)), Some(8));
+    o.cx.run_until_parked();
     let other = Some(import_run(9, "Arc", false));
     o.host.set_import_progress(other);
     let shown = o.read(|v| {
-        v.this_import()
+        v.import_from(&safari)
             .map(|p| (p.run, p.source.clone(), p.succeeded()))
     });
     assert_eq!(shown, Some((8, "Safari".to_owned(), true)));

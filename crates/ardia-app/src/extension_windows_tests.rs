@@ -160,6 +160,7 @@ fn a_completion_the_host_has_given_up_on_is_dropped() {
         awaits: None,
         from: None,
         awaits_focus: true,
+        created: None,
         noted: now - age,
     };
     assert!(!pending(std::time::Duration::from_secs(1)).expired(now));
@@ -665,4 +666,53 @@ fn nothing_is_sent_to_a_host_without_extension_windows() {
     act(&app, Action::CloseWindow { window: second });
     settle(&app);
     assert_eq!(extension_calls(&engine), 0);
+}
+
+#[test]
+fn an_open_peek_is_the_active_tab_extensions_see() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let (app, engine, window) = world(true);
+    let engine_window = app.engine_window(&window).unwrap();
+    let page = new_tab(&app, &window, "https://a.test/");
+    let underneath = engine_tab(&app, &page);
+    assert_eq!(last_active(&engine, engine_window), Some(underneath));
+    let peek = app
+        .dispatch_action(Action::OpenPeek {
+            window: window.clone(),
+            url: "https://peek.test/".into(),
+            source: Some(page),
+        })
+        .unwrap()
+        .tab
+        .unwrap();
+    settle(&app);
+    assert_eq!(
+        last_active(&engine, engine_window),
+        Some(engine_tab(&app, &peek))
+    );
+    act(&app, Action::ClosePeek { window });
+    assert_eq!(last_active(&engine, engine_window), Some(underneath));
+}
+
+#[test]
+fn a_snapshot_that_only_changes_the_size_is_told_apart() {
+    let window = ExtensionWindow {
+        engine_window: EngineWindowId::from_raw(1).unwrap(),
+        tabs: Vec::new(),
+        focused: false,
+        state: ExtensionWindowState::Normal,
+        active: None,
+        pinned: 0,
+        size: Some((1504, 816)),
+    };
+    let resized = ExtensionWindow {
+        size: Some((900, 600)),
+        ..window.clone()
+    };
+    let focused_too = ExtensionWindow {
+        focused: true,
+        ..resized.clone()
+    };
+    assert!(window.differs_only_in_size(&resized));
+    assert!(!window.differs_only_in_size(&focused_too));
 }

@@ -6,32 +6,25 @@ nonisolated public enum SearchInput {
   public static let blockedSchemes: Set<String> = ["javascript", "data", "blob", "file", "vbscript", "view-source"]
 
   public static func clamp(_ text: String, toUTF8 limit: Int) -> String {
+    clamp(text, to: limit) { $0.utf8.count }
+  }
+
+  public static func clampQuery(_ text: String) -> String {
+    clamp(text, to: longestQuery) { $0.utf16.count }
+  }
+
+  private static func clamp(_ text: String, to limit: Int, size: (Character) -> Int) -> String {
     guard text.utf8.count > limit else { return text }
-    var result = ""
     var used = 0
-    for character in text {
-      let size = character.utf8.count
-      if used + size > limit { break }
-      result.append(character)
-      used += size
+    let end = text.indices.first { index in
+      used += size(text[index])
+      return used > limit
     }
-    return result
+    return end.map { String(text[..<$0]) } ?? text
   }
 
   public static func typed(_ text: String) -> String {
-    clamp(text.trimmingCharacters(in: .whitespacesAndNewlines), toUTF8: longestQuery)
-  }
-
-  public static func pasted(_ text: String) -> String {
-    let capped = clamp(text, toUTF8: longestPaste)
-    let lines = capped.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-    let joined: String
-    if lines.count > 1, lines.allSatisfy({ !$0.contains(" ") }), lines.first.map(looksLikeAddress) == true {
-      joined = lines.joined()
-    } else {
-      joined = lines.joined(separator: " ")
-    }
-    return clamp(joined, toUTF8: longestQuery)
+    clampQuery(text.trimmingCharacters(in: .whitespacesAndNewlines))
   }
 
   public static func isBlocked(_ text: String) -> Bool {
@@ -49,10 +42,11 @@ nonisolated public enum SearchInput {
 
   public static func suggestable(_ text: String, isAddress: Bool) -> String? {
     var query = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    if query.hasPrefix("?") { query = String(query.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines) }
+    let isSearch = query.hasPrefix("?")
+    if isSearch { query = String(query.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines) }
     guard !query.isEmpty, query.count <= longestSuggestQuery, !isBlocked(query), !namesBang(query) else { return nil }
     if isAddress, !isPublicAddress(query) { return nil }
-    return query
+    return isSearch ? "?" + query : query
   }
 
   static func namesBang(_ text: String) -> Bool {

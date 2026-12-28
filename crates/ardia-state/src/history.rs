@@ -2,12 +2,17 @@ use crate::json;
 use crate::model::Millis;
 use crate::omnibox::suggest::PageRow;
 use rows::Rows;
-pub use rows::same_entry;
+pub(crate) use rows::key as page_key;
+pub use rows::{SharedEntry, same_entry};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
+use std::ops::Range;
 
+mod map;
 mod rows;
+
+pub use map::HistoryMap;
 
 pub use ardia_browsing_core::history::MAX_VISIT_TIMES;
 
@@ -114,13 +119,22 @@ pub struct HistoryEntry {
 }
 
 impl HistoryEntry {
-    pub fn frecency(&self, now: Millis) -> f64 {
-        ardia_browsing_core::history::frecency_score(
-            self.visits,
-            self.last_visit,
-            &self.visit_times,
-            now,
-        )
+    fn without_visits(&self, gone: &Range<Millis>) -> Option<HistoryEntry> {
+        let mut entry = self.clone();
+        entry.visit_times.retain(|at| !gone.contains(at));
+        let mut removed = self.visit_times.len() - entry.visit_times.len();
+        if gone.contains(&self.last_visit) {
+            entry.last_visit = *entry.visit_times.iter().max()?;
+            removed += usize::from(!self.visit_times.contains(&self.last_visit));
+        }
+        let left = u32::try_from(entry.visit_times.len()).unwrap_or(u32::MAX);
+        let removed = u32::try_from(removed).unwrap_or(u32::MAX);
+        entry.visits = self.visits.saturating_sub(removed).max(left).max(1);
+        Some(entry)
+    }
+
+    fn visited_in(&self, range: &Range<Millis>) -> bool {
+        range.contains(&self.last_visit) || self.visit_times.iter().any(|at| range.contains(at))
     }
 
     pub fn row(&self) -> PageRow<'_> {
@@ -240,7 +254,16 @@ impl History {
 
     pub fn remove_between(&mut self, from: Millis, to: Millis) -> usize {
         let before = self.len();
-        let keep = |e: &HistoryEntry| e.last_visit < from || e.last_visit >= to;
+        let gone = from..to;
+        let left: Vec<HistoryEntry> = self
+            .entries()
+            .filter(|entry| entry.visited_in(&gone))
+            .filter_map(|entry| entry.without_visits(&gone))
+            .collect();
+        for entry in left {
+            self.entries.insert(entry);
+        }
+        let keep = |entry: &HistoryEntry| !gone.contains(&entry.last_visit);
         if !self.entries().any(keep) {
             self.clear();
             return before;
@@ -282,6 +305,26 @@ impl History {
 
     pub fn entries(&self) -> impl Iterator<Item = &HistoryEntry> {
         self.entries.values()
+    }
+
+    pub fn slots(&self) -> usize {
+        self.entries.slots()
+    }
+
+    pub fn slot_of(&self, url: &str) -> Option<usize> {
+        self.entries.slot_of(url)
+    }
+
+    pub fn entry_at(&self, slot: usize) -> Option<&HistoryEntry> {
+        self.entries.entry_at(slot)
+    }
+
+    pub fn share(&self, slot: usize) -> Option<SharedEntry> {
+        self.entries.share(slot)
+    }
+
+    pub fn entries_with_slots(&self) -> impl Iterator<Item = (usize, &HistoryEntry)> {
+        self.entries.entries_with_slots()
     }
 
     pub fn rows(&self) -> impl Iterator<Item = PageRow<'_>> {
@@ -419,22 +462,7 @@ mod tests {
     }
 
     #[test]
-    fn frecency_handles_extreme_visit_ages() {
-        let mut entry = HistoryEntry {
-            url: "a".into(),
-            title: String::new(),
-            favicon: None,
-            visits: 1,
-            last_visit: -1,
-            visit_times: Vec::new(),
-        };
-        assert_eq!(entry.frecency(i64::MAX), 10.0);
-        entry.visit_times.push(i64::MAX);
-        assert_eq!(entry.frecency(i64::MIN), 10.0);
-    }
-
-    #[test]
-    fn frecency_prefers_recent_frequent_pages() {
+    fn search_and_removal_by_time_find_the_right_entries() {
         let fresh = HistoryEntry {
             url: "a".into(),
             title: String::new(),
@@ -448,7 +476,6 @@ mod tests {
             visit_times: vec![NOW - 200 * DAY_MS],
             ..fresh.clone()
         };
-        assert!(fresh.frecency(NOW) > stale.frecency(NOW));
         let mut history = History::from_entries([
             stale,
             HistoryEntry {
@@ -463,5 +490,53 @@ mod tests {
         );
         assert!(history.remove("b"));
         assert!(history.is_empty());
+    }
+
+    #[test]
+    fn a_cleared_range_takes_only_its_own_visits() {
+        let page = |url: &str, visit_times: Vec<Millis>, unlisted: u32| HistoryEntry {
+            url: url.into(),
+            title: "Kept".into(),
+            favicon: Some("icon".into()),
+            visits: visit_times.len() as u32 + unlisted,
+            last_visit: visit_times.iter().copied().max().unwrap_or(9),
+            visit_times,
+        };
+        for visited in 1..1_u32 << 5 {
+            let times: Vec<Millis> = (1..=5).filter(|at| visited & 1 << (at - 1) != 0).collect();
+            for (from, to) in (0..=6).flat_map(|from| (from..=7).map(move |to| (from, to))) {
+                for unlisted in [0, 7] {
+                    let before = page("https://a.example/", times.clone(), unlisted);
+                    let other = page("https://other.example/", vec![9], 0);
+                    let mut history = History::from_entries([before.clone(), other.clone()]);
+                    let left: Vec<Millis> = times
+                        .iter()
+                        .copied()
+                        .filter(|at| !(from..to).contains(at))
+                        .collect();
+                    let gone = usize::from(left.is_empty());
+                    let case = format!("{times:?} without {from}..{to}");
+                    assert_eq!(history.remove_between(from, to), gone, "{case}");
+                    assert_eq!(history.get(&other.url), Some(&other), "{case}");
+                    let expected = (gone == 0).then(|| page(&before.url, left, unlisted));
+                    assert_eq!(history.get(&before.url), expected.as_ref(), "{case}");
+                }
+            }
+        }
+        let undated = page("https://undated.example/", Vec::new(), 3);
+        let mut history = History::from_entries([undated.clone()]);
+        assert_eq!(history.remove_between(1, 9), 0);
+        assert_eq!(history.get(&undated.url), Some(&undated));
+        assert_eq!(history.remove_between(9, 10), 1);
+        assert!(history.is_empty());
+        let mut history = History::default();
+        history.record_visit("https://a.example/", "", None, 30);
+        for _ in 0..MAX_VISIT_TIMES {
+            history.record_visit("https://a.example/", "", None, 10);
+        }
+        assert_eq!(history.remove_between(30, 31), 0);
+        let left = history.get("https://a.example/").unwrap();
+        assert_eq!(left.visit_times, vec![10; MAX_VISIT_TIMES]);
+        assert_eq!((left.visits, left.last_visit), (MAX_VISIT_TIMES as u32, 10));
     }
 }

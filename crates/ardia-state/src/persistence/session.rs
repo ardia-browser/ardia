@@ -1,4 +1,4 @@
-use crate::closed::{ClosedGroup, ClosedLists, ClosedTab, ClosedWindow, ParkedPins};
+use crate::closed::{ClosedGroup, ClosedLists, ClosedTab, ClosedWindow, LeftHistory, ParkedPins};
 use crate::groups::{FOLDER_LOOKS, TabGroup, bounded_folder_looks};
 use crate::ids::{ContainerId, GroupId, ProfileId, SplitId, TabId, WindowId};
 use crate::json::Fields;
@@ -17,7 +17,13 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 use std::collections::HashSet;
 
+mod load_options;
+pub(crate) mod missing;
 mod unchanged;
+pub(crate) mod unlisted;
+
+pub use load_options::LoadOptions;
+use missing::LISTS_OF_CLOSED_PAGES;
 
 pub const SESSION: &str = "session.json";
 const RECOVERY_SESSION: &str = "session-recovery.json";
@@ -28,7 +34,7 @@ pub const DAILY_BACKUPS_KEPT: usize = 7;
 pub const MIGRATION_BACKUPS_KEPT: usize = 3;
 pub const BACKUP_EVERY_MS: Millis = 24 * 60 * 60 * 1000;
 const TRANSIENT_KEYS: [&str; 3] = ["launchTab", "launchBackdrop", "linkProfile"];
-const KNOWN_KEYS: [&str; 24] = [
+const KNOWN_KEYS: [&str; 25] = [
     "profiles",
     "profileOrder",
     "orphanedProfileData",
@@ -51,6 +57,7 @@ const KNOWN_KEYS: [&str; 24] = [
     "closedGroups",
     "deletedGroups",
     "cleanedTabs",
+    "leftHistories",
     "version",
     "launchTab",
 ];
@@ -65,6 +72,7 @@ pub struct SessionData {
     pub profile_order: Vec<ProfileId>,
     pub orphaned_profile_data: Vec<String>,
     pub data_to_delete: Vec<ProfileDataToDelete>,
+    pub deletions_wait: bool,
     pub settings: Settings,
     pub settings_meta: SettingsMeta,
     pub windows: IndexMap<WindowId, BrowserWindow>,
@@ -116,24 +124,6 @@ pub struct LoadReport {
     pub problem: Option<&'static str>,
     pub newer_build: bool,
     pub windows_realigned_to_auto_hide_tabs: usize,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct LoadOptions {
-    pub restore_session: Option<bool>,
-    pub restore_tabs_unloaded: Option<bool>,
-    pub retired_defaults_wait_for_sync: bool,
-}
-
-impl LoadOptions {
-    fn apply_launch_choice(self, data: &mut SessionData) {
-        if let Some(restore) = self.restore_session {
-            data.settings.restore_session = restore;
-        }
-        if let Some(unloaded) = self.restore_tabs_unloaded {
-            data.settings.restore_tabs_unloaded = unloaded;
-        }
-    }
 }
 
 fn whole_session(doc: &Map<String, Value>) -> bool {
@@ -200,19 +190,19 @@ fn read_session(dir: &DataDir, name: &str) -> Result<Option<ReadSession>, &'stat
     upgraded(value).map(|(doc, from)| Some((doc, from, bytes)))
 }
 
-fn rows<T: DeserializeOwned>(
+fn rows<T: DeserializeOwned, C: FromIterator<T> + Default>(
     doc: &mut Map<String, Value>,
     key: &str,
     valid: fn(&Value) -> bool,
     dropped: &mut usize,
-) -> Vec<T> {
+) -> C {
     let list = match doc.shift_remove(key) {
         Some(Value::Array(list)) => list,
         Some(_) => {
             *dropped += 1;
-            return Vec::new();
+            return C::default();
         }
-        None => return Vec::new(),
+        None => return C::default(),
     };
     let total = list.len();
     let parsed: Vec<T> = list
@@ -221,7 +211,7 @@ fn rows<T: DeserializeOwned>(
         .filter_map(|row| serde_json::from_value(row).ok())
         .collect();
     *dropped += total - parsed.len();
-    parsed
+    parsed.into_iter().collect()
 }
 
 fn ids<T: From<String>>(doc: &mut Map<String, Value>, key: &str) -> Vec<T> {
@@ -301,26 +291,9 @@ pub fn session_from_doc(mut doc: Map<String, Value>, options: LoadOptions) -> (S
     let profiles_raw = object(&mut doc, "profiles");
     let mut profiles = IndexMap::new();
     for (key, row) in profiles_raw {
-        let valid = crate::ids::is_own_id(&key)
-            && !ProfileId::new(&key).is_incognito()
-            && row
-                .get("id")
-                .and_then(Value::as_str)
-                .is_some_and(|id| id == key && crate::ids::is_own_id(id))
-            && row.get("name").is_some_and(Value::is_string);
-        let cleared = row.get("theme").is_some_and(Value::is_null);
-        match serde_json::from_value::<Profile>(row)
-            .ok()
-            .filter(|_| valid)
-        {
-            Some(mut profile) => {
-                profile.theme_cleared = cleared;
-                profiles.insert(
-                    ProfileId::new(&key),
-                    profile
-                        .with_legacy_dots(legacy_icons)
-                        .with_own_looks_seeded(),
-                );
+        match Profile::from_saved(&key, row, legacy_icons) {
+            Some(profile) => {
+                profiles.insert(ProfileId::new(&key), profile);
             }
             None => dropped += 1,
         }
@@ -341,6 +314,7 @@ pub fn session_from_doc(mut doc: Map<String, Value>, options: LoadOptions) -> (S
     }
     let groups: Vec<TabGroup> = rows(&mut doc, "groups", TabGroup::row_is_valid, &mut dropped);
     let splits: Vec<SplitView> = rows(&mut doc, "splits", SplitView::row_is_valid, &mut dropped);
+    let left_row_is_valid = LeftHistory::row_is_valid;
     let mut closed = ClosedLists {
         tabs: rows(
             &mut doc,
@@ -373,6 +347,7 @@ pub fn session_from_doc(mut doc: Map<String, Value>, options: LoadOptions) -> (S
             &mut dropped,
         ),
         private_cleaned: IndexMap::new(),
+        left_histories: rows(&mut doc, "leftHistories", left_row_is_valid, &mut dropped),
     };
     let parked_raw = object(&mut doc, "parkedPins");
     let parked_listed = parked_raw.len();
@@ -412,6 +387,7 @@ pub fn session_from_doc(mut doc: Map<String, Value>, options: LoadOptions) -> (S
             doc.shift_remove("orphanedProfileData").as_ref(),
         ),
         data_to_delete: ProfileDataToDelete::rows(doc.shift_remove("profileDataToDelete")),
+        deletions_wait: false,
         settings,
         settings_meta,
         windows,
@@ -573,8 +549,12 @@ pub fn load<T>(
         newer_build: false,
         windows_realigned_to_auto_hide_tabs: 0,
     };
-    let prepared = |doc: Map<String, Value>| {
+    let prepared = |doc: Map<String, Value>, noted: Result<Option<Fields>, PersistError>| {
         let (mut data, dropped) = session_from_doc(doc, options);
+        data.deletions_wait = noted.is_err();
+        if let Ok(Some(noted)) = noted {
+            data.list_used_again(noted, dir);
+        }
         options.apply_launch_choice(&mut data);
         let realigned = if data.settings.restore_session {
             data.windows_against_auto_hide_tabs
@@ -585,11 +565,12 @@ pub fn load<T>(
         (value, dropped + repaired, realigned)
     };
     let mut candidate = None;
+    let mut missing = false;
     match find(dir, SESSION) {
         Found::Usable(doc, from, bytes) => {
             candidate = Some((SessionSource::Primary, doc, from, bytes))
         }
-        Found::Missing => {}
+        Found::Missing => missing = !options.guard_took_session,
         Found::Unusable(problem) => {
             files.keep_aside = true;
             if problem == "newer" {
@@ -613,7 +594,12 @@ pub fn load<T>(
         }
     }
     if let Some((source, doc, from, bytes)) = candidate {
-        let (value, lost, realigned) = prepared(doc);
+        let noted = match source {
+            SessionSource::Primary => unlisted::noted(dir),
+            _ => Ok(None),
+        };
+        files.unlisted.on_disk = matches!(noted, Ok(Some(_)));
+        let (value, lost, realigned) = prepared(doc, noted);
         report.source = source;
         report.from_version = Some(from);
         report.dropped_rows = lost;
@@ -628,12 +614,12 @@ pub fn load<T>(
             files,
         };
     }
-    if report.problem.is_some() || report.newer_build || files.recovery_present {
+    if missing || report.problem.is_some() || report.newer_build || files.recovery_present {
         let mut partial = None;
         if (files.target_unusable || (!report.newer_build && report.problem.is_none()))
             && let Found::Usable(doc, _, _) = find(dir, RECOVERY_SESSION)
         {
-            let (value, lost, realigned) = prepared(doc);
+            let (value, lost, realigned) = prepared(doc, Ok(None));
             let source = SessionSource::Backup {
                 name: RECOVERY_SESSION.to_owned(),
                 age_days: 0,
@@ -652,9 +638,14 @@ pub fn load<T>(
             }
             partial = Some((value, source, lost, realigned));
         }
-        if report.problem.is_some() || report.newer_build {
+        let only_copies_are_left = missing && partial.is_none();
+        if only_copies_are_left || report.problem.is_some() || report.newer_build {
             for backup in backups(dir, &[DAILY_BACKUP, MIGRATION_BACKUP], now) {
-                let (value, lost, realigned) = prepared(backup.doc);
+                let mut doc = backup.doc;
+                if missing {
+                    doc.retain(|key, _| !LISTS_OF_CLOSED_PAGES.contains(&key.as_str()));
+                }
+                let (value, lost, realigned) = prepared(doc, Ok(None));
                 let source = SessionSource::Backup {
                     name: backup.name,
                     age_days: ((now - backup.at) / BACKUP_EVERY_MS).max(0),
@@ -706,6 +697,7 @@ pub struct SessionFiles {
     premigration: Option<String>,
     next_daily_check: Millis,
     written: crate::persistence::written::Written,
+    unlisted: unlisted::Unlisted,
 }
 
 impl SessionFiles {
@@ -722,6 +714,7 @@ impl SessionFiles {
             premigration: None,
             next_daily_check: 0,
             written: Default::default(),
+            unlisted: Default::default(),
         }
     }
 
@@ -883,6 +876,8 @@ impl SessionFiles {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    mod missing;
 
     const NOW: Millis = 1_795_656_501_578;
 

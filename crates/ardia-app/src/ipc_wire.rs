@@ -47,7 +47,9 @@ pub fn answer_line(line: &[u8], coordinator: &Weak<AppCoordinator>) -> Value {
 }
 
 pub fn answer_line_from(connection: u64, line: &[u8], coordinator: &Weak<AppCoordinator>) -> Value {
-    answer_request(connection, 0, line, coordinator, None).0
+    let _counting = crate::counted::carried().enter();
+    let parsed = crate::control_protocol::parse_request(line);
+    answer_request(connection, 0, parsed, coordinator, None).0
 }
 
 pub fn answer_wire_line(
@@ -62,8 +64,6 @@ pub fn answer_wire_line(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Peer {
     Here,
-    #[cfg(unix)]
-    DoneWriting,
     Gone,
 }
 
@@ -74,11 +74,11 @@ pub(crate) fn answer_wire_line_with(
     coordinator: &Weak<AppCoordinator>,
     peer: Option<&dyn Fn() -> Peer>,
 ) -> String {
-    let (answer, mutating) = answer_request(connection, request, line, coordinator, peer);
-    crate::control_protocol::fitted_reply(&answer, mutating)
+    let _counting = crate::counted::carried().enter();
+    let parsed = crate::control_protocol::parse_request(line);
+    answer_wire_parsed_with(connection, request, parsed, coordinator, peer)
 }
 
-#[cfg(unix)]
 pub(crate) fn answer_wire_parsed_with(
     connection: u64,
     request: u64,
@@ -87,28 +87,18 @@ pub(crate) fn answer_wire_parsed_with(
     peer: Option<&dyn Fn() -> Peer>,
 ) -> String {
     let _counting = crate::counted::carried().enter();
-    let (answer, mutating) = match parsed {
-        Ok(parsed) => {
-            let mutating = crate::control_protocol::mutates(&parsed.method);
-            (
-                answer_parsed(connection, request, parsed, coordinator, peer),
-                mutating,
-            )
-        }
-        Err((id, problem)) => (reply(id, Err(problem)), false),
-    };
+    let (answer, mutating) = answer_request(connection, request, parsed, coordinator, peer);
     crate::control_protocol::fitted_reply(&answer, mutating)
 }
 
 fn answer_request(
     connection: u64,
     request: u64,
-    line: &[u8],
+    parsed: Result<crate::control_protocol::Request, (Value, ControlError)>,
     coordinator: &Weak<AppCoordinator>,
     peer: Option<&dyn Fn() -> Peer>,
 ) -> (Value, bool) {
-    let _counting = crate::counted::carried().enter();
-    let parsed = match crate::control_protocol::parse_request(line) {
+    let parsed = match parsed {
         Ok(request) => request,
         Err((id, problem)) => return (reply(id, Err(problem)), false),
     };
@@ -127,6 +117,40 @@ fn post_under(
     coordinator.post(move |coordinator| {
         crate::request_ticket::under(Some(ticket), || job(coordinator));
     });
+}
+
+fn open_queued(coordinator: &AppCoordinator, params: &Value) -> Result<Value, ControlError> {
+    use crate::control_protocol::OPEN_QUEUED;
+    if let Some(problem) = crate::control_methods::params_problem(OPEN_QUEUED, params, &["record"])
+    {
+        return Err(problem);
+    }
+    let record = match params.get("record") {
+        None => None,
+        Some(Value::String(name)) if crate::instance::is_record_name(name) => Some(name.as_str()),
+        Some(_) => {
+            return Err(ControlError::new(
+                "bad_request",
+                format!("{OPEN_QUEUED}: record must name a launch queue record."),
+            ));
+        }
+    };
+    if coordinator.is_shutting_down() {
+        return Err(ControlError::new(
+            "failed",
+            crate::control_protocol::QUITTING,
+        ));
+    }
+    let opened = coordinator.config.data_dir.as_deref().map_or(0, |dir| {
+        crate::instance::deliver_queued(dir, record, coordinator)
+    });
+    if coordinator.is_shutting_down() {
+        return Err(ControlError::new(
+            "failed",
+            crate::control_protocol::QUITTING,
+        ));
+    }
+    Ok(json!({ "opened": opened }))
 }
 
 fn answer_parsed(
@@ -162,7 +186,7 @@ fn answer_parsed(
     if method == crate::control_protocol::OPEN_QUEUED {
         let answer = coordinator
             .control_admits(connection, &method)
-            .and_then(|()| coordinator.open_queued(&params));
+            .and_then(|()| open_queued(&coordinator, &params));
         note_socket_call(socket_family, &answer);
         return reply(id, answer);
     }
@@ -221,6 +245,15 @@ fn answer_parsed(
                     let _ = sender.send(answer);
                 }),
             );
+        });
+    } else if method == "apply" {
+        let serving = abandoned.clone();
+        post_under(&coordinator, ticket, move |coordinator| {
+            crate::control_events::serving(request, serving, || {
+                coordinator.control_apply_then(connection, &params, move |answer| {
+                    let _ = sender.send(answer);
+                });
+            });
         });
     } else if method == "windows" {
         post_under(&coordinator, ticket, move |coordinator| {

@@ -34,10 +34,6 @@ const REVIEWED: &[(&str, &str)] = &[
         "control_doorbell/prompt.rs present executor",
         "token-captured",
     ),
-    (
-        "control_doorbell/coordinator.rs settle_control_ask_off_main thread",
-        "token-captured",
-    ),
     ("control_events.rs queue_for thread", "per-event"),
     ("control_events.rs start_idle_thread thread", "per-event"),
     (
@@ -56,6 +52,11 @@ const REVIEWED: &[(&str, &str)] = &[
         "token-captured",
     ),
     ("dev_hot_tokens/macos.rs start block", "no-telemetry"),
+    ("drag_sessions/macos.rs guard_source block", "per-event"),
+    (
+        "drag_sessions/macos.rs guarded_drag_image block",
+        "per-event",
+    ),
     (
         "download_hooks.rs recover_download_moves thread",
         "token-captured",
@@ -77,10 +78,6 @@ const REVIEWED: &[(&str, &str)] = &[
         "no-telemetry",
     ),
     ("import.rs save_imported_folders thread", "no-telemetry"),
-    (
-        "import_readers/dia_tabs/macos.rs drain thread",
-        "no-telemetry",
-    ),
     ("import_run/mod.rs run_locked thread", "token-captured"),
     ("import_run/unlock.rs unlock_browser thread", "no-telemetry"),
     ("intro_music/macos.rs play thread", "no-telemetry"),
@@ -130,6 +127,7 @@ const REVIEWED: &[(&str, &str)] = &[
         "page_keys.rs give_back_if_untouched executor",
         "no-telemetry",
     ),
+    ("page_keys/snap.rs end_snap_after executor", "no-telemetry"),
     ("page_swipe/macos.rs hit_chain block", "per-event"),
     ("page_window_drag/macos.rs install block", "per-event"),
     ("peek_links/macos.rs install block", "per-event"),
@@ -151,7 +149,7 @@ const REVIEWED: &[(&str, &str)] = &[
     ("recorder/macos.rs drive executor", "per-event"),
     ("report.rs finish_trace thread", "no-telemetry"),
     ("report.rs save_draft thread", "no-telemetry"),
-    ("auto_clean_up.rs start_with thread", "token-captured"),
+    ("auto_clean_up.rs start_timer thread", "token-captured"),
     (
         "saved_history.rs restore_saved_history thread",
         "no-telemetry",
@@ -228,10 +226,6 @@ const REVIEWED: &[(&str, &str)] = &[
     ("telemetry/mod.rs warm_off_main thread", "no-telemetry"),
     ("text_services.rs install_commands executor", "per-event"),
     ("webkit/certs.rs save_transport thread", "no-telemetry"),
-    (
-        "webkit/content_rules/mac.rs compile_lists block",
-        "no-telemetry",
-    ),
     ("webkit/content_rules/mac.rs load block", "no-telemetry"),
     ("webkit/content_rules/mac.rs look_up block", "no-telemetry"),
     (
@@ -255,23 +249,23 @@ const REVIEWED: &[(&str, &str)] = &[
         "no-telemetry",
     ),
     (
-        "webkit/content_rules/mac.rs settings_changed thread",
+        "webkit/content_rules/mac/compiling.rs answer_once block",
         "no-telemetry",
     ),
     (
-        "webkit/content_rules/mac.rs use_user_filters thread",
+        "webkit/content_rules/mac/helper.rs start thread",
         "no-telemetry",
     ),
     (
-        "webkit/content_rules/mac/isolation.rs reject_user thread",
-        "no-telemetry",
-    ),
-    (
-        "webkit/content_rules/mac/isolation.rs step block",
+        "webkit/content_rules/mac/helper.rs until_the_end_of thread",
         "no-telemetry",
     ),
     (
         "webkit/content_rules/mac/isolation.rs step block",
+        "no-telemetry",
+    ),
+    (
+        "webkit/content_rules/mac/saves.rs unfinished_saves thread",
         "no-telemetry",
     ),
     (
@@ -326,6 +320,10 @@ const REVIEWED: &[(&str, &str)] = &[
     ("window_frames/macos/mod.rs watch block", "per-event"),
     ("window_frames/macos/mod.rs watch block", "per-event"),
     (
+        "window_frames/platform.rs remember_utility_frame executor",
+        "no-telemetry",
+    ),
+    (
         "window_roles/macos.rs answer_for_class block",
         "no-telemetry",
     ),
@@ -370,7 +368,7 @@ const REVIEWED_QUEUES: &[(&str, &str)] = &[
     ("page_window_drag/macos.rs queued", "data"),
     ("plugins/v3/event_journal.rs disk_tx", "data"),
     ("plugins/v3/event_journal.rs events", "data"),
-    ("plugins/v3/event_journal.rs pending_wipes", "data"),
+    ("plugins/v3/event_journal/disk.rs pending_wipes", "data"),
     ("plugins/v3/host/cdp.rs closed_unseen", "data"),
     ("plugins/v3/inspector/audit.rs entries", "data"),
     ("plugins/v3/inspector/ledger.rs tail", "data"),

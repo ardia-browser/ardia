@@ -88,10 +88,17 @@ impl FoldedHead {
     }
 }
 
+#[cfg(test)]
+mod build_counts;
+#[cfg(test)]
+pub(crate) use build_counts::{drop_context_builds, selection_copies};
 mod cross_window;
 mod drop_hooks;
 mod edge_glow;
 mod ghost_face;
+mod incoming;
+#[cfg(test)]
+mod incoming_tests;
 mod pane_order;
 mod row_spots;
 #[cfg(test)]
@@ -102,6 +109,7 @@ mod tile_landing;
 use drop_hooks::{drop_event, in_a_group};
 pub use edge_glow::{EDGE_GLOW_FADE, EDGE_GLOW_FILL, edge_fade, edge_glow};
 pub use ghost_face::{GhostArt, GhostFace, GhostRest, ghost_face, ghost_faces, ghost_fill};
+pub use incoming::{Incoming, incoming, incoming_before};
 use row_spots::visible_group;
 
 pub type FoldedHeads = Rc<HashMap<TabId, FoldedHead>>;
@@ -2033,41 +2041,6 @@ pub fn note_sidebar(window: &str, sidebar: Option<(f32, f32)>) {
     with_window(window, |s| s.sidebar_px = Some((x * scale, w * scale)));
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Incoming {
-    Before(TabId),
-    End,
-}
-
-pub fn incoming_before(rows: &[(TabId, f32)], y: f32, row_height: f32) -> Incoming {
-    rows.iter()
-        .find(|(_, top)| top + row_height / 2.0 > y)
-        .map_or(Incoming::End, |(id, _)| Incoming::Before(id.clone()))
-}
-
-pub fn incoming(c: &Chrome) -> Option<Incoming> {
-    let state = c.host.store().snapshot();
-    let (_, y) = crate::sidebar::strip_drag::incoming(&c.window.id, &state.focus_order)?;
-    let drops = DropContext::new(c);
-    let window = c.window.id.as_str();
-    let rows: Vec<(TabId, f32)> = drops
-        .order
-        .iter()
-        .filter(|id| !matches!(drops.pins.get(*id), Some(Some(pin)) if pin.is_tile()))
-        .filter_map(|id| {
-            crate::sidebar::list_motion::row_top(window, id)
-                .map(|top| (id.clone(), crate::scale::points(Pixels::from(top))))
-        })
-        .collect();
-    let spot = incoming_before(&rows, y, sidebar::row_height());
-    let index = match &spot {
-        Incoming::Before(id) => c.window.tab_ids.iter().position(|t| t == id),
-        Incoming::End => None,
-    };
-    crate::sidebar::strip_drag::set_insert(&c.window.id, index);
-    Some(spot)
-}
-
 pub fn note_window_bounds(c: &Chrome) -> AnyElement {
     let window = c.window.id.clone();
     let order = c.state.focus_order.clone();
@@ -2354,8 +2327,6 @@ const OTHER_PAGES_KEPT: usize = 4;
 
 thread_local! {
     static TABLE_BUILDS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    static CONTEXT_BUILDS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    static SELECTION_COPIES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static SHARED_SELECTION: RefCell<Option<SharedSelection>> = const { RefCell::new(None) };
 }
 
@@ -2365,21 +2336,14 @@ pub fn drop_table_builds() -> u64 {
     TABLE_BUILDS.with(std::cell::Cell::get)
 }
 
-pub fn drop_context_builds() -> u64 {
-    CONTEXT_BUILDS.with(std::cell::Cell::get)
-}
-
-pub fn selection_copies() -> u64 {
-    SELECTION_COPIES.with(std::cell::Cell::get)
-}
-
 fn shared_selection(window: &Arc<ardia_state::windows::BrowserWindow>) -> Rc<Vec<TabId>> {
     SHARED_SELECTION.with(|cell| {
         let mut cell = cell.borrow_mut();
         if let Some((_, selection)) = cell.as_ref().filter(|(held, _)| Arc::ptr_eq(held, window)) {
             return Rc::clone(selection);
         }
-        SELECTION_COPIES.with(|copies| copies.set(copies.get() + 1));
+        #[cfg(test)]
+        build_counts::selection_copied();
         let selection = Rc::new(window.chrome.selection.clone());
         *cell = Some((Arc::clone(window), Rc::clone(&selection)));
         selection
@@ -2425,7 +2389,8 @@ impl DropContext {
     }
 
     fn build(c: &Chrome) -> Self {
-        CONTEXT_BUILDS.with(|builds| builds.set(builds.get() + 1));
+        #[cfg(test)]
+        build_counts::context_built();
         let window = c.window.id.as_str();
         let structure = StructuralKey::of(c);
         let (profile, current) = page_of(c.sections.profile.as_ref(), &c.window.profile_id);
@@ -3580,7 +3545,7 @@ fn pinned_tail_slot(state: &ActiveDrag) -> Option<Point<f32>> {
 }
 
 pub fn pinned_tail(c: &Chrome) -> AnyElement {
-    let window = c.window.id.as_str();
+    let (window, space) = crate::sidebar::slots::page_keys(c);
     let height = drag_motion::pinned_end_room(window).unwrap_or(0.0);
     div()
         .relative()
@@ -3589,7 +3554,7 @@ pub fn pinned_tail(c: &Chrome) -> AnyElement {
         .h(Pixels::from(height))
         .child(crate::sidebar::list_motion::section_edge_probe(
             window,
-            c.window.profile_id.as_str(),
+            space.as_str(),
             crate::sidebar::list_motion::SectionEdge::PinnedTail,
         ))
         .into_any_element()
@@ -3640,7 +3605,7 @@ pub enum GridPlace {
 impl GridPlace {
     pub fn floor(self) -> f32 {
         match self {
-            GridPlace::Fixed => crate::sidebar::TILES_TO_LIST,
+            GridPlace::Fixed => sidebar::pinned_to_list(),
             GridPlace::Scrolling => 0.0,
         }
     }
@@ -4742,7 +4707,7 @@ fn pin_zone_moved(
 }
 
 pub fn pin_slot_pitch() -> f32 {
-    sidebar::pinned_tile_height() + sidebar::PINNED_TILE_GAP
+    sidebar::pinned_tile_height() + sidebar::pinned_tile_gap()
 }
 
 fn pin_slot_shown(c: &Chrome) -> bool {
@@ -5968,8 +5933,7 @@ pub(super) mod tests {
         assert!(short < tall, "the wider grid needs fewer rows");
         let pointer = at(fit.width * 0.25, 40.0 + tall - fit.height / 2.0);
         assert!(
-            f32::from(pointer.y)
-                > 40.0 + short + crate::sidebar::TILES_TO_LIST + PIN_ZONE_HYSTERESIS
+            f32::from(pointer.y) > 40.0 + short + sidebar::PINNED_TO_LIST + PIN_ZONE_HYSTERESIS
         );
 
         let scroll = gpui::ScrollHandle::new();

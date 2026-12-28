@@ -5,6 +5,7 @@ use ardia_state::model::EffectiveLayout;
 use ardia_state::omnibox::resolve_input;
 use ardia_state::settings::CommandBarPlacement;
 use ardia_state::splits::SplitSide;
+use ardia_state::tab_share::copy_here;
 use ardia_state::windows::{CommandBarPlacementState, NewTabTarget, Popover, WindowKind};
 use ardia_state::{Action, BrowserState, TabId};
 use gpui::{ClipboardItem, Context, Window};
@@ -14,6 +15,7 @@ use crate::content::toolbar::is_new_tab_page;
 use crate::msg::Msg;
 use crate::omnibox::enter_keys::own_ctrl_enter_command;
 use crate::omnibox::frame::Variant;
+use crate::omnibox::provider_queries::{window_profile, window_search_engine};
 use crate::omnibox::view::field_style;
 use crate::omnibox::{CommandPanel, Disposition, Outcome, PanelKey, PanelMsg};
 use crate::primitives::text_input::{InputEvent, SubmitKind};
@@ -135,7 +137,7 @@ impl BrowserWindowView {
         cx: &mut Context<Self>,
     ) {
         let state = std::sync::Arc::clone(&self.state);
-        let engine = state.default_search_engine();
+        let engine = window_search_engine(&state, &self.window_id);
         if matches!(event, InputEvent::Changed { .. } | InputEvent::Tab)
             && self.panel.is_hero()
             && let Some(tab) = self.panel.hero_tab.clone()
@@ -181,7 +183,9 @@ impl BrowserWindowView {
                 self.request_providers(window, cx);
                 Outcome::Stay
             }
-            InputEvent::Submit(SubmitKind::Alternate) if crate::platform::current(cx).is_mac() => {
+            InputEvent::Submit(SubmitKind::Alternate)
+                if crate::platform::capabilities(cx).command_return_opens_a_new_tab() =>
+            {
                 self.panel.enter(true, false, false, false, &engine, cx)
             }
             InputEvent::Submit(kind @ (SubmitKind::Plain | SubmitKind::Alternate)) => {
@@ -217,7 +221,7 @@ impl BrowserWindowView {
             return;
         }
         let state = std::sync::Arc::clone(&self.state);
-        let engine = state.default_search_engine();
+        let engine = window_search_engine(&state, &self.window_id);
         let submitted = self.submit_began(submit_watch::submits(&msg), window, cx);
         if self.queue_panel_key(&msg, submitted, window) {
             return;
@@ -342,8 +346,7 @@ impl BrowserWindowView {
     }
 
     fn request_providers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let profile =
-            crate::omnibox::provider_queries::window_profile(&self.state, &self.window_id);
+        let profile = window_profile(&self.state, &self.window_id);
         let host = std::sync::Arc::clone(&self.host);
         crate::omnibox::provider_queries::query_providers(
             &host,
@@ -381,7 +384,9 @@ impl BrowserWindowView {
         match outcome {
             Outcome::Stay => {}
             Outcome::Close => self.close_panel(window, cx),
-            Outcome::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            Outcome::Copy(text) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+            }
             Outcome::Remove(url) => {
                 let profile = self
                     .state
@@ -435,6 +440,7 @@ impl BrowserWindowView {
                 super::organize::run_command(self, &id, window, cx);
             }
             Outcome::Switch { tab, .. } => {
+                let tab = copy_here(&self.host.store().snapshot(), &self.window_id, tab);
                 self.dismiss_bar(window, cx);
                 let forward =
                     crate::switch_tab::window_to_bring_forward(&self.host.store().snapshot(), &tab);
@@ -470,12 +476,17 @@ impl BrowserWindowView {
                 }
             }
             Disposition::NewTab => {
+                let destination = match self.panel.new_tab {
+                    Some(NewTabTarget::Group(_)) => Destination::NewTab,
+                    None if !self.panel.is_hero() => Destination::NewTab,
+                    _ => Destination::NewTabCommand,
+                };
                 self.dismiss_bar(window, cx);
-                let _ = self.open_typed(url, Destination::NewTab, window, cx);
+                let _ = self.open_typed(url, destination, window, cx);
             }
             Disposition::NewWindow => {
                 self.dismiss_bar(window, cx);
-                let engine = self.state.default_search_engine();
+                let engine = window_search_engine(&self.state, &self.window_id);
                 let resolved = resolve_input(&url, &engine.url);
                 if self.open_native_app_url(&url, &resolved, window, cx) {
                     return;
@@ -505,7 +516,7 @@ impl BrowserWindowView {
             }
             Disposition::Split => {
                 self.dismiss_bar(window, cx);
-                let engine = self.state.default_search_engine();
+                let engine = window_search_engine(&self.state, &self.window_id);
                 let resolved = resolve_input(&url, &engine.url);
                 if self.open_native_app_url(&url, &resolved, window, cx) {
                     return;
@@ -564,13 +575,16 @@ impl BrowserWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<TabId> {
-        let engine = self.state.default_search_engine();
-        let url = resolve_input(&input, &engine.url);
         let target = match &destination {
             Destination::Active => self.active_tab().map(|t| t.id.clone()),
             Destination::Into(tab) => self.state.tab(tab.as_str()).map(|t| t.id.clone()),
-            Destination::NewTab | Destination::Group(_) => None,
+            Destination::NewTab | Destination::NewTabCommand | Destination::Group(_) => None,
         };
+        let profile = target.as_ref().map_or_else(
+            || window_profile(&self.state, &self.window_id),
+            |tab| self.state.tab_profile(tab),
+        );
+        let url = resolve_input(&input, &self.state.default_search_engine(&profile).url);
         if let Some(tab) = &target {
             self.host.note_typed_navigation(tab, &url);
         }

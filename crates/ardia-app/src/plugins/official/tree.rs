@@ -1,5 +1,7 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+
+use ardia_fs::settled_times::AskedAt;
 
 use super::platform::{self, TreeEntryKind, file_stamp_kind, remove_sealed_file};
 use super::{
@@ -20,6 +22,19 @@ struct TreeEntryStamp {
 }
 
 pub fn tree_stamp(root: &Path) -> Option<TreeStamp> {
+    stamp_and_see(root, |_| {})
+}
+
+pub fn settled_tree_stamp(root: &Path) -> Option<(TreeStamp, bool)> {
+    let asked_at = AskedAt::now();
+    let mut settled = true;
+    let stamp = stamp_and_see(root, |file| {
+        settled &= asked_at.sees_every_later_change_to(file);
+    })?;
+    Some((stamp, settled))
+}
+
+fn stamp_and_see(root: &Path, mut see: impl FnMut(&std::fs::Metadata)) -> Option<TreeStamp> {
     let root_meta = std::fs::symlink_metadata(root).ok()?;
     if !root_meta.is_dir() || is_reparse(&root_meta) {
         return None;
@@ -37,7 +52,7 @@ pub fn tree_stamp(root: &Path) -> Option<TreeStamp> {
                 format!("{relative}/{leaf}")
             };
             let path = root.join(&name);
-            let meta = std::fs::symlink_metadata(&path).ok()?;
+            let (meta, id) = ardia_fs::file_id::entry(&path).ok()?;
             if meta.is_dir() && !is_reparse(&meta) {
                 entries.push(TreeEntryStamp {
                     name: name.clone(),
@@ -45,10 +60,11 @@ pub fn tree_stamp(root: &Path) -> Option<TreeStamp> {
                 });
                 pending.push(name);
             } else if meta.is_file() && !is_reparse(&meta) {
+                see(&meta);
                 let executable = pinned_executable(u64::from(mode_of(&meta)), KEEPS_EXECUTE_BITS);
                 entries.push(TreeEntryStamp {
                     name,
-                    kind: file_stamp_kind(&meta, executable),
+                    kind: file_stamp_kind(&meta, id, executable),
                 });
             } else {
                 return None;
@@ -140,6 +156,40 @@ pub(super) fn tree_pinned_as(root: &Path, keeps_execute_bits: bool) -> Option<Pi
     })
 }
 
+impl Pinned {
+    pub fn changed_in(&self, relative: &str, folder: &Path) -> Option<Vec<String>> {
+        let found = tree_pinned(folder)?;
+        let then = self.contents_beneath(relative);
+        let now = found.contents_beneath("");
+        let names: BTreeSet<&str> = then.keys().chain(now.keys()).copied().collect();
+        let changed = names
+            .into_iter()
+            .filter(|name| then.get(name) != now.get(name));
+        Some(changed.map(str::to_owned).collect())
+    }
+
+    pub fn is_what_was_copied(&self, relative: &str, copy: &Path) -> bool {
+        let never_copied = |name: &String| name.split('/').any(|part| part.starts_with('.'));
+        match self.file(relative) {
+            Some(file) => sha256_file(copy).is_some_and(|digest| digest == file.digest),
+            None => self
+                .changed_in(relative, copy)
+                .is_some_and(|changed| changed.iter().all(never_copied)),
+        }
+    }
+
+    fn contents_beneath(&self, relative: &str) -> BTreeMap<&str, &str> {
+        let inside = |name| match relative {
+            "" => Some(name),
+            relative => str::strip_prefix(name, relative)?.strip_prefix('/'),
+        };
+        self.files
+            .iter()
+            .filter_map(|(name, file)| Some((inside(name.as_str())?, file.digest.as_str())))
+            .collect()
+    }
+}
+
 fn walk_tree(root: &Path, visit: &mut dyn FnMut(&Path, &std::fs::Metadata) -> bool) -> bool {
     let Ok(meta) = std::fs::symlink_metadata(root) else {
         return false;
@@ -216,4 +266,62 @@ pub fn discard(path: &Path) {
         path.to_path_buf()
     };
     let _ = std::fs::remove_dir_all(doomed);
+}
+
+#[cfg(test)]
+mod copied_tests {
+    use super::*;
+
+    #[test]
+    fn a_copy_counts_only_while_every_file_is_the_one_that_was_checked() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path().join("kit");
+        std::fs::create_dir_all(root.join("ext/inner")).unwrap();
+        std::fs::create_dir_all(root.join("ext-other")).unwrap();
+        for file in ["ext/a.js", "ext/inner/b.js", "ext/.notes", "ext-other/c.js"] {
+            std::fs::write(root.join(file), file).unwrap();
+        }
+        std::fs::write(root.join("packed.crx"), "packed").unwrap();
+        let pinned = tree_pinned(&root).unwrap();
+        let copied = |relative: &str| pinned.is_what_was_copied(relative, &root.join(relative));
+        assert!(copied("ext") && copied("ext/inner") && copied("packed.crx"));
+        std::fs::remove_file(root.join("ext/.notes")).unwrap();
+        assert!(copied("ext"), "hidden files are never copied");
+        assert!(!pinned.is_what_was_copied("ext", &root.join("ext-other")));
+        assert!(!pinned.is_what_was_copied("ext", &root.join("gone")));
+        assert!(!pinned.is_what_was_copied("gone", &root.join("ext")));
+
+        std::fs::write(root.join("ext/new.js"), "new").unwrap();
+        assert!(!copied("ext") && copied("ext/inner"), "a file was added");
+        std::fs::remove_file(root.join("ext/new.js")).unwrap();
+        std::fs::write(root.join("ext/inner/b.js"), "other").unwrap();
+        std::fs::write(root.join("packed.crx"), "other!").unwrap();
+        assert!(!copied("ext") && !copied("packed.crx"), "a file was edited");
+        assert_eq!(
+            pinned.changed_in("", &root).unwrap(),
+            vec!["ext/.notes", "ext/inner/b.js", "packed.crx"]
+        );
+        std::fs::remove_file(root.join("ext/inner/b.js")).unwrap();
+        assert!(!copied("ext"), "a file is missing");
+    }
+}
+
+#[cfg(test)]
+mod replaced_tests {
+    use super::*;
+
+    #[test]
+    fn a_replaced_file_of_the_same_length_and_times_changes_the_tree() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path().join("kit");
+        std::fs::create_dir(&root).unwrap();
+        let [file, other] = [root.join("main.js"), scratch.path().join("other")];
+        std::fs::write(&file, "three").unwrap();
+        std::fs::write(&other, "seven").unwrap();
+        ardia_fs::file_id::give_the_same_times([&file, &other]);
+        let before = tree_stamp(&root).unwrap();
+        assert_eq!(tree_stamp(&root).unwrap(), before);
+        std::fs::rename(&other, &file).unwrap();
+        assert_ne!(tree_stamp(&root).unwrap(), before);
+    }
 }

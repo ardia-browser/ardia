@@ -150,7 +150,7 @@ async function holdCargoSlot({ root, env, cleanup }, name, args = []) {
 }
 
 function cargoEnv(env) {
-  const out = { ...env, AC_CARGO_BUILD_SLOTS: "2", AC_CARGO_CHECK_SLOTS: "1", RUSTC_WRAPPER: "", ARDIA_WARM_SEED: "0", AC_OWNER_MAC_MARKER: join(tmpdir(), "no-owner-mac-marker-here"), AC_CARGO_CAP_FILE: join(tmpdir(), "no-cargo-cap-here") };
+  const out = { ...env, AC_CARGO_BUILD_SLOTS: "2", AC_CARGO_CHECK_SLOTS: "1", RUSTC_WRAPPER: "", ARDIA_WARM_SEED: "0", ARDIA_TIDY_TARGET: "0", AC_OWNER_MAC_MARKER: join(tmpdir(), "no-owner-mac-marker-here"), AC_CARGO_CAP_FILE: join(tmpdir(), "no-cargo-cap-here") };
   for (const name of ["AC_LOCKED_CARGO_SLOT", "AC_LOCKED_STARTED", "AC_LOCKED_QUIET_BUSY", "AC_CARGO_FLOOR_GB", "ARDIA_DISK_GUARDED", "CI"]) delete out[name];
   return out;
 }
@@ -485,7 +485,7 @@ describe("locked", { concurrency }, () => {
     const { env } = lock;
     const release = await holdLock(lock, "perflab");
     const take = spawn(locked, ["perflab", "--take", "waiter", "--wait", "40"], { env: { ...env, AC_LOCKED_SLICE: "1" }, stdio: ["ignore", "ignore", "pipe"], detached: true });
-    const exited = new Promise((resolve) => take.once("exit", (code, signal) => resolve(code ?? signal)));
+    const exited = new Promise((resolve) => take.once("close", (code, signal) => resolve(code ?? signal)));
     lock.cleanup(() => endGroup(take));
     let stderr = "";
     take.stderr.on("data", (chunk) => (stderr += chunk));
@@ -637,7 +637,7 @@ describe("locked", { concurrency }, () => {
       let stderr = "";
       child.stderr.on("data", (chunk) => (stderr += chunk));
       cleanup(() => endGroup(child));
-      return new Promise((resolve) => child.once("exit", (code) => resolve({ code, stderr: () => stderr })));
+      return new Promise((resolve) => child.once("close", (code) => resolve({ code, stderr: () => stderr })));
     });
     const results = await Promise.all(callers);
     for (const { code, stderr } of results) assert.equal(code, 0, stderr());

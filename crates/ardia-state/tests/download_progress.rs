@@ -586,7 +586,12 @@ type Edit = Box<dyn Fn(&mut Download)>;
 #[test]
 fn only_a_progress_tick_skips_saving_download_history() {
     use ardia_state::downloads::{DownloadFailureReason, DownloadState};
-    let state = live_state();
+    let mut opened = live_state();
+    std::sync::Arc::make_mut(&mut opened.downloads).upsert(Download {
+        tab: Some(5),
+        ..live(MB, MB)
+    });
+    let state = opened;
     let shown = || Download::clone(state.downloads.get("live").unwrap());
     let mut progress = shown();
     progress.received += MB;
@@ -623,6 +628,7 @@ fn only_a_progress_tick_skips_saving_download_history() {
             Box::new(|d| d.off_the_record = Some(false)),
         ),
         ("staging", Box::new(|d| d.staging = Some("stage".into()))),
+        ("tab", Box::new(|d| d.tab = Some(7))),
         (
             "extra",
             Box::new(|d| {
@@ -975,7 +981,7 @@ mod differential {
                     }
                     (Op::Clear, _) => {
                         prop_assert_eq!(
-                            list.clear_inactive(),
+                            list.clear_inactive_where(|_| true),
                             reference.drop_where(|d| !d.is_active())
                         );
                     }

@@ -72,14 +72,17 @@ struct DuoSidebar: View {
     }
     .accessibilityElement(children: .contain)
     .accessibilityLabel(variant == .overlay ? "Sidebar" : "Tabs")
-    .alert(groupEditor?.title ?? "", isPresented: groupEditorShown, presenting: groupEditor) { editor in
-      TextField(TabGroupCopy.name, text: $groupName)
-      Button(editor.confirm) { commit(editor) }
-      Button(TabGroupCopy.cancel, role: .cancel) { groupEditor = nil }
+    .asks {
+      $0.alert(groupEditor?.title ?? "", isPresented: groupEditorShown, presenting: groupEditor) { editor in
+        TextField(TabGroupCopy.name, text: $groupName)
+        Button(editor.confirm) { commit(editor) }
+        Button(TabGroupCopy.cancel, role: .cancel) { groupEditor = nil }
+      }
     }
     .task(id: PinsLoad(spaceID: spaces?.currentSpaceID, opening: sidebar.openings)) { await loadPins() }
     .onChange(of: sidebar.openings) { resetIncognito() }
     .onChange(of: model.selectedTab?.id) { resetIncognito() }
+    .hidesInAppSwitcher(whileShowingIncognito: incognito && (variant == .panel || sidebar.isOnScreen))
   }
 
   private var visiblePins: [OmniboxPin] {
@@ -451,7 +454,7 @@ struct DuoSidebar: View {
       return
     }
     let url = session.existingTab(selected.id)?.state.url?.absoluteString ?? selected.url
-    model.send(.openSearch(SearchSession(anchor: .address, query: url, incognito: selected.isPrivate)))
+    model.editAddress(url, incognito: selected.isPrivate)
   }
 
   private func openPinned(_ link: PinnedLink) {

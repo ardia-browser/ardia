@@ -74,12 +74,22 @@ Root: HKCU; Subkey: "Software\Classes\ArdiaHTM\Application"; ValueType: string; 
 Root: HKCU; Subkey: "Software\Classes\ArdiaHTM\Application"; ValueType: string; ValueName: "AppUserModelId"; ValueData: "Ardia.Browser"
 Root: HKCU; Subkey: "Software\Classes\ArdiaHTM\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\Ardia.exe,0"
 Root: HKCU; Subkey: "Software\Classes\ArdiaHTM\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\Ardia.exe"" --single-argument %1"
+Root: HKCU; Subkey: "Software\Classes\ArdiaPDF"; ValueType: string; ValueName: ""; ValueData: "Ardia PDF Document"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\ArdiaPDF"; ValueType: string; ValueName: "AppUserModelId"; ValueData: "Ardia.Browser"
+Root: HKCU; Subkey: "Software\Classes\ArdiaPDF\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "Ardia"
+Root: HKCU; Subkey: "Software\Classes\ArdiaPDF\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\Ardia.exe,0"
+Root: HKCU; Subkey: "Software\Classes\ArdiaPDF\Application"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Browse the web"
+Root: HKCU; Subkey: "Software\Classes\ArdiaPDF\Application"; ValueType: string; ValueName: "ApplicationCompany"; ValueData: "Ardia"
+Root: HKCU; Subkey: "Software\Classes\ArdiaPDF\Application"; ValueType: string; ValueName: "AppUserModelId"; ValueData: "Ardia.Browser"
+Root: HKCU; Subkey: "Software\Classes\ArdiaPDF\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\Ardia.exe,0"
+Root: HKCU; Subkey: "Software\Classes\ArdiaPDF\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\Ardia.exe"" --single-argument %1"
 Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Ardia"; ValueType: string; ValueName: ""; ValueData: "Ardia"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Ardia\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "Ardia"
 Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Ardia\Capabilities"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\Ardia.exe,0"
 Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Ardia\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Browse the web"
 Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Ardia\Capabilities\FileAssociations"; ValueType: string; ValueName: ".htm"; ValueData: "ArdiaHTM"
 Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Ardia\Capabilities\FileAssociations"; ValueType: string; ValueName: ".html"; ValueData: "ArdiaHTM"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Ardia\Capabilities\FileAssociations"; ValueType: string; ValueName: ".pdf"; ValueData: "ArdiaPDF"
 Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Ardia\Capabilities\FileAssociations"; ValueType: string; ValueName: ".shtml"; ValueData: "ArdiaHTM"
 Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Ardia\Capabilities\FileAssociations"; ValueType: string; ValueName: ".svg"; ValueData: "ArdiaHTM"
 Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Ardia\Capabilities\FileAssociations"; ValueType: string; ValueName: ".webp"; ValueData: "ArdiaHTM"
@@ -93,6 +103,7 @@ Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Ardia\shell\open\command
 Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "Ardia"; ValueData: "Software\Clients\StartMenuInternet\Ardia\Capabilities"; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Classes\.htm\OpenWithProgids"; ValueType: string; ValueName: "ArdiaHTM"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Classes\.html\OpenWithProgids"; ValueType: string; ValueName: "ArdiaHTM"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.pdf\OpenWithProgids"; ValueType: string; ValueName: "ArdiaPDF"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Classes\.shtml\OpenWithProgids"; ValueType: string; ValueName: "ArdiaHTM"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Classes\.svg\OpenWithProgids"; ValueType: string; ValueName: "ArdiaHTM"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Classes\.webp\OpenWithProgids"; ValueType: string; ValueName: "ArdiaHTM"; ValueData: ""; Flags: uninsdeletevalue
@@ -253,11 +264,11 @@ begin
   end;
 end;
 
-function ArdiaRuns(Launcher: String): Boolean;
+function ArdiaRuns(Launcher: String; IfUnknown: Boolean): Boolean;
 var
   Locator, Service, Found: Variant;
 begin
-  Result := True;
+  Result := IfUnknown;
   try
     StringChangeEx(Launcher, '\', '\\', True);
     StringChangeEx(Launcher, '''', '\''', True);
@@ -270,6 +281,31 @@ begin
   end;
 end;
 
+function ArdiaLeftOpen: Boolean;
+var
+  Launcher: String;
+  Waited: Integer;
+begin
+  Result := False;
+  if RelaunchAsked or WizardSilent then Exit;
+  Launcher := ExpandConstant('{app}\Ardia.exe');
+  while AppBlocksUpdate and ArdiaRuns(Launcher, False) do
+  begin
+    if MsgBox('Ardia is open, so setup can''t install this version yet.' + #13#10#13#10 + 'Choose Quit Ardia in Ardia''s menu, then click Retry. Or click Cancel to install nothing.', mbInformation, MB_RETRYCANCEL) <> IDRETRY then
+    begin
+      Log('Ardia stays open, so nothing is installed');
+      Result := True;
+      Exit;
+    end;
+    Waited := 0;
+    while AppBlocksUpdate and (Waited < 10000) do
+    begin
+      Sleep(250);
+      Waited := Waited + 250;
+    end;
+  end;
+end;
+
 procedure ReopenArdia;
 var
   Launcher: String;
@@ -278,7 +314,7 @@ begin
   Launcher := ExpandConstant('{app}\Ardia.exe');
   if GetSystemMetrics($2000) <> 0 then
     Log('Windows is shutting down, so Ardia stays closed')
-  else if ArdiaRuns(Launcher) then
+  else if ArdiaRuns(Launcher, True) then
     Log('Ardia still runs, so it is not opened again')
   else if Exec(Launcher, '', '', SW_SHOWNORMAL, ewNoWait, Code) then
     Log('Ardia opens again on the version it had')
@@ -293,20 +329,31 @@ begin
   ReopenArdia;
 end;
 
+function WaitLimit: Integer;
+begin
+  Result := StrToIntDef(ExpandConstant('{param:waitlimit|30000}'), 30000);
+  if (Result < 0) or (Result > 30000) then Result := 30000;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Waited, Block: Integer;
 begin
   Result := '';
+  if ArdiaLeftOpen then
+  begin
+    Result := 'Ardia is still open, so nothing was installed or changed. Quit Ardia, then run this installer again.';
+    Exit;
+  end;
   Waited := 0;
-  while RelaunchAsked and AppBlocksUpdate and (Waited < 30000) do
+  while RelaunchAsked and AppBlocksUpdate and (Waited < WaitLimit) do
   begin
     Sleep(250);
     Waited := Waited + 250;
   end;
   if RelaunchAsked and AppBlocksUpdate then
   begin
-    Log('Ardia was still running, or another program kept its files from being replaced, for 30 s, so the update stops without changing it');
+    Log('Ardia was still running, or another program kept its files from being replaced, for ' + IntToStr(Waited) + ' ms, so the update stops without changing it');
     Result := 'Ardia is still running, or another program is using its files, so this update was not installed. Quit Ardia and update again.';
     ReopenArdia;
     Exit;

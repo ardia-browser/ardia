@@ -13,6 +13,7 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
+import { ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
@@ -20,12 +21,14 @@ import { fileURLToPath } from "node:url";
 import {
   CONTROL_PROTOCOL,
   DEFAULT_FPS,
+  DEFAULT_FRAME,
   HIGH_FPS,
   LAUNCHSERVICES_HELPER,
   MAX_DATA_DIR_BYTES,
   SCENARIOS,
   SLOW_PAGE,
   bundleShortVersion,
+  buildSessionSeed,
   buildSideBySideFilterGraph,
   UsageError,
   assertMotionCoverage,
@@ -36,6 +39,7 @@ import {
   clampKeyframeSec,
   computeSyncOffsets,
   executePlan,
+  serveBurstyPage,
   serveSlowPage,
   getScenario,
   makeBadgePng,
@@ -53,6 +57,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 const cli = join(here, "film-flow");
 
 const EXPECTED_SCENARIOS = [
+  "settings-page",
+  "sidebar-grain",
   "omnibox",
   "sidebar",
   "sidebar-peek",
@@ -66,6 +72,7 @@ const EXPECTED_SCENARIOS = [
   "group-merge",
   "peek",
   "split-view",
+  "profile-switch",
   "swipe-history",
   "page-overlays",
   "update-button",
@@ -74,7 +81,9 @@ const EXPECTED_SCENARIOS = [
   "settings-strip-modes",
   "settings-filter-lists",
   "page-loading",
+  "page-loading-bursts",
   "tab-clone",
+  "tab-hover-card-glass",
   "close-last-tab-home",
   "settings-rule-drag",
   "cmd-t-pinned",
@@ -82,6 +91,21 @@ const EXPECTED_SCENARIOS = [
 ];
 
 process.env.ARDIA_FILM_PLATFORM = "darwin";
+
+test("tab-hover-card-glass aims both moves at the first row below the toolbar-aligned divider", () => {
+  const scenario = SCENARIOS["tab-hover-card-glass"];
+  const seed = buildSessionSeed({ scenario, mode: "light" });
+  assert.deepEqual(seed.windows[0].frame, DEFAULT_FRAME);
+  assert.deepEqual(seed.tabs.map((tab) => tab.pinned), [false]);
+  const firstRowTop = 54;
+  const toolbarBottom = 9 + 41;
+  const dividerHeight = 21;
+  const rowHeight = 34;
+  const lift = Math.max(0, firstRowTop + dividerHeight / 2 - toolbarBottom);
+  const y = Math.round(firstRowTop - lift + dividerHeight + rowHeight / 2);
+  const hover = scenario.actions.find((step) => step.label === "hover-tab");
+  assert.deepEqual(hover.params.actions, [{ type: "move", x: 90, y }, { type: "move", x: 100, y }]);
+});
 
 test("a step with a fallback asks the older method when the newer one fails, and renames what it answers", async () => {
   const asked = [];
@@ -129,7 +153,7 @@ test("a scenario that holds its frames pads both sides so a static window still 
   assert.match(held, /\[0:v\]setpts=PTS-STARTPTS,fps=60,tpad=stop_mode=clone:stop_duration=27,setsar=1\[left_t\]/);
   assert.match(held, /\[1:v\]setpts=PTS-STARTPTS,fps=60,tpad=stop_mode=clone:stop_duration=27,setsar=1\[right_t\]/);
   assert.doesNotMatch(buildSideBySideFilterGraph(), /tpad/);
-  const holds = { "settings-filter-lists": 27, "settings-profile-theme": 2, "close-last-tab-home": 9 };
+  const holds = { "settings-page": 2, "settings-filter-lists": 27, "settings-profile-theme": 2, "close-last-tab-home": 9 };
   for (const [name, seconds] of Object.entries(holds)) assert.equal(SCENARIOS[name].holdSec, seconds);
   for (const name of EXPECTED_SCENARIOS.filter((scenario) => !(scenario in holds))) {
     assert.equal(SCENARIOS[name].holdSec, undefined, `${name} keeps its own length`);
@@ -223,6 +247,43 @@ test("--list and --list --json expose the declarative scenario catalog at 60fps,
     assert.ok(/^(ardia:\/\/|https:\/\/example\.com\/)/.test(item.route), `${item.name} route`);
     assert.ok(item.steps.length > 0, `${item.name} steps`);
     assert.ok(item.keyframes.length >= 2, `${item.name} keyframes`);
+  }
+});
+
+test("settings-page films the page named by --page, from another page and down by --scroll", () => {
+  const fixtureHome = makeShortFixtureHome();
+  try {
+    const sides = ["--before", "/tmp/before/Ardia.app", "--after", "/tmp/after/Ardia.app", "--out", "/tmp/out.mp4", "--dry-run", "--json"];
+    const film = (...args) => runCliProc(["--scenario", ...args, ...sides], { HOME: fixtureHome });
+    const planned = (...args) => {
+      const result = film("settings-page", ...args);
+      assert.equal(result.status, 0, result.stderr);
+      return JSON.parse(result.stdout);
+    };
+    const steps = (plan) => plan.passes[0].actions.filter((action) => action.type === "rpc").map((action) => action.params.url ?? action.params.actions[0].dy);
+    const engine = planned("--page", "webEngine", "--scroll", "600");
+    assert.equal(engine.scenario.window, "settings");
+    assert.equal(engine.scenario.route, "ardia://settings/webEngine");
+    assert.deepEqual(steps(engine), ["ardia://settings/general", "ardia://settings/webEngine", -600]);
+    assert.equal(engine.passes[0].syncAnchor.label, "open-page");
+    assert.equal(engine.passes[0].sideBySide.holdSec, 2);
+    assert.deepEqual(engine.passes[0].keyframes.map((kf) => kf.label), ["another-page", "page", "scrolled"]);
+    assert.deepEqual(steps(planned("--page", "General")), ["ardia://settings/tabs", "ardia://settings/General"]);
+
+    for (const [args, says] of [
+      [["settings-page"], /needs --page <name>/],
+      [["settings-page", "--page", "../newtab"], /--page is a name such as/],
+      [["settings-page", "--page", "tabs", "--scroll", "0"], /--scroll must be a whole number/],
+      [["settings-page", "--page", "tabs", "--scroll", "far"], /--scroll must be a whole number/],
+      [["omnibox", "--page", "tabs"], /are for scenario "settings-page", not "omnibox"/],
+      [["omnibox", "--scroll", "5"], /are for scenario "settings-page", not "omnibox"/],
+    ]) {
+      const refused = film(...args);
+      assert.equal(refused.status, 64, args.join(" "));
+      assert.match(refused.stderr, says);
+    }
+  } finally {
+    rmSync(fixtureHome, { recursive: true, force: true });
   }
 });
 
@@ -944,24 +1005,57 @@ test("page overlay keyframes follow both recordings' actions despite unequal RPC
   }
 });
 
-test("the slow page holds its headers, then streams its body in chunks, so a load lasts long enough to film", async () => {
-  const served = await serveSlowPage({ headerDelayMs: 120, chunks: 3, chunkMs: 60 });
+test("the slow page holds its headers, then streams its body in chunks, so a load lasts long enough to film", async (t) => {
+  const events = [];
+  const writeHead = ServerResponse.prototype.writeHead;
+  t.mock.method(ServerResponse.prototype, "writeHead", function (...args) {
+    events.push("headers");
+    return writeHead.apply(this, args);
+  });
+  const schedule = (run, ms) => setTimeout(() => {
+    events.push(ms);
+    run();
+  }, 0);
+  const served = await serveSlowPage({ headerDelayMs: 120, chunks: 3, chunkMs: 60, schedule });
   try {
-    const asked = Date.now();
     const response = await fetch(served.url);
-    const headersAfter = Date.now() - asked;
     const body = await response.text();
-    const bodyAfter = Date.now() - asked;
     assert.equal(response.status, 200);
     assert.match(response.headers.get("content-type"), /^text\/html/);
-    assert.ok(headersAfter >= 110, `headers came after ${headersAfter} ms`);
-    assert.ok(bodyAfter - headersAfter >= 150, `the body streamed for ${bodyAfter - headersAfter} ms`);
-    assert.match(body, /Chunk 3 of 3/);
+    assert.deepEqual(events, [120, "headers", 60, 60, 60]);
+    assert.deepEqual(body.match(/Chunk \d+ of 3/g), ["Chunk 1 of 3", "Chunk 2 of 3", "Chunk 3 of 3"]);
     assert.match(body, /Loaded\./);
   } finally {
     served.close();
   }
   assert.ok(SLOW_PAGE.headerDelayMs + SLOW_PAGE.chunks * SLOW_PAGE.chunkMs >= 6000);
+});
+
+test("the bursty page announces every stylesheet at once and sends each piece at its arrival time", async () => {
+  const held = [];
+  const schedule = (run, ms) => {
+    held.push(ms);
+    return setTimeout(run, 0);
+  };
+  const served = await serveBurstyPage({ arrivals: [300, 360, 440, 520, 640, 700, 1500], now: () => 1000, schedule });
+  try {
+    const body = await (await fetch(served.url)).text();
+    const sheets = [...body.matchAll(/href="([^"]+)"/g)].map((match) => match[1]);
+    assert.equal(sheets.length, 6);
+    const sizes = [];
+    for (const sheet of sheets) {
+      const response = await fetch(new URL(sheet, served.url));
+      const bytes = (await response.arrayBuffer()).byteLength;
+      assert.equal(response.headers.get("content-type"), "text/css");
+      assert.equal(Number(response.headers.get("content-length")), bytes);
+      sizes.push(bytes);
+    }
+    assert.deepEqual(held, [300, 1500, 360, 440, 520, 640, 700]);
+    assert.ok(sizes[0] > sizes[1], "the first stylesheet carries the seventh arrival");
+    assert.equal((await fetch(new URL("/favicon.ico", served.url))).status, 404);
+  } finally {
+    served.close();
+  }
 });
 
 test("page-loading opens the slow page it serves for each side and closes it afterwards", async () => {

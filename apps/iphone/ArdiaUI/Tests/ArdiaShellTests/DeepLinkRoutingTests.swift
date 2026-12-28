@@ -127,6 +127,25 @@ struct DeepLinkRoutingTests {
     #expect(!model.isIncognito)
   }
 
+  @Test(arguments: [
+    "ardiarust://search", "ardiarust://search?sig=secret", "ardiarust://search?q=swift", "ardiarust://search?q=swift&sig=secret",
+    "ardiarust://voice", "ardiarust://voice?sig=secret", "ardiarust://incognito",
+  ])
+  func `a plain search replaces an open incognito search and keeps an open regular one`(text: String) throws {
+    let routing = DeepLinkRoutingTests(report: OutboxReport(), searches: false)
+    let model = routing.model
+    model.canSearchByVoice = { false }
+    try routing.open("ardiarust://incognito?sig=secret")
+    let incognitoEpoch = model.searchEpoch
+    try routing.open(text)
+    #expect(model.shell.search?.incognito == false)
+    #expect(!model.isIncognito)
+    #expect(model.searchEpoch != incognitoEpoch)
+    let regularEpoch = model.searchEpoch
+    try routing.open(text)
+    #expect(model.searchEpoch == regularEpoch)
+  }
+
   @Test func `an open link closes what covers the page`() throws {
     model.send(.present(.library(.history)))
     model.send(.present(.archive))
@@ -154,11 +173,14 @@ struct DeepLinkRoutingTests {
       asked.append(id)
       return (try? core.apply(.open(url: "https://restored.example/", isPrivate: false, fromAnotherApp: false), nowMs: 9)) != nil
     }
+    var followed: [String?] = []
+    model.followSpace = { id, _ in followed.append(id) }
     model.send(.present(.archive))
     try open("ardiarust://tab/archived-7?sig=secret")
     await backgroundWorkFinished()
     #expect(model.shell.sheet == nil)
     #expect(asked == ["ARCHIVED-7"])
+    #expect(followed.last == .some(model.selectedTab?.id))
     #expect(model.selectedTab?.url == "https://restored.example/")
     #expect(model.shell.surface == .browsing)
   }

@@ -19,10 +19,12 @@ use ardia_state::persistence::documents;
 
 use crate::bookmark_merge::{ImportedFolder, ImportedFolders, import_into_tree};
 use crate::coordinator::AppCoordinator;
+use crate::import_run::read::patience::{NO_ANSWER, PROFILES, Patience};
 
 mod browsers;
 mod discovery;
 mod paths;
+mod platform;
 
 pub use browsers::{BROWSERS, windows_data_path, windows_roaming_path};
 pub use discovery::*;
@@ -80,22 +82,20 @@ pub fn resolve_source(source: &str, home: Option<&Path>) -> Result<ImportSource,
 }
 
 fn profile_to_import(browser: &BrowserDefinition, root: PathBuf) -> PathBuf {
-    if browser.root_is_profile {
-        return root;
-    }
-    let usual = root.join("Default");
     let found = chromium_profiles(browser, &root);
-    if found
-        .iter()
-        .any(|profile| Path::new(&profile.path) == usual)
-    {
-        return usual;
-    }
-    found
-        .iter()
-        .find(|profile| profile.is_default)
+    let with_id = |id: &str| found.iter().find(|profile| profile.id == id);
+    with_id("Default")
+        .or(with_id("."))
+        .or(found.iter().find(|profile| profile.is_default))
         .or(found.first())
-        .map_or(usual, |profile| PathBuf::from(&profile.path))
+        .map(|profile| PathBuf::from(&profile.path))
+        .unwrap_or_else(|| {
+            if browser.root_is_profile {
+                root
+            } else {
+                root.join("Default")
+            }
+        })
 }
 
 pub fn read_source(source: &ImportSource) -> Result<BookmarkNode, String> {
@@ -310,7 +310,11 @@ pub fn start(coordinator: &AppCoordinator, source: String, profile: ProfileId) {
         .name("ardia-import-plan".into())
         .spawn(move || {
             let _counting = carried.enter();
-            let plan = plan_for_browser(request, profile, user_home().as_deref());
+            let plan = Patience::unheard(&dropped)
+                .part(&PROFILES, move |_| {
+                    plan_for_browser(request, profile, user_home().as_deref())
+                })
+                .unwrap_or_else(|| Err(NO_ANSWER.to_owned()));
             if let Some(coordinator) = me.upgrade() {
                 coordinator.post(move |coordinator| {
                     start_if_still_asked(coordinator, &dropped, &asked, plan);
@@ -454,7 +458,7 @@ impl AppCoordinator {
             if let Some(run) = run {
                 self.update_import(run, |progress| {
                     if !progress.finished {
-                        progress.fail("Cancelled".to_owned());
+                        progress.fail(ardia_ui::import::CANCELLED.to_owned());
                     }
                 });
             }

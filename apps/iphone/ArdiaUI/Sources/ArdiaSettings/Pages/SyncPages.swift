@@ -82,7 +82,7 @@ struct SyncPage: View {
 
   private var whatYouGet: some View {
     Section {
-      feature("macbook", String(localized: "Your Mac’s Tabs"))
+      feature("macbook", String(localized: "Your Computer’s Tabs"))
       feature("pin.fill", String(localized: "Pinned Tabs and Spaces"))
       feature("paperplane.fill", String(localized: "Send Tabs Both Ways"))
       feature("clock.arrow.circlepath", String(localized: "History and Bookmarks"))
@@ -144,15 +144,17 @@ struct SyncPage: View {
     } header: {
       Text("This iPhone")
     } footer: {
-      Text("Shown on your Mac. Encrypted so only your devices can read it.")
+      Text("Shown on your computer. Encrypted so only your devices can read it.")
         .textRole(.tiny)
     }
     Section {
       SettingsActionRow(title: String(localized: "Stop Syncing…"), systemImage: "stop.circle.fill", isBusy: services.isBusy.contains(.stopping), role: .destructive) { confirmingStop = true }
-        .confirmationDialog(String(localized: "Stop Syncing This Device?"), isPresented: $confirmingStop, titleVisibility: .visible) {
-          Button(String(localized: "Stop Syncing"), role: .destructive) { actions.run(.stopSyncing) }
-        } message: {
-          Text("To sync again, you’ll need your Mac’s code or your recovery phrase.")
+        .asks {
+          $0.confirmationDialog(String(localized: "Stop Syncing This Device?"), isPresented: $confirmingStop, titleVisibility: .visible) {
+            Button(String(localized: "Stop Syncing"), role: .destructive) { actions.run(.stopSyncing) }
+          } message: {
+            Text("To sync again, you’ll need your computer’s code or your recovery phrase.")
+          }
         }
     } footer: {
       Text("This iPhone stops syncing. Its tabs stay here.")
@@ -188,7 +190,7 @@ struct SyncConnectPage: View {
     Form {
       SettingsHeroView(title: SettingsPage.syncConnect.title, subtitle: nil, systemImage: "macbook.and.iphone", tint: SettingsTint.blue) { EmptyView() }
       Section {
-        SetupStep(number: 1, title: String(localized: "Show the Code on Your Mac"), detail: SettingsCopy.macHint, progress: progress.phraseAdded ? .done : .current) {
+        SetupStep(number: 1, title: String(localized: "Show the Code on Your Computer"), detail: SettingsCopy.macHint, progress: progress.phraseAdded ? .done : .current) {
           if progress.phraseAdded {
             let layout = dynamicTypeSize.isAccessibilitySize
               ? AnyLayout(VStackLayout(alignment: .leading, spacing: Spacing.tight))
@@ -202,6 +204,7 @@ struct SyncConnectPage: View {
               Button(String(localized: "Change")) { path.append(.syncWords) }
                 .buttonStyle(.ardia(.borderless))
                 .fixedSize()
+                .disabled(progress.isConnecting)
             }
           } else {
             let stacked = width - 102 < 380 * Typography.fontScale(for: dynamicTypeSize)
@@ -220,7 +223,7 @@ struct SyncConnectPage: View {
             }
           }
         }
-        SetupStep(number: 2, title: String(localized: "Choose the Ardia Sync Folder"), detail: progress.folderProblem ?? String(localized: "Choose the folder your Mac made in iCloud Drive."), progress: progress.phraseAdded ? .current : .upcoming) {
+        SetupStep(number: 2, title: String(localized: "Choose the Ardia Sync Folder"), detail: progress.folderProblem ?? String(localized: "Choose the folder your computer syncs to, for example in iCloud Drive."), progress: progress.phraseAdded ? .current : .upcoming) {
           if progress.phraseAdded {
             Button { actions.run(.chooseFolder) } label: {
               Text(progress.isConnecting ? String(localized: "Connecting…") : String(localized: "Choose Folder…"))
@@ -303,7 +306,7 @@ struct PhrasePage: View {
           if !path.isEmpty { path.removeLast() }
           if path.last != .syncConnect { path.append(.syncConnect) }
         }
-        .disabled(!status.isValid)
+        .disabled(!status.isValid || services.connect.isConnecting)
       }
     }
   }
@@ -333,7 +336,7 @@ struct ScannerCover: View {
       case .scanning, .rejected:
         VStack(spacing: Spacing.page) {
           VStack(spacing: Spacing.tight) {
-            Text("Scan the Code on Your Mac").textRole(.title).foregroundStyle(.white)
+            Text("Scan the Code on Your Computer").textRole(.title).foregroundStyle(.white)
             Text(SettingsCopy.macHint).textRole(.tiny).foregroundStyle(.white.opacity(0.75)).multilineTextAlignment(.center)
           }
           .padding(.horizontal, Spacing.large)
@@ -360,11 +363,11 @@ struct ScannerCover: View {
         }
         .padding(.vertical, Spacing.large)
       case .denied:
-        message(String(localized: "Allow Camera Access"), detail: String(localized: "Ardia needs the camera to scan the code on your Mac."), systemImage: "gearshape", action: String(localized: "Open Settings")) {
+        message(String(localized: "Allow Camera Access"), detail: String(localized: "Ardia needs the camera to scan the code on your computer."), systemImage: "gearshape", action: String(localized: "Open Settings")) {
           if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
         }
       case .unavailable:
-        message(String(localized: "Can’t Scan on This iPhone"), detail: String(localized: "Enter the recovery phrase from your Mac instead."), systemImage: "camera", action: SettingsCopy.enterRecoveryPhrase, run: enterPhrase)
+        message(String(localized: "Can’t Scan on This iPhone"), detail: String(localized: "Enter the recovery phrase from your computer instead."), systemImage: "camera", action: SettingsCopy.enterRecoveryPhrase, run: enterPhrase)
       }
     }
     .overlay(alignment: .topLeading) {

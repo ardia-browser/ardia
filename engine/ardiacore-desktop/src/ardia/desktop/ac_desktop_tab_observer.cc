@@ -8,9 +8,11 @@
 #include "ardia/core/ac_host_visibility.h"
 #include "ardia/desktop/ac_desktop_crash.h"
 #include "ardia/desktop/ac_desktop_engine_api.h"
+#include "ardia/desktop/ac_desktop_page_in_use.h"
 #include "ardia/desktop/ac_desktop_tab_calls.h"
 #include "base/functional/bind.h"
 #include "base/location.h"
+#include "base/no_destructor.h"
 #include "base/process/kill.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/stringprintf.h"
@@ -23,6 +25,7 @@
 #include "components/favicon/content/content_favicon_driver.h"
 #include "components/find_in_page/find_notification_details.h"
 #include "components/find_in_page/find_tab_helper.h"
+#include "components/javascript_dialogs/app_modal_dialog_controller.h"
 #include "components/sessions/content/session_tab_helper.h"
 #include "components/zoom/zoom_controller.h"
 #include "content/public/browser/media_session.h"
@@ -112,6 +115,18 @@ std::string PrimaryFrameOrigin(content::WebContents* contents) {
   return origin.opaque() ? std::string() : origin.Serialize();
 }
 
+class PageQuestionObserver : public javascript_dialogs::AppModalDialogObserver {
+ public:
+  void Notify(javascript_dialogs::AppModalDialogController* dialog) override {
+    content::WebContents* contents = dialog->web_contents();
+    DesktopTabObserver* tab =
+        contents ? DesktopTabObserver::FromWebContents(contents) : nullptr;
+    if (tab) {
+      tab->Send("questionShown", base::DictValue());
+    }
+  }
+};
+
 }
 
 WEB_CONTENTS_USER_DATA_KEY_IMPL(DesktopTabObserver);
@@ -163,6 +178,7 @@ DesktopTabObserver* DesktopTabObserver::Attach(
     observer->delegate_ = std::move(delegate);
   }
   if (observer) {
+    static base::NoDestructor<PageQuestionObserver> page_questions;
     DevToolsWindow::ardia_devtools_changed = [](content::WebContents* tab) {
       if (auto* bound = DesktopTabObserver::FromWebContents(tab)) {
         bound->SetDevToolsOpen(
@@ -174,6 +190,7 @@ DesktopTabObserver* DesktopTabObserver::Attach(
     if (observer->media_session_sample_.active) {
       observer->UpdateNowPlaying();
     }
+    WatchPostedDocuments(contents);
     TrackDesktopAutofillFocus(contents);
     if (observer->delegate_.watch_escape_shortcut) {
       observer->WatchKeys();

@@ -27,7 +27,7 @@ async function run(fault, ...more) {
     const child = spawn(process.execPath, [here("kill-while-deleting.mjs"), "--app", appIn(home, "libardia_app.so"), "--jobs", "4", "--report", join(home, "report.json"), ...more], { env: { ...process.env, HOME: home, FAKE_ARDIA: fault, KILL_WHILE_DELETING_PACE: "0.25" } });
     let said = "";
     for (const stream of [child.stdout, child.stderr]) stream.on("data", (chunk) => { said += chunk; });
-    const status = await new Promise((done) => { child.once("exit", done); });
+    const status = await new Promise((done) => { child.once("close", done); });
     return { status, said, report: JSON.parse(readFileSync(join(home, "report.json"), "utf8")), kept: readdirSync(home).filter((name) => name.startsWith(".ardia-kill-")), cases: readdirSync(home).filter((name) => name.startsWith(".ardia-kill-")).flatMap((name) => readdirSync(join(home, name))).filter((name) => /^c\d+$/.test(name)) };
   } finally {
     rmSync(home, { recursive: true, force: true });
@@ -57,6 +57,8 @@ test("kills of the app", unix, async (t) => {
     ["data-first", 1, /the save wasn't finished, but data of (gone|guest) was already gone/, ["--only", "saving"]],
     ["forgets", 1, /cookies left: /, ["--only", "saved"]],
     ["neighbour", 1, /the neighbour's files changed: touched/, ["--only", "own saved"]],
+    ["opens-neighbour", 1, /FAIL {2}ordinary restarts\n {6}two restarts changed 1 files in Profile neighbour, which no window uses: LOG\n/, ["--only", "restarts"]],
+    ["crashes", 1, /FAIL {2}ordinary restarts\n {6}start 1 didn't quit cleanly: SIGKILL\n {6}start 2 didn't quit cleanly: SIGKILL\n/, ["--only", "restarts"]],
     ["keeps-name", 1, /still mentioned in names\.json/, ["--only", "shared saved"]],
     ["loses-history", 1, /gone came back without its history/, ["--only", "own confirmed+0ms"]],
     ["saves-first", 2, /NOT REACHED {2}own: no kill landed before the save\nNOT REACHED {2}shared: no kill landed before the save/, ["--only", "confirmed+0ms"]],
@@ -68,6 +70,7 @@ test("kills of the app", unix, async (t) => {
     assert.match(result.said, said);
     assert.equal(result.kept.length, status === 1 ? 1 : 0, "the throwaway folder is kept only after a failure");
     if (status === 0) {
+      assert.match(result.said, /PASS {2}ordinary restarts\n/);
       const landings = new Set(result.report.results.map((one) => `${one.scenario} ${one.killed}`));
       for (const scenario of ["own", "shared"]) for (const where of ["before the save", "during the save", "after the save", "while the data went"]) assert.ok(landings.has(`${scenario} ${where}`), `${scenario} ${where}\n${result.said}`);
     }
@@ -90,7 +93,7 @@ test("a build that could open the real profile is refused before anything starts
     const child = spawn(process.execPath, [here("kill-while-deleting.mjs"), "--app", app], { env: { ...process.env, HOME: home } });
     let said = "";
     child.stderr.on("data", (chunk) => { said += chunk; });
-    assert.equal(await new Promise((done) => { child.once("exit", done); }), 64);
+    assert.equal(await new Promise((done) => { child.once("close", done); }), 64);
     assert.match(said, /Nothing was started/);
     assert.deepEqual(readdirSync(home), ["app"]);
   } finally {
@@ -114,7 +117,7 @@ test("a home folder too long for the control socket is refused before the app st
     const child = spawn(process.execPath, [here("kill-while-deleting.mjs"), "--app", appIn(home, "libardia_app.so")], { env: { ...process.env, HOME: long } });
     let said = "";
     child.stderr.on("data", (chunk) => { said += chunk; });
-    assert.notEqual(await new Promise((done) => { child.once("exit", done); }), 0);
+    assert.notEqual(await new Promise((done) => { child.once("close", done); }), 0);
     assert.match(said, /too long for Ardia's control socket/);
     assert.deepEqual(readdirSync(long), []);
   } finally {
@@ -149,6 +152,6 @@ test("wrong usage says how to use it and starts nothing", async () => {
   const child = spawn(process.execPath, [here("kill-while-deleting.mjs"), "--app", "/nowhere"]);
   let said = "";
   child.stderr.on("data", (chunk) => { said += chunk; });
-  assert.equal(await new Promise((done) => { child.once("exit", done); }), 64);
+  assert.equal(await new Promise((done) => { child.once("close", done); }), 64);
   assert.match(said, /usage: node scripts\/agent\/kill-while-deleting\.mjs/);
 });

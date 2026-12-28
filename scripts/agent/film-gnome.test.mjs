@@ -370,6 +370,11 @@ except film.Problem as problem:
 test("the before side is the newest kept main build at or before the branch's fork", (t) => {
   assert.deepEqual(github(t, [["later", "main", true], ["fork", "main", false], ["old", "main", true], ["change", "change", true]]), [3, 4]);
   assert.deepEqual(github(t, [["later", "main", true], ["old", "main", false], ["change", "change", true]]), [1, 3]);
-  assert.match(github(t, [["later", "main", true], ["change", "change", false]]), /kept for one day.*gh workflow run linux\.yml .* -f cpu=x64 -f build=app /);
+  assert.match(github(t, [["later", "main", true], ["change", "change", false]]), /kept for one day.*scripts\/agent\/start-workflow linux\.yml .* -f cpu=x64 -f build=app /);
   assert.match(github(t, [["fork", "main", false], ["change", "change", true]]), /no recent main build/);
+});
+
+test("a command that hangs is stopped and named", () => {
+  const said = python("try:\n    film.output('sleep', '600', limit=1)\nexcept film.Problem as problem:\n    print(problem)");
+  assert.match(said, /^sleep 600 failed: .*still running after 1 s[^]*stopped sleep and everything it started at the 1 s deadline$/);
 });

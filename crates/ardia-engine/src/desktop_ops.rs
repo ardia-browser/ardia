@@ -595,8 +595,10 @@ impl<T: DesktopTransport> DesktopEngine<T> {
         profile: EngineProfileId,
         kind: ExtensionViewKind,
     ) -> EngineResult<Option<EngineTabId>> {
+        let view = json!(kind);
         let payload = json!({
-            "op": "openExtensionView", "source": source, "url": url, "profile": profile, "kind": kind
+            "op": "openExtensionView", "source": source, "url": url, "profile": profile,
+            "kind": view["kind"], "request": view["request"]
         });
         self.open_by_op(window, profile, true, payload)
     }
@@ -1305,12 +1307,36 @@ mod tests {
     }
 
     #[test]
+    fn the_linux_engine_is_told_to_ask_before_a_quit_it_starts() {
+        let s = setup(true);
+        s.engine.ask_before_terminating().unwrap();
+        let asks = json!({ "op": "askBeforeTerminating", "enabled": true });
+        assert_eq!(*s.host.calls.lock(), [("engine.op".into(), asks, 0)]);
+
+        for (backend, v2) in [
+            (EngineBackend::Linux, false),
+            (EngineBackend::Windows, true),
+        ] {
+            let s = setup_backend(backend, v2);
+            assert!(matches!(
+                s.engine.ask_before_terminating(),
+                Err(EngineError::Unsupported(_))
+            ));
+            assert!(s.host.calls.lock().is_empty());
+        }
+
+        let s = setup(true);
+        answer(
+            &s.host,
+            "engine.op askBeforeTerminating",
+            json!({ "error": "unsupported" }),
+        );
+        assert!(s.engine.ask_before_terminating().is_err());
+    }
+
+    #[test]
     fn a_quit_answer_without_an_attempt_never_reaches_the_host() {
         let s = setup(true);
-        assert!(matches!(
-            s.engine.global(GlobalCommand::AskBeforeTerminating),
-            Err(EngineError::Unsupported(_))
-        ));
         assert!(matches!(
             s.engine.global(GlobalCommand::AnswerTerminate {
                 quit: true,
@@ -2087,7 +2113,7 @@ mod tests {
                 s.tab,
                 "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/popup.html",
                 s.profile,
-                ExtensionViewKind::Popup,
+                ExtensionViewKind::Popup { request: Some(7) },
             )
             .unwrap()
             .unwrap();
@@ -2095,6 +2121,7 @@ mod tests {
         assert_eq!((verb.as_str(), native), ("window.op", WINDOW));
         assert_eq!(args["op"], "openExtensionView");
         assert_eq!(args["kind"], "popup");
+        assert_eq!(args["request"], 7);
         assert_eq!(args["source"], key_of(&s));
         let popup_key = args["key"].as_str().unwrap().to_owned();
 

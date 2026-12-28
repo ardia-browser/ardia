@@ -271,7 +271,8 @@ impl AppCoordinator {
         let Some(origin) = ardia_ui::content::toolbar_menus::site_origin(&listed.url) else {
             return;
         };
-        let host = origin.split("://").nth(1).unwrap_or(&origin).to_owned();
+        let host = origin.split("://").nth(1).unwrap_or(&origin);
+        let host = ardia_state::omnibox::url::display_host(host);
         let answer = self.ask_in_window(
             &listed.window_id,
             ardia_ui::Confirmation {
@@ -374,7 +375,7 @@ impl AppCoordinator {
     fn sleep_tabs_from_menu(&self, tabs: Vec<TabId>) {
         self.bridge.lock().lifecycle.menu_sleeps.note(
             &tabs,
-            ardia_state::store::now_ms(),
+            crate::tab_lifecycle::lifecycle_now(),
             crate::counted::token(),
         );
         self.dispatch(Action::SleepTabs { tabs });

@@ -4,6 +4,7 @@ use super::{
     layout_writes::{self, Writer},
     liquid_glass::{
         configure_glass, glass_class, mask_layer, new_glass_view, ns_color, transparent_class,
+        with_disabled_actions,
     },
 };
 use gpui::{
@@ -1048,7 +1049,9 @@ impl CompositedHost {
                 let surface = &self.layers[index];
                 let layer = &surface.layer;
                 if layer.presentsWithTransaction() != like.presentsWithTransaction() {
-                    layer.setPresentsWithTransaction(like.presentsWithTransaction());
+                    with_disabled_actions(|| {
+                        layer.setPresentsWithTransaction(like.presentsWithTransaction())
+                    });
                 }
                 if layer.pixelFormat() != like.pixelFormat() {
                     surface.acquisition.cancel_prefetch();

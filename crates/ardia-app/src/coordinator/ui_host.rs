@@ -40,7 +40,7 @@ impl UiHost for AppCoordinator {
     }
 
     fn tabs_safe_to_clean_up(&self, tabs: Vec<TabId>) -> Vec<TabId> {
-        self.without_typed_text(tabs)
+        self.without_unsaved_work(tabs)
     }
 
     fn conditional_dispatch(&self) -> ardia_ui::host::ConditionalDispatch {
@@ -565,7 +565,6 @@ impl UiHost for AppCoordinator {
         source: ardia_telemetry::SharingSource,
         placement: Option<ardia_telemetry::AskPlacement>,
     ) {
-        crate::webkit::telemetry::set_allowed(on);
         if let Some(dir) = self.config.data_dir.as_deref() {
             crate::ntp_extras::set_sharing(dir, on, source, placement);
         }
@@ -586,11 +585,10 @@ impl UiHost for AppCoordinator {
 
     fn make_default_browser(&self) {
         let consent = ardia_telemetry::counts::consent_in_scope();
-        ardia_telemetry::counts::add_for(consent.as_ref(), "default_browser_prompts_opened", 1);
         if !self.config.background {
             let coordinator = self.weak();
-            crate::system_probe::make_default_browser(move || {
-                if crate::system_probe::reprobe_default_browser() {
+            crate::system_probe::make_default_browser(move |accepted| {
+                if accepted {
                     ardia_telemetry::counts::add_for(
                         consent.as_ref(),
                         "default_browser_prompts_accepted",
@@ -1418,12 +1416,7 @@ impl UiHost for AppCoordinator {
     }
 
     fn focus_page(&self, tab_id: TabId) -> Option<bool> {
-        log::debug!("focusing the page of {tab_id}");
-        if crate::webkit::page::has(&tab_id) {
-            return crate::webkit::page::focus(&tab_id);
-        }
-        self.with_engine_tab(&tab_id, "focus", |engine, id| engine.focus(id));
-        None
+        self.focus_page_of(&tab_id)
     }
 
     fn note_usable_window(&self) {
@@ -1799,7 +1792,9 @@ impl UiHost for AppCoordinator {
 
     fn pages_on_screen(&self, window_id: &WindowId, pages: Vec<ardia_engine::ViewToken>) {
         let window_id = window_id.clone();
-        self.post(move |coordinator| coordinator.note_pages_on_screen(&window_id, pages));
+        self.post_effect_under(crate::counted::token(), move |coordinator| {
+            coordinator.note_pages_on_screen(&window_id, pages);
+        });
     }
 
     fn unregister_gpui_window(&self, window_id: WindowId) {

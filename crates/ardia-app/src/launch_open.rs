@@ -565,7 +565,7 @@ impl AppCoordinator {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::Arc;
 
     use ardia_engine::{BrowserEngine, MockBrowserEngine};
@@ -936,6 +936,52 @@ mod tests {
     }
 
     #[test]
+    fn settings_links_of_another_launch_open_settings_and_no_window() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let store = Arc::new(crate::test_fixtures::fresh_store(
+            ardia_state::ids::IdGen::with_launch("settings-relaunch"),
+        ));
+        let mock = Arc::new(MockBrowserEngine::started());
+        let engine: Arc<dyn BrowserEngine> = mock.clone();
+        let app = AppCoordinator::new(store, engine, CoordinatorConfig::default());
+        app.start();
+        settle(&app);
+        app.take_effects();
+        let before = app.store().snapshot().windows.len();
+        let launch = |urls: &[&str]| {
+            mock.emit(ardia_engine::EngineEvent::OpenUrls {
+                urls: urls.iter().map(|url| (*url).to_owned()).collect(),
+                sender: None,
+                activation: Default::default(),
+                pointer: None,
+            });
+            settle(&app);
+            assert_eq!(app.store().snapshot().windows.len(), before, "{urls:?}");
+            let opened = app.take_effects().into_iter();
+            opened
+                .filter(|effect| {
+                    matches!(effect, crate::coordinator::ShellEffect::OpenSettings { .. })
+                })
+                .count()
+        };
+        for link in [
+            "ardia://settings",
+            "ardia://settings/tabs",
+            "ARDIA://settings/passwords",
+            "chrome://settings/appearance",
+        ] {
+            assert_eq!(launch(&[link]), 1, "{link}");
+        }
+        for refused in ["ardia://settings/nowhere", "ardia://flags"] {
+            assert_eq!(launch(&[refused]), 0, "{refused}");
+        }
+        assert_eq!(
+            launch(&["ardia://settings/nowhere", "ardia://settings/tabs"]),
+            1
+        );
+    }
+
+    #[test]
     fn a_relaunch_asking_for_a_private_or_new_window_opens_one_with_its_links() {
         let _scope = crate::control_scope::ControlScope::isolated();
         let _started = crate::telemetry::test_client::start_isolated(true);
@@ -1096,6 +1142,14 @@ mod tests {
     }
 
     fn app_with_hooks(dir: &std::path::Path, hooks: serde_json::Value) -> Arc<AppCoordinator> {
+        app_with_hooks_on(dir, hooks, Arc::new(MockBrowserEngine::started()))
+    }
+
+    pub(crate) fn app_with_hooks_on(
+        dir: &std::path::Path,
+        hooks: serde_json::Value,
+        engine: Arc<dyn BrowserEngine>,
+    ) -> Arc<AppCoordinator> {
         std::fs::create_dir_all(dir.join("config")).expect("config dir");
         std::fs::write(dir.join("config/hooks.json"), hooks.to_string()).expect("hooks");
         let mut approvals = ardia_state::automation_rules::Approvals::default();
@@ -1112,7 +1166,6 @@ mod tests {
         let store = Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("launch-hooks"),
         ));
-        let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
         let app = AppCoordinator::new(
             store,
             engine,

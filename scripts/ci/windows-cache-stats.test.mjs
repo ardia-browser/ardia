@@ -56,7 +56,7 @@ test("the stats line sizes each kind of file in deps and finds orphaned and dupl
   });
   assert.equal(stats(dir), "Cargo cache pack stats: archive=1.5MB, target=39.0MB, .cargo=3.0MB, " +
     "deps/*.exe=5.0MB, deps/*.rlib=16.0MB, deps/*.rmeta=2.0MB, deps/*.lib=1.0MB, deps/*.dll=2.0MB, deps/*.pdb=1.0MB, " +
-    "build/=3.0MB, .fingerprint/=2.0MB, other=7.0MB, orphaned=3 files/8.0MB, duplicate=2 files/5.0MB");
+    "build/=3.0MB, .fingerprint/=2.0MB, incremental=0.0MB(0s), other=7.0MB, orphaned=3 files/8.0MB, duplicate=2 files/5.0MB");
 });
 
 test("the stats line counts compiler outputs that Cargo keeps in build/<crate>/<hash>/out", (t) => {
@@ -78,7 +78,43 @@ test("the stats line counts compiler outputs that Cargo keeps in build/<crate>/<
   });
   assert.equal(stats(dir), "Cargo cache pack stats: archive=1.0MB, target=22.0MB, .cargo=0.0MB, " +
     "deps/*.exe=7.0MB, deps/*.rlib=10.0MB, deps/*.rmeta=0.0MB, deps/*.lib=0.0MB, deps/*.dll=0.0MB, deps/*.pdb=0.0MB, " +
-    "build/=3.0MB, .fingerprint/=2.0MB, other=0.0MB, orphaned=1 files/5.0MB, duplicate=1 files/4.0MB");
+    "build/=3.0MB, .fingerprint/=2.0MB, incremental=0.0MB(0s), other=0.0MB, orphaned=1 files/5.0MB, duplicate=1 files/4.0MB");
+});
+
+test("the stats line splits the staged incremental state by crate and leaves it out of other", (t) => {
+  const staged = "target/windows-incremental";
+  const dir = fixture(t, {
+    "packed.tar.zst": 1,
+    [`${staged}/ardia_ui-1a/s-h0-aa-svh0/query-cache.bin`]: 20,
+    [`${staged}/ardia_ui-2b/s-h1-bb-svh1/query-cache.bin`]: 10,
+    [`${staged}/ardia_ui-2b/s-h1-bb.lock`]: 0,
+    [`${staged}/ardia_app-1a/s-h2-cc-svh2/deps/one.o`]: 25,
+    [`${staged}/ardia_app-1a/s-h3-dd-working/one.o`]: 15,
+    [`${staged}/ardia_state-1a/s-h4-ee-svh4/one.o`]: 4,
+    [`${staged}/integration-1a/s-h5-ff-svh5/one.o`]: 3,
+    [`${staged}/gpui-1a/s-h6-gg-svh6/one.o`]: 2,
+    "target/debug/app.exe": 1,
+  });
+  const line = stats(dir);
+  assert.match(line, /, target=80\.0MB, /);
+  assert.ok(line.includes(", incremental=79.0MB(7s: ardia_app=40MB, ardia_ui=30MB, ardia_state=4MB, integration=3MB), other=1.0MB, orphaned="), line);
+});
+
+test("the stats line names the three largest parts of other once it passes 50 MB", (t) => {
+  const release = "target/x86_64-pc-windows-msvc/ci-package";
+  const files = {
+    "packed.tar.zst": 1,
+    [`target/debug/deps/my_core-${LIVE}.d`]: 4,
+    [`target/debug/build/my-core/${LIVE}/out/my_core-${LIVE}.d`]: 5,
+    [`target/debug/deps/my_core-${LIVE}.long-type.txt`]: 1,
+    "target/debug/deps/nested/file.bin": 2,
+    "target/debug/examples/one/demo.exe": 8,
+    "target/debug/examples/two.exe": 7,
+    [`${release}/ardia.pdb`]: 23,
+  };
+  assert.ok(stats(fixture(t, files)).includes(", other=50.0MB, orphaned="));
+  const line = stats(fixture(t, { ...files, "target/gpui-lock-hash": 1 }));
+  assert.ok(line.includes(", other=51.0MB, other_top=[x86_64-pc-windows-msvc/ci-package/ardia.pdb=23MB, debug/examples=15MB, deps/*.d=9MB], orphaned="), line);
 });
 
 test("measuring stops at its time limit", (t) => {

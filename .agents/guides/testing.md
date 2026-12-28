@@ -47,6 +47,8 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
   root test names a file its job doesn't start on. On a scoped PR, `select-root-tests.mjs --plan` and `--run` also add
   every root test whose source names a changed file or one of its folders (`namedPaths`), and every file
   `gpui-invariants.test.mjs` scans (its pub item corpus and AppKit sources) selects that test.
+  A test that lists files another way, such as with `git ls-files "scripts/*.mjs"`, needs a rule in `SCANNED_PATHS`, or in
+  `SCANNED_TEXT` when only files with a certain text can fail it, and a case in the selector's test.
   `scripts/ci/select-root-tests.test.mjs` fails when a root test names or scans a file that doesn't run it or start
   Checks. List a root file a test only writes into a temporary repo in its `FIXTURE_NAMES`, and build a folder you
   only use as a fixture with a template (`${top}/${folder}/`) so it does not route.
@@ -58,6 +60,10 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
   `FILLS_A_RUNNER`, which spreads those over the shards. Refresh `HEAVY_SECONDS` in `scripts/ci/select-root-tests.mjs` from
   the median per-file timings in several full runs. Each shard computes the whole partition independently, so the
   shard 1 allowance uses fixed weights for four workers per runner, independent of local CPU availability.
+- **A rule `main` already fails**: when a rule in `scripts/ci/main-already-fails.json` fails on a pull request, `--run` runs
+  it on the `main` it is merged into, too. The same findings there, in files the pull request doesn't touch, don't fail it
+  (#18436). `main` stays strict, so fix it at once. List only a rule whose last assertion compares its whole list of
+  findings: a rule that stops at its first one would hide a second.
 - **Mac-only root tests**: `macos-scripts.yml` runs them on a Mac when a pull request changes the test, its script, a
   file the test names or a folder it names at least three levels deep. `select-root-tests.mjs` finds the tests by their
   `process.platform` comparison with `"darwin"`, so there is no list to update. Files it reads any other way run only
@@ -391,10 +397,15 @@ a harness's `FAIL …` line. Read the issue before re-running: a listed test can
 issues, and delete the entry in the pull request that closes one. `gpui-tests.test.py` fails when a listed test or message is
 gone from the source.
 
+**One failed test never hides another.** In `GPUI macOS (native)`, a failed harness or libtest chunk is noted, the rest
+still runs, and the job ends with every failure, as the Linux shards do. A timeout, a build error or an interrupt stops
+everything at once, and a test killed by that isn't listed as a failure.
+
 **A CI script waits for its threads through futures, never `Thread.join`.** Up to Python 3.12 (Ubuntu 24.04's `python3`), a
 Ctrl-C that lands in `Thread.join(timeout)` marks the running thread as ended ([python/cpython#90882](https://github.com/python/cpython/issues/90882)),
 so later joins and Python's own exit skip it, and a thread that is still printing crashes the exit with `_enter_buffered_busy`
-(#17946). Run a thread that prints in a `ThreadPoolExecutor` and wait with `wait_until_done` in `gpui-tests.py`.
+(#17946). In `gpui-tests.py`, start every worker through a `WorkerPool`: it holds back a Ctrl-C while a worker starts, then
+stops children until every job has ended (#17986).
 
 **What a label reruns.** Adding `land` or `full-ci` starts `gpui.yml` again, and `scripts/ci/gpui-reuse.mjs` skips each job
 whose newest run on the same head passed. `GPUI crates` accepts that skip, and still compares the Mac report with the Linux
@@ -407,7 +418,10 @@ everything. A job that reads a new `needs.plan.outputs` value needs it in `JOBS`
 
 `kani.yml` and `linux-engine-fixtures.yml` follow the same rules through `scripts/ci/matrix-reuse.mjs`, which takes passed jobs
 out of the matrix. Kani drops each job on its own. Fixture shards are dropped together or not at all, since which test runs in
-which shard depends on the number of shards. Fixtures that waited for `land` haven't run yet, so `land` runs them all.
+which shard depends on the number of shards. A pull request that edits `engine/ardiacore-linux/` or the
+`engine/ardiacore-desktop/` it shares with Windows, other than a `.md`, and can't be scoped to a few fixtures runs them all
+at once: a fixture that slices the text of such a file breaks with it (#18667, #18697). Any other change that can't be scoped,
+also elsewhere in `engine/`, waits for `land` or `full-ci`, which then runs them all.
 
 `rust.yml` follows them through `scripts/ci/rust-reuse.mjs`. Its jobs pass nothing to each other, so each is kept or run again
 on its own. The scope is what the path filter answered: without an answer, everything runs. The labels aren't part of it,
@@ -440,10 +454,10 @@ in the inventory so the coverage job catches any portable test missing from Linu
 The shard scheduler assigns heavier chunks first to the least loaded shard, accounting for serial tests. A sweep that runs for a minute holds one core while every other test finishes
 around it. Split such a sweep into one test per case or part, with a test that proves the parts still cover every case (`config_matrix`,
 `nested_fold` and `command_routes` show the pattern). Windows runs `race_lab::` chunks first and two at a time.
-On the 16-vCPU Windows runner, `GPUI Windows (x64)` compiles the test binaries once
-(`gpui-tests.py windows-build --in-place`), writes a `manifest.json` of their repo-relative paths, runs them from the same
-`target` directory (`gpui-tests.py windows --archive ...`) and saves the cache. Without `--in-place`, `windows-build` packs
-them into one zstd tar beside the manifest instead, for a run in another checkout at the same path.
+On the 16-vCPU Windows runner, `GPUI Windows (x64)` compiles the test binaries once and runs them from the same `target`
+directory while Cargo is still compiling (`gpui-tests.py windows --in-place`, #18217), then prunes and saves the cache.
+`windows-build` writes a `manifest.json` of their repo-relative paths and packs them into one zstd tar beside it, for a
+`gpui-tests.py windows --archive ...` run in another checkout at the same path.
 Linux, and Windows without `--in-place`, pack the built executables while Cargo runs doctests. Linux stages stripped copies as Cargo
 reports linked test executables. The final archive list still comes from the selected tests, harnesses and shared
 libraries. Both packing and doctests must finish before pruning the target or writing the manifest. Linux readers
@@ -451,13 +465,14 @@ unmount the disposable overlay during upload and check the unmount result before
 A process left running with a file open under `target` keeps that overlay busy, which fails these jobs. An agent run
 (`scripts/agent/run --ci --runner ubuntu`) stops such processes itself and names them in a warning; still stop what your
 script starts, an emulator for example (#17614).
-The test step lists the chunks and runs them, then the harnesses one at a time (they share the desktop), then the
-`gpui_windows` checks (window icon, foreign window shade, window frame, taskbar icon, file dialogs, shadow knockout,
+With `--in-place`, each harness and the `gpui_windows` checks start as soon as Cargo links them, one at a time because they
+share the desktop. Every other chunk waits until the last of them ends. With `--archive`, those chunks run first, then the
+harnesses, then the `gpui_windows` checks (window icon, foreign window shade, window frame, taskbar icon, file dialogs, shadow knockout,
 `GPUI_WINDOWS_CHECKS` in `gpui-tests.py`, each with its exact passing count) from the built lib test binary
 whenever `gpui_windows` is tested. `verify-windows` then checks that every listed test passed exactly once. A chunk that takes five
 seconds or more prints its test names.
-The sweeps and waits in `WINDOWS_BESIDE_HARNESSES_WEIGHTS` start first, each in its own process, and keep running beside the
-harnesses, so the longest one no longer holds the harnesses up (#17417). List a slow test there only if it opens no window and
+The sweeps and waits in `WINDOWS_BESIDE_HARNESSES_WEIGHTS` start first, each in its own process (two at a time while Cargo
+compiles), and keep running beside the harnesses, so the longest one no longer holds the harnesses up (#17417). List a slow test there only if it opens no window and
 never reads the desktop, the foreground window or the clipboard.
 Every test process `gpui-tests.py` starts prints `==> start <label>` (the chunk's test names, or the harness)
 before it runs, and a heartbeat names each one still running every `GPUI_TESTS_HEARTBEAT` seconds (60). The
@@ -485,12 +500,18 @@ containing `ardia-ui` use 8 `blacksmith-4vcpu-ubuntu-2404` shards, and scopes wi
 Other scopes use one shard for one or two crates, then one per crate up to 8. Tests that mostly sleep on a real
 timer (`LIBTEST_WAITING_TESTS`) are balanced apart from the rest and run in two extra lanes, so they never hold a CPU
 worker. List a test there only when its time barely changes between runs and it has
-no tight real-time budget (`class3_sync_cold_init` stays out, #10507). The planner tests fail when a new content blocker or
-control event test uses one of their fixed waits without being listed. The first shard reports doctests. The last runs the
+no tight real-time budget (`class3_sync_cold_init` stays out, #10507). The planner tests fail when a new control event test
+uses one of its fixed waits without being listed. The first shard reports doctests. The last runs the
 attached harnesses after its libtests, because `attached_linux` checks focus as little as 20 ms after a change and busy
 workers could make it flaky. That shard gets fewer libtests to make up for its longest harness. When a harness gets
-slower, copy its `==> harness ... ended after` time into `LINUX_HARNESS_SECONDS`. `GPUI Linux shards` verifies every
+slower, copy its `==> harness ... ended after` time into `LINUX_HARNESS_SECONDS` and into
+`test_the_linux_harness_shard_ends_with_the_others_on_a_full_run`, which fails when `LINUX_WEIGHT_PER_HARNESS_SECOND`
+no longer fits. Average that factor over several inventories: one added test reshuffles the shards by several seconds, so
+a single run can't show which value is better (#18579). `GPUI Linux shards` verifies every
 listed test passed exactly once across all reports.
+`attached_linux` reads the X server over its own connection, and `engine.sync()` waits only for that one. Before it
+reads what GPUI has just changed, wait for the new state with `host.pump_until`, or call `server_applies_gpuis_requests`
+to check the state once (#18125). The lint rule `x11-sync-on-another-connection` rejects the plain `sync()`.
 When tuning `LIBTEST_SINGLETON_WEIGHTS`, put specific names before broader prefixes. The log reports
 elapsed time for the whole chunk. Split suspected outliers before attributing that time to one test.
 The ten macOS app harnesses share one Cargo target. Run one with
@@ -535,3 +556,8 @@ the installer it ships.
 
 `crates/ardia-engine/tests/kept_panels.mm` opens real windows and file panels, because AppKit only drops a sheet that is really
 on screen. It runs on CI and is skipped elsewhere: set `ARDIA_TEST_DESKTOP=1` on a Mac nobody is using to run it.
+CI's native macOS tests share one login session, so a harness that enters full screen moves every other one to another
+Space. A native test whose code reads `onActiveSpace` uses a window class with its own `isOnActiveSpace` (#18242).
+The full screen cases of the `webkit_exit_teardown` harness follow the same rule. They close a page at each moment of WebKit's
+own full screen, one child process per moment, because a failure there is a crash inside WebKit. macOS refuses full screen
+while another window in the session is entering it, so a test asks again until it is there (#18300).

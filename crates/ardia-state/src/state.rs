@@ -3,7 +3,7 @@ use crate::bookmarks::BookmarkTree;
 use crate::closed::{ClearedTabs, ClosedEntry, ClosedLists, LeftHistory};
 use crate::downloads::DownloadList;
 use crate::groups::{self, Groups, TabGroup};
-use crate::history::History;
+use crate::history::{History, HistoryMap};
 use crate::ids::{GroupId, ProfileId, SplitId, TabId, WindowId};
 use crate::model::{EffectiveLayout, Millis, PageKind, SidebarSide, TabLayout, TabPin};
 use crate::omnibox::suggest::SuggestionIndex;
@@ -22,7 +22,6 @@ use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
-pub type HistoryMap = IndexMap<String, Arc<History>>;
 pub type BookmarkMap = IndexMap<String, Arc<BookmarkTree>>;
 pub type ProfileMap = IndexMap<ProfileId, Arc<Profile>>;
 pub type WindowMap = IndexMap<WindowId, Arc<BrowserWindow>>;
@@ -731,11 +730,13 @@ impl BrowserState {
         profile: Option<&ProfileId>,
         closed_in: Option<&WindowId>,
     ) -> bool {
-        let default = ProfileId::new(&self.settings.default_profile_id);
-        let owner = profile
-            .filter(|p| self.profiles.contains_key(*p))
-            .unwrap_or(&default);
-        w.lists_closed_from(owner, closed_in)
+        match profile.filter(|p| self.profiles.contains_key(*p)) {
+            Some(owner) => w.lists_closed_from(owner, closed_in),
+            None => w.lists_closed_from(
+                &ProfileId::new(&self.settings.default_profile_id),
+                closed_in,
+            ),
+        }
     }
 
     pub fn lists_closed_group_in(
@@ -1018,13 +1019,28 @@ impl BrowserState {
     }
 
     pub fn suggestion_history(&self, profile: &ProfileId) -> Option<&Arc<History>> {
-        self.history_of(&profile.suggestion_source())
+        self.history
+            .suggested(&self.engine_profile(&profile.suggestion_source()))
             .filter(|_| self.settings.command_bar_history)
     }
 
     pub fn suggestion_bookmarks(&self, profile: &ProfileId) -> Option<&Arc<BookmarkTree>> {
         self.bookmarks_of(&profile.suggestion_source())
             .filter(|_| self.settings.show_bookmarks)
+    }
+
+    pub(crate) fn edit_typed_redirects(
+        &mut self,
+        profile: &ProfileId,
+        edit: impl FnOnce(&mut TypedRedirects, &str) -> bool,
+    ) -> bool {
+        let engine = self.engine_profile(profile);
+        let mut next = (*self.typed_redirects).clone();
+        let changed = edit(&mut next, &engine);
+        if changed {
+            self.typed_redirects = Arc::new(next);
+        }
+        changed
     }
 
     pub fn suggestion_redirects(&self, profile: &ProfileId) -> &[TypedRedirect] {

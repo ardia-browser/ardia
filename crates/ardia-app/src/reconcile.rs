@@ -1,6 +1,7 @@
 mod placement;
 mod reload;
 mod service_profile;
+pub(crate) mod swipe_tail;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -15,6 +16,7 @@ use ardia_state::model::{PageEngine, PageKind};
 use ardia_state::windows::{BrowserWindow, WindowKind};
 use ardia_state::{BrowserState, ProfileId, TabId, WindowId};
 use ardia_ui::UtilityWindowKind;
+use ardia_ui::host::Opening;
 use serde_json::{Value, json};
 
 use crate::coordinator::{AppCoordinator, Applied, HostedWindow, ShellEffect};
@@ -260,7 +262,11 @@ pub fn hidden_pages(state: &BrowserState, window: &BrowserWindow, shown: &[TabId
 
 impl AppCoordinator {
     pub(crate) fn reconcile(&self) {
+        let held = self.release_swipe_tail();
         self.reconcile_in(false);
+        if held {
+            self.password_app_profile_shown();
+        }
     }
 
     pub(crate) fn reconcile_showing_windows_first(&self) {
@@ -346,7 +352,7 @@ impl AppCoordinator {
             }
         }
         self.bridge.lock().lifecycle.end_pass();
-        self.note_shown_tabs(&state, ardia_state::store::now_ms());
+        self.note_shown_tabs(&state, crate::tab_lifecycle::lifecycle_now());
         self.release_closed_hidden_pages();
         if !primary_tabs_shown && self.primary_tabs_released(primary.is_some(), primary_tabs) {
             self.first_window_tabs_shown
@@ -363,22 +369,17 @@ impl AppCoordinator {
             }
         }
         let state = self.shown_state();
-        self.apply_tab_settings(&state, &engine);
+        let swiping = self.swipe_tail_waits();
+        self.apply_tab_settings(&state, &engine, swiping);
         self.apply_pages_peeking_other_sites(&state, &engine);
         self.tell_open_pages_link_keys(&state, engine.as_ref());
         self.place_adopted_extension_tabs();
         let state = self.shown_state();
         self.sync_extension_windows(&state, &engine);
         self.apply_auto_pip_for(&state, &engine);
-        self.apply_video_upscaling(state.settings.video_upscaling, &engine);
-        self.apply_adaptive_dark(&state, &engine);
-        self.apply_pip_close_pauses_video(state.settings.pip_close_pauses_video, &engine);
-        self.apply_pip_glass(state.settings.liquid_glass_enabled(), &engine);
-        self.apply_pip_captions(&state.settings, engine.as_ref());
-        self.sync_global_hotkey();
-        self.apply_command_scroll_zoom(state.settings.command_scroll_zoom);
-        self.apply_mouse_gestures(state.settings.mouse_gestures);
-        self.apply_middle_click_autoscroll(state.settings.middle_click_autoscroll);
+        if !swiping {
+            self.apply_unhurried_settings(&engine);
+        }
     }
 
     fn primary_tabs_released(&self, has_primary: bool, primary_tabs: Option<WindowTabs>) -> bool {
@@ -637,6 +638,22 @@ impl AppCoordinator {
 
     pub(crate) fn opens_for_the_first_time(&self, window: &WindowId) -> bool {
         self.bridge.lock().placed_windows.insert(window.clone())
+    }
+
+    pub(crate) fn keep_exact_place(&self, window: &WindowId, display: Option<u64>) {
+        let mut bridge = self.bridge.lock();
+        bridge.exact_places.insert(window.clone(), display);
+    }
+
+    pub(crate) fn opening_of(&self, window: &WindowId) -> Opening {
+        let first = self.opens_for_the_first_time(window);
+        if let Some(display) = self.bridge.lock().exact_places.remove(window) {
+            Opening::ExactPlace(display.map(gpui::DisplayId::new))
+        } else if first {
+            Opening::New
+        } else {
+            Opening::Restored
+        }
     }
 
     pub(crate) fn request_gpui_window(
@@ -2304,7 +2321,6 @@ impl AppCoordinator {
                 self.bind_tab_in(tab, engine_tab, window, Some(profile));
                 self.note_page_opened_here(tab, engine_tab);
                 self.note_page_opened(listed);
-                self.tag_for_restore(tab, engine_tab, &listed.profile_id, engine);
                 if let Some(page) = internal {
                     self.show_internal_page(tab, &page);
                 }
@@ -2495,7 +2511,6 @@ impl AppCoordinator {
                     into_empty_strip && restored.is_none(),
                 );
             }
-            self.tag_for_restore(tab, engine_tab, &listed.profile_id, &engine);
             if reopening && internal.is_none() {
                 self.bridge
                     .lock()
@@ -2543,36 +2558,6 @@ impl AppCoordinator {
         if info.can_go_back {
             ardia_telemetry::counts::add_for(consent.as_ref(), "reopened_pages_with_back", 1);
         }
-    }
-
-    fn tag_for_restore(
-        &self,
-        tab: &TabId,
-        engine_tab: EngineTabId,
-        profile: &ProfileId,
-        engine: &Arc<dyn BrowserEngine>,
-    ) {
-        if profile.is_incognito() {
-            return;
-        }
-        self.bridge.lock().lifecycle.history_pages.bind(tab);
-        let Ok(info) = engine.tab_info(engine_tab) else {
-            return;
-        };
-        self.note_group_tab(tab, &info);
-        let Some(folder) = self.service_profile_dir(profile) else {
-            return;
-        };
-        let reply = engine.call_service(
-            "ac_tab_restore_tag",
-            &folder,
-            &json!({ "tab": info.tab_id, "key": tab.as_str() }).to_string(),
-        );
-        self.spawn(async move {
-            if let Err(problem) = reply.await {
-                log::debug!("the page couldn't be tagged for reopening: {problem}");
-            }
-        });
     }
 
     pub(crate) fn bind_tab(&self, tab: &TabId, engine_tab: EngineTabId, window: &WindowId) {
@@ -2638,7 +2623,11 @@ impl AppCoordinator {
             let prev = bridge.tabs.by_left(tab).copied();
             let fresh = prev != Some(engine_tab);
             bridge.tabs.insert(tab.clone(), engine_tab);
+            if listed.is_some_and(|listed| !listed.is_incognito()) {
+                bridge.lifecycle.history_pages.bind(tab);
+            }
             if fresh {
+                bridge.lifecycle.note_page_opened(tab);
                 bridge.chromium_groups.sessions.remove_left(tab);
             }
             let container = if fresh {
@@ -2724,9 +2713,6 @@ impl AppCoordinator {
                 ardia_telemetry::counts::count("tab_loading_backdrops_applied");
             }
         }
-        if let Some(info) = native.as_ref() {
-            self.note_group_tab(tab, info);
-        }
         self.replay_asks_held_for(engine_tab);
         self.note_tab_had_page(tab);
         self.dispatch_quietly(Action::UpdatePage {
@@ -2737,10 +2723,13 @@ impl AppCoordinator {
                 ..page
             },
         });
-        if let Some(engine) = engine {
+        if let Some(engine) = engine.as_ref() {
             let _ = engine.tab_command(engine_tab, TabCommand::DeliverHeldPageMessages);
         }
         self.flush_deferred_reload(tab, engine_tab, true);
+        if let Some(info) = native.or_else(|| engine.as_ref()?.tab_info(engine_tab).ok()) {
+            self.note_group_tab(tab, &info);
+        }
         self.mark_dirty();
     }
 
@@ -2908,7 +2897,20 @@ impl AppCoordinator {
         }
     }
 
-    fn apply_tab_settings(&self, state: &BrowserState, engine: &Arc<dyn BrowserEngine>) {
+    fn apply_tab_settings(
+        &self,
+        state: &BrowserState,
+        engine: &Arc<dyn BrowserEngine>,
+        swiping: bool,
+    ) {
+        let shown: HashSet<TabId> = self
+            .bridge
+            .lock()
+            .shown
+            .values()
+            .flatten()
+            .cloned()
+            .collect();
         let mapped: Vec<(TabId, EngineTabId, Applied)> = {
             let bridge = self.bridge.lock();
             bridge
@@ -2923,14 +2925,6 @@ impl AppCoordinator {
                 })
                 .collect()
         };
-        let shown: HashSet<TabId> = self
-            .bridge
-            .lock()
-            .shown
-            .values()
-            .flatten()
-            .cloned()
-            .collect();
         let system_dark = self.system_dark();
         let mut backgrounds = HashMap::new();
         for (tab, engine_tab, applied) in mapped {
@@ -2938,6 +2932,19 @@ impl AppCoordinator {
                 continue;
             };
             let mut next = applied;
+            if let Some(muted) = applied
+                .muted
+                .to_send(ardia_state::mute::silenced(state, listed))
+                && engine.set_muted(engine_tab, muted).is_ok()
+            {
+                next.muted.sent(muted);
+            }
+            if swiping && !shown.contains(&tab) {
+                if next != applied {
+                    self.bridge.lock().runtime_mut(&tab).engine.applied = Some(next);
+                }
+                continue;
+            }
             if self.backend() == EngineBackend::Mac {
                 let color = *backgrounds
                     .entry(&listed.window_id)
@@ -2947,13 +2954,6 @@ impl AppCoordinator {
                 {
                     next.contents_background = Some(color);
                 }
-            }
-            if let Some(muted) = applied
-                .muted
-                .to_send(ardia_state::mute::silenced(state, listed))
-                && engine.set_muted(engine_tab, muted).is_ok()
-            {
-                next.muted.sent(muted);
             }
             if let Some(zoom) = ardia_state::zoom::to_send(listed.zoom, applied.zoom)
                 && engine.set_zoom(engine_tab, zoom).is_ok()
@@ -3015,6 +3015,7 @@ impl AppCoordinator {
         bridge.app_windows.remove(window);
         bridge.engine_made.remove(window);
         bridge.placed_windows.remove(window);
+        bridge.exact_places.remove(window);
         bridge.toolbar_snapshots.remove(window);
         bridge.snapshots_pending.remove(window);
         bridge.pin_dialogs.remove(window);
@@ -8448,6 +8449,109 @@ mod tests {
             })
             .unwrap();
         assert_eq!(h.app.store().snapshot().focus_order.first(), Some(window));
+    }
+
+    #[test]
+    fn chromium_opens_nothing_elsewhere_for_a_key_pressed_in_little_ardia_on_linux() {
+        use ardia_engine::{KeyEvent, KeyEventKind, Modifiers};
+        use ardia_state::{Action, PageUpdate};
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let press = |key_code: u16, typed: &str, modifiers: Modifiers| KeyEvent {
+            kind: KeyEventKind::Down,
+            key_code,
+            characters: String::new(),
+            characters_ignoring_modifiers: typed.to_owned(),
+            modifiers,
+            is_repeat: false,
+        };
+        let ctrl = Modifiers::CONTROL;
+        let shift = Modifiers::SHIFT;
+        let chromium_reserves = [
+            press(0x4E, "n", ctrl),
+            press(0x54, "t", ctrl),
+            press(0x4E, "N", ctrl | shift),
+            press(0x54, "T", ctrl | shift),
+            press(0x4E, "\u{442}", ctrl),
+            press(0x57, "w", ctrl),
+        ];
+        let left_to_the_page = [
+            press(0x4E, "n", Modifiers::NONE),
+            press(0x4E, "n", ctrl | Modifiers::OPTION),
+            press(0x4B, "k", ctrl),
+        ];
+        for (backend, kept) in [
+            (EngineBackend::Linux, true),
+            (EngineBackend::Windows, false),
+        ] {
+            let h = SlotApp::build(backend, false);
+            h.slots(Vec::new());
+            let main_engine = h.app.engine_window(&h.window).expect("attached");
+            let little = open_window(&h, WindowKind::LittleArdia, None);
+            let little_engine = attach_window(&h, &little, 0x80);
+            let policy = crate::policy::AppPolicy::new(Arc::downgrade(&h.app), Vec::new());
+            let taken = |window, event: &KeyEvent| {
+                h.app.take_effects();
+                ardia_engine::HostPolicy::pre_handle_key(&policy, window, event)
+            };
+            for event in &chromium_reserves {
+                assert_eq!(taken(little_engine, event), kept, "{backend:?} {event:?}");
+                let ran = h.app.take_effects();
+                let elsewhere = ran.iter().any(|effect| {
+                    matches!(effect, ShellEffect::RunPageShortcut { window, .. } if *window != little)
+                });
+                assert!(!elsewhere, "{event:?} ran {ran:?}");
+            }
+            for event in &left_to_the_page {
+                assert!(!taken(little_engine, event), "{backend:?} {event:?}");
+            }
+            assert_eq!(taken(main_engine, &chromium_reserves[1]), kept);
+            let ran = h.app.take_effects();
+            let new_tab = ran.iter().any(|effect| {
+                matches!(effect, ShellEffect::RunPageShortcut { window, command, .. }
+                    if *window == h.window && command == "newTab")
+            });
+            assert_eq!(
+                new_tab, kept,
+                "a browser window still opens its tab: {ran:?}"
+            );
+            let reach = ardia_ui::keybindings::PageKeyReach::Reserved;
+            for (window, keeps) in [(little_engine, kept), (main_engine, false)] {
+                let event = &chromium_reserves[0];
+                let kept_here = h.app.keep_key_in_little_ardia(window, event, reach);
+                assert_eq!(kept_here, keeps, "only Little Ardia keeps the key");
+            }
+            let page = h
+                .app
+                .store()
+                .snapshot()
+                .active_tab(little.as_str())
+                .expect("a page")
+                .id
+                .clone();
+            h.app.dispatch_quietly(Action::UpdatePage {
+                tab: page,
+                update: PageUpdate {
+                    fullscreen: Some(true),
+                    ..PageUpdate::default()
+                },
+            });
+            for event in &chromium_reserves[..5] {
+                assert!(
+                    !taken(little_engine, event),
+                    "a full-screen page gets {event:?} first"
+                );
+                let left = ardia_engine::HostPolicy::handle_key(&policy, little_engine, event);
+                assert_eq!(
+                    left, kept,
+                    "{backend:?} keeps what the page leaves of {event:?}"
+                );
+            }
+            let released = KeyEvent {
+                kind: KeyEventKind::Up,
+                ..press(0x4E, "n", ctrl)
+            };
+            assert!(!taken(little_engine, &released));
+        }
     }
 
     #[test]

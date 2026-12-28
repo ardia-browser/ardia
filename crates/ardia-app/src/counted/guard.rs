@@ -78,10 +78,6 @@ const REVIEWED: &[(&str, &str)] = &[
         "no-telemetry",
     ),
     ("import.rs save_imported_folders thread", "no-telemetry"),
-    (
-        "import_readers/dia_tabs/macos.rs drain thread",
-        "no-telemetry",
-    ),
     ("import_run/mod.rs run_locked thread", "token-captured"),
     ("import_run/unlock.rs unlock_browser thread", "no-telemetry"),
     ("intro_music/macos.rs play thread", "no-telemetry"),
@@ -131,6 +127,7 @@ const REVIEWED: &[(&str, &str)] = &[
         "page_keys.rs give_back_if_untouched executor",
         "no-telemetry",
     ),
+    ("page_keys/snap.rs end_snap_after executor", "no-telemetry"),
     ("page_swipe/macos.rs hit_chain block", "per-event"),
     ("page_window_drag/macos.rs install block", "per-event"),
     ("peek_links/macos.rs install block", "per-event"),
@@ -429,8 +426,6 @@ const REVIEWED_SAMPLES: &[(&str, &str)] = &[
         "telemetry/macos.rs share_native_consent current",
         "current-period",
     ),
-    ("telemetry/mod.rs start current", "current-period"),
-    ("telemetry/mod.rs start current", "current-period"),
 ];
 
 const PIN_IGNORING: &[&str] = &["consent_now(", "consent_epoch(", "current_period("];

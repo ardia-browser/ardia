@@ -22,7 +22,7 @@ pub enum Pane {
     Advanced,
 }
 
-const SECTION_ALIASES: [(&str, Pane); 19] = [
+pub(super) const SECTION_ALIASES: [(&str, Pane); 19] = [
     ("people", Pane::Profiles),
     ("manageprofile", Pane::Profiles),
     ("syncsetup", Pane::General),
@@ -234,7 +234,8 @@ impl Row {
             self.control,
             Control::Cards(..)
                 | Control::Custom(
-                    Custom::SyncSection
+                    Custom::SecureDns
+                        | Custom::SyncSection
                         | Custom::ProfileBar
                         | Custom::ProfileColour
                         | Custom::Containers
@@ -380,6 +381,7 @@ use super::platform_rows::{
 pub use super::platform_rows::{
     APP_ICON_PLACES, AUTO_UPDATE_TITLE, DesktopCapabilities, keys_for, shown_keys,
 };
+use crate::platform_copy::{BATTERY_LOW_SAYS, SWITCH_TO_TAB_SAYS, SYNC_EXPLAINS, UNPLUGGED_SAYS};
 
 const fn row(
     id: &'static str,
@@ -628,16 +630,8 @@ pub const MEMORY_SAVER: &[(&str, &str, &str)] = &[
     ),
 ];
 pub const BATTERY_SAVER: &[(&str, &str, &str)] = &[
-    (
-        "lowBattery",
-        "When battery is low",
-        "Pauses busy background tabs at 20% battery or in Low Power Mode.",
-    ),
-    (
-        "unplugged",
-        "When unplugged",
-        "Pauses busy background tabs on battery or in Low Power Mode.",
-    ),
+    ("lowBattery", "When battery is low", BATTERY_LOW_SAYS),
+    ("unplugged", "When unplugged", UNPLUGGED_SAYS),
     (
         "never",
         "Never",
@@ -690,7 +684,7 @@ pub const ROWS: &[Row] = &[
         .says("Searches and pages from your history.")
         .keys("autocomplete show search suggestions history visited pages browsing history command bar omnibox search suggestions history suggestions"),
     row("general.commandBarSwitchToTab", General, "Search", "Switch to open tabs first", Toggle("commandBarSwitchToTab"))
-        .says("Return goes to a tab you already have open when it matches what you type. Off, Return opens the page and the open tab is listed below it.")
+        .says(SWITCH_TO_TAB_SAYS)
         .keys("switch to tab open tabs pinned tabs new tab cmd t command bar omnibox duplicate tab prioritize url address existing tab jump"),
     row("general.showSelectionSearch", General, "Search", "Search button on selected text", Toggle("showSelectionSearch"))
         .says("Shows a Search button over text you select.")
@@ -714,7 +708,7 @@ pub const ROWS: &[Row] = &[
         .says("Extra filter lists for the blocker.")
         .keys("filter lists annoyances malware regional ad block settings custom filter list allowlist exceptions hidden elements"),
     row("general.sync", General, "Sync", "Sync", Control::Custom(C::SyncSection))
-        .explains("Keep your profiles, tabs and settings the same on every Mac.")
+        .explains(SYNC_EXPLAINS)
         .keys("icloud drive recovery phrase devices turn on sync end to end encrypted sync folder dropbox what syncs unpinned tabs open tabs data types computers macs remove device"),
     row("general.syncFolder", General, "Sync", "Sync folder", Control::Custom(C::SyncSectionPart))
         .keys("icloud drive dropbox folder")
@@ -737,6 +731,8 @@ pub const ROWS: &[Row] = &[
         .when(When::Updater, ""),
     row("general.version", General, "Updates", "Version", Control::Custom(C::Version))
         .keys("version update about check for updates now engine chromium license"),
+    row("general.secureDns", General, "Privacy", "Use secure DNS", Control::Custom(C::SecureDns))
+        .keys("dns over https doh custom dns provider encrypted cloudflare google quad9 nextdns"),
     row("general.shareDiagnostics", General, "Privacy", crate::settings::data::SHARING_TOGGLE, Control::Custom(C::ShareDiagnostics))
         .keys("telemetry analytics diagnostics crash share anonymous crash reports and usage stats"),
     row("general.crashDetails", General, "Privacy", "What's sent", Link(Act::Command(crate::settings::general_subpages::OPEN_CRASH_DETAILS)))
@@ -1518,6 +1514,19 @@ mod tests {
     }
 
     #[test]
+    fn secure_dns_search_finds_the_general_privacy_control() {
+        for term in ["secure dns", "dns over https", "doh", "custom dns", "quad9"] {
+            assert_eq!(
+                top_hit(term, &Settings::default()),
+                Some("general.secureDns"),
+                "{term}"
+            );
+        }
+        let dns = row("general.secureDns");
+        assert_eq!((dns.pane, dns.section), (Pane::General, "Privacy"));
+    }
+
+    #[test]
     fn hidden_helper_text_is_still_searchable() {
         for (id, query) in [
             ("tabs.balancedTopApps", "four"),
@@ -1727,6 +1736,7 @@ mod tests {
 
     fn linux_system() -> System {
         System {
+            default_browser: Some(false),
             app_icons: true,
             sync_on: true,
             updater: true,
@@ -1738,6 +1748,7 @@ mod tests {
 
     fn windows_system() -> System {
         System {
+            default_browser: Some(false),
             app_icons: true,
             sync_on: true,
             updater: true,
@@ -1890,11 +1901,29 @@ mod tests {
     }
 
     #[test]
+    fn default_browser_is_shown_and_found_only_when_another_browser_is_default() {
+        let settings = Settings::default();
+        let browser = row("general.defaultBrowser");
+        for mut system in [mac_system(), linux_system(), windows_system()] {
+            assert!(browser.shown_in(&settings, &system));
+            assert!(found_by_title(browser, &settings, &system));
+
+            system.default_browser = Some(true);
+            assert!(!browser.shown_in(&settings, &system));
+            assert!(!found_by_title(browser, &settings, &system));
+
+            system.default_browser = None;
+            assert!(!browser.available_in(&system));
+            assert!(!browser.shown_in(&settings, &system));
+            assert!(!found_by_title(browser, &settings, &system));
+        }
+    }
+
+    #[test]
     fn rows_for_mac_only_system_features_leave_linux_and_windows() {
         let settings = Settings::default();
         let mac = mac_system();
         for id in [
-            "general.defaultBrowser",
             "general.openAtLogin",
             "tabs.littleArdiaShortcutFromAnyApp",
             "tabs.tabReorderHaptics",

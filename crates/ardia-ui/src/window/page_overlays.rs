@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ardia_state::omnibox::local_file::is_local_file_url;
+use ardia_state::omnibox::readable::readable_url;
 use ardia_state::omnibox::url::{to_app_url, url_for_display};
 use ardia_state::{Action, BrowserState, TabId, WindowId};
 use ardia_theme::layout::panel;
@@ -77,6 +78,7 @@ pub struct ProgramControl {
     pub runs: u64,
     pub caller: Option<ControlCaller>,
     pub hidden: bool,
+    pub off: bool,
 }
 
 pub fn control_line(caller: Option<&ControlCaller>) -> (String, String, String) {
@@ -771,7 +773,10 @@ impl ControlPresence {
         let appear = self.appear.get_or_insert(Motion::rest(0.0));
         let ran = self.seen_runs.is_some_and(|seen| seen != control.runs);
         self.seen_runs = Some(control.runs);
-        if control.connected || ran {
+        if control.off {
+            self.live = false;
+            self.hide_at = None;
+        } else if control.connected || ran {
             self.hide_at = (!control.connected).then_some(now + CONTROL_HOLD_TIMEOUT);
             self.live = true;
             let keep_caller = self
@@ -1898,7 +1903,7 @@ fn history_popover(c: &Chrome, menu: &HistoryMenu, fits: usize, left: f32, top: 
             &p,
         )
         .icon_element(render_favicon(&favicon, 16.0, &p))
-        .tooltip((!item.url.is_empty()).then(|| SharedString::from(item.url.clone())))
+        .tooltip((!item.url.is_empty()).then(|| SharedString::from(readable_url(&item.url))))
         .on_click(move |event, window, cx| {
             cx.stop_propagation();
             emit.send(
@@ -2381,6 +2386,7 @@ mod tests {
                 title: Some("Settings QA".into()),
             }),
             hidden: false,
+            off: false,
         };
         assert_eq!(
             control_line(on.caller.as_ref()),
@@ -2448,6 +2454,46 @@ mod tests {
         pill.sync(&on, false, start + Duration::from_secs(1));
         assert!(pill.interactive());
         assert_eq!(pill.appear.map(|a| a.target()), Some(1.0));
+    }
+
+    #[test]
+    fn turning_control_off_takes_the_pill_away_in_every_order() {
+        const STEPS: [&str; 5] = ["connects", "leaves", "runs", "turns off", "turns on"];
+        let at_once = Duration::from_millis(1);
+        for order in 0..STEPS.len().pow(5) {
+            let mut now = Instant::now();
+            let mut pill = ControlPresence::default();
+            let mut control = ProgramControl::default();
+            pill.sync(&control, false, now);
+            let mut left = order;
+            let mut path = Vec::new();
+            let mut unused_since_off = false;
+            for _ in 0..5 {
+                let step = STEPS[left % STEPS.len()];
+                left /= STEPS.len();
+                path.push(step);
+                match step {
+                    "connects" => control.connected = true,
+                    "leaves" => control.connected = false,
+                    "runs" => control.runs += 1,
+                    "turns off" => control.off = true,
+                    _ => control.off = false,
+                }
+                let used = !control.off && (control.connected || step == "runs");
+                unused_since_off = control.off || (unused_since_off && !used);
+                now += at_once;
+                pill.sync(&control, false, now);
+                let goes = pill.appear.is_some_and(|appear| appear.target() > 0.0);
+                if control.off {
+                    assert!(!pill.interactive() && !goes, "{path:?}: still there");
+                    assert!(pill.hide_at.is_none(), "{path:?}: waits to come back");
+                } else if used {
+                    assert!(pill.interactive() && goes, "{path:?}: not shown");
+                } else if unused_since_off {
+                    assert!(!pill.interactive(), "{path:?}: shown for an old run");
+                }
+            }
+        }
     }
 
     #[test]
@@ -2571,12 +2617,12 @@ mod tests {
     fn a_link_file_that_is_a_pipe_or_a_folder_is_refused_without_waiting() {
         let dir = scratch_dir("pipe-drop");
         let pipe = dir.join("Pipe.webloc");
-        assert!(
-            std::process::Command::new("mkfifo")
-                .arg(&pipe)
-                .status()
-                .unwrap()
-                .success()
+        let name = std::ffi::CString::new(pipe.as_os_str().as_encoded_bytes()).unwrap();
+        assert_eq!(
+            unsafe { libc::mkfifo(name.as_ptr(), 0o600) },
+            0,
+            "{}",
+            std::io::Error::last_os_error()
         );
         let folder = dir.join("Folder.url");
         std::fs::create_dir(&folder).unwrap();

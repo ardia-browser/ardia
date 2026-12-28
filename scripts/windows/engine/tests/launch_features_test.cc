@@ -156,6 +156,20 @@ void TestEachRustParserIsOnUnlessExplicitlyDisabled() {
          "Example,UseRustCborParser");
 }
 
+void TestInstanceFlagsReadLikeTheLauncherReadsThem() {
+  for (const char* on :
+       {"flag", "flag=1", " flag = on ", "a=b,flag,c", "flag=0,flag",
+        "flag=,flag=1", "x=--y=A,flag", "\tflag\t=\ttrue\t"}) {
+    assert(InstanceFlag(on, "flag"));
+  }
+  for (const char* off :
+       {"", ",", "flagX", "a=flag", "flag=", "flag=0", "flag=off",
+        "flag=false", "flag,flag=0", "flag=1,b,flag="}) {
+    assert(!InstanceFlag(off, "flag"));
+  }
+  assert(InstanceFlag("x=" + std::string(5000, 'a') + ",flag", "flag"));
+}
+
 }
 
 int main() {
@@ -167,6 +181,7 @@ int main() {
   TestFrozenTabMemoryPollRespectsExplicitEnableOverrides();
   TestCanvas2dDeferredFlushRespectsExplicitDisableOverrides();
   TestEachRustParserIsOnUnlessExplicitlyDisabled();
+  TestInstanceFlagsReadLikeTheLauncherReadsThem();
   std::cout << "launch_features_test passed\n";
   return 0;
 }

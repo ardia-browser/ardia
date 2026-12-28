@@ -5,7 +5,7 @@ use ardia_state::model::{TabLayout, TabPin};
 use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::WindowKind;
 use ardia_state::{Action, NewTab, TabId};
-use gpui::accesskit::{Action as A11yAction, Role};
+use gpui::accesskit::{Action as A11yAction, Role, TreeUpdate};
 use gpui::{
     AnyWindowHandle, SharedString, TestAppContext, VisualTestContext, WindowHandle, point, px,
 };
@@ -23,6 +23,52 @@ pub struct Node {
     pub role: Role,
     pub label: String,
     pub presses: bool,
+    pub disabled: bool,
+    pub adjusts: bool,
+}
+
+pub fn assert_windows_offers_every_press(tree: &TreeUpdate) {
+    let stuck: Vec<_> = tree
+        .nodes
+        .iter()
+        .filter(|(_, node)| node.supports_action(A11yAction::Click) && node.toggled().is_none())
+        .filter(|(_, node)| node.is_selected().is_some())
+        .filter(|(_, node)| {
+            !matches!(
+                node.role(),
+                Role::Tab | Role::ListBoxOption | Role::ListItem | Role::TreeItem
+            )
+        })
+        .map(|(_, node)| (node.role(), node.label()))
+        .collect();
+    assert!(
+        stuck.is_empty(),
+        "Windows offers a press for a selected or unselected control only if it is a tab or list item: {stuck:?}"
+    );
+}
+
+pub fn assert_disabled_controls_offer_nothing(tree: &TreeUpdate) {
+    assert_windows_offers_every_press(tree);
+    let offering: Vec<_> = tree
+        .nodes
+        .iter()
+        .filter(|(_, node)| node.is_disabled())
+        .filter(|(_, node)| {
+            [
+                A11yAction::Click,
+                A11yAction::Increment,
+                A11yAction::Decrement,
+                A11yAction::SetValue,
+            ]
+            .into_iter()
+            .any(|action| node.supports_action(action))
+        })
+        .map(|(_, node)| (node.role(), node.label()))
+        .collect();
+    assert!(
+        offering.is_empty(),
+        "disabled, but still offered to assistive technology: {offering:?}"
+    );
 }
 
 pub fn tree(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<Node> {
@@ -33,15 +79,21 @@ pub fn tree(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<Node> {
         cx.refresh_windows();
     });
     cx.run_until_parked();
-    window
+    let tree = window
         .with_view(cx, |_, window, _| window.a11y_tree_for_tests())
-        .expect("an accessibility tree once assistive technology is active")
-        .nodes
+        .expect("an accessibility tree once assistive technology is active");
+    assert_disabled_controls_offer_nothing(&tree);
+    tree.nodes
         .iter()
         .map(|(_, data)| Node {
             role: data.role(),
             label: data.label().unwrap_or_default().to_owned(),
             presses: data.supports_action(A11yAction::Click),
+            disabled: data.is_disabled(),
+            adjusts: data.numeric_value().is_some()
+                && data.supports_action(A11yAction::SetValue)
+                && data.supports_action(A11yAction::Increment)
+                && data.supports_action(A11yAction::Decrement),
         })
         .collect()
 }
@@ -73,7 +125,7 @@ pub fn frames(browser: &Browser, cx: &mut TestAppContext, for_ms: u64) {
     for _ in 0..for_ms.div_ceil(FRAME_MS).max(1) {
         motion_clock::advance(frame);
         cx.executor().advance_clock(frame);
-        browser.update(cx, |_, window, cx| window.simulate_next_frame(cx));
+        browser.next_frame(cx);
         cx.run_until_parked();
     }
 }
@@ -375,7 +427,12 @@ pub fn shared_folder(cx: &mut TestAppContext) -> Vec<Node> {
 }
 
 pub fn hover_card(cx: &mut TestAppContext) -> Vec<Node> {
-    let _clock = SteppedClock::start();
+    let (_clock, browser, _) = open_hover_card(cx);
+    tree(cx, browser.handle.into())
+}
+
+pub fn open_hover_card(cx: &mut TestAppContext) -> (SteppedClock, Browser, TabId) {
+    let clock = SteppedClock::start();
     let browser = Browser::open(cx);
     let sleeper = browser.new_tab(cx, "https://sleep.example/");
     browser.new_tab(cx, "https://awake.example/");
@@ -400,7 +457,7 @@ pub fn hover_card(cx: &mut TestAppContext) -> Vec<Node> {
         }
     }
     frames(&browser, cx, 300);
-    tree(cx, browser.handle.into())
+    (clock, browser, sleeper)
 }
 
 pub fn now_playing(duration: Option<f64>) -> crate::media::session::NowPlaying {

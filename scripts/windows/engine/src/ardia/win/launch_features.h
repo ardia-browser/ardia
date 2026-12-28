@@ -17,6 +17,8 @@ inline constexpr std::string_view kV8HighPriorityThreads =
     "V8ConcurrentMarkingHighPriorityThreads";
 inline constexpr std::string_view kFrozenTabMemoryPoll =
     "MemoryMeasurementInFreezingPolicy";
+inline constexpr std::string_view kApprovalDebugging =
+    "DevToolsAcceptDebuggingConnections";
 inline constexpr std::string_view kCanvas2dDeferredFlush =
     "Canvas2dDeferredFlush";
 inline constexpr std::string_view kRustParsers =
@@ -55,6 +57,19 @@ inline std::vector<std::string_view> Entries(std::string_view list) {
     list.remove_prefix(comma + 1);
   }
   return entries;
+}
+
+inline bool InstanceFlag(std::string_view list, std::string_view key) {
+  std::string_view value;
+  for (const std::string_view entry : Entries(list)) {
+    const size_t equals = entry.find('=');
+    if (Trimmed(entry.substr(0, equals)) == key) {
+      value = equals == std::string_view::npos
+                  ? std::string_view("1")
+                  : Trimmed(entry.substr(equals + 1));
+    }
+  }
+  return !value.empty() && value != "0" && value != "off" && value != "false";
 }
 
 inline std::string_view TrimmedEnd(std::string_view entry) {

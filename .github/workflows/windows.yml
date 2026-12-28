@@ -35,6 +35,7 @@ on:
       - "scripts/windows/engine/inputs/Ardia.ico"
       - "!scripts/windows/film-gpui.ps1"
       - "!scripts/windows/keep-in-front.ps1"
+      - "!scripts/windows/second-display.ps1"
       - "scripts/release/windows-*"
       - "scripts/verify-packaged-features.mjs"
       - "scripts/lib/control-start.mjs"
@@ -577,7 +578,8 @@ jobs:
           target: ${{ env.TARGET }}
           use_lld: "true"
           restore_times: "false"
-          fallback_artifact: ${{ inputs.version == '' && format('windows-{0}-cargo-{1}.tar.zst', env.SLUG, steps.windows-rust.outputs.channel) || '' }}
+          fallback_artifact: windows-${{ env.SLUG }}${{ inputs.version != '' && '-release' || '' }}-cargo-${{ steps.windows-rust.outputs.channel }}.tar.zst
+          fallback_workflow: .github/workflows/${{ inputs.version != '' && 'release' || 'windows' }}.yml
       - &restore-windows-crates
         id: crates-cache
         if: env.PACKAGE_BUILD == 'true'
@@ -789,12 +791,12 @@ jobs:
       - &name-cache-copy
         name: Name main's copy of the Cargo cache unless a fresh one exists
         id: cache-copy
-        if: ${{ success() && env.PACKAGE_BUILD == 'true' && steps.env.outputs.save == 'true' && inputs.version == '' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+        if: ${{ success() && env.PACKAGE_BUILD == 'true' && steps.env.outputs.save == 'true' && github.ref == 'refs/heads/main' && (inputs.version == '' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') || inputs.version != '' && github.event_name == 'workflow_dispatch' && startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository))) }}
         continue-on-error: true
         shell: bash
         env:
-          COPY: windows-${{ env.SLUG }}-cargo-${{ steps.windows-rust.outputs.channel }}.tar.zst
-          WORKFLOW_PATH: .github/workflows/windows.yml
+          COPY: windows-${{ env.SLUG }}${{ inputs.version != '' && '-release' || '' }}-cargo-${{ steps.windows-rust.outputs.channel }}.tar.zst
+          WORKFLOW_PATH: .github/workflows/${{ inputs.version != '' && 'release' || 'windows' }}.yml
           MATCHED_KEY: ${{ steps.env.outputs.matched_key }}
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -806,12 +808,12 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: windows-${{ env.SLUG }}-cargo-${{ steps.windows-rust.outputs.channel }}.tar.zst
-          path: ${{ runner.temp }}/windows-${{ env.SLUG }}-cargo-${{ steps.windows-rust.outputs.channel }}.tar.zst
+          name: windows-${{ env.SLUG }}${{ inputs.version != '' && '-release' || '' }}-cargo-${{ steps.windows-rust.outputs.channel }}.tar.zst
+          path: ${{ runner.temp }}/windows-${{ env.SLUG }}${{ inputs.version != '' && '-release' || '' }}-cargo-${{ steps.windows-rust.outputs.channel }}.tar.zst
           archive: false
           overwrite: true
           if-no-files-found: error
-          retention-days: 3
+          retention-days: ${{ inputs.version != '' && 7 || 3 }}
       - &save-windows-crates
         if: ${{ success() && env.PACKAGE_BUILD == 'true' && steps.crates-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -909,6 +911,7 @@ jobs:
             "scripts/windows/gpui-layout.test.ps1",
             "scripts/windows/pe-imports.test.ps1",
             "scripts/windows/inno-compiler.test.ps1",
+            "scripts/windows/smoke-gpui.test.ps1",
             "scripts/windows/update-verify.test.ps1"
           )) {
             $global:LASTEXITCODE = 0
@@ -1021,6 +1024,16 @@ jobs:
               failed=1
             fi
           done
+          rc=0
+          echo "::group::smoke-gpui-unmarked"
+          pwsh -NoProfile -File scripts/windows/smoke-gpui.ps1 -App "$app" -Out "$RUNNER_TEMP/smoke-gpui-unmarked" -ExpectedVersion "$VERSION" -NoFeatures || rc=$?
+          echo "::endgroup::"
+          summary="$RUNNER_TEMP/smoke-gpui-unmarked/smoke-gpui.md"
+          if [[ -f "$summary" ]]; then cat "$summary" >> "$GITHUB_STEP_SUMMARY"; fi
+          if (( rc != 0 )); then
+            echo "::error::smoke-gpui-unmarked exited with status $rc"
+            failed=1
+          fi
           exit "$failed"
       - if: ${{ success() && env.SMOKE == 'true' && steps.prep.outputs.engine_ok == 'true' && steps.engine-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -1033,11 +1046,17 @@ jobs:
           name: smoke-gpui-windows-${{ env.SLUG }}
           path: |
             ${{ runner.temp }}/smoke-gpui/smoke-gpui.md
+            ${{ runner.temp }}/smoke-gpui/content-blocker.json
             ${{ runner.temp }}/smoke-gpui/features
             ${{ runner.temp }}/smoke-gpui/stdout.log
             ${{ runner.temp }}/smoke-gpui/stderr.log
             ${{ runner.temp }}/smoke-gpui/scratch-data/logs
             ${{ runner.temp }}/smoke-gpui/scratch-data/session.json
+            ${{ runner.temp }}/smoke-gpui-unmarked/smoke-gpui.md
+            ${{ runner.temp }}/smoke-gpui-unmarked/content-blocker.json
+            ${{ runner.temp }}/smoke-gpui-unmarked/stdout.log
+            ${{ runner.temp }}/smoke-gpui-unmarked/stderr.log
+            ${{ runner.temp }}/smoke-gpui-unmarked/scratch-data/logs
           if-no-files-found: ignore
           retention-days: 14
       - if: ${{ always() && env.PACKAGE_BUILD == 'true' && env.SMOKE == 'true' }}
@@ -1462,11 +1481,17 @@ jobs:
           name: smoke-gpui-windows-${{ env.SLUG }}
           path: |
             ${{ runner.temp }}/smoke-gpui/smoke-gpui.md
+            ${{ runner.temp }}/smoke-gpui/content-blocker.json
             ${{ runner.temp }}/smoke-gpui/features
             ${{ runner.temp }}/smoke-gpui/stdout.log
             ${{ runner.temp }}/smoke-gpui/stderr.log
             ${{ runner.temp }}/smoke-gpui/scratch-data/logs
             ${{ runner.temp }}/smoke-gpui/scratch-data/session.json
+            ${{ runner.temp }}/smoke-gpui-unmarked/smoke-gpui.md
+            ${{ runner.temp }}/smoke-gpui-unmarked/content-blocker.json
+            ${{ runner.temp }}/smoke-gpui-unmarked/stdout.log
+            ${{ runner.temp }}/smoke-gpui-unmarked/stderr.log
+            ${{ runner.temp }}/smoke-gpui-unmarked/scratch-data/logs
           if-no-files-found: ignore
           retention-days: 14
       - if: always()
@@ -1586,7 +1611,8 @@ jobs:
           target: aarch64-pc-windows-msvc
           use_lld: "true"
           restore_times: "false"
-          fallback_artifact: ${{ inputs.version == '' && format('windows-{0}-cargo-{1}.tar.zst', env.SLUG, steps.windows-rust.outputs.channel) || '' }}
+          fallback_artifact: windows-${{ env.SLUG }}${{ inputs.version != '' && '-release' || '' }}-cargo-${{ steps.windows-rust.outputs.channel }}.tar.zst
+          fallback_workflow: .github/workflows/${{ inputs.version != '' && 'release' || 'windows' }}.yml
       - *restore-windows-crates
       - *probe-windows-python
       - *windows-python

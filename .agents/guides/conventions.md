@@ -84,7 +84,7 @@ Desktop persistence lives in `crates/ardia-state` (with schema-versioned JSON do
   branching on shape.
 - **Session safety and backups**: a damaged, empty, unreadable or partly dropped `session.json` or `downloads.json` is
   never overwritten until its raw bytes have been copied aside (`<name>-unreadable-<ms>-<n>.json`) and synced to disk.
-  Writes wait until that copy lands; recovery falls back to immutable numbered backups (`session-backup-<n>.json` daily,
+  Writes wait until that copy lands; recovery, also from a missing `session.json` (#15861), falls back to immutable numbered backups (`session-backup-<n>.json` daily,
   `session-premigration-<n>.json` before migrations from source versions below `WRITTEN_SESSION_VERSION` (11), per
   `crates/ardia-state/src/persistence/session.rs`), keeping the 7 newest daily backups and 3 newest pre-migration
   snapshots without pruning during recovery.
@@ -127,6 +127,9 @@ Desktop persistence lives in `crates/ardia-state` (with schema-versioned JSON do
   (`readFileSync(… import.meta.url)`) splits and strips of `//` before printing, a Python module docstring the script uses
   as `__doc__`, and PowerShell comment-based help (`.SYNOPSIS`). Rust attributes (`#[…]`) aren't comments; Python
   docstrings and Rust `///` doc comments are.
+- **Shell scripts that run on a Mac** get bash 3.2. There, replacing or cutting text of any length with `${text//a/b}`,
+  `${text#./}` or `${text%%;*}` takes far longer as the text grows: 109 seconds for a 13,656 character command (#18750). Use
+  `tr` or `awk` for text without a known small size. Matching it with `=~` or `==` is fast.
 
 ## Names
 

@@ -8,6 +8,7 @@
 #include "ardia/core/ac_host_visibility.h"
 #include "ardia/desktop/ac_desktop_crash.h"
 #include "ardia/desktop/ac_desktop_engine_api.h"
+#include "ardia/desktop/ac_desktop_page_in_use.h"
 #include "ardia/desktop/ac_desktop_tab_calls.h"
 #include "base/functional/bind.h"
 #include "base/location.h"
@@ -46,9 +47,17 @@
 #include "ui/gfx/geometry/size.h"
 #include "url/origin.h"
 
+namespace content {
+extern void (*g_ardia_media_volume)(WebContents* contents,
+                                    const MediaPlayerId& id,
+                                    double volume);
+}
+
 namespace ardia::desktop {
 
 namespace {
+
+constexpr base::TimeDelta kVolumeReportDelay = base::Milliseconds(100);
 
 bool HasMediaSessionVideo(const media_session::mojom::MediaSessionInfo& info) {
   if (!info.audio_video_states) {
@@ -178,6 +187,7 @@ DesktopTabObserver* DesktopTabObserver::Attach(
   }
   if (observer) {
     static base::NoDestructor<PageQuestionObserver> page_questions;
+    content::g_ardia_media_volume = &DesktopTabObserver::NoteMediaVolume;
     DevToolsWindow::ardia_devtools_changed = [](content::WebContents* tab) {
       if (auto* bound = DesktopTabObserver::FromWebContents(tab)) {
         bound->SetDevToolsOpen(
@@ -189,6 +199,7 @@ DesktopTabObserver* DesktopTabObserver::Attach(
     if (observer->media_session_sample_.active) {
       observer->UpdateNowPlaying();
     }
+    WatchPostedDocuments(contents);
     TrackDesktopAutofillFocus(contents);
     if (observer->delegate_.watch_escape_shortcut) {
       observer->WatchKeys();
@@ -522,7 +533,51 @@ void DesktopTabObserver::MediaSessionPositionChanged(
   UpdateNowPlaying();
 }
 
+void DesktopTabObserver::NoteMediaVolume(content::WebContents* contents,
+                                         const content::MediaPlayerId& id,
+                                         double volume) {
+  if (DesktopTabObserver* observer = FromWebContents(contents)) {
+    observer->player_volumes_.Note(id, volume);
+    observer->ReportVolumeSoon();
+  }
+}
+
+void DesktopTabObserver::MediaStartedPlaying(const MediaPlayerInfo& info,
+                                             const content::MediaPlayerId& id) {
+  player_volumes_.Start(id, info.has_audio);
+  ReportVolumeSoon();
+}
+
+void DesktopTabObserver::MediaStoppedPlaying(const MediaPlayerInfo&,
+                                             const content::MediaPlayerId& id,
+                                             MediaStoppedReason) {
+  player_volumes_.Stop(id);
+  ReportVolumeSoon();
+}
+
+void DesktopTabObserver::MediaMetadataChanged(
+    const MediaPlayerInfo& info,
+    const content::MediaPlayerId& id) {
+  player_volumes_.SetHasAudio(id, info.has_audio);
+  ReportVolumeSoon();
+}
+
+void DesktopTabObserver::MediaDestroyed(const content::MediaPlayerId& id) {
+  player_volumes_.Forget(id);
+  ReportVolumeSoon();
+}
+
+void DesktopTabObserver::ReportVolumeSoon() {
+  if (media_session_sample_.active && !volume_timer_.IsRunning()) {
+    volume_timer_.Start(FROM_HERE, kVolumeReportDelay, this,
+                       &DesktopTabObserver::UpdateNowPlaying);
+  }
+}
+
 void DesktopTabObserver::UpdateNowPlaying() {
+  if (!volume_timer_.IsRunning()) {
+    media_session_sample_.volume = player_volumes_.Heard();
+  }
   if (media_position_) {
     media_session_sample_.position =
         media_position_->GetPositionAtTime(base::TimeTicks::Now())
@@ -575,6 +630,9 @@ void DesktopTabObserver::EmitNowPlaying(
     payload.Set("position", state->position);
     payload.Set("duration", state->duration ? base::Value(*state->duration)
                                             : base::Value());
+    if (state->volume) {
+      payload.Set("volume", *state->volume);
+    }
     payload.Set("playbackRate", state->playback_rate);
     payload.Set("timestamp", state->timestamp);
     payload.Set("hasVideo", state->has_video);
@@ -863,6 +921,7 @@ void DesktopTabObserver::DidToggleFullscreenModeForTab(bool entered_fullscreen,
 
 void DesktopTabObserver::WebContentsDestroyed() {
   SetDevToolsOpen(false);
+  volume_timer_.Stop();
   media_session_receiver_.reset();
   media_session_sample_ = {};
   media_position_.reset();

@@ -97,6 +97,11 @@ document. The Incognito rules below are the same.
 - The command bar in a private window suggests from the history and bookmarks of the profile it was opened from, as
   Chrome's incognito does. The read is local, and nothing browsed in the private window joins them. Remove from History on
   one of those suggestions removes the page from that profile's history.
+- Each regular profile keeps the addresses, titles and visit counts of up to 10,000 pages of its history in
+  `omnibox-cache.sqlite` in its Chromium folder, so the command bar can suggest them before the engine has started. Like
+  Chromium's own history file it isn't encrypted. Deleting history deletes them there too, and when a time
+  range or everything is deleted inside Chromium, for example by an extension, the file is emptied. Nothing browsed in a
+  private window is written to it (`crates/ardia-app/src/omnibox_cache.rs`).
 - A private window shows the icons the regular profiles have for its pages (as Chrome's incognito shows the original
   profile's), and its own tabs' icons. To find them it reads each regular profile's local icon store, with no network,
   through `favicons.peek` (`ac_favicons_peek`, #3837). The read is read-only: it doesn't mark the icon used
@@ -168,6 +173,16 @@ They are not encrypted, like the session and history files beside them.
 With sharing on, the next launch reads the crash reports the system or Ardia's crash handler left on this computer. On
 Linux and Windows it reads them only from inside the profile its engine opened, so a launch with its own data folder
 never sends the everyday app's crashes, and the everyday app never sends that launch's.
+
+On Windows, when the engine can't start the app (its library doesn't load, belongs to another version or refuses to
+start), it leaves `start-failure.json` in the data folder, with only the kind of failure, the Windows error or refusal
+code and whether a security policy blocked it. A crash during the start, or an installation with no app library at all,
+leaves no such file. Several failed starts in a row leave only the first one's file. The next start that works removes
+the file and then sends it once as `app_start_failed`, like any other event and with the current time. It sends it only
+if sharing is on and the file is newer than the last decision about sharing (`decidedAt` in `telemetry.json`), isn't
+dated in the future and is a valid record. If the file can't be removed, nothing is sent and it stays for the next
+start. Once the file is removed the report isn't tried again, so it is lost if the event queue is full at that moment.
+Other systems never read or remove it.
 
 - **Linux.** `ardia-launch` gives the crash handler `<profile>/Ardia Crash Reports` in the profile the app itself will
   use, whatever `--user-data-dir` or an inherited `BREAKPAD_DUMP_LOCATION` says. A launch that doesn't run the app, or

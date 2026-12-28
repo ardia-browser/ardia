@@ -219,7 +219,7 @@ impl Tx<'_> {
             persisted.orphaned_profile_data.push(engine.clone());
         }
         if engine_left {
-            Arc::make_mut(&mut self.s.history).shift_remove(&engine);
+            Arc::make_mut(&mut self.s.history).drop_engine(&engine);
             Arc::make_mut(&mut self.s.bookmarks).shift_remove(&engine);
             let looks = self.s.orphaned_folder_looks(&engine);
             self.forget_folder_looks(&engine, &looks);
@@ -418,7 +418,7 @@ impl Tx<'_> {
         }
     }
 
-    fn drop_window_overrides(&mut self, auto_hide: bool, tab_layout: bool) {
+    pub(super) fn drop_window_overrides(&mut self, auto_hide: bool, tab_layout: bool) {
         let overrides = |hides: &Option<bool>, layout: &Option<TabLayout>| {
             (auto_hide && hides.is_some()) || (tab_layout && layout.is_some())
         };

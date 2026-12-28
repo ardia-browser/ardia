@@ -7,10 +7,6 @@
       "issue": 12460,
       "reason": "Desktop capture source approval is not wired in LinuxAppHost::DispatchEngineOp"
     },
-    "engine.askBeforeTerminating": {
-      "status": "macOS-only",
-      "reason": "macOS NSApplicationDelegate::applicationShouldTerminate hook; desktop hosts run quit confirmation via app.quit"
-    },
     "engine.closeCastDialog": {
       "status": "tracked",
       "issue": 13141,
@@ -290,8 +286,9 @@
       "reason": "Quit confirmation answer op is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.askBeforeTerminating": {
-      "status": "macOS-only",
-      "reason": "macOS NSApplicationDelegate::applicationShouldTerminate hook; desktop hosts run quit confirmation via app.quit"
+      "status": "tracked",
+      "issue": 18660,
+      "reason": "Asking the app before a quit that Chromium starts is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.closeCastDialog": {
       "status": "tracked",
@@ -611,18 +608,6 @@
       "status": "tracked",
       "issue": 12586,
       "reason": "The shared desktop discard answers unsupported for unload: it does not yet close a discarded tab while keeping its history the way macOS unloadKeepingHistory does, so the app keeps the tab instead of unbinding a live WebContents"
-    },
-    "window.extensionRequestFailed": {
-      "status": "linux-only",
-      "reason": "Linux extension windows registry (chrome.windows per Ardia window); the app sends it only to a host listing ArdiaShell.extensionWindows, which the Mac and Windows hosts don't"
-    },
-    "window.extensionWindow": {
-      "status": "linux-only",
-      "reason": "Linux extension windows registry (chrome.windows per Ardia window); the app sends it only to a host listing ArdiaShell.extensionWindows, which the Mac and Windows hosts don't"
-    },
-    "window.extensionWindowClosing": {
-      "status": "linux-only",
-      "reason": "Linux extension windows registry (chrome.windows per Ardia window); the app sends it only to a host listing ArdiaShell.extensionWindows, which the Mac and Windows hosts don't"
     },
     "window.setActedFullScreen": {
       "status": "macOS-only",

@@ -19,6 +19,7 @@ on:
       - "scripts/linux/linux-update.pem"
       - "scripts/linux/update-verify.sh"
       - "scripts/lib/cargo-path.sh"
+      - "scripts/lib/rust-format.sh"
       - "scripts/linux/update-helper-test.sh"
       - "scripts/linux/package.py"
       - "scripts/linux/interruptible.py"
@@ -183,6 +184,7 @@ jobs:
               - "scripts/ci/tune-runner.sh"
               - ".config/nextest.toml"
               - "scripts/lib/cargo-path.sh"
+              - "scripts/lib/rust-format.sh"
             core_macos:
               - "packages/core-rs/Cargo.*"
               - "packages/core-rs/rust-toolchain.toml"
@@ -310,6 +312,7 @@ jobs:
             /scripts/windows/sign-update.mjs
             /scripts/windows/windows-update.pem
             /scripts/lib/cargo-path.sh
+            /scripts/lib/rust-format.sh
       - uses: ./.github/actions/tune-runner
         with:
           eatmydata: "true"
@@ -416,7 +419,7 @@ jobs:
           path: ~/.cargo/bin/cargo-nextest${{ runner.os == 'Windows' && '.exe' || '' }}
           key: nextest-v1-${{ runner.os }}-${{ runner.arch }}-0.9.114
       - if: steps.nextest-cache.outputs.cache-hit != 'true'
-        uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037
+        uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786
         with:
           tool: cargo-nextest@0.9.114
       - if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.nextest-cache.outputs.cache-hit != 'true' }}
@@ -430,7 +433,8 @@ jobs:
           fmt_log="$RUNNER_TEMP/core-rs-fmt.log"
           fmt_pid=""
           trap 'if [ -n "$fmt_pid" ]; then kill "$fmt_pid" 2>/dev/null || true; wait "$fmt_pid" 2>/dev/null || true; fi' EXIT
-          { cargo fmt --check && git ls-files -z 'tests/boringssl/*.rs' | xargs -0 rustfmt --edition 2021 --check --; } >"$fmt_log" 2>&1 &
+          . ../../scripts/lib/rust-format.sh
+          check_format "" '*.rs' ':!target' >"$fmt_log" 2>&1 &
           fmt_pid=$!
           clippy_rc=0
           cargo clippy --locked --all-targets --all-features -- -D warnings || clippy_rc=$?
@@ -713,7 +717,7 @@ jobs:
           wait "$apt_pid"
       - id: install-bindgen
         if: steps.bindgen.outputs.cache-hit != 'true'
-        uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037
+        uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786
         with:
           tool: bindgen-cli@${{ env.BINDGEN_CLI_VERSION }}
       - name: Pinned bindgen CLI
@@ -981,7 +985,7 @@ jobs:
           path: ~/.cargo/bin/cargo-nextest${{ runner.os == 'Windows' && '.exe' || '' }}
           key: nextest-v1-${{ runner.os }}-${{ runner.arch }}-0.9.114
       - if: steps.nextest-cache.outputs.cache-hit != 'true'
-        uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037
+        uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786
         with:
           tool: cargo-nextest@0.9.114
       - if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.nextest-cache.outputs.cache-hit != 'true' }}

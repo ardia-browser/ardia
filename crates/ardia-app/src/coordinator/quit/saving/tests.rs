@@ -7,7 +7,12 @@ use ardia_state::persistence::session::LoadOptions;
 use ardia_state::windows::WindowKind;
 use ardia_state::{Action, BrowserStore, DataDir};
 
+use crate::coordinator::tests::{
+    download_questions, emit_overflow, quitting_app, system_quit_attempt, terminate_attempts,
+};
 use crate::coordinator::{AppCoordinator, CoordinatorConfig};
+
+mod answers;
 
 const GIVE_UP: Duration = Duration::from_secs(30);
 
@@ -133,6 +138,232 @@ fn a_system_quit_stays_held_while_it_saves_and_a_second_request_waits_for_the_sa
     });
     assert_eq!(quit.answered(), [(true, Some("2".into()))]);
     assert!(!quit.app.holds_system_quit());
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    AsksAgain,
+    Cancels,
+    GivesUp,
+    Reads,
+    LosesEvents,
+    Saves,
+}
+
+struct Agreed {
+    app: Arc<AppCoordinator>,
+    mock: Arc<MockBrowserEngine>,
+    id: u64,
+    requests_at_once: usize,
+    newest: u64,
+    open: Option<u64>,
+    stands: bool,
+    accepted: bool,
+    saved: bool,
+    asked: usize,
+    answered: usize,
+}
+
+impl Agreed {
+    fn to_quit_with_a_download() -> Self {
+        Self::before_reading_repeats(0)
+    }
+
+    fn before_reading_repeats(unread: u64) -> Self {
+        let (app, mock) = quitting_app();
+        mock.emit(system_quit_attempt("terminateRequested", "1"));
+        app.pump();
+        assert_eq!(download_questions(&app), [(1, true)]);
+        let id = app.quit_attempt.lock().unwrap().id;
+        let newest = 1 + unread;
+        for repeat in 2..=newest {
+            let repeat = repeat.to_string();
+            mock.emit(system_quit_attempt("terminateRequested", &repeat));
+        }
+        assert!(app.start_saving_for(id));
+        Self {
+            app,
+            mock,
+            id,
+            requests_at_once: 1,
+            newest,
+            open: Some(newest),
+            stands: true,
+            accepted: false,
+            saved: false,
+            asked: 0,
+            answered: 0,
+        }
+    }
+
+    fn take(&mut self, step: Step, order: &[Step]) {
+        match step {
+            Step::AsksAgain => {
+                for _ in 0..self.requests_at_once {
+                    self.newest += 1;
+                    let newest = self.newest.to_string();
+                    self.mock
+                        .emit(system_quit_attempt("terminateRequested", &newest));
+                }
+                self.open = Some(self.newest);
+            }
+            Step::Cancels => {
+                self.open = None;
+                self.stands = false;
+                self.accepted = false;
+                self.mock.emit(EngineEvent::QuitCancelled);
+            }
+            Step::GivesUp => {
+                self.stands &= self.accepted || self.open.is_none();
+                if let Some(open) = self.open.take() {
+                    let open = open.to_string();
+                    self.mock
+                        .emit(system_quit_attempt("terminateUnanswered", &open));
+                }
+            }
+            Step::Reads => {
+                self.app.pump();
+            }
+            Step::LosesEvents => {
+                drop(self.app.feed.take_counted());
+                self.app.resync();
+            }
+            Step::Saves => {
+                if !std::mem::replace(&mut self.saved, true) {
+                    self.app.answer_saved_quit(self.id);
+                }
+            }
+        }
+        let asked = download_questions(&self.app).len();
+        assert!(
+            asked == 0 || !self.stands,
+            "{order:?}: asked about downloads again although the person already said yes"
+        );
+        self.asked += asked;
+        let answers = terminate_attempts(&self.mock);
+        for answer in &answers[self.answered..] {
+            let open = self.open.take().map(|open| open.to_string());
+            assert_eq!(*answer, (true, open), "{order:?}: only the open request");
+            assert!(self.stands, "{order:?}: a yes nobody gave for this request");
+            self.accepted = true;
+        }
+        self.answered = answers.len();
+    }
+
+    fn ends(&self, order: &[Step]) {
+        let holds = self.app.holds_system_quit();
+        let state = (holds, self.app.is_shutting_down());
+        if self.stands {
+            assert_eq!(self.open, None, "{order:?}: a request never got its yes");
+            assert_eq!(state, (false, true), "{order:?}");
+        } else if self.open.is_some() {
+            assert_eq!(state, (true, false), "{order:?}");
+            assert!(self.asked > 0, "{order:?}: a new quit asks");
+        } else {
+            assert_eq!(state, (false, false), "{order:?}: the quit is over");
+            assert!(self.app.quit_attempt.lock().is_none(), "{order:?}");
+        }
+    }
+}
+
+fn every_order_of(length: u32) -> impl Iterator<Item = Vec<Step>> {
+    const STEPS: [Step; 6] = [
+        Step::AsksAgain,
+        Step::Cancels,
+        Step::GivesUp,
+        Step::Reads,
+        Step::LosesEvents,
+        Step::Saves,
+    ];
+    (0..STEPS.len().pow(length)).map(move |mut left| {
+        (0..length)
+            .map(|_| {
+                let step = STEPS[left % STEPS.len()];
+                left /= STEPS.len();
+                step
+            })
+            .collect()
+    })
+}
+
+fn keeps_the_yes_with_its_quit(order: Vec<Step>, requests_at_once: usize) {
+    keeps_a_yes_given_before(0, order, requests_at_once);
+}
+
+fn keeps_a_yes_given_before(unread: u64, mut order: Vec<Step>, requests_at_once: usize) {
+    order.extend([Step::Saves, Step::Reads, Step::Reads]);
+    let mut quit = Agreed::before_reading_repeats(unread);
+    quit.requests_at_once = requests_at_once;
+    for step in &order {
+        quit.take(*step, &order);
+    }
+    quit.ends(&order);
+}
+
+#[test]
+fn every_order_of_repeats_endings_reads_losses_and_the_save_keeps_the_yes_with_its_quit() {
+    let a_repeat_of_an_open_question_is_given_up = vec![
+        Step::Cancels,
+        Step::AsksAgain,
+        Step::Reads,
+        Step::AsksAgain,
+        Step::GivesUp,
+    ];
+    for order in every_order_of(4).chain([a_repeat_of_an_open_question_is_given_up]) {
+        keeps_the_yes_with_its_quit(order, 1);
+    }
+}
+
+#[test]
+fn a_yes_given_before_its_repeats_are_read_stays_with_its_quit_in_every_order() {
+    for unread in [1, 100] {
+        for order in every_order_of(3) {
+            keeps_a_yes_given_before(unread, order, 1);
+        }
+    }
+}
+
+#[test]
+fn a_hundred_unread_repeats_at_a_time_change_nothing_in_any_order() {
+    for order in every_order_of(3) {
+        keeps_the_yes_with_its_quit(order, 100);
+    }
+}
+
+#[test]
+fn a_hundred_repeats_before_the_save_ends_get_its_yes_and_a_new_quit_does_not() {
+    let mut quit = Agreed::to_quit_with_a_download();
+    quit.requests_at_once = 100;
+    let order = [Step::AsksAgain, Step::Saves];
+    for step in order {
+        quit.take(step, &order);
+    }
+    quit.ends(&order);
+    assert_eq!(terminate_attempts(&quit.mock), [(true, Some("101".into()))]);
+
+    for ending in [Step::Cancels, Step::GivesUp] {
+        let mut quit = Agreed::to_quit_with_a_download();
+        quit.requests_at_once = 100;
+        let order = [Step::AsksAgain, ending, Step::AsksAgain, Step::Saves];
+        for step in order {
+            quit.take(step, &order);
+        }
+        assert!(terminate_attempts(&quit.mock).is_empty(), "{ending:?}");
+        quit.take(Step::Reads, &order);
+        assert!(quit.asked > 0, "{ending:?}: the new quit asks");
+    }
+}
+
+#[test]
+fn a_second_request_among_too_many_events_still_gets_the_answer_of_the_save() {
+    let mut quit = Agreed::to_quit_with_a_download();
+    let order = [Step::AsksAgain, Step::Reads, Step::Saves];
+    quit.take(order[0], &order);
+    emit_overflow(&quit.mock, 6_000_000);
+    quit.take(order[1], &order);
+    quit.take(order[2], &order);
+    quit.ends(&order);
+    assert_eq!(terminate_attempts(&quit.mock), [(true, Some("2".into()))]);
 }
 
 #[test]

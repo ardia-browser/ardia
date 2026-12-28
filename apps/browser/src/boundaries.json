@@ -625,7 +625,7 @@
     {
       "id": "desktop-media:nowPlaying",
       "source": "page",
-      "guard": "DesktopTabObserver observes Chromium's content::MediaSession and forwards page-supplied metadata, artwork URLs, actions, and playback position to GPUI as a main-frame nowPlaying bridge pageMessage: BuildDesktopNowPlaying truncates title, artist, and album to 1024 UTF-8 code points without splitting multi-byte characters, AllowedArtworkUrl and PickBestArtworkUrl admit only http://, https://, or data:image/ URLs up to 1 MiB, MediaSessionActionName maps only the fixed allowlist of Media Session actions deduplicated and capped at 32, numeric fields drop non-finite values and clamp position within [0, duration], and the origin comes from the primary main frame's browser-verified url::Origin (empty when opaque); GPUI re-sanitizes through NowPlaying::sanitized and fetches remote artwork only through media_artwork",
+      "guard": "DesktopTabObserver observes Chromium's content::MediaSession and forwards page-supplied metadata, artwork URLs, actions, and playback position to GPUI as a main-frame nowPlaying bridge pageMessage: BuildDesktopNowPlaying truncates title, artist, and album to 1024 UTF-8 code points without splitting multi-byte characters, AllowedArtworkUrl and PickBestArtworkUrl admit only http://, https://, or data:image/ URLs up to 1 MiB, MediaSessionActionName maps only the fixed allowlist of Media Session actions deduplicated and capped at 32, numeric fields drop non-finite values and clamp position within [0, duration], DesktopPlayerVolumes::Note drops a non-finite volume, clamps it to [0, 1] and rounds it to whole percent, and volume changes are reported at most every 100 ms, and the origin comes from the primary main frame's browser-verified url::Origin (empty when opaque); GPUI re-sanitizes through NowPlaying::sanitized and fetches remote artwork only through media_artwork",
       "detected": false,
       "checks": [
         "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_media_policy.h#BuildDesktopNowPlaying",
@@ -809,6 +809,19 @@
       "detected": false
     },
     {
+      "id": "other-app-drag:ExternalItems",
+      "source": "other-app",
+      "guard": "A link or text another program drags over the Windows or Mac app is measured before it is decoded: a value over ExternalItems::MAX_BYTES (4 MiB) is left out whole, never cut, and a link beside it stays. Web addresses together get the same 4 MiB on the Mac; Windows reads one. Files win over both. The views open only http(s) links, at most 50, and search or insert text only where it was dropped",
+      "checks": [
+        "third_party/gpui/gpui/src/interactive.rs#pub fn fits",
+        "third_party/gpui/gpui_windows/src/external_drop/tests.rs#oversized_text_is_left_out_whole_and_keeps_the_link_beside_it",
+        "third_party/gpui/gpui_macos/src/window/external_drop.rs#oversized_text_is_left_out_whole_and_keeps_the_link_beside_it",
+        "crates/ardia-ui/src/sidebar/drag.rs#fn is_web_drop",
+        "crates/ardia-ui/src/window/page_overlays.rs#pub fn dropped_entries"
+      ],
+      "detected": false
+    },
+    {
       "id": "installed-app-launch:linkCaptured",
       "source": "other-app",
       "guard": "A captured link reaches the engine's app launch only after admit_incoming_url accepts it (external links) or as the page's committed link URL (new-tab clicks), both refused for anything but plain web addresses; the engine call refuses an invalid url and answers an error the app ignores when the app id is unknown",
@@ -849,6 +862,18 @@
         "crates/ardia-omnibox/src/suggest_request.rs#fn only_a_built_in_engine_gets_its_cookies",
         "crates/ardia-app/tests/integration/host_data.rs#fn an_extensions_suggestions_are_asked_for_without_cookies",
         "crates/ardia-omnibox/src/providers.rs#pub fn remote_request_allowed"
+      ],
+      "detected": false
+    },
+    {
+      "id": "window-bounds:extensionAsked",
+      "source": "extension",
+      "guard": "On the Mac, chrome.windows.create passes the bounds an extension asks for to the app. Chromium refuses bounds that are less than half on a screen and passes whole numbers. AtLeastSmallest raises a size below Ardia's smallest window and keeps the top edge. Only a normal window's bounds are passed, and only when the extension gave some",
+      "checks": [
+        "engine/patches/chromium-extension-window-asked-bounds.patch#create_params.initial_bounds = gfx::Rect();",
+        "engine/ardiacore/src/ardia/core/ac_seams.mm#NSRect AskedFrame(const Browser* browser)",
+        "crates/ardia-engine/src/macos/bridge.mm#NSRect AtLeastSmallest(NSRect asked)",
+        "crates/ardia-app/tests/integration/engine_made_windows.rs#fn a_window_opens_at_the_frame_the_engine_was_asked_for"
       ],
       "detected": false
     },
@@ -1229,6 +1254,17 @@
         "packages/core-rs/crates/ardia-shell-migration/tests/chromium.rs",
         "packages/core-rs/crates/ardia-shell-migration/tests/units.rs",
         "packages/core-rs/crates/ardia-shell-migration/tests/hostile.rs"
+      ],
+      "detected": false
+    },
+    {
+      "id": "engine-service:ac_secure_dns",
+      "source": "native",
+      "guard": "The Settings editor sends a provider from Chromium or one custom DNS over HTTPS address. The engine checks the effective management mode and both local preferences before each write, and requires a listed preset or a bounded HTTPS address without credentials or a fragment accepted by Chromium's DNS parser. Invalid edits leave the active resolver unchanged.",
+      "checks": [
+        "engine/chromium/src/chrome/browser/ardia/ac_secure_dns.cc#ValidAddress",
+        "engine/chromium/src/chrome/browser/ardia/ac_secure_dns.cc#Managed",
+        "crates/ardia-ui/src/settings/secure_dns.rs#secure_dns_requests_obey_mode_management_and_pending_writes"
       ],
       "detected": false
     },
@@ -2078,6 +2114,22 @@
         "crates/ardia-app/src/password_app_pairing.rs#the_told_file_is_read_only_as_a_small_regular_file",
         "crates/ardia-app/src/password_app_pairing.rs#saving_the_told_file_replaces_a_link_instead_of_writing_through_it"
       ]
+    },
+    {
+      "id": "other-app-drag:linux",
+      "source": "other-app",
+      "guard": "Files, links and text dragged from another program on X11 and Wayland: DropReader asks only for the types it knows (text/uri-list or text/x-moz-url, then one kind of plain text), one at a time, and keeps file URLs that name a path here, addresses that parse as a URL and valid UTF-8 text. A value over ExternalItems::MAX_BYTES (4 MiB) is left out whole: X11 never asks the server for more, and Wayland stops reading the pipe there or after PIPE_READ_TIMEOUT. Data that an X11 program sends in pieces (INCR) is left out at any size, and its marker is never deleted, because that tells the program to start sending; links and text have a property each, so an abandoned sender can't write into the next request. Text that is only file URLs counts as files. On X11 a reply counts only for the window, type and time that were asked for, and only from the property that was named for it. A drag that left or was replaced never drops",
+      "checks": [
+        "third_party/gpui/gpui_linux/src/linux/external_drop.rs#pub(crate) fn received",
+        "third_party/gpui/gpui_linux/src/linux/external_drop.rs#a_value_that_is_too_big_is_left_out_and_the_link_beside_it_stays",
+        "third_party/gpui/gpui_linux/src/linux/external_drop.rs#a_drag_with_nothing_to_drop_is_refused",
+        "third_party/gpui/gpui_linux/src/linux/x11/drop_target.rs#a_reply_counts_only_for_its_own_window_type_and_time",
+        "third_party/gpui/gpui_linux/src/linux/x11/drop_target.rs#every_order_of_a_drag_submits_a_drop_once_and_never_one_that_ended",
+        "third_party/gpui/gpui_linux/src/linux/x11/client.rs#fn xdnd_take_data",
+        "third_party/gpui/gpui_linux/src/linux/wayland/client.rs#every_order_of_a_wayland_drag_submits_a_drop_once_and_never_one_that_left",
+        "third_party/gpui/gpui_linux/src/linux/platform.rs#a_bounded_read_stops_at_its_limit_and_when_a_writer_dribbles"
+      ],
+      "detected": false
     },
     {
       "id": "rust-external-drop:ardia-ui/src/window/file_drop.rs",
@@ -3176,6 +3228,18 @@
       "detected": false
     },
     {
+      "id": "native:windows-start-failure",
+      "source": "native",
+      "guard": "When Ardia for Windows can't start, its engine leaves start-failure.json in the data folder, and the next start that works reads it for telemetry. Any same-user process could write that file. At most one byte more than Limits::DOCUMENT is read, a longer file is refused, and only a kind from a fixed list of three, a whole-number code and a yes or no are taken from it, never its text. The file is removed before anything is sent, so one that can't be removed isn't sent again and again, and one older than the last decision about sharing is dropped unsent.",
+      "checks": [
+        "crates/ardia-app/src/launch_guard.rs#fn start_failure_props(",
+        "crates/ardia-app/src/launch_guard.rs#a_failed_start_is_sent_once_with_only_its_kind_code_and_block",
+        "crates/ardia-app/src/launch_guard.rs#a_record_that_may_not_be_sent_is_removed_unsent",
+        "crates/ardia-app/src/launch_guard.rs#a_record_that_cannot_be_removed_is_kept_and_not_sent"
+      ],
+      "detected": false
+    },
+    {
       "id": "native:windows-set-aside-session",
       "source": "native",
       "guard": "After Windows' launch guard moved session.json to Recovery, the app copies it back. Any same-user process could write that folder or launch-guard.json. Recovery and the folder in it must be real folders, the folder's name an exact YYYYMMDD-HHMMSS time, and session.json a plain file, so a link is refused. At most one byte over the session limit is read, and the copy goes through the normal session checks and backups. It never replaces a session.json already in place. The folder tried is written to launch-rescue.json first. When that fails or can't be read, nothing is reopened after the guard acts, so a session that crashes Ardia can't be tried forever.",
@@ -4125,7 +4189,11 @@
         "crates/ardia-omnibox/tests/local_store.rs#fn a_file_this_version_did_not_write_is_replaced_by_an_empty_cache(",
         "crates/ardia-omnibox/tests/local_store.rs#fn a_deleted_page_is_gone_from_memory_disk_and_the_next_launch(",
         "crates/ardia-omnibox/tests/local_store.rs#fn history_read_before_a_deletion_cannot_bring_pages_back(",
-        "crates/ardia-omnibox/src/suggest/local_store/tests.rs#fn a_delete_the_disk_refuses_removes_the_file("
+        "crates/ardia-omnibox/src/suggest/local_store/tests.rs#fn a_delete_the_disk_refuses_removes_the_file(",
+        "crates/ardia-omnibox/src/suggest/local_store/tests.rs#fn nothing_is_stored_while_a_refused_delete_is_still_on_disk(",
+        "crates/ardia-app/src/omnibox_cache/tests.rs#fn a_private_window_reads_the_saved_pages_and_adds_none(",
+        "crates/ardia-app/src/omnibox_cache/tests.rs#fn a_wipe_inside_chromium_empties_the_file_even_if_the_app_still_has_the_pages(",
+        "crates/ardia-app/src/omnibox_cache/tests.rs#fn every_way_to_delete_a_page_reaches_the_disk_and_the_next_launch("
       ],
       "detected": false
     },
@@ -4214,6 +4282,22 @@
       ]
     },
     {
+      "id": "native:default-browser-settings",
+      "source": "native",
+      "guard": "Settings checks eligibility on a worker before probing or changing the default. Linux and Windows skip isolated instances. Outside Flatpak, Linux bounds the first ardia.desktop to 64 KiB, requires both web schemes and matches its Exec to this installation without running it. Linux refuses empty or relative search components before a match in XDG data directories or a bare Exec or TryExec lookup, and rejects XDG paths subject to shell expansion. Before using a lower-priority registration, Linux checks for nested entries in earlier directories, stopping at 32 levels or 8,192 entries. Outside Flatpak, Ardia selects the first regular xdg-settings file its effective user can execute on PATH and runs it only if its path is absolute. Separate xdg-mime and link router queries and commands run by xdg-settings still use the inherited PATH. Windows bounds registry strings to 64 KiB, checks both URL associations and matches the registered command to the current executable. Only a fixed Default Apps URI is opened.",
+      "checks": [
+        "crates/ardia-app/src/system_probe/linux_browser.rs#installed",
+        "crates/ardia-app/src/system_probe/linux_browser.rs#xdg_settings",
+        "crates/ardia-fs/src/fs_modes/unix.rs#is_runnable_file",
+        "crates/ardia-app/src/system_probe/linux_browser.rs#matches_installation",
+        "crates/ardia-app/src/system_setup/linux.rs#registered_browser",
+        "crates/ardia-app/src/system_probe/windows.rs#query_string",
+        "crates/ardia-app/src/system_probe/windows_login.rs#windows_browser_registered",
+        "crates/ardia-app/src/system_setup/windows.rs#open_default_apps"
+      ],
+      "detected": false
+    },
+    {
       "id": "native:open-at-login",
       "source": "native",
       "guard": "Open Ardia at login isolates scratch and ARDIA_DATA_DIR instances via login_item_isolated so test instances return NotRegistered and never touch the user's login item. On Linux, linux_autostart_dir requires an absolute XDG_CONFIG_HOME or HOME, linux_escape_exec rejects non-absolute paths and control characters before applying Desktop Entry Exec and string escaping, linux_set_open_at_login_in writes to a uniquely named O_CREAT|O_EXCL|O_NOFOLLOW staging file in the autostart folder and atomically renames it into ardia.desktop, and linux_login_item_in bounds reads at 64 KiB and honors Hidden=true and X-GNOME-Autostart-enabled=false. On Windows, windows_run_command accepts only absolute executable paths free of quotes, trailing slashes and control characters for HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run value Ardia, and windows_run_value_matches verifies the stored command against the current executable.",
@@ -4289,6 +4373,25 @@
         "crates/ardia-engine-ipc/src/process/unix/handles.rs#every_handle_count_and_buffer_size_ends_with_one_owner_each_or_none",
         "crates/ardia-engine-ipc/src/process/windows/handles.rs#a_pseudo_handle_from_the_engine_is_never_duplicated",
         "crates/ardia-engine-ipc/tests/windows_handles.rs#every_five_step_sequence_takes_each_given_handle_exactly_once"
+      ],
+      "detected": false
+    },
+    {
+      "id": "page:readableAddress",
+      "source": "page",
+      "guard": "A page's address reaches the address field, labels and prompts as letters only through host_idn::display_host, which keeps a host encoded when it mixes scripts, uses characters a TLD doesn't expect or looks like a well-known site, with or without a port. readable_url changes nothing but the host of an http or https address, and only when the result parses to the same address, so what is shown always leads to the stored page. Enter and Copy on an untouched address use the stored one.",
+      "checks": [
+        "crates/ardia-omnibox/src/readable.rs#pub fn readable_url",
+        "crates/ardia-omnibox/src/readable.rs#fn lookalikes_stay_encoded",
+        "crates/ardia-omnibox/src/readable.rs#fn every_readable_address_leads_to_the_stored_page",
+        "crates/ardia-omnibox/src/host_idn.rs#pub fn display_host",
+        "crates/ardia-omnibox/src/host_idn.rs#fn a_port_or_a_path_never_hides_a_lookalike",
+        "crates/ardia-ui/src/primitives/text_input/stands_for.rs#fn outgoing_selection",
+        "crates/ardia-ui/src/tests/readable_address.rs#fn the_menu_copies_the_stored_address_too",
+        "crates/ardia-ui/src/tests/readable_address.rs#fn a_lookalike_stays_encoded_while_it_is_edited",
+        "apps/iphone/ArdiaUI/Sources/ArdiaShell/Model/AppModel.swift#public func editAddress",
+        "apps/iphone/ArdiaUI/Tests/ArdiaShellTests/AddressEditingTests.swift#every page address reaches search through editAddress",
+        "scripts/gpui-invariants/addresses-are-readable.mjs#no label shows a raw address"
       ],
       "detected": false
     }

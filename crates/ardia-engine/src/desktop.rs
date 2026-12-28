@@ -1366,6 +1366,7 @@ impl DesktopShared {
             wants_window: flag("window"),
             popup: rect_of(payload.get("popup")),
             click: OfferClick::told(flag("fromClick"), flag("mouseClick")),
+            user_gesture: flag("userGesture"),
             target_window,
             before,
         };
@@ -2815,12 +2816,7 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
                 request,
                 close_anyway,
             } => self.resolve_open_confirmation(request, close_anyway),
-            GlobalCommand::AskBeforeTerminating => {
-                self.shared.note_unsupported_op();
-                Err(EngineError::Unsupported(
-                    "resolve engine prompts outside the desktop host",
-                ))
-            }
+            GlobalCommand::AskBeforeTerminating => self.ask_before_quits_it_starts(),
             command => self.global_op(command),
         }
     }
@@ -2925,6 +2921,10 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
         Ok(NativeWindow::borrowed(NativeWindowHandle(
             native as usize as *mut c_void,
         )))
+    }
+
+    fn offer_page(&self, _: EngineWindowId, _: Option<(&str, &str)>) -> EngineResult<()> {
+        Err(EngineError::Unsupported("offer a page to other devices"))
     }
 
     fn window_host_view(&self, window: EngineWindowId) -> EngineResult<NativeView> {
@@ -3779,6 +3779,55 @@ mod tests {
         }
     }
 
+    struct RefusesPopups;
+
+    impl HostPolicy for RefusesPopups {
+        fn takes_extension_popup(&self, _: Option<EngineTabId>, _: &Value) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn an_extension_popup_opens_only_for_a_known_tab_of_an_app_that_listens_and_takes_it() {
+        let (engine, _host, window, profile) = desktop();
+        let key = key_of(&engine, open(&engine, window, profile, true));
+        let ask = |tab: &str| {
+            engine.shared.answer(&json!({
+                "question": "extensionActionPopup",
+                "tab": tab,
+                "payload": { "extensionId": "alpha" },
+            }))
+        };
+        assert_eq!(ask(&key), Some(json!(false)), "nobody listens");
+        let _listener = engine.subscribe();
+        assert_eq!(ask(&key), Some(json!(true)));
+        assert_eq!(ask("not a tab"), None);
+        assert_eq!(ask(""), None);
+        engine.set_policy(Arc::new(RefusesPopups));
+        assert_eq!(ask(&key), Some(json!(false)), "the app refuses");
+    }
+
+    #[test]
+    fn the_engine_hears_whether_the_app_still_holds_a_quit_even_while_the_app_is_busy() {
+        struct Holds(bool);
+        impl HostPolicy for Holds {
+            fn holds_terminate(&self) -> bool {
+                self.0
+            }
+        }
+        let (engine, _host, _window, _profile) = desktop();
+        for held in [true, false] {
+            engine.set_policy(Arc::new(Holds(held)));
+            let _busy = engine.shared.state.lock();
+            assert_eq!(
+                engine
+                    .shared
+                    .answer(&json!({ "question": "holdsTerminate" })),
+                Some(json!(held))
+            );
+        }
+    }
+
     #[test]
     fn the_engine_hears_that_a_window_without_pages_closed_and_a_page_window_detaches_once() {
         let (engine, host, _window, _profile) = desktop();
@@ -4344,12 +4393,12 @@ mod tests {
         send(
             &host,
             "extensionCreateWindow",
-            json!({ "request": "c1", "tabs": [], "urls": ["https://x.test/"], "focused": false, "state": "maximized", "type": "popup", "profile": "", "incognito": false }),
+            json!({ "request": "c1", "tabs": [], "urls": ["https://x.test/"], "focused": false, "state": "normal", "type": "popup", "bounds": { "x": -20, "y": 200, "width": 420, "height": 360 }, "display": "65537", "profile": "", "incognito": false }),
         );
         send(
             &host,
             "extensionCreateWindow",
-            json!({ "request": "c2", "tabs": [], "urls": [], "focused": true, "profile": "@", "incognito": true }),
+            json!({ "request": "c2", "tabs": [], "urls": [], "focused": true, "state": "maximized", "bounds": { "x": 5, "width": 900 }, "profile": "@", "incognito": true }),
         );
         send(
             &host,
@@ -4395,8 +4444,12 @@ mod tests {
                     tabs: Vec::new(),
                     urls: vec!["https://x.test/".into()],
                     focused: false,
-                    state: crate::commands::ExtensionWindowState::Maximized,
+                    state: crate::commands::ExtensionWindowState::Normal,
                     popup: true,
+                    place: Some(crate::commands::WindowPlace {
+                        bounds: Rect::new(-20.0, 200.0, 420.0, 360.0),
+                        display: Some(65537),
+                    }),
                     profile: Some(profile),
                     incognito: false,
                 },
@@ -4405,8 +4458,9 @@ mod tests {
                     tabs: Vec::new(),
                     urls: Vec::new(),
                     focused: true,
-                    state: crate::commands::ExtensionWindowState::Normal,
+                    state: crate::commands::ExtensionWindowState::Maximized,
                     popup: false,
+                    place: None,
                     profile: Some(profile),
                     incognito: true,
                 },
@@ -5541,6 +5595,31 @@ mod tests {
         );
         send(&host, "bridge", Value::String("not an object".into()));
         assert!(events.drain().is_empty());
+    }
+
+    #[test]
+    fn an_offered_tab_counts_as_opened_by_a_person_only_when_the_engine_says_so() {
+        let (engine, host, _, _) = desktop();
+        let events = engine.subscribe();
+        for (told, opened) in [
+            (json!(true), true),
+            (json!(false), false),
+            (json!(null), false),
+        ] {
+            events.drain();
+            let offer = json!({
+                "adopt": "offered:32", "url": "", "foreground": true, "window": false,
+                "profile": "", "opener": "", "parent": "0", "userGesture": told
+            });
+            send(&host, "tab.opened", offer);
+            let gestures: Vec<bool> = (events.drain().into_iter())
+                .filter_map(|event| match event {
+                    EngineEvent::TabOffered { offer } => Some(offer.user_gesture),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(gestures, [opened], "{told}");
+        }
     }
 
     #[test]

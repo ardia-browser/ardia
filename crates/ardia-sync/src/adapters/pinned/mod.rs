@@ -3,9 +3,19 @@ pub mod area;
 pub mod claims;
 pub mod extract;
 mod homes;
+mod ids;
+#[cfg(test)]
+mod old_key_tests;
 pub mod open_tabs;
+mod removed_pins;
+mod shared_key;
+#[cfg(test)]
+mod shared_key_tests;
 pub mod small;
 mod told_pages;
+mod tree;
+#[cfg(test)]
+mod unsent_move_tests;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -416,6 +426,21 @@ pub(super) fn tab_mut<'a>(
     Arc::make_mut(&mut s.tabs).get_mut(id).map(Arc::make_mut)
 }
 
+fn unpin(s: &mut BrowserState, gone: &IndexSet<String>) {
+    if gone.is_empty() {
+        return;
+    }
+    for id in gone {
+        if let Some(tab) = tab_mut(s, id) {
+            tab.pin = None;
+            tab.pinned_url = None;
+            tab.pin_key = None;
+        }
+    }
+    let gone = gone.iter().map(ardia_state::TabId::new).collect();
+    s.groups = Arc::new(ardia_state::groups::leave_groups(&s.groups, &gone));
+}
+
 pub fn new_tab_id() -> ardia_state::TabId {
     ardia_state::TabId::new(format!("tab-{}", uuid::Uuid::new_v4().simple()))
 }
@@ -447,6 +472,7 @@ impl Adapter for PinnedAdapter {
         let before = self.cx.host.state();
         let ok = apply::apply_pinned(&self.cx, &self.profile, visible, changed, records);
         let after = self.cx.host.state();
+        removed_pins::note_removals_that_arrived(&self.cx, &self.profile, &before, &after);
         open_tabs::note_pin_pages(&self.cx, &self.profile, &before, &after);
         ok
     }

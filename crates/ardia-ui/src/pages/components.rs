@@ -487,12 +487,12 @@ impl Render for Gallery {
                     .overflow_x_scroll()
                     .child(row().flex_nowrap().child(sections)),
             );
-        let page = self.layout.page();
+        let corners = crate::primitives::plugin_surface::current_host_corners().unwrap_or_default();
         div()
             .id("component-gallery")
             .debug_selector(|| "component-gallery".into())
             .size_full()
-            .round_each(self.layout.corners_in_window(page))
+            .round_each(corners)
             .overflow_hidden()
             .flex()
             .flex_col()

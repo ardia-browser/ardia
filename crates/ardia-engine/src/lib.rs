@@ -156,7 +156,7 @@ pub trait BrowserEngine: ClipboardText {
         &self,
         _window: EngineWindowId,
         _tab: EngineTabId,
-        _frame: Option<Rect>,
+        _slot: Option<PageSlot>,
         _holes: &[PageHole],
     ) -> EngineResult<()> {
         Err(EngineError::Unsupported(

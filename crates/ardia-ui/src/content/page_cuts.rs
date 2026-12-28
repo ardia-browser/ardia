@@ -3,13 +3,13 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use ardia_engine::{PageHole, Rect};
+use ardia_engine::{PageHole, PageSlot};
 use ardia_state::{TabId, WindowId};
 use gpui::{EntityId, Window};
 
 use crate::UiHost;
 
-type CutPages = (Vec<(TabId, Rect)>, Vec<(TabId, PageHole)>);
+type CutPages = (Vec<(TabId, PageSlot)>, Vec<(TabId, PageHole)>);
 
 const LONGEST_WAIT: u8 = 6;
 const LONGEST_HOLD: u8 = 4;
@@ -32,7 +32,7 @@ struct Waiting {
 }
 
 impl Cuts {
-    fn draw(&mut self, frames: Vec<(TabId, Rect)>, holes: Vec<(TabId, PageHole)>) -> bool {
+    fn draw(&mut self, frames: Vec<(TabId, PageSlot)>, holes: Vec<(TabId, PageHole)>) -> bool {
         let before = std::mem::take(&mut self.waiting);
         let mut ready = Vec::new();
         for (position, (tab, hole)) in holes.into_iter().enumerate() {
@@ -103,7 +103,7 @@ crate::window::forget::window_state! {
 pub(super) fn send(
     host: &Arc<dyn UiHost>,
     id: WindowId,
-    frames: Vec<(TabId, Rect)>,
+    frames: Vec<(TabId, PageSlot)>,
     holes: Vec<(TabId, PageHole)>,
     window: &Window,
 ) {
@@ -221,7 +221,7 @@ pub(super) fn shade_id(tab: &TabId) -> u64 {
 }
 
 pub(super) fn holes_by_tab(
-    frames: &[(TabId, Rect)],
+    frames: &[(TabId, PageSlot)],
     holes: &[(usize, PageHole)],
 ) -> Vec<(TabId, PageHole)> {
     holes
@@ -246,7 +246,7 @@ fn meets_any(holes: &[(TabId, PageHole)], tab: &TabId, hole: &PageHole) -> bool 
         .any(|(cut, known)| cut == tab && meets(known, hole))
 }
 
-fn shows(frames: &[(TabId, Rect)], tab: &TabId) -> bool {
+fn shows(frames: &[(TabId, PageSlot)], tab: &TabId) -> bool {
     frames.iter().any(|(shown, _)| shown == tab)
 }
 
@@ -262,6 +262,7 @@ fn closes((_, open): &CutPages, (frames, holes): &CutPages) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ardia_engine::Rect;
 
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
     enum Shown {
@@ -461,7 +462,7 @@ mod tests {
 
     fn overlay_pages(positions: [Option<bool>; 2]) -> CutPages {
         let tab = TabId::new("a");
-        let page = vec![(tab.clone(), Rect::new(0.0, 0.0, 800.0, 600.0))];
+        let page = vec![(tab.clone(), Rect::new(0.0, 0.0, 800.0, 600.0).into())];
         let holes = positions
             .into_iter()
             .enumerate()
@@ -635,7 +636,7 @@ mod tests {
     #[test]
     fn a_frame_without_a_closed_overlay_is_held_until_the_page_covers_its_hole() {
         let tab = TabId::new("a");
-        let page = vec![(tab.clone(), Rect::new(0.0, 0.0, 800.0, 600.0))];
+        let page = vec![(tab.clone(), Rect::new(0.0, 0.0, 800.0, 600.0).into())];
         let hole = PageHole::new(Rect::new(0.0, 10.0, 100.0, 50.0), 4.0);
         let open = (page.clone(), vec![(tab, hole)]);
         let mut cuts = Cuts {
@@ -680,7 +681,7 @@ mod tests {
         let shown = |holes: &[f64]| -> CutPages {
             let frame = Rect::new(0.0, 0.0, 800.0, 600.0);
             let holes = holes.iter().map(|x| (tab("a"), hole(*x))).collect();
-            (vec![(tab("a"), frame)], holes)
+            (vec![(tab("a"), frame.into())], holes)
         };
         assert!(appears(&shown(&[]), &tab("a"), &hole(0.0)));
         assert!(appears(&shown(&[300.0]), &tab("a"), &hole(0.0)));

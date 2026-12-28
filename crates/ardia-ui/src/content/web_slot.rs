@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::scale::px;
-use ardia_engine::{PageHole, Rect};
+use ardia_engine::{PageHole, PageSlot, Rect};
 use ardia_state::omnibox::url::display_url;
 use ardia_state::tabs::Tab;
 use ardia_state::{TabId, WindowId};
@@ -22,7 +22,7 @@ use crate::window::layout::RoundEach;
 
 #[derive(Default)]
 struct Measured {
-    frames: Vec<(TabId, Rect)>,
+    frames: Vec<(TabId, PageSlot)>,
     holes: Vec<(usize, PageHole)>,
     shades: Vec<(usize, f32)>,
 }
@@ -86,13 +86,38 @@ impl PageSlots {
     }
 
     pub(crate) fn measure(&self, tab: &TabId) -> impl IntoElement {
+        self.measure_shaped(tab, gpui::Corners::default())
+    }
+
+    pub(crate) fn measure_shaped(
+        &self,
+        tab: &TabId,
+        corners: gpui::Corners<Pixels>,
+    ) -> impl IntoElement {
         let measured = Rc::clone(&self.0);
         let tab = tab.clone();
         canvas(
             move |bounds, window, _| {
                 let bounds = window.visible_native_view_bounds(bounds);
                 if let Some(frame) = device_frame(bounds, window.scale_factor()) {
-                    measured.borrow_mut().frames.push((tab, frame));
+                    let radii = [
+                        corners.top_left,
+                        corners.top_right,
+                        corners.bottom_right,
+                        corners.bottom_left,
+                    ]
+                    .map(|r| {
+                        hole_radius(
+                            f32::from(r),
+                            1.0,
+                            window.paint_scale(),
+                            window.scale_factor(),
+                        )
+                    });
+                    measured
+                        .borrow_mut()
+                        .frames
+                        .push((tab, PageSlot { frame, radii }));
                 }
             },
             |_, (), _, _| {},
@@ -106,7 +131,8 @@ fn page_shades(measured: &Measured) -> Vec<ForeignWindowShade> {
     let device = |value: f64| DevicePixels(value.round() as i32);
     let mut shades: Vec<ForeignWindowShade> = Vec::new();
     for (below, opacity) in &measured.shades {
-        for (tab, frame) in measured.frames.iter().take(*below) {
+        for (tab, slot) in measured.frames.iter().take(*below) {
+            let frame = slot.frame;
             let id = shade_id(tab);
             let bounds = Bounds {
                 origin: gpui::point(device(frame.x), device(frame.y)),
@@ -913,7 +939,7 @@ pub(crate) fn web_slot(
                 .size_full()
                 .relative()
                 .child(page)
-                .child(slots.measure(&tab.id))
+                .child(slots.measure_shaped(&tab.id, corners.map(|r| px(*r))))
                 .into_any_element()
         } else {
             page
@@ -1232,9 +1258,15 @@ mod tests {
     fn a_shade_darkens_only_the_pages_drawn_beneath_it() {
         let measured = Measured {
             frames: vec![
-                (TabId::new("main"), Rect::new(0.0, 0.0, 400.0, 600.0)),
-                (TabId::new("side"), Rect::new(400.4, 0.0, 400.0, 600.0)),
-                (TabId::new("peek"), Rect::new(100.0, 120.0, 600.0, 400.0)),
+                (TabId::new("main"), Rect::new(0.0, 0.0, 400.0, 600.0).into()),
+                (
+                    TabId::new("side"),
+                    Rect::new(400.4, 0.0, 400.0, 600.0).into(),
+                ),
+                (
+                    TabId::new("peek"),
+                    Rect::new(100.0, 120.0, 600.0, 400.0).into(),
+                ),
             ],
             shades: vec![(2, 0.25), (1, 0.45)],
             ..Default::default()
@@ -1265,7 +1297,7 @@ mod tests {
     #[test]
     fn nothing_is_shaded_without_a_scrim() {
         let measured = Measured {
-            frames: vec![(TabId::new("main"), Rect::new(0.0, 0.0, 400.0, 600.0))],
+            frames: vec![(TabId::new("main"), Rect::new(0.0, 0.0, 400.0, 600.0).into())],
             ..Default::default()
         };
         assert!(page_shades(&measured).is_empty());
@@ -1276,8 +1308,8 @@ mod tests {
         let main = TabId::new("main");
         let peek = TabId::new("peek");
         let frames = [
-            (main.clone(), Rect::new(0.0, 0.0, 800.0, 600.0)),
-            (peek.clone(), Rect::new(100.0, 80.0, 600.0, 440.0)),
+            (main.clone(), Rect::new(0.0, 0.0, 800.0, 600.0).into()),
+            (peek.clone(), Rect::new(100.0, 80.0, 600.0, 440.0).into()),
         ];
         let scrim = PageHole::new(Rect::new(0.0, 0.0, 800.0, 600.0), 12.0);
         let menu = PageHole::new(Rect::new(300.0, 200.0, 200.0, 300.0), 10.0);

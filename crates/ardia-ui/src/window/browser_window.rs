@@ -6459,17 +6459,28 @@ impl BrowserWindowView {
                 |this, prompts| this.child(prompts),
             )
             .when_some(peek_tab.as_ref(), |this, tab| {
-                let peek_corners = gpui::Corners::all(layout.page_corner_radius());
+                let shown = peek_shown.unwrap_or_else(|| {
+                    crate::content::peek_overlay::resting_stage(
+                        &chrome,
+                        peek_page_of(page, peek_lift),
+                    )
+                });
+                let peek_corners = crate::content::peek_overlay::peek_native_corners(
+                    &shown.frame,
+                    layout.frame.inset,
+                );
                 let live = match natives.get(&tab.id).and_then(|(page, _)| page.clone()) {
                     Some(view) => div().size_full().child(view).into_any_element(),
-                    None => placeholder(&chrome, tab, peek_corners),
+                    None => {
+                        placeholder(&chrome, tab, peek_corners.map(|r| crate::scale::points(*r)))
+                    }
                 };
                 let live = if let Some(slots) = &page_slots {
                     div()
                         .size_full()
                         .relative()
                         .child(live)
-                        .child(slots.measure(&tab.id))
+                        .child(slots.measure_shaped(&tab.id, peek_corners))
                         .into_any_element()
                 } else {
                     live
@@ -6487,12 +6498,6 @@ impl BrowserWindowView {
                     ),
                     None => live,
                 };
-                let shown = peek_shown.unwrap_or_else(|| {
-                    crate::content::peek_overlay::resting_stage(
-                        &chrome,
-                        peek_page_of(page, peek_lift),
-                    )
-                });
                 let stage_page = shown.geometry.page;
                 let body = div().size_full().child(body).when(
                     tab.live.find.open || self.find_memory.leaving(&tab.id),

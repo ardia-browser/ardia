@@ -251,3 +251,56 @@ fn the_site_color_band_rounds_only_the_corners_that_touch_the_card(cx: &mut Test
         assert_continuous(bands[1], [0.; 4], &format!("{orientation:?}: band 1"));
     }
 }
+
+#[cfg(any(debug_assertions, feature = "preview"))]
+#[gpui::test]
+fn the_gallery_takes_only_its_own_split_corners(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = frameless(cx);
+    browser.patch(cx, SettingsPatch::new().set("roundedCorners", true));
+    let first = browser.active();
+    let gallery = browser.new_tab(cx, "ardia://design-system");
+    browser.split_tabs(cx, vec![first, gallery], Orientation::Horizontal);
+    browser.settle_split_motion(cx);
+    for (side, expected) in [("left", [0.; 4]), ("right", [0., 0., 26., 0.])] {
+        browser.patch(cx, SettingsPatch::new().set("sidebarSide", side));
+        browser.redraw(cx);
+        assert_eq!(
+            painted(&browser, cx, "component-gallery", |_| true),
+            expected
+        );
+    }
+}
+
+#[gpui::test]
+fn viewless_slots_scale_only_the_corners_exposed_by_each_pane(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = frameless(cx);
+    browser.host.enable_viewless_page_slots();
+    let first = browser.new_tab(cx, "https://first.example");
+    let second = browser.new_tab(cx, "https://second.example");
+    browser.split_tabs(
+        cx,
+        vec![first.clone(), second.clone()],
+        Orientation::Horizontal,
+    );
+    browser.settle_split_motion(cx);
+    gpui::VisualTestContext::from_window(browser.handle.into(), cx)
+        .simulate_scale_factor_change(2.0);
+    for (side, rounded, left, right) in [
+        ("left", false, [0.; 4], [0.; 4]),
+        ("left", true, [52., 0., 0., 52.], [0.; 4]),
+        ("right", true, [0.; 4], [0., 52., 52., 0.]),
+    ] {
+        browser.patch(
+            cx,
+            SettingsPatch::new()
+                .set("addressBar", "sidebar")
+                .set("sidebarSide", side)
+                .set("roundedCorners", rounded),
+        );
+        browser.redraw(cx);
+        assert_eq!(browser.host.measured_slot(&first).unwrap().radii, left);
+        assert_eq!(browser.host.measured_slot(&second).unwrap().radii, right);
+    }
+}

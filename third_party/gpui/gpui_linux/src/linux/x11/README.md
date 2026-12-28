@@ -22,7 +22,7 @@ When another program takes the drag selection, a drop not sent yet is given up, 
 
 After the release, the drag waits 20 ms after an app's answer and asks an app that says no up to 25 more times. Some apps answer one question twice, first no, then yes, and a page says no until its process has looked at the file (#17002).
 
-Only a copy is offered, so an app that answers with a move gets no drop: it could take the file out of Downloads. An app that asks for the files without a time while two of its drops are open gets nothing, since that is safer than the wrong file (#17002).
+Only a copy is offered, so an app that answers with a move gets no drop: it could take the file out of Downloads. An app that asks for the files without a time while two of its drops are open gets nothing, since that is safer than the wrong file. Only if the windows of all but the newest are gone does it get the newest one, since an app can close a window without finishing its drop (#17002).
 
 The drag's timers run on GPUI's executor. A calloop timer goes off late when Ardia runs inside the engine's event loop, because nothing wakes that loop for it (#17002).
 

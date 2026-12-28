@@ -619,6 +619,7 @@ pub fn run(host: &PollLoop, platform: &Rc<dyn Platform>, engine: &RustConnection
     a_drag_that_lost_its_files_to_another_program_never_drops(&source);
     a_lost_selection_nobody_took_changes_nothing(&source);
     a_drop_sent_before_another_programs_drag_stays_a_drop(&source);
+    another_programs_link_and_text_land_while_a_drop_waits(&source);
     let mut silent = Receiver::new(host, Manner::Silent, 5);
     a_silent_app_holds_up_nothing(&source, &mut silent);
     an_app_that_quits_under_the_pointer_holds_up_nothing(&source);
@@ -1122,6 +1123,82 @@ fn a_drop_sent_before_another_programs_drag_stays_a_drop(source: &Source) {
     receiver.tell(first, b"XdndFinished", 1);
     source.is_done(&["ended"]);
     drop(program);
+}
+
+fn another_programs_link_and_text_land_while_a_drop_waits(source: &Source) {
+    let (host, engine) = (source.host, source.engine);
+    for (kind, data) in [
+        (&b"text/uri-list"[..], "https://drag.test/"),
+        (b"UTF8_STRING", "a piece of text"),
+    ] {
+        let mut slow = source.drag_over_new(Manner::Silent);
+        let_go(engine);
+        source.is_told(&["ended"]);
+        let program = another_program_drags(engine);
+        let from = drag_owner(engine);
+        let kind = atom(&program, kind);
+        let send = |name: &[u8], [a, b, c, d]: [u32; 4]| {
+            let data = [from, a, b, c, d];
+            let message =
+                xproto::ClientMessageEvent::new(32, source.xid, atom(&program, name), data);
+            let nobody = xproto::EventMask::NO_EVENT;
+            program
+                .send_event(false, source.xid, nobody, message)
+                .unwrap();
+            program.sync().unwrap();
+        };
+        let mut finished = Vec::new();
+        let mut serve = || {
+            while let Some(event) = program.poll_for_event().unwrap() {
+                match event {
+                    Event::SelectionRequest(asked) => {
+                        assert_eq!((asked.requestor, asked.target), (source.xid, kind));
+                        let mode = xproto::PropMode::REPLACE;
+                        let bytes = data.as_bytes();
+                        program
+                            .change_property8(mode, asked.requestor, asked.property, kind, bytes)
+                            .unwrap();
+                        let answer = xproto::SelectionNotifyEvent {
+                            response_type: xproto::SELECTION_NOTIFY_EVENT,
+                            sequence: 0,
+                            time: asked.time,
+                            requestor: asked.requestor,
+                            selection: asked.selection,
+                            target: asked.target,
+                            property: asked.property,
+                        };
+                        let nobody = xproto::EventMask::NO_EVENT;
+                        program
+                            .send_event(false, asked.requestor, nobody, answer)
+                            .unwrap();
+                        program.flush().unwrap();
+                    }
+                    Event::ClientMessage(message)
+                        if message.type_ == atom(&program, b"XdndFinished") =>
+                    {
+                        finished.push(message.data.as_data32()[1]);
+                    }
+                    _ => {}
+                }
+            }
+            finished.len()
+        };
+        let at = (INSIDE_SOURCE.0 as u32) << 16 | INSIDE_SOURCE.1 as u32;
+        let copy = atom(&program, b"XdndActionCopy");
+        send(b"XdndEnter", [5 << 24, kind, 0, 0]);
+        send(b"XdndPosition", [0, at, 7, copy]);
+        let has_come = || {
+            serve();
+            source.told.borrow().contains(&"items")
+        };
+        host.pump_until(has_come, "the other program's drag to come in");
+        send(b"XdndDrop", [0, 8, 0, 0]);
+        host.pump_until(|| serve() == 1, "the other program's drop to be taken");
+        assert_eq!(finished, [1]);
+        source.is_done(&["ended", "pending", "items", "submit"]);
+        slow.hears("leave");
+        assert_eq!(slow.times_heard("drop"), 0);
+    }
 }
 
 pub const STUCK_APP: &str = "a stuck app";
